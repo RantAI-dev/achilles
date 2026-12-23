@@ -386,7 +386,7 @@ function ServerItemsApi(props: ServerItemsProps) {
     <div className="flex h-full min-h-0 w-full min-w-0 text-foreground">
       <section
         className={cn(
-          'flex min-h-0 min-w-0 flex-1 flex-col gap-3',
+          'flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-4 pt-3 md:px-6 md:pt-4',
           itemId && 'max-md:hidden',
         )}
       >

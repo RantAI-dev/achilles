@@ -1,6 +1,6 @@
 import React from 'react';
-import { AlertCircle } from 'lucide-react';
-import { UserAvatar } from '../../../../components/ui/UserAvatar';
+import { AlarmClock, AlertCircle } from 'lucide-react';
+import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import { cn } from '../../../../lib/cn';
 import { PRIORITY_TEXT, PriorityIcon, STATUS_TONE_CLASS, StatusIcon } from '../../taskVisuals';
 import { WorkTypeIcon } from '../../registryWork/Visuals';
@@ -12,7 +12,7 @@ import {
   statusLabel,
   typeLabel,
 } from './labels';
-import { avatarProfile, type PersonOption } from './people';
+import type { PersonOption } from './people';
 
 export const WorkType: React.FC<{ typeKey: string; className?: string }> = ({ typeKey, className }) => (
   <span className={cn('inline-flex min-w-0 items-center gap-1.5 text-[13px] text-fg-2', className)}>
@@ -53,16 +53,17 @@ export const PriorityBadge: React.FC<{ priority: string; className?: string }> =
   );
 };
 
-export const PersonChip: React.FC<{ person: PersonOption | undefined; className?: string }> = ({
+export const PersonChip: React.FC<{ person: PersonOption | undefined; unassigned?: boolean; className?: string }> = ({
   person,
+  unassigned = false,
   className,
 }) => {
   if (!person) {
-    return <span className={cn('truncate text-[13px] text-fg-3', className)}>Unknown user</span>;
+    return <span className={cn('truncate text-[13px] text-fg-3', className)}>{unassigned ? 'Unassigned' : 'Unknown user'}</span>;
   }
   return (
     <span className={cn('inline-flex min-w-0 items-center gap-2 text-[13px]', className)}>
-      <UserAvatar user={avatarProfile(person)} size="xs" />
+      <PersonAvatar userId={person.id} name={person.name} size="xs" />
       <span className="truncate">{person.name}</span>
     </span>
   );
@@ -77,6 +78,7 @@ export const DueDate: React.FC<{ value: string | null | undefined; category: str
   const overdue = isOverdue(value, category);
   return (
     <span
+      title={overdue ? 'Overdue' : undefined}
       className={cn(
         'whitespace-nowrap tabular-nums',
         overdue
@@ -85,7 +87,9 @@ export const DueDate: React.FC<{ value: string | null | undefined; category: str
         className,
       )}
     >
-      {overdue ? `${formatDateOnly(value)} · overdue` : formatDateOnly(value)}
+      {overdue && <AlarmClock className="mr-1 inline h-3 w-3 align-[-2px]" aria-hidden="true" />}
+      {formatDateOnly(value)}
+      {overdue && <span className="sr-only"> · overdue</span>}
     </span>
   );
 };

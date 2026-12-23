@@ -143,6 +143,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
             focusActive={work.focusActive}
             focusName={work.focusName}
             onClearFocus={work.clearFocus}
+            todayIso={work.todayIso}
           />
         );
       case 'projects':

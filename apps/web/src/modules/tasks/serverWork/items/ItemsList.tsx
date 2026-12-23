@@ -1,4 +1,5 @@
 import React from 'react';
+import { CornerDownRight } from 'lucide-react';
 import { cn } from '../../../../lib/cn';
 import { Checkbox } from '../../../../components/ui/checkbox';
 import type { WorkItemSummary } from '../../../../api/clients/work/items';
@@ -54,6 +55,7 @@ function refLabel(ref: WorkRef | undefined): string {
   return 'Unavailable item';
 }
 
+/** Only what the status does not already say: a blocker, or how far the children are. */
 function readiness(item: WorkItemSummary): React.ReactNode {
   if (item.isBlocked || item.hasRestrictedBlockers) {
     return (
@@ -67,10 +69,7 @@ function readiness(item: WorkItemSummary): React.ReactNode {
       </span>
     );
   }
-  if (item.category === 'done' || item.category === 'declined') {
-    return <span className="text-xs text-fg-3">Done</span>;
-  }
-  return <span className="text-xs text-fg-3">Ready</span>;
+  return null;
 }
 
 export const ItemsList: React.FC<ItemsListProps> = ({
@@ -97,11 +96,9 @@ export const ItemsList: React.FC<ItemsListProps> = ({
           <HeadCell>Key</HeadCell>
           <HeadCell>Title</HeadCell>
           <HeadCell>Type</HeadCell>
-          <HeadCell>Parent</HeadCell>
           <HeadCell>Project</HeadCell>
           <HeadCell>Team</HeadCell>
           <HeadCell>Status</HeadCell>
-          <HeadCell>Readiness</HeadCell>
           <HeadCell>Assignee</HeadCell>
           <HeadCell>Due</HeadCell>
           {columns.start && <HeadCell>Start</HeadCell>}
@@ -133,7 +130,16 @@ export const ItemsList: React.FC<ItemsListProps> = ({
                   />
                 </Cell>
               )}
-              <Cell className="whitespace-nowrap tabular-nums text-fg-3">{item.key}</Cell>
+              <Cell className="whitespace-nowrap tabular-nums text-fg-3">
+                {item.key}
+                {item.parentId && (
+                  <span className="mt-0.5 flex max-w-[120px] items-center gap-1 text-[11px]">
+                    <CornerDownRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span className="sr-only">Parent </span>
+                    <span className="truncate">{refLabel(parent)}</span>
+                  </span>
+                )}
+              </Cell>
               <Cell className="max-w-[280px]">
                 <button
                   type="button"
@@ -150,13 +156,6 @@ export const ItemsList: React.FC<ItemsListProps> = ({
               </Cell>
               <Cell>
                 <WorkType typeKey={item.typeKey} />
-              </Cell>
-              <Cell className="max-w-[150px] whitespace-nowrap text-fg-3">
-                {item.parentId ? (
-                  <span className="truncate">{refLabel(parent)}</span>
-                ) : (
-                  '—'
-                )}
               </Cell>
               <Cell className="max-w-[160px]">
                 {item.projectId ? (
@@ -176,11 +175,13 @@ export const ItemsList: React.FC<ItemsListProps> = ({
                 {teamName({ teams }, item.teamId)}
               </Cell>
               <Cell>
-                <WorkStatusBadge typeKey={item.typeKey} category={item.category} />
+                <span className="flex flex-col items-start gap-1">
+                  <WorkStatusBadge typeKey={item.typeKey} category={item.category} />
+                  {readiness(item)}
+                </span>
               </Cell>
-              <Cell className="whitespace-nowrap">{readiness(item)}</Cell>
               <Cell className="max-w-[170px]">
-                <PersonChip person={assignee} />
+                <PersonChip person={assignee} unassigned={!item.assigneeId} />
               </Cell>
               <Cell>
                 <DueDate value={item.dueOn} category={item.category} />

@@ -151,10 +151,11 @@ export function diffDaysFromToday(
 export function isTaskOverdue(
   dueDate?: string,
   completed?: boolean,
-  status?: TaskStatus
+  status?: TaskStatus,
+  todayIso?: string
 ): boolean {
   if (completed || status === 'done' || status === 'declined') return false;
-  const diff = diffDaysFromToday(dueDate);
+  const diff = diffDaysFromToday(dueDate, todayIso);
   if (diff === null) return false;
   return diff < 0;
 }
@@ -162,10 +163,11 @@ export function isTaskOverdue(
 export function isTaskDueToday(
   dueDate?: string,
   completed?: boolean,
-  status?: TaskStatus
+  status?: TaskStatus,
+  todayIso?: string
 ): boolean {
   if (completed || status === 'done' || status === 'declined') return false;
-  const diff = diffDaysFromToday(dueDate);
+  const diff = diffDaysFromToday(dueDate, todayIso);
   return diff === 0;
 }
 
@@ -201,15 +203,17 @@ export function formatTaskDueDate(
     completed?: boolean;
     status?: TaskStatus;
     includeOverduePrefix?: boolean;
+    /** The demo day when left out; server data passes the real day. */
+    todayIso?: string;
   }
 ): string {
   const parsed = parseTaskDate(dueDate);
   if (!parsed) return 'No due date';
 
-  const diff = diffDaysFromToday(dueDate);
+  const diff = diffDaysFromToday(dueDate, options?.todayIso);
   if (diff === null) return 'No due date';
 
-  const overdue = isTaskOverdue(dueDate, options?.completed, options?.status);
+  const overdue = isTaskOverdue(dueDate, options?.completed, options?.status, options?.todayIso);
   if (overdue) {
     if (diff === -1) {
       return options?.includeOverduePrefix ? 'Overdue · Yesterday' : 'Yesterday';

@@ -1,6 +1,5 @@
 import type { DirectoryEntryResponse } from '../../../../api/clients/contacts';
 import type { OrgRole, UserProfile } from '../../../../types/achilles';
-import { getInitials } from '../../../../lib/initials';
 
 export interface PersonOption {
   id: string;
@@ -54,21 +53,4 @@ export function personById(people: readonly PersonOption[], id: string | null | 
 export function personName(people: readonly PersonOption[], id: string | null | undefined): string {
   if (!id) return 'Unassigned';
   return personById(people, id)?.name ?? 'Unknown user';
-}
-
-export function avatarProfile(person: PersonOption): UserProfile {
-  return {
-    id: person.id,
-    name: person.name,
-    initials: getInitials(person.name, (person.email[0] ?? '?').toUpperCase()),
-    role: person.jobTitle || person.orgRole,
-    orgRole: person.orgRole,
-    departmentId: '',
-    departmentName: '',
-    email: person.email,
-    timezone: '',
-    workingHours: '',
-    status: 'available',
-    avatarColor: 'bg-muted',
-  };
 }
