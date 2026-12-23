@@ -1,20 +1,25 @@
 import { useRef, useState } from 'react';
 import { cn } from '../../../../lib/cn';
 import { nameProblem } from './sheetNames';
+import { useUnfinished } from './useUnfinished';
 
 interface RenameFieldProps {
   name: string;
   /** `back`: the focus returns to the tab, which it does not after leaving the field. */
   onDone(name: string | null, back: boolean): void;
+  /** The field was taken away while the name was still being typed. */
+  onGone(typed: string): void;
 }
 
-export function RenameField({ name, onDone }: RenameFieldProps) {
+export function RenameField({ name, onDone, onGone }: RenameFieldProps) {
   const [value, setValue] = useState(name);
   const done = useRef(false);
+  const finish = useUnfinished(value, onGone);
   const problem = nameProblem(value);
   const end = (result: string | null, back: boolean) => {
     if (done.current) return;
     done.current = true;
+    finish();
     onDone(result, back);
   };
   return (
