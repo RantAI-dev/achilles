@@ -70,7 +70,7 @@ export function useEventFormTimes({ open, editingEvent, prefill, workStartHour, 
       }
       if (typeof prefill?.startHour === 'number') {
         applyStart(slotValue(prefill.startHour));
-        applyDuration(slotValue(1));
+        applyDuration(slotValue(prefill.durationHours ?? 1));
         return;
       }
       const rawStart = Math.min(Math.max(workStartHour, 10), workEndHour - 1);
