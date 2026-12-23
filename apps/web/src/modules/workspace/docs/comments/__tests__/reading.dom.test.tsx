@@ -150,7 +150,7 @@ describe('reading comments', () => {
     await userEvent.click(within(panel()!).getByRole('button', { name: '1 reply' }));
     const reply = await within(panel()!).findByText('Yes, the 12th <b>sharp</b>');
     expect(reply.querySelector('b') === null).toBe(true);
-    await userEvent.click(within(panel()!).getByRole('button', { name: 'Resolved' }));
+    await userEvent.click(within(panel()!).getByRole('tab', { name: 'Resolved' }));
     await waitFor(() => expect(listed()).toEqual(['Which hall?']));
     expect(marked()).toEqual(['November']);
   }, 20000);
