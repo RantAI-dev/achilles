@@ -1,0 +1,43 @@
+import { describe, expect, test } from 'bun:test';
+import { done, type Measure, measure, open, seededDoc } from './helpers';
+
+/** The numbers of W4, with the byte limit halved. */
+function withinW4(found: Measure): void {
+  expect(found.items).toBeLessThanOrEqual(500);
+  expect(found.bytes).toBeLessThanOrEqual(256 * 1024);
+  expect(found.list).toBeLessThanOrEqual(2000);
+}
+
+/** A block of values, `cols` wide. */
+const block = (count: number, cols: number, value: (i: number) => number | string | null) =>
+  Array.from({ length: count }, (_, i) => [Math.floor(i / cols) + 1, (i % cols) + 1, value(i)] as [number, number, number | string | null]);
+
+describe('every update stays within rule W4', () => {
+  test('a paste of 100,000 cells, writing over it, and clearing it', async () => {
+    const { doc, model } = open({}, seededDoc());
+    const found = measure(doc);
+    // The seed has 1,000 rows of 26 columns.
+    await done(model.actions.setCells('s1', block(26_000, 26, (i) => i)));
+    for (let row = 0; row < 3; row += 1) await done(model.actions.setCells('s1', block(26_000, 26, (i) => `over ${row} ${i}`)));
+    await done(model.actions.setCells('s1', block(26_000, 26, () => null)));
+    expect(model.raw.sheets.get('s1')?.cells.size).toBe(0);
+    expect(found.updates).toBeGreaterThan(100);
+    withinW4(found);
+  }, 60_000);
+
+  test('long texts are split by their bytes', async () => {
+    const { doc, model } = open({}, seededDoc());
+    const found = measure(doc);
+    await done(model.actions.setCells('s1', block(60, 1, () => 'é'.repeat(30_000))));
+    await done(model.actions.setCells('s1', block(60, 1, () => null)));
+    withinW4(found);
+  });
+
+  test('a cell written over and over does not grow one list without end', () => {
+    const { doc, model } = open({}, seededDoc());
+    const found = measure(doc);
+    for (let i = 0; i < 5_000; i += 1) model.actions.setCells('s1', [[1, 1, i]]);
+    expect(model.view('s1').cellAt(1, 1)).toBe(4_999);
+    withinW4(found);
+  }, 60_000);
+});
