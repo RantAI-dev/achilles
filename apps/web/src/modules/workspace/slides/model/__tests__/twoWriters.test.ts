@@ -74,6 +74,9 @@ function act(person: Person, pick: Chooser, pressed: Pressed): void {
       actions.format(slide, pick.some(own), {
         ...pick.one([{ fill: null }, { fill: { type: 'none' as const } }, { geom: 'ellipse' }, { geom: 'bentConnector2' }, { adjust: [pick.under(5)] }, { stroke: null }, { name: 'Named' }, { alt: null }])!,
       }),
+    () => actions.order(slide, pick.some(own), pick.one(['front', 'back', 'forward', 'backward'] as const)!),
+    () => actions.group(slide, pick.some(own).concat(pick.some(own))),
+    () => actions.ungroup(slide, pick.some(own)),
     () => type(person, pick),
     () => type(person, pick),
     () => type(person, pick),

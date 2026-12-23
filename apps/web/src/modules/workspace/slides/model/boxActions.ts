@@ -15,7 +15,7 @@ import { same } from './values';
 import { change, sizeOf, type Write } from './writer';
 
 /** The elements of a page that is shown, the deleted ones too. */
-function elementsOf(view: View, page: string): { map: Y.Map<unknown>; all: Ordered[]; live: Ordered[] } | null {
+export function elementsOf(view: View, page: string): { map: Y.Map<unknown>; all: Ordered[]; live: Ordered[] } | null {
   if (!view.read.page(page)) return null;
   const map = sharedMap(view.doc.getMap<Y.Map<unknown>>('pages').get(page)!.get('elements'));
   if (!map) return null;
@@ -24,7 +24,7 @@ function elementsOf(view: View, page: string): { map: Y.Map<unknown>; all: Order
 }
 
 /** What a page shows of its own elements, by id. */
-const shownOn = (view: View, page: string): Map<string, SlideElement> => {
+export const shownOn = (view: View, page: string): Map<string, SlideElement> => {
   const shown = view.read.page(page);
   return new Map((shown?.elements ?? []).filter((element) => element.from === shown!.type).map((element) => [element.id, element]));
 };

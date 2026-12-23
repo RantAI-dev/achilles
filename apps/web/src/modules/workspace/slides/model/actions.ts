@@ -2,6 +2,7 @@
 // or whose values are not of the document, writes nothing.
 import type * as Y from 'yjs';
 import type { Frame, LineEnd } from '../deck';
+import { planGroup, planOrder, planUngroup, type Order } from './arrangeActions';
 import { planAddImage, planAddLine, planAddShape, planAddText, planDuplicate, planFormat, planPlace, planRemove } from './boxActions';
 import type { Transition } from './keyValues';
 import {
@@ -15,6 +16,7 @@ import type { Plan } from './writer';
 export type Limited = 'slides' | 'pages' | 'elements' | 'pageElements' | 'cells' | 'images' | 'blocks' | 'bytes' | 'text' | 'table';
 export interface Refused { refused: Limited }
 
+export type { Order };
 export type Flip = 'h' | 'v' | 'hv' | null;
 export interface Placed { frame: Frame; rot: number; flip: Flip }
 export interface NewPicture { src: string; width: number; height: number }
@@ -53,6 +55,12 @@ export interface DeckActions {
   remove(page: string, ids: readonly string[]): Refused | undefined;
   place(page: string, changes: ReadonlyMap<string, Placed>): Refused | undefined;
   format(page: string, ids: readonly string[], change: BoxFormat): Refused | undefined;
+  /** Boxes moved together keep their order. A step goes past the next box that is shown. */
+  order(page: string, ids: readonly string[], how: Order): Refused | undefined;
+  /** Groups the boxes, with all that is grouped with them. */
+  group(page: string, ids: readonly string[]): string | null | Refused;
+  /** Ends the groups the boxes are in. */
+  ungroup(page: string, ids: readonly string[]): Refused | undefined;
 }
 
 /** What an action is planned on. */
@@ -77,5 +85,8 @@ export function createActions(submit: Submit): DeckActions {
     remove: (page, ids) => submit((view) => planRemove(view, page, ids), undefined),
     place: (page, changes) => submit((view) => planPlace(view, page, changes), undefined),
     format: (page, ids, change) => submit((view) => planFormat(view, page, ids, change), undefined),
+    order: (page, ids, how) => submit((view) => planOrder(view, page, ids, how), undefined),
+    group: (page, ids) => submit<string | null>((view) => planGroup(view, page, ids), null),
+    ungroup: (page, ids) => submit((view) => planUngroup(view, page, ids), undefined),
   };
 }
