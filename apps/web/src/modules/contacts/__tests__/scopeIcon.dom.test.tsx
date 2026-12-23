@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { envelope } from '../../../auth/__tests__/fakeServer';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { useContactsStore } from '../contactsStore';
 import { directoryRoutes, ENGINEERING_DEPARTMENT_ID, mountDirectory } from './directoryHarness';
 
@@ -54,6 +55,6 @@ describe('the icon in the Contacts header', () => {
   it('is only a picture for a member', async () => {
     mountDirectory({ capabilities: CAPS, role: 'member', departmentId: ENGINEERING_DEPARTMENT_ID });
     await screen.findByRole('heading', { name: 'Engineering' });
-    expect(screen.queryByRole('button', { name: LABEL })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: LABEL }));
   });
 });
