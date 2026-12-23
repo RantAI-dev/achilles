@@ -2,8 +2,9 @@
 import '@testing-library/react';
 import { beforeAll, describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
+import type { ParagraphData } from '../../model/__tests__/docOf';
 import { MAX_PARAGRAPHS, MAX_UNITS, storedUnits } from '../bodyLimits';
-import { allowed, benchOf, bodyIn, deckOf, end, fromOther, open, openDom, pasteText, select, stored, type, unchanged, snapshot, words } from './bench';
+import { allowed, benchOf, bodyIn, ctrl, deckOf, end, fromOther, open, openDom, pasteText, press, select, stored, type, unchanged, snapshot, words } from './bench';
 
 beforeAll(openDom);
 
@@ -107,5 +108,84 @@ describe('a change past a limit is refused whole', () => {
     select(editor, 0, 0, 1);
     editor.commands.deleteSelection();
     expect([refused, words(body)[0].length]).toEqual([[], MAX_UNITS + 1]);
+  });
+});
+
+describe('a change writes at most 500 places of one paragraph', () => {
+  /** Pieces of text that all look different from the ones beside them. */
+  const pieces = (count: number, marks: object = {}) =>
+    Array.from({ length: count }, (_, i) => ['ab', { size: { value: 1000 + (i % 2) * 100 }, ...marks }] as [string, Record<string, unknown>]);
+
+  test.each([
+    ['bold', (text) => text.commands.toggle('bold')],
+    ['colour', (text) => text.commands.setColor({ c: 'accent1' })],
+    ['clear formatting', (text) => text.commands.clearFormatting()],
+  ] as [string, (text: ReturnType<typeof refusing>) => void][])('%s: 500 pass, 501 are refused whole', (_name, change) => {
+    for (const [count, why] of [[500, []], [501, ['pieces']]] as const) {
+      const text = refusing(deckOf([{ content: pieces(count) }]));
+      const before = snapshot(text.doc);
+      text.editor.commands.selectAll();
+      change(text);
+      expect([count, text.refused, unchanged(text.doc, before)]).toEqual([count, [...why], count === 501]);
+    }
+  });
+
+  test.each([
+    ['300 in each of two paragraphs', [{ content: pieces(300) }, { content: pieces(300) }], []],
+    ['300 on each side of a break', [{ content: [...pieces(300), { el: 'hardBreak' }, ...pieces(300)] }], ['pieces']],
+    ['one of 501 is bold already', [{ content: [...pieces(500), ...pieces(1, { bold: {} })] }], []],
+  ] as [string, ParagraphData[], string[]][])('bold: %s', (_name, body, why) => {
+    const { editor, commands, refused } = refusing(deckOf(body));
+    editor.commands.selectAll();
+    commands.toggle('bold');
+    expect(refused).toEqual(why);
+  });
+
+  test('two quick commands are two steps to undo, by a button or by a key', () => {
+    const { editor, commands, refused, body, undo } = refusing(deckOf([{ content: pieces(400) }]));
+    editor.commands.selectAll();
+    const looks = () => { const { bold, italic } = stored(body)[0].runs[0][1] as Record<string, unknown>; return [!!bold, !!italic]; };
+    commands.toggle('bold');
+    ctrl(editor, 'i');
+    expect([refused, looks(), undo.undoStack.length]).toEqual([[], [true, true], 2]);
+    ctrl(editor, 'z');
+    expect(looks()).toEqual([true, false]);
+    ctrl(editor, 'z');
+    expect(looks()).toEqual([false, false]);
+  });
+
+  test('a paragraph that is in the text twice is counted where it changes', () => {
+    const { editor, commands, refused, body } = refusing(deckOf([{ content: ['a'] }, { content: ['b'.repeat(900)] }, { content: pieces(400) }]));
+    const { doc } = editor.state;
+    const at = doc.child(0).nodeSize + doc.child(1).nodeSize;
+    editor.view.dispatch(editor.state.tr.insert(at, doc.child(0)));
+    editor.commands.setTextSelection({ from: at + 1, to: editor.state.doc.content.size - 1 });
+    commands.toggle('bold');
+    expect([refused, stored(body).map(({ runs }) => !!(runs[0][1] as Record<string, unknown>).bold)]).toEqual([[], [false, false, true, true]]);
+  });
+
+  test('text is taken out, replaced and typed at one place, however many pieces it has', () => {
+    const { editor, refused, body } = refusing(deckOf([{ content: ['x', ...pieces(600), 'z'] }, { content: ['last'] }]));
+    select(editor, 0, 3);
+    type(editor, 'y');
+    select(editor, 0, 1, 1_202);
+    type(editor, '-');
+    expect([refused, words(body)]).toEqual([[], ['x-z', 'last']]);
+  });
+
+  test('pieces that move into a text that stands there are places too', () => {
+    const { editor, doc, refused, body } = refusing(deckOf([{ content: ['a'] }, { content: pieces(501) }, {}]));
+    const before = snapshot(doc);
+    select(editor, 1);
+    press(editor, 'Backspace');
+    expect([refused, unchanged(doc, before)]).toEqual([['pieces'], true]);
+    const all = copied(refusing(deckOf([{ content: pieces(501) }])));
+    select(editor, 2);
+    pasteText(editor, ...all);
+    expect([refused.length, stored(body)[2].runs.length]).toEqual([1, 501]);
+    select(editor, 2, 0, 1_002);
+    editor.commands.deleteSelection();
+    pasteText(editor, ...all);
+    expect([refused.length, words(body)[2]]).toEqual([2, '']);
   });
 });

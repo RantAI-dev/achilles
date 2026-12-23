@@ -10,13 +10,13 @@ import { fromBinding, OwnChanges } from '../../docs/editor/ownChanges';
 import { plainPasteProps } from '../../docs/editor/plainPaste';
 import type { BodyPlace } from '../model/deckModel';
 import { THEME_NAMES } from '../model/styleValues';
-import { bodyLimits } from './bodyLimits';
+import { bodyLimits, type Refusal } from './bodyLimits';
 import { cleanBodyAttrs } from './bodyRules';
 import { composedText } from './composing';
 import { elementAt } from './editing';
 import { backspace, enter, moveLevel, setAlign, setLineSpacing, setList, setNumbering, setStart, tab, type TextCommand } from './lists';
 import { lookKey, lookPlugin, type Look } from './look';
-import { clearFormatting, removeLink, setColor, setFont, setLink, setSize, toggle, typedMarks, linkEnd } from './marks';
+import { clearFormatting, removeLink, setColor, setFont, setLink, setSize, toggle, typedMarks, linkEnd, type Toggle } from './marks';
 import { ownPaste } from './paste';
 import { peersPlugin, showPeers, type TextPeer } from './peers';
 import { bodyExtensions } from './schema';
@@ -29,7 +29,8 @@ export type CaretJson = ReturnType<typeof cursorState>['cursor'];
 
 export interface TextEvents {
   onCaret?: (caret: CaretJson | null) => void;
-  onRefused?: (why: 'length') => void;
+  /** `length`: the text would be too long. `pieces`: the change writes too many places of one paragraph. */
+  onRefused?: (why: Refusal) => void;
   /** The body is gone, or may not be written any more. `text` is what this person had typed in, else `null`. */
   onLost?: (text: string | null) => void;
 }
@@ -85,6 +86,16 @@ function lookAt(model: TextModel, place: BodyPlace): Look | null {
   return { rules, number: page.number, fit: element && 'text' in element ? element.text.fit : 'none' };
 }
 
+/** A command that changes the text is a step of its own, however quickly the next one follows. */
+const ownStep =
+  (history: TextModel['history'], command: TextCommand): TextCommand =>
+  (state, dispatch) =>
+    command(state, dispatch && ((tr) => {
+      if (tr.docChanged) history.cut();
+      dispatch(tr);
+      if (tr.docChanged) history.cut();
+    }));
+
 const keys = (history: TextModel['history'], onEscape: () => void) =>
   Extension.create({
     name: 'slideTextKeys',
@@ -92,6 +103,7 @@ const keys = (history: TextModel['history'], onEscape: () => void) =>
     priority: 200,
     addKeyboardShortcuts() {
       const run = (command: TextCommand) => () => command(this.editor.state, this.editor.view.dispatch);
+      const format = (name: Toggle) => run(ownStep(history, toggle(name)));
       const step = (way: 'undo' | 'redo') => () => {
         if (this.editor.isEditable) history[way]();
         return true;
@@ -100,10 +112,10 @@ const keys = (history: TextModel['history'], onEscape: () => void) =>
         'Mod-z': step('undo'),
         'Shift-Mod-z': step('redo'),
         'Mod-y': step('redo'),
-        'Mod-b': run(toggle('bold')),
-        'Mod-i': run(toggle('italic')),
-        'Mod-u': run(toggle('underline')),
-        'Mod-Shift-x': run(toggle('strike')),
+        'Mod-b': format('bold'),
+        'Mod-i': format('italic'),
+        'Mod-u': format('underline'),
+        'Mod-Shift-x': format('strike'),
         Enter: run(enter),
         'Shift-Enter': run((state, dispatch) => {
           dispatch?.(state.tr.replaceSelectionWith(state.schema.nodes.hardBreak.create(), false).ensureMarks(typedMarks(state)).scrollIntoView());
@@ -152,7 +164,7 @@ export function openText(options: OpenTextOptions): OpenText {
       bound,
       textSteps(doc, place),
       OwnChanges,
-      bodyLimits(body, () => onRefused?.('length')),
+      bodyLimits(body, (why) => onRefused?.(why)),
       cleanDocument(cleanBodyAttrs),
       keys(model.history, () => onEscape?.()),
       shows,
@@ -235,7 +247,7 @@ export function openText(options: OpenTextOptions): OpenText {
       name,
       (...args: never[]) => {
         if (over || !editor.isEditable) return false;
-        return (make as (...given: never[]) => TextCommand)(...args)(editor.state, editor.view.dispatch);
+        return ownStep(model.history, (make as (...given: never[]) => TextCommand)(...args))(editor.state, editor.view.dispatch);
       },
     ]),
   ) as unknown as TextCommands;

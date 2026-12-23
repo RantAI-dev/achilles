@@ -1,5 +1,6 @@
 // Text from an input method, beside changes of others in the same line.
 import { Plugin, TextSelection } from '@tiptap/pm/state';
+import { sameEnds } from './places';
 
 /**
  * While a text is composed its line is one text node, whatever marks others put on parts of it. The
@@ -14,11 +15,7 @@ export const composedText = () =>
         const { state } = view;
         const before = state.doc.textBetween(from, to);
         if (before.length !== to - from) return false;
-        const most = Math.min(before.length, text.length);
-        let start = 0;
-        while (start < most && before[start] === text[start]) start += 1;
-        let end = 0;
-        while (end < most - start && before.at(-1 - end) === text.at(-1 - end)) end += 1;
+        const [start, end] = sameEnds(before, text);
         if (start + end === 0) return false;
         const { selection } = made();
         const tr = state.tr.insertText(text.slice(start, text.length - end), from + start, to - end);
