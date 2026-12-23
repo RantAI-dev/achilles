@@ -370,6 +370,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-sheets"
+version = "0.1.0"
+dependencies = [
+ "achilles-core",
+ "achilles-crdt",
+ "achilles-sheet-codec",
+ "achilles-sheets",
+ "uuid",
+ "yrs",
+]
+
+[[package]]
 name = "achilles-workspace"
 version = "0.1.0"
 dependencies = [

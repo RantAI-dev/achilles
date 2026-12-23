@@ -1,0 +1,25 @@
+[package]
+name = "achilles-sheets"
+description = "Sheets handler for the document sync socket: the yrs side of the sheet schema, its limits and its projection."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Step and recount counters and small block limits, for the cost and limit tests.
+test-support = []
+
+[dependencies]
+achilles-core.workspace = true
+achilles-crdt.workspace = true
+achilles-sheet-codec.workspace = true
+uuid.workspace = true
+yrs.workspace = true
+
+[dev-dependencies]
+achilles-sheets = { path = ".", features = ["test-support"] }
+
+[lints]
+workspace = true
