@@ -17,6 +17,18 @@ export interface TextRules {
   run(attrs: Readonly<Record<string, unknown>>, marks: Readonly<Record<string, unknown>>): RunStyle;
 }
 
+/** Undo and redo of this person's own steps. */
+export interface DeckHistory {
+  undo(): boolean;
+  redo(): boolean;
+  /** May be true with nothing left of any step; `undo()` then returns false. */
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  /** Ends the current step, so that what follows is its own. */
+  cut(): void;
+  subscribe(run: () => void): () => void;
+}
+
 /** The reading half of the model. */
 export interface DeckReading {
   readonly size: readonly [number, number];
