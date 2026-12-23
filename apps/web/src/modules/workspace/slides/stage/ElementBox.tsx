@@ -1,9 +1,11 @@
 import { memo } from 'react';
 import type { SlideElement } from '../deck';
+import { ImageView } from './ImageView';
 import { boxLabel } from './labels';
-import { sameSources, type PictureSource } from './pictures';
+import { picturesOf, sameSources, type PictureSource, type SourceOf } from './pictures';
 import type { LiveLinks } from './RunLink';
 import { ShapeView } from './ShapeView';
+import type { Written } from './TextBody';
 import { degrees, px, round } from './units';
 
 interface Props {
@@ -15,10 +17,11 @@ interface Props {
   sources: readonly PictureSource[];
 }
 
-function content(element: SlideElement, w: number, h: number, number: number | null, live: LiveLinks) {
+function content(element: SlideElement, w: number, h: number, sourceOf: SourceOf, written: Written) {
   if (element.kind === 'text' || element.kind === 'shape') {
-    return <ShapeView element={element} w={w} h={h} number={number} live={live} />;
+    return <ShapeView element={element} w={w} h={h} sourceOf={sourceOf} {...written} />;
   }
+  if (element.kind === 'image') return <ImageView element={element} w={w} h={h} sourceOf={sourceOf} live={written.live} />;
   return null;
 }
 
@@ -30,7 +33,9 @@ function role(element: SlideElement, live: LiveLinks): 'img' | 'group' | undefin
   return 'text' in element && !element.text.empty ? 'group' : 'img';
 }
 
-function Box({ element, number, live }: Props) {
+function Box({ element, sources, number, live }: Props) {
+  const pictures = picturesOf(element);
+  const sourceOf: SourceOf = (picture) => (picture ? (sources[pictures.indexOf(picture)] ?? 'loading') : 'failed');
   const [x, y, w, h] = element.frame.map((value) => round(px(value)));
   const named = role(element, live);
   return (
@@ -47,7 +52,7 @@ function Box({ element, number, live }: Props) {
         transform: element.rot ? `rotate(${round(degrees(element.rot))}deg)` : undefined,
       }}
     >
-      {content(element, w, h, number, live)}
+      {content(element, w, h, sourceOf, { number, live })}
     </div>
   );
 }

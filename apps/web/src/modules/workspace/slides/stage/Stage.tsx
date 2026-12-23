@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { Page } from '../deck';
+import { Background } from './Background';
 import { ElementBox } from './ElementBox';
 import { pageLabel } from './labels';
 import { picturesOf, type ImageUrl } from './pictures';
@@ -58,6 +59,7 @@ export function Stage({ page, scale, imageUrl, layer, peersLayer, overflow, link
           direction: 'ltr',
         }}
       >
+        <Background fill={page.background} w={w} h={h} source={page.background.type === 'image' && page.background.image ? imageUrl(page.background.image) : 'failed'} />
         {page.elements.map((element) => (
           <ElementBox
             key={element.id}

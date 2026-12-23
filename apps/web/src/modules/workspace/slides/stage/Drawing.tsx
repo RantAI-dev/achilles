@@ -1,5 +1,7 @@
 import type { CSSProperties } from 'react';
 import type { Fill, Stroke } from '../deck';
+import { paint, useSvgId } from './paint';
+import type { SourceOf } from './pictures';
 import { px, ratio, round } from './units';
 
 /** Dash and gap lengths in line widths. */
@@ -16,11 +18,6 @@ export function strokeProps(stroke: Stroke) {
     vectorEffect: width ? undefined : ('non-scaling-stroke' as const),
     strokeDasharray: stroke.dash === 'solid' ? undefined : DASHES[stroke.dash].map((n) => round(n * unit)).join(' '),
   };
-}
-
-function fillProps(fill: Fill) {
-  if (fill.type !== 'solid') return { fill: 'none' };
-  return { fill: fill.color.hex, fillOpacity: fill.color.alpha < 100_000 ? ratio(fill.color.alpha) : undefined };
 }
 
 /** A box's drawing is mirrored about the middle of the box; its text is not. */
@@ -43,10 +40,22 @@ export function Canvas({ w, h, style, children }: { w: number; h: number; style?
   );
 }
 
-export function Drawing(props: { d: string; fill: Fill; stroke: Stroke; w: number; h: number; style?: CSSProperties }) {
+interface DrawingProps {
+  d: string;
+  fill: Fill;
+  stroke: Stroke;
+  w: number;
+  h: number;
+  sourceOf: SourceOf;
+  style?: CSSProperties;
+}
+
+export function Drawing({ d, fill, stroke, w, h, sourceOf, style }: DrawingProps) {
+  const { defs, props } = paint(fill, useSvgId(), w, h, sourceOf);
   return (
-    <Canvas w={props.w} h={props.h} style={props.style}>
-      <path d={props.d} {...fillProps(props.fill)} {...strokeProps(props.stroke)} />
+    <Canvas w={w} h={h} style={style}>
+      {defs && <defs>{defs}</defs>}
+      <path d={d} {...props} {...strokeProps(stroke)} />
     </Canvas>
   );
 }
