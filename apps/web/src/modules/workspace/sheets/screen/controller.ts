@@ -52,6 +52,8 @@ export class Controller {
   /** What the screen should do once it has rendered. */
   after: { reveal?: boolean; focusGrid?: boolean } = {};
   private readonly selections = new Map<string, IdSelection>();
+  /** How often the document changed, for what is worked out from its cells. */
+  changes = 0;
   private shown: GridSelection | null = null;
   private noticeCount = 0;
   private off: (() => void)[] = [];
@@ -132,8 +134,7 @@ export class Controller {
 
   /** A click on a tab. A formula that is being pointed at stays open across it. */
   choose(sheetId: string): void {
-    if (!this.editing.keepsAcrossSheets()) this.editing.commitAndMove('stay');
-    this.open(sheetId);
+    if (this.editing.keepsAcrossSheets() || this.editing.commitAndMove('stay')) this.open(sheetId);
   }
 
   open(sheetId: string): void {
@@ -205,6 +206,7 @@ export class Controller {
   private follow(changes: RawChange[], origin: 'mine' | 'other'): void {
     const before = this.tabs;
     if (!this.workbook) return;
+    this.changes += 1;
     this.tabs = this.workbook.model.sheets();
     this.editing.documentChanged();
     if (!this.tabs.some((tab) => tab.id === this.sheetId)) this.leave(before, origin);
