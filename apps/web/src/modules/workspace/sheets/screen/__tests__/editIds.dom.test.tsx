@@ -1,6 +1,7 @@
-import { act } from '@testing-library/react';
+import { act, fireEvent } from '@testing-library/react';
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { expectAbsent } from '../../../../../test/expectAbsent';
+import type { SheetModel } from '../../model/types';
 import { mount, person, room, useGridSize } from './support/mount';
 
 useGridSize(beforeAll, afterAll);
@@ -49,7 +50,6 @@ describe('an edit and other people', () => {
     const { sheet, bearActs } = await two();
     sheet.click(1, 3);
     sheet.type('=A2+');
-    const { fireEvent } = await import('@testing-library/react');
     fireEvent.compositionStart(sheet.input());
     sheet.type('=A2+"に');
     await bearActs((model) => model.actions.insertRows('s1', 1, 1));
@@ -95,5 +95,94 @@ describe('an edit and other people', () => {
 
     act(() => sheet.getByRole('button', { name: 'Dismiss' }).click());
     expectAbsent(sheet.queryByRole('button', { name: 'Copy text' }));
+  });
+});
+
+// What is composed must never land in another cell than the one the composition began in.
+describe('a composition and a change of what is shown', () => {
+  const contents = (sheet: Awaited<ReturnType<typeof two>>['sheet']) =>
+    sheet.serverModel((model) =>
+      model.raw.order.flatMap((id) => [...model.raw.sheets.get(id)!.cells.values()].map((value) => [model.raw.sheets.get(id)!.name, value])),
+    );
+  const selected = (sheet: Awaited<ReturnType<typeof two>>['sheet']) => sheet.getByRole('tab', { selected: true }).textContent;
+
+  async function composing() {
+    const given = await two((model) => {
+      model.actions.addSheet('Second');
+      model.actions.addSheet('Third');
+    });
+    given.sheet.click(2, 2);
+    given.sheet.type('に');
+    fireEvent.compositionStart(given.sheet.input());
+    given.sheet.type('にほん');
+    return given;
+  }
+
+  /** A formula that is pointing at another sheet, with a composition open in the formula bar. */
+  async function composingAway() {
+    const given = await two((model) => {
+      model.actions.addSheet('Second');
+      model.actions.addSheet('Third');
+    });
+    given.sheet.click(2, 2);
+    given.sheet.type('=');
+    fireEvent.click(given.sheet.getByRole('tab', { name: 'Second' }));
+    fireEvent.focus(given.sheet.bar());
+    fireEvent.compositionStart(given.sheet.bar());
+    fireEvent.change(given.sheet.bar(), { target: { value: '=(に' } });
+    expect(selected(given.sheet)).toBe('Second');
+    return given;
+  }
+
+  it('stays on its cell when a row is inserted above', async () => {
+    const { sheet, bearActs } = await composing();
+    await bearActs((model) => model.actions.insertRows('s1', 1, 1));
+    expect(sheet.nameBox().value).toBe('B3');
+    fireEvent.compositionEnd(sheet.input());
+    await sheet.settle();
+    sheet.key('Enter');
+    await sheet.settle();
+    expect(contents(sheet)).toEqual([['Sheet1', 'にほん']]);
+    expect(sheet.stored(3, 2)).toBe('にほん');
+  });
+
+  it.each([
+    ['row', (model: SheetModel) => void model.actions.deleteRows('s1', 2, 2)],
+    ['sheet', (model: SheetModel) => void model.actions.deleteSheet('s1')],
+  ] as const)('ends the edit when its %s is deleted', async (_what, write) => {
+    const { sheet, bearActs } = await composing();
+    await bearActs(write);
+    expect(sheet.getByRole('region', { name: 'Notices' }).textContent).toContain('にほん');
+    fireEvent.compositionEnd(sheet.input());
+    await sheet.settle();
+    expect(contents(sheet)).toEqual([]);
+  });
+
+  it('writes it in its own cell before another tab is shown', async () => {
+    const { sheet } = await composing();
+    fireEvent.click(sheet.getByRole('tab', { name: 'Second' }));
+    await sheet.settle();
+    expect(selected(sheet)).toBe('Second');
+    expect(contents(sheet)).toEqual([['Sheet1', 'にほん']]);
+  });
+
+  it('keeps the shown sheet while a composed formula cannot be written', async () => {
+    const { sheet } = await composingAway();
+    fireEvent.click(sheet.getByRole('tab', { name: 'Third' }));
+    await sheet.settle();
+    expect(selected(sheet)).toBe('Second');
+    expect(sheet.bar().value).toBe('=(に');
+    expect(contents(sheet)).toEqual([]);
+  });
+
+  it('ends the edit before another sheet takes the place of a shown one that is deleted', async () => {
+    const { sheet, bearActs } = await composingAway();
+    await bearActs((model) => model.actions.deleteSheet(model.raw.order[1]));
+    expect(selected(sheet)).not.toBe('Second');
+    expect(sheet.getByRole('region', { name: 'Notices' }).textContent).toContain('=(に');
+    fireEvent.compositionEnd(sheet.bar());
+    await sheet.settle();
+    expect(contents(sheet)).toEqual([]);
+    expect(sheet.bar().value).toBe('');
   });
 });
