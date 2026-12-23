@@ -70,8 +70,8 @@ function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, cl
     <div
       ref={root}
       className="flex h-full min-h-0 w-full flex-col bg-background text-foreground"
-      onCompositionStart={() => (controller.editing.composing = true)}
-      onCompositionEnd={() => controller.editing.compositionEnd()}
+      onCompositionStart={(event) => holdsEdit(event.target) && (controller.editing.composing = true)}
+      onCompositionEnd={(event) => holdsEdit(event.target) && controller.editing.compositionEnd()}
       onKeyUp={(event) => noteCaret(controller, event)}
       onMouseUp={(event) => noteCaret(controller, event)}
       onKeyDownCapture={(event) => {
@@ -107,6 +107,9 @@ function Editor({ controller, clipboard }: { controller: Controller; clipboard: 
     </>
   );
 }
+
+/** The cell editor and the formula bar, the only fields with several lines; a name typed elsewhere is not the edit. */
+const holdsEdit = (target: EventTarget): boolean => target instanceof HTMLTextAreaElement;
 
 /** The caret also moves without the text changing. */
 function noteCaret(controller: Controller, event: SyntheticEvent): void {
