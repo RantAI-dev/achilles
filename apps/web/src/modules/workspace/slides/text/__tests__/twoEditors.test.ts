@@ -7,6 +7,7 @@ import { seeded } from '../../model/__tests__/random';
 import type { ParagraphData } from '../../model/__tests__/docOf';
 import { MAX_UNITS, storedUnits } from '../bodyLimits';
 import type { OpenText } from '../openText';
+import { TEXT_ORIGIN } from '../textSteps';
 import { allowed, benchOf, bodyIn, ctrl, deckOf, open, openDom, press, select, snapshot, stored, type, unchanged, type Bench } from './bench';
 
 beforeAll(openDom);
@@ -86,6 +87,43 @@ describe('two people in one body', () => {
       send(b, a);
     }
     expect([a.waiting.length, b.waiting.length]).toEqual([0, 0]);
+    expect(stored(bodyIn(a.bench.doc))).toEqual(stored(bodyIn(b.bench.doc)));
+    expect(a.text.editor.getJSON()).toEqual(b.text.editor.getJSON());
+    expect(a.text.editor.getJSON()).toEqual(open(benchOf(a.bench.doc)).editor.getJSON());
+  });
+
+  test.each([1, 2, 3, 4, 5, 6])('read the same when both format many pieces, clear marks and undo (%i)', (seed) => {
+    const random = seeded(seed);
+    const below = (count: number) => Number(random() % BigInt(count));
+    const [a, b] = people([{ content: Array.from({ length: 30 }, (_, i) => ['ab', i % 2 ? { bold: {} } : {}]) }]);
+    let cleared = 0;
+    for (const { bench } of [a, b]) {
+      bench.doc.on('update', (update: Uint8Array, origin: unknown) => {
+        if (origin === TEXT_ORIGIN && Y.decodeUpdate(update).structs.length === 0) cleared += 1;
+      });
+    }
+    for (let round = 0; round < 30; round += 1) {
+      const [who, other] = below(2) ? [a, b] : [b, a];
+      const { editor, commands } = who.text;
+      const from = below(30);
+      select(editor, 0, from, from + 1 + below(30));
+      const does = [
+        () => void commands.toggle((['bold', 'italic', 'underline'] as const)[below(3)]),
+        () => void commands.setSize(1000 + 100 * below(3)),
+        () => void commands.clearFormatting(),
+        () => type(editor, 'x'),
+        () => void ctrl(editor, 'z'),
+        () => void ctrl(editor, 'z', true),
+      ];
+      does[[0, 0, 0, 1, 1, 2, 3, 4, 4, 5][below(10)]]();
+      if (below(3) === 0) send(who, other, 1 + below(3));
+      if (below(5) === 0) send(other, who);
+    }
+    for (let turn = 0; turn < 10 && a.waiting.length + b.waiting.length > 0; turn += 1) {
+      send(a, b);
+      send(b, a);
+    }
+    expect([cleared > 0, a.waiting.length, b.waiting.length]).toEqual([true, 0, 0]);
     expect(stored(bodyIn(a.bench.doc))).toEqual(stored(bodyIn(b.bench.doc)));
     expect(a.text.editor.getJSON()).toEqual(b.text.editor.getJSON());
     expect(a.text.editor.getJSON()).toEqual(open(benchOf(a.bench.doc)).editor.getJSON());
