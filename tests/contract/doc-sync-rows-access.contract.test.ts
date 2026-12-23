@@ -3,8 +3,31 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 
 import * as Y from "../../apps/web/node_modules/yjs";
-import { appendParagraph, docOfState, editOf, type GrantRole, TAG, xmlOf } from "./crdt-fixtures.ts";
-import { enter, forEveryDoor, refused, type SyncDoc, type SyncDoor, tags, write } from "./doc-sync-doors.ts";
+import {
+  appendParagraph,
+  decodeAck,
+  decodeSync,
+  docOfState,
+  editOf,
+  fromUtf8,
+  type GrantRole,
+  nextAwareness,
+  TAG,
+  xmlOf,
+} from "./crdt-fixtures.ts";
+import {
+  authed,
+  COMMENTS,
+  EMPTY_UPDATE,
+  enter,
+  forEveryDoor,
+  refused,
+  signedIn,
+  type SyncDoc,
+  type SyncDoor,
+  tags,
+  write,
+} from "./doc-sync-doors.ts";
 
 setDefaultTimeout(30_000);
 
@@ -44,13 +67,18 @@ forEveryDoor(({ door: open }) => {
     });
   }
 
-  test("a commenter lowered to viewer stays connected", async () => {
+  test("a commenter lowered to viewer stays connected, is shown as a viewer and gets no comment hint", async () => {
     const door = open();
     const doc = await door.doc();
     const writer = await enter(door, doc.owner, doc);
     const member = await joinAs(door, doc, "commenter");
     await door.setRole(member.who, doc, "viewer");
     await afterARecheck(door, doc);
+    member.socket.awareness({ cursor: "title" });
+    expect(await nextAwareness(writer.socket)).toMatchObject({ userId: member.who.userId, role: "viewer" });
+    const thread = await door.thread(doc);
+    const hint = await writer.socket.next(COMMENTS);
+    expect(JSON.parse(fromUtf8(hint.body))).toEqual({ threadId: thread.id, change: "created" });
     await write(writer, "Still readable");
     await member.socket.next(TAG.UPDATE);
     expect(tags(member.socket)).toEqual([TAG.SYNC, TAG.UPDATE]);
@@ -110,17 +138,79 @@ forEveryDoor(({ door: open }) => {
     expect(xmlOf(fresh.doc)).toBe("<paragraph>The agreed plan</paragraph>");
   });
 
-  test("a change of the old generation sent after a restore is not stored", async () => {
+  test("a change that names the old generation after a restore is refused as a conflict and not stored", async () => {
     const door = open();
     const doc = await door.doc();
     const author = await enter(door, doc.owner, doc);
     await write(author, "The agreed plan");
     const restore = await door.checkpoint(doc);
     await restore();
-    author.socket.update(author.generation, editOf(author.doc, () => appendParagraph(author.doc, "Too late")));
-    await refused(author.socket, 4409, "conflict");
-    expect(xmlOf(docOfState((await door.state(doc)).update))).not.toContain("Too late");
+    const fresh = await enter(door, doc.owner, doc);
+    expect(fresh.generation).toBeGreaterThan(author.generation);
+    fresh.socket.update(author.generation, editOf(fresh.doc, () => appendParagraph(fresh.doc, "Too late")));
+    await refused(fresh.socket, 4409, "conflict");
+    expect(tags(fresh.socket)).toEqual([TAG.SYNC, TAG.ERROR]);
+    expect(xmlOf(docOfState((await door.state(doc)).update))).toBe("<paragraph>The agreed plan</paragraph>");
   });
+
+  test("after a restore an empty change is acknowledged with sequence 0, and the first change with 1", async () => {
+    const door = open();
+    const doc = await door.doc();
+    const author = await enter(door, doc.owner, doc);
+    await write(author, "The agreed plan");
+    const restore = await door.checkpoint(doc);
+    await write(author, "A change to take back");
+    await restore();
+    const fresh = await enter(door, doc.owner, doc);
+    fresh.socket.update(fresh.generation, EMPTY_UPDATE);
+    expect(decodeAck((await fresh.socket.next(TAG.ACK)).body)).toEqual({ generation: fresh.generation, seq: 0 });
+    expect((await write(fresh, "A new start")).seq).toBe(1);
+  });
+
+  test("a socket that signed in and sent no HELLO stays open through a restore", async () => {
+    const door = open();
+    const doc = await door.doc();
+    const member = await enter(door, doc.owner, doc);
+    await write(member, "The agreed plan");
+    const restore = await door.checkpoint(doc);
+    const waiting = await authed(door, doc.owner, doc);
+    await signedIn(door, doc);
+    await restore();
+    await refused(member.socket, 4409, "conflict");
+    const { generation } = await door.state(doc);
+    expect(generation).toBeGreaterThan(member.generation);
+    waiting.hello(generation, Y.encodeStateVector(new Y.Doc()));
+    expect(decodeSync((await waiting.next(TAG.SYNC)).body).generation).toBe(generation);
+    expect(tags(waiting)).toEqual([TAG.SYNC]);
+  });
+
+  test("an editor lowered to viewer between sign-in and HELLO joins as a viewer", async () => {
+    const door = open();
+    const doc = await door.doc();
+    const who = await door.member(doc, "editor");
+    const waiting = await authed(door, who, doc);
+    await signedIn(door, doc);
+    await door.setRole(who, doc, "viewer");
+    await afterARecheck(door, doc);
+    waiting.hello((await door.state(doc)).generation, Y.encodeStateVector(new Y.Doc()));
+    expect(decodeSync((await waiting.next(TAG.SYNC)).body).role).toBe("viewer");
+    expect(tags(waiting)).toEqual([TAG.SYNC]);
+  });
+
+  for (const becomes of [null, "viewer"] as const) {
+    test(`an editor with a presence whose role becomes ${becomes ?? "nothing"} leaves as the editor they were`, async () => {
+      const door = open();
+      const doc = await door.doc();
+      const peer = await enter(door, doc.owner, doc);
+      const member = await joinAs(door, doc, "editor");
+      member.socket.awareness({ cursor: "title" });
+      const seen = await nextAwareness(peer.socket);
+      await door.setRole(member.who, doc, becomes);
+      await refused(member.socket, 4403, "permission_denied");
+      expect(await nextAwareness(peer.socket)).toEqual({ ...seen, role: "editor", state: null });
+      expect(tags(peer.socket)).toEqual([TAG.SYNC, TAG.AWARENESS, TAG.AWARENESS]);
+    });
+  }
 
   // Item 28.
   test("ending a session closes its document sockets as unauthenticated, and nobody else's", async () => {

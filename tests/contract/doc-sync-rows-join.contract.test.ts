@@ -21,10 +21,13 @@ import {
   xmlOf,
 } from "./crdt-fixtures.ts";
 import {
+  authed,
   enter,
   forEveryDoor,
   gatewaySockets,
+  plainClose,
   refused,
+  signedIn,
   type SyncDoc,
   type SyncDoor,
   tags,
@@ -33,14 +36,6 @@ import {
 } from "./doc-sync-doors.ts";
 
 setDefaultTimeout(30_000);
-
-/** Opens a socket and sends the auth frame with a fresh ticket of `who`. */
-async function authed(door: SyncDoor, who: Who, doc: SyncDoc): Promise<DocSocket> {
-  const ticket = await door.ticket(who, doc);
-  const socket = await door.open(doc);
-  socket.auth(ticket);
-  return socket;
-}
 
 /** Joins as soon as a place is free: a server frees it a moment after the client sees its close. */
 async function enterWhenFree(door: SyncDoor, who: Who, doc: SyncDoc): Promise<DocSocket> {
@@ -65,7 +60,6 @@ forEveryDoor(({ door: open, target, unless }) => {
     const first: [string, () => Promise<Uint8Array<ArrayBuffer> | string>][] = [
       ["the auth message as binary", async () => concat(utf8(await message()))],
       ["text that is no JSON", async () => "let me in"],
-      ["another type", async () => JSON.stringify({ type: "join", ticket: await door.ticket(reader, doc) })],
       ["no ticket", async () => JSON.stringify({ type: "auth" })],
       ["a ticket nobody issued", async () => JSON.stringify({ type: "auth", ticket: "borrowed-from-a-friend" })],
     ];
@@ -75,6 +69,37 @@ forEveryDoor(({ door: open, target, unless }) => {
       await refused(socket, 4401, "unauthenticated");
       expect([name, tags(socket)]).toEqual([name, [TAG.ERROR]]);
     }
+  });
+
+  test("a first text of another type is refused as unauthenticated, and its ticket still signs in", async () => {
+    const door = open();
+    const doc = await door.doc();
+    const ticket = await door.ticket(doc.owner, doc);
+    const other = await door.open(doc);
+    other.send(JSON.stringify({ type: "join", ticket }));
+    await refused(other, 4401, "unauthenticated");
+    expect(tags(other)).toEqual([TAG.ERROR]);
+    const again = await door.open(doc);
+    again.auth(ticket);
+    again.hello((await door.state(doc)).generation, Y.encodeStateVector(new Y.Doc()));
+    await again.next(TAG.SYNC);
+    expect(tags(again)).toEqual([TAG.SYNC]);
+  });
+
+  test("a sign-in text over 4,096 bytes is closed 1009 with no ERROR frame, and one of 4,096 signs in", async () => {
+    const door = open();
+    const doc = await door.doc();
+    const ticket = await door.ticket(doc.owner, doc);
+    const frame = (note: string) => JSON.stringify({ type: "auth", ticket, note });
+    const sized = (bytes: number) => frame("a".repeat(bytes - frame("").length));
+    const long = await door.open(doc);
+    long.send(sized(4097));
+    await plainClose(long, 1009);
+    const full = await door.open(doc);
+    full.send(sized(4096));
+    full.hello((await door.state(doc)).generation, Y.encodeStateVector(new Y.Doc()));
+    await full.next(TAG.SYNC);
+    expect(tags(full)).toEqual([TAG.SYNC]);
   });
 
   // Item 6.
@@ -105,6 +130,22 @@ forEveryDoor(({ door: open, target, unless }) => {
       const extra = await authed(door, doc.owner, other);
       await refused(extra, 4429, "rate_limited");
     });
+  });
+
+  test("a person whose places are full and who lost the document is refused for the places", async () => {
+    const door = open();
+    const doc = await door.doc();
+    const busy = await door.member(doc, "editor");
+    const ticket = await door.ticket(busy, doc);
+    // Losing a document closes its sockets, so the places are taken on one of their own. The fake's
+    // switch belongs to one room.
+    const kept = door.kind === "fake" ? doc : await door.another({ ...doc, owner: busy });
+    await door.fillPlaces(busy, kept);
+    await door.setRole(busy, doc, null);
+    const socket = await door.open(doc);
+    socket.auth(ticket);
+    await refused(socket, 4429, "rate_limited");
+    expect(tags(socket)).toEqual([TAG.ERROR]);
   });
 
   // Item 7.
@@ -160,11 +201,21 @@ forEveryDoor(({ door: open, target, unless }) => {
     await door.strikeOut(clumsy, doc);
     const socket = await authed(door, clumsy, doc);
     // A round trip of its own, so a close that came straight after auth would be here by now.
-    if (door.kind === "fake") await new Promise((resolve) => setImmediate(resolve));
-    else (await enter(door, doc.owner, doc)).socket.close();
+    await signedIn(door, doc);
     expect(socket.history).toEqual([]);
     expect(socket.ws.readyState).toBe(WebSocket.OPEN);
     socket.hello((await door.state(doc)).generation, Y.encodeStateVector(new Y.Doc()));
+    await refused(socket, 4429, "rate_limited");
+    expect(tags(socket)).toEqual([TAG.ERROR]);
+  });
+
+  test("a person who is rate limited on a document is refused as that also for another generation", async () => {
+    const door = open();
+    const doc = await door.doc();
+    const clumsy = await door.member(doc, "editor");
+    await door.strikeOut(clumsy, doc);
+    const socket = await authed(door, clumsy, doc);
+    socket.hello((await door.state(doc)).generation + 1, Y.encodeStateVector(new Y.Doc()));
     await refused(socket, 4429, "rate_limited");
     expect(tags(socket)).toEqual([TAG.ERROR]);
   });

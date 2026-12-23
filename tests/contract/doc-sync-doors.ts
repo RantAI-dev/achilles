@@ -2,7 +2,7 @@
 // tests run against. The rows (doc-sync-rows-*.contract.test.ts) put one set of assertions to all
 // three, so the fake is proved and not only read. The server and the demo are one code path through
 // the API; the fake is `FakeRoom` behind a WebSocket-like class, so `DocSocket` drives all three.
-import { describe, expect } from "bun:test";
+import { afterEach, describe, expect } from "bun:test";
 
 import * as Y from "../../apps/web/node_modules/yjs";
 import { FakeRoom, type RoomConnection } from "../../apps/web/src/lib/docSync/__tests__/support/fakeRoom.ts";
@@ -17,6 +17,7 @@ import {
   docTicket,
   editOf,
   fetchState,
+  FIXTURE_DISPLAY_NAME,
   fromUtf8,
   type GrantRole,
   grantWithId,
@@ -29,8 +30,8 @@ import { nameLive, restore } from "./crdt-versions-fixtures.ts";
 import { createThread, deleteComment, setResolved, type Thread } from "./doc-comments-fixtures.ts";
 import { WEB_ORIGIN } from "./fixtures.ts";
 import { type ContractTarget, describeContract, type OpenSocket } from "./harness.ts";
-import { api, json, type Person, person } from "./org-fixtures.ts";
-import { openWith, type Socket, ticketFor } from "./ws-fixtures.ts";
+import { json, type Person, person } from "./org-fixtures.ts";
+import { logout, openWith, type Socket, ticketFor } from "./ws-fixtures.ts";
 
 export const COMMENTS = 0x07;
 /** The server's `max_document_sockets_per_user`. */
@@ -89,6 +90,11 @@ export const FAKE_LEAVES_OUT = {
   placeCount: "the fake does not count sockets per person; its switch refuses everyone",
   strikeCount: "the fake does not count strikes per person and document; its switch refuses everyone",
   gatewaySockets: "the fake has no /v1/ws",
+  clientIds:
+    "the fake binds no client id to its first writer; the server does (doc-sync-rows-live, 'a client id belongs to " +
+    "the person who first wrote with it')",
+  presenceThrottle: "the fake passes every presence on at once; the server sends at most one change per 100 ms",
+  operationalLimits: "the fake has no rate budget, idle time, room or memory cap, or document size limit",
 } as const;
 
 export type LeftOut = keyof typeof FAKE_LEAVES_OUT;
@@ -111,7 +117,14 @@ export const DOC_SYNC = "crdt-doc-sync";
 /** Registers `suite` for the server, the demo and the fake room. */
 export function forEveryDoor(suite: (doors: Doors) => void): void {
   describeContract(DOC_SYNC, (target) => {
-    suite({ door: () => apiDoor(target()), target, unless: (_, register) => register() });
+    const places: DocSocket[] = [];
+    afterEach(async () => {
+      for (const socket of places.splice(0)) {
+        socket.close();
+        await socket.closedWithin();
+      }
+    });
+    suite({ door: () => apiDoor(target(), places), target, unless: (_, register) => register() });
   });
   describe(`${DOC_SYNC} (fake room)`, () => {
     const rooms = new Map<string, FakeRoom>();
@@ -132,7 +145,7 @@ interface ApiWho extends Who {
   grants: Map<string, string>;
 }
 
-const apiWho = (person: Person, name = "Contract User"): ApiWho => ({ userId: person.userId, name, person, grants: new Map() });
+const apiWho = (person: Person): ApiWho => ({ userId: person.userId, name: FIXTURE_DISPLAY_NAME, person, grants: new Map() });
 const personOf = (who: Who): Person => (who as ApiWho).person;
 
 async function openSocket(path: string, open: OpenSocket): Promise<DocSocket> {
@@ -141,7 +154,8 @@ async function openSocket(path: string, open: OpenSocket): Promise<DocSocket> {
   return socket;
 }
 
-export function apiDoor(target: ContractTarget): SyncDoor {
+/** `places` collects the sockets that `fillPlaces` leaves open, for the caller to close. */
+export function apiDoor(target: ContractTarget, places: DocSocket[]): SyncDoor {
   const door: SyncDoor = {
     kind: target.name,
     async doc() {
@@ -189,13 +203,14 @@ export function apiDoor(target: ContractTarget): SyncDoor {
         },
       };
     },
-    async endSession(who) {
-      const res = await api(target, "POST", "/v1/auth/logout", { cookie: personOf(who).cookie });
-      expect(res.status).toBe(204);
-    },
+    endSession: (who) => logout(target, personOf(who)),
     async fillPlaces(who, doc) {
       const open: Joined[] = [];
-      for (let place = 0; place < PLACES; place += 1) open.push(await enter(door, who, doc));
+      for (let place = 0; place < PLACES; place += 1) {
+        const joined = await enter(door, who, doc);
+        open.push(joined);
+        places.push(joined.socket);
+      }
       return async () => {
         const first = open.shift();
         if (!first) throw new Error("no place left to free");
@@ -407,3 +422,20 @@ export async function plainClose(socket: DocSocket, code: number): Promise<void>
 }
 
 export const tags = (socket: DocSocket): number[] => socket.history.map((frame) => frame.tag);
+
+/** Opens a socket and sends the auth frame with a fresh ticket of `who`. */
+export async function authed(door: SyncDoor, who: Who, doc: SyncDoc): Promise<DocSocket> {
+  const ticket = await door.ticket(who, doc);
+  const socket = await door.open(doc);
+  socket.auth(ticket);
+  return socket;
+}
+
+/** Waits until a sign-in sent just before has been handled: it has no answer of its own. */
+export async function signedIn(door: SyncDoor, doc: SyncDoc): Promise<void> {
+  if (door.kind === "fake") await new Promise((resolve) => setImmediate(resolve));
+  else (await enter(door, doc.owner, doc)).socket.close();
+}
+
+/** An update holding no changes and no deletions. */
+export const EMPTY_UPDATE = Uint8Array.of(0, 0);
