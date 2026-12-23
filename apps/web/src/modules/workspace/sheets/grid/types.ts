@@ -108,6 +108,22 @@ export interface GridMenu {
   target: 'cells' | 'row' | 'col' | 'corner';
 }
 
+export type FillDirection = 'down' | 'up' | 'right' | 'left';
+
+/** What the fill handle and its keys ask for. The area is the selection the handle was taken on. */
+export interface GridFill {
+  /** The handle was taken. Lines may move before `drag` names a row or column. */
+  start(area: Area): void;
+  /** Released beyond the source: fill up to row or column `to`. `counting`: Ctrl, on a Mac Cmd. */
+  drag(direction: FillDirection, to: number, counting: boolean): void;
+  /** A double click on the handle. */
+  down(): void;
+  /** Ctrl+D and Ctrl+R. */
+  key(direction: 'down' | 'right'): void;
+  /** What a fill did, said while the area stays selected. */
+  report?: { text: string; area: Area } | null;
+}
+
 /** The part of a 2D context the grid draws with, so a test can record it. */
 export type PaintContext = Pick<
   CanvasRenderingContext2D,
@@ -166,6 +182,8 @@ export interface SheetGridProps {
   onUndo(): void;
   onRedo(): void;
   onShortcut(name: GridShortcut): void;
+  /** Without it there is no fill handle. */
+  fill?: GridFill;
   surface?: GridSurface;
   ref?: Ref<SheetGridHandle>;
 }

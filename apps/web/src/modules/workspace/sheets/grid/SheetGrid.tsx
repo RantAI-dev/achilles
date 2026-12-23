@@ -1,5 +1,6 @@
 import { useId, useImperativeHandle, useMemo, useRef } from 'react';
 import { cellLabel } from './a11yText';
+import { handleArea } from './fillHandle';
 import { cellIdOf, GridA11y, gridIdOf, SelectionAnnouncer } from './GridA11y';
 import { GridEditor } from './GridEditor';
 import { placeEditor } from './placeEditor';
@@ -28,7 +29,12 @@ export function SheetGrid(props: SheetGridProps) {
   const pointer = usePointer(latest, view, editor);
   const tags = useNameTags(latest, pointer.hovered, view.scheduleDraw, props.peers);
   hooks.current = {
-    extras: () => ({ tags: tags(), pointArea: editor.pointArea(), guide: pointer.guide() }),
+    extras: () => ({
+      tags: tags(),
+      pointArea: editor.pointArea() ?? pointer.outline(),
+      guide: pointer.guide(),
+      handle: handleArea(latest.current),
+    }),
     place: (now, theme, measure) => {
       if (textarea.current) placeEditor(textarea.current, latest.current, now, theme, measure, editor.isTouch());
     },
@@ -84,7 +90,7 @@ export function SheetGrid(props: SheetGridProps) {
         selection={props.selection}
         inView={inView}
       />
-      <SelectionAnnouncer source={props.source} selection={props.selection} />
+      <SelectionAnnouncer source={props.source} selection={props.selection} report={props.fill?.report} />
     </div>
   );
 }

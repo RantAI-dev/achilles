@@ -1,9 +1,10 @@
 /** Mouse, pen and touch: selecting, pointing, resizing, the menu. */
 import { useCallback, useEffect, useRef, type MouseEvent, type PointerEvent, type RefObject } from 'react';
+import { filledArea, fillTarget, handleArea, holdKeys, overHandle } from './fillHandle';
 import { cellAt, hitTest, type Hit } from './hitTest';
 import { anchorOf, areaOf, contains, growToMerges, sameArea, selectAll, selectCols, selectRange, selectRows } from './selection';
-import type { Area, GridAxisName, GridSelection, Pos, SheetGridProps } from './types';
-import type { Editor } from './useEditor';
+import type { Area, GridAxisName, GridSelection, GridSource, Pos, SheetGridProps } from './types';
+import { isMac, type Editor } from './useEditor';
 import type { GridView } from './useGridView';
 import { along, startOf } from './viewport';
 
@@ -18,6 +19,8 @@ const TICK = 30;
 type Drag =
   | { kind: 'cells' | 'rows' | 'cols'; anchor: Pos; active: Pos; area: Area }
   | { kind: 'point'; anchor: Pos; area: Area }
+  /** The fill handle of the sheet `source`; `anchor` is the corner it was taken at. */
+  | { kind: 'fill'; source: GridSource; anchor: Pos; release(): void }
   | {
       kind: 'resize';
       axis: GridAxisName;
@@ -62,9 +65,38 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
     () => () => {
       stopScrolling();
       window.clearTimeout(state.current.touch?.timer);
+      if (state.current.drag?.kind === 'fill') state.current.drag.release();
     },
     [stopScrolling],
   );
+
+  const finish = useCallback(() => {
+    stopScrolling();
+    const drag = state.current.drag;
+    state.current.drag = null;
+    if (drag?.kind === 'fill') drag.release();
+    return drag;
+  }, [stopScrolling]);
+
+  const dropFill = useCallback(() => {
+    if (state.current.drag?.kind !== 'fill') return;
+    finish();
+    view.scheduleDraw();
+  }, [finish, view]);
+
+  /** The source and the target of a fill drag as the pointer and the sheet are now. */
+  const filling = useCallback(() => {
+    const { drag, last } = state.current;
+    const source = handleArea(latest.current);
+    if (drag?.kind !== 'fill' || !source || drag.source !== latest.current.source) return null;
+    const target = fillTarget(view.viewNow(), source, last.x, last.y);
+    return target && { source, target };
+  }, [latest, view]);
+
+  const outline = useCallback(() => {
+    const now = filling();
+    return now && filledArea(now.source, now.target);
+  }, [filling]);
 
   const local = (event: MouseEvent) => {
     const box = event.currentTarget.getBoundingClientRect();
@@ -112,6 +144,7 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
     if (!drag) return;
     const now = view.viewNow();
     let { x, y } = state.current.last;
+    if (drag.kind === 'fill') return view.scheduleDraw();
     if (drag.kind === 'resize') {
       drag.now = drag.axis === 'col' ? x : y;
       view.scheduleDraw();
@@ -147,9 +180,14 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
     const delta = () => {
       const { drag, last } = state.current;
       if (!drag || drag.kind === 'resize') return { x: 0, y: 0 };
+      // A fill goes one way only, and so does its scrolling.
+      const way = drag.kind === 'fill' ? filling()?.target.direction : undefined;
+      if (drag.kind === 'fill' && !way) return { x: 0, y: 0 };
+      const rowsOnly = drag.kind === 'rows' || way === 'up' || way === 'down';
+      const colsOnly = drag.kind === 'cols' || way === 'left' || way === 'right';
       return {
-        x: drag.kind === 'rows' ? 0 : speed('col', last.x, drag.anchor.col),
-        y: drag.kind === 'cols' ? 0 : speed('row', last.y, drag.anchor.row),
+        x: rowsOnly ? 0 : speed('col', last.x, drag.anchor.col),
+        y: colsOnly ? 0 : speed('row', last.y, drag.anchor.row),
       };
     };
     const { x, y } = delta();
@@ -160,7 +198,7 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
       view.scrollBy(by.x, by.y);
       moveDrag();
     }, TICK);
-  }, [moveDrag, stopScrolling, view]);
+  }, [filling, moveDrag, stopScrolling, view]);
 
   const openMenu = useCallback(
     (event: { clientX: number; clientY: number }, x: number, y: number) => {
@@ -213,6 +251,7 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
       const { edit, pointing, readOnly, onPoint, onSelect, onEditCommit } = latest.current;
       // A click in the visible editor places its caret.
       if (event.target instanceof HTMLTextAreaElement && edit) return;
+      dropFill();
       const touch = event.pointerType === 'touch';
       editor.pointerDown(touch);
       state.current.heldMenu = false;
@@ -236,6 +275,14 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
       const hit = hitTest(now, x, y);
       state.current.last = { x, y };
       event.currentTarget.setPointerCapture?.(event.pointerId);
+      const held = handleArea(latest.current);
+      if (held && overHandle(now, held, x, y)) {
+        editor.focus();
+        latest.current.fill?.start(held);
+        const anchor = { row: held.bottom, col: held.right };
+        state.current.drag = { kind: 'fill', source: latest.current.source, anchor, release: holdKeys(dropFill) };
+        return;
+      }
       if (pointing && edit) {
         const { anchor, area } = referenceAt(hit);
         state.current.drag = { kind: 'point', anchor, area };
@@ -265,7 +312,7 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
       const kind = hit.target === 'cell' ? 'cells' : hit.target === 'col' ? 'cols' : 'rows';
       state.current.drag = { kind, anchor: next.anchor, active: next.active, area: next.area };
     },
-    [editor, latest, openMenu, referenceAt, resized, selectionAt, view],
+    [dropFill, editor, latest, openMenu, referenceAt, resized, selectionAt, view],
   );
 
   const onPointerMove = useCallback(
@@ -287,7 +334,9 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
       }
       const hit = hitTest(view.viewNow(), x, y);
       const resize = (hit.target === 'col' || hit.target === 'row') && hit.resize && !latest.current.readOnly;
-      event.currentTarget.style.cursor = resize ? `${hit.target}-resize` : '';
+      const held = handleArea(latest.current);
+      const handle = !!held && overHandle(view.viewNow(), held, x, y);
+      event.currentTarget.style.cursor = handle ? 'crosshair' : resize ? `${hit.target}-resize` : '';
       const hover = hit.target === 'cell' ? { row: hit.row, col: hit.col } : null;
       const before = state.current.hover;
       state.current.hover = hover;
@@ -295,13 +344,6 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
     },
     [autoScroll, latest, moveDrag, view],
   );
-
-  const finish = useCallback(() => {
-    stopScrolling();
-    const drag = state.current.drag;
-    state.current.drag = null;
-    return drag;
-  }, [stopScrolling]);
 
   const onPointerUp = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
@@ -312,9 +354,16 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
         if (!press.held) tap(press.x, press.y);
         return;
       }
+      if (state.current.drag?.kind === 'fill') state.current.last = local(event);
+      const filled = filling();
       const drag = finish();
       if (!drag) return;
-      const { onPoint, onResize } = latest.current;
+      const { fill, onPoint, onResize } = latest.current;
+      if (drag.kind === 'fill') {
+        view.scheduleDraw();
+        const counting = isMac() ? event.metaKey : event.ctrlKey;
+        if (filled) fill?.drag(filled.target.direction, filled.target.to, counting);
+      }
       if (drag.kind === 'point') onPoint(drag.area, true);
       if (drag.kind === 'resize') {
         view.scheduleDraw();
@@ -323,7 +372,7 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
         }
       }
     },
-    [finish, latest, tap, view],
+    [filling, finish, latest, tap, view],
   );
 
   const onPointerCancel = useCallback(() => {
@@ -356,9 +405,10 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
         state.current.heldMenu = true;
       }
       const { x, y } = local(event);
+      dropFill();
       openMenu(event, x, y);
     },
-    [latest, openMenu],
+    [dropFill, latest, openMenu],
   );
 
   const onDoubleClick = useCallback(
@@ -367,6 +417,8 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
       // A double tap is handled with the taps.
       if (readOnly || editor.isTouch() || (edit && (pointing || event.target instanceof HTMLTextAreaElement))) return;
       const { x, y } = local(event);
+      const held = handleArea(latest.current);
+      if (held && overHandle(view.viewNow(), held, x, y)) return latest.current.fill?.down();
       const hit = hitTest(view.viewNow(), x, y);
       if (hit.target === 'col' || hit.target === 'row') {
         if (!hit.resize) return;
@@ -390,8 +442,12 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
   const hovered = useCallback(() => state.current.hover, []);
 
   return {
-    handlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onPointerLeave, onContextMenu, onDoubleClick, onMouseDown },
+    handlers: {
+      onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onPointerLeave, onContextMenu, onDoubleClick, onMouseDown,
+      onLostPointerCapture: dropFill,
+    },
     guide,
     hovered,
+    outline,
   };
 }

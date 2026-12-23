@@ -1,4 +1,5 @@
 /** One frame of the grid. Cells are read once each, and only for what is in view. */
+import { paintHandle } from './fillHandle';
 import { fill, OVERFLOW_REACH, paintCells, type Brush, type Pane } from './paintCells';
 import { paintHeaders, paintPeers, paintSelection, paintTags } from './paintOverlay';
 import type { Measure } from './paintText';
@@ -21,6 +22,8 @@ export interface Scene {
   pointArea: Area | null;
   /** The line a header edge is being dragged to. */
   guide: { axis: 'row' | 'col'; at: number } | null;
+  /** The area whose corner carries the fill handle. */
+  handle?: Area | null;
 }
 
 function panes(view: View): Pane[] {
@@ -80,6 +83,7 @@ export function paint(ctx: PaintContext, scene: Scene, measure: Measure): void {
     ctx.restore();
   }
   paintHeaders(brush, scene.selection);
+  if (scene.handle) paintHandle(brush, scene.handle);
   paintTags(brush, scene.peers, scene.tags);
   if (!scene.guide) return;
   const { axis, at } = scene.guide;
