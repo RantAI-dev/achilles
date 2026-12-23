@@ -34,7 +34,7 @@ use achilles_realtime::ticket::{TicketSettings, TicketStore};
 use achilles_server::crdt::boot;
 use achilles_server::crdt::router as crdt_router;
 use achilles_server::{AppState, AuthState, ProbeError, ReadinessProbe, build_router_with};
-use achilles_workspace::assets::CreateAssetInput;
+use achilles_workspace::assets::{AssetView, CreateAssetInput};
 use achilles_workspace::{WorkspaceCaller, WorkspaceHooks, WorkspaceService};
 use axum::Router;
 use axum::body::Body;
@@ -208,8 +208,21 @@ async fn request_get(app: &Router, cookie: &str, uri: String) -> (StatusCode, He
     (status, headers, json)
 }
 
-#[tokio::test]
-async fn ticket_route_answers_one_404_for_no_access_and_for_missing() {
+/// The document routes over a fresh database, with one organization, its owner signed in, and an empty
+/// document of theirs.
+struct Served {
+    db: TestDb,
+    pool: PgPool,
+    auth_svc: Arc<AuthService>,
+    org_id: Uuid,
+    owner_id: Uuid,
+    owner_cookie: String,
+    view: AssetView,
+    boot: boot::CrdtBoot,
+    app: Router,
+}
+
+async fn serve() -> Served {
     let db = TestDb::new().await;
     let pool = db.pool.clone();
     let auth_svc = Arc::new(AuthService::new(
@@ -244,15 +257,6 @@ async fn ticket_route_answers_one_404_for_no_access_and_for_missing() {
         .await
         .unwrap();
     let owner_cookie = format!("achilles_session={}", owner_session.token);
-    let (_stranger_id, stranger_cookie) = invite_member(
-        &pool,
-        &auth_svc,
-        org_id,
-        owner_id,
-        "alice@acme.test",
-        "Alice",
-    )
-    .await;
 
     let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(pool.clone()));
     let workspace = WorkspaceService::new(pool.clone(), perm, WorkspaceHooks::default());
@@ -312,6 +316,41 @@ async fn ticket_route_answers_one_404_for_no_access_and_for_missing() {
         AppState::new(Arc::new(OkProbe), Duration::from_millis(100)),
         crdt_router().with_state(boot.state.clone()),
     );
+    Served {
+        db,
+        pool,
+        auth_svc,
+        org_id,
+        owner_id,
+        owner_cookie,
+        view,
+        boot,
+        app,
+    }
+}
+
+#[tokio::test]
+async fn ticket_route_answers_one_404_for_no_access_and_for_missing() {
+    let Served {
+        db,
+        pool,
+        auth_svc,
+        org_id,
+        owner_id,
+        owner_cookie,
+        view,
+        boot,
+        app,
+    } = serve().await;
+    let (_stranger_id, stranger_cookie) = invite_member(
+        &pool,
+        &auth_svc,
+        org_id,
+        owner_id,
+        "alice@acme.test",
+        "Alice",
+    )
+    .await;
 
     // Positive control: the route exists and the owner gets a ticket.
     let (status, _body) = request_ticket(&app, &owner_cookie, view.id).await;
@@ -338,60 +377,16 @@ async fn ticket_route_answers_one_404_for_no_access_and_for_missing() {
 
 #[tokio::test]
 async fn state_route_answers_503_before_loading_when_every_merge_slot_is_held() {
-    let db = TestDb::new().await;
-    let pool = db.pool.clone();
-    let auth_svc = Arc::new(AuthService::new(
-        pool.clone(),
-        Arc::new(LogOnly),
-        AuthSettings {
-            web_origin: WEB_ORIGIN.to_owned(),
-            session_ttl: Duration::from_secs(3600),
-            session_idle_timeout: Duration::from_secs(1800),
-        },
-    ));
-
-    let org_id = Uuid::now_v7();
-    let owner_id = Uuid::now_v7();
-    let mut tx = pool.begin().await.unwrap();
-    let owner_invite = create_org_with_owner(
-        &mut tx,
-        &auth_svc,
-        OrgCreation::Bootstrap,
+    let Served {
+        db,
+        pool,
         org_id,
-        "Acme",
-        owner_id,
-        "owner@acme.test",
-        "Owner",
-    )
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
-    let owner_token = owner_invite.link.rsplit_once("/invite/").unwrap().1;
-    let owner_session = auth_svc
-        .accept_invite(owner_token, PASSWORD, None, &client())
-        .await
-        .unwrap();
-    let owner_cookie = format!("achilles_session={}", owner_session.token);
-
-    let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(pool.clone()));
-    let workspace = WorkspaceService::new(pool.clone(), perm, WorkspaceHooks::default());
-    let owner_caller = WorkspaceCaller {
-        user_id: owner_id,
-        org_id,
-        role: OrgRole::Owner,
-        request_id: None,
-    };
-    let view = workspace
-        .create_asset(
-            &owner_caller,
-            CreateAssetInput {
-                kind: AssetKind::Doc,
-                title: "Plan".to_owned(),
-                space_id: None,
-            },
-        )
-        .await
-        .unwrap();
+        owner_cookie,
+        view,
+        boot,
+        app,
+        ..
+    } = serve().await;
 
     // A head pointing at a snapshot with no payload row: reaching load_state answers
     // 500, so the 503 below proves the load never ran. The access check reads neither
@@ -420,45 +415,6 @@ async fn state_route_answers_503_before_loading_when_every_merge_slot_is_held() 
     .execute(&pool)
     .await
     .unwrap();
-
-    let tickets = Arc::new(TicketStore::new(
-        Arc::new(SystemClock),
-        TicketSettings::default(),
-    ));
-    let gateway = Gateway::new(
-        GatewaySettings::default(),
-        tickets.clone(),
-        Arc::new(InactiveSessions),
-        Arc::new(EmptyVisibility),
-        Arc::new(BroadcastBus::new(16)),
-    );
-    let auth = AuthState::new(
-        auth_svc.clone(),
-        WebConfig {
-            cors_allowed_origins: Vec::new(),
-            web_origin: WEB_ORIGIN.to_owned(),
-            trusted_proxies: Vec::new(),
-        },
-        false,
-        Duration::from_secs(3600),
-    );
-    let boot = boot::build(
-        pool.clone(),
-        workspace.clone(),
-        &workspace_hooks(),
-        Arc::new(Notify::new()),
-        tickets,
-        gateway,
-        auth,
-        vec![WEB_ORIGIN.to_owned()],
-        1_048_576,
-        Duration::from_secs(10),
-    )
-    .unwrap();
-    let app = build_router_with(
-        AppState::new(Arc::new(OkProbe), Duration::from_millis(100)),
-        crdt_router().with_state(boot.state.clone()),
-    );
 
     let permits = boot.state.merge_permits();
     let mut held = Vec::new();
@@ -509,6 +465,7 @@ async fn state_route_answers_503_before_loading_when_every_merge_slot_is_held() 
         StatusCode::SERVICE_UNAVAILABLE,
         "a version is a whole state in memory too, so it needs a slot: {body}"
     );
+    assert_eq!(body["error"]["code"], "unavailable");
     assert!(headers.contains_key(header::RETRY_AFTER));
 
     drop(held);
@@ -525,6 +482,79 @@ async fn state_route_answers_503_before_loading_when_every_merge_slot_is_held() 
         "with a slot free the payload-less snapshot fails the load: {body}"
     );
     assert_eq!(body["error"]["code"], "internal");
+
+    boot.drain_after_gateway().await;
+    db.finish().await;
+}
+
+/// Waits until a statement of this database waits for a table lock.
+async fn wait_for_a_blocked_statement(pool: &PgPool) {
+    for _ in 0..200 {
+        let blocked: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted \
+             AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if blocked {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("no statement waits for the lock");
+}
+
+#[tokio::test]
+async fn a_version_read_refuses_an_editor_deactivated_after_the_session_check() {
+    let Served {
+        db,
+        pool,
+        org_id,
+        owner_id,
+        owner_cookie,
+        view,
+        boot,
+        app,
+        ..
+    } = serve().await;
+    let naming = Request::builder()
+        .method("POST")
+        .uri(format!("/v1/crdt/{}/versions", view.id))
+        .header(header::COOKIE, &owner_cookie)
+        .header(header::ORIGIN, WEB_ORIGIN)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"name":"Draft for legal"}"#))
+        .unwrap();
+    let res = app.clone().oneshot(naming).await.unwrap();
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let named = res.into_body().collect().await.unwrap().to_bytes();
+    let named: Value = serde_json::from_slice(&named).unwrap();
+    let id = named["id"].as_str().unwrap();
+    let version = format!("/v1/crdt/{}/versions/{id}/state", view.id);
+    let (status, _headers, _body) = request_get(&app, &owner_cookie, version.clone()).await;
+    assert_eq!(status, StatusCode::OK, "an editor reads the version");
+
+    // The request passes the session check and stops at the first look at the document. The membership
+    // ends there, which only the check inside the read's own snapshot sees.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE workspace_assets IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let (reader, cookie) = (app.clone(), owner_cookie.clone());
+    let reading = tokio::spawn(async move { request_get(&reader, &cookie, version).await });
+    wait_for_a_blocked_statement(&pool).await;
+    sqlx::query("UPDATE org_members SET deactivated_at = now() WHERE org_id = $1 AND user_id = $2")
+        .bind(org_id)
+        .bind(owner_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let (status, _headers, body) = reading.await.unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"]["code"], "permission_denied");
 
     boot.drain_after_gateway().await;
     db.finish().await;
