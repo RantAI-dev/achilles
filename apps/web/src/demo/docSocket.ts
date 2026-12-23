@@ -226,10 +226,6 @@ export function createDemoDocSocketClass(store: DemoStore, options: DemoDocSocke
         this.handleAuth(copy);
         return;
       }
-      if (typeof copy !== 'string' && copy.length > MAX_FRAME_BYTES) {
-        this.closePlain(CLOSE_TOO_LARGE);
-        return;
-      }
       if (this.stage === 'hello') {
         this.handlePreLoad(copy);
         return;
@@ -314,6 +310,7 @@ export function createDemoDocSocketClass(store: DemoStore, options: DemoDocSocke
         clearTimeout(this.helloTimer);
         this.helloTimer = null;
       }
+      if (this.closeIfTooLarge(data)) return;
       if (typeof data === 'string' || data.length === 0 || data[0] !== TAG_HELLO) {
         this.refuse(CLOSE_INVALID, 'invalid_request');
         return;
@@ -344,7 +341,15 @@ export function createDemoDocSocketClass(store: DemoStore, options: DemoDocSocke
         });
     }
 
+    private closeIfTooLarge(data: string | Uint8Array): boolean {
+      if (typeof data === 'string' || data.length <= MAX_FRAME_BYTES) return false;
+      this.closePlain(CLOSE_TOO_LARGE);
+      return true;
+    }
+
+    /** Also for what waited while the room loaded, so a frame is judged at its turn. */
     private handleJoinedFrame(data: string | Uint8Array): void {
+      if (this.closeIfTooLarge(data)) return;
       if (typeof data === 'string') {
         this.refuse(CLOSE_INVALID, 'invalid_request');
         return;
