@@ -354,7 +354,7 @@ export const SavedViewsControls: React.FC<SavedViewsControlsProps> = ({
           </button>
         </p>
       )}
-      <span role="status" aria-live="polite" className="sr-only">
+      <span aria-live="polite" aria-atomic="true" className="sr-only">
         {notice}
       </span>
       <SaveViewDialog open={saveOpen} onOpenChange={setSaveOpen} onSave={saveView} />
