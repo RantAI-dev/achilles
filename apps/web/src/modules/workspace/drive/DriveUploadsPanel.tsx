@@ -88,7 +88,9 @@ const UploadRow: React.FC<UploadRowProps> = ({ upload: u, onCancel, onRetry, onD
   // Settling takes Cancel/Retry out of the DOM: without this, keyboard focus falls to the page
   // body. While focus is in the row, a cancel moves it to Dismiss, a cancel that failed (the
   // row returns as failed) moves it back to Retry, and a retry that runs moves it to Cancel
-  // and then to Dismiss when the file lands.
+  // and then to Dismiss when the file lands. A sent version has no button until its answer is
+  // here, so the row itself holds the focus meanwhile.
+  const rowRef = React.useRef<HTMLLIElement>(null);
   const cancelRef = React.useRef<HTMLButtonElement>(null);
   const dismissRef = React.useRef<HTMLButtonElement>(null);
   const retryRef = React.useRef<HTMLButtonElement>(null);
@@ -102,13 +104,15 @@ const UploadRow: React.FC<UploadRowProps> = ({ upload: u, onCancel, onRetry, onD
     if (prev === 'cancelled' && u.status === 'failed') retryRef.current?.focus();
     if (prev === 'failed' && u.status === 'attaching') cancelRef.current?.focus();
     if (prev === 'attaching' && u.status === 'done') dismissRef.current?.focus();
-    // A sent version offers no Cancel, so a retried row holds no button until its answer is here.
+    if (u.status === 'attaching' && u.noCancel) rowRef.current?.focus();
     if (prev === 'attaching' && u.status === 'failed' && u.noCancel) (retryRef.current ?? dismissRef.current)?.focus();
   }, [u.status, u.noCancel]);
   return (
     <li
+      ref={rowRef}
+      tabIndex={u.versionOf ? -1 : undefined}
       data-upload-id={u.id}
-      className="rounded-lg border border-border bg-card px-4 py-3"
+      className="rounded-lg border border-border bg-card px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
       onFocus={() => {
         rowHadFocusRef.current = true;
       }}
