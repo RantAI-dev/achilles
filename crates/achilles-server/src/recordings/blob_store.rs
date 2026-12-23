@@ -105,6 +105,7 @@ fn map_blob_error(err: BlobError) -> RecordingStoreError {
         | BlobError::Denied
         | BlobError::StorageLimitReached
         | BlobError::RateLimited { .. }
+        | BlobError::TooManyUploads
         | BlobError::Upstream(_)
         | BlobError::Timeout
         | BlobError::Internal(_) => RecordingStoreError::Unavailable(err.to_string()),
