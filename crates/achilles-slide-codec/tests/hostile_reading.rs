@@ -55,8 +55,8 @@ fn a_deck_without_a_layout_or_a_master_reads() {
         let parts = value(&json!({ "pages": pages }));
         let deck = raw(&parts).assemble();
         assert_eq!(deck.slides.len(), 1);
-        deck.data();
-        deck.search_text();
+        let _ = deck.data();
+        let _ = deck.search_text();
     }
 }
 
@@ -262,8 +262,8 @@ fn generated_parts_never_panic() {
             "pages": pages,
         }));
         let deck = raw(&parts).assemble();
-        deck.data();
-        deck.search_text();
+        let _ = deck.data();
+        let _ = deck.search_text();
     }
 }
 

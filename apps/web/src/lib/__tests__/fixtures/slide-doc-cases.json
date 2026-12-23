@@ -1524,7 +1524,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       },
       {
@@ -1560,7 +1560,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       }
      ]
@@ -1606,7 +1606,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       },
       {
@@ -1690,7 +1690,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       },
       {
@@ -1726,7 +1726,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       }
      ],
@@ -1764,7 +1764,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"],
        "page": "m1"
       },
@@ -1801,7 +1801,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"],
        "page": "m1"
       },
@@ -1838,7 +1838,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"],
        "page": "l1"
       }
@@ -1974,7 +1974,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       }
      ]
@@ -2020,7 +2020,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       }
      ]
@@ -2168,7 +2168,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       }
      ]
@@ -2214,7 +2214,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       }
      ]
@@ -2264,7 +2264,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"],
        "page": "l1"
       }
@@ -2434,7 +2434,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"],
        "group": "g1"
       },
@@ -2471,7 +2471,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"],
        "group": "g1"
       },
@@ -2508,7 +2508,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       }
      ],
@@ -2690,7 +2690,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       },
       {
@@ -2726,7 +2726,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       }
      ],
@@ -3628,7 +3628,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       },
       {
@@ -3664,7 +3664,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"],
        "name": "Title box",
        "alt": "A box\nwith two lines"
@@ -7851,7 +7851,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       }
      ]
@@ -7897,7 +7897,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       }
      ]
@@ -7947,7 +7947,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"],
        "page": "m1"
       },
@@ -7984,7 +7984,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"],
        "page": "l1"
       }
@@ -8055,7 +8055,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"],
        "page": "m1"
       },
@@ -8092,7 +8092,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"],
        "page": "l1"
       }
@@ -8252,7 +8252,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       },
       {
@@ -8295,7 +8295,7 @@
          "runs": []
         }
        ],
-       "geom": ["rect","default"],
+       "geom": ["rect","own"],
        "adjust": [null,"default"]
       }
      ],
@@ -8331,7 +8331,7 @@
   "updates": [
    "AQaGCAAnAQVwYWdlcwJtMQEoAIYIAAR0eXBlAXcGbWFzdGVyKACGCAADcG9zAXcBVigAhggABmNvbG9ycwF2DANkazF3ByMwMDAwMDADbHQxdwcjRkZGRkZGA2RrMncHIzFGNDk3RANsdDJ3ByNFRUVDRTEHYWNjZW50MXcHIzRGODFCRAdhY2NlbnQydwcjQzA1MDREB2FjY2VudDN3ByM5QkJCNTkHYWNjZW50NHcHIzgwNjRBMgdhY2NlbnQ1dwcjNEJBQ0M2B2FjY2VudDZ3ByNGNzk2NDYFaGxpbmt3ByMwMDAwRkYIZm9sSGxpbmt3ByM4MDAwODAoAIYIAAVmb250cwF2AgVtYWpvcncNQXB0b3MgRGlzcGxheQVtaW5vcncFQXB0b3MnAIYIAAhlbGVtZW50cwEA",
    "AQWGCAYnAQVwYWdlcwJsMQEoAIYIBgR0eXBlAXcGbGF5b3V0KACGCAYDcG9zAXcBVigAhggGBnBhcmVudAF3Am0xJwCGCAYIZWxlbWVudHMBAA==",
-   "AUuGCAsnAQVwYWdlcwJzMQEoAIYICwR0eXBlAXcFc2xpZGUoAIYICwNwb3MBdwFWKACGCAsGcGFyZW50AXcCbDEnAIYICwVub3RlcwQHAIYIDwMJcGFyYWdyYXBoJwCGCAsIZWxlbWVudHMBJwCGCBEBYQEoAIYIEgRraW5kAXcEdGV4dCgAhggSA3BvcwF3AUEnAIYIEgRib2R5BAcAhggVAwlwYXJhZ3JhcGgHAIYIFgYEAIYIFwNvbmUoAIYIFgRsaXN0AXcGbnVtYmVyh4YIFgMJcGFyYWdyYXBoBwCGCBwGBACGCB0DdHdvKACGCBwEbGlzdAF3Bm51bWJlcoeGCBwDCXBhcmFncmFwaAcAhggiBgQAhggjA3N1YigAhggiBGxpc3QBdwZudW1iZXIoAIYIIgVsZXZlbAF9ASgAhggiCW51bWJlcmluZwF3AmEuh4YIIgMJcGFyYWdyYXBoBwCGCCoGBACGCCsFdGhyZWUoAIYIKgRsaXN0AXcGbnVtYmVyh4YIKgMJcGFyYWdyYXBoBwCGCDIGBACGCDMCbm+HhggyAwlwYXJhZ3JhcGgHAIYINgYEAIYINwVhZ2FpbigAhgg2BGxpc3QBdwZudW1iZXIoAIYINgVzdGFydAF9BSgAhggSBWZyYW1lAXUEfQF9AX0BfQEnAIYIEQFiASgAhghABGtpbmQBdwR0ZXh0KACGCEADcG9zAXcBQicAhghABGJvZHkEBwCGCEMDCXBhcmFncmFwaAcAhghEBgQAhghFAXiHhghEAwlwYXJhZ3JhcGgHAIYIRwYEAIYISAF5KACGCEAFZnJhbWUBdQR9AX0BfQF9ASgAhghABmxldmVscwF1AXYCBGxpc3R3Bm51bWJlcgludW1iZXJpbmd3AmkpJwCGCBEBdAEoAIYITARraW5kAXcFdGFibGUoAIYITANwb3MBdwFDJwCGCEwEcm93cwEnAIYITwJyMQEoAIYIUANwb3MBdwFWKACGCFAEc2l6ZQF9AScAhghMBGNvbHMBJwCGCFMCYzEBKACGCFQDcG9zAXcBVigAhghUBHNpemUBfQonAIYITAVjZWxscwEnAIYIVwdyMTpjMTphAScAhghYBGJvZHkEBwCGCFkDCXBhcmFncmFwaAcAhghaBgQAhghbA29uZSgAhghaBGxpc3QBdwZudW1iZXInAIYIVwdyMTpjMTpiAScAhghgBGJvZHkEBwCGCGEDCXBhcmFncmFwaAcAhghiBgQAhghjA29uZSgAhghiBGxpc3QBdwZudW1iZXIoAIYITAVmcmFtZQF1BH0BfQF9AX0BAA=="
+   "AUuGCAsnAQVwYWdlcwJzMQEoAIYICwR0eXBlAXcFc2xpZGUoAIYICwNwb3MBdwFWKACGCAsGcGFyZW50AXcCbDEnAIYICwVub3RlcwQHAIYIDwMJcGFyYWdyYXBoJwCGCAsIZWxlbWVudHMBJwCGCBEBYQEoAIYIEgRraW5kAXcEdGV4dCgAhggSA3BvcwF3AUEnAIYIEgRib2R5BAcAhggVAwlwYXJhZ3JhcGgHAIYIFgYEAIYIFwNvbmUoAIYIFgRsaXN0AXcGbnVtYmVyh4YIFgMJcGFyYWdyYXBoBwCGCBwGBACGCB0DdHdvKACGCBwEbGlzdAF3Bm51bWJlcoeGCBwDCXBhcmFncmFwaAcAhggiBgQAhggjA3N1YigAhggiBGxpc3QBdwZudW1iZXIoAIYIIgVsZXZlbAF9ASgAhggiCW51bWJlcmluZwF3AmEuh4YIIgMJcGFyYWdyYXBoBwCGCCoGBACGCCsFdGhyZWUoAIYIKgRsaXN0AXcGbnVtYmVyh4YIKgMJcGFyYWdyYXBoBwCGCDIGBACGCDMCbm+HhggyAwlwYXJhZ3JhcGgHAIYINgYEAIYINwVhZ2FpbigAhgg2BGxpc3QBdwZudW1iZXIoAIYINgVzdGFydAF9BSgAhggSBWZyYW1lAXUEfQF9AX0BfQEnAIYIEQFiASgAhghABGtpbmQBdwR0ZXh0KACGCEADcG9zAXcBQicAhghABGJvZHkEBwCGCEMDCXBhcmFncmFwaAcAhghEBgQAhghFAXiHhghEAwlwYXJhZ3JhcGgHAIYIRwYEAIYISAF5KACGCEAFZnJhbWUBdQR9AX0BfQF9ASgAhghABmxldmVscwF1AXYCBGxpc3R3Bm51bWJlcgludW1iZXJpbmd3AmkuJwCGCBEBdAEoAIYITARraW5kAXcFdGFibGUoAIYITANwb3MBdwFDJwCGCEwEcm93cwEnAIYITwJyMQEoAIYIUANwb3MBdwFWKACGCFAEc2l6ZQF9AScAhghMBGNvbHMBJwCGCFMCYzEBKACGCFQDcG9zAXcBVigAhghUBHNpemUBfQonAIYITAVjZWxscwEnAIYIVwdyMTpjMTphAScAhghYBGJvZHkEBwCGCFkDCXBhcmFncmFwaAcAhghaBgQAhghbA29uZSgAhghaBGxpc3QBdwZudW1iZXInAIYIVwdyMTpjMTpiAScAhghgBGJvZHkEBwCGCGEDCXBhcmFncmFwaAcAhghiBgQAhghjA29uZSgAhghiBGxpc3QBdwZudW1iZXIoAIYITAVmcmFtZQF1BH0BfQF9AX0BAA=="
   ],
   "parts": {
    "settings": {},
@@ -8393,7 +8393,7 @@
         {"name":"paragraph","attrs":{},"content":[{"text":"y","marks":{}}]}
        ],
        "frame": [1,1,1,1],
-       "levels": [{"list":"number","numbering":"i)"}]
+       "levels": [{"list":"number","numbering":"i."}]
       },
       "t": {
        "kind": "table",
@@ -8667,7 +8667,7 @@
          "align": ["left","default"],
          "list": ["number","own"],
          "bullet": ["•","default"],
-         "numbering": ["i)","own"],
+         "numbering": ["i.","own"],
          "indent": [0,"default"],
          "hanging": [0,"default"],
          "lineSpacing": [100000,"default"],
@@ -8692,14 +8692,14 @@
            "strike": [false,"default"]
           }
          ],
-         "sign": "i)"
+         "sign": "i."
         },
         {
          "level": 0,
          "align": ["left","default"],
          "list": ["number","own"],
          "bullet": ["•","default"],
-         "numbering": ["i)","own"],
+         "numbering": ["i.","own"],
          "indent": [0,"default"],
          "hanging": [0,"default"],
          "lineSpacing": [100000,"default"],
@@ -8724,7 +8724,7 @@
            "strike": [false,"default"]
           }
          ],
-         "sign": "ii)"
+         "sign": "ii."
         }
        ]
       },
