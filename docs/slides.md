@@ -257,7 +257,29 @@ client that opens an empty deck sends exactly those bytes as their own frame bef
 The server refuses any other first content, and new blocks of client id 1 after that. The import
 writes as client id 2.
 
-The file with the bytes of the seed comes with the server's live handler.
+The bytes of the seed are in `crates/achilles-slides/tests/fixtures/slide-seed.v1.bin`.
+
+## Presence
+
+While a deck is open, the AWARENESS state of a person ([realtime.md](realtime.md)) is one JSON
+object of at most 4,096 bytes:
+
+```text
+{ page, sel?: id[] (at most 50),
+  drag?: { by: [dx, dy] } | { to: { id: [x, y, w, h, rot] } (at most 20) },
+  cursor?: { body: elementId | elementId + '/' + cellKey | 'notes', anchor, head } }
+```
+
+- `page` is always sent.
+- Lengths are EMU and `rot` is in 1/60000 of a degree.
+- `anchor` and `head` are relative positions of Yjs as JSON.
+- A move sends `by`. A resize or a rotation sends `to`. When more than 20 objects are resized, they
+  show at their new place on release.
+- The server checks only the size and drops a larger state without an error.
+- The name and the role of a person come only from the envelope of the server, never from the state.
+- A reader checks the form of each part and leaves out a part that does not hold.
+
+The document itself gets one write, at the end of a drag.
 
 ## Writing rules
 
