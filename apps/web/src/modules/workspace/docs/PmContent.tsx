@@ -49,7 +49,7 @@ function inline(node: PmNode, key: number): React.ReactNode {
   if (node.type === 'hardBreak') return <br key={key} />;
   if (node.type === 'mention') {
     return (
-      <span key={key} className="rounded bg-mention px-1 font-medium">
+      <span key={key} className="rounded bg-mention px-0.5 font-medium">
         @{text(node.attrs?.label) ?? 'Unknown person'}
       </span>
     );
