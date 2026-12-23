@@ -53,7 +53,7 @@ fn first_table(source: &[u8]) -> Table {
     let Content::Table(table) = &element(slide(&deck, 0), 0).content else {
         panic!("a table");
     };
-    table.clone()
+    (**table).clone()
 }
 
 /// The text of a cell.
