@@ -9,7 +9,7 @@ use achilles_sheet_codec::{Axis, Workbook};
 use ironcalc_base::expressions::token::TokenType;
 use ironcalc_base::expressions::types::ParsedReference;
 
-use crate::lex::{Lexed, MAX_CHARS, lex};
+use crate::lex::{Lexed, lex};
 
 /// Why a typed text has no stored form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -41,10 +41,6 @@ pub enum StableError {
 pub fn to_stable(formula: &str, workbook: &Workbook, sheet: usize) -> Result<String, StableError> {
     if !formula.starts_with('=') {
         return Err(FormulaError::NotAFormula.into());
-    }
-    // Before anything walks a text of any length.
-    if formula.chars().nth(MAX_CHARS).is_some() {
-        return Err(FormulaError::TooLong.into());
     }
     let typed = Typed {
         workbook,

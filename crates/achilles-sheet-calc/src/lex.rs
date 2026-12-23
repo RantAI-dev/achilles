@@ -8,7 +8,7 @@ use ironcalc_base::expressions::token::TokenType;
 
 /// The most characters the lexer is given. A1 text is longer than the stored form it comes from, by
 /// sheet names of up to 31 characters.
-pub(crate) const MAX_CHARS: usize = 8 * MAX_FORMULA_UTF16;
+const MAX_CHARS: usize = 8 * MAX_FORMULA_UTF16;
 /// The lexer looks past a number or a quoted name by calling itself, once for each that follows.
 const MAX_CHAIN: usize = 8;
 /// The lexer counts a column name in an `i32`, which seven letters overflow.
@@ -23,7 +23,7 @@ pub(crate) struct Lexed {
 }
 
 /// The tokens of a formula in IronCalc's English locale, or `None` for a text the lexer must not
-/// see. No formula of a spreadsheet is one.
+/// see. The engine never gets such a text, so it calculates to an error.
 pub(crate) fn lex(formula: &str) -> Option<Vec<Lexed>> {
     if !readable(formula) {
         return None;
