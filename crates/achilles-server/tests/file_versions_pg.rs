@@ -14,10 +14,18 @@ mod pg;
 #[path = "../../achilles-workspace/tests/support/events.rs"]
 mod events;
 
+#[path = "file_versions_pg/history.rs"]
+mod history;
+#[path = "file_versions_pg/history_reads.rs"]
+mod history_reads;
 #[path = "file_versions_pg/migration.rs"]
 mod migration;
 #[path = "file_versions_pg/new_version.rs"]
 mod new_version;
+#[path = "file_versions_pg/restore.rs"]
+mod restore;
+#[path = "file_versions_pg/restore_races.rs"]
+mod restore_races;
 #[path = "file_versions_pg/rows.rs"]
 mod rows;
 #[path = "file_versions_pg/schema.rs"]
