@@ -12,6 +12,7 @@ import { portalsOf } from './portals';
 interface Place {
   id: string;
   pos: number;
+  silent?: boolean;
   /**
    * The same place in the shared document, and the boundary before the top-level block around it for
    * when that block is deleted. Null until the editor has written what is here.
@@ -20,7 +21,8 @@ interface Place {
 }
 
 export interface PlaceChange {
-  add?: { id: string; pos: number }[];
+  /** `silent` draws nothing: the place is only followed. */
+  add?: { id: string; pos: number; silent?: boolean }[];
   move?: { id: string; pos: number }[];
   remove?: string[];
 }
@@ -95,7 +97,9 @@ export function pendingPlaces(editor: Editor): Plugin {
         const { image } = state.schema.nodes;
         return DecorationSet.create(
           state.doc,
-          places.map((place, order) => widget(place.id, placeForBlock(state.doc, place.pos, image), order)),
+          places.flatMap((place, order) =>
+            place.silent ? [] : [widget(place.id, placeForBlock(state.doc, place.pos, image), order)],
+          ),
         );
       },
     },
