@@ -15,7 +15,7 @@ use achilles_slide_codec::limits::*;
 use achilles_slides::{SlidesHandler, reset_steps, steps};
 use serde_json::json;
 use support::*;
-use yrs::{Map, MapRef, Text, TransactionMut, XmlFragment, XmlTextPrelim};
+use yrs::{Map, MapRef, ReadTxn, Text, TransactionMut, XmlFragment, XmlTextPrelim};
 
 const NODES: HandlerViolation = HandlerViolation::TooManyNodes;
 const TABLE: HandlerViolation = HandlerViolation::TableTooLarge;
@@ -447,4 +447,57 @@ fn a_small_edit_of_a_large_deck_reads_little() {
         steps()
     };
     assert_eq!(read(&large), read(&small));
+}
+
+/// A row or a column with a cell for every crossing that is there (W6), one transaction each.
+fn grow(client: &Client, axis: &'static str, n: usize) -> Vec<u8> {
+    client.edit(|txn, roots| {
+        let new = format!("{axis}{}x{n}", client.doc.client_id().get());
+        let other = if axis == "rows" { "cols" } else { "rows" };
+        let others: Vec<String> = roots
+            .table(txn, other)
+            .keys(txn)
+            .map(str::to_owned)
+            .collect();
+        make(txn, &roots.table(txn, axis), &new, track_entries());
+        let cells = roots.table(txn, "cells");
+        for at in others {
+            let crossing = match axis {
+                "rows" => format!("{new}:{at}:n"),
+                _ => format!("{at}:{new}:n"),
+            };
+            make(txn, &cells, &crossing, cell_entries());
+        }
+    })
+}
+
+#[test]
+fn a_table_is_filled_to_its_limits() {
+    let client = Client::new(CLIENT, &deck());
+    let mut room = Room::load(&deck());
+    for n in 2..MAX_LIVE_ROWS {
+        let row = grow(&client, "rows", n);
+        assert_eq!(room.run(&row).err(), None, "row {n}");
+    }
+    for n in 1..MAX_LIVE_COLS {
+        let col = grow(&client, "cols", n);
+        assert_eq!(room.run(&col).err(), None, "column {n}");
+    }
+    assert!(!Room::load(&room.snapshot()).poisoned());
+    let one_more = grow(&client, "rows", MAX_LIVE_ROWS);
+    assert_eq!(room.run(&one_more), Err(TABLE));
+}
+
+#[test]
+fn two_people_offline_each_add_half_of_the_room_left() {
+    let bytes = deck();
+    let (one, two) = (Client::new(CLIENT, &bytes), Client::new(OTHER, &bytes));
+    let half = (MAX_LIVE_ROWS - 2) / 2;
+    let offline =
+        |client: &Client| -> Vec<Vec<u8>> { (0..half).map(|n| grow(client, "rows", n)).collect() };
+    let (first, second) = (offline(&one), offline(&two));
+    let mut room = Room::load(&bytes);
+    for update in first.iter().chain(&second) {
+        assert_eq!(room.run(update).err(), None);
+    }
 }
