@@ -8,6 +8,7 @@ import { freeze, merge, unmerge } from './actions/merges';
 import { moveCells } from './actions/move';
 import type { Context, Prepared } from './actions/plan';
 import { addSheet, colorSheet, deleteSheet, duplicateSheet, moveSheet, renameSheet, setSheetState } from './actions/sheets';
+import { sortRows } from './actions/sort';
 import { BookMirror, rootsOf } from './bookMirror';
 import { avoidSeedClient } from './ids';
 import { sizeOf, transactions } from './plan';
@@ -143,6 +144,7 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
       colorSheet: (id, color) => run(() => colorSheet(context, id, color)),
       setSheetState: (id, state) => run(() => setSheetState(context, id, state)),
       moveCells: (sheet, area, toSheet, row, col) => run(() => moveCells(context, sheet, area, toSheet, row, col)),
+      sortRows: (sheet, area, order) => run(() => sortRows(context, sheet, area, order)),
     };
   };
   const actions = actionsFor();

@@ -22,6 +22,7 @@ export const REFUSAL_TEXT: Record<Refusal, string> = {
   lastVisibleSheet: 'A workbook needs at least one visible sheet',
   arrayFormula: 'This would split an array formula',
   mergeCut: 'This would split merged cells',
+  merged: 'Unmerge the cells first.',
 };
 
 export const NO_LONGER_EDITABLE = 'You can no longer edit';
