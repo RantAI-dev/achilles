@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import type { LineBox, LineEnd } from '../../deck';
 import { lineShape } from '../lines';
 import { Stage } from '../Stage';
@@ -90,7 +90,8 @@ describe('a line on the stage', () => {
   });
 
   it('is named and can be pointed at when it has no stroke', () => {
-    const paths = draw({ stroke: { type: 'none' }, ends: ['oval', 'oval'] });
+    const paths = draw({ stroke: { type: 'none' }, ends: ['oval', 'oval'], name: 'Arrow 4' });
+    screen.getByRole('img', { name: 'Arrow 4, line' });
     expect(paths.map((path) => path.getAttribute('stroke'))).toEqual(['transparent']);
   });
 });

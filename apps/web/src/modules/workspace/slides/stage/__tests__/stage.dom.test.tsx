@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { render, screen } from '@testing-library/react';
 import type { PictureSource } from '../pictures';
 import { Stage } from '../Stage';
@@ -107,6 +107,17 @@ describe('boxes', () => {
     expect([stroked.getAttribute('fill'), stroked.getAttribute('stroke')]).toEqual(['none', '#000000']);
     expect(filled.getAttribute('d')!.endsWith('Z')).toBe(true);
     expect(stroked.getAttribute('d')!.endsWith('Z')).toBe(false);
+  });
+
+  it('tells a box of the master from one of the slide with the same id', () => {
+    const complaints = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { container } = render(<Stage page={page([shape('a', { from: 'master' }), shape('a')])} scale={1} imageUrl={noPictures} />);
+      expect(container.querySelectorAll('[data-box="a"]').length).toBe(2);
+      expect(complaints).not.toHaveBeenCalled();
+    } finally {
+      complaints.mockRestore();
+    }
   });
 
   it('does not render a box again when its element did not change', () => {

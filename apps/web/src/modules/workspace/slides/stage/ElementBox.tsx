@@ -5,7 +5,7 @@ import { boxLabel } from './labels';
 import { LineView } from './LineView';
 import { picturesOf, sameSources, type PictureSource, type SourceOf } from './pictures';
 import { promptFor } from './prompts';
-import type { LiveLinks } from './RunLink';
+import { anchorProps, type LiveLinks } from './RunLink';
 import { ShapeView } from './ShapeView';
 import { TableView } from './TableView';
 import type { Written } from './TextBody';
@@ -29,10 +29,10 @@ function content(element: SlideElement, w: number, h: number, sourceOf: SourceOf
   return <ShapeView element={element} w={w} h={h} sourceOf={sourceOf} prompt={prompt} {...written} />;
 }
 
-function role(element: SlideElement, live: LiveLinks): 'img' | 'group' | undefined {
+function role(element: SlideElement, linked: boolean): 'img' | 'group' | undefined {
   if (element.kind === 'table') return undefined;
   // A link inside an image role would be out of reach.
-  if (live && 'link' in element && element.link) return 'group';
+  if (linked) return 'group';
   // A picture, a line and a bare shape are one drawing; a box with words keeps them readable.
   return 'text' in element && !element.text.empty ? 'group' : 'img';
 }
@@ -43,12 +43,14 @@ function Box({ element, sources, number, live, prompts }: Props) {
   const [x, y, w, h] = element.frame.map((value) => round(px(value)));
   const prompt = prompts ? promptFor(element) : null;
   // A prompt is words to read, though the box holds none.
-  const named = prompt ? 'group' : role(element, live);
+  const linked = 'link' in element && anchorProps(element.link, live) !== null;
+  const named = prompt ? 'group' : role(element, linked);
   return (
     <div
       data-box={element.id}
       role={named}
-      aria-label={named ? boxLabel(element) : undefined}
+      // The link over a linked box carries the name, which would otherwise be read twice.
+      aria-label={named && !linked ? boxLabel(element) : undefined}
       style={{
         position: 'absolute',
         left: x,

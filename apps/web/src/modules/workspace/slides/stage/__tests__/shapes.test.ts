@@ -36,6 +36,9 @@ function box(w: number, h: number, tl: number, tr: number, br: number, bl: numbe
 
 // Per shape: at 200 x 100 and 120 x 240 with the standard's values, then both with another value.
 type Case = [geom: string, other: number[] | null, wide: string, tall: string, wideOther?: string, tallOther?: string];
+/** Of each arc whether it takes the long way round, and clockwise. */
+const flags = (geom: string) => [...shapePath(geom, 200, 100, null).d.matchAll(/A \S+ \S+ \S+ (\d) (\d)/g)].map(([, large, clockwise]) => large + clockwise);
+
 const same = (geom: string, wide: string, tall: string): Case => [geom, null, wide, tall];
 
 const rect: [string, string] = ['0,0 200,0 200,100 0,100', '0,0 120,0 120,240 0,240'];
@@ -112,6 +115,14 @@ describe('shapePath', () => {
   it('fills an arc as a wedge and a pair of brackets as the box they hold', () => {
     expect(outline(shapePath('arc', 200, 100, null).fill!)).toBe('100,50 100,0 (100,50)200,50');
     expect(outline(shapePath('bracketPair', 200, 100, [25_000]).fill!)).toBe(box(200, 100, 25, 25, 25, 25));
+  });
+
+  it('takes each arc the right way round', () => {
+    // The body of the callout is the ellipse but for the narrow base of the wedge, on the side of the tip.
+    expect(flags('wedgeEllipseCallout')).toEqual(['11']);
+    // Drawn in quarters: three from the right, one from the top.
+    expect(flags('pie')).toEqual(['01', '01', '01']);
+    expect(flags('arc')).toEqual(['01']);
   });
 
   it('draws a name it does not know as a rectangle', () => {

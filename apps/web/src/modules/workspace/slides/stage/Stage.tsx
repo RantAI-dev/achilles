@@ -62,7 +62,8 @@ export function Stage({ page, scale, imageUrl, layer, peersLayer, prompts, overf
         <Background fill={page.background} w={w} h={h} source={page.background.type === 'image' && page.background.image ? imageUrl(page.background.image) : 'failed'} />
         {page.elements.map((element) => (
           <ElementBox
-            key={element.id}
+            // An id is unique within its own page only, and a slide shows those of its layout and master too.
+            key={`${element.from}:${element.id}`}
             element={element}
             sources={picturesOf(element).map((picture) => imageUrl(picture))}
             number={page.number}
