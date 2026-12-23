@@ -55,6 +55,15 @@ export const takeDocEditorParam = docChoice.takeParam;
 export const isSheetEditorOn = sheetChoice.isOn;
 export const setSheetEditorOn = sheetChoice.set;
 
+function useOffered(choice: ReturnType<typeof browserChoice>): boolean {
+  const on = useSyncExternalStore(choice.subscribe, choice.isOn);
+  const { canAccess } = useAccess();
+  return on && canAccess('docs.versions');
+}
+
+/** Whether a sheet this person can edit opens in the new screen, before there is a file to ask about. */
+export const useOpensNewSheets = (): boolean => useOffered(sheetChoice);
+
 /**
  * `asset` is the normal read's answer: a share link alone gives no document role, so it keeps the old
  * screen. `docs.versions` is the door of the document socket, which both kinds use.
@@ -65,10 +74,9 @@ function useShows(
   asset: AssetResponse | undefined,
   readError: unknown,
 ): boolean {
-  const on = useSyncExternalStore(choice.subscribe, choice.isOn);
-  const { canAccess } = useAccess();
+  const offered = useOffered(choice);
   useEffect(choice.takeParam, [choice]);
-  return on && asset?.kind === kind && !isRefused(readError) && canAccess('docs.versions');
+  return offered && asset?.kind === kind && !isRefused(readError);
 }
 
 /** Whether the new screen shows for this file. */

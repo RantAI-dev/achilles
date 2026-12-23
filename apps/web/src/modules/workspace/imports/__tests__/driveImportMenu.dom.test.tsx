@@ -16,10 +16,12 @@ import {
   switchToUser,
   type RecordedRequest,
 } from '../../drive/__tests__/demoDriveHarness';
+import { SHEET_CHOICE_KEY, setSheetEditorOn } from '../../docs/liveEditor';
 import { DriveNewMenu } from '../../drive/DriveNewMenu';
 import { FAKE_KIND, WORD, job, offerKind } from './importHarness';
 
 const WORD_ITEM = /Import a Word document/;
+const CSV_ITEM = /Import a CSV file/;
 const SERVER = { capabilities: ['workspace', 'office.import'], migrated: ['workspace'] };
 
 let withdraw = () => {};
@@ -30,6 +32,7 @@ beforeEach(() => {
 afterEach(() => {
   withdraw();
   cleanup();
+  localStorage.removeItem(SHEET_CHOICE_KEY);
   resetDemo();
 });
 
@@ -118,6 +121,27 @@ describe('the import items of the New menu', () => {
     const upload = recorded.find((r) => r.path === '/v1/workspace/uploads');
     expect(upload!.body).toMatchObject({ spaceId: ENGINEERING_SPACE_ID });
     expect(recorded.filter((r) => r.path === '/v1/workspace/files')).toEqual([]);
+  });
+
+  it('offers a CSV file only where the new sheet screen opens, as soon as it is chosen', async () => {
+    const withSheets = { ...SERVER, capabilities: [...SERVER.capabilities, 'docs.versions'], migrated: ['workspace', 'docs.versions'] };
+    mountDrive(driveRuntime([]), { access: withSheets });
+    await screen.findByText('Q4 Product Launch Plan');
+    await openNew();
+    expect(screen.queryByRole('menuitem', { name: CSV_ITEM }) === null).toBe(true);
+
+    act(() => setSheetEditorOn(true));
+    await userEvent.click(await screen.findByRole('menuitem', { name: CSV_ITEM }));
+    expect(await screen.findByRole('dialog', { name: 'Import a CSV file' })).toBeTruthy();
+    expect(screen.getByLabelText('File to import').getAttribute('accept')).toBe('.csv');
+  });
+
+  it('offers no CSV file on a server without a door to an open sheet, whatever is chosen', async () => {
+    setSheetEditorOn(true);
+    mountDrive(driveRuntime([]), { access: SERVER });
+    await screen.findByText('Q4 Product Launch Plan');
+    await openNew();
+    expect(screen.queryByRole('menuitem', { name: CSV_ITEM }) === null).toBe(true);
   });
 
   it('lists a second kind with no change to the menu', async () => {

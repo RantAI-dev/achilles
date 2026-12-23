@@ -5,7 +5,7 @@ import { UNKNOWN_UPLOAD_LIMITS } from '../../../../api/uploadLimits';
 import { MIGRATED_MODULES } from '../../../../api/migratedModules';
 import { importErrorText } from '../importErrors';
 import { checkImportFile } from '../importFile';
-import { OFFICE_IMPORT_KINDS, WORD_IMPORT_KIND } from '../importKinds';
+import { CSV_IMPORT_KIND, OFFICE_IMPORT_KINDS, WORD_IMPORT_KIND } from '../importKinds';
 
 const MIB = 1024 * 1024;
 
@@ -20,7 +20,14 @@ describe('office import kinds', () => {
   // One `office.import` capability covers every format, so a listed kind is offered even while the
   // server answers 400 for its format. A kind joins the list with its importer.
   it('ships no entry whose importer the server does not have yet', () => {
-    expect(OFFICE_IMPORT_KINDS).toEqual([]);
+    expect(OFFICE_IMPORT_KINDS).toEqual([CSV_IMPORT_KIND]);
+  });
+
+  it('takes .csv up to 10 MiB, for the new sheet screen only', () => {
+    expect(CSV_IMPORT_KIND.menuLabel).toBe('Import a CSV file');
+    expect(CSV_IMPORT_KIND.files).toEqual([{ ending: '.csv', format: 'csv', maxBytes: 10 * MIB }]);
+    expect(CSV_IMPORT_KIND.leftOut).toEqual({});
+    expect(CSV_IMPORT_KIND.opensIn).toBe('sheet-editor');
   });
 
   it('keeps Word ready: .docx up to 25 MiB', () => {

@@ -7,6 +7,7 @@ import { ASSET_META } from '../../../components/ui/AssetBadge';
 import { useAccess } from '../../../api/AccessProvider';
 import { cn } from '../../../lib/cn';
 import type { WorkspaceAssetType } from '../../../types/achilles';
+import { useOpensNewSheets } from '../docs/liveEditor';
 import { creatableKinds } from '../createKinds';
 import { OFFICE_IMPORT_KINDS, type OfficeImportKind } from '../imports/importKinds';
 import { OfficeImportDialog } from '../imports/OfficeImportDialog';
@@ -34,6 +35,7 @@ export const DriveNewMenu: React.FC<DriveNewMenuProps> = ({
   importKinds = OFFICE_IMPORT_KINDS,
 }) => {
   const { canAccess, route, canSignOut } = useAccess();
+  const opensNewSheets = useOpensNewSheets();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   // The place is kept from the moment the dialog opens.
   const [importing, setImporting] = useState<{ kind: OfficeImportKind; spaceId: string | null } | null>(null);
@@ -44,7 +46,9 @@ export const DriveNewMenu: React.FC<DriveNewMenuProps> = ({
   // An import is an upload. The demo builds none, so it shows the items disabled; a server without
   // the capability (hybrid too, which a signed-in session tells apart from the demo) shows none.
   const importReady = route('office.import') === 'api';
-  const imports = showUpload && importPlace !== undefined && (importReady || !canSignOut) ? importKinds : [];
+  const imports = showUpload && importPlace !== undefined && (importReady || !canSignOut)
+    ? importKinds.filter((kind) => kind.opensIn !== 'sheet-editor' || opensNewSheets)
+    : [];
   if (!canEdit) {
     return (
       <Tooltip content="Read-only Space — contact a Space Manager or Admin to create files here">
