@@ -78,9 +78,7 @@ impl Pictures {
 
     /// Moves the picture of `src` into the package the first time it is asked for.
     fn place(&mut self, src: &str, package: &mut PackageWriter) -> Result<(), OfficeError> {
-        if self.placed.contains_key(src) {
-            return Ok(());
-        }
+        // A source placed before is no longer waiting.
         let Some(picture) = self.waiting.remove(src) else {
             return Ok(());
         };
