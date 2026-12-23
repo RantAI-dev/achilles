@@ -1,8 +1,9 @@
 //! The version list and the download of one version: one snapshot, the fields of odd rows, the
 //! cursor's scope, who may read, no storage, and a fixed number of statements.
 
+use achilles_workspace::lists::cursor::{CURSOR_VERSION, encode_payload};
 use axum::http::StatusCode;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
@@ -249,6 +250,15 @@ async fn a_version_or_a_cursor_of_another_file_is_refused() {
     let request = list(who, other, &format!("?cursor={cursor}"));
     let rest = h.world.ok(request, StatusCode::OK).await;
     assert_eq!(listed(&rest), [1]);
+    // No version has a number below 1, so no page ends on one.
+    for number in [0, -1] {
+        let payload = json!({ "v": CURSOR_VERSION, "asset": h.asset, "number": number });
+        let forged = encode_payload(&payload).unwrap();
+        let request = list(who, h.asset, &format!("?cursor={forged}"));
+        let reply = h.world.send(request).await;
+        expect(&reply, StatusCode::BAD_REQUEST, "invalid_request");
+        assert_eq!(reply.1["error"]["errors"][0]["field"], "/cursor");
+    }
     h.world.finish().await;
 }
 
@@ -269,7 +279,7 @@ async fn without_storage_only_the_download_is_unavailable() {
     }
     let (status, page) = no_storage::send(&h.world, who, "GET", base.clone(), None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    let body = serde_json::json!({ "expectedCurrentVersionId": h.versions[1] });
+    let body = json!({ "expectedCurrentVersionId": h.versions[1] });
     let uri = format!("{base}/{first}/restore");
     let (status, answer) = no_storage::send(&h.world, who, "POST", uri, Some(body)).await;
     assert_eq!(status, StatusCode::CREATED, "{answer}");
