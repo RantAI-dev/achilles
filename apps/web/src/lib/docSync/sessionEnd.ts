@@ -88,5 +88,9 @@ export function createSocketEndHandlers(core: SessionCore, limit: LimitState, fl
     else flows.refuse({ kind: 'changeRefused', why: kind }, 'readOnly');
   }
 
-  return { handleRetryEnd, routeClose };
+  const forgetLosses = (): void => {
+    accessLostAt = [];
+  };
+
+  return { handleRetryEnd, routeClose, forgetLosses };
 }

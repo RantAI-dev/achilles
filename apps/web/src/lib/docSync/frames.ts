@@ -8,6 +8,7 @@ const TAG_ACK = 0x04;
 const TAG_AWARENESS = 0x05;
 const TAG_ERROR = 0x06;
 const TAG_COMMENTS = 0x07;
+const TAG_ROLE = 0x08;
 
 const MAX_AWARENESS_BYTES = 4096;
 const MAX_VARUINT_BYTES = 8;
@@ -140,6 +141,11 @@ function decodeComments(payload: Uint8Array): ServerFrame | null {
   };
 }
 
+function decodeRole(payload: Uint8Array): ServerFrame | null {
+  const role = payload.length === 1 ? ROLES_BY_BYTE[payload[0]] : undefined;
+  return role ? { type: 'role', role } : null;
+}
+
 export function decodeServerFrame(data: ArrayBuffer): ServerFrame | null {
   try {
     const bytes = new Uint8Array(data);
@@ -161,6 +167,7 @@ export function decodeServerFrame(data: ArrayBuffer): ServerFrame | null {
     if (tag === TAG_AWARENESS) return decodeAwareness(bytes.subarray(1));
     if (tag === TAG_ERROR) return decodeError(bytes.subarray(1));
     if (tag === TAG_COMMENTS) return decodeComments(bytes.subarray(1));
+    if (tag === TAG_ROLE) return decodeRole(bytes.subarray(1));
     return null;
   } catch {
     return null;

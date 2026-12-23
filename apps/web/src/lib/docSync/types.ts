@@ -11,7 +11,9 @@ export type ServerFrame =
   | { type: 'ack'; generation: number; seq: number }
   | { type: 'awareness'; peer: PeerAwareness }
   | { type: 'error'; code: string }
-  | { type: 'comments'; threadId: string; change: 'created' | 'updated' | 'deleted' };
+  | { type: 'comments'; threadId: string; change: 'created' | 'updated' | 'deleted' }
+  /** What this member may do from now on, told to a socket that stays. */
+  | { type: 'role'; role: DocRole };
 
 /** Who sent it comes from the server. `state` is what that person's client sent, so it is untrusted. */
 export interface PeerAwareness {
