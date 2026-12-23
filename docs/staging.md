@@ -141,10 +141,14 @@ on the storage service `staging.env` names, in either S3 mode. It writes only un
 `_smoke/multipart-…/` prefix and removes what it wrote, also when stopped. It prints one line per
 step (no key, signature, URL or bucket name), ends with `multipart probe ok (<mode>)`, and says how
 many of six parts sent at once were answered `429`. `part ETag form: DIFFERENT` means the service
-writes part ETags in a form multipart uploads will not accept; the run then fails at its end. If it
-prints `clean-up FAILED`, delete the named object, or abort its upload, under that prefix in the
-storage console. After `kill -9` or a power loss nothing is cleaned up: do the same for all three
-objects under the prefix of the first line, and delete the script's directory in `/tmp`.
+writes part ETags in a form multipart uploads will not accept; the run then fails at its end. It
+finds its uploads in the listing by key, since the service may write another upload id in every
+answer (R2 does), and asks again for up to 30 s while an upload, or an abort, is not there yet. A
+`list uploads: FAILED` or `listing after abort: FAILED` line does not stop the run, which fails at
+its end. If it prints `clean-up FAILED`, delete the named object, or abort its upload, under that
+prefix in the storage console. After `kill -9` or a power loss nothing is cleaned up: do the same
+for all three objects under the prefix of the first line, and delete the script's directory in
+`/tmp`.
 
 Ask the office network admin to reserve `192.168.18.171` for this VM in DHCP. The app origin, the
 S3 origin and the certificate all use that address.

@@ -6,6 +6,7 @@
 #   complete.bin  a two-part upload, completed, read back and deleted
 #   aborted.bin   an upload that is aborted twice
 #   burst.bin     an upload that gets six parts at once and is aborted
+# It lists its uploads by key: the storage may write another upload id in every answer (R2 does).
 # On a failure, Ctrl-C, SIGTERM or a lost terminal it aborts its open uploads and deletes its objects.
 # It prints steps, HTTP statuses and S3 error codes only: never a key, secret, signature, URL,
 # endpoint, bucket or account id.
@@ -40,6 +41,9 @@ else
 fi
 
 PART_BYTES=5242880
+LIST_PAGES=10
+# Seconds between the asks for a listing that does not show an upload, or an abort, yet.
+list_waits="${SMOKE_LIST_WAITS:-1 2 4 8 15}"
 prefix="_smoke/multipart-$(date -u +%Y%m%dT%H%M%SZ)-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')/"
 tmpdir="$(mktemp -d)"
 cert_file="$tmpdir/root.crt"
@@ -50,6 +54,10 @@ declare -A open_uploads=()
 declare -A objects=()
 # Names whose create call was sent and has not given an upload id back.
 declare -A unanswered=()
+# What read_listing read last, and what failed without stopping the run.
+listed_keys=()
+listed_ids=()
+failed=()
 
 cacert_args=()
 if [ "$mode" = local ]; then
@@ -114,9 +122,10 @@ expect() {
 
 url_of() { printf '%s/%s/%s%s' "$s3_base" "$bucket" "$prefix" "$1"; }
 
-# A presigned URL: presign <METHOD> <name> <signed content-length or ""> [query=value...]
+# A presigned URL; an empty name means the bucket itself:
+#   presign <METHOD> <name> <signed content-length or ""> [query=value...]
 presign() {
-  SMOKE_S3_BASE="$s3_base" SMOKE_BUCKET="$bucket" SMOKE_KEY="$prefix$2" SMOKE_REGION="$region" \
+  SMOKE_S3_BASE="$s3_base" SMOKE_BUCKET="$bucket" SMOKE_KEY="${2:+$prefix$2}" SMOKE_REGION="$region" \
     SMOKE_ACCESS_KEY_ID="$access_key" SMOKE_SECRET_ACCESS_KEY="$secret_key" \
     python3 -I - "$1" "$3" "${@:4}" 2>/dev/null <<'PY'
 import hashlib, hmac, os, sys, urllib.parse
@@ -129,7 +138,8 @@ now = datetime.now(timezone.utc)
 amz_date = now.strftime("%Y%m%dT%H%M%SZ")
 date = now.strftime("%Y%m%d")
 scope = f"{date}/{env['SMOKE_REGION']}/s3/aws4_request"
-uri = "/" + urllib.parse.quote(env["SMOKE_BUCKET"] + "/" + env["SMOKE_KEY"], safe="/")
+path = "/".join(p for p in (env["SMOKE_BUCKET"], env["SMOKE_KEY"]) if p)
+uri = "/" + urllib.parse.quote(path, safe="/")
 signed = "content-length;host" if length else "host"
 params = dict(pair.split("=", 1) for pair in pairs)
 params.update({
@@ -227,8 +237,114 @@ on_upload() {
 
 abort_upload() { on_upload "$tmpdir/abort" DELETE "$1" "$2"; }
 
-# The listing of this run's unfinished uploads. The prefix needs only its slashes encoded.
+# The first page of the listing of this run's unfinished uploads. The prefix needs only its slashes
+# encoded.
 list_uploads() { call "$1" signed "$s3_base/$bucket?prefix=${prefix//\//%2F}&uploads=" -X GET; }
+
+# Every page of that listing, into listed_keys and listed_ids. Returns 1, with the reason in
+# listing_fault, when the listing itself fails; the arrays then hold what was read before.
+#   read_listing <base>
+read_listing() {
+  local base="$1" page body block url key_marker="" id_marker="" next_key next_id
+  listed_keys=()
+  listed_ids=()
+  for ((page = 1; page <= LIST_PAGES; page++)); do
+    if [ "$page" -eq 1 ]; then
+      list_uploads "$base"
+    else
+      # Presigned, because a marker may hold a plus (see on_upload). SeaweedFS may name no key
+      # marker, so only a marker the storage gave is sent back.
+      url="$(presign GET "" "" uploads= "prefix=$prefix" ${key_marker:+"key-marker=$key_marker"} \
+        "upload-id-marker=$id_marker")" || url=""
+      [ -n "$url" ] || { listing_fault="could not presign the URL of page $page"; return 1; }
+      call "$base" presigned "$url" -X GET
+    fi
+    if [ "$(cat "$base.code")" != 200 ]; then
+      listing_fault="HTTP $(cat "$base.code") $(s3_code "$base")"
+      return 1
+    fi
+    body="$(tr -d '\r\n' <"$base.body")"
+    if ! [[ $body == *"<ListMultipartUploadsResult"*"</ListMultipartUploadsResult>"* &&
+      $body =~ \<IsTruncated\>(true|false)\</IsTruncated\> ]]; then
+      listing_fault="HTTP 200 with an unreadable answer"
+      return 1
+    fi
+    while IFS= read -r block; do
+      listed_keys+=("$(text_of "$block" Key)")
+      listed_ids+=("$(text_of "$block" UploadId)")
+    done < <(blocks "$base.body" Upload)
+    [[ $body == *"<IsTruncated>true</IsTruncated>"* ]] || return 0
+    next_key="$(text_of "$body" NextKeyMarker)" || next_key=""
+    next_id="$(text_of "$body" NextUploadIdMarker)" || next_id=""
+    [ -n "$next_id" ] || { listing_fault="HTTP 200 cut off without a marker"; return 1; }
+    if [ "$next_key $next_id" = "$key_marker $id_marker" ]; then
+      listing_fault="HTTP 200 with a marker that repeats"
+      return 1
+    fi
+    key_marker="$next_key"
+    id_marker="$next_id"
+  done
+  listing_fault="more than $LIST_PAGES pages"
+  return 1
+}
+
+# Sets found_id to the id under which the last listing shows the key of <name>, or returns 1.
+find_listed() {
+  local i
+  for i in "${!listed_keys[@]}"; do
+    if [ "${listed_keys[i]}" = "$prefix$1" ] && [ -n "${listed_ids[i]}" ]; then
+      found_id="${listed_ids[i]}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Reads the listing until the key of <name> is there, or gone, with a wait before each further ask.
+# Sets waited, the seconds of those waits. Returns 1 with what to say in listing_fault: a listing
+# that fails at once, one that only stays behind after the last wait.
+#   await_listing <base> <name> listed|gone
+await_listing() {
+  local pause now
+  waited=0
+  # shellcheck disable=SC2086 # a list of numbers
+  for pause in 0 $list_waits; do
+    sleep "$pause"
+    waited=$((waited + pause))
+    read_listing "$1" || { listing_fault="the listing itself failed: $listing_fault"; return 1; }
+    now=gone
+    ! find_listed "$2" || now=listed
+    [ "$now" != "$3" ] || return 0
+  done
+  local state="not listed"
+  [ "$3" = listed ] || state="still listed"
+  listing_fault="$2 $state after $waited s of readable answers: a longer lag, or a fault of the storage"
+  return 1
+}
+
+# A listing step that fails does not stop the run, as the later steps do not need it.
+note_failure() {
+  say "$step: FAILED ($1)"
+  failed+=("$step: $1")
+}
+
+# The abort of <name> must reach the listing too.
+expect_gone() {
+  step="listing after abort"
+  if await_listing "$tmpdir/after" "$1" gone; then
+    say "$step ok: $1 gone after $waited s"
+  else
+    note_failure "$listing_fault"
+  fi
+}
+
+# One line per part of a part listing: "<number> <size>". SeaweedFS lists a part once for each time
+# it was sent.
+parts_of() {
+  blocks "$1.body" Part | while IFS= read -r block; do
+    printf '%s %s\n' "$(text_of "$block" PartNumber)" "$(text_of "$block" Size)"
+  done | sort -u
+}
 
 # Called by cleanup only: adds to its list what could not be aborted.
 abort_or_keep() {
@@ -248,7 +364,7 @@ cleanup() {
   # line runs the whole clean-up from its own trap.
   trap '' INT TERM HUP QUIT PIPE
   trap - EXIT
-  local status="$1" name block id key left=() base="$tmpdir/cleanup" children tick
+  local status="$1" name i left=() base="$tmpdir/cleanup" children tick
   # Every step is tried, whatever the one before it did.
   set +e
   children="$(jobs -p)"
@@ -269,20 +385,15 @@ cleanup() {
     for name in "${!open_uploads[@]}"; do
       abort_or_keep "$name" "${open_uploads[$name]}"
     done
-    list_uploads "$base"
-    if [ "$(cat "$base.code")" = 200 ]; then
-      while IFS= read -r block; do
-        key="$(text_of "$block" Key)"
-        id="$(text_of "$block" UploadId)"
-        # SeaweedFS may abort by upload id alone, so another person's id must never go out, not
-        # even when the listing ignores the prefix or is cut off.
-        for name in "${!objects[@]}"; do
-          [ -n "$id" ] && [ "$key" = "$prefix$name" ] && abort_or_keep "$name" "$id"
-        done
-      done < <(blocks "$base.body" Upload)
-    else
-      left+=("${!unanswered[@]}")
-    fi
+    read_listing "$base" || left+=("${!unanswered[@]}")
+    # By key, whatever id the listing writes. SeaweedFS may abort by upload id alone, so another
+    # person's id must never go out, not even when the listing ignores the prefix or is cut off.
+    for i in "${!listed_keys[@]}"; do
+      for name in "${!objects[@]}"; do
+        [ -n "${listed_ids[i]}" ] && [ "${listed_keys[i]}" = "$prefix$name" ] &&
+          abort_or_keep "$name" "${listed_ids[i]}"
+      done
+    done
     for name in "${!objects[@]}"; do
       call "$base" signed "$(url_of "$name")" -X DELETE
       case "$(cat "$base.code")" in
@@ -355,11 +466,9 @@ say "refuse a part with a wrong length ok: HTTP $(cat "$tmpdir/wrong.code")"
 step="list parts"
 on_upload "$tmpdir/parts" GET complete.bin "$complete_id"
 expect "$tmpdir/parts" 200
-# One line per part: "<number> <size>". SeaweedFS lists a part once for each time it was sent.
-listed="$(blocks "$tmpdir/parts.body" Part | while IFS= read -r block; do
-  printf '%s %s\n' "$(text_of "$block" PartNumber)" "$(text_of "$block" Size)"
-done | sort -u)" || listed=""
-[ "$listed" = "$(printf '1 %s\n2 16' "$PART_BYTES")" ] || die_at "HTTP 200 with the wrong parts"
+two_parts="$(printf '1 %s\n2 16' "$PART_BYTES")"
+listed="$(parts_of "$tmpdir/parts")" || listed=""
+[ "$listed" = "$two_parts" ] || die_at "HTTP 200 with the wrong parts"
 # The server refuses a listed part without a time.
 blocks "$tmpdir/parts.body" Part | while IFS= read -r block; do
   [ -n "$(text_of "$block" LastModified)" ] || exit 1
@@ -386,12 +495,22 @@ else
 fi
 
 step="list uploads"
-list_uploads "$tmpdir/uploads"
-expect "$tmpdir/uploads" 200
-for wanted in "<Key>${prefix}complete.bin</Key>" "<UploadId>${complete_id}</UploadId>"; do
-  grep -qF "$wanted" "$tmpdir/uploads.body" || die_at "HTTP 200 without this upload"
-done
-say "list uploads ok"
+if await_listing "$tmpdir/uploads" complete.bin listed; then
+  say "list uploads ok: after $waited s"
+  # The listed id may differ from the create answer's; what counts is that it names this upload.
+  on_upload "$tmpdir/named" GET complete.bin "$found_id"
+  if [ "$(cat "$tmpdir/named.code")" != 200 ]; then
+    note_failure "the listed id does not name this upload: HTTP $(cat "$tmpdir/named.code") $(s3_code "$tmpdir/named")"
+  elif [ "$(parts_of "$tmpdir/named")" != "$two_parts" ]; then
+    note_failure "the listed id names an upload with other parts"
+  elif [ "$found_id" = "$complete_id" ]; then
+    say "listed upload id: the same"
+  else
+    say "listed upload id: another one for the same upload"
+  fi
+else
+  note_failure "$listing_fault"
+fi
 
 step=complete
 printf '<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>%s</ETag></Part><Part><PartNumber>2</PartNumber><ETag>%s</ETag></Part></CompleteMultipartUpload>' \
@@ -437,6 +556,7 @@ abort_upload aborted.bin "$upload_id"
 expect "$tmpdir/abort" 204 404
 unset 'open_uploads[aborted.bin]'
 say "abort twice ok"
+expect_gone aborted.bin
 
 step="six parts at once"
 create_upload burst.bin
@@ -467,9 +587,11 @@ abort_upload burst.bin "$burst_id"
 expect "$tmpdir/abort" 204
 unset 'open_uploads[burst.bin]'
 say "six parts at once ok: $limited of 6 answered 429"
+expect_gone burst.bin
 
-if [ -n "$etag_different" ]; then
-  step="part ETag form"
-  die_at "DIFFERENT, see above"
+[ -z "$etag_different" ] || failed+=("part ETag form: DIFFERENT, see above")
+if [ "${#failed[@]}" -gt 0 ]; then
+  for entry in "${failed[@]}"; do say "FAILED at $entry"; done
+  exit 1
 fi
 # The last line, "multipart probe ok", comes from the clean-up once nothing is left behind.
