@@ -75,21 +75,23 @@ function mergeSteps({ from, to, source, target }: Move, there: There): Step[] | 
 
   const down = target.top - source.top;
   const along = target.left - source.left;
-  const merges = (sheet: SheetMirror) => sheet.map.get('merges') as Y.Map<string>;
+  // None for a sheet that another person has deleted.
+  const merges = (sheet: SheetMirror) => sheet.map.get('merges') as Y.Map<string> | undefined;
   const moved = (area: Area) => {
     const corner = (row: number, col: number) => [to.rows.at(row + down) as string, to.cols.at(col + along) as string] as const;
     const first = corner(area.top, area.left);
     const last = corner(area.bottom, area.right);
     return { first: first.join(':'), last: last.join(':'), arrives: () => there(...first) && there(...last) };
   };
-  const remove = (sheet: SheetMirror, key: string, when?: () => boolean): Step => ({
+  // One that another person took away first makes no room.
+  const remove = (sheet: SheetMirror, key: string, when = () => true): Step => ({
     kind: 'work',
     tracked: true,
     items: 1,
     bytes: 0,
     adds: [['merges', -1]],
-    when,
-    run: () => merges(sheet).delete(key),
+    when: () => merges(sheet)?.has(key) === true && when(),
+    run: () => merges(sheet)?.delete(key),
   });
   // Every stored merge in the target goes, so that none comes back under what is moved there.
   const covered = new Set(storedMerges(to).flatMap(([key, area]) => (overlaps(area, target) ? [key] : [])));
@@ -100,7 +102,7 @@ function mergeSteps({ from, to, source, target }: Move, there: There): Step[] | 
   ];
   const sets = moving.map((area): Step => {
     const { first, last, arrives } = moved(area);
-    return { kind: 'work', tracked: true, items: 2, bytes: 0, adds: [['merges', 1]], when: arrives, run: () => merges(to).set(first, last) };
+    return { kind: 'work', tracked: true, items: 2, bytes: 0, adds: [['merges', 1]], when: arrives, run: () => merges(to)?.set(first, last) };
   });
   return [...deletes, ...sets];
 }

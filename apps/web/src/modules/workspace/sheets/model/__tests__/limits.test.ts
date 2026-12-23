@@ -174,6 +174,71 @@ const CASES: Case[] = [
   },
 ];
 
+/** A model whose first pause after `arm` lets another person write. */
+function paused(doc: Y.Doc, meanwhile: (doc: Y.Doc) => void) {
+  let armed = false;
+  const { model } = open(
+    {
+      pause: async () => {
+        if (!armed) return;
+        armed = false;
+        meanwhile(doc);
+      },
+    },
+    doc,
+  );
+  return { doc, model, arm: () => void (armed = true) };
+}
+
+const mergesOf = (doc: Y.Doc, sheet: string) => sheets(doc).get(sheet)?.get('merges') as Y.Map<string>;
+
+describe('a merge that another person takes away first', () => {
+  /** 10,000 merges after the pause: the one of `s1` is gone, and others came. */
+  function crowded(others: number) {
+    const doc = seededDoc();
+    const aside = hidden(doc);
+    doc.transact(() => many(others, (i) => mergesOf(doc, aside).set(`x${i}:c1`, `x${i}:c2`)), 'remote');
+    return paused(doc, () =>
+      doc.transact(() => {
+        mergesOf(doc, 's1').forEach((_, key) => mergesOf(doc, 's1').delete(key));
+        for (let i = others; i < 10_000; i += 1) mergesOf(doc, aside).set(`x${i}:c1`, `x${i}:c2`);
+      }, 'remote'),
+    );
+  }
+
+  test('makes no room for the merge of a move', async () => {
+    const { model, arm } = crowded(9_990);
+    await filled(model);
+    await done(model.actions.merge('s1', { top: 1, left: 1, bottom: 1, right: 2 }));
+    const { sheet } = (await done(model.actions.addSheet('Other'))) as { sheet: string };
+    arm();
+    expect(await model.actions.moveCells('s1', { top: 1, left: 1, bottom: 200, right: 26 }, sheet, 1, 1)).toEqual({ dropped: true, reason: 'merges' });
+  }, 60_000);
+
+  test('nor for a merge over many others', async () => {
+    const { model, arm, doc } = crowded(5_000);
+    doc.transact(() => {
+      for (let i = 0; i < 4_500; i += 1) {
+        const [row, col] = [1 + (i % 500), 1 + 2 * Math.floor(i / 500)];
+        mergesOf(doc, 's1').set(`r${row}:c${col}`, `r${row}:c${col + 1}`);
+      }
+    }, 'remote');
+    arm();
+    expect(await model.actions.merge('s1', { top: 1, left: 1, bottom: 500, right: 18 })).toEqual({ dropped: true, reason: 'merges' });
+  }, 60_000);
+
+  test('is no matter when its whole sheet went', async () => {
+    const doc = seededDoc();
+    const { model, arm } = paused(doc, () => doc.transact(() => sheets(doc).delete('s1'), 'remote'));
+    await filled(model);
+    await done(model.actions.merge('s1', { top: 1, left: 1, bottom: 1, right: 2 }));
+    const { sheet } = (await done(model.actions.addSheet('Other'))) as { sheet: string };
+    arm();
+    await done(model.actions.moveCells('s1', { top: 1, left: 1, bottom: 200, right: 26 }, sheet, 1, 1));
+    expect(model.view(sheet).merges).toEqual([{ top: 1, left: 1, bottom: 1, right: 2 }]);
+  });
+});
+
 describe('a limit that another person fills during a pause', () => {
   for (const { name, reason, before, act, meanwhile, held, max } of CASES) {
     test(name, async () => {
