@@ -57,31 +57,46 @@ interface Unsaved {
   title: string;
 }
 
+/** Each source is read on its own: a broken one, or nothing here, may keep a person signed in. */
+function orNone<T>(read: () => T[]): T[] {
+  try {
+    return read();
+  } catch {
+    return [];
+  }
+}
+
 /** The documents with text that would be lost. It loads nothing. */
 function unsavedDocuments(userId: string, runtime: AppRuntime): Unsaved[] {
+  const found = new Map<string, string>();
+  for (const doc of orNone(() => runtime.loadedDocSessions?.()?.unsent() ?? [])) found.set(doc.assetId, doc.title);
+  for (const { entry } of orNone(() => storedText(userId))) {
+    if (!found.has(entry.assetId)) found.set(entry.assetId, entry.title);
+  }
+  return [...found].map(([assetId, title]) => ({ assetId, title }));
+}
+
+/** What the open session of a document holds, or null where there is none to ask. */
+function sessionBlocks(userId: string, runtime: AppRuntime, assetId: string, title: string): PmNode[] | null {
   try {
-    const found = new Map<string, string>();
-    for (const doc of runtime.loadedDocSessions?.()?.unsent() ?? []) found.set(doc.assetId, doc.title);
-    for (const { entry } of storedText(userId)) if (!found.has(entry.assetId)) found.set(entry.assetId, entry.title);
-    return [...found].map(([assetId, title]) => ({ assetId, title }));
+    const sessions = runtime.loadedDocSessions?.();
+    const live = sessions?.unsent().find((doc) => doc.assetId === assetId);
+    if (!sessions || !live) return null;
+    // The document is in the list, so this is the session it has and no new one.
+    const { session, release } = sessions.open(userId, assetId, title);
+    const blocks = [...(live.recovery?.blocks ?? []), ...(session.unsentCopy()?.blocks ?? [])];
+    release();
+    return blocks;
   } catch {
-    // Nothing here may keep a person signed in.
-    return [];
+    return null;
   }
 }
 
 /** The text of those documents, read at the click: a queued change may not be in the store yet. */
 function unsavedText(userId: string, runtime: AppRuntime): string {
-  const sessions = runtime.loadedDocSessions?.();
   const parts = unsavedDocuments(userId, runtime).map(({ assetId, title }) => {
-    const blocks: PmNode[] = [];
-    const live = sessions?.unsent().find((doc) => doc.assetId === assetId);
-    if (sessions && live) {
-      // The document is in the list, so this is the session it has and no new one.
-      const { session, release } = sessions.open(userId, assetId, title);
-      blocks.push(...(live.recovery?.blocks ?? []), ...(session.unsentCopy()?.blocks ?? []));
-      release();
-    }
+    const live = sessionBlocks(userId, runtime, assetId, title);
+    const blocks: PmNode[] = [...(live ?? [])];
     // What this page stored of an open document is in its session already.
     const stored = live ? earlierText(userId) : storedText(userId);
     for (const text of stored) if (text.entry.assetId === assetId) blocks.push(...text.blocks);
@@ -95,9 +110,13 @@ function forget(userId: string, runtime: AppRuntime): void {
   try {
     // First: a session that is ended writes what it had not stored yet.
     runtime.loadedDocSessions?.()?.destroyAll();
-    discardAllText(userId);
   } catch {
     // Nothing here may keep a person signed in who said yes.
+  }
+  try {
+    discardAllText(userId);
+  } catch {
+    // As above.
   }
 }
 
@@ -114,7 +133,12 @@ export function useSignOutQuestion(userId: string, runtime: AppRuntime) {
     if (!open) return;
     // Ending the sessions after a yes tells this too, and must not bring the question back.
     const read = () => reply.current && setDocuments(unsavedDocuments(userId, runtime));
-    return runtime.loadedDocSessions?.()?.subscribe(read);
+    try {
+      return runtime.loadedDocSessions?.()?.subscribe(read);
+    } catch {
+      // The question then stays as it was opened.
+      return undefined;
+    }
   }, [open, userId, runtime]);
 
   /** Null when nothing would be lost, else the answer. */
