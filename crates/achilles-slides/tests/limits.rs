@@ -583,6 +583,28 @@ fn a_deleted_paragraph_gives_all_its_units_back() {
     assert_eq!(room.run(&over), Err(LONG));
 }
 
+#[test]
+fn two_limits_passed_at_once_give_one_refusal() {
+    let server = Client::new(SERVER, &deck());
+    server.edit(|txn, roots| {
+        let body = roots.body(txn, "e1");
+        let text = text_of(txn, roots);
+        text.insert(txn, 0, &"a".repeat(MAX_BODY_UTF16 - 5));
+        for _ in 1..MAX_BODY_PARAGRAPHS {
+            add_paragraph(txn, &body);
+        }
+    });
+    // The empty paragraphs hold no units, so the body is at both limits.
+    let bytes = support::state_of(&server.doc);
+    let update = Client::new(CLIENT, &bytes).edit(|txn, roots| {
+        let line = add_paragraph(txn, &roots.body(txn, "e1"));
+        line.push_back(txn, XmlTextPrelim::new("x"));
+    });
+    for _ in 0..16 {
+        assert_eq!(Room::load(&bytes).run(&update), Err(PARAGRAPHS));
+    }
+}
+
 /// A row or a column with a cell for every crossing that is there (W6), one transaction each.
 fn grow(client: &Client, axis: &'static str, n: usize) -> Vec<u8> {
     client.edit(|txn, roots| {
