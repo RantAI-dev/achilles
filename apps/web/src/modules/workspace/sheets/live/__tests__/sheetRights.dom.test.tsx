@@ -86,6 +86,8 @@ describe('a phone', () => {
       const doc = await opened({ fill: (model) => void model.actions.setCells(model.raw.order[0], [[1, 1, 'Rent']]) });
       expect(cell(1, 1)).toBe('Rent');
       expect(status()).toBe('Saved');
+      // The mark under which the shell keeps a screen's foot clear of its floating tab bar.
+      expect(root().hasAttribute('data-phone-footer')).toBe(true);
       for (const name of ['Add sheet', 'Undo', 'Sheet options']) expect(button(name) === null).toBe(true);
       expect(bar().readOnly).toBe(true);
       expect(button('Editor options') !== null).toBe(true);
