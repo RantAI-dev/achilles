@@ -42,9 +42,8 @@ fn a_large_paste_into_an_empty_document_costs_the_walks_only() {
 
     let cost = room.cost(&paste(None, None));
 
-    // The first item walks the 40,000 of its list, each other item one. In each item's list the
-    // first walks the two of them, the second one.
-    assert_eq!(cost, (40_000 + 39_999 + 40_000 * 3) * COPIES_PER_STEP);
+    // Each item is the only one written after its origin, so each walks one.
+    assert_eq!(cost, 3 * 40_000 * COPIES_PER_STEP);
     assert!(cost <= 1 << 27);
 }
 
@@ -63,7 +62,8 @@ fn a_large_paste_after_a_stored_item_costs_the_walks_only() {
 
     let cost = Room::load(doc).cost(&update);
 
-    assert_eq!(cost, (60_000 + 39_999 + 40_000 * 3) * COPIES_PER_STEP);
+    // No stored item is written after the origin of the first one.
+    assert_eq!(cost, 3 * 40_000 * COPIES_PER_STEP);
     assert!(cost <= 1 << 27);
 }
 
@@ -90,9 +90,8 @@ fn pairs() -> (Room, encoder::UpdateSpec) {
     (Room::load(doc), update)
 }
 
-/// Each batch's first value walks its three blocks, the second one. Each pair moves the pairs
-/// behind it once.
-const WALKED: u64 = 40_000 * 4 * COPIES_PER_STEP;
+/// Each value walks one. Each pair moves the pairs behind it once.
+const WALKED: u64 = 40_000 * 2 * COPIES_PER_STEP;
 const MOVED: u64 = 40_000 * 39_999;
 
 #[test]

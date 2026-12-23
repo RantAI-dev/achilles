@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use super::index::parent_of;
 use super::{Count, New, UpdateTooCostly};
 use crate::wire::{Wid, WireBlock};
 
@@ -12,14 +13,10 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
     pub(super) fn cuts(&mut self, new: &[New<'_>]) -> Result<(), UpdateTooCostly> {
         // The point, how often it is paid, and whether a delete range ends there.
         let mut cuts: HashMap<(u64, u32), (u64, bool)> = HashMap::new();
-        for entry in &self.update.delete_set {
-            let held = self.client(entry.client);
-            for range in entry.ranges.iter().filter(|range| !range.is_empty()) {
-                if held.is_some_and(|held| held.wholly_deleted(range.start, range.end)) {
-                    continue;
-                }
-                cuts.insert((entry.client, range.start), (1, true));
-                cuts.insert((entry.client, range.end), (1, true));
+        for (&client, ranges) in &self.reach.ranges {
+            for range in ranges {
+                cuts.insert((client, range.start), (1, true));
+                cuts.insert((client, range.end), (1, true));
             }
         }
         for new in new {
@@ -44,9 +41,9 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
                 held.0 = held.0.max(times);
             }
         }
-        let places: HashMap<Wid, u64> = new
+        let places: HashMap<Wid, (Option<u64>, Option<Wid>)> = new
             .iter()
-            .filter_map(|new| Some((new.block.id, new.place?)))
+            .map(|new| (new.block.id, (new.place, new.parent)))
             .collect();
         for ((client, clock), (times, delete)) in cuts {
             self.cut(client, clock, times, delete, &places)?;
@@ -61,7 +58,7 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
         clock: u32,
         times: u64,
         delete: bool,
-        places: &HashMap<Wid, u64>,
+        places: &HashMap<Wid, (Option<u64>, Option<Wid>)>,
     ) -> Result<(), UpdateTooCostly> {
         let Some(before) = clock.checked_sub(1) else {
             return Ok(());
@@ -72,17 +69,18 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
             let held = self.client(client);
             let start = held.and_then(|held| held.starts.get(&clock));
             // Collected blocks join whatever they were written after.
-            if start == Some(&false) {
+            if start.is_some_and(|start| !start.left.follows()) {
                 return self.spend(0, if delete { list } else { 0 });
             }
-            let place = start.is_none().then(|| {
-                let nominal = self.places.nominal_at(before);
-                nominal.and_then(|nominal| self.blocks.place_key(&nominal))
-            });
+            let mut place = None;
             if start.is_none() {
-                self.staged.starts.push((client, clock, true));
+                let nominal = self.places.nominal_at(before);
+                place = nominal.as_ref().and_then(|at| self.blocks.place_key(at));
+                let parent = nominal.as_ref().and_then(parent_of);
+                let at = Wid::new(client, clock);
+                self.staged.cut_starts.push((at, parent));
             }
-            ((self.copied)(before), place.flatten())
+            ((self.copied)(before), place)
         } else {
             // Inside a block of this update. Where the stored clocks end there is a block's start
             // already, also for a block sent again with more on it.
@@ -95,8 +93,11 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
             let Some(block) = block.filter(inside) else {
                 return Ok(());
             };
-            self.staged.starts.push((client, clock, true));
-            (u64::from(block.len), places.get(&block.id).copied())
+            let (place, parent) = places.get(&block.id).copied().unwrap_or_default();
+            self.staged
+                .cut_starts
+                .push((Wid::new(client, clock), parent));
+            (u64::from(block.len), place)
         };
         if let Some(place) = place {
             self.added.entry(place).or_default().cuts += 1;

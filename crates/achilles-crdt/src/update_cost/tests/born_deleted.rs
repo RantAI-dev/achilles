@@ -52,8 +52,8 @@ fn blocks_of_deleted_content_are_joined_one_at_a_time() {
     let room = Room::load(document(SERVER));
     let update = update(in_p(&ContentSpec::Deleted(1)));
 
-    // The first walks the three of its list, each other block one.
-    assert_costs(&room, &update, 5 + BEHIND, 0, ONE_AT_A_TIME);
+    // Each block is the only one written after its origin, so each walks one.
+    assert_costs(&room, &update, 3 + BEHIND, 0, ONE_AT_A_TIME);
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn blocks_in_a_parent_deleted_before_are_joined_as_one_run() {
     let first = BlockSpec::child((SERVER, 0), nested());
     let update = update(chain(first, &nested()));
 
-    assert_costs(&room, &update, 5 + BEHIND, 0, ONE_RUN);
+    assert_costs(&room, &update, 3 + BEHIND, 0, ONE_RUN);
 }
 
 #[test]
@@ -93,6 +93,28 @@ fn blocks_in_a_parent_the_update_deletes_are_joined_as_one_run() {
     let update = update(chain(first, &nested())).with_deletes(vec![(SERVER, vec![(0, 1)])]);
 
     // The delete of the parent moves at its two ends in a list of one block and its two cuts.
+    assert_costs(&room, &update, 3 + BEHIND, 0, ONE_RUN + 2 * 3);
+}
+
+#[test]
+fn blocks_deeper_in_a_parent_the_update_deletes_are_joined_as_one_run() {
+    let doc = document(SERVER);
+    {
+        let lists = doc.get_or_insert_array("lists");
+        lists.push_back(&mut doc.transact_mut(), ArrayPrelim::default());
+    }
+    let room = Room::load(doc);
+    // A list in the deleted one, a list in that, and three items in the last.
+    let mut head = vec![
+        RawBlock::item(BlockSpec::child((SERVER, 0), nested())),
+        RawBlock::item(BlockSpec::child((CLIENT, 0), nested())),
+        RawBlock::item(BlockSpec::child((CLIENT, 1), nested())),
+    ];
+    head.extend(
+        (2..4).map(|before| RawBlock::item(BlockSpec::inherited((CLIENT, before), nested()))),
+    );
+    let update = update(head).with_deletes(vec![(SERVER, vec![(0, 1)])]);
+
     assert_costs(&room, &update, 5 + BEHIND, 0, ONE_RUN + 2 * 3);
 }
 
@@ -115,7 +137,7 @@ fn blocks_the_delete_ranges_name_are_joined_one_at_a_time() {
     let content = ContentSpec::Any(vec![AnySpec::Null]);
     let update = update(in_p(&content)).with_deletes(vec![(CLIENT, vec![(0, 3)])]);
 
-    assert_costs(&room, &update, 5 + BEHIND, 1 + 2, ONE_AT_A_TIME);
+    assert_costs(&room, &update, 3 + BEHIND, 1 + 2, ONE_AT_A_TIME);
 }
 
 /// The first block is left half deleted: its end joins the next one.
@@ -132,9 +154,9 @@ fn a_block_deleted_from_its_middle_on_is_joined_to_the_next() {
     let update = update(head).with_deletes(vec![(CLIENT, vec![(1, 3)])]);
 
     // The range starts inside the first block: a cut that copies it, in a list with the two
-    // cuts the range may make. The first block walks the piece it leaves too.
+    // cuts the range may make.
     let list = BEHIND + 3 + 2;
-    assert_costs(&room, &update, 6 + BEHIND, 2 + 1 + 2, list + ONE_AT_A_TIME);
+    assert_costs(&room, &update, 3 + BEHIND, 2 + 1 + 2, list + ONE_AT_A_TIME);
 }
 
 #[test]
