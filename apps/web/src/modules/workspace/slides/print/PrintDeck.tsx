@@ -76,7 +76,8 @@ export function PrintDeck({ slides, page, imageUrl, title, hidden = false, onDon
           </div>,
           document.body,
         )}
-      <Dialog open onOpenChange={(open) => !open && finish()}>
+      {/* A press beside the dialog would throw the work away. */}
+      <Dialog open disablePointerDismissal onOpenChange={(open) => !open && finish()}>
         <DialogContent title="Print" showCloseButton={false} className="max-w-sm">
           <div className="flex flex-col gap-3 p-5 text-sm">
             <p role="status">

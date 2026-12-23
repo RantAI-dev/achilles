@@ -99,6 +99,8 @@ describe('what goes on paper', () => {
     expect(style).toContain('@page { size: 10in 5.625in; margin: 0 }');
     expect(style).toContain('body > :not([data-print-list]) { display: none !important }');
     expect(style).toContain('print-color-adjust: exact');
+    // A dark theme of the app must not darken the paper.
+    expect(style).toContain('color-scheme: light !important');
     expect(style).toContain('[data-print-page] + [data-print-page] { break-before: page }');
     const sheets = [...document.querySelectorAll<HTMLElement>('[data-print-page]')];
     expect(sheets.map((sheet) => [sheet.style.width, sheet.style.height, sheet.style.overflow])).toEqual([
@@ -135,6 +137,17 @@ describe('the wait before the print', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
     await fill();
     expect([...gone(), done.calls, printed.length]).toEqual([true, 'Achilles', true, 1, 0]);
+  });
+
+  it('is not stopped by a press beside the dialog', async () => {
+    const { done } = mount({ slides: deck(23) });
+    await pass(1);
+    const beside = document.querySelector('[role="presentation"]') ?? document.body;
+    fireEvent.pointerDown(beside, { pointerType: 'mouse', button: 0 });
+    fireEvent.mouseDown(beside, { button: 0 });
+    fireEvent.click(beside, { button: 0 });
+    await pass(1);
+    expect([screen.queryByRole('dialog') !== null, done.calls]).toEqual([true, 0]);
   });
 
   it('is over when every picture has loaded and the fonts are ready', async () => {
