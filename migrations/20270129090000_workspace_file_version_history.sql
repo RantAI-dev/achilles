@@ -1,14 +1,14 @@
 -- Drive file version history: columns, constraints, and the trigger that keeps superseded_at
 -- for every writer of workspace_assets.current_file_version_id.
 
--- Lock both tables up front, and never wait long while holding one. A request of the running
--- release may read the two in either order (the daily storage recount reads the versions first),
--- so no order of ours is safe to wait in: it would end in a deadlock that PostgreSQL breaks by
--- failing one side. Each try waits less than deadlock_timeout (1 s by default) and a failed one
--- gives both locks back, so the other session goes on and a later try gets them.
--- After 5 s in total the last lock timeout is raised: the migration transaction rolls back,
--- nothing is changed and no row is written to _sqlx_migrations, so run `achilles-server migrate`
--- again once the blocking transaction finishes. SET LOCAL ends with the migration.
+-- Lock both tables up front, and wait only while holding neither. A request of the running release
+-- may read the two in either order (the daily storage recount reads the versions first), so waiting
+-- for one table while holding the other ends in a deadlock that PostgreSQL breaks by failing one
+-- side. So each try waits for the first table only, takes the second with NOWAIT, and gives the
+-- first back when the second is busy. The short wait keeps requests from queueing up behind it.
+-- After about 5 s it stops with a lock timeout: the migration transaction rolls back, nothing is
+-- changed and no row is written to _sqlx_migrations, so run `achilles-server migrate` again once
+-- the blocking transaction finishes. SET LOCAL ends with the migration.
 SET LOCAL lock_timeout = '200ms';
 
 DO $$
@@ -19,11 +19,12 @@ BEGIN
         -- A block with an EXCEPTION clause is a subtransaction: its rollback releases its locks.
         BEGIN
             LOCK TABLE workspace_assets IN ACCESS EXCLUSIVE MODE;
-            LOCK TABLE workspace_file_versions IN ACCESS EXCLUSIVE MODE;
+            LOCK TABLE workspace_file_versions IN ACCESS EXCLUSIVE MODE NOWAIT;
             EXIT;
-        EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
+        EXCEPTION WHEN lock_not_available THEN
             IF clock_timestamp() >= give_up_at THEN
-                RAISE;
+                RAISE EXCEPTION USING ERRCODE = 'lock_not_available',
+                    MESSAGE = 'lock timeout: workspace_assets or workspace_file_versions stayed busy, nothing was changed, run the migration again';
             END IF;
         END;
         PERFORM pg_sleep(0.05);
