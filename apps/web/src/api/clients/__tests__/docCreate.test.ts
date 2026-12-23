@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import type { Transport, TransportRequest } from '../../http';
-import { createDocFromChat } from '../docCreate';
+import { createFetchTransport, type Transport, type TransportRequest } from '../../http';
+import { createDocFromChat, exportDocMarkdown } from '../docCreate';
 
 function recordingTransport() {
   const requests: TransportRequest[] = [];
@@ -29,5 +29,24 @@ describe('create a Doc from a chat client', () => {
         headers: { 'Idempotency-Key': 'kunci-1' },
       },
     ]);
+  });
+});
+
+describe('export a Doc as Markdown client', () => {
+  const transportAnswering = (answer: () => Response) =>
+    createFetchTransport({ baseUrl: '', fetch: async (input) => (input === '/v1/docs/a%2F1/markdown' ? answer() : new Response(null, { status: 500 })) });
+
+  it('answers the file as text, never parsed as JSON', async () => {
+    const markdown = '# Rencana\n\n- tahap satu\n';
+    const t = transportAnswering(() => new Response(markdown, { headers: { 'Content-Type': 'text/markdown; charset=utf-8' } }));
+
+    expect(await exportDocMarkdown(t, 'a/1')).toBe(markdown);
+  });
+
+  it('keeps the error envelope of a refusal', async () => {
+    const error = { code: 'payload_too_large', message: 'The document is too large.', requestId: 'r-1' };
+    const t = transportAnswering(() => new Response(JSON.stringify({ error }), { status: 413 }));
+
+    await expect(exportDocMarkdown(t, 'a/1')).rejects.toMatchObject({ status: 413, code: 'payload_too_large' });
   });
 });
