@@ -7,14 +7,26 @@ use achilles_core::request_id::RequestId;
 use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use tokio::sync::OwnedSemaphorePermit;
 use tracing::Instrument;
 
 use crate::auth::Session;
 use crate::crdt::CrdtState;
-use crate::crdt::handlers::{parse_asset_id, try_merge_permit};
+use crate::crdt::handlers::{parse_version_ids, try_merge_permit};
 use crate::crdt::versions::{failure, require_editor, scope_and_guard};
 use crate::middleware::ErrorEnvelope;
-use crate::workspace::parse_uuid;
+
+/// The bytes of one answer and its slot, which is free again when the last byte is dropped.
+struct HeldAnswer {
+    bytes: Vec<u8>,
+    _slot: OwnedSemaphorePermit,
+}
+
+impl AsRef<[u8]> for HeldAnswer {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
 
 /// Reads one kept version of a document as one Yjs v1 update. Nothing changes. There is no generation
 /// header, because a generation names the live state.
@@ -55,18 +67,23 @@ pub(crate) async fn document_version_state(
     request_id: Option<Extension<RequestId>>,
 ) -> Response {
     let read = async {
-        let asset_id = parse_asset_id(&raw_asset_id)?;
-        let version_id = parse_uuid("/versionId", &raw_version_id)?;
+        let (asset_id, version_id) = parse_version_ids(&raw_asset_id, &raw_version_id)?;
         require_editor(&state, &session, asset_id).await?;
-        // A version is a whole state in memory, so it takes a slot of the state merges.
-        let permit = try_merge_permit(&state.merge_permits)?;
+        // A version is a whole state in memory: a merge slot for the load, an answer slot until the
+        // client has taken it.
+        let merge_slot = try_merge_permit(&state.merge_permits)?;
+        let answer_slot = try_merge_permit(&state.answer_permits)?;
         let (scope, guard) = scope_and_guard(&state, &session, request_id, asset_id);
         let store = state.store.clone();
-        // A task of its own, so a dropped request keeps its slot until the decompression ends.
+        // A task of its own, so a dropped request keeps its slots until the decompression ends.
         let task = tokio::spawn(
             async move {
-                let _permit = permit;
-                store.read_version(&scope, version_id, &guard).await
+                let _merge_slot = merge_slot;
+                let bytes = store.read_version(&scope, version_id, &guard).await?;
+                Ok(HeldAnswer {
+                    bytes,
+                    _slot: answer_slot,
+                })
             }
             .in_current_span(),
         );
@@ -75,7 +92,7 @@ pub(crate) async fn document_version_state(
             .map_err(failure)
     };
     match read.await {
-        Ok(bytes) => (
+        Ok(answer) => (
             StatusCode::OK,
             [
                 (
@@ -84,7 +101,7 @@ pub(crate) async fn document_version_state(
                 ),
                 (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
             ],
-            bytes,
+            bytes::Bytes::from_owner(answer),
         )
             .into_response(),
         Err(err) => err.into_response(),
