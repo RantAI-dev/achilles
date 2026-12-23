@@ -33,6 +33,9 @@ describe('editor notices', () => {
     const once = nextNotices(NO_NOTICES, { kind: 'stepTooLarge', text: [paragraph('Venue')] });
     const twice = nextNotices(once, { kind: 'stepTooLarge', text: [paragraph('Catering')] });
     expect(twice.stepTooLarge).toEqual([paragraph('Venue'), paragraph('Catering')]);
+    // The same step tried again.
+    const again = nextNotices(twice, { kind: 'stepTooLarge', text: [paragraph('Catering')] });
+    expect(again.stepTooLarge).toEqual([paragraph('Venue'), paragraph('Catering')]);
   });
 
   it('keeps both texts when text is lost twice', () => {
