@@ -2,10 +2,9 @@
 // as they are. Nothing here looks at another thing.
 import * as Y from 'yjs';
 import type { LineEnd, PlaceholderRole } from '../deck';
-import { COL_SIZE, ROW_SIZE } from './defaults';
 import * as rule from './keyValues';
 import type { ColorMap, ColorScheme, Fit, Fonts, Quad, Transition } from './keyValues';
-import { LINE_NAMES, SHAPE_NAMES } from './shapes';
+import { LINE_NAMES } from './shapes';
 import { fill, levels, line, link, MAX_ANGLE, MAX_LENGTH, type FillValue, type LevelStyle, type LineValue, type LinkValue } from './styleValues';
 import { alt, id, isId, name, oneOf, position, whole } from './values';
 
@@ -55,16 +54,17 @@ const entries = (value: unknown): [string, Y.Map<unknown>][] =>
 
 const V_ALIGNS = ['top', 'middle', 'bottom'] as const;
 
-/** A page without its elements, `null` when its type is none this reader knows. */
+/** A page without its elements. `null` without a type this reader knows or without a position. */
 export function readPage(pageId: string, map: Y.Map<unknown>): Omit<RawPage, 'elements'> | null {
   const type = oneOf(map.get('type'), ['slide', 'layout', 'master']);
-  if (!type || !isId(pageId)) return null;
+  const pos = position(map.get('pos'));
+  if (!type || pos === null || !isId(pageId)) return null;
   const slide = type === 'slide';
   const master = type === 'master';
   return {
     id: pageId,
     type,
-    pos: position(map.get('pos')) ?? '',
+    pos,
     parent: master ? null : id(map.get('parent')),
     deleted: map.get('deleted') === true,
     hidden: slide && map.get('hidden') === true,
@@ -82,17 +82,17 @@ export function readPage(pageId: string, map: Y.Map<unknown>): Omit<RawPage, 'el
   };
 }
 
-/** A shape name that is not known is read as `rect`, which has no numbers of its own. */
+/** A shape keeps a name that is not known, to be drawn as `rect` (R9). A line takes only a line name. */
 function geometry(kind: Kind, value: unknown, adjust: unknown): Pick<RawElement, 'geom' | 'adjust'> {
   if (kind !== 'shape' && kind !== 'line' && kind !== 'image') return { geom: null, adjust: null };
-  const names = kind === 'line' ? LINE_NAMES : SHAPE_NAMES;
-  if (typeof value === 'string' && !names.has(value)) return { geom: kind === 'line' ? 'straight' : 'rect', adjust: null };
-  return { geom: typeof value === 'string' ? value : null, adjust: rule.adjust(adjust) };
+  const read = typeof value === 'string' && (kind !== 'line' || LINE_NAMES.has(value));
+  return { geom: read ? value : null, adjust: rule.adjust(adjust) };
 }
 
 export function readElement(elementId: string, map: Y.Map<unknown>, cell: (key: string, map: Y.Map<unknown>) => CellEntry | null): RawElement | null {
   const kind = oneOf(map.get('kind'), ['text', 'shape', 'line', 'image', 'table']);
-  if (!kind || !isId(elementId)) return null;
+  const pos = position(map.get('pos'));
+  if (!kind || pos === null || !isId(elementId)) return null;
   const words = kind === 'text' || kind === 'shape';
   const boxed = kind !== 'line';
   const turns = kind !== 'table';
@@ -102,7 +102,7 @@ export function readElement(elementId: string, map: Y.Map<unknown>, cell: (key: 
   return {
     id: elementId,
     kind,
-    pos: position(map.get('pos')) ?? '',
+    pos,
     deleted: map.get('deleted') === true,
     ph: read(boxed, 'ph', rule.placeholder),
     frame: rule.frame(map.get('frame')),
@@ -125,8 +125,8 @@ export function readElement(elementId: string, map: Y.Map<unknown>, cell: (key: 
     levels: read(words, 'levels', levels),
     body: read(words, 'body', fragment),
     headerRow: table && map.get('headerRow') === true,
-    rows: table ? readTracks(map.get('rows'), ROW_SIZE) : [],
-    cols: table ? readTracks(map.get('cols'), COL_SIZE) : [],
+    rows: table ? readTracks(map.get('rows')) : [],
+    cols: table ? readTracks(map.get('cols')) : [],
     cells: table
       ? entries(map.get('cells')).flatMap(([key, value]) => cell(key, value) ?? [])
       : [],
@@ -134,15 +134,13 @@ export function readElement(elementId: string, map: Y.Map<unknown>, cell: (key: 
 }
 
 /** Rows or columns in order, the deleted ones too: a merge may end on one. */
-function readTracks(value: unknown, fallback: number): Track[] {
+function readTracks(value: unknown): Track[] {
   return entries(value)
-    .filter(([trackId]) => isId(trackId))
-    .map(([trackId, map]) => ({
-      id: trackId,
-      pos: position(map.get('pos')) ?? '',
-      size: whole(map.get('size'), 1, MAX_LENGTH) ?? fallback,
-      deleted: map.get('deleted') === true,
-    }))
+    .flatMap(([trackId, map]) => {
+      const pos = position(map.get('pos'));
+      const size = whole(map.get('size'), 1, MAX_LENGTH);
+      return pos === null || size === null || !isId(trackId) ? [] : [{ id: trackId, pos, size, deleted: map.get('deleted') === true }];
+    })
     .sort(inOrder);
 }
 
