@@ -68,6 +68,8 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
   // Set in the same tick as the click: a second one can come before the buttons are drawn as busy.
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
+  // The question whose Yes is on its way. Cancel and Escape clear it: the answer is then only told.
+  const confirmed = useRef<FileVersionQuestion | null>(null);
 
   const pinnedCount = list.data?.pages[0]?.pinnedCount ?? null;
   const pinLimit = list.data?.pages[0]?.pinLimit ?? 200;
@@ -83,9 +85,9 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
     setQuestion(null);
   };
 
-  const fail = (text: string) => {
+  const fail = (text: string, letGo = false) => {
     setProblem(text);
-    focus('problem');
+    if (!letGo) focus('problem');
   };
 
   const stop = (error: unknown): boolean => {
@@ -178,27 +180,30 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
   const unsaved = (error: unknown) =>
     statusOf(error) === 0 ? FILE_VERSION_TEXT.offlineUnsaved : FILE_VERSION_TEXT.maybeUnsaved;
 
-  const setPinned = async (version: FileVersion, isPinned: boolean) => {
+  const setPinned = async (version: FileVersion, isPinned: boolean, asked?: FileVersionQuestion) => {
     if (sending.current) return;
+    if (asked) confirmed.current = asked;
+    const letGo = () => asked !== undefined && confirmed.current !== asked;
     sending.current = true;
     setBusy(true);
     quiet();
     try {
       await pin.mutateAsync({ versionId: version.id, isPinned });
       if (chosenId.current !== version.id) return;
-      setQuestion(null);
       setDone(
         isPinned ? FILE_VERSION_TEXT.kept(version.versionNumber) : FILE_VERSION_TEXT.notKept(version.versionNumber)
       );
+      if (letGo()) return;
+      setQuestion(null);
       focus('pin');
     } catch (error) {
       if (stop(error) || chosenId.current !== version.id) return;
-      setQuestion(null);
+      if (!letGo()) setQuestion(null);
       if (statusOf(error) === 404) return versionGone(version.id);
-      if (isApiError(error, 'conflict')) return fail(FILE_VERSION_TEXT.full(pinLimit));
-      if (!isUncertain(error)) return fail(formatMutationError(error));
+      if (isApiError(error, 'conflict')) return fail(FILE_VERSION_TEXT.full(pinLimit), letGo());
+      if (!isUncertain(error)) return fail(formatMutationError(error), letGo());
       await list.refetch();
-      if (chosenId.current === version.id) fail(unsaved(error));
+      if (chosenId.current === version.id) fail(unsaved(error), letGo());
     } finally {
       sending.current = false;
       setBusy(false);
@@ -228,6 +233,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
   };
 
   const cancel = () => {
+    confirmed.current = null;
     const from = question?.kind === 'unpin' ? 'pin' : 'restore';
     setQuestion(null);
     focus(from);
@@ -238,11 +244,14 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
     const from = shown?.versionNumber;
     if (from === undefined || sending.current) return;
     sending.current = true;
+    confirmed.current = asked;
+    const letGo = () => confirmed.current !== asked;
     setBusy(true);
     quiet();
     try {
       const restored = await restore.mutateAsync({ versionId, expectedCurrentVersionId });
       if (chosenId.current !== versionId) return;
+      if (letGo()) return setDone(FILE_VERSION_TEXT.nowCurrent(restored.version.versionNumber));
       // The version the file is at now takes the preview, so the result is on the screen.
       pick(restored.version);
       setDone(FILE_VERSION_TEXT.restored(from, restored.version.versionNumber));
@@ -250,22 +259,23 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
     } catch (error) {
       if (stop(error)) return;
       if (chosenId.current !== versionId) return void list.refetch();
-      setQuestion(null);
+      if (!letGo()) setQuestion(null);
       if (statusOf(error) === 404) return versionGone(versionId);
       if (isApiError(error, 'conflict')) {
         void list.refetch();
-        fail(FILE_VERSION_TEXT.newer);
+        fail(FILE_VERSION_TEXT.newer, letGo());
       } else if (isUncertain(error)) {
         // The list is read before anything is said: only it tells whether the restore landed.
         const read = await list.refetch();
         if (chosenId.current !== versionId) return;
-        if (read.isError) fail(unsaved(error));
+        if (read.isError) fail(unsaved(error), letGo());
         else {
           const current = fileVersionRows(read.data).find((version) => version.isCurrent);
-          fail(current?.id === expectedCurrentVersionId ? FILE_VERSION_TEXT.notChanged : FILE_VERSION_TEXT.changed);
+          const landed = current?.id !== expectedCurrentVersionId;
+          fail(landed ? FILE_VERSION_TEXT.changed : FILE_VERSION_TEXT.notChanged, letGo());
         }
       } else {
-        fail(formatMutationError(error));
+        fail(formatMutationError(error), letGo());
       }
     } finally {
       sending.current = false;
@@ -275,7 +285,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
 
   const confirm = () => {
     if (question?.kind === 'restore') void confirmRestore(question);
-    else if (question && shown) void setPinned(shown, false);
+    else if (question && shown) void setPinned(shown, false, question);
   };
 
   const showOlder = async () => {
