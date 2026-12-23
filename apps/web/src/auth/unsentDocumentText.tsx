@@ -1,12 +1,22 @@
-// Signing out deletes what this person has not saved in a document, so it asks first.
-import { useCallback, useEffect, useRef, useState } from 'react';
+// Unsent document text and the person signed in: nobody else's stays in the tab, and signing out
+// deletes their own, so it asks first.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppRuntime } from '../api/runtime';
 import { CopyButton } from '../components/live-status/CopyButton';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent } from '../components/ui/dialog';
 import type { PmNode } from '../lib/docCodec';
+import { createUnsentTextStore, tabStorage } from '../lib/docSync/unsentText';
 import { blocksToText } from '../modules/workspace/docs/blocksToText';
 import { discardAllText, earlierText, storedText } from '../modules/workspace/docs/earlierText';
+
+export function useForgetOthersText(userId: string, runtime: AppRuntime): void {
+  // While rendering, so it is done before anything inside can open a document or read the store.
+  useMemo(() => {
+    // The demo has no sign-in: its personas take turns, and a reload must not drop their text.
+    if (runtime.config?.mode !== 'demo') createUnsentTextStore(tabStorage()).removeOthers(userId);
+  }, [userId, runtime]);
+}
 
 interface Unsaved {
   assetId: string;
