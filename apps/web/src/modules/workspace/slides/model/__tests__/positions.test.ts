@@ -1,5 +1,5 @@
-// Writing rule W5. The cases are those of the server crate's `positions` tests, and then what to do
-// without room.
+// Writing rule W5: what holds of any positions, the exact ones are in the shared cases. Then what to
+// do without room.
 import { describe, expect, test } from 'bun:test';
 import { between, placeBetween } from '../positions';
 import { position as isPosition } from '../values';
@@ -108,49 +108,6 @@ describe('between', () => {
       }
       expect(apart).toBeGreaterThanOrEqual(980);
     }
-  });
-
-  test('the random number picks among all 64 bits', () => {
-    expect(between('A', 'B', 1, () => 0n)).toEqual(['A01']);
-    expect(between('A', 'B', 1, () => 3842n)).toEqual(['Azz']);
-    // 2^64 - 1 leaves 3 759 of 3 843, which a number of 53 bits would get wrong.
-    expect(between('A', 'B', 1, () => 2n ** 64n - 1n)).toEqual(between('A', 'B', 1, () => (2n ** 64n - 1n) % 3843n));
-    expect(between('z', null, 1, () => 0n)).toEqual(['z01']);
-    expect(between(null, '1', 1, () => 0n)).toEqual(['0zz']);
-    expect(between(null, null, 1, () => 0n)).toEqual(['01']);
-  });
-
-  test('equal neighbours, a full gap and what is no position give nothing', () => {
-    const random = () => 500n;
-    expect(between('V', 'V', 1, random)).toBe(null);
-    expect(between('V', 'V', 0, random)).toBe(null);
-    expect(between('W', 'V', 1, random)).toBe(null);
-    const low = `${'V'.repeat(255)}1`;
-    expect(between(low, `${'V'.repeat(255)}2`, 1, random)).toBe(null);
-    expect(between('z'.repeat(256), null, 1, random)).toBe(null);
-    expect(between(null, `${'0'.repeat(255)}1`, 1, random)).toBe(null);
-    for (const wrong of ['', 'a0', '0', '-', 'a'.repeat(257)]) {
-      expect(between(wrong, null, 1, random)).toBe(null);
-      expect(between(null, wrong, 1, random)).toBe(null);
-    }
-  });
-
-  test('a tight gap still gives what is left', () => {
-    const low = `${'V'.repeat(255)}1`;
-    const high = `${'V'.repeat(255)}4`;
-    const random = seeded(5);
-    for (let i = 0; i < 20; i++) {
-      many(low, high, 1, random);
-      many(low, high, 2, random);
-    }
-    expect(between(low, high, 3, random)).toBe(null);
-    many(low, `${'V'.repeat(255)}z`, 40, random);
-  });
-
-  test('a batch of none is empty and a batch past every list is nothing', () => {
-    expect(between(null, null, 0, () => 0n)).toEqual([]);
-    many(null, null, 20_000, () => 1n);
-    expect(between(null, null, 20_001, () => 0n)).toBe(null);
   });
 });
 
