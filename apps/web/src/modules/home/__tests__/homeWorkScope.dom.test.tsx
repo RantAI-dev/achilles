@@ -266,7 +266,7 @@ describe('Home demo work scope', () => {
     act(() => {
       teams!.setFocus(`project:${WEBSITE_ID}`);
     });
-    await waitFor(() => expect(within(due).queryByText('Visible today task')).toBeNull());
+    await waitFor(() => expectAbsent(within(due).queryByText('Visible today task')));
     expect(await within(due).findByText('Other project task')).toBeTruthy();
 
     act(() => {
@@ -394,7 +394,7 @@ describe('Home API work', () => {
     expect(calls.some((url) => url.searchParams.get('cursor') === 'next-1')).toBe(true);
 
     await user.click(screen.getByRole('button', { name: 'Focus product' }));
-    await waitFor(() => expect(within(due).queryByText('API task A')).toBeNull());
+    await waitFor(() => expectAbsent(within(due).queryByText('API task A')));
     expect(await within(due).findByText('Focused API task')).toBeTruthy();
     const focusedCall = calls.find((url) => url.searchParams.get('focusKind') === 'product');
     expect(focusedCall?.searchParams.get('focusId')).toBe('33333333-3333-5333-8333-333333333333');

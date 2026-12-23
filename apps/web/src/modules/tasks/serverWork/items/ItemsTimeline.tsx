@@ -44,6 +44,8 @@ export interface ItemsTimelineProps {
   caption?: string;
   selectedIds?: ReadonlySet<string>;
   onToggleSelect?: (id: string, checked: boolean) => void;
+  /** Every item on screen, so bars in different groups share one time scale. */
+  scaleItems?: readonly WorkItemSummary[];
 }
 
 export const ItemsTimeline: React.FC<ItemsTimelineProps> = ({
@@ -53,6 +55,7 @@ export const ItemsTimeline: React.FC<ItemsTimelineProps> = ({
   caption = 'Timeline',
   selectedIds,
   onToggleSelect,
+  scaleItems = items,
 }) => {
   const projectTarget = (item: WorkItemSummary): string | null => {
     if (!item.projectId) return null;
@@ -67,8 +70,10 @@ export const ItemsTimeline: React.FC<ItemsTimelineProps> = ({
     .sort((a, b) => a.range.dueMs - b.range.dueMs || a.item.key.localeCompare(b.item.key));
   const unscheduled = items.filter((item) => rangeFor(item) === null);
 
-  const minMs = scheduled.length ? Math.min(...scheduled.map((entry) => entry.range.startMs)) : null;
-  const maxMs = scheduled.length ? Math.max(...scheduled.map((entry) => entry.range.dueMs)) : null;
+  const scale = scaleItems.flatMap((item) => rangeFor(item) ?? []);
+  // Reduce rather than spread: a workspace can hold more items than a call takes arguments.
+  const minMs = scale.length ? scale.reduce((min, range) => Math.min(min, range.startMs), Infinity) : null;
+  const maxMs = scale.length ? scale.reduce((max, range) => Math.max(max, range.dueMs), -Infinity) : null;
   const spanMs = minMs !== null && maxMs !== null ? Math.max(DAY_MS, maxMs + DAY_MS - minMs) : 0;
   const target = scheduled
     .map(({ item, range }) => ({ date: projectTarget(item), range }))

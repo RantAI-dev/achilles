@@ -23,6 +23,8 @@ export interface ItemsBoardProps {
   onTransition: (item: WorkItemSummary, category: string) => void;
   selectedIds?: ReadonlySet<string>;
   onToggleSelect?: (id: string, checked: boolean) => void;
+  /** Drawn once per group, so empty columns stay short. */
+  compact?: boolean;
 }
 
 function moveBlockedReason(item: WorkItemSummary): string | null {
@@ -42,6 +44,7 @@ export const ItemsBoard: React.FC<ItemsBoardProps> = ({
   onTransition,
   selectedIds,
   onToggleSelect,
+  compact = false,
 }) => {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
@@ -87,7 +90,8 @@ export const ItemsBoard: React.FC<ItemsBoardProps> = ({
               setDragId(null);
             }}
             className={cn(
-              'flex min-h-[280px] flex-col gap-2 rounded-xl p-1.5 transition-colors duration-150',
+              compact ? 'min-h-24' : 'min-h-[280px]',
+              'flex flex-col gap-2 rounded-xl p-1.5 transition-colors duration-150',
               dragOver === index && canDrop && 'bg-hover',
             )}
           >

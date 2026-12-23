@@ -314,7 +314,7 @@ export const AdvancedQueryDialog: React.FC<AdvancedQueryDialogProps> = ({
                     {draft.order.map((entry, index) => (
                       <div
                         key={`sort-${index}`}
-                        className="grid grid-cols-1 gap-2 rounded-lg border border-border bg-background p-2.5 sm:grid-cols-[minmax(0,1fr)_140px_auto]"
+                        className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_140px_auto]"
                       >
                         <select
                           aria-label={`Sort field ${index + 1}`}
