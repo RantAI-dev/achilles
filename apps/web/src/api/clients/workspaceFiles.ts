@@ -61,6 +61,21 @@ export function getAssetDownload(
   });
 }
 
+/** Asks for the presigned inline URL of one image a Doc or Slide holds. */
+export function getAssetImageDownload(
+  t: Transport,
+  assetId: string,
+  blobId: string,
+  signal?: AbortSignal
+): Promise<FileDownloadResponse> {
+  const asset = `/v1/workspace/assets/${encodeURIComponent(assetId)}`;
+  return t.request<FileDownloadResponse>({
+    method: 'GET',
+    path: `${asset}/images/${encodeURIComponent(blobId)}/download`,
+    signal,
+  });
+}
+
 /**
  * Asks for a Drive file's presigned URL through a share link: exactly one of `token` (first
  * open) or `linkId` (after an earlier open), plus the variant and disposition.
