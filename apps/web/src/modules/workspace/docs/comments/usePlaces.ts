@@ -32,6 +32,20 @@ export function useTextChanges(editor: Editor): number {
   return version;
 }
 
+/** Renders again when the selection or the text changed. */
+export function useSelectionChanges(editor: Editor): number {
+  const [version, changed] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    editor.on('selectionUpdate', changed);
+    editor.on('update', changed);
+    return () => {
+      editor.off('selectionUpdate', changed);
+      editor.off('update', changed);
+    };
+  }, [editor]);
+  return version;
+}
+
 export function usePlaces(editor: Editor, threads: readonly CommentThreadResponse[], generation: number | null): Places {
   const version = useTextChanges(editor);
   const doc = editor.state.doc;

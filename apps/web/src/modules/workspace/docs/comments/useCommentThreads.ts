@@ -31,8 +31,14 @@ export function useChosenThread(
   assetId: string,
   id: string | null,
   lists: readonly CommentThreadResponse[],
+  gone: ReadonlySet<string>,
 ): CommentThreadResponse | null {
   const listed = lists.find((thread) => thread.id === id);
-  const alone = useThread(assetId, id !== null && !listed ? id : null);
+  const alone = useThread(assetId, id !== null && !listed && !gone.has(id) ? id : null);
   return listed ?? (id !== null ? (alone.data ?? null) : null);
+}
+
+/** Deleted threads that still hold a reply somebody typed. */
+export function deletedWithReply({ drafts, gone }: CommentsState): CommentThreadResponse[] {
+  return Object.values(drafts).flatMap(({ thread, text }) => (thread && text && gone.has(thread.id) ? [thread] : []));
 }
