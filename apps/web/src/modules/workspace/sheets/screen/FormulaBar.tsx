@@ -2,7 +2,7 @@
 import { useState, type KeyboardEvent } from 'react';
 import { cn } from '../../../../lib/cn';
 import { anchorOf } from '../grid/selection';
-import { contentOf, FORMULAS_UNAVAILABLE } from './cellContent';
+import { contentOf, FORMULAS_UNAVAILABLE, ofComposition } from './cellContent';
 import { selectionName } from './cellNames';
 import type { Controller } from './controller';
 import { goTo } from './goTo';
@@ -17,7 +17,7 @@ export function FormulaBar({ controller }: { controller: Controller }) {
   const content = editing.edit ? editing.edit.text : contentOf(controller.workbook!.model, view, active.row, active.col, controller.text);
 
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (ofComposition(event)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       editing.cancel();
@@ -87,6 +87,7 @@ function NameBox({ controller, name }: { controller: Controller; name: string })
         }}
         onBlur={leave}
         onKeyDown={(event) => {
+          if (ofComposition(event)) return;
           if (event.key === 'Escape') {
             event.preventDefault();
             leave();

@@ -9,6 +9,10 @@ export const FORMULAS_UNAVAILABLE = 'Formulas cannot be edited now';
 
 const PROBLEMS = { syntax: 'This formula cannot be read', tooLong: 'This formula is too long' };
 
+/** Enter and Escape of an input method are not the field's; Safari sends them after it, as code 229. */
+export const ofComposition = (event: { nativeEvent: { isComposing: boolean }; keyCode: number }): boolean =>
+  event.nativeEvent.isComposing || event.keyCode === 229;
+
 export const isFormula = (stored: StoredCell | undefined): boolean => stored !== undefined && !isPlain(stored);
 
 /** What an edit of the cell opens with; null for a formula while formulas cannot be shown. */
