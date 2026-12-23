@@ -265,6 +265,21 @@ describe('a browser that pauses the player when its link fails, as Chrome does',
     expect(state).toMatchObject({ currentTime: 42, paused: false, plays: 1 });
   });
 
+  it('plays on when a busy page gets the pause event a second late', async () => {
+    const server = linkServer();
+    const { element, state } = await playingThenFailed(server);
+    const release = holdNextMint(server);
+    fireEvent.error(element);
+    state.paused = true;
+    await act(() => Bun.sleep(150));
+    setSystemTime(Date.now() + 1_000);
+    fireEvent.pause(element);
+    await act(async () => release());
+    await srcIs(element, link(2));
+    fireEvent.loadedMetadata(element);
+    expect(state).toMatchObject({ currentTime: 42, paused: false, plays: 1 });
+  });
+
   it('plays on after Try again', async () => {
     const server = linkServer();
     const { element, state, fail } = await playingThenFailed(server);
@@ -283,7 +298,7 @@ describe('a browser that pauses the player when its link fails, as Chrome does',
     const { element, state } = await playingThenFailed(server);
     const release = holdNextMint(server);
     fireEvent.error(element);
-    setSystemTime(Date.now() + 1_000);
+    await act(() => Bun.sleep(150));
     state.paused = true;
     fireEvent.pause(element);
     await act(async () => release());
