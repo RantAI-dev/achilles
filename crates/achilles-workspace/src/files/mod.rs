@@ -12,9 +12,15 @@ pub mod duplicate;
 pub mod images;
 pub mod thumbnail;
 pub mod upload_target;
+pub mod versions;
 
 pub use duplicate::DriveDuplicateHook;
 pub use thumbnail::ThumbnailPrep;
+pub use versions::{
+    FILE_VERSION_THINNING_FIRST_DELAY, FILE_VERSION_THINNING_INTERVAL, FileVersionThinningCursor,
+    FileVersionThinningLimits, FileVersionThinningOutcome, FileVersionThinningReport,
+    run_file_version_thinning_loop, run_file_version_thinning_once,
+};
 
 use achilles_blobs::BlobError;
 use achilles_core::workspace_hooks::StorageHookError;
