@@ -199,6 +199,33 @@ describe('what a mend leaves', () => {
     expect(clock.nextDue()).not.toBe(Infinity);
   });
 
+  test('never loses the text of a row that has no cell', async () => {
+    const { doc, editor, clock } = await opened();
+    const first = () => el('tableRow', el('tableCell', line('a')));
+    fromServer(doc, (root) => root.insert(0, [el('table', first(), el('tableRow', new Y.XmlText('loose')))]));
+    pass(clock, 1100);
+    expect(shared(doc)).toContain('loose');
+    expect(editor.isEditable).toBe(false);
+  });
+
+  test('writes nothing once the one who was told destroyed the editor', async () => {
+    const doc = loaded(p('keep'));
+    const clock = new ManualClock();
+    const editor: Editor = createDocEditor({
+      doc,
+      editable: true,
+      clock,
+      random: () => 0.5,
+      onBroken: () => editor.destroy(),
+    });
+    await rendered();
+    broken(doc, 'an empty quote');
+    const before = written(doc);
+    pass(clock, 60_000);
+    expect(editor.isDestroyed).toBe(true);
+    expect(unchanged(doc, before)).toBe(true);
+  });
+
   test('mends the rest beside what it cannot, once', async () => {
     const { doc, clock } = await opened();
     fromServer(doc, (root) => root.insert(0, [el('blockquote', new Y.XmlText('loose')), el('bulletList')]));
