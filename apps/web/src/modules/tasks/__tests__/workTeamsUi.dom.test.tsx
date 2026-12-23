@@ -1,9 +1,10 @@
 import { expectAbsent } from '../../../test/expectAbsent';
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../api/AccessProvider';
+import { demoRuntime } from '../../../api/demoRuntime';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { TooltipProvider } from '../../../components/ui/tooltip';
@@ -73,6 +74,9 @@ function WorkSurface({ onCreateWork = () => {} }: { onCreateWork?: (defaults: { 
 }
 
 const state = () => screen.getByTestId('state');
+
+// The tests sign in as other people on the demo door, which the next test file shares.
+afterEach(() => demoRuntime!.fetch.reset());
 
 describe('WorkTeams sidebar and focus surfaces', () => {
   it('lists my teams, pins and unpins, opens team work, clears on normal navigation and browses People teams', async () => {
