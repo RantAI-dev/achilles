@@ -23,7 +23,7 @@ font sizes are 1/100 of a point, and "permille" is 1/1000 of a percent, so 100,0
 | Root | Type | Value |
 |---|---|---|
 | `settings` | Map | `size`: `[w, h]`, whole, 914,400 to 51,206,400 each. Absent reads as `[12192000, 6858000]` |
-| `images` | Map | image id to `[src, width, height]`. `src` is `/v1/blobs/<lowercase uuid>`, the sides are whole pixels, 1 to 16,384. Written once: never changed, never deleted |
+| `images` | Map | image id to `[src, width, height]`. `src` is `/v1/blobs/<lowercase uuid>`, the sides are whole pixels, 1 to 16,384. Written once: never changed, never deleted. The server takes a new entry only when its blob is registered on this deck |
 | `pages` | Map | page id to page Map |
 
 There is no other root, and no key that this page does not name.
@@ -65,7 +65,7 @@ organization.
 | `ph` | text, shape, image, table; fixed | `[role, index]`. The role is `title`, `centerTitle`, `subtitle`, `body`, `object`, `picture`, `date`, `footer` or `number`. The index is whole, 0 to 4,294,967,295 |
 | `pos` | all, required | position. A later one is drawn on top |
 | `deleted` | all | only `true` |
-| `frame` | all; required without `ph`, and then never deleted | `[x, y, w, h]`, whole. x and y are -51,206,400 to 51,206,400, w and h are 0 to 51,206,400. The box before turning |
+| `frame` | all; required without `ph` | `[x, y, w, h]`, whole. x and y are -51,206,400 to 51,206,400, w and h are 0 to 51,206,400. The box before turning. It can be deleted only on an element with `ph`, which then takes the frame of its layout |
 | `rot` | all but table | whole, 0 to 21,599,999, clockwise around the middle of the frame |
 | `flip` | all but table | `h`, `v`, `hv` |
 | `group` | all | id shared by the elements of one group. One level |
@@ -76,7 +76,7 @@ organization.
 | `geom` | shape, required; line, image | shape name, on a line one of the line names. Absent is `straight` on a line and `rect` on an image |
 | `adjust` | shape, line, image | 1 to 8 whole numbers, -2,147,483,648 to 2,147,483,647, in PowerPoint's order |
 | `ends` | line | `[start, end]`, each `none`, `triangle`, `stealth`, `diamond`, `oval`, `arrow` |
-| `image` | image; required without `ph`, and then never deleted | image id. It may change to another entry |
+| `image` | image; required without `ph` | image id. It may change to another entry. It can be deleted only on an element with `ph` |
 | `crop` | image | `[left, top, right, bottom]`, whole permille, -1,000,000 to 100,000. left + right and top + bottom are under 100,000 |
 | `alpha` | image | whole permille, 0 to 100,000 |
 | `inset` | text, shape | `[left, top, right, bottom]`, whole, 0 to 51,206,400 |
@@ -161,17 +161,35 @@ Each mark is a format of its own. Writing `null` ends a mark.
 ## Shape names
 
 The names are those of OOXML `prstGeom`, with the same spelling. A shape and the crop of an image take
-one of these:
+one of these, which are all 177 names of the standard that are not lines:
 
 ```text
-rect roundRect round1Rect round2SameRect snip1Rect ellipse triangle rtTriangle parallelogram
-trapezoid diamond pentagon hexagon heptagon octagon decagon dodecagon plus star4 star5 star6 star8
-star10 star12 rightArrow leftArrow upArrow downArrow leftRightArrow upDownArrow bentArrow uturnArrow
-chevron homePlate wedgeRectCallout wedgeRoundRectCallout wedgeEllipseCallout cloudCallout cloud heart
-lightningBolt sun moon can cube donut noSmoking blockArc pie chord teardrop frame foldedCorner
-bracePair bracketPair leftBrace rightBrace leftBracket rightBracket flowChartProcess
-flowChartDecision flowChartTerminator flowChartInputOutput flowChartDocument flowChartConnector
-flowChartPredefinedProcess flowChartManualInput
+lineInv triangle rtTriangle rect diamond parallelogram trapezoid nonIsoscelesTrapezoid pentagon
+hexagon heptagon octagon decagon dodecagon star4 star5 star6 star7 star8 star10 star12 star16 star24
+star32 roundRect round1Rect round2SameRect round2DiagRect snipRoundRect snip1Rect snip2SameRect
+snip2DiagRect plaque ellipse teardrop homePlate chevron pieWedge pie blockArc donut noSmoking
+rightArrow leftArrow upArrow downArrow stripedRightArrow notchedRightArrow bentUpArrow
+leftRightArrow upDownArrow leftUpArrow leftRightUpArrow quadArrow leftArrowCallout rightArrowCallout
+upArrowCallout downArrowCallout leftRightArrowCallout upDownArrowCallout quadArrowCallout bentArrow
+uturnArrow circularArrow leftCircularArrow leftRightCircularArrow curvedRightArrow curvedLeftArrow
+curvedUpArrow curvedDownArrow swooshArrow cube can lightningBolt heart sun moon smileyFace
+irregularSeal1 irregularSeal2 foldedCorner bevel frame halfFrame corner diagStripe chord arc
+leftBracket rightBracket leftBrace rightBrace bracketPair bracePair callout1 callout2 callout3
+accentCallout1 accentCallout2 accentCallout3 borderCallout1 borderCallout2 borderCallout3
+accentBorderCallout1 accentBorderCallout2 accentBorderCallout3 wedgeRectCallout
+wedgeRoundRectCallout wedgeEllipseCallout cloudCallout cloud ribbon ribbon2 ellipseRibbon
+ellipseRibbon2 leftRightRibbon verticalScroll horizontalScroll wave doubleWave plus flowChartProcess
+flowChartDecision flowChartInputOutput flowChartPredefinedProcess flowChartInternalStorage
+flowChartDocument flowChartMultidocument flowChartTerminator flowChartPreparation
+flowChartManualInput flowChartManualOperation flowChartConnector flowChartPunchedCard
+flowChartPunchedTape flowChartSummingJunction flowChartOr flowChartCollate flowChartSort
+flowChartExtract flowChartMerge flowChartOfflineStorage flowChartOnlineStorage flowChartMagneticTape
+flowChartMagneticDisk flowChartMagneticDrum flowChartDisplay flowChartDelay
+flowChartAlternateProcess flowChartOffpageConnector actionButtonBlank actionButtonHome
+actionButtonHelp actionButtonInformation actionButtonForwardNext actionButtonBackPrevious
+actionButtonEnd actionButtonBeginning actionButtonReturn actionButtonDocument actionButtonSound
+actionButtonMovie gear6 gear9 funnel mathPlus mathMinus mathMultiply mathDivide mathEqual
+mathNotEqual cornerTabs squareTabs plaqueTabs chartX chartStar chartPlus
 ```
 
 A line takes one of these:
@@ -209,8 +227,9 @@ curvedConnector3 curvedConnector4 curvedConnector5
 | Search text | 1 MiB |
 | One transaction | 512 KiB |
 
-An update may not raise a count past its limit. A count that is already past it may stay or fall. A
-client stops at nine tenths of each count, so that two people who add at once stay under it.
+An update may not raise a count past its limit. A count that is already past it may stay or fall.
+Between two syncs a client adds at most half of the room that was left at the last one, and at least
+one, so two people who are offline at once both fit.
 
 ## First content
 
@@ -226,7 +245,9 @@ The file with the bytes of the seed comes with the server's live handler.
 
 - **W1.** Make structure in its own transaction, outside the undo manager's tracked origins, complete
   and with `deleted: true`. Then delete that key in a tracked transaction. The undo of that only hides
-  the thing again.
+  the thing again. Two things are made complete in an untracked transaction and have no `deleted`: a
+  cell, because an empty one reads like none, and an `images` entry, because an unused one shows
+  nothing.
 - **W2.** Delete a page, element, row or column by setting `deleted`. Never delete a shared type.
 - **W3.** A new `body` or `notes` starts with one empty `paragraph`, made in the same transaction, so
   an editor that opens it writes nothing.
@@ -237,7 +258,7 @@ The file with the bytes of the seed comes with the server's live handler.
   thing the person did not move. There are two exceptions: between two equal positions, the later
   neighbour gets a new one right after, and the same when no position of 256 characters is left.
 - **W6.** A new row or column brings a cell for every crossing with a row or column that is not
-  deleted. Make a missing cell only when a person types into it.
+  deleted. Make a missing cell only when a person types into it, by W1 and before the typing.
 - **W7.** During a drag, resize or turn send the frames through AWARENESS and write `frame`, `rot` and
   `flip` once at the end.
 - **W8.** Register a picture on the asset before writing its `images` entry. After a long time offline
@@ -249,26 +270,31 @@ The file with the bytes of the seed comes with the server's live handler.
 
 - **R1.** A reader skips what it does not know and never fails.
 - **R2.** A slide whose `parent` is missing, deleted or no layout takes the first layout of the first
-  master. A layout whose `parent` is missing, deleted or no master takes the first master. "First" is
-  by `pos`, then id, among those not deleted, else among all.
+  master. A layout whose `parent` is missing, deleted or no master takes the first master. All other
+  rules mean these parents when they say layout and master. "First" is by `pos`, then id, among those
+  not deleted, else among all.
 - **R3.** Drawing order: the master's elements, the layout's, the slide's, each by `pos` then id.
   Elements with `ph` of a layout or master are never drawn on a slide. `hideParent` on the slide
   leaves out both, `hideParent` on the layout leaves out the master's.
 - **R4.** A placeholder takes the keys it lacks from its counterpart on the layout: same index and
-  same family, else the first of the same role, else the first of the same family. From there on to the
-  master, by family only. The families are title (`title`, `centerTitle`), body (`body`, `subtitle`,
+  same family, else the first of the same role, else the first of the same family. The counterpart on
+  the master is the first of the family of the layout's counterpart, or of its own family when the
+  layout has none. The families are title (`title`, `centerTitle`), body (`body`, `subtitle`,
   `object`), and each other role alone. Without any `frame` it reads as the middle half of the slide.
   `body`, `pos`, `deleted`, `group`, `name`, `alt`, `link` and `image` are never inherited.
 - **R5.** A text property comes from the mark; else the paragraph's attribute; else `levels` of the
   element, its layout counterpart, its master counterpart, each at the paragraph's level; else the
   master's `titleStyle` (title family), `bodyStyle` (body family) or `otherStyle`; else 1800,
-  `+minor`, `tx1`, left, no list, line spacing 100,000, all other values 0 or off. A missing level in a
-  list of level styles takes the last one before it.
+  `+minor`, `tx1`, left, no list, numbering `1.`, bullet `•`, line spacing 100,000, all other values
+  0 or off. A missing level in a list of level styles takes the last one before it.
 - **R6.** A theme colour name goes through `colorMap` of the page, its layout, its master, the first
   one that has it. Without one, `bg1` goes to `lt1`, `tx1` to `dk1`, `bg2` to `lt2`, `tx2` to `dk2`,
   and others to themselves. Then it goes through `colors`. Then apply in this order: `tint` (each
-  linear RGB part becomes part * tint + 1 - tint), `shade` (part * shade), `mod` and `off` (HSL
-  lightness times mod plus off, held in 0 to 1), `alpha`.
+  linear RGB part becomes part * tint + 1 - tint), `shade` (linear part * shade), `mod` and `off` (HSL
+  lightness of the sRGB parts, times mod plus off, held in 0 to 1), `alpha`. Linear means the sRGB
+  transfer function of IEC 61966-2-1: at or below 0.04045 the part / 12.92, else
+  ((part + 0.055) / 1.055) ^ 2.4, and back. Work in 64-bit floats and round once, at the end, to the
+  nearest of 0 to 255, a half upwards.
 - **R7.** Several cells at one crossing: `fill`, borders, `spanTo` and the rest come from the lowest
   key. The bodies stand one below the other in key order, leaving out empty ones after the first. No
   cell reads as an empty one.
@@ -277,4 +303,12 @@ The file with the bytes of the seed comes with the server's live handler.
   taken by row, then column, of their cell. One that would cover a cell of an earlier one is left out.
   Covered cells are not shown and keep their content.
 - **R9.** A group with one element not deleted is no group. An `image` or fill that names no entry is
-  drawn as an empty box. A link to a page that is deleted or is not a slide does nothing.
+  drawn as an empty box. A link to a page that is deleted or is not a slide does nothing. A shape
+  name that a reader cannot draw is drawn as `rect` and kept.
+- **R10.** The number of a paragraph whose `list` is `number` is `start`, or 1, when it begins a list,
+  else one more than the paragraph before it on the same level of the same body. It begins a list
+  when, going back over paragraphs of deeper levels, the next one is of a lower level, is no `number`,
+  has another `numbering` or another `start`, or is not there. `a.` goes on after z with aa, bb.
+- **R11.** A crop: the frame shows the part of the picture from `left` to 100,000 - `right` and from
+  `top` to 100,000 - `bottom`, stretched to fill it. A negative side lies outside the picture and is
+  empty.
