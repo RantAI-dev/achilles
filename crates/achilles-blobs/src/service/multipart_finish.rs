@@ -144,8 +144,9 @@ impl BlobService {
         self.fail_held(tx, claim, reason).await
     }
 
-    /// Lets go of the claim until the next back-off step. `attempt` counts a broken read; after
-    /// the last one, or a day after the upload was completed, the upload fails instead.
+    /// Lets go of the claim until the next back-off step. `attempt` counts a broken read, and
+    /// the last one fails the upload. A wait that costs no attempt ends a day after the upload
+    /// was completed.
     pub(super) async fn try_later(
         &self,
         claim: &Claim,
@@ -167,7 +168,7 @@ impl BlobService {
         if attempt && attempts >= MAX_ATTEMPTS {
             return self.fail_held(tx, claim, FailReason::ReadFailed).await;
         }
-        if overdue {
+        if overdue && !attempt {
             return self
                 .fail_held(tx, claim, FailReason::StoreUnavailable)
                 .await;
