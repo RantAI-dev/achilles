@@ -14,8 +14,8 @@ use achilles_db::idempotency::{
     DEFAULT_IDEMPOTENCY_TTL_SECS, IdempotencyClaim, SCOPE_CHAT_DOC_CREATE, claim_idempotency_key,
 };
 use achilles_message::{CardRegistry, MessageService};
-use achilles_workspace::WorkspaceError;
 use achilles_workspace::assets::valid_title;
+use achilles_workspace::{WorkspaceCaller, WorkspaceError};
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -158,7 +158,7 @@ async fn member_counts(
 async fn post_card(
     state: &OrgState,
     tx: &mut Transaction<'_, Postgres>,
-    caller: &Caller,
+    caller: &WorkspaceCaller,
     conversation_id: Uuid,
     asset_id: Uuid,
     title: &str,
@@ -253,15 +253,18 @@ async fn create(
             }
         }
     }
-    if !replay {
+    // Either way the membership is locked and judged again; the session's copy may be stale.
+    let actor = if replay {
+        workspace.lock_chat_doc_creator(&mut tx, &actor).await?
+    } else {
         workspace
             .create_chat_doc(&mut tx, &actor, asset_id, title, conversation_id)
-            .await?;
-    }
+            .await?
+    };
     // Read before the card, so the chat's counter is held as briefly as possible.
     let view = workspace.asset_view_on(&mut tx, &actor, asset_id).await?;
     if !replay {
-        post_card(state, &mut tx, caller, conversation_id, asset_id, title).await?;
+        post_card(state, &mut tx, &actor, conversation_id, asset_id, title).await?;
     }
     let (members_with_access, members_without_access) =
         member_counts(&mut tx, caller, conversation_id)
