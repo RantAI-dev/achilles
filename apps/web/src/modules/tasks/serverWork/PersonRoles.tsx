@@ -3,6 +3,7 @@ import { useFeatureTransport } from '../../../api/RuntimeProvider';
 import { createWorkContextsClient } from '../../../api/clients/work/contexts';
 import { useServerNavigation, useWorkQueryClient } from './navigation';
 import { collectWorkPages } from './pages';
+import { ProfileRoleRow, ProfileRoles } from '../workTeams/ui/ProfileRoleRow';
 
 export function PersonRoles({ userId }: { userId: string }) {
   const { scope, open } = useServerNavigation();
@@ -15,21 +16,15 @@ export function PersonRoles({ userId }: { userId: string }) {
     Retry loading Work roles
   </button>;
   if (roles.isFetching || !roles.data?.length) return null;
-  return <section className="mt-6" aria-label="Roles across Achilles">
-    <h3 className="mb-2 text-xs font-medium text-fg-3">Roles across Achilles</h3>
+  return <ProfileRoles>
     {roles.data.map(role => {
       const kind = role.contextType;
       if (kind !== 'project' && kind !== 'product') return null;
       const teamId = role.teamId;
-      return <div key={role.id} className="flex flex-wrap items-center gap-x-2 border-b py-2 text-xs">
-        <button className="max-w-full truncate font-medium hover:underline"
-          aria-label={`Open ${role.name} roster`}
-          onClick={() => open({ kind: 'teams', context: `${kind}:${role.contextId}` })}>{role.name}</button>
-        {teamId ? <button className="max-w-full truncate text-link hover:underline"
-          onClick={() => open({ kind: 'team', id: teamId, tab: 'members' })}>{role.teamName}</button> : 'Individual'}
-        <span className="break-words text-fg-2">{role.roleLabel}</span>
-        {role.responsibility && <p className="w-full break-words text-fg-3">{role.responsibility}</p>}
-      </div>;
+      return <ProfileRoleRow key={role.id} contextKey={`${kind}:${role.contextId}`} contextName={role.name}
+        onOpenRoster={() => open({ kind: 'teams', context: `${kind}:${role.contextId}` })}
+        team={teamId ? { name: role.teamName ?? '', onOpen: () => open({ kind: 'team', id: teamId, tab: 'members' }) } : undefined}
+        role={role.roleLabel} responsibility={role.responsibility} />;
     })}
-  </section>;
+  </ProfileRoles>;
 }

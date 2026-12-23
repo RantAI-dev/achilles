@@ -106,8 +106,8 @@ export const AddExternalContact: React.FC<{ phone?: boolean }> = ({ phone = fals
         if (!next) setError(null);
       }}
     >
-      <PopoverTrigger render={<Button variant="default" size="md" />}>
-        <Plus className="h-4 w-4" />
+      <PopoverTrigger render={<Button variant="default" size="sm" />}>
+        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
         Add contact
       </PopoverTrigger>
       <PopoverContent side="bottom" align="end" sideOffset={6} className="w-80 max-w-[calc(100vw-1rem)] p-3" aria-label="Add an external contact">

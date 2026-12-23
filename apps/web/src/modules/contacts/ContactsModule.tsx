@@ -1,13 +1,12 @@
-import { TeamMenu } from './TeamMenu';
-import { Layers, Network, MessageSquarePlus } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Layers, MessageSquarePlus, Network, SearchX, Users } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { AddExternalContact } from './AddExternalContact';
+import { TeamMenu } from './TeamMenu';
 import { ServerContexts } from '../tasks/serverWork/contexts';
 import { useServerNavigation } from '../tasks/serverWork/navigation';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAccess } from '../../api/AccessProvider';
-import { useDirectory } from '../../api/queries/useContacts';
-import { useExternalContacts } from '../../api/queries/useContacts';
+import { useDirectory, useExternalContacts } from '../../api/queries/useContacts';
 import { useDepartments } from '../../api/queries/useDepartments';
 import { chatNav } from '../chat/state/chatNav';
 import { useAchilles } from '../../store/AchillesContext';
@@ -237,13 +236,14 @@ export const ContactsModule: React.FC = () => {
           people={visiblePeople}
           label={title}
           selectedId={profileId}
+          leadId={team?.leadId}
           onOpen={openProfile}
           empty={
-            <ListEmpty>
+            <ListEmpty icon={search.trim() ? SearchX : Users}>
               {search.trim()
                 ? `No one matches “${search}”.`
                 : scope?.kind === 'group' || scope?.kind === 'team'
-                  ? 'No one is in this group yet.'
+                  ? `No one is in this ${scope.kind} yet.`
                   : scope?.kind === 'department'
                     ? 'No one is in this department yet.'
                     : 'No contacts yet.'}
@@ -291,7 +291,7 @@ export const ContactsModule: React.FC = () => {
             </div>
           ) : null
         ) : (
-          <PageHeader title={title} count={count} className="border-b border-border">
+          <PageHeader title={title} count={count} className={showChart ? 'border-b border-border' : undefined}>
             {!showChart && (
               <ExpandingSearch
                 value={search}
@@ -318,11 +318,13 @@ export const ContactsModule: React.FC = () => {
           </PageHeader>
         )}
         {isGuest && tab === 'org' && (
-          <p className="mx-auto w-full max-w-[1040px] px-6 pt-3 text-xs text-fg-3">
+          <p className="px-6 pb-2 text-[13px] text-fg-2">
             Only people who share a channel, project or Space with you.
           </p>
         )}
-        <div className={cn('min-h-0 flex-1 overflow-y-auto scroll-fade-y', fab && 'max-md:pb-16')}>{body}</div>
+        {team?.description && !phoneSearching && <p className="-mt-2 max-w-[80ch] px-6 pb-2 text-[13px] text-fg-2 max-md:mt-0">{team.description}</p>}
+        {/* The column labels stick to the top of a list, so only the chart and a phone fade there. */}
+        <div className={cn('min-h-0 flex-1 overflow-y-auto', (isPhone || showChart) && 'scroll-fade-y', fab && 'max-md:pb-16')}>{body}</div>
       </div>
 
       {barButtons}

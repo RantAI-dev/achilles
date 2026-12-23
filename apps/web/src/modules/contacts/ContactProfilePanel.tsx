@@ -1,14 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Building2, CalendarDays, ChevronLeft, Copy, Mail, MessageSquare, Phone, Users, X } from 'lucide-react';
+import { CalendarDays, ChevronLeft, Copy, Mail, MessageSquare, Phone, X } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDirectory } from '../../api/queries/useContacts';
 import { PersonAvatar } from '../../components/profile/PersonAvatar';
 import { ProfileHoursStrip } from '../../components/profile/ProfileHoursStrip';
+import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
-import { cn } from '../../lib/cn';
 import { useIsPhone } from '../../lib/phone';
-import { formatWorkingHours, localTimeIn, workingState } from '../../lib/workingHours';
+import { formatWorkingHours, localTimeIn, workingState, type WorkingState } from '../../lib/workingHours';
 import { useAchilles } from '../../store/AchillesContext';
+import { TeamIcon } from '../tasks/workTeams/TeamIcon';
 import { ProfileRolesSection } from '../tasks/workTeams/ui/ProfileRolesSection';
 import type { ContactPerson } from './contactPeople';
 import { StatusText } from './PeopleList';
@@ -16,29 +17,29 @@ import { useContactsStore } from './contactsStore';
 import { usePersonActions, type PersonAction } from './usePersonActions';
 
 const BIG_AVATAR =
-  '[&>.user-avatar]:h-20 [&>.user-avatar]:w-20 [&>.user-avatar]:text-2xl [&>span]:h-3.5 [&>span]:w-3.5 [&>span]:right-1 [&>span]:bottom-1 [&>div:only-child]:h-20 [&>div:only-child]:w-20';
+  '[&>.user-avatar]:h-16 [&>.user-avatar]:w-16 [&>.user-avatar]:text-xl [&>span]:h-3.5 [&>span]:w-3.5 [&>span]:right-0 [&>span]:bottom-0 [&>div:only-child]:h-16 [&>div:only-child]:w-16 max-md:[&>.user-avatar]:h-20 max-md:[&>.user-avatar]:w-20 max-md:[&>.user-avatar]:text-2xl max-md:[&>div:only-child]:h-20 max-md:[&>div:only-child]:w-20';
 
-const ActionTile: React.FC<{ label: string; action: PersonAction; children: React.ReactNode }> = ({ label, action, children }) =>
+const LINK_ROW =
+  '-mx-2 flex min-h-9 w-[calc(100%+1rem)] items-center gap-2.5 rounded-lg px-2 py-1 text-left transition-colors duration-150 hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11';
+
+/** Every way to reach them but Message, as an icon with its name on hover. */
+const IconAction: React.FC<{ label: string; action: PersonAction; children: React.ReactNode }> = ({ label, action, children }) =>
   action.run ? (
-    <button
-      type="button"
-      disabled={action.disabled}
-      onClick={action.run}
-      className={cn(
-        'flex h-[58px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium cursor-pointer',
-        'transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] disabled:opacity-50',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 bg-muted text-foreground hover:bg-hover'
-      )}
-    >
-      {children}
-      {label}
-    </button>
+    <Tooltip content={label} side="bottom">
+      <Button variant="outline" size="icon" aria-label={label} disabled={action.disabled} onClick={action.run} className="shrink-0 max-md:h-11 max-md:w-11">
+        {children}
+      </Button>
+    </Tooltip>
   ) : null;
 
-const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
-  <section className="mt-6">
-    <h3 className="mb-2 text-xs font-medium text-fg-3">{title}</h3>
-    {children}
+/** What the working day means right now, after the hours themselves. */
+const STATE_TEXT: Record<WorkingState, string> = { working: ', working now', off_hours: ', off now', day_off: ', day off', unknown: '' };
+
+/** One fact about the person: its name on the left, the value on the right, so the values share an edge. */
+const Fact: React.FC<{ title: string; children: React.ReactNode; region?: boolean }> = ({ title, children, region }) => (
+  <section aria-label={region ? title : undefined} className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 py-1">
+    <h3 className="pt-2 text-[13px] leading-5 text-fg-2 max-md:pt-3">{title}</h3>
+    <div className="min-w-0">{children}</div>
   </section>
 );
 
@@ -53,11 +54,11 @@ const TeamLink: React.FC<{ id: string; name: string; lead: boolean }> = ({ id, n
         useContactsStore.setState({ selectedTeamId: id, teamsDirectory: false, chartOpen: false, ...(isPhone ? { profileId: null } : {}) });
         setContactsTab('teams');
       }}
-      className="-mx-2 flex h-9 w-[calc(100%+1rem)] items-center gap-2.5 rounded-lg px-2 text-left text-sm text-foreground transition-colors duration-150 hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      className={LINK_ROW}
     >
-      <Users className="h-4 w-4 shrink-0 text-fg-3" />
-      <span className="truncate">{name}</span>
-      {lead && <span className="text-xs text-fg-3">Lead</span>}
+      <TeamIcon name={name} />
+      <span className="min-w-0 truncate text-sm text-foreground">{name}</span>
+      {lead && <span className="ml-auto shrink-0 text-[13px] text-fg-2">Lead</span>}
     </button>
   );
 };
@@ -65,14 +66,12 @@ const TeamLink: React.FC<{ id: string; name: string; lead: boolean }> = ({ id, n
 const PersonLink: React.FC<{ id: string; name: string; aside?: string }> = ({ id, name, aside }) => {
   const setProfileId = useContactsStore((s) => s.setProfileId);
   return (
-    <button
-      type="button"
-      onClick={() => setProfileId(id)}
-      className="-mx-2 flex h-10 w-[calc(100%+1rem)] items-center gap-2.5 rounded-lg px-2 text-left transition-colors duration-150 hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-    >
+    <button type="button" onClick={() => setProfileId(id)} className={LINK_ROW}>
       <PersonAvatar userId={id} name={name} size="sm" />
-      <span className="min-w-0 flex-1 truncate text-sm text-foreground">{name}</span>
-      {aside && <span className="max-w-[45%] shrink-0 truncate text-xs text-fg-3">{aside}</span>}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm leading-5 text-foreground">{name}</span>
+        {aside && <span className="block truncate text-[13px] leading-4 text-fg-2">{aside}</span>}
+      </span>
     </button>
   );
 };
@@ -141,6 +140,7 @@ export const ContactProfilePanel: React.FC<ContactProfilePanelProps> = ({ person
   const reports = directory.filter((e) => e.managerId === person.id).sort((a, b) => a.displayName.localeCompare(b.displayName));
   const memberOf = isGuest ? [] : teams.filter((t) => t.leadId === person.id || t.memberIds.includes(person.id));
   const local = entry?.timeZone ? localTimeIn(entry.timeZone, now) : null;
+  const workState = workingState(entry?.workingHours, entry?.timeZone, now);
   const hoursText = formatWorkingHours(entry?.workingHours);
   const showHours = canAccess('calendar') && !!local;
   const place = entry?.timeZone?.split('/').pop()?.replace(/_/g, ' ');
@@ -156,9 +156,8 @@ export const ContactProfilePanel: React.FC<ContactProfilePanelProps> = ({ person
   };
 
   return (
-    <aside ref={panelRef} tabIndex={-1} data-contact-profile aria-label={`${person.name} profile`} className="flex w-[360px] shrink-0 flex-col border-l border-border bg-background max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-[-12px_0_32px_-12px_rgb(0_0_0/0.18)] max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full max-md:border-l-0 max-md:shadow-none max-md:pt-[max(env(safe-area-inset-top),12px)] focus:outline-none">
-      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border pl-5 pr-3 max-md:hidden">
-        <h2 className="text-[15px] font-semibold text-foreground">Profile</h2>
+    <aside ref={panelRef} tabIndex={-1} data-contact-profile aria-label={`${person.name} profile`} className="relative flex w-[360px] shrink-0 flex-col border-l border-border bg-background max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-[-12px_0_32px_-12px_rgb(0_0_0/0.18)] max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full max-md:border-l-0 max-md:shadow-none max-md:pt-[max(env(safe-area-inset-top),12px)] focus:outline-none">
+      <div className="absolute right-3 top-3 z-10 max-md:hidden">
         <Tooltip content="Close" shortcut="Esc" side="bottom">
           <button
             type="button"
@@ -180,90 +179,97 @@ export const ContactProfilePanel: React.FC<ContactProfilePanelProps> = ({ person
         <ChevronLeft className="h-5 w-5" />
       </button>
 
-      <div className="flex-1 overflow-y-auto px-5 pt-6 pb-8 scroll-fade-y max-md:pt-12">
-        <div className="flex flex-col items-center text-center">
+      <div className="flex-1 overflow-y-auto px-5 pt-5 pb-8 scroll-fade-y max-md:pt-12">
+        <div className="flex items-center gap-4 pr-8 max-md:flex-col max-md:gap-3 max-md:pr-0 max-md:text-center">
           <PersonAvatar userId={person.id} name={person.name} size="lg" showPresence={canAccess('presence')} className={BIG_AVATAR} />
-          <p className="mt-3 max-w-full text-lg font-semibold tracking-[-0.01em] text-foreground [overflow-wrap:anywhere]">{person.name}</p>
-          {person.title && <p className="text-sm text-fg-2">{person.title}</p>}
-          {canAccess('presence') && person.status && (
-            <div className="mt-2">
-              <StatusText status={person.status} />
-            </div>
-          )}
+          <div className="min-w-0 max-w-full">
+            <p className="text-lg leading-6 font-semibold tracking-[-0.015em] text-foreground [overflow-wrap:anywhere]">{person.name}</p>
+            {person.title && <p className="mt-0.5 text-sm text-fg-2">{person.title}</p>}
+            {canAccess('presence') && <StatusText status={person.status} />}
+          </div>
         </div>
 
         {hasActions && (
           <div className="mt-5 flex gap-2">
-            <ActionTile label="Message" action={actions.message}>
-              <MessageSquare className="h-4 w-4" />
-            </ActionTile>
-            <ActionTile label="Call" action={actions.call}>
-              <Phone className="h-4 w-4" />
-            </ActionTile>
-            <ActionTile label="Email" action={actions.email}>
-              <Mail className="h-4 w-4" />
-            </ActionTile>
-            <ActionTile label="Calendar" action={actions.calendar}>
-              <CalendarDays className="h-4 w-4" />
-            </ActionTile>
+            {actions.message.run && (
+              <Button disabled={actions.message.disabled} onClick={actions.message.run} className="min-w-0 flex-1 max-md:h-11">
+                <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                Message
+              </Button>
+            )}
+            <IconAction label="Call" action={actions.call}>
+              <Phone className="h-4 w-4" aria-hidden="true" />
+            </IconAction>
+            <IconAction label="Email" action={actions.email}>
+              <Mail className="h-4 w-4" aria-hidden="true" />
+            </IconAction>
+            <IconAction label="Calendar" action={actions.calendar}>
+              <CalendarDays className="h-4 w-4" aria-hidden="true" />
+            </IconAction>
           </div>
         )}
 
-        {showHours && entry && local && (
-          <section className="mt-6" aria-label="Local time">
-            <p className="mb-2 flex items-baseline gap-2 tabular-nums">
-              <span className="text-xl font-semibold text-foreground">{local.time}</span>
-              {place && <span className="text-xs text-fg-3">{place}</span>}
-            </p>
-            <ProfileHoursStrip bandClass="cal-tone-blue bg-[color-mix(in_srgb,var(--ce-bar)_40%,transparent)]" hours={entry.workingHours} local={local} state={workingState(entry.workingHours, entry.timeZone, now)} />
-            {hoursText && <p className="mt-2 text-xs text-fg-3">{hoursText.replace(' · ', ', ')}</p>}
-          </section>
-        )}
-
-        <div className="mt-6 space-y-1">
-          <div className="group -mx-2 flex h-9 items-center gap-2.5 rounded-lg px-2">
-            <Mail className="h-4 w-4 shrink-0 text-fg-3" />
-            <span className="min-w-0 flex-1 truncate text-sm text-foreground">{person.email}</span>
-            <Tooltip content="Copy email" side="top">
-              <button
-                type="button"
-                aria-label="Copy email"
-                onClick={() => void copyEmail()}
-                className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground opacity-0 max-md:opacity-100 transition-[opacity,background-color] duration-150 hover:bg-hover hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-              >
-                <Copy className="h-3.5 w-3.5" />
-              </button>
-            </Tooltip>
-          </div>
-          {person.departmentName && (
-            <div className="-mx-2 flex h-9 items-center gap-2.5 px-2">
-              <Building2 className="h-4 w-4 shrink-0 text-fg-3" />
-              <span className="truncate text-sm text-foreground">{person.departmentName}</span>
+        <div className="mt-5 border-t border-border pt-3">
+          <Fact title="Email">
+            <div className="group flex h-9 items-center gap-1 max-md:h-11">
+              <span className="min-w-0 flex-1 truncate text-sm text-foreground">{person.email}</span>
+              <Tooltip content="Copy email" side="top">
+                <button
+                  type="button"
+                  aria-label="Copy email"
+                  onClick={() => void copyEmail()}
+                  className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground opacity-0 max-md:h-11 max-md:w-11 max-md:opacity-100 transition-[opacity,background-color] duration-150 hover:bg-hover hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
             </div>
+          </Fact>
+
+          {person.departmentName && (
+            <Fact title="Department">
+              <p className="flex min-h-9 items-center text-sm text-foreground max-md:min-h-11">{person.departmentName}</p>
+            </Fact>
+          )}
+
+          {showHours && entry && local && (
+            <Fact title="Local time" region>
+              <p className="flex min-h-9 flex-wrap items-center gap-x-1.5 text-sm tabular-nums text-foreground max-md:min-h-11">
+                {local.time}
+                {place && <span className="text-fg-2">in {place}</span>}
+              </p>
+              <ProfileHoursStrip bandClass="cal-tone-blue bg-[color-mix(in_srgb,var(--ce-bar)_40%,transparent)]" hours={entry.workingHours} local={local} state={workState} />
+              {hoursText && (
+                <p className="mt-2 mb-1.5 text-[13px] text-fg-2">
+                  {hoursText.replace(' · ', ', ')}
+                  {STATE_TEXT[workState]}
+                </p>
+              )}
+            </Fact>
+          )}
+
+          {manager && (
+            <Fact title="Reports to">
+              <PersonLink id={manager.id} name={manager.displayName} aside={manager.jobTitle} />
+            </Fact>
+          )}
+
+          {reports.length > 0 && (
+            <Fact title="Leads">
+              {reports.map((r) => (
+                <PersonLink key={r.id} id={r.id} name={r.displayName} aside={r.jobTitle} />
+              ))}
+            </Fact>
+          )}
+
+          {memberOf.length > 0 && (
+            <Fact title="Teams">
+              {memberOf.map((t) => (
+                <TeamLink key={t.id} id={t.id} name={t.name} lead={t.leadId === person.id} />
+              ))}
+            </Fact>
           )}
         </div>
-
-        {manager && (
-          <Section title="Reports to">
-            <PersonLink id={manager.id} name={manager.displayName} aside={manager.jobTitle} />
-          </Section>
-        )}
-
-        {reports.length > 0 && (
-          <Section title="Leads">
-            {reports.map((r) => (
-              <PersonLink key={r.id} id={r.id} name={r.displayName} aside={r.jobTitle} />
-            ))}
-          </Section>
-        )}
-
-        {memberOf.length > 0 && (
-          <Section title="Teams">
-            {memberOf.map((t) => (
-              <TeamLink key={t.id} id={t.id} name={t.name} lead={t.leadId === person.id} />
-            ))}
-          </Section>
-        )}
 
         <ProfileRolesSection userId={person.id} />
       </div>
