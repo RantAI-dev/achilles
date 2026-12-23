@@ -231,6 +231,6 @@
 ^crates/achilles-server/tests/asset_images_pg(\.rs$|/)
 
 # W4-4 Doc from a chat: the migration and the acceptance tests, written before the build.
-^migrations/20270126090000_chat_doc_grants\.sql$
+^migrations/20270128090000_chat_doc_grants\.sql$
 ^tests/contract/doc-from-chat(-[a-z]+)?(\.contract\.test)?\.ts$
 ^crates/achilles-server/tests/doc_from_chat_pg(\.rs$|/)
