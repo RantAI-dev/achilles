@@ -5,7 +5,6 @@
 // - frame and byte rate budgets (60 frames/s)
 // - 100 ms presence throttle
 // - room and memory caps
-// - client IDs bound to a person
 // - 4413 update_too_costly and 1013 for a busy server
 import * as Y from 'yjs';
 import { type DocCodec, loadDocCodec } from '../lib/docCodec';
@@ -118,6 +117,17 @@ function hasValidClocks(doc: Y.Doc, update: Uint8Array): boolean {
   return true;
 }
 
+/** The client ids under which `update` adds something the room does not hold. */
+function writingClients(doc: Y.Doc, update: Uint8Array): Set<number> {
+  const known = Y.decodeStateVector(Y.encodeStateVector(doc));
+  const clients = new Set<number>();
+  for (const struct of Y.decodeUpdate(update).structs) {
+    if (struct instanceof Y.Skip) continue;
+    if (struct.id.clock + struct.length > (known.get(struct.id.client) ?? 0)) clients.add(struct.id.client);
+  }
+  return clients;
+}
+
 export interface RoomPeer extends DemoDocMember {
   readonly connId: string;
   readonly displayName: string;
@@ -141,6 +151,8 @@ export class DemoRoom implements DemoDocRoomHandle {
   private readonly doc: Y.Doc;
   private readonly members = new Map<RoomPeer, MemberState>();
   private readonly blobAllowed: (blobId: string) => boolean;
+  /** Who first wrote under a client id while this room was open. */
+  private readonly writers = new Map<number, string>();
   private scratch: Y.Doc | null = null;
   private touched = new Set<number>();
   private seq = 0;
@@ -299,7 +311,8 @@ export class DemoRoom implements DemoDocRoomHandle {
       member.peer.refuse(4409, 'conflict');
       return;
     }
-    if (!this.checkUpdate(update)) {
+    const clients = this.checkUpdate(update, member.peer.userId);
+    if (clients === null) {
       member.peer.refuse(4400, 'invalid_request');
       return;
     }
@@ -317,6 +330,7 @@ export class DemoRoom implements DemoDocRoomHandle {
     } finally {
       this.doc.off('update', watch);
     }
+    for (const client of clients) this.writers.set(client, member.peer.userId);
     if (changed) {
       this.seq += 1;
       this.store.docVersions.writeFromRoom(this.assetId, Y.encodeStateAsUpdate(this.doc));
@@ -325,32 +339,37 @@ export class DemoRoom implements DemoDocRoomHandle {
     member.peer.sendFrame(ackFrame(this.generation, this.seq));
   }
 
-  private checkUpdate(update: Uint8Array): boolean {
+  /** The client ids `update` writes under, or null when the room refuses it. */
+  private checkUpdate(update: Uint8Array, userId: string): Set<number> | null {
     try {
-      if (!hasValidClocks(this.doc, update)) return false;
+      if (!hasValidClocks(this.doc, update)) return null;
+      const clients = writingClients(this.doc, update);
+      for (const client of clients) {
+        if ((this.writers.get(client) ?? userId) !== userId) return null;
+      }
       this.touched = new Set<number>();
       const scratch = this.getScratch();
       Y.applyUpdate(scratch, update, 'check');
       if (scratch.store.pendingStructs !== null || scratch.store.pendingDs !== null) {
         this.resetScratch();
-        return false;
+        return null;
       }
       for (const key of scratch.share.keys()) {
         if (key !== 'default') {
           this.resetScratch();
-          return false;
+          return null;
         }
       }
       const root = scratch.share.get('default');
       if (root !== undefined && !(root instanceof Y.XmlFragment)) {
         this.resetScratch();
-        return false;
+        return null;
       }
       if (root && this.touched.size > 0) {
         const all = root.toArray();
         if (all.length !== root.length) {
           this.resetScratch();
-          return false;
+          return null;
         }
         const blocks: (Y.XmlElement | Y.XmlText)[] = [];
         for (const index of this.touched) {
@@ -358,19 +377,19 @@ export class DemoRoom implements DemoDocRoomHandle {
           const block = all[index];
           if (!(block instanceof Y.XmlElement || block instanceof Y.XmlText)) {
             this.resetScratch();
-            return false;
+            return null;
           }
           blocks.push(block);
         }
         if (refusalIn(this.codec, blocks, this.blobAllowed) !== null) {
           this.resetScratch();
-          return false;
+          return null;
         }
       }
-      return true;
+      return clients;
     } catch {
       this.resetScratch();
-      return false;
+      return null;
     }
   }
 
