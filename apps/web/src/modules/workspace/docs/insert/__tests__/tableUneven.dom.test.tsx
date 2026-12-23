@@ -9,6 +9,7 @@ import { fragmentOf } from '../../../../../lib/docSync/__tests__/support/docs';
 import { resetDemo } from '../../../drive/__tests__/demoDriveHarness';
 import { createDocEditor } from '../../editor/docEditor';
 import type { DocPart } from '../../editor/parts';
+import { pastePart } from '../paste';
 import { runChecked, TABLE_ACTIONS } from '../tableActions';
 import { tablesPart } from '../tables';
 import { editorOf, opened, place, textBox, violations } from './support';
@@ -68,7 +69,7 @@ const extensionsOf = (part: DocPart) => part.extensions!(undefined as never, und
 function bare(spec: Spec): Editor {
   const doc = new Y.Doc();
   doc.getXmlFragment('default').insert(0, [yTable(spec)]);
-  const extensions = extensionsOf(tablesPart);
+  const extensions = [...extensionsOf(tablesPart), ...extensionsOf(pastePart)];
   return createDocEditor({ doc, editable: true, extensions });
 }
 
@@ -88,7 +89,7 @@ function uneven(editor: Editor): string[] {
 
 const caret = (editor: Editor, cell: number) => editor.commands.setTextSelection(cell + 2);
 
-/** Each way to change a table: the menu from every cell and every pair, Tab at the end. */
+/** Each way to change a table: the menu from every cell and every pair, Tab at the end, a paste. */
 function ways(editor: Editor): [name: string, run: () => boolean][] {
   const cells = cellsOf(editor);
   const found: [string, () => boolean][] = [];
@@ -96,6 +97,16 @@ function ways(editor: Editor): [name: string, run: () => boolean][] {
     for (const action of TABLE_ACTIONS) {
       found.push([`${action.label} at cell ${i}`, () => (caret(editor, cell), runChecked(editor, action.command))]);
     }
+    found.push([
+      `paste of cells at cell ${i}`,
+      () => {
+        caret(editor, cell);
+        const html = '<table><tr><td>1</td><td>2</td></tr><tr><td>3</td><td>4</td></tr></table>';
+        const clipboardData = { getData: (type: string) => (type === 'text/html' ? html : '1'), files: [], types: [] };
+        fireEvent.paste(editor.view.dom, { clipboardData });
+        return true;
+      },
+    ]);
   }
   for (const [i, anchor] of cells.entries()) {
     for (const [j, head] of cells.entries()) {
