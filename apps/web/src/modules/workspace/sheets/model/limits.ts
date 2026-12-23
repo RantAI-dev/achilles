@@ -8,6 +8,8 @@ export const MAX_DELETED_IDS = 500_000;
 export const MAX_MERGES = 10_000;
 export const MAX_STYLES = 4_000;
 export const MAX_NAMES = 2_000;
+/** UTF-8 bytes of a key of `names`. */
+export const MAX_NAME_KEY_BYTES = 1_024;
 export const MAX_SHEET_ROWS = 200_000;
 export const MAX_SHEET_COLS = 16_384;
 export const MAX_ORDER = 200;
