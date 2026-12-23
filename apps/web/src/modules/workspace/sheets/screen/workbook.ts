@@ -1,0 +1,104 @@
+/** One document: its model, the changes it sends to the calculation and the sources its grid reads. */
+import type * as Y from 'yjs';
+import type { CalcChange, CalcClient, CalcState } from '../calc/types';
+import { createSheetModel } from '../model/sheetModel';
+import type { RawChange, SheetModel, SheetModelOptions } from '../model/types';
+import { bookOf, sheetOf, structureOf } from './calcState';
+import { createSheetSource, type SheetSource } from './gridSource';
+import type { SheetStructure } from './types';
+
+export class Workbook {
+  readonly model: SheetModel;
+  private readonly sources = new Map<string, SheetSource>();
+  /** The sheets of the workbook now, and all the calculation was ever given. */
+  private present = new Set<string>();
+  private readonly held = new Set<string>();
+  /** Nothing was written to the document yet, so the model reads the seed in its place. */
+  private unseeded: boolean;
+  private readonly off: (() => void)[];
+
+  constructor(
+    readonly doc: Y.Doc,
+    private readonly calc: CalcClient,
+    options: SheetModelOptions,
+  ) {
+    this.unseeded = doc.store.clients.size === 0;
+    this.model = createSheetModel(doc, options);
+    this.remember();
+    this.off = [
+      this.model.subscribe((changes, origin) => this.follow(changes, origin)),
+      calc.subscribe((changed) => {
+        for (const { sheet } of changed) this.sources.get(sheet)?.notify('cells');
+      }),
+    ];
+  }
+
+  private get sheets() {
+    const { raw } = this.model;
+    return raw.order.flatMap((id) => {
+      const sheet = raw.sheets.get(id);
+      return sheet ? [[id, sheet] as const] : [];
+    });
+  }
+
+  state(): CalcState {
+    return { book: bookOf(this.model.raw), sheets: this.sheets.map(([id, sheet]) => [id, sheetOf(sheet)]) };
+  }
+
+  structure(): SheetStructure {
+    return { book: bookOf(this.model.raw), sheets: this.sheets.map(([id, sheet]) => [id, structureOf(sheet)]) };
+  }
+
+  source(sheetId: string): SheetSource {
+    let source = this.sources.get(sheetId);
+    if (!source) this.sources.set(sheetId, (source = createSheetSource(this.model, this.calc, sheetId)));
+    return source;
+  }
+
+  private remember(): void {
+    this.present = new Set(this.model.raw.order);
+    for (const id of this.present) this.held.add(id);
+  }
+
+  private follow(changes: RawChange[], origin: 'mine' | 'other'): void {
+    const first = this.unseeded && origin === 'other';
+    this.unseeded = false;
+    // A sheet that comes back may differ from what the calculation kept of it.
+    const back = this.model.raw.order.some((id) => !this.present.has(id) && this.held.has(id));
+    if (first || back) {
+      this.remember();
+      this.calc.load();
+    } else {
+      this.calc.change(this.calcChanges(changes));
+      this.remember();
+    }
+    for (const change of changes) {
+      if (change.kind === 'book') for (const source of this.sources.values()) source.notify('cells');
+      else this.sources.get(change.sheet)?.notify(change.kind === 'sheet' ? 'layout' : 'cells');
+    }
+  }
+
+  private calcChanges(changes: RawChange[]): CalcChange[] {
+    const { raw } = this.model;
+    return changes.flatMap((change): CalcChange[] => {
+      if (change.kind === 'book') return [{ kind: 'book', value: bookOf(raw) }];
+      const sheet = raw.sheets.get(change.sheet);
+      if (!sheet) return [];
+      if (change.kind !== 'sheet') return [change];
+      const structure: CalcChange = { kind: 'sheet', sheet: change.sheet, value: structureOf(sheet) };
+      if (this.held.has(change.sheet)) return [structure];
+      // One that joins is read whole by the model, so its cells come from here.
+      return [
+        structure,
+        { kind: 'cells', sheet: change.sheet, set: [...sheet.cells] },
+        { kind: 'cellStyles', sheet: change.sheet, set: [...sheet.cellStyles] },
+      ];
+    });
+  }
+
+  destroy(): void {
+    for (const off of this.off) off();
+    this.sources.clear();
+    this.model.destroy();
+  }
+}
