@@ -147,10 +147,16 @@ fn escape_alt(alt: &str) -> String {
     out
 }
 
+/// Every carriage return and newline as one space.
+fn one_line(text: &str) -> String {
+    text.replace(['\r', '\n'], " ")
+}
+
 fn render_image_block(node: &PmNode, opts: &MarkdownExportOptions) -> String {
     let alt = attr_str(node, "alt").unwrap_or("");
     match opts.image_mode {
-        ImageExportMode::AltText => escape_text_fresh(alt, true),
+        // One line: a line break would leave the rest of the alt text as a block of its own.
+        ImageExportMode::AltText => escape_text_fresh(&one_line(alt), true),
         ImageExportMode::BlobPath => {
             let src = attr_str(node, "src").unwrap_or("");
             let label = escape_alt(alt);
@@ -269,12 +275,7 @@ fn flatten_cell(node: &PmNode, opts: &MarkdownExportOptions) -> String {
         }
         "image" => match opts.image_mode {
             ImageExportMode::AltText => {
-                let cleaned: String = attr_str(node, "alt")
-                    .unwrap_or("")
-                    .chars()
-                    .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
-                    .collect();
-                escape_text_fresh(&cleaned, false)
+                escape_text_fresh(&one_line(attr_str(node, "alt").unwrap_or("")), false)
             }
             ImageExportMode::BlobPath => {
                 let alt = attr_str(node, "alt").unwrap_or("");
@@ -518,6 +519,29 @@ mod tests {
         )
         .expect("export");
         assert!(exported.contains("| a b | @x y |"), "exported: {exported}");
+    }
+
+    #[test]
+    fn image_block_alt_text_stays_on_one_line() {
+        let mut image = node("image", Vec::new());
+        image.attrs.insert(
+            "src".to_string(),
+            Value::String("/v1/blobs/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90".to_string()),
+        );
+        image.attrs.insert(
+            "alt".to_string(),
+            Value::String("site plan\r\n```\nsecond\rline".to_string()),
+        );
+        let mut doc = node("doc", vec![image]);
+        normalize_doc(&mut doc);
+        let exported = pm_to_markdown_with_options(
+            &doc,
+            MarkdownExportOptions {
+                image_mode: ImageExportMode::AltText,
+            },
+        )
+        .expect("export");
+        assert_eq!(exported, "site plan  \\`\\`\\` second line");
     }
 
     fn text_node(text: &str) -> PmNode {
