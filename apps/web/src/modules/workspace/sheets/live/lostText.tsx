@@ -1,37 +1,98 @@
-// Text typed on a sheet screen that is gone, kept in the app's own messages until it is copied or closed.
+// Text typed on a sheet screen that is gone, kept in one of the app's messages until it is copied or
+// closed. One for all of them: the app shows few messages at once, and an older one hides.
 import { toast } from 'sonner';
 import { registerStoreReset } from '../../../../store/resetRegistry';
+import { COULD_NOT_COPY } from '../screen/Notices';
 import type { LostText } from '../screen/types';
 
+interface Message {
+  id: string;
+  lost: LostText[];
+  /** A copy of it failed. */
+  failed: boolean;
+}
+
 let epoch = 0;
-const shown = new Set<string | number>();
+let count = 0;
+/** The message that takes further texts while it is there. */
+let latest: Message | null = null;
 
 // Sign-out and a change of person: what one typed is not for the next.
 registerStoreReset(() => {
   epoch += 1;
-  for (const id of shown) toast.dismiss(id);
-  shown.clear();
+  if (latest) toast.dismiss(latest.id);
+  latest = null;
 });
 
 /** Taken when a screen opens, so that text of an earlier person is not shown. */
 export const personEpoch = (): number => epoch;
 
-export function keepLostText({ message, text }: LostText, openedIn: number): void {
+const isShown = ({ id }: Message): boolean => toast.getToasts().some((one) => one.id === id);
+
+export function keepLostText(lost: LostText, openedIn: number): void {
   if (openedIn !== epoch) return;
-  const id = toast(message, {
-    description: <span className="block max-h-24 overflow-y-auto whitespace-pre-wrap break-all">{text}</span>,
+  if (!latest || !isShown(latest)) latest = { id: `sheet-lost-text-${(count += 1)}`, lost: [], failed: false };
+  latest.lost.push(lost);
+  show(latest);
+}
+
+function show(message: Message): void {
+  const { id, lost, failed } = message;
+  const one = lost.length === 1;
+  toast(one ? lost[0].message : `${lost.length} texts you typed were not saved.`, {
+    id,
+    description: (
+      <>
+        <span className="block max-h-24 select-text overflow-y-auto whitespace-pre-wrap break-all">
+          {one
+            ? lost[0].text
+            : lost.map((each, index) => (
+                <span key={index} className="block">
+                  <span className="block font-medium">{each.message}</span>
+                  {each.text}
+                </span>
+              ))}
+        </span>
+        {failed && <span className="block">{COULD_NOT_COPY}</span>}
+      </>
+    ),
     duration: Infinity,
+    // A closed message stays listed while it leaves, and takes nothing more.
+    onDismiss: () => {
+      if (latest === message) latest = null;
+    },
     action: {
       label: 'Copy text',
       onClick: (event) => {
         // A copy that fails must not take the text with it.
         event.preventDefault();
-        void navigator.clipboard?.writeText(text).then(
-          () => toast.dismiss(id),
-          () => {},
-        );
+        void copy(message);
       },
     },
   });
-  shown.add(id);
+}
+
+async function copy(message: Message): Promise<void> {
+  const copied = message.lost.length;
+  try {
+    await navigator.clipboard.writeText(message.lost.map((each) => each.text).join('\n'));
+  } catch {
+    message.failed = true;
+    if (isShown(message)) show(message);
+    return;
+  }
+  // One that came meanwhile is not copied yet.
+  if (message.lost.length === copied) closeKeepingFocus(message.id);
+}
+
+/** Closes a message without letting the focus fall to the page. */
+function closeKeepingFocus(id: string): void {
+  const active = document.activeElement;
+  // On leaving the messages, the focus goes back to where it came into them from.
+  if (active instanceof HTMLElement && active.closest('[data-sonner-toaster]')) active.blur();
+  toast.dismiss(id);
+  if (document.activeElement && document.activeElement !== document.body) return;
+  const main = document.querySelector('main');
+  main?.setAttribute('tabindex', '-1');
+  main?.focus({ preventScroll: true });
 }
