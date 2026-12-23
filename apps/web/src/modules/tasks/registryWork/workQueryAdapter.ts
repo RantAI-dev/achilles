@@ -4,7 +4,6 @@ import type {
   TaskProject,
   TaskSprint,
   Team,
-  TaskSourceType,
   UserProfile,
 } from '../../../types/achilles';
 import type { ProductWorkspaceState } from '../productWork/model/types';
@@ -17,6 +16,7 @@ import type {
   RowValue,
 } from '../workQuery/contract';
 import type { CustomFieldType, CustomWorkType } from './types';
+import { canonicalSource } from '../workQuery/engine/fields';
 import { kindOf, typeOptions } from './workflow';
 import { isBlocked, productIdsOf, featureIdsOf } from './workRules';
 
@@ -68,11 +68,11 @@ const PRIORITY_CODES: readonly [string, string][] = [
   ['low', 'Low'],
 ];
 
-const SOURCE_CODES: readonly [TaskSourceType, string][] = [
+const SOURCE_CODES: readonly [string, string][] = [
   ['personal', 'Personal'],
   ['chat', 'Chat'],
   ['meetings', 'Meetings'],
-  ['docs', 'Docs'],
+  ['workspace', 'Docs'],
   ['base', 'Base'],
   ['mail', 'Mail'],
 ];
@@ -330,7 +330,7 @@ export function buildWorkQuery(sources: WorkQuerySources): WorkQueryModel {
       label: task.labels ? [...task.labels] : [],
       parent: task.parentId || null,
       sprint: task.sprintId || null,
-      source: task.sourceType,
+      source: canonicalSource(task.sourceType),
       blocked,
       points,
       start: isoDateOnly(task.startDate),

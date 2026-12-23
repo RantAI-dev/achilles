@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { emptyExplorer } from '../../contract';
 import type { Clause, Explorer, Rule } from '../../contract';
 import { collectLeaves } from '../queryModel';
-import { lastValue, renderExplorer } from './harness';
+import { lastValue, renderExplorer, testContext } from './harness';
 
 const rule = (clause: Clause, field: string): Rule | undefined =>
   clause.children.find(
@@ -363,4 +363,25 @@ it('shows operators in nested filters and syncs text choices with visual checkbo
   expect(filters.textContent).toContain('OR');
   expect(filters.textContent).toContain(') AND');
   expect((lastValue(changes).where.children[0] as Clause).not).toBe(true);
+});
+
+it('refuses text that does not fit the type of a custom field and keeps the applied rules', () => {
+  const context = { ...testContext, custom: [
+    { field: 'cf[score]' as const, label: 'Score', kind: 'number' as const },
+    { field: 'cf[launch]' as const, label: 'Launch', kind: 'date' as const },
+  ] };
+  const { changes } = renderExplorer({ context });
+  press('Advanced search');
+  const dialog = screen.getByRole('dialog');
+  const text = within(dialog).getByLabelText('Query text');
+  const apply = within(dialog).getByRole('button', { name: 'Apply filters' });
+  for (const query of ['cf[score] >= nope', 'cf[launch] = "2026-13-40"']) {
+    fireEvent.change(text, { target: { value: query } });
+    fireEvent.click(apply);
+    expect(changes).toHaveLength(0);
+    expect(within(dialog).getByText(/is not a valid/)).toBeTruthy();
+  }
+  fireEvent.change(text, { target: { value: 'cf[score] >= 3 AND cf[launch] <= endOfWeek()' } });
+  fireEvent.click(apply);
+  expect(lastValue(changes).where.children).toHaveLength(2);
 });

@@ -108,55 +108,13 @@ export function orderingToSort(ordering: Ordering | undefined): SortKey | undefi
   return undefined;
 }
 
-function legacyRule(filters: WorkFilters): Rule[] {
-  const rules: Rule[] = [];
-  const rule = (field: Field, op: Rule['op'], values: string[]) => {
-    rules.push({ kind: 'rule', field, op, values });
-  };
-  if (filters.product) {
-    if (filters.product === '__none__') rule('product', 'IS EMPTY', []);
-    else rule('product', '=', [filters.product.replace(/^product:/, '')]);
-  }
-  if (filters.feature) rule('feature', '=', [filters.feature]);
-  if (filters.project) {
-    if (filters.project === '__none__') rule('project', 'IS EMPTY', []);
-    else rule('project', '=', [filters.project]);
-  }
-  if (filters.team) {
-    if (filters.team === '__none__') rule('team', 'IS EMPTY', []);
-    else rule('team', '=', [filters.team]);
-  }
-  if (filters.assignee) rule('assignee', '=', [filters.assignee]);
-  if (filters.type) rule('type', '=', [filters.type.toLowerCase()]);
-  if (filters.status) {
-    if (filters.status === 'open') {
-      rule('status', '!=', ['done']);
-      rule('status', '!=', ['declined']);
-      rule('type', '!=', ['epic']);
-    } else if (filters.status === 'blocked') {
-      rule('blocked', '=', ['true']);
-    } else {
-      rule('status', '=', [filters.status]);
-    }
-  }
-  if (filters.priority) rule('priority', '=', [filters.priority]);
-  if (filters.sprint) {
-    if (filters.sprint === '__none__') rule('sprint', 'IS EMPTY', []);
-    else rule('sprint', '=', [filters.sprint]);
-  }
-  if (filters.source) rule('source', '=', [filters.source]);
-  if (filters.label) rule('label', '=', [filters.label]);
-  if (filters.dueFrom) rule('due', '>=', [filters.dueFrom]);
-  if (filters.dueTo) rule('due', '<=', [filters.dueTo]);
-  if (filters.blocker === 'blocked') rule('blocked', '=', ['true']);
-  if (filters.blocker === 'ready') rule('blocked', '=', ['false']);
-  return rules;
-}
-
-export function explorerFromLegacy(filters: WorkFilters, sort?: SortKey, group?: GroupKey): Explorer {
-  const rules = legacyRule(filters);
+/**
+ * A view saved before the explorer existed keeps its rules in `filters`, which still apply.
+ * Copying them into `where` too would leave a hidden second rule when someone edits a filter.
+ */
+export function explorerFromLegacy(sort?: SortKey, group?: GroupKey): Explorer {
   return {
-    where: { kind: 'all', children: rules },
+    where: emptyClause(),
     order: sort ? [sortToOrdering(sort)] : [],
     groups: group ? groupsFromLegacyGroup(group) : [],
   };
@@ -166,7 +124,7 @@ export function buildSavedViewDefinition(data: SavedViewInput): Pick<SavedView, 
   const filters = cloneFilters(data.filters ?? DEFAULT_FILTERS);
   const search = data.search ?? data.filters?.q ?? '';
   filters.q = search;
-  const explorer = data.explorer ? cloneExplorer(data.explorer) : explorerFromLegacy(filters, data.sort, data.group);
+  const explorer = data.explorer ? cloneExplorer(data.explorer) : explorerFromLegacy(data.sort, data.group);
   return {
     filters,
     search,
@@ -212,7 +170,7 @@ function signature(data: SavedViewSnapshot): string {
 
 export function isSavedViewDirty(view: SavedView, current: SavedViewSnapshot): boolean {
   const legacy = view as SavedView & { sort?: SortKey; group?: GroupKey };
-  const viewExplorer = view.explorer ?? explorerFromLegacy(view.filters, legacy.sort, legacy.group);
+  const viewExplorer = view.explorer ?? explorerFromLegacy(legacy.sort, legacy.group);
   const viewSnapshot: SavedViewSnapshot = {
     filters: view.filters,
     search: view.search ?? view.filters?.q ?? '',

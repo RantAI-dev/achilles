@@ -5,7 +5,7 @@ import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../../components/ui/dialog';
 import { cn } from '../../../../lib/cn';
 import { inputClass, textareaClass } from '../../registryWork/formStyles';
-import type { Clause, Explorer, Field, QueryContext, QueryRow, QueryParseResult } from '../contract';
+import type { Clause, Criteria, Explorer, Field, QueryContext, QueryRow } from '../contract';
 import { formatQuery, parseQuery } from '../engine';
 import {
   cloneExplorer,
@@ -39,13 +39,18 @@ function listOperators(group: Clause): Clause {
   }) };
 }
 
-function readQuery(text: string): QueryParseResult {
+type ReadResult = { ok: true; value: Criteria } | { ok: false; error: string; position?: number };
+
+function readQuery(text: string, context: QueryContext): ReadResult {
   const parsed = parseQuery(text);
   if (!parsed.ok) return parsed;
   const value = { ...parsed.value, where: listOperators(parsed.value.where) };
+  // The parser does not know the type of a custom field, so check its values here.
+  const problem = validateClause(value.where, context);
+  if (problem) return { ok: false, error: problem };
   return isExplorer({ ...value, groups: [] })
     ? { ok: true, value }
-    : { ok: false, error: 'Check the number of rules, field names and operator values.', position: 0 };
+    : { ok: false, error: 'Check the number of rules, field names and operator values.' };
 }
 
 export interface AdvancedQueryDialogProps {
@@ -120,7 +125,7 @@ export const AdvancedQueryDialog: React.FC<AdvancedQueryDialogProps> = ({
       }
       return;
     }
-    const parsed = readQuery(queryText);
+    const parsed = readQuery(queryText, context);
     if (!parsed.ok) {
       setQueryError({ error: parsed.error, position: parsed.position });
       return;
@@ -136,7 +141,7 @@ export const AdvancedQueryDialog: React.FC<AdvancedQueryDialogProps> = ({
 
   const apply = () => {
     if (mode === 'query') {
-      const parsed = readQuery(queryText);
+      const parsed = readQuery(queryText, context);
       if (!parsed.ok) {
         setQueryError({ error: parsed.error, position: parsed.position });
         return;

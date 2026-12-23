@@ -185,4 +185,9 @@ describe('saved Work view mapping', () => {
     expect(groupingForWorkGroup('')).toBeNull();
     expect(encodeSavedFilters(DEFAULT_FILTERS, emptyExplorer()).explorer).toEqual(emptyExplorer());
   });
+
+  it('refuses to store a query it cannot read back', () => {
+    const order = (['due', 'priority', 'title', 'key'] as const).map((field) => ({ field, direction: 'asc' as const }));
+    expect(() => encodeSavedFilters(filters, { ...explorer, order })).toThrow('too large to save');
+  });
 });

@@ -140,4 +140,18 @@ describe('All Work explorer integration', () => {
     await waitFor(() => expect((screen.getByLabelText('Search work list') as HTMLInputElement).value).toBe('Saved beta unique'));
     expectAbsent(screen.queryByText('Modified'));
   }, 20000);
+
+  it('does not bring back a ticked row after a search hid it', async () => {
+    const { app } = mount();
+    await ready(app);
+    const alpha = await addOwned((title) => app().addTask({ title, assigneeId: app().currentUser.id }), 'Hidden tick', app);
+    const search = screen.getByLabelText('Search work list');
+    fireEvent.change(search, { target: { value: alpha.key! } });
+    fireEvent.click(await screen.findByRole('checkbox', { name: `Select ${alpha.key}` }));
+    fireEvent.change(search, { target: { value: 'nothing matches this' } });
+    await waitFor(() => expect(screen.getByText('0 items')).toBeTruthy());
+    fireEvent.change(search, { target: { value: alpha.key! } });
+    const box = await screen.findByRole('checkbox', { name: `Select ${alpha.key}` });
+    expect(box.getAttribute('aria-checked') ?? String((box as HTMLInputElement).checked)).toBe('false');
+  }, 20000);
 });

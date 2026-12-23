@@ -22,6 +22,11 @@ export interface QueryLookups {
   people: readonly PersonOption[];
 }
 
+const SOURCE_LABELS: Record<string, string> = {
+  personal: 'Personal', chat: 'Chat', meetings: 'Meetings', calendar: 'Calendar',
+  workspace: 'Docs', base: 'Base', mail: 'Mail',
+};
+
 const STATUS_VALUES = ['todo', 'in_progress', 'in_review', 'done', 'declined'] as const;
 const PRIORITY_VALUES = ['low', 'medium', 'high', 'urgent'] as const;
 
@@ -225,7 +230,7 @@ export function buildQueryData(
     productChoices.addAll(facetProducts);
     featureChoices.addAll(facetFeatures);
     sprintChoices.addAll(facetSprints);
-    for (const source of facetSources) sourceChoices.add({ value: source, label: source });
+    for (const source of facetSources) sourceChoices.add({ value: source, label: SOURCE_LABELS[source] ?? source });
     addObserved(parentChoices, item.id, item.key);
     for (const label of item.labels) labelChoices.add({ value: label, label });
     const typeValue = item.typeKey.trim().toLowerCase();

@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
+import { isWorkRefused } from './api';
 import type { WorkItemApprovalLink } from '../../../../api/clients/work/delivery';
 import type {
   WorkCommentPage,
@@ -226,7 +227,9 @@ export function useResolvedWorkRefs(ids: readonly (string | null | undefined)[],
     const pending = new Set<string>();
     missing.forEach((id, index) => {
       const result = results[index];
-      const detail = result?.data as WorkItemDetail | undefined;
+      // A refetch that is refused keeps the old data in the cache; do not name that item again.
+      const refused = result?.isError && isWorkRefused(result.error);
+      const detail = refused ? undefined : (result?.data as WorkItemDetail | undefined);
       if (detail) {
         map.set(id, {
           id,

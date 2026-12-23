@@ -86,4 +86,27 @@ describe('advanced search across both registries', () => {
       expect(parseQuery(text).ok).toBe(false);
     }
   });
+
+  it('reads docs and workspace as one source in either registry', () => {
+    const sourceRows: QueryRow[] = [
+      { id: 'demo', values: { source: 'docs' } },
+      { id: 'server', values: { source: ['workspace'] } },
+      { id: 'mail', values: { source: ['mail'] } },
+    ];
+    for (const text of ['source = docs', 'source = workspace', 'source IN (Docs)']) {
+      expect(filterRows(sourceRows, read(text), context).map(r => r.id)).toEqual(['demo', 'server']);
+    }
+    expect(filterRows(sourceRows, read('source != docs'), context).map(r => r.id)).toEqual(['mail']);
+  });
+
+  it('matches display names in any case and every person who shares a name', () => {
+    const options = { assignee: [
+      { value: 'jo', label: 'Sam Lee' }, { value: 'kim', label: 'Sam Lee' }, { value: 'x', label: 'jo' },
+    ] };
+    const people = [{ id: '1', values: { assignee: 'jo' } }, { id: '2', values: { assignee: 'kim' } }, { id: '3', values: { assignee: 'x' } }] as QueryRow[];
+    const run = (text: string) => filterRows(people, read(text), { ...context, options }).map(r => r.id);
+    expect(run('assignee = "sam lee"')).toEqual(['1', '2']);
+    // An exact ID wins over someone whose display name happens to equal it.
+    expect(run('assignee = jo')).toEqual(['1']);
+  });
 });
