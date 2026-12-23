@@ -18,14 +18,16 @@ export function sheetCommands(c: Controller) {
   const names = () => model().raw.order.map((id) => model().raw.sheets.get(id)?.name ?? 'Sheet');
   const place = (id: string) => model().raw.order.indexOf(id);
   const open = (sheet?: string) => sheet !== undefined && c.open(sheet);
+  /** Before another sheet opens; an edit that cannot be written keeps this one. */
+  const written = () => c.editing.commitAndMove('stay');
   return {
-    add: () => c.run(() => model().actions.addSheet(newSheetName(names())), 'tabs', open),
-    duplicate: (id: string, name: string) => c.run(() => model().actions.duplicateSheet(id, copyName(name, names())), 'tabs', open),
+    add: () => written() && c.run(() => model().actions.addSheet(newSheetName(names())), 'tabs', open),
+    duplicate: (id: string, name: string) => written() && c.run(() => model().actions.duplicateSheet(id, copyName(name, names())), 'tabs', open),
     rename: (id: string, name: string) => c.run(() => model().actions.renameSheet(id, name), 'tabs'),
     remove: (id: string) => c.run(() => model().actions.deleteSheet(id), 'tabs'),
     colour: (id: string, color: string | null) => c.run(() => model().actions.colorSheet(id, color), 'tabs'),
     hide: (id: string) => c.run(() => model().actions.setSheetState(id, 'hidden'), 'tabs'),
-    show: (id: string) => c.run(() => model().actions.setSheetState(id, 'visible'), 'tabs', () => c.open(id)),
+    show: (id: string) => written() && c.run(() => model().actions.setSheetState(id, 'visible'), 'tabs', () => c.open(id)),
     /** To where another sheet stands now. */
     moveTo: (id: string, other: string) => c.run(() => model().actions.moveSheet(id, place(other)), 'tabs'),
     hidden: () =>
