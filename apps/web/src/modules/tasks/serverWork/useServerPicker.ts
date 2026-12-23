@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAccess } from '../../../api/AccessProvider';
 import { useFeatureTransport } from '../../../api/RuntimeProvider';
@@ -20,6 +21,15 @@ export function useServerPicker() {
     queryKey: ['work', nav.scope, 'picker', 'projects'],
     queryFn: ({ signal }) => collectWorkPages(cursor => client.listProjects({ cursor }, signal), signal),
   }, cache);
+  // A transient error is not an access decision. Only a fresh complete directory can clear focus.
+  useEffect(() => {
+    if (!enabled || !nav.focusKey) return;
+    if (nav.productId && products.isSuccess && !products.isFetching &&
+        !products.data.some(p => p.id === nav.productId && !p.isArchived)) nav.setFocus(null);
+    if (nav.projectId && projects.isSuccess && !projects.isFetching &&
+        !projects.data.some(p => p.id === nav.projectId && p.state !== 'archived')) nav.setFocus(null);
+  }, [enabled, nav, products.data, products.isSuccess, products.isFetching,
+    projects.data, projects.isSuccess, projects.isFetching]);
   return {
     nav,
     enabled,

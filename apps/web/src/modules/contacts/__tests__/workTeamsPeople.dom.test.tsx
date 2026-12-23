@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../test/expectAbsent';
 import { describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -106,7 +107,7 @@ describe('People Teams and profile roles', () => {
     await user.click(screen.getByRole('button', { name: 'Search teams' }));
     await user.type(screen.getByRole('searchbox', { name: 'Search teams' }), 'engineering');
     expect(await within(screen.getByRole('list', { name: 'Teams' })).findByText('Engineering')).toBeTruthy();
-    expect(within(screen.getByRole('list', { name: 'Teams' })).queryByText('Leadership')).toBeNull();
+    expectAbsent(within(screen.getByRole('list', { name: 'Teams' })).queryByText('Leadership'));
 
     await user.click(screen.getByRole('button', { name: 'Open contexts for Engineering' }));
     await waitFor(() =>
@@ -159,7 +160,7 @@ describe('People Teams and profile roles', () => {
     await user.click(await screen.findByRole('option', { name: 'Jordan Lee' }));
     await user.type(within(addPerson).getByLabelText(/Role in Q4 Launch/), 'Security reviewer');
     await user.click(within(addPerson).getByRole('button', { name: 'Add person' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add person' })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: 'Add person' })));
     expect(within(roles).getByText('Individual')).toBeTruthy();
     expect(within(roles).getByText('Security reviewer')).toBeTruthy();
 

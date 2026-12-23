@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ChatMessage } from '../../../chat/mentionBuzzTypes';
@@ -60,7 +61,7 @@ describe('Chat message Work actions on phone and keyboard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create work' }));
     expect(onCreateWork).toHaveBeenCalledTimes(1);
     await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(screen.queryByRole('button', { name: 'Create work' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Create work' }));
     await hold(bubble);
     fireEvent.click(screen.getByRole('button', { name: 'Link existing work' }));
     expect(onLinkExistingWork).toHaveBeenCalledTimes(1);

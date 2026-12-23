@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { afterEach, expect, it } from 'bun:test';
 import React, { useState } from 'react';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
@@ -174,7 +175,7 @@ it('searches live teams, paginates, pins through the server and creates a team a
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search teams' }), {
     target: { value: 'beta' },
   });
-  await waitFor(() => expect(screen.queryByText('Alpha Squad')).toBeNull());
+  await waitFor(() => expectAbsent(screen.queryByText('Alpha Squad')));
   expect(calls.some((call) => call.key === 'GET /v1/work-teams?q=beta')).toBe(true);
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search teams' }), {
     target: { value: '' },
@@ -318,7 +319,7 @@ it('shows team members from the directory, context links and manages workflow se
   expect(calls.some((call) => call.key === 'GET /v1/work-teams/t-alpha/settings')).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
   await waitFor(() =>
-    expect(screen.queryByRole('button', { name: 'Save settings' })).toBeNull(),
+    expectAbsent(screen.queryByRole('button', { name: 'Save settings' })),
   );
   const patches = calls.filter((call) => call.key === 'PATCH /v1/work-teams/t-alpha/settings');
   expect(patches).toHaveLength(2);
@@ -358,6 +359,6 @@ it('hides team settings when the server denies workflow management', async () =>
     },
   );
   await screen.findByText('Ben Member');
-  expect(screen.queryByRole('button', { name: 'Manage members' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Team settings' })).toBeNull();
+  expectAbsent(screen.queryByRole('button', { name: 'Manage members' }));
+  expectAbsent(screen.queryByRole('button', { name: 'Team settings' }));
 });

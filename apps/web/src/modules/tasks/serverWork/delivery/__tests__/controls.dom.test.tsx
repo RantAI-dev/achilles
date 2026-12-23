@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { scriptedRuntime, envelope } from '../../../../../auth/__tests__/fakeServer';
@@ -70,8 +71,8 @@ describe('ServerDelivery overview', () => {
     }, { migrated: ['tasks', 'contacts'] });
     const { unmount } = mountDelivery(makeProject({ budgetAccess: null }), 'controls', runtime);
     expect(await screen.findByText(/Budget details are restricted to people with explicit Finance access/)).toBeTruthy();
-    expect(screen.queryByText(/Approved budget/)).toBeNull();
-    expect(screen.queryByText(/\$/)).toBeNull();
+    expectAbsent(screen.queryByText(/Approved budget/));
+    expectAbsent(screen.queryByText(/\$/));
     expect(calls.some(call => call.key.includes('/budget'))).toBe(false);
     unmount();
   });
@@ -88,9 +89,9 @@ describe('ServerDelivery overview', () => {
     }, { migrated: ['tasks', 'contacts'] });
     mountDelivery(makeProject({ budgetAccess: null }), 'overview', runtime);
     expect(await screen.findByText('At risk')).toBeTruthy();
-    expect(screen.queryByText(/Budget overrun/)).toBeNull();
-    expect(screen.queryByText(/remaining/)).toBeNull();
-    expect(screen.queryByText(/\$/)).toBeNull();
+    expectAbsent(screen.queryByText(/Budget overrun/));
+    expectAbsent(screen.queryByText(/remaining/));
+    expectAbsent(screen.queryByText(/\$/));
   });
 });
 
@@ -374,7 +375,7 @@ describe('ServerDelivery controls', () => {
     mountDelivery(makeProject({ budgetAccess: null }), 'controls', runtime);
 
     expect(await screen.findByRole('heading', { name: 'Finance access' })).toBeTruthy();
-    expect(screen.queryByRole('option', { name: /Alex Morgan/ })).toBeNull();
+    expectAbsent(screen.queryByRole('option', { name: /Alex Morgan/ }));
     fireEvent.click(await screen.findByRole('option', { name: /Sam Lee/ }));
     const form = screen.getByRole('form', { name: 'Grant finance access' });
     fireEvent.change(within(form).getByLabelText('Access'), { target: { value: 'manage' } });
@@ -405,8 +406,8 @@ describe('ServerDelivery controls', () => {
 
     expect(await screen.findByRole('heading', { name: 'Finance access' })).toBeTruthy();
     expect(await screen.findByText(/live People directory is unavailable/)).toBeTruthy();
-    expect(screen.queryByRole('option')).toBeNull();
-    expect(screen.queryByText('Sam Lee')).toBeNull();
+    expectAbsent(screen.queryByRole('option'));
+    expectAbsent(screen.queryByText('Sam Lee'));
     expect(calls.some(call => call.key.includes('/v1/contacts'))).toBe(false);
   });
 });

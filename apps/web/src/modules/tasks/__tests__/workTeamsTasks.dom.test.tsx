@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../test/expectAbsent';
 import { describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -75,7 +76,7 @@ describe('WorkTeams tasks integration', () => {
     expect(teamSelect.selectedOptions[0]?.textContent).toContain('Engineering');
     await user.type(within(dialog).getByLabelText('Title'), 'Partner brief');
     await user.click(within(dialog).getByRole('button', { name: 'Create work' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New work' })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: 'New work' })));
     expect(await screen.findByRole('button', { name: 'Partner brief' })).toBeTruthy();
     await waitFor(() => expect(screen.getByTestId('task-probe').dataset.tasks).toBe(`Partner brief=${ENGINEERING}`));
     expect(await screen.findByRole('complementary', { name: /details$/ })).toBeTruthy();
@@ -100,7 +101,7 @@ describe('WorkTeams tasks integration', () => {
     expect(screen.getByTestId('task-probe').dataset.page).toBe(`team:${ENGINEERING}:work:true`);
     expect(screen.getByRole('button', { name: 'Partner brief' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Show all work' }));
-    expect(screen.queryByText('Open work only')).toBeNull();
+    expectAbsent(screen.queryByText('Open work only'));
   }, 30000);
 
   it('blocks removing a global team member while they hold a local role in a context', async () => {
@@ -111,7 +112,7 @@ describe('WorkTeams tasks integration', () => {
     const edit = await screen.findByRole('dialog', { name: 'Edit participation' });
     await user.type(within(edit).getByRole('textbox', { name: 'Role for Alex Morgan' }), 'Reviewer');
     await user.click(within(edit).getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit participation' })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: 'Edit participation' })));
 
     await user.click(screen.getByRole('button', { name: /Release readiness/ }));
     await user.click(await screen.findByRole('tab', { name: /Members/ }));

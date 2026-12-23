@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../test/expectAbsent';
 import { afterEach, describe, expect, it } from 'bun:test';
 import React from 'react';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
@@ -119,20 +120,20 @@ describe('Team calendar and focus integration', () => {
     expect(deadline.getAttribute('aria-pressed')).toBe('false');
 
     expect(within(calendar).getByRole('button', { name: 'Publication: Launch pricing page' })).toBeTruthy();
-    expect(within(calendar).queryByRole('button', { name: 'Deadline: Launch pricing page' })).toBeNull();
+    expectAbsent(within(calendar).queryByRole('button', { name: 'Deadline: Launch pricing page' }));
     expect(within(calendar).getByRole('button', { name: 'Deadline: Pricing page brief' })).toBeTruthy();
     expect(within(calendar).getByRole('button', { name: /Dec 15 · 1 entry/ })).toBeTruthy();
     expect(within(calendar).getByRole('button', { name: /Dec 14 · 0 entries/ })).toBeTruthy();
     expect(within(calendar).getByRole('button', { name: /Dec 10 · 1 entry/ })).toBeTruthy();
     const unscheduled = within(calendar).getByRole('region', { name: 'Unscheduled work' });
     expect(within(unscheduled).getByRole('button', { name: 'Unscheduled: Backlog idea' })).toBeTruthy();
-    expect(within(calendar).queryByText('Website focus check')).toBeNull();
+    expectAbsent(within(calendar).queryByText('Website focus check'));
 
     await user.click(deadline);
     await waitFor(() => expect(deadline.getAttribute('aria-pressed')).toBe('true'));
     expect(publication.getAttribute('aria-pressed')).toBe('false');
     expect(within(calendar).getByRole('button', { name: 'Deadline: Launch pricing page' })).toBeTruthy();
-    expect(within(calendar).queryByRole('button', { name: 'Publication: Launch pricing page' })).toBeNull();
+    expectAbsent(within(calendar).queryByRole('button', { name: 'Publication: Launch pricing page' }));
     expect(within(calendar).getByRole('button', { name: /Dec 14 · 1 entry/ })).toBeTruthy();
     expect(within(calendar).getByRole('button', { name: /Dec 15 · 0 entries/ })).toBeTruthy();
     expect(within(calendar).getByRole('button', { name: /Dec 10 · 1 entry/ })).toBeTruthy();
@@ -159,7 +160,7 @@ describe('Team calendar and focus integration', () => {
     await user.type(within(dialog).getByLabelText('Product name'), 'Partner Portal');
     await user.click(within(dialog).getByRole('checkbox', { name: /Q4 Launch/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Create product' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New product' })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: 'New product' })));
     expect(await screen.findByRole('heading', { level: 1, name: 'Partner Portal' })).toBeTruthy();
 
     expect(screen.getByTestId('calendar-probe').dataset.focus).toStartWith('product:');
@@ -224,6 +225,6 @@ describe('Team calendar and focus integration', () => {
     expect((within(detail).getByLabelText('Title') as HTMLTextAreaElement).value).toBe('Phone partner brief');
     await user.click(within(detail).getByRole('button', { name: 'Back to Work' }));
     await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
-    expect(screen.queryByRole('dialog', { name: /details$/ })).toBeNull();
+    expectAbsent(screen.queryByRole('dialog', { name: /details$/ }));
   }, 30000);
 });

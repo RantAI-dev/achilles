@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { resetAllStores } from '../../../../../store/resetRegistry';
@@ -65,7 +66,7 @@ describe('API-mode Work approval gates', () => {
     fireEvent.click(within(aside).getByRole('button', { name: 'Send approval request' }));
 
     expect(await within(aside).findByRole('alert')).toBeTruthy();
-    expect(within(aside).queryByText(/Approval requested/)).toBeNull();
+    expectAbsent(within(aside).queryByText(/Approval requested/));
     expect(within(aside).getByText('No approval gates requested.')).toBeTruthy();
     expect(server.state.details.get(TASK_ID)?.version).toBe(1);
   });

@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -97,7 +98,7 @@ describe('WorkHub docs', () => {
       </Providers>
     );
     expect(await screen.findByText('Workspace documents are not available')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Link existing/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /New doc/i })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Link existing/i }));
+    expectAbsent(screen.queryByRole('button', { name: /New doc/i }));
   });
 });

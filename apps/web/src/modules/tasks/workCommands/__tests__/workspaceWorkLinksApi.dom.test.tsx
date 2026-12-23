@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -122,7 +123,7 @@ describe('WorkspaceWorkLinks API reverse links', () => {
 
     expect(await screen.findByRole('button', { name: 'Open WRK-77 in Work' })).toBeTruthy();
     // Demo tasks linked to the same asset in seed data never leak through on an API Work door.
-    expect(screen.queryByRole('button', { name: 'Open Q4L-201 in Work' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Open Q4L-201 in Work' }));
     expect(
       requests.some(
         (request) =>
@@ -138,7 +139,7 @@ describe('WorkspaceWorkLinks API reverse links', () => {
 
     await user.click(screen.getByRole('button', { name: 'Unlink WRK-77' }));
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Open WRK-77 in Work' })).toBeNull(),
+      expectAbsent(screen.queryByRole('button', { name: 'Open WRK-77 in Work' })),
     );
     expect(
       requests.some(
@@ -174,6 +175,6 @@ describe('WorkspaceWorkLinks API reverse links', () => {
     };
     mount(<WorkspaceWorkLinks assetId={BASE_ID} kind="base" />, routes);
     expect(await screen.findByRole('button', { name: 'Open WRK-78 in Work' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Unlink WRK-78' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Unlink WRK-78' }));
   }, 20000);
 });

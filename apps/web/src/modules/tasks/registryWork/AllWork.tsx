@@ -422,7 +422,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5 text-xs text-fg-3">
-        <span className="tabular-nums" data-work-count>
+        <span className="tabular-nums" role="status" aria-label="Matching work" data-work-count>
           {filtered.length} {filtered.length === 1 ? 'item' : 'items'}
         </span>
         {captions.map(({ key, caption }) => (

@@ -26,7 +26,7 @@ registerStoreReset(() => updateFocus(null));
 
 export function serverLocation(path: string, search: string): WorkNavState {
   const parsed = parseWorkLocation(path, search);
-  return { view: parsed.view ?? { kind: 'my', bucket: 'all' }, itemId: parsed.itemId, teamPage: parsed.teamPage };
+  return { view: parsed.view ?? { kind: 'my', bucket: 'today' }, itemId: parsed.itemId, teamPage: parsed.teamPage };
 }
 
 export function useServerNavigation() {

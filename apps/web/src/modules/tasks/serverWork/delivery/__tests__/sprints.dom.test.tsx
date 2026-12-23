@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { scriptedRuntime, envelope } from '../../../../../auth/__tests__/fakeServer';
@@ -199,8 +200,8 @@ describe('ServerDelivery sprints', () => {
     expect(await screen.findByText('Carried to Sprint 2')).toBeTruthy();
     expect(await screen.findByText('Completed Dec 15')).toBeTruthy();
     expect(screen.getByText('1 completed · 1 carried')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Start sprint' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Finish sprint' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Start sprint' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Finish sprint' }));
   });
 
   it('refreshes on stale sprint versions', async () => {
@@ -223,9 +224,9 @@ describe('ServerDelivery sprints', () => {
     const readOnlyRuntime = scriptedRuntime(routes, { migrated: ['tasks', 'contacts'] });
     mountDelivery(makeProject({ state: 'closed' }), 'sprints', readOnlyRuntime.runtime);
     expect(await screen.findByText('Sprint 1')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'New sprint' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Start sprint' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Edit items' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'New sprint' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Start sprint' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Edit items' }));
     expect(screen.getByText(/Accepted projects keep sprints read-only until reopened/)).toBeTruthy();
     expect(readOnlyRuntime.calls.filter(call => !call.key.startsWith('GET '))).toEqual([]);
   });

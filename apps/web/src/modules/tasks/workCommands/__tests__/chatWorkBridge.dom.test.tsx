@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -75,7 +76,7 @@ describe('Chat Work bridge', () => {
     expect(within(dialog).getByRole('heading', { name: 'Create work' })).toBeTruthy();
     await user.type(within(dialog).getByLabelText('Title'), 'Publish launch note');
     await user.click(within(dialog).getByRole('button', { name: 'Create work' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
 
     await waitFor(() =>
       expect(latestApp!.tasks.filter((task) => task.title === 'Publish launch note')).toHaveLength(1)
@@ -97,7 +98,7 @@ describe('Chat Work bridge', () => {
     const secondDialog = await screen.findByRole('dialog');
     await user.type(within(secondDialog).getByLabelText('Title'), 'Duplicate item');
     await user.click(within(secondDialog).getByRole('button', { name: 'Create work' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
     expect(latestApp!.tasks.some((task) => task.title === 'Duplicate item')).toBe(false);
     expect(latestApp!.tasks.filter((task) => task.title === 'Publish launch note')).toHaveLength(1);
 
@@ -106,7 +107,7 @@ describe('Chat Work bridge', () => {
     const linkDialog = await screen.findByRole('dialog');
     await user.click(within(linkDialog).getByRole('radio', { name: /Q4L-201/ }));
     await user.click(within(linkDialog).getByRole('button', { name: 'Link work' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
     expect(await within(row).findByRole('button', { name: 'Open Q4L-201 in Work' })).toBeTruthy();
     const link = latestWork!.state.itemLinks.find(
       (entry) => entry.itemId === Q4L_201 && entry.source.partId === row.getAttribute('data-message-id')
@@ -121,7 +122,7 @@ describe('Chat Work bridge', () => {
 
     await user.click(within(row).getByRole('button', { name: 'Unlink Q4L-201' }));
     await waitFor(() =>
-      expect(within(row).queryByRole('button', { name: 'Open Q4L-201 in Work' })).toBeNull()
+      expectAbsent(within(row).queryByRole('button', { name: 'Open Q4L-201 in Work' }))
     );
     expect(latestApp!.tasks.some((task) => task.id === Q4L_201)).toBe(true);
 
@@ -142,8 +143,8 @@ describe('Chat Work bridge', () => {
     );
     const row = await findMessageRow(/Morning team!/);
     // Migrated modules do not include tasks by default, so Work is hidden, never faked.
-    expect(within(row).queryByRole('button', { name: 'Create work' })).toBeNull();
-    expect(within(row).queryByRole('button', { name: 'Link existing work' })).toBeNull();
+    expectAbsent(within(row).queryByRole('button', { name: 'Create work' }));
+    expectAbsent(within(row).queryByRole('button', { name: 'Link existing work' }));
     expect(row).toBeTruthy();
     unmount();
     void user;

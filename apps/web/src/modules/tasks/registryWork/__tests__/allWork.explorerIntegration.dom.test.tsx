@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { describe, expect, it } from 'bun:test';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -79,16 +80,16 @@ describe('All Work explorer integration', () => {
 
     fireEvent.change(search, { target: { value: beta.key! } });
     await waitFor(() => expect(screen.queryByText('Bulk beta unique')).toBeTruthy());
-    await waitFor(() => expect(screen.queryByText('Bulk alpha unique')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByText('Bulk alpha unique')));
     const bulkButton = screen.getByRole('button', { name: 'Bulk edit' });
-    expect(within(bulkButton).queryByText('1')).toBeNull();
+    expectAbsent(within(bulkButton).queryByText('1'));
     fireEvent.click(screen.getByRole('checkbox', { name: `Select ${beta.key}` }));
     expect(within(screen.getByRole('button', { name: 'Bulk edit' })).getByText('1')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Bulk edit' }));
     const dialog = screen.getByRole('dialog', { name: /Bulk edit/ });
     expect(within(dialog).getByText('1 selected')).toBeTruthy();
-    expect(within(dialog).queryByText(/Bulk alpha unique/)).toBeNull();
+    expectAbsent(within(dialog).queryByText(/Bulk alpha unique/));
     fireEvent.change(within(dialog).getByLabelText('Priority'), { target: { value: 'urgent' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Apply changes' }));
     await waitFor(() => expect(app().tasks.find((task) => task.id === beta.id)?.priority).toBe('urgent'));
@@ -114,7 +115,7 @@ describe('All Work explorer integration', () => {
     fireEvent.change(within(dialog).getByLabelText('View name'), { target: { value: 'Alpha view' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Alpha view' })).toBeTruthy());
-    expect(screen.queryByText('Modified')).toBeNull();
+    expectAbsent(screen.queryByText('Modified'));
 
     fireEvent.change(search, { target: { value: 'Saved beta unique' } });
     await waitFor(() => expect(screen.getByText('1 item')).toBeTruthy());
@@ -125,7 +126,7 @@ describe('All Work explorer integration', () => {
     dialog = screen.getByRole('dialog', { name: 'Save view' });
     expect((within(dialog).getByLabelText('View name') as HTMLInputElement).value).toBe('Alpha view');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(screen.queryByText('Modified')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByText('Modified')));
     const options = [...(screen.getByLabelText('Saved views') as HTMLSelectElement).options];
     expect(options.filter((option) => option.text === 'Alpha view')).toHaveLength(1);
 
@@ -137,6 +138,6 @@ describe('All Work explorer integration', () => {
     const savedId = [...savedSelect.options].find((option) => option.text === 'Alpha view')!.value;
     fireEvent.change(savedSelect, { target: { value: savedId } });
     await waitFor(() => expect((screen.getByLabelText('Search work list') as HTMLInputElement).value).toBe('Saved beta unique'));
-    expect(screen.queryByText('Modified')).toBeNull();
+    expectAbsent(screen.queryByText('Modified'));
   }, 20000);
 });

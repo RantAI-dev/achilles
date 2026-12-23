@@ -78,7 +78,8 @@ function WorkRoutes() {
     productId={view.kind === 'product' ? view.id : view.kind === 'project' ? undefined : productId}
     openOnly={teamPage?.kind === 'team' && teamPage.openOnly}
     teamId={teamPage?.kind === 'team' ? teamPage.teamId : undefined}
-    mine={view.kind === 'my' && !itemId}
+    mine={view.kind === 'my'}
+    personalBucket={view.kind === 'my' ? view.bucket : undefined}
     onOpen={id => id ? open({ kind: 'item', id }) : navigate({ ...state, itemId: null })} />;
   if (itemId) return items;
   if (view.kind === 'portfolio') return <ServerContexts view="portfolio" open={open} />;

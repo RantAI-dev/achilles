@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { describe, expect, it } from 'bun:test';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -69,8 +70,8 @@ describe('API Work Copilot reads and navigation', () => {
     await ask(user, 'Explain blockers');
     expect(await screen.findByText(/WRK-4 Blocked launch/)).toBeTruthy();
     expect(screen.getByText(/Restricted dependency/)).toBeTruthy();
-    expect(screen.queryByText(/hidden-blocker-id/)).toBeNull();
-    expect(screen.queryByText(/Secret blocker/)).toBeNull();
+    expectAbsent(screen.queryByText(/hidden-blocker-id/));
+    expectAbsent(screen.queryByText(/Secret blocker/));
     expect(writeCalls(mounted.calls)).toEqual([]);
   });
 
@@ -106,7 +107,7 @@ describe('API Work Copilot reads and navigation', () => {
     await openCopilot(user);
     await ask(user, 'Show blockers');
     expect(await screen.findByText(/Couldn't load blocked work. Try again./)).toBeTruthy();
-    expect(screen.queryByText(/No blocked work/)).toBeNull();
+    expectAbsent(screen.queryByText(/No blocked work/));
     expect(writeCalls(failed.calls)).toEqual([]);
   });
 
