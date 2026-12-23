@@ -103,7 +103,7 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
       if (total === 0) return result;
       history.begin();
       const steps = transactions(doc, book, planned.steps, origins, () => history.stopCapturing());
-      return { total, large: total > LARGE_ITEMS, steps, result, end: () => history.end() };
+      return { total, large: total > LARGE_ITEMS, steps, result, halt: planned.halt, end: () => history.end() };
     });
   };
 

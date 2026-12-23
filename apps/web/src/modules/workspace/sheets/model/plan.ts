@@ -11,14 +11,17 @@ import type { Refusal } from './types';
 export type Write = [key: string, value: unknown];
 
 export type Step =
-  /** Writing rule W1; a `null` value clears its key. A step holds each key once. */
-  | { kind: 'entries'; sheet: string; list: EntryKind; writes: Write[] }
+  /**
+   * Writing rule W1; a `null` value clears its key. A step holds each key once. A key for which
+   * `when` says no at its turn is left as it is.
+   */
+  | { kind: 'entries'; sheet: string; list: EntryKind; writes: Write[]; when?(key: string): boolean }
   /** Ids appended to a list of deleted ids. */
   | { kind: 'ids'; sheet: string; list: 'deletedRows' | 'deletedCols'; ids: readonly string[] }
   /** What follows goes into another transaction. */
   | { kind: 'break' }
   /** One piece of a transaction: `items` new blocks and deleted items, `bytes` of new or old content. */
-  | { kind: 'work'; tracked: boolean; items: number; bytes: number; adds?: Adds; run(): void };
+  | { kind: 'work'; tracked: boolean; items: number; bytes: number; adds?: Adds; when?(): boolean; run(): void };
 
 const COUNTED: Record<EntryKind, Counted> = { cells: 'cells', cellStyles: 'cellStyles', rowProps: 'props', colProps: 'props' };
 
@@ -271,6 +274,7 @@ export function* transactions(
       const stopped = pending.fits(step.tracked, step.items, step.bytes, 0) ? null : flush();
       if (stopped) return stopped;
       yield* turn();
+      if (step.when && !step.when()) continue;
       pending.add(step.tracked, step.items, step.bytes, 0);
       for (const [what, more] of step.adds ?? []) pending.count(what, more);
       pending.work.push(() => step.run());
@@ -317,7 +321,7 @@ export function* transactions(
       for (;;) {
         yield* turn();
         const list = book.all.get(step.sheet)?.[step.list];
-        if (!list) break;
+        if (!list || (step.when && !step.when(key))) break;
         // A key with more entries than one transaction may delete loses the older ones first.
         const older = excess(list, key);
         if (older > 0) {
