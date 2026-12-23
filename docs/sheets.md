@@ -307,9 +307,9 @@ with client id 2.
 
 - **Encodings.** A file that starts with a UTF-16 byte order mark is UTF-16, and one that does not
   decode as that fails the job with `invalid_request`. The rest is read as UTF-8, or as
-  Windows-1252 when it is not UTF-8. A file with a NUL character is refused in every encoding
-  (`unsupported_media_type`), which
-  refuses UTF-32 too. Other control characters are kept as they are.
+  Windows-1252 when it is not UTF-8. A file that decodes and holds a NUL character is refused in
+  every encoding with `unsupported_media_type`, which refuses UTF-32 too; UTF-16 that does not
+  decode answers `invalid_request` first. Other control characters are kept as they are.
 - **Separator.** Tab, semicolon or comma: the one that splits the most of the first 100 records into
   the same number of fields. A tie goes to the first in that order, and a file none of them splits
   has one column.
@@ -336,8 +336,8 @@ colour and defined names. What a document does not hold is left out and counted 
 - **Values.** A formula is read, not calculated. One a document cannot hold becomes its cached
   value. A value that is none of its cell's type, such as a number too large for a double, is text.
 - **Names.** A sheet name a document refuses is changed and kept unique.
-- **Limits.** As for `csv`, and at most 2,000 entries in the file, 200 MiB decompressed and 100
-  times the file's size.
+- **Limits.** As for `csv`, and at most 2,000 entries in the file, 200 MiB decompressed, 100
+  times the file's size and 2,000,000 cells, those with nothing but a format included.
 
 ## Export
 
