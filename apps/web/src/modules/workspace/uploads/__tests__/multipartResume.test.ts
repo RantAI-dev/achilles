@@ -1,5 +1,8 @@
 // Large uploads that are cancelled, left behind by a reload, or running beside small ones.
+import { QueryClient } from '@tanstack/react-query';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { resetAllStores } from '../../../../store/resetRegistry';
+import { driveUploadSession } from '../driveUploadStore';
 import { MULTIPART_MESSAGES, UPLOAD_LIFETIME_MS } from '../multipartRules';
 import {
   bigFile,
@@ -284,4 +287,20 @@ describe('beside other uploads', () => {
     expect(queue.getSnapshot().map((u) => u.id)).toEqual([large]);
     expect(row(queue, large).status).toBe('uploading');
   });
+});
+
+test('asking for another person\'s queue leaves this one alone', () => {
+  const demo = demoUploads();
+  const deps = {
+    transport: demo.transport,
+    external: demo.external,
+    versionDoor: { transport: demo.transport, external: demo.external },
+    queryClient: new QueryClient(),
+  };
+  const session = (userId: string) => driveUploadSession({ epoch: 1, userId, orgId: 'org' }, deps);
+  const first = session('one');
+  expect(session('two')).not.toBe(first);
+  expect(session('one')).toBe(first);
+  resetAllStores();
+  expect(session('one')).not.toBe(first);
 });
