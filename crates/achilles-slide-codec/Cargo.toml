@@ -12,5 +12,9 @@ publish.workspace = true
 achilles-doc-codec.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+# For the shared cases in apps/web.
+serde_json.workspace = true
+
 [lints]
 workspace = true
