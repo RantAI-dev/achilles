@@ -291,7 +291,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
   const bulkCandidates = filtered.filter((task) => !isTaskArchived(task, surface.projects) && canEdit(task));
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 px-4 pt-3 md:px-6 md:pt-4">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2 px-4 pt-3 md:gap-3 md:px-6 md:pt-4">
       <header className="flex flex-wrap items-center gap-2">
         <span className="cal-tone-blue inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[var(--ce-bg)] text-[var(--ce-text)]">
           <Layers className="h-4 w-4" />
@@ -332,7 +332,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
       )}
 
       <div className="flex flex-wrap items-center gap-1.5">
-        <label className="relative min-w-[158px] flex-1 sm:max-w-xs">
+        <label className="relative min-w-[120px] flex-1 sm:max-w-xs">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" aria-hidden="true" />
           <input
             type="search"
@@ -361,6 +361,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
           <SlidersHorizontal className="h-3.5 w-3.5" />
           Display
         </Button>
+        <div className="contents max-md:flex max-md:w-full max-md:items-center max-md:gap-1.5 max-md:overflow-x-auto max-md:[&>*]:shrink-0">
         <Button type="button" variant="outline" size="sm" aria-label="Bulk edit" onClick={() => setDialog('bulk')} className="max-md:h-11">
           <ListChecks className="h-3.5 w-3.5" />
           <span className="max-sm:sr-only">Bulk edit</span>
@@ -398,7 +399,8 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
             Modified
           </span>
         )}
-        <span className="flex-1" />
+        <span className="hidden md:flex-1 md:block" />
+        <div className="contents max-md:order-first max-md:block">
         <SegmentedControl
           ariaLabel="View"
           size="sm"
@@ -410,6 +412,8 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
             { value: 'Timeline', label: 'Timeline', icon: <CalendarRange className="h-3.5 w-3.5" /> },
           ]}
         />
+        </div>
+        </div>
       </div>
 
       <div className="min-w-0 w-full">
@@ -421,7 +425,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
         />
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5 text-xs text-fg-3">
+      <div className="flex flex-wrap items-center gap-1.5 text-xs text-fg-3 max-md:flex-nowrap max-md:overflow-x-auto max-md:[&>*]:shrink-0">
         <span className="tabular-nums" role="status" aria-label="Matching work" data-work-count>
           {filtered.length} {filtered.length === 1 ? 'item' : 'items'}
         </span>

@@ -1,10 +1,11 @@
+import { isExplorer } from '../validation';
 import React, { useEffect, useState } from 'react';
 import { Check, Copy, Plus, Trash2 } from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../../components/ui/dialog';
 import { cn } from '../../../../lib/cn';
 import { inputClass, textareaClass } from '../../registryWork/formStyles';
-import type { Explorer, Field, QueryContext, QueryRow } from '../contract';
+import type { Clause, Explorer, Field, QueryContext, QueryRow, QueryParseResult } from '../contract';
 import { formatQuery, parseQuery } from '../engine';
 import {
   cloneExplorer,
@@ -25,6 +26,26 @@ const QUERY_EXAMPLES = [
 interface QueryTextError {
   error: string;
   position?: number;
+}
+
+// Convert multi-value equality to the editor's list operator without losing any values.
+function listOperators(group: Clause): Clause {
+  return { ...group, children: group.children.map(child => {
+    if (child.kind !== 'rule') return listOperators(child);
+    if (child.values.length > 1 && (child.op === '=' || child.op === '!=')) {
+      return { ...child, op: child.op === '=' ? 'IN' : 'NOT IN' };
+    }
+    return child;
+  }) };
+}
+
+function readQuery(text: string): QueryParseResult {
+  const parsed = parseQuery(text);
+  if (!parsed.ok) return parsed;
+  const value = { ...parsed.value, where: listOperators(parsed.value.where) };
+  return isExplorer({ ...value, groups: [] })
+    ? { ok: true, value }
+    : { ok: false, error: 'Check the number of rules, field names and operator values.', position: 0 };
 }
 
 export interface AdvancedQueryDialogProps {
@@ -99,7 +120,7 @@ export const AdvancedQueryDialog: React.FC<AdvancedQueryDialogProps> = ({
       }
       return;
     }
-    const parsed = parseQuery(queryText);
+    const parsed = readQuery(queryText);
     if (!parsed.ok) {
       setQueryError({ error: parsed.error, position: parsed.position });
       return;
@@ -115,7 +136,7 @@ export const AdvancedQueryDialog: React.FC<AdvancedQueryDialogProps> = ({
 
   const apply = () => {
     if (mode === 'query') {
-      const parsed = parseQuery(queryText);
+      const parsed = readQuery(queryText);
       if (!parsed.ok) {
         setQueryError({ error: parsed.error, position: parsed.position });
         return;
@@ -127,6 +148,10 @@ export const AdvancedQueryDialog: React.FC<AdvancedQueryDialogProps> = ({
     const problem = validateClause(draft.where, context);
     if (problem) {
       setFormError(problem);
+      return;
+    }
+    if (!isExplorer(draft)) {
+      setFormError('Check for duplicate sort fields, long values or too many nested rules.');
       return;
     }
     onApply(cloneExplorer(draft));
@@ -146,17 +171,24 @@ export const AdvancedQueryDialog: React.FC<AdvancedQueryDialogProps> = ({
   };
 
   const setOrder = (index: number, patch: Partial<Explorer['order'][number]>) => {
-    setDraft((previous) => ({
-      ...previous,
-      order: previous.order.map((entry, at) => (at === index ? { ...entry, ...patch } : entry)),
-    }));
+    setDraft((previous) => {
+      const original = previous.order[index];
+      return { ...previous, order: previous.order.map((entry, at) => {
+        if (at === index) return { ...entry, ...patch };
+        // Swap fields when a user picks a column already used in a different sort slot.
+        return entry.field === patch.field ? { ...entry, field: original.field } : entry;
+      }) };
+    });
   };
 
   const addSort = () => {
     setDraft((previous) =>
       previous.order.length >= 3
         ? previous
-        : { ...previous, order: [...previous.order, { field: 'due', direction: 'asc' }] },
+        : { ...previous, order: [...previous.order, {
+          field: (['due', 'priority', 'key'] as const).find(key => !previous.order.some(o => o.field === key))!,
+          direction: 'asc',
+        }] },
     );
   };
 
@@ -402,7 +434,7 @@ export const AdvancedQueryDialog: React.FC<AdvancedQueryDialogProps> = ({
           )}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-5 py-3">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-5 py-3 max-sm:gap-1 max-sm:px-2 max-sm:[&>button]:px-2 max-sm:[&>button]:text-xs">
           <Button
             type="button"
             variant="ghost"

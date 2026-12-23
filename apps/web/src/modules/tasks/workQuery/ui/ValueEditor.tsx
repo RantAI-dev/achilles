@@ -122,7 +122,14 @@ export const ValueEditor: React.FC<ValueEditorProps> = ({
 }) => {
   const kind = fieldKind(field, context);
   const options = useMemo(() => choiceOptions(field, context, rows), [field, context, rows]);
-  const first = values[0] ?? '';
+  // Queries may use names or IDs. Never turn an ambiguous name into a single ID.
+  const choices = useMemo(() => values.map(value => {
+    if (options.some(c => c.value === value)) return value;
+    const needle = value.toLowerCase();
+    const matches = options.filter(c => c.value.toLowerCase() === needle || c.label.toLowerCase() === needle);
+    return matches.length === 1 ? matches[0].value : value;
+  }), [options, values]);
+  const first = (kind === 'choice' ? choices : values)[0] ?? '';
 
   if (operator === 'IS EMPTY' || operator === 'IS NOT EMPTY') {
     return <p className="pt-2 text-[11px] text-fg-3">No value needed</p>;
@@ -133,7 +140,7 @@ export const ValueEditor: React.FC<ValueEditorProps> = ({
       return (
         <ChoiceMultiSelect
           field={field}
-          values={values}
+          values={choices}
           options={options}
           context={context}
           loading={loading}

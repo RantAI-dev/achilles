@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { activeChips, quickActive, removeRuleAtPath, toggleQuick } from '../ui/queryModel';
 import { filterRows, formatQuery, groupRows, parseQuery } from '../engine';
 import type { Criteria, QueryContext, QueryRow } from '../contract';
 
@@ -48,6 +49,40 @@ describe('Work query acceptance', () => {
   });
   it('rejects invalid or abusive input instead of matching everything', () => {
     for (const text of ['x = 1', 'status IN ()', 'team =', 'team = "oops', 'label = web garbage', '('.repeat(2000)]) {
+      expect(parseQuery(text).ok).toBe(false);
+    }
+  });
+});
+
+describe('advanced search across both registries', () => {
+  it('keeps OR and NOT intact when a quick filter matches a nested rule', () => {
+    for (const text of ['assignee = jo OR priority = urgent', 'NOT (assignee = jo AND priority = high)']) {
+      const initial = { ...read(text), groups: [] };
+      expect(quickActive(initial, 'mine', context)).toBe(false);
+      expect(activeChips(initial, context).quick.mine).toBe(false);
+      const withMine = toggleQuick(initial, 'mine', context);
+      expect(filterRows(rows, withMine, context)).toEqual(
+        filterRows(rows, initial, context).filter(row => row.values.assignee === context.userId),
+      );
+      expect(filterRows(rows, toggleQuick(withMine, 'mine', context), context))
+        .toEqual(filterRows(rows, initial, context));
+    }
+  });
+
+  it('deleting the last term of an OR group restores an unfiltered list', () => {
+    const base = read('priority = low OR priority = urgent');
+    const where = removeRuleAtPath(removeRuleAtPath(base.where, [0]), [0]);
+    expect(filterRows(rows, { where, order: [] }, context)).toHaveLength(rows.length);
+  });
+
+  it('sorts actors by visible names and keeps equal names in the original order', () => {
+    const options = { assignee: [{ value: 'jo', label: 'Zoe' }, { value: 'kim', label: 'Al' }] };
+    expect(filterRows(rows, read('ORDER BY assignee ASC'), { ...context, options }).map(r => r.id))
+      .toEqual(['b', 'a', 'c']);
+  });
+
+  it('rejects an unpersistable order or a field inherited from Object', () => {
+    for (const text of ['ORDER BY key, points, due, priority', 'ORDER BY due, due DESC', 'constructor = 1']) {
       expect(parseQuery(text).ok).toBe(false);
     }
   });
