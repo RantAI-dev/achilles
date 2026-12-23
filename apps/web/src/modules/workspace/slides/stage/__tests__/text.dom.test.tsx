@@ -147,5 +147,13 @@ describe('links', () => {
     const text = container.querySelector<HTMLElement>('[data-text]')!;
     expect(anchor.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(text.style.pointerEvents).toBe('none');
+    // Named once, by the link.
+    expect(container.querySelector('[data-box="a"]')!.hasAttribute('aria-label')).toBe(false);
+  });
+
+  it('leave a box as it is where its link cannot open', () => {
+    const boxed = shape('a', { link: { page: 'slide-9' }, alt: 'Read more' });
+    render(<Stage page={page([boxed])} scale={1} links="live" imageUrl={noPictures} />);
+    screen.getByRole('img', { name: 'Read more' });
   });
 });

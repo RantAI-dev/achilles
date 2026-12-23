@@ -38,6 +38,25 @@ export function paragraphCss(style: ParagraphStyle): CSSProperties {
   };
 }
 
+/** The block of a whole paragraph: its own size is the smallest of its runs, so it holds no line further apart than they do. */
+export function blockCss({ style, base, runs }: Paragraph): CSSProperties {
+  const sizes = runs.flatMap((run) => (run.type === 'break' ? [] : [run.style.size]));
+  return { ...paragraphCss(style), fontSize: fontPx(sizes.length ? Math.min(...sizes) : base.size) };
+}
+
+/** The bullet or number, which stands `hanging` left of the text. */
+export function signCss({ style, base }: Paragraph): CSSProperties {
+  const hanging = round(px(style.hanging));
+  return {
+    ...runCss(base),
+    display: 'inline-block',
+    textDecorationLine: 'none',
+    marginLeft: -hanging,
+    minWidth: hanging,
+    paddingRight: hanging ? 0 : '0.25em',
+  };
+}
+
 export function runCss(style: RunStyle): CSSProperties {
   const lines = [style.underline && 'underline', style.strike && 'line-through'].filter(Boolean);
   return {

@@ -1,6 +1,6 @@
 import type { Inset, Paragraph, TextBox, VAlign } from '../deck';
 import { Linked, type LiveLinks } from './RunLink';
-import { fitted, fontPx, paragraphCss, runCss } from './textStyle';
+import { blockCss, fitted, runCss, signCss } from './textStyle';
 import { px, round } from './units';
 
 export interface Written {
@@ -9,24 +9,11 @@ export interface Written {
 }
 
 function ParagraphBlock({ paragraph, number, live }: Written & { paragraph: Paragraph }) {
-  const { style, sign, base, runs } = paragraph;
-  const sizes = runs.flatMap((run) => (run.type === 'break' ? [] : [run.style.size]));
-  const hanging = round(px(style.hanging));
+  const { sign, runs } = paragraph;
   return (
-    // The block's own size is the smallest of its runs, so it holds no line further apart than they do.
-    <div data-paragraph="" style={{ ...paragraphCss(style), fontSize: fontPx(sizes.length ? Math.min(...sizes) : base.size) }}>
+    <div data-paragraph="" style={blockCss(paragraph)}>
       {sign !== null && (
-        <span
-          data-sign=""
-          style={{
-            ...runCss(base),
-            display: 'inline-block',
-            textDecorationLine: 'none',
-            marginLeft: -hanging,
-            minWidth: hanging,
-            paddingRight: hanging ? 0 : '0.25em',
-          }}
-        >
+        <span data-sign="" style={signCss(paragraph)}>
           {sign}
         </span>
       )}
