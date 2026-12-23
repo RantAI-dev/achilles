@@ -29,25 +29,21 @@ export const PeopleTeamsDirectory: React.FC<{ search: string }> = ({ search }) =
   const canCreate = canDeleteOrCreateTeam(currentUser);
 
   return (
-    <div className="mx-auto w-full max-w-[1040px] px-6 pt-3 pb-10 max-md:px-4">
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <div>
-          <p className="text-xs font-medium text-fg-3">All teams</p>
-          <p className="text-[11px] text-fg-3">Across the workspace</p>
-        </div>
-        {canCreate && (
+    <div className="px-4 pb-10">
+      {canCreate && (
+        <div className="flex justify-end px-2 pb-2">
           <Button variant="outline" size="sm" onClick={() => setNewTeamOpen(true)}>
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             New team
           </Button>
-        )}
-      </div>
+        </div>
+      )}
       {visibleTeams.length === 0 ? (
         <p className="px-6 py-16 text-center text-sm text-fg-3">
           {search.trim() ? `No teams match “${search.trim()}”.` : 'No teams yet.'}
         </p>
       ) : (
-        <ul aria-label="Teams" className="border-b border-border">
+        <ul aria-label="Teams">
           {visibleTeams.map((team) => {
             const memberCount = teamMemberIds(team).length;
             const linkCount = workTeams.links.filter((link) => link.teamId === team.id).length;
@@ -55,7 +51,7 @@ export const PeopleTeamsDirectory: React.FC<{ search: string }> = ({ search }) =
             return (
               <li
                 key={team.id}
-                className="grid grid-cols-1 items-center gap-x-4 gap-y-2 border-b border-border px-2 py-3 last:border-b-0 md:grid-cols-[minmax(0,1.5fr)_minmax(0,0.8fr)_minmax(0,1fr)_2.5rem]"
+                className="grid grid-cols-1 items-center gap-x-4 gap-y-2 px-2 py-2.5 shadow-[inset_0_-1px_0_var(--border)] transition-colors duration-150 hover:bg-hover md:grid-cols-[minmax(0,1.5fr)_minmax(0,0.8fr)_minmax(0,1fr)_2.5rem]"
               >
                 <button
                   type="button"
@@ -64,8 +60,8 @@ export const PeopleTeamsDirectory: React.FC<{ search: string }> = ({ search }) =
                 >
                   <TeamTile name={team.name} />
                   <span className="min-w-0">
-                    <span className="block truncate text-sm font-semibold text-foreground">{team.name}</span>
-                    <span className="mt-0.5 block truncate text-xs text-fg-3">@{team.handle}</span>
+                    <span className="block truncate text-sm font-medium text-foreground">{team.name}</span>
+                    <span className="mt-0.5 block truncate text-[13px] text-fg-2">@{team.handle}</span>
                   </span>
                 </button>
                 <span className="truncate text-[13px] text-fg-2 max-md:pl-[38px]">
