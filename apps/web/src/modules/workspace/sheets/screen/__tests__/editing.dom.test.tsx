@@ -48,12 +48,12 @@ describe('editing a cell', () => {
 
   it('keeps a formula that cannot be read in the editor and says why', async () => {
     const sheet = await mount();
-    sheet.type('=SUM(');
+    sheet.type('=SUM(A1))');
     sheet.key('Enter');
     await sheet.settle();
 
     expect(sheet.getByRole('alert').textContent).toContain('This formula cannot be read');
-    expect(sheet.input().value).toBe('=SUM(');
+    expect(sheet.input().value).toBe('=SUM(A1))');
     expect(sheet.nameBox().value).toBe('A1');
     expect(sheet.stored(1, 1)).toBeUndefined();
 
@@ -126,13 +126,13 @@ describe('editing a cell', () => {
 
   it('stays on its sheet when a tab is clicked and the formula cannot be written', async () => {
     const sheet = await mount(room((model) => void model.actions.addSheet('Second')));
-    // Unfinished, but not at a place a reference could be pointed into.
-    sheet.type('=SUM(A1');
+    // Cannot be read, and not at a place a reference could be pointed into.
+    sheet.type('=SUM(A1))');
     fireEvent.click(sheet.getByRole('tab', { name: 'Second' }));
     await sheet.settle();
 
     expect(sheet.getByRole('tab', { selected: true }).textContent).toBe('Sheet1');
     expect(sheet.getByRole('alert').textContent).toContain('This formula cannot be read');
-    expect(sheet.input().value).toBe('=SUM(A1');
+    expect(sheet.input().value).toBe('=SUM(A1))');
   });
 });

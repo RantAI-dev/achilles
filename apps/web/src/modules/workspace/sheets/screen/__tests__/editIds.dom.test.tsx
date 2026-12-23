@@ -129,7 +129,7 @@ describe('a composition and a change of what is shown', () => {
     fireEvent.click(given.sheet.getByRole('tab', { name: 'Second' }));
     fireEvent.focus(given.sheet.bar());
     fireEvent.compositionStart(given.sheet.bar());
-    fireEvent.change(given.sheet.bar(), { target: { value: '=(に' } });
+    fireEvent.change(given.sheet.bar(), { target: { value: '=に)' } });
     expect(selected(given.sheet)).toBe('Second');
     return given;
   }
@@ -171,7 +171,7 @@ describe('a composition and a change of what is shown', () => {
     fireEvent.click(sheet.getByRole('tab', { name: 'Third' }));
     await sheet.settle();
     expect(selected(sheet)).toBe('Second');
-    expect(sheet.bar().value).toBe('=(に');
+    expect(sheet.bar().value).toBe('=に)');
     expect(contents(sheet)).toEqual([]);
   });
 
@@ -179,7 +179,7 @@ describe('a composition and a change of what is shown', () => {
     const { sheet, bearActs } = await composingAway();
     await bearActs((model) => model.actions.deleteSheet(model.raw.order[1]));
     expect(selected(sheet)).not.toBe('Second');
-    expect(sheet.getByRole('region', { name: 'Notices' }).textContent).toContain('=(に');
+    expect(sheet.getByRole('region', { name: 'Notices' }).textContent).toContain('=に)');
     fireEvent.compositionEnd(sheet.bar());
     await sheet.settle();
     expect(contents(sheet)).toEqual([]);
