@@ -22,9 +22,9 @@ export function parseGrantRole(raw: string): GrantRole | undefined {
 /**
  * The principals a grant may name for this caller (the server's `principals`): the caller
  * (`guest` for a guest, `user` otherwise), then every group holding an active membership
- * row for them in this org. A guest gets no group principal, so a group grant never
- * reaches one. Computed from the live roster on every read, so leaving a group or
- * deleting it ends the access at once.
+ * row for them in this org and every chat whose roster holds them. A guest gets neither, so
+ * a group or chat grant never reaches one. Computed from the live rosters on every read, so
+ * leaving a group or chat, or deleting it, ends the access at once.
  */
 export function callerPrincipals(store: DemoStore, caller: CallerContext): GrantSubjectRef[] {
   if (caller.role === 'guest') return [{ type: 'guest', id: caller.userId }];
@@ -35,6 +35,9 @@ export function callerPrincipals(store: DemoStore, caller: CallerContext): Grant
     if (!store.directory.findOrgUserGroup(caller.orgId, row.groupId)) continue;
     seen.add(row.groupId);
     items.push({ type: 'group', id: row.groupId });
+  }
+  for (const conv of store.chat.conversations.values()) {
+    if (store.chat.findMember(conv, caller.orgId, caller.userId)) items.push({ type: 'conversation', id: conv.id });
   }
   return items;
 }
@@ -106,6 +109,17 @@ export function activeGroupMemberIds(store: DemoStore, orgId: string, groupId: s
   return [...ids].sort();
 }
 
+/**
+ * The people a chat grant of this org reaches: its roster rows of this org, guests left out.
+ * A guest and a person of another organization never had the access, so no frame names it to them.
+ */
+export function chatGrantMemberIds(store: DemoStore, orgId: string, conversationId: string): string[] {
+  const members = store.chat.conversations.get(conversationId)?.members ?? [];
+  return members
+    .filter((m) => m.orgId === orgId && store.findMembership(orgId, m.userId)?.role !== 'guest')
+    .map((m) => m.userId);
+}
+
 /** The stored grant naming `subject` on this asset in this org, if any. */
 export function grantBySubject(
   store: DemoStore,
@@ -121,8 +135,8 @@ export function grantBySubject(
 /**
  * Writes the `workspace_share` notification a new or raised grant earns (the server's
  * workspace notification source): the recipient for a person grant, each active
- * non-guest group member except the sharer for a group grant. The target is the asset
- * and the preview its title; `isTargetVisible` hides the row while the asset is trashed
+ * non-guest group member except the sharer for a group grant. A chat grant writes none:
+ * the chat has its card. The target is the asset and the preview its title; `isTargetVisible` hides the row while the asset is trashed
  * or the recipient cannot view it.
  */
 export function writeShareNotification(
@@ -131,6 +145,7 @@ export function writeShareNotification(
   subject: GrantSubjectRef,
   sharedBy: string,
 ): void {
+  if (subject.type === 'conversation') return;
   const recipients =
     subject.type === 'group'
       ? activeGroupMemberIds(store, asset.orgId, subject.id).filter((id) => id !== sharedBy)

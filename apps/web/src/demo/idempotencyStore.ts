@@ -10,7 +10,8 @@ export type IdempotencyScope =
   | 'team_create'
   | 'doc_comment_thread_create'
   | 'doc_comment_create'
-  | 'doc_mention_notify';
+  | 'doc_mention_notify'
+  | 'chat_doc_create';
 
 export type IdempotencyLookup =
   | { kind: 'miss' }

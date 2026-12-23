@@ -58,8 +58,8 @@ export interface AssetRecord {
 /** The role one direct grant gives on an asset, weakest first. */
 export type GrantRole = 'viewer' | 'commenter' | 'editor';
 
-/** Who a grant may name: a person (`user` or `guest`) or a user group. */
-export type GrantSubjectType = 'user' | 'guest' | 'group';
+/** Who a grant may name: a person (`user` or `guest`), a user group, or a chat (only create-from-chat writes one). */
+export type GrantSubjectType = 'user' | 'guest' | 'group' | 'conversation';
 
 /** One direct, non-owner grant on an asset (the server's `workspace_asset_grants` row). */
 export interface AssetGrantRecord {

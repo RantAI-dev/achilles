@@ -7,6 +7,7 @@ import type { CallerContext } from './handlers/auth';
 import { computeMembershipStatus, type DemoStore } from './store';
 import { spaceRelation } from './workspaceAccess';
 import type { AssetRecord, SpaceDefaultAccess, SpaceRecord, SpaceVisibility } from './workspaceStore';
+import { chatGrantMemberIds } from './workspaceGrantAccess';
 import { isShareLinkExpired, publishShareLinkRevoked } from './workspaceShareLinkAccess';
 
 function publishRevoked(
@@ -160,13 +161,15 @@ export function publishSpacePeopleRemoved(
   publishShareLinkOpenerHints(store, orgId, people);
 }
 
-/** Everyone with an access path to one asset: owner, direct and group grantees, Space people. */
+/** Everyone with an access path to one asset: owner, direct, group and chat grantees, Space people. */
 export function assetPeople(store: DemoStore, asset: AssetRecord): string[] {
   const users: string[] = [asset.ownerId];
   for (const grant of store.workspace.grants) {
     if (grant.orgId !== asset.orgId || grant.assetId !== asset.id) continue;
     if (grant.subjectType === 'group') {
       users.push(...groupMembers(store, grant.subjectId));
+    } else if (grant.subjectType === 'conversation') {
+      users.push(...chatGrantMemberIds(store, asset.orgId, grant.subjectId));
     } else {
       users.push(grant.subjectId);
     }
@@ -175,7 +178,7 @@ export function assetPeople(store: DemoStore, asset: AssetRecord): string[] {
   return users;
 }
 
-/** A grant was deleted: frame its subject (a group subject fans out to its members). */
+/** A grant was deleted: frame its subject (a group or chat subject fans out to its members). */
 export function publishGrantRevoked(
   store: DemoStore,
   orgId: string,
@@ -186,9 +189,11 @@ export function publishGrantRevoked(
   const recipients =
     subjectType === 'group'
       ? groupMembers(store, subjectId)
-      : subjectType === 'team'
-        ? teamMembers(store, subjectId)
-        : [subjectId];
+      : subjectType === 'conversation'
+        ? chatGrantMemberIds(store, orgId, subjectId)
+        : subjectType === 'team'
+          ? teamMembers(store, subjectId)
+          : [subjectId];
   publishRevoked(store, orgId, recipients, 'permission.revoked', { assetId });
   publishShareLinkOpenerHints(store, orgId, recipients);
 }

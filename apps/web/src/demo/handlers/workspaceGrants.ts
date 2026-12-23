@@ -41,12 +41,18 @@ function roleError(): FieldError {
   return fieldError('/role', 'invalid', 'Role must be viewer, commenter or editor.');
 }
 
-/** One stored grant as the API returns it, its subject named (a deleted group or person reads nulls). */
-function describeGrant(store: DemoStore, grant: AssetGrantRecord): AssetGrantResponse {
+/**
+ * One stored grant as the API returns it, its subject named (a deleted group or person reads nulls).
+ * A chat is named only to a reader who is in it, so an editor outside never learns a private name.
+ */
+function describeGrant(store: DemoStore, grant: AssetGrantRecord, reader: CallerContext): AssetGrantResponse {
   let displayName: string | null = null;
   let email: string | null = null;
   if (grant.subjectType === 'group') {
     displayName = store.directory.findOrgUserGroup(grant.orgId, grant.subjectId)?.name ?? null;
+  } else if (grant.subjectType === 'conversation') {
+    const conv = store.chat.conversations.get(grant.subjectId);
+    if (conv && store.chat.findMember(conv, reader.orgId, reader.userId)) displayName = conv.name;
   } else {
     const user = store.users.get(grant.subjectId);
     const membership = store.findMembership(grant.orgId, grant.subjectId);
@@ -71,7 +77,7 @@ function isSelfGrant(subject: GrantSubjectRef, caller: CallerContext, ownerId: s
 
 /** The owner as a grant subject is refused by the one writer every grant write passes through. */
 function ownerAsSubject(subject: GrantSubjectRef, ownerId: string): boolean {
-  return subject.type !== 'group' && subject.id === ownerId;
+  return (subject.type === 'user' || subject.type === 'guest') && subject.id === ownerId;
 }
 
 export function handleListGrants(ctx: RequestContext): Response {
@@ -100,7 +106,7 @@ export function handleListGrants(ctx: RequestContext): Response {
   // cursor's string comparison keeps numeric order.
   const rows: KeyedRow<AssetGrantResponse>[] = ctx.store.workspace.grants
     .filter((g) => g.orgId === caller.orgId && g.assetId === assetId)
-    .map((g) => ({ id: g.id, k: [String(g.seq).padStart(16, '0')], item: describeGrant(ctx.store, g) }));
+    .map((g) => ({ id: g.id, k: [String(g.seq).padStart(16, '0')], item: describeGrant(ctx.store, g, caller) }));
   const page = keysetPage(rows, true, after, limit.limit);
   const nextCursor = page.hasMore && page.last ? encodeWorkspaceCursor(scope, page.last) : null;
   return jsonResponse({ data: page.data, nextCursor }, 200, ctx.requestId);
@@ -199,7 +205,7 @@ export async function handleCreateGrant(ctx: RequestContext): Promise<Response> 
   if (previous !== undefined && grantRoleRank(role) < grantRoleRank(previous)) {
     publishGrantRevoked(ctx.store, caller.orgId, assetId, grant.subjectType, grant.subjectId);
   }
-  return jsonResponse(describeGrant(ctx.store, grant), existing ? 200 : 201, ctx.requestId);
+  return jsonResponse(describeGrant(ctx.store, grant, caller), existing ? 200 : 201, ctx.requestId);
 }
 
 export async function handleUpdateGrant(ctx: RequestContext): Promise<Response> {
@@ -247,7 +253,7 @@ export async function handleUpdateGrant(ctx: RequestContext): Promise<Response> 
   if (grantRoleRank(role) < grantRoleRank(previous)) {
     publishGrantRevoked(ctx.store, caller.orgId, assetId, grant.subjectType, grant.subjectId);
   }
-  return jsonResponse(describeGrant(ctx.store, grant), 200, ctx.requestId);
+  return jsonResponse(describeGrant(ctx.store, grant, caller), 200, ctx.requestId);
 }
 
 export function handleDeleteGrant(ctx: RequestContext): Response {

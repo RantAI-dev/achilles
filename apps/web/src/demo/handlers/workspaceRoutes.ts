@@ -1,4 +1,5 @@
 import type { RequestContext } from './auth';
+import { handleCreateChatDoc } from './chatDocs';
 import { DOC_COMMENT_ROUTE_SPECS } from './docCommentsRoutes';
 import {
   handleCreateAsset,
@@ -77,6 +78,8 @@ export const WORKSPACE_ROUTE_SPECS: [string, boolean, Record<string, RouteHandle
     true,
     { POST: handleRemoveAllRemainingDirectGrants },
   ],
+  // Under the chat routes' path, registered here because the Workspace owns what it creates.
+  ['/v1/conversations/:conversationId/docs', true, { POST: handleCreateChatDoc }],
   ['/v1/workspace/settings', true, { GET: handleGetWorkspaceSettings, PATCH: handlePatchWorkspaceSettings }],
   ['/v1/workspace/assets', true, { GET: handleListAssets, POST: handleCreateAsset }],
   ['/v1/workspace/assets/:assetId', true, { GET: handleGetAsset, PATCH: handleRenameAsset, DELETE: handlePurgeAsset }],
