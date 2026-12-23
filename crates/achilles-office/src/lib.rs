@@ -8,6 +8,7 @@ pub mod format;
 pub mod jobs;
 pub mod ooxml;
 pub mod semaphore;
+pub mod worker;
 pub mod xml;
 
 pub use archive::{CountingReader, SafeEntry, SafeZipArchive, extract_safe_entries};
@@ -18,4 +19,5 @@ pub use jobs::{
     OfficeImportJobStatus, OfficeImportJobView, OfficeImportService, PreparedImport,
 };
 pub use semaphore::{OfficePermit, OfficeSemaphore, QUEUE_WAIT_TIMEOUT};
+pub use worker::{ChildLimits, OfficeWorker};
 pub use xml::validate_xml;
