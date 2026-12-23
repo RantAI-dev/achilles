@@ -1,0 +1,149 @@
+import { describe, expect, it } from 'bun:test';
+import { act, fireEvent } from '@testing-library/react';
+import type { DeckModel } from '../../model/deckModel';
+import { EMU_PER_PX } from '../../stage/units';
+import { mount, other, room, served, slidesOf } from './support';
+
+type View = Awaited<ReturnType<typeof mount>>;
+
+/** A text box at 100, 300 of the slide's CSS pixels. */
+let boxId = '';
+const withBox = (model: DeckModel) => {
+  boxId = model.actions.addText('s1', [100 * EMU_PER_PX, 300 * EMU_PER_PX, 400 * EMU_PER_PX, 60 * EMU_PER_PX]) as string;
+};
+const textOf = (view: View) =>
+  served(view.h, (model) => {
+    const box = model.page('s1')!.elements.find((element) => element.id === boxId)!;
+    return 'text' in box ? box.text.paragraphs.flatMap((paragraph) => paragraph.runs) : [];
+  });
+const words = (view: View) => textOf(view).map((run) => ('text' in run ? run.text : '')).join('');
+
+const field = (view: View) => view.find('[data-text-layer] .ProseMirror');
+/** Text put in as a paste is, which the test window can do. */
+const put = async (view: View, node: Element, text: string) => {
+  const clipboardData = { getData: (type: string) => (type === 'text/plain' ? text : ''), types: ['text/plain'], files: [], items: [] };
+  await act(async () => void fireEvent.paste(node, { clipboardData }));
+  await view.settle();
+};
+const openBox = async (view: View) => {
+  // As a screen reader presses it: a pointer is tested against the drawn text, which has no size here.
+  await act(async () => void fireEvent.click(view.box(boxId)));
+  await act(async () => void view.key('Enter', {}, view.box(boxId)));
+  await view.settle();
+};
+const button = async (view: View, name: string | RegExp) => {
+  await act(async () => void fireEvent.click(view.getByRole('button', { name })));
+  await view.settle();
+};
+const choose = async (view: View, role: string, name: string) => {
+  const found = [...document.querySelectorAll<HTMLElement>(`[role="${role}"]`)].find((each) => each.textContent === name)!;
+  await act(async () => void fireEvent.click(found));
+  await view.settle();
+};
+
+describe('the text of a box', () => {
+  it('opens with Enter or a double click, and Escape goes back to the box, then clears', async () => {
+    const view = await mount(room(withBox));
+    await openBox(view);
+    await put(view, field(view), 'Plan');
+    expect(words(view)).toBe('Plan');
+    await act(async () => void fireEvent.keyDown(field(view), { key: 'Escape' }));
+    expect(view.find('[data-text-layer]') === null).toBe(true);
+    expect(view.box(boxId).getAttribute('aria-pressed')).toBe('true');
+    act(() => void view.key('Escape', {}, view.box(boxId)));
+    expect(view.box(boxId).getAttribute('aria-pressed')).toBe('false');
+    await act(async () => void fireEvent.doubleClick(view.app(), { clientX: 150, clientY: 320 }));
+    expect(field(view) === null).toBe(false);
+  });
+
+  it('closes on a click outside, which also does what it says', async () => {
+    const view = await mount(room((model) => (slidesOf(2)(model), withBox(model))));
+    await openBox(view);
+    await act(async () => {
+      fireEvent.pointerDown(view.options()[1]);
+      fireEvent.click(view.options()[1]);
+    });
+    expect([view.open(), view.find('[data-text-layer]') === null]).toStrictEqual([2, true]);
+  });
+
+  it('is formatted from the toolbar, which shows how it is', async () => {
+    const view = await mount(room(withBox));
+    expect(view.queryByRole('button', { name: 'Bold' }) === null).toBe(true);
+    await openBox(view);
+    await put(view, field(view), 'Plan');
+    await act(async () => void fireEvent.keyDown(field(view), { key: 'a', ctrlKey: true }));
+    for (const name of ['Bold', 'Italic', 'Underline', 'Strikethrough', 'Align right', 'Bulleted list']) await button(view, name);
+    expect(view.getByRole('button', { name: 'Bold' }).getAttribute('aria-pressed')).toBe('true');
+    await button(view, /^Font size/);
+    await choose(view, 'menuitemradio', '36');
+    await button(view, /^Font:/);
+    await choose(view, 'menuitemradio', 'Georgia');
+    await button(view, 'Text colour');
+    await button(view, 'Accent 2');
+    expect(textOf(view)[0]).toMatchObject({ style: { bold: true, italic: true, underline: true, strike: true, size: 3600, font: 'Georgia' } });
+    expect(view.getByRole('button', { name: /^Font size/ }).textContent).toBe('36');
+    expect(view.getByRole('button', { name: 'Bulleted list' }).getAttribute('aria-pressed')).toBe('true');
+    expect(field(view) === null).toBe(false);
+    await button(view, 'Clear formatting');
+    expect(textOf(view)[0]).toMatchObject({ style: { bold: false } });
+  });
+
+  it('takes a link, and says what an address has to be', async () => {
+    const view = await mount(room(withBox));
+    await openBox(view);
+    await put(view, field(view), 'Plan');
+    await act(async () => void fireEvent.keyDown(field(view), { key: 'a', ctrlKey: true }));
+    await button(view, 'Link');
+    const address = () => document.querySelector<HTMLInputElement>('[aria-label="Link address"]')!;
+    const save = async (typed: string) => {
+      await act(async () => void fireEvent.change(address(), { target: { value: typed } }));
+      await act(async () => void fireEvent.submit(address().form!));
+      await view.settle();
+    };
+    await save('not an address');
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('web address');
+    await save('example.org');
+    expect(textOf(view)[0]).toMatchObject({ link: { href: 'https://example.org' } });
+  });
+
+  it('opens again with its caret when a step in it is undone', async () => {
+    const view = await mount(room(withBox));
+    await openBox(view);
+    await put(view, field(view), 'Plan');
+    await act(async () => void fireEvent.keyDown(field(view), { key: 'Escape' }));
+    await act(async () => void view.key('z', { ctrlKey: true }, view.box(boxId)));
+    await view.settle();
+    expect(words(view)).toBe('');
+    expect(field(view) === null).toBe(false);
+  });
+
+  it('is shown to copy when its box goes away while a person types', async () => {
+    const view = await mount(room(withBox));
+    const bea = await other(view.h);
+    await openBox(view);
+    view.h.room.holdAcks();
+    await put(view, field(view), 'Half a sentence');
+    await bea.does((model) => void model.actions.remove('s1', [boxId]));
+    await view.settle();
+    expect(document.querySelector<HTMLTextAreaElement>('[aria-label="The text you typed"]')!.value).toBe('Half a sentence');
+  });
+});
+
+describe('the notes', () => {
+  it('are typed under the slide with the same editor', async () => {
+    const view = await mount(room(withBox));
+    await button(view, 'Edit speaker notes');
+    await put(view, view.find('[data-notes] .ProseMirror'), 'Say hello');
+    expect(served(view.h, (model) => JSON.stringify(model.notes('s1')))).toContain('Say hello');
+  });
+
+  it('are read as paragraphs by a reader, who has only what looks in the toolbar', async () => {
+    const h = room(withBox);
+    h.room.setRole('ada', 'viewer');
+    const view = await mount(h);
+    expect(view.find('[data-notes]').textContent).toBe('No notes for this slide.');
+    expect(view.getByRole('toolbar').getAttribute('aria-label')).toBe('Slide view');
+    expect(view.queryByRole('button', { name: 'Undo' }) === null).toBe(true);
+    expect(view.queryByRole('button', { name: 'Edit speaker notes' }) === null).toBe(true);
+  });
+});
