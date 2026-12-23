@@ -1,6 +1,3 @@
-// Not run yet: scripts/check.sh must list crates/achilles-doc-codec/doc-schema.v1.json in web_paths
-// before a web test may read that file. Add the line, then drop `.pending` and these three lines.
-//
 // The editor's schema and attribute rules are written by hand; the schema file is what the server
 // checks. This reads the file, so a change of it turns these tests red.
 import { getSchema } from '@tiptap/core';
