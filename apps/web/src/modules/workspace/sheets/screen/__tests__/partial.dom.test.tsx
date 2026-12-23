@@ -157,4 +157,39 @@ describe('an action that stops half-way', () => {
     expect(controller.progress).toBeNull();
     expect(notices()).toEqual(['Only a part was done.']);
   });
+
+  it('takes nothing more back when Undo is asked for a second time', async () => {
+    const { controller, cell, write, half } = await editor();
+    await write(5, 'earlier');
+    await half('cells');
+    const { id } = controller.notices[0];
+
+    await act(async () => controller.undoPart(id));
+    await act(async () => controller.undoPart(id));
+    expect([cell(1), cell(5)]).toEqual([undefined, 'earlier']);
+  });
+
+  it('keeps a later action when an Undo that is offered no more is asked for', async () => {
+    const { controller, cell, write, half, notices } = await editor();
+    await half('cells');
+    await write(7, 'later');
+
+    await act(async () => controller.undoPart(controller.notices[0].id));
+    expect([cell(1), cell(7)]).toEqual(['part', 'later']);
+    expect(notices()).toEqual([FULL]);
+  });
+
+  it('says so when an action fails after it wrote something, and offers to take that back', async () => {
+    const { controller, workbook, cell, undoButton, notices } = await editor();
+    const failing = () => {
+      workbook.model.actions.setCells(controller.sheetId, [[1, 1, 'part']]);
+      throw new Error('lost');
+    };
+    await act(async () => controller.run(failing, 'cell'));
+    expect(notices()).toEqual(['Only a part was done.']);
+
+    const button = undoButton()!;
+    await act(async () => void fireEvent.click(button));
+    expect(cell(1)).toBeUndefined();
+  });
 });

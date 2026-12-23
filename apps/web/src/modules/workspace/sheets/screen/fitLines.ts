@@ -17,11 +17,13 @@ export function fitLines(c: Controller, within: HTMLElement, axis: GridAxisName,
   if (!grid || !workbook) return;
   if (c.progress) return c.say(STILL_WRITING, 'cell');
   const source = workbook.source(sheetId);
-  const used = workbook.model.view(sheetId).usedArea();
+  const view = workbook.model.view(sheetId);
+  const used = view.usedArea();
   const [first, last] = !used ? [1, 0] : axis === 'row' ? [used.top, used.bottom] : [used.left, used.right];
   const runs: Run[] = [];
   // Measured before the first write, which changes what is in view.
-  for (let line = from; line <= to; line += 1) {
+  const end = Math.min(to, axis === 'row' ? view.rowCount : view.colCount);
+  for (let line = Math.max(from, 1); line <= end; line += 1) {
     // Outside the used area there is nothing to measure: a row gets its own height back, a column stays.
     const size = line >= first && line <= last ? fitSize(source, grid, within, axis, line) : axis === 'row' ? null : undefined;
     if (size === undefined) continue;

@@ -64,6 +64,16 @@ describe('fitting several lines', () => {
     expect(view().rowSize(10)).toBeUndefined();
   });
 
+  it('fits the lines there are when more are asked for', async () => {
+    const { controller, view, fit } = await editor();
+    const { rowCount } = view();
+    await fit('row', 0, rowCount + 5);
+
+    expect(view().rowSize(3)! > 40).toBe(true);
+    expect(view().rowSize(10)).toBeUndefined();
+    expect([controller.callout, controller.notices]).toEqual([null, []]);
+  });
+
   it('writes nothing while a split action runs', async () => {
     const { controller, view, fit } = await editor();
     controller.progress = { done: 0, total: 1 };
