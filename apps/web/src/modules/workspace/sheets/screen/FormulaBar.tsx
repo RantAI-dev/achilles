@@ -6,6 +6,7 @@ import { contentOf, FORMULAS_UNAVAILABLE, ofComposition } from './cellContent';
 import { selectionName } from './cellNames';
 import type { Controller } from './controller';
 import { goTo } from './goTo';
+import { UndoButtons } from './UndoButtons';
 
 const FIELD = 'rounded-md border border-border bg-card px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40';
 
@@ -40,6 +41,7 @@ export function FormulaBar({ controller }: { controller: Controller }) {
 
   return (
     <div className="flex items-start gap-2 border-b border-border px-2 py-1">
+      {!readOnly && <UndoButtons controller={controller} />}
       <NameBox controller={controller} name={selectionName(view, selection)} />
       <textarea
         aria-label="Cell content"
