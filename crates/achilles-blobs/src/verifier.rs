@@ -31,10 +31,18 @@ impl VerifierConfig {
         complete_timeout: Duration::from_secs(5 * 60),
         read_timeout: Duration::from_secs(12 * 60),
         scan_timeout: Duration::from_secs(2 * 60),
-        lease: Duration::from_secs(15 * 60),
+        lease: Duration::from_secs(20 * 60),
         poll_interval: Duration::from_secs(30),
     };
 }
+
+const _: () = assert!(
+    VerifierConfig::DEFAULT.lease.as_secs()
+        >= VerifierConfig::DEFAULT.read_timeout.as_secs()
+            + VerifierConfig::DEFAULT.scan_timeout.as_secs()
+            + 5 * 60,
+    "a claim must outlast the read, the scan and the final write"
+);
 
 impl Default for VerifierConfig {
     fn default() -> Self {
