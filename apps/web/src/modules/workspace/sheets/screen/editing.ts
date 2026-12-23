@@ -265,8 +265,9 @@ export class Editing {
   sessionChanged(): void {
     const { c } = this;
     if (!this.edit || !c.workbook || c.mayWrite(c.workbook.doc)) return;
-    const { doc, phase } = c.session.getSnapshot();
-    const reloading = doc !== c.workbook.doc || phase === 'loading' || phase === 'joining';
+    const { doc, phase, notice } = c.session.getSnapshot();
+    // A lost right also reads the document anew; the right is what the person has to hear of.
+    const reloading = notice?.kind !== 'accessLost' && (doc !== c.workbook.doc || phase === 'loading' || phase === 'joining');
     this.drop(reloading ? 'the document was reloaded' : 'you can no longer edit');
   }
 
