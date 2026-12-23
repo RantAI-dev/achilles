@@ -56,6 +56,8 @@ pub enum HandlerViolation {
     TableTooLarge,
     /// Nesting is deeper than the limit.
     TooDeep,
+    /// Applying the update takes more work than one update may. The document is not at fault.
+    TooCostly,
 }
 
 /// Why a blob check fails.

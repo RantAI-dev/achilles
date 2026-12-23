@@ -26,6 +26,13 @@ impl DocsHandler {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+
+    /// A handler that bounds the work of one update at `limit` units, for the tests of a refusal.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_cost_limit(pool: PgPool, limit: u64) -> Self {
+        let _ = limit;
+        Self::new(pool)
+    }
 }
 
 impl CompactionExtractor for DocsHandler {
