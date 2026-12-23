@@ -3,6 +3,7 @@
 use achilles_slide_codec::color::SCHEME;
 
 use super::color::hex;
+use super::dropped::{GRADIENTS, IMAGES, PATTERN_FILLS};
 use super::text::font_name;
 use super::xml::Xml;
 
@@ -20,6 +21,8 @@ pub(crate) struct Theme {
     pub(crate) major: String,
     pub(crate) minor: String,
     lines: Vec<i64>,
+    /// For each background style, the key it is dropped under when it is more than a colour.
+    backgrounds: Vec<Option<&'static str>>,
 }
 
 impl Theme {
@@ -58,7 +61,17 @@ impl Theme {
         };
         let lines = elements.and_then(|elements| elements.path(&["fmtScheme", "lnStyleLst"]));
         let widths = lines.into_iter().flat_map(|list| list.all("ln"));
+        let backgrounds =
+            elements.and_then(|elements| elements.path(&["fmtScheme", "bgFillStyleLst"]));
+        let backgrounds = backgrounds.into_iter().flat_map(|list| &list.kids);
+        let backgrounds = backgrounds.map(|fill| match &*fill.name {
+            "gradFill" => Some(GRADIENTS),
+            "blipFill" => Some(IMAGES),
+            "pattFill" => Some(PATTERN_FILLS),
+            _ => None,
+        });
         Self {
+            backgrounds: backgrounds.collect(),
             colors,
             major: font("majorFont"),
             minor: font("minorFont"),
@@ -66,6 +79,14 @@ impl Theme {
                 .map(|ln| ln.int("w").unwrap_or(DEFAULT_LINE))
                 .collect(),
         }
+    }
+
+    /// What a `bgRef` of `index` loses by reading as its colour. The first style is 1001.
+    pub(crate) fn background_loss(&self, index: i64) -> Option<&'static str> {
+        let at = index
+            .checked_sub(1001)
+            .and_then(|at| usize::try_from(at).ok());
+        at.and_then(|at| self.backgrounds.get(at).copied().flatten())
     }
 
     /// The width of the line style `index` of the theme, counted from 1.
