@@ -2,6 +2,7 @@
 // actions a person writes with.
 import * as Y from 'yjs';
 import { setCells } from './actions/cells';
+import { deleteLines, hideLines, insertLines, resizeLines } from './actions/lines';
 import type { Context, Prepared } from './actions/plan';
 import { BookMirror, rootsOf } from './bookMirror';
 import { avoidSeedClient } from './ids';
@@ -100,6 +101,16 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
 
   const actions: SheetActions = {
     setCells: (sheet, cells) => submit(() => setCells(context, sheet, cells)),
+    insertRows: (sheet, before, count) => submit(() => insertLines(context, sheet, 'rows', before, count)),
+    insertCols: (sheet, before, count) => submit(() => insertLines(context, sheet, 'cols', before, count)),
+    deleteRows: (sheet, from, to) => submit(() => deleteLines(context, sheet, 'rows', from, to)),
+    deleteCols: (sheet, from, to) => submit(() => deleteLines(context, sheet, 'cols', from, to)),
+    resizeRows: (sheet, from, to, size) => submit(() => resizeLines(context, sheet, 'rows', from, to, size)),
+    resizeCols: (sheet, from, to, size) => submit(() => resizeLines(context, sheet, 'cols', from, to, size)),
+    hideRows: (sheet, from, to) => submit(() => hideLines(context, sheet, 'rows', from, to, true)),
+    hideCols: (sheet, from, to) => submit(() => hideLines(context, sheet, 'cols', from, to, true)),
+    showRows: (sheet, from, to) => submit(() => hideLines(context, sheet, 'rows', from, to, false)),
+    showCols: (sheet, from, to) => submit(() => hideLines(context, sheet, 'cols', from, to, false)),
   } as SheetActions;
 
   const destroy = () => {
