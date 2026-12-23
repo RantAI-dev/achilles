@@ -140,6 +140,43 @@ describe('keys on the selection', () => {
   });
 });
 
+describe('a focused box that goes away', () => {
+  it('gives the focus to the overlay after a command, so that the keys go on', () => {
+    const ui = mount([a, b], { selection: ['a'] });
+    enter(ui, 'a');
+    press('Delete');
+    ui.change({ page: page([b]) });
+    expect(document.activeElement).toBe(ui.root);
+    press('Tab');
+    expect([ui.selected(), focused()]).toEqual([['b'], 'b']);
+  });
+
+  it('gives it when another removes the box too', () => {
+    const ui = mount();
+    enter(ui, 'b');
+    ui.change({ page: page([a]) });
+    expect(document.activeElement).toBe(ui.root);
+  });
+
+  it('never takes the focus from somewhere else, or while a text is edited', () => {
+    const field = document.body.appendChild(document.createElement('input'));
+    const ui = mount();
+    enter(ui, 'a');
+    act(() => field.focus());
+    ui.change({ page: page([b]) });
+    expect(document.activeElement).toBe(field);
+    act(() => field.blur());
+    // The focus had left the overlay before the box went.
+    ui.change({ page: page([]) });
+    expect(document.activeElement).toBe(document.body);
+    ui.change({ page: page([a, b]) });
+    enter(ui, 'a');
+    ui.change({ page: page([b]), editing: 'b' });
+    expect(document.activeElement).toBe(document.body);
+    field.remove();
+  });
+});
+
 describe('the clipboard', () => {
   it('is passed on while a box or the page has the focus, and not otherwise', () => {
     const ui = mount();

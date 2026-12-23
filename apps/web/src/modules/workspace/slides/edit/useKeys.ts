@@ -67,6 +67,14 @@ export function useKeys(input: Input, root: RefObject<HTMLDivElement | null>) {
     latest.current = input;
   });
 
+  // Read before the commit: a box that is about to go still has the focus now.
+  const focused = root.current?.contains(document.activeElement) ? document.activeElement : null;
+  useLayoutEffect(() => {
+    if (editing !== null || !focused || focused.isConnected || document.activeElement !== document.body) return;
+    // The keys would otherwise reach nothing until Tab found the page again.
+    root.current?.focus({ preventScroll: true });
+  });
+
   const edited = useRef(editing);
   useEffect(() => {
     const was = edited.current;
