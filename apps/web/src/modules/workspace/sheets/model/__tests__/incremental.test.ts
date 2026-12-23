@@ -20,6 +20,10 @@ function smallBase(): Uint8Array {
       const list = new Y.Array<Y.Array<string>>();
       sheet.set(key, list);
       for (let b = 0; b < batches; b += 1) list.push([Y.Array.from([1, 2, 3].map((i) => `${prefix}${b * 3 + i}`))]);
+      // A batch inside the first, with ids the first also holds around it.
+      const inner = new Y.Array<string>();
+      list.get(0).insert(1, [inner as unknown as string]);
+      inner.push([`${prefix}1`, `${prefix}2`]);
     }
     sheet.set('name', id);
     doc.getArray('order').push([id]);
