@@ -299,7 +299,7 @@ fn large_file_settings_come_with_s3_and_default() {
     assert!(load(&[]).unwrap().large_files.is_none());
     let large = load(&REQUIRED).unwrap().large_files.expect("s3 configured");
     assert_eq!(large.multipart_max_size_bytes, 1_073_741_824);
-    assert_eq!(large.media_download_ttl, Duration::from_secs(300));
+    assert_eq!(large.media_download_ttl, None);
     let large = load(&with_required(&[
         ("ACHILLES_BLOB_MULTIPART_MAX_SIZE_BYTES", "33554432"),
         ("ACHILLES_BLOB_MEDIA_DOWNLOAD_TTL_SECONDS", "600"),
@@ -308,7 +308,7 @@ fn large_file_settings_come_with_s3_and_default() {
     .large_files
     .unwrap();
     assert_eq!(large.multipart_max_size_bytes, 33_554_432);
-    assert_eq!(large.media_download_ttl, Duration::from_secs(600));
+    assert_eq!(large.media_download_ttl, Some(Duration::from_secs(600)));
 }
 
 #[test]

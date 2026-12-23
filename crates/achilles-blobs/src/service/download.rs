@@ -60,7 +60,9 @@ impl BlobService {
             && (response_type.starts_with("video/") || response_type.starts_with("audio/"))
             && (options.asset_id.is_some() || options.share_link_id.is_some());
         let ttl = if plays_media {
-            self.large_files.media_download_ttl
+            self.large_files
+                .media_download_ttl
+                .unwrap_or(self.config.download_ttl)
         } else {
             self.config.download_ttl
         };
