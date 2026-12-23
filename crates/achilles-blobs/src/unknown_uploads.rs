@@ -1,0 +1,194 @@
+//! The daily sweep for unfinished uploads under `blobs/` that no upload row names. A server that
+//! stops between the S3 start and its database write leaves one, and S3 bills for it unseen.
+
+use std::collections::HashSet;
+use std::time::Duration;
+
+use sqlx::PgPool;
+use tokio::sync::watch;
+use uuid::{Uuid, Version};
+
+use crate::cleanup::cutoff_ms;
+use crate::error::BlobError;
+use crate::orphan_keys::{BlobCleanupConfig, BlobCleanupDeps, enqueue_orphan_key};
+use crate::pass_lock::{run_every, run_locked};
+use crate::service::final_key;
+use crate::store::{StoreError, UnfinishedUpload, UploadMarker};
+
+/// How often the unfinished uploads are swept.
+pub const UNKNOWN_UPLOADS_SWEEP_INTERVAL: Duration = Duration::from_secs(86_400);
+
+const LOCK_NAME: &str = "achilles_blob_unknown_uploads_sweep";
+const PREFIX: &str = "blobs/";
+/// Most keys queued in one transaction.
+const QUEUE_BATCH: usize = 500;
+
+/// Counts of one sweep of the unfinished uploads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UnknownUploadsSweepReport {
+    pub skipped_locked: bool,
+    pub scanned: usize,
+    pub queued: usize,
+    /// Younger than the minimum age.
+    pub young: usize,
+    /// Old, and an upload row names its upload id and key.
+    pub known: usize,
+    /// Keys not shaped `blobs/{org}/{blob}/{attempt}`, which the sweep never touches.
+    pub strange: usize,
+    /// Neither S3 nor the attempt id says when these started.
+    pub undated: usize,
+}
+
+/// Runs one sweep of the unfinished uploads under the job's advisory lock.
+pub async fn run_unknown_uploads_sweep_once(
+    deps: &BlobCleanupDeps,
+    config: BlobCleanupConfig,
+) -> Result<UnknownUploadsSweepReport, BlobError> {
+    let report = run_locked(&deps.pool, LOCK_NAME, sweep(deps, config)).await?;
+    Ok(report.unwrap_or(UnknownUploadsSweepReport {
+        skipped_locked: true,
+        ..Default::default()
+    }))
+}
+
+/// Runs [`run_unknown_uploads_sweep_once`] every `interval` until shutdown.
+pub async fn run_unknown_uploads_sweep_loop(
+    deps: BlobCleanupDeps,
+    interval: Duration,
+    shutdown: watch::Receiver<bool>,
+) {
+    run_every("blob unknown uploads sweep", interval, shutdown, || async {
+        run_unknown_uploads_sweep_once(&deps, BlobCleanupConfig::DEFAULT)
+            .await
+            .map(|_| ())
+    })
+    .await;
+}
+
+/// Queues the old uploads no row names, for the drain to abort.
+async fn sweep(
+    deps: &BlobCleanupDeps,
+    config: BlobCleanupConfig,
+) -> Result<UnknownUploadsSweepReport, BlobError> {
+    // Fixed for the whole pass, so uploads that come of age meanwhile wait for the next one.
+    let cutoff = cutoff_ms(&deps.pool, config.sweep_min_age).await?;
+    let mut report = UnknownUploadsSweepReport::default();
+    let mut after: Option<UploadMarker> = None;
+    // A store that cycles its markers must fail the pass instead of paging forever under the lock.
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    loop {
+        let page = match tokio::time::timeout(
+            config.list_timeout,
+            deps.store.list_multipart_uploads(PREFIX, after.as_ref()),
+        )
+        .await
+        {
+            Ok(Ok(page)) => page,
+            Ok(Err(StoreError::Timeout)) | Err(_) => return Err(BlobError::Timeout),
+            Ok(Err(err)) => return Err(BlobError::Upstream(err.to_string())),
+        };
+        if let Some(next) = &page.next
+            && !seen.insert((next.key.clone(), next.upload_id.clone()))
+        {
+            return Err(BlobError::Upstream(
+                "list_multipart_uploads repeated its marker".to_owned(),
+            ));
+        }
+        report.scanned += page.uploads.len();
+
+        let mut old = Vec::new();
+        for upload in page.uploads {
+            let Some(attempt_id) = attempt_id(&upload.key) else {
+                report.strange += 1;
+                continue;
+            };
+            match started_ms(upload.initiated_ms, attempt_id) {
+                Some(started) if started < cutoff => old.push(upload),
+                Some(_) => report.young += 1,
+                None => report.undated += 1,
+            }
+        }
+        let listed = old.len();
+        let unknown = without_a_row(&deps.pool, old).await?;
+        report.known += listed - unknown.len();
+        for batch in unknown.chunks(QUEUE_BATCH) {
+            queue(&deps.pool, batch).await?;
+            report.queued += batch.len();
+        }
+
+        match page.next {
+            Some(next) => after = Some(next),
+            None => break,
+        }
+    }
+    tracing::info!(
+        scanned = report.scanned,
+        queued = report.queued,
+        young = report.young,
+        known = report.known,
+        strange = report.strange,
+        undated = report.undated,
+        "blob unknown uploads sweep pass finished"
+    );
+    Ok(report)
+}
+
+/// The attempt id of a key exactly shaped `blobs/{org}/{blob}/{attempt}`.
+fn attempt_id(key: &str) -> Option<Uuid> {
+    let mut parts = key.strip_prefix(PREFIX)?.splitn(3, '/');
+    let mut id = || Uuid::parse_str(parts.next()?).ok();
+    let (org_id, blob_id, attempt_id) = (id()?, id()?, id()?);
+    // Uuid parses other spellings too; only the one the server writes counts.
+    (final_key(org_id, blob_id, attempt_id) == key).then_some(attempt_id)
+}
+
+/// When the upload started: what S3 says, else the time in the `UUIDv7` attempt id.
+fn started_ms(initiated_ms: Option<i64>, attempt_id: Uuid) -> Option<i64> {
+    initiated_ms.or_else(|| {
+        // A v1 id holds a time too, but the server writes none.
+        if attempt_id.get_version() != Some(Version::SortRand) {
+            return None;
+        }
+        let (seconds, nanos) = attempt_id.get_timestamp()?.to_unix();
+        i64::try_from(seconds)
+            .ok()?
+            .checked_mul(1_000)?
+            .checked_add(i64::from(nanos / 1_000_000))
+    })
+}
+
+/// The uploads of one page that no row names by both upload id and key.
+async fn without_a_row(
+    pool: &PgPool,
+    mut uploads: Vec<UnfinishedUpload>,
+) -> Result<Vec<UnfinishedUpload>, BlobError> {
+    if uploads.is_empty() {
+        return Ok(uploads);
+    }
+    let upload_ids: Vec<&str> = uploads.iter().map(|u| u.upload_id.as_str()).collect();
+    let rows: HashSet<(String, String)> = sqlx::query_as(
+        "SELECT storage_key, upload_id FROM blob_multipart_uploads WHERE upload_id = ANY($1)",
+    )
+    .bind(upload_ids)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect();
+    uploads.retain(|u| !rows.contains(&(u.key.clone(), u.upload_id.clone())));
+    Ok(uploads)
+}
+
+async fn queue(pool: &PgPool, batch: &[UnfinishedUpload]) -> Result<(), BlobError> {
+    let mut tx = achilles_db::begin_request(pool).await?;
+    for upload in batch {
+        enqueue_orphan_key(
+            &mut tx,
+            &upload.key,
+            Some(&upload.upload_id),
+            Duration::ZERO,
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}

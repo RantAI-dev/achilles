@@ -18,6 +18,7 @@ mod service;
 pub mod sigv4;
 pub mod sniff;
 mod store;
+mod unknown_uploads;
 mod validation;
 
 pub use cleanup::{
@@ -62,6 +63,10 @@ pub use service::{
 pub use store::{
     BoxFuture, CompletedPart, ListedObject, ListedPage, ObjectStore, S3ObjectStore, StoreError,
     StoredPart, UnfinishedUpload, UploadMarker, UploadsPage, VerifiedObject,
+};
+pub use unknown_uploads::{
+    UNKNOWN_UPLOADS_SWEEP_INTERVAL, UnknownUploadsSweepReport, run_unknown_uploads_sweep_loop,
+    run_unknown_uploads_sweep_once,
 };
 pub use validation::{
     ContentDisposition, check_new_blob, content_disposition, content_disposition_for,

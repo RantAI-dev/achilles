@@ -8,6 +8,7 @@ use std::time::Duration;
 use achilles_audit::{Actor, AuditContext, AuditEvent, Outcome};
 use achilles_perm::{OrgId, PgTupleWriter};
 use serde_json::json;
+use sqlx::PgPool;
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -250,7 +251,6 @@ async fn sweep_uploads(
     deps: &BlobCleanupDeps,
     config: BlobCleanupConfig,
 ) -> Result<UploadsSweepReport, BlobError> {
-    let min_age_ms = millis(config.sweep_min_age)?;
     let mut report = UploadsSweepReport::default();
     let mut continuation_token: Option<String> = None;
     // A store that cycles its token must fail the pass instead of paging forever under the lock.
@@ -276,12 +276,7 @@ async fn sweep_uploads(
         }
         report.scanned += page.objects.len();
 
-        let cutoff_ms: i64 = sqlx::query_scalar(
-            "SELECT trunc(extract(epoch FROM (now() - $1 * interval '1 millisecond')) * 1000)::bigint",
-        )
-        .bind(min_age_ms)
-        .fetch_one(&deps.pool)
-        .await?;
+        let cutoff_ms = cutoff_ms(&deps.pool, config.sweep_min_age).await?;
         let mut old: Vec<(String, Uuid, Uuid)> = Vec::new();
         for object in page.objects {
             match staged_ids(&object.key) {
@@ -308,6 +303,16 @@ async fn sweep_uploads(
         );
     }
     Ok(report)
+}
+
+/// The time `min_age` before now by the database's clock, in Unix milliseconds.
+pub(crate) async fn cutoff_ms(pool: &PgPool, min_age: Duration) -> Result<i64, BlobError> {
+    Ok(sqlx::query_scalar(
+        "SELECT trunc(extract(epoch FROM (now() - $1 * interval '1 millisecond')) * 1000)::bigint",
+    )
+    .bind(millis(min_age)?)
+    .fetch_one(pool)
+    .await?)
 }
 
 async fn queue_unowned(
