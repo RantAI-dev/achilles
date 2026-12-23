@@ -156,8 +156,11 @@ export type ActionResult =
   | { refused: Refusal }
   /** The page may not edit: nothing was done. */
   | { readOnly: true }
-  /** The document went away: the rest of the action was not written. */
-  | { dropped: true };
+  /**
+   * The rest of the action was not written: the document went away, the page may no longer edit,
+   * or `reason` came up while it ran.
+   */
+  | { dropped: true; reason?: Refusal };
 
 /** Small actions are done when the call returns. Very large ones, and those behind them, promise. */
 export type ActionReturn = ActionResult | Promise<ActionResult>;

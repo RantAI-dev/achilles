@@ -4,7 +4,9 @@ import * as Y from 'yjs';
 import type { BookMirror } from './bookMirror';
 import type { EntryList } from './entryList';
 import { BATCH_ENTRIES, BATCH_IDS, BATCH_ITEMS_WITH_DELETED, TRANSACTION_BYTES, TRANSACTION_ITEMS } from './limits';
+import { type Counted, full } from './room';
 import type { EntryKind } from './sheetMirror';
+import type { Refusal } from './types';
 
 export type Write = [key: string, value: unknown];
 
@@ -17,6 +19,8 @@ export type Step =
   | { kind: 'break' }
   /** One piece of a transaction: `items` new blocks and deleted items, `bytes` of new or old content. */
   | { kind: 'work'; tracked: boolean; items: number; bytes: number; run(): void };
+
+const COUNTED: Record<EntryKind, Counted> = { cells: 'cells', cellStyles: 'cellStyles', rowProps: 'props', colProps: 'props' };
 
 export interface Origins {
   tracked: unknown;
@@ -72,6 +76,8 @@ interface ListWrites {
 class Pending {
   readonly lists = new Map<string, ListWrites>();
   readonly work: (() => void)[] = [];
+  /** The entries this transaction adds to each count, less those it takes away. */
+  readonly added = new Map<Counted, number>();
   tracked = true;
   items = 0;
   bytes = 0;
@@ -211,7 +217,8 @@ export function sizeOf(steps: readonly Step[]): number {
 
 /**
  * Runs the steps, one transaction for each `next`, and gives the items done so far. It yields only
- * when another transaction follows. `around` is called before and after each tracked transaction.
+ * when another transaction follows, and returns why it wrote no further when a limit has been filled
+ * in the meantime. `around` is called before and after each tracked transaction.
  */
 export function* transactions(
   doc: Y.Doc,
@@ -219,18 +226,28 @@ export function* transactions(
   steps: readonly Step[],
   origins: Origins,
   around: () => void,
-): Generator<number, void> {
+): Generator<number, Refusal | void> {
   let pending = new Pending();
   let done = 0;
   let taken = 0;
   /** A transaction was written, and the caller has not had its turn since. */
   let written = false;
-  const flush = () => {
-    if (pending.empty) return;
+  let committed = false;
+  const flush = (): Refusal | null => {
+    if (pending.empty) return null;
+    // What was checked when the action started still holds for the first.
+    if (committed) {
+      for (const [what, more] of pending.added) {
+        const reason = full(book, what, more);
+        if (reason) return reason;
+      }
+    }
     commit(doc, pending, origins, around);
     pending = new Pending();
     done = taken;
     written = true;
+    committed = true;
+    return null;
   };
   const turn = function* () {
     if (!written) return;
@@ -239,13 +256,16 @@ export function* transactions(
   };
   for (const step of steps) {
     if (step.kind === 'break') {
-      flush();
+      const stopped = flush();
+      if (stopped) return stopped;
       continue;
     }
     // Structure goes first, so that an entry step finds the sheet it is made for.
-    if (!pending.tracked && step.kind !== 'work') flush();
+    const early = !pending.tracked && step.kind !== 'work' ? flush() : null;
+    if (early) return early;
     if (step.kind === 'work') {
-      if (!pending.fits(step.tracked, step.items, step.bytes, 0)) flush();
+      const stopped = pending.fits(step.tracked, step.items, step.bytes, 0) ? null : flush();
+      if (stopped) return stopped;
       yield* turn();
       pending.add(step.tracked, step.items, step.bytes, 0);
       pending.work.push(() => step.run());
@@ -275,7 +295,8 @@ export function* transactions(
     if (step.kind === 'ids') {
       for (const added of step.ids) {
         const bytes = added.length + 3;
-        if (!pending.fits(true, 1, bytes, 0)) flush();
+        const stopped = pending.fits(true, 1, bytes, 0) ? null : flush();
+        if (stopped) return stopped;
         yield* turn();
         const target = listFor();
         if (!target) break;
@@ -299,22 +320,26 @@ export function* transactions(
             pending.add(true, older, 0, entryBytes(key, list.entries(key).slice(0, older)));
             pending.work.push(() => deleteOldest(batches, key, older));
           }
-          flush();
+          const stopped = flush();
+          if (stopped) return stopped;
           continue;
         }
         const items = list.count(key) + (value === null ? 0 : 1);
         const bytes = value === null ? 0 : key.length + bytesOf(value);
         const oldBytes = entryBytes(key, list.entries(key));
         if (!pending.fits(true, items, bytes, oldBytes)) {
-          flush();
+          const stopped = flush();
+          if (stopped) return stopped;
           continue;
         }
         pending.add(true, items, bytes, oldBytes);
+        const what = COUNTED[step.list];
+        pending.added.set(what, (pending.added.get(what) ?? 0) + (value === null ? 0 : 1) - list.count(key));
         listFor()?.writes.set(key, value);
         taken += 1;
         break;
       }
     }
   }
-  flush();
+  return flush() ?? undefined;
 }
