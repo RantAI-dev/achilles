@@ -60,9 +60,6 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
                 live.filter(|live| !self.update.delete_contains(live.client, live.clock));
             types.extend(unlisted.filter(|&live| self.blocks.has_children(live)));
         }
-        if types.is_empty() {
-            return reach;
-        }
         let mut read = HashSet::new();
         while let Some(parent) = types.pop() {
             if !read.insert(parent) {
