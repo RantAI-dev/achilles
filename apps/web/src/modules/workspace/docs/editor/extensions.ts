@@ -46,6 +46,15 @@ const DocImage = Image.extend({
   },
 }).configure({ inline: false, allowBase64: false, resize: false });
 
+// Tab in a table belongs to the part that can change one. The library's own Tab adds a row with a
+// command that writes a row into a row when the table is uneven.
+const DocTable = Table.extend({
+  addKeyboardShortcuts() {
+    const { Tab: _next, 'Shift-Tab': _previous, ...others } = this.parent?.() ?? {};
+    return others;
+  },
+}).configure({ resizable: false });
+
 const mentionText = (label: unknown) => `@${typeof label === 'string' ? label : ''}`;
 
 // Without the suggestion plugin: there is no list to pick from yet.
@@ -82,7 +91,7 @@ export function docExtensions({ document }: { document?: Y.Doc } = {}): Extensio
     }),
     TaskList,
     DocTaskItem,
-    Table.configure({ resizable: false }),
+    DocTable,
     TableRow,
     TableHeader,
     TableCell,
