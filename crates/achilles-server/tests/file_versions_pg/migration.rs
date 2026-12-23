@@ -331,7 +331,11 @@ async fn the_migration_needs_no_lock_on_organizations() {
         .await
         .unwrap();
 
-    achilles_db::migrate(&db).await.unwrap();
+    // Only the two: a later migration may create a table that references organizations.
+    sqlx::migrate!("../../migrations")
+        .run_to(INDEX, db.pool())
+        .await
+        .unwrap();
 
     holder.rollback().await.unwrap();
     assert_migrated(&pool).await;
