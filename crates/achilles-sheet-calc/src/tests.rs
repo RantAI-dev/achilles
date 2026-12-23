@@ -305,6 +305,25 @@ fn a_call_is_known_under_every_prefix_the_engine_strips() {
 }
 
 #[test]
+fn a_defined_name_spelled_as_a_function_is_no_call() {
+    let cells = [
+        (1, 1, "=XNPV+1"),
+        (1, 2, "=WRAPCOLS*2"),
+        (1, 3, "=SUM(WRAPROWS,1)"),
+        (1, 4, "=LAMBDA-1"),
+        (2, 1, "5"),
+    ];
+    let mut raw = raw(vec![sheet("Sheet1", 2, 4, &cells)]);
+    for name in ["XNPV", "WRAPCOLS", "WRAPROWS", "LAMBDA"] {
+        raw.names.insert(name.to_owned(), "=`s1!r2,c1`".to_owned());
+    }
+    let values = evaluate(&raw.assemble()).unwrap();
+    let got: Vec<&Value> = (1..=4).map(|col| value(&values, 0, 1, col)).collect();
+    let want = [6.0, 10.0, 6.0, 4.0].map(Value::Number);
+    assert_eq!(got, want.iter().collect::<Vec<_>>());
+}
+
+#[test]
 fn a_workbook_that_calculates_keeps_every_call() {
     assert_eq!(alone("=DATE(2026,12,23)"), Value::Number(46_379.0));
 }
