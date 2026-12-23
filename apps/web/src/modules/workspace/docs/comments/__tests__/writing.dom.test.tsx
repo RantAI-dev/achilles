@@ -299,6 +299,26 @@ describe('a thread', () => {
     expect(doc.keys.at(-1)).toBe(doc.keys.at(-2)!);
   }, 20000);
 
+  it('counts a reply as sent though the thread cannot be read again', async () => {
+    let replied = false;
+    const doc = await openCommented({
+      answer: async (req, pass) => {
+        if (replied && req.method === 'GET' && req.path.includes('/comment-threads/')) return unreachable();
+        const answer = await pass();
+        replied ||= req.method === 'POST' && req.path.endsWith('/comments');
+        return answer;
+      },
+    });
+    await listedThread(doc, 'November', 'Is that date final?');
+    await choose('November');
+    await userEvent.type(card().getByRole('textbox', { name: 'Reply' }), 'Yes');
+    await userEvent.click(card().getByRole('button', { name: 'Reply' }));
+    await waitFor(() => expect((card().getByRole('textbox', { name: 'Reply' }) as HTMLTextAreaElement).value).toBe(''));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)));
+    expect(card().queryByRole('alert') === null).toBe(true);
+    expect(posts(doc, '/comments')).toBe(1);
+  }, 20000);
+
   it('says that a comment was deleted when a change finds it gone', async () => {
     const doc = await openCommented();
     const id = await listedThread(doc, 'November', 'Is that date final?');
