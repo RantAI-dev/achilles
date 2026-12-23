@@ -42,9 +42,11 @@ function repair(state: EditorState, ranges: Range[]): Transaction | null {
   const gone = new Map<number, Node>();
   const attrs: [pos: number, name: string, value: unknown][] = [];
 
+  // Only text outside a code block carries marks, and code carries no other beside it.
   const marks = (node: Node, from: number, to: number, inCode: boolean) => {
     for (const mark of node.marks) {
-      const next = inCode ? null : cleanMark(mark);
+      const excluded = node.marks.some((other) => other !== mark && other.type.excludes(mark.type));
+      const next = inCode || excluded || !node.isText ? null : cleanMark(mark);
       if (next === mark) continue;
       tr.removeMark(from, to, mark);
       if (next) tr.addMark(from, to, next);
@@ -74,7 +76,9 @@ function repair(state: EditorState, ranges: Range[]): Transaction | null {
   for (const [pos, name, value] of attrs) tr.setNodeAttribute(pos, name, value);
   // From the end, so the earlier positions stay true.
   for (const [pos, node] of [...gone].sort(([a], [b]) => b - a)) tr.delete(pos, pos + node.nodeSize);
-  return tr.docChanged ? tr.setMeta('preventAutolink', true) : null;
+  if (!tr.docChanged) return null;
+  // An appended transaction would otherwise forget the marks chosen for what is typed next.
+  return tr.setStoredMarks(state.storedMarks).setMeta('preventAutolink', true);
 }
 
 export const CleanDocument = Extension.create({
