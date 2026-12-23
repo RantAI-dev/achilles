@@ -12,11 +12,11 @@ import {
   sharedWith,
   TAG,
 } from "./crdt-fixtures.ts";
-import { DOC_SYNC } from "./doc-sync-doors.ts";
+import { DOC_SYNC, refused } from "./doc-sync-doors.ts";
 import { CORS_ORIGIN, EVIL_ORIGIN, WEB_ORIGIN } from "./fixtures.ts";
 import { type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, json, type Person, person } from "./org-fixtures.ts";
-import { openWith, Socket, ticketFor } from "./ws-fixtures.ts";
+import { expectErrorClose, openWith, Socket, ticketFor } from "./ws-fixtures.ts";
 
 setDefaultTimeout(30_000);
 
@@ -32,7 +32,7 @@ async function docSocket(target: ContractTarget, assetId: string, origin = WEB_O
 async function expectTicketRefused(target: ContractTarget, assetId: string, ticket: string, origin = WEB_ORIGIN): Promise<void> {
   const socket = await docSocket(target, assetId, origin);
   socket.auth(ticket);
-  await socket.expectClose(4401);
+  await refused(socket, 4401, "unauthenticated");
 }
 
 /** Sends `ticket` to a document socket, says HELLO of generation 1 and expects SYNC. */
@@ -135,7 +135,7 @@ describeContract(DOC_SYNC, (target) => {
     const gateway = new Socket(WEB_ORIGIN, "/v1/ws", target().openSocket);
     await gateway.opened;
     gateway.send({ type: "auth", ticket });
-    expect((await gateway.closed).code).toBe(4401);
+    await expectErrorClose(gateway, "unauthenticated", 4401);
     await expectTicketRefused(target(), asset.id, ticket);
   });
 
@@ -144,6 +144,6 @@ describeContract(DOC_SYNC, (target) => {
     const ticket = await ticketFor(target(), owner);
     await expectTicketRefused(target(), asset.id, ticket);
     const gateway = await openWith(ticket, WEB_ORIGIN, target().openSocket);
-    expect((await gateway.closed).code).toBe(4401);
+    await expectErrorClose(gateway, "unauthenticated", 4401);
   });
 });
