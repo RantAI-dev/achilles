@@ -88,7 +88,18 @@ export function createCalcClient({
     changed = new CellMap();
     if (destroyed || (cells.length === 0 && told === present())) return;
     told = present();
-    for (const run of [...listeners]) run(cells);
+    for (const run of [...listeners]) {
+      // An earlier one may have taken it off, or destroyed the client.
+      if (!listeners.has(run)) continue;
+      try {
+        run(cells);
+      } catch (error) {
+        // Thrown again from a timer, so it is reported and neither the others nor the caller stop.
+        clock.setTimeout(() => {
+          throw error;
+        }, 0);
+      }
+    }
   };
 
   const disarm = () => {
