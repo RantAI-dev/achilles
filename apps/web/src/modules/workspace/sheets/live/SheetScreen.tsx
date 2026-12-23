@@ -14,6 +14,7 @@ import { SheetRecovery } from './SheetRecovery';
 import { SheetScreenMenu } from './SheetScreenMenu';
 import { linesText, sheetOpenOptions } from './sheetSessions';
 import { createSheetText } from './sheetText';
+import { WhoIsHere } from './WhoIsHere';
 
 const Frame: React.FC<{ bar?: React.ReactNode; children: React.ReactNode }> = ({ bar, children }) => (
   <div className="flex min-h-0 flex-1 flex-col" data-sheet-screen="">
@@ -35,7 +36,14 @@ const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> =
     grid.current?.querySelector<HTMLElement>('[data-grid-scroller] textarea')?.focus({ preventScroll: true });
   };
   return (
-    <Frame bar={<LiveStatusLine snapshot={snapshot} noun="sheet" className="min-w-0 flex-1 truncate" />}>
+    <Frame
+      bar={
+        <>
+          <LiveStatusLine snapshot={snapshot} noun="sheet" className="min-w-0 flex-1 truncate" />
+          <WhoIsHere session={session} selfId={me.id} />
+        </>
+      }
+    >
       <LiveSessionNotices
         snapshot={snapshot}
         noun="sheet"
