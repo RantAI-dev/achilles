@@ -4,8 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 const MAX_RENEWALS = 2;
 const EXPIRY_SAFETY_MS = 15_000;
-/** Chrome pauses an element that fails and says so right after the error event. */
-const ERROR_PAUSE_MS = 500;
+/** Chrome pauses an element that fails, at once; its pause event may come much later on a busy page. */
+const ERROR_PAUSE_MS = 100;
 
 export interface MediaSource {
   src: string;
@@ -99,7 +99,8 @@ export function useMediaRenewal(options: MediaRenewalOptions) {
   const oldReleasesRef = useRef<(() => void)[]>([]);
   const playingRef = useRef(false);
   const pausedByErrorRef = useRef(false);
-  const erroredAtMsRef = useRef(0);
+  // The next pause event is the browser's own, not the viewer's.
+  const isBrowserPauseDueRef = useRef(false);
   // From a new link until the element loads it, an error still belongs to the old one.
   const switchingRef = useRef(false);
 
@@ -119,6 +120,7 @@ export function useMediaRenewal(options: MediaRenewalOptions) {
     hasLoadedRef.current = false;
     playingRef.current = false;
     pausedByErrorRef.current = false;
+    isBrowserPauseDueRef.current = false;
     expiresAtMsRef.current = Number.POSITIVE_INFINITY;
     optionsRef.current.onRecovered();
     const controller = new AbortController();
@@ -204,18 +206,24 @@ export function useMediaRenewal(options: MediaRenewalOptions) {
   const onPlay = () => {
     playingRef.current = true;
     pausedByErrorRef.current = false;
+    isBrowserPauseDueRef.current = false;
   };
 
   const onPause = () => {
     playingRef.current = false;
-    if (Date.now() - erroredAtMsRef.current > ERROR_PAUSE_MS) pausedByErrorRef.current = false;
+    if (isBrowserPauseDueRef.current) isBrowserPauseDueRef.current = false;
+    else pausedByErrorRef.current = false;
   };
 
   const onError = () => {
     if (switchingRef.current) return;
     if (playingRef.current) {
       pausedByErrorRef.current = true;
-      erroredAtMsRef.current = Date.now();
+      isBrowserPauseDueRef.current = true;
+      // A browser that plays on from its buffer sends no pause of its own.
+      setTimeout(() => {
+        if (elementRef.current?.paused === false) isBrowserPauseDueRef.current = false;
+      }, ERROR_PAUSE_MS);
     }
     if (!renewingRef.current) void renewLink();
   };
@@ -238,6 +246,7 @@ export function useMediaRenewal(options: MediaRenewalOptions) {
     swappedRef.current = false;
     playingRef.current = false;
     pausedByErrorRef.current = false;
+    isBrowserPauseDueRef.current = false;
     const place = placeRef.current;
     placeRef.current = null;
     const element = elementRef.current;
