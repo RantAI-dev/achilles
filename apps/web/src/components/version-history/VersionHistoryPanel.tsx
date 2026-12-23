@@ -1,11 +1,7 @@
 import React from 'react';
 import type { DocumentVersion, RestoredDocumentVersion } from '../../api/clients/docVersions';
-import { cn } from '../../lib/cn';
-import { useMediaQuery } from '../../lib/useMediaQuery';
-import { SheetDialog, SheetDialogContent } from '../ui/sheet-dialog';
 import { VersionHistoryBody } from './VersionHistoryBody';
-
-const WIDE_QUERY = '(min-width: 1024px)';
+import { VersionHistoryFrame } from './VersionHistoryFrame';
 
 export interface VersionHistoryPanelProps {
   assetId: string;
@@ -36,19 +32,9 @@ export const VersionHistoryPanel: React.FC<VersionHistoryPanelProps> = ({
   onAccessRefused,
   finalFocus,
 }) => {
-  const wide = useMediaQuery(WIDE_QUERY);
   return (
-    <SheetDialog open={open} onOpenChange={onOpenChange}>
-      <SheetDialogContent
-        title="Version history"
-        description={title}
-        closeLabel="Done"
-        finalFocus={finalFocus && (() => (finalFocus.current?.isConnected ? finalFocus.current : true))}
-        className={cn(
-          'flex h-[min(46rem,calc(100dvh-3rem))] flex-col overflow-hidden',
-          wide ? 'max-w-5xl' : 'max-w-2xl',
-        )}
-      >
+    <VersionHistoryFrame subject={title} open={open} onOpenChange={onOpenChange} finalFocus={finalFocus}>
+      {(wide) => (
         <VersionHistoryBody
           key={assetId}
           assetId={assetId}
@@ -59,7 +45,7 @@ export const VersionHistoryPanel: React.FC<VersionHistoryPanelProps> = ({
           onRestored={onRestored}
           onAccessRefused={onAccessRefused}
         />
-      </SheetDialogContent>
-    </SheetDialog>
+      )}
+    </VersionHistoryFrame>
   );
 };
