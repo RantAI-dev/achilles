@@ -1,13 +1,14 @@
 // The whole document as read values, kept up to date from the changes of each transaction. A page,
-// and an element in it, is a new object exactly when something in it changed, so that what is made
-// from them can tell by identity. Notes are told apart: a page does not look different for them.
+// and an element in it, is a new object exactly when something that is read of it changed, so that
+// what is made from them can tell by identity. Notes are told apart: a page does not look different
+// for them.
 import * as Y from 'yjs';
 import type { Picture } from '../deck';
 import { SLIDE_SIZE } from './defaults';
 import { imageEntry, slideSize } from './keyValues';
 import { readCell, readElement, readPage, sharedMap, type CellEntry, type RawElement, type RawPage } from './raw';
 import { readBody, type RawParagraph } from './text';
-import { isId } from './values';
+import { isId, same } from './values';
 
 export interface Applied {
   /** The list of pages, or what orders them or puts one above another, may have changed. */
@@ -18,7 +19,8 @@ export interface Applied {
   any: boolean;
 }
 
-interface Touched { keys: boolean; elements: Set<string> }
+/** `written`: elements with a change in a body, which is one object before and after. */
+interface Touched { keys: boolean; elements: Set<string>; written: Set<string> }
 
 const TREE_KEYS = ['type', 'pos', 'parent', 'deleted', 'name', 'hidden'];
 
@@ -50,7 +52,7 @@ export class Mirror {
     const touched = new Map<string, Touched>();
     const touch = (id: string) => {
       let found = touched.get(id);
-      if (!found) touched.set(id, (found = { keys: false, elements: new Set() }));
+      if (!found) touched.set(id, (found = { keys: false, elements: new Set(), written: new Set() }));
       return found;
     };
     for (const [type, set] of changed) {
@@ -94,6 +96,7 @@ export class Mirror {
             if (within?.key === 'cells' && cell) this.cells.delete(cell.type as object);
             if (inner?.key === 'body') this.bodies.delete(inner.type as object);
             touch(page.key).elements.add(element.key);
+            if (within?.key === 'body' || inner?.key === 'body') touch(page.key).written.add(element.key);
           }
         }
         out.any = true;
@@ -103,16 +106,17 @@ export class Mirror {
     return out;
   }
 
-  /** A new object for the page, with the keys and elements read again that changed. */
-  private refresh(id: string, { keys, elements }: Touched): void {
+  /** Reads again what was touched. A new object for the page only when that reads differently. */
+  private refresh(id: string, { keys, elements, written }: Touched): void {
     const map = sharedMap(this.roots.pages.get(id));
     const before = this.pages.get(id);
     if (!map || !before) return;
     const head = keys ? readPage(id, map) : before;
     if (!head) return void this.pages.delete(id);
     const stored = sharedMap(map.get('elements'));
-    for (const elementId of elements) this.readInto(before.elements, stored, elementId);
-    this.pages.set(id, { ...head, elements: before.elements });
+    let changed = !same({ ...head, elements: null }, { ...before, elements: null });
+    for (const elementId of elements) changed = this.readInto(before.elements, stored, elementId, written.has(elementId)) || changed;
+    if (changed) this.pages.set(id, { ...head, elements: before.elements });
   }
 
   private openPage(id: string): void {
@@ -125,11 +129,15 @@ export class Mirror {
     this.pages.set(id, { ...head, elements });
   }
 
-  private readInto(elements: Map<string, RawElement>, stored: Y.Map<unknown> | null, id: string): void {
+  /** Whether the element reads differently now. */
+  private readInto(elements: Map<string, RawElement>, stored: Y.Map<unknown> | null, id: string, written = false): boolean {
     const map = sharedMap(stored?.get(id));
     const element = map && readElement(id, map, (key, cell) => this.cell(key, cell));
-    if (element) elements.set(id, element);
-    else elements.delete(id);
+    if (!element) return elements.delete(id);
+    const old = elements.get(id);
+    if (old && !written && same(old, element)) return false;
+    elements.set(id, element);
+    return true;
   }
 
   private cell(key: string, map: Y.Map<unknown>): CellEntry | null {
