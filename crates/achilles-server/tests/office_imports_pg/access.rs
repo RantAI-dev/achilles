@@ -87,6 +87,18 @@ async fn a_change_to_guest_that_commits_first_leaves_no_asset() {
         .await;
 }
 
+/// The reserved bytes of an upload and when the reservation ends.
+async fn reservation(world: &World, blob: Uuid) -> (i64, String) {
+    sqlx::query_as(
+        "SELECT size_bytes, expires_at::text FROM workspace_upload_reservations \
+         WHERE blob_id = $1",
+    )
+    .bind(blob)
+    .fetch_one(&world.pool)
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn somebody_elses_upload_answers_like_an_unknown_one() {
     let world = World::new().await;
@@ -98,16 +110,23 @@ async fn somebody_elses_upload_answers_like_an_unknown_one() {
         .await
         .unwrap();
     let (_, imported) = world.queued(&world.owner, None).await;
+    let waiting = world.upload(&world.owner, "Budget.xlsx", XLSX).await;
+    let reserved = reservation(&world, waiting).await;
     for space in [Some(open), None] {
         let ask = |blob: Uuid| json!({ "blobId": blob, "format": "xlsx", "spaceId": space });
         let (unknown, unknown_body) = world.start(&budi, ask(Uuid::now_v7())).await;
-        let (foreign, foreign_body) = world.start(&budi, ask(imported)).await;
-        assert_eq!(
-            (foreign, error_code(&foreign_body)),
-            (unknown, error_code(&unknown_body)),
-            "into {space:?}"
-        );
+        for theirs in [imported, waiting] {
+            let (foreign, foreign_body) = world.start(&budi, ask(theirs)).await;
+            assert_eq!(
+                (foreign, error_code(&foreign_body)),
+                (unknown, error_code(&unknown_body)),
+                "into {space:?}"
+            );
+        }
     }
+    let jobs = "SELECT count(*) FROM office_import_jobs WHERE source_blob_id = $1";
+    assert_eq!(world.count(jobs, waiting).await, 0);
+    assert_eq!(reservation(&world, waiting).await, reserved);
     world.finish().await;
 }
 
