@@ -34,6 +34,8 @@ use crate::serve::ServerError;
 /// signal and handle, kept apart from the server-wide shutdown so the drain order holds.
 pub struct CrdtBoot {
     pub state: CrdtState,
+    /// The largest document a room of each kind takes, for what writes a document whole.
+    pub(crate) document_limits: HashMap<AssetKind, usize>,
     compaction_shutdown: watch::Sender<bool>,
     compaction_receiver: Mutex<Option<watch::Receiver<bool>>>,
     compaction_store: Arc<CrdtStore>,
@@ -221,7 +223,12 @@ pub fn build(
     let (revocation_shutdown, revocation_receiver) = watch::channel(false);
     let compaction_store = Arc::clone(&store);
 
+    let document_limits = handlers
+        .iter()
+        .map(|(kind, handler)| (*kind, handler.limits().max_document_bytes))
+        .collect();
     Ok(CrdtBoot {
+        document_limits,
         state: CrdtState::new(
             auth,
             workspace,

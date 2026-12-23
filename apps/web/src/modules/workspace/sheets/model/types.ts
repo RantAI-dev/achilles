@@ -147,7 +147,9 @@ export type Refusal =
   | 'area'
   | 'sheet'
   | 'lastVisibleSheet'
-  | 'arrayFormula';
+  | 'arrayFormula'
+  /** The action would take, or write over, only a part of a merge. */
+  | 'mergeCut';
 
 export type ActionResult =
   | { done: true; sheet?: string }
@@ -160,7 +162,11 @@ export type ActionResult =
    */
   | { dropped: true; reason?: Refusal };
 
-/** Small actions are done when the call returns. Very large ones, and those behind them, promise. */
+/**
+ * Small actions are done when the call returns. Very large ones, and those behind them, promise. A
+ * call that may not edit, or whose arguments are refused, is answered at once, also behind another
+ * action. A refusal found only when its turn comes is what the promise gives.
+ */
 export type ActionReturn = ActionResult | Promise<ActionResult>;
 
 /** A part of a style to set; `null` or `false` removes it. */
@@ -210,6 +216,12 @@ export interface SheetModel {
   view(sheetId: string): SheetView;
   subscribe(run: (changes: RawChange[], origin: 'mine' | 'other') => void): () => void;
   readonly actions: SheetActions;
+  /**
+   * Actions called through the returned object are one step to undo and redo, also those that are
+   * split or wait their turn. A refusal is per action: what was written before it stays and is one
+   * step. When another action comes in between, the object's actions are two steps around it.
+   */
+  oneStep(): SheetActions;
   undo(): ActionReturn;
   redo(): ActionReturn;
   readonly canUndo: boolean;

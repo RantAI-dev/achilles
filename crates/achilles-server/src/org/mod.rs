@@ -46,6 +46,7 @@ use tokio::sync::Notify;
 
 use crate::auth::{AuthState, Session};
 use crate::body_limit::MAX_BODY_BYTES;
+use crate::office::OfficeImports;
 
 /// Everything the org endpoints need. The services in `achilles-contacts` are built per request
 /// from these shared handles.
@@ -75,6 +76,8 @@ pub struct OrgState {
     complete_tasks: crate::CompleteTasks,
     /// Post-commit live room notifier for document comment thread changes.
     thread_notifier: Arc<dyn ThreadChangeNotifier>,
+    /// The Office import service; `None` answers its routes with 503.
+    office_imports: Option<Arc<OfficeImports>>,
 }
 
 impl OrgState {
@@ -98,6 +101,7 @@ impl OrgState {
             thumbnail_tasks: crate::ThumbnailTasks::default(),
             complete_tasks: crate::CompleteTasks::default(),
             thread_notifier: Arc::new(NoopThreadChangeNotifier),
+            office_imports: None,
         }
     }
 
@@ -215,6 +219,17 @@ impl OrgState {
     pub fn with_thread_notifier(mut self, notifier: Arc<dyn ThreadChangeNotifier>) -> Self {
         self.thread_notifier = notifier;
         self
+    }
+
+    /// Attaches the Office import service the import routes use.
+    #[must_use]
+    pub fn with_office_imports(mut self, imports: Option<Arc<OfficeImports>>) -> Self {
+        self.office_imports = imports;
+        self
+    }
+
+    pub(crate) fn office_imports(&self) -> Option<Arc<OfficeImports>> {
+        self.office_imports.clone()
     }
 
     /// The shared outbox wake, for services built outside this module.

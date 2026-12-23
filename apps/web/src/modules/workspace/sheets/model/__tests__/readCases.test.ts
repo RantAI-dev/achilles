@@ -126,6 +126,30 @@ describe('what a view gives', () => {
     expect(view.usedArea()).toBeNull();
   });
 
+  test('a defined name of a sheet that is not in the workbook is not part of it (rule R2)', () => {
+    const doc = new Y.Doc();
+    const model = createSheetModel(doc, editable);
+    const told: string[] = [];
+    model.subscribe((changes) => told.push(...changes.map((change) => change.kind)));
+    const names = () => [...model.raw.names.keys()].sort();
+    model.actions.setCells('s1', [[1, 1, 1]]);
+    doc.getMap('names').set('everywhere', '=1');
+    doc.getMap('names').set('s1/here', '=2');
+    doc.getMap('names').set('s9/later', '=3');
+    expect(names()).toEqual(['everywhere', 's1/here']);
+
+    const added = (model.actions.addSheet('Two') as { sheet: string }).sheet;
+    doc.getMap('names').set(`${added}/own`, '=4');
+    expect(names()).toEqual(['everywhere', 's1/here', `${added}/own`].sort());
+    told.length = 0;
+    model.actions.deleteSheet(added);
+    expect([names(), told.includes('book')]).toEqual([['everywhere', 's1/here'], true]);
+    model.undo();
+    expect(names()).toEqual(['everywhere', 's1/here', `${added}/own`].sort());
+    doc.getMap('names').delete('everywhere');
+    expect(names()).toEqual(['s1/here', `${added}/own`].sort());
+  });
+
   test('a sheet that is not in the workbook has no view', () => {
     expect(() => open().view('nowhere')).toThrow();
   });

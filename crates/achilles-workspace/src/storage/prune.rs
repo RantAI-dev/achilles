@@ -18,10 +18,11 @@ pub struct PruneOutcome {
 }
 
 /// Deletes the org's reservations whose `expires_at` has passed, returning each blob and its size.
-/// A reservation whose multipart upload is still running stays, however old: the server may have
-/// been down. The blob's `blobs.status` and `expires_at` decide whether it is reclaimed: a blob with
-/// no refs row and no CRDT pin is reclaimed when it is `ready`, or when it is a single upload still
-/// `pending` past its own `expires_at` (one that never finished).
+/// A reservation stays, however old, while its multipart upload is still running (the server may
+/// have been down) or while a waiting or running import will read its blob. The blob's
+/// `blobs.status` and `expires_at` decide whether it is reclaimed: a blob with no refs row and no
+/// CRDT pin is reclaimed when it is `ready`, or when it is a single upload still `pending` past its
+/// own `expires_at` (one that never finished).
 const PRUNE_SQL: &str = "\
     WITH pruned AS ( \
         DELETE FROM workspace_upload_reservations v \
@@ -29,6 +30,8 @@ const PRUNE_SQL: &str = "\
           AND NOT EXISTS (SELECT 1 FROM blob_multipart_uploads u \
                           WHERE u.org_id = v.org_id AND u.blob_id = v.blob_id \
                             AND u.state IN ('open', 'completing', 'verifying')) \
+          AND NOT EXISTS (SELECT 1 FROM office_import_jobs j \
+                          WHERE j.org_id = v.org_id AND j.active_source_blob_id = v.blob_id) \
         RETURNING v.blob_id, v.size_bytes \
     ) \
     SELECT p.blob_id, p.size_bytes, COALESCE( \

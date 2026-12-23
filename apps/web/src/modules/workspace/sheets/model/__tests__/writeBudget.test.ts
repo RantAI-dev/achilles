@@ -26,6 +26,17 @@ describe('every update stays within rule W4', () => {
     withinW4(found);
   }, 60_000);
 
+  test('a cut and paste of 40,000 cells that formulas refer to', async () => {
+    const { doc, model } = open({}, seededDoc());
+    const view = model.view('s1');
+    await done(model.actions.setCells('s1', block(20_000, 20, (i) => i)));
+    await done(model.actions.setCells('s1', block(20_000, 20, (i) => `=\`r${Math.floor(i / 20) + 1},c${(i % 20) + 1}\``).map(([row, col, value]) => [row, col + 6, value] as const)));
+    const found = measure(doc);
+    await done(model.actions.moveCells('s1', { top: 1, left: 1, bottom: 1000, right: 6 }, 's1', 1, 21));
+    expect([view.cellAt(1, 1), view.cellAt(1, 21), view.cellAt(1, 7)]).toEqual([undefined, 0, '=`r1,c21`']);
+    withinW4(found);
+  }, 60_000);
+
   test('long texts are split by their bytes', async () => {
     const { doc, model } = open({}, seededDoc());
     const found = measure(doc);
@@ -92,6 +103,25 @@ describe('a key with more entries than a transaction may delete', () => {
     await done(model.actions.setCells('s1', [[1, 1, 'new']]));
     await done(model.undo());
     withinW4(found);
+  });
+
+  test('reads each of them a few times at most', async () => {
+    const texts = Array.from({ length: 390 }, (_, i) => `mark${i} ${'x'.repeat(2_000)}`);
+    const doc = repeated(texts);
+    const { model } = open({}, doc);
+    const { encode } = TextEncoder.prototype;
+    let reads = 0;
+    TextEncoder.prototype.encode = function (input) {
+      if (input?.startsWith('"mark')) reads += 1;
+      return encode.call(this, input);
+    };
+    try {
+      await done(model.actions.setCells('s1', [[1, 1, 'new']]));
+    } finally {
+      TextEncoder.prototype.encode = encode;
+    }
+    expect(model.view('s1').cellAt(1, 1)).toBe('new');
+    expect(reads).toBeLessThanOrEqual(2 * texts.length);
   });
 
   test('counts every entry it takes away towards the limit of cells', async () => {
