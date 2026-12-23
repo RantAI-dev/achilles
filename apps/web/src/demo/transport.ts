@@ -394,6 +394,7 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
     enabled: browserSessionEnabled,
     current: browserSessionEnabled ? { userId: DEFAULT_DEMO_USER.id, orgId: orgFixture.id } : null,
   };
+  if (browserSessionEnabled) store.docVersions.sockets.browserSession = browserSession;
 
   const env = { store, browserSession, capabilities };
   // Browser sessions fire reminders on the wall clock; the contract store is moved by its fixtures instead.
@@ -450,7 +451,7 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
         });
       }
 
-      return target.handler({
+      const res = await target.handler({
         store,
         browserSession,
         capabilities,
@@ -461,6 +462,8 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
         requestId,
         params: matched.params,
       });
+      if (method !== 'GET') store.docVersions.sockets.recheck(store);
+      return res;
     }
 
     const matched = matchRoute(pathname);
@@ -492,7 +495,7 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
       if (rejected) return rejected;
     }
 
-    return target.handler({
+    const res = await target.handler({
       store,
       browserSession,
       capabilities,
@@ -503,6 +506,8 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
       requestId,
       params: matched.params,
     });
+    if (method !== 'GET') store.docVersions.sockets.recheck(store);
+    return res;
   };
 
   demoFetch.reset = () => {
