@@ -17,6 +17,11 @@ export function Notices({ controller }: { controller: Controller }) {
               </Button>
             </>
           )}
+          {controller.offersUndo(notice) && (
+            <Button variant="outline" size="sm" disabled={controller.editing.edit !== null} onClick={() => controller.undoPart(notice.id)}>
+              Undo
+            </Button>
+          )}
           <Button variant="ghost" size="sm" onClick={() => controller.dismiss(notice.id)}>
             Dismiss
           </Button>
