@@ -330,6 +330,49 @@ async fn the_org_storage_row_is_free_while_the_hold_is_asked_under_the_file_lock
     db.finish().await;
 }
 
+/// A version that was pinned after the pass listed it leaves nothing to delete, so the pass has no
+/// number to change and may not queue behind the organization's uploads.
+#[tokio::test]
+async fn the_org_storage_row_stays_free_when_nothing_is_left_to_delete() {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    let (org, asset) = one_to_go(pool).await;
+    let mut pinning = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM workspace_assets WHERE id = $1 FOR UPDATE")
+        .bind(asset)
+        .execute(&mut *pinning)
+        .await
+        .unwrap();
+    let mut uploading = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM workspace_org_storage WHERE org_id = $1 FOR UPDATE")
+        .bind(org)
+        .execute(&mut *uploading)
+        .await
+        .unwrap();
+    let passing = passing(pool, NoopLegalHoldGuard);
+    wait_for_the_pass(&mut pinning, &passing).await;
+
+    sqlx::query(
+        "UPDATE workspace_file_versions SET is_pinned = true \
+         WHERE asset_id = $1 AND version_number = 1",
+    )
+    .bind(asset)
+    .execute(&mut *pinning)
+    .await
+    .unwrap();
+    pinning.commit().await.unwrap();
+
+    // The storage row stays held, so a pass that asks for it does not end here.
+    let done = tokio::time::timeout(Duration::from_secs(10), passing)
+        .await
+        .expect("the pass waits for the storage row")
+        .unwrap();
+    assert_eq!((done.deleted, done.held, done.failed), (0, 0, 0));
+    assert_eq!(numbers(pool, asset).await, [1, 2]);
+    uploading.rollback().await.unwrap();
+    db.finish().await;
+}
+
 /// The upload service, with the storage ledger behind it. A cancel of a finished upload never
 /// calls the store, so there is none at the address.
 fn uploads(pool: &PgPool) -> BlobService {
