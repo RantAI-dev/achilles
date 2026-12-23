@@ -388,7 +388,14 @@ async fn run_list_objects_shallow(
     relation: &Relation,
     object_type: &ObjectType,
 ) -> Result<Vec<Uuid>, PermError> {
-    match policy::read_path(subject, object_type) {
+    // Chat members hold direct tuples only (docs/chat.md). The walk would also expand every chat
+    // and Space the person reaches into its assets, on each asset read, only to drop them.
+    let chat = object_type.as_str() == "conversation" && !policy::is_inherited(relation);
+    let path = match policy::read_path(subject, object_type) {
+        ReadPath::Recursive if chat => ReadPath::DirectAndParent,
+        path => path,
+    };
+    match path {
         ReadPath::Deny => Ok(Vec::new()),
         ReadPath::DirectAndParent => {
             if !policy::is_inherited(relation) {
