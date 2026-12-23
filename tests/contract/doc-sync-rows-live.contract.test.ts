@@ -157,7 +157,7 @@ forEveryDoor(({ door: open, target, unless }) => {
     const peer = await joinAs(door, doc, "editor");
     const first = await write(writer, "Quarterly review");
     writer.socket.update(writer.generation, first.update);
-    expect(decodeAck((await writer.socket.next(TAG.ACK)).body).seq).toBeGreaterThanOrEqual(first.seq);
+    expect(decodeAck((await writer.socket.next(TAG.ACK)).body).seq).toBe(first.seq);
     const second = await write(writer, "Bring the numbers");
     expect((await updateOn(peer)).update).toEqual(first.update);
     expect((await updateOn(peer)).update).toEqual(second.update);

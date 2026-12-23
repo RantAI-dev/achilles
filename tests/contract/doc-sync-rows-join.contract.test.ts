@@ -207,6 +207,10 @@ forEveryDoor(({ door: open, target, unless }) => {
     socket.hello((await door.state(doc)).generation, Y.encodeStateVector(new Y.Doc()));
     await refused(socket, 4429, "rate_limited");
     expect(tags(socket)).toEqual([TAG.ERROR]);
+    // A HELLO that does not decode gets its own answer, so the limit is looked up only once HELLO is read.
+    const broken = await authed(door, clumsy, doc);
+    broken.send(Uint8Array.of(TAG.HELLO));
+    await refused(broken, 4400, "invalid_request");
   });
 
   test("a person who is rate limited on a document is refused as that also for another generation", async () => {

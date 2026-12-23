@@ -5,7 +5,7 @@
 import { afterEach, describe, expect } from "bun:test";
 
 import * as Y from "../../apps/web/node_modules/yjs";
-import { FakeRoom, type RoomConnection } from "../../apps/web/src/lib/docSync/__tests__/support/fakeRoom.ts";
+import { FakeRoom, nameOf, type RoomConnection } from "../../apps/web/src/lib/docSync/__tests__/support/fakeRoom.ts";
 import {
   appendParagraph,
   CRDT,
@@ -94,6 +94,8 @@ export const FAKE_LEAVES_OUT = {
     "the fake binds no client id to its first writer; the server does (doc-sync-rows-live, 'a client id belongs to " +
     "the person who first wrote with it')",
   presenceThrottle: "the fake passes every presence on at once; the server sends at most one change per 100 ms",
+  revalidation: "the fake never looks at a role again by itself; the server does so for every open socket once a minute",
+  timeouts: "the fake waits for the sign-in and for HELLO without an end; the server closes 4408",
   operationalLimits: "the fake has no rate budget, idle time, room or memory cap, or document size limit",
 } as const;
 
@@ -322,13 +324,13 @@ export function fakeDoor(rooms: Map<string, FakeRoom> = new Map()): SyncDoor {
   };
   const door: SyncDoor = {
     kind: "fake",
-    doc: async () => newDoc({ userId: "ada", name: "ada" }),
+    doc: async () => newDoc({ userId: "ada", name: nameOf("ada") }),
     another: async (doc) => newDoc(doc.owner),
     async member(doc, role) {
       people += 1;
       const userId = `${NAMES[people % NAMES.length]}-${people}`;
       roomOf(doc).setRole(userId, role, { close: false });
-      return { userId, name: userId };
+      return { userId, name: nameOf(userId) };
     },
     ticket: async (who, doc) => roomOf(doc).issueTicket(who.userId),
     async open(doc) {
