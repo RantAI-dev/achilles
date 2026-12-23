@@ -339,6 +339,7 @@ dependencies = [
  "achilles-notify",
  "achilles-perm",
  "achilles-realtime",
+ "achilles-sheets",
  "achilles-workspace",
  "axum",
  "base64ct",
