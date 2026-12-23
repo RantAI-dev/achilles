@@ -25,7 +25,7 @@ async function codeOf(res: Response): Promise<[number, string]> {
 }
 
 describe('which kinds have a document', () => {
-  test.each(['doc', 'sheet'])('a %s has one', async (kind) => {
+  test.each(['doc', 'sheet', 'slide'])('a %s has one', async (kind) => {
     expect(hasDocument(kind)).toBe(true);
     expect(typeof (await documentRulesOf(kind)).open).toBe('function');
   });
@@ -40,13 +40,13 @@ describe('which kinds have a document', () => {
   });
 
   test('the other kinds, and a name no kind has, have none', async () => {
-    for (const kind of ['file', 'slide', 'form', 'base', 'toString', '']) {
+    for (const kind of ['file', 'form', 'base', 'toString', '']) {
       expect([kind, hasDocument(kind)]).toEqual([kind, false]);
       await expect(documentRulesOf(kind)).rejects.toThrow();
     }
   });
 
-  test.each(['slide', 'form', 'base'])('a %s has no ticket, state, version or role', async (kind) => {
+  test.each(['form', 'base'])('a %s has no ticket, state, version or role', async (kind) => {
     const app = demo();
     const id = await made(app, kind);
     for (const answer of [
