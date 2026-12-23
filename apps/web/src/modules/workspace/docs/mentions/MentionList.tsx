@@ -1,16 +1,11 @@
 // The list of people under an `@`. The focus stays where the person types.
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import type { MentionCandidateResponse } from '../../../../api/clients/docComments';
 import { cn } from '../../../../lib/cn';
+import { optionId, useShowOption } from '../suggest/listHooks';
+import { listKey, type KeyPress } from '../suggest/listKey';
 
-/** Which row is marked; a new query starts from the first. */
-export function useMarked(query: string | null, count: number) {
-  const [marked, setMarked] = useState(0);
-  useEffect(() => setMarked(0), [query]);
-  return { marked: Math.min(marked, Math.max(0, count - 1)), setMarked };
-}
-
-interface ListKeys {
+interface PeopleKeys {
   people: readonly MentionCandidateResponse[];
   marked: number;
   setMarked: (next: number) => void;
@@ -19,24 +14,9 @@ interface ListKeys {
 }
 
 /** True when the list used the key. */
-export function listKey(event: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey'>, keys: ListKeys) {
-  const { people, marked, setMarked, take, close } = keys;
-  if (event.ctrlKey || event.metaKey || event.altKey) return false;
-  if (event.key === 'Escape') {
-    close();
-    return true;
-  }
-  if (people.length === 0 || event.shiftKey) return false;
-  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-    setMarked((marked + (event.key === 'ArrowDown' ? 1 : people.length - 1)) % people.length);
-    return true;
-  }
-  if (event.key !== 'Enter' && event.key !== 'Tab') return false;
-  take(people[marked]);
-  return true;
+export function peopleKey(event: KeyPress, { people, take, ...keys }: PeopleKeys) {
+  return listKey(event, { ...keys, count: people.length, take: (index) => take(people[index]) });
 }
-
-export const optionId = (listId: string, index: number) => `${listId}-${index}`;
 
 interface MentionListProps {
   id: string;
@@ -52,9 +32,8 @@ interface MentionListProps {
 
 export const MentionList: React.FC<MentionListProps> = (props) => {
   const { id, people, loading, marked, onMark, onTake, className, style, ref } = props;
-  useEffect(() => {
-    document.getElementById(optionId(id, marked))?.scrollIntoView?.({ block: 'nearest' });
-  }, [id, marked]);
+  // In a comment the list is placed by its styles; over the text by `style.top`, once measured.
+  useShowOption(id, marked, !style || style.top !== undefined);
   return (
     <div
       ref={ref}
