@@ -36,6 +36,14 @@ mod complete_work;
 mod download;
 #[path = "service/exports.rs"]
 mod exports;
+#[path = "service/multipart_end.rs"]
+mod multipart_end;
+#[path = "service/multipart_expiry.rs"]
+mod multipart_expiry;
+#[path = "service/multipart_start.rs"]
+mod multipart_start;
+#[path = "service/multipart_upload.rs"]
+mod multipart_upload;
 #[path = "service/quota_create.rs"]
 mod quota_create;
 #[path = "service/raster.rs"]
@@ -51,6 +59,9 @@ use stored_row::{StoredBlob, row_to_stored, row_to_stored_and_now};
 
 pub use download::DownloadOptions;
 pub use exports::{EXPORT_DOWNLOAD_TTL, ExportObject, export_key};
+pub use multipart_expiry::{MultipartExpiryReport, run_multipart_expiry_once};
+pub use multipart_start::NewMultipartUpload;
+pub use multipart_upload::{MultipartState, MultipartUpload, PartUrl, PartUrls, UploadedPart};
 pub use raster::{RasterImage, is_raster_type};
 pub(crate) use server_object::egress_key_lock_name;
 pub use server_object::{
@@ -329,11 +340,6 @@ impl BlobService {
         reserve_quota: bool,
     ) -> Result<CreatedBlob, BlobError> {
         let validated = validation::validate_new_blob(input, self.config.max_size_bytes)?;
-        let org = caller.org()?;
-        let subject = caller.subject()?;
-        let actor = caller.actor()?;
-        let audit_ctx = caller.audit_context()?;
-
         let blob_id = Uuid::now_v7();
         let upload_ttl_secs = i64::try_from(self.config.upload_ttl.as_secs())
             .map_err(|_| BlobError::Internal("upload ttl overflow".to_owned()))?;
@@ -376,39 +382,13 @@ impl BlobService {
                 .await?;
         }
 
-        let blob_ref = blob_object_ref(blob_id)?;
-        let owner_rel = Relation::new("owner").map_err(BlobError::from)?;
-        let viewer_rel = Relation::new("viewer").map_err(BlobError::from)?;
-        let tuples = [
-            Tuple {
-                object: blob_ref.clone(),
-                relation: owner_rel,
-                subject: TupleSubject::Subject(subject),
-            },
-            Tuple {
-                object: blob_ref,
-                relation: viewer_rel,
-                subject: TupleSubject::Subject(subject),
-            },
-        ];
-        PgTupleWriter::write(&mut tx, org, &audit_ctx, &tuples).await?;
-
-        achilles_audit::record(
+        self.record_new_blob(
             &mut tx,
-            &AuditEvent {
-                org_id: Some(caller.org_id),
-                actor,
-                request_id: caller.request_id.clone(),
-                action: "blob.created".to_owned(),
-                object_type: Some("blob".to_owned()),
-                object_id: Some(blob_id),
-                outcome: Outcome::Succeeded,
-                metadata: json!({
-                    "filename": validated.filename,
-                    "contentType": validated.content_type,
-                    "sizeBytes": validated.size_bytes,
-                }),
-            },
+            caller,
+            blob_id,
+            &validated.filename,
+            &validated.content_type,
+            validated.size_bytes,
         )
         .await?;
 
