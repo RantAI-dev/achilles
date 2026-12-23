@@ -175,6 +175,35 @@ describe('a limit of the document', () => {
   });
 });
 
+test('the rows and columns of a table inside a table are counted', async () => {
+  const { editor } = await watched([p('a')]);
+  const table = (rows: number, cols: number, inner: ReturnType<typeof p>) =>
+    block('table', Array.from({ length: rows }, () =>
+      block('tableRow', Array.from({ length: cols }, () => block('tableCell', [inner]))),
+    ));
+  const doc = (content: ReturnType<typeof p>) => editor.schema.nodeFromJSON({ type: 'doc', content: [content] });
+  const nested = doc(table(1, 1, table(3, 2, p('c'))));
+  expect(breaksLimit(doc(p('a')), nested, { ...LIMITS, maxTableRows: 2 })).toBe(true);
+  expect(breaksLimit(doc(p('a')), nested, { ...LIMITS, maxTableCols: 1 })).toBe(true);
+});
+
+test('a mark set on or taken off much text is made, and counted no lower than its update', async () => {
+  const w = await watched(longParagraphs(9));
+  const short: string[] = [];
+  w.editor.on('transaction', ({ transaction }) => {
+    const sent = w.sizes.splice(0).reduce((sum, size) => sum + size, 0);
+    if (!transaction.docChanged) return;
+    const counted = writtenBytes(transaction.before, w.editor.state.doc);
+    if (sent > counted) short.push(`${sent} > ${counted}`);
+  });
+  for (const press of ['toggleBold', 'toggleItalic', 'toggleBold', 'toggleItalic'] as const) {
+    w.editor.commands.selectAll();
+    w.editor.commands[press]();
+  }
+  expect(w.refused).toBe(0);
+  expect(short).toEqual([]);
+});
+
 test('the check of a key press in 10,000 paragraphs takes under 5 ms', async () => {
   const { editor } = await watched(Array.from({ length: 10_000 }, (_, at) => p(`paragraph ${at}`)));
   const times: number[] = [];

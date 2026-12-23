@@ -1,6 +1,6 @@
 // What the binding writes for a change from one document to another, as JSON. It keeps equal blocks,
 // goes into a changed block of the same type and writes any other block whole, so this does the same.
-import type { Fragment, Node } from '@tiptap/pm/model';
+import { Mark, type Fragment, type Node } from '@tiptap/pm/model';
 
 /**
  * The largest update this editor makes. The server takes frames of 1 MiB by default
@@ -16,6 +16,33 @@ const encoder = new TextEncoder();
 export const bytesOf = (value: unknown): number => encoder.encode(JSON.stringify(value)).length;
 
 const onlyText = (node: Node): boolean => node.content.content.every((child) => child.isText);
+
+/** The most an item that starts or ends a mark takes besides the mark itself. */
+const FORMAT_BYTES = 24;
+
+/** Each character, or what stands for another inline node: all a block writes besides its marks. */
+const letters = (node: Node): string => node.textBetween(0, node.content.size, '', '\uffff');
+
+/** Whether the two blocks differ in their marks alone. */
+const marksOnly = (before: Node, after: Node): boolean =>
+  before.content.size === after.content.size &&
+  letters(before) === letters(after) &&
+  after.content.content.every((child) => child.isText || before.content.content.some((old) => old.eq(child)));
+
+/** What the binding writes for marks: the start and the end of each, for every run that changes. */
+function markParts(before: Node, after: Node, into: unknown[]): void {
+  after.forEach((child, from) => {
+    if (!child.isText) return;
+    const was: Node['marks'][] = [];
+    before.nodesBetween(from, from + child.nodeSize, (old) => void was.push(old.marks));
+    if (was.every((marks) => Mark.sameSet(marks, child.marks))) return;
+    for (const mark of new Set([...was.flat(), ...child.marks])) {
+      if (mark.isInSet(child.marks) && was.every((marks) => mark.isInSet(marks))) continue;
+      // Padded to what the two items take besides it.
+      into.push(mark.toJSON(), ' '.repeat(2 * FORMAT_BYTES));
+    }
+  });
+}
 
 /** The range of `to` that differs from `from`; both are inline content. */
 function differing(from: Fragment, to: Fragment): [number, number] | null {
@@ -36,10 +63,11 @@ export function writtenParts(before: Node, after: Node, into: unknown[] = []): u
     return into;
   }
   if (after.isTextblock) {
+    if (!before.sameMarkup(after)) into.push(after.attrs);
+    if (marksOnly(before, after)) markParts(before, after, into);
     // Another inline node splits the shared text, and what follows it is written anew.
-    if (!onlyText(before) || !onlyText(after)) into.push(after.toJSON());
+    else if (!onlyText(before) || !onlyText(after)) into.push(after.toJSON());
     else {
-      if (!before.sameMarkup(after)) into.push(after.attrs);
       const range = differing(before.content, after.content);
       if (range) into.push(after.content.cut(...range).toJSON());
     }
