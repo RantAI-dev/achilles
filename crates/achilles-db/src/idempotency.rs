@@ -17,6 +17,8 @@ pub const SCOPE_DOC_COMMENT_THREAD_CREATE: &str = "doc_comment_thread_create";
 pub const SCOPE_DOC_COMMENT_CREATE: &str = "doc_comment_create";
 /// Scope of doc body mention notifications.
 pub const SCOPE_DOC_MENTION_NOTIFY: &str = "doc_mention_notify";
+/// Scope of Docs created from a chat.
+pub const SCOPE_CHAT_DOC_CREATE: &str = "chat_doc_create";
 
 /// The outcome of claiming one idempotency key for one resource.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
