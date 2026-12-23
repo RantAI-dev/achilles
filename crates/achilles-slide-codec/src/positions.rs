@@ -13,7 +13,7 @@ const CAP: i64 = 1 << 40;
 /// `n` positions, in order, between `before` and `after`; an end that is `None` is open. `random`
 /// is the caller's random number.
 ///
-/// Gives nothing when no position of 256 characters is left between the two (equal neighbours have
+/// No new thing is an empty list, whatever the neighbours are. Otherwise it gives nothing when no position of 256 characters is left between the two (equal neighbours have
 /// none), when a neighbour is not a position, and when `n` is more than any list can hold.
 #[must_use]
 pub fn between(
@@ -22,13 +22,13 @@ pub fn between(
     n: usize,
     random: u64,
 ) -> Option<Vec<String>> {
+    if n == 0 {
+        return Some(Vec::new());
+    }
     let valid = |end: Option<&str>| end.is_none_or(is_position);
     let ordered = before.zip(after).is_none_or(|(low, high)| low < high);
     if n > MAX_ELEMENTS || !valid(before) || !valid(after) || !ordered {
         return None;
-    }
-    if n == 0 {
-        return Some(Vec::new());
     }
     // One new thing takes a slot. Several share the part of the gap after one slot, at as many more
     // digits as it takes to tell them apart.

@@ -2,7 +2,7 @@
 //! and only goes into the keys and items it knows, so it never walks further than the schema is
 //! deep, and it counts a list or a map before it copies anything out of it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Why a value breaks its rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -27,6 +27,11 @@ pub enum Shape<'a> {
 }
 
 /// A plain value, wherever it is stored.
+///
+/// An implementation owes three things. The number in `Shape::List` and `Shape::Map` is how many
+/// items or entries the iterator gives. A key it gives lives as long as the value, `'a`. A key that
+/// is stored twice is given twice, not merged, so that a rule can refuse it. A rule refuses a count
+/// that does not hold.
 pub trait Plain<'a>: Copy {
     fn shape(self) -> Shape<'a>;
     /// The items of a list, and nothing for another shape.
@@ -145,28 +150,45 @@ pub(crate) fn units(text: &str, max: usize) -> Result<(), RuleError> {
     Ok(())
 }
 
+/// What `found` gives, when it is `len` of them. It reads no further than one past.
+fn exactly<T>(found: impl Iterator<Item = T>, len: usize) -> Result<Vec<T>, RuleError> {
+    let found: Vec<T> = found.take(len.saturating_add(1)).collect();
+    require(found.len() == len)?;
+    Ok(found)
+}
+
 /// The items of a list of `min` to `max` of them, counted before one is read.
 pub(crate) fn list<'a, V: Plain<'a>>(
     value: V,
     min: usize,
     max: usize,
-) -> Result<impl Iterator<Item = V>, RuleError> {
+) -> Result<Vec<V>, RuleError> {
     let Shape::List(len) = value.shape() else {
         return Err(RuleError::Invalid);
     };
     require((min..=max).contains(&len))?;
-    Ok(value.items().take(len))
+    exactly(value.items(), len)
+}
+
+/// The entries of a map of at most `max` keys, none of them twice.
+pub(crate) fn entries<'a, V: Plain<'a>>(
+    value: V,
+    max: usize,
+) -> Result<Vec<(&'a str, V)>, RuleError> {
+    let Shape::Map(len) = value.shape() else {
+        return Err(RuleError::Invalid);
+    };
+    require(len <= max)?;
+    let found = exactly(value.entries(), len)?;
+    let mut keys = BTreeSet::new();
+    require(found.iter().all(|(key, _)| keys.insert(*key)))?;
+    Ok(found)
 }
 
 /// The items of a list of exactly `N`.
 pub(crate) fn tuple<'a, V: Plain<'a>, const N: usize>(value: V) -> Result<[V; N], RuleError> {
-    let mut items = list(value, N, N)?;
-    let found: [Option<V>; N] = std::array::from_fn(|_| items.next());
-    let Some(Some(first)) = found.first().copied() else {
-        return Err(RuleError::Invalid);
-    };
-    require(found.iter().all(Option::is_some))?;
-    Ok(found.map(|item| item.unwrap_or(first)))
+    let items = list(value, N, N)?;
+    items.try_into().map_err(|_| RuleError::Invalid)
 }
 
 /// Four numbers from `min` to `max`, and `min_last` for the last two.
@@ -190,16 +212,11 @@ pub(crate) fn fields<'a, V: Plain<'a>, const N: usize>(
     value: V,
     keys: [&str; N],
 ) -> Result<[Option<V>; N], RuleError> {
-    let Shape::Map(len) = value.shape() else {
-        return Err(RuleError::Invalid);
-    };
-    require(len <= N)?;
     let mut found = [None; N];
-    for (key, item) in value.entries().take(len) {
+    for (key, item) in entries(value, N)? {
         let slot = keys.iter().position(|known| *known == key);
         let slot = slot.and_then(|index| found.get_mut(index));
-        let slot = slot.ok_or(RuleError::Invalid)?;
-        require(slot.replace(item).is_none())?;
+        *slot.ok_or(RuleError::Invalid)? = Some(item);
     }
     Ok(found)
 }

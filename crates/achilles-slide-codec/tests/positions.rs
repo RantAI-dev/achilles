@@ -203,7 +203,6 @@ fn two_batches_in_one_gap_seldom_interleave() {
 #[test]
 fn equal_neighbours_and_a_full_gap_give_nothing() {
     assert_eq!(between(Some("V"), Some("V"), 1, 1), None);
-    assert_eq!(between(Some("V"), Some("V"), 0, 1), None);
     assert_eq!(between(Some("W"), Some("V"), 1, 1), None);
     let low = format!("{}1", "V".repeat(255));
     let high = format!("{}2", "V".repeat(255));
@@ -235,6 +234,19 @@ fn a_tight_gap_still_gives_what_is_left() {
 #[test]
 fn a_batch_of_none_is_empty_and_a_batch_past_every_list_is_nothing() {
     assert_eq!(between(None, None, 0, 1), Some(Vec::new()));
+    // Nothing asked for needs no room, so the neighbours are not looked at.
+    for (before, after) in [
+        (Some("V"), Some("V")),
+        (Some("W"), Some("V")),
+        (Some("a0"), None),
+        (None, Some("")),
+    ] {
+        assert_eq!(
+            between(before, after, 0, 1),
+            Some(Vec::new()),
+            "{before:?} {after:?}"
+        );
+    }
     many(None, None, 20_000, 1);
     assert_eq!(between(None, None, 20_001, 1), None);
     assert_eq!(between(None, None, usize::MAX, 1), None);

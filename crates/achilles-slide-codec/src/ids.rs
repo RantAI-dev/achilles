@@ -25,6 +25,10 @@ pub fn id<'a>(value: impl Plain<'a>) -> Result<&'a str, RuleError> {
 /// The row id, column id and nonce of a `rowId:colId:nonce` key.
 #[must_use]
 pub fn split_cell_key(key: &str) -> Option<(&str, &str, &str)> {
+    // Three ids and two colons: nothing longer is searched.
+    if key.len() > 3 * MAX_ID_LEN + 2 {
+        return None;
+    }
     let (row, rest) = key.split_once(':')?;
     let (col, nonce) = rest.split_once(':')?;
     (is_id(row) && is_id(col) && is_id(nonce)).then_some((row, col, nonce))
@@ -61,10 +65,12 @@ pub fn name<'a>(value: impl Plain<'a>) -> Result<&'a str, RuleError> {
     printable(value, MAX_NAME_UTF16)
 }
 
-/// The alternative text of an element, which may have more than one line.
+/// The alternative text of an element, which may have more than one line: the line feed is the one
+/// control character it takes.
 pub fn alt<'a>(value: impl Plain<'a>) -> Result<&'a str, RuleError> {
     let text = text(value)?;
     units(text, MAX_ALT_UTF16)?;
+    require(!text.contains(|c: char| c.is_control() && c != '\n'))?;
     Ok(text)
 }
 
