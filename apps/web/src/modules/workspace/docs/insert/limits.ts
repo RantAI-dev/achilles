@@ -1,5 +1,6 @@
 // The limits of crates/achilles-doc-codec/doc-schema.v1.json, counted as the server's codec counts
-// them. The test compares these numbers with the file.
+// them. Written by hand, because scripts/check.sh does not let a web test read that file; the tests
+// hold each result against the server's codec (validateDoc) instead.
 import type { Node } from '@tiptap/pm/model';
 import { TableMap } from '@tiptap/pm/tables';
 
