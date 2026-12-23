@@ -263,3 +263,17 @@ with client id 2.
 - **Limits.** More than 200,000 rows, 16,384 columns or 250,000 filled cells, a text of more than
   32,767 UTF-16 code units, or a document of more than 16,777,216 bytes fails the job with
   `payload_too_large`.
+
+An import of the format `xlsx` (at most 50 MiB) keeps each sheet with its cells, formulas, number
+formats and styles, row and column sizes, hidden rows, columns and sheets, merges, frozen panes, tab
+colour and defined names. What a document does not hold is left out and counted in the job's
+`dropped`. A sheet ends at its last content or merge, never at a format.
+
+- **Refused.** A file with macros, an encrypted one, the old binary format and another Office file
+  under the name of a workbook fail with `unsupported_media_type`. A damaged one, one with NUL in a
+  cell or with XML the guard refuses fails with `invalid_request`.
+- **Values.** A formula is read, not calculated. One a document cannot hold becomes its cached
+  value. A value that is none of its cell's type, such as a number too large for a double, is text.
+- **Names.** A sheet name a document refuses is changed and kept unique.
+- **Limits.** As for `csv`, and at most 2,000 entries in the file, 200 MiB decompressed and 100
+  times the file's size.

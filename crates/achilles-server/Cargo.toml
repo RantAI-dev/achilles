@@ -61,6 +61,7 @@ hmac.workspace = true
 http-body-util.workspace = true
 pulldown-cmark.workspace = true
 tower.workspace = true
+zip.workspace = true
 
 [[test]]
 name = "postgres"

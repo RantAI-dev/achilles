@@ -367,6 +367,7 @@ dependencies = [
  "utoipa",
  "uuid",
  "yrs",
+ "zip 2.6.1",
 ]
 
 [[package]]
