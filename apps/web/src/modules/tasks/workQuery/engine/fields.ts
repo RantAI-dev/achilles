@@ -5,7 +5,7 @@ function normalizeKey(raw: string): string {
   return raw.trim().toLowerCase().replace(/[\s_-]+/g, '');
 }
 
-const ALIASES: Record<string, Field> = {};
+const ALIASES: Record<string, Field> = Object.create(null);
 for (const key of Object.keys(FIELD_TITLES)) {
   ALIASES[normalizeKey(key)] = key as Field;
 }

@@ -14,10 +14,10 @@ import { isBooleanLiteral, toFiniteNumber } from './values';
 
 const MAX_QUERY_LENGTH = 8192;
 const MAX_TOKENS = 2048;
-const MAX_DEPTH = 64;
-const MAX_NODES = 500;
+const MAX_DEPTH = 12;
+const MAX_NODES = 200;
 const MAX_LIST_VALUES = 200;
-const MAX_ORDER_KEYS = 20;
+const MAX_ORDER_KEYS = 3;
 const MAX_VALUE_LENGTH = 512;
 const NUMBER_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const BINARY_OPERATORS = new Set(['=', '!=', '~', '!~', '<', '>', '<=', '>=']);
@@ -283,7 +283,8 @@ class Parser {
           this.next();
         }
       }
-      order.push({ field: field as Field, direction });
+      if (order.some(entry => entry.field === field)) this.fail('Choose each sort field only once', fieldTok.pos);
+      order.push({ field, direction });
       if (order.length > MAX_ORDER_KEYS) {
         this.fail(`Too many ORDER BY keys (maximum ${MAX_ORDER_KEYS})`, fieldTok.pos);
       }

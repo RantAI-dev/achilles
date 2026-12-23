@@ -78,7 +78,7 @@ export const ItemsGroupedResults: React.FC<ItemsGroupedResultsProps> = ({
         </Button>
       </div>
     ) : null}
-    <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pb-4">
+    <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pb-24 md:pb-4">
       <GroupedResults rows={[...rows]} groups={[...groups]} context={context}>
         {(groupRows, label) => {
           const groupItems = rowsToItems(groupRows, itemById);
