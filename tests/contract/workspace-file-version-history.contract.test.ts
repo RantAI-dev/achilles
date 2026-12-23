@@ -12,13 +12,16 @@ import {
   getAsset,
   imageFile,
   openedLink,
+  postVersion,
   putVersionThumbnail,
+  startVersionUpload,
   stateOf,
   textFile,
   TIMESTAMP,
   uploadVersion,
   VERSION_KEYS,
   versionsPath,
+  versionUploadBody,
   type FileVersion,
 } from "./workspace-file-versions-fixtures.ts";
 import { trashAsset } from "./workspace-fixtures.ts";
@@ -28,6 +31,7 @@ import {
   createAssetAs,
   currentVersionOf,
   editSpace,
+  SPACES_PATH,
   freshOrg,
   grantGuestSpaceRelation,
   jpegBytes,
@@ -593,5 +597,34 @@ describeContract("drive.versions", (target) => {
     const purged = await api(target(), "DELETE", `${ASSETS_PATH}/${asset.id}`, { cookie: org.owner.cookie });
     expect(purged.status).toBe(204);
     for (const send of threeRoutes(org.owner, asset.id, second, third)) await expectErrorEnvelope(await send(), "not_found");
+  });
+
+  test("refusals: the owner of a file in a Space that became view-only is 403 on all six version routes", async () => {
+    const org = await freshOrg(target());
+    const space = await editSpace(target(), org.owner);
+    const asset = await attachedFile(target(), org.member, { ...PLAN_V1, spaceId: space.id });
+    const first = currentVersionOf(asset).id;
+    const second = (await uploadVersion(target(), org.member, asset.id, PLAN_V2)).version.id;
+    const res = await api(target(), "PATCH", `${SPACES_PATH}/${space.id}`, { cookie: org.owner.cookie, body: { defaultAccess: "view" } });
+    await json(res, 200);
+    const read = await api(target(), "GET", `${ASSETS_PATH}/${asset.id}`, { cookie: org.member.cookie });
+    const { access } = await json<{ access: { role: string; canRename: boolean } }>(read, 200);
+    expect(access).toMatchObject({ role: "owner", canRename: false });
+    const before = await stateOf(target(), org.orgId, asset.id);
+
+    const sixRoutes = (caller: Person) => [
+      ...threeRoutes(caller, asset.id, first, second),
+      () => startVersionUpload(target(), caller, asset.id, versionUploadBody(PLAN_V2)),
+      () => postVersion(target(), caller, asset.id, { blobId: crypto.randomUUID() }),
+      () => api(target(), "PATCH", `${versionsPath(asset.id)}/${first}`, { cookie: caller.cookie, body: { isPinned: true } }),
+    ];
+    // The route answers for an editor of the Space.
+    expect((await listRaw(org.owner, asset.id)).status).toBe(200);
+    for (const send of sixRoutes(org.member)) await expectErrorEnvelope(await send(), "permission_denied");
+    const outsider = await person(target(), "owner");
+    for (const caller of [org.guest, outsider]) {
+      for (const send of sixRoutes(caller)) await expectErrorEnvelope(await send(), "not_found");
+    }
+    expect(await stateOf(target(), org.orgId, asset.id)).toEqual(before);
   });
 });
