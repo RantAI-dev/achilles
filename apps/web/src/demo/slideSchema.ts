@@ -10,6 +10,12 @@ import { id, oneOf, position } from '../modules/workspace/slides/model/values';
 export type Type = Y.AbstractType<unknown>;
 export type PageType = 'slide' | 'layout' | 'master';
 
+/** Whether a buffer or a BigInt is anywhere in a value, which the server refuses wherever it lands. */
+export function hasBinary(held: unknown): boolean {
+  if (typeof held === 'bigint' || held instanceof Uint8Array) return true;
+  return held !== null && typeof held === 'object' && Object.values(held).some(hasBinary);
+}
+
 /** Plain data with nothing the server cannot store. A reader may skip a part that is `undefined`. */
 export function plain(held: unknown): boolean {
   if (held === undefined || typeof held === 'bigint' || held instanceof Uint8Array) return false;

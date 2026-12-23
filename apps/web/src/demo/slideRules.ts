@@ -17,7 +17,7 @@ import { id } from '../modules/workspace/slides/model/values';
 import { createServerDoc, type DocumentCheck, type DocumentRules, type RulesContext } from './documentRules';
 import { grewPast } from './sheetCounts';
 import { Counts, type Touched } from './slideCounts';
-import { ATTRIBUTE, isRemovable, isThing, type KeySpec, MARK, plain, requiredKeys, rootsOf, Schema, thingKey, type Type } from './slideSchema';
+import { ATTRIBUTE, hasBinary, isRemovable, isThing, type KeySpec, MARK, plain, requiredKeys, rootsOf, Schema, thingKey, type Type } from './slideSchema';
 
 const MAX_BLOCKS = 300_000;
 
@@ -103,7 +103,7 @@ class Judge {
   takes(block: Block): boolean {
     const { held, content } = block;
     // Also where nothing reads them.
-    if (content instanceof Y.ContentAny && content.arr.some((item) => typeof item === 'bigint' || item instanceof Uint8Array)) return false;
+    if (content instanceof Y.ContentAny && content.arr.some(hasBinary)) return false;
     const parent = held instanceof Y.GC ? null : (held.parent as Type);
     if (!parent || parent._item?.deleted) return collected(content);
     const item = held as Y.Item;
@@ -252,7 +252,7 @@ const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.e
 const blocksOf = (doc: Y.Doc) => [...doc.store.clients.values()].reduce((sum, structs) => sum + structs.length, 0);
 
 function openSlideCheck(doc: Y.Doc, context: RulesContext, maxBlocks: number): DocumentCheck {
-  // Without collection, a deleted item keeps what it held, which is judged as any other.
+  // Not collected, a deleted item still has its content, which is judged like all the rest.
   const scratch = createServerDoc({ gc: false });
   const schema = new Schema(rootsOf(scratch));
   Y.applyUpdate(scratch, Y.encodeStateAsUpdate(doc));
