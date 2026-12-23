@@ -112,6 +112,13 @@ describe('between', () => {
 });
 
 /** The list after a placement, which must be in strict order. */
+test('no new thing takes no position and moves nothing, whatever the neighbours are', () => {
+  for (const [before, after] of [['V', 'V'], ['W', 'V'], ['A0', null], [null, '-']]) {
+    expect(between(before, after, 0, seeded(1))).toEqual([]);
+  }
+  expect(placeBetween(['V', 'V'], 1, 0, seeded(1))).toEqual({ made: [], moved: [] });
+});
+
 function placed(existing: string[], at: number, count: number) {
   const result = placeBetween(existing, at, count, seeded(9))!;
   const all = [...existing];
