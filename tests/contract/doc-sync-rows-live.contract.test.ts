@@ -13,6 +13,7 @@ import {
   docOfState,
   editOf,
   encodeVaruint,
+  fromUtf8,
   helloFrame,
   nextAwareness,
   ONE_MIB,
@@ -25,6 +26,7 @@ import {
 import {
   apiPerson,
   COMMENTS,
+  EMPTY_UPDATE,
   enter,
   forEveryDoor,
   type Joined,
@@ -41,8 +43,6 @@ setDefaultTimeout(30_000);
 
 /** A Yjs struct that stands for clocks it does not carry. */
 const SKIP_INFO = 10;
-/** An update holding no changes and no deletions. */
-const EMPTY_UPDATE = Uint8Array.of(0, 0);
 
 const joinAs = async (door: SyncDoor, doc: SyncDoc, role: (typeof ROLE_NAMES)[number]) =>
   enter(door, await door.member(doc, role), doc);
@@ -238,6 +238,22 @@ forEveryDoor(({ door: open, target, unless }) => {
     });
   });
 
+  unless("clientIds", () => {
+    test("a client id belongs to the person who first wrote with it", async () => {
+      const door = open();
+      const doc = await door.doc();
+      const first = await enter(door, doc.owner, doc);
+      await write(first, "Agenda is drafted");
+      const second = await joinAs(door, doc, "editor");
+      second.doc.clientID = first.doc.clientID;
+      second.socket.update(second.generation, editOf(second.doc, () => appendParagraph(second.doc, "Under another id")));
+      await refused(second.socket, 4400, "invalid_request");
+      await write(first, "Minutes are filed");
+      expect(await storedXml(door, doc)).toBe("<paragraph>Agenda is drafted</paragraph><paragraph>Minutes are filed</paragraph>");
+      expect(tags(first.socket)).toEqual([TAG.SYNC, TAG.ACK, TAG.ACK]);
+    });
+  });
+
   test("a Skip over clocks the room holds is taken", async () => {
     const door = open();
     const doc = await door.doc();
@@ -352,7 +368,7 @@ forEveryDoor(({ door: open, target, unless }) => {
     const expectHint = async (threadId: string, change: string) => {
       for (const member of hearing) {
         const frame = await member.socket.next(COMMENTS);
-        expect(JSON.parse(new TextDecoder().decode(frame.body))).toEqual({ threadId, change });
+        expect(JSON.parse(fromUtf8(frame.body))).toEqual({ threadId, change });
       }
     };
     const thread = await door.thread(doc);
