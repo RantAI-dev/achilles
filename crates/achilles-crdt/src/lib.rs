@@ -66,6 +66,8 @@ pub const INITIAL_GENERATION: i64 = 1;
 pub fn new_document() -> yrs::Doc {
     yrs::Doc::with_options(yrs::Options {
         offset_kind: yrs::OffsetKind::Utf16,
+        // Clients clean up their own formats, so an apply does no work the update never asked for.
+        cleanup_formatting: false,
         ..Default::default()
     })
 }
