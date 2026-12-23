@@ -32,6 +32,7 @@ export function issueWsTicket(ctx: RequestContext, assetId: string | null): Resp
     assetId,
     sessionKey,
     sessionToken,
+    browserEpoch: sessionToken === null ? ctx.browserSession.epoch : null,
     origin: origin.value,
   });
 
