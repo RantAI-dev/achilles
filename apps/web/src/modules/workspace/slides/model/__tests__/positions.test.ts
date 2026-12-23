@@ -5,7 +5,7 @@ import { between, placeBetween } from '../positions';
 import { position as isPosition } from '../values';
 import { seeded } from './random';
 
-function many(before: string | null, after: string | null, count: number, random: () => number): string[] {
+function many(before: string | null, after: string | null, count: number, random: () => bigint): string[] {
   const made = between(before, after, count, random);
   expect(made).not.toBe(null);
   expect(made!.length).toBe(count);
@@ -18,7 +18,7 @@ function many(before: string | null, after: string | null, count: number, random
   if (after !== null && count > 0) expect(made![count - 1] < after).toBe(true);
   return made!;
 }
-const one = (before: string | null, after: string | null, random: () => number) => many(before, after, 1, random)[0];
+const one = (before: string | null, after: string | null, random: () => bigint) => many(before, after, 1, random)[0];
 
 describe('between', () => {
   test('a position lies strictly between its two', () => {
@@ -32,7 +32,7 @@ describe('between', () => {
         for (const count of [1, 2, 61, 62, 100]) many(before, after, count, random);
       }
     }
-    for (const fixed of [0, 0.5, 0.999999999]) {
+    for (const fixed of [0n, 1n, 999n, 1000n, 2n ** 64n - 1n]) {
       one('1', '2', () => fixed);
       many(null, null, 3, () => fixed);
     }
@@ -72,47 +72,56 @@ describe('between', () => {
   });
 
   test('repeated inserts stay short', () => {
-    const random = seeded(4);
+    let random = seeded(4);
     const atEnd = [one(null, null, random)];
     for (let i = 0; i < 1000; i++) atEnd.push(one(atEnd[atEnd.length - 1], null, random));
-    expect(Math.max(...atEnd.map((p) => p.length))).toBeLessThanOrEqual(20);
+    expect(Math.max(...atEnd.map((p) => p.length))).toBeLessThanOrEqual(12);
 
-    let first = one(null, null, random);
-    let longest = 0;
-    for (let i = 0; i < 1000; i++) {
-      first = one(null, first, random);
-      longest = Math.max(longest, first.length);
-    }
-    expect(longest).toBeLessThanOrEqual(20);
-
-    const slide = one(null, null, random);
-    let next = one(slide, null, random);
-    longest = 0;
-    for (let i = 0; i < 500; i++) {
-      next = one(slide, next, random);
-      longest = Math.max(longest, next.length);
-    }
-    expect(longest).toBeLessThanOrEqual(117);
-
-    let previous = one(null, slide, random);
-    longest = 0;
-    for (let i = 0; i < 500; i++) {
-      previous = one(previous, slide, random);
-      longest = Math.max(longest, previous.length);
-    }
-    expect(longest).toBeLessThanOrEqual(129);
+    /** The longest of `count` positions, each made from the one before. */
+    const longest = (count: number, start: string, next: (last: string) => string) => {
+      let last = start;
+      let found = start.length;
+      for (let i = 0; i < count; i++) {
+        last = next(last);
+        found = Math.max(found, last.length);
+      }
+      return found;
+    };
+    random = seeded(5);
+    expect(longest(1000, one(null, null, random), (first) => one(null, first, random))).toBeLessThanOrEqual(15);
+    random = seeded(6);
+    let slide = one(null, null, random);
+    expect(longest(500, one(slide, null, random), (next) => one(slide, next, random))).toBeLessThanOrEqual(117);
+    random = seeded(7);
+    slide = one(null, null, random);
+    expect(longest(500, one(null, slide, random), (previous) => one(previous, slide, random))).toBeLessThanOrEqual(129);
   });
 
-  test('the ends of the range of random numbers take the ends of the range of positions', () => {
-    expect(between('A', 'B', 1, () => 0)).toEqual(['A01']);
-    expect(between('A', 'B', 1, () => 0.9999999999)).toEqual(['Azz']);
-    expect(between('z', null, 1, () => 0)).toEqual(['z01']);
-    expect(between(null, '1', 1, () => 0)).toEqual(['0zz']);
-    expect(between(null, null, 1, () => 0)).toEqual(['01']);
+  test('two batches in one gap seldom interleave', () => {
+    const random = seeded(8);
+    for (const [before, after] of [['A', 'B'], ['V', null], [null, null]] as const) {
+      let apart = 0;
+      for (let i = 0; i < 1000; i++) {
+        const left = many(before, after, 5, random);
+        const right = many(before, after, 5, random);
+        if (left[4] < right[0] || right[4] < left[0]) apart += 1;
+      }
+      expect(apart).toBeGreaterThanOrEqual(980);
+    }
+  });
+
+  test('the random number picks among all 64 bits', () => {
+    expect(between('A', 'B', 1, () => 0n)).toEqual(['A01']);
+    expect(between('A', 'B', 1, () => 3842n)).toEqual(['Azz']);
+    // 2^64 - 1 leaves 3 759 of 3 843, which a number of 53 bits would get wrong.
+    expect(between('A', 'B', 1, () => 2n ** 64n - 1n)).toEqual(between('A', 'B', 1, () => (2n ** 64n - 1n) % 3843n));
+    expect(between('z', null, 1, () => 0n)).toEqual(['z01']);
+    expect(between(null, '1', 1, () => 0n)).toEqual(['0zz']);
+    expect(between(null, null, 1, () => 0n)).toEqual(['01']);
   });
 
   test('equal neighbours, a full gap and what is no position give nothing', () => {
-    const random = () => 0.5;
+    const random = () => 500n;
     expect(between('V', 'V', 1, random)).toBe(null);
     expect(between('V', 'V', 0, random)).toBe(null);
     expect(between('W', 'V', 1, random)).toBe(null);
@@ -139,9 +148,9 @@ describe('between', () => {
   });
 
   test('a batch of none is empty and a batch past every list is nothing', () => {
-    expect(between(null, null, 0, () => 0)).toEqual([]);
-    many(null, null, 20_000, () => 0.25);
-    expect(between(null, null, 20_001, () => 0)).toBe(null);
+    expect(between(null, null, 0, () => 0n)).toEqual([]);
+    many(null, null, 20_000, () => 1n);
+    expect(between(null, null, 20_001, () => 0n)).toBe(null);
   });
 });
 
