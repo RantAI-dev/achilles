@@ -74,6 +74,32 @@ describeContract("workspace", (target) => {
     expect(await thumbnailBlobCount(target(), org.orgId)).toBe(before);
   });
 
+  test("thumbnail: a malformed versionId is 400 before the file is looked up, for everybody", async () => {
+    const org = await freshOrg(target());
+    const space = await viewSpace(target(), org.owner);
+    const shared = await imageFile(target(), org.owner, space.id);
+    const unseen = await imageFile(target(), org.owner);
+
+    for (const assetId of [shared.id, unseen.id, crypto.randomUUID()]) {
+      const res = await putVersionThumbnail(target(), org.member, assetId, "latest", thumb);
+      await expectErrorEnvelope(res, "invalid_request");
+    }
+  });
+
+  test("thumbnail: the version is judged before the body, which would be refused by itself", async () => {
+    const org = await freshOrg(target());
+    const asset = await imageFile(target(), org.owner);
+    const noPicture = new TextEncoder().encode("not a picture");
+    const tooLarge = new Uint8Array(262_145);
+
+    for (const [body, refusal] of [[noPicture, "invalid_request"], [tooLarge, "payload_too_large"]] as const) {
+      const stale = await putVersionThumbnail(target(), org.owner, asset.id, crypto.randomUUID(), body);
+      await expectErrorEnvelope(stale, "conflict");
+      const current = await putVersionThumbnail(target(), org.owner, asset.id, currentVersionOf(asset).id, body);
+      await expectErrorEnvelope(current, refusal);
+    }
+  });
+
   test("thumbnail: a viewer is 403 whatever versionId they send, where the owner gets the version answer", async () => {
     const org = await freshOrg(target());
     const space = await viewSpace(target(), org.owner);
