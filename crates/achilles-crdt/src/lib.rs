@@ -18,6 +18,7 @@ mod lock_order;
 mod places;
 mod policy;
 mod read;
+mod seed;
 mod snapshot;
 mod state;
 mod store;
@@ -49,6 +50,7 @@ pub use places::{
 #[cfg(any(test, feature = "test-support"))]
 pub use places::{intern_comparisons, reset_intern_comparisons};
 pub use policy::{HeadStats, SnapshotKind, decide};
+pub use seed::SeedSnapshot;
 pub use snapshot::{PgSnapshotStore, SnapshotMeta, SnapshotStore, StorageBackend};
 pub use state::{DocState, StoredUpdate, UpdateAck};
 pub use store::{CommitSeam, CrdtStore};

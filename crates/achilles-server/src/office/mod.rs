@@ -1,0 +1,141 @@
+//! Office imports (docs/ARCHITECTURE.md §4.6): the routes under `/v1/office/imports`, the worker
+//! loop that runs the queued jobs, and the one handler that turns a file into an asset.
+//!
+//! The job rows, their leases and their settlement live in `achilles-office`. A format plugs in
+//! as an `OfficeImporter` in the registry [`OfficeImports`] is built with.
+
+pub(crate) mod boot;
+mod child;
+mod handler;
+mod routes;
+mod worker;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use achilles_blobs::{BlobQuotaGuard, ObjectStore};
+use achilles_core::asset_kind::AssetKind;
+use achilles_crdt::CrdtStore;
+use achilles_office::jobs::ClaimedImport;
+use achilles_office::{
+    OfficeError, OfficeImportJobView, OfficeImportService, OfficeImporters, OfficeSemaphore,
+};
+use achilles_workspace::WorkspaceService;
+use sqlx::PgPool;
+use tokio::sync::Notify;
+use uuid::Uuid;
+
+pub use boot::Loop as ImportLoop;
+pub use child::ImportChild;
+pub(crate) use routes::{openapi, router};
+pub use worker::run_import_loop;
+
+/// The capability announced when at least one format can be imported.
+pub(crate) const CAPABILITY: &str = "office.import";
+
+/// A claim lasts longer than the child's wall time and the reading of the source together, so a
+/// live job needs no heartbeat and only a lost one expires.
+const LEASE: Duration = Duration::from_secs(180);
+
+/// What the import routes and the worker loop share.
+pub struct OfficeImportsParts {
+    pub pool: PgPool,
+    pub quota_guard: Arc<dyn BlobQuotaGuard>,
+    pub semaphore: Arc<OfficeSemaphore>,
+    pub importers: OfficeImporters,
+    pub child: Arc<dyn ImportChild>,
+    pub store: Arc<dyn ObjectStore>,
+    pub workspace: WorkspaceService,
+    pub crdt: Arc<CrdtStore>,
+    /// The largest document of each kind an import may make, as its room accepts it.
+    pub document_limits: HashMap<AssetKind, usize>,
+}
+
+/// The import service and everything its handler needs.
+pub struct OfficeImports {
+    service: OfficeImportService,
+    importers: OfficeImporters,
+    child: Arc<dyn ImportChild>,
+    store: Arc<dyn ObjectStore>,
+    workspace: WorkspaceService,
+    crdt: Arc<CrdtStore>,
+    document_limits: HashMap<AssetKind, usize>,
+    /// Wakes the loop when a job was queued.
+    wake: Notify,
+    outbox_wake: Option<Arc<Notify>>,
+}
+
+impl OfficeImports {
+    #[must_use]
+    pub fn new(parts: OfficeImportsParts) -> Self {
+        let service =
+            OfficeImportService::new(parts.pool, parts.semaphore, parts.quota_guard, LEASE)
+                .retrying();
+        Self {
+            service,
+            importers: parts.importers,
+            child: parts.child,
+            store: parts.store,
+            workspace: parts.workspace,
+            crdt: parts.crdt,
+            document_limits: parts.document_limits,
+            wake: Notify::new(),
+            outbox_wake: None,
+        }
+    }
+
+    /// Wakes the outbox dispatcher after an import made its asset.
+    #[must_use]
+    pub fn with_outbox_wake(mut self, wake: Arc<Notify>) -> Self {
+        self.outbox_wake = Some(wake);
+        self
+    }
+
+    /// Takes the next job that may run, with the slot it runs in.
+    async fn claim(&self) -> Option<ClaimedImport> {
+        match self.service.claim_next(&self.importers.formats()).await {
+            Ok(claimed) => claimed,
+            Err(error) => {
+                tracing::error!(%error, "claiming an office import job failed");
+                None
+            }
+        }
+    }
+
+    /// Runs one claimed job to its settlement.
+    async fn run(
+        self: Arc<Self>,
+        claimed: ClaimedImport,
+    ) -> Result<OfficeImportJobView, OfficeError> {
+        let job_id: Uuid = claimed.job.id;
+        let run = handler::ImportRun::new(Arc::clone(&self), Arc::clone(&claimed.hold));
+        let outcome = self.service.run_claimed(claimed, &run).await;
+        match &outcome {
+            Ok(view) if view.result_asset_id.is_some() => {
+                if let Some(wake) = &self.outbox_wake {
+                    wake.notify_one();
+                }
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::error!(%job_id, %error, "settling an office import job failed");
+            }
+        }
+        outcome
+    }
+
+    /// Claims one job and runs it to its end. `None` when nothing may run now.
+    pub async fn run_next(self: Arc<Self>) -> Option<Result<OfficeImportJobView, OfficeError>> {
+        let claimed = self.claim().await?;
+        Some(self.run(claimed).await)
+    }
+
+    /// Puts jobs whose server was lost back in the queue, or ends them when they were tried
+    /// before.
+    pub async fn recover(&self) {
+        if let Err(error) = self.service.recover_expired().await {
+            tracing::error!(%error, "recovering office import jobs failed");
+        }
+    }
+}

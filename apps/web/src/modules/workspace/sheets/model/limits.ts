@@ -8,11 +8,15 @@ export const MAX_DELETED_IDS = 500_000;
 export const MAX_MERGES = 10_000;
 export const MAX_STYLES = 4_000;
 export const MAX_NAMES = 2_000;
+/** UTF-8 bytes of a key of `names`. */
+export const MAX_NAME_KEY_BYTES = 1_024;
 export const MAX_SHEET_ROWS = 200_000;
 export const MAX_SHEET_COLS = 16_384;
 export const MAX_ORDER = 200;
 export const MAX_SHEETS = 1_000;
 export const MAX_MERGED_CELLS = 1_000_000;
+/** Live items of one batch, the batches nested in it among them. */
+export const MAX_BATCH_ITEMS = 8_192;
 
 export const MAX_TEXT_UTF16 = 32_767;
 export const MAX_FORMULA_UTF16 = 8_192;
@@ -38,5 +42,7 @@ export const MAX_BATCH_LEVELS = 32;
 export const BATCH_ITEMS_WITH_DELETED = 1_200;
 /** New blocks and deleted items of one transaction, and of its undo: W4 allows 500. */
 export const TRANSACTION_ITEMS = 400;
+/** W4: the most items of a list a transaction writes to, deleted ones and its own included. */
+export const LIST_ITEMS = 2_000;
 /** W4 allows 512 KiB; one value can be some 100 KiB, so this stays well below. */
 export const TRANSACTION_BYTES = 150_000;

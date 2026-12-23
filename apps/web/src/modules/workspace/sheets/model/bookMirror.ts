@@ -6,6 +6,10 @@ import type { RawChange, RawSheet, RawWorkbook, SheetStyle } from './types';
 
 type Changed = Map<unknown, Set<string | null>>;
 
+/** A plain object, which a number, a list, bytes or a shared type are not. */
+const isObject = (value: unknown): value is SheetStyle =>
+  typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+
 export function rootsOf(doc: Y.Doc) {
   return {
     order: doc.getArray<string>('order'),
@@ -24,10 +28,16 @@ export class BookMirror {
   /** Every entry of `sheets`, also those that are not in the workbook. */
   readonly all = new Map<string, SheetMirror>();
   private readonly owners = new Map<unknown, SheetMirror>();
-  private roots!: ReturnType<typeof rootsOf>;
+  /** The roots of the document that is read. */
+  roots!: ReturnType<typeof rootsOf>;
 
   constructor(doc: Y.Doc) {
     this.load(doc);
+  }
+
+  /** Writes into the style table; call it inside a transaction. */
+  setStyle(id: string, style: SheetStyle): void {
+    this.roots.styles.set(id, style);
   }
 
   /** Reads `doc` from the start, keeping the identity of `raw`. */
@@ -40,7 +50,9 @@ export class BookMirror {
     this.nameMap.clear();
     // A value that is no map is no sheet.
     for (const [id, map] of this.roots.sheets.entries()) if (map instanceof Y.Map) this.open(id, map);
-    this.readBook();
+    for (const id of this.roots.styles.keys()) this.readStyle(id);
+    this.restyle();
+    this.readSettings();
     this.readOrder();
   }
 
@@ -70,8 +82,17 @@ export class BookMirror {
       else if (type === this.roots.sheets) {
         order = true;
         for (const id of keys) if (id !== null) follow(id);
-      } else if (type === this.roots.styles || type === this.roots.names || type === this.roots.settings) book = true;
-      else {
+      } else if (type === this.roots.styles || type === this.roots.names || type === this.roots.settings) {
+        book = true;
+        // Only the changed keys, so that an edit does not cost the whole table.
+        for (const key of keys) {
+          if (key === null) continue;
+          if (type === this.roots.styles) this.readStyle(key);
+          else if (type === this.roots.names) this.readName(key);
+        }
+        if (type === this.roots.styles) this.restyle();
+        if (type === this.roots.settings) this.readSettings();
+      } else {
         const sheet = this.owners.get(type);
         if (!sheet || this.all.get(sheet.id) !== sheet) continue;
         if (type === sheet.map && !sheet.current()) follow(sheet.id);
@@ -81,7 +102,6 @@ export class BookMirror {
         }
       }
     }
-    if (book) this.readBook();
     const joined = new Set<string>();
     if (order) {
       const before = this.raw.order.join();
@@ -135,17 +155,37 @@ export class BookMirror {
     const present = new Set(order);
     for (const id of this.sheetMap.keys()) if (!present.has(id)) this.sheetMap.delete(id);
     for (const id of order) this.sheetMap.set(id, (this.all.get(id) as SheetMirror).raw);
+    // Which names are part of the workbook depends on which sheets are.
+    this.nameMap.clear();
+    for (const key of this.roots.names.keys()) this.readName(key);
     return joined;
   }
 
-  private readBook(): void {
-    const { styles, names, settings } = this.roots;
-    this.styleMap.clear();
-    for (const [id, style] of styles.entries()) this.styleMap.set(id, style);
+  private readStyle(id: string): void {
+    const style: unknown = this.roots.styles.get(id);
+    // A value of another type is no style, and likewise for names and settings.
+    if (!isObject(style)) this.styleMap.delete(id);
+    else this.styleMap.set(id, style);
+  }
+
+  private restyle(): void {
     for (const sheet of this.all.values()) sheet.restyled();
-    this.nameMap.clear();
-    for (const [key, formula] of names.entries()) this.nameMap.set(key, formula);
-    this.raw.locale = settings.get('locale');
-    this.raw.timeZone = settings.get('timeZone');
+  }
+
+  /** A name of a sheet that is not in the workbook is not part of it (rule R2). */
+  private readName(key: string): void {
+    const formula: unknown = this.roots.names.get(key);
+    const slash = key.indexOf('/');
+    if (typeof formula !== 'string' || (slash >= 0 && !this.sheetMap.has(key.slice(0, slash)))) this.nameMap.delete(key);
+    else this.nameMap.set(key, formula);
+  }
+
+  private readSettings(): void {
+    const text = (key: string): string | undefined => {
+      const value: unknown = this.roots.settings.get(key);
+      return typeof value === 'string' ? value : undefined;
+    };
+    this.raw.locale = text('locale');
+    this.raw.timeZone = text('timeZone');
   }
 }

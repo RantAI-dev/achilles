@@ -19,6 +19,9 @@ pub const fn exit_code(error: &OfficeError) -> u8 {
         OfficeError::Overloaded { .. }
         | OfficeError::NotFound
         | OfficeError::Conflict
+        | OfficeError::PermissionDenied
+        | OfficeError::StorageLimitReached
+        | OfficeError::TooManyJobs { .. }
         | OfficeError::Internal(_) => INTERNAL,
     }
 }

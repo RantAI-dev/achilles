@@ -330,7 +330,7 @@ pub(crate) struct ContentUpdated {
     pub(crate) compacted_seq: i64,
     /// Why the row is written: `"working"`, `"checkpoint"` or `"named"` for a merge, `"restore"` for a
     /// restored version, `"duplicate"` for the first snapshot of a duplicate's copy (see
-    /// `duplicate.rs`).
+    /// `duplicate.rs`), `"import"` for the first snapshot of an imported file (see `seed.rs`).
     pub(crate) reason: &'static str,
 }
 

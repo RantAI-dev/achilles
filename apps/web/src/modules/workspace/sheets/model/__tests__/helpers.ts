@@ -56,3 +56,49 @@ export function measure(doc: Y.Doc): Measure {
   });
   return found;
 }
+
+/**
+ * A sheet `big` as an import could have written it: one batch of `rows` row ids, ids `q1`, `q2` and
+ * so on, and two columns `k1`, `k2`.
+ */
+export function importedDoc(rows: number): Y.Doc {
+  const source = new Y.Doc();
+  source.clientID = 2;
+  Y.applyUpdate(source, SHEET_SEED);
+  const sheet = new Y.Map<unknown>();
+  source.getMap('sheets').set('big', sheet);
+  for (const key of ['rows', 'cols', 'deletedRows', 'deletedCols', 'rowProps', 'colProps', 'cells', 'cellStyles']) {
+    sheet.set(key, new Y.Array());
+  }
+  sheet.set('merges', new Y.Map());
+  const batchOf = (ids: string[]) => Y.Array.from(ids);
+  (sheet.get('rows') as Y.Array<unknown>).push([batchOf(Array.from({ length: rows }, (_, i) => `q${i + 1}`))]);
+  (sheet.get('cols') as Y.Array<unknown>).push([batchOf(['k1', 'k2'])]);
+  sheet.set('name', 'Big');
+  source.getArray('order').push(['big']);
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(source), 'remote');
+  return doc;
+}
+
+export interface Batches {
+  /** The live items of the longest batch. */
+  longest: number;
+  /** The most ids one batch holds itself. */
+  ids: number;
+  /** The most levels of batches inside a batch. */
+  deepest: number;
+}
+
+export function batchesOf(doc: Y.Doc, sheet: string, list: 'rows' | 'cols'): Batches {
+  const found: Batches = { longest: 0, ids: 0, deepest: 0 };
+  const walk = (batch: Y.Array<unknown>, level: number) => {
+    found.longest = Math.max(found.longest, batch.length);
+    found.deepest = Math.max(found.deepest, level);
+    found.ids = Math.max(found.ids, batch.toArray().filter((item) => typeof item === 'string').length);
+    for (const item of batch.toArray()) if (item instanceof Y.Array) walk(item, level + 1);
+  };
+  const root = doc.getMap<Y.Map<unknown>>('sheets').get(sheet)?.get(list) as Y.Array<Y.Array<unknown>>;
+  for (const batch of root.toArray()) walk(batch, 0);
+  return found;
+}

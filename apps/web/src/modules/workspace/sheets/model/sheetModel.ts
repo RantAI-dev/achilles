@@ -2,7 +2,12 @@
 // actions a person writes with.
 import * as Y from 'yjs';
 import { setCells } from './actions/cells';
+import { clearFormat, setStyle } from './actions/format';
+import { deleteLines, hideLines, insertLines, resizeLines } from './actions/lines';
+import { freeze, merge, unmerge } from './actions/merges';
+import { moveCells } from './actions/move';
 import type { Context, Prepared } from './actions/plan';
+import { addSheet, colorSheet, deleteSheet, duplicateSheet, moveSheet, renameSheet, setSheetState } from './actions/sheets';
 import { BookMirror, rootsOf } from './bookMirror';
 import { avoidSeedClient } from './ids';
 import { sizeOf, transactions } from './plan';
@@ -33,8 +38,8 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
   const origins = { tracked: Symbol('sheet edit'), structure: Symbol('sheet structure') };
   const history = new History(rootsOf(doc), origins.tracked);
   const book = new BookMirror(seeded ? doc : standIn());
-  const context: Context = { book };
   const views = viewsOf(book);
+  const context: Context = { book, views };
   const listeners = new Set<Listener>();
   const queue: [RawChange[], Origin][] = [];
   const runner = new Runner(options);
@@ -82,7 +87,7 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
     return true;
   };
 
-  const submit = (prepare: () => Prepared): ActionReturn => {
+  const submit = (prepare: () => Prepared, group?: number): ActionReturn => {
     if (runner.gone) return { dropped: true };
     if (!options.editable()) return { readOnly: true };
     const prepared = prepare();
@@ -96,9 +101,9 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
       const result: ActionResult = planned.sheet === undefined ? { done: true } : { done: true, sheet: planned.sheet };
       const total = sizeOf(planned.steps);
       if (total === 0) return result;
-      history.begin();
+      history.begin(group);
       const steps = transactions(doc, book, planned.steps, origins, () => history.stopCapturing());
-      return { total, large: total > LARGE_ITEMS, steps, result, end: () => history.end() };
+      return { total, large: total > LARGE_ITEMS, steps, result, halt: planned.halt, end: () => history.end() };
     });
   };
 
@@ -110,9 +115,37 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
       return { total, large: total > LARGE_TRANSACTIONS, steps: history.replay(kind), result: { done: true }, end: () => {} };
     });
 
-  const actions: SheetActions = {
-    setCells: (sheet, cells) => submit(() => setCells(context, sheet, cells)),
-  } as SheetActions;
+  /** The actions; with `group`, all of them are one step to undo. */
+  const actionsFor = (group?: number): SheetActions => {
+    const run = (prepare: () => Prepared) => submit(prepare, group);
+    return {
+      setCells: (sheet, cells) => run(() => setCells(context, sheet, cells)),
+      setStyle: (sheet, area, change) => run(() => setStyle(context, sheet, area, change)),
+      clearFormat: (sheet, area) => run(() => clearFormat(context, sheet, area)),
+      insertRows: (sheet, before, count) => run(() => insertLines(context, sheet, 'rows', before, count)),
+      insertCols: (sheet, before, count) => run(() => insertLines(context, sheet, 'cols', before, count)),
+      deleteRows: (sheet, from, to) => run(() => deleteLines(context, sheet, 'rows', from, to)),
+      deleteCols: (sheet, from, to) => run(() => deleteLines(context, sheet, 'cols', from, to)),
+      resizeRows: (sheet, from, to, size) => run(() => resizeLines(context, sheet, 'rows', from, to, size)),
+      resizeCols: (sheet, from, to, size) => run(() => resizeLines(context, sheet, 'cols', from, to, size)),
+      hideRows: (sheet, from, to) => run(() => hideLines(context, sheet, 'rows', from, to, true)),
+      hideCols: (sheet, from, to) => run(() => hideLines(context, sheet, 'cols', from, to, true)),
+      showRows: (sheet, from, to) => run(() => hideLines(context, sheet, 'rows', from, to, false)),
+      showCols: (sheet, from, to) => run(() => hideLines(context, sheet, 'cols', from, to, false)),
+      merge: (sheet, area) => run(() => merge(context, sheet, area)),
+      unmerge: (sheet, area) => run(() => unmerge(context, sheet, area)),
+      freeze: (sheet, rows, cols) => run(() => freeze(context, sheet, rows, cols)),
+      addSheet: (name) => run(() => addSheet(context, name)),
+      duplicateSheet: (id, name) => run(() => duplicateSheet(context, id, name)),
+      renameSheet: (id, name) => run(() => renameSheet(context, id, name)),
+      deleteSheet: (id) => run(() => deleteSheet(context, id)),
+      moveSheet: (id, to) => run(() => moveSheet(context, id, to)),
+      colorSheet: (id, color) => run(() => colorSheet(context, id, color)),
+      setSheetState: (id, state) => run(() => setSheetState(context, id, state)),
+      moveCells: (sheet, area, toSheet, row, col) => run(() => moveCells(context, sheet, area, toSheet, row, col)),
+    };
+  };
+  const actions = actionsFor();
 
   const destroy = () => {
     runner.gone = true;
@@ -151,6 +184,7 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
       return () => listeners.delete(run);
     },
     actions,
+    oneStep: () => actionsFor(history.group()),
     undo: () => replay('undo'),
     redo: () => replay('redo'),
     get canUndo() {

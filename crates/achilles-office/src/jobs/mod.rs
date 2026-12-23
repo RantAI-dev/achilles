@@ -1,11 +1,18 @@
-//! Async `202` Office import jobs: the `office_import_jobs` table's envelope, service and
-//! pluggable two-phase handler (see `service` for lease, lock-order and settlement rules).
+//! Async `202` Office import jobs: the `office_import_jobs` table, its service and the two-phase
+//! handler a job runs (see `service` for the lock order and the settlement rules).
 
+mod claim;
+mod handler;
 mod model;
+mod queue;
+mod row;
 mod service;
 
+pub use claim::ClaimedImport;
+pub use handler::{OfficeImportHandler, PreparedImport};
 pub use model::{
     OfficeImportJob, OfficeImportJobError, OfficeImportJobResponse, OfficeImportJobStatus,
     OfficeImportJobView,
 };
-pub use service::{OfficeImportHandler, OfficeImportService, PreparedImport};
+pub use queue::{NewImport, SourceBlob};
+pub use service::OfficeImportService;
