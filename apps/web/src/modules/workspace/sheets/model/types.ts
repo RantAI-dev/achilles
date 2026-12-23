@@ -212,6 +212,12 @@ export interface SheetModel {
   view(sheetId: string): SheetView;
   subscribe(run: (changes: RawChange[], origin: 'mine' | 'other') => void): () => void;
   readonly actions: SheetActions;
+  /**
+   * Actions called through the returned object are one step to undo and redo, also those that are
+   * split or wait their turn. A refusal is per action: what was written before it stays and is one
+   * step. When another action comes in between, the object's actions are two steps around it.
+   */
+  oneStep(): SheetActions;
   undo(): ActionReturn;
   redo(): ActionReturn;
   readonly canUndo: boolean;
