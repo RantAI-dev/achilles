@@ -28,8 +28,10 @@ export interface Edit {
 export class Editing {
   edit: Edit | null = null;
   composing = false;
-  /** The structure changed during a composition and is not passed on yet. */
+  /** The structure changed and is not passed on yet. */
   private held = false;
+  /** The text of the edit at the first change not passed on: what was typed later is written for what is shown. */
+  private stood: string | null = null;
   private swallow = false;
 
   constructor(private readonly c: Controller) {}
@@ -215,6 +217,7 @@ export class Editing {
 
   /** Rows, columns or names moved: an open formula follows, but never under an input method. */
   structureChanged(): void {
+    if (!this.held) this.stood = this.edit?.text ?? null;
     this.held = true;
     if (!this.composing) this.flushStructure();
   }
@@ -224,27 +227,46 @@ export class Editing {
     this.flushStructure();
   }
 
-  private flushStructure(): void {
+  /** The text functions can write now. What waited for them is moved before they get the new structure. */
+  textReady(): void {
     const { c } = this;
+    if (!c.workbook) return;
+    if (!this.held) c.text.setStructure(c.workbook.structure());
+    else if (!this.composing) this.flushStructure();
+    c.emit();
+  }
+
+  private flushStructure(): void {
+    const { c, edit } = this;
     if (!this.held || !c.workbook) return;
+    const ready = c.text.getSnapshot() === 'ready';
+    // An open formula is written for the structure the text functions hold, so that stays until it can follow.
+    if (!ready && edit && this.isFormulaText(this.stood ?? edit.text)) return;
     this.held = false;
     const next = c.workbook.structure();
-    if (this.edit) this.retarget(this.edit, next);
+    if (ready && edit) this.retarget(edit, next);
+    this.stood = null;
     c.text.setStructure(next);
+  }
+
+  private isFormulaText(text: string): boolean {
+    const { c } = this;
+    const locale = c.workbook!.model.raw.locale;
+    return text.startsWith('=') || parseInput(text, { locale, today: c.today() }).kind === 'formula';
   }
 
   private retarget(edit: Edit, next: Parameters<Controller['text']['retarget']>[3]): void {
     const { c } = this;
-    if (c.text.getSnapshot() !== 'ready') return;
-    const locale = c.workbook!.model.raw.locale;
-    const formula = (text: string) => text.startsWith('=') || parseInput(text, { locale, today: c.today() }).kind === 'formula';
-    if (edit.opened !== null && formula(edit.opened)) {
+    if (edit.opened !== null && this.isFormulaText(edit.opened)) {
       edit.opened = c.text.retarget(edit.opened, edit.sheet, edit.opened.length, next).text;
     }
-    if (!formula(edit.text)) return;
-    const moved = c.text.retarget(edit.text, edit.sheet, edit.caret, next);
-    if (moved.text === edit.text) return;
-    Object.assign(edit, { text: moved.text, caret: moved.caret, moveCaret: moved.caret });
+    // What was typed after the change already names cells where they are now.
+    const old = this.stood !== null && edit.text.startsWith(this.stood) ? this.stood : edit.text;
+    if (!this.isFormulaText(old)) return;
+    const moved = c.text.retarget(old, edit.sheet, Math.min(edit.caret, old.length), next);
+    if (moved.text === old) return;
+    const caret = edit.caret <= old.length ? moved.caret : edit.caret + moved.text.length - old.length;
+    Object.assign(edit, { text: moved.text + edit.text.slice(old.length), caret, moveCaret: caret });
     c.emit();
   }
 }
