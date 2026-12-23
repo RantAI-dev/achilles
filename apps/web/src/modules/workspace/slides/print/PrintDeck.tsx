@@ -1,9 +1,9 @@
 /* Every slide of a deck on a page of its own, drawn beside the app only for as long as the print takes. */
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../../components/ui/dialog';
-import type { Page } from '../deck';
+import type { Page, Picture } from '../deck';
 import { pagePictures } from '../present/pagePictures';
 import type { ImageUrl } from '../stage/pictures';
 import { Stage } from '../stage/Stage';
@@ -26,6 +26,20 @@ export interface PrintDeckProps {
   onDone: () => void;
 }
 
+interface Read {
+  page: Page;
+  pictures: readonly Picture[];
+}
+
+/** Drawn again only when a picture of it may have arrived: the parts that follow leave it alone. */
+const Sheet = memo(function Sheet({ page, imageUrl }: { page: Page; imageUrl: ImageUrl }) {
+  return (
+    <div data-print-page style={{ ...sheetSize(page.size), overflow: 'hidden' }}>
+      <Stage page={page} scale={1} imageUrl={imageUrl} />
+    </div>
+  );
+});
+
 export function PrintDeck({ slides, page, imageUrl, title, hidden = false, onDone }: PrintDeckProps) {
   const wanted = slides.filter((slide) => hidden || !slide.hidden);
   const [count, setCount] = useState(PART);
@@ -33,9 +47,19 @@ export function PrintDeck({ slides, page, imageUrl, title, hidden = false, onDon
   const [anyway, setAnyway] = useState(false);
   const drawnCount = Math.min(count, wanted.length);
   const drawn = drawnCount === wanted.length;
-  const pages = wanted.slice(0, drawnCount).flatMap((slide) => page(slide.id) ?? []);
-  const { ready, missing } = usePictures(pages.flatMap(pagePictures), imageUrl, drawn);
-  const size = pages[0]?.size;
+  // Each slide is read once, when its part is drawn: a print shows the deck as it then was.
+  const [read] = useState(() => new Map<string, Read | null>());
+  const parts = wanted.slice(0, drawnCount).flatMap(({ id }) => {
+    let held = read.get(id);
+    if (held === undefined) {
+      const each = page(id);
+      held = each && { page: each, pictures: pagePictures(each) };
+      read.set(id, held);
+    }
+    return held ?? [];
+  });
+  const { ready, missing } = usePictures(parts.flatMap((part) => part.pictures), imageUrl, drawn);
+  const size = parts[0]?.page.size;
 
   const over = useRef(false);
   const finish = () => {
@@ -51,7 +75,7 @@ export function PrintDeck({ slides, page, imageUrl, title, hidden = false, onDon
     return () => clearTimeout(next);
   }, [count, drawn, step]);
 
-  const nothing = drawn && pages.length === 0;
+  const nothing = drawn && parts.length === 0;
   const go = ready && (missing === 0 || anyway);
   useEffect(() => {
     if (nothing) finish();
@@ -68,10 +92,8 @@ export function PrintDeck({ slides, page, imageUrl, title, hidden = false, onDon
         createPortal(
           <div data-print-list aria-hidden>
             <style>{printStyle(size)}</style>
-            {pages.map((each) => (
-              <div key={each.id} data-print-page style={{ ...sheetSize(each.size), overflow: 'hidden' }}>
-                <Stage page={each} scale={1} imageUrl={imageUrl} />
-              </div>
+            {parts.map((part) => (
+              <Sheet key={part.page.id} page={part.page} imageUrl={imageUrl} />
             ))}
           </div>,
           document.body,
