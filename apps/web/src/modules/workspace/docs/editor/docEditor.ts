@@ -9,6 +9,8 @@ import { watchLostText } from './lostText';
 import { mending } from './mend';
 import { OwnChanges } from './ownChanges';
 import type { DocEditorEvent, DocEditorHandle } from './parts';
+import { sizeGuard } from './sizeGuard';
+import { stepGuard } from './stepSize';
 
 const systemClock: DocClock = {
   now: () => Date.now(),
@@ -35,11 +37,15 @@ export interface DocEditorOptions extends DocEditorTiming {
   onMended?: () => void;
   /** Text of this person that went with a block somebody else changed at the same moment. */
   onTextLost?: (text: PmNode[]) => void;
+  /** A change was not made: it could not be sent, or it breaks a limit of the document. */
+  onChangeTooLarge?: () => void;
+  /** An undo or redo step was not made; `text` is what it would have brought back. */
+  onStepTooLarge?: (text: PmNode[]) => void;
 }
 
 export function createDocEditor(options: DocEditorOptions): Editor {
   const { doc, editable, element, extensions = [], onBroken, onMended, onTextLost } = options;
-  const { clock = systemClock, random = Math.random } = options;
+  const { clock = systemClock, random = Math.random, onChangeTooLarge, onStepTooLarge } = options;
   // Before the editor, so what it writes on its first render is seen too.
   const stopWatching = onTextLost && watchLostText(doc, clock, onTextLost);
   return new Editor({
@@ -48,6 +54,8 @@ export function createDocEditor(options: DocEditorOptions): Editor {
       ...docExtensions({ document: doc }),
       mending({ doc, clock, random, onBroken, onMended }),
       OwnChanges,
+      sizeGuard({ onRefused: onChangeTooLarge }),
+      stepGuard({ onRefused: onStepTooLarge }),
       CleanDocument,
       ...extensions,
     ],
@@ -93,6 +101,8 @@ export function followSession(session: DocSession, options: FollowOptions = {}):
       onBroken: () => report('broken'),
       onMended: () => report('mended'),
       onTextLost: (text) => emit({ kind: 'textLost', text }),
+      onChangeTooLarge: () => emit({ kind: 'changeTooLarge' }),
+      onStepTooLarge: (text) => emit({ kind: 'stepTooLarge', text }),
     });
   const follow = () => {
     const snapshot = session.getSnapshot();
