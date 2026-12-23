@@ -92,6 +92,11 @@ describe('lists and bodies', () => {
     expect(model.textRules({ page: 's', element: 'x', cell: 'r:c:a' })!.paragraph({}).base.size).toBe(1400);
   });
 
+  test('a slide whose first master has no layout is listed with none', () => {
+    const pages = { m: master, n: { ...master, pos: 'W' }, l: { ...layout, parent: 'n' }, s: { type: 'slide', pos: 'V' } };
+    expect(reader(docOf({ pages })).slides()).toMatchObject([{ id: 's', layout: null }]);
+  });
+
   test('notes take the standard colour map and the colours of their master (R6)', () => {
     const notes = [{ content: [['a', { color: { value: { c: 'tx1' } } }], 'b'] }];
     const pages = {

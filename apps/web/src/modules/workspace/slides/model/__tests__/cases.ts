@@ -109,6 +109,29 @@ export const CASES: Case[] = [
     },
   },
   {
+    name: 'a slide takes the first master also when that one has no layout (R2)',
+    doc: {
+      pages: {
+        m: { ...master, elements: { drawing: box('V') } },
+        n: { ...master, pos: 'W' },
+        l: { ...layout, parent: 'n', elements: { other: box('V') } },
+        s: { type: 'slide', pos: 'V', elements: { own: box('V') } },
+      },
+    },
+    pages: { s: { elements: [{ id: 'drawing', from: 'master' }, { id: 'own', from: 'slide' }] } },
+  },
+  {
+    name: 'a master without readable colours or fonts reads them as absent (R6)',
+    doc: {
+      pages: {
+        m: { ...master, colors: { ...colors, later: '#000000' }, fonts: { major: 'Georgia' } },
+        l: layout,
+        s: { ...slide, elements: { a: text(null, { body: [{ content: [['a', { font: { value: '+major' } }]] }] }) } },
+      },
+    },
+    pages: { s: { elements: [{ text: { paragraphs: [{ runs: [{ style: { font: 'Arial', color: { hex: '#000000' } } }] }] } }] } },
+  },
+  {
     name: 'slides with one position are numbered by id, and a deleted one is no page (R13)',
     doc: { pages: { m: master, l: layout, b: slide, a: slide, c: { ...slide, deleted: true } } },
     pages: { a: { number: 1 }, b: { number: 2 }, c: null },
