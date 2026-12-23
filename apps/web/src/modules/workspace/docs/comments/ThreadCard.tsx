@@ -5,7 +5,7 @@ import { useCommentCache, useThreadComments } from '../../../../api/queries/useD
 import { useCommentWrites } from '../../../../api/queries/useDocCommentWrites';
 import { Button } from '../../../../components/ui/button';
 import { cn } from '../../../../lib/cn';
-import { change, sendDraft } from './actions';
+import { change, mentionIds, namedIn, sendDraft } from './actions';
 import type { TextRange } from './anchors';
 import { CommentForm } from './CommentForm';
 import { CommentItem, type CommentTools } from './CommentItem';
@@ -66,7 +66,7 @@ export const ThreadCard: React.FC<ThreadCardProps> = ({ assetId, store, thread, 
   }, [chosen]);
 
   const reply = (body: string, mentions: readonly Named[]) => {
-    const request = { body, mentionUserIds: mentions.filter((m) => body.includes(`@${m.displayName}`)).map((m) => m.id) };
+    const request = { body, mentionUserIds: mentionIds(namedIn(body, mentions)) };
     void sendDraft({
       store,
       cache,

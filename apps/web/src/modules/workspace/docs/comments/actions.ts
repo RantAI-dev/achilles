@@ -2,7 +2,7 @@
 import { isApiError } from '../../../../api/errors';
 import type { CommentCache } from '../../../../api/queries/useDocComments';
 import { randomUuid } from '../../../../lib/randomUuid';
-import type { CommentsStore } from './commentsStore';
+import type { CommentsStore, Named } from './commentsStore';
 
 export const MAX_BODY_CHARS = 4000;
 
@@ -12,6 +12,12 @@ export const canSend = (text: string) => {
   const length = bodyLength(text);
   return length > 0 && length <= MAX_BODY_CHARS;
 };
+
+/** The people whose `@name` still stands in the text. */
+export const namedIn = (body: string, people: readonly Named[]) => people.filter((p) => body.includes(`@${p.displayName}`));
+
+/** One order whatever order they were picked in: the key of a send is decided by the request's text. */
+export const mentionIds = (people: readonly Named[]) => [...new Set(people.map((person) => person.id))].sort();
 
 const GONE = 'This comment was deleted.';
 
