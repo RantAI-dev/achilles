@@ -48,6 +48,7 @@ fn validate(
         return Err(HandlerViolation::Structural);
     }
     let staged = state.staged.take().ok_or(HandlerViolation::Structural)?;
+    state.empty &= staged.places.ranges.is_empty();
     state.index.commit(staged.places);
     state.block_index.commit(staged.index, &changes.deleted);
 
