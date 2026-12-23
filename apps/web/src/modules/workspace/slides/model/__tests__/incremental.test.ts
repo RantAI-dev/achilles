@@ -118,6 +118,33 @@ describe('two writers whose updates cross', () => {
   }
 });
 
+test('a change at every depth the mirror tells apart reads as a new reader reads it', () => {
+  const doc = docOf(RICH);
+  const followed = reader(doc);
+  const pages = doc.getMap<Shared>('pages');
+  const elements = childMap(pages.get('s')!, 'elements');
+  const cells = childMap(elements.get('x')!, 'cells');
+  const type = (body: unknown) => (((body as Y.XmlFragment).get(0) as Y.XmlElement).get(0) as Y.XmlText).insert(0, 'z');
+  const read = (model: typeof followed) => ({ slides: model.slides(), pages: model.slides().map(({ id }) => model.page(id)) });
+  const places: [string, () => void][] = [
+    ['a page key', () => pages.set('z', pageOf({ type: 'slide', pos: 'x', parent: 'l' }))],
+    ['a key of a page', () => pages.get('s')!.set('bg', { type: 'solid', color: { c: 'accent2' } })],
+    ['the element map', () => elements.set('new', elementOf({ kind: 'shape', geom: 'rect', pos: 'x', frame: [0, 0, 1, 1] }))],
+    ['a key of an element', () => elements.get('b')!.set('frame', [1, 2, 3, 4])],
+    ['a body', () => type(elements.get('b')!.get('body'))],
+    ['the cell map', () => cells.set('r:d:a', cellOf({ body: [{ content: ['more'] }] }))],
+    ['a key of a cell', () => cells.get('r:c:d')!.set('fill', { type: 'none' })],
+    ['the body of a cell', () => type(cells.get('r:c:a')!.get('body'))],
+  ];
+  for (const [place, change] of places) {
+    const before = read(followed);
+    change();
+    const after = read(followed);
+    expect({ place, same: Bun.deepEquals(after, before) }).toEqual({ place, same: false });
+    expect({ place, after }).toEqual({ place, after: read(reader(doc)) });
+  }
+});
+
 describe('what a change costs', () => {
   const setUp = () => {
     const doc = docOf(GROUPS);
