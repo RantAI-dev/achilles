@@ -9,6 +9,10 @@ import { BOX, benchOf, bodyIn, ctrl, deckOf, elementsOf, end, fromOther, open, o
 
 beforeAll(openDom);
 
+type Change = (body: Y.XmlFragment) => void;
+/** Adds what nobody here knows, and takes it away again. */
+type Unknown = [add: Change, remove: Change];
+
 const followed = (body?: ParagraphData[]) => {
   const bench = benchOf(deckOf(body));
   const steps: TextStep[] = [];
@@ -22,7 +26,7 @@ describe('opening writes nothing', () => {
     ['one empty paragraph', [{}]],
     ['no paragraph', []],
     ['everything a body may hold', [
-      { attrs: { list: 'number', start: 2, numbering: 'I.', level: 8 }, content: [['a', { bold: { off: true }, link: { href: '#x' } }], { el: 'hardBreak' }, { el: 'slideNumber' }] },
+      { attrs: { list: 'number', start: 2, numbering: 'I.', level: 8, align: null }, content: [['a', { bold: { off: true }, link: { href: '#x' } }], { el: 'hardBreak' }, { el: 'slideNumber' }] },
       { attrs: { align: 'justify', bullet: '\u2013' }, content: [['b', { bold: { off: false }, color: { value: { c: 'tx1', shade: 5 } } }]] },
     ]],
   ] as [string, ParagraphData[]][])('%s', (_name, body) => {
@@ -40,30 +44,43 @@ describe('opening writes nothing', () => {
     }
   });
 
+  const first = (body: Y.XmlFragment) => body.get(0) as Y.XmlElement;
+  const attribute = (name: string, value: string): Unknown => [(body) => first(body).setAttribute(name, value), (body) => first(body).removeAttribute(name)];
+  const mark = (name: string, value: object): Unknown => {
+    const format = (given: object | null) => (body: Y.XmlFragment) => (first(body).get(0) as Y.XmlText).format(0, 1, { [name]: given });
+    return [format(value), format(null)];
+  };
+  const quote: Unknown = [(body) => {
+    const other = first(body).clone() as Y.XmlElement;
+    Object.assign(other, { nodeName: 'quote' });
+    body.push([other]);
+  }, (body) => body.delete(2, 1)];
   test.each([
-    ['a paragraph attribute', (body: Y.XmlFragment) => (body.get(0) as Y.XmlElement).setAttribute('later', '1')],
-    ['a mark', (body: Y.XmlFragment) => ((body.get(0) as Y.XmlElement).get(0) as Y.XmlText).format(0, 1, { glow: {} })],
-    ['a key of a mark', (body: Y.XmlFragment) => ((body.get(0) as Y.XmlElement).get(0) as Y.XmlText).format(0, 1, { bold: { by: 1 } })],
-    ['an element', (body: Y.XmlFragment) => {
-      const other = (body.get(0) as Y.XmlElement).clone() as Y.XmlElement;
-      Object.assign(other, { nodeName: 'quote' });
-      body.push([other]);
-    }],
-  ] as [string, (body: Y.XmlFragment) => void][])('%s that nobody here knows makes the text read-only, before and while it is open', (_name, add) => {
+    ['a paragraph attribute', attribute('later', '1')], ['the value of an attribute', attribute('align', 'bogus')],
+    ['a mark', mark('glow', {})], ['a key of a mark', mark('bold', { by: 1 })], ['the value of a mark', mark('size', { value: 1 })],
+    ['an element', quote],
+  ] as [string, Unknown][])('%s that nobody here knows makes the text read-only until it is gone', (_name, [add, remove]) => {
     const bench = benchOf(deckOf([{ content: ['ab'] }, { content: ['cd'] }]));
     const early = open(bench);
     expect(early.state()).toMatchObject({ editable: true, unknown: false });
     fromOther(bench.doc, (doc) => add(bodyIn(doc)));
     const before = snapshot(bench.doc);
     const late = open(bench);
+    const enter = () => new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
     for (const { state, commands, editor } of [early, late]) {
       expect(state()).toMatchObject({ editable: false, unknown: true });
       expect([editor.isEditable, commands.toggle('bold')]).toEqual([false, false]);
       expect(editor.view.dom.getAttribute('contenteditable')).toBe('false');
+      select(editor, 0, 1);
+      editor.view.dom.dispatchEvent(enter());
     }
-    late.close();
-    early.close();
     expect(unchanged(bench.doc, before)).toBe(true);
+    fromOther(bench.doc, (doc) => remove(bodyIn(doc)));
+    for (const { state } of [early, late]) expect(state()).toMatchObject({ editable: true, unknown: false });
+    late.close();
+    select(early.editor, 0, 1);
+    early.editor.view.dom.dispatchEvent(enter());
+    expect(words(bodyIn(bench.doc))).toEqual(['a', 'b', 'cd']);
   });
 });
 
