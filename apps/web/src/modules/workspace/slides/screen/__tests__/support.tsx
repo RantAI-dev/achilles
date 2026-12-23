@@ -23,7 +23,11 @@ export function change(h: Harness, edit: (model: DeckModel) => void): void {
 /** The seed's slide `s1` and `count - 1` more after it. */
 export const slidesOf = (count: number) => (model: DeckModel) => {
   let last = 's1';
-  for (let i = 1; i < count; i++) last = model.actions.addSlide(last, 'l6') as string;
+  for (let i = 1; i < count; i++) {
+    last = model.actions.addSlide(last, 'l6') as string;
+    // Changes that are not saved yet may take only half of the room that is left.
+    model.noteSynced();
+  }
 };
 
 /** The deck as the server holds it, read on a copy so that reading leaves nothing behind. */
