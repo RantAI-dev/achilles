@@ -48,6 +48,8 @@ pub struct UploadMarker {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnfinishedUpload {
     pub key: String,
+    /// Some stores (R2) write a new id for the same upload in every answer, so compare keys,
+    /// never ids.
     pub upload_id: String,
     /// `None` from SeaweedFS, which does not say.
     pub initiated_ms: Option<i64>,
