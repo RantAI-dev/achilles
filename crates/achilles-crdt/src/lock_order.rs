@@ -4,7 +4,8 @@
 //! (40P01). Taking the organization first keeps one order for both.
 //!
 //! Writes that take it: the first append of an asset, every compaction commit (through
-//! `lock_asset`), the purge, and the duplicate (`duplicate.rs`). An append to an asset that already
+//! `lock_asset`), the purge, the duplicate (`duplicate.rs`), and every deleting transaction of the
+//! version thinning (`versions/thin/delete.rs`). An append to an asset that already
 //! has a head does not. It locks the head row only, and `crdt_updates` has no foreign key to
 //! organizations. A new write that locks an asset or head row, or inserts a row with a foreign key to
 //! the organization, takes this lock first.
