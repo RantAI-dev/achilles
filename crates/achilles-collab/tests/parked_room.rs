@@ -227,3 +227,28 @@ async fn a_slot_that_comes_during_a_short_message_is_not_lost() {
     let (rig, mut holder) = taken().await;
     busy_when_the_slot_comes(&rig, &mut holder, Duration::ZERO).await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn rooms_with_waiting_updates_take_turns() {
+    let (rig, _holder) = taken().await;
+    let (first, second) = (Uuid::now_v7(), Uuid::now_v7());
+    for writer in [21, 22, 31] {
+        rig.handler.hold(writer);
+    }
+    let _one = heavy(&rig, first, 21).await;
+    let _two = heavy(&rig, first, 22).await;
+    rig.join(&rig.person(), first).await;
+    let _later = heavy(&rig, second, 31).await;
+    rig.join(&rig.person(), second).await;
+
+    rig.handler.open(90);
+    rig.applying(21).await;
+    rig.handler.open(21);
+    rig.applying(31).await;
+    assert!(
+        !rig.handler.applies().contains(&22),
+        "the first room asked again, behind the second"
+    );
+    rig.handler.open(31);
+    rig.applying(22).await;
+}

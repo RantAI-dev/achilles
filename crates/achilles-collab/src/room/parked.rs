@@ -1,5 +1,6 @@
 //! The heavy updates of a room that wait for one of the server's slots. The room goes on with
 //! everything else meanwhile, and runs them in the order they came, one for each slot it gets.
+//! Rooms take turns: after each of its waiting updates a room asks for a new place in the line.
 
 use std::collections::VecDeque;
 use std::future::{Future, poll_fn, ready};
