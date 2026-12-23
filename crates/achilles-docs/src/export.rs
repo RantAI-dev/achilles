@@ -35,7 +35,8 @@ pub fn document_markdown(doc: &Doc) -> Result<String, MarkdownError> {
             None => Vec::new(),
         }
     };
-    let (pm, repairs) = y_to_pm(&nodes)?;
+    let (mut pm, repairs) = y_to_pm(&nodes)?;
+    blank_controls(&mut pm);
     // A cut file must not look complete, and the size is judged before anything is built.
     if is_cut(&repairs) || output_bound(&pm) > MAX_MARKDOWN_BYTES {
         return Err(MarkdownError::TooLarge);
@@ -44,6 +45,28 @@ pub fn document_markdown(doc: &Doc) -> Result<String, MarkdownError> {
         image_mode: ImageExportMode::AltText,
     };
     Ok(pm_to_markdown_with_options(&pm, options)?)
+}
+
+/// Control characters as spaces, because a terminal that prints the file would obey them. Done
+/// before rendering, so the escaping sees the text that leaves; the length never grows.
+fn blank_controls(node: &mut PmNode) {
+    let blank = |text: &mut String| {
+        let control = |c: char| c.is_control() && !matches!(c, '\n' | '\r' | '\t');
+        if text.contains(control) {
+            *text = text.replace(control, " ");
+        }
+    };
+    node.text.iter_mut().for_each(blank);
+    let marks = node
+        .marks
+        .iter_mut()
+        .flat_map(|mark| mark.attrs.values_mut());
+    for value in node.attrs.values_mut().chain(marks) {
+        if let Value::String(text) = value {
+            blank(text);
+        }
+    }
+    node.content.iter_mut().for_each(blank_controls);
 }
 
 /// Never less than the length of what [`document_markdown`] renders from `pm`.

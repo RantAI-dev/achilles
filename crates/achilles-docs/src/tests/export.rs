@@ -43,7 +43,7 @@ fn link(txn: &mut TransactionMut<'_>, parent: &impl XmlFragment, text: &str, hre
 
 /// A document built by `change`, as the merge of its stored updates would hand it over.
 fn doc_of(change: impl FnOnce(&mut TransactionMut<'_>, &yrs::XmlFragmentRef)) -> Doc {
-    let doc = Doc::new();
+    let doc = achilles_crdt::new_document();
     let body = doc.get_or_insert_xml_fragment(ROOT);
     change(&mut doc.transact_mut(), &body);
     doc
@@ -93,6 +93,27 @@ fn hostile_content_exports_as_these_exact_lines() {
     ]
     .join("\n\n");
     assert_eq!(document_markdown(&doc).unwrap(), expected);
+}
+
+#[test]
+fn control_characters_leave_as_spaces() {
+    let doc = doc_of(|txn, body| {
+        block(txn, body, "paragraph", "red \u{1b}[31m\u{9b}0m\u{7}end");
+        block(txn, body, "paragraph", "\u{1b}");
+        block(txn, body, "codeBlock", "\tone\u{1b}]0;x\u{0}\ntwo");
+        let image = element(txn, body, "image");
+        image.insert_attribute(txn, "src", "/v1/blobs/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d91");
+        image.insert_attribute(txn, "alt", "site\u{1b}plan");
+    });
+    let markdown = document_markdown(&doc).unwrap();
+    let left = |c: char| c.is_control() && c != '\n' && c != '\t';
+    assert!(!markdown.contains(left), "{markdown:?}");
+    assert!(markdown.starts_with(r"red  \[31m 0m end"), "{markdown:?}");
+    assert!(
+        markdown.contains("```\n\tone ]0;x \ntwo\n```"),
+        "{markdown:?}"
+    );
+    assert!(markdown.ends_with("site plan"), "{markdown:?}");
 }
 
 #[test]
