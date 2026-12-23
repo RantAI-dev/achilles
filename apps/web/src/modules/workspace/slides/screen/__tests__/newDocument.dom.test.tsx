@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { act, fireEvent } from '@testing-library/react';
+import type * as Y from 'yjs';
+import * as deckModels from '../../model/createDeckModel';
+import { TEXT_ORIGIN } from '../../text/textSteps';
 import { mount, room, slideIds, slidesOf } from './support';
 
 const at = (x: number) => ({ clientX: x, clientY: 300, pointerId: 1, button: 0, buttons: 1, pointerType: 'mouse' });
@@ -27,6 +30,38 @@ describe('a document that replaces the one on screen', () => {
     expect(view.options()).toHaveLength(2);
     expect(view.find('.ProseMirror') === null).toBe(true);
     expect([sent(view), slideIds(view.h).length]).toStrictEqual([0, 2]);
+  });
+
+  it('gets a model of its own: the old one is destroyed, and undo writes nothing to the old document', async () => {
+    const made: { doc: Y.Doc; destroyed: boolean }[] = [];
+    const real = deckModels.createDeckModel;
+    const spy = spyOn(deckModels, 'createDeckModel').mockImplementation((doc, options) => {
+      const model = real(doc, options);
+      // The screen's own, and not those the test reads with.
+      if (options.textOrigin === TEXT_ORIGIN) {
+        const entry = { doc, destroyed: false };
+        const destroy = model.destroy;
+        model.destroy = () => ((entry.destroyed = true), destroy());
+        made.push(entry);
+      }
+      return model;
+    });
+    try {
+      const view = await mount(room(slidesOf(2)));
+      fireEvent.click(view.options()[0]);
+      view.key('Enter');
+      await view.settle();
+      await act(async () => view.h.room.restore(view.h.room.snapshot()));
+      await view.settle(1500);
+      expect(made.map((entry) => entry.destroyed)).toStrictEqual([true, false]);
+      let written = 0;
+      made[0].doc.on('update', () => (written += 1));
+      view.key('z', { ctrlKey: true }, view.options()[0]);
+      await view.settle();
+      expect([written, sent(view), view.options().length]).toStrictEqual([0, 0, 3]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('ends a running show', async () => {

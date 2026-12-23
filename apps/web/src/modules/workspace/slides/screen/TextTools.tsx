@@ -120,8 +120,17 @@ function Colors({ current, theme, onPick }: ColorsProps) {
           </div>
           <label className="flex items-center justify-between gap-2 text-xs">
             Another colour
-            {/* `input` fires all through a drag in the picker; `blur` is when a colour is settled on. */}
-            <input type="color" defaultValue={current?.startsWith('#') ? current : undefined} onBlur={(event) => onPick(event.target.value)} />
+            <input
+              type="color"
+              defaultValue={current?.startsWith('#') ? current : undefined}
+              // The browser's own `change` comes once, when a colour is settled on. React's `onChange`
+              // comes all through a drag in the picker.
+              ref={(node) => {
+                const pick = () => onPick(node!.value);
+                node?.addEventListener('change', pick);
+                return () => node?.removeEventListener('change', pick);
+              }}
+            />
           </label>
         </div>
       </PopoverContent>

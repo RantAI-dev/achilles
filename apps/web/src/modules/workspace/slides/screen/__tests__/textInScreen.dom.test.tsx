@@ -118,6 +118,51 @@ describe('the text of a box', () => {
     expect(textOf(view)[0]).toMatchObject({ style: { bold: false } });
   });
 
+  it('sets numbering, level, line spacing and a colour of one\'s own from the toolbar', async () => {
+    const view = await mount(room(withBox));
+    await openBox(view);
+    await put(view, field(view), 'Plan');
+    await act(async () => void fireEvent.keyDown(field(view), { key: 'a', ctrlKey: true }));
+    const paragraph = () =>
+      served(view.h, (model) => {
+        const box = model.page('s1')!.elements.find((element) => element.id === boxId)!;
+        return 'text' in box ? box.text.paragraphs[0] : null;
+      })!;
+    await button(view, 'Numbered list');
+    expect(paragraph().sign).toBe('1.');
+    await button(view, 'Increase level');
+    expect(paragraph().style.level).toBe(1);
+    await button(view, 'Decrease level');
+    expect(paragraph().style.level).toBe(0);
+    await button(view, /^Line spacing/);
+    await choose(view, 'menuitemradio', '1.5');
+    expect(paragraph().style.lineSpacing).toBe(150_000);
+
+    await button(view, 'Text colour');
+    const own = document.querySelector<HTMLInputElement>('input[type="color"]')!;
+    const sent = () => view.h.room.joined().flatMap((conn) => conn.updates()).length;
+    const before = sent();
+    // Passing through the field with Tab chooses no colour.
+    await act(async () => (own.focus(), own.blur()));
+    await view.settle();
+    expect(sent()).toBe(before);
+    await act(async () => void fireEvent.change(own, { target: { value: '#112233' } }));
+    await view.settle();
+    expect(textOf(view)[0]).toMatchObject({ style: { color: { hex: '#112233' } } });
+  });
+
+  it('takes back and repeats typing with Ctrl+Z and Ctrl+Shift+Z inside the text', async () => {
+    const view = await mount(room(withBox));
+    await openBox(view);
+    await put(view, field(view), 'Plan');
+    await act(async () => void fireEvent.keyDown(field(view), { key: 'z', ctrlKey: true }));
+    await view.settle();
+    expect(words(view)).toBe('');
+    await act(async () => void fireEvent.keyDown(field(view), { key: 'Z', keyCode: 90, ctrlKey: true, shiftKey: true }));
+    await view.settle();
+    expect([words(view), field(view) === null]).toStrictEqual(['Plan', false]);
+  });
+
   it('takes a link, and says what an address has to be', async () => {
     const view = await mount(room(withBox));
     await openBox(view);
@@ -169,6 +214,15 @@ describe('the notes', () => {
     await button(view, 'Edit speaker notes');
     await put(view, view.find('[data-notes] .ProseMirror'), 'Say hello');
     expect(served(view.h, (model) => JSON.stringify(model.notes('s1')))).toContain('Say hello');
+  });
+
+  it('that have text are read by a reader', async () => {
+    const view = await mount(room(withBox));
+    await button(view, 'Edit speaker notes');
+    await put(view, view.find('[data-notes] .ProseMirror'), 'Say hello');
+    await act(async () => view.h.room.setRole('ada', 'viewer'));
+    await view.settle();
+    expect([view.find('[data-notes]').textContent, view.find('.ProseMirror') === null]).toStrictEqual(['Say hello', true]);
   });
 
   it('are read as paragraphs by a reader, who has only what looks in the toolbar', async () => {
