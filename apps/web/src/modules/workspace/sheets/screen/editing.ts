@@ -271,6 +271,8 @@ export class Editing {
   compositionEnd(): void {
     this.composing = false;
     this.flushStructure();
+    // The structure that waited may have renamed a tab.
+    this.c.emit();
   }
 
   private flushStructure(): void {

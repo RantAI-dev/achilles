@@ -39,7 +39,8 @@ export class Controller {
   history: SheetHistory | null = null;
   grid: SheetGridHandle | null = null;
   sheetId = '';
-  tabs: SheetTab[] = [];
+  /** The sheets as the document names them. */
+  private held: SheetTab[] = [];
   /** The other windows on the document, by connection. */
   readonly peers = new Map<string, PeerPlace>();
   notices: Notice[] = [];
@@ -68,6 +69,17 @@ export class Controller {
     this.signal.emit();
   }
 
+  /** The sheets as the screen names them. */
+  get tabs(): SheetTab[] {
+    const shown = this.text.shownNames?.();
+    return shown ? this.held.map((tab) => ({ ...tab, name: shown.get(tab.id) ?? tab.name })) : this.held;
+  }
+
+  /** What a rename starts from. */
+  storedName(sheetId: string): string {
+    return this.held.find((tab) => tab.id === sheetId)?.name ?? '';
+  }
+
   mayWrite(doc: unknown): boolean {
     const snapshot = this.session.getSnapshot();
     return snapshot.editable && snapshot.doc === doc && !this.phone;
@@ -80,7 +92,7 @@ export class Controller {
   attach(workbook: Workbook): void {
     this.workbook = workbook;
     this.history = new SheetHistory(workbook.model);
-    this.tabs = workbook.model.sheets();
+    this.held = workbook.model.sheets();
     if (!this.tabs.some((tab) => tab.id === this.sheetId)) this.sheetId = this.tabs[0]?.id ?? workbook.model.raw.order[0];
     this.shown = null;
     this.text.setStructure(workbook.structure());
@@ -207,26 +219,29 @@ export class Controller {
     const before = this.tabs;
     if (!this.workbook) return;
     this.changes += 1;
-    this.tabs = this.workbook.model.sheets();
+    this.held = this.workbook.model.sheets();
     this.editing.documentChanged();
-    if (!this.tabs.some((tab) => tab.id === this.sheetId)) this.leave(before, origin);
+    const say = this.tabs.some((tab) => tab.id === this.sheetId) ? null : this.leave(before, origin);
     if (changes.some((change) => change.kind === 'sheet' || change.kind === 'book')) this.editing.structureChanged();
+    say?.();
     this.emit();
   }
 
-  /** The open sheet is gone or hidden: the next one opens. */
-  private leave(before: SheetTab[], origin: 'mine' | 'other'): void {
+  /** The open sheet is gone or hidden: the next one opens. Answers what to say once the names are settled. */
+  private leave(before: SheetTab[], origin: 'mine' | 'other'): (() => void) | null {
     const index = before.findIndex((tab) => tab.id === this.sheetId);
     const near = [...before.slice(index + 1), ...before.slice(0, Math.max(index, 0)).reverse()];
     const next = near.find((tab) => this.tabs.some((now) => now.id === tab.id)) ?? this.tabs[0];
-    if (!next) return;
+    if (!next) return null;
     const gone = before[index];
     const hidden = this.workbook?.model.raw.order.includes(this.sheetId);
     this.editing.endComposition();
     this.sheetId = next.id;
     this.callout = null;
-    if (origin !== 'other' || !gone) return;
-    const name = this.tabs.find((tab) => tab.id === next.id)?.name ?? next.name;
-    this.notify(`“${gone.name}” was ${hidden ? 'hidden' : 'deleted'}. Now showing “${name}”.`);
+    if (origin !== 'other' || !gone) return null;
+    return () => {
+      const name = this.tabs.find((tab) => tab.id === next.id)?.name ?? next.name;
+      this.notify(`“${gone.name}” was ${hidden ? 'hidden' : 'deleted'}. Now showing “${name}”.`);
+    };
   }
 }

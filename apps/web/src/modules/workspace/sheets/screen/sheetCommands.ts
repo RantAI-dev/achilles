@@ -15,7 +15,8 @@ export const TAB_COLORS = [
 
 export function sheetCommands(c: Controller) {
   const model = () => c.workbook!.model;
-  const names = () => model().raw.order.map((id) => model().raw.sheets.get(id)?.name ?? 'Sheet');
+  // A new name is taken neither as stored nor as shown.
+  const names = () => [...model().raw.order.map((id) => model().raw.sheets.get(id)?.name ?? 'Sheet'), ...(c.text.shownNames?.().values() ?? [])];
   const place = (id: string) => model().raw.order.indexOf(id);
   const open = (sheet?: string) => sheet !== undefined && c.open(sheet);
   /** Before another sheet opens; an edit that cannot be written keeps this one. */
@@ -30,9 +31,11 @@ export function sheetCommands(c: Controller) {
     show: (id: string) => written() && c.run(() => model().actions.setSheetState(id, 'visible'), 'tabs', () => c.open(id)),
     /** To where another sheet stands now. */
     moveTo: (id: string, other: string) => c.run(() => model().actions.moveSheet(id, place(other)), 'tabs'),
-    hidden: () =>
-      model()
+    hidden: () => {
+      const shown = c.text.shownNames?.();
+      return model()
         .raw.order.map((id) => [id, model().raw.sheets.get(id)] as const)
-        .flatMap(([id, sheet]) => (sheet?.state === 'hidden' ? [{ id, name: sheet.name ?? 'Sheet' }] : [])),
+        .flatMap(([id, sheet]) => (sheet?.state === 'hidden' ? [{ id, name: shown?.get(id) ?? sheet.name ?? 'Sheet' }] : []));
+    },
   };
 }

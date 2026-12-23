@@ -85,11 +85,11 @@ export function SheetTabs({ controller, prefix }: { controller: Controller; pref
           open.renaming === tab.id && !readOnly ? (
             <RenameField
               key={tab.id}
-              name={tab.name}
+              name={controller.storedName(tab.id)}
               onDone={(name, back) => {
                 setOpen({});
                 if (back) focus.current = tab.id;
-                if (name !== null && name !== tab.name) commands.rename(tab.id, name);
+                if (name !== null && name !== controller.storedName(tab.id)) commands.rename(tab.id, name);
               }}
             />
           ) : (
@@ -194,7 +194,7 @@ export function SheetTabs({ controller, prefix }: { controller: Controller; pref
             moved.current = true;
             setOpen({ deleting: target });
           }}
-          onDuplicate={() => commands.duplicate(target.id, target.name)}
+          onDuplicate={() => commands.duplicate(target.id, controller.storedName(target.id))}
           onMove={(by) => commands.moveTo(target.id, tabs[index + by].id)}
           onHide={() => commands.hide(target.id)}
           onColor={(color) => commands.colour(target.id, color)}

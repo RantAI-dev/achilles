@@ -12,7 +12,8 @@ const CELLS = 10_000;
 
 const paragraph = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
 
-export const readSheetWork: TouchedReader = (doc, updates) => {
+/** `shownNames` answers when the work is read, with what the screen then calls its sheets. */
+export const sheetWorkReader = (shownNames?: () => ReadonlyMap<string, string> | undefined): TouchedReader => (doc, updates) => {
   try {
     const touched = touchedCells(doc, updates, CELLS);
     if (touched.length === 0) return [];
@@ -26,12 +27,13 @@ export const readSheetWork: TouchedReader = (doc, updates) => {
       mirrors.set(id, mirror);
       return mirror;
     };
+    const names = shownNames?.();
     return touched.map(({ sheet, cell, text }) => {
-      const name = sheets.get(sheet)?.get('name');
+      const name = names?.get(sheet) ?? sheets.get(sheet)?.get('name');
       let shown = text.startsWith("'") ? text.slice(1) : text;
       if (text.startsWith('=')) {
         try {
-          shown = a1Formula(text, sheet, sheetOf);
+          shown = a1Formula(text, sheet, sheetOf, names);
         } catch {
           // The stored form still says more than nothing.
         }
@@ -42,3 +44,5 @@ export const readSheetWork: TouchedReader = (doc, updates) => {
     return [paragraph('Some changes could not be read')];
   }
 };
+
+export const readSheetWork = sheetWorkReader();
