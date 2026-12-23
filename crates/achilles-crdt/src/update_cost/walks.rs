@@ -3,10 +3,11 @@
 //! To place a block, yrs walks right from its left origin over blocks with that origin and over
 //! their descendants. The walk ends at once where no other block has the origin, where all others
 //! lie right of the new block's right origin, or where each has the new block's right origin and
-//! no smaller client. yrs places the blocks of one client in clock order, so of its own update
+//! no smaller client. Where the others have that right origin and nothing written after them, yrs
+//! looks at those alone. yrs places the blocks of one client in clock order, so of its own update
 //! the later ones are not there yet.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::index::Left;
 use super::{COPIES_PER_STEP, Count, New, UpdateTooCostly};
@@ -28,6 +29,8 @@ struct Walks {
     /// Of those, the ones of one client, and how many of them are placed.
     own: HashMap<(Left, u64), u64>,
     placed: HashMap<(Left, u64), u64>,
+    /// The clocks new blocks are written after.
+    origins: BTreeSet<Wid>,
     /// The origin and right origin of each new block, by its first new clock.
     blocks: HashMap<Wid, (Left, Option<Wid>)>,
     /// The blocks a chain of right origins holds from a block on. `None` while it is being read.
@@ -52,6 +55,7 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
                 walks.blocks.insert(new.id(), (left, new.right()));
             }
         }
+        walks.origins = new.iter().filter_map(|new| new.origin).collect();
         let mut overwritten = HashSet::new();
         for new in new {
             let (Some(_), Some(place)) = (new.block.item(), new.place) else {
@@ -122,14 +126,54 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
         if let Some(right) = new.right()
             // The chain of a stored block holds stored blocks only.
             && (new_others == 0 || right.clock >= self.end(right.client))
-            && self.chain(walks, left, right)? == others
         {
-            return Ok(1);
+            let chain = self.chain(walks, left, right)?;
+            if chain == others {
+                return Ok(1);
+            }
+            // Before a stored right origin, yrs passes only what lies between `left` and it.
+            if new_others == 0
+                && chain > 0
+                && right.clock < self.end(right.client)
+                && let Some(between) = others.checked_sub(chain)
+                && self.all_end_at(walks, left, right, between)?
+            {
+                return Ok(between.saturating_add(1));
+            }
         }
         let fresh = new
             .origin
             .is_some_and(|origin| origin.clock >= self.end(origin.client));
         Ok(if fresh { added } else { all })
+    }
+
+    /// Whether `count` stored blocks of the origin `left` have the right origin `right` and
+    /// nothing written after them. Each block looked at is paid.
+    fn all_end_at(
+        &mut self,
+        walks: &Walks,
+        left: Left,
+        right: Wid,
+        count: u64,
+    ) -> Result<bool, UpdateTooCostly> {
+        let blocks = self.blocks;
+        let mut found = 0;
+        for block in blocks.blocks_after(left) {
+            if found == count {
+                break;
+            }
+            self.spend(COPIES_PER_STEP, 0)?;
+            if blocks.right_at(block) != Some(right) {
+                continue;
+            }
+            let end = blocks.block_end(block);
+            let last = Wid::new(block.client, end.saturating_sub(1));
+            let written = walks.origins.range(block..=last).next().is_some();
+            if !written && blocks.followers(Left::After(last)) == 0 {
+                found += 1;
+            }
+        }
+        Ok(found == count)
     }
 
     /// Whether yrs stops at whichever new block of the origin `left` it looks at first.

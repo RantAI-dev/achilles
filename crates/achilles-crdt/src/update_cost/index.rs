@@ -109,9 +109,9 @@ pub struct BlockIndex {
     /// The blocks of each list and map key, deleted ones too, by the hash of the place. Two places
     /// on one number only raise the count.
     pub(super) places: HashMap<u64, u32>,
-    /// How many blocks have each origin: `After` for those not written right after the clock
-    /// before them, `Front` for those without a left origin. Never too few.
-    followers: HashMap<Left, u32>,
+    /// The blocks of each origin: `After` for those not written right after the clock before
+    /// them, `Front` for those without a left origin.
+    followers: HashMap<Left, Vec<Wid>>,
     /// The first clock of each block of a nested type, by the type.
     pub(super) children: BTreeSet<(Wid, Wid)>,
     /// The first clock of each block of a nested type that is an entry of a map key.
@@ -219,8 +219,7 @@ impl BlockIndex {
         };
         slot.insert(start);
         if matches!(start.left, Left::After(_) | Left::Front(_)) {
-            let count = self.followers.entry(start.left).or_default();
-            *count = count.saturating_add(1);
+            self.followers.entry(start.left).or_default().push(id);
         }
         if let Some(parent) = parent {
             self.children.insert((parent, id));
@@ -244,9 +243,21 @@ impl BlockIndex {
 
     /// The stored blocks, and pieces of them, whose left origin is `origin`.
     pub(super) fn followers(&self, origin: Left) -> u64 {
-        let listed = self.followers.get(&origin).copied().unwrap_or_default();
+        let listed = self.followers.get(&origin).map_or(0, Vec::len);
         let next = matches!(origin, Left::After(id) if self.followed_by_next(id));
-        u64::from(listed) + u64::from(next)
+        listed as u64 + u64::from(next)
+    }
+
+    /// Those blocks, each by its first clock.
+    pub(super) fn blocks_after(&self, origin: Left) -> impl Iterator<Item = Wid> + '_ {
+        let next = match origin {
+            Left::After(id) if self.followed_by_next(id) => {
+                Some(Wid::new(id.client, id.clock.saturating_add(1)))
+            }
+            _ => None,
+        };
+        let listed = self.followers.get(&origin).into_iter().flatten();
+        listed.copied().chain(next)
     }
 
     /// The origin of the stored clock `id`: inside a block, the clock before it.
