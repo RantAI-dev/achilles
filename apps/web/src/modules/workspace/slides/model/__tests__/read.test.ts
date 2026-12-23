@@ -92,6 +92,20 @@ describe('lists and bodies', () => {
     expect(model.textRules({ page: 's', element: 'x', cell: 'r:c:a' })!.paragraph({}).base.size).toBe(1400);
   });
 
+  test('a listener that throws keeps nobody from hearing, now or later', () => {
+    const doc = docOf(DECK);
+    const model = reader(doc);
+    const heard: boolean[] = [];
+    model.subscribe(() => {
+      throw new Error('listener');
+    });
+    model.subscribe((change) => void heard.push(change.list));
+    const slideMap = doc.getMap('pages').get('s') as Y.Map<unknown>;
+    expect(() => slideMap.set('name', 'One')).toThrow('listener');
+    expect(() => slideMap.set('name', 'Two')).toThrow('listener');
+    expect(heard).toEqual([true, true]);
+  });
+
   test('nothing throws, whatever the document holds', () => {
     const junk: unknown[] = [null, 1, 'x', [], {}, new Uint8Array(2), true];
     const doc = docOf(DECK);
