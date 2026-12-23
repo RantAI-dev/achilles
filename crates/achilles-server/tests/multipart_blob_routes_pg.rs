@@ -207,6 +207,36 @@ impl App {
     }
 }
 
+fn routes(id: Uuid) -> [(&'static str, String); 4] {
+    let blob = format!("/v1/blobs/{id}");
+    [
+        ("GET", blob.clone()),
+        ("POST", format!("{blob}/complete")),
+        ("GET", format!("{blob}/download")),
+        ("DELETE", blob),
+    ]
+}
+
+#[tokio::test]
+async fn an_unready_multipart_blob_answers_a_stranger_like_any_other_blob() {
+    let db = pg::TestDb::new().await;
+    let pool = db.pool.clone();
+    let app = App::new(&pool).await;
+    let single = unready_blob(&pool, app.org, app.owner, Unready::SinglePending).await;
+    let parts = unready_blob(&pool, app.org, app.owner, Unready::Verifying).await;
+    sqlx::query("DELETE FROM permission_tuples WHERE object_type = 'blob'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for ((method, path), (_, single_path)) in routes(parts).into_iter().zip(routes(single)) {
+        let answer = app.call(method, &path).await;
+        assert_ne!(answer.0, 409, "{method} {path} tells its state");
+        assert_eq!(answer, app.call(method, &single_path).await, "{method}");
+    }
+    db.finish().await;
+}
+
 #[tokio::test]
 async fn every_blob_route_answers_409_for_an_unready_multipart_blob() {
     let db = pg::TestDb::new().await;
@@ -214,15 +244,19 @@ async fn every_blob_route_answers_409_for_an_unready_multipart_blob() {
     let app = App::new(&pool).await;
     let conflict = (409, "conflict".to_owned());
 
-    for kind in Unready::MULTIPART {
+    // A digest may be known before the blob is ready; the status alone must refuse it.
+    for (kind, digest) in Unready::MULTIPART
+        .into_iter()
+        .flat_map(|kind| [(kind, None), (kind, Some(vec![7_u8; 32]))])
+    {
         let id = unready_blob(&pool, app.org, app.owner, kind).await;
-        let blob = format!("/v1/blobs/{id}");
-        for (method, path) in [
-            ("GET", blob.clone()),
-            ("POST", format!("{blob}/complete")),
-            ("GET", format!("{blob}/download")),
-            ("DELETE", blob.clone()),
-        ] {
+        sqlx::query("UPDATE blobs SET sha256 = $2 WHERE id = $1")
+            .bind(id)
+            .bind(digest)
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (method, path) in routes(id) {
             assert_eq!(
                 app.call(method, &path).await,
                 conflict,

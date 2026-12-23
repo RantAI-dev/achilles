@@ -53,7 +53,10 @@ CREATE TABLE blob_multipart_uploads (
     CONSTRAINT ck_blob_multipart_uploads_expected_parts
         CHECK (expected_parts BETWEEN 1 AND 10000),
     CONSTRAINT ck_blob_multipart_uploads_state
-        CHECK (state IN ('open', 'completing', 'verifying', 'ready', 'failed', 'aborted'))
+        CHECK (state IN ('open', 'completing', 'verifying', 'ready', 'failed', 'aborted')),
+    -- Without a time the verifier never takes the row, and its reservation would stay for ever.
+    CONSTRAINT ck_blob_multipart_uploads_next_verify_at
+        CHECK (state NOT IN ('completing', 'verifying') OR next_verify_at IS NOT NULL)
 );
 
 -- The verifier takes the oldest due upload, the expiry pass the oldest open one, and the sweep of
