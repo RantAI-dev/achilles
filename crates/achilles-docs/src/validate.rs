@@ -65,7 +65,8 @@ fn validate_changes_inner(
     }
     let staged = state.staged.take().ok_or(HandlerViolation::Structural)?;
     let added_roots = std::mem::take(&mut state.added_roots);
-    state.index.commit(staged);
+    state.index.commit(staged.places);
+    state.block_index.commit(staged.blocks, &changes.deleted);
 
     let txn = doc.transact();
     let len = txn

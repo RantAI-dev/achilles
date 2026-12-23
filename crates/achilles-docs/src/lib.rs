@@ -13,6 +13,7 @@ mod handler;
 mod room_state;
 #[cfg(test)]
 mod tests;
+mod update_cost;
 mod validate;
 
 #[cfg(any(test, feature = "test-support"))]

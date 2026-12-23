@@ -1,5 +1,5 @@
-//! The state a Docs room keeps between applies (W4-3): the place index of the loaded
-//! document, the ranges one checked update staged, the node count of each top-level block,
+//! The state a Docs room keeps between applies (W4-3): the place and block index of the loaded
+//! document, what one checked update staged, the node count of each top-level block,
 //! and their total. The index is built by encoding the loaded document, decoding those
 //! bytes with the wire decoder, and running the same resolution and grammar that check a
 //! live update, so a document already holding an undeclared root or a hidden item poisons
@@ -8,7 +8,9 @@
 
 use std::collections::BTreeMap;
 
-use achilles_crdt::{PlaceIndex, StagedPlaces, Wid, WireUpdate, resolve_build};
+use achilles_crdt::{
+    BlockIndex, PlaceIndex, StagedBlocks, StagedPlaces, Wid, WireUpdate, resolve_build,
+};
 use achilles_doc_codec::y_stats;
 use yrs::{Doc, ID, ReadTxn, StateVector, Transact};
 
@@ -16,12 +18,21 @@ use crate::ROOT;
 use crate::convert::{Block, fragment_blocks};
 use crate::grammar;
 
+/// What a successful check staged, committed by `validate_changes`.
+pub(crate) struct Staged {
+    pub(crate) places: StagedPlaces,
+    /// What the update adds to the block index.
+    pub(crate) blocks: StagedBlocks,
+}
+
 pub(crate) struct DocsRoomState {
     /// Where every stored clock sits, by client.
     pub(crate) index: PlaceIndex,
+    /// The blocks of the document, which the cost of an update is counted from.
+    pub(crate) block_index: BlockIndex,
     /// What the last successful `check_update` staged, committed by `validate_changes`.
     /// A staged set that was not committed is dropped at the next check.
-    pub(crate) staged: Option<StagedPlaces>,
+    pub(crate) staged: Option<Staged>,
     /// Top-level type items the last successful check added at the root.
     pub(crate) added_roots: Vec<Wid>,
     /// Node count per top-level block, by its item id.
@@ -40,6 +51,7 @@ impl DocsRoomState {
     fn empty() -> Self {
         Self {
             index: PlaceIndex::empty(),
+            block_index: BlockIndex::default(),
             staged: None,
             added_roots: Vec::new(),
             blocks: BTreeMap::new(),
@@ -79,6 +91,7 @@ pub(crate) fn build(doc: &Doc) -> DocsRoomState {
         return DocsRoomState::poisoned();
     }
     let mut state = DocsRoomState {
+        block_index: BlockIndex::build(&wire, &resolution),
         index,
         ..DocsRoomState::empty()
     };
