@@ -325,4 +325,24 @@ forEveryDoor(({ door: open, target, unless }) => {
     expect((await nextAwareness(peer.socket)).state).toEqual({ cursor: "end" });
     expect(xmlOf(docOfState((await door.state(doc)).update))).toContain("Start in February");
   });
+
+  // Which of SYNC and ACK still arrive is open: the server drops what it has queued when it closes.
+  test("a refused frame right behind an early change does not undo that change", async () => {
+    const door = open();
+    const doc = await door.doc();
+    const eager = await door.member(doc, "editor");
+    const ticket = await door.ticket(eager, doc);
+    const { generation } = await door.state(doc);
+    const release = door.holdSync(doc);
+    const socket = await door.open(doc);
+    const mine = new Y.Doc();
+    socket.auth(ticket);
+    socket.hello(generation, Y.encodeStateVector(new Y.Doc()));
+    socket.update(generation, editOf(mine, () => appendParagraph(mine, "Hire a second designer")));
+    socket.send("no text frames here");
+    await release();
+    await refused(socket, 4400, "invalid_request");
+    expect(tags(socket).at(-1)).toBe(TAG.ERROR);
+    expect(xmlOf(docOfState((await door.state(doc)).update))).toBe("<paragraph>Hire a second designer</paragraph>");
+  });
 });
