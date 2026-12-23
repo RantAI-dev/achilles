@@ -3,7 +3,7 @@
 //! `mc:AlternateContent` is replaced by the branch this reader takes.
 
 use quick_xml::NsReader;
-use quick_xml::events::{BytesStart, Event};
+use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::name::{Namespace, QName, ResolveResult};
 
 use crate::error::OfficeError;
@@ -170,21 +170,9 @@ impl<'a> XmlReader<'a> {
                     }
                 }
                 Event::GeneralRef(reference) => {
-                    let resolved = match reference
-                        .resolve_char_ref()
-                        .map_err(|_| OfficeError::Invalid)?
-                    {
-                        Some(ch) => ch,
-                        None => match &*reference {
-                            b"amp" => '&',
-                            b"lt" => '<',
-                            b"gt" => '>',
-                            b"quot" => '"',
-                            b"apos" => '\'',
-                            _ => return Err(OfficeError::Invalid),
-                        },
-                    };
-                    text.push(resolved);
+                    if in_element {
+                        text.push(referenced(&reference)?);
+                    }
                 }
                 Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::DocType(_) => {}
                 other if !text.is_empty() => {
@@ -336,6 +324,24 @@ impl<'a> XmlReader<'a> {
             let (space, _) = self.reader.resolve_element(QName(probe.as_bytes()));
             namespace_of(&space).is_ok_and(|space| self.understood.contains(&space))
         }))
+    }
+}
+
+/// The character a reference stands for.
+fn referenced(reference: &BytesRef<'_>) -> Result<char, OfficeError> {
+    if let Some(ch) = reference
+        .resolve_char_ref()
+        .map_err(|_| OfficeError::Invalid)?
+    {
+        return Ok(ch);
+    }
+    match &**reference {
+        b"amp" => Ok('&'),
+        b"lt" => Ok('<'),
+        b"gt" => Ok('>'),
+        b"quot" => Ok('"'),
+        b"apos" => Ok('\''),
+        _ => Err(OfficeError::Invalid),
     }
 }
 
