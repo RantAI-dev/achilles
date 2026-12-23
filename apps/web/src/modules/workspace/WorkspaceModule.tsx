@@ -475,6 +475,7 @@ export const WorkspaceModule: React.FC = () => {
           onOpenBaseTemplate={openBaseTemplateModal}
           canUpload={canUpload}
           onUploadFiles={handleUploadFiles}
+          importPlace={{ spaceId: selectedSpaceId, onOpenAsset: setActiveAssetId }}
           showSort={!isRecent && !isTrash}
           inTrash={isTrash}
           inSpace={Boolean(selectedSpaceId)}
