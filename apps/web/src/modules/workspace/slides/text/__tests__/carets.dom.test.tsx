@@ -6,7 +6,12 @@ import { BOX, benchOf, deckOf, open, openDom, select, type } from './bench';
 
 beforeAll(openDom);
 
-const two = () => benchOf(deckOf([{ content: ['hello world'] }], { ph: ['title', 0] }));
+const ELSEWHERE = { page: 's', element: 'b' };
+function two() {
+  const deck = deckOf([{ content: ['hello world'] }], { ph: ['title', 0] });
+  (deck.pages.s.elements as Record<string, { body?: unknown }>).b.body = [{ content: ['other words'] }];
+  return benchOf(deck);
+}
 /** What an editor on the same body tells when its selection is `from` to `to`. */
 function told(bench = two(), place = BOX, from = 0, to = from): CaretJson {
   let last: CaretJson | null = null;
@@ -14,9 +19,9 @@ function told(bench = two(), place = BOX, from = 0, to = from): CaretJson {
   text.editor.view.focus();
   select(text.editor, 0, from, to);
   text.close();
+  expect(last === null).toBe(false);
   return last!;
 }
-const ELSEWHERE = { page: 's', element: 'b' };
 const peer = (caret: unknown, connId = 'c') => ({ connId, userId: 'u', name: 'Rani', caret });
 const carets = (root: Element) => [...root.querySelectorAll('[data-doc-caret]')].map((caret) => caret.previousSibling?.textContent ?? '');
 
@@ -44,7 +49,7 @@ describe('carets of others', () => {
     ['one of another body', ELSEWHERE],
   ])('what is no caret here is passed over: %s', (_name, given) => {
     const bench = two();
-    const caret = given === ELSEWHERE ? told(bench, ELSEWHERE) : given;
+    const caret = given === ELSEWHERE ? told(bench, ELSEWHERE, 2, 5) : given;
     const roots = [...bench.doc.share.keys()];
     const text = open(bench);
     text.setPeers([peer(caret), peer(told(bench), 'good')]);
