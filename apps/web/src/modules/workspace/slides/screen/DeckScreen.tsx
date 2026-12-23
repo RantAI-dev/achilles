@@ -70,6 +70,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
   const narrow = useMediaQuery('(width < 64rem)');
   const root = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const seen = useRef<string | null>(null);
   // A text of a slide that is not open is closed.
   if (text && text.place.page !== strip.open) setText(null);
   const marks = useMemo(() => marksOf(people.values()), [people]);
@@ -180,10 +181,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
     setShowing(start);
   };
   const ended = () => {
-    // The show says which slide it stands on; after its last one, that one.
-    const said = /^Slide (\d+)/.exec(document.querySelector('[data-say]')?.textContent ?? '');
-    const last = said ? order[Number(said[1]) - 1] : [...slides].reverse().find((slide) => !slide.hidden)?.id;
-    if (last !== undefined) pressSlide(last);
+    if (seen.current !== null && order.includes(seen.current)) pressSlide(seen.current);
     setShowing(null);
   };
   useEffect(() => {
@@ -311,7 +309,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
         {heard}
       </div>
       {showing !== null && (
-        <Presenter slides={slides} page={model.page} notes={model.notes} imageUrl={imageUrl} start={showing} title={title} onEnd={ended} />
+        <Presenter slides={slides} page={model.page} notes={model.notes} imageUrl={imageUrl} start={showing} title={title} onEnd={ended} onShow={(id) => (seen.current = id)} />
       )}
       {printing && <PrintDeck slides={slides} page={model.page} imageUrl={imageUrl} title={title} onDone={() => setPrinting(false)} />}
     </div>

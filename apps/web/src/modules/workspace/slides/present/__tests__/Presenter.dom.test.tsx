@@ -60,6 +60,27 @@ describe('which slide is shown', () => {
     expect(onScreen()).toEqual([]);
   });
 
+  it('tells each slide the audience comes to see, once, and nothing of the end or a black screen', () => {
+    const told: string[] = [];
+    const view = mount({ onShow: (id) => told.push(id) });
+    expect(told).toStrictEqual(['s1']);
+    press('ArrowRight');
+    press('b');
+    press('ArrowRight');
+    view.change({ title: 'Renamed' });
+    expect(told).toStrictEqual(['s1', 's2']);
+    press('ArrowRight');
+    press('ArrowRight');
+    press('Backspace');
+    expect(told).toStrictEqual(['s1', 's2', 's4']);
+    // A slide that comes behind a black screen is told when it is seen.
+    press('b');
+    view.change({ slides: slides.filter((slide) => slide.id !== 's4') });
+    expect(told).toStrictEqual(['s1', 's2', 's4']);
+    press('x');
+    expect(told).toStrictEqual(['s1', 's2', 's4', 's2']);
+  });
+
   it('turns black or white, and the next key brings the slide back', () => {
     const { ends } = mount();
     for (const [key, colour] of [['b', 'black'], ['.', 'black'], ['w', 'white'], [',', 'white']]) {
