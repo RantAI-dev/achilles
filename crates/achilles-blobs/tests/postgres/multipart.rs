@@ -56,7 +56,7 @@ fn credentials(cfg: &S3Config) -> Credentials {
 }
 
 /// Sends one part as a browser does, through its presigned URL.
-async fn send_part(
+pub(super) async fn send_part(
     cfg: &S3Config,
     key: &str,
     upload_id: &str,

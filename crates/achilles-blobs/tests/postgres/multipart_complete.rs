@@ -1,7 +1,9 @@
 //! `complete_multipart`: what it accepts, that asking again is safe, and its race with abort.
 
-use achilles_blobs::{CompletedPart, MultipartState, VerifyStep};
+use achilles_blobs::{CompletedPart, MultipartState, VerifyStep, run_multipart_verifier};
+use tokio::sync::watch;
 
+use super::multipart::send_part;
 use super::multipart_stage::*;
 use super::orphan_keys::wait_for_lock_waiters;
 use super::*;
@@ -114,7 +116,8 @@ async fn complete_is_safe_to_repeat_in_every_state() {
         .abort_multipart(&failed.key, &failed.upload_id)
         .await
         .unwrap();
-    assert!(matches!(s.verify().await, Some(VerifyStep::Failed(_))));
+    let step = s.verify_gone(failed.id).await;
+    assert!(matches!(step, Some(VerifyStep::Failed(_))), "{step:?}");
     is_conflict(s.complete(&failed).await);
     s.f.finish().await;
 }
@@ -170,4 +173,80 @@ async fn abort_races_complete_and_one_wins() {
         }
     }
     s.f.finish().await;
+}
+
+/// S3 holds a part under the ETag the client names, and it is not as long as that part must be.
+#[tokio::test]
+async fn complete_refuses_a_stored_part_of_the_wrong_size() {
+    let s = Stage::new().await;
+    let sent = s.send(unknown_bytes(100)).await;
+    let short = send_part(&s.config, &sent.key, &sent.upload_id, 1, &unknown_bytes(99)).await;
+
+    is_conflict(s.service.complete_multipart(&s.me, sent.id, &[short]).await);
+    let (state, status, _) = s.states(sent.id).await;
+    assert_eq!((state.as_str(), status.as_str()), ("open", "pending"));
+    s.f.finish().await;
+}
+
+#[tokio::test]
+async fn a_complete_is_judged_by_what_its_commit_did() {
+    for lands in [true, false] {
+        // What the next commit does: `true` commits and loses the answer, `false` rolls back.
+        let next: Arc<Mutex<Option<bool>>> = Arc::default();
+        let armed = next.clone();
+        let s = Stage::build(None, |service| {
+            service.with_commit_seam_for_test(Arc::new(move |tx| {
+                let armed = armed.lock().unwrap().take();
+                Box::pin(async move {
+                    match armed {
+                        None => tx.commit().await,
+                        Some(true) => {
+                            tx.commit().await?;
+                            Err(sqlx::Error::PoolClosed)
+                        }
+                        Some(false) => {
+                            tx.rollback().await?;
+                            Err(sqlx::Error::PoolClosed)
+                        }
+                    }
+                })
+            }))
+        })
+        .await;
+        let (stop, shutdown) = watch::channel(false);
+        let running = tokio::spawn(run_multipart_verifier(s.service.clone(), shutdown));
+        let sent = s.send(unknown_bytes(100)).await;
+        // Lets both workers find nothing and go to sleep, so only a wake brings one back soon.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let stored = async || -> i64 {
+            sqlx::query_scalar("SELECT count(*) FROM blob_multipart_parts WHERE blob_id = $1")
+                .bind(sent.id)
+                .fetch_one(s.pool())
+                .await
+                .unwrap()
+        };
+
+        *next.lock().unwrap() = Some(lands);
+        let answer = s.complete(&sent).await;
+
+        if lands {
+            assert_eq!(answer.unwrap(), MultipartState::Completing);
+            assert_eq!(stored().await, 1);
+            let ready = async {
+                while s.states(sent.id).await.0 != "ready" {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(10), ready)
+                .await
+                .expect("woken long before the 30 s timer");
+        } else {
+            assert!(answer.is_err(), "{answer:?}");
+            assert_eq!(s.states(sent.id).await.0, "open");
+            assert_eq!(stored().await, 0);
+        }
+        stop.send(true).unwrap();
+        running.await.unwrap();
+        s.f.finish().await;
+    }
 }
