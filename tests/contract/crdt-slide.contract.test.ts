@@ -10,6 +10,7 @@ import {
   ASSETS,
   CRDT,
   createAsset,
+  decodeUpdateFrame,
   docOfState,
   editOf,
   fetchState,
@@ -121,6 +122,11 @@ async function send(who: Joined, ...updates: Uint8Array[]): Promise<void> {
   }
 }
 
+/** Applies what the server relays from the others until `holds`; `next` throws when nothing comes. */
+async function receiveUntil(who: Joined, holds: () => boolean): Promise<void> {
+  while (!holds()) Y.applyUpdate(who.doc, decodeUpdateFrame((await who.socket.next(TAG.UPDATE)).body).update);
+}
+
 /** What a client does on an empty deck: apply the seed and send exactly it, before its first edit. */
 async function sendSeed(who: Joined): Promise<void> {
   const first = await seed();
@@ -169,6 +175,13 @@ describeContract("crdt-slide", (target) => {
       const fromB = typeTitle(B.doc, "Quarterly plan");
       await send(A, fromA);
       await send(B, fromB);
+      await receiveUntil(A, () => titleOf(A.doc).toString().includes("Quarterly plan"));
+      await receiveUntil(B, () => elementOf(B.doc, "s1", "title").has("frame"));
+      for (const doc of [A.doc, B.doc]) {
+        expect(elementOf(doc, "s1", "title").get("frame")).toEqual(FRAME);
+        expect(titleOf(doc).toString()).toBe("<paragraph>Quarterly plan</paragraph>");
+      }
+      expect(sameState(A.doc, B.doc)).toBe(true);
       A.socket.close();
       B.socket.close();
       await A.socket.closedWithin();
