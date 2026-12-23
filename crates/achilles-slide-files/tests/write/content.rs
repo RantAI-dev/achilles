@@ -464,3 +464,22 @@ fn a_link_inside_the_app_is_left_out() {
     assert!(package.xml(SLIDE_1).all("a:hlinkClick").is_empty());
     assert_eq!(package.links(Some(SLIDE_1)).len(), 1);
 }
+
+#[test]
+fn a_slide_without_a_layout_gets_an_empty_one_though_its_master_has_others() {
+    let parts = serde_json::json!({"pages": {
+        "m": {"type": "master", "pos": "V", "elements": {}},
+        "l": {"type": "layout", "pos": "V", "master": "m", "elements": {
+            "t": {"kind": "text", "pos": "V", "frame": [0, 0, 100, 100], "body": []},
+        }},
+        "s": {"type": "slide", "pos": "V", "elements": {}},
+    }});
+    let package = Package::of(&deck(&parts));
+    let links = package.links(Some(SLIDE_1));
+    let Target::Part(layout) = &links[0].2 else {
+        panic!("the layout of a slide is a part");
+    };
+    let layout = package.xml(layout.as_str());
+    assert_eq!(layout.all("p:cSld")[0].attr("name"), Some("Empty"));
+    assert!(layout.all("p:sp").is_empty());
+}

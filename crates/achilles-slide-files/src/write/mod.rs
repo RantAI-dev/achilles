@@ -101,7 +101,7 @@ fn no_master() -> Master {
     }
 }
 
-/// A layout part to write: the deck's, or the empty one for a master without any.
+/// A layout part to write: the deck's, or an empty one.
 struct Planned<'a> {
     master: usize,
     layout: Option<&'a Layout>,
@@ -129,7 +129,10 @@ fn pages(shared: &mut Shared<'_>) -> Result<(), OfficeError> {
         });
     }
     for master in 0..masters.len() {
-        if !layouts.iter().any(|planned| planned.master == master) {
+        // A slide without a layout must not show the boxes of another one.
+        let mut slides = deck.slides.iter();
+        let bare = slides.any(|slide| slide.layout.is_none() && of(slide.master) == master);
+        if bare || !layouts.iter().any(|planned| planned.master == master) {
             layouts.push(Planned {
                 master,
                 layout: None,
@@ -186,7 +189,10 @@ fn pages(shared: &mut Shared<'_>) -> Result<(), OfficeError> {
         let master = of(slide.master);
         let planned = match slide.layout {
             Some(layout) => layouts.get(layout),
-            None => layouts.iter().find(|planned| planned.master == master),
+            None => {
+                let empty = |p: &&Planned<'_>| p.master == master && p.layout.is_none();
+                layouts.iter().find(empty)
+            }
         };
         let (Some(planned), Some(master)) = (planned, masters.get(master)) else {
             return Err(OfficeError::Internal("a slide without a parent".to_owned()));
