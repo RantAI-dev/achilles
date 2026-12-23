@@ -40,6 +40,7 @@ import { FileView } from './drive/FileView';
 import { OpenedAssetStatus } from './drive/OpenedAssetStatus';
 import { TrashView } from './drive/TrashView';
 import { TrashedAssetView } from './drive/TrashedAssetView';
+import { UnsentTextLines } from './drive/UnsentTextLines';
 import { useDriveAiExclusion } from './drive/useDriveAiExclusion';
 import { useDriveLayout } from './drive/useDriveLayout';
 import { useDriveTrash } from './drive/useDriveTrash';
@@ -495,6 +496,7 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
       {/* File Browser */}
       <div className="flex-1 overflow-y-auto px-6 py-4 pb-24">
         {!uploadLimits.storageConfigured && canUploadAsToday && !isTrash && <DriveStorageUnavailableNote />}
+        <UnsentTextLines userId={currentUser.id} />
         <DriveUploadsFeedback driveUploads={driveUploads} onOpenTrash={driveTrash.openTrash} />
         {spaceUnavailable ? (
           <div className="py-16 text-center space-y-3">
