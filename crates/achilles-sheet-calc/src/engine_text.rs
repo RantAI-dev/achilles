@@ -30,8 +30,6 @@ fn takes(lexed: &[Lexed]) -> bool {
             // The parser drops what follows the last expression it reads, so an illegal token may
             // go unseen.
             TokenType::Illegal(_) => false,
-            // A LAMBDA can call itself with no end, and the engine sets no bound.
-            TokenType::Ident(name) => !is_function(name, "LAMBDA"),
             TokenType::LeftParenthesis | TokenType::LeftBrace => {
                 depth += 1;
                 depth <= MAX_FORMULA_DEPTH
@@ -42,6 +40,20 @@ fn takes(lexed: &[Lexed]) -> bool {
             }
             _ => true,
         })
+        // A LAMBDA can call itself with no end, and the engine sets no bound.
+        && !calls(lexed).any(|(name, _)| is_function(name, "LAMBDA"))
+}
+
+/// The name of each call, with the tokens from its `(` on. A name no `(` follows is no call: it
+/// may be a defined name.
+fn calls(lexed: &[Lexed]) -> impl Iterator<Item = (&str, &[Lexed])> {
+    lexed.iter().enumerate().filter_map(|(at, one)| {
+        let TokenType::Ident(name) = &one.token else {
+            return None;
+        };
+        let after = lexed.get(at + 1..)?;
+        matches!(after.first()?.token, TokenType::LeftParenthesis).then_some((name.as_str(), after))
+    })
 }
 
 /// Whether `name` calls `function`, with or without a file format's prefixes. The engine strips
@@ -99,46 +111,34 @@ pub(crate) const PANICS_ON_A_VALUE: &[&str] = &[
     "TEXTSPLIT",
 ];
 
-/// Whether `a1` calls one of [`PANICS_ON_A_VALUE`]. A name in a string, or one no `(` follows, is
-/// no call.
+/// Whether `a1` calls one of [`PANICS_ON_A_VALUE`]. A name in a string is no call.
 pub(crate) fn calls_a_panicking_function(a1: &str) -> bool {
     lex(a1).is_some_and(|lexed| {
-        lexed.windows(2).any(|pair| {
-            matches!(
-                pair,
-                [
-                    Lexed { token: TokenType::Ident(name), .. },
-                    Lexed { token: TokenType::LeftParenthesis, .. },
-                ] if PANICS_ON_A_VALUE.iter().any(|function| is_function(name, function))
-            )
+        calls(&lexed).any(|(name, _)| {
+            PANICS_ON_A_VALUE
+                .iter()
+                .any(|function| is_function(name, function))
         })
     })
 }
 
-/// Calls the engine panics on. `WRAPCOLS` and `WRAPROWS` make a list as long as the count they are
-/// given, so a number no larger than a column is tall is the only count they get. `XNPV` reads a
-/// third argument it does not ask for.
+/// Calls the engine panics on, or takes all memory for. `WRAPCOLS` and `WRAPROWS` make a list as
+/// long as the count they are given, so a number no larger than a column is tall is the only count
+/// they get: `WRAPCOLS(.., B1)` is refused, as a count from a cell can ask for any length. `XNPV`
+/// reads a third argument it does not ask for.
 fn calls_are_safe(lexed: &[Lexed]) -> bool {
-    let mut rest = lexed;
-    while let Some((first, after)) = rest.split_first() {
-        rest = after;
-        let TokenType::Ident(name) = &first.token else {
-            continue;
-        };
+    calls(lexed).all(|(name, after)| {
         if is_function(name, "WRAPCOLS") || is_function(name, "WRAPROWS") {
             let count = arguments(after).and_then(|all| all.get(1).copied());
-            if !matches!(
+            matches!(
                 count,
                 Some([Lexed { token: TokenType::Number(count), .. }])
                     if *count <= f64::from(MAX_REF_ROW)
-            ) {
-                return false;
-            }
-        } else if is_function(name, "XNPV") && arguments(after).is_none_or(|all| all.len() != 3) {
-            return false;
+            )
+        } else {
+            !is_function(name, "XNPV") || arguments(after).is_some_and(|all| all.len() == 3)
         }
-    }
-    true
+    })
 }
 
 /// The tokens of each argument of the call whose `(` starts `lexed`.
