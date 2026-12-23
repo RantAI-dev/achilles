@@ -24,6 +24,7 @@ use achilles_contacts::Caller;
 use achilles_contacts::external::ExternalContactService;
 use achilles_contacts::teams::TeamService;
 use achilles_contacts::user_groups::UserGroupService;
+use achilles_core::asset_kind::AssetKind;
 use achilles_core::error::ApiError;
 use achilles_core::meetings::{
     ConferenceProvisioner, LiveMeetingAvailability, MeetingOpenCheck, NoopConferenceProvisioner,
@@ -273,12 +274,14 @@ impl OrgState {
         }
     }
 
-    /// The Docs comments service sharing this state's pool, permissions, workspace, and wake.
-    pub(crate) fn docs_comments_service(&self) -> DocsCommentsService {
+    /// The comments service of one kind of asset, sharing this state's pool, permissions,
+    /// workspace, and wake.
+    pub(crate) fn comments_service(&self, kind: AssetKind) -> DocsCommentsService {
         let service = DocsCommentsService::new(
             self.pool.clone(),
             Arc::clone(&self.perm),
             self.workspace_service(),
+            kind,
         )
         .with_thread_notifier(Arc::clone(&self.thread_notifier));
         match &self.outbox_wake {

@@ -15,15 +15,14 @@ use sqlx::{PgPool, Postgres, Transaction};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use super::anchor::decode_anchor_end;
 use super::events;
 use super::rules::{
     can_delete_comment, can_resolve_thread, comment_create_request_hash, decode_comment_cursor,
     decode_thread_cursor, newly_mentioned_recipients, reply_notification_recipients, sorted_unique,
-    thread_create_request_hash, validate_body, validate_generation, validate_mention_list,
-    validate_quoted_text,
+    validate_body, validate_mention_list,
 };
 use super::store;
+use super::thread_anchor::CheckedAnchor;
 use super::{
     Comment, CommentPage, CommentsError, CreateCommentInput, CreateThreadInput, EditCommentInput,
     MentionScope, NoopThreadChangeNotifier, Thread, ThreadChange, ThreadChangeNotifier,
@@ -32,12 +31,14 @@ use super::{
 
 const READ_ONLY_SQL: &str = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY";
 
-/// Service managing Docs comments, mentions, and candidate queries.
+/// Service managing the comments, mentions, and candidate queries of one kind of asset.
 #[derive(Clone)]
 pub struct DocsCommentsService {
     pub(super) pool: PgPool,
     pub(super) perm: Arc<dyn PermissionService>,
     pub(super) workspace: WorkspaceService,
+    /// The one kind of asset served: an id of another kind is not found.
+    pub(super) kind: AssetKind,
     outbox_wake: Option<Arc<Notify>>,
     thread_notifier: Arc<dyn ThreadChangeNotifier>,
 }
@@ -48,11 +49,13 @@ impl DocsCommentsService {
         pool: PgPool,
         perm: Arc<dyn PermissionService>,
         workspace: WorkspaceService,
+        kind: AssetKind,
     ) -> Self {
         Self {
             pool,
             perm,
             workspace,
+            kind,
             outbox_wake: None,
             thread_notifier: Arc::new(NoopThreadChangeNotifier),
         }
@@ -109,7 +112,7 @@ impl DocsCommentsService {
         let Some(info) = info else {
             return Err(CommentsError::NotFound);
         };
-        if info.kind != AssetKind::Doc {
+        if info.kind != self.kind {
             return Err(CommentsError::NotFound);
         }
         if info.role < required_role {
@@ -161,27 +164,21 @@ impl DocsCommentsService {
             .map_err(CommentsError::Database)?;
         let access = self
             .workspace
-            .lock_document_write(&mut tx, caller, asset_id, AssetRole::Commenter)
+            .lock_document_write(&mut tx, caller, asset_id, self.kind, AssetRole::Commenter)
             .await?;
 
         let mut errors = Vec::new();
         let key = validate_optional_idempotency_header(idempotency_header, &mut errors);
-        let anchor_start = match decode_anchor_end(&input.anchor.start, "/anchor/start") {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                errors.push(err);
-                Vec::new()
-            }
-        };
-        let anchor_end = match decode_anchor_end(&input.anchor.end, "/anchor/end") {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                errors.push(err);
-                Vec::new()
-            }
-        };
-        let generation = validate_generation(input.generation, &mut errors);
-        let quoted_text = validate_quoted_text(&input.quoted_text, &mut errors);
+        // The kind of the locked row picks the form of the anchor, so no caller can write an
+        // object anchor on a Doc or a text anchor on a deck.
+        if input.anchor.asset_kind() != access.asset.kind {
+            return Err(CommentsError::field(
+                "/anchor",
+                "invalid",
+                "Anchor is not of this kind of asset.",
+            ));
+        }
+        let anchor = CheckedAnchor::check(input.anchor, &mut errors);
         let body = validate_body(&input.body, &mut errors);
         let mentions = validate_mention_list(
             input.mention_user_ids.as_deref(),
@@ -195,15 +192,7 @@ impl DocsCommentsService {
 
         let thread_id = Uuid::now_v7();
         if let Some(request_key) = key.as_deref() {
-            let hash = thread_create_request_hash(
-                asset_id,
-                &anchor_start,
-                &anchor_end,
-                generation,
-                &quoted_text,
-                &body,
-                &mentions,
-            );
+            let hash = anchor.request_hash(asset_id, &body, &mentions);
             match claim_idempotency_key(
                 &mut tx,
                 access.caller.org_id,
@@ -258,10 +247,7 @@ impl DocsCommentsService {
             asset_id,
             thread_id,
             root_comment_id,
-            &anchor_start,
-            &anchor_end,
-            generation,
-            &quoted_text,
+            &anchor,
             access.caller.user_id,
             &body,
             &mentions,
@@ -347,7 +333,7 @@ impl DocsCommentsService {
             .map_err(CommentsError::Database)?;
         let access = self
             .workspace
-            .lock_document_write(&mut tx, caller, asset_id, AssetRole::Commenter)
+            .lock_document_write(&mut tx, caller, asset_id, self.kind, AssetRole::Commenter)
             .await?;
         let thread = store::lock_thread(&mut tx, access.caller.org_id, asset_id, thread_id)
             .await
@@ -442,7 +428,7 @@ impl DocsCommentsService {
             .map_err(CommentsError::Database)?;
         let access = self
             .workspace
-            .lock_document_write(&mut tx, caller, asset_id, AssetRole::Commenter)
+            .lock_document_write(&mut tx, caller, asset_id, self.kind, AssetRole::Commenter)
             .await?;
         store::lock_thread(&mut tx, access.caller.org_id, asset_id, thread_id)
             .await
@@ -613,7 +599,7 @@ impl DocsCommentsService {
             .map_err(CommentsError::Database)?;
         let access = self
             .workspace
-            .lock_document_write(&mut tx, caller, asset_id, AssetRole::Commenter)
+            .lock_document_write(&mut tx, caller, asset_id, self.kind, AssetRole::Commenter)
             .await?;
         let thread_id =
             store::find_comment_thread_id(&mut tx, access.caller.org_id, asset_id, comment_id)
@@ -737,7 +723,7 @@ impl DocsCommentsService {
             .map_err(CommentsError::Database)?;
         let access = self
             .workspace
-            .lock_document_write(&mut tx, caller, asset_id, AssetRole::Commenter)
+            .lock_document_write(&mut tx, caller, asset_id, self.kind, AssetRole::Commenter)
             .await?;
         let thread_id =
             store::find_comment_thread_id(&mut tx, access.caller.org_id, asset_id, comment_id)

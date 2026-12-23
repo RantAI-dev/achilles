@@ -1,7 +1,10 @@
 //! Wire request and response types for Docs comments and mentions.
 
+use achilles_core::error::ApiError;
+use achilles_core::error_codes::ErrorCode;
 use achilles_docs::comments::{
-    Anchor, Candidate, Comment, CommentAccess, PersonRef, Thread, ThreadAccess,
+    Anchor, Candidate, Comment, CommentAccess, CreateThreadInput, PersonRef, Thread, ThreadAccess,
+    ThreadAnchor,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -25,6 +28,23 @@ pub(crate) struct CreateThreadRequest {
     #[serde(default)]
     #[schema(value_type = Option<Vec<String>>)]
     pub mention_user_ids: Option<Vec<Uuid>>,
+}
+
+impl From<CreateThreadRequest> for CreateThreadInput {
+    fn from(req: CreateThreadRequest) -> Self {
+        Self {
+            anchor: ThreadAnchor::Text {
+                range: Anchor {
+                    start: req.anchor.start,
+                    end: req.anchor.end,
+                },
+                generation: req.generation,
+                quoted_text: req.quoted_text,
+            },
+            body: req.body,
+            mention_user_ids: req.mention_user_ids,
+        }
+    }
 }
 
 /// Request body for resolving or reopening a comment thread.
@@ -185,14 +205,30 @@ pub(crate) struct ThreadResponse {
     pub access: ThreadAccessResponse,
 }
 
-impl From<Thread> for ThreadResponse {
-    fn from(thread: Thread) -> Self {
-        Self {
+/// A thread read through the routes of one kind holds an anchor of that kind: the service serves
+/// one kind and a write takes the form of its asset.
+pub(super) fn wrong_anchor() -> ApiError {
+    ApiError::new(ErrorCode::Internal).with_cause("a comment thread with an anchor of another kind")
+}
+
+impl TryFrom<Thread> for ThreadResponse {
+    type Error = ApiError;
+
+    fn try_from(thread: Thread) -> Result<Self, ApiError> {
+        let ThreadAnchor::Text {
+            range,
+            generation,
+            quoted_text,
+        } = thread.anchor
+        else {
+            return Err(wrong_anchor());
+        };
+        Ok(Self {
             id: thread.id.to_string(),
             asset_id: thread.asset_id.to_string(),
-            anchor: AnchorResponse::from(thread.anchor),
-            generation: thread.generation,
-            quoted_text: thread.quoted_text,
+            anchor: AnchorResponse::from(range),
+            generation,
+            quoted_text,
             is_resolved: thread.is_resolved,
             resolved_at: thread.resolved_at,
             resolved_by: thread.resolved_by.map(PersonRefResponse::from),
@@ -202,7 +238,7 @@ impl From<Thread> for ThreadResponse {
             created_at: thread.created_at,
             updated_at: thread.updated_at,
             access: ThreadAccessResponse::from(thread.access),
-        }
+        })
     }
 }
 
