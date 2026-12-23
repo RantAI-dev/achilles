@@ -154,9 +154,14 @@ export function createDocSessions(deps: DocSyncDeps): DocSessions {
     const all = [...entries.values()];
     entries.clear();
     for (const entry of all) {
-      cancelClose(entry);
-      entry.unsub();
-      entry.session.destroy();
+      // Each on its own: a session left alive would go on writing its text.
+      try {
+        cancelClose(entry);
+        entry.unsub();
+        entry.session.destroy();
+      } catch {
+        // The others are ended all the same.
+      }
     }
   }
 

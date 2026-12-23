@@ -129,7 +129,7 @@ function shared() {
     await settle();
     release();
   };
-  return { h, runtime, load, typeOffline, settle, destroyed: () => destroyed };
+  return { h, tab, runtime, load, typeOffline, settle, destroyed: () => destroyed };
 }
 
 /** The signed-in shell of one person, with a way out. `unmount` is what the gate does after a 401. */
@@ -234,7 +234,72 @@ describe('two people at one browser', () => {
   });
 });
 
+/** Whether closing the page now would bring up the browser's own question. */
+function asksOnLeaving(): boolean {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
 describe('a clean-up that fails', () => {
+  it('ends every session although the first one throws', async () => {
+    const s = shared();
+    const first = shell('ada', s.runtime);
+    const sessions = await s.load()();
+    const opened = [sessions.open('ada', 'asset-1', 'Weekly plan'), sessions.open('ada', 'asset-2', 'Budget')];
+    await s.settle();
+    s.h.room.holdAcks();
+    for (const { session, release } of opened) {
+      act(() => append(session.getSnapshot().doc!, 0, ' typed'));
+      release();
+    }
+    await s.settle();
+    s.tab.setOnline(false);
+    s.tab.sockets[0].close = () => {
+      throw new Error('broken socket');
+    };
+    expect(sessions.unsent().length).toBe(2);
+    expect(asksOnLeaving()).toBe(true);
+
+    first.unmount();
+    shell('grace', s.runtime);
+    await act(() => s.h.advance(1_000));
+    expect(createUnsentTextStore(sessionStorage).list('ada')).toEqual([]);
+    expect(sessions.unsent()).toEqual([]);
+    expect(asksOnLeaving()).toBe(false);
+  });
+
+  /** The second person signs in over sessions of the first that cannot be ended. */
+  async function stuck() {
+    const s = shared();
+    const first = shell('ada', s.runtime);
+    const sessions = await s.load()();
+    await s.typeOffline(sessions, 'ada');
+    const { destroyAll } = sessions;
+    sessions.destroyAll = () => {
+      throw new Error('broken');
+    };
+    first.unmount();
+    const second = shell('grace', s.runtime);
+    return { s, sessions, second, repair: () => void (sessions.destroyAll = destroyAll) };
+  }
+
+  it('asks nothing about sessions it could not end', async () => {
+    const { second } = await stuck();
+    await second.leave();
+    expect(screen.queryByRole('dialog') === null).toBe(true);
+    await waitFor(() => expect(second.went).toEqual(['/login']));
+  });
+
+  it('ends them the next time, as nothing was marked as done', async () => {
+    const { s, sessions, second, repair } = await stuck();
+    second.unmount();
+    repair();
+    shell('grace', s.runtime);
+    expect(sessions.unsent()).toEqual([]);
+  });
+
+
   const thrower = () => {
     throw new Error('broken');
   };
