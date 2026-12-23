@@ -4,6 +4,7 @@ import { listFileVersions } from '../../../../api/clients/fileVersions';
 import { ApiError } from '../../../../api/errors';
 import type { Transport, TransportRequest } from '../../../../api/http';
 import type { UploadSource } from '../../../../api/clients/blobs';
+import type { UploadLimits } from '../../../../api/uploadLimits';
 import {
   ENGINEERING_SPACE,
   jpegBytes,
@@ -46,7 +47,13 @@ function spied(person: Person, hooks: Hooks = {}) {
 const makesVersion = (request: TransportRequest) => request.method === 'POST' && request.path.endsWith('/versions');
 const lost = () => new ApiError({ status: 0, code: 'unavailable', message: 'offline' });
 
-async function scene(hooks: Hooks = {}, options: { space?: string; answerLimitMs?: number } = {}) {
+interface SceneOptions {
+  space?: string;
+  answerLimitMs?: number;
+  limits?: UploadLimits;
+}
+
+async function scene(hooks: Hooks = {}, options: SceneOptions = {}) {
   const w = world();
   const alex = await w.signIn('alex');
   const file = await newFile(alex, { text: 'first' }, options.space);
@@ -57,6 +64,7 @@ async function scene(hooks: Hooks = {}, options: { space?: string; answerLimitMs
     external: alex.fetch,
     onStale: () => stale.push('stale'),
     versionAnswerLimitMs: options.answerLimitMs,
+    getUploadLimits: options.limits && (() => options.limits!),
     thumbnailRetryDelayMs: () => 0,
     makeThumbnail: () => Promise.resolve(new Blob([jpegBytes(100, 100)], { type: 'image/jpeg' })),
   });
@@ -79,6 +87,26 @@ describe('a new version through the upload queue', () => {
       'POST /versions',
     ]);
     expect((await rows()).map((v) => v.versionNumber)).toEqual([2, 1]);
+  });
+
+  test('a_new_version_is_never_sent_in_parts', async () => {
+    const MIB = 1024 * 1024;
+    const limits = { maxBytes: 25 * MIB, storageConfigured: true, multipartMaxBytes: 1024 * MIB };
+    const { queue, upload, sent, rows } = await scene({}, { limits });
+
+    // Over the size from which a new file goes in parts, under the limit for one request.
+    await waitFor(queue, upload(new File([new Uint8Array(17 * MIB)], 'next.pdf', { type: 'application/pdf' })), 'done');
+    expect(sent.some((request) => request.path.includes('multipart'))).toBe(false);
+    expect(await rows()).toHaveLength(2);
+
+    const asked = sent.length;
+    const over = upload({ name: 'next.pdf', type: 'application/pdf', size: 26 * MIB, arrayBuffer: () => Promise.reject() });
+    expect(queue.getSnapshot().find((row) => row.id === over)).toMatchObject({
+      status: 'failed',
+      message: '"next.pdf" is larger than the 25 MB limit for one file.',
+      retryable: false,
+    });
+    expect(sent).toHaveLength(asked);
   });
 
   test('a lost answer is sent again with the same blob and makes one version', async () => {
