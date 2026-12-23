@@ -113,6 +113,57 @@ async fn a_write_on_a_deck_that_waits_for_a_grant_delete_is_not_found_and_writes
     }
 }
 
+/// The member does `method` to their own thread while their grant is being deleted, so the revoke
+/// is the only thing that can refuse them.
+async fn refused_behind_a_grant_delete(
+    method: &'static str,
+    rest: fn(Uuid, Uuid) -> String,
+    body: Option<Value>,
+) {
+    let s = shared().await;
+    let uri = slide_threads_uri(s.deck);
+    let request = call(&s.member, "POST", uri, Some(slide_body()));
+    let thread = s.world.ok(request, StatusCode::CREATED).await;
+    let rest = rest(id_of(&thread), id_of(&thread["rootComment"]));
+    let uri = format!("/v1/slides/{}/{rest}", s.deck);
+    let mut writer = s.world.writer().await;
+    delete_grant(&mut writer, s.deck, s.member.id).await;
+
+    let request = call(&s.member, method, uri, body);
+    let (status, answer) = s.world.behind(writer, request).await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    assert_eq!(error_code(&answer), "not_found");
+    assert_eq!(s.world.threads_of(s.deck).await, 2);
+    assert_eq!(s.world.comments_of(s.deck).await, 2);
+    let resolved = "SELECT count(*) FROM doc_comment_threads \
+                    WHERE asset_id = $1 AND resolved_at IS NOT NULL";
+    assert_eq!(s.world.count(resolved, s.deck).await, 0);
+    let edited = "SELECT count(*) FROM doc_comments \
+                  WHERE asset_id = $1 AND (edited_at IS NOT NULL OR body <> 'Please check this')";
+    assert_eq!(s.world.count(edited, s.deck).await, 0);
+    assert!(s.world.payloads("doc.comment_deleted").await.is_empty());
+    s.world.finish().await;
+}
+
+#[tokio::test]
+async fn a_resolve_on_a_deck_that_waits_for_a_grant_delete_is_not_found_and_changes_nothing() {
+    let path = |thread, _| format!("comment-threads/{thread}");
+    refused_behind_a_grant_delete("PATCH", path, Some(json!({ "isResolved": true }))).await;
+}
+
+#[tokio::test]
+async fn an_edit_on_a_deck_that_waits_for_a_grant_delete_is_not_found_and_changes_nothing() {
+    let path = |_, root| format!("comments/{root}");
+    refused_behind_a_grant_delete("PATCH", path, Some(json!({ "body": "Edited" }))).await;
+}
+
+#[tokio::test]
+async fn a_delete_on_a_deck_that_waits_for_a_grant_delete_is_not_found_and_deletes_nothing() {
+    let path = |_, root| format!("comments/{root}");
+    refused_behind_a_grant_delete("DELETE", path, None).await;
+}
+
 fn text_anchor() -> ThreadAnchor {
     let end = "AAEAAA==".to_owned();
     ThreadAnchor::Text {
