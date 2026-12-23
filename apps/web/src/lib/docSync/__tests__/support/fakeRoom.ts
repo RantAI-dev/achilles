@@ -157,12 +157,11 @@ export class FakeRoom {
   /**
    * Changes what a person may do; null takes the view away. As the server's recheck does, it judges
    * each member by the role that member holds: an editor lowered below editor, or anyone who lost the
-   * view, is closed 4403 unless `close` is false. A member that stays takes a lower role at once and a
-   * higher one only when it joins again. A socket before HELLO is judged when it joins.
+   * view, is closed 4403 unless `close` is false. A member that stays takes the new role at once, higher
+   * or lower, and is told with a ROLE frame. A socket before HELLO is judged when it joins.
    */
   setRole(userId: string, role: Role | null, options: { close?: boolean } = {}): void {
     this.roles.set(userId, role);
-    const rank = (held: Role | null) => (held === null ? -1 : wire.ROLE_BYTES[held]);
     const lost: RoomConnection[] = [];
     for (const conn of this.live()) {
       // A held SYNC is a join under way: the server refuses it as soon as the view is gone.
@@ -170,7 +169,11 @@ export class FakeRoom {
       if (conn.userId !== userId || !member) continue;
       const dropped = role === null || (conn.memberRole === 'editor' && role !== 'editor');
       if (dropped && options.close !== false) lost.push(conn);
-      else if (rank(role) < rank(conn.memberRole)) conn.memberRole = role;
+      else if (role !== conn.memberRole) {
+        conn.memberRole = role;
+        // An editor lowered with `close: false` hears nothing: the server never sends one a ROLE frame.
+        if (!dropped && role !== null) conn.send(wire.roleFrame(wire.ROLE_BYTES[role]));
+      }
     }
     for (const conn of lost) this.end(conn, 4403);
   }
