@@ -224,7 +224,8 @@ impl Pass<'_> {
             self.transactions_left -= 1;
             transactions += 1;
             let batch = rest.get(..delete::VERSIONS_PER_TRANSACTION).unwrap_or(rest);
-            match delete::batch(self.pool, self.legal_hold, document, batch).await {
+            let limit = self.limits.lock_limit;
+            match delete::batch(self.pool, self.legal_hold, document, batch, limit).await {
                 Ok(delete::Step::Done {
                     deleted: gone,
                     taken,
