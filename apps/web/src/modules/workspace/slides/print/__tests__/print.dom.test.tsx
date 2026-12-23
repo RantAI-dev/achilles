@@ -139,6 +139,23 @@ describe('the wait before the print', () => {
     expect([...gone(), done.calls, printed.length]).toEqual([true, 'Achilles', true, 1, 0]);
   });
 
+  it('reads each slide once, and draws none again for a later part', async () => {
+    const reads = new Map<string, number>();
+    let looks = 0;
+    const read = (id: string): Page => {
+      reads.set(id, (reads.get(id) ?? 0) + 1);
+      const made = pageOf()(id);
+      if (id !== 's1') return made;
+      const { elements } = made;
+      // The stage of the first slide looks at them whenever it is drawn.
+      return Object.defineProperty(made, 'elements', { get: () => ((looks += 1), elements) });
+    };
+    mount({ slides: deck(23), page: read });
+    const first = looks;
+    await fill();
+    expect([printed[0].pages.length, reads.size, Math.max(...reads.values()), looks]).toEqual([23, 23, 1, first]);
+  });
+
   it('is not stopped by a press beside the dialog', async () => {
     const { done } = mount({ slides: deck(23) });
     await pass(1);
