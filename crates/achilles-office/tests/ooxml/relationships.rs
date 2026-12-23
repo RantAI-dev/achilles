@@ -193,6 +193,23 @@ fn a_package_without_a_usable_main_part_is_refused() {
 }
 
 #[test]
+fn two_main_parts_are_refused_unless_they_are_one() {
+    let main = relationship::kind("officeDocument");
+    let read = |first: &str, second: &str| {
+        let list = rels(&[("a", first, ""), ("b", second, "")]).replace("urn:t", &main);
+        package(vec![
+            entry("_rels/.rels", &list),
+            entry("a.xml", "<a/>"),
+            entry("b.xml", "<b/>"),
+        ])
+        .unwrap()
+        .main_part()
+    };
+    assert_eq!(read("a.xml", "b.xml"), Err(OfficeError::Invalid));
+    assert_eq!(read("a.xml", "/A.XML"), Ok(name("a.xml")));
+}
+
+#[test]
 fn a_content_type_declared_twice_is_refused() {
     let declare = |items: &str| {
         let types = format!(
