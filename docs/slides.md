@@ -244,7 +244,8 @@ curvedConnector3 curvedConnector4 curvedConnector5
 
 An update may not raise a count past its limit. A count that is already past it may stay or fall.
 Between two syncs a client adds at most half of the room that was left at the last one, and at least
-one, so two people who are offline at once both fit.
+one, so two people who are offline at once both fit. Among the units of a body a hard break, a
+slide number and an empty text count as one each.
 
 ## First content
 

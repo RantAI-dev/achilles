@@ -15,7 +15,7 @@ use achilles_slide_codec::limits::*;
 use achilles_slides::{SlidesHandler, reset_steps, steps};
 use serde_json::json;
 use support::*;
-use yrs::{Map, MapRef, Text, TransactionMut, XmlFragment, XmlTextPrelim};
+use yrs::{Map, MapRef, Text, TransactionMut, XmlElementPrelim, XmlFragment, XmlTextPrelim};
 
 const NODES: HandlerViolation = HandlerViolation::TooManyNodes;
 const TABLE: HandlerViolation = HandlerViolation::TableTooLarge;
@@ -304,6 +304,47 @@ const LIMITS: &[Limit] = &[
         add: |txn, roots, _| {
             let text = text_of(txn, roots);
             text.insert(txn, 0, "x");
+        },
+        lower: Some(|txn, roots, _| {
+            let text = text_of(txn, roots);
+            text.remove_range(txn, 0, 1);
+        }),
+    },
+    Limit {
+        name: "UTF-16 units in a body, by hard breaks",
+        max: MAX_BODY_UTF16,
+        refusal: LONG,
+        fill: |txn, roots, count| {
+            let body = roots.body(txn, "e1");
+            let second = add_paragraph(txn, &body);
+            // At the front, so that building the deck does not walk the paragraph each time.
+            for _ in 5..count {
+                second.push_front(txn, XmlElementPrelim::empty("hardBreak"));
+            }
+        },
+        add: |txn, roots, _| {
+            let body = roots.body(txn, "e1");
+            let second = paragraph(txn, &body, 1);
+            second.push_front(txn, XmlElementPrelim::empty("hardBreak"));
+        },
+        lower: Some(|txn, roots, _| {
+            let body = roots.body(txn, "e1");
+            paragraph(txn, &body, 1).remove_range(txn, 0, 1);
+        }),
+    },
+    Limit {
+        name: "UTF-16 units in a body, by empty texts",
+        max: MAX_BODY_UTF16,
+        refusal: LONG,
+        fill: |txn, roots, count| {
+            let body = roots.body(txn, "e1");
+            let second = add_paragraph(txn, &body);
+            second.push_back(txn, XmlTextPrelim::new("a".repeat(count - 5)));
+        },
+        add: |txn, roots, _| {
+            let body = roots.body(txn, "e1");
+            let line = add_paragraph(txn, &body);
+            line.push_back(txn, XmlTextPrelim::new(""));
         },
         lower: Some(|txn, roots, _| {
             let text = text_of(txn, roots);
