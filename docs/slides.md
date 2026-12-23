@@ -245,7 +245,9 @@ curvedConnector3 curvedConnector4 curvedConnector5
 An update may not raise a count past its limit. A count that is already past it may stay or fall.
 Between two syncs a client adds at most half of the room that was left at the last one, and at least
 one, so two people who are offline at once both fit. Among the units of a body a hard break, a
-slide number and an empty text count as one each.
+slide number and an empty text count as one each. The server counts Yjs blocks as an estimate and
+recounts when it passes the limit, so a deck near it may be refused a little early. A deck past it
+takes nothing that leaves it there.
 
 ## First content
 
@@ -293,6 +295,8 @@ The file with the bytes of the seed comes with the server's live handler.
 - **W10.** `start` stands on every paragraph of a list that does not begin at 1, as `list` and
   `numbering` do. A paragraph made by a line break inside a list takes all attributes of the one
   before it.
+- **W11.** An action that changes many separate places, such as a fill on every cell of a large
+  table or a replace-all, goes in transactions of at most 500 places each.
 
 ## Reading rules
 
