@@ -31,9 +31,7 @@ function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, cl
   useSheetModel(controller, snapshot.doc, startCalc);
 
   useLayoutEffect(() => {
-    if (status !== 'ready' || !controller.workbook) return;
-    controller.text.setStructure(controller.workbook.structure());
-    controller.emit();
+    if (status === 'ready') controller.editing.textReady();
   }, [controller, status]);
 
   // After the grid's own effects: a caret set here is not moved again.
