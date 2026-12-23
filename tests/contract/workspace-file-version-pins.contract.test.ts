@@ -1,6 +1,6 @@
 // "Keep forever" on one version of a Drive file: the refusals of the pin route in their order, pin
-// and unpin, and what neither of them touches. Runs under `drive.versions`, on the server only until
-// the demo door has the module. The limit of 200 and the audit rows are covered in the server's own
+// and unpin, and what neither of them touches. Runs under `drive.versions`.
+// The limit of 200 and the audit rows are covered in the server's own
 // tests. Written before the build; do not edit to make them pass.
 import { expect, setDefaultTimeout, test } from "bun:test";
 

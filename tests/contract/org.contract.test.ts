@@ -410,7 +410,8 @@ describeContract("admin", (target) => {
     // docs.comments: comment threads and mentions on a document (doc-comments*.contract.test.ts).
     // slides.comments: comment threads on a slide or an object of a deck (slide-comments*.contract.test.ts), on the server only until the demo has its routes.
     // docs.versions: the version history of a document (crdt-version*.contract.test.ts).
+    // drive.versions: the version history of a Drive file (workspace-file-version*.contract.test.ts).
     // office.import: on the server only, the demo has no import routes.
-    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "calendar.events", "calendar.notifications", "calendar.recurrence", "calendar.rsvp", "calendar.settings", "calls", "chat", "contacts", "contacts.departments", "contacts.groups", "docs.comments", "docs.versions", "meetings", "meetings.host", "meetings.recording", "notifications", "workspace", ...(target().name === "server" ? ["office.import", "slides.comments"] : [])].sort());
+    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "calendar.events", "calendar.notifications", "calendar.recurrence", "calendar.rsvp", "calendar.settings", "calls", "chat", "contacts", "contacts.departments", "contacts.groups", "docs.comments", "docs.versions", "drive.versions", "meetings", "meetings.host", "meetings.recording", "notifications", "workspace", ...(target().name === "server" ? ["office.import", "slides.comments"] : [])].sort());
   });
 });
