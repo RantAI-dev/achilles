@@ -4,7 +4,7 @@ import type { DocCommentResponse } from '../../../../api/clients/docComments';
 import type { CommentCache } from '../../../../api/queries/useDocComments';
 import type { CommentWrites } from '../../../../api/queries/useDocCommentWrites';
 import { Button } from '../../../../components/ui/button';
-import { change, sendDraft } from './actions';
+import { change, mentionIds, namedIn, sendDraft } from './actions';
 import { CommentForm } from './CommentForm';
 import { editDraft, type CommentsStore, type Named } from './commentsStore';
 
@@ -21,8 +21,7 @@ function mentionsAfter(comment: DocCommentResponse, body: string, picked: readon
   const kept = comment.mentions.filter(
     (person) => !comment.body.includes(`@${person.displayName}`) || body.includes(`@${person.displayName}`),
   );
-  const added = picked.filter((person) => body.includes(`@${person.displayName}`));
-  return [...new Set([...kept, ...added].map((person) => person.id))];
+  return mentionIds([...kept, ...namedIn(body, picked)]);
 }
 
 export interface CommentItemProps {
