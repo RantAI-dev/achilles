@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import * as Y from 'yjs';
 import { TestDocument } from '../../calc/__tests__/support/engine';
 import { DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT } from '../gridSource';
@@ -90,6 +90,43 @@ describe('grid source', () => {
     expect(told()).toEqual(['cells']);
     calc.post('other', ['r1:c1']);
     expect(told()).toEqual([]);
+  });
+});
+
+describe('a formula while nothing can calculate or write it', () => {
+  function unwritten() {
+    const doc = new Y.Doc();
+    const calc = new FakeCalc();
+    calc.getSnapshot = () => ({ status: 'failed', version: 1 });
+    const workbook = new Workbook(doc, calc, { editable: () => true }, () => null);
+    const { model } = workbook;
+    const source = workbook.source('s1');
+    const view = model.view('s1');
+    model.actions.setCells('s1', [[1, 1, 5]]);
+    model.actions.setCells('s1', [[1, 2, `=SUM(\`${view.rowAt(1)},${view.colAt(1)}\`)`]]);
+    return { doc, model, source };
+  }
+
+  it('is read from the lines of the sheet, which another value does not have read again', () => {
+    const { doc, model, source } = unwritten();
+    expect(source.cell(1, 2)?.text).toBe('=SUM(A1)');
+    const reads = spyOn(doc.getMap<Y.Map<unknown>>('sheets').get('s1')!, 'get');
+    model.actions.setCells('s1', [[1, 1, 6]]);
+    reads.mockClear();
+    expect(source.cell(1, 2)?.text).toBe('=SUM(A1)');
+    expect(reads.mock.calls.filter(([key]) => key === 'cells')).toEqual([]);
+    reads.mockRestore();
+    model.actions.insertRows('s1', 1, 1);
+    expect(source.cell(2, 2)?.text).toBe('=SUM(A2)');
+  });
+
+  it('shows no id when its references cannot be told', () => {
+    const { doc, model, source } = unwritten();
+    const batches = doc.getMap<Y.Map<unknown>>('sheets').get('s1')!.get('cells') as Y.Array<Y.Array<unknown>>;
+    const last = JSON.stringify(batches.get(batches.length - 1).toArray());
+    batches.push([Y.Array.from(JSON.parse(last.replace('SUM(`', 'SUM(`no reference ')) as unknown[])]);
+    expect(model.view('s1').cellAt(1, 2)).toContain('`no reference');
+    expect(source.cell(1, 2)?.text).toBe('#REF!');
   });
 });
 

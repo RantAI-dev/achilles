@@ -5,6 +5,7 @@ import { MAX_CELLS, MAX_INPUT, MAX_TEXT } from '../clipboard/limits';
 import type { ClipCell, ClipTable } from '../clipboard/types';
 import type { Area, SheetView, StoredCell } from '../model/types';
 import type { GridSelection } from '../grid/types';
+import { writtenFormula } from '../screen/cellContent';
 import type { Controller } from '../screen/controller';
 import { idsOf, type AreaIds } from './lines';
 
@@ -38,8 +39,9 @@ function cellAt(c: Controller, view: SheetView, row: number, col: number): ClipC
   const cell: ClipCell = { text };
   if (stored !== undefined) cell.stored = stored;
   if (style) cell.style = style;
-  if (stored !== undefined && isFormula(stored) && c.text.getSnapshot() === 'ready') {
-    cell.formula = c.text.toA1(typeof stored === 'object' ? stored.f : (stored as string), view.id);
+  if (stored !== undefined && isFormula(stored)) {
+    const formula = writtenFormula(c.text, typeof stored === 'object' ? stored.f : (stored as string), view.id);
+    if (formula !== null) cell.formula = formula;
   }
   const value = valueAt(c, view, row, col, stored);
   if (value !== undefined) cell.value = value;

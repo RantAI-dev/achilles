@@ -24,7 +24,7 @@ export function writtenFormula(text: SheetText, stored: string, sheetId: string)
   if (written !== stored) return written;
   // They hand the stored form back when they fail on it, and its ids are not to be shown.
   const scanned = scanFormula(stored);
-  return 'tokens' in scanned && scanned.tokens.length > 0 ? null : stored;
+  return 'tokens' in scanned && scanned.tokens.length === 0 ? stored : null;
 }
 
 /** What an edit of the cell opens with; null for a formula while formulas cannot be shown. */
