@@ -144,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
         etag, self.twist = None, []
         if fault and fault[3] in ("foreign", "hide", "ghost", "paged", "loop", "endless",
                                   "garbled", "bogus", "empty", "untimed", "cut",
-                                  "id-marker"):
+                                  "id-marker", "more", "noid"):
             self.twist, fault = fault[3:], None
         if fault and fault[3] == "etag":
             etag, fault = fault[4], None
@@ -186,6 +186,15 @@ class Handler(BaseHTTPRequestHandler):
             entries += [(k, THEIRS[0]) for k in ("people/report.pdf", prefix + "other.bin", "")]
         if twist == "cut":
             more = True
+        if twist == "more":
+            more, marker = True, (f"<NextKeyMarker>{prefix}x</NextKeyMarker>"
+                                  "<NextUploadIdMarker>m1</NextUploadIdMarker>")
+        if twist == "noid":
+            # The upload <name>, unfinished or aborted, listed with an empty id or with none.
+            suffix, blank = "/" + self.twist[1], "" if self.twist[2] == "empty" else None
+            keys = [k for k, _ in entries if k.endswith(suffix)] or [
+                k for k in aborted.values() if k.endswith(suffix)]
+            entries = [e for e in entries if not e[0].endswith(suffix)] + [(k, blank) for k in keys]
         if twist == "id-marker":
             # As SeaweedFS may: a page names no key marker, and answers nothing when sent one.
             entries = [(prefix + "0other.bin", THEIRS[1])] + entries
@@ -211,7 +220,7 @@ class Handler(BaseHTTPRequestHandler):
                       f"<NextUploadIdMarker>m+/={counter[0] if twist == 'endless' else ''}</NextUploadIdMarker>")
         return self.xml("ListMultipartUploadsResult",
                         f"<IsTruncated>{'true' if more else 'false'}</IsTruncated>{marker}" + "".join(
-                            "<Upload>" + (f"<Key>{k}</Key>" if k else "") + f"<UploadId>{i}</UploadId></Upload>"
+                            "<Upload>" + (f"<Key>{k}</Key>" if k else "") + ("" if i is None else f"<UploadId>{i}</UploadId>") + "</Upload>"
                             for k, i in entries))
 
     def serve(self, op, key, upload, query, headers, body, odd_etag):
@@ -339,7 +348,7 @@ teardown() {
 # fault <op> <name|*> <nth, 0 for all> <action> [argument]; the first rule that fits a request counts.
 #   any op: <status> <code> | accept | stall <seconds> | etag <value>
 #   LIST: foreign | hide <name> | ghost <aborted name> | paged | id-marker | loop | endless | cut
-#         | garbled | bogus
+#         | garbled | bogus | more | noid <name> <empty|none>
 #   PARTS: untimed | empty
 fault() { printf '%s\n' "$*" >>"$T/rules"; }
 
@@ -476,7 +485,7 @@ while IFS='|' read -r step rule; do
     setup "fails at $step ($mode)" "$mode"
     # shellcheck disable=SC2086 # the rule is a list of words
     fault $rule
-    run_probe
+    SMOKE_LIST_WAITS="0 1" run_probe
     expect_rc 1
     out_has "FAILED at $step"
     out_lacks "multipart probe ok"
@@ -538,7 +547,7 @@ CASES
 
 setup "a refusal shows the status and the code only" external
 fault CREATE complete.bin 1 403 AccessDenied
-run_probe
+SMOKE_LIST_WAITS="0 1" run_probe
 out_has "FAILED at create: HTTP 403 AccessDenied"
 nothing_leaks
 teardown
@@ -649,6 +658,8 @@ a listed id that names nothing|LIST - 1 bogus|list uploads: FAILED (the listed i
 a listed id with other parts|PARTS complete.bin 2 empty|list uploads: FAILED (the listed id names an upload with other parts)
 an aborted upload that stays listed|LIST - 0 ghost aborted.bin|listing after abort: FAILED (aborted.bin still listed after 1 s of readable answers
 the burst upload stays listed|LIST - 0 ghost burst.bin|listing after abort: FAILED (burst.bin still listed after 1 s of readable answers
+an aborted upload listed again with an empty id|LIST - 0 noid aborted.bin empty|listing after abort: FAILED (aborted.bin still listed after 1 s of readable answers
+an aborted upload listed again without an id|LIST - 0 noid aborted.bin none|listing after abort: FAILED (aborted.bin still listed after 1 s of readable answers
 CASES
 
 # The waits are the probe's own here: 1 s, then 2 s.
@@ -724,6 +735,47 @@ fault LIST - 0 403 AccessDenied
 run_probe
 expect_rc 1
 out_has "clean-up FAILED: remove by hand complete.bin (prefix _smoke/multipart-"
+nothing_leaks
+teardown
+
+setup "a lost upload that is listed late is still aborted" external
+lose_the_create_answer
+fault LIST - 1 hide complete.bin
+run_probe
+expect_rc 1
+out_has "FAILED at create: HTTP 000"
+out_lacks "clean-up FAILED"
+left_nothing
+nothing_leaks
+teardown
+
+setup "an upload that was never made is asked for with every wait, and is no error" external
+fault CREATE complete.bin 1 500 InternalError
+SMOKE_LIST_WAITS="0 1" run_probe
+expect_rc 1
+[ "$(grep -c '^LIST ' "$T/ops")" = 3 ] || fail "not three asks of the listing"
+out_lacks "clean-up FAILED"
+left_nothing
+teardown
+
+setup "a lost upload listed without an id is named" external
+lose_the_create_answer
+fault LIST - 0 noid complete.bin empty
+SMOKE_LIST_WAITS="0 1" run_probe
+expect_rc 1
+out_has "clean-up FAILED: remove by hand complete.bin (prefix _smoke/multipart-"
+nothing_leaks
+teardown
+
+setup "a lost upload that was aborted is not named when a later page fails" external
+lose_the_create_answer
+fault LIST - 1 more
+fault LIST - 2 garbled
+run_probe
+expect_rc 1
+grep -q '^ABORT complete.bin' "$T/ops" || fail "the upload on the first page was not aborted"
+out_lacks "clean-up FAILED"
+left_nothing
 nothing_leaks
 teardown
 
