@@ -88,6 +88,7 @@ pub(super) async fn batch(
         }
     };
     if matches!(step, Step::Done(deleted) if deleted > 0) {
+        // Outside the limit, because no constraint or trigger here is deferred: it waits for no lock.
         tx.commit().await?;
     }
     Ok(step)

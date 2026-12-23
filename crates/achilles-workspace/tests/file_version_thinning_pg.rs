@@ -23,6 +23,7 @@ use achilles_core::workspace_hooks::{
     BoxFuture, LegalHoldGuard, NoopLegalHoldGuard, StorageHookError,
 };
 use achilles_perm::PgPermissionService;
+use achilles_workspace::WorkspaceError;
 use achilles_workspace::files::{
     FileVersionThinningLimits, FileVersionThinningOutcome, FileVersionThinningReport,
     run_file_version_thinning_once,
@@ -281,6 +282,19 @@ fn passing(
     tokio::spawn(async move { pass(&pool, &hold, Duration::from_secs(30)).await })
 }
 
+/// The pass over all files that must end with an error, and soon.
+async fn failed_pass(pool: &PgPool, hold: &dyn LegalHoldGuard<PgConnection>) -> WorkspaceError {
+    let limits = FileVersionThinningLimits {
+        lock_limit: Duration::from_secs(30),
+        ..FileVersionThinningLimits::default()
+    };
+    let passing = run_file_version_thinning_once(pool, hold, &limits, None);
+    tokio::time::timeout(Duration::from_secs(20), passing)
+        .await
+        .expect("the pass still waits")
+        .expect_err("the pass must fail")
+}
+
 /// The versions of `asset` that are still there, ascending.
 async fn numbers(pool: &PgPool, asset: Uuid) -> Vec<i32> {
     sqlx::query_scalar(
@@ -530,6 +544,101 @@ async fn a_trashed_file_keeps_an_old_version_whose_blob_a_live_file_uses() {
     let mut conn = pool.acquire().await.unwrap();
     assert_eq!(ledger(&mut conn, org).await, before);
     drop(conn);
+    assert!(!reconcile_org(pool, org).await.unwrap().has_drift());
+    db.finish().await;
+}
+
+/// A migration can hold the table for long. A pass that waits for it keeps the pass lock, and then
+/// no server gets its turn.
+#[tokio::test]
+async fn a_pass_that_cannot_list_the_files_gives_up_and_frees_its_lock() {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    let (_, asset) = one_to_go(pool).await;
+    let mut migration = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE workspace_file_versions IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *migration)
+        .await
+        .unwrap();
+
+    let err = failed_pass(pool, &NoopLegalHoldGuard).await;
+
+    let WorkspaceError::Database(err) = err else {
+        panic!("not an error of the database: {err}");
+    };
+    let code = err.as_database_error().and_then(|err| err.code());
+    assert_eq!(code.as_deref(), Some("55P03"), "{err}");
+    let free: bool = sqlx::query_scalar(
+        "SELECT pg_try_advisory_xact_lock(hashtextextended('achilles_file_version_thinning', 0))",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(free, "the pass lock is still taken");
+    migration.rollback().await.unwrap();
+    assert_eq!(numbers(pool, asset).await, [1, 2]);
+    db.finish().await;
+}
+
+/// Fifty more files beside the one of [`one_to_go`], each with an old version 1, a version 2 that
+/// is still young enough to stay, and the current version 3. All use one blob.
+async fn fifty_more(pool: &PgPool, org: Uuid) {
+    sqlx::raw_sql(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id) \
+             SELECT gen_random_uuid(), org_id, 'file', 'site-photo-' || n || '.jpg', owner_id \
+             FROM workspace_assets, generate_series(1, 50) n; \
+         INSERT INTO workspace_file_versions \
+                 (id, org_id, asset_id, version_number, blob_id, superseded_at) \
+             SELECT gen_random_uuid(), a.org_id, a.id, n, b.blob_id, \
+                 CASE n WHEN 1 THEN now() - interval '40 days' \
+                        WHEN 2 THEN now() - interval '1 day' END \
+             FROM workspace_assets a, generate_series(1, 3) n, \
+                 (SELECT blob_id FROM workspace_file_versions WHERE version_number = 2) b \
+             WHERE a.title LIKE 'site-photo-%'; \
+         UPDATE workspace_assets a SET current_file_version_id = v.id \
+             FROM workspace_file_versions v \
+             WHERE v.asset_id = a.id AND v.version_number = 3",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    reconcile_org(pool, org).await.unwrap();
+}
+
+/// PostgreSQL frees the pass lock with its connection, so from then on another server may run a
+/// pass too. This one ends before its next page of fifty files.
+#[tokio::test]
+async fn a_pass_that_loses_its_lock_ends_before_the_next_page() {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    let (org, _) = one_to_go(pool).await;
+    fifty_more(pool, org).await;
+    let files: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM workspace_assets ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    assert_eq!(files.len(), 51);
+    let mut expected = Vec::new();
+    for asset in &files {
+        expected.push(numbers(pool, *asset).await);
+    }
+    for of_the_first_page in &mut expected[..50] {
+        assert_eq!(of_the_first_page.remove(0), 1);
+    }
+    // While the first file is thinned. It waits until the connection is gone.
+    let hold = UnderTheLock::run(
+        "SELECT pg_terminate_backend(pid, 10000) FROM pg_locks \
+         WHERE locktype = 'advisory' AND granted \
+         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+    );
+
+    failed_pass(pool, &hold).await;
+
+    let mut left = Vec::new();
+    for asset in &files {
+        left.push(numbers(pool, *asset).await);
+    }
+    assert_eq!(left, expected);
     assert!(!reconcile_org(pool, org).await.unwrap().has_drift());
     db.finish().await;
 }
