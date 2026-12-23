@@ -34,6 +34,8 @@ interface Props {
   signInHref: string;
   /** The unsent changes as text, read at the click. */
   unsentText: () => string;
+  /** The words on the button that copies them. */
+  copyLabel?: string;
   onDismiss: () => void;
   onContinue: () => void;
   onRetry: () => void;
@@ -44,6 +46,7 @@ export const LiveSessionNotices: React.FC<Props> = ({
   noun,
   signInHref,
   unsentText,
+  copyLabel = 'Copy unsaved text',
   onDismiss,
   onContinue,
   onRetry,
@@ -70,7 +73,7 @@ export const LiveSessionNotices: React.FC<Props> = ({
           Try again
         </Button>
       )}
-      {canCopy && <CopyButton label="Copy unsaved text" getText={unsentText} />}
+      {canCopy && <CopyButton label={copyLabel} getText={unsentText} />}
     </LiveNotice>
   );
 };
