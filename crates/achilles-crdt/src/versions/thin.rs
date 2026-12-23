@@ -28,6 +28,12 @@ pub const VERSION_THINNING_FIRST_DELAY: Duration = Duration::from_secs(600);
 /// How often a pass over all documents starts.
 pub const VERSION_THINNING_INTERVAL: Duration = Duration::from_secs(3_600);
 
+/// How long the loop waits after a failed pass.
+const RETRY_DELAY: Duration = Duration::from_secs(900);
+
+/// How long the loop waits after a pass that reached its limit.
+const RESUME_DELAY: Duration = Duration::from_secs(60);
+
 /// How much one pass may do. Each transaction deletes a small batch of one document's versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThinningLimits {
@@ -254,5 +260,95 @@ pub async fn run_version_thinning_loop(
     interval: Duration,
     shutdown: watch::Receiver<bool>,
 ) {
-    let _ = (pool, legal_hold, first_delay, interval, shutdown);
+    let mut shutdown = shutdown;
+    let mut after = None;
+    let mut wait = first_delay;
+    loop {
+        tokio::select! {
+            biased;
+            () = wait_for_shutdown(&mut shutdown) => return,
+            () = tokio::time::sleep(wait) => {}
+        }
+        // Dropping the pass at shutdown rolls its open transaction back.
+        let limits = ThinningLimits::default();
+        let pass = run_version_thinning_once(&pool, legal_hold.as_ref(), &limits, after);
+        let outcome = tokio::select! {
+            biased;
+            () = wait_for_shutdown(&mut shutdown) => return,
+            outcome = pass => outcome,
+        };
+        let outcome = match outcome {
+            Ok(outcome) => Some(outcome),
+            Err(err) => {
+                tracing::warn!(error = %err, "version thinning pass failed");
+                None
+            }
+        };
+        (wait, after) = next_pass(outcome, after, interval);
+    }
+}
+
+/// How long the loop waits after a pass, and after which document the next one starts. `outcome` is
+/// `None` for a failed pass. Both short waits stay within `interval`.
+fn next_pass(
+    outcome: Option<ThinningOutcome>,
+    after: Option<ThinningCursor>,
+    interval: Duration,
+) -> (Duration, Option<ThinningCursor>) {
+    match outcome {
+        Some(ThinningOutcome::Finished(_)) => (interval, None),
+        Some(ThinningOutcome::LimitReached { resume_after, .. }) => {
+            (RESUME_DELAY.min(interval), Some(resume_after))
+        }
+        // Another server runs the pass.
+        Some(ThinningOutcome::Skipped) => (interval, after),
+        None => (RETRY_DELAY.min(interval), after),
+    }
+}
+
+/// Resolves when `shutdown` is `true` or its sender is gone.
+async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
+    while !*shutdown.borrow() {
+        if shutdown.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_outcome_has_its_wait_and_its_position() {
+        let hour = VERSION_THINNING_INTERVAL;
+        let at = |n| {
+            Some(ThinningCursor {
+                org_id: Uuid::from_u128(n),
+                asset_id: Uuid::from_u128(n),
+            })
+        };
+        let report = ThinningReport::default();
+        let cut = |n| {
+            at(n).map(|resume_after| ThinningOutcome::LimitReached {
+                report,
+                resume_after,
+            })
+        };
+        let finished = Some(ThinningOutcome::Finished(report));
+        let skipped = Some(ThinningOutcome::Skipped);
+        assert_eq!(next_pass(finished, at(1), hour), (hour, None));
+        assert_eq!(
+            next_pass(cut(2), at(1), hour),
+            (Duration::from_secs(60), at(2))
+        );
+        assert_eq!(
+            next_pass(None, at(1), hour),
+            (Duration::from_secs(900), at(1))
+        );
+        assert_eq!(next_pass(skipped, at(1), hour), (hour, at(1)));
+        let short = Duration::from_millis(100);
+        assert_eq!(next_pass(cut(2), None, short), (short, at(2)));
+        assert_eq!(next_pass(None, None, short), (short, None));
+    }
 }
