@@ -41,12 +41,11 @@ export interface DriveUploadSession {
 }
 
 interface Session extends DriveUploadSession {
-  id: string;
   /** `keep` is a page reload: the server and the resume records stay as they are. */
   end(keep?: boolean): void;
 }
 
-let current: Session | null = null;
+const sessions = new Map<string, Session>();
 let testClock: UploadClock | undefined;
 
 /** The blob whose check a live message says has ended. */
@@ -58,7 +57,7 @@ function checkedBlobId(frame: unknown): string | null {
   return typeof blobId === 'string' ? blobId : null;
 }
 
-function createSession(id: string, key: DriveSessionKey, deps: DriveSessionDeps): Session {
+function createSession(key: DriveSessionKey, deps: DriveSessionDeps): Session {
   const { transport, external, versionDoor, ws, queryClient } = deps;
   const scheduler = new RefreshScheduler(() => {
     void invalidateAssetReads(queryClient, key.epoch);
@@ -101,7 +100,6 @@ function createSession(id: string, key: DriveSessionKey, deps: DriveSessionDeps)
   });
 
   const session: Session = {
-    id,
     queue,
     scheduler,
     dismissedQuotaRows: new Set(),
@@ -136,23 +134,26 @@ function createSession(id: string, key: DriveSessionKey, deps: DriveSessionDeps)
 
 export function driveUploadSession(key: DriveSessionKey, deps: DriveSessionDeps): DriveUploadSession {
   const id = `${key.epoch}:${key.userId}:${key.orgId}`;
-  if (current?.id !== id) {
-    current?.end();
-    current = createSession(id, key, deps);
-  }
-  return current;
+  let session = sessions.get(id);
+  // Never ends another one here: this runs in a render, and two people's screens in one page would
+  // end each other without end. Every switch, sign-out and demo reset runs a store reset instead.
+  if (!session) sessions.set(id, (session = createSession(key, deps)));
+  return session;
+}
+
+function endSessions(keep = false): void {
+  sessions.forEach((session) => session.end(keep));
+  sessions.clear();
 }
 
 registerStoreReset(() => {
-  current?.end();
-  current = null;
+  endSessions();
   clearAllResumeRecords();
 });
 
 /** What a page reload does to the uploads. For tests. */
 export function dropDriveUploads(): void {
-  current?.end(true);
-  current = null;
+  endSessions(true);
 }
 
 /** Lets a test drive the waits of the next session. */
