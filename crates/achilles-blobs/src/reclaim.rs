@@ -16,7 +16,7 @@ use achilles_audit::{Actor, AuditContext, AuditError, AuditEvent, Outcome};
 use achilles_db::BoxFuture;
 use achilles_db::jobs::{
     DueJob, JobContext, JobError, JobRegistry, JobRegistryError, NewScheduledJob,
-    ScheduledJobHandler, schedule_job,
+    ScheduledJobHandler, schedule_job, schedule_jobs,
 };
 use achilles_perm::{
     ObjectRef, ObjectType, OrgId, PgTupleWriter, Relation, Subject, SubjectType, Tuple,
@@ -62,6 +62,23 @@ pub async fn schedule_blob_reclaim(
     schedule_reclaim_after(conn, org_id, blob_id, BLOB_RECLAIM_GRACE_SECS).await
 }
 
+/// [`schedule_blob_reclaim`] for every blob of `blob_ids`, in that order, with one statement.
+pub async fn schedule_blob_reclaims(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_ids: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    if blob_ids.is_empty() {
+        return Ok(());
+    }
+    let run_at_ms = reclaim_run_at(conn, BLOB_RECLAIM_GRACE_SECS).await?;
+    let jobs: Vec<NewScheduledJob> = blob_ids
+        .iter()
+        .map(|&blob_id| reclaim_job(org_id, blob_id, run_at_ms))
+        .collect();
+    schedule_jobs(conn, &jobs).await
+}
+
 /// [`schedule_blob_reclaim`] for a cancelled upload, after
 /// [`CANCELLED_BLOB_RECLAIM_GRACE_SECS`].
 pub(crate) async fn schedule_cancelled_blob_reclaim(
@@ -78,22 +95,28 @@ async fn schedule_reclaim_after(
     blob_id: Uuid,
     grace_secs: i64,
 ) -> Result<(), sqlx::Error> {
-    let now_ms: i64 = sqlx::query_scalar("SELECT trunc(extract(epoch FROM now()) * 1000)::bigint")
-        .fetch_one(&mut *conn)
-        .await?;
-    schedule_job(
-        conn,
-        &NewScheduledJob {
-            id: Uuid::now_v7(),
-            org_id,
-            kind: BLOB_RECLAIM_JOB.to_owned(),
-            run_at_ms: now_ms.saturating_add(grace_secs.saturating_mul(1000)),
-            payload: json!({ "blobId": blob_id }),
-            dedupe_key: None,
-        },
-    )
-    .await?;
+    let run_at_ms = reclaim_run_at(conn, grace_secs).await?;
+    schedule_job(conn, &reclaim_job(org_id, blob_id, run_at_ms)).await?;
     Ok(())
+}
+
+/// The database's `now()` plus `grace_secs`, in milliseconds.
+async fn reclaim_run_at(conn: &mut PgConnection, grace_secs: i64) -> Result<i64, sqlx::Error> {
+    let now_ms: i64 = sqlx::query_scalar("SELECT trunc(extract(epoch FROM now()) * 1000)::bigint")
+        .fetch_one(conn)
+        .await?;
+    Ok(now_ms.saturating_add(grace_secs.saturating_mul(1000)))
+}
+
+fn reclaim_job(org_id: Uuid, blob_id: Uuid, run_at_ms: i64) -> NewScheduledJob {
+    NewScheduledJob {
+        id: Uuid::now_v7(),
+        org_id,
+        kind: BLOB_RECLAIM_JOB.to_owned(),
+        run_at_ms,
+        payload: json!({ "blobId": blob_id }),
+        dedupe_key: None,
+    }
 }
 
 /// Whether a `pending` reclaim for this blob already waits, from any scheduler (an earlier
