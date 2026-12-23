@@ -17,6 +17,8 @@ export const SLOW_POLL_MS = 3000;
 export const SLOW_AFTER_MS = 10_000;
 /** The waits before a start whose answer was lost is sent again. */
 const RESEND_MS = [1000, 2000, 4000];
+/** The longest a `Retry-After` is waited out; past about 24 days a timer fires at once. */
+const MAX_RETRY_WAIT_MS = 3_600_000;
 
 export type ImportRunState =
   | { phase: 'choose'; refusal: string | null }
@@ -41,8 +43,8 @@ export interface ImportRunDeps {
   onFinished: () => void;
   /** The dialog was closed while the start was still going, and it then failed. `unsure`: it may have reached the server. */
   onStartLost: (unsure: boolean) => void;
-  /** A cancel failed after the dialog was closed: the import goes on. */
-  onCancelFailed: () => void;
+  /** A cancel failed after the dialog was closed. `running`: a read shows the import going on. */
+  onCancelFailed: (running: boolean) => void;
 }
 
 export function isFinished(job: OfficeImportJob): boolean {
@@ -61,6 +63,10 @@ function canSendAgain(err: unknown): boolean {
 /** The server said no to this upload, so no job holds its source. */
 function isRefusal(err: unknown): err is ApiError {
   return isApiError(err) && err.status >= 400 && err.status < 500 && ![401, 429].includes(err.status);
+}
+
+function askedWaitMs(err: unknown): number {
+  return isApiError(err) ? Math.min((err.retryAfterSeconds ?? 0) * 1000, MAX_RETRY_WAIT_MS) : 0;
 }
 
 function errorText(err: unknown): string {
@@ -151,8 +157,10 @@ export class OfficeImportRun {
 
   /** Shows why the upload or the start failed, holding Try again for as long as the server asked. */
   private fail(err: unknown): void {
+    // Nobody sees a closed run, and nothing would end its wait.
+    if (this.closed) return;
     const canRetry = canSendAgain(err);
-    const waitMs = canRetry && isApiError(err) ? (err.retryAfterSeconds ?? 0) * 1000 : 0;
+    const waitMs = canRetry ? askedWaitMs(err) : 0;
     const failed: ImportRunState = {
       phase: 'error',
       fileName: this.fileName,
@@ -271,15 +279,16 @@ export class OfficeImportRun {
     try {
       this.show(await cancelOfficeImport(this.deps.imports, id));
     } catch (err) {
-      // A 409 says the job has finished: read how. A failed read is left to the poll.
-      const refusedAsFinished = isApiError(err) && err.status === 409;
-      const read = refusedAsFinished ? await getOfficeImport(this.deps.imports, id).catch(() => null) : null;
+      // The cancel may have gone through, or the job may have finished: only a read says which.
+      const read = await getOfficeImport(this.deps.imports, id).catch(() => null);
       if (read) this.show(read);
       const state = this.state;
       if (state.phase !== 'job' || isFinished(state.job)) return;
       this.set({ ...state, cancelling: false, trouble: 'cancel' });
-      // After the close, only a read can say that a job refused as finished still runs.
-      if (this.closed && (!refusedAsFinished || read)) this.deps.onCancelFailed();
+      if (!this.closed) return;
+      // Unread, a 409 still says the job has finished: nothing to report.
+      if (read) this.deps.onCancelFailed(true);
+      else if (!isApiError(err) || err.status !== 409) this.deps.onCancelFailed(false);
     }
   }
 
@@ -304,7 +313,7 @@ export class OfficeImportRun {
           this.set({ phase: 'error', fileName: this.fileName, message: errorText(err), canRetry: false });
           return;
         }
-        retryAfterMs = isApiError(err) ? (err.retryAfterSeconds ?? 0) * 1000 : 0;
+        retryAfterMs = askedWaitMs(err);
         const state = this.state;
         if (state.phase === 'job' && !isFinished(state.job)) this.set({ ...state, trouble: 'read' });
       }

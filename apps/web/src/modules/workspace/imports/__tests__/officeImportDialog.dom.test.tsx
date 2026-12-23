@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { act, cleanup, screen, within } from '@testing-library/react';
 import { toast } from 'sonner';
 import { importErrorText } from '../importErrors';
+import { OfficeImportRun } from '../officeImportRun';
 import {
   ASSET_ID,
   BLOB_ID,
@@ -314,6 +315,30 @@ describe('a cancel that does not go through', () => {
     expect(said).toEqual([]);
   });
 
+  it('reads the job before it says anything about a cancel whose answer was lost', async () => {
+    for (const [refusal, read, toldAs] of [
+      [refused(0, 'unavailable'), job({ status: 'cancelled' }), []],
+      [refused(502, 'upstream_failed'), job(), ['The import is still running']],
+      [refused(0, 'unavailable'), refused(0, 'unavailable'), ['The import may not have been cancelled']],
+      // Refused as finished, and unreadable: nothing is known that could be said.
+      [refused(409, 'conflict'), refused(0, 'unavailable'), []],
+    ] as const) {
+      said = [];
+      const server = scriptedServer({ holdCancel: true, cancel: [refusal], read: [read] });
+      mountDialog(server);
+      await pick(fileNamed('Report.docx'));
+      await press('Cancel import');
+      await press('Close');
+      said = [];
+      server.releaseCancel();
+      await settle();
+
+      expect(server.reads()).toHaveLength(1);
+      expect(said).toEqual([...toldAs]);
+      cleanup();
+    }
+  });
+
   it('frees Cancel again when it answers 409 and the job still reads as running', async () => {
     const server = scriptedServer({ cancel: [refused(409, 'conflict')], read: [job()] });
     mountDialog(server);
@@ -374,6 +399,51 @@ describe('what a start that did not go through leaves behind', () => {
       expect(server.starts()).toHaveLength(2);
       cleanup();
     }
+  });
+
+  it('waits an hour at most, however long the server asked for', async () => {
+    const server = scriptedServer({ start: [refused(503, 'unavailable', 3_000_000), job()] });
+    mountDialog(server);
+    await pick(fileNamed('Report.docx'));
+    await advance(1000);
+    expect(button('Try again').getAttribute('aria-disabled')).toBe('true');
+
+    await advance(3_600_000);
+    expect(button('Try again').getAttribute('aria-disabled')).not.toBe('true');
+  });
+
+  it('keeps the same hour at most between two reads of the job', async () => {
+    const server = scriptedServer({ read: [refused(503, 'unavailable', 3_000_000), job()] });
+    mountDialog(server);
+    await pick(fileNamed('Report.docx'));
+    await advance(1000);
+    await advance(60_000);
+    expect(server.reads()).toHaveLength(1);
+
+    await advance(3_540_000);
+    expect(server.reads()).toHaveLength(2);
+  });
+
+  it('starts no timer on a run that was closed before its start failed', async () => {
+    const server = scriptedServer({ holdStart: true, start: [refused(503, 'unavailable', 10)] });
+    const transport = server.runtime.router.forFeature('office.import');
+    const run = new OfficeImportRun({
+      workspace: transport,
+      imports: transport,
+      external: server.runtime.router.external('office.import'),
+      onFinished: () => {},
+      onStartLost: () => {},
+      onCancelFailed: () => {},
+    });
+    void run.start(fileNamed('Report.docx'), 'docx', null);
+    await settle();
+    run.close();
+    server.releaseStart();
+    await settle();
+
+    expect(jest.getTimerCount()).toBe(0);
+    expect(run.getSnapshot().phase).toBe('starting');
+    expect(server.blobDeletes()).toHaveLength(1);
   });
 
   it('does not claim that nothing started when a closed start never answered', async () => {
