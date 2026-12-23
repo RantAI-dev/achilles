@@ -236,6 +236,8 @@ async fn drain_key(
     match delete_from_store(deps.store.as_ref(), config.s3_timeout, claim).await {
         Ok(()) => {
             report.deleted += 1;
+            // The queue row goes too, so this line is what is left to trace a deleted object by.
+            tracing::info!(key, "deleted an orphan key");
             remove_if_unchanged(&deps.pool, claim, report).await
         }
         Err(cause) => {
