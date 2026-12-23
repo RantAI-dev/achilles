@@ -27,10 +27,12 @@ describe('documentCloseAction', () => {
     ['conflict', true, true, LOST],
     [null, false, false, RESTORED],
     [undefined, false, true, `${RESTORED} ${LOST}`],
-    ['state_refetch', false, false, null],
-    ['state_refetch', false, true, null],
-    ['state_refetch', true, true, null],
   ])('4409 %p, restored here %p, unsaved edits %p', (error, restoredHere, hasUnsavedEdits, message) => {
     expect(documentCloseAction({ code: 4409, error }, { restoredHere, hasUnsavedEdits })).toEqual({ reload: true, message });
+  });
+
+  // The document is the same one, so it is kept and the state is only fetched again.
+  test.each(everyState)('4409 state_refetch asks for a refetch, in state %p', (state) => {
+    expect(documentCloseAction({ code: 4409, error: 'state_refetch' }, state)).toEqual({ refetch: true });
   });
 });
