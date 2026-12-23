@@ -5,7 +5,7 @@
 import { parseInput } from '../calc/parseInput';
 import { anchorOf, selectCell } from '../grid/selection';
 import type { AfterCommit, Area, GridEdit, Pos } from '../grid/types';
-import type { ActionResult, ActionReturn, SheetView } from '../model/types';
+import type { ActionResult, ActionReturn, SheetModel, SheetView } from '../model/types';
 import { contentOf, FORMULAS_UNAVAILABLE, writeFor, type Write } from './cellContent';
 import type { Controller } from './controller';
 import { HeldStructure } from './heldStructure';
@@ -155,11 +155,14 @@ export class Editing {
     const write = writeFor(c.workbook.model, view, at.row, at.col, edit.text, c.text, c.today());
     if (write.kind === 'problem') return this.keep(write.problem);
     if (c.progress) return this.keep(STILL_WRITING);
+    const { model } = c.workbook;
     const result = this.write(view, at, edit, write);
     if (result instanceof Promise) {
       // Behind another action the write waits. The edit closes now and comes back as a notice if it fails.
       const lost = (later: ActionResult) => {
-        if (!('done' in later)) c.notify(`Your edit was not saved: ${whyNot(later)}.`, edit.text || null);
+        // The model reports a write to a deleted cell as done. A clear of one lost nothing.
+        const why = !('done' in later) ? whyNot(later) : edit.text === '' ? null : cellGone(model, edit);
+        if (why !== null) c.notify(`Your edit was not saved: ${why}.`, edit.text || null);
       };
       void result.then(lost, failedAs(lost));
     } else if ('refused' in result) return this.keep(REFUSAL_TEXT[result.refused]);
@@ -262,12 +265,10 @@ export class Editing {
   documentChanged(): void {
     const { edit, c } = this;
     if (!edit || !c.workbook) return;
-    if (!c.tabs.some((tab) => tab.id === edit.sheet)) {
-      return this.drop(c.workbook.model.raw.order.includes(edit.sheet) ? 'its sheet was hidden' : 'its sheet was deleted');
-    }
-    const view = c.view(edit.sheet);
-    if (view.rowOf(edit.row) === null) this.drop('its row was deleted');
-    else if (view.colOf(edit.col) === null) this.drop('its column was deleted');
+    const { model } = c.workbook;
+    const hidden = model.raw.order.includes(edit.sheet) && !c.tabs.some((tab) => tab.id === edit.sheet);
+    const why = hidden ? 'its sheet was hidden' : cellGone(model, edit);
+    if (why !== null) this.drop(why);
   }
 
   sessionChanged(): void {
@@ -319,6 +320,14 @@ export class Editing {
     const locale = c.workbook!.model.raw.locale;
     return text.startsWith('=') || parseInput(text, { locale, today: c.today() }).kind === 'formula';
   }
+}
+
+/** Why the cell of an edit is not in the document any more. */
+function cellGone(model: SheetModel, { sheet, row, col }: Edit): string | null {
+  if (!model.raw.order.includes(sheet)) return 'its sheet was deleted';
+  const view = model.view(sheet);
+  if (view.rowOf(row) === null) return 'its row was deleted';
+  return view.colOf(col) === null ? 'its column was deleted' : null;
 }
 
 /** A write that failed is as lost as a dropped one. What made it fail is logged, not shown. */
