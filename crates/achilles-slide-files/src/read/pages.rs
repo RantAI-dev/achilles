@@ -36,6 +36,8 @@ struct Pages {
     /// The parent of each layout part.
     by_part: BTreeMap<PartName, Parent>,
     budget: Budget,
+    /// The notes and comments parts counted so far: each is read once, however often it is named.
+    counted: BTreeSet<PartName>,
 }
 
 /// The slide size and every page: masters, then layouts, then slides.
@@ -72,6 +74,7 @@ pub(crate) fn read(reader: &mut Reader<'_>) -> Result<([i64; 2], Vec<Page>), Off
         themes: Vec::new(),
         by_part: BTreeMap::new(),
         budget: Budget::default(),
+        counted: BTreeSet::new(),
     };
     let masters = presentation.child("sldMasterIdLst");
     let masters = masters.into_iter().flat_map(|list| {
@@ -108,7 +111,7 @@ pub(crate) fn read(reader: &mut Reader<'_>) -> Result<([i64; 2], Vec<Page>), Off
 
 /// The parts that the `r:id`s of a list name, in its order, each only once in the whole file.
 fn linked<'a>(
-    rels: &'a Rels<'_>,
+    rels: &'a Rels,
     list: &'a Xml,
     seen: &'a mut BTreeSet<PartName>,
 ) -> impl Iterator<Item = PartName> + 'a {
@@ -173,7 +176,12 @@ fn overrides(keys: &mut Keys, page: &Xml) {
 }
 
 /// Counts the transition and the notes of a slide, which are not read yet.
-fn not_read_yet(reader: &mut Reader<'_>, slide: &Part<'_>, page: &Xml) -> Result<(), OfficeError> {
+fn not_read_yet(
+    reader: &mut Reader<'_>,
+    counted: &mut BTreeSet<PartName>,
+    slide: &Part<'_>,
+    page: &Xml,
+) -> Result<(), OfficeError> {
     let shows = |child: &Xml| !matches!(&*child.name, "cut" | "extLst");
     if page
         .child("transition")
@@ -181,7 +189,8 @@ fn not_read_yet(reader: &mut Reader<'_>, slide: &Part<'_>, page: &Xml) -> Result
     {
         reader.dropped.add(TRANSITIONS);
     }
-    let Some(name) = slide.rels.first("notesSlide") else {
+    let notes = slide.rels.first("notesSlide");
+    let Some(name) = notes.filter(|name| counted.insert(name.clone())) else {
         return Ok(());
     };
     let notes = part_xml(reader.package, &name)?;
@@ -353,8 +362,9 @@ impl Pages {
         overrides(&mut keys, &xml);
         keys.extend(background(reader, &part, &xml)?.map(|bg| ("bg", bg)));
         let elements = shapes::elements(reader, &part, xml.path(&["cSld", "spTree"]))?;
-        not_read_yet(reader, &part, &xml)?;
-        for comments in part.rels.ending("comments") {
+        not_read_yet(reader, &mut self.counted, &part, &xml)?;
+        let comments = part.rels.ending("comments");
+        for comments in comments.filter(|name| self.counted.insert(name.clone())) {
             let count = part_xml(package, &comments)?.all("cm").count();
             reader.dropped.add_all(COMMENTS, count as u64);
         }

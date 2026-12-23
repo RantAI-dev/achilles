@@ -76,7 +76,7 @@ struct Reader<'p> {
 
 /// What the reading of one part needs beside its XML.
 struct Part<'p> {
-    rels: Rels<'p>,
+    rels: Rels,
     theme: &'p Theme,
 }
 
