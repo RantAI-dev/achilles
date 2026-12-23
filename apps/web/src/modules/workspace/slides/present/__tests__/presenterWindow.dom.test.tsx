@@ -81,6 +81,16 @@ describe("the presenter's window", () => {
     expect(ends.calls).toStrictEqual([undefined]);
   });
 
+  it('leaves the focus where it is on a press of a button, or Space would repeat it', () => {
+    mount();
+    press('s');
+    for (const name of ['Previous slide', 'Next slide', 'Pause timer', 'Restart timer', 'Larger notes']) {
+      expect([name, fireEvent.pointerDown(inPopup().getByRole('button', { name }))]).toStrictEqual([name, false]);
+    }
+    // The notes stay free to be marked.
+    expect(fireEvent.pointerDown(inPopup().getByText('Say hello to everyone'))).toBe(true);
+  });
+
   it('says the end where no slide comes', () => {
     mount({ start: 's4' });
     press('s');

@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button } from '../../../../components/ui/button';
 import { cn } from '../../../../lib/cn';
+import { keepFocus } from './keys';
 
 interface Props {
   shown: boolean;
@@ -25,8 +26,7 @@ export function ShowBar({ shown, number, total, onBack, onNext, onEnd, children,
       role="toolbar"
       aria-label="Presentation"
       onFocus={onFocus}
-      // A press would leave the focus on the button, and Space would then repeat it instead of going on.
-      onPointerDown={(event) => event.preventDefault()}
+      onPointerDown={keepFocus}
       className={cn(
         'absolute bottom-3 left-3 flex items-center gap-1 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md transition-opacity motion-reduce:transition-none',
         !shown && 'pointer-events-none opacity-0',
