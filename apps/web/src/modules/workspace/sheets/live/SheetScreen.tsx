@@ -17,7 +17,7 @@ import { createSheetText } from './sheetText';
 import { WhoIsHere } from './WhoIsHere';
 
 const Frame: React.FC<{ bar?: React.ReactNode; children: React.ReactNode }> = ({ bar, children }) => (
-  <div className="flex min-h-0 flex-1 flex-col" data-sheet-screen="">
+  <div className="flex min-h-0 flex-1 flex-col" data-sheet-screen="" data-phone-footer="">
     <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1">
       <div className="flex min-w-0 flex-1 items-center gap-2">{bar}</div>
       <SheetScreenMenu />
