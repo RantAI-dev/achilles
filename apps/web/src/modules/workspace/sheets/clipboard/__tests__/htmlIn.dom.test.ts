@@ -153,6 +153,18 @@ describe('readHtml of hostile input', () => {
     expect([long.cells.get('1:1')?.text.length, long.dropped]).toEqual([MAX_TEXT, ['text']]);
   });
 
+  it('reads the style of a row once, not once for each of its cells', () => {
+    const row = `color:red;${'a:b;'.repeat(100_000)}`;
+    const table = read(`<table><tr style="${row}">${'<td>a</td>'.repeat(3_000)}</tr></table>`);
+    expect(table.cells.get('1:3000')).toEqual({ text: 'a', style: { color: '#FF0000' } });
+  });
+
+  it('cuts a value in an attribute as it cuts a text', () => {
+    const table = read(`<table><tr><td x:str="${'v'.repeat(MAX_TEXT + 9)}">t</td></tr></table>`);
+    expect(table.cells.get('1:1')?.value).toBe('v'.repeat(MAX_TEXT));
+    expect(table.dropped).toEqual(['text']);
+  });
+
   it('reads deeply nested elements', () => {
     const table = read(`<table><tr><td>${'<span>'.repeat(3_000)}deep${'</span>'.repeat(3_000)}</td></tr></table>`);
     expect(texts(table)).toEqual([['deep']]);
