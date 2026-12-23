@@ -145,3 +145,32 @@ describe('a composition whose edit ends under it', () => {
     newEditAt(h, 'a');
   });
 });
+
+describe('a rewrite by the parent during a composition', () => {
+  it('leaves the other copy of the composed letter alone', () => {
+    const h = mount();
+    type(h.textarea, 'ab');
+    h.textarea.setSelectionRange(0, 0);
+    fireEvent.compositionStart(h.textarea);
+    compose(h.textarea, 'aab');
+    h.controls.set({ edit: { at: { row: 2, col: 2 }, text: 'aXb', from: 'cell' } });
+    fireEvent.compositionEnd(h.textarea);
+    expect(h.textarea.value).toBe('aXb');
+    expect(h.edit()?.text).toBe('aXb');
+  });
+
+  it('keeps the composition in its place through two rewrites and further typing', () => {
+    const h = mount();
+    type(h.textarea, '=A1+');
+    fireEvent.compositionStart(h.textarea);
+    compose(h.textarea, '=A1+か');
+    const rewrite = (text: string) => h.controls.set({ edit: { at: { row: 2, col: 2 }, text, from: 'cell' } });
+    rewrite('=A2+か');
+    compose(h.textarea, '=A1+かん');
+    expect(h.edit()?.text).toBe('=A2+かん');
+    rewrite('=A30+かん');
+    fireEvent.compositionEnd(h.textarea);
+    expect(h.textarea.value).toBe('=A30+かん');
+    expect(h.edit()?.text).toBe('=A30+かん');
+  });
+});
