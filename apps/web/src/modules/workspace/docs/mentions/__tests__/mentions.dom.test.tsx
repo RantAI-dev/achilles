@@ -2,11 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Extension } from '@tiptap/core';
+import { Plugin } from '@tiptap/pm/state';
 import { yUndoPluginKey } from '@tiptap/y-tiptap';
 import { ApiError } from '../../../../../api/errors';
 import type { TransportRequest } from '../../../../../api/http';
 import { CHRIS_ID } from '../../../drive/__tests__/demoDriveHarness';
-import { type as typeKeys } from '../../editor/__tests__/helpers';
+import { pasteText, type as typeKeys } from '../../editor/__tests__/helpers';
 import {
   ALEX_ID,
   cleanUp,
@@ -216,21 +218,37 @@ describe('a mention in the text', () => {
     expect(doc.told.map((sent) => sent.userIds)).toEqual([[JORDAN_ID]]);
   }, 20000);
 
-  it('never tells of a pasted mention or of one somebody else put in', async () => {
+  it('never tells of a pasted mention', async () => {
+    // The app pastes plain text for now, which cannot hold a mention. A part that keeps what was
+    // copied, as this one does, can.
+    (DOC_PARTS as DocPart[]).push({
+      name: 'rich-paste',
+      extensions: () => [
+        Extension.create({
+          addProseMirrorPlugins: () => [
+            new Plugin({
+              props: {
+                handlePaste(view, _event, slice) {
+                  view.dispatch(view.state.tr.replaceSelection(slice).setMeta('paste', true));
+                  return true;
+                },
+              },
+            }),
+          ],
+        }),
+      ],
+    });
     const doc = await opened();
+    doc.h.room.holdAcks();
     await mention('Jordan');
-    await doc.settle();
-    await waitFor(() => expect(doc.told.length).toBe(1));
-    act(() =>
-      void editor().commands.insertContentAt(editor().state.doc.content.size - 1, {
-        type: 'mention',
-        attrs: { id: CHRIS_ID, label: 'Chris Walker' },
-      }),
-    );
+    const html = `<span data-type="mention" data-id="${CHRIS_ID}" data-label="Chris Walker">@Chris Walker</span>`;
+    act(() => pasteText(editor(), '@Chris Walker', html));
+    expect(nodes().map((node) => node.id)).toEqual([JORDAN_ID, CHRIS_ID]);
+    act(() => doc.h.room.releaseAcks());
     await doc.settle();
     await settleFor(100);
-    expect(nodes().length).toBe(2);
-    expect(doc.told.length).toBe(1);
+    // The chosen one is told, so the pasted one had its chance in the same request.
+    expect(doc.told.map((sent) => sent.userIds)).toEqual([[JORDAN_ID]]);
   }, 20000);
 
   it('tries again with the same key', async () => {
