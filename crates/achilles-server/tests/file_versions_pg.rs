@@ -32,6 +32,8 @@ mod thinning_checks;
 mod thinning_hold;
 #[path = "file_versions_pg/thinning_limits.rs"]
 mod thinning_limits;
+#[path = "file_versions_pg/thinning_races.rs"]
+mod thinning_races;
 #[path = "file_versions_pg/thinning_rule.rs"]
 mod thinning_rule;
 #[path = "file_versions_pg/thinning_storage.rs"]
