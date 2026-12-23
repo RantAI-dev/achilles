@@ -239,3 +239,8 @@
 # W4-4 Markdown export: the acceptance tests, written before the build.
 ^tests/contract/doc-markdown-export\.contract\.test\.ts$
 ^crates/achilles-server/tests/doc_markdown_export_pg\.rs$
+
+# Document sync client: the acceptance tests and their fake server, written before the build.
+^apps/web/src/lib/docSync/__tests__/(closeTable|convergence|fakeRoom\.selftest|frames|interrupted|join|limit|presence|queue|reconnect|restore|sessions|unsent)\.test\.ts$
+^apps/web/src/lib/docSync/__tests__/support/
+^apps/web/src/api/__tests__/docSync(Http|Import)\.test\.ts$
