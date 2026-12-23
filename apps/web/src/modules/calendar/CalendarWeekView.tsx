@@ -204,7 +204,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                               align="start"
                               className="z-40"
                             >
-                              <Popover.Popup className="w-80 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-4 outline-none">
+                              <Popover.Popup className="w-88 rounded-[14px] border border-border bg-popover text-popover-foreground shadow-lg p-4 outline-none">
                                 <EventPopoverBody
                                   event={ev}
                                   roomById={roomById}

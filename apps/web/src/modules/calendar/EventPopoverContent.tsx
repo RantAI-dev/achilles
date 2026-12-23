@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
-import { Building2, CalendarX, Eye, FileText, Lock, MapPin, Pencil, Repeat, Trash2, Video, X } from 'lucide-react';
+import { AlignLeft, Building2, CalendarX, Eye, FileText, Lock, MapPin, Pencil, Repeat, Trash2, Video, X } from 'lucide-react';
 import type { RoomResponse } from '../../api/clients/calendar';
 import { formatMutationError, isRefused } from '../../api/errors';
 import { useWorkspaceAsset } from '../../api/queries/useWorkspaceAssets';
@@ -12,12 +12,13 @@ import {
 } from '../../api/queries/useCalendar';
 import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
-import { UserAvatar } from '../../components/ui/UserAvatar';
 import { formatShortDate, getTimezoneIana } from '../../lib/schedule';
 import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
-import { EventAttendeeList } from './EventAttendeeList';
+import { COLOR_BAR, toneClass } from '../../lib/calendarTone';
+import { calendarLayerItems } from './calendarLayers';
+import { EventPeopleRow, PopoverIconButton, PopoverRow } from './EventPopoverParts';
 import { EventRsvpBar } from './EventRsvpBar';
 import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
 import { summarizeRule } from './recurrenceSummary';
@@ -91,10 +92,11 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
   onEdit,
 }) => {
   const {
+    currentUser,
+    teams,
     setActiveModule,
     setActiveMeetingId,
     openWorkspaceAsset,
-    getUserById,
     showToast,
   } = useAchilles();
 
@@ -162,113 +164,98 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
     }
   };
 
+  const people = ev.attendees.length > 1 || (ev.attendees.length === 1 && ev.attendees[0].userId !== callerId);
+  const repeat = isSeriesOccurrence(ev)
+    ? ev.rrule
+      ? summarizeRule(ev.rrule, ev.date, ev.timeZone ?? 'UTC')
+      : isMovedOccurrence(ev)
+        ? 'Moved occurrence of a repeating event'
+        : 'Occurrence of a repeating event'
+    : null;
+
   return (
     <>
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <span className="text-xs font-semibold uppercase tracking-wider text-primary">
-            {ev.layer} Calendar
-          </span>
-          <h3
-            className={`text-sm font-semibold text-foreground mt-0.5 leading-snug ${cancelled ? 'line-through decoration-muted-foreground' : ''}`}
-          >
-            {ev.title}
-          </h3>
-        </div>
+      <div className="-mr-2 -mt-2 flex items-center gap-0.5">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
+          <span aria-hidden className={`h-2.5 w-2.5 shrink-0 rounded-[3px] ${COLOR_BAR[ev.color]}`} />
+          <span className="truncate">{calendarLayerItems(currentUser, teams).find((l) => l.id === ev.layer)?.label}</span>
+        </span>
+        {/* First in the DOM, so the popover opens with focus on Close, not on Edit and its tooltip. */}
         <Tooltip content="Close">
           <Popover.Close
             aria-label="Close event details"
-            className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
+            className="order-last h-7 w-7 shrink-0 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.94]"
           >
             <X className="h-4 w-4" />
           </Popover.Close>
         </Tooltip>
+        {isOrganizer && !cancelled && (
+          <>
+            <PopoverIconButton
+              label="Edit"
+              onClick={() => {
+                onClose();
+                onEdit(ev);
+              }}
+            >
+              <Pencil className="h-4 w-4" />
+            </PopoverIconButton>
+            <PopoverIconButton
+              label={cancelMutation.isPending ? 'Cancelling…' : 'Cancel Event'}
+              danger
+              disabled={cancelMutation.isPending}
+              onClick={() => void handleCancel()}
+            >
+              <Trash2 className="h-4 w-4" />
+            </PopoverIconButton>
+          </>
+        )}
       </div>
 
-      <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+      <h3
+        className={`mt-1 text-lg font-semibold leading-snug tracking-[-0.01em] ${cancelled ? 'text-muted-foreground line-through decoration-muted-foreground' : 'text-foreground'}`}
+      >
+        {ev.title}
+      </h3>
+      <p className="text-[13px] text-muted-foreground tabular-nums">
         {ev.isAllDay
           ? `All day · ${formatShortDate(ev.date)}${ev.endDate !== ev.date ? ` – ${formatShortDate(ev.endDate)}` : ''}`
-          : `${formatShortDate(ev.date)} · ${formatInstantRange(ev.startAt, ev.endAt, viewerZone)}${ev.endDate !== ev.date ? ` · ends ${formatShortDate(ev.endDate)}` : ''} (${Number(ev.durationHours.toFixed(1))}h)`}
+          : `${formatShortDate(ev.date)} · ${formatInstantRange(ev.startAt, ev.endAt, viewerZone)}${ev.endDate !== ev.date ? ` · ends ${formatShortDate(ev.endDate)}` : ''}`}
       </p>
-      {cancelled && (
-        <p className="mt-1 text-xs font-medium text-muted-foreground">{cancelledByLine(ev, viewerZone)}</p>
-      )}
-      {isSeriesOccurrence(ev) && (
-        <p className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground">
+      {repeat && (
+        <p className="flex items-center gap-1 text-[13px] text-muted-foreground">
           <Repeat className="h-3 w-3 shrink-0" aria-hidden />
-          <span>
-            {ev.rrule
-              ? summarizeRule(ev.rrule, ev.date, ev.timeZone ?? 'UTC')
-              : isMovedOccurrence(ev)
-                ? 'Moved occurrence of a repeating event'
-                : 'Occurrence of a repeating event'}
-          </span>
+          <span>{repeat}</span>
+        </p>
+      )}
+      {cancelled && (
+        <p className={`mt-2 inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${toneClass('red')} bg-[var(--ce-bg)] text-[var(--ce-text)]`}>
+          {cancelledByLine(ev, viewerZone)}
         </p>
       )}
 
-      {room && (
-        <div className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-xs font-medium text-foreground">
-          <Building2 className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-          <span>
-            {room.name} · {room.floor}
-          </span>
-        </div>
-      )}
-
-      {ev.location && (!room || !ev.location.startsWith(room.name)) && (
-        <p className="mt-1.5 flex items-center gap-1.5 text-xs text-foreground/85">
-          <MapPin className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-          <span className="truncate">{ev.location}</span>
-        </p>
-      )}
-
-      {rsvpOn ? (
-        <EventAttendeeList event={ev} isOrganizer={isOrganizer} />
-      ) : (
-        <div className="mt-3 flex items-center gap-1.5 flex-wrap">
-          {ev.attendees.map((att) => {
-            const u = getUserById(att.userId);
-            return (
-              <Tooltip key={att.userId} content={att.displayName || u.name}>
-                <span className="inline-flex">
-                  <UserAvatar user={u} size="xs" />
-                </span>
-              </Tooltip>
-            );
-          })}
-          <span className="text-[11px] text-muted-foreground ml-0.5 tabular-nums">
-            {ev.attendees.length} {ev.attendees.length === 1 ? 'attendee' : 'attendees'}
-          </span>
-        </div>
-      )}
-
-      {showAnswer && myAttendee && <EventRsvpBar event={ev} answer={myAttendee.rsvp} />}
-
-      {(canJoinMeeting || canOpenAgenda || isOrganizer || canRemove) && (
-        <div className="mt-3.5 pt-3 border-t border-border flex items-center gap-2 flex-wrap">
+      {(canJoinMeeting || canOpenAgenda) && (
+        <div className="mt-3 flex items-center gap-1.5">
           {canJoinMeeting && conf && (
             <Button
               variant="default"
               size="sm"
-              className="flex-1"
+              className="rounded-full px-3.5"
               onClick={() => {
                 onClose();
                 setActiveMeetingId(conf.meetingId);
                 setActiveModule('meetings');
               }}
             >
-              {meetingAction === 'View Meeting' ? (
-                <Eye className="h-3.5 w-3.5" />
-              ) : (
-                <Video className="h-3.5 w-3.5" />
-              )}
+              {meetingAction === 'View Meeting' ? <Eye className="h-3.5 w-3.5" /> : <Video className="h-3.5 w-3.5" />}
               {meetingAction}
             </Button>
           )}
           {canOpenAgenda && linkedAgenda && (
             <Button
-              variant="outline"
+              variant="secondary"
               size="sm"
+              className="rounded-full px-3.5"
               onClick={() => {
                 onClose();
                 openWorkspaceAsset(linkedAgenda.id);
@@ -278,43 +265,44 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
               Agenda
             </Button>
           )}
-          {isOrganizer && !cancelled && (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  onClose();
-                  onEdit(ev);
-                }}
-              >
-                <Pencil className="h-3.5 w-3.5" />
-                Edit
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={cancelMutation.isPending}
-                onClick={() => void handleCancel()}
-                className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {cancelMutation.isPending ? 'Cancelling…' : 'Cancel Event'}
-              </Button>
-            </>
-          )}
-          {canRemove && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="flex-1"
-              disabled={removeMutation.isPending}
-              onClick={() => void handleRemoveFromCalendar()}
-            >
-              <CalendarX className="h-3.5 w-3.5" />
-              {removeMutation.isPending ? 'Removing…' : 'Remove from my calendar'}
-            </Button>
-          )}
+        </div>
+      )}
+
+      <div className="mt-2">
+        {room && (
+          <PopoverRow icon={<Building2 />}>
+            {room.name}
+            <p className="text-xs text-muted-foreground">
+              {room.floor} · {room.capacity} {room.capacity === 1 ? 'seat' : 'seats'}
+            </p>
+          </PopoverRow>
+        )}
+        {ev.location && (!room || !ev.location.startsWith(room.name)) && (
+          <PopoverRow icon={<MapPin />}>
+            <span className="block truncate">{ev.location}</span>
+          </PopoverRow>
+        )}
+        {people && <EventPeopleRow event={ev} isOrganizer={isOrganizer} withAnswers={rsvpOn} />}
+        {ev.description.trim() && (
+          <PopoverRow icon={<AlignLeft />}>
+            <p className="line-clamp-3 whitespace-pre-line break-words">{ev.description}</p>
+          </PopoverRow>
+        )}
+      </div>
+
+      {showAnswer && myAttendee && <EventRsvpBar event={ev} answer={myAttendee.rsvp} />}
+      {canRemove && (
+        <div className="-mx-4 -mb-4 mt-3 flex justify-end border-t border-border px-2 py-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            className="rounded-full px-3.5"
+            disabled={removeMutation.isPending}
+            onClick={() => void handleRemoveFromCalendar()}
+          >
+            <CalendarX className="h-3.5 w-3.5" />
+            {removeMutation.isPending ? 'Removing…' : 'Remove from my calendar'}
+          </Button>
         </div>
       )}
       <RecurrenceScopeDialog

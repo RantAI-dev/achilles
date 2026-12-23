@@ -164,7 +164,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
                     </Popover.Trigger>
                     <Popover.Portal>
                       <Popover.Positioner side="bottom" sideOffset={6} align="start" className="z-40">
-                        <Popover.Popup className="w-80 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-4 outline-none">
+                        <Popover.Popup className="w-88 rounded-[14px] border border-border bg-popover text-popover-foreground shadow-lg p-4 outline-none">
                           <EventPopoverBody
                             event={ev}
                             roomById={roomById}

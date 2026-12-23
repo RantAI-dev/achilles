@@ -17,7 +17,7 @@ interface ProposeTimeFormProps {
 }
 
 const INPUT =
-  'w-full h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10';
+  'h-8 rounded-md border border-border bg-background px-2 text-[13px] tabular-nums text-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10';
 
 /** Date, start and end for a new time. Nothing is sent when the end is not after the start. */
 export const ProposeTimeForm: React.FC<ProposeTimeFormProps> = ({
@@ -49,26 +49,28 @@ export const ProposeTimeForm: React.FC<ProposeTimeFormProps> = ({
   const shown = localError ?? error;
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-2.5 rounded-lg border border-border bg-muted/35 p-3" aria-label="Propose new time">
-      <div className="space-y-1">
-        <label htmlFor="propose-date" className="text-xs font-medium text-foreground block">
-          Date
+    <form
+      onSubmit={handleSubmit}
+      className="space-y-3 border-t border-border bg-muted/40 px-4 pb-3.5 pt-3"
+      aria-label="Propose new time"
+    >
+      <p className="text-xs text-muted-foreground">Propose a new time</p>
+      <label htmlFor="propose-date" className="sr-only">
+        Date
+      </label>
+      <input id="propose-date" type="date" required value={date} onChange={(e) => setDate(e.target.value)} className={`${INPUT} w-full`} />
+      <div className="flex items-center gap-1.5">
+        <label htmlFor="propose-start" className="sr-only">
+          Start
         </label>
-        <input id="propose-date" type="date" required value={date} onChange={(e) => setDate(e.target.value)} className={INPUT} />
-      </div>
-      <div className="grid grid-cols-2 gap-2">
-        <div className="space-y-1">
-          <label htmlFor="propose-start" className="text-xs font-medium text-foreground block">
-            Start
-          </label>
-          <input id="propose-start" type="time" required value={start} onChange={(e) => setStart(e.target.value)} className={INPUT} />
-        </div>
-        <div className="space-y-1">
-          <label htmlFor="propose-end" className="text-xs font-medium text-foreground block">
-            End
-          </label>
-          <input id="propose-end" type="time" required value={end} onChange={(e) => setEnd(e.target.value)} className={INPUT} />
-        </div>
+        <input id="propose-start" type="time" required value={start} onChange={(e) => setStart(e.target.value)} className={`${INPUT} min-w-0 flex-1`} />
+        <span aria-hidden className="text-muted-foreground">
+          –
+        </span>
+        <label htmlFor="propose-end" className="sr-only">
+          End
+        </label>
+        <input id="propose-end" type="time" required value={end} onChange={(e) => setEnd(e.target.value)} className={`${INPUT} min-w-0 flex-1`} />
       </div>
       {shown && (
         <p role="alert" className="flex items-center gap-1.5 text-xs text-rose-600 dark:text-rose-400">
@@ -76,11 +78,11 @@ export const ProposeTimeForm: React.FC<ProposeTimeFormProps> = ({
           <span>{shown}</span>
         </p>
       )}
-      <div className="flex items-center justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
+      <div className="flex items-center justify-end gap-1.5">
+        <Button type="button" variant="ghost" size="sm" className="rounded-full" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" variant="default" size="sm" disabled={busy}>
+        <Button type="submit" variant="default" size="sm" className="rounded-full px-3.5" disabled={busy}>
           {busy ? 'Sending…' : 'Send proposal'}
         </Button>
       </div>
