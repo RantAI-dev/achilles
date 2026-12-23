@@ -1,5 +1,5 @@
 /** The line at the foot: what the selected numbers make, and what is not going as usual. */
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Button } from '../../../../components/ui/button';
 import { FORMULAS_UNAVAILABLE } from './cellContent';
 import type { Controller } from './controller';
@@ -29,11 +29,17 @@ function formatter(locale: string | undefined): (value: number) => string {
 
 export function StatusLine({ controller }: { controller: Controller }) {
   const { calc, model } = controller.workbook!;
-  const { status } = useSyncExternalStore(calc.subscribe, calc.getSnapshot);
+  const calculation = useSyncExternalStore(calc.subscribe, calc.getSnapshot);
+  const { status } = calculation;
   const calculating = useSlow(status === 'loading' || status === 'calculating');
   const { area } = controller.selection();
   const several = area.top !== area.bottom || area.left !== area.right;
-  const summary = several ? selectedSummary(model, calc, controller.sheetId, area) : null;
+  const { sheetId, changes } = controller;
+  // Not on every keystroke of an edit: the selection may hold very many cells.
+  const summary = useMemo(
+    () => (several ? selectedSummary(model, calc, sheetId, area) : null),
+    [model, calc, calculation, sheetId, area, changes],
+  );
   const number = formatter(model.raw.locale);
   const { progress } = controller;
   const noFormulas = controller.text.getSnapshot() === 'failed';
