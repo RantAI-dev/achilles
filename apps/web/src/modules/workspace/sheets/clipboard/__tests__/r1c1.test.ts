@@ -29,6 +29,20 @@ describe('formulaAt', () => {
     expect(at('=RC[1]', 1, 16_384)).toBe('=#REF!');
   });
 
+  it('takes spaces around a colon and lower case', () => {
+    expect(at('=SUM(R[-4]C : R[-1]C)')).toBe('=SUM(C1:C4)');
+    expect(at('=sum(r[-4]c:r[-1]c)+rc[1]+r2c2')).toBe('=sum(C1:C4)+D5+$B$2');
+  });
+
+  it('cuts no sheet name that holds a hyphen', () => {
+    expect(at('=Sales-East!R[-9]C')).toBeUndefined();
+    expect(at('=2024-Q1!R[-9]C')).toBeUndefined();
+    expect(at('=Sales-East!RC')).toBe('=Sales-East!C5');
+    expect(at('=1-Rates!RC')).toBe('=1-Rates!C5');
+    expect(at('=RC[-1]-Sheet2!R[-9]C')).toBe('=B5-#REF!');
+    expect(at('=Total - Sheet2!R[-9]C')).toBe('=Total - #REF!');
+  });
+
   it('gives nothing without a relative formula', () => {
     expect(formulaAt({}, 1, 1)).toBeUndefined();
   });
