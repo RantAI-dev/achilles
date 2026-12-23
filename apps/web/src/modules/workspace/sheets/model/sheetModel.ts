@@ -5,6 +5,7 @@ import { setCells } from './actions/cells';
 import { clearFormat, setStyle } from './actions/format';
 import { deleteLines, hideLines, insertLines, resizeLines } from './actions/lines';
 import { freeze, merge, unmerge } from './actions/merges';
+import { moveCells } from './actions/move';
 import type { Context, Prepared } from './actions/plan';
 import { addSheet, colorSheet, deleteSheet, duplicateSheet, moveSheet, renameSheet, setSheetState } from './actions/sheets';
 import { BookMirror, rootsOf } from './bookMirror';
@@ -126,7 +127,8 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
     moveSheet: (id, to) => submit(() => moveSheet(context, id, to)),
     colorSheet: (id, color) => submit(() => colorSheet(context, id, color)),
     setSheetState: (id, state) => submit(() => setSheetState(context, id, state)),
-  } as SheetActions;
+    moveCells: (sheet, area, toSheet, row, col) => submit(() => moveCells(context, sheet, area, toSheet, row, col)),
+  };
 
   const destroy = () => {
     runner.gone = true;
