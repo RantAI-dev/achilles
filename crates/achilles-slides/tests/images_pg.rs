@@ -2,6 +2,7 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::indexing_slicing,
     reason = "tests"
 )]
 //! PostgreSQL acceptance test of the picture check of a live deck: a picture must be registered on
