@@ -1,0 +1,55 @@
+//! What a file reads as.
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    reason = "tests"
+)]
+
+mod read_support;
+
+use achilles_slide_codec::color::{Color, ColorBase};
+use achilles_slide_codec::deck::{Content, RunContent, Source};
+use achilles_slide_codec::paint::{Fill, Link};
+use read_support::*;
+
+fn theme(name: &'static str) -> Color {
+    Color {
+        base: ColorBase::Theme(name),
+        tint: None,
+        shade: None,
+        alpha: None,
+        lum_mod: None,
+        lum_off: None,
+    }
+}
+
+#[test]
+fn theme_colours_stay_names() {
+    let fill = r#"<a:solidFill><a:schemeClr val="accent2"><a:lumMod val="75000"/></a:schemeClr></a:solidFill>"#;
+    let styled = r#"<p:style><a:lnRef idx="2"><a:schemeClr val="accent3"/></a:lnRef><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></p:style>"#;
+    let geometry = format!(r#"{}<a:prstGeom prst="ellipse"/>"#, xfrm([0, 0, 9, 9]));
+    let shapes = [
+        shape("", &format!("{geometry}{fill}"), ""),
+        shape(
+            "",
+            &geometry,
+            &format!("{styled}{}", words(&format!("<a:p>{}</a:p>", run("", "x")))),
+        ),
+    ];
+    let (_, deck) = read(&one_slide(&shapes.concat()));
+
+    let master = &deck.masters[0];
+    assert_eq!(master.colors.as_ref().unwrap()[4], "#000004");
+    assert_eq!(master.fonts.as_ref().unwrap().major, "Georgia");
+    let slide = slide(&deck, 0);
+    let mut own = theme("accent2");
+    own.lum_mod = Some(75_000);
+    assert_eq!(element(slide, 0).fill.value, Fill::Solid(own));
+    let styled = element(slide, 1);
+    assert_eq!(styled.fill.value, Fill::Solid(theme("accent1")));
+    let Content::Shape(body) = &styled.content else {
+        panic!("a shape");
+    };
+    assert_eq!(body[0].runs[0].style.color.value, theme("lt1"));
+}
