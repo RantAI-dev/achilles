@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use achilles_auth::SessionContext;
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::CrdtAssetHandler;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc::UnboundedSender, oneshot};
+use achilles_realtime::linger::LingerPlaces;
+use tokio::sync::{Semaphore, mpsc::UnboundedSender, oneshot};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -63,7 +64,7 @@ pub(crate) struct Shared {
     /// cannot drain the database pool between them.
     pub(crate) checks: Arc<Semaphore>,
     /// Bounds the closed sockets that wait for the client's own close.
-    pub(crate) lingering: Arc<Semaphore>,
+    pub(crate) lingering: LingerPlaces,
     /// Bumped by every recheck before it looks for members. A socket reads it before its access
     /// check and carries it in its join; a join under an older epoch is not admitted, so a
     /// recheck that raced the check is never passed by a stale grant.
@@ -122,7 +123,7 @@ impl RoomManager {
             )),
             loads: Arc::new(Semaphore::new(config.room_load_concurrency)),
             checks: Arc::new(Semaphore::new(config.access_check_concurrency.max(1))),
-            lingering: Arc::new(Semaphore::new(config.max_lingering)),
+            lingering: LingerPlaces::new(config.max_lingering),
             rooms: Mutex::new(Rooms::default()),
             lanes: Lanes::default(),
             slots: Arc::new(Semaphore::new(config.apply_slots.max(1))),
@@ -293,9 +294,9 @@ impl RoomManager {
         &self.shared.config
     }
 
-    /// The place of one closed socket that waits for the client's own close, if one is free.
-    pub(crate) fn linger_place(&self) -> Option<OwnedSemaphorePermit> {
-        Arc::clone(&self.shared.lingering).try_acquire_owned().ok()
+    /// Where a closed socket waits for the client's own close.
+    pub(crate) fn lingering(&self) -> &LingerPlaces {
+        &self.shared.lingering
     }
 
     /// The current access epoch. A socket reads it before its access check.

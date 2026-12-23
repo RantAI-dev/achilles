@@ -12,7 +12,7 @@ pub mod handlers;
     clippy::indexing_slicing,
     reason = "tests"
 )]
-mod linger_tests;
+pub(crate) mod linger_tests;
 pub(crate) mod restore;
 pub(crate) mod revocation;
 #[cfg(all(test, feature = "pg-tests"))]
