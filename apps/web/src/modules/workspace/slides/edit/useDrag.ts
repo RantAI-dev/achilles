@@ -8,6 +8,7 @@ import { guides } from './guides';
 import { hitTest, type Hit } from './hitTest';
 import { inBox, pressed, released } from './selection';
 import { itemOf, type Handle, type Item, type Placements } from './transform';
+import { boxButton, groupIds } from './useKeys';
 
 interface Input {
   page: Page;
@@ -71,8 +72,7 @@ function selectedUnder(own: readonly SlideElement[], selection: readonly string[
     const [x, y] = toFrame(point, element.frame, element.rot);
     return x >= 0 && y >= 0 && x <= element.frame[2] && y <= element.frame[3];
   });
-  if (!under) return null;
-  return { id: under.id, ids: under.group ? own.filter((element) => element.group === under.group).map((element) => element.id) : [under.id] };
+  return under ? { id: under.id, ids: groupIds(own, under) } : null;
 }
 
 export function useDrag(input: Input, root: RefObject<HTMLDivElement | null>) {
@@ -170,8 +170,7 @@ export function useDrag(input: Input, root: RefObject<HTMLDivElement | null>) {
     event.preventDefault();
     root.current?.setPointerCapture?.(event.pointerId);
     if (handle) return;
-    const box = hit && [...(root.current?.querySelectorAll<HTMLElement>('button[data-id]') ?? [])].find((button) => button.dataset.id === hit.id);
-    (box || root.current)?.focus({ preventScroll: true });
+    (hit ? boxButton(root.current, hit.id) : root.current)?.focus({ preventScroll: true });
   };
 
   const onPointerMove = (event: PointerEvent) => {

@@ -10,6 +10,7 @@ import { pressed } from './selection';
 import { place, SelectionChrome, type Shown } from './SelectionChrome';
 import { itemOf, type Placement, type Placements } from './transform';
 import { reach, useDrag } from './useDrag';
+import { groupIds, useKeys, written } from './useKeys';
 
 export interface Peer {
   id: string;
@@ -40,9 +41,6 @@ export interface OverlayProps {
   onPaste?: (event: ClipboardEvent) => void;
 }
 
-/** Whether a box holds text of its own. */
-const written = (element: SlideElement) => element.kind !== 'line' && element.kind !== 'image';
-
 function shown(element: SlideElement, moved: Placement | undefined): Shown {
   const item = { ...itemOf(element), line: element.kind === 'line' };
   if (!moved) return item;
@@ -55,6 +53,7 @@ export function Overlay(props: OverlayProps) {
   const root = useRef<HTMLDivElement>(null);
   const own = useMemo(() => page.elements.filter((element) => element.from === page.type), [page]);
   const { preview, handlers } = useDrag({ ...props, own }, root);
+  const { onKeyDown, message } = useKeys({ ...props, own }, root);
 
   const css = (emu: number) => (emu / EMU_PER_PX) * scale;
   const items = own.map((element) => ({ element, item: shown(element, preview?.places[element.id]) }));
@@ -74,6 +73,7 @@ export function Overlay(props: OverlayProps) {
       className="absolute top-0 left-0 outline-none select-none"
       style={{ width: css(page.size[0]), height: css(page.size[1]), cursor: preview?.copy ? 'copy' : undefined }}
       onDoubleClick={onDoubleClick}
+      onKeyDown={onKeyDown}
       {...handlers}
     >
       {items.map(({ element, item }) => {
@@ -90,8 +90,7 @@ export function Overlay(props: OverlayProps) {
             onClick={(event) => {
               // A pointer has selected on its way down; this is the click of a key or a screen reader.
               if (event.detail) return;
-              const ids = element.group ? own.filter((other) => other.group === element.group).map((other) => other.id) : [element.id];
-              props.onSelect(pressed(selection, { id: element.id, ids }, event.shiftKey));
+              props.onSelect(pressed(selection, { id: element.id, ids: groupIds(own, element) }, event.shiftKey));
             }}
           />
         );
@@ -105,6 +104,9 @@ export function Overlay(props: OverlayProps) {
         movable={editable}
         handles={editable && editing === null}
       />
+      <div aria-live="polite" className="sr-only">
+        {message}
+      </div>
     </div>
   );
 }
