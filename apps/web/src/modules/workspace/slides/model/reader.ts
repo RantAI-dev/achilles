@@ -10,6 +10,7 @@ import { inOrder, type RawElement, type RawPage } from './raw';
 import { levelsOf, resolveElement, resolveFill, type Lookups, type Scene } from './resolve';
 import { makeRules, resolveParagraphs, type Theme } from './text';
 import { buildTree, counterparts, type Chain, type Tree } from './tree';
+import { same } from './values';
 
 interface Made { inputs: readonly unknown[]; lookups: Lookups; out: SlideElement }
 
@@ -28,14 +29,6 @@ interface Shown {
 }
 
 const noLookups = (): Lookups => ({ images: new Map(), slides: new Map() });
-
-/** Plain data of the same shape and values. */
-function same(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((key) => same((a as never)[key], (b as never)[key]));
-}
 
 const identical = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((value, at) => value === b[at]);
 
