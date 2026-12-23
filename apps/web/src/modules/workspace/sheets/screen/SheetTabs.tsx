@@ -3,6 +3,7 @@ import { EllipsisVertical, EyeOff, Plus } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Button } from '../../../../components/ui/button';
 import { MenuItem } from '../../../../components/ui/menu';
+import { toneClass } from '../../../../lib/calendarTone';
 import { cn } from '../../../../lib/cn';
 import type { SheetTab } from '../model/types';
 import type { Controller } from './controller';
@@ -10,6 +11,7 @@ import { DeleteSheetDialog } from './DeleteSheetDialog';
 import { PointMenu, type MenuAt } from './PointMenu';
 import { RenameField } from './RenameField';
 import { sheetCommands } from './sheetCommands';
+import { toneOf } from './sheetPresence';
 import { SheetMenu } from './SheetMenu';
 
 export const tabId = (prefix: string, sheet: string) => `${prefix}-tab-${sheet}`;
@@ -32,6 +34,7 @@ export function SheetTabs({ controller, prefix }: { controller: Controller; pref
   const commands = sheetCommands(controller);
   const { tabs, sheetId, readOnly, callout } = controller;
   const hiddenSheets = readOnly ? [] : commands.hidden();
+  const present = (sheet: string) => [...controller.peers.values()].filter((place) => place.sheet === sheet);
 
   useLayoutEffect(() => {
     if (focus.current === null) return;
@@ -39,10 +42,7 @@ export function SheetTabs({ controller, prefix }: { controller: Controller; pref
     focus.current = null;
   });
 
-  const choose = (sheet: string) => {
-    controller.editing.commitAndMove('stay');
-    controller.open(sheet);
-  };
+  const choose = (sheet: string) => controller.choose(sheet);
 
   const keyDown = (event: KeyboardEvent, index: number) => {
     const to = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }[event.key];
@@ -110,6 +110,8 @@ export function SheetTabs({ controller, prefix }: { controller: Controller; pref
                 tab.id === sheetId && 'bg-secondary font-medium text-foreground',
               )}
               style={tab.color ? { borderBottomColor: tab.color } : undefined}
+              // The field being typed in keeps the focus while a reference is fetched from elsewhere.
+              onMouseDown={(event) => controller.editing.keepsAcrossSheets() && event.preventDefault()}
               onClick={() => choose(tab.id)}
               onDoubleClick={() => !readOnly && setOpen({ renaming: tab.id })}
               onKeyDown={(event) => keyDown(event, at)}
@@ -133,6 +135,11 @@ export function SheetTabs({ controller, prefix }: { controller: Controller; pref
               }}
             >
               {tab.name}
+              {present(tab.id).map((place) => (
+                <span key={place.connId} title={place.name} className={cn('ml-1 inline-block h-2 w-2 rounded-full bg-[var(--ce-bar)]', toneClass(toneOf(place.userId)))}>
+                  <span className="sr-only">{place.name} is here</span>
+                </span>
+              ))}
             </button>
           ),
         )}
