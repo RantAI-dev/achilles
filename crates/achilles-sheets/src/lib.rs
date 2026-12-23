@@ -2,6 +2,8 @@
 //! `achilles_crdt::CrdtAssetHandler` for `AssetKind::Sheet`, and [`project`] reads a document as
 //! the neutral workbook of achilles-sheet-codec. No HTTP or socket code lives here.
 
+#[cfg(test)]
+mod cost_fixtures;
 mod counts;
 mod grammar;
 mod handler;
@@ -11,6 +13,7 @@ mod schema;
 mod search_text;
 mod seed;
 mod test_support;
+mod update_cost;
 mod validate;
 mod value_reader;
 mod values;
