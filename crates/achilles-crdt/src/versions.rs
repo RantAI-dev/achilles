@@ -4,6 +4,7 @@
 
 mod list;
 mod name;
+mod read;
 pub(crate) mod repin;
 mod restore;
 mod retention;
@@ -183,6 +184,17 @@ impl CrdtStore {
         limit: i64,
     ) -> Result<VersionPage, CrdtError> {
         list::page(self, org_id, asset_id, after, limit).await
+    }
+
+    /// The content of the kept version `version_id` as one Yjs v1 update, for a preview. `guard` judges
+    /// access in the same read-only snapshot the content comes from; its `record` is not called.
+    pub async fn read_version(
+        &self,
+        scope: &VersionScope,
+        version_id: Uuid,
+        guard: &dyn VersionGuard,
+    ) -> Result<Vec<u8>, VersionError> {
+        read::content(self, scope, version_id, guard).await
     }
 
     /// Gives the kept version `version_id` the name `name`, which the caller has validated.

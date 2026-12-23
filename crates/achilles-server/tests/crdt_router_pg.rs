@@ -185,12 +185,16 @@ async fn request_state(
     cookie: &str,
     asset_id: Uuid,
 ) -> (StatusCode, HeaderMap, Value) {
+    request_get(app, cookie, format!("/v1/crdt/{asset_id}/state")).await
+}
+
+async fn request_get(app: &Router, cookie: &str, uri: String) -> (StatusCode, HeaderMap, Value) {
     let res = app
         .clone()
         .oneshot(
             Request::builder()
                 .method("GET")
-                .uri(format!("/v1/crdt/{asset_id}/state"))
+                .uri(uri)
                 .header(header::COOKIE, cookie)
                 .body(Body::empty())
                 .unwrap(),
@@ -498,7 +502,22 @@ async fn state_route_answers_503_before_loading_when_every_merge_slot_is_held() 
         "a positive Retry-After: {retry_after:?}"
     );
 
+    let version = format!("/v1/crdt/{}/versions/{snapshot_id}/state", view.id);
+    let (status, headers, body) = request_get(&app, &owner_cookie, version.clone()).await;
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "a version is a whole state in memory too, so it needs a slot: {body}"
+    );
+    assert!(headers.contains_key(header::RETRY_AFTER));
+
     drop(held);
+    let (status, _headers, body) = request_get(&app, &owner_cookie, version).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "a working snapshot is not a version: {body}"
+    );
     let (status, _headers, body) = request_state(&app, &owner_cookie, view.id).await;
     assert_eq!(
         status,
