@@ -1,14 +1,13 @@
 /** What keys do to the selected cells. */
 import { contains } from '../grid/selection';
 import type { Area, GridShortcut } from '../grid/types';
+import type { SheetView } from '../model/types';
 import type { Controller } from './controller';
 import { formatTarget } from './format/target';
 
-/** Empties the cells that hold something; their styles stay. */
-export function clearContents(c: Controller, area: Area): void {
-  const { model } = c.workbook!;
-  const view = c.view();
-  const held = model.raw.sheets.get(view.id)!.cells;
+/** The places of the area that hold something. */
+export function heldCells(c: Controller, view: SheetView, area: Area): [row: number, col: number, value: null][] {
+  const held = c.workbook!.model.raw.sheets.get(view.id)!.cells;
   const cells: [number, number, null][] = [];
   // A cell under a merge is not part of the grid, so it is not the person's to clear.
   const take = (row: number, col: number) => void (view.cellAt(row, col) !== undefined && cells.push([row, col, null]));
@@ -25,7 +24,14 @@ export function clearContents(c: Controller, area: Area): void {
       if (row !== null && col !== null && contains(area, row, col)) take(row, col);
     }
   }
-  if (cells.length > 0) c.run(() => model.actions.setCells(view.id, cells), 'cell');
+  return cells;
+}
+
+/** Empties the cells that hold something; their styles stay. */
+export function clearContents(c: Controller, area: Area): void {
+  const view = c.view();
+  const cells = heldCells(c, view, area);
+  if (cells.length > 0) c.run(() => c.workbook!.model.actions.setCells(view.id, cells), 'cell');
 }
 
 /** On unless the active cell has it already. */
