@@ -211,3 +211,27 @@ The document, the grant, the key and the card (chat.md "`docs.document`") commit
 transaction. It locks the caller's membership first, then writes the workspace rows, and takes the
 chat's counter lock last. A caller deactivated or made a guest while the request runs gets `403`
 and nothing is kept, on a repeat too.
+
+## Markdown export
+
+`GET /v1/docs/{assetId}/markdown` answers `200` `text/markdown; charset=utf-8` with
+`Content-Disposition: attachment` (the document's title plus `.md`) and `Cache-Control: no-store`.
+The file is rendered from the committed state, as `GET /v1/crdt/{assetId}/state` reads it, so an
+edit that is not stored yet is not in it. Images are their alt text, so no URL of ours leaves.
+Comments are not exported. The title is only the file name. Links outside http, https, mailto, tel,
+root-relative and fragments keep their text and lose their target.
+
+Whoever may view the document may export it, a guest with a grant included. Answers, in order:
+`400` for a bad id; `401`; `404` for another kind, a trashed, missing or foreign document, or
+without view access; `503` with `Retry-After` when every merge slot (shared with the state route) is
+taken; `413 payload_too_large` for a document that would be cut or could pass 32 MiB. The size limit
+is judged from an upper bound before anything is rendered, and a cut happens at the codec's full
+limits (64 KiB per text block, 100,000 nodes, 20,000 top-level blocks, 500 table rows, 50 columns),
+which live editing may exceed.
+
+After rendering, one transaction judges the caller again under the access locks and writes the audit
+row `docs.exported` (object: the asset). The file leaves only after it commits. A caller who lost
+the view meanwhile gets `404`, one who was deactivated gets `403`, and neither leaves an audit row.
+No database connection is held while the document is converted.
+
+The demo door stores no document content, so its file is empty.
