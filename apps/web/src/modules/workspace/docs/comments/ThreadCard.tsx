@@ -34,7 +34,7 @@ const Replies: React.FC<{ assetId: string; thread: CommentThreadResponse; tools?
   return (
     <div className="flex flex-col gap-3 border-l border-border pl-3 empty:hidden">
       {replies.map((comment) => (
-        <CommentItem key={comment.id} comment={comment} tools={tools} />
+        <CommentItem key={comment.id} assetId={assetId} comment={comment} tools={tools} />
       ))}
       {tools && isPending && thread.replyCount > 0 && <p className="text-xs text-muted-foreground">Loading replies…</p>}
       {isError && (
@@ -101,7 +101,7 @@ export const ThreadCard: React.FC<ThreadCardProps> = ({ assetId, store, thread, 
       ) : (
         place === null && <p className="text-xs text-muted-foreground">The text was changed or removed</p>
       )}
-      <CommentItem comment={thread.rootComment} tools={tools} root />
+      <CommentItem assetId={assetId} comment={thread.rootComment} tools={tools} root />
       {chosen ? (
         <Replies assetId={assetId} thread={thread} tools={tools} />
       ) : (
@@ -119,6 +119,7 @@ export const ThreadCard: React.FC<ThreadCardProps> = ({ assetId, store, thread, 
             </Button>
           )}
           <CommentForm
+            assetId={assetId}
             store={store}
             draft={replyDraft(thread.id)}
             keep={{ thread }}

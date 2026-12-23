@@ -2,6 +2,7 @@
 import React from 'react';
 import { Button } from '../../../../components/ui/button';
 import { cn } from '../../../../lib/cn';
+import { MentionTextarea } from '../mentions/MentionTextarea';
 import { bodyLength, canSend, MAX_BODY_CHARS } from './actions';
 import { NO_DRAFT, type CommentsStore, type Draft, type Named } from './commentsStore';
 import { useComments } from './useCommentThreads';
@@ -10,6 +11,7 @@ import { useComments } from './useCommentThreads';
 const COUNT_FROM = MAX_BODY_CHARS - 400;
 
 export interface CommentFormProps {
+  assetId: string;
   store: CommentsStore;
   draft: string;
   label: string;
@@ -25,7 +27,7 @@ export interface CommentFormProps {
 }
 
 export const CommentForm: React.FC<CommentFormProps> = (props) => {
-  const { store, draft, label, submitLabel, initial, keep, autoFocus, disabled, onSubmit, onCancel } = props;
+  const { assetId, store, draft, label, submitLabel, initial, keep, autoFocus, disabled, onSubmit, onCancel } = props;
   const value = useComments(store).drafts[draft] ?? { ...NO_DRAFT, ...initial };
   const { text, mentions, sending, error } = value;
   const length = bodyLength(text);
@@ -40,14 +42,21 @@ export const CommentForm: React.FC<CommentFormProps> = (props) => {
         submit();
       }}
     >
-      <textarea
+      <MentionTextarea
+        assetId={assetId}
         aria-label={label}
         placeholder={label}
         rows={3}
         value={text}
         readOnly={sending}
         autoFocus={autoFocus}
-        onChange={(event) => store.getState().write(draft, { mentions, ...keep, text: event.target.value })}
+        onText={(next, picked) =>
+          store.getState().write(draft, {
+            ...keep,
+            mentions: picked ? [...mentions.filter((m) => m.id !== picked.id), picked] : mentions,
+            text: next,
+          })
+        }
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
           if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
