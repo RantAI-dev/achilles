@@ -1025,3 +1025,61 @@ async function seededThreeClientSession(): Promise<void> {
 await seededThreeClientSession();
 
 writeFileSync(join(honestDir, "manifest.json"), `${JSON.stringify(honestGroups, null, 2)}\n`);
+
+// Update sequences for tests/update_cost.rs. Each group starts with the update that builds its
+// document and goes on with one update per user action. `blocks` is the number of top-level blocks
+// at the end.
+const costDir = join(here, "cost");
+mkdirSync(costDir, { recursive: true });
+const costGroups: { name: string; steps: string[]; blocks: number }[] = [];
+function costGroup(name: string, clientId: number, size: number, act: (doc: Y.Doc, frag: Y.XmlFragment) => void): void {
+  const doc = new Y.Doc();
+  doc.clientID = clientId;
+  const updates = capture(doc);
+  const frag = doc.getXmlFragment(ROOT);
+  doc.transact(() => {
+    for (let i = 0; i < size; i++) appendTextBlock(frag, "paragraph", [[`line ${i} of the document`]]);
+  });
+  act(doc, frag);
+  const steps = updates.map((update, step) => {
+    const file = `${name}-${step}.bin`;
+    writeFileSync(join(costDir, file), update);
+    return file;
+  });
+  costGroups.push({ name, steps, blocks: frag.length });
+}
+
+costGroup("delete-all-undo", 401, 200, (doc, frag) => {
+  const undoManager = new Y.UndoManager(frag);
+  doc.transact(() => frag.delete(0, frag.length));
+  undoManager.undo();
+  undoManager.redo();
+  undoManager.undo();
+});
+
+costGroup("paste", 402, 100, (doc, frag) => {
+  doc.transact(() => {
+    for (let i = 0; i < 200; i++) {
+      const block = new Y.XmlElement("paragraph");
+      frag.insert(50 + i, [block]);
+      const text = new Y.XmlText();
+      block.insert(0, [text]);
+      text.insert(0, `pasted line ${i}`);
+    }
+  });
+});
+
+costGroup("format-change", 403, 100, (doc, frag) => {
+  const texts = () => frag.toArray().map((block) => textOf(block as Y.XmlElement));
+  doc.transact(() => {
+    for (const text of texts()) text.format(0, 6, { bold: {} });
+  });
+  doc.transact(() => {
+    for (const text of texts()) text.format(2, 8, { italic: {} });
+  });
+  doc.transact(() => {
+    for (const text of texts()) text.format(3, 2, { bold: null });
+  });
+});
+
+writeFileSync(join(costDir, "manifest.json"), `${JSON.stringify(costGroups, null, 2)}\n`);
