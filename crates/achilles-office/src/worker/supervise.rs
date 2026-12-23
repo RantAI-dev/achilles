@@ -1,11 +1,13 @@
 //! One child from start to end: its pipes, its limits and what its end means.
 
+use std::io;
+use std::ops::Deref;
 use std::process::ExitStatus;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::sync::oneshot;
-use tokio::time::Instant;
+use tokio::time::{Instant, Sleep};
 
 use super::{ChildLimits, exit};
 use crate::error::OfficeError;
@@ -19,7 +21,8 @@ enum End {
     TimeOver,
     TooMuchOutput,
     CallerGone,
-    Broken(std::io::Error),
+    NotStarted(io::Error),
+    Broken(io::Error),
 }
 
 /// Runs the child to its end, then drops `hold`, logs the one line of the run and answers.
@@ -27,18 +30,23 @@ pub(super) async fn supervise(
     mut command: Command,
     hold: impl Send + 'static,
     task: String,
-    input: Vec<u8>,
+    input: impl Deref<Target: AsRef<[u8]>> + Send + 'static,
     limits: ChildLimits,
     mut reply: Reply,
 ) {
     let started = Instant::now();
-    let input_bytes = input.len();
+    let input_bytes = (*input).as_ref().len();
     let end = if reply.is_closed() {
         End::CallerGone
     } else {
+        // Made before the child, and by `sleep`, which cannot panic: `Instant + Duration` can.
+        let timer = tokio::time::sleep(limits.wall);
         match command.spawn() {
-            Ok(child) => watch(child, input, limits, started, &mut reply).await,
-            Err(error) => End::Broken(error),
+            Ok(child) => {
+                let input = (*input).as_ref();
+                watch(child, input, limits.output_bytes, timer, &mut reply).await
+            }
+            Err(error) => End::NotStarted(error),
         }
     };
     let output_bytes = match &end {
@@ -46,8 +54,9 @@ pub(super) async fn supervise(
         _ => 0,
     };
     let (outcome, result) = judge(end);
-    // Before the answer: whoever gets it finds the slot free.
+    // Before the answer: whoever gets it finds the slot free and the input let go.
     drop(hold);
+    drop(input);
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     // A caller that goes away is no fault.
     if outcome != "cancelled"
@@ -82,14 +91,14 @@ pub(super) async fn supervise(
 /// is dead and reaped when this returns.
 async fn watch(
     mut child: Child,
-    input: Vec<u8>,
-    limits: ChildLimits,
-    started: Instant,
+    input: &[u8],
+    output_limit: u64,
+    timer: Sleep,
     reply: &mut Reply,
 ) -> End {
     let end = tokio::select! {
-        end = exchange(&mut child, input, limits.output_bytes) => end,
-        () = tokio::time::sleep_until(started + limits.wall) => End::TimeOver,
+        end = exchange(&mut child, input, output_limit) => end,
+        () = timer => End::TimeOver,
         () = reply.closed() => End::CallerGone,
     };
     if !matches!(end, End::Exited(..)) {
@@ -99,14 +108,14 @@ async fn watch(
     end
 }
 
-async fn exchange(child: &mut Child, input: Vec<u8>, output_limit: u64) -> End {
+async fn exchange(child: &mut Child, input: &[u8], output_limit: u64) -> End {
     let stdin = child.stdin.take();
     let stdout = child.stdout.take();
     // Both at once: with one after the other a full pipe blocks both sides.
     let feed = async {
         if let Some(mut pipe) = stdin {
             // A child may end without reading it all. Its exit code says what happened.
-            let _ = pipe.write_all(&input).await;
+            let _ = pipe.write_all(input).await;
         }
         Ok(())
     };
@@ -147,7 +156,22 @@ fn judge(end: End) -> (&'static str, Result<Vec<u8>, OfficeError>) {
         End::TimeOver => ("time_over", Err(OfficeError::PayloadTooLarge)),
         End::TooMuchOutput => ("output_over", Err(OfficeError::PayloadTooLarge)),
         End::CallerGone => ("cancelled", Err(internal("the caller went away"))),
+        End::NotStarted(error) => ("not_started", Err(not_started(&error))),
         End::Broken(error) => ("broken", Err(internal(&error.to_string()))),
+    }
+}
+
+/// A machine short of processes or memory says nothing against the file.
+fn not_started(error: &io::Error) -> OfficeError {
+    match error.kind() {
+        io::ErrorKind::WouldBlock | io::ErrorKind::OutOfMemory => overloaded(),
+        _ => internal(&error.to_string()),
+    }
+}
+
+fn overloaded() -> OfficeError {
+    OfficeError::Overloaded {
+        retry_after_secs: QUEUE_WAIT_TIMEOUT.as_secs(),
     }
 }
 
@@ -161,12 +185,7 @@ fn by_signal(signal: Option<i32>) -> (&'static str, Result<Vec<u8>, OfficeError>
         Some(ABORT) => ("aborted", Err(OfficeError::PayloadTooLarge)),
         Some(CPU) => ("cpu_over", Err(OfficeError::PayloadTooLarge)),
         // Not by us: the machine ran out of memory.
-        Some(KILL) => (
-            "killed",
-            Err(OfficeError::Overloaded {
-                retry_after_secs: QUEUE_WAIT_TIMEOUT.as_secs(),
-            }),
-        ),
+        Some(KILL) => ("killed", Err(overloaded())),
         _ => (
             "signal",
             Err(internal(&format!(
@@ -188,4 +207,24 @@ fn signal_of(_status: ExitStatus) -> Option<i32> {
 
 fn internal(cause: &str) -> OfficeError {
     OfficeError::Internal(cause.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_machine_short_of_processes_or_memory_is_overloaded_not_at_fault() {
+        for kind in [io::ErrorKind::WouldBlock, io::ErrorKind::OutOfMemory] {
+            assert_eq!(
+                not_started(&io::Error::from(kind)),
+                overloaded(),
+                "{kind:?}"
+            );
+        }
+        for kind in [io::ErrorKind::NotFound, io::ErrorKind::PermissionDenied] {
+            let error = not_started(&io::Error::from(kind));
+            assert_eq!(error.code(), "internal", "{kind:?}");
+        }
+    }
 }

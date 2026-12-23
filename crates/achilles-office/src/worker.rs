@@ -5,6 +5,7 @@ mod exit;
 mod shell;
 mod supervise;
 
+use std::ops::Deref;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -20,7 +21,10 @@ pub const SUBCOMMAND: &str = "office-worker";
 /// a library that prints a line there would corrupt the result.
 pub const RESULT_PATH: &str = "/dev/fd/3";
 
-/// What one child may use.
+/// What one child may use. The limits bound that one process. A task starts no process of its own,
+/// which neither the kill nor the limits would reach. Outside Linux the address space has no limit.
+/// The child also asks to be ended first when the machine runs out of memory, which is a preference
+/// and no limit: the program starts without it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChildLimits {
     /// Wall time from the start of the child.
@@ -31,7 +35,9 @@ pub struct ChildLimits {
     pub output_bytes: u64,
 }
 
-/// Starts the children.
+/// Starts the children. A child keeps the server alive through a file that makes a task use too
+/// much, run too long or abort. It is no wall against a task whose code is taken over: it runs as
+/// the server's user and reaches what that user reaches, `/proc` and the network included.
 #[derive(Clone, Debug)]
 pub struct OfficeWorker {
     program: PathBuf,
@@ -67,20 +73,26 @@ impl OfficeWorker {
     /// Runs `task` with `args` on `input` and returns what the child wrote to [`RESULT_PATH`].
     ///
     /// `hold` is dropped once the child is gone, also when the caller drops this future first. Pass
-    /// the [`crate::OfficePermit`] of the job, or an `Arc` of it: the runner takes none.
+    /// the [`crate::OfficePermit`] of the job, or an `Arc` of it: the runner takes none. Only when
+    /// the runtime itself shuts down is the child killed without anybody waiting for it.
+    ///
+    /// `input` is a `Vec<u8>`, or a shared one such as `Arc<Vec<u8>>` for a caller that needs the
+    /// bytes again. The limits say what one process may use, and nothing of what it may reach (see
+    /// [`OfficeWorker`]).
     ///
     /// # Errors
     ///
     /// The task's own [`OfficeError::Invalid`], [`OfficeError::PayloadTooLarge`],
     /// [`OfficeError::UnsupportedMediaType`] or [`OfficeError::UnsafeXml`];
     /// [`OfficeError::PayloadTooLarge`] also when a limit ends the child;
-    /// [`OfficeError::Overloaded`] when somebody else killed it; else [`OfficeError::Internal`].
+    /// [`OfficeError::Overloaded`] when somebody else killed it or the machine could not start it;
+    /// else [`OfficeError::Internal`].
     pub async fn run(
         &self,
         hold: impl Send + 'static,
         task: &str,
         args: &[&str],
-        input: Vec<u8>,
+        input: impl Deref<Target: AsRef<[u8]>> + Send + 'static,
         limits: ChildLimits,
     ) -> Result<Vec<u8>, OfficeError> {
         let args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();

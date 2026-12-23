@@ -10,8 +10,9 @@ use super::{ChildLimits, SUBCOMMAND};
 
 /// Fixed text, in the words of dash. Whatever a person can choose travels as an argument. `$1` is
 /// the address space in KiB, `-` for none, `$2` and `$3` the soft and hard CPU seconds. The first
-/// line offers the child to the kernel first when the machine runs out of memory. The pipe of the
-/// result moves to descriptor 3 ([`super::RESULT_PATH`]).
+/// line offers the child to the kernel first when the machine runs out of memory, and only that:
+/// the program starts also where it cannot. The pipe of the result moves to descriptor 3
+/// ([`super::RESULT_PATH`]).
 const SCRIPT: &str = r#"echo 1000 >/proc/self/oom_score_adj
 { [ "$1" = - ] || ulimit -v "$1"; } && ulimit -S -t "$2" && ulimit -H -t "$3" && ulimit -c 0 && ulimit -f 0 || exit "$4"
 shift 4

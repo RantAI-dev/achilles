@@ -166,6 +166,31 @@ async fn an_answer_at_the_limit_passes_and_one_byte_more_does_not() {
 }
 
 #[tokio::test]
+async fn a_wall_time_past_the_end_of_the_clock_still_runs_the_child() {
+    let limits = ChildLimits {
+        wall: Duration::MAX,
+        ..LIMITS
+    };
+
+    let result = run_with("noise", &[], Vec::new(), limits).await;
+
+    assert_eq!(result, Ok(b"result".to_vec()));
+}
+
+#[tokio::test]
+async fn a_shared_input_is_still_the_callers_after_the_run() {
+    let input = Arc::new(b"a file".to_vec());
+
+    let output = OfficeWorker::with_program(PROGRAM)
+        .run((), "echo", &[], Arc::clone(&input), LIMITS)
+        .await;
+
+    assert_eq!(output, Ok(b"a file".to_vec()));
+    assert_eq!(input.as_slice(), b"a file");
+    assert_eq!(Arc::strong_count(&input), 1);
+}
+
+#[tokio::test]
 async fn a_child_over_its_time_is_killed() {
     let limits = ChildLimits {
         wall: Duration::from_millis(300),
