@@ -69,6 +69,89 @@ async function openMenuOf(title: string): Promise<HTMLElement> {
 
 const item = (name: string) => screen.queryByRole('menuitem', { name });
 
+const picker = () => screen.getByLabelText('New version file') as HTMLInputElement;
+const textFile = (name: string, words: string) => new File([words], name, { type: 'text/plain' });
+const versionPosts = (recorded: RecordedRequest[]) =>
+  recorded.filter((req) => req.method === 'POST' && /\/versions$/.test(req.path));
+
+describe('Upload new version', () => {
+  it('takes one file of the same type straight into the queue', async () => {
+    await twoVersions();
+    const { recorded } = mount();
+    const trigger = await openMenuOf('notes.txt');
+    await userEvent.click(item('Upload new version')!);
+    expect(picker().multiple).toBe(false);
+    await waitFor(() => expect(document.activeElement === trigger).toBe(true));
+    await userEvent.upload(picker(), textFile('notes.txt', 'third words'));
+    await screen.findByText('New version saved');
+    expect(screen.queryByRole('dialog') === null).toBe(true);
+    expect(versionPosts(recorded).length).toBe(1);
+  });
+
+  it('says when somebody else uploaded after the file was chosen', async () => {
+    const file = await twoVersions();
+    mount();
+    await openMenuOf('notes.txt');
+    await userEvent.click(item('Upload new version')!);
+    await newVersion(me(), file.id, { filename: 'notes.txt', text: 'from somebody else', contentType: 'text/plain' });
+    await userEvent.upload(picker(), textFile('notes.txt', 'mine'));
+    await screen.findByText(/Someone else also uploaded a new version\. Both are in Version history\./);
+  });
+
+  it('asks before a file of another type, and Cancel uploads nothing', async () => {
+    await twoVersions();
+    const { recorded } = mount();
+    const trigger = await openMenuOf('notes.txt');
+    await userEvent.click(item('Upload new version')!);
+    const picture = new File(['pixels'], 'plan.png', { type: 'image/png' });
+    await userEvent.upload(picker(), picture);
+    const question = await screen.findByRole('dialog', { name: 'Replace a TXT with a PNG?' });
+    expect(within(question).getByText('The current version stays in the history.')).toBeTruthy();
+    await userEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog') === null).toBe(true));
+    await waitFor(() => expect(document.activeElement === trigger).toBe(true));
+    expect(versionPosts(recorded).length).toBe(0);
+
+    await userEvent.click(trigger);
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Upload new version' }));
+    await userEvent.upload(picker(), picture);
+    await userEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+    await screen.findByText('New version saved');
+    expect(versionPosts(recorded).length).toBe(1);
+    await waitFor(() => expect(document.activeElement === trigger).toBe(true));
+  });
+
+  it('shows the new version of the open file without a reload', async () => {
+    const file = await twoVersions();
+    mount();
+    openFile(file.id);
+    await screen.findByText('second words, longer');
+    await userEvent.click(await screen.findByRole('button', { name: 'Upload new version' }));
+    await userEvent.upload(picker(), textFile('notes-v3.txt', 'third words'));
+    await screen.findByText('New version saved');
+    await screen.findByText('third words');
+    expect(screen.getByRole('heading', { level: 1, name: 'notes-v3.txt' })).toBeTruthy();
+    expect(screen.getByText('11 B · text/plain')).toBeTruthy();
+  });
+
+  it('is not offered where the server takes no files, while the history stays', async () => {
+    await twoVersions();
+    mount(undefined, { uploadLimits: { maxBytes: null, storageConfigured: false } });
+    await openMenuOf('notes.txt');
+    expect(item('Upload new version') === null).toBe(true);
+    expect(item('Version history') === null).toBe(false);
+  });
+
+  it('is in the menu of a grid card too', async () => {
+    await twoVersions();
+    mount();
+    await userEvent.click(await screen.findByRole('button', { name: /grid/i }));
+    await openMenuOf('notes.txt');
+    expect(item('Upload new version') === null).toBe(false);
+    expect(item('Version history') === null).toBe(false);
+  });
+});
+
 describe('the menus of the Drive list', () => {
   it('opens the history, draws each version with the Drive viewer and gives focus back', async () => {
     await twoVersions();
@@ -98,6 +181,7 @@ describe('the menus of the Drive list', () => {
     mount();
     await openMenuOf('Q4 Product Launch Plan');
     expect(item('Version history') === null).toBe(true);
+    expect(item('Upload new version') === null).toBe(true);
   });
 
   it('offers nothing to a viewer', async () => {
@@ -184,6 +268,7 @@ describe('the open file', () => {
       // A trashed file opens its own screen, which has no file actions at all.
       await (name === 'a viewer' ? download() : screen.findByRole('button', { name: 'Restore' }));
       expect(historyButton() === null).toBe(true);
+      expect(screen.queryByRole('button', { name: 'Upload new version' }) === null).toBe(true);
     });
   }
 
