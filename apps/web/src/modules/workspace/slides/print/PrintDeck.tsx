@@ -5,7 +5,7 @@ import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../../components/ui/dialog';
 import type { Page, Picture } from '../deck';
 import { pagePictures } from '../present/pagePictures';
-import type { ImageUrl } from '../stage/pictures';
+import { sameSources, type ImageUrl, type PictureSource } from '../stage/pictures';
 import { Stage } from '../stage/Stage';
 import { printStyle, sheetSize } from './printStyle';
 import { useAfterPrint } from './useAfterPrint';
@@ -31,14 +31,24 @@ interface Read {
   pictures: readonly Picture[];
 }
 
-/** Drawn again only when a picture of it may have arrived: the parts that follow leave it alone. */
-const Sheet = memo(function Sheet({ page, imageUrl }: { page: Page; imageUrl: ImageUrl }) {
-  return (
-    <div data-print-page style={{ ...sheetSize(page.size), overflow: 'hidden' }}>
-      <Stage page={page} scale={1} imageUrl={imageUrl} />
-    </div>
-  );
-});
+interface SheetProps {
+  page: Page;
+  imageUrl: ImageUrl;
+  /** What `imageUrl` says now of each picture: the same function may say something else later. */
+  sources: readonly PictureSource[];
+}
+
+/** Drawn again only when a picture of it has arrived: the parts that follow leave it alone. */
+const Sheet = memo(
+  function Sheet({ page, imageUrl }: SheetProps) {
+    return (
+      <div data-print-page style={{ ...sheetSize(page.size), overflow: 'hidden' }}>
+        <Stage page={page} scale={1} imageUrl={imageUrl} />
+      </div>
+    );
+  },
+  (before, now) => before.page === now.page && sameSources(before.sources, now.sources),
+);
 
 export function PrintDeck({ slides, page, imageUrl, title, hidden = false, onDone }: PrintDeckProps) {
   const wanted = slides.filter((slide) => hidden || !slide.hidden);
@@ -93,7 +103,7 @@ export function PrintDeck({ slides, page, imageUrl, title, hidden = false, onDon
           <div data-print-list aria-hidden>
             <style>{printStyle(size)}</style>
             {parts.map((part) => (
-              <Sheet key={part.page.id} page={part.page} imageUrl={imageUrl} />
+              <Sheet key={part.page.id} page={part.page} imageUrl={imageUrl} sources={part.pictures.map(imageUrl)} />
             ))}
           </div>,
           document.body,

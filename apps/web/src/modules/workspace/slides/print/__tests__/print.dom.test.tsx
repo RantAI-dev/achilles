@@ -189,6 +189,20 @@ describe('the wait before the print', () => {
     expect(printed).toHaveLength(1);
   });
 
+  it('prints a picture whose address the same function gives only later', async () => {
+    let known = false;
+    const imageUrl: ImageUrl = (wanted) => (known ? loaded(wanted) : 'loading');
+    const drawn = () => document.querySelector('[data-print-list]')!.innerHTML.includes('blob:a');
+    const view = mount({ page: pageOf({ s1: picture('a') }), imageUrl });
+    await fill();
+    expect([printed.length, drawn()]).toEqual([0, false]);
+    known = true;
+    view.change({});
+    await pass(1);
+    await settle(FakeImage.made);
+    expect([printed.length, drawn()]).toEqual([1, true]);
+  });
+
   it('says how many pictures are missing, and prints only on a yes', async () => {
     mount({ page: pageOf({ s1: picture('a'), s2: picture('b'), s3: picture('c') }), imageUrl: (wanted) => (wanted.id === 'c' ? 'failed' : loaded(wanted)) });
     await fill();
