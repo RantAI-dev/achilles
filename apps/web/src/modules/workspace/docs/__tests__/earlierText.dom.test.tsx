@@ -112,6 +112,8 @@ describe('the banner of an earlier page', () => {
     await press(confirm()!, 'Discard');
     await waitFor(() => expect(banner() === null).toBe(true));
     expect(stored().length).toBe(1);
+    // The buttons are gone with the banner, so focus goes back to the text.
+    await waitFor(() => expect(document.activeElement === editor()).toBe(true));
   });
 
   it('is one for several entries, and Show has them all, newest first, with their times', async () => {
