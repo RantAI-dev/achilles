@@ -286,3 +286,44 @@ async fn a_new_version_writes_one_audit_row_however_often_it_is_posted() {
     assert_eq!(world.versions(asset).await[1].created_by, Some(editor.id));
     world.finish().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_post_prunes_an_expired_reservation_that_holds_the_last_room() {
+    let world = World::new(3_000).await;
+    let (asset, _) = world.file(&filled(1, 1_000)).await;
+    let mine = world.ready(&world.owner, asset, &filled(2, 1_000)).await;
+    expire_reservations(&world).await;
+    prune_expired_committed(&world.pool, world.org)
+        .await
+        .unwrap();
+    // Another upload takes the rest, expires, and nobody prunes it.
+    let stale = world.ready(&world.owner, asset, &filled(3, 2_000)).await;
+    expire_reservations(&world).await;
+    assert_eq!(world.ledger().await, (1_000, 0, 2_000));
+    assert_eq!(world.reservations(mine).await, 0);
+
+    let request = post_version(&world.owner, asset, mine);
+    let answer = world.ok(request, StatusCode::CREATED).await;
+
+    assert_eq!(version_of(&answer).1, 2);
+    assert_eq!(world.reservations(stale).await, 0);
+    assert_eq!(world.ledger().await, (2_000, 0, 0));
+    world.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_same_bytes_in_another_file_are_not_shared() {
+    let world = World::new(ROOMY).await;
+    let bytes = filled(2, 700);
+    let (asset, _) = world.file(&filled(1, 1_000)).await;
+    let (_, theirs) = world.file(&bytes).await;
+
+    let (uploaded, _) = world.new_version(&world.owner, asset, &bytes).await;
+
+    assert_eq!(world.versions(asset).await[1].blob_id, uploaded);
+    assert_eq!(world.refs(uploaded).await, Some((1, 0)));
+    assert_eq!(world.refs(theirs).await, Some((1, 0)));
+    assert_eq!(world.reclaim_jobs(uploaded).await, 0);
+    assert_eq!(world.ledger().await, (2_400, 0, 0));
+    world.finish().await;
+}
