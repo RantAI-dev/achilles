@@ -211,7 +211,8 @@ const LIST_RECURSIVE_SQL: &str = "WITH RECURSIVE held(object_type, object_id, re
 /// seeds the walk only when the listed type has a parent step in this org, because only a parent
 /// tuple of the listed type can carry such a node to it. Spaces have none, so a Space listing
 /// seeds no asset row: without this guard every direct tuple of an owner (owner, editor,
-/// commenter, viewer on each of 5,000 owned assets) enters the walk.
+/// commenter, viewer on each of 5,000 owned assets) enters the walk. A chat (`conversation`)
+/// is a collection too, but only assets name one in a userset, so only an asset listing seeds it.
 /// Parameters: `$1..$5` as above, `$6=inherited_relations, $7=max_depth`.
 #[doc(hidden)]
 pub const LIST_RECURSIVE_SHALLOW_SQL: &str = "WITH RECURSIVE held(object_type, object_id, relation, depth) AS (\
@@ -222,6 +223,7 @@ pub const LIST_RECURSIVE_SHALLOW_SQL: &str = "WITH RECURSIVE held(object_type, o
           AND t.subject_id = $5 \
           AND t.subject_relation IS NULL \
           AND (t.object_type = $2 OR t.object_type IN ('org', 'team', 'group') \
+               OR (t.object_type = 'conversation' AND $2 = 'asset') \
                OR (t.relation = ANY($6) AND EXISTS (\
                    SELECT 1 FROM permission_tuples p \
                    WHERE p.org_id = $1 AND p.object_type = $2 AND p.relation = 'parent'))) \

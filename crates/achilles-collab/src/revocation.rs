@@ -53,7 +53,7 @@ pub fn recheck_scope_for(row_org: Option<Uuid>, payload: &Value) -> Option<(Uuid
             (Some(user_id), Some(asset_id)) => RecheckScope::AssetUser { asset_id, user_id },
             _ => widest,
         },
-        (Some("principal"), Some("team" | "group" | "space" | "org")) => {
+        (Some("principal"), Some("team" | "group" | "space" | "org" | "conversation")) => {
             match uuid_field(payload, "subjectId") {
                 Some(user_id) => RecheckScope::OrgUser {
                     org_id: org,
@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn principal_on_a_grouping_object_maps_to_all_that_users_sockets_in_the_org() {
-        for object_type in ["team", "group", "space", "org"] {
+        for object_type in ["team", "group", "space", "org", "conversation"] {
             let got = recheck_scope_for(
                 None,
                 &payload(org(2), "principal", object_type, asset(2), user(2)),
