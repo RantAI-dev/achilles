@@ -102,6 +102,7 @@ export const VersionPreviewPane: React.FC<VersionPreviewPaneProps> = ({ history,
         <div className="shrink-0 border-t border-border px-5 py-3">
           {history.asking ? (
             <RestoreQuestion
+              question={history.words.question}
               pending={history.restoring}
               onCancel={history.cancelRestore}
               onConfirm={() => void history.confirmRestore()}
