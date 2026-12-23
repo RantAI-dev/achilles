@@ -280,6 +280,7 @@ dependencies = [
  "achilles-blobs",
  "achilles-core",
  "achilles-db",
+ "achilles-doc-codec",
  "quick-xml",
  "serde",
  "serde_json",

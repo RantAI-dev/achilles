@@ -1,0 +1,207 @@
+//! Textblocks and what they hold: runs, marks, breaks, mentions and links.
+
+use serde_json::json;
+
+use super::*;
+
+#[test]
+fn a_paragraph_is_a_w_p() {
+    assert_eq!(
+        body(json!([para("Hello"), { "type": "paragraph" }])),
+        format!("{}<w:p/>", p("Hello"))
+    );
+}
+
+#[test]
+fn a_heading_takes_the_style_of_its_level() {
+    let headings: Vec<_> = (1..=6)
+        .map(|level| {
+            json!({ "type": "heading", "attrs": { "level": level },
+                    "content": [text("Title")] })
+        })
+        .collect();
+    let expected: String = (1..=6)
+        .map(|level| pp(&format!("<w:pStyle w:val=\"Heading{level}\"/>"), "Title"))
+        .collect();
+    assert_eq!(body(json!(headings)), expected);
+}
+
+#[test]
+fn a_hard_break_is_a_w_br() {
+    assert_eq!(
+        body(json!([node(
+            "paragraph",
+            json!([text("one"), { "type": "hardBreak" }, text("two")])
+        )])),
+        "<w:p><w:r><w:t>one</w:t><w:br/><w:t>two</w:t></w:r></w:p>"
+    );
+}
+
+#[test]
+fn a_horizontal_rule_is_an_empty_paragraph_with_a_bottom_border() {
+    assert_eq!(
+        body(json!([{ "type": "horizontalRule" }])),
+        "<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" \
+         w:color=\"auto\"/></w:pBdr></w:pPr></w:p>"
+    );
+}
+
+#[test]
+fn a_mention_is_its_label_and_never_its_id() {
+    let id = "0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90";
+    let written = write(&doc(json!([node(
+        "paragraph",
+        json!([
+            { "type": "mention", "attrs": { "id": id, "label": "Sari" } },
+            text(" and "),
+            { "type": "mention", "attrs": { "id": id, "label": null } },
+        ])
+    )])));
+    assert_eq!(body_of(&written), p("@Sari and @unknown"));
+    assert!(!part(&written, "word/document.xml").contains(id));
+}
+
+#[test]
+fn each_mark_is_its_run_property() {
+    let run = |property: &str, content: &str| {
+        format!("<w:r><w:rPr>{property}</w:rPr><w:t>{content}</w:t></w:r>")
+    };
+    let content = json!([
+        marked("b", &["bold"]),
+        marked("i", &["italic"]),
+        marked("u", &["underline"]),
+        marked("s", &["strike"]),
+        marked("c", &["code"]),
+    ]);
+    let expected = [
+        run("<w:b/>", "b"),
+        run("<w:i/>", "i"),
+        run("<w:u w:val=\"single\"/>", "u"),
+        run("<w:strike/>", "s"),
+        run("<w:rStyle w:val=\"InlineCode\"/>", "c"),
+    ]
+    .concat();
+    assert_eq!(
+        body(json!([node("paragraph", content)])),
+        format!("<w:p>{expected}</w:p>")
+    );
+}
+
+#[test]
+fn neighbours_with_equal_marks_share_a_run() {
+    assert_eq!(
+        body(json!([node(
+            "paragraph",
+            json!([
+                marked("a", &["bold"]),
+                marked("b", &["bold"]),
+                text("c"),
+                text("d"),
+            ])
+        )])),
+        "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>ab</w:t></w:r><w:r><w:t>cd</w:t></w:r></w:p>"
+    );
+}
+
+#[test]
+fn a_control_character_that_xml_forbids_becomes_a_space() {
+    // The blank a last character became is kept like any other.
+    assert_eq!(
+        body(json!([para("a\u{0}b\u{b}c\u{fffe}")])),
+        "<w:p><w:r><w:t xml:space=\"preserve\">a b c </w:t></w:r></w:p>"
+    );
+}
+
+#[test]
+fn a_link_is_a_hyperlink_to_an_external_relationship() {
+    let written = write(&doc(json!([node(
+        "paragraph",
+        json!([
+            { "type": "text", "text": "read ", "marks": [{ "type": "link", "attrs":
+                { "href": "https://example.com/a?b=1&c=2", "title": "The page" } }] },
+            { "type": "text", "text": "this", "marks": [{ "type": "bold" }, { "type": "link",
+                "attrs": { "href": "https://example.com/a?b=1&c=2", "title": "The page" } }] },
+        ])
+    )])));
+    assert_eq!(
+        body_of(&written),
+        "<w:p><w:hyperlink r:id=\"rId2\" w:tooltip=\"The page\">\
+         <w:r><w:rPr><w:rStyle w:val=\"Hyperlink\"/></w:rPr>\
+         <w:t xml:space=\"preserve\">read </w:t></w:r>\
+         <w:r><w:rPr><w:rStyle w:val=\"Hyperlink\"/><w:b/></w:rPr><w:t>this</w:t></w:r>\
+         </w:hyperlink></w:p>"
+    );
+    assert!(part(&written, "word/_rels/document.xml.rels").contains(
+        "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/\
+             2006/relationships/hyperlink\" Target=\"https://example.com/a?b=1&amp;c=2\" \
+             TargetMode=\"External\"/>"
+    ));
+    assert_eq!(written.dropped, []);
+}
+
+#[test]
+fn links_to_one_address_share_one_relationship() {
+    let written = write(&doc(json!([
+        node("paragraph", json!([linked("a", "https://example.com/")])),
+        node("paragraph", json!([linked("b", "https://example.com/")])),
+    ])));
+    let relationships = part(&written, "word/_rels/document.xml.rels");
+    assert_eq!(relationships.matches("relationships/hyperlink").count(), 1);
+    assert_eq!(body_of(&written).matches("r:id=\"rId2\"").count(), 2);
+}
+
+#[test]
+fn a_link_address_is_cleaned_before_it_is_written() {
+    let written = write(&doc(json!([node(
+        "paragraph",
+        json!([linked("a", " \u{1}https://exa\tmple.com/\r\nx ")])
+    )])));
+    assert!(
+        part(&written, "word/_rels/document.xml.rels").contains("Target=\"https://example.com/x\"")
+    );
+}
+
+#[test]
+fn a_javascript_link_is_text() {
+    // The schema refuses it, so the document is one that never passed it.
+    let written = write(&unchecked(json!([node(
+        "paragraph",
+        json!([linked("click", "java\tscript:alert(1)")])
+    )])));
+    assert_eq!(body_of(&written), p("click"));
+    assert!(!part(&written, "word/_rels/document.xml.rels").contains("script"));
+    assert_eq!(written.dropped, []);
+}
+
+#[test]
+fn a_link_into_the_application_is_text_and_is_counted() {
+    let written = write(&doc(json!([node(
+        "paragraph",
+        json!([
+            linked("doc", "/docs/1"),
+            // One link over two text nodes is one link.
+            { "type": "text", "text": " more", "marks":
+                [{ "type": "bold" }, { "type": "link", "attrs": { "href": "/docs/1" } }] },
+            text(" or "),
+            linked("part", "#part"),
+        ])
+    )])));
+    assert_eq!(
+        body_of(&written),
+        "<w:p><w:r><w:t>doc</w:t></w:r>\
+         <w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\"> more</w:t></w:r>\
+         <w:r><w:t xml:space=\"preserve\"> or </w:t></w:r><w:r><w:t>part</w:t></w:r></w:p>"
+    );
+    assert!(!part(&written, "word/_rels/document.xml.rels").contains("External"));
+    assert_eq!(
+        written.dropped,
+        [achilles_office::docx::Dropped {
+            feature: "internalLinks",
+            count: 2
+        }]
+    );
+    assert_eq!(
+        serde_json::to_value(&written.dropped).unwrap(),
+        json!([{ "feature": "internalLinks", "count": 2 }])
+    );
+}

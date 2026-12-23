@@ -1,8 +1,9 @@
 //! Shared Office import/export infrastructure (docs/ARCHITECTURE.md §4.6): the bounded job
 //! semaphore, the streaming ZIP/XML safety guard, and the async `202` import job runner reused
-//! by Sheets, Slides and Docs import.
+//! by Sheets, Slides and Docs import. [`docx`] writes a Docs document as a Word file.
 
 pub mod archive;
+pub mod docx;
 pub mod error;
 pub mod format;
 pub mod jobs;
