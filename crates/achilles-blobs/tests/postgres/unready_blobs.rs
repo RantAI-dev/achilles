@@ -182,7 +182,7 @@ async fn reclaim(f: &Fixture, org: Uuid, id: Uuid) -> String {
     let registry = JobRegistry::new()
         .register(Arc::new(BlobReclaimHandler::new()))
         .unwrap();
-    run_due_jobs_for_org(&f.db.pool, &registry, org, 10)
+    run_due_jobs_for_org(&f.db.pool, &registry, org, None, 0, 10)
         .await
         .unwrap();
     sqlx::query_scalar("SELECT status FROM scheduled_jobs WHERE id = $1")
@@ -204,7 +204,7 @@ async fn reclaim_leaves_an_unready_multipart_blob_to_its_upload() {
         let id = unready_blob(&f.db.pool, org, user, kind).await;
         let before = rows(&f, id).await;
 
-        assert_eq!(reclaim(&f, org, id).await, "succeeded", "{kind:?}");
+        assert_eq!(reclaim(&f, org, id).await, "completed", "{kind:?}");
 
         assert_eq!(rows(&f, id).await, before, "{kind:?}");
         assert_eq!(count(&f, TUPLES, id).await, 2);
@@ -215,7 +215,7 @@ async fn reclaim_leaves_an_unready_multipart_blob_to_its_upload() {
     // Once it is ready it goes as a single blob does, and its upload row with it.
     let id = unready_blob(&f.db.pool, org, user, Unready::Verifying).await;
     let key = make_ready(&f, org, id).await;
-    assert_eq!(reclaim(&f, org, id).await, "succeeded");
+    assert_eq!(reclaim(&f, org, id).await, "completed");
     assert_eq!(rows(&f, id).await, (None, None));
     assert_eq!(count(&f, TUPLES, id).await, 0);
     let delete: String = sqlx::query_scalar(
