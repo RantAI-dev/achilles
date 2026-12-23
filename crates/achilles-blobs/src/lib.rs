@@ -1,6 +1,7 @@
 //! Shared blob storage (docs/ARCHITECTURE.md §4.3, §6.3): the `blobs` table, AWS SigV4 signing and
 //! the S3 client. Chat attachments use it in W1; Track E reuses it for raw `.eml` files.
 
+mod cleanup;
 mod delete_object;
 mod egress_gc;
 mod error;
@@ -9,6 +10,8 @@ pub mod guards;
 pub mod image_dims;
 pub mod mime_policy;
 pub mod multipart;
+mod orphan_keys;
+mod pass_lock;
 mod rate_limit;
 mod reclaim;
 mod service;
@@ -17,6 +20,11 @@ pub mod sniff;
 mod store;
 mod validation;
 
+pub use cleanup::{
+    PENDING_CLEANUP_INTERVAL, PendingCleanupReport, UPLOADS_SWEEP_INTERVAL, UploadsSweepReport,
+    run_pending_cleanup_loop, run_pending_cleanup_once, run_uploads_sweep_loop,
+    run_uploads_sweep_once,
+};
 pub use delete_object::{
     BLOB_DELETE_OBJECT_JOB, BLOB_DELETE_OBJECT_RECOVERY_MAX_AGE, BlobDeleteObjectHandler,
 };
@@ -31,6 +39,10 @@ pub use export_gc::{
     ExportGcReport, run_export_gc_loop, run_export_gc_once, run_export_gc_once_with_config,
 };
 pub use guards::{BlobQuotaGuard, BlobScanHook, NoQuota, NoScan, ReadyBlob, lock_ready_blob};
+pub use orphan_keys::{
+    BlobCleanupConfig, BlobCleanupDeps, ORPHAN_DRAIN_INTERVAL, OrphanDrainReport,
+    drain_orphan_keys, enqueue_orphan_key, run_orphan_drain_loop, run_orphan_drain_once,
+};
 pub use rate_limit::{
     EXPORT_DOWNLOAD_LIMIT, EXPORT_LIMIT_WINDOW, EXPORT_MAX_KEYS, EXPORT_PUT_LIMIT, ExportLimiter,
 };
