@@ -34,3 +34,6 @@ export const stoppedBy = (result: Exclude<ActionResult, { done: true }>): string
   if ('readOnly' in result) return NO_LONGER_EDITABLE;
   return result.reason ? REFUSAL_TEXT[result.reason] : REST_NOT_WRITTEN;
 };
+
+/** For an action that stopped after it had written something. */
+export const partDone = (why: string | null): string => (why === null ? 'Only a part was done.' : `Only a part was done: ${why.toLowerCase()}.`);

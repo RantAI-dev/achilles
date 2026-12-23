@@ -46,7 +46,7 @@ describe('a split action that ends after a reload', () => {
   });
 
   it.each([
-    [{ dropped: true }, 'The document changed, so the rest of the change was not written'],
+    [{ dropped: true }, 'Only a part was done.'],
     [{ readOnly: true }, 'You can no longer edit'],
     [{ refused: 'sheets' }, 'The workbook cannot have more sheets'],
   ] as const)('only tells the person what stopped it: %o', async (result, text) => {
