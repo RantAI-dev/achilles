@@ -234,6 +234,27 @@ async fn wait_for_lock_wait<T>(pool: &PgPool, migration: &JoinHandle<T>) {
     }
 }
 
+/// Waits until the first migration runs its statements, or `migration` ends. It never queues for the
+/// versions, so a lock wait does not show that it is trying.
+async fn wait_for_first_try<T>(pool: &PgPool, migration: &JoinHandle<T>) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !migration.is_finished() {
+        let trying: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+             WHERE datname = current_database() AND pid <> pg_backend_pid() \
+             AND state = 'active' AND query LIKE '-- Drive file version history%')",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if trying {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the migration did not start");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 fn spawn_migration(db: &Db) -> JoinHandle<Result<usize, DbError>> {
     let db = db.clone();
     tokio::spawn(async move { achilles_db::migrate(&db).await })
@@ -253,7 +274,7 @@ async fn a_migration_that_cannot_lock_in_time_changes_nothing_and_runs_again_lat
 
         let started = Instant::now();
         let migration = spawn_migration(&db);
-        wait_for_lock_wait(&pool, &migration).await;
+        wait_for_first_try(&pool, &migration).await;
         assert!(
             !migration.is_finished(),
             "the migration ended without waiting for {held}"
@@ -346,6 +367,11 @@ async fn a_recount_that_read_the_versions_before_the_files_never_deadlocks_with_
     let mut reader = pool.begin().await.unwrap();
     read(&mut reader, ASSETS).await.unwrap();
     let mut recount = pool.begin().await.unwrap();
+    // An installation may look for deadlocks earlier than the default 1 s, so any cycle must show.
+    sqlx::query("SET LOCAL deadlock_timeout = '50ms'")
+        .execute(&mut *recount)
+        .await
+        .unwrap();
     let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
         .fetch_one(&mut *recount)
         .await
@@ -409,10 +435,11 @@ async fn the_storage_recount_beside_the_migration_never_deadlocks() {
     for round in 0..20 {
         let (pool, db) = stage.copy().await;
         let stop = Arc::new(AtomicBool::new(false));
-        let passes = Arc::new(AtomicUsize::new(0));
+        let passes: Vec<_> = orgs.iter().map(|_| Arc::new(AtomicUsize::new(0))).collect();
         let recounts: Vec<_> = orgs
             .iter()
-            .map(|&org| {
+            .zip(&passes)
+            .map(|(&org, passes)| {
                 let (pool, stop, passes) = (pool.clone(), stop.clone(), passes.clone());
                 tokio::spawn(async move {
                     while !stop.load(Ordering::SeqCst) {
@@ -425,16 +452,15 @@ async fn the_storage_recount_beside_the_migration_never_deadlocks() {
             })
             .collect();
         // A different number of passes first, so the migration arrives at another moment.
-        wait_for_passes(&passes, orgs.len() + round).await;
+        wait_for_more_passes(&passes, 1 + round % 5).await;
 
         let outcome = tokio::time::timeout(Duration::from_secs(30), spawn_migration(&db))
             .await
             .unwrap_or_else(|_| panic!("round {round}: the migration did not end"))
             .unwrap();
 
-        // Each loop also counts once on the schema the migration left.
-        let seen = passes.load(Ordering::SeqCst);
-        wait_for_passes(&passes, seen + 2 * orgs.len()).await;
+        // Two more for each organization: the second one began on the schema the migration left.
+        wait_for_more_passes(&passes, 2).await;
         stop.store(true, Ordering::SeqCst);
         for recount in recounts {
             recount.await.unwrap();
@@ -452,14 +478,18 @@ async fn the_storage_recount_beside_the_migration_never_deadlocks() {
     stage.finish().await;
 }
 
-async fn wait_for_passes(passes: &AtomicUsize, count: usize) {
-    tokio::time::timeout(Duration::from_secs(30), async {
-        while passes.load(Ordering::SeqCst) < count {
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-    })
-    .await
-    .expect("the recounts keep running");
+/// Waits until every organization has finished `more` passes from now on.
+async fn wait_for_more_passes(passes: &[Arc<AtomicUsize>], more: usize) {
+    for passes in passes {
+        let target = passes.load(Ordering::SeqCst) + more;
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while passes.load(Ordering::SeqCst) < target {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("the recounts keep running");
+    }
 }
 
 /// The statements of a Trash in the order the server runs them, with the locks each takes.
