@@ -23,6 +23,7 @@ import { bodyExtensions } from './schema';
 import type { TextModel } from './textModel';
 import { textState, type TextState } from './textState';
 import { textSteps } from './textSteps';
+import { tidyMarks } from './tidy';
 import { allKnown } from './unknown';
 
 export type CaretJson = ReturnType<typeof cursorState>['cursor'];
@@ -162,6 +163,7 @@ export function openText(options: OpenTextOptions): OpenText {
     extensions: [
       ...bodyExtensions,
       bound,
+      ...tidyMarks(body),
       textSteps(doc, place),
       OwnChanges,
       bodyLimits(body, (why) => onRefused?.(why)),
