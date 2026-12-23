@@ -233,6 +233,26 @@ async fn a_child_that_somebody_killed_is_tried_twice_more() {
 }
 
 #[tokio::test]
+async fn a_job_of_a_format_this_server_cannot_import_waits() {
+    let world = World::new().await;
+    let (older, source) = world.queued(&world.owner, None).await;
+    // As a newer server queued it, in the middle of a deploy.
+    sqlx::query("UPDATE office_import_jobs SET format = 'pptx' WHERE id = $1")
+        .bind(older)
+        .execute(&world.pool)
+        .await
+        .unwrap();
+    let (younger, _) = world.queued(&world.owner, None).await;
+
+    let run = world.imports.clone().run_next().await.unwrap().unwrap();
+    assert_eq!((run.id, run.status.as_str()), (younger, "succeeded"));
+    assert!(world.imports.clone().run_next().await.is_none());
+    assert_eq!(world.job(&world.owner, older).await["status"], "queued");
+    assert!(world.reserved(source).await);
+    world.finish().await;
+}
+
+#[tokio::test]
 async fn a_file_the_child_refuses_fails_at_once() {
     let world = World::new().await;
     let (job, source) = world.queued(&world.owner, None).await;

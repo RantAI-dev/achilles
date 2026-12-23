@@ -99,7 +99,7 @@ impl OfficeImports {
 
     /// Takes the next job that may run, with the slot it runs in.
     async fn claim(&self) -> Option<ClaimedImport> {
-        match self.service.claim_next().await {
+        match self.service.claim_next(&self.importers.formats()).await {
             Ok(claimed) => claimed,
             Err(error) => {
                 tracing::error!(%error, "claiming an office import job failed");
