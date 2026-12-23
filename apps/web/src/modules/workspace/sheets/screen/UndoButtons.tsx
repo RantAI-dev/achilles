@@ -1,18 +1,19 @@
 import { Redo2, Undo2 } from 'lucide-react';
-import { Button } from '../../../../components/ui/button';
+import { shortcutText } from '../../docs/toolbarActions';
+import { ToolbarButton, ToolbarTip } from '../../docs/ToolbarButton';
 import type { Controller } from './controller';
 
 export function UndoButtons({ controller }: { controller: Controller }) {
   const model = controller.workbook!.model;
   const editing = controller.editing.edit !== null;
   return (
-    <div className="flex shrink-0">
-      <Button variant="ghost" size="iconSm" aria-label="Undo" disabled={editing || !model.canUndo} onClick={controller.undo}>
-        <Undo2 className="h-4 w-4" aria-hidden="true" />
-      </Button>
-      <Button variant="ghost" size="iconSm" aria-label="Redo" disabled={editing || !model.canRedo} onClick={controller.redo}>
-        <Redo2 className="h-4 w-4" aria-hidden="true" />
-      </Button>
-    </div>
+    <>
+      <ToolbarTip label="Undo" shortcut={shortcutText('Mod+Z')}>
+        <ToolbarButton label="Undo" icon={Undo2} aria-disabled={editing || !model.canUndo} onClick={controller.undo} />
+      </ToolbarTip>
+      <ToolbarTip label="Redo" shortcut={shortcutText('Mod+Shift+Z')}>
+        <ToolbarButton label="Redo" icon={Redo2} aria-disabled={editing || !model.canRedo} onClick={controller.redo} />
+      </ToolbarTip>
+    </>
   );
 }

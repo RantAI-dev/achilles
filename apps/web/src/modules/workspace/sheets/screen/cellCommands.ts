@@ -1,7 +1,8 @@
 /** What keys do to the selected cells. */
-import { anchorOf, contains } from '../grid/selection';
+import { contains } from '../grid/selection';
 import type { Area, GridShortcut } from '../grid/types';
 import type { Controller } from './controller';
+import { formatTarget } from './format/target';
 
 /** Empties the cells that hold something; their styles stay. */
 export function clearContents(c: Controller, area: Area): void {
@@ -28,10 +29,8 @@ export function clearContents(c: Controller, area: Area): void {
 }
 
 /** On unless the active cell has it already. */
-export function toggleStyle(c: Controller, name: GridShortcut): void {
-  const view = c.view();
-  const { active, area } = c.selection();
-  const anchor = anchorOf(view.merges, active);
+export function toggleStyle(c: Controller, name: GridShortcut | 'strike' | 'wrap'): void {
+  const { view, anchor, area } = formatTarget(c);
   const on = !view.styleAt(anchor.row, anchor.col)?.[name];
   c.run(() => c.workbook!.model.actions.setStyle(view.id, area, { [name]: on ? true : null }), 'cell');
 }

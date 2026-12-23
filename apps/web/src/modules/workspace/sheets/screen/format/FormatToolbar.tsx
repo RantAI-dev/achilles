@@ -1,0 +1,50 @@
+/** The toolbar above the formula bar. It shows the active cell and never takes the focus on a press. */
+import { useLayoutEffect } from 'react';
+import { useToolbarFocus } from '../../../docs/useToolbarFocus';
+import type { Controller } from '../controller';
+import { UndoButtons } from '../UndoButtons';
+import { TextToggles, WrapToggle } from './Toggles';
+import { formatTarget } from './target';
+
+const Divide = () => <span role="separator" aria-orientation="vertical" className="mx-1 h-5 w-px shrink-0 bg-border" />;
+
+export function FormatToolbar({ controller }: { controller: Controller }) {
+  const { ref, onFocus, onKeyDown } = useToolbarFocus();
+  const { view, anchor } = formatTarget(controller);
+  const style = view.styleAt(anchor.row, anchor.col);
+
+  // Taken away with the focus in it, as when the right to edit is lost: the grid takes the focus.
+  useLayoutEffect(() => {
+    const bar = ref.current!;
+    return () => {
+      if (bar.contains(document.activeElement)) controller.after.focusGrid = true;
+    };
+  }, [controller, ref]);
+
+  return (
+    <div
+      ref={ref}
+      role="toolbar"
+      aria-label="Cell formatting"
+      onFocus={onFocus}
+      onKeyDown={onKeyDown}
+      // Capture: an open tooltip takes Escape for itself on the way up.
+      onKeyDownCapture={(event) => {
+        if (event.key !== 'Escape' || !ref.current?.contains(event.target as Node)) return;
+        event.preventDefault();
+        controller.grid?.focus();
+      }}
+      // The focus stays where it is. A menu or a popover of the toolbar is drawn elsewhere and keeps its presses.
+      onMouseDown={(event) => {
+        if (ref.current?.contains(event.target as Node)) event.preventDefault();
+      }}
+      className="flex shrink-0 scroll-px-2 items-center gap-0.5 overflow-x-auto border-b border-border bg-background px-2 py-1"
+    >
+      <UndoButtons controller={controller} />
+      <Divide />
+      <TextToggles controller={controller} style={style} />
+      <Divide />
+      <WrapToggle controller={controller} style={style} />
+    </div>
+  );
+}
