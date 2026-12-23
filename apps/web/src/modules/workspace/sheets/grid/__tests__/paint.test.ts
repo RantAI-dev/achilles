@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { OVERFLOW_REACH } from '../paint';
-import type { Area } from '../types';
+import { linesOf, type Measure } from '../paintText';
+import type { Area, SheetStyle } from '../types';
 import { draw, num, text, theme, type Call } from './paintScene';
 import { counted, farMerges } from './sheetModel';
 
@@ -266,5 +267,75 @@ describe('merges far from the view', () => {
       return sheet.reads();
     };
     expect(reads([near, ...farMerges])).toBe(reads([near]));
+  });
+});
+
+describe('wrapped text from frame to frame', () => {
+  const long = Array.from({ length: 2000 }, (_, i) => `w${i}`).join(' ');
+  /** A measure that counts, and what two frames of one wrapped cell asked of it. */
+  const frames = (style: SheetStyle, second: SheetStyle = style, width = 100) => {
+    let asked = 0;
+    const measure: Measure = (_, part) => {
+      asked += 1;
+      return part.length * 7;
+    };
+    const frame = (own: SheetStyle, size: number) => {
+      asked = 0;
+      const drawn = draw({ cells: { '1,1': text(long, { wrap: true, ...own }) }, colSize: () => size }, { measure });
+      return { asked, words: drawn.texts().filter((line) => line.startsWith('w')) };
+    };
+    return { first: frame(style, 100), next: frame(second, width) };
+  };
+
+  it('is laid out once while text, width and font stay', () => {
+    const { first, next } = frames({});
+    expect(first.asked).toBeGreaterThan(2000);
+    expect(next.asked).toBeLessThan(10);
+    expect(next.words).toEqual(first.words);
+  });
+
+  it('is laid out again for another width or font', () => {
+    expect(frames({}, {}, 130).next.asked).toBeGreaterThan(2000);
+    expect(frames({}, { bold: true }).next.asked).toBeGreaterThan(2000);
+  });
+
+  it('is laid out no further than a cell aligned to the top shows', () => {
+    const { first } = frames({ vAlign: 'top' });
+    expect(first.asked).toBeLessThan(30);
+    expect(first.words[0]).toStartWith('w0 ');
+    expect(first.words).toHaveLength(2);
+  });
+
+  it('stops inside one long word too', () => {
+    let asked = 0;
+    const measure: Measure = (_, part) => {
+      asked += 1;
+      return part.length * 7;
+    };
+    expect(linesOf(measure, '13px x', 'x'.repeat(5000), 70, 2)).toEqual(['x'.repeat(10), 'x'.repeat(10)]);
+    expect(asked).toBeLessThan(40);
+  });
+
+  it('draws only the lines that reach into the cell', () => {
+    for (const vAlign of ['bottom', 'middle'] as const) {
+      expect(frames({ vAlign }).first.words.length).toBeLessThan(4);
+    }
+    expect(frames({}).first.words.at(-1)).toEndWith(' w1999');
+  });
+
+  it('keeps no more than its budget', () => {
+    let asked = 0;
+    const measure: Measure = (_, part) => {
+      asked += 1;
+      return part.length * 7;
+    };
+    const filler = 'abcd '.repeat(2000);
+    const lay = (name: number) => linesOf(measure, '13px x', `${name} ${filler}`, 1000);
+    for (let i = 0; i < 250; i++) lay(i);
+    asked = 0;
+    lay(249);
+    expect(asked).toBe(0);
+    lay(0);
+    expect(asked).toBeGreaterThan(0);
   });
 });

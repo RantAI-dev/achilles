@@ -1,6 +1,6 @@
 /** The contents of one pane: fills, grid lines, text and borders, in that order. */
 import { mergeIndex } from './mergeIndex';
-import { fontOf, wrapLines, type Measure } from './paintText';
+import { fontOf, linesOf, type Measure } from './paintText';
 import { shownColor } from './readable';
 import { mergeAt } from './selection';
 import type { GridTheme } from './theme';
@@ -145,8 +145,11 @@ function place(brush: Brush, pane: Pane, item: Item, covered: Set<string>): Plac
   const wrap = !!cell.style?.wrap && cell.kind !== 'number';
   let lines: string[];
   let clip = box;
-  if (wrap) lines = wrapLines(cell.text, room, width);
-  else {
+  if (wrap) {
+    // Only from the top can what shows be laid out without the rest.
+    const limit = cell.style?.vAlign === 'top' ? Math.ceil(box.height / (px * LINE_HEIGHT)) : Infinity;
+    lines = linesOf(brush.measure, font, cell.text, room, limit);
+  } else {
     let text = cell.text.replace(/\r?\n/g, ' ');
     const wide = width(text) - room;
     if (wide > 0 && cell.kind === 'number') text = '#'.repeat(Math.max(1, Math.floor(room / width('#'))));
@@ -193,7 +196,11 @@ function drawText(brush: Brush, { item, font, px, lines, clip, align }: Placed):
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   if (cell.pending) ctx.globalAlpha = 0.5;
-  lines.forEach((line, i) => {
+  // A wrapped text can be far taller than its cell; only the lines that reach into it are drawn.
+  const first = Math.max(0, Math.floor((box.y - top) / lineHeight));
+  const end = Math.min(lines.length, Math.ceil((box.y + box.height - top) / lineHeight));
+  for (let i = first; i < end; i++) {
+    const line = lines[i];
     const width = brush.measure(font, line);
     const x = snap(
       align === 'left' ? box.x + PAD : align === 'right' ? box.x + box.width - PAD - width : box.x + (box.width - width) / 2,
@@ -202,7 +209,7 @@ function drawText(brush: Brush, { item, font, px, lines, clip, align }: Placed):
     ctx.fillText(line, x, middle);
     if (style?.underline) fill(brush, color, x, middle + px / 2 - hair, width, hair);
     if (style?.strike) fill(brush, color, x, middle, width, hair);
-  });
+  }
   ctx.restore();
 }
 

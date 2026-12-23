@@ -1,7 +1,7 @@
 import { buildAxis } from '../axisGeometry';
 import { paint, type Scene } from '../paint';
 import { selectCell } from '../selection';
-import { createMeasure } from '../paintText';
+import { createMeasure, type Measure } from '../paintText';
 import type { GridTheme } from '../theme';
 import type { Area, GridCell, GridSource, PaintContext, SheetStyle } from '../types';
 import { makeView } from '../viewport';
@@ -86,9 +86,9 @@ export function source(spec: SourceSpec = {}): GridSource {
   };
 }
 
-export function draw(spec: SourceSpec = {}, over: Partial<Scene> & { scrollX?: number; scrollY?: number } = {}) {
+export function draw(spec: SourceSpec = {}, over: Partial<Scene> & { scrollX?: number; scrollY?: number; measure?: Measure } = {}) {
   const sheet = source(spec);
-  const { scrollX = 0, scrollY = 0, ...rest } = over;
+  const { scrollX = 0, scrollY = 0, measure, ...rest } = over;
   const view = makeView({
     width: 500,
     height: 224,
@@ -112,7 +112,7 @@ export function draw(spec: SourceSpec = {}, over: Partial<Scene> & { scrollX?: n
     guide: null,
     ...rest,
   };
-  paint(ctx, scene, createMeasure(ctx));
+  paint(ctx, scene, measure ?? createMeasure(ctx));
   const calls = ctx.calls;
   const texts = () => calls.filter((c) => c.name === 'fillText').map((c) => c.args[0] as string);
   const textCall = (value: string) => calls.find((c) => c.name === 'fillText' && c.args[0] === value);
