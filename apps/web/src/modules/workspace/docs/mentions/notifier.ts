@@ -43,7 +43,7 @@ export function createNotifier(session: DocSession, send: Send, onFailed: () => 
     // What was named in a document that was replaced is not in this one.
     waiting = waiting.filter((pick) => pick.doc === doc);
     if (waiting.length === 0 || unsent > 0 || phase !== 'live') return;
-    const ids = [...new Set(waiting.filter((p) => stillNamed(p.doc, p.element)).map((p) => p.userId))];
+    const ids = [...new Set(waiting.filter((p) => stillNamed(p.doc, p.element, p.userId)).map((p) => p.userId))];
     waiting = [];
     for (let i = 0; i < ids.length; i += PER_REQUEST) {
       void deliver(ids.slice(i, i + PER_REQUEST), randomUuid(), 0);

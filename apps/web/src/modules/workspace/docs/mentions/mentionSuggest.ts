@@ -123,16 +123,15 @@ export function insertMention(
 }
 
 /**
- * Whether the person is still named by what was put in. A paragraph split before a mention writes it
- * anew, so a later mention of the same person by this browser counts too.
+ * Whether the person is still named by what was put in. A split before a mention or a quote around it
+ * writes it anew, so a later mention of the same person by this browser counts too.
  */
-export function stillNamed(doc: Y.Doc, element: Y.XmlElement): boolean {
+export function stillNamed(doc: Y.Doc, element: Y.XmlElement, userId: string): boolean {
   const item = element._item;
   if (!item) return false;
   if (!item.deleted) return true;
-  const id = element.getAttribute('id');
   return mentionElements(doc.getXmlFragment('default')).some(
     (other) =>
-      other.getAttribute('id') === id && other._item?.id.client === doc.clientID && other._item.id.clock > item.id.clock,
+      other.getAttribute('id') === userId && other._item?.id.client === doc.clientID && other._item.id.clock > item.id.clock,
   );
 }
