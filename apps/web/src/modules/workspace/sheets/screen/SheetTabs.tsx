@@ -28,8 +28,10 @@ export function SheetTabs({ controller, prefix }: { controller: Controller; pref
   const hidden = useRef<HTMLButtonElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const focus = useRef<string | null>(null);
-  /** The chosen entry opens something that takes the focus itself. */
+  /** The chosen entry sees to the focus itself, so the closing menu leaves it. */
   const moved = useRef(false);
+  /** The chosen entry has put a dialog in the menu's place. */
+  const replaced = useRef(false);
   const dragged = useRef<string | null>(null);
   const commands = sheetCommands(controller);
   const { tabs, sheetId, readOnly, callout } = controller;
@@ -48,10 +50,10 @@ export function SheetTabs({ controller, prefix }: { controller: Controller; pref
     const to = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }[event.key];
     if (to !== undefined) {
       event.preventDefault();
-      const tab = tabs[(to + tabs.length) % tabs.length];
-      focus.current = tab.id;
-      choose(tab.id);
-      buttons.current.get(tab.id)?.focus();
+      choose(tabs[(to + tabs.length) % tabs.length].id);
+      // A tab that could not be opened does not get the focus.
+      focus.current = controller.sheetId;
+      buttons.current.get(controller.sheetId)?.focus();
     } else if (event.key === 'F2' && !readOnly) {
       event.preventDefault();
       setRenaming(tabs[index].id);
@@ -60,10 +62,16 @@ export function SheetTabs({ controller, prefix }: { controller: Controller; pref
 
   const showMenu = (at: MenuAt) => {
     moved.current = false;
+    replaced.current = false;
     setOpen({ menu: at });
   };
   if (readOnly && hiddenAt) setHiddenAt(null);
-  const returnFocus = (to: HTMLElement | null) => () => (moved.current || !to ? false : to);
+  /** Back to what a menu was opened from, or to the shown tab when that is gone. */
+  const returnFocus = (from: () => Element | null | undefined) => () => {
+    if (moved.current) return false;
+    const to = from();
+    return to instanceof HTMLElement && to.isConnected ? to : (buttons.current.get(controller.sheetId) ?? false);
+  };
 
   const menu = open && 'menu' in open ? open.menu : null;
   const deleting = open && 'deleting' in open ? open.deleting : null;
@@ -181,9 +189,19 @@ export function SheetTabs({ controller, prefix }: { controller: Controller; pref
         </Button>
       )}
       {hiddenAt && !readOnly && (
-        <PointMenu label="Hidden sheets" at={hiddenAt} onClose={() => setHiddenAt(null)} returnFocus={returnFocus(options.current)}>
+        <PointMenu label="Hidden sheets" at={hiddenAt} onClose={() => setHiddenAt(null)} returnFocus={returnFocus(() => hidden.current)}>
           {hiddenSheets.map((sheet) => (
-            <MenuItem key={sheet.id} onClick={() => commands.show(sheet.id)}>
+            <MenuItem
+              key={sheet.id}
+              onClick={() => {
+                // Showing the last one takes the button away with it.
+                if (hiddenSheets.length === 1) {
+                  moved.current = true;
+                  focus.current = sheet.id;
+                }
+                commands.show(sheet.id);
+              }}
+            >
               Show {sheet.name}
             </MenuItem>
           ))}
@@ -192,9 +210,8 @@ export function SheetTabs({ controller, prefix }: { controller: Controller; pref
       {menu && target && (
         <SheetMenu
           at={menu}
-          // An entry that opened a dialog has put that in the menu's place.
-          onClose={() => !moved.current && setOpen(null)}
-          returnFocus={returnFocus(options.current)}
+          onClose={() => !replaced.current && setOpen(null)}
+          returnFocus={returnFocus(() => (menu instanceof Element ? menu : buttons.current.get(target.id)))}
           canMoveLeft={index > 0}
           canMoveRight={index < tabs.length - 1}
           onRename={() =>
@@ -207,12 +224,21 @@ export function SheetTabs({ controller, prefix }: { controller: Controller; pref
           onDelete={() =>
             here(() => {
               moved.current = true;
+              replaced.current = true;
               setOpen({ deleting: target });
             })
           }
           onDuplicate={() => here(() => commands.duplicate(target.id, target.name))}
           onMove={(by) => here(() => commands.moveTo(target.id, tabs[index + by].id))}
-          onHide={() => here(() => commands.hide(target.id))}
+          onHide={() =>
+            here(() => {
+              commands.hide(target.id);
+              if (controller.sheetId === target.id) return;
+              // The tab the menu was opened from is gone.
+              moved.current = true;
+              focus.current = controller.sheetId;
+            })
+          }
           onColor={(color) => here(() => commands.colour(target.id, color))}
         />
       )}

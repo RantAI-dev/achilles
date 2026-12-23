@@ -191,4 +191,67 @@ describe('sheet tabs', () => {
     expect(selected(view)).toBe('Three');
     expect(view.getByRole('region', { name: 'Notices' }).textContent).toContain('“Two” was deleted');
   });
+
+  test('keeps the focus on the selected tab when an arrow cannot leave its sheet', async () => {
+    const view = await mount(withSheets('Two'));
+    view.type('=SUM(A1))');
+    act(() => tab(view, 'Sheet1').focus());
+    fireEvent.keyDown(tab(view, 'Sheet1'), { key: 'ArrowRight' });
+    await view.settle();
+    expect(selected(view)).toBe('Sheet1');
+    expect(document.activeElement).toBe(tab(view, 'Sheet1'));
+  });
+
+  test('gives the focus back to what a menu was opened from', async () => {
+    const view = await mount(
+      room((model) => {
+        for (const name of ['Two', 'Three', 'Four']) model.actions.addSheet(name);
+        for (const id of model.raw.order.slice(2)) model.actions.setSheetState(id, 'hidden');
+      }),
+    );
+    const close = async () => {
+      await userEvent.keyboard('{Escape}');
+      await waitFor(() => expect(view.queryByRole('menu')).toBeNull());
+    };
+    const focused = (element: () => Element) => waitFor(() => expect(document.activeElement).toBe(element()));
+    const button = (name: string) => () => view.getByRole('button', { name });
+
+    await userEvent.click(button('Hidden sheets')());
+    await view.findByRole('menu', { name: 'Hidden sheets' });
+    await close();
+    await focused(button('Hidden sheets'));
+
+    await userEvent.click(button('Sheet options')());
+    await view.findByRole('menu', { name: 'Sheet options' });
+    await close();
+    await focused(button('Sheet options'));
+
+    fireEvent.contextMenu(tab(view, 'Two'));
+    await view.findByRole('menu', { name: 'Sheet options' });
+    await close();
+    await focused(() => tab(view, 'Two'));
+
+    await userEvent.click(button('Hidden sheets')());
+    await userEvent.click(await view.findByRole('menuitem', { name: 'Show Three' }));
+    await view.settle(180);
+    await focused(button('Hidden sheets'));
+  });
+
+  test('gives the focus to the shown tab when what opened a menu is gone', async () => {
+    const view = await mount(
+      room((model) => {
+        model.actions.addSheet('Two');
+        model.actions.setSheetState(model.raw.order[1], 'hidden');
+      }),
+    );
+    await userEvent.click(view.getByRole('button', { name: 'Hidden sheets' }));
+    await userEvent.click(await view.findByRole('menuitem', { name: 'Show Two' }));
+    await view.settle(180);
+    await waitFor(() => expect(document.activeElement).toBe(tab(view, 'Two')));
+
+    fireEvent.contextMenu(tab(view, 'Two'));
+    await userEvent.click(await view.findByRole('menuitem', { name: 'Hide' }));
+    await view.settle(180);
+    await waitFor(() => expect(document.activeElement).toBe(tab(view, 'Sheet1')));
+  });
 });
