@@ -13,7 +13,8 @@ import { createDocSessions, type DocSessions } from '../../lib/docSync/sessions'
 import { createUnsentTextStore } from '../../lib/docSync/unsentText';
 import { desktopAlerts, watchLogout } from '../../lib/notifications/desktopAlerts';
 import { resetAllStores } from '../../store/resetRegistry';
-import { SessionProvider, useSession } from '../SessionContext';
+import { useSession } from '../SessionContext';
+import { SessionProvider } from '../SessionProvider';
 
 const API: ApiConfig = { mode: 'api', hybrid: false, apiBaseUrl: '', wsBaseUrl: 'ws://localhost:5173' };
 
