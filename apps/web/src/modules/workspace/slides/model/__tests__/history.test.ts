@@ -103,22 +103,34 @@ describe('steps', () => {
     expect(words()).toBe('a');
   });
 
-  test('the listener hears when there may be something to undo or redo', () => {
-    const { history, page, act, type } = setUp();
+  test('the listener hears once of each step, and of nothing else', () => {
+    const { doc, history, page, act, type } = setUp();
     const heard: [boolean, boolean][] = [];
     const stop = history.subscribe(() => heard.push([history.canUndo, history.canRedo]));
+    expect([history.undo(), history.redo(), heard]).toStrictEqual([false, false, []]);
     act(() => page.set('name', 'One'));
-    expect(heard.at(-1)).toEqual([true, false]);
     history.undo();
-    expect(heard.at(-1)).toEqual([false, true]);
     history.redo();
-    expect(heard.at(-1)).toEqual([true, false]);
-    const before = heard.length;
+    expect(heard).toStrictEqual([[true, false], [false, true], [true, false]]);
     type('a');
-    expect(heard.length).toBeGreaterThan(before);
+    type('b');
+    doc.transact(() => page.set('name', 'Made'), 'structure');
+    expect(heard).toHaveLength(4);
     stop();
     history.undo();
-    expect(heard.length).toBe(before + 1);
+    expect(heard).toHaveLength(4);
+  });
+
+  test('a step of which nothing is left is told once when it is passed over', () => {
+    const { doc, history, page, act } = setUp();
+    act(() => page.set('name', 'One'));
+    const { exchange, page: theirs } = other(doc);
+    theirs().set('name', 'Theirs');
+    exchange();
+    const heard: [boolean, boolean][] = [];
+    history.subscribe(() => heard.push([history.canUndo, history.canRedo]));
+    expect([history.canUndo, history.undo()]).toStrictEqual([true, false]);
+    expect(heard).toStrictEqual([[false, false]]);
   });
 
   test('a change of the pictures or of another origin is no step', () => {
