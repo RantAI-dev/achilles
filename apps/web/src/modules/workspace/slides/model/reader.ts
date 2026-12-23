@@ -88,6 +88,12 @@ export function createDeckReader(doc: Y.Doc, options: { textOrigin: unknown }): 
     otherStyle: master?.otherStyle ?? null,
   });
 
+  /** Notes take no colour map of a page, only the standard one (R6). */
+  const notesTheme = (chain: Chain): Theme => {
+    const theme = themeOf(chain);
+    return { ...theme, palette: { colors: theme.palette.colors, map: colorMapper([]) } };
+  };
+
   const snapshot = (id: string, entry: Shown): unknown[] => {
     const page = find(id);
     if (!page) return [];
@@ -181,7 +187,7 @@ export function createDeckReader(doc: Y.Doc, options: { textOrigin: unknown }): 
   };
 
   const resolveNotes = (raw: RawPage, entry: Shown): readonly Paragraph[] => {
-    const theme = themeOf(order().chain(raw));
+    const theme = notesTheme(order().chain(raw));
     const lookups = noLookups();
     const next = resolveParagraphs(mirror.read(raw.notes), makeRules([], theme, NOTES_SIZE), theme, (value) => {
       if (!value || 'href' in value) return value;
@@ -291,8 +297,8 @@ export function createDeckReader(doc: Y.Doc, options: { textOrigin: unknown }): 
       if (!body(place)) return null;
       const page = find(place.page) as RawPage;
       const chain = order().chain(page);
+      if ('notes' in place) return makeRules([], notesTheme(chain), NOTES_SIZE);
       const theme = themeOf(chain);
-      if ('notes' in place) return makeRules([], theme, NOTES_SIZE);
       const element = page.elements.get(place.element) as RawElement;
       return makeRules(levelsOf(element, above(element, page, chain), theme), theme);
     },

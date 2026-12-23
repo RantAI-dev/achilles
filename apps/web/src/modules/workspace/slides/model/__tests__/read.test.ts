@@ -92,6 +92,19 @@ describe('lists and bodies', () => {
     expect(model.textRules({ page: 's', element: 'x', cell: 'r:c:a' })!.paragraph({}).base.size).toBe(1400);
   });
 
+  test('notes take the standard colour map and the colours of their master (R6)', () => {
+    const notes = [{ content: [['a', { color: { value: { c: 'tx1' } } }], 'b'] }];
+    const pages = {
+      m: { ...master, colorMap: { tx1: 'accent1' } },
+      l: { ...layout, colorMap: { tx1: 'accent2' } },
+      s: { ...slide, colorMap: { tx1: 'accent3' }, notes },
+    };
+    const model = reader(docOf({ pages }));
+    const dk1 = { hex: '#111111', alpha: 100_000 };
+    expect(model.notes('s')[0].runs).toMatchObject([{ text: 'ab', style: { color: dk1 } }]);
+    expect(model.textRules({ page: 's', notes: true })!.paragraph({}).base.color).toEqual(dk1);
+  });
+
   test('a mark with a key this reader does not know is left out', () => {
     const rules = reader(docOf(DECK)).textRules({ page: 's', element: 'b' })!;
     const plain = rules.run({}, {});

@@ -51,12 +51,8 @@ const colorOf = (color: Data) => ({ hex: color.rgb.toLowerCase(), alpha: color.a
 function expected(deck: Data, parts: Data, page: Data, type: 'slide' | 'layout' | 'master', shows: string) {
   const master = type === 'master' ? page : deck.masters.find((found: Data) => found.id === page.master);
   const family = (name: string) => (name === '+minor' ? master.fonts.minor : name === '+major' ? master.fonts.major : name);
-  // The cases give a colour of the notes as stored; here it has its slide's colours like all others.
-  const color = (found: Data) => {
-    if (found.rgb) return colorOf(found);
-    const pages = [parts.pages[page.id], parts.pages[page.layout], parts.pages[page.master]];
-    return resolveColor(found, { colors: parts.pages[page.master].colors, map: colorMapper(pages.map((from) => from?.colorMap ?? null)) });
-  };
+  // The cases give a colour of the notes as stored: it takes the standard map and its master's colours.
+  const color = (found: Data) => (found.rgb ? colorOf(found) : resolveColor(found, { colors: parts.pages[page.master].colors, map: colorMapper([]) }));
   const picture = (id: string | null) => (id === null ? null : { id, ...deck.images[id] });
   const fill = (found: Data) => {
     if (found.type === 'solid') return { ...found, color: color(found.color) };
