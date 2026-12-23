@@ -4,7 +4,7 @@ import * as Y from 'yjs';
 import type { BookMirror } from './bookMirror';
 import type { EntryList } from './entryList';
 import { BATCH_ENTRIES, BATCH_IDS, BATCH_ITEMS_WITH_DELETED, TRANSACTION_BYTES, TRANSACTION_ITEMS } from './limits';
-import { type Counted, full } from './room';
+import { type Adds, type Counted, full } from './room';
 import type { EntryKind } from './sheetMirror';
 import type { Refusal } from './types';
 
@@ -18,7 +18,7 @@ export type Step =
   /** What follows goes into another transaction. */
   | { kind: 'break' }
   /** One piece of a transaction: `items` new blocks and deleted items, `bytes` of new or old content. */
-  | { kind: 'work'; tracked: boolean; items: number; bytes: number; run(): void };
+  | { kind: 'work'; tracked: boolean; items: number; bytes: number; adds?: Adds; run(): void };
 
 const COUNTED: Record<EntryKind, Counted> = { cells: 'cells', cellStyles: 'cellStyles', rowProps: 'props', colProps: 'props' };
 
@@ -82,6 +82,10 @@ class Pending {
   items = 0;
   bytes = 0;
   oldBytes = 0;
+
+  count(what: Counted, more: number): void {
+    this.added.set(what, (this.added.get(what) ?? 0) + more);
+  }
 
   get empty(): boolean {
     return this.work.length === 0 && this.lists.size === 0;
@@ -268,6 +272,7 @@ export function* transactions(
       if (stopped) return stopped;
       yield* turn();
       pending.add(step.tracked, step.items, step.bytes, 0);
+      for (const [what, more] of step.adds ?? []) pending.count(what, more);
       pending.work.push(() => step.run());
       taken += step.items;
       continue;
@@ -301,6 +306,7 @@ export function* transactions(
         const target = listFor();
         if (!target) break;
         pending.add(true, 1, bytes, 0);
+        pending.count('deletedIds', 1);
         target.writes.set(added, added);
         taken += 1;
       }
@@ -333,8 +339,7 @@ export function* transactions(
           continue;
         }
         pending.add(true, items, bytes, oldBytes);
-        const what = COUNTED[step.list];
-        pending.added.set(what, (pending.added.get(what) ?? 0) + (value === null ? 0 : 1) - list.count(key));
+        pending.count(COUNTED[step.list], (value === null ? 0 : 1) - list.count(key));
         listFor()?.writes.set(key, value);
         taken += 1;
         break;
