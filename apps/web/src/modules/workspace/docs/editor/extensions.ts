@@ -1,0 +1,80 @@
+// The full document schema and how each extension is configured. Every node a stored document may
+// hold is here from the start, also the ones without a button, so nothing loaded is unknown.
+import { Extension, type Extensions } from '@tiptap/core';
+import { Collaboration } from '@tiptap/extension-collaboration';
+import { Image } from '@tiptap/extension-image';
+import { TaskItem, TaskList } from '@tiptap/extension-list';
+import { Mention } from '@tiptap/extension-mention';
+import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
+import { StarterKit } from '@tiptap/starter-kit';
+import type * as Y from 'yjs';
+import { isAllowedUrl, isBareAddress } from './attributeRules';
+import { plainPasteProps } from './plainPaste';
+
+// Its handlers run before those of every other extension, so no other paste or drop runs.
+const PlainInput = Extension.create({
+  name: 'plainInput',
+  priority: 10_000,
+  addProseMirrorPlugins: () => [plainPasteProps()],
+});
+
+// The file orders `code` after every other mark, and the schema orders marks by priority.
+const Kit = StarterKit.extend({
+  addExtensions() {
+    return (this.parent?.() ?? []).map((part) => (part.name === 'code' ? part.extend({ priority: 99 }) : part));
+  },
+});
+
+const DocTaskItem = TaskItem.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      id: { default: null, keepOnSplit: false, rendered: false },
+    };
+  },
+}).configure({ nested: true });
+
+// No parse rule and no input rule: an image is only ever what a stored document holds. It is not
+// loaded yet, so its place shows a box with its text alternative.
+const DocImage = Image.extend({
+  parseHTML: () => [],
+  addInputRules: () => [],
+  renderHTML({ node }) {
+    return ['div', { 'data-doc-image': '', role: 'img', 'aria-label': (node.attrs.alt as string | null) || 'Image' }];
+  },
+}).configure({ inline: false, allowBase64: false, resize: false });
+
+const mentionText = (label: unknown) => `@${typeof label === 'string' ? label : ''}`;
+
+// Without the suggestion plugin: there is no list to pick from yet.
+const DocMention = Mention.extend({ addProseMirrorPlugins: () => [] }).configure({
+  renderText: ({ node }) => mentionText(node.attrs.label),
+  renderHTML: ({ options, node }) => ['span', options.HTMLAttributes, mentionText(node.attrs.label)],
+});
+
+/** With `document`, the editor is bound to its fragment; without, this is the schema alone. */
+export function docExtensions({ document }: { document?: Y.Doc } = {}): Extensions {
+  return [
+    Kit.configure({
+      // The binding has its own undo, and a trailing paragraph is a change nobody made.
+      undoRedo: false,
+      trailingNode: false,
+      link: {
+        openOnClick: false,
+        linkOnPaste: false,
+        // Autolink asks about the address as typed, before it adds the scheme.
+        isAllowedUri: (url) => isAllowedUrl(url) || isBareAddress(url),
+      },
+    }),
+    PlainInput,
+    TaskList,
+    DocTaskItem,
+    Table.configure({ resizable: false }),
+    TableRow,
+    TableHeader,
+    TableCell,
+    DocImage,
+    DocMention,
+    ...(document ? [Collaboration.configure({ document, field: 'default' })] : []),
+  ];
+}
