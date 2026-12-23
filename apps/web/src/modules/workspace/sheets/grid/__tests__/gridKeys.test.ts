@@ -329,3 +329,50 @@ describe('merges far from the cell', () => {
     expect(reads([near, ...farMerges])).toBe(reads([near]));
   });
 });
+
+describe('Ctrl+arrow past the used area', () => {
+  /** The action, and how many cells it looked at. */
+  const looked = (chord: string, setup: Setup) => {
+    const state = stateOf(setup);
+    const { text } = state.sheet;
+    let cells = 0;
+    state.sheet.text = (row, col) => {
+      cells += 1;
+      return text(row, col);
+    };
+    const action = keyAction(state, press(chord));
+    if (action.type !== 'select') throw new Error(action.type);
+    return { to: [action.reveal.row, action.reveal.col], cells };
+  };
+  const huge = { rows: 200_000, cols: 16_384 };
+  const used = { ...huge, filled: ['40,3', '7,5'], lastUsed: { row: 40, col: 9 } };
+
+  const table: [string, [number, number], Partial<Setup>, [number, number]][] = [
+    ['Ctrl+ArrowDown', [41, 3], {}, [200_000, 3]],
+    ['Ctrl+ArrowDown', [1, 12], {}, [200_000, 12]],
+    ['Ctrl+ArrowRight', [50, 1], {}, [50, 16_384]],
+    ['Ctrl+ArrowRight', [7, 10], {}, [7, 16_384]],
+    ['Ctrl+ArrowUp', [200_000, 3], {}, [40, 3]],
+    ['Ctrl+ArrowUp', [200_000, 12], {}, [1, 12]],
+    ['Ctrl+ArrowLeft', [7, 16_384], {}, [7, 5]],
+    ['Ctrl+Shift+ArrowDown', [41, 3], {}, [200_000, 3]],
+    ['Ctrl+ArrowUp', [200_000, 3], { hiddenRows: [40], filled: ['38,3'] }, [38, 3]],
+    ['Ctrl+ArrowUp', [200_000, 3], { lastUsed: { row: 0, col: 0 } }, [1, 3]],
+  ];
+  for (const [chord, at, over, to] of table) {
+    it(`${chord} from ${at} reaches ${to} without walking there`, () => {
+      const result = looked(chord, { ...used, ...over, at });
+      expect(result.to).toEqual(to);
+      expect(result.cells).toBeLessThan(60);
+    });
+  }
+
+  it('does not search a sheet too large to search when it cannot say where its used area ends', () => {
+    const sheet = { ...huge, filled: ['2,3', '900,3', '10,7', '11,7', '12,7'] };
+    expect(looked('Ctrl+ArrowDown', { ...sheet, at: [3, 3] })).toMatchObject({ to: [200_000, 3] });
+    expect(looked('Ctrl+ArrowDown', { ...sheet, at: [3, 3] }).cells).toBeLessThan(10);
+    // What lies right next to the cell, and a filled run, are still followed.
+    expect(looked('Ctrl+ArrowDown', { ...sheet, at: [1, 3] }).to).toEqual([2, 3]);
+    expect(looked('Ctrl+ArrowDown', { ...sheet, at: [10, 7] }).to).toEqual([12, 7]);
+  });
+});

@@ -5,19 +5,38 @@ import type { AfterCommit, Area, GridSelection, Pos } from './types';
 
 export type Direction = Exclude<AfterCommit, 'stay'>;
 
-/** Above this many cells a source without `lastUsed` is not searched for its last filled one. */
+/** Above this many cells a source without `lastUsed` is not searched for where its content ends. */
 const SEARCH_LIMIT = 1_000_000;
 
 export const stepDown = (axis: Axis, index: number, sign: number) => (sign > 0 ? axis.next(index) : axis.prev(index));
 
-/** As Ctrl+arrow in Excel: the end of the filled run, else the next filled index, else the end. */
-export function blockEdge(axis: Axis, start: number, sign: number, filled: (index: number) => boolean): number {
+const tooLargeToSearch = ({ rows, cols }: SheetModel) => rows.count * cols.count > SEARCH_LIMIT;
+
+/** The last index of a column or row that is worth looking at; 0 for none. */
+function reachOf(sheet: SheetModel, vertical: boolean, line: number): number {
+  if (!sheet.lastUsed) return tooLargeToSearch(sheet) ? 0 : (vertical ? sheet.rows : sheet.cols).count;
+  const used = sheet.lastUsed();
+  if (vertical) return line > used.col ? 0 : used.row;
+  return line > used.row ? 0 : used.col;
+}
+
+/**
+ * As Ctrl+arrow in Excel: the end of the filled run, else the next filled index, else the end.
+ * `line` is the column that is moved along, or the row.
+ */
+export function blockEdge(sheet: SheetModel, vertical: boolean, line: number, start: number, sign: number): number {
+  const axis = vertical ? sheet.rows : sheet.cols;
+  const filled = (index: number) => (vertical ? sheet.text(index, line) : sheet.text(line, index)) !== '';
   let index = stepDown(axis, start, sign);
   if (index === start) return start;
   const inRun = filled(start) && filled(index);
   if (!inRun) {
+    const reach = reachOf(sheet, vertical, line);
+    const before = reach < 1 || axis.sizeOf(reach) > 0 ? reach : axis.prev(reach);
+    const under = before >= 1 && axis.sizeOf(before) > 0 ? before : axis.first();
     while (!filled(index)) {
-      const next = stepDown(axis, index, sign);
+      // Nothing is looked for past `reach`, so what lies between is skipped.
+      const next = index <= reach ? stepDown(axis, index, sign) : sign > 0 ? axis.last() : under;
       if (next === index) break;
       index = next;
     }
@@ -38,9 +57,7 @@ export function step(sheet: SheetModel, from: Pos, direction: Direction, jump = 
   const box: Area = merge ?? { top: from.row, bottom: from.row, left: from.col, right: from.col };
   const axis = vertical ? sheet.rows : sheet.cols;
   const edge = vertical ? (sign > 0 ? box.bottom : box.top) : sign > 0 ? box.right : box.left;
-  const filled = (index: number) =>
-    (vertical ? sheet.text(index, from.col) : sheet.text(from.row, index)) !== '';
-  const to = jump ? blockEdge(axis, edge, sign, filled) : stepDown(axis, edge, sign);
+  const to = jump ? blockEdge(sheet, vertical, vertical ? from.col : from.row, edge, sign) : stepDown(axis, edge, sign);
   if (to === edge) return from;
   return vertical ? { row: to, col: from.col } : { row: from.row, col: to };
 }
@@ -61,7 +78,7 @@ export function lastCell(sheet: SheetModel): Pos {
   if (sheet.lastUsed) return sheet.lastUsed();
   const { rows, cols } = sheet;
   const end = { row: rows.last(), col: cols.last() };
-  if (rows.count * cols.count > SEARCH_LIMIT) return end;
+  if (tooLargeToSearch(sheet)) return end;
   let lastRow = 0;
   let lastCol = 0;
   for (let row = 1; row <= rows.count; row++) {
