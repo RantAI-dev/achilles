@@ -100,6 +100,15 @@ fn a_wide_image_is_scaled_down_to_the_text_width() {
 }
 
 #[test]
+fn a_tall_image_is_scaled_down_to_the_text_height() {
+    assert_eq!(
+        extent(json!({ "src": ONE }), 500, 2_000),
+        (2_215_832, 8_863_330)
+    );
+    assert_eq!(extent(json!({ "src": ONE }), 1, u32::MAX), (1, 8_863_330));
+}
+
+#[test]
 fn one_source_used_twice_is_one_media_part() {
     let written = write_with(
         &doc(json!([

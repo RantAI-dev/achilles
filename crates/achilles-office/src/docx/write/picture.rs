@@ -14,6 +14,8 @@ use crate::ooxml::xml_out::XmlWriter;
 
 /// The width of the text on the page, in English Metric Units.
 const TEXT_WIDTH: u128 = 5_731_510;
+/// The height of the text on the page, in the same units.
+const TEXT_HEIGHT: u128 = 8_863_330;
 const PIXEL: u128 = 9_525;
 /// Far past any page, and small enough that the arithmetic below cannot overflow.
 const MAX_PIXELS: u64 = 1_000_000_000;
@@ -101,8 +103,8 @@ impl Pictures {
     }
 }
 
-/// The size on the page: the node's, else the pixels', scaled down to the text width. A node
-/// with one side keeps the shape of the picture.
+/// The size on the page: the node's, else the pixels', scaled down to fit the text of a page.
+/// A node with one side keeps the shape of the picture.
 fn extent(node: &PmNode, width: u32, height: u32) -> (u128, u128) {
     let asked = |name: &str| {
         let value = attr_int(node, name).and_then(|value| u64::try_from(value).ok());
@@ -121,6 +123,10 @@ fn extent(node: &PmNode, width: u32, height: u32) -> (u128, u128) {
     if wide > TEXT_WIDTH {
         high = high.saturating_mul(TEXT_WIDTH) / wide;
         wide = TEXT_WIDTH;
+    }
+    if high > TEXT_HEIGHT {
+        wide = wide.saturating_mul(TEXT_HEIGHT) / high;
+        high = TEXT_HEIGHT;
     }
     (wide.max(1), high.max(1))
 }
