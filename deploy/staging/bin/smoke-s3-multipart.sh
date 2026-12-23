@@ -248,12 +248,21 @@ cleanup() {
   # line runs the whole clean-up from its own trap.
   trap '' INT TERM HUP QUIT PIPE
   trap - EXIT
-  local status="$1" name block id key left=() base="$tmpdir/cleanup"
+  local status="$1" name block id key left=() base="$tmpdir/cleanup" children tick
   # Every step is tried, whatever the one before it did.
   set +e
-  # shellcheck disable=SC2046 # pids hold no spaces
-  kill $(jobs -p) 2>/dev/null
-  wait 2>/dev/null
+  children="$(jobs -p)"
+  # shellcheck disable=SC2086 # pids hold no spaces
+  kill $children 2>/dev/null
+  # No wait here: bash 5.3, in a trap that interrupted a wait, can loop in a second one for good
+  # with no child left. Its job table is stale then too, so the pids themselves are asked.
+  for ((tick = 0; tick < 50; tick++)); do
+    # shellcheck disable=SC2086
+    kill -0 $children 2>/dev/null || break
+    sleep 0.1
+  done
+  # shellcheck disable=SC2086
+  [ "$tick" -lt 50 ] || kill -KILL $children 2>/dev/null
   # The answers name the bucket and the account, so they go before the slow calls, not after.
   rm -f "$tmpdir"/*.body "$tmpdir"/*.headers
   if [ "$started" -eq 1 ]; then

@@ -14,7 +14,9 @@ SECRET="FAKEMPSECRET-7d0e5b9a4c21"
 BUCKET="fake-mp-bucket-5512"
 ACCOUNT="fakeacct0123456789"
 
-failures=0; passed=0; case_name=""; case_ok=1; STUB_PID=""
+failures=0; passed=0; case_name=""; case_ok=1; STUB_PID=""; PROBE_PID=""
+# Seconds one probe run may take before the test ends it: a hung probe must fail by its case's name.
+PROBE_LIMIT=60
 fail() { echo "FAIL [$case_name] $*"; failures=$((failures + 1)); case_ok=0; }
 
 CERTS="$(mktemp -d)"
@@ -241,6 +243,7 @@ setup() {
   python3 -I "$T/stub.py" "$T" "$MODE" "$CERTS/cert.pem" "$CERTS/key.pem" "$KEY_ID" "$SECRET" "$BUCKET" &
   STUB_PID=$!
   for _ in $(seq 1 100); do [ -f "$T/port" ] && break; sleep 0.1; done
+  [ -f "$T/port" ] || fail "the stub did not start within 10 s"
   PORT="$(cat "$T/port")"
   {
     printf 'ACHILLES_S3_ACCESS_KEY_ID=%s\nACHILLES_S3_SECRET_ACCESS_KEY=%s\n' "$KEY_ID" "$SECRET"
@@ -268,8 +271,15 @@ EOF
   chmod +x "$T/fakebin/docker" "$T/fakebin/curl"
 }
 
+end_stub() {
+  kill "$STUB_PID" 2>/dev/null
+  for _ in $(seq 1 100); do kill -0 "$STUB_PID" 2>/dev/null || break; sleep 0.1; done
+  kill -KILL "$STUB_PID" 2>/dev/null && fail "the stub did not end within 10 s"
+  wait "$STUB_PID" 2>/dev/null
+}
+
 teardown() {
-  kill "$STUB_PID" 2>/dev/null; wait "$STUB_PID" 2>/dev/null
+  end_stub
   [ "$case_ok" -eq 1 ] && passed=$((passed + 1))
   rm -rf "$T"
 }
@@ -277,11 +287,55 @@ teardown() {
 # fault <op> <name|*> <nth, 0 for all> <status|accept|stall|etag|foreign|untimed> [code|seconds|value]
 fault() { printf '%s\n' "$*" >>"$T/rules"; }
 
-run_probe() {
-  PATH="$T/fakebin:$PATH" TMPDIR="$T/tmp" bash "${BASH_FLAGS[@]}" "$PROBE" >"$T/out" 2>&1
+# Where a probe that did not end stands, for the CI log. Names, states and signal masks only: no
+# argument of a process and no line but the probe's own, so no key, signature or URL.
+where_it_stood() {
+  local dir stat state ppid pgrp arg script
+  for dir in /proc/[0-9]*; do
+    { read -r stat <"$dir/stat"; } 2>/dev/null || continue
+    read -r state ppid pgrp _ <<<"${stat##*) }"
+    [ "$pgrp" = "$PROBE_PID" ] || continue
+    script=""
+    while IFS= read -r -d '' arg; do
+      [[ $arg == *.sh ]] && script=" ${arg##*/}"
+    done 2>/dev/null <"$dir/cmdline"
+    echo "  hung: pid ${dir#/proc/} parent $ppid state $state in $(cat "$dir/wchan" 2>/dev/null):" \
+      "$(cat "$dir/comm" 2>/dev/null)$script"
+    echo "  hung:   $(grep -E '^(Sig(Pnd|Blk|Ign|Cgt)|ShdPnd):' "$dir/status" 2>/dev/null | tr -d '\t' | tr '\n' ' ')"
+  done
+  echo "  hung: last line: $(grep '^multipart probe: ' "$T/out" | tail -n1)"
+  echo "  hung: last stub operations: $(tail -n6 "$T/ops" | tr '\n' ';')"
+}
+
+# The probe in its own process group, so that the limit can end all of it. CI starts this test with
+# SIGINT and SIGQUIT ignored, and bash cannot trap a signal it inherits as ignored.
+start_probe() {
+  set -m
+  PATH="$T/fakebin:$PATH" TMPDIR="$T/tmp" env --default-signal=INT,QUIT,PIPE "${ENV_FLAGS[@]}" \
+    bash "${BASH_FLAGS[@]}" "$PROBE" >"$T/out" 2>&1 </dev/null &
+  PROBE_PID=$!
+  set +m
+}
+end_probe() {
+  local deadline=$((SECONDS + PROBE_LIMIT))
+  while kill -0 "$PROBE_PID" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      fail "did not end within $PROBE_LIMIT s"
+      where_it_stood
+      kill -KILL -- "-$PROBE_PID" 2>/dev/null
+      break
+    fi
+    sleep 0.1
+  done
+  wait "$PROBE_PID" 2>/dev/null
   echo $? >"$T/rc"
 }
-BASH_FLAGS=()
+run_probe() { start_probe; end_probe; }
+wait_for_stall() {
+  for _ in $(seq 1 300); do [ -f "$T/stalled" ] && return 0; sleep 0.1; done
+  fail "$1 within 30 s"
+}
+BASH_FLAGS=(); ENV_FLAGS=()
 
 expect_rc() { [ "$(cat "$T/rc")" = "$1" ] || fail "exit $(cat "$T/rc"), want $1: $(tail -5 "$T/out")"; }
 out_has() { grep -qF -- "$1" "$T/out" || fail "output lacks '$1': $(tail -5 "$T/out")"; }
@@ -441,18 +495,16 @@ teardown
 setup "the answers go before the clean-up calls" external
 fault COMPLETE complete.bin 1 500 InternalError
 fault ABORT complete.bin 1 stall 2
-run_probe &
-run_pid=$!
-for _ in $(seq 1 300); do [ -f "$T/stalled" ] && break; sleep 0.1; done
-[ -f "$T/stalled" ] || fail "the run never reached the clean-up"
+start_probe
+wait_for_stall "the run never reached the clean-up"
 ls "$T"/tmp/*/create-*.body >/dev/null 2>&1 && fail "answers are still on disk"
-wait "$run_pid"
+end_probe
 expect_rc 1
 left_nothing
 teardown
 
 setup "no server to reach" external
-kill "$STUB_PID" 2>/dev/null; wait "$STUB_PID" 2>/dev/null
+end_stub
 run_probe
 expect_rc 1
 out_has "FAILED at create: HTTP 000 -"
@@ -491,17 +543,10 @@ teardown
 for signal in INT TERM HUP QUIT; do
   setup "stopped by SIG$signal" external
   fault PART burst.bin 1 stall 2
-  set -m
-  # CI starts this test with SIGINT and SIGQUIT ignored, and bash cannot trap a signal it
-  # inherits as ignored.
-  PATH="$T/fakebin:$PATH" TMPDIR="$T/tmp" env --default-signal=INT,QUIT bash "$PROBE" >"$T/out" 2>&1 &
-  pid=$!
-  set +m
-  for _ in $(seq 1 300); do [ -f "$T/stalled" ] && break; sleep 0.1; done
-  [ -f "$T/stalled" ] || fail "the run never reached the burst"
-  if [ "$signal" = TERM ]; then kill -TERM "$pid"; else kill "-$signal" -- "-$pid"; fi
-  wait "$pid"
-  echo $? >"$T/rc"
+  start_probe
+  wait_for_stall "the run never reached the burst"
+  if [ "$signal" = TERM ]; then kill -TERM "$PROBE_PID"; else kill "-$signal" -- "-$PROBE_PID"; fi
+  end_probe
   [ "$(cat "$T/rc")" != 0 ] || fail "exit 0 after SIG$signal"
   # A part the stub was still holding arrives for an upload that is gone.
   sleep 3
@@ -509,6 +554,40 @@ for signal in INT TERM HUP QUIT; do
   nothing_leaks
   teardown
 done
+
+# A second signal right as the clean-up starts, sent on purpose: bash passes one hangup on to the
+# group again, and a lost terminal may send several. The DEBUG trap runs before the clean-up's first
+# command.
+for signal in INT TERM HUP QUIT PIPE; do
+  setup "SIG$signal as the clean-up starts" external
+  fault COMPLETE complete.bin 1 500 InternalError
+  cat >"$T/at_cleanup" <<EOF
+set -T
+trap 'if [ "\${FUNCNAME[0]:-}" = cleanup ] && [ "\$BASHPID" = "\$\$" ] && [ ! -e "$T/sent" ]; then : >"$T/sent"; kill -$signal "\$\$"; fi' DEBUG
+EOF
+  BASH_ENV="$T/at_cleanup" run_probe
+  [ -f "$T/sent" ] || fail "no signal was sent"
+  expect_rc "$((128 + $(kill -l "$signal")))"
+  out_lacks "multipart probe ok"
+  left_nothing
+  nothing_leaks
+  teardown
+done
+
+# SIGTERM is ignored from the start, so the parts in flight outlive the clean-up's kill, and the
+# hangup reaches the script alone. The clean-up must not wait for them.
+setup "a child that outlives the clean-up's kill does not hold it" external
+fault PART burst.bin 0 stall 40
+ENV_FLAGS=(--ignore-signal=TERM)
+start_probe
+ENV_FLAGS=()
+wait_for_stall "the run never reached the burst"
+kill -HUP "$PROBE_PID"
+PROBE_LIMIT=20 end_probe
+expect_rc 129
+left_nothing
+nothing_leaks
+teardown
 
 echo "smoke_s3_multipart_test: $passed passed, $failures failures"
 [ "$failures" -eq 0 ]
