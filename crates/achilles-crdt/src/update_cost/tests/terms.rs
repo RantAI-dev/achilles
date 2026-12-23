@@ -110,17 +110,17 @@ fn a_key_that_shows_an_entry_pays_its_joins_whatever_the_new_one_names() {
     let two = vec![entry_after((SERVER, old)), entry_after((CLIENT, 0))];
     let two = encoder::UpdateSpec::one_client(CLIENT, 0, two);
 
-    // Both name the older entry, after which the newer one may be cut off, twice. The joins of
-    // the entry the key shows come on top.
-    let moved = 4 * room.listed(SERVER);
+    // Both name the older entry, which is deleted and so a block apart from the newer one. The
+    // joins of the entry the key shows remain.
+    let moved = 2 * room.listed(SERVER);
     assert_eq!(
         room.cost(&one.encode()),
-        2 * COPIED + 3 * COPIES_PER_STEP + moved / MOVES_PER_COPY
+        3 * COPIES_PER_STEP + moved / MOVES_PER_COPY
     );
     // Once for the key: the second entry walks one, and is joined to the first.
     assert_eq!(
         room.cost(&two.encode()),
-        2 * COPIED + 5 * COPIES_PER_STEP + 1 + moved / MOVES_PER_COPY
+        5 * COPIES_PER_STEP + 1 + moved / MOVES_PER_COPY
     );
 }
 
