@@ -1,6 +1,7 @@
 //! Several seconds of random work by several people on a few files at once, through the real routes
-//! and the real deletion pass. Afterwards the ledger equals a recount, nothing a version needs is
-//! gone, and the deletion's audit rows count only bytes that were given back. The seed is printed;
+//! and the real deletion pass. Afterwards the ledger equals a recount, no pinned version and
+//! nothing a version needs is gone, and the deletion's audit rows count only bytes that were given
+//! back. The seed is printed;
 //! set `ACHILLES_SEED` to use one again.
 
 use std::collections::BTreeMap;
@@ -97,6 +98,8 @@ struct Mix<'a> {
     world: &'a World,
     editors: Vec<Person>,
     space: Uuid,
+    /// The file with the many pins, which is never purged, so they are there to be checked.
+    crowded: Uuid,
     files: Mutex<Vec<Uuid>>,
     fresh: AtomicUsize,
     /// How often each action was accepted.
@@ -121,32 +124,41 @@ impl Mix<'_> {
         files[random.below(files.len())]
     }
 
-    /// Sends one request; `None` when the state it met refuses it. Anything else, a server error
-    /// above all, fails the run.
+    /// Sends one request; `None` when the state it met refuses it. Anything else fails the run: a
+    /// server error above all, and a 403, because nobody here loses access.
     async fn send(&self, request: Call) -> Option<Value> {
         let (status, body) = self.world.send(request).await;
         if status.is_success() {
             return Some(body);
         }
         assert!(
-            [
-                StatusCode::FORBIDDEN,
-                StatusCode::NOT_FOUND,
-                StatusCode::CONFLICT
-            ]
-            .contains(&status),
+            [StatusCode::NOT_FOUND, StatusCode::CONFLICT].contains(&status),
             "seed {}: {status} {body}",
             self.seed
         );
         None
     }
 
-    async fn upload(&self, who: &Person, asset: Uuid, bytes: &[u8]) -> bool {
-        let Some(created) = self.send(start_version(who, asset, bytes)).await else {
-            return false;
-        };
+    /// The id of the version the upload made.
+    async fn upload(&self, who: &Person, asset: Uuid, bytes: &[u8]) -> Option<Uuid> {
+        let created = self.send(start_version(who, asset, bytes)).await?;
         let blob = self.world.complete(who, &created, bytes).await;
-        self.send(post_version(who, asset, blob)).await.is_some()
+        let posted = self.send(post_version(who, asset, blob)).await?;
+        Some(id_of(&posted["version"]["id"]))
+    }
+
+    /// Whether the version is stored in the blob of an earlier version of its file.
+    async fn shares_an_earlier_blob(&self, version: Uuid) -> bool {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM workspace_file_versions v \
+             JOIN workspace_file_versions earlier ON earlier.asset_id = v.asset_id \
+                 AND earlier.blob_id = v.blob_id AND earlier.version_number < v.version_number \
+             WHERE v.id = $1)",
+        )
+        .bind(version)
+        .fetch_one(&self.world.pool)
+        .await
+        .unwrap()
     }
 
     /// The versions of the file as `who` lists them now: (id, is pinned), the current one first.
@@ -172,11 +184,14 @@ impl Mix<'_> {
             Act::Upload => {
                 let n = self.fresh.fetch_add(1, Ordering::SeqCst);
                 let bytes = filled(u8::try_from(n % 200 + 10).unwrap(), 800 + n);
-                self.upload(who, asset, &bytes).await
+                self.upload(who, asset, &bytes).await.is_some()
             }
             Act::SameBytes => {
                 let bytes = common_bytes(random);
-                self.upload(who, asset, &bytes).await
+                match self.upload(who, asset, &bytes).await {
+                    Some(version) => self.shares_an_earlier_blob(version).await,
+                    None => false,
+                }
             }
             Act::Restore => {
                 let Some(versions) = self.versions(who, asset).await else {
@@ -212,7 +227,7 @@ impl Mix<'_> {
                 self.send(call(owner, "POST", uri, None)).await.is_some()
             }
             Act::Purge => {
-                if self.files.lock().unwrap().len() <= FEWEST_FILES {
+                if asset == self.crowded || self.files.lock().unwrap().len() <= FEWEST_FILES {
                     return false;
                 }
                 self.send(trash(owner, asset)).await;
@@ -299,8 +314,10 @@ impl Mix<'_> {
 }
 
 /// Notes, by transaction, the refs rows that are removed and the bytes each thinning audit row
-/// claims, so the claim can be checked against what was really given back.
-async fn note_what_is_given_back(world: &World) {
+/// claims, so the claim can be checked against what was really given back. Notes every pin and
+/// unpin too, after the pins there are now: their audit rows are written under the file's row, so
+/// the numbers of the notes follow the order in which the changes of one file were committed.
+async fn watch_the_rows(world: &World) {
     sqlx::raw_sql(
         "CREATE TABLE test_given_back (tx xid8 NOT NULL, bytes bigint NOT NULL); \
          CREATE TABLE test_claimed (tx xid8 NOT NULL, bytes bigint NOT NULL); \
@@ -315,7 +332,20 @@ async fn note_what_is_given_back(world: &World) {
             RETURN NULL; END $$; \
          CREATE TRIGGER trg_test_claimed AFTER INSERT ON audit_logs FOR EACH ROW \
          WHEN (NEW.action = 'workspace.file_versions_thinned') \
-         EXECUTE FUNCTION test_note_claimed();",
+         EXECUTE FUNCTION test_note_claimed(); \
+         CREATE TABLE test_pins (n bigserial, asset uuid NOT NULL, number int NOT NULL, \
+             pinned boolean NOT NULL); \
+         INSERT INTO test_pins (asset, number, pinned) \
+             SELECT asset_id, version_number, true FROM workspace_file_versions WHERE is_pinned; \
+         CREATE FUNCTION test_note_pin() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN INSERT INTO test_pins (asset, number, pinned) \
+              VALUES (NEW.object_id, (NEW.metadata->>'versionNumber')::int, \
+                NEW.action = 'workspace.file_version_pinned'); \
+            RETURN NULL; END $$; \
+         CREATE TRIGGER trg_test_pin AFTER INSERT ON audit_logs FOR EACH ROW \
+         WHEN (NEW.action IN ('workspace.file_version_pinned', \
+             'workspace.file_version_unpinned')) \
+         EXECUTE FUNCTION test_note_pin();",
     )
     .execute(&world.pool)
     .await
@@ -347,6 +377,24 @@ async fn check(world: &World, seed: u64) {
          GROUP BY asset_id HAVING count(*) > 200",
     )
     .await;
+    // A version whose last change was a pin is still there, unless its whole file was purged.
+    let gone: Vec<(Uuid, i32)> = sqlx::query_as(
+        "SELECT p.asset, p.number FROM ( \
+             SELECT DISTINCT ON (asset, number) asset, number, pinned FROM test_pins \
+             ORDER BY asset, number, n DESC) p \
+         WHERE p.pinned \
+           AND EXISTS (SELECT 1 FROM workspace_assets a WHERE a.id = p.asset) \
+           AND NOT EXISTS (SELECT 1 FROM workspace_file_versions v \
+                WHERE v.asset_id = p.asset AND v.version_number = p.number)",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        gone,
+        [],
+        "seed {seed}: pinned versions are gone (file, number)"
+    );
     // Every blob of a version is there and counted.
     none(
         "SELECT v.id FROM workspace_file_versions v \
@@ -441,12 +489,13 @@ async fn storage_mix() {
             world.grant(*file, editor, "editor").await;
         }
     }
-    note_what_is_given_back(&world).await;
+    watch_the_rows(&world).await;
 
     let mix = Mix {
         world: &world,
         editors,
         space,
+        crowded,
         files: Mutex::new(files),
         fresh: AtomicUsize::new(0),
         done: Mutex::default(),
