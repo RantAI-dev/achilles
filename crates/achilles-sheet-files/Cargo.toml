@@ -14,6 +14,8 @@ achilles-sheet-calc.workspace = true
 achilles-sheet-codec.workspace = true
 achilles-sheets.workspace = true
 csv.workspace = true
+ironcalc.workspace = true
+quick-xml.workspace = true
 serde_json.workspace = true
 yrs.workspace = true
 
