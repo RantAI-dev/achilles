@@ -4,6 +4,11 @@ import { randomUuid } from '../../../lib/randomUuid';
 import { runSingleUpload, type RunHost } from './singleUpload';
 import { isAbortError, isFinalError, UploadRefusedError } from './uploadErrors';
 import { ThumbnailRetryGate } from './thumbnailRetry';
+import { cancelMultipart } from './multipartCancel';
+import { driveUploadRefusal, goesInParts, MULTIPART_MESSAGES } from './multipartRules';
+import { newMultipartState, type MultipartHost } from './multipartState';
+import { runMultipartUpload } from './multipartRun';
+import { claimUpload, type ResumeRecord } from './resumeRecords';
 import { cancelBlobQuietly, cancelItem, clearAttachCancelWait, finishAttachCancel, type CancelHost } from './uploadCancel';
 import {
   releasePayload,
@@ -14,6 +19,7 @@ import {
   type UploadStatus,
   type UploadStep,
 } from './uploadQueueTypes';
+import { systemUploadClock } from './uploadWaits';
 import { VersionUpload, type VersionTarget } from './versionUpload';
 
 export type { UploadItem, UploadQueueDeps, UploadStatus, UploadStep };
@@ -21,9 +27,32 @@ export type { UploadItem, UploadQueueDeps, UploadStatus, UploadStep };
 /** At most three files upload at once; the rest wait their turn in the panel. */
 const MAX_CONCURRENT_UPLOADS = 3;
 
+/** A new row's internal state, idle until its caller queues it. */
+function newItem(view: UploadItem, source: UploadSource | null, version: VersionUpload | null): InternalItem {
+  return {
+    view,
+    source,
+    controller: new AbortController(),
+    cancelled: false,
+    cancelDeleteSent: false,
+    attachedAfterCancel: false,
+    pendingAttachCancel: false,
+    attachCancelTimer: null,
+    queued: false,
+    running: false,
+    bytes: null,
+    sha256: null,
+    blobId: null,
+    upload: null,
+    resumeStep: 'hashing',
+    version,
+    multipart: null,
+  };
+}
+
 /**
  * The Drive upload queue: hash, init, PUT with progress, complete, attach, then a best-effort
- * thumbnail. Cancel aborts and best-effort deletes a pending blob, except during `attaching`,
+ * thumbnail; a large new file goes in parts instead (multipartRun). Cancel aborts and best-effort deletes a pending blob, except during `attaching`,
  * where it waits for the attach answer first; retry resumes at the failed step with the same
  * blob (an expired PUT target is cancelled and started again instead).
  */
@@ -34,8 +63,12 @@ export class DriveUploadQueue {
   private snapshot: UploadItem[] = [];
   private activeCount = 0;
   private readonly thumbnailRetries = new ThumbnailRetryGate();
+  /** Large uploads outlive the Drive screen, and so do their thumbnail retries. */
+  private readonly largeRetries = new ThumbnailRetryGate();
+  private readonly lifetime = new AbortController();
   private readonly cancelHost: CancelHost;
   private readonly runHost: RunHost;
+  private readonly multipartHost: MultipartHost;
 
   constructor(private readonly deps: UploadQueueDeps) {
     this.cancelHost = { deps, items: this.items, emit: () => this.emit(), pump: () => this.pump() };
@@ -44,6 +77,13 @@ export class DriveUploadQueue {
       thumbnailRetries: this.thumbnailRetries,
       limits: () => this.limits(),
       emit: () => this.emit(),
+    };
+    this.multipartHost = {
+      ...this.cancelHost,
+      retries: this.largeRetries,
+      clock: deps.clock ?? systemUploadClock,
+      lifetime: this.lifetime.signal,
+      limits: () => this.limits(),
     };
   }
 
@@ -80,14 +120,18 @@ export class DriveUploadQueue {
     const id = randomUuid();
     this.order.push(id);
     // Refused here, before any request: the row settles failed with the reason and holds
-    // no payload, while the rest of the same selection still uploads.
-    const refusal = uploadRefusal(source, this.limits());
-    this.items.set(id, {
-      view: {
+    // no payload, while the rest of the same selection still uploads. A new version goes in
+    // one request, so it keeps the single limit.
+    const limits = this.limits();
+    const refusal = version ? uploadRefusal(source, limits) : driveUploadRefusal(source, limits);
+    const large = !version && !refusal && source.slice !== undefined && goesInParts(source.size, limits);
+    const step = large ? 'starting' : 'hashing';
+    const item = newItem(
+      {
         id,
         name: source.name,
-        status: refusal ? 'failed' : 'hashing',
-        step: refusal ? null : 'hashing',
+        status: refusal ? 'failed' : step,
+        step: refusal ? null : step,
         progress: 0,
         error: null,
         ...(refusal ? { message: refusal } : {}),
@@ -95,28 +139,22 @@ export class DriveUploadQueue {
         spaceId,
         assetId: null,
         ...(version ? { versionOf: version.assetId } : {}),
+        ...(large ? { large, sizeBytes: source.size, sentBytes: 0 } : {}),
       },
-      source: refusal ? null : source,
-      controller: new AbortController(),
-      cancelled: false,
-      cancelDeleteSent: false,
-      attachedAfterCancel: false,
-      pendingAttachCancel: false,
-      attachCancelTimer: null,
-      queued: !refusal,
-      running: false,
-      bytes: null,
-      sha256: null,
-      blobId: null,
-      upload: null,
-      resumeStep: 'hashing',
-      version,
-    });
+      refusal ? null : source,
+      version
+    );
+    if (large) item.multipart = newMultipartState(this.multipartHost.clock.now(), source.lastModified ?? null);
+    item.resumeStep = step;
+    item.queued = !refusal;
+    this.items.set(id, item);
     return id;
   }
 
   cancel(id: string): void {
-    cancelItem(this.cancelHost, id, false);
+    const item = this.items.get(id);
+    if (item?.multipart) cancelMultipart(this.multipartHost, item);
+    else cancelItem(this.cancelHost, id, false);
   }
 
   retry(id: string): void {
@@ -132,6 +170,11 @@ export class DriveUploadQueue {
     item.view.offersTrash = false;
     item.view.retryable = true;
     item.resumeStep = item.view.step ?? 'hashing';
+    // A large upload asks what storage has first: a part it holds is never sent again.
+    if (item.multipart && (item.resumeStep === 'uploading' || item.resumeStep === 'finishing')) {
+      item.multipart.first = 'refresh';
+      item.resumeStep = 'uploading';
+    }
     if (item.resumeStep === 'uploading' && item.upload !== null) {
       if (Date.parse(item.upload.expiresAt) <= Date.now()) {
         // The presigned URL is gone: cancel the old blob and start again under a new init.
@@ -149,12 +192,139 @@ export class DriveUploadQueue {
     this.pump();
   }
 
-  /** Cancels every queued and running item (a session switch or unmount ends the queue). */
+  /** Goes on with an interrupted upload from the file the person chose again. */
+  resume(id: string, file: UploadSource): void {
+    const item = this.items.get(id);
+    if (!item?.multipart || item.view.status !== 'interrupted') return;
+    if (file.name !== item.view.name || file.size !== item.view.sizeBytes || !file.slice) {
+      item.view.message = MULTIPART_MESSAGES.notSameFile;
+      this.emit();
+      return;
+    }
+    item.source = file;
+    item.view.message = null;
+    item.multipart.first = 'match';
+    item.resumeStep = 'hashing';
+    item.queued = true;
+    setStatus(item, 'hashing');
+    this.emit();
+    this.pump();
+  }
+
+  /** The rows of uploads a reload left behind; one another tab holds is left to it. */
+  async restore(spaceRecords: ResumeRecord[]): Promise<void> {
+    for (const record of spaceRecords) {
+      const release = await claimUpload(record.blobId);
+      if (!release) continue;
+      if (this.lifetime.signal.aborted || [...this.items.values()].some((i) => i.blobId === record.blobId)) {
+        release();
+        continue;
+      }
+      const id = randomUuid();
+      const item = newItem(
+        {
+          id,
+          name: record.name,
+          status: 'hashing',
+          step: 'uploading',
+          progress: 0,
+          error: null,
+          retryable: true,
+          spaceId: record.spaceId,
+          assetId: null,
+          large: true,
+          sizeBytes: record.size,
+          sentBytes: 0,
+        },
+        null,
+        null
+      );
+      item.blobId = record.blobId;
+      item.multipart = {
+        ...newMultipartState(record.startedAt, record.lastModified),
+        partSizeBytes: record.partSizeBytes,
+        digests: record.digests,
+        first: 'restore',
+        release,
+      };
+      item.queued = true;
+      this.items.set(id, item);
+      this.order.push(id);
+      this.emit();
+      this.pump();
+    }
+  }
+
+  /** A live message says a check ended; without an id (a resync) every waiting upload asks again. */
+  wake(blobId?: string): void {
+    for (const item of this.items.values()) {
+      const state = item.multipart;
+      if (!state || (blobId !== undefined && item.blobId !== blobId)) continue;
+      if (state.wake) state.wake();
+      else state.woken = true;
+    }
+  }
+
+  /** Whether closing the tab now would lose part of a large file. */
+  isSendingLarge(): boolean {
+    return [...this.items.values()].some(
+      (item) =>
+        item.multipart !== null &&
+        (item.queued || item.running) &&
+        !item.cancelled &&
+        item.view.assetId === null &&
+        (item.view.step === 'starting' || item.view.step === 'uploading' || item.view.step === 'finishing')
+    );
+  }
+
+  /** Leaving the Drive stops the single-request uploads and drops their rows; large ones go on. */
+  leave(): void {
+    this.thumbnailRetries.abortAll();
+    for (const id of [...this.order]) {
+      if (this.items.get(id)?.multipart) continue;
+      cancelItem(this.cancelHost, id, true);
+      this.remove(id);
+    }
+    this.emit();
+    this.pump();
+  }
+
+  /** Cancels every queued and running item (a session switch ends the queue). */
   cancelAll(): void {
     // Detached thumbnail retries belong to the queue, not a row: ending the queue stops
     // them even when their row already settled done or was dismissed.
     this.thumbnailRetries.abortAll();
-    for (const id of [...this.order]) cancelItem(this.cancelHost, id, true);
+    this.largeRetries.abortAll();
+    for (const item of this.items.values()) item.queued = false;
+    for (const id of [...this.order]) {
+      const item = this.items.get(id);
+      if (item?.multipart) cancelMultipart(this.multipartHost, item, true);
+      else cancelItem(this.cancelHost, id, true);
+    }
+  }
+
+  /** Ends the queue for good (sign-out, another person): everything cancelled, no row left. */
+  destroy(): void {
+    this.cancelAll();
+    this.items.clear();
+    this.order = [];
+    this.emit();
+  }
+
+  /** What a reload of the page does to the queue: requests and locks go, the server keeps all. */
+  drop(): void {
+    this.lifetime.abort();
+    this.thumbnailRetries.abortAll();
+    this.largeRetries.abortAll();
+    for (const item of this.items.values()) {
+      item.queued = false;
+      item.cancelled = true;
+      item.controller.abort();
+      item.multipart?.release?.();
+    }
+    this.items.clear();
+    this.order = [];
+    this.emit();
   }
 
   dismiss(id: string): void {
@@ -170,9 +340,13 @@ export class DriveUploadQueue {
       }
       item.controller.abort();
     }
+    this.remove(id);
+    this.emit();
+  }
+
+  private remove(id: string): void {
     this.items.delete(id);
     this.order = this.order.filter((existing) => existing !== id);
-    this.emit();
   }
 
   private emit(): void {
@@ -183,14 +357,38 @@ export class DriveUploadQueue {
     for (const listener of this.listeners) listener();
   }
 
+  /** Whether this row's turn has come: three small files at once, and one large file sending. */
+  private canStart(item: InternalItem): boolean {
+    if (!item.queued || item.running) return false;
+    if (!item.multipart) return this.activeCount < MAX_CONCURRENT_UPLOADS;
+    const sends = item.multipart.first !== 'restore' && item.multipart.first !== 'match' &&
+      (item.resumeStep === 'starting' || item.resumeStep === 'uploading' || item.resumeStep === 'finishing');
+    return !sends || ![...this.items.values()].some((other) => other.multipart?.holdsSlot);
+  }
+
   private pump(): void {
-    while (this.activeCount < MAX_CONCURRENT_UPLOADS) {
-      const next = this.order
-        .map((id) => this.items.get(id))
-        .find((item) => item !== undefined && item.queued && !item.running);
+    for (;;) {
+      const next = this.order.map((id) => this.items.get(id)).find((item) => item && this.canStart(item));
       if (!next) return;
       next.queued = false;
-      void this.run(next);
+      void (next.multipart ? this.runLarge(next) : this.run(next));
+    }
+  }
+
+  private async runLarge(item: InternalItem): Promise<void> {
+    const state = item.multipart!;
+    item.running = true;
+    state.holdsSlot =
+      state.first !== 'restore' && state.first !== 'match' &&
+      (item.resumeStep === 'starting' || item.resumeStep === 'uploading' || item.resumeStep === 'finishing');
+    try {
+      await runMultipartUpload(this.multipartHost, item);
+    } finally {
+      clearAttachCancelWait(item);
+      item.running = false;
+      state.holdsSlot = false;
+      this.emit();
+      this.pump();
     }
   }
 

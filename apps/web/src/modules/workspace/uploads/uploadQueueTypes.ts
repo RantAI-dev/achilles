@@ -2,11 +2,21 @@
 import type { UploadSource, UploadTarget } from '../../../api/clients/blobs';
 import type { UploadLimits } from '../../../api/uploadLimits';
 import type { FetchLike, Transport } from '../../../api/http';
+import type { MultipartState } from './multipartState';
+import type { ResumeRecords } from './resumeRecords';
+import type { UploadClock } from './uploadWaits';
 import type { VersionUpload } from './versionUpload';
 
 /** One step of an upload, in order. A failed item names the step it failed at. */
-export type UploadStep = 'hashing' | 'starting' | 'uploading' | 'finishing' | 'attaching';
-export type UploadStatus = UploadStep | 'done' | 'failed' | 'cancelled';
+export type UploadStep = 'hashing' | 'starting' | 'uploading' | 'finishing' | 'checking' | 'attaching';
+/** `interrupted` waits for the same file after a reload; `expired` can only be dismissed. */
+export type UploadStatus = UploadStep | 'done' | 'failed' | 'cancelled' | 'interrupted' | 'expired';
+
+const SETTLED_STATUSES: ReadonlySet<UploadStatus> = new Set(['done', 'failed', 'cancelled', 'expired']);
+
+export function isSettled(status: UploadStatus): boolean {
+  return SETTLED_STATUSES.has(status);
+}
 
 /** What the uploads panel shows for one file. */
 export interface UploadItem {
@@ -34,6 +44,11 @@ export interface UploadItem {
   note?: string | null;
   /** True when the refusal is one that Trash can help with. */
   offersTrash?: boolean;
+  /** Set for a file sent in parts, with its bytes for the row's text. */
+  large?: boolean;
+  sizeBytes?: number;
+  sentBytes?: number;
+  waiting?: boolean;
 }
 
 export interface InternalItem {
@@ -56,6 +71,8 @@ export interface InternalItem {
   resumeStep: UploadStep;
   /** Set for a new version of an existing file. */
   version: VersionUpload | null;
+  /** What a file sent in parts needs on top; null for a single request. */
+  multipart: MultipartState | null;
 }
 
 /** The transport of one upload's requests, and the fetch for its presigned URLs. */
@@ -85,6 +102,9 @@ export interface UploadQueueDeps {
   /** How long a refused thumbnail waits before its next try (default: Retry-After or backoff). */
   thumbnailRetryDelayMs?: (error: unknown, retriesSoFar: number) => number;
   makeThumbnail?: (source: UploadSource) => Promise<Blob | null>;
+  /** Where large uploads are written down for after a reload; none without it. */
+  records?: ResumeRecords;
+  clock?: UploadClock;
 }
 
 /** Where one item's requests go: the version routes have their own door. */
@@ -100,8 +120,8 @@ export function releasePayload(item: InternalItem): void {
 
 export function setStatus(item: InternalItem, status: UploadStatus): void {
   item.view.status = status;
-  // A settled item (done, failed, cancelled) keeps the step it stopped at.
-  if (status !== 'done' && status !== 'failed' && status !== 'cancelled') {
-    item.view.step = status;
+  // A settled or interrupted item keeps the step it stopped at.
+  if (status !== 'interrupted' && !isSettled(status)) {
+    item.view.step = status as UploadStep;
   }
 }
