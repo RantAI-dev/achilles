@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { FolderInput, FolderKanban, History, MoreHorizontal, Trash2 } from 'lucide-react';
+import { FolderInput, FolderKanban, History, MoreHorizontal, Trash2, Upload } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../../../components/ui/menu';
 import { Tooltip } from '../../../components/ui/tooltip';
@@ -8,7 +8,7 @@ import { useMediaQuery } from '../../../lib/useMediaQuery';
 /** Tailwind's `max-lg`: from 768 px the sidebar leaves the header too little room for every button. */
 const NARROW_QUERY = '(width < 64rem)';
 
-const ICONS = { history: History, link: FolderKanban, move: FolderInput, trash: Trash2 };
+const ICONS = { history: History, upload: Upload, link: FolderKanban, move: FolderInput, trash: Trash2 };
 
 export interface HeaderAction {
   icon: keyof typeof ICONS;

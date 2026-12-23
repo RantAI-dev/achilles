@@ -1,0 +1,290 @@
+// The one planner of writes. An action is a list of steps; this turns them into transactions that
+// stay within the numbers of rule W4, undo included, and keeps the structure out of undo (W2).
+import * as Y from 'yjs';
+import type { BookMirror } from './bookMirror';
+import { BATCH_ENTRIES, BATCH_ITEMS_WITH_DELETED, TRANSACTION_BYTES, TRANSACTION_ITEMS } from './limits';
+import type { EntryList } from './entryList';
+import { type Counted, full } from './room';
+import type { EntryKind } from './sheetMirror';
+import type { Refusal } from './types';
+
+export type Write = [key: string, value: unknown];
+
+export type Step =
+  /** Writing rule W1; a `null` value clears its key. A step holds each key once. */
+  | { kind: 'entries'; sheet: string; list: EntryKind; writes: Write[] }
+  /** One piece of a transaction: `items` new blocks and deleted items, `bytes` of new or old content. */
+  | { kind: 'work'; tracked: boolean; items: number; bytes: number; run(): void };
+
+const COUNTED: Record<EntryKind, Counted> = { cells: 'cells', cellStyles: 'cellStyles', rowProps: 'props', colProps: 'props' };
+
+export interface Origins {
+  tracked: unknown;
+  structure: unknown;
+}
+
+/** The items a list holds, deleted ones included. */
+export function itemsHeld(list: { _start: Y.Item | null }): number {
+  let held = 0;
+  for (let item = list._start; item; item = item.right) held += item.length;
+  return held;
+}
+
+const encoder = new TextEncoder();
+const bytesOf = (value: unknown): number => encoder.encode(JSON.stringify(value)).length;
+
+/** The bytes of the entries of a key: what an undo of deleting them puts back. */
+const entryBytes = (key: string, values: readonly unknown[]): number =>
+  values.reduce((sum: number, value) => sum + key.length + bytesOf(value), 0);
+
+/** How many of the oldest entries of a key one transaction can delete, when it cannot delete all. */
+function excess(list: EntryList<unknown>, key: string): number {
+  const values = list.entries(key);
+  if (values.length < TRANSACTION_ITEMS && (values.length < 2 || entryBytes(key, values) <= TRANSACTION_BYTES)) return 0;
+  let count = 1;
+  let bytes = entryBytes(key, [values[0]]);
+  while (count < Math.min(values.length - 1, TRANSACTION_ITEMS)) {
+    bytes += entryBytes(key, [values[count]]);
+    if (bytes > TRANSACTION_BYTES) break;
+    count += 1;
+  }
+  return count;
+}
+
+interface Target {
+  batch: Y.Array<unknown>;
+  room: number;
+}
+
+interface ListWrites {
+  root: Y.Array<unknown>;
+  holding: (key: string) => Y.Array<unknown>[];
+  writes: Map<string, unknown>;
+}
+
+/** What goes into the next transaction. */
+class Pending {
+  readonly lists = new Map<string, ListWrites>();
+  readonly work: (() => void)[] = [];
+  /** The entries this transaction adds to each count, less those it takes away. */
+  readonly added = new Map<Counted, number>();
+  tracked = true;
+  items = 0;
+  bytes = 0;
+  oldBytes = 0;
+
+  get empty(): boolean {
+    return this.work.length === 0 && this.lists.size === 0;
+  }
+
+  fits(tracked: boolean, items: number, bytes: number, oldBytes: number): boolean {
+    if (this.empty) return true;
+    return (
+      tracked === this.tracked &&
+      this.items + items <= TRANSACTION_ITEMS &&
+      this.bytes + bytes <= TRANSACTION_BYTES &&
+      this.oldBytes + oldBytes <= TRANSACTION_BYTES
+    );
+  }
+
+  add(tracked: boolean, items: number, bytes: number, oldBytes: number): void {
+    this.tracked = tracked;
+    this.items += items;
+    this.bytes += bytes;
+    this.oldBytes += oldBytes;
+  }
+}
+
+/** Deletes the items of a batch that `gone` names, from the end and a run at a time. */
+function deleteWhere(batch: Y.Array<unknown>, gone: (key: string) => boolean): void {
+  const items = batch.toArray();
+  const marked = items.map((item) => Array.isArray(item) && gone(item[0] as string));
+  let end = -1;
+  for (let i = items.length - 1; i >= -1; i -= 1) {
+    const goes = i >= 0 && marked[i];
+    if (goes && end < 0) end = i;
+    else if (!goes && end >= 0) {
+      batch.delete(i + 1, end - i);
+      end = -1;
+    }
+  }
+}
+
+/** Deletes the first `count` entries of a key: never the one that reads, which comes last. */
+function deleteOldest(batches: readonly Y.Array<unknown>[], key: string, count: number): void {
+  let left = count;
+  for (const batch of batches) {
+    deleteWhere(batch, (held) => {
+      if (held !== key || left === 0) return false;
+      left -= 1;
+      return true;
+    });
+    if (left === 0) return;
+  }
+}
+
+/** Deletes every entry of the written keys that the list holds now (W1). */
+function deleteKeys({ holding, writes }: ListWrites): void {
+  const batches = new Map<Y.Array<unknown>, Set<string>>();
+  for (const key of writes.keys()) {
+    for (const batch of holding(key)) {
+      const keys = batches.get(batch);
+      if (keys) keys.add(key);
+      else batches.set(batch, new Set([key]));
+    }
+  }
+  for (const [batch, keys] of batches) deleteWhere(batch, (key) => keys.has(key));
+}
+
+/** The batches that take the new entries, new ones included; those are still to be inserted. */
+function targetsFor({ root, writes }: ListWrites): { targets: Target[]; fresh: Y.Array<unknown>[] } {
+  let count = 0;
+  for (const value of writes.values()) if (value !== null) count += 1;
+  const targets: Target[] = [];
+  const fresh: Y.Array<unknown>[] = [];
+  if (count === 0) return { targets, fresh };
+  const last = root.length > 0 ? (root.get(root.length - 1) as Y.Array<unknown>) : null;
+  if (last) {
+    const room = Math.min(BATCH_ENTRIES - last.length, BATCH_ITEMS_WITH_DELETED - itemsHeld(last));
+    if (room > 0) {
+      targets.push({ batch: last, room });
+      count -= room;
+    }
+  }
+  for (; count > 0; count -= BATCH_ENTRIES) {
+    const batch = new Y.Array<unknown>();
+    fresh.push(batch);
+    targets.push({ batch, room: BATCH_ENTRIES });
+  }
+  return { targets, fresh };
+}
+
+function append(list: ListWrites, targets: Target[]): void {
+  const entries = [...list.writes].filter(([, value]) => value !== null);
+  let done = 0;
+  for (const { batch, room } of targets) {
+    const part = entries.slice(done, done + room);
+    if (part.length > 0) batch.push(part);
+    done += part.length;
+  }
+}
+
+/** Writes what is pending: first the new batches, outside undo, then the entries and the work. */
+function commit(doc: Y.Doc, pending: Pending, origins: Origins, around: () => void): void {
+  if (!pending.tracked) {
+    doc.transact(() => pending.work.forEach((run) => run()), origins.structure);
+    return;
+  }
+  const lists = [...pending.lists.values()].map((list) => ({ list, ...targetsFor(list) }));
+  if (lists.some(({ fresh }) => fresh.length > 0)) {
+    doc.transact(() => {
+      for (const { list, fresh } of lists) if (fresh.length > 0) list.root.push(fresh);
+    }, origins.structure);
+  }
+  around();
+  doc.transact(() => {
+    for (const { list } of lists) deleteKeys(list);
+    for (const { list, targets } of lists) append(list, targets);
+    for (const run of pending.work) run();
+  }, origins.tracked);
+  around();
+}
+
+/** About how many items the steps insert and delete, to tell a large action from a small one. */
+export function sizeOf(steps: readonly Step[]): number {
+  return steps.reduce((sum, step) => sum + (step.kind === 'entries' ? step.writes.length : step.items), 0);
+}
+
+/**
+ * Runs the steps, one transaction for each `next`, and gives the items done so far. It yields only
+ * when another transaction follows, and returns why it wrote no further when a limit has been filled
+ * in the meantime. `around` is called before and after each tracked transaction.
+ */
+export function* transactions(
+  doc: Y.Doc,
+  book: BookMirror,
+  steps: readonly Step[],
+  origins: Origins,
+  around: () => void,
+): Generator<number, Refusal | void> {
+  let pending = new Pending();
+  let done = 0;
+  let taken = 0;
+  /** A transaction was written, and the caller has not had its turn since. */
+  let written = false;
+  let committed = false;
+  const flush = (): Refusal | null => {
+    if (pending.empty) return null;
+    // What was checked when the action started still holds for the first.
+    if (committed) {
+      for (const [what, more] of pending.added) {
+        const reason = full(book, what, more);
+        if (reason) return reason;
+      }
+    }
+    commit(doc, pending, origins, around);
+    pending = new Pending();
+    done = taken;
+    written = true;
+    committed = true;
+    return null;
+  };
+  const turn = function* () {
+    if (!written) return;
+    written = false;
+    yield done;
+  };
+  for (const step of steps) {
+    if (step.kind === 'work') {
+      const stopped = pending.fits(step.tracked, step.items, step.bytes, 0) ? null : flush();
+      if (stopped) return stopped;
+      yield* turn();
+      pending.add(step.tracked, step.items, step.bytes, 0);
+      pending.work.push(() => step.run());
+      taken += step.items;
+      continue;
+    }
+    const id = `${step.sheet}/${step.list}`;
+    for (const [key, value] of step.writes) {
+      // Read again after every turn: others may have written during it.
+      for (;;) {
+        yield* turn();
+        const list = book.all.get(step.sheet)?.[step.list];
+        if (!list) break;
+        // A key with more entries than one transaction may delete loses the older ones first.
+        const older = excess(list, key);
+        if (older > 0) {
+          if (pending.empty) {
+            const batches = list.holding(key);
+            pending.add(true, older, 0, entryBytes(key, list.entries(key).slice(0, older)));
+            pending.work.push(() => deleteOldest(batches, key, older));
+          }
+          const stopped = flush();
+          if (stopped) return stopped;
+          continue;
+        }
+        const items = list.count(key) + (value === null ? 0 : 1);
+        const bytes = value === null ? 0 : key.length + bytesOf(value);
+        const oldBytes = entryBytes(key, list.entries(key));
+        if (!pending.fits(true, items, bytes, oldBytes)) {
+          const stopped = flush();
+          if (stopped) return stopped;
+          continue;
+        }
+        pending.add(true, items, bytes, oldBytes);
+        const what = COUNTED[step.list];
+        pending.added.set(what, (pending.added.get(what) ?? 0) + (value === null ? 0 : 1) - list.count(key));
+        let target = pending.lists.get(id);
+        if (!target) {
+          const root = book.all.get(step.sheet)?.map.get(step.list) as Y.Array<unknown>;
+          target = { root, holding: (held) => list.holding(held), writes: new Map() };
+          pending.lists.set(id, target);
+        }
+        target.writes.set(key, value);
+        taken += 1;
+        break;
+      }
+    }
+  }
+  return flush() ?? undefined;
+}

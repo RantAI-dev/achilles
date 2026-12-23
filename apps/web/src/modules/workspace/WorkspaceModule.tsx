@@ -36,6 +36,7 @@ import {
   type LinkAssetTarget,
 } from './drive/driveTypes';
 import { DriveStorageUnavailableNote, DriveUploadsFeedback } from './drive/DriveUploadsPanel';
+import { FileVersionsHost } from './drive/FileVersionsHost';
 import { FileView } from './drive/FileView';
 import { OpenedAssetStatus } from './drive/OpenedAssetStatus';
 import { TrashView } from './drive/TrashView';
@@ -43,18 +44,29 @@ import { TrashedAssetView } from './drive/TrashedAssetView';
 import { useDriveAiExclusion } from './drive/useDriveAiExclusion';
 import { useDriveLayout } from './drive/useDriveLayout';
 import { useDriveTrash } from './drive/useDriveTrash';
-import { useDriveUploads } from './uploads/driveUploadsHook';
+import { useDriveUploads, type DriveUploadsHandle } from './uploads/driveUploadsHook';
 import { useDriveFilters } from './drive/useDriveFilters';
 import { useDebouncedSearch } from './drive/useDebouncedSearch';
 import { useDriveSort } from './drive/useDriveSort';
 import { useEditorAsset } from './drive/useEditorAsset';
 import { useDocVersionHistory } from './drive/useDocVersionHistory';
+import { useShowsDocScreen } from './docs/liveEditor';
 import { useAssetProjectLinks } from './drive/projectLinks';
 import { useSessionEpoch } from '../../api/RuntimeProvider';
 import { useAssetDownload } from './drive/useAssetDownload';
 import { clearShareLinkEnd, markOpenedShareLinkUnstarred, useShareLinkEnd } from './shareLinkOpened';
 
 export const WorkspaceModule: React.FC = () => {
+  // One queue for the screens and for "Upload new version", which also starts from an open file.
+  const driveUploads = useDriveUploads();
+  return (
+    <FileVersionsHost uploads={driveUploads}>
+      <WorkspaceScreens driveUploads={driveUploads} />
+    </FileVersionsHost>
+  );
+};
+
+const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driveUploads }) => {
   const {
     currentUser,
     baseRecords,
@@ -128,8 +140,6 @@ export const WorkspaceModule: React.FC = () => {
     () => (activeSpace?.teamId ? teams.find((t) => t.id === activeSpace.teamId) ?? null : null),
     [teams, activeSpace]
   );
-
-  const driveUploads = useDriveUploads();
 
   const kind = typeFilter === 'all' ? undefined : [typeFilter];
   const q = debouncedQ === '' ? undefined : debouncedQ;
@@ -209,10 +219,7 @@ export const WorkspaceModule: React.FC = () => {
     }
   };
 
-  const usersById = useMemo(() => {
-    const map = new Map(users.map((u) => [u.id, u]));
-    return map;
-  }, [users]);
+  const usersById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
 
   // The opened file comes from the server; the Drive list reads the same hooks.
   const { query: openedQuery, opened, loading: openedLoading, linkUnsupported, fileAsset, fileShareLinkId } =
@@ -220,6 +227,7 @@ export const WorkspaceModule: React.FC = () => {
   const sessionEpoch = useSessionEpoch();
   const shareLinkEnd = useShareLinkEnd(activeAssetId, sessionEpoch, currentUser.id);
   const versionHistory = useDocVersionHistory(screenKey, openedQuery.data, openedQuery.error);
+  const liveDoc = useShowsDocScreen(openedQuery.data, openedQuery.error);
   // Normal access keeping the file open forgets why its link ended: losing that access later
   // shows the plain not-available text, not a stale share-link message.
   useEffect(() => {
@@ -331,6 +339,7 @@ export const WorkspaceModule: React.FC = () => {
             linkEnd={shareLinkEnd}
             onBack={() => setActiveAssetId(null)}
             onError={(err) => failToast('Could not download file', err)}
+            onOpenTrash={driveTrash.openTrash}
           />
         </div>
       );
@@ -383,7 +392,7 @@ export const WorkspaceModule: React.FC = () => {
     );
     const kindRoute = route(workspaceKindKey(activeAsset.type));
     const prototypeNote =
-      route('workspace') === 'api' && kindRoute === 'demo' ? (
+      !liveDoc && route('workspace') === 'api' && kindRoute === 'demo' ? (
         <p
           role="note"
           className="border-b border-border bg-muted/30 px-6 py-2 text-xs text-muted-foreground"
@@ -392,7 +401,7 @@ export const WorkspaceModule: React.FC = () => {
         </p>
       ) : null;
 
-    if (kindRoute === 'hidden') {
+    if (kindRoute === 'hidden' && !liveDoc) {
       return (
         <div className="h-full flex flex-col bg-background overflow-hidden">
           {assetHeader}
@@ -437,7 +446,7 @@ export const WorkspaceModule: React.FC = () => {
         {prototypeNote}
 
         {/* Route to appropriate asset engine */}
-        <AssetEditorRoute key={activeAsset.id} asset={activeAsset} rights={rights} />
+        <AssetEditorRoute key={activeAsset.id} asset={activeAsset} rights={rights} liveDoc={liveDoc} />
 
         <MoveAndLinkDialogs
           movingAsset={movingAsset}

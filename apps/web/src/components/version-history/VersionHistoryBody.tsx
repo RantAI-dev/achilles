@@ -1,5 +1,6 @@
 import React from 'react';
 import type { DocumentVersion, RestoredDocumentVersion } from '../../api/clients/docVersions';
+import type { RestoreOutcome } from '../../lib/docSync/types';
 import { useIsPhone } from '../../lib/phone';
 import { usePhoneBack } from '../../lib/usePhoneBack';
 import { Button } from '../ui/button';
@@ -17,6 +18,8 @@ interface VersionHistoryBodyProps {
   onClose: () => void;
   renderPreview: (state: Uint8Array, version: DocumentVersion) => React.ReactNode;
   onRestored?: (restored: RestoredDocumentVersion) => void;
+  onRestoreStarted?: () => void;
+  onRestoreSettled?: (outcome: RestoreOutcome) => void;
   onAccessRefused?: () => void;
 }
 
@@ -28,10 +31,20 @@ export const VersionHistoryBody: React.FC<VersionHistoryBodyProps> = ({
   onClose,
   renderPreview,
   onRestored,
+  onRestoreStarted,
+  onRestoreSettled,
   onAccessRefused,
 }) => {
   const [root, focus] = usePanelFocus();
-  const history = useVersionHistory({ assetId, wide, focus, onRestored, onAccessRefused });
+  const history = useVersionHistory({
+    assetId,
+    wide,
+    focus,
+    onRestored,
+    onRestoreStarted,
+    onRestoreSettled,
+    onAccessRefused,
+  });
   const isPhone = useIsPhone();
   const previewing = history.shown !== null;
   // The sheet itself owns the entry below this one, so Back leaves the preview before it closes.
