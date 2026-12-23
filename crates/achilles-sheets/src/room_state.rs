@@ -6,14 +6,16 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use achilles_crdt::{
-    BlockIndex, HandlerViolation, PlaceIndex, StagedBlocks, StagedPlaces, Wid, WireError,
-    WireUpdate, resolve_build,
+    BlockEstimate, BlockIndex, PlaceIndex, StagedBlocks, StagedPlaces, Wid, resolve_build,
 };
-use yrs::{Doc, ReadTxn, StateVector, Transact};
+use yrs::{Doc, Transact};
 
 use crate::counts::{self, Roots, Totals};
 use crate::grammar::{self, Additions};
 use crate::schema::Node;
+
+/// The names update_cost.rs reads them by.
+pub(crate) use achilles_crdt::{build_block_index as block_index, encoded_document as encoded};
 
 /// One piece of stored structure with what is counted in it.
 #[derive(Debug, Clone, Copy)]
@@ -48,9 +50,7 @@ pub(crate) struct SheetsRoomState {
     pub(crate) axes: BTreeMap<Wid, [u64; 2]>,
     pub(crate) roots: Roots,
     /// An upper estimate of the document's blocks.
-    pub(crate) blocks: usize,
-    /// Estimated blocks added since the last recount.
-    pub(crate) since_recount: usize,
+    pub(crate) estimate: BlockEstimate,
     /// Whether the document holds nothing yet: it then takes the seed and nothing else.
     pub(crate) empty: bool,
     pub(crate) staged: Option<Staged>,
@@ -68,8 +68,7 @@ impl SheetsRoomState {
             totals: Totals::default(),
             axes: BTreeMap::new(),
             roots: Roots::default(),
-            blocks: 0,
-            since_recount: usize::MAX,
+            estimate: BlockEstimate::new(0),
             empty: true,
             staged: None,
             poisoned: false,
@@ -82,20 +81,6 @@ impl SheetsRoomState {
             ..Self::new(PlaceIndex::empty())
         }
     }
-}
-
-/// The whole document as one update.
-pub(crate) fn encoded(doc: &Doc) -> Result<WireUpdate, WireError> {
-    let bytes = doc
-        .transact()
-        .encode_state_as_update_v1(&StateVector::default());
-    WireUpdate::decode(&bytes)
-}
-
-/// The block index of the document `wire` is the whole of.
-pub(crate) fn block_index(doc: &Doc, wire: &WireUpdate) -> Result<BlockIndex, HandlerViolation> {
-    let (_, resolution) = resolve_build(doc, wire)?;
-    Ok(BlockIndex::build(wire, &resolution))
 }
 
 /// The state of the document as it stands. A document built with garbage collection skipped, or
@@ -122,8 +107,9 @@ pub(crate) fn build(doc: &Doc) -> SheetsRoomState {
     let txn = doc.transact();
     let mut state = SheetsRoomState::new(index);
     state.block_index = BlockIndex::build(&wire, &resolution);
-    state.blocks = wire.iter_blocks().count();
-    state.empty = state.blocks == 0;
+    let blocks = wire.iter_blocks().count();
+    state.estimate = BlockEstimate::new(blocks);
+    state.empty = blocks == 0;
     // A stored document past a limit still loads: a limit refuses only what grows it.
     let _ = counts::apply(&mut state, &txn, additions, BTreeSet::new(), Roots::ALL);
     state

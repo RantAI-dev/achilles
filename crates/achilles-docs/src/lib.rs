@@ -3,7 +3,6 @@
 //! `achilles_crdt::CrdtAssetHandler` for `AssetKind::Doc`. No HTTP or socket code lives here: the
 //! room and the routes come in later PRs. The Yjs rules are the `yjs` section of the codec's schema.
 
-mod blobs;
 pub mod comments;
 pub mod convert;
 pub mod export;
