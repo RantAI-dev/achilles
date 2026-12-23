@@ -1,12 +1,10 @@
 //! What one stored value must be in each place of the schema. The value rules themselves are those
 //! of achilles-sheet-codec; this module only reads the shapes.
 
-use achilles_crdt::HandlerViolation;
+use achilles_crdt::{HandlerViolation, Head, ValueReader};
 use achilles_sheet_codec::ids::{is_id, split_key};
 use achilles_sheet_codec::rules::{self, RuleError};
 use achilles_sheet_codec::{Border, Edge, Props, Scalar, SheetState, Style, formula};
-
-use crate::value_reader::{Head, ValueReader};
 
 const REFUSED: HandlerViolation = HandlerViolation::Structural;
 

@@ -6,21 +6,19 @@ use std::collections::BTreeSet;
 
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::{
-    BlobCheckError, BoxFuture, Changes, CompactionExtractor, CrdtAssetHandler, ExtractError,
-    ExtractedContent, HandlerLimits, HandlerViolation, PlaceIndex, RootKind, WireUpdate,
-    resolve_update,
+    BlobCheckError, BlockEstimate, BlockLimits, BoxFuture, Changes, CompactionExtractor,
+    CrdtAssetHandler, ExtractError, ExtractedContent, HandlerLimits, HandlerViolation, RootKind,
+    WireUpdate, check_first_content, index_behind_document, resolve_update,
 };
 use achilles_sheet_codec::limits::{
-    BLOCK_RECOUNT_INTERVAL, BLOCKS_PER_DELETE_RANGE, BLOCKS_PER_UPDATE_BLOCK, MAX_BLOCKS,
-    MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES,
+    BLOCK_RECOUNT_INTERVAL, MAX_BLOCKS, MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES,
 };
 use uuid::Uuid;
-use yrs::{Doc, ReadTxn, Transact};
+use yrs::Doc;
 
 use crate::room_state::{SheetsRoomState, Staged};
 use crate::schema::ROOTS;
-use crate::validate::BlockLimits;
-use crate::{grammar, room_state, search_text, seed, update_cost, validate};
+use crate::{grammar, room_state, search_text, update_cost, validate};
 
 /// The Sheets handler. Registered on the store for `AssetKind::Sheet`, and on the room manager.
 #[derive(Debug)]
@@ -114,7 +112,7 @@ impl CrdtAssetHandler for SheetsHandler {
             state.poisoned = true;
             return Err(HandlerViolation::Structural);
         }
-        seed::check(state.empty, &state.index, update)?;
+        check_first_content(crate::SEED, state.empty, &state.index, update)?;
         let mut resolution = resolve_update(doc, &state.index, update)?;
         let additions = grammar::check_wire(
             &state.index,
@@ -124,20 +122,11 @@ impl CrdtAssetHandler for SheetsHandler {
             &resolution,
         )?;
         let cost = update_cost::check(doc, state, update, &resolution)?;
-        let ranges: usize = update
-            .delete_set
-            .iter()
-            .map(|client| client.ranges.len())
-            .sum();
         state.staged = Some(Staged {
             places: resolution.take_staged(),
             additions,
             index: cost,
-            blocks: update
-                .iter_blocks()
-                .count()
-                .saturating_mul(BLOCKS_PER_UPDATE_BLOCK)
-                .saturating_add(ranges.saturating_mul(BLOCKS_PER_DELETE_RANGE)),
+            blocks: BlockEstimate::of_update(update),
         });
         Ok(())
     }
@@ -164,14 +153,4 @@ impl CrdtAssetHandler for SheetsHandler {
         };
         Box::pin(std::future::ready(answer))
     }
-}
-
-/// Whether the applied document holds clocks the committed index does not. That happens only
-/// when an apply landed without its validation committing, so the state can no longer be trusted
-/// to seat the next update.
-fn index_behind_document(doc: &Doc, index: &PlaceIndex) -> bool {
-    let txn = doc.transact();
-    txn.state_vector()
-        .iter()
-        .any(|(client, clock)| index.known_clock(client.get()) < *clock)
 }
