@@ -1,4 +1,4 @@
-//! Locked document write gate and batch role check for document comments and mentions.
+//! Locked write gate and batch role check for the comments and mentions of a Doc or a deck.
 //! Takes locks in canonical order (organization, asset, access inputs) before judging
 //! view access, membership standing, Trash state and required role.
 
@@ -21,16 +21,16 @@ use crate::error::WorkspaceError;
 pub struct DocumentWriteAccess {
     /// The caller refreshed with the org role locked in `org_members`.
     pub caller: WorkspaceCaller,
-    /// The locked `workspace_assets` row (`AssetKind::Doc`, not trashed).
+    /// The locked `workspace_assets` row (of the kind asked for, not trashed).
     pub asset: AssetRow,
     /// The caller's highest role on the document under the locked access inputs.
     pub role: AssetRole,
 }
 
 impl WorkspaceService {
-    /// Locks the organization (`FOR KEY SHARE`), the document asset (`FOR SHARE`), and the
-    /// caller's access inputs on `conn`, then judges the caller in the order of answers:
-    /// missing, unviewable, or non-doc asset (`NotFound`); inactive membership
+    /// Locks the organization (`FOR KEY SHARE`), the asset (`FOR SHARE`), and the caller's access
+    /// inputs on `conn`, then judges the caller in the order of answers: missing, unviewable, or
+    /// an asset of another `kind` (`NotFound`); inactive membership
     /// (`PermissionDenied`); trashed asset (`AssetTrashed`, for a viewer too); insufficient
     /// `required_role` (`PermissionDenied`).
     pub async fn lock_document_write(
@@ -38,13 +38,14 @@ impl WorkspaceService {
         conn: &mut PgConnection,
         caller: &WorkspaceCaller,
         asset_id: Uuid,
+        kind: AssetKind,
         required_role: AssetRole,
     ) -> Result<DocumentWriteAccess, WorkspaceError> {
         lock_organization_shared(conn, caller.org_id).await?;
         let row = fetch_asset_row(&mut *conn, caller.org_id, asset_id, AssetRowLock::Share)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
-        if row.kind != AssetKind::Doc {
+        if row.kind != kind {
             return Err(WorkspaceError::NotFound);
         }
         let fresh_role = match crate::share_links::gate::lock_access_inputs(

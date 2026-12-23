@@ -187,7 +187,7 @@ impl DocsCommentsService {
             .map_err(CommentsError::Database)?;
         let access = self
             .workspace
-            .lock_document_write(&mut tx, caller, asset_id, AssetRole::Editor)
+            .lock_document_write(&mut tx, caller, asset_id, self.kind, AssetRole::Editor)
             .await?;
 
         let mut errors = Vec::new();

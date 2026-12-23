@@ -39,6 +39,7 @@ pub const CAPABILITIES: &[&str] = &[
     "calendar.notifications",
     "workspace",
     "docs.comments",
+    "slides.comments",
     "docs.versions",
 ];
 

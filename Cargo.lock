@@ -191,6 +191,7 @@ dependencies = [
  "achilles-doc-codec",
  "achilles-docs",
  "achilles-perm",
+ "achilles-slide-codec",
  "achilles-workspace",
  "base64ct",
  "serde",
