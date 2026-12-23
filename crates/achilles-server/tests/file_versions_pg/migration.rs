@@ -1,13 +1,16 @@
 //! The two migrations on a database that holds files and serves requests: the backfill, a lock
-//! that does not come free in time, and a Trash running beside the migration.
+//! that does not come free in time, and a Trash or a storage recount running beside the migration.
 
 use std::str::FromStr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use achilles_core::config::DbConfig;
 use achilles_db::{Db, DbError};
+use achilles_workspace::storage::reconcile_org;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{AssertSqlSafe, ConnectOptions, PgPool};
+use sqlx::{AssertSqlSafe, ConnectOptions, PgConnection, PgPool};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -183,6 +186,17 @@ async fn the_migration_gives_a_time_to_every_version_that_is_not_current() {
     stage.finish().await;
 }
 
+const ASSETS: &str = "workspace_assets";
+const VERSIONS: &str = "workspace_file_versions";
+
+/// Takes the lock a reading request takes on `table`, and holds it until the transaction ends.
+async fn read(conn: &mut PgConnection, table: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(AssertSqlSafe(format!("SELECT id FROM {table}")))
+        .execute(conn)
+        .await
+        .map(|_| ())
+}
+
 /// Waits until a session of this database waits for a lock, or `migration` ends.
 async fn wait_for_lock_wait<T>(pool: &PgPool, migration: &JoinHandle<T>) {
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -213,60 +227,224 @@ fn spawn_migration(db: &Db) -> JoinHandle<Result<usize, DbError>> {
 #[tokio::test]
 async fn a_migration_that_cannot_lock_in_time_changes_nothing_and_runs_again_later() {
     let mut stage = Stage::new().await;
+    // The migration locks both tables, so a request on either one can keep it waiting.
+    for held in [ASSETS, VERSIONS] {
+        let (pool, db) = stage.copy().await;
+        let org = org(&pool).await;
+        let file = file(&pool, org, 2, 1).await;
+        // A request that has read one of the two tables and not committed.
+        let mut holder = pool.begin().await.unwrap();
+        read(&mut holder, held).await.unwrap();
+
+        let started = Instant::now();
+        let migration = spawn_migration(&db);
+        wait_for_lock_wait(&pool, &migration).await;
+        assert!(
+            !migration.is_finished(),
+            "the migration ended without waiting for {held}"
+        );
+        for table in [ASSETS, VERSIONS] {
+            let reading = Instant::now();
+            let mut reader = pool.acquire().await.unwrap();
+            tokio::time::timeout(Duration::from_secs(20), read(&mut reader, table))
+                .await
+                .expect("another reader gets the table")
+                .unwrap();
+            let blocked = reading.elapsed();
+            assert!(
+                blocked < Duration::from_secs(1),
+                "a reader of {table} waited {blocked:?} while {held} was busy"
+            );
+        }
+        let outcome = tokio::time::timeout(Duration::from_secs(20), migration)
+            .await
+            .expect("the migration gives up while the lock is still held")
+            .unwrap();
+
+        let err = outcome.expect_err("the lock never came free");
+        assert!(err.to_string().contains("lock timeout"), "{err}");
+        let gave_up = started.elapsed();
+        assert!(
+            gave_up >= Duration::from_secs(5) && gave_up < Duration::from_secs(10),
+            "gave up on {held} after {gave_up:?}"
+        );
+        assert_eq!(new_columns(&pool).await, 0);
+        assert_eq!(applied(&pool).await, Vec::<i64>::new());
+
+        holder.rollback().await.unwrap();
+        achilles_db::migrate(&db).await.unwrap();
+
+        assert_migrated(&pool).await;
+        assert_eq!(superseded_now(&pool, file.versions[0]).await, Some(true));
+        assert_eq!(superseded_now(&pool, file.versions[1]).await, None);
+        pool.close().await;
+        db.pool().close().await;
+    }
+    stage.finish().await;
+}
+
+#[tokio::test]
+async fn the_migration_needs_no_lock_on_organizations() {
+    let mut stage = Stage::new().await;
     let (pool, db) = stage.copy().await;
     let org = org(&pool).await;
-    let file = file(&pool, org, 2, 1).await;
-    // A request that has read the files and not committed.
+    file(&pool, org, 2, 1).await;
     let mut holder = pool.begin().await.unwrap();
-    sqlx::query("SELECT id FROM workspace_assets")
+    sqlx::query("LOCK TABLE organizations IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *holder)
         .await
         .unwrap();
 
-    let started = Instant::now();
-    let migration = spawn_migration(&db);
-    wait_for_lock_wait(&pool, &migration).await;
-    assert!(
-        !migration.is_finished(),
-        "the migration ended without waiting for the files table"
-    );
-    let reading = Instant::now();
-    tokio::time::timeout(
-        Duration::from_secs(20),
-        sqlx::query("SELECT count(*) FROM workspace_assets").execute(&pool),
-    )
-    .await
-    .expect("another reader gets the files table")
-    .unwrap();
-    let blocked = reading.elapsed();
-    let outcome = tokio::time::timeout(Duration::from_secs(20), migration)
-        .await
-        .expect("the migration gives up while the lock is still held")
-        .unwrap();
-
-    let err = outcome.expect_err("the lock never came free");
-    assert!(err.to_string().contains("lock timeout"), "{err}");
-    assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "gave up after {:?}",
-        started.elapsed()
-    );
-    assert!(
-        blocked < Duration::from_millis(6_500),
-        "a reader waited {blocked:?}, past the 5 s lock timeout"
-    );
-    assert_eq!(new_columns(&pool).await, 0);
-    assert_eq!(applied(&pool).await, Vec::<i64>::new());
-
-    holder.rollback().await.unwrap();
     achilles_db::migrate(&db).await.unwrap();
 
+    holder.rollback().await.unwrap();
     assert_migrated(&pool).await;
-    assert_eq!(superseded_now(&pool, file.versions[0]).await, Some(true));
-    assert_eq!(superseded_now(&pool, file.versions[1]).await, None);
     pool.close().await;
     db.pool().close().await;
     stage.finish().await;
+}
+
+/// Whether a session of this database waits for a lock on `table`; only `pid` when it is given.
+async fn waits_for(pool: &PgPool, table: &str, pid: Option<i32>) -> bool {
+    sqlx::query_scalar(
+        // Copies of one template share the table's oid, so the database must match too.
+        "SELECT EXISTS (SELECT 1 FROM pg_locks \
+         WHERE NOT granted AND relation = $1::text::regclass \
+         AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+         AND ($2::int IS NULL OR pid = $2))",
+    )
+    .bind(table)
+    .bind(pid)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// A request that has read the files holds them, the migration waits for them, and a recount that
+/// has read the versions asks for the files.
+#[tokio::test]
+async fn a_recount_that_read_the_versions_before_the_files_never_deadlocks_with_the_migration() {
+    let mut stage = Stage::new().await;
+    let (pool, db) = stage.copy().await;
+    let org = org(&pool).await;
+    file(&pool, org, 2, 1).await;
+    let mut reader = pool.begin().await.unwrap();
+    read(&mut reader, ASSETS).await.unwrap();
+    let mut recount = pool.begin().await.unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *recount)
+        .await
+        .unwrap();
+
+    let migration = spawn_migration(&db);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !waits_for(&pool, ASSETS, None).await {
+        assert!(!migration.is_finished(), "the migration did not wait");
+        assert!(Instant::now() < deadline, "the migration did not wait");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    read(&mut recount, VERSIONS).await.unwrap();
+    let asking = tokio::spawn(async move {
+        let answer = read(&mut recount, ASSETS).await;
+        (answer, recount)
+    });
+    // Queued behind the migration, or already answered because the migration gave way.
+    while !asking.is_finished() && !waits_for(&pool, ASSETS, Some(pid)).await {
+        assert!(
+            Instant::now() < deadline,
+            "the recount neither ran nor waited"
+        );
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    reader.rollback().await.unwrap();
+
+    let (answer, recount) = tokio::time::timeout(Duration::from_secs(20), asking)
+        .await
+        .expect("the recount gets the files table")
+        .unwrap();
+    answer.unwrap_or_else(|err| panic!("the recount failed: {err}"));
+    recount.commit().await.unwrap();
+    let outcome = tokio::time::timeout(Duration::from_secs(20), migration)
+        .await
+        .expect("the migration ends")
+        .unwrap();
+    match outcome {
+        Ok(_) => assert_migrated(&pool).await,
+        Err(err) => assert!(err.to_string().contains("lock timeout"), "{err}"),
+    }
+    pool.close().await;
+    db.pool().close().await;
+    stage.finish().await;
+}
+
+/// The server's own daily recount, one loop for each organization, while the migration runs.
+#[tokio::test]
+async fn the_storage_recount_beside_the_migration_never_deadlocks() {
+    let mut stage = Stage::new().await;
+    let pool = stage.pool(&stage.template).await;
+    let mut orgs = Vec::new();
+    for _ in 0..3 {
+        let org = org(&pool).await;
+        file(&pool, org, 2, 1).await;
+        file(&pool, org, 3, 0).await;
+        orgs.push(org);
+    }
+    pool.close().await;
+
+    for round in 0..20 {
+        let (pool, db) = stage.copy().await;
+        let stop = Arc::new(AtomicBool::new(false));
+        let passes = Arc::new(AtomicUsize::new(0));
+        let recounts: Vec<_> = orgs
+            .iter()
+            .map(|&org| {
+                let (pool, stop, passes) = (pool.clone(), stop.clone(), passes.clone());
+                tokio::spawn(async move {
+                    while !stop.load(Ordering::SeqCst) {
+                        reconcile_org(&pool, org).await.unwrap_or_else(|err| {
+                            panic!("round {round}: the recount failed: {err}")
+                        });
+                        passes.fetch_add(1, Ordering::SeqCst);
+                    }
+                })
+            })
+            .collect();
+        // A different number of passes first, so the migration arrives at another moment.
+        wait_for_passes(&passes, orgs.len() + round).await;
+
+        let outcome = tokio::time::timeout(Duration::from_secs(30), spawn_migration(&db))
+            .await
+            .unwrap_or_else(|_| panic!("round {round}: the migration did not end"))
+            .unwrap();
+
+        // Each loop also counts once on the schema the migration left.
+        let seen = passes.load(Ordering::SeqCst);
+        wait_for_passes(&passes, seen + 2 * orgs.len()).await;
+        stop.store(true, Ordering::SeqCst);
+        for recount in recounts {
+            recount.await.unwrap();
+        }
+        match outcome {
+            Ok(_) => assert_migrated(&pool).await,
+            Err(err) => assert!(
+                err.to_string().contains("lock timeout"),
+                "round {round}: {err}"
+            ),
+        }
+        pool.close().await;
+        db.pool().close().await;
+    }
+    stage.finish().await;
+}
+
+async fn wait_for_passes(passes: &AtomicUsize, count: usize) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while passes.load(Ordering::SeqCst) < count {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the recounts keep running");
 }
 
 /// The statements of a Trash in the order the server runs them, with the locks each takes.
