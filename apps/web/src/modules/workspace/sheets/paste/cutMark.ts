@@ -3,7 +3,7 @@
  * the ones that were cut.
  */
 import { canonical } from '../model/styles';
-import type { Area, SheetView } from '../model/types';
+import type { ActionResult, ActionReturn, Area, SheetView } from '../model/types';
 import type { Controller } from '../screen/controller';
 import type { AreaIds } from './lines';
 
@@ -13,6 +13,10 @@ export interface Cut {
   readonly marked: boolean;
   /** True once the cells were moved. */
   readonly spent: boolean;
+  /** True once a move of the cells stopped after it had written some of them: the cut is over. */
+  readonly halted: boolean;
+  /** Runs the write that moves the cells. What it writes itself is no change to the cut. */
+  move(write: () => ActionReturn): ActionReturn;
   /** Where the cells are now, or null when they are no longer what was cut. */
   intact(): Area | null;
   /** The area to outline, or null. */
@@ -68,6 +72,8 @@ export function holdCut(c: Controller, sheet: string, ids: AreaIds): Cut {
   };
   let marked = true;
   let spent = false;
+  let moving = false;
+  let halted = false;
   const offs: (() => void)[] = [];
   const end = () => {
     if (!marked) return;
@@ -76,9 +82,30 @@ export function holdCut(c: Controller, sheet: string, ids: AreaIds): Cut {
     for (const off of offs.splice(0)) off();
     c.emit();
   };
+  const move = (write: () => ActionReturn): ActionReturn => {
+    let wrote = false;
+    moving = true;
+    // Its own subscription: the mark may end while the move runs, and then nothing else listens.
+    const off = model.subscribe((_, origin) => void (wrote ||= origin === 'mine'));
+    const settle = (result: ActionResult) => {
+      off();
+      moving = false;
+      if (!('done' in result) && wrote) {
+        halted = true;
+        end();
+      }
+      return result;
+    };
+    const result = write();
+    if (!(result instanceof Promise)) return settle(result);
+    return result.then(settle, (error: unknown) => {
+      settle({ dropped: true });
+      throw error;
+    });
+  };
   offs.push(
     model.subscribe((_, origin) => {
-      if (origin === 'mine' && !intact()) end();
+      if (origin === 'mine' && !moving && !intact()) end();
     }),
     c.signal.subscribe(() => {
       const { edit } = c.editing;
@@ -93,6 +120,10 @@ export function holdCut(c: Controller, sheet: string, ids: AreaIds): Cut {
     get spent() {
       return spent;
     },
+    get halted() {
+      return halted;
+    },
+    move,
     intact,
     outline: () => (marked && c.sheetId === sheet ? area() : null),
     end,
