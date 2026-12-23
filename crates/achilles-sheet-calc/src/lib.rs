@@ -2,7 +2,11 @@
 //! workbook. No database and no yrs, so the live room neither compiles nor links the engine.
 
 mod a1;
+mod engine_text;
 mod evaluate;
+mod lex;
+mod model;
+mod read;
 mod stable;
 mod values;
 
