@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use crate::assets::grants::{AssetRole, GrantSubject};
 use crate::assets::sharing::{AssetGrant, GrantList, GrantSubjectType, GrantSubjectView};
+use crate::caller::WorkspaceCaller;
 use crate::error::WorkspaceError;
 use crate::lists::cursor::{CURSOR_VERSION, PageCursor, decode, encode, is_rfc3339};
 
@@ -92,6 +93,7 @@ pub(super) fn subject_of(subject_type: &str, id: Uuid) -> Result<GrantSubject, W
         "guest" => Ok(GrantSubject::Guest(id)),
         "group" => Ok(GrantSubject::Group(id)),
         "team" => Ok(GrantSubject::Team(id)),
+        "conversation" => Ok(GrantSubject::Conversation(id)),
         _ => Err(stored_value("subject type")),
     }
 }
@@ -137,7 +139,7 @@ fn invalid_cursor() -> WorkspaceError {
 /// rest. The caller has checked `canShare`.
 pub(super) async fn page(
     conn: &mut PgConnection,
-    org_id: Uuid,
+    reader: &WorkspaceCaller,
     asset_id: Uuid,
     limit: i64,
     cursor: Option<&str>,
@@ -152,6 +154,7 @@ pub(super) async fn page(
             Some(decoded)
         }
     };
+    let org_id = reader.org_id;
     // One row more than the page tells whether another page follows.
     let fetch = limit.saturating_add(1);
     let rows: Vec<StoredGrantRow> = match &after {
@@ -186,27 +189,57 @@ pub(super) async fn page(
         })?),
         _ => None,
     };
-    let data = describe(conn, org_id, rows).await?;
+    let data = describe(conn, reader, rows).await?;
     Ok(GrantList { data, next_cursor })
 }
 
 /// One grant as the API returns it, its subject named.
 pub(super) async fn describe_one(
     conn: &mut PgConnection,
-    org_id: Uuid,
+    reader: &WorkspaceCaller,
     grant: StoredGrant,
 ) -> Result<AssetGrant, WorkspaceError> {
-    let mut grants = describe(conn, org_id, vec![grant]).await?;
+    let mut grants = describe(conn, reader, vec![grant]).await?;
     grants.pop().ok_or_else(missing_row)
 }
 
-/// Turns stored rows into API grants. People are named in one query, a group in one query each.
-/// A subject that no longer resolves has no name, and a group has no email.
+/// The names of the chats among `rows` that `reader` is in. An editor of the asset who is not
+/// in a chat must not learn its name; a direct message has none.
+async fn chat_names(
+    conn: &mut PgConnection,
+    reader: &WorkspaceCaller,
+    rows: &[StoredGrant],
+) -> Result<Vec<(Uuid, Option<String>)>, WorkspaceError> {
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|grant| grant.subject_type == "conversation")
+        .map(|grant| grant.subject_id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let names = sqlx::query_as(
+        "SELECT c.id, c.name FROM conversations c \
+         JOIN conversation_members cm ON cm.conversation_id = c.id \
+         WHERE c.id = ANY($1) AND cm.org_id = $2 AND cm.user_id = $3",
+    )
+    .bind(&ids)
+    .bind(reader.org_id)
+    .bind(reader.user_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(names)
+}
+
+/// Turns stored rows into API grants. People and chats are named in one query each, a group in
+/// one query each. A subject that no longer resolves has no name, and only a person has an email.
 async fn describe(
     conn: &mut PgConnection,
-    org_id: Uuid,
+    reader: &WorkspaceCaller,
     rows: Vec<StoredGrant>,
 ) -> Result<Vec<AssetGrant>, WorkspaceError> {
+    let org_id = reader.org_id;
+    let chats = chat_names(conn, reader, &rows).await?;
     let people_ids: Vec<Uuid> = rows
         .iter()
         .filter(|grant| grant.subject_type == "user" || grant.subject_type == "guest")
@@ -239,6 +272,15 @@ async fn describe(
                 display_name: group_summary(conn, org_id, row.subject_id)
                     .await?
                     .map(|group| group.name),
+                email: None,
+            },
+            "conversation" => GrantSubjectView {
+                subject_type: GrantSubjectType::Conversation,
+                id: row.subject_id,
+                display_name: chats
+                    .iter()
+                    .find(|(id, _)| *id == row.subject_id)
+                    .and_then(|(_, name)| name.clone()),
                 email: None,
             },
             _ => return Err(stored_value("subject type")),

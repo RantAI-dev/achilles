@@ -13,6 +13,10 @@
 //! - Team member remove: the `teams` row `FOR UPDATE` (`lock_team_lead`).
 //! - Group member remove: the `user_groups` row `FOR UPDATE` (`lock_group`), for each group a
 //!   grant on this asset names.
+//! - Chat leave, removal or dissolve: they delete the `conversation_members` row, so the gate
+//!   takes the caller's own row `FOR KEY SHARE` for each chat a grant on this asset names.
+//!   Marking read updates no key column and does not wait. Those paths hold the chat counter and
+//!   the roster, and never wait on a Workspace row.
 //! - Person deactivated or demoted: the caller's `org_members` row `FOR NO KEY UPDATE`
 //!   (`find_membership_for_update`). The gate's `FOR SHARE` conflicts with it, and the role and
 //!   state read under that lock replace the session's copy: gone or not active is refused, a
@@ -33,7 +37,8 @@
 //! A deleted direct grant needs no lock here: its writer locks the asset row first
 //! (`lock_live_asset`), so it already serializes with the caller holding that lock.
 //!
-//! Order after the asset (and link): org_members, team, space, groups. Each removal path holds
+//! Order after the asset (and link): org_members, team, space, groups, chat roster rows by
+//! `conversation_id`, the order the deactivation hand-over takes its rosters in. Each removal path holds
 //! only its own row before writing tuples, and tuples are never locked by this gate, so a
 //! change waiting here never waits on a removal that is itself waiting on the change.
 
@@ -127,7 +132,31 @@ pub(crate) async fn lock_access_inputs(
         .fetch_all(&mut *conn)
         .await?;
     }
+    lock_caller_roster_rows(conn, org_id, caller_user_id, asset.id).await?;
     Ok(fresh_role)
+}
+
+/// Locks the caller's roster row in every chat granted on the asset, so a leave waits for the
+/// write that was judged by it. One statement, ordered: two writers lock in one order.
+async fn lock_caller_roster_rows(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    caller_user_id: Uuid,
+    asset_id: Uuid,
+) -> Result<(), WorkspaceError> {
+    sqlx::query(
+        "SELECT conversation_id FROM conversation_members \
+         WHERE org_id = $1 AND user_id = $2 AND conversation_id IN ( \
+             SELECT subject_id FROM workspace_asset_grants \
+             WHERE org_id = $1 AND asset_id = $3 AND subject_type = 'conversation') \
+         ORDER BY conversation_id ASC FOR KEY SHARE",
+    )
+    .bind(org_id)
+    .bind(caller_user_id)
+    .bind(asset_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// Locks the caller's membership row `FOR SHARE` and reads its role and state under the lock.

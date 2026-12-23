@@ -9,15 +9,15 @@ use crate::caller::WorkspaceContext;
 use crate::error::WorkspaceError;
 
 /// The principals a grant may name for the caller, each as `(subject_type, subject_id)`:
-/// the caller (`user`, or `guest`), then every group the caller is a member of (W4-2b).
+/// the caller (`user`, or `guest`), then every group and chat the caller is a member of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Principals {
     pub items: Vec<GrantSubject>,
 }
 
-/// Builds the caller's principals for `ctx`, listing group memberships on `conn`. Group
-/// membership comes from perm, so the answer matches `check`. A guest gets no group
-/// principal: a group grant never reaches a guest.
+/// Builds the caller's principals for `ctx`, listing memberships on `conn`. Membership
+/// comes from perm, so the answer matches `check`. A guest gets no group or chat principal:
+/// neither grant ever reaches a guest.
 pub async fn principals(
     conn: &mut PgConnection,
     ctx: &WorkspaceContext<'_>,
@@ -29,16 +29,30 @@ pub async fn principals(
         });
     }
     let mut items = vec![GrantSubject::User(caller.user_id)];
+    let org = caller.org()?;
+    let subject = caller.subject()?;
+    let member = Relation::new("member")?;
     let groups = ctx
         .perm
         .list_objects_shallow_on(
-            conn,
-            caller.org()?,
-            &caller.subject()?,
-            &Relation::new("member")?,
+            &mut *conn,
+            org,
+            &subject,
+            &member,
             &ObjectType::new("group")?,
         )
         .await?;
     items.extend(groups.into_iter().map(GrantSubject::Group));
+    let chats = ctx
+        .perm
+        .list_objects_shallow_on(
+            conn,
+            org,
+            &subject,
+            &member,
+            &ObjectType::new("conversation")?,
+        )
+        .await?;
+    items.extend(chats.into_iter().map(GrantSubject::Conversation));
     Ok(Principals { items })
 }
