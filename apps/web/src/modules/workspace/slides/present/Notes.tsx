@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { Button } from '../../../../components/ui/button';
 import type { Paragraph, Run, RunStyle } from '../deck';
 import { Paragraphs } from '../stage/TextBody';
+import { keepFocus } from './keys';
 
 /** In 1/100 of a point, as a deck holds sizes. */
 const SIZES = [1050, 1350, 1800, 2400, 3000];
@@ -30,7 +31,7 @@ export function Notes({ paragraphs, number, size, onSize, onPage, children }: Pr
   const at = SIZES.indexOf(size);
   return (
     <section aria-label="Notes" className="flex min-h-0 flex-1 flex-col gap-1">
-      <div className="flex items-center gap-1">
+      <div onPointerDown={keepFocus} className="flex items-center gap-1">
         <Button variant="outline" size="iconSm" aria-label="Smaller notes" title="Smaller notes" disabled={at <= 0} onClick={() => onSize(SIZES[at - 1])}>
           <Minus className="size-4" />
         </Button>

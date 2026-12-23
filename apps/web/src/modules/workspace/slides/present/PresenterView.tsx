@@ -5,6 +5,7 @@ import { Button } from '../../../../components/ui/button';
 import { formatElapsedClock } from '../../../meetings/RecordingIndicator';
 import type { Page } from '../deck';
 import type { ImageUrl } from '../stage/pictures';
+import { keepFocus } from './keys';
 import { SlideView } from './SlideView';
 import type { Timer } from './useTimer';
 import { useWindowSize } from './useWindowSize';
@@ -50,7 +51,7 @@ export function PresenterView({ win, page, next, blank, number, total, timer, no
 
   return (
     <div className="flex h-screen flex-col gap-3 overflow-hidden bg-background p-3 text-sm text-foreground">
-      <header className="flex items-center justify-between gap-3">
+      <header onPointerDown={keepFocus} className="flex items-center justify-between gap-3">
         <span data-clock className="tabular-nums">
           {new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
         </span>
@@ -84,7 +85,7 @@ export function PresenterView({ win, page, next, blank, number, total, timer, no
         </div>
       </div>
 
-      <footer className="flex justify-center gap-2">
+      <footer onPointerDown={keepFocus} className="flex justify-center gap-2">
         <Button variant="secondary" onClick={onBack}>
           <ChevronLeft className="size-4" /> Previous slide
         </Button>
