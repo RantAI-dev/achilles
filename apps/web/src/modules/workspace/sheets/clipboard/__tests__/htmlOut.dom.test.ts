@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from 'bun:test';
 import { toHtml } from '../htmlOut';
+import { MAX_COLS, MAX_ROWS, MAX_TEXT } from '../limits';
 import type { ClipCell, ClipTable } from '../types';
 import { attachDom, detachDom } from '../../../../../test/dom';
 
@@ -63,6 +64,13 @@ describe('toHtml', () => {
     expect(word.hasAttribute('x:str')).toBe(true);
     expect(word.getAttribute('data-sheets-value')).toBe('{"1":2,"2":"007"}');
     expect(none.getAttributeNames()).toEqual([]);
+  });
+
+  it('writes nothing where the HTML would be longer than is read', () => {
+    const long = { text: 'x'.repeat(MAX_TEXT) };
+    const cells = Array.from({ length: 600 }, (_, i): [string, ClipCell] => [`1:${i + 1}`, long]);
+    expect(toHtml(table(cells, { cols: 600 })).length).toBe(0);
+    expect(toHtml(table([], { rows: MAX_ROWS, cols: MAX_COLS })).length).toBe(0);
   });
 
   it('writes merges as spans and leaves the covered cells out', () => {

@@ -1,4 +1,5 @@
 import { toLf } from './cellText';
+import { MAX_INPUT } from './limits';
 import { styleToCss } from './styleCss';
 import type { ClipCell, ClipTable } from './types';
 
@@ -50,27 +51,43 @@ function spans({ merges, rows, cols }: ClipTable) {
   return { covered, anchors };
 }
 
+/** What a cell and a row take at least. */
+const EMPTY_CELL = '<td></td>'.length;
+const EMPTY_ROW = '<tr></tr>'.length;
+
+/**
+ * Writes every row and column of the table, so the caller cuts a copy of whole rows or columns to the
+ * cells in use. Empty where the HTML would be longer than `readHtml` reads.
+ */
 export function toHtml(table: ClipTable): string {
   const { rows, cols, cells, colSizes } = table;
   const { covered, anchors } = spans(table);
-  const out = ['<html xmlns:x="urn:schemas-microsoft-com:office:excel"><body><table style="border-collapse:collapse">'];
+  if ((rows * cols - covered.size) * EMPTY_CELL + rows * EMPTY_ROW > MAX_INPUT) return '';
+  const out: string[] = [];
+  let length = 0;
+  const push = (part: string) => {
+    out.push(part);
+    length += part.length;
+  };
+  push('<html xmlns:x="urn:schemas-microsoft-com:office:excel"><body><table style="border-collapse:collapse">');
   if (colSizes?.some((size) => size !== undefined)) {
-    out.push('<colgroup>');
+    push('<colgroup>');
     for (let col = 0; col < cols; col += 1) {
       const size = colSizes[col];
-      out.push(Number.isFinite(size) ? `<col width="${size}" style="width:${size}px">` : '<col>');
+      push(Number.isFinite(size) ? `<col width="${size}" style="width:${size}px">` : '<col>');
     }
-    out.push('</colgroup>');
+    push('</colgroup>');
   }
-  out.push('<tbody>');
+  push('<tbody>');
   for (let row = 1; row <= rows; row += 1) {
-    out.push('<tr>');
+    push('<tr>');
     for (let col = 1; col <= cols; col += 1) {
       const key = `${row}:${col}`;
-      if (!covered.has(key)) out.push(cellHtml(cells.get(key), anchors.get(key) ?? ''));
+      if (!covered.has(key)) push(cellHtml(cells.get(key), anchors.get(key) ?? ''));
+      if (length > MAX_INPUT) return '';
     }
-    out.push('</tr>');
+    push('</tr>');
   }
-  out.push('</tbody></table></body></html>');
-  return out.join('');
+  push('</tbody></table></body></html>');
+  return length > MAX_INPUT ? '' : out.join('');
 }

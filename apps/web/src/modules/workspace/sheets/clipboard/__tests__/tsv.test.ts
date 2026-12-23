@@ -24,6 +24,12 @@ describe('toTsv', () => {
     expect(toTsv(table([['a\tb', 'c\nd', '"e"']]))).toBe('"a\tb"\t"c\nd"\t"""e"""');
   });
 
+  it('writes nothing where the text would be longer than is read', () => {
+    const long = 'x'.repeat(MAX_TEXT);
+    expect(toTsv(table([Array.from({ length: 600 }, () => long)])).length).toBe(0);
+    expect(toTsv({ rows: MAX_ROWS, cols: MAX_COLS, cells: new Map(), merges: [] }).length).toBe(0);
+  });
+
   it('writes a line break inside a cell as LF', () => {
     expect(toTsv(table([['a\r\nb\rc']]))).toBe('"a\nb\nc"');
   });
