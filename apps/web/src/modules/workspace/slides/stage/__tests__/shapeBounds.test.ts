@@ -40,7 +40,7 @@ function reach(d: string): Point[] {
   return points;
 }
 
-const SIZES: Point[] = [[0, 0], [0, 100], [100, 0], [1, 1], [3, 5000], [5000, 3], [5376, 5376]];
+const SIZES: Point[] = [[0, 0], [0, 100], [100, 0], [1, 1], [3, 5000], [5000, 3], [5376, 5376], [51_206_400, 51_206_400]];
 const ADJUSTS = [null, [0, 0, 0], [-1e9, -1e9, -1e9], [1e9, 1e9, 1e9], [1e9, -1e9, 1e9], [-1e9, 1e9, -1e9], [NaN, Infinity]];
 
 describe('every shape at the edges of its range', () => {
