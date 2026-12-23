@@ -361,6 +361,25 @@ describe('updates as they may arrive', () => {
     expect(a.lost).toEqual([]);
   });
 
+  test('a write made while one is applied does not hide what it deleted', async () => {
+    const [a, b] = await two(p('hello'), p('end'));
+    typeAfter(a, 'hello', ' world');
+    sync(a, b);
+    select(b, after(b, 'hello'), after(b, 'hello world'));
+    b.editor.commands.deleteSelection();
+    // As when the editor has to correct what arrived, which it writes back at once.
+    const fragment = a.doc.getXmlFragment('default');
+    const correct = () => {
+      fragment.unobserveDeep(correct);
+      a.doc.transact(() => fragment.push([new Y.XmlElement('paragraph')]));
+    };
+    fragment.observeDeep(correct);
+    sync(a, b);
+    pass(a, 5000);
+    expect(a.editor.getText()).not.toContain('world');
+    expect(a.lost).toEqual([]);
+  });
+
   test('one that cannot be read leaves the editor working', async () => {
     const [a] = await two(p('hello'), p('end'));
     expect(applyServerBytes(a.doc, [new Uint8Array([255, 255, 255, 255, 255])])).toBe(false);
