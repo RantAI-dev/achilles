@@ -26,4 +26,16 @@ describe('the mark of a cut', () => {
     await act(async () => void actions.setCells(sheet, [[2, 1, 'new']]));
     expect(editor.clipboard.marked!() === null).toBe(true);
   });
+
+  test('ends when another person changes or merges the cut cells, and not for a row above them', async () => {
+    for (const change of ['cell', 'merge'] as const) {
+      const editor = await headless((model, sheet) => model.actions.setCells(sheet, [[1, 1, 'one'], [2, 1, 'two']]));
+      const { grace, sheet } = editor;
+      editor.take('cut', at(1, 1, 2, 1));
+      await act(async () => void grace.actions.insertRows(sheet, 1, 1));
+      expect(editor.clipboard.marked!()).toEqual(at(2, 1, 3, 1));
+      await act(async () => void (change === 'cell' ? grace.actions.setCells(sheet, [[3, 1, 'new']]) : grace.actions.merge(sheet, at(2, 1, 3, 1))));
+      expect(editor.clipboard.marked!() === null).toBe(true);
+    }
+  });
 });

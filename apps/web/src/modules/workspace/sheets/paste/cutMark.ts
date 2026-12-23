@@ -105,7 +105,7 @@ export function holdCut(c: Controller, sheet: string, ids: AreaIds): Cut {
     const [row, col] = key.split(':');
     return rows.has(row) && cols.has(col);
   };
-  /** Ends the mark when changes made here leave something other than what was cut. */
+  /** Ends the mark when changes, also of others, leave something other than what was cut. */
   const follow = (changes: RawChange[]) => {
     const here = changes.filter((change) => change.kind === 'book' || change.sheet === sheet);
     if (here.some((change) => 'set' in change && change.set.some(([key]) => held(key)))) {
@@ -139,8 +139,8 @@ export function holdCut(c: Controller, sheet: string, ids: AreaIds): Cut {
     });
   };
   offs.push(
-    model.subscribe((changes, origin) => {
-      if (origin === 'mine' && !moving) follow(changes);
+    model.subscribe((changes) => {
+      if (!moving) follow(changes);
     }),
     c.signal.subscribe(() => {
       const { edit } = c.editing;
