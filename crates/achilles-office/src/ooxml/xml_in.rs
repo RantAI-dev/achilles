@@ -17,11 +17,22 @@ pub mod namespace {
         "http://schemas.openxmlformats.org/markup-compatibility/2006";
     pub const PACKAGE_RELATIONSHIPS: &str =
         "http://schemas.openxmlformats.org/package/2006/relationships";
+    pub const PRESENTATION: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
     pub const RELATIONSHIPS: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
-    const STRICT: [(&str, &str); 2] = [
+    pub const WORDPROCESSING: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+    const STRICT: [(&str, &str); 4] = [
         ("http://purl.oclc.org/ooxml/drawingml/main", DRAWING),
+        (
+            "http://purl.oclc.org/ooxml/presentationml/main",
+            PRESENTATION,
+        ),
+        (
+            "http://purl.oclc.org/ooxml/wordprocessingml/main",
+            WORDPROCESSING,
+        ),
         (
             "http://purl.oclc.org/ooxml/officeDocument/relationships",
             RELATIONSHIPS,
