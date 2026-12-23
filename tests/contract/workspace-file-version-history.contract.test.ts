@@ -296,7 +296,10 @@ describeContract("drive.versions", (target) => {
 
   test("list: every field, newest first, with the author and 30 days from the moment a version was superseded", async () => {
     const { org, asset, first } = await ownedFile(editSpace);
+    // More than the tolerance below apart, so a version's own upload time cannot pass for the moment it was superseded.
+    await Bun.sleep(1_100);
     const second = (await uploadVersion(target(), org.member, asset.id, PLAN_V2)).version;
+    await Bun.sleep(1_100);
     const third = (await uploadVersion(target(), org.owner, asset.id, PLAN_V3)).version;
 
     const page = await pageOf(org.member, asset.id);
@@ -366,7 +369,7 @@ describeContract("drive.versions", (target) => {
       const rest = await pageOf(org.owner, asset.id, `?cursor=${encodeURIComponent(page.nextCursor as string)}`);
       expect([numbersOf(rest), rest.nextCursor]).toEqual([[1], null]);
     }
-  });
+  }, 60_000);
 
   test("list: a bad limit is 400 on /limit; a broken cursor or one of another file is 400 on /cursor", async () => {
     const { org, asset } = await twoVersions();
@@ -407,6 +410,7 @@ describeContract("drive.versions", (target) => {
     const storage = await storageOf();
     const counted = (await stateOf(target(), org.orgId, attached.id)).storage;
 
+    await Bun.sleep(5);
     const { asset, version } = await restored(org.member, attached.id, first, second);
 
     expect(version).toEqual({
@@ -518,11 +522,7 @@ describeContract("drive.versions", (target) => {
     const renamed = { ...PLAN_V1, filename: "plan-final.txt" };
     const third = (await uploadVersion(target(), org.owner, asset.id, renamed)).version.id;
 
-    for (const [versionId, file] of [
-      [first, PLAN_V1],
-      [second, PLAN_V2],
-      [third, renamed],
-    ] as const) {
+    for (const [versionId, file] of [[first, PLAN_V1], [second, PLAN_V2], [third, renamed]] as const) {
       const downloaded = await versionDownload(org.member, asset.id, versionId);
       expect([downloaded.filename, downloaded.contentType, downloaded.sizeBytes]).toEqual([file.filename, file.contentType, file.bytes.length]);
       expect(downloaded.bytes).toEqual(file.bytes);
@@ -550,10 +550,7 @@ describeContract("drive.versions", (target) => {
       expect([file.filename, file.contentType, file.disposition]).toEqual(["site-plan.jpg", "image/jpeg", disposition]);
       expect(file.bytes).toEqual(jpegBytes(800, 600));
     }
-    for (const [query, disposition] of [
-      ["?variant=thumbnail", "attachment"],
-      ["?variant=thumbnail&disposition=inline", "inline"],
-    ] as const) {
+    for (const [query, disposition] of [["?variant=thumbnail", "attachment"], ["?variant=thumbnail&disposition=inline", "inline"]] as const) {
       const thumbnail = await versionDownload(org.owner, attached.id, first, query);
       expect([thumbnail.filename, thumbnail.contentType, thumbnail.disposition]).toEqual(["thumbnail.webp", "image/webp", disposition]);
       expect([thumbnail.sizeBytes, thumbnail.bytes]).toEqual([thumbOne.length, thumbOne]);
