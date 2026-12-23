@@ -1,11 +1,11 @@
 // Sorting: each row of an area gets what another row of it had. The order is given; no value is
 // read for it here.
 //
-// The rows that change places are written cycle by cycle, from the first: each place gets what the
-// next one holds then, the last one what the first held. So at any pause only the first row of one
-// cycle is in memory alone. When another person changes a row after its content was taken, the place
-// that got it is written again, in the transaction that writes over the row. When they delete a row,
-// the cycle goes on without it.
+// A sort may stop between any two of its transactions, so none of them leaves a row that is in memory
+// only. The rows of a cycle change places two at a time: the place gets what the next row holds, and
+// that row, in the same transaction, what the place held. What the first row held so travels down the
+// cycle and is read again where it stands, with what others changed in it meanwhile. A row too wide
+// for one transaction is exchanged in parts that follow each other, so one pair at most is cut through.
 import { overlaps } from '../mergeBoxes';
 import type { Step } from '../plan';
 import { full } from '../room';
@@ -18,9 +18,10 @@ import { validArea } from './format';
 import { arrayAreas, inside } from './move';
 import { type Context, type Planned, type Prepared, refused } from './plan';
 
-/** A transaction takes all columns of one unit of a row, so a wider row goes in several. */
+/** A transaction takes all columns of one unit of two rows, so a wider row goes in several. */
 const UNIT_COLS = 40;
-const UNIT_BYTES = 40_000;
+/** Of one row: half of what a transaction takes, less what keys and quotes add. */
+const UNIT_BYTES = 70_000;
 
 /** What a place holds: its content, and the id of the style it shows. */
 interface Held {
@@ -28,11 +29,33 @@ interface Held {
   style: string | undefined;
 }
 
-/** What a place holds after its write. */
-interface Sent {
+/** The entries a place has of its own. */
+interface Own {
   value: StoredCell | null;
   style: string | null;
 }
+
+/** A travelling formula that could not stand in `place` as a copy: it is there as it was in `home`. */
+interface Unshifted {
+  place: string;
+  written: StoredCell;
+  base: StoredCell;
+  home: string;
+}
+
+/** A cycle as it is being exchanged: `at` is where the content of its first row is by now. */
+interface Cycle {
+  readonly rows: readonly string[];
+  at: string;
+  readonly unshifted: Map<string, Unshifted>;
+  /** Rows found deleted stay out, so that all parts of a row agree. */
+  readonly gone: Set<string>;
+}
+
+type Read = (list: 'cells' | 'cellStyles', key: string) => unknown;
+
+/** How often a content reads `#REF!`. */
+const lost = (value: StoredCell): number => String(typeof value === 'object' ? value.f : value).split('#REF!').length;
 
 type Writes = [list: EntryKind, key: string, value: unknown][];
 
@@ -42,6 +65,8 @@ const sameContent = (a: StoredCell | null | undefined, b: StoredCell | null | un
 /** Reads places of one sheet and says what a row's content becomes in another row. */
 class Places {
   readonly plain: string;
+  /** Reads an entry as it will be once what is pending is written. */
+  now: Read = (list, key) => this.sheet[list].values.get(key);
 
   constructor(
     private readonly context: Context,
@@ -58,37 +83,45 @@ class Places {
     return id === undefined ? undefined : this.context.book.raw.styles.get(id);
   }
 
-  private lineStyle(row: string, col: string): string | undefined {
+  lineStyle(row: string, col: string): string | undefined {
     const { rowProps, colProps } = this.sheet;
     return [rowProps.values.get(row)?.style, colProps.values.get(col)?.style].find((id) => this.known(id));
   }
 
   read(row: string, col: string): Held {
-    const own = this.sheet.cellStyles.values.get(`${row}:${col}`);
-    return { value: this.sheet.cells.values.get(`${row}:${col}`), style: this.known(own) ? own : this.lineStyle(row, col) };
+    const { value, style } = this.own(row, col);
+    return { value: value ?? undefined, style: style !== null && this.known(style) ? style : this.lineStyle(row, col) };
   }
 
-  /** The content of `from` in the row `to`: a formula as a copy there would read. */
+  /** The content as it stands, in the row `to`: an array goes on ending in its own row. */
+  unshifted(value: StoredCell, to: string): StoredCell {
+    return typeof value === 'object' ? { f: value.f, to: `${to}:${value.to.slice(value.to.indexOf(':') + 1)}` } : value;
+  }
+
+  /** What the row `to` gets for the content of `from`: a formula as a copy there would read, if it can. */
   moved(value: StoredCell | undefined, from: string, to: string, col: string): StoredCell | null {
-    if (value === undefined) return null;
+    return value === undefined ? null : (this.copied(value, from, to, col) ?? this.unshifted(value, to));
+  }
+
+  copied(value: StoredCell, from: string, to: string, col: string): StoredCell | null {
     const sheet = this.sheet;
     const colNumber = sheet.cols.numberOf(col) as number;
     const at = (row: string) => ({ sheet: this.sheetId, row: sheet.rows.numberOf(row) ?? 0, col: colNumber });
     const source = at(from);
     const target = at(to);
     // A row that went meanwhile has no place to shift from.
-    if (!source.row || !target.row) return value;
+    if (!source.row || !target.row) return null;
     const { book, views } = this.context;
     const grids: Grids = { raw: book.raw, view: (id) => views.find(id) as SheetView };
     const shift = (formula: string) => shiftFormula(formula, source, target, grids);
     if (typeof value === 'object') {
       // An array formula of a sort lies within its row, and so goes with it.
       const next = { f: shift(value.f), to: `${to}:${value.to.slice(value.to.indexOf(':') + 1)}` };
-      return cellRefusal(next) ? value : next;
+      return cellRefusal(next) ? null : next;
     }
     if (typeof value !== 'string' || !value.startsWith('=')) return value;
     const next = shift(value);
-    return cellRefusal(next) ? value : next;
+    return cellRefusal(next) ? null : next;
   }
 
   /** The own style that makes the place show `style`: none where its lines give it. */
@@ -99,9 +132,9 @@ class Places {
     return this.context.book.raw.styles.has(this.plain) ? this.plain : null;
   }
 
-  present(row: string, col: string): Sent {
+  own(row: string, col: string): Own {
     const key = `${row}:${col}`;
-    return { value: this.sheet.cells.values.get(key) ?? null, style: this.sheet.cellStyles.values.get(key) ?? null };
+    return { value: (this.now('cells', key) as StoredCell | undefined) ?? null, style: (this.now('cellStyles', key) as string | undefined) ?? null };
   }
 
   lives(row: string): boolean {
@@ -113,93 +146,68 @@ class Places {
   }
 }
 
-/** The steps of one cycle, over the columns of one unit: `rows[i]` gets what `rows[i + 1]` holds. */
-function cycleSteps(places: Places, sheetId: string, rows: readonly string[], cols: readonly string[], gone: Set<string>): Step[] {
-  /** What the first row held before it was written over, and what that is in the last place. */
-  let first: { held: Map<string, Held>; moved: Map<string, StoredCell | null> } | undefined;
-  /** The place written last, what it was given, from the first row or not, and what it holds since. */
-  let last: { row: string; fromFirst: boolean; given: Map<string, Held>; sent: Map<string, Sent> } | undefined;
-  /** The place the first row is for, unless rows are deleted meanwhile. */
-  const end = rows[rows.length - 1];
-  const lives = (row: string) => !gone.has(row) && places.lives(row);
-
-  /** Writes the content and the style that are wanted and not there, and says what is there then. */
-  const put = (writes: Writes, row: string, col: string, want: Partial<Sent>): Sent => {
-    const now = places.present(row, col);
-    const key = `${row}:${col}`;
-    if (want.value !== undefined && !sameContent(want.value, now.value)) writes.push(['cells', key, want.value]);
-    if (want.style !== undefined && want.style !== now.style) writes.push(['cellStyles', key, want.style]);
-    return { ...now, ...want };
-  };
-  const read = (row: string, live: readonly string[]) => new Map(live.map((col) => [col, places.read(row, col)]));
-  /** The held content of the first row, as it reads in `row`. */
-  const fromFirst = (col: string, row: string): StoredCell | null => {
-    const moved = first?.moved.get(col) ?? null;
-    return row === end ? moved : places.moved(moved ?? undefined, end, row, col);
-  };
-
-  /** The place written last gets what `from` holds in place of what it was given. */
-  const again = (writes: Writes, live: readonly string[], from: string | null, holds: Map<string, Held>) => {
-    const before = last as NonNullable<typeof last>;
-    for (const col of live) {
-      const given = before.given.get(col);
-      const found = holds.get(col);
-      const sent = before.sent.get(col);
-      if (!given || !found || !sent) continue;
-      const now = places.present(before.row, col);
-      const want: Partial<Sent> = {};
-      // What they wrote into that place since is newer than what it was given, and stays.
-      if (!sameContent(found.value, given.value) && sameContent(now.value, sent.value)) {
-        want.value = from === null ? fromFirst(col, before.row) : places.moved(found.value, from, before.row, col);
-      }
-      if (found.style !== given.style && now.style === sent.style) want.style = places.ownStyle(found.style, before.row, col);
-      put(writes, before.row, col, want);
-    }
-  };
-
-  const units: Step[] = rows.map((row, i) => ({
+/**
+ * One exchange over the columns of one unit: the place `cycle.at` gets what the row `i` of the cycle
+ * holds, and that row what travels. After the `final` unit of a row the travelling content is there.
+ */
+function exchange(places: Places, sheetId: string, cycle: Cycle, i: number, cols: readonly string[], final: boolean): Step {
+  const lives = (row: string) => !cycle.gone.has(row) && places.lives(row);
+  return {
     kind: 'together',
     sheet: sheetId,
     size: cols.length,
-    ask() {
+    ask(now) {
+      places.now = now;
+      const from = cycle.at;
+      const to = cycle.rows[i];
+      const [hasFrom, hasTo] = [lives(from), lives(to)];
       const writes: Writes = [];
-      if (!lives(row)) return { writes, taken: () => void gone.add(row) };
-      const live = places.liveCols(cols);
-      const mine = read(row, live);
-      if (last) again(writes, live, row, mine);
-      const keep = first ?? { held: mine, moved: new Map(live.map((col) => [col, places.moved(mine.get(col)?.value, row, end, col)])) };
-      const next = rows.slice(i + 1).find(lives);
-      // With no other row left, this one keeps what it has.
-      const source = next !== undefined ? read(next, live) : first?.held;
-      const sent = new Map<string, Sent>();
-      for (const col of live) {
-        const found = source?.get(col);
-        if (!found) continue;
-        const value = next === undefined ? fromFirst(col, row) : places.moved(found.value, next, row, col);
-        sent.set(col, put(writes, row, col, { value, style: places.ownStyle(found.style, row, col) }));
+      const unshifted: [col: string, held: Unshifted | null][] = [];
+      /** Writes the content and the style that are not there yet. */
+      const put = (row: string, col: string, value: StoredCell | null, style: string | null) => {
+        const own = places.own(row, col);
+        if (!sameContent(value, own.value)) writes.push(['cells', `${row}:${col}`, value]);
+        if (style !== own.style) writes.push(['cellStyles', `${row}:${col}`, style]);
+      };
+      // With no row left after this one, the travelling content ends here.
+      const last = !cycle.rows.slice(i + 1).some(lives);
+      for (const col of hasFrom && hasTo ? places.liveCols(cols) : []) {
+        const travels = places.read(from, col);
+        const found = places.read(to, col);
+        put(from, col, places.moved(found.value, to, from, col), places.ownStyle(found.style, from, col));
+
+        // A travelling formula is copied from the row it was last whole in, not from copy to copy.
+        const held = cycle.unshifted.get(col);
+        const whole = held?.place === from && sameContent(held.written, travels.value) ? held : undefined;
+        const base = whole?.base ?? travels.value;
+        const home = whole?.home ?? from;
+        let value: StoredCell | null = null;
+        let kept: Unshifted | null = null;
+        if (base !== undefined) {
+          const copy = places.copied(base, home, to, col);
+          if (copy !== null && (last || lost(copy) <= lost(base))) value = copy;
+          else {
+            value = places.unshifted(base, to);
+            kept = { place: to, written: value, base, home };
+          }
+        }
+        if (whole || kept) unshifted.push([col, kept]);
+        put(to, col, value, places.ownStyle(travels.style, to, col));
       }
       return {
         writes,
         taken() {
-          first = keep;
-          if (source) last = { row, fromFirst: next === undefined, given: source, sent };
+          if (!hasFrom) cycle.gone.add(from);
+          if (!hasTo) cycle.gone.add(to);
+          for (const [col, held] of unshifted) {
+            if (held) cycle.unshifted.set(col, held);
+            else cycle.unshifted.delete(col);
+          }
+          if (final && hasTo) cycle.at = to;
         },
       };
     },
-  }));
-
-  // When the rows after the place written last were deleted, it still waits for the first row.
-  const close: Step = {
-    kind: 'together',
-    sheet: sheetId,
-    size: 0,
-    ask() {
-      const writes: Writes = [];
-      if (first && last && !last.fromFirst) again(writes, places.liveCols(cols), null, first.held);
-      return { writes, taken: () => {} };
-    },
   };
-  return [...units, close];
 }
 
 /** The cycles of the order, each as the rows in the order they are written. */
@@ -281,8 +289,10 @@ function plan(context: Context, sheetId: string, rowIds: readonly string[], colI
   const most = { cells: 0, cellStyles: 0 };
   let plain = false;
   for (const cycle of cyclesOf(rows, sorted)) {
-    const gone = new Set<string>();
     const used = colsOf(context, sheet, cycle, cols);
+    /** By column: a place shows no style at all, and a place has a line that would give it one. */
+    const bare = new Set<string>();
+    const lined = new Set<string>();
     for (let i = 0; i < cycle.length; i += 1) {
       const row = cycle[i];
       const next = cycle[(i + 1) % cycle.length];
@@ -292,15 +302,21 @@ function plan(context: Context, sheetId: string, rowIds: readonly string[], colI
         const reason = value === null ? null : cellRefusal(value);
         if (reason) return refused(reason);
         const style = places.ownStyle(found.style, row, col);
-        // The plain style is not in the table yet, and the line would show through without it.
-        plain ||= found.style === undefined && places.read(row, col).style !== undefined;
+        if (found.style === undefined) bare.add(col);
+        if (places.lineStyle(row, col) !== undefined) lined.add(col);
         for (const [list, now] of [['cells', value], ['cellStyles', style]] as const) {
           added[list] += (now === null ? 0 : 1) - sheet[list].count(`${row}:${col}`);
           most[list] = Math.max(most[list], added[list]);
         }
       }
     }
-    for (const part of units(sheet, cycle, used)) steps.push(...cycleSteps(places, sheetId, cycle, part, gone));
+    // The plain style is not in the table yet, and a line would show through without it, also on the way.
+    plain ||= [...bare].some((col) => lined.has(col));
+    const state: Cycle = { rows: cycle, at: cycle[0], unshifted: new Map(), gone: new Set() };
+    const parts = units(sheet, cycle, used);
+    for (let i = 1; i < cycle.length; i += 1) {
+      steps.push(...parts.map((part, at) => exchange(places, sheetId, state, i, part, at === parts.length - 1)));
+    }
   }
   if (steps.length === 0) return { steps };
 

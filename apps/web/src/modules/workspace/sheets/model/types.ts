@@ -208,9 +208,13 @@ export interface SheetActions {
    * copy to its new row would be; references to the area stay where they are. Sizes and hidden rows
    * stay. A merge in the area, or an array formula over more than one row of it, refuses the sort.
    *
-   * It is one step to undo, and a large one is written in parts. It goes by the ids of the rows and
-   * columns: what another person inserts meanwhile stays where it is, a row they delete is left out,
-   * and an edit of theirs goes with its row, unless the row was written there before the edit.
+   * It is one step to undo, and a large one is written in parts. After every part the rows of the
+   * area hold the rows there were, in some order: a sort that stops half-way loses and doubles
+   * nothing. Only a row too wide for one part may be cut through, with one other row.
+   *
+   * It goes by the ids of the rows and columns: what another person inserts meanwhile stays where it
+   * is, a row they delete takes what it shows, and an edit of theirs goes with the row shown where
+   * they made it. Undo puts back what the sort wrote over, their edits at those places among it.
    */
   sortRows(sheet: string, area: Area, order: readonly number[]): ActionReturn;
 }

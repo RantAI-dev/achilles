@@ -23,14 +23,18 @@ export type Step =
   /**
    * Writes of several keys that go into one transaction (W1, `null` clears). They are asked for at
    * their turn, and again when another turn came first, so that they build on what others wrote
-   * meanwhile; `taken` is called for the answer that is written.
+   * meanwhile; `taken` is called for the answer that is written. `now` reads an entry as it will be
+   * once what waits for the same transaction is written; a key written again counts once.
    */
   | {
       kind: 'together';
       sheet: string;
       /** What this counts to in the progress. */
       size: number;
-      ask(): { writes: readonly (readonly [list: EntryKind, key: string, value: unknown])[]; taken(): void };
+      ask(now: (list: EntryKind, key: string) => unknown): {
+        writes: readonly (readonly [list: EntryKind, key: string, value: unknown])[];
+        taken(): void;
+      };
     }
   /** One piece of a transaction: `items` new blocks and deleted items, `bytes` of new or old content. */
   | {
@@ -342,20 +346,32 @@ export function* transactions(
         yield* turn();
         const sheet = book.all.get(step.sheet);
         if (!sheet) break;
-        const { writes, taken: accepted } = step.ask();
+        /** What the pending transaction writes to a list, by key. */
+        const waiting = (kind: EntryKind) => pending.lists.get(`${step.sheet}/${kind}`)?.writes;
+        const { writes, taken: accepted } = step.ask((kind, key) =>
+          waiting(kind)?.has(key) ? (waiting(kind)?.get(key) ?? undefined) : sheet[kind].values.get(key),
+        );
+        const sizeAs = (key: string, value: unknown) => (value === null ? 0 : key.length + bytesOf(value));
         let long: { list: EntryList<unknown>; key: string; older: number; bytes: number } | undefined;
         let items = 0;
         let bytes = 0;
         let oldBytes = 0;
         for (const [kind, key, value] of writes) {
           const list: EntryList<unknown> = sheet[kind];
+          // What it deletes is counted already; only the new entry changes.
+          if (waiting(kind)?.has(key)) {
+            const before = waiting(kind)?.get(key);
+            items += (value === null ? 0 : 1) - (before === null ? 0 : 1);
+            bytes += sizeAs(key, value) - sizeAs(key, before);
+            continue;
+          }
           const old = deletable(list, key);
           if (old.older > 0) {
             long = { list, key, ...old };
             break;
           }
           items += list.count(key) + (value === null ? 0 : 1);
-          bytes += value === null ? 0 : key.length + bytesOf(value);
+          bytes += sizeAs(key, value);
           oldBytes += old.bytes;
         }
         if (long) trim(long.list, long.key, long.older, long.bytes);
@@ -366,7 +382,8 @@ export function* transactions(
         }
         if (writes.length > 0) pending.add(true, items, bytes, oldBytes);
         for (const [kind, key, value] of writes) {
-          pending.count(COUNTED[kind], (value === null ? 0 : 1) - sheet[kind].count(key));
+          const had = waiting(kind)?.has(key) ? (waiting(kind)?.get(key) === null ? 0 : 1) : sheet[kind].count(key);
+          pending.count(COUNTED[kind], (value === null ? 0 : 1) - had);
           listFor(step.sheet, kind)?.writes.set(key, value);
         }
         taken += step.size;

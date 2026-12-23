@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import type { Area, SheetModel, StoredCell } from '../types';
-import { done, open, seededDoc } from './helpers';
+import { done, open, other, seededDoc } from './helpers';
 
 const ROWS = 200;
 const COLS = 26;
@@ -10,15 +10,6 @@ const all: Area = { top: 1, left: 1, bottom: ROWS, right: COLS };
 /** Each row gets what the one below it had, the last what the first had: written from the top. */
 const order = Array.from({ length: ROWS }, (_, i) => (i + 1) % ROWS);
 const nameOf = (row: number, col: number) => `${row}/${col}`;
-
-/** What another person does, in their own page. */
-async function other(doc: Y.Doc, act: (model: SheetModel) => unknown): Promise<void> {
-  const replica = new Y.Doc();
-  Y.applyUpdate(replica, Y.encodeStateAsUpdate(doc));
-  const { model } = open({}, replica);
-  await act(model);
-  Y.applyUpdate(doc, Y.encodeStateAsUpdate(replica, Y.encodeStateVector(doc)), 'remote');
-}
 
 /** A sheet of texts that name their first place, sorted with `act` done at the first pause. */
 async function interrupted(act: (model: SheetModel) => unknown) {
@@ -84,17 +75,21 @@ describe('what another person does while a sort is written', () => {
     expect(rowsNow(model)).toEqual([...numbers(2, ROWS), '1']);
   });
 
-  test('an edit of a row whose values were already taken goes with its row too', async () => {
-    // What each place got so far came from the row below: the last of those is still where it was.
+  /** The first place the other person finds not yet written: the first row is there, on its way down. */
+  const onItsWay = (theirs: SheetModel) => {
+    let row = 1;
+    while (cell(theirs, row, 1) === `${row + 1}/1`) row += 1;
+    return row;
+  };
+
+  test('an edit of the place that shows the first row on its way goes with that row', async () => {
     let edited = 0;
-    const { model, sort } = await interrupted((theirs) => {
-      for (edited = 1; cell(theirs, edited, 1) === `${edited + 1}/1`; edited += 1);
-      return theirs.actions.setCells('s1', [[edited, 3, 'theirs'], [edited, 4, null]]);
-    });
+    const { model, sort } = await interrupted((theirs) => theirs.actions.setCells('s1', [[(edited = onItsWay(theirs)), 3, 'theirs'], [edited, 4, null]]));
     await sort();
     expect(edited).toBeGreaterThan(1);
-    expect([cell(model, edited - 1, 3), cell(model, edited - 1, 4)]).toEqual(['theirs', undefined]);
-    expect([cell(model, edited, 3), cell(model, edited, 4)]).toEqual([`${edited + 1}/3`, `${edited + 1}/4`]);
+    expect([cell(model, ROWS, 3), cell(model, ROWS, 4)]).toEqual(['theirs', undefined]);
+    expect(rowOf(model, edited)).toEqual(named(edited + 1));
+    expect(rowOf(model, edited - 1)).toEqual(named(edited));
   });
 
   test('an edit of a place that is sorted already stays there', async () => {
@@ -123,6 +118,17 @@ describe('what another person does while a sort is written', () => {
     await done(model.undo());
     expect(cell(model, 100, 3)).toBe('theirs');
     expect([rowOf(model, 99), rowOf(model, 101)]).toEqual([named(99), named(101)]);
+  });
+
+  // Undo puts back what the sort deleted, their entry at the place where they typed it among it.
+  test('undo after an edit of the row on its way leaves their text where it was typed, and redo sorts again', async () => {
+    let edited = 0;
+    const { model, sort } = await interrupted((theirs) => theirs.actions.setCells('s1', [[(edited = onItsWay(theirs)), 3, 'theirs']]));
+    await sort();
+    await done(model.undo());
+    expect([cell(model, 1, 3), cell(model, edited, 3), cell(model, ROWS, 3)]).toEqual(['1/3', 'theirs', `${ROWS}/3`]);
+    await done(model.redo());
+    expect([cell(model, ROWS, 3), cell(model, edited, 3), cell(model, edited - 1, 3)]).toEqual(['theirs', `${edited + 1}/3`, `${edited}/3`]);
   });
 
   test('rows they insert inside the area stay, empty, and the order goes on around them', async () => {
@@ -158,27 +164,20 @@ describe('what another person does while a sort is written', () => {
     expect(rowOf(model, ROWS - 1)).toEqual(named(1));
   });
 
-  /** The first place the other person finds not yet written. */
-  const firstLeft = (theirs: SheetModel) => {
-    let row = 1;
-    while (cell(theirs, row, 1) === `${row + 1}/1`) row += 1;
-    return row;
-  };
-
-  test('the next row deleted gives the place before it what follows', async () => {
+  test('the place that shows the first row, deleted, takes that row along', async () => {
     let gone = 0;
-    const { model, sort } = await interrupted((theirs) => theirs.actions.deleteRows('s1', (gone = firstLeft(theirs)), gone));
+    const { model, sort } = await interrupted((theirs) => theirs.actions.deleteRows('s1', (gone = onItsWay(theirs)), gone));
     await sort();
-    expect(rowsNow(model)).toEqual([...numbers(2, gone - 1), ...numbers(gone + 1, ROWS), '1']);
-    expect(rowOf(model, gone - 1)).toEqual(named(gone + 1));
+    // The row that was to go there has the one place left, the last.
+    expect(rowsNow(model)).toEqual([...numbers(2, gone), ...numbers(gone + 2, ROWS), String(gone + 1)]);
+    expect(rowOf(model, ROWS - 1)).toEqual(named(gone + 1));
   });
 
-  test('every row not yet written deleted leaves the first row on the last place written', async () => {
+  test('every row from that place on deleted leaves the rows already written', async () => {
     let gone = 0;
-    const { model, sort } = await interrupted((theirs) => theirs.actions.deleteRows('s1', (gone = firstLeft(theirs)), ROWS));
+    const { model, sort } = await interrupted((theirs) => theirs.actions.deleteRows('s1', (gone = onItsWay(theirs)), ROWS));
     expect(await sort()).toEqual({ done: true });
-    expect(rowsNow(model)).toEqual([...numbers(2, gone - 1), '1']);
-    expect(rowOf(model, gone - 1)).toEqual(named(1));
+    expect(rowsNow(model)).toEqual(numbers(2, gone));
   });
 
   test('a column they delete takes its cells and no others', async () => {
