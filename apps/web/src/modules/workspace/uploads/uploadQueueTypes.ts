@@ -80,6 +80,8 @@ export interface UploadQueueDeps {
   onThumbnailStored?: () => void;
   /** How long a cancel during `attaching` waits for the attach answer before aborting (default 30 s). */
   attachCancelWaitMs?: number;
+  /** How long one request that makes a new version may go unanswered (default 60 s). */
+  versionAnswerLimitMs?: number;
   /** How long a refused thumbnail waits before its next try (default: Retry-After or backoff). */
   thumbnailRetryDelayMs?: (error: unknown, retriesSoFar: number) => number;
   makeThumbnail?: (source: UploadSource) => Promise<Blob | null>;
