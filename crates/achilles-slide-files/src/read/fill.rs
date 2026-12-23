@@ -7,7 +7,7 @@ use yrs::Any;
 
 use super::color::color;
 use super::deck::{list, map, num, text};
-use super::dropped::{EFFECTS, GRADIENTS, PATTERN_FILLS, PICTURES};
+use super::dropped::{EFFECTS, GRADIENTS, IMAGES, PATTERN_FILLS};
 use super::theme::Theme;
 use super::xml::Xml;
 use super::{Part, Reader};
@@ -83,7 +83,7 @@ fn picture_fill(
     node: &Xml,
 ) -> Result<Option<Any>, OfficeError> {
     let Some(image) = reader.picture(part, node)? else {
-        reader.dropped.add(PICTURES);
+        reader.dropped.add(IMAGES);
         return Ok(None);
     };
     let mut keys = vec![("type", text("image")), ("image", text(&image))];
