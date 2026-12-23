@@ -52,13 +52,15 @@ export function plainPasteProps(): Plugin {
   return new Plugin({
     props: {
       handlePaste: paste,
-      // Stopped before ProseMirror looks for a position, or the browser would insert it itself.
+      // Where ProseMirror finds no position it gives up, and the browser would insert by itself.
       handleDOMEvents: {
-        drop: (_view, event) => {
+        drop: (view, event) => {
+          if (event.dataTransfer && view.posAtCoords({ left: event.clientX, top: event.clientY })) return false;
           event.preventDefault();
           return true;
         },
       },
+      handleDrop: () => true,
     },
   });
 }

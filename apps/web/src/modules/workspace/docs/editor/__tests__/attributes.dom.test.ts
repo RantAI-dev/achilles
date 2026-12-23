@@ -119,6 +119,14 @@ describe('paste', () => {
     expect(editor.getJSON().content).toEqual([block('codeBlock', [text('x\n\ny')], { language: null })]);
   });
 
+  test('of cells into a table is plain text too', () => {
+    const { editor } = open(block('table', [row(cell('a'), cell('b'))]));
+    caret(editor, 5);
+    pasteText(editor, 'x', '<table><tr><td>one</td><td>two</td></tr><tr><td>three</td><td>four</td></tr></table>');
+    expect(editor.getJSON().content).toEqual([expect.objectContaining({ type: 'table' })]);
+    expect(editor.getText({ blockSeparator: ' ' }).split(/\s+/).filter(Boolean)).toEqual(['ax', 'b']);
+  });
+
   test('of an editor’s own clipboard data is plain text too', () => {
     const { editor } = open();
     const clipboardData = new DataTransfer();
@@ -322,6 +330,9 @@ describe('what has no button yet', () => {
     expect(dom.querySelector('img:not(.ProseMirror-separator)')).toBeNull();
     expect(dom.innerHTML).not.toContain('/v1/blobs/');
     expect(dom.querySelector('[data-doc-image]')?.getAttribute('aria-label')).toBe('A chart');
+    // A node view set by Tiptap would win over the plugin of a later part.
+    expect(Object.keys(editor.view.props.nodeViews ?? {})).not.toContain('image');
+    expect(Object.keys(editor.view.props.nodeViews ?? {})).not.toContain('mention');
     expect(dom.querySelector('[data-type="mention"]')?.textContent).toBe('@Ada');
     expect(dom.querySelector('td')?.textContent).toBe('a');
     expect(editor.getJSON().content?.[0].attrs).toEqual({ ...image.attrs, title: null, height: null });
