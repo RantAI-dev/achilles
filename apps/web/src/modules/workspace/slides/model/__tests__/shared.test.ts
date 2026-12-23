@@ -141,7 +141,7 @@ function expected(deck: Data, parts: Data, page: Data, type: 'slide' | 'layout' 
     return {
       ...box, kind: found.kind, ...(found.kind === 'text' ? { geom: 'rect', adjust: null } : shaped), fill: fill(value(found.fill)), ...rest,
       text: {
-        paragraphs, empty: paragraphs.every((made: Data) => made.runs.length === 0),
+        paragraphs, empty: paragraphs.length <= 1 && paragraphs.every((made: Data) => made.runs.length === 0),
         inset: value(found.inset), vAlign: value(found.vAlign), fit: value(found.fit),
       },
     };
