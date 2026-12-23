@@ -1,18 +1,38 @@
 /** The keys of the toolbar, read before the grid reads them. */
 import type { KeyboardEvent } from 'react';
+import { toolbarFormats } from '../../calc/numberFormats';
 import { toggleStyle } from '../cellCommands';
 import { ofComposition } from '../cellContent';
 import type { Controller } from '../controller';
+import { applyStyle } from './formatCommands';
+import { localCurrency } from './numberChoices';
 
 type Act = (controller: Controller) => void;
 
 const strike: Act = (c) => toggleStyle(c, 'strike');
 
+const format =
+  (code: (locale: string | undefined) => string): Act =>
+  (c) =>
+    applyStyle(c, { numFmt: code(c.workbook!.model.raw.locale) });
+
+/** Ctrl+Shift and a digit, as in other spreadsheets. */
+const NUMBERS: Record<string, Act> = {
+  Digit1: format((locale) => toolbarFormats(locale).number),
+  Digit2: format((locale) => toolbarFormats(locale).time),
+  Digit3: format((locale) => toolbarFormats(locale).date),
+  Digit4: format(localCurrency),
+  Digit5: format((locale) => toolbarFormats(locale).percent),
+  Digit6: format(() => '0.00E+00'),
+};
+
 /** By `code`, so that the keys are the same on every keyboard. */
 function shortcut({ code, ctrlKey, metaKey, shiftKey, altKey }: KeyboardEvent): Act | undefined {
   const command = ctrlKey || metaKey;
   if (altKey) return shiftKey && !command && code === 'Digit5' ? strike : undefined;
-  return command && shiftKey && code === 'KeyX' ? strike : undefined;
+  if (!command || !shiftKey) return undefined;
+  if (code === 'KeyX') return strike;
+  return ctrlKey && !metaKey ? NUMBERS[code] : undefined;
 }
 
 export function formatKeys(controller: Controller, event: KeyboardEvent): void {

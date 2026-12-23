@@ -5,6 +5,7 @@ import type { Controller } from '../controller';
 import { UndoButtons } from '../UndoButtons';
 import { ColorControl } from './ColorControl';
 import { FontMenu, SizeControl } from './FontControls';
+import { NumberControls } from './NumberControls';
 import { TextToggles, WrapToggle } from './Toggles';
 import { formatTarget } from './target';
 
@@ -43,6 +44,8 @@ export function FormatToolbar({ controller }: { controller: Controller }) {
       className="flex shrink-0 scroll-px-2 items-center gap-0.5 overflow-x-auto border-b border-border bg-background px-2 py-1"
     >
       <UndoButtons controller={controller} />
+      <Divide />
+      <NumberControls controller={controller} style={style} />
       <Divide />
       <FontMenu controller={controller} style={style} />
       <SizeControl controller={controller} style={style} />
