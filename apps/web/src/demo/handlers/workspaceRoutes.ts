@@ -2,6 +2,7 @@ import type { RequestContext } from './auth';
 import { handleCreateChatDoc } from './chatDocs';
 import { DOC_COMMENT_ROUTE_SPECS } from './docCommentsRoutes';
 import { DOC_VERSION_ROUTE_SPECS } from './docVersionsRoutes';
+import { FILE_VERSION_ROUTE_SPECS } from './workspaceFileVersions';
 import {
   handleCreateAsset,
   handleDuplicateAsset,
@@ -112,6 +113,7 @@ export const WORKSPACE_ROUTE_SPECS: [string, boolean, Record<string, RouteHandle
   ['/v1/workspace/assets/:assetId/download', true, { GET: handleDownloadAssetFile }],
   ['/v1/workspace/assets/:assetId/images', true, { POST: handleRegisterAssetImage }],
   ['/v1/workspace/assets/:assetId/images/:blobId/download', true, { GET: handleDownloadAssetImage }],
+  ...FILE_VERSION_ROUTE_SPECS,
   // A document is a workspace asset: its comment and mention routes live beside the asset ones.
   ...DOC_COMMENT_ROUTE_SPECS,
   ...DOC_VERSION_ROUTE_SPECS,
