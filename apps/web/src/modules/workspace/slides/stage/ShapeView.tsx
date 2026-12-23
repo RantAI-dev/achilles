@@ -2,6 +2,7 @@ import type { ShapeBox } from '../deck';
 import { Drawing, mirror } from './Drawing';
 import { boxLabel } from './labels';
 import type { SourceOf } from './pictures';
+import { promptParagraph } from './prompts';
 import { anchorProps } from './RunLink';
 import { shapePath } from './shapes/shapePath';
 import { Paragraphs, TextColumn, type Written } from './TextBody';
@@ -12,9 +13,10 @@ interface Props extends Written {
   w: number;
   h: number;
   sourceOf: SourceOf;
+  prompt: string | null;
 }
 
-export function ShapeView({ element, w, h, number, live, sourceOf }: Props) {
+export function ShapeView({ element, w, h, number, live, sourceOf, prompt }: Props) {
   const { flipH, flipV } = element;
   const { d, text } = shapePath(element.geom, w, h, element.adjust);
   const [x, y, textW, textH] = text;
@@ -33,11 +35,17 @@ export function ShapeView({ element, w, h, number, live, sourceOf }: Props) {
           width: round(textW),
           height: round(textH),
           transform: flipV ? 'rotate(180deg)' : undefined,
+          opacity: prompt ? 0.55 : undefined,
           pointerEvents: anchor ? 'none' : undefined,
         }}
       >
         <TextColumn inset={element.text.inset} vAlign={element.text.vAlign}>
-          <Paragraphs paragraphs={element.text.paragraphs} fit={element.text.fit} number={number} live={live} />
+          <Paragraphs
+            paragraphs={prompt ? [promptParagraph(prompt, element.text.paragraphs[0])] : element.text.paragraphs}
+            fit={element.text.fit}
+            number={number}
+            live={live}
+          />
         </TextColumn>
       </div>
     </>

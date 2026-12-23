@@ -31,7 +31,7 @@ function useLiveLinks(links: StageProps['links'], onPage: StageProps['onPage']):
   return useMemo(() => (links === 'live' ? { onPage: opens ? open : undefined } : null), [links, opens, open]);
 }
 
-export function Stage({ page, scale, imageUrl, layer, peersLayer, overflow, links, onPage }: StageProps) {
+export function Stage({ page, scale, imageUrl, layer, peersLayer, prompts, overflow, links, onPage }: StageProps) {
   const live = useLiveLinks(links, onPage);
   const [w, h] = page.size.map((value) => round(px(value)));
   return (
@@ -67,6 +67,8 @@ export function Stage({ page, scale, imageUrl, layer, peersLayer, overflow, link
             sources={picturesOf(element).map(imageUrl)}
             number={page.number}
             live={live}
+            // Only the page's own boxes can be filled here.
+            prompts={!!prompts && element.from === page.type}
           />
         ))}
         {layer}
