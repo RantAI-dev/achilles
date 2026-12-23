@@ -14,6 +14,9 @@ mod fakes;
 #[path = "office_imports_pg/support.rs"]
 mod support;
 
+#[path = "office_imports_pg/access.rs"]
+mod access;
+
 #[path = "office_imports_pg/jobs.rs"]
 mod jobs;
 

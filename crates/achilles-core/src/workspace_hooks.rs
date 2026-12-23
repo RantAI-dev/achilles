@@ -5,6 +5,8 @@
 //! The canonical lock order is
 //! `organizations (FOR KEY SHARE) -> teams -> workspace_assets -> workspace_spaces -> crdt head row -> blob_multipart_uploads -> workspace_org_storage -> workspace_upload_reservations -> blobs -> workspace_blob_refs`.
 //! Every transaction touching more than one of these takes them in that order.
+//! An `org_members` row locked `FOR SHARE`, to judge a person again at the write, comes after
+//! `organizations` and before `teams` and `workspace_spaces`.
 //!
 //! Any `Err` from a hook leaves the caller's transaction unusable for further
 //! statements: the caller rolls the whole transaction back. Error messages are

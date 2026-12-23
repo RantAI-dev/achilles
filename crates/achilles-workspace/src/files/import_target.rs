@@ -12,22 +12,28 @@ use crate::assets::{AssetRow, NewAsset};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 use crate::hooks::AssetCreateSource;
+use crate::share_links::gate::lock_caller_membership;
 
 impl WorkspaceService {
-    /// Locks the target Space `FOR SHARE` and judges the person as they are now: an active
-    /// member, editor of the Space, and no guest without one. Returns them with their current
-    /// role. The caller holds the organization and has not locked the storage row yet, which is
-    /// the order an attach takes these locks in.
+    /// Judges the person as they are now, an active member, editor of the Space and no guest
+    /// without one, and returns them with their current role. The membership row and then the
+    /// Space are locked `FOR SHARE`, so a deactivation or a lower role either committed before
+    /// this read or waits until the asset is committed.
+    ///
+    /// The caller holds the organization and has not locked the storage row or the job yet:
+    /// organization, membership, Space, storage, job. Whoever replaces a membership holds that
+    /// row and never waits for a Space, the storage row or an import job.
     pub async fn lock_import_target(
         &self,
         conn: &mut PgConnection,
         caller: &WorkspaceCaller,
         space_id: Option<Uuid>,
     ) -> Result<WorkspaceCaller, WorkspaceError> {
-        let (live, active) = self.live_caller_on(conn, caller).await?;
-        if !active {
-            return Err(WorkspaceError::PermissionDenied);
-        }
+        let role = lock_caller_membership(conn, caller.org_id, caller.user_id).await?;
+        let live = WorkspaceCaller {
+            role,
+            ..caller.clone()
+        };
         let Some(space_id) = space_id else {
             live.require_not_guest()?;
             return Ok(live);
