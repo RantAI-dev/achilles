@@ -160,6 +160,13 @@ export function findChoice(
   return undefined;
 }
 
+/** Statuses follow the workflow, in the order the context lists them. Unknown ones come last. */
+export function statusRank(raw: string, context: QueryContext): number {
+  const options = context.options?.status ?? [];
+  const choice = findChoice('status', raw, context, true);
+  return choice ? options.indexOf(choice) : options.length;
+}
+
 const MISSING_LABELS: Partial<Record<Field, string>> = {
   team: 'No team',
   project: 'No project',
