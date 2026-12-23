@@ -11,9 +11,10 @@ import { addParagraph, linesOf } from '../../lib/docSync/__tests__/support/docs'
 import * as wire from '../../lib/docSync/__tests__/support/wire';
 import { decodeServerFrame, encodeAuth } from '../../lib/docSync/frames';
 import type { DocSocket, ServerFrame } from '../../lib/docSync/types';
+import { getOrOpenDemoRoom, loadCodec } from '../docRoom';
 import { createDemoDocSocketClass, type DemoDocSocketOptions } from '../docSocket';
 import { DemoStore } from '../store';
-import { createDemoFetchWithStore } from '../transport';
+import { createDemoFetchWithStore, DEFAULT_DEMO_USER } from '../transport';
 
 const LAUNCH = '5006adc9-ab6f-58c6-9997-b44aacfa4ef0';
 const OTHER_PERSON = 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e';
@@ -241,6 +242,50 @@ describe('after a request that changes something', () => {
     expect(member.errors()).toEqual([]);
     const after = await join(app);
     expect(linesOf(after.doc)).not.toContain('Only before the reset');
+  });
+});
+
+const restoreFirst = async (app: Demo) => {
+  const versions = (await listDocumentVersions(app.transport, LAUNCH)).data;
+  await restoreVersion(app.transport, LAUNCH, versions[versions.length - 1].id, 1);
+};
+const hasRoom = (app: Demo) => app.store.docVersions.sockets.roomOf(LAUNCH) !== undefined;
+
+describe('a room nobody is in', () => {
+  test('a refused HELLO leaves no room behind, and a restore is joined as usual', async () => {
+    const app = demo();
+    const refusedHello = async (code: number, hello: Uint8Array, before = () => {}) => {
+      const ticket = await ticketOf(app, LAUNCH);
+      const member = new Member(app, LAUNCH);
+      await until('open', () => member.opened);
+      member.socket.send(encodeAuth(ticket));
+      before();
+      member.socket.send(hello);
+      await member.ends(code);
+      expect([code, hasRoom(app)]).toEqual([code, false]);
+    };
+    const good = wire.helloFrame(1, Y.encodeStateVector(new Y.Doc()));
+    await refusedHello(4409, wire.helloFrame(7, Y.encodeStateVector(new Y.Doc())));
+    await refusedHello(4400, wire.helloFrame(1, Uint8Array.of(0x80)));
+    const asset = app.store.workspace.assets.get(LAUNCH)!;
+    await refusedHello(4403, good, () => {
+      asset.trashedAt = app.store.nowIso();
+    });
+    asset.trashedAt = null;
+    await refusedHello(4429, good, () => {
+      for (let strike = 0; strike < 3; strike += 1) app.store.docVersions.sockets.recordStrike(DEFAULT_DEMO_USER.id, LAUNCH);
+    });
+    setSystemTime(new Date(Date.now() + 5 * 60_000 + 1000));
+    await restoreFirst(app);
+    expect((await join(app, LAUNCH, 2)).count('sync')).toBe(1);
+  });
+
+  test('a restore drops an old room that has no members', async () => {
+    const app = demo();
+    getOrOpenDemoRoom(app.store, LAUNCH, await loadCodec());
+    await restoreFirst(app);
+    expect(hasRoom(app)).toBe(false);
+    expect((await join(app, LAUNCH, 2)).count('sync')).toBe(1);
   });
 });
 
