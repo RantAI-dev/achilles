@@ -12,7 +12,7 @@ use super::r2_mock::{parse_amz_date, send};
 use super::*;
 
 /// The `TEST_S3_*` store, or `None` to skip locally. Never skipped silently in CI.
-fn seaweedfs() -> Option<S3Config> {
+pub(super) fn seaweedfs() -> Option<S3Config> {
     let names = [
         "TEST_S3_ENDPOINT",
         "TEST_S3_BUCKET",
