@@ -29,6 +29,12 @@ async function copy(label: string): Promise<string> {
 }
 
 describe('editor notices', () => {
+  it('keeps the text of both steps that were too large', () => {
+    const once = nextNotices(NO_NOTICES, { kind: 'stepTooLarge', text: [paragraph('Venue')] });
+    const twice = nextNotices(once, { kind: 'stepTooLarge', text: [paragraph('Catering')] });
+    expect(twice.stepTooLarge).toEqual([paragraph('Venue'), paragraph('Catering')]);
+  });
+
   it('keeps both texts when text is lost twice', () => {
     const once = nextNotices(NO_NOTICES, { kind: 'textLost', text: [paragraph('Venue')] });
     const twice = nextNotices(once, { kind: 'textLost', text: [paragraph('Catering')] });
