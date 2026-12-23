@@ -10,6 +10,7 @@ mod read_support;
 
 use achilles_office::OfficeError;
 use achilles_slide_codec::deck::{Content, RunContent};
+use achilles_slide_codec::paint::Link;
 use achilles_slide_files::read_pptx;
 use read_support::*;
 
