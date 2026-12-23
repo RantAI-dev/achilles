@@ -11,10 +11,33 @@ const MARK = 'data-achilles-copy';
 
 export const markedCopy = (html: string): string | undefined => new RegExp(`${MARK}="([^"]{1,64})"`).exec(html)?.[1];
 
+/** What our own type says beyond the shared format, which reads past it. */
+export interface Extra {
+  /** The ids of the first source cell, `rowId:colId`: they find it again after lines shifted. */
+  corner: string;
+}
+
+const CORNER = /^[A-Za-z0-9_-]{1,16}:[A-Za-z0-9_-]{1,16}$/;
+/** It is the last field, and no string of the JSON can hold it: their quotes are escaped. */
+const EXTRA = ',"paste":';
+
+export function readExtra(own: string): Extra | undefined {
+  const at = own.lastIndexOf(EXTRA);
+  if (at < 0) return undefined;
+  try {
+    const { corner } = JSON.parse(own.slice(at + EXTRA.length, -1)) as { corner?: unknown };
+    return typeof corner === 'string' && CORNER.test(corner) ? { corner } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Writes all of the table or nothing: false when one form is too large to be read back. */
-export function putTable(data: DataTransfer, table: ClipTable): boolean {
+export function putTable(data: DataTransfer, table: ClipTable, extra: Extra): boolean {
   const held = new Map<string, string>();
   writeClipboard({ setData: (type: string, value: string) => void held.set(type, value) } as DataTransfer, table);
+  const own = held.get(OWN_TYPE);
+  if (own) held.set(OWN_TYPE, `${own.slice(0, -1)}${EXTRA}${JSON.stringify(extra)}}`);
   const html = held.get('text/html') ?? '';
   const plain = held.get('text/plain') ?? '';
   // One empty cell is the only table whose plain text is empty.

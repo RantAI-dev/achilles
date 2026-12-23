@@ -1,6 +1,6 @@
 /** Copy, cut and paste of one open sheet editor. */
 import { OWN_TYPE } from '../clipboard/clipboard';
-import { markedCopy, putTable } from './clipData';
+import { markedCopy, putTable, type Extra } from './clipData';
 import type { ClipTable } from '../clipboard/types';
 import type { Controller } from '../screen/controller';
 import type { SheetClipboard } from '../screen/types';
@@ -13,13 +13,22 @@ import { readPaste } from './readPaste';
 import { isPasteValues, keysOf, readSystem, useKeys, type Command } from './system';
 import { CALLED_OFF, CHANGED, ONCE, READ_ONLY, TOO_LARGE } from './words';
 
-/** Where the cells of a copy of this document stand, or null for one of another document. */
-function standsIn(c: Controller, table: ClipTable): PasteContext['stands'] {
+/** Where the cells of a copy of this document stand now, or null for one of another document. */
+function standsIn(c: Controller, table: ClipTable, extra?: Extra): PasteContext['stands'] {
   const { source } = table;
-  const { raw } = c.workbook!.model;
-  if (!source || source.document !== c.session.assetId || !raw.order.includes(source.sheet)) return null;
+  const { model } = c.workbook!;
+  if (!source || source.document !== c.session.assetId || !model.raw.order.includes(source.sheet)) return null;
   const { sheet, area } = source;
-  return (row, col) => ({ sheet, row: area.top + row - 1, col: area.left + col - 1 });
+  // Held: a view goes on reading after another deleted its sheet.
+  const view = model.view(sheet);
+  const [rowId, colId] = extra?.corner.split(':') ?? [];
+  // A line that is gone keeps its place among the others. Without ids, the numbers of the copy stand.
+  const now = (at: number | null, reach: { before: number } | null, then: number) => at ?? (reach ? reach.before + 1 : then);
+  return (row, col) => ({
+    sheet,
+    row: (rowId ? now(view.rowOf(rowId), view.rowReach(rowId), area.top) : area.top) + row - 1,
+    col: (colId ? now(view.colOf(colId), view.colReach(colId), area.left) : area.left) + col - 1,
+  });
 }
 
 /** A browser that pastes on Ctrl+Shift+V does so at once; after this long it is not going to. */
@@ -28,7 +37,7 @@ const NO_PASTE_AFTER = 100;
 export function createSheetClipboard(): SheetClipboard {
   let controller: Controller | null = null;
   /** The copy or cut made here last: what tells a paste of our own cut from another. */
-  let last: { id: string; table: ClipTable; cut: Cut | null } | null = null;
+  let last: { id: string; table: ClipTable; extra: Extra; cut: Cut | null } | null = null;
 
   const forget = (next: typeof last) => {
     last?.cut?.end();
@@ -50,11 +59,11 @@ export function createSheetClipboard(): SheetClipboard {
   const put = (c: Controller, data: Pick<DataTransfer, 'getData'>, values: boolean) => {
     // A read without a key press gives the HTML of our copy but not its own type.
     const marked = !data.getData(OWN_TYPE) && last && markedCopy(data.getData('text/html')) === last.id;
-    const found = marked ? { table: last!.table, origin: 'own' as const } : readPaste(data);
+    const found = marked ? { table: last!.table, origin: 'own' as const, extra: last!.extra } : readPaste(data);
     if (!found) return;
     const { source } = found.table;
     if (source?.copyId !== last?.id) last?.cut?.end();
-    const incoming = { ...found, values, stands: standsIn(c, found.table) };
+    const incoming = { ...found, values, stands: standsIn(c, found.table, found.extra) };
     const cut = source && source.copyId === last?.id && source.document === c.session.assetId ? last.cut : null;
     if (!cut || values) return pasteTable(c, incoming);
     if (cut.spent) return c.say(ONCE, 'cell');
@@ -101,10 +110,12 @@ export function createSheetClipboard(): SheetClipboard {
     event.preventDefault();
     heard = true;
     const copied = copyTable(c, cut);
-    if (!copied || !putTable(event.clipboardData, copied.table)) return c.say(TOO_LARGE, 'cell');
+    if (!copied) return c.say(TOO_LARGE, 'cell');
     const { table, ids } = copied;
+    const extra: Extra = { corner: `${ids.rows[0]}:${ids.cols[0]}` };
+    if (!putTable(event.clipboardData, table, extra)) return c.say(TOO_LARGE, 'cell');
     // Reading only, a cut is a copy.
-    forget({ id: table.source!.copyId, table, cut: cut && !c.readOnly ? holdCut(c, table.source!.sheet, ids) : null });
+    forget({ id: table.source!.copyId, table, extra, cut: cut && !c.readOnly ? holdCut(c, table.source!.sheet, ids) : null });
     c.emit();
   };
 
