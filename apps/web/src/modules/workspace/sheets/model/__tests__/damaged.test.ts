@@ -48,6 +48,34 @@ describe('an id that a batch and a batch inside it both hold', () => {
   });
 });
 
+describe('a batch of deleted ids that is deleted', () => {
+  /** A batch with `r1`, and a batch inside it with `r2`. */
+  function flagged(doc: Y.Doc) {
+    const list = listOf(doc, 'deletedRows');
+    const batch = new Y.Array<unknown>();
+    const inner = new Y.Array<unknown>();
+    list.push([batch]);
+    batch.push(['r1', inner]);
+    inner.push(['r2']);
+    return { list, batch };
+  }
+  const rows = (model: SheetModel) => [model.view('s1').rowCount, model.view('s1').rowOf('r1'), model.view('s1').rowOf('r2')];
+
+  test('no longer counts, the batches inside it neither', () => {
+    both(
+      (doc) => flagged(doc).list.delete(0, 1),
+      (model) => expect([rows(model), model.raw.sheets.get('s1')?.deletedRows]).toEqual([[1000, 1, 2], []]),
+    );
+  });
+
+  test('also when it stands inside another', () => {
+    both(
+      (doc) => flagged(doc).batch.delete(1, 1),
+      (model) => expect([rows(model), model.raw.sheets.get('s1')?.deletedRows]).toEqual([[999, null, 1], ['r1']]),
+    );
+  });
+});
+
 describe('a damaged document', () => {
   test('skips a sheet that is no map', () => {
     both(
