@@ -28,8 +28,17 @@ pub fn xfrm([x, y, w, h]: [i64; 4]) -> String {
 
 /// A `p:sp`. `nv` stands in `p:nvPr`, `properties` in `p:spPr`.
 pub fn shape(nv: &str, properties: &str, rest: &str) -> String {
+    sp("", nv, properties, rest)
+}
+
+/// A `p:sp` that is a text box.
+pub fn boxed(properties: &str, rest: &str) -> String {
+    sp(r#"txBox="1""#, "", properties, rest)
+}
+
+fn sp(of: &str, nv: &str, properties: &str, rest: &str) -> String {
     format!(
-        r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="s"/><p:cNvSpPr/><p:nvPr>{nv}</p:nvPr></p:nvSpPr><p:spPr>{properties}</p:spPr>{rest}</p:sp>"#
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="s"/><p:cNvSpPr {of}/><p:nvPr>{nv}</p:nvPr></p:nvSpPr><p:spPr>{properties}</p:spPr>{rest}</p:sp>"#
     )
 }
 
@@ -47,7 +56,7 @@ pub fn text_box(lines: &[&str]) -> String {
         .iter()
         .map(|line| format!("<a:p>{}</a:p>", run("", line)))
         .collect();
-    shape("", &xfrm([0, 0, 100, 100]), &words(&paragraphs))
+    boxed(&xfrm([0, 0, 100, 100]), &words(&paragraphs))
 }
 
 pub fn picture(relationship: &str) -> String {

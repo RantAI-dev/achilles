@@ -147,7 +147,7 @@ fn a_relationship_loop_ends() {
         .relate(Some(presentation), &kind("slide"), presentation)
         .unwrap();
     pptx.slide_ids =
-        format!(r#"<p:sldId id="900" r:id="rId2"/><p:sldId id="901" r:id="{again}"/>"#);
+        format!(r#"<p:sldId id="900" r:id="rId3"/><p:sldId id="901" r:id="{again}"/>"#);
     pptx.slide_with(
         "",
         &(picture("rId2") + &text_box(&["kept"])),
