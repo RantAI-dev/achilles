@@ -83,8 +83,9 @@ async function closePanel(panel: HTMLElement): Promise<void> {
 
 async function restoreChosen(panel: HTMLElement): Promise<void> {
   await userEvent.click(within(panel).getByRole('button', { name: 'Restore this version' }));
+  within(panel).getByText('The content people see now is kept as a version.');
   await userEvent.click(within(panel).getByRole('button', { name: 'Restore this version' }));
-  await within(panel).findByText(/^Restored\./);
+  await within(panel).findByText('Restored. The content it replaced is kept as a version.');
 }
 
 /** A second sheet with something on it, open on the screen. */

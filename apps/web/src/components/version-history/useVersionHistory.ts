@@ -296,6 +296,7 @@ export function useVersionHistory(options: Options) {
     asking,
     restoring,
     restored,
+    words,
     problem,
     stopped: refused ? VERSION_TEXT.refused : gone ? words.documentGone : null,
     choose,
