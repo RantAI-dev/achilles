@@ -10,7 +10,7 @@ import type { CalcClient } from '../calc/types';
 import { SheetGrid } from '../grid/SheetGrid';
 import { anchorOf, selectCell } from '../grid/selection';
 import type { GridSelection, GridSurface } from '../grid/types';
-import { contentOf } from '../screen/cellContent';
+import { contentOf, writtenFormula } from '../screen/cellContent';
 import { selectionName } from '../screen/cellNames';
 import type { SheetText } from '../screen/types';
 import { Workbook } from '../screen/workbook';
@@ -49,10 +49,9 @@ function open(state: Uint8Array, startCalc: () => CalcPort, text: SheetText): Op
     // An update whose base is missing applies to nothing, and would read as an empty sheet.
     if (!doc.store.pendingStructs && !doc.store.pendingDs) {
       calc = createCalcClient({ startWorker: startCalc, clock: browserClock, snapshot: () => workbook!.state() });
-      workbook = new Workbook(doc, calc, { editable: () => false }, (stored, sheet) =>
-        text.getSnapshot() === 'ready' ? text.toA1(stored, sheet) : stored,
-      );
-      if (workbook.model.raw.order.length > 0) {
+      workbook = new Workbook(doc, calc, { editable: () => false }, (stored, sheet) => writtenFormula(text, stored, sheet));
+      // A version whose sheets are all hidden has nothing to show.
+      if (workbook.model.sheets().length > 0) {
         text.setStructure(workbook.structure());
         calc.load();
         return { workbook, close };
@@ -72,7 +71,7 @@ const SheetVersionPreview: React.FC<SheetVersionPreviewProps> = ({
   createText = createSheetText,
   surface,
 }) => {
-  const [text] = useState(createText);
+  const [text] = useState<SheetText>(createText);
   const start = useRef(startCalc);
   const [read, setRead] = useState<{ state: Uint8Array; opened: Opened | null } | null>(null);
   useSyncExternalStore(text.subscribe, text.getSnapshot);

@@ -102,6 +102,15 @@ describe('the preview of a version of a sheet', () => {
     expect(view.drawn.calls.some((call) => call.name === 'fillText' && call.args[0] === '100' && call.font.includes('bold'))).toBe(true);
   }, 20000);
 
+  it('does not show the content of a version whose sheets are all hidden', () => {
+    show(version((model, doc) => {
+      model.actions.setCells(model.raw.order[0], [[1, 1, 'Secret']]);
+      doc.getMap<Y.Map<unknown>>('sheets').get(model.raw.order[0])!.set('state', 'hidden');
+    }));
+    expect(screen.getByRole('alert').textContent).toBe(CANNOT);
+    expect(document.body.textContent).not.toContain('Secret');
+  });
+
   it('lists the sheets that show, opens them, and leaves a hidden one out', async () => {
     show(version(budget));
     await waitFor(() => expect(tabs()).toEqual(['Sheet1', 'Costs']));
