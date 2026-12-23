@@ -2,17 +2,24 @@
 // is judged as the update sent it, at the place where it lands, so an edit costs by its own size and
 // not by the deck's.
 //
+// The counts behind the limits are read once, when the check opens, and then kept by difference.
+//
 // What the server checks and the demo leaves out:
 // - the cost of an update (4413)
 // - the 16 MiB of a whole document (1009); the socket's frame limit holds one update to 1 MiB
 // - a plain map that names one key twice, which reads as one key here
 // - a stored document is taken as it is, not checked again when it is opened
+// The server estimates the Yjs blocks and recounts; the demo counts those its copy holds.
 import * as Y from 'yjs';
 import { slideSize, imageEntry } from '../modules/workspace/slides/model/keyValues';
 import { SEED_CLIENT, seedUpdate } from '../modules/workspace/slides/model/seed';
 import { id } from '../modules/workspace/slides/model/values';
 import { createServerDoc, type DocumentCheck, type DocumentRules, type RulesContext } from './documentRules';
+import { grewPast } from './sheetCounts';
+import { Counts, type Touched } from './slideCounts';
 import { ATTRIBUTE, isRemovable, isThing, type KeySpec, MARK, plain, requiredKeys, rootsOf, Schema, thingKey, type Type } from './slideSchema';
+
+const MAX_BLOCKS = 300_000;
 
 type Struct = Y.Item | Y.GC;
 type Content = Y.Item['content'];
@@ -69,19 +76,16 @@ interface Block {
 }
 
 /** What an update made, for the checks and counts that need it whole. */
-export interface Made {
-  /** Pages, elements, rows, columns and cells it made or wrote to. */
+interface Made {
   things: Set<Y.Map<unknown>>;
-  /** Those it made. */
   new: Set<Y.Map<unknown>>;
-  /** How many entries of `images` it made. */
   images: number;
-  /** The paragraphs, texts and inline elements it made or wrote into. */
   text: Set<Type>;
+  gone: Type[];
 }
 
 class Judge {
-  readonly made: Made = { things: new Set(), new: new Set(), images: 0, text: new Set() };
+  readonly made = { things: new Set(), new: new Set(), images: 0, text: new Set(), gone: [] } as Made satisfies Touched;
   /** The fixed keys written by this update. */
   private readonly given = new Set<string>();
 
@@ -224,6 +228,17 @@ function keepsAll(schema: Schema, deleted: Y.Item[]): boolean {
   });
 }
 
+/** Adds what the deletes touched: what is gone, the texts cut short and the things written to. */
+function noteDeletes(schema: Schema, made: Made, deleted: Y.Item[]): void {
+  for (const item of deleted) {
+    const parent = item.parent as Type;
+    if (item.content instanceof Y.ContentType) made.gone.push(item.content.type as unknown as Type);
+    const node = schema.nodeOf(parent);
+    if (node?.at === 'text') made.text.add(parent);
+    if (isThing(node)) made.things.add(parent as unknown as Y.Map<unknown>);
+  }
+}
+
 /** Every thing the update made or wrote to still has what it must have. */
 function complete(schema: Schema, { things }: Made): boolean {
   return [...things].every((thing) => {
@@ -234,12 +249,16 @@ function complete(schema: Schema, { things }: Made): boolean {
 
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((byte, at) => byte === b[at]);
 
-function openSlideCheck(doc: Y.Doc, context: RulesContext): DocumentCheck {
+const blocksOf = (doc: Y.Doc) => [...doc.store.clients.values()].reduce((sum, structs) => sum + structs.length, 0);
+
+function openSlideCheck(doc: Y.Doc, context: RulesContext, maxBlocks: number): DocumentCheck {
   // Without collection, a deleted item keeps what it held, which is judged as any other.
   const scratch = createServerDoc({ gc: false });
   const schema = new Schema(rootsOf(scratch));
   Y.applyUpdate(scratch, Y.encodeStateAsUpdate(doc));
   const seed = seedUpdate();
+  const counts = new Counts(schema);
+  let blocks = blocksOf(scratch);
   let change: Change | null = null;
   scratch.on('afterTransaction', (transaction: Y.Transaction) => {
     change = changeOf(transaction);
@@ -258,14 +277,19 @@ function openSlideCheck(doc: Y.Doc, context: RulesContext): DocumentCheck {
       if (!changed) return true;
       const judged = new Judge(schema, context, changed.before);
       if (!judge(judged, scratch, sent, changed.before, empty) || !keepsAll(schema, changed.deleted)) return false;
-      for (const item of changed.deleted) {
-        const node = schema.nodeOf(item.parent as Type);
-        if (isThing(node)) judged.made.things.add(item.parent as unknown as Y.Map<unknown>);
-      }
-      return complete(schema, judged.made);
+      noteDeletes(schema, judged.made, changed.deleted);
+      if (!complete(schema, judged.made) || counts.take(judged.made)) return false;
+      const before = blocks;
+      blocks = blocksOf(scratch);
+      return !grewPast(before, blocks, maxBlocks);
     },
     destroy: () => scratch.destroy(),
   };
 }
 
-export const slideRules: DocumentRules = { open: openSlideCheck };
+/** `maxBlocks` is for the tests, which reach the block limit with a small deck. */
+export const slideRulesWith = ({ maxBlocks }: { maxBlocks: number }): DocumentRules => ({
+  open: (doc, context) => openSlideCheck(doc, context, maxBlocks),
+});
+
+export const slideRules: DocumentRules = slideRulesWith({ maxBlocks: MAX_BLOCKS });
