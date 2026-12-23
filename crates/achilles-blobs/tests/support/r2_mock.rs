@@ -600,7 +600,7 @@ impl State {
             return self.refuse(400, "EntityTooSmall");
         }
         if !before_last.windows(2).all(|p| p[0].len() == p[1].len()) {
-            return self.refuse(400, "InvalidPart");
+            return self.refuse(400, "InvalidArgument");
         }
         let object = Object {
             bytes: chosen.into_iter().flatten().copied().collect(),

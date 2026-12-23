@@ -18,6 +18,8 @@ use super::{
 /// S3 upload ids are opaque, so this is the only shape asked of one.
 const MAX_UPLOAD_ID_BYTES: usize = 2_048;
 const MAX_PART_PAGES: usize = 10;
+/// The most parts S3 takes for one object.
+const MAX_PARTS: usize = 10_000;
 
 /// One part named to complete an upload, with the ETag S3 gave for it, quotes included.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,7 +92,7 @@ impl S3ObjectStore {
         parts: &[CompletedPart],
     ) -> Result<(), StoreError> {
         check_upload_id(id)?;
-        if parts.is_empty() {
+        if parts.is_empty() || parts.len() > MAX_PARTS {
             return Err(StoreError::InvalidParts);
         }
         let xml = Bytes::from(complete_xml(parts));
@@ -226,6 +228,10 @@ fn refusal(operation: &str, status: StatusCode, body: &[u8]) -> StoreError {
     match extract_s3_error_code(body) {
         Some("NoSuchUpload") => StoreError::NoSuchUpload,
         Some("InvalidPart" | "InvalidPartOrder" | "EntityTooSmall") => StoreError::InvalidParts,
+        // R2's answer to parts of unequal size.
+        Some("InvalidArgument") if operation == "CompleteMultipartUpload" => {
+            StoreError::InvalidParts
+        }
         Some(code) => StoreError::Upstream(format!("{operation} returned {status} {code}")),
         None => StoreError::Upstream(format!("{operation} returned {status}")),
     }

@@ -155,7 +155,7 @@ async fn unequal_parts_are_refused_by_the_r2_mock() {
     assert_eq!(
         mock.error_codes(),
         [
-            "InvalidPart",
+            "InvalidArgument",
             "EntityTooSmall",
             "InvalidPart",
             "InvalidPart"
@@ -163,6 +163,23 @@ async fn unequal_parts_are_refused_by_the_r2_mock() {
     );
     assert_eq!(complete(Vec::new()).await, Err(StoreError::InvalidParts));
     assert_eq!(mock.unfinished(), std::slice::from_ref(&id));
+}
+
+#[tokio::test]
+async fn complete_refuses_more_parts_than_s3_takes() {
+    let (mock, store) = mock(Options::default()).await;
+    let parts: Vec<_> = (1..=10_001)
+        .map(|part_number| CompletedPart {
+            part_number,
+            etag: "\"e\"".to_owned(),
+        })
+        .collect();
+    let refused = store.complete_multipart("k", "id", &parts).await;
+    assert_eq!(refused, Err(StoreError::InvalidParts));
+    assert!(mock.error_codes().is_empty(), "the request was sent");
+    // 10,000 parts reach the store, which does not know the upload.
+    let sent = store.complete_multipart("k", "id", &parts[..10_000]).await;
+    assert_eq!(sent, Err(StoreError::NoSuchUpload));
 }
 
 #[tokio::test]
