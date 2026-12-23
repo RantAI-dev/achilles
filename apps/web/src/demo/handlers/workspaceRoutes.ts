@@ -44,8 +44,8 @@ import {
   handleCreateWorkspaceUpload,
   handleDownloadAssetFile,
   handleDownloadShareLinkFile,
-  handleSetAssetThumbnail,
 } from './workspaceFiles';
+import { handleSetAssetThumbnail } from './workspaceThumbnail';
 import { handleDownloadAssetImage, handleRegisterAssetImage } from './workspaceImages';
 import {
   handleEmptyTrash,
