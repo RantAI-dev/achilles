@@ -54,6 +54,8 @@ export function useShow(slides: readonly ShowSlide[], start: string, onEnd: (rea
   const index = slides.findIndex((slide) => slide.id === at);
   const go = (to: string | null, forward: boolean) =>
     setState((held) => (held.at === to ? held : { ...held, at: to, left: forward && held.at ? { id: held.at } : null, move: held.move + 1 }));
+  /** The slide the next step shows, or `null` for the end. */
+  const following = at === null ? null : (shownIn(slides.slice(index + 1))[0]?.id ?? null);
   const goTo = (id: string | undefined) => {
     const to = slides.findIndex((slide) => slide.id === id);
     if (to >= 0) go(slides[to].id, at !== null && to > index);
@@ -65,11 +67,10 @@ export function useShow(slides: readonly ShowSlide[], start: string, onEnd: (rea
     move: state.move,
     /** From 1, hidden slides counted; 0 on the page after the last one. */
     number: index + 1,
-    /** The slide the next step shows, or `null` for the end. */
-    following: at === null ? null : (shownIn(slides.slice(index + 1))[0]?.id ?? null),
+    following,
     next() {
       if (at === null) onEnd();
-      else go(this.following, true);
+      else go(following, true);
     },
     back() {
       const before = shownIn(at === null ? slides : slides.slice(0, index)).at(-1);

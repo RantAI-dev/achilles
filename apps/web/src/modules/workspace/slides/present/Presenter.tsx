@@ -3,8 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import type { Page, Paragraph } from '../deck';
 import type { ImageUrl } from '../stage/pictures';
+import { cn } from '../../../../lib/cn';
 import { MODIFIERS, showKey } from './keys';
+import { ShowBar } from './ShowBar';
 import { SlideView } from './SlideView';
+import { usePointing } from './usePointing';
 import { useShow, type ShowSlide } from './useShow';
 import { useWindowSize } from './useWindowSize';
 
@@ -27,7 +30,6 @@ export function Presenter(props: PresenterProps) {
   const show = useShow(slides, start, onEnd);
   const [blank, setBlank] = useState<keyof typeof BLANK | null>(null);
   const [width, height] = useWindowSize(window);
-  const popup = useRef<HTMLDivElement>(null);
   const digits = useRef('');
   const shown = show.at === null ? null : page(show.at);
   const said = show.at === null ? 'End of the show' : [`Slide ${show.number} of ${slides.length}`, slides[show.number - 1]?.name].filter(Boolean).join(', ');
@@ -71,10 +73,23 @@ export function Presenter(props: PresenterProps) {
     return () => window.removeEventListener('keydown', listen, true);
   }, []);
 
+  const pointing = usePointing({
+    next: show.next,
+    back: show.back,
+    tap: () => (blank ? setBlank(null) : show.next()),
+  });
+
   return (
     <BaseDialog.Root open>
       <BaseDialog.Portal>
-        <BaseDialog.Popup ref={popup} initialFocus={popup} aria-label={`Presenting ${props.title}`} className="fixed inset-0 z-50 outline-none select-none" style={{ background: BLANK.black }}>
+        <BaseDialog.Popup
+          ref={pointing.setRoot}
+          initialFocus={() => pointing.root}
+          aria-label={`Presenting ${props.title}`}
+          className={cn('fixed inset-0 z-50 touch-none outline-none select-none', !pointing.shown && '[&_*]:cursor-none')}
+          style={{ background: BLANK.black, cursor: pointing.shown ? undefined : 'none' }}
+          {...pointing.handlers}
+        >
           {shown ? (
             <SlideView page={shown} width={width} height={height} imageUrl={imageUrl} onPage={show.goTo} />
           ) : (
@@ -85,6 +100,7 @@ export function Presenter(props: PresenterProps) {
             )
           )}
           {blank && <div data-blank={blank} className="absolute inset-0" style={{ background: BLANK[blank] }} />}
+          <ShowBar shown={pointing.shown} number={show.number} total={slides.length} onBack={show.back} onNext={show.next} onEnd={() => onEnd()} onFocus={pointing.hold} />
           <div data-say aria-live="polite" className="sr-only">
             {said}
           </div>
