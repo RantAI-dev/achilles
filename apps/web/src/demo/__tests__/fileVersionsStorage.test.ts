@@ -28,6 +28,25 @@ describe('storage', () => {
     expect(figures()).toEqual([15, 0, 0]);
   });
 
+  test('a restore is audited as one, with the number it came from', async () => {
+    const { alex, file, firstId, third, store } = await threeSizes();
+    await restoreFileVersion(alex.transport, file.id, firstId, third.version.id);
+    const actions = store.auditLogs.filter((row) => row.action.startsWith('workspace.file_version_'));
+    expect(actions.map((row) => row.action.slice('workspace.file_version_'.length))).toEqual(['created', 'created', 'created', 'restored']);
+    expect(actions[3].metadata).toMatchObject({ versionNumber: 4, restoredFromVersion: 1 });
+  });
+
+  test('an upload whose bytes were shared can become another file, and counts there', async () => {
+    const { alex, file, figures } = await threeSizes();
+    const other = await newFile(alex, { filename: 'other.pdf', text: 'dd' });
+    const blobId = await readyVersionBlob(alex, file.id, { filename: 'again.pdf', text: 'aaa' });
+    await createFileVersion(alex.transport, file.id, blobId);
+    expect(figures()).toEqual([17, 0, 0]);
+    const made = await createFileVersion(alex.transport, other.id, blobId);
+    expect(made.version).toMatchObject({ versionNumber: 2, filename: 'again.pdf', sizeBytes: 3 });
+    expect(figures()).toEqual([20, 0, 0]);
+  });
+
   test('the bytes of every version of a trashed file count as trashed, and purge drops them', async () => {
     const { alex, file, figures } = await threeSizes();
     const asset = `/v1/workspace/assets/${file.id}`;
