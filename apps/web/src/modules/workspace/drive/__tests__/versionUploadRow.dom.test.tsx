@@ -40,6 +40,32 @@ describe('the row of a new version', () => {
     expect(buttons()).toEqual(['Cancel']);
   });
 
+  const panel = (upload: UploadItem) => (
+    <DriveUploadsPanel uploads={[upload]} onCancel={() => {}} onRetry={() => {}} onDismiss={() => {}} />
+  );
+  const sent = (status: UploadItem['status']) => panel(row({ noCancel: true, status }));
+  const button = (action: string) => screen.getByRole('button', { name: `${action} upload of plan.pdf` });
+  const focusInRow = () => screen.getByRole('listitem').contains(document.activeElement);
+
+  it('keeps focus in the row while a retried version is saved, then gives it to a button', () => {
+    const view = render(sent('failed'));
+    button('Retry').focus();
+    view.rerender(sent('attaching'));
+    expect(focusInRow()).toBe(true);
+    view.rerender(sent('failed'));
+    expect(document.activeElement === button('Retry')).toBe(true);
+    view.rerender(sent('attaching'));
+    view.rerender(sent('done'));
+    expect(document.activeElement === button('Dismiss')).toBe(true);
+  });
+
+  it('keeps focus in the row when Cancel goes as the version is sent', () => {
+    const view = render(panel(row({ status: 'finishing', step: 'finishing' })));
+    button('Cancel').focus();
+    view.rerender(sent('attaching'));
+    expect(focusInRow()).toBe(true);
+  });
+
   it('links to Trash when there is no room', async () => {
     let opened = 0;
     const message = 'Your organization has no room for this version. The current version is unchanged.';
