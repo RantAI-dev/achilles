@@ -178,5 +178,11 @@ name = "multipart_upload_pg"
 path = "tests/multipart_upload_pg.rs"
 required-features = ["pg-tests"]
 
+# Completing and verifying uploads in parts against the real quota guard.
+[[test]]
+name = "multipart_verify_pg"
+path = "tests/multipart_verify_pg.rs"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
