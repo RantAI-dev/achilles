@@ -1,3 +1,10 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
 //! Three people work on one deck with undo, by the writing rules W1 to W10 of docs/slides.md. Their
 //! updates reach the room late and mixed with each other's, and reach the others later still. The
 //! room refuses none, and built again from what it then stores it holds the same structure.

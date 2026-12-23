@@ -1,3 +1,10 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
 //! What a room does around the rules: references, updates it has seen, a stored document that
 //! breaks a rule, and what the handler does not do yet.
 

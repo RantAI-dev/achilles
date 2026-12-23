@@ -1,3 +1,10 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
 //! What may be deleted: paragraphs, text, marks, inline elements and values. Never a shared type
 //! or an `images` entry, and never the last value of a required key.
 
