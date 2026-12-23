@@ -4,7 +4,7 @@ import cases from '@/lib/__tests__/fixtures/sheet-doc-cases.json';
 import { moveReferences, positionsOf, shiftFormula } from '../shiftTokens';
 import { scanFormula } from '../tokens';
 import type { Area, CellPosition, SheetModel } from '../types';
-import { open, seededDoc } from './helpers';
+import { done, importedDoc, open, seededDoc } from './helpers';
 import { workbookOf } from './workbookOf';
 
 /** A stored formula: each reference is written between braces here, between backticks in the cell. */
@@ -219,6 +219,16 @@ describe('moveCells', () => {
       { top: 6, left: 5, bottom: 6, right: 6 },
     ]);
   });
+
+  test('refuses a move that needs more cell styles than the workbook may hold', async () => {
+    const { doc, model } = open({}, importedDoc(140_000));
+    await done(model.actions.insertCols('big', 3, 2));
+    await done(model.actions.setStyle('big', { top: 1, left: 1, bottom: 140_000, right: 2 }, { bold: true }));
+    const before = Y.encodeStateVector(doc);
+    // The styles of the columns would become styles of 280,000 cells.
+    expect(await model.actions.moveCells('big', { top: 1, left: 1, bottom: 140_000, right: 2 }, 'big', 1, 3)).toEqual({ refused: 'cellStyles' });
+    expect(Y.encodeStateVector(doc)).toEqual(before);
+  }, 60_000);
 
   test('refuses to cut through a merge or an array formula, and changes nothing', () => {
     const { doc, model } = open({}, seededDoc());
