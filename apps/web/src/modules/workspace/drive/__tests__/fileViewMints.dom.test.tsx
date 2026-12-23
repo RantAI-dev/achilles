@@ -47,7 +47,8 @@ function countingRuntime(requests: TransportRequest[]): RuntimeHandle {
       requests.push(req);
       const answer = {
         url: `https://files.test/${requests.length}.png`,
-        expiresAt: '2026-01-01T00:05:00.000Z',
+        // A live link: an expired one is not reused from the cache.
+        expiresAt: new Date(Date.now() + 300_000).toISOString(),
         filename: 'photo.png',
         contentType: 'image/png',
         sizeBytes: 1000,
