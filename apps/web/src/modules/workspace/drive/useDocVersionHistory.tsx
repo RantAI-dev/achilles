@@ -4,7 +4,7 @@ import type { AssetResponse } from '../../../api/clients/workspace';
 import { isRefused } from '../../../api/errors';
 import { VersionHistoryPanel } from '../../../components/version-history/VersionHistoryPanel';
 import { useOwnRestore } from '../docs/docSessions';
-import { useShowsDocScreen } from '../docs/liveEditor';
+import { useShowsDocScreen, useShowsSheetScreen } from '../docs/liveEditor';
 
 const DocVersionPreview = lazy(() => import('../docs/DocVersionPreview'));
 
@@ -35,7 +35,8 @@ export function useDocVersionHistory(screenKey: string, asset: AssetResponse | u
     },
   }).current;
   const live = useShowsDocScreen(asset, readError);
-  const ownRestore = useOwnRestore(asset, live);
+  const liveSheet = useShowsSheetScreen(asset, readError);
+  const ownRestore = useOwnRestore(asset, live || liveSheet);
   const open = openFor === screenKey && (allowed || refused);
   // While rendering, so the panel never asks about a file or a person it was not opened for.
   if (openFor !== null && !open) setOpenFor(null);
