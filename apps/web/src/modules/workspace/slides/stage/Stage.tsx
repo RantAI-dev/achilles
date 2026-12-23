@@ -64,7 +64,7 @@ export function Stage({ page, scale, imageUrl, layer, peersLayer, prompts, overf
           <ElementBox
             key={element.id}
             element={element}
-            sources={picturesOf(element).map(imageUrl)}
+            sources={picturesOf(element).map((picture) => imageUrl(picture))}
             number={page.number}
             live={live}
             // Only the page's own boxes can be filled here.

@@ -76,6 +76,7 @@ export function TableView({ element, sourceOf, number, live }: Written & { eleme
         <div key={row.id} role="row" aria-rowindex={r + 1} style={{ display: 'contents' }}>
           {cells
             .filter((cell) => cell.row === r)
+            .sort((a, b) => a.col - b.col)
             .map((cell) => (
               <div
                 key={cell.col}

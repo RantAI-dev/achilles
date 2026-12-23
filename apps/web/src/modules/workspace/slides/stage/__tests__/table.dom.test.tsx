@@ -61,6 +61,11 @@ describe('table', () => {
     expect(grid.style.gridTemplateRows).toBe('minmax(30px, auto) minmax(50px, auto)');
   });
 
+  it('reads the cells of a row from left to right, however they are listed', () => {
+    const { container } = draw(table([cell(1, 1), cell(0, 1), cell(1, 0), cell(0, 0)]));
+    expect(cellsOf(container).map((one) => one.textContent)).toEqual(['r0c0', 'r0c1', 'r1c0', 'r1c1']);
+  });
+
   it('places spans, the cells left of them keeping their column', () => {
     const { container } = draw(table([cell(0, 0, { rowSpan: 2 }), cell(0, 1), cell(1, 1)], { headerRow: false }));
     const [first, , last] = cellsOf(container);

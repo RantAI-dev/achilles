@@ -85,6 +85,15 @@ describe('picture fill', () => {
     expect([pattern.getAttribute('width'), pattern.getAttribute('height')]).toEqual(['400', '200']);
   });
 
+  it('asks for an address with the picture alone', () => {
+    const asked: unknown[][] = [];
+    filled(picture('cover'), (...args: unknown[]) => {
+      asked.push(args);
+      return 'loading';
+    });
+    expect(asked).toEqual([[PICTURE]]);
+  });
+
   it('is quiet while the picture loads and when it fails, and never uses the stored source', () => {
     for (const state of ['loading', 'failed'] as const) {
       const { box, path, container, unmount } = filled(picture('cover'), () => state);
