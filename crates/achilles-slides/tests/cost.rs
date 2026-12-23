@@ -5,8 +5,8 @@
     clippy::indexing_slicing,
     reason = "tests"
 )]
-//! The bound on what one update may cost: what docs/slides.md lets a person send stays below it in
-//! a document as large as any, and an update past the bound leaves the room as it was.
+//! The bound on what one update may cost: the actions here stay below it, and an update past the
+//! bound leaves the room as it was.
 
 mod support;
 
