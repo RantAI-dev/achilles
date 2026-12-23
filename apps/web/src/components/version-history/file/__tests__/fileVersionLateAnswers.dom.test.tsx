@@ -72,6 +72,13 @@ async function cancelledRestore() {
   return { seen, release: write.release };
 }
 
+/** Focus lands on the words for a version that is gone, and stays once its row is read away. */
+async function focusOnMessage() {
+  const found = await screen.findByText(GONE);
+  await waitFor(async () => expect((await rows()).length).toBe(2));
+  await waitFor(() => expect(focused() === found).toBe(true));
+}
+
 /** The answer is in and the list is read again: what was on the screen is still there. */
 async function onlyTold(number: number, left: number) {
   const found = await screen.findByText(GONE);
@@ -142,5 +149,23 @@ describe('the preview of a version that was told gone', () => {
     expect(screen.queryByRole('button', { name: 'Cancel' }) === null).toBe(true);
     expect(seen.requests.length).toBe(sent);
     expect(screen.getByText(GONE).getAttribute('role')).toBe('alert');
+  });
+});
+
+describe('focus on the row of a version that goes', () => {
+  it('moves to the message, with the row chosen again beside the preview', async () => {
+    const { release } = await cancelledRestore();
+    await click(await row(1));
+    await release();
+    await focusOnMessage();
+  });
+
+  it('moves to the message, back on the list of a narrow window', async () => {
+    setViewport('medium');
+    const { release } = await cancelledRestore();
+    await click(button('Back to list'));
+    await waitFor(() => expect(focused().textContent!.startsWith('Version 1')).toBe(true));
+    await release();
+    await focusOnMessage();
   });
 });
