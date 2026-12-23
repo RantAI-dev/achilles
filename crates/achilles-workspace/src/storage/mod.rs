@@ -44,8 +44,8 @@ mod retry;
 pub use asset_guard::QuotaAssetCreateGuard;
 pub use blob_guard::{PgBlobQuotaGuard, PgUploadReservationReleaser};
 pub use ledger::{
-    OrgStorage, apply_ref_delta, lock_org_storage, shift_blob_to_live, shift_blob_to_trashed,
-    take_reservation, used_bytes,
+    OrgStorage, RefDelta, apply_ref_delta, apply_ref_deltas, lock_org_storage, shift_blob_to_live,
+    shift_blob_to_trashed, take_reservation, used_bytes,
 };
 pub(crate) use ledger::{lock_organization_row, reserve_uncounted};
 pub use prune::{PruneOutcome, prune_expired, prune_expired_committed};
