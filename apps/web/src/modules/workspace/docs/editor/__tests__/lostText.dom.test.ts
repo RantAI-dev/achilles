@@ -346,6 +346,22 @@ describe('updates as they may arrive', () => {
     expect(a.lost).toEqual([]);
   });
 
+  test('a loss is told although a change before it never arrives', async () => {
+    const [a, b] = await two(p('hello'), p('end'));
+    typeAfter(a, 'hello', ' world');
+    typeAfter(b, 'end', ' more');
+    // This one is lost on its way.
+    b.out.splice(0);
+    wrap(b, 'hello');
+    applyServerBytes(a.doc, b.out.splice(0));
+    pass(a, 5000);
+    expect(a.editor.getText()).not.toContain('world');
+    expect(a.lost).toEqual([]);
+    pass(a, 5000);
+    pass(a, 1000);
+    expect(a.lost).toEqual([[' world']]);
+  });
+
   test('one that takes the old place of a move that has not arrived waits for it', async () => {
     const [a, b] = await two(block('blockquote', [p('hello')]), p('end'));
     typeAfter(a, 'hello', ' world');
