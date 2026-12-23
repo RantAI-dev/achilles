@@ -366,7 +366,9 @@ impl Room {
                 // (its answers can be queued while the recv above was pending); a round that
                 // ended without answering (it panicked) counts as unavailable instead.
                 () = round_finished(&mut self.check_handle), if self.check_handle.is_some() => {
-                    self.on_round_ended().await;
+                    let wait = self.parked.take_wait();
+                    let ((), wait) = parked::beside(wait, self.on_round_ended()).await;
+                    self.parked.put_back(wait);
                     Flow::Continue
                 }
                 // Above new messages, so that a waiting update is not starved by them.
@@ -378,7 +380,10 @@ impl Room {
                 message = rx.recv() => match message {
                     Some(message) => {
                         self.parked.took_message();
-                        self.handle(message).await
+                        let wait = self.parked.take_wait();
+                        let (flow, wait) = parked::beside(wait, self.handle(message)).await;
+                        self.parked.put_back(wait);
+                        flow
                     }
                     None => Flow::End(End::idle()),
                 },

@@ -2,8 +2,10 @@
 //! everything else meanwhile, and runs them in the order they came, one for each slot it gets.
 
 use std::collections::VecDeque;
-use std::future::poll_fn;
+use std::future::{Future, poll_fn, ready};
+use std::pin::pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
@@ -13,6 +15,38 @@ use super::{Flow, PendingUpdate, Room};
 use crate::lanes::HEAVY;
 use crate::protocol::{CLOSE_TRY_AGAIN_LATER, Close};
 use crate::transport::BoxFuture;
+
+/// How long a slot waits for a busy room before it goes back: an ordinary commit is shorter.
+const BUSY_GRACE: Duration = Duration::from_millis(250);
+
+/// A room's wait for a slot, which is its place in the line for them.
+pub(crate) type Wait = BoxFuture<'static, OwnedSemaphorePermit>;
+
+/// Runs `work` with `wait` polled beside it, so that no slot stands unused for as long as a room
+/// is busy. A slot that comes meanwhile is kept for [`BUSY_GRACE`] and then given back. What
+/// returns is the wait the room goes on with: none once it gave a slot back.
+pub(crate) async fn beside<T>(
+    wait: Option<Wait>,
+    work: impl Future<Output = T>,
+) -> (T, Option<Wait>) {
+    let mut work = pin!(work);
+    let Some(mut wait) = wait else {
+        return (work.await, None);
+    };
+    let slot = tokio::select! {
+        biased;
+        done = &mut work => return (done, Some(wait)),
+        slot = &mut wait => slot,
+    };
+    tokio::select! {
+        biased;
+        done = &mut work => (done, Some(Box::pin(ready(slot)))),
+        () = tokio::time::sleep(BUSY_GRACE) => {
+            drop(slot);
+            (work.await, None)
+        }
+    }
+}
 
 /// The slot a heavy apply runs under.
 pub(crate) struct SlotFor {
@@ -43,9 +77,9 @@ pub(crate) struct NoSlot;
 #[derive(Default)]
 pub(crate) struct Parked {
     updates: VecDeque<PendingUpdate>,
-    /// The wait for a slot: the room's place in the line for them. It lives as long as something
-    /// waits here, and no task holds it, so dropping it gives the place up.
-    slot: Option<BoxFuture<'static, OwnedSemaphorePermit>>,
+    /// The wait for a slot. It lives as long as something waits here, and no task holds it, so
+    /// dropping it gives the place up.
+    slot: Option<Wait>,
     /// The messages the room takes before it looks at the slot again.
     owed: usize,
 }
@@ -97,6 +131,17 @@ impl Parked {
         self.forget_slot_when_empty();
     }
 
+    /// Takes the wait out while the room is busy; [`put_back`](Self::put_back) returns it.
+    pub(crate) fn take_wait(&mut self) -> Option<Wait> {
+        self.slot.take()
+    }
+
+    /// Keeps the wait again, unless nothing is parked any more.
+    pub(crate) fn put_back(&mut self, wait: Option<Wait>) {
+        self.slot = wait;
+        self.forget_slot_when_empty();
+    }
+
     fn forget_slot_when_empty(&mut self) {
         if self.updates.is_empty() {
             self.slot = None;
@@ -118,7 +163,7 @@ impl Parked {
     }
 }
 
-fn wait(slots: Arc<Semaphore>) -> BoxFuture<'static, OwnedSemaphorePermit> {
+fn wait(slots: Arc<Semaphore>) -> Wait {
     Box::pin(async move {
         match slots.acquire_owned().await {
             Ok(slot) => slot,
