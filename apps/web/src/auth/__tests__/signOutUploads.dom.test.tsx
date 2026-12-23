@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render } from '@testing-library/react';
 import { ApiError } from '../../api/errors';
+import type { TransportRequest } from '../../api/http';
 import type { AppRuntime } from '../../api/runtime';
 import {
   bigFile,
@@ -14,8 +15,9 @@ import {
   reaches,
   until,
 } from '../../modules/workspace/uploads/__tests__/multipartHarness';
-import { driveUploadSession } from '../../modules/workspace/uploads/driveUploadStore';
-import { registerBeforeSignOut } from '../../store/beforeSignOut';
+import { driveUploadSession, setDriveUploadClock } from '../../modules/workspace/uploads/driveUploadStore';
+import { CHECK_POLL_MS } from '../../modules/workspace/uploads/multipartRules';
+import { registerBeforeSignOut, runBeforeSignOut } from '../../store/beforeSignOut';
 import { resetAllStores } from '../../store/resetRegistry';
 import { useSession, type Session } from '../SessionContext';
 import { SessionProvider } from '../SessionProvider';
@@ -30,6 +32,7 @@ afterEach(() => {
   jest.useRealTimers();
   cleanup();
   resetAllStores();
+  setDriveUploadClock(undefined);
   sessionStorage.clear();
 });
 
@@ -37,13 +40,14 @@ afterEach(() => {
 function signedIn() {
   const events: string[] = [];
   const demo = demoUploads();
-  const hooks: { remove?: () => Promise<void> } = {};
+  const hooks: { remove?: (req: TransportRequest) => Promise<void>; logout?: () => void } = {};
   demo.hooks.before = async (req) => {
     if (req.method !== 'DELETE') return;
     events.push(`DELETE ${req.path.replace(/[^/]+$/, ':id')}`);
-    await hooks.remove?.();
+    await hooks.remove?.(req);
   };
   const door = { transport: demo.transport, external: demo.external };
+  setDriveUploadClock(demo.clock);
   const session = driveUploadSession(
     { epoch: 1, userId: 'ada', orgId: 'org-1' },
     { ...door, versionDoor: door, queryClient: new QueryClient() }
@@ -51,7 +55,14 @@ function signedIn() {
   session.limits = LIMITS;
 
   const runtime = {
-    router: { auth: { request: async () => void events.push('logout') } },
+    router: {
+      auth: {
+        request: async () => {
+          hooks.logout?.();
+          events.push('logout');
+        },
+      },
+    },
   } as unknown as AppRuntime;
   let signOut!: Session['signOut'];
   function Probe() {
@@ -65,7 +76,7 @@ function signedIn() {
       </SessionProvider>
     </QueryClientProvider>
   );
-  return { demo, queue: session.queue, events, hooks, signOut: () => signOut() };
+  return { demo, session, queue: session.queue, events, hooks, signOut: () => signOut() };
 }
 
 /** A large upload with its first parts on the way, so the server holds a blob for it. */
@@ -81,6 +92,11 @@ async function sending() {
   await until(() => page.demo.puts.length > 0, 'a part on its way');
   return { ...page, parts };
 }
+
+/** Time for a request that should not exist to leave after all. */
+const idle = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+const START = /\/v1\/workspace\/uploads\/multipart$/;
 
 /** Lets every answer already given be read, without moving any timer. */
 async function settle() {
@@ -126,6 +142,199 @@ describe('signing out with a large upload', () => {
     jest.advanceTimersByTime(1);
     await settle();
     expect(page.events.slice(0, 2)).toEqual([ABORT, 'logout']);
+  });
+
+  it('a second press waits for the DELETE of the first', async () => {
+    const page = await sending();
+    page.hooks.remove = () => new Promise<void>(() => {});
+    jest.useFakeTimers();
+
+    void page.signOut();
+    await settle();
+    void page.signOut();
+    await settle();
+    jest.advanceTimersByTime(1999);
+    await settle();
+    expect(page.events).toEqual([ABORT]);
+
+    jest.advanceTimersByTime(1);
+    await settle();
+    expect(page.events.slice(0, 2)).toEqual([ABORT, 'logout']);
+    // The wait is not held beyond its end.
+    expect(runBeforeSignOut()).toBeNull();
+  });
+
+  it('gives up a DELETE at the limit, before the logout leaves', async () => {
+    const page = await sending();
+    let signal: AbortSignal | undefined;
+    page.hooks.remove = (req) => {
+      signal = req.signal;
+      return new Promise<void>(() => {});
+    };
+    let abortedAtLogout: boolean | undefined;
+    page.hooks.logout = () => (abortedAtLogout = signal?.aborted);
+    jest.useFakeTimers();
+
+    void page.signOut();
+    await settle();
+    jest.advanceTimersByTime(1999);
+    await settle();
+    expect(signal?.aborted).toBe(false);
+
+    jest.advanceTimersByTime(1);
+    await settle();
+    expect(abortedAtLogout).toBe(true);
+  });
+
+  it('sends nothing for a start that is answered after the sign-out', async () => {
+    const page = signedIn();
+    let answer = () => {};
+    page.demo.hooks.after = (req) =>
+      START.test(req.path) ? new Promise<void>((resolve) => (answer = resolve)) : undefined;
+    page.queue.enqueue([bigFile('town-hall.mp4')], null);
+    await until(() => page.demo.parts.uploads.size === 1, 'the start');
+    await page.signOut();
+    const asked = page.demo.requests.length;
+
+    answer();
+    await idle();
+    expect(page.demo.requests.slice(asked)).toEqual([]);
+  });
+
+  it('ends a start still in flight, which a cancel alone does not', async () => {
+    const page = signedIn();
+    let signal: AbortSignal | undefined;
+    page.demo.hooks.before = (req) => {
+      if (!START.test(req.path)) return;
+      signal = req.signal;
+      return new Promise<void>(() => {});
+    };
+    const [id] = page.queue.enqueue([bigFile('town-hall.mp4')], null);
+    await until(() => page.demo.asked('POST', START).length === 1, 'the start');
+    page.queue.cancel(id);
+    expect(signal?.aborted).not.toBe(true);
+
+    await page.signOut();
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it('stops asking about a file cancelled while it was checked', async () => {
+    const page = signedIn();
+    const [id] = page.queue.enqueue([bigFile('town-hall.mp4')], null);
+    await reaches(page.queue, id, 'checking');
+    await until(() => page.demo.clock.sleeping === 1, 'the check wait');
+    page.queue.cancel(id);
+    await until(() => page.demo.clock.sleeping === 1, 'the DELETE answered 409');
+    await page.signOut();
+    const asked = page.demo.requests.length;
+
+    page.demo.clock.advance(CHECK_POLL_MS);
+    await idle();
+    expect(page.demo.requests.slice(asked)).toEqual([]);
+  });
+
+  it('sends nothing for a failed row in the reset after the logout', async () => {
+    const page = signedIn();
+    page.demo.parts.failNextCheck = true;
+    const [id] = page.queue.enqueue([bigFile('town-hall.mp4')], null);
+    await reaches(page.queue, id, 'checking');
+    await page.demo.check([...page.demo.parts.uploads.keys()][0]);
+    page.queue.wake();
+    expect((await reaches(page.queue, id, 'failed')).retryable).toBe(false);
+    const asked = page.demo.requests.length;
+
+    await page.signOut();
+    await idle();
+    expect(page.demo.requests.slice(asked)).toEqual([]);
+  });
+
+  it('sends no second DELETE for a file whose cancel is under way', async () => {
+    const page = signedIn();
+    page.hooks.remove = () => new Promise<void>(() => {});
+    const [id] = page.queue.enqueue([bigFile('town-hall.mp4')], null);
+    await reaches(page.queue, id, 'checking');
+    page.queue.cancel(id);
+    await page.signOut();
+
+    expect(page.events).toEqual([ABORT, 'logout', 'left']);
+  });
+
+  it('deletes nothing of a file in the Drive whose preview is still being made', async () => {
+    const page = signedIn();
+    const file = bigFile('site-plan.png');
+    // The first bytes, read to see whether it is a picture, never come.
+    const slice = (start?: number, end?: number) => {
+      const piece = file.slice(start, end);
+      if (end === 64) piece.arrayBuffer = () => new Promise<ArrayBuffer>(() => {});
+      return piece;
+    };
+    const { name, type, size, lastModified } = file;
+    const source = { name, type, size, lastModified, slice, arrayBuffer: () => file.arrayBuffer() };
+    const [id] = page.queue.enqueue([source], null);
+    await reaches(page.queue, id, 'checking');
+    const [upload] = [...page.demo.parts.uploads.values()];
+    await page.demo.check(upload.blobId);
+    page.queue.wake(upload.blobId);
+    await until(() => page.queue.getSnapshot()[0]?.assetId != null, 'the file in the Drive');
+    expect(page.queue.getSnapshot()[0].status).toBe('attaching');
+    await page.signOut();
+
+    expect(page.events).toEqual(['logout', 'left']);
+  });
+
+  it('asks nothing after its first DELETE once a switch has ended the queue', async () => {
+    const page = signedIn();
+    const [id] = page.queue.enqueue([bigFile('town-hall.mp4')], null);
+    await reaches(page.queue, id, 'checking');
+    await until(() => page.demo.clock.sleeping === 1, 'the check wait');
+    const asked = page.demo.requests.length;
+
+    resetAllStores();
+    await idle();
+    page.demo.clock.advance(CHECK_POLL_MS);
+    await idle();
+    expect(page.demo.requests.slice(asked).map((r) => r.method)).toEqual(['DELETE']);
+  });
+
+  it('adds no row for a record whose lock is granted after the sign-out', async () => {
+    const before = Object.getOwnPropertyDescriptor(navigator, 'locks');
+    const held = new Set<string>();
+    let grant = () => {};
+    const granted = new Promise<void>((resolve) => (grant = resolve));
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        async request(name: string, _options: unknown, run: (lock: object) => unknown) {
+          await granted;
+          held.add(name);
+          try {
+            return await run({ name });
+          } finally {
+            held.delete(name);
+          }
+        },
+      },
+    });
+    try {
+      const record = { blobId: 'b1', name: 'town-hall.mp4', size: 1, lastModified: null, spaceId: null };
+      sessionStorage.setItem(
+        'achilles:drive-upload:ada:org-1:b1',
+        JSON.stringify({ ...record, partSizeBytes: 1, digests: {}, startedAt: Date.now() })
+      );
+      const page = signedIn();
+      page.session.attach();
+      await page.signOut();
+      const asked = page.demo.requests.length;
+
+      grant();
+      await idle();
+      expect(page.queue.getSnapshot()).toEqual([]);
+      expect(page.demo.requests.slice(asked)).toEqual([]);
+      expect(held.size).toBe(0);
+    } finally {
+      if (before) Object.defineProperty(navigator, 'locks', before);
+      else delete (navigator as { locks?: unknown }).locks;
+    }
   });
 
   it('goes on when the DELETE fails', async () => {
