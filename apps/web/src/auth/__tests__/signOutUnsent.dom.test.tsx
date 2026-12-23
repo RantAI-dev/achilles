@@ -105,6 +105,8 @@ async function setup(client: 'not loaded' | 'loaded' | 'fails to load' = 'loaded
       </SessionProvider>
     </QueryClientProvider>,
   );
+  // Signing in ends whatever the runtime had loaded before; what follows is about signing out.
+  events.length = 0;
 
   const settle = () => act(() => h.settle());
   const open = async (assetId = 'asset-1', title = 'Weekly plan') => {

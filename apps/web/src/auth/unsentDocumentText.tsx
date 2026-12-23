@@ -1,6 +1,6 @@
 // Unsent document text and the person signed in: nobody else's stays in the tab, and signing out
 // deletes their own, so it asks first.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { AppRuntime } from '../api/runtime';
 import { CopyButton } from '../components/live-status/CopyButton';
 import { Button } from '../components/ui/button';
@@ -10,12 +10,46 @@ import { createUnsentTextStore, tabStorage } from '../lib/docSync/unsentText';
 import { blocksToText } from '../modules/workspace/docs/blocksToText';
 import { discardAllText, earlierText, storedText } from '../modules/workspace/docs/storedText';
 
-export function useForgetOthersText(userId: string, runtime: AppRuntime): void {
-  // While rendering, so it is done before anything inside can open a document or read the store.
-  useMemo(() => {
-    // The demo has no sign-in: its personas take turns, and a reload must not drop their text.
-    if (runtime.config?.mode !== 'demo') createUnsentTextStore(tabStorage()).removeOthers(userId);
-  }, [userId, runtime]);
+/** Who each runtime was last cleaned for: the sessions it has loaded since are that person's. */
+const cleanedFor = new WeakMap<AppRuntime, string>();
+
+function dropOthersText(userId: string, runtime: AppRuntime): void {
+  if (cleanedFor.get(runtime) !== userId) {
+    try {
+      // Before the next step: a session that is ended writes what it had not stored yet.
+      runtime.loadedDocSessions?.()?.destroyAll();
+    } catch {
+      // Nothing here may keep the person signed in from the app.
+    }
+  }
+  try {
+    createUnsentTextStore(tabStorage()).removeOthers(userId);
+  } catch {
+    // As above.
+  }
+  cleanedFor.set(runtime, userId);
+}
+
+/** Holds the app back until nothing of another person is left for it to open or read. */
+export function OwnDocumentTextOnly({
+  userId,
+  runtime,
+  children,
+}: {
+  userId: string;
+  runtime: AppRuntime;
+  children: ReactNode;
+}) {
+  // The demo has no sign-in: its personas take turns, and a reload must not drop their text.
+  const demo = runtime.config?.mode === 'demo';
+  const [doneFor, setDoneFor] = useState<string | null>(null);
+  // Not while rendering: React may throw a render away, with the person before still signed in.
+  useLayoutEffect(() => {
+    if (demo) return;
+    dropOthersText(userId, runtime);
+    setDoneFor(userId);
+  }, [demo, userId, runtime]);
+  return demo || doneFor === userId ? children : null;
 }
 
 interface Unsaved {

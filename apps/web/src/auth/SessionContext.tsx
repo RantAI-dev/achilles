@@ -6,7 +6,7 @@ import { broadcastLogout, desktopAlerts } from '../lib/notifications/desktopAler
 import { resetAllStores } from '../store/resetRegistry';
 import { logout } from './authApi';
 import { ME_QUERY_KEY } from './queryClient';
-import { useForgetOthersText, useSignOutQuestion } from './unsentDocumentText';
+import { OwnDocumentTextOnly, useSignOutQuestion } from './unsentDocumentText';
 
 export type MeResponse = components['schemas']['MeResponse'];
 
@@ -33,7 +33,6 @@ export function SessionProvider({
   children: ReactNode;
 }) {
   const queryClient = useQueryClient();
-  useForgetOthersText(me.user.id, runtime);
   const { ask, question } = useSignOutQuestion(me.user.id, runtime);
 
   const signOut = useCallback(async () => {
@@ -59,7 +58,9 @@ export function SessionProvider({
 
   return (
     <SessionContext.Provider value={value}>
-      {children}
+      <OwnDocumentTextOnly userId={me.user.id} runtime={runtime}>
+        {children}
+      </OwnDocumentTextOnly>
       {question}
     </SessionContext.Provider>
   );
