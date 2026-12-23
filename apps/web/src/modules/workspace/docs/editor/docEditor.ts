@@ -29,6 +29,8 @@ export function createDocEditor(options: DocEditorOptions): Editor {
     editable,
     // Without it the binding deletes from the shared document what it cannot show, also for a viewer.
     enableContentCheck: true,
+    // They would delete the selection of another editor whose text is dropped here.
+    enablePasteRules: false,
     onContentError: () => {
       if (broken) return;
       broken = true;
@@ -92,6 +94,7 @@ export function followSession(session: DocSession, { extensions, element }: Foll
     },
     onEvent(run) {
       events.add(run);
+      if (broken) run({ kind: 'broken' });
       return () => events.delete(run);
     },
     destroy() {

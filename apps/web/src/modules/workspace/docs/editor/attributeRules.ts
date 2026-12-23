@@ -132,7 +132,7 @@ function truncated(value: string, max: number): string {
 
 const DROP = Symbol('drop');
 
-/** What a value that cannot be kept becomes: null, else the default, else its owner goes. */
+/** What a value that cannot be kept becomes: the default, else null where that is allowed, else its owner goes. */
 function fallback(rule: AttrRule): unknown {
   if (rule.nullable) return rule.default ?? null;
   return rule.default ?? DROP;

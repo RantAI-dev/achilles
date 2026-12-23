@@ -5,6 +5,7 @@ import * as Y from 'yjs';
 import { fragmentOf, linesOf, paragraph, textAt } from '../../../../../lib/docSync/__tests__/support/docs';
 import { Harness } from '../../../../../lib/docSync/__tests__/support/harness';
 import { TAG } from '../../../../../lib/docSync/__tests__/support/wire';
+import { SERVER_ORIGIN } from '../../../../../lib/docSync/types';
 import { detachDom } from '../../../../../test/dom';
 import { followSession } from '../docEditor';
 import type { DocEditorHandle } from '../parts';
@@ -324,4 +325,15 @@ describe('a document the schema cannot show', () => {
     await h.settle();
     expect(editor().getText()).toContain('later');
   });
+});
+
+test('a listener that comes after a broken document was opened still hears it', async () => {
+  const { session } = await live();
+  const doc = session.getSnapshot().doc!;
+  doc.transact(() => doc.getXmlFragment('default').insert(0, [new Y.XmlElement('bulletList')]), SERVER_ORIGIN);
+  const second = followSession(session);
+  following.push(second);
+  const heard: string[] = [];
+  second.onEvent((event) => heard.push(event.kind));
+  expect(heard).toEqual(['broken']);
 });
