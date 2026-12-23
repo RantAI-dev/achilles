@@ -378,6 +378,15 @@ describe('after a reload', () => {
     expect(copy.getSnapshot()).toHaveLength(1);
   });
 
+  test('sign-out forgets the records even when the Drive never opened after the reload', async () => {
+    const demo = demoUploads();
+    const before = await halfSent(demo);
+    before.queue.drop();
+    expect(demo.records.list()).toHaveLength(1);
+    resetAllStores();
+    expect(demo.records.list()).toHaveLength(0);
+  });
+
   test('storage that throws only takes away the resume', async () => {
     const demo = demoUploads();
     const setItem = sessionStorage.setItem;

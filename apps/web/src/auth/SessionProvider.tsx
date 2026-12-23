@@ -2,6 +2,9 @@ import { useCallback, useMemo, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AppRuntime } from '../api/runtime';
 import { broadcastLogout, desktopAlerts } from '../lib/notifications/desktopAlerts';
+// Loaded with the session, so sign-out forgets the Drive's resume records even if it never opened.
+import '../modules/workspace/uploads/resumeRecords';
+import { runBeforeSignOut } from '../store/beforeSignOut';
 import { resetAllStores } from '../store/resetRegistry';
 import { logout } from './authApi';
 import { ME_QUERY_KEY } from './queryClient';
@@ -30,6 +33,9 @@ export function SessionProvider({
     // before any session state clears so the user id is still known.
     desktopAlerts.closeAllFor(me.user.id);
     broadcastLogout(me.user.id);
+    // What needs the session is sent now. Null means nothing does, and the click is not held up.
+    const sending = runBeforeSignOut();
+    if (sending) await sending;
     try {
       await logout(runtime.router.auth);
     } catch {
