@@ -30,20 +30,22 @@ export function ImageView({ element, w, h, sourceOf, live }: Props) {
   const [broken, setBroken] = useState<string | null>(null);
   const source = sourceOf(element.image);
   const url = typeof source === 'string' || source.url === broken ? null : source.url;
-  const { d } = shapePath(element.geom, w, h, element.adjust);
+  const outline = shapePath(element.geom, w, h, element.adjust);
+  const { d } = outline;
+  const covered = outline.fill ?? d;
   const at = placed(element.crop, w, h);
   const anchor = anchorProps(element.link, live);
   return (
     <>
       <Canvas w={w} h={h} style={mirror(w, h, element.flipH, element.flipV)}>
         {url === null ? (
-          <path d={d} {...QUIET} />
+          <path d={covered} {...QUIET} />
         ) : (
           at && (
             <>
               <defs>
                 <clipPath id={clip}>
-                  <path d={d} data-clip="" />
+                  <path d={covered} data-clip="" />
                 </clipPath>
               </defs>
               <image
