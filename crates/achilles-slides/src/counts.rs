@@ -110,7 +110,7 @@ impl Touched {
 struct Moved(HashMap<Count, usize>);
 
 impl Counts {
-    /// The units of a paragraph's text, or 0 for a paragraph that is not counted.
+    /// The units of a paragraph, or 0 for a paragraph that is not counted.
     pub(crate) fn units(&self, paragraph: Wid) -> usize {
         self.paragraphs.get(&paragraph).map_or(0, |held| held.1)
     }
@@ -236,9 +236,12 @@ impl Counts {
         let mut units = 0_usize;
         for child in element.children(txn) {
             count_steps(1);
-            if let XmlOut::Text(text) = child {
-                units = units.saturating_add(text.len(txn) as usize);
-            }
+            // A break, a slide number and an empty text count as one each.
+            let more = match child {
+                XmlOut::Text(text) => (text.len(txn) as usize).max(1),
+                _ => 1,
+            };
+            units = units.saturating_add(more);
         }
         let before = self.paragraphs.insert(id, (body, units));
         if before.is_none() {
