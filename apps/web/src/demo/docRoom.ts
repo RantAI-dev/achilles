@@ -330,7 +330,8 @@ export class DemoRoom implements DemoDocRoomHandle {
         }
       }
       const root = scratch.share.get('default');
-      if (root !== undefined && !(root instanceof Y.XmlFragment)) {
+      // A key set on the root touches no block, so it is looked for by itself.
+      if (root !== undefined && (!(root instanceof Y.XmlFragment) || root._map.size > 0)) {
         this.resetScratch();
         return null;
       }
@@ -340,11 +341,12 @@ export class DemoRoom implements DemoDocRoomHandle {
           this.resetScratch();
           return null;
         }
-        const blocks: (Y.XmlElement | Y.XmlText)[] = [];
+        const blocks: Y.XmlElement[] = [];
         for (const index of this.touched) {
           if (index < 0 || index >= all.length) continue;
           const block = all[index];
-          if (!(block instanceof Y.XmlElement || block instanceof Y.XmlText)) {
+          // Only elements sit at the top; an empty text would convert to nothing and pass.
+          if (!(block instanceof Y.XmlElement)) {
             this.resetScratch();
             return null;
           }
