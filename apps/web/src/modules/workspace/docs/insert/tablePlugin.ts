@@ -3,11 +3,11 @@
 import type { Editor } from '@tiptap/core';
 import type { Node } from '@tiptap/pm/model';
 import { Plugin } from '@tiptap/pm/state';
-import { goToNextCell, isInTable, addRowAfter } from '@tiptap/pm/tables';
+import { goToNextCell, isInTable } from '@tiptap/pm/tables';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { toast } from 'sonner';
 import { TABLE_TOO_LARGE } from './limits';
-import { rowLimit, runChecked } from './tableActions';
+import { addRowBelow, rowLimit, runChecked } from './tableActions';
 
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
 // A cell keeps a width to read in, so many columns widen the table and do not squeeze it.
@@ -65,7 +65,7 @@ export function tablePlugin(editor: Editor): Plugin<DecorationSet> {
           if (event.shiftKey) return false;
           event.preventDefault();
           if (rowLimit(view.state)) toast.error(TABLE_TOO_LARGE);
-          else if (runChecked(editor, addRowAfter)) goToNextCell(1)(view.state, view.dispatch);
+          else if (runChecked(editor, addRowBelow)) goToNextCell(1)(view.state, view.dispatch);
           return true;
         },
         blur() {

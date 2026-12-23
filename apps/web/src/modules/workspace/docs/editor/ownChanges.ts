@@ -3,6 +3,7 @@
 // never get into the editor.
 import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
+import { fixTablesKey } from '@tiptap/pm/tables';
 import { ySyncPluginKey, yUndoPluginKey } from '@tiptap/y-tiptap';
 
 const latestRoot = new PluginKey<Transaction | null>('ownChanges');
@@ -31,6 +32,9 @@ export const OwnChanges = Extension.create({
           apply: (tr) => tr.getMeta('appendedTransaction') ?? tr,
         },
         filterTransaction(tr, state) {
+          // The table library repairs a table behind any change, this person's typing too, and would
+          // shrink or fill what somebody else made. A command that needs an even table makes it so.
+          if (tr.getMeta(fixTablesKey)) return false;
           if (!tr.docChanged || fromBinding(tr)) return true;
           if (!editor.isEditable) return false;
           const root = rootOf(editor, tr, state);
