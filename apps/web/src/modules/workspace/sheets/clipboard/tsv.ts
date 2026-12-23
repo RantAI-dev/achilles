@@ -2,19 +2,30 @@ import { cutText, toLf } from './cellText';
 import { MAX_CELLS, MAX_COLS, MAX_INPUT, MAX_ROWS, MAX_TEXT } from './limits';
 import type { ClipCell, ClipTable, Dropped } from './types';
 
+/**
+ * Writes every row and column of the table, so the caller cuts a copy of whole rows or columns to the
+ * cells in use. Empty where the text would be longer than `readTsv` reads.
+ */
 export function toTsv({ rows, cols, cells }: ClipTable): string {
+  // One separator between each two places, so this much is there before any text.
+  if (rows * cols - 1 > MAX_INPUT) return '';
   const lines: string[] = [];
+  let length = rows * cols - 1;
   for (let row = 1; row <= rows; row += 1) {
     const line: string[] = [];
     for (let col = 1; col <= cols; col += 1) {
       const text = toLf(cells.get(`${row}:${col}`)?.text ?? '');
       const misread = text.startsWith('"') || text.includes('\t') || text.includes('\n');
-      line.push(misread ? `"${text.replaceAll('"', '""')}"` : text);
+      const written = misread ? `"${text.replaceAll('"', '""')}"` : text;
+      length += written.length;
+      if (length > MAX_INPUT) return '';
+      line.push(written);
     }
     lines.push(line.join('\t'));
   }
   // A reader drops one final line break, so a last row that is empty text needs one more.
-  return lines.join('\n') + (lines.length > 1 && lines[lines.length - 1] === '' ? '\n' : '');
+  const last = lines.length > 1 && lines[lines.length - 1] === '' ? '\n' : '';
+  return length + last.length > MAX_INPUT ? '' : lines.join('\n') + last;
 }
 
 const BREAK = /[\t\r\n]/g;
