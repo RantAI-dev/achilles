@@ -1,7 +1,7 @@
 // Where the ids of inserted rows or columns go (writing rule W5).
 import * as Y from 'yjs';
 import type { AxisTree } from '../axisTree';
-import { BATCH_IDS, INSERT_IN_PLACE, MAX_BATCH_LEVELS, TRANSACTION_ITEMS } from '../limits';
+import { BATCH_IDS, INSERT_IN_PLACE, LIST_ITEMS, MAX_BATCH_ITEMS, MAX_BATCH_LEVELS, TRANSACTION_ITEMS } from '../limits';
 import { itemsHeld, type Step } from '../plan';
 
 /** A gap between two items of a batch: where ids read in that place can be written. */
@@ -29,7 +29,8 @@ function lastGap(batch: Y.Array<unknown>): Gap {
  */
 function gapsAt(list: Y.Array<unknown>, start: Gap): Gap[] {
   const out: Gap[] = [start];
-  for (let gap = start; gap.index > 0; ) {
+  // Batches below the deepest level are not read, so no id goes there.
+  for (let gap = start; gap.index > 0 && levelOf(gap.batch, list) < MAX_BATCH_LEVELS; ) {
     const before = gap.batch.get(gap.index - 1);
     if (!(before instanceof Y.Array)) break;
     gap = lastGap(before);
@@ -90,8 +91,11 @@ function newBatches(list: Y.Array<unknown>, gap: Gap | 'end', ids: readonly stri
   return [...made, ...filled];
 }
 
-/** The steps that put `ids` before the id `before`, or at the end of the axis. */
-export function insertIds(axis: AxisTree, list: Y.Array<unknown>, before: string | null, ids: readonly string[]): Step[] {
+/**
+ * The steps that put `ids` before the id `before`, or at the end of the axis; null when no batch
+ * that reads at that place has room for them.
+ */
+export function insertIds(axis: AxisTree, list: Y.Array<unknown>, before: string | null, ids: readonly string[]): Step[] | null {
   const gap = gapBefore(axis, list, before);
   if (!gap) return newBatches(list, 'end', ids);
   const gaps = gapsAt(list, gap);
@@ -109,10 +113,14 @@ export function insertIds(axis: AxisTree, list: Y.Array<unknown>, before: string
   const added = Math.ceil(ids.length / TRANSACTION_ITEMS);
   const nestable = gaps.filter(({ batch }) => levelOf(batch, list) < MAX_BATCH_LEVELS);
   // The outermost batch with room for the new ones; a long batch takes them only when no other can.
-  const outer = [...nestable].reverse().find(({ batch }) => itemsHeld(batch) + added <= BATCH_IDS) ?? nestable.at(-1);
+  const outer =
+    [...nestable].reverse().find(({ batch }) => itemsHeld(batch) + added <= BATCH_IDS) ??
+    [...nestable].reverse().find(({ batch }) => batch.length + added <= MAX_BATCH_ITEMS);
   if (outer) return newBatches(list, outer, ids);
-  // Batches cannot nest deeper: the batch itself takes the ids.
-  return chunks(ids, TRANSACTION_ITEMS).map((part, i) => inPlace({ batch: gap.batch, index: gap.index + i * TRANSACTION_ITEMS }, part));
+  // No batch can be made here: one that stands takes the ids, if it can hold them.
+  const room = gaps.find(({ batch }) => itemsHeld(batch) + ids.length <= LIST_ITEMS);
+  if (!room) return null;
+  return chunks(ids, TRANSACTION_ITEMS).map((part, i) => inPlace({ batch: room.batch, index: room.index + i * TRANSACTION_ITEMS }, part));
 }
 
 function inPlace({ batch, index }: Gap, ids: readonly string[]): Step {
