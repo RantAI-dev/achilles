@@ -51,12 +51,16 @@ export function menuItems(editor: Editor): MenuItem[] {
     ...commands('insert', BLOCK_ACTIONS),
     ...DOC_PARTS.flatMap((part) => part.slashItems ?? []),
   ];
-  const possible = all.filter((item) => !item.action || item.action.command(editor.can().chain()).run());
+  const possible = all.filter((item) => !item.action || fits(editor, item.action));
   return GROUPS.flatMap((group) => possible.filter((item) => item.group === group.id));
 }
 
-/** Takes the `/word` away and runs the item. */
-export function takeItem(editor: Editor, item: MenuItem, { from, to }: Suggestion): void {
+const fits = (editor: Editor, action: BlockCommand) => action.command(editor.can().chain()).run();
+
+/** Takes the `/word` away and runs the item; false, with nothing changed, when it cannot run here. */
+export function takeItem(editor: Editor, item: MenuItem, { from, to }: Suggestion): boolean {
+  // Asked of the document as it is now: it may have changed since the list was drawn.
+  if (item.action && !fits(editor, item.action)) return false;
   // Without this, one undo would take the typing of the word back too, or typing after the choice.
   const separate = () => yUndoPluginKey.getState(editor.state)?.undoManager.stopCapturing();
   separate();
@@ -68,4 +72,5 @@ export function takeItem(editor: Editor, item: MenuItem, { from, to }: Suggestio
     without.run();
     item.run(editor);
   }
+  return true;
 }

@@ -300,6 +300,19 @@ describe('the / menu', () => {
     expect(blocks()).toEqual(before);
   }, 20000);
 
+  it('5: changes nothing when the chosen command cannot run any more', async () => {
+    await opened();
+    write('/quo');
+    const option = within(listbox()!).getByRole('option', { name: 'Quote' });
+    // Changed and chosen before the list is drawn again. A list item's first paragraph takes no quote.
+    act(() => {
+      editor().commands.toggleBulletList();
+      fireEvent.click(option);
+    });
+    expect(lastBlock()).toBe('bulletList:/quo');
+    expect(closed()).toBe(true);
+  }, 20000);
+
   it('5: hands an item of a part the text without the word', async () => {
     const seen: string[] = [];
     addPart({ name: 'files', slashItems: [item('Picture', 'insert', (given) => seen.push(given.state.doc.lastChild!.textContent))] });
