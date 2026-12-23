@@ -279,7 +279,8 @@ async fn is_stored_file(
 ) -> Result<bool, OfficeError> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM workspace_blob_refs WHERE org_id = $1 AND blob_id = $2) \
-         OR EXISTS (SELECT 1 FROM crdt_snapshot_blob_pins WHERE org_id = $1 AND blob_id = $2)",
+         OR EXISTS (SELECT 1 FROM crdt_snapshot_blob_pins WHERE org_id = $1 AND blob_id = $2) \
+         OR EXISTS (SELECT 1 FROM workspace_asset_images WHERE org_id = $1 AND blob_id = $2)",
     )
     .bind(org_id)
     .bind(blob_id)
