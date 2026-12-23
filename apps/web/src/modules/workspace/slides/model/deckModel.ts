@@ -31,5 +31,6 @@ export interface DeckReading {
   body(place: BodyPlace): Y.XmlFragment | null;
   textRules(place: BodyPlace): TextRules | null;
   subscribe(run: (change: DeckChange) => void): () => void;
+  /** Final: no notice comes after it, and the reader is not to be asked again. */
   destroy(): void;
 }
