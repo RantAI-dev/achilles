@@ -401,6 +401,7 @@ name = "achilles-slide-codec"
 version = "0.1.0"
 dependencies = [
  "achilles-doc-codec",
+ "serde_json",
  "thiserror",
 ]
 
