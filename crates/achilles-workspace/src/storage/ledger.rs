@@ -2,9 +2,10 @@
 //! `workspace_blob_refs`. The caller of every function that writes a counter holds the org row;
 //! see the module doc for the lock order.
 
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use achilles_blobs::schedule_blob_reclaim;
+use achilles_blobs::schedule_blob_reclaims;
 use achilles_core::workspace_hooks::{StorageHookError, StorageQuotaContributor};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -171,19 +172,21 @@ pub struct RefDelta {
     pub trashed: i32,
 }
 
+struct SummedDelta {
+    size_bytes: i64,
+    live: i64,
+    trashed: i64,
+}
+
 /// [`apply_ref_delta`] for many blobs in a fixed number of statements. The deltas of one blob are
 /// summed first. The caller holds the org row `FOR UPDATE`.
-#[allow(
-    clippy::todo,
-    unused_variables,
-    reason = "signature only: the acceptance tests come before the body"
-)]
 pub async fn apply_ref_deltas(
     conn: &mut PgConnection,
     org_id: Uuid,
     deltas: &[RefDelta],
 ) -> Result<(), WorkspaceError> {
-    todo!()
+    apply_ref_deltas_inner(conn, org_id, deltas).await?;
+    Ok(())
 }
 
 /// Moves one blob's references by `live_delta` and `trashed_delta` and keeps the partition: a blob
@@ -198,70 +201,158 @@ pub async fn apply_ref_delta(
     live_delta: i32,
     trashed_delta: i32,
 ) -> Result<i64, WorkspaceError> {
-    let current: Option<(i64, i32, i32)> = sqlx::query_as(
-        "SELECT size_bytes, live_ref_count, trashed_ref_count FROM workspace_blob_refs \
-         WHERE org_id = $1 AND blob_id = $2 FOR UPDATE",
+    apply_ref_deltas_inner(
+        conn,
+        org_id,
+        &[RefDelta {
+            blob_id,
+            size_bytes,
+            live: live_delta,
+            trashed: trashed_delta,
+        }],
     )
-    .bind(org_id)
-    .bind(blob_id)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let (size, old_live, old_trashed) = current.unwrap_or((size_bytes, 0, 0));
-    let new_live = old_live.checked_add(live_delta);
-    let new_trashed = old_trashed.checked_add(trashed_delta);
-    let (Some(new_live), Some(new_trashed)) = (new_live, new_trashed) else {
-        return Err(WorkspaceError::Hook(invariant(
-            "a reference count overflows",
-        )));
-    };
-    if new_live < 0 || new_trashed < 0 {
-        return Err(WorkspaceError::Hook(invariant(
-            "a reference count would go below zero",
-        )));
-    }
+    .await
+}
 
-    let old_active = active_part(size, old_live);
-    let old_trashed_bytes = trashed_part(size, old_live, old_trashed);
-    if new_live == 0 && new_trashed == 0 {
-        if current.is_none() {
-            return Ok(0);
-        }
-        sqlx::query("DELETE FROM workspace_blob_refs WHERE org_id = $1 AND blob_id = $2")
-            .bind(org_id)
-            .bind(blob_id)
-            .execute(&mut *conn)
-            .await?;
-        adjust_ledger(conn, org_id, -old_active, -old_trashed_bytes).await?;
-        schedule_blob_reclaim(conn, org_id, blob_id).await?;
+async fn apply_ref_deltas_inner(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    deltas: &[RefDelta],
+) -> Result<i64, WorkspaceError> {
+    let mut sums: BTreeMap<Uuid, SummedDelta> = BTreeMap::new();
+    for delta in deltas {
+        let entry = sums.entry(delta.blob_id).or_insert(SummedDelta {
+            size_bytes: delta.size_bytes,
+            live: 0,
+            trashed: 0,
+        });
+        entry.live = entry
+            .live
+            .checked_add(i64::from(delta.live))
+            .ok_or_else(|| WorkspaceError::Hook(invariant("a reference count overflows")))?;
+        entry.trashed = entry
+            .trashed
+            .checked_add(i64::from(delta.trashed))
+            .ok_or_else(|| WorkspaceError::Hook(invariant("a reference count overflows")))?;
+    }
+    sums.retain(|_, sum| sum.live != 0 || sum.trashed != 0);
+    if sums.is_empty() {
         return Ok(0);
     }
 
-    sqlx::query(
-        "INSERT INTO workspace_blob_refs \
-         (org_id, blob_id, size_bytes, live_ref_count, trashed_ref_count) \
-         VALUES ($1, $2, $3, $4, $5) \
-         ON CONFLICT (org_id, blob_id) DO UPDATE \
-         SET live_ref_count = EXCLUDED.live_ref_count, \
-             trashed_ref_count = EXCLUDED.trashed_ref_count, \
-             updated_at = now()",
+    let blob_ids: Vec<Uuid> = sums.keys().copied().collect();
+    // Lock existing rows in ascending blob id order to stay in the canonical lock order.
+    let rows: Vec<(Uuid, i64, i32, i32)> = sqlx::query_as(
+        "SELECT blob_id, size_bytes, live_ref_count, trashed_ref_count \
+         FROM workspace_blob_refs \
+         WHERE org_id = $1 AND blob_id = ANY($2) \
+         ORDER BY blob_id \
+         FOR UPDATE",
     )
     .bind(org_id)
-    .bind(blob_id)
-    .bind(size)
-    .bind(new_live)
-    .bind(new_trashed)
-    .execute(&mut *conn)
+    .bind(&blob_ids)
+    .fetch_all(&mut *conn)
     .await?;
-    let new_active = active_part(size, new_live);
-    let new_trashed_bytes = trashed_part(size, new_live, new_trashed);
-    adjust_ledger(
-        conn,
-        org_id,
-        new_active - old_active,
-        new_trashed_bytes - old_trashed_bytes,
-    )
-    .await?;
-    Ok((new_active - old_active).max(0))
+    let existing: HashMap<Uuid, (i64, i32, i32)> = rows
+        .into_iter()
+        .map(|(id, size, live, trashed)| (id, (size, live, trashed)))
+        .collect();
+
+    // Check every blob before any write so a bad entry leaves the ledger and jobs untouched.
+    let mut to_delete: Vec<Uuid> = Vec::new();
+    let mut upsert_ids: Vec<Uuid> = Vec::new();
+    let mut upsert_sizes: Vec<i64> = Vec::new();
+    let mut upsert_live: Vec<i32> = Vec::new();
+    let mut upsert_trashed: Vec<i32> = Vec::new();
+    let mut active_delta: i64 = 0;
+    let mut trashed_delta: i64 = 0;
+    let mut added_active: i64 = 0;
+
+    for (blob_id, sum) in sums {
+        let current = existing.get(&blob_id).copied();
+        let (size, old_live, old_trashed) = current.unwrap_or((sum.size_bytes, 0, 0));
+        let new_live = i64::from(old_live)
+            .checked_add(sum.live)
+            .ok_or_else(|| WorkspaceError::Hook(invariant("a reference count overflows")))?;
+        let new_trashed = i64::from(old_trashed)
+            .checked_add(sum.trashed)
+            .ok_or_else(|| WorkspaceError::Hook(invariant("a reference count overflows")))?;
+        if new_live < 0 || new_trashed < 0 {
+            return Err(WorkspaceError::Hook(invariant(
+                "a reference count would go below zero",
+            )));
+        }
+        let new_live = i32::try_from(new_live)
+            .map_err(|_| WorkspaceError::Hook(invariant("a reference count overflows")))?;
+        let new_trashed = i32::try_from(new_trashed)
+            .map_err(|_| WorkspaceError::Hook(invariant("a reference count overflows")))?;
+
+        let old_active = active_part(size, old_live);
+        let old_trashed_bytes = trashed_part(size, old_live, old_trashed);
+        let new_active = active_part(size, new_live);
+        let new_trashed_bytes = trashed_part(size, new_live, new_trashed);
+        let blob_active_delta = new_active
+            .checked_sub(old_active)
+            .ok_or_else(|| WorkspaceError::Hook(invariant("a ledger counter overflows")))?;
+        let blob_trashed_delta = new_trashed_bytes
+            .checked_sub(old_trashed_bytes)
+            .ok_or_else(|| WorkspaceError::Hook(invariant("a ledger counter overflows")))?;
+        active_delta = active_delta
+            .checked_add(blob_active_delta)
+            .ok_or_else(|| WorkspaceError::Hook(invariant("a ledger counter overflows")))?;
+        trashed_delta = trashed_delta
+            .checked_add(blob_trashed_delta)
+            .ok_or_else(|| WorkspaceError::Hook(invariant("a ledger counter overflows")))?;
+        added_active = added_active
+            .checked_add(blob_active_delta.max(0))
+            .ok_or_else(|| WorkspaceError::Hook(invariant("a ledger counter overflows")))?;
+
+        if new_live == 0 && new_trashed == 0 {
+            if current.is_some() {
+                to_delete.push(blob_id);
+            }
+        } else {
+            upsert_ids.push(blob_id);
+            upsert_sizes.push(size);
+            upsert_live.push(new_live);
+            upsert_trashed.push(new_trashed);
+        }
+    }
+
+    if !to_delete.is_empty() {
+        sqlx::query("DELETE FROM workspace_blob_refs WHERE org_id = $1 AND blob_id = ANY($2)")
+            .bind(org_id)
+            .bind(&to_delete)
+            .execute(&mut *conn)
+            .await?;
+    }
+    if !upsert_ids.is_empty() {
+        // Stored size_bytes wins on conflict; only the counts and updated_at change.
+        sqlx::query(
+            "INSERT INTO workspace_blob_refs \
+             (org_id, blob_id, size_bytes, live_ref_count, trashed_ref_count) \
+             SELECT $1, id, size_bytes, live_ref_count, trashed_ref_count \
+             FROM unnest($2::uuid[], $3::bigint[], $4::int[], $5::int[]) \
+                 AS t (id, size_bytes, live_ref_count, trashed_ref_count) \
+             ORDER BY id \
+             ON CONFLICT (org_id, blob_id) DO UPDATE \
+             SET live_ref_count = EXCLUDED.live_ref_count, \
+                 trashed_ref_count = EXCLUDED.trashed_ref_count, \
+                 updated_at = now()",
+        )
+        .bind(org_id)
+        .bind(&upsert_ids)
+        .bind(&upsert_sizes)
+        .bind(&upsert_live)
+        .bind(&upsert_trashed)
+        .execute(&mut *conn)
+        .await?;
+    }
+    adjust_ledger(conn, org_id, active_delta, trashed_delta).await?;
+    if !to_delete.is_empty() {
+        schedule_blob_reclaims(conn, org_id, &to_delete).await?;
+    }
+    Ok(added_active)
 }
 
 /// Moves `count` references of one blob from live to trashed: the Trash half of the strict
