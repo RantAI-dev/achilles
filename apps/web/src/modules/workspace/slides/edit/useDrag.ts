@@ -186,6 +186,8 @@ export function useDrag(input: Input, root: RefObject<HTMLDivElement | null>) {
 
   const onPointerUp = (event: PointerEvent) => {
     if (press.current?.pointer !== event.pointerId) return;
+    // The release has a point and keys of its own; the frame this asks for is dropped with the press.
+    onPointerMove(event);
     const held = take();
     if (!held) return;
     const { own, onPlace, onDrag } = latest.current;
