@@ -16,7 +16,7 @@ use tracing::span;
 use uuid::{NoContext, Timestamp};
 
 use super::orphan_keys::{deps, queued_keys};
-use super::unready::{Unready, unready_blob, upload_row};
+use super::unready::{Unready, unready_blob};
 use super::*;
 
 const DEFAULT: BlobCleanupConfig = BlobCleanupConfig::DEFAULT;
@@ -178,8 +178,18 @@ async fn queued(pool: &PgPool) -> Vec<(String, Option<String>)> {
 async fn row_for(f: &Fixture, key: &str, state: &str) {
     let org = f.create_org("Upload Org").await;
     let user = f.create_user(org, "member").await;
-    let blob = unready_blob(&f.db.pool, org, user, Unready::SinglePending).await;
-    upload_row(&f.db.pool, org, blob, key, state).await;
+    let blob = unready_blob(&f.db.pool, org, user, Unready::Pending).await;
+    sqlx::query(
+        "UPDATE blob_multipart_uploads SET storage_key = $2, state = $3, \
+         next_verify_at = CASE WHEN $3 IN ('completing', 'verifying') THEN now() END \
+         WHERE blob_id = $1",
+    )
+    .bind(blob)
+    .bind(key)
+    .bind(state)
+    .execute(&f.db.pool)
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
