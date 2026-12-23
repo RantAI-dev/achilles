@@ -1,38 +1,21 @@
 // The list under an `@` in the text, and the notice the server is sent for whoever was chosen.
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import type { MentionCandidateResponse } from '../../../../api/clients/docComments';
 import { useAccess } from '../../../../api/AccessProvider';
 import { useMentionCandidates, useNotifyMentions } from '../../../../api/queries/useMentionCandidates';
 import type { DocPartProps } from '../editor/parts';
-import { placeUnder } from '../comments/placeUnder';
+import { useMarked, useNamedOnText, useSuggestion } from '../suggest/listHooks';
+import { useListPlace } from '../suggest/useListPlace';
 import { worthShowing } from './mentionAt';
-import { listKey, MentionList, optionId, useMarked } from './MentionList';
-import { closeSuggestion, insertMention, listKeys, suggestKey, type Suggestion } from './mentionSuggest';
+import { MentionList, peopleKey } from './MentionList';
+import { insertMention, mentionSuggest } from './mentionSuggest';
 import { createNotifier, type Notifier } from './notifier';
-
-/** What the plugin says is being typed, kept while it stays the same. */
-function useSuggestion(editor: DocPartProps['editor']): Suggestion | null {
-  const [value, setValue] = useState<Suggestion | null>(null);
-  useEffect(() => {
-    const read = () => {
-      const next = (!editor.isDestroyed && suggestKey.getState(editor.state)?.open) || null;
-      setValue((now) =>
-        now && next && now.from === next.from && now.to === next.to && now.query === next.query ? now : next,
-      );
-    };
-    editor.on('transaction', read);
-    read();
-    return () => void editor.off('transaction', read);
-  }, [editor]);
-  return value;
-}
 
 const Mentions: React.FC<DocPartProps> = ({ assetId, session, editor }) => {
   const listId = useId();
   const box = useRef<HTMLDivElement>(null);
-  const [at, setAt] = useState<React.CSSProperties>({});
   const [failed, setFailed] = useState(false);
-  const suggestion = useSuggestion(editor);
+  const suggestion = useSuggestion(editor, mentionSuggest);
   const { people, loading } = useMentionCandidates(assetId, 'document', suggestion?.query ?? null);
   const { marked, setMarked } = useMarked(suggestion?.query ?? null, people.length);
   const open = suggestion !== null && worthShowing(suggestion.query, people.length, loading);
@@ -53,25 +36,13 @@ const Mentions: React.FC<DocPartProps> = ({ assetId, session, editor }) => {
 
   useEffect(() => {
     if (!open) return;
-    listKeys.set(editor, (event) =>
-      listKey(event, { people, marked, setMarked, take, close: () => closeSuggestion(editor) }),
+    mentionSuggest.keys.set(editor, (event) =>
+      peopleKey(event, { people, marked, setMarked, take, close: () => mentionSuggest.escape(editor) }),
     );
-    return () => void listKeys.delete(editor);
+    return () => void mentionSuggest.keys.delete(editor);
   });
-  // The focus stays in the text, so the text names the marked person.
-  useLayoutEffect(() => {
-    if (!open || editor.isDestroyed) return;
-    const { dom } = editor.view;
-    dom.setAttribute('aria-controls', listId);
-    if (people.length > 0) dom.setAttribute('aria-activedescendant', optionId(listId, marked));
-    return () => {
-      dom.removeAttribute('aria-controls');
-      dom.removeAttribute('aria-activedescendant');
-    };
-  }, [editor, open, listId, people, marked]);
-  useLayoutEffect(() => {
-    if (open) setAt(placeUnder(box.current, editor, suggestion.from));
-  }, [editor, open, suggestion?.from, people.length]);
+  useNamedOnText(editor, open, listId, marked, people);
+  const at = useListPlace(box, editor, open, suggestion?.from, people.length);
 
   return (
     <>
@@ -80,7 +51,7 @@ const Mentions: React.FC<DocPartProps> = ({ assetId, session, editor }) => {
           ref={box}
           id={listId}
           style={at}
-          className="absolute z-30"
+          className="absolute z-30 overflow-y-auto"
           people={people}
           loading={loading}
           marked={marked}

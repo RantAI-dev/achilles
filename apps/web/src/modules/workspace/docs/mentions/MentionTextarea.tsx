@@ -3,7 +3,8 @@ import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { MentionCandidateResponse } from '../../../../api/clients/docComments';
 import { useMentionCandidates } from '../../../../api/queries/useMentionCandidates';
 import { mentionAt, worthShowing, type Typed } from './mentionAt';
-import { listKey, MentionList, optionId, useMarked } from './MentionList';
+import { optionId, useMarked } from '../suggest/listHooks';
+import { MentionList, peopleKey } from './MentionList';
 
 export interface MentionTextareaProps extends Omit<React.ComponentPropsWithoutRef<'textarea'>, 'onChange' | 'value'> {
   assetId: string;
@@ -75,7 +76,7 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({ assetId, value
             closed.current = typed!.start;
             setTyped(null);
           };
-          if (open && !busy && listKey(event, { people, marked, setMarked, take, close })) {
+          if (open && !busy && peopleKey(event, { people, marked, setMarked, take, close })) {
             // Escape closes the list only, not the form or the sheet around it.
             event.preventDefault();
             event.stopPropagation();
