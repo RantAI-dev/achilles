@@ -113,7 +113,8 @@ describeContract("drive.versions", (target) => {
     const file = await target().external(issued.url);
     expect(file.status).toBe(200);
     if (target().name === "server") {
-      expect(file.headers.get("content-disposition") ?? "").toContain(`filename="${issued.filename}"`);
+      // The served header is not it: SeaweedFS ignores this override, AWS S3 honours it.
+      expect(signed).toContain(`filename="${issued.filename}"`);
     }
     const bytes: Uint8Array = new Uint8Array(await file.arrayBuffer());
     return { ...issued, disposition: signed.split(";")[0], bytes };
