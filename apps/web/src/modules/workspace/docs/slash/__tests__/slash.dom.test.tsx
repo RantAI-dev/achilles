@@ -268,6 +268,24 @@ describe('the / menu', () => {
     expect(closed()).toBe(false);
   }, 20000);
 
+  it('4: holds Escape for this slash also while nothing matches, and leaves the other keys', async () => {
+    await opened();
+    write('/xyz');
+    expect(closed()).toBe(true);
+    const taken = (name: string) => {
+      let kept = true;
+      act(() => void (kept = fireEvent.keyDown(textbox(), { key: name })));
+      return !kept;
+    };
+    expect(taken('ArrowDown')).toBe(false);
+    expect(taken('Home')).toBe(false);
+    key('Escape');
+    const to = editor().state.selection.from;
+    act(() => void editor().commands.deleteRange({ from: to - 2, to }));
+    expect(lastBlock()).toBe('paragraph:/x');
+    expect(closed()).toBe(true);
+  }, 20000);
+
   it.each([
     ['text', 'paragraph:Ask '],
     ['h1', 'heading1:Ask '],
