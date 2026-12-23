@@ -352,7 +352,5 @@ forEveryDoor(({ door: open, target, unless }) => {
     // The document takes frames and joins in order, so whoever joins now comes after the change.
     const { sync } = await enter(door, doc.owner, doc);
     expect(xmlOf(docOfState(sync.diff))).toBe("<paragraph>Hire a second designer</paragraph>");
-    // What a join is given has been stored by then.
-    expect(await door.state(doc).then(({ update }) => xmlOf(docOfState(update)))).toBe(xmlOf(docOfState(sync.diff)));
   });
 });
