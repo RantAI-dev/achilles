@@ -30,6 +30,7 @@ achilles-realtime = { path = "crates/achilles-realtime" }
 achilles-sheet-calc = { path = "crates/achilles-sheet-calc" }
 achilles-sheet-codec = { path = "crates/achilles-sheet-codec" }
 achilles-sheets = { path = "crates/achilles-sheets" }
+achilles-slide-codec = { path = "crates/achilles-slide-codec" }
 achilles-workspace = { path = "crates/achilles-workspace" }
 argon2 = { version = "0.5.3", features = ["std", "password-hash"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
