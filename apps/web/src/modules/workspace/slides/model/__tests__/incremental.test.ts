@@ -149,6 +149,23 @@ describe('what a change costs', () => {
     expect(changes.map((change) => [...change.pages])).toEqual([['s']]);
   });
 
+  test('a write that changes nothing that is read keeps the same objects and tells nothing', () => {
+    const { doc, model, changes, elements } = setUp();
+    elements.get('a')!.set('name', 'Named');
+    const before = model.page('s')!;
+    changes.length = 0;
+    elements.get('a')!.set('name', 'Named');
+    elements.get('a')!.set('rot', 0);
+    elements.get('a')!.set('deleted', false);
+    doc.getMap<Shared>('pages').get('s')!.set('hidden', false);
+    expect(model.page('s')).toBe(before);
+    expect(changes).toEqual([]);
+    const words = ((elements.get('c')!.get('body') as Y.XmlFragment).get(0) as Y.XmlElement).get(0) as Y.XmlText;
+    words.insert(1, 'y');
+    expect(model.page('s')!.elements.map((element, at) => element === before.elements[at])).toEqual([true, true, false, true, true, true]);
+    expect(changes).toEqual([{ list: false, pages: new Set(['s']), mine: true }]);
+  });
+
   test('deleting one of a group of two, and bringing it back, changes the other', () => {
     const { model, elements } = setUp();
     const first = () => model.page('s')!.elements[0].group;
@@ -169,8 +186,15 @@ describe('what a change costs', () => {
     };
     expect(fillOfFirst()).toMatchObject({ color: { hex: '#0000ff' } });
     const table = childMap(doc.getMap<Shared>('pages').get('s')!, 'elements').get('x')!;
-    childMap(table, 'cells').get('r:c:a')!.set('fill', { type: 'none' });
+    const cell = childMap(table, 'cells').get('r:c:a')!;
+    cell.set('fill', { type: 'none' });
     expect(fillOfFirst()).toEqual({ type: 'none' });
+    const page = model.page('s');
+    cell.set('fill', { type: 'none' });
+    expect(model.page('s')).toBe(page);
+    const words = ((cell.get('body') as unknown as Y.XmlFragment).get(0) as Y.XmlElement).get(0) as Y.XmlText;
+    words.insert(0, 'y');
+    expect(model.page('s')).not.toBe(page);
   });
 
   test('a picture, a layout and a change from elsewhere', () => {

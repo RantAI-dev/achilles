@@ -14,6 +14,15 @@ export function only(value: unknown, keys: readonly string[]): Record<string, un
   return map && Object.keys(map).every((key) => keys.includes(key)) ? map : null;
 }
 
+/** Plain data of the same shape and values. Anything else, a Yjs type too, is alike only to itself. */
+export function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!(Array.isArray(a) && Array.isArray(b)) && !(record(a) && record(b))) return false;
+  const [one, other] = [a as Record<string, unknown>, b as Record<string, unknown>];
+  const keys = Object.keys(one);
+  return keys.length === Object.keys(other).length && keys.every((key) => same(one[key], other[key]));
+}
+
 export function own(map: Record<string, unknown>, key: string): unknown {
   return Object.hasOwn(map, key) ? map[key] : undefined;
 }

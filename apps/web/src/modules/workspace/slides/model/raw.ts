@@ -106,7 +106,8 @@ export function readElement(elementId: string, map: Y.Map<unknown>, cell: (key: 
     deleted: map.get('deleted') === true,
     ph: read(boxed, 'ph', rule.placeholder),
     frame: rule.frame(map.get('frame')),
-    rot: read(turns, 'rot', (v) => whole(v, 0, MAX_ANGLE)),
+    // 0 and absent turn alike.
+    rot: read(turns, 'rot', (v) => whole(v, 0, MAX_ANGLE) || null),
     flip: read(turns, 'flip', (v) => oneOf(v, ['h', 'v', 'hv'])),
     group: id(map.get('group')),
     name: name(map.get('name')),
