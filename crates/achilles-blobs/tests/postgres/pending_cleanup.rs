@@ -431,6 +431,34 @@ async fn a_deadline_moved_forward_is_read_again_under_the_lock() {
 }
 
 #[tokio::test]
+async fn a_blob_that_expires_during_a_pass_waits_for_the_next() {
+    let s = Stage::new().await;
+    let gone = s.expired().await;
+    let later = s.pending().await;
+    // Its grace ends while the first blob is being removed, before the next page is read.
+    *s.guard.on_lock.lock().unwrap() = Some((
+        s.f.db.pool.clone(),
+        "UPDATE blobs SET expires_at = clock_timestamp() - interval '1 hour' \
+         WHERE expires_at > now()"
+            .to_owned(),
+    ));
+    let one_a_page = BlobCleanupConfig {
+        pending_batch_limit: 1,
+        ..DEFAULT
+    };
+
+    let report = run_pending_cleanup_once(&s.deps(), one_a_page)
+        .await
+        .unwrap();
+
+    assert_eq!(report.deleted, 1);
+    assert_eq!(s.status(gone).await, None);
+    assert_eq!(s.status(later).await.as_deref(), Some("pending"));
+    assert_eq!(s.clean().await.deleted, 1);
+    s.f.finish().await;
+}
+
+#[tokio::test]
 async fn a_referenced_pending_blob_keeps_its_row_and_reservation() {
     let s = Stage::new().await;
     let pinned = s.expired().await;

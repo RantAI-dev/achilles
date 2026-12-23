@@ -357,7 +357,9 @@ async fn log_drain(pool: &PgPool, report: &OrphanDrainReport) -> Result<(), Blob
     Ok(())
 }
 
-fn has_orphan_prefix(key: &str) -> bool {
+/// Whether the drain may delete `key`. Such a key gets a row only through `BlobService`'s own
+/// create and complete, never by registering an object that is already in the store.
+pub(crate) fn has_orphan_prefix(key: &str) -> bool {
     ORPHAN_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
 }
 

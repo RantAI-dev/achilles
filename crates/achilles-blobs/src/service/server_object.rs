@@ -5,6 +5,7 @@ use achilles_core::error::FieldError;
 use sqlx::PgConnection;
 
 use super::*;
+use crate::orphan_keys::has_orphan_prefix;
 
 /// Maximum object size accepted for server-written objects (4 GiB).
 pub const MAX_SERVER_OBJECT_BYTES: u64 = 4_294_967_296;
@@ -166,6 +167,14 @@ impl BlobService {
         }
         if let Err(err) = validate_storage_key(input.storage_key) {
             errors.push(err);
+        }
+        // The drain could delete the object between its check for a row and this insert.
+        if has_orphan_prefix(input.storage_key) {
+            errors.push(validation::field_error(
+                "/storageKey",
+                "invalid_format",
+                "Must not be under a prefix the blob clean-up deletes from.",
+            ));
         }
         let filename = match validation::validate_filename(input.filename) {
             Ok(name) => Some(name),

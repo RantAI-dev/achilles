@@ -119,6 +119,11 @@ async fn remove_expired_pending(
         ));
     }
     let grace_ms = millis(config.pending_grace)?;
+    // Fixed for the whole pass, so blobs that expire meanwhile wait for the next one and it ends.
+    let cutoff: String = sqlx::query_scalar("SELECT (now() - $1 * interval '1 millisecond')::text")
+        .bind(grace_ms)
+        .fetch_one(&deps.pool)
+        .await?;
     let mut report = PendingCleanupReport::default();
     // A keyset position, so rows that stay (kept or failed) never hold back the ones after them.
     let mut after: (String, Uuid) = ("-infinity".to_owned(), Uuid::nil());
@@ -126,12 +131,12 @@ async fn remove_expired_pending(
         let batch: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
             "SELECT id, org_id, expires_at::text FROM blobs \
              WHERE status = 'pending' \
-               AND expires_at < now() - $1 * interval '1 millisecond' \
+               AND expires_at < $1::timestamptz \
                AND (expires_at, id) > ($2::timestamptz, $3) \
              ORDER BY expires_at, id \
              LIMIT $4",
         )
-        .bind(grace_ms)
+        .bind(&cutoff)
         .bind(&after.0)
         .bind(after.1)
         .bind(config.pending_batch_limit)
