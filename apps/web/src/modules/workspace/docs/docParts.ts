@@ -1,5 +1,9 @@
 import { caretsPart } from './carets/part';
 import type { DocPart } from './editor/parts';
+import { imagesPart } from './insert/images';
 
 /** Each part of the editor adds itself with one line here. The order is the order on screen. */
-export const DOC_PARTS: readonly DocPart[] = [caretsPart];
+export const DOC_PARTS: readonly DocPart[] = [
+  imagesPart,
+  caretsPart,
+];
