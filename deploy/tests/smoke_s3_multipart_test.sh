@@ -1,0 +1,463 @@
+#!/usr/bin/env bash
+# Tests of deploy/staging/bin/smoke-s3-multipart.sh against a local stub S3 that checks every
+# signature (headers from curl, query strings of presigned URLs), in both S3 modes. A fake docker
+# stands in for Caddy's CA. No real network.
+#
+#   deploy/tests/smoke_s3_multipart_test.sh        exit 0 when every case passes
+set -uo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$here/../.." && pwd)"
+PROBE="$REPO_ROOT/deploy/staging/bin/smoke-s3-multipart.sh"
+REAL_CURL="$(command -v curl)"
+KEY_ID="FAKEMPKEY-91ac33"
+SECRET="FAKEMPSECRET-7d0e5b9a4c21"
+BUCKET="fake-mp-bucket-5512"
+ACCOUNT="fakeacct0123456789"
+
+failures=0; passed=0; case_name=""; case_ok=1; STUB_PID=""
+fail() { echo "FAIL [$case_name] $*"; failures=$((failures + 1)); case_ok=0; }
+
+CERTS="$(mktemp -d)"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 \
+  -addext "subjectAltName=IP:127.0.0.1" \
+  -keyout "$CERTS/key.pem" -out "$CERTS/cert.pem" >/dev/null 2>&1 || { echo "openssl failed"; exit 1; }
+trap 'rm -rf "$CERTS"' EXIT
+
+write_stub() {
+  cat >"$T/stub.py" <<'PYEOF'
+import hashlib, hmac, json, os, re, ssl, sys, threading, time, urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+work, mode, cert, key_file, key_id, secret, bucket = sys.argv[1:]
+lock = threading.Lock()
+uploads, objects, seen = {}, {}, {}
+counter = [0]
+
+
+def rules():
+    try:
+        with open(os.path.join(work, "rules"), encoding="utf-8") as fh:
+            return [line.split() for line in fh if line.strip()]
+    except FileNotFoundError:
+        return []
+
+
+def save():
+    with open(os.path.join(work, "state.tmp"), "w", encoding="utf-8") as fh:
+        json.dump({"uploads": [u["key"] for u in uploads.values()], "objects": sorted(objects)}, fh)
+    os.replace(os.path.join(work, "state.tmp"), os.path.join(work, "state.json"))
+
+
+def mac(k, message):
+    return hmac.new(k, message.encode(), hashlib.sha256).digest()
+
+
+def sign(date, region, amz_date, canonical):
+    k = ("AWS4" + secret).encode()
+    for part in (date, region, "s3", "aws4_request"):
+        k = mac(k, part)
+    scope = f"{date}/{region}/s3/aws4_request"
+    to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope,
+                         hashlib.sha256(canonical.encode()).hexdigest()])
+    return mac(k, to_sign).hex()
+
+
+def signature_ok(method, path, raw_query, headers):
+    pairs = [p for p in raw_query.split("&") if p]
+    query = dict(urllib.parse.parse_qsl(raw_query, keep_blank_values=True))
+    if "X-Amz-Signature" in query:
+        credential = query.get("X-Amz-Credential", "").split("/")
+        signed = query.get("X-Amz-SignedHeaders", "").split(";")
+        amz_date, given = query.get("X-Amz-Date", ""), query["X-Amz-Signature"]
+        pairs = [p for p in pairs if not p.startswith("X-Amz-Signature=")]
+        payload = "UNSIGNED-PAYLOAD"
+    else:
+        auth = headers.get("authorization", "")
+        fields = dict(part.strip().split("=", 1) for part in auth.partition(" ")[2].split(",") if "=" in part)
+        credential = fields.get("Credential", "").split("/")
+        signed = fields.get("SignedHeaders", "").split(";")
+        amz_date, given = headers.get("x-amz-date", ""), fields.get("Signature", "")
+        payload = headers.get("x-amz-content-sha256") or "UNSIGNED-PAYLOAD"
+    if len(credential) != 5 or credential[0] != key_id:
+        return False
+    canon = "".join(f"{h}:{' '.join(headers.get(h, '').split())}\n" for h in signed)
+    canonical = "\n".join([method, path, "&".join(sorted(pairs)), canon, ";".join(signed), payload])
+    return hmac.compare_digest(sign(credential[1], credential[2], amz_date, canonical), given)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status, body=b"", headers=None):
+        self.send_response(status)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    # The body of a refusal names what the probe must never print.
+    def refuse(self, status, code):
+        host = self.headers.get("Host", "")
+        self.reply(status, (f"<Error><Code>{code}</Code><Message>{key_id} {secret}</Message>"
+                            f"<Resource>http://{host}/{bucket}</Resource>"
+                            f"<BucketName>{bucket}</BucketName></Error>").encode())
+
+    def xml(self, root, inner):
+        self.reply(200, f'<?xml version="1.0"?>\n<{root}>{inner}</{root}>'.encode())
+
+    def handle_request(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else b""
+        parts = urllib.parse.urlsplit(self.path)
+        headers = {k.lower(): v for k, v in self.headers.items()}
+        query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
+        segments = parts.path.split("/", 2)
+        key = urllib.parse.unquote(segments[2]) if len(segments) > 2 else ""
+        name = key.rsplit("/", 1)[-1] or "-"
+        command, upload = self.command, query.get("uploadId")
+        if command == "GET" and not key:
+            op = "LIST"
+        elif command == "POST":
+            op = "CREATE" if "uploads" in query else "COMPLETE"
+        elif command == "PUT":
+            op = "PART"
+        elif command == "DELETE":
+            op = "ABORT" if upload else "DELETE"
+        elif upload:
+            op = "PARTS"
+        else:
+            op = "OVERRIDE" if "response-content-type" in query else "GET"
+        with lock:
+            seen[(op, name)] = nth = seen.get((op, name), 0) + 1
+            fault = next((r for r in rules() if r[0] == op and r[1] in ("*", name)
+                          and r[2] in ("0", str(nth))), None)
+            with open(os.path.join(work, "ops"), "a", encoding="utf-8") as fh:
+                fh.write(f"{op} {name}\n")
+        etag = None
+        if fault and fault[3] == "etag":
+            etag, fault = fault[4], None
+        if fault and fault[3] == "stall":
+            open(os.path.join(work, "stalled"), "w").close()
+            time.sleep(float(fault[4]))
+            fault = None
+        if not signature_ok(command, parts.path, parts.query, headers) and not (
+                fault and fault[3] == "accept"):
+            return self.refuse(403, "SignatureDoesNotMatch")
+        if fault and fault[3] != "accept":
+            return self.refuse(int(fault[3]), fault[4])
+        if len(segments) < 2 or urllib.parse.unquote(segments[1]) != bucket:
+            return self.refuse(404, "NoSuchBucket")
+        with lock:
+            self.serve(op, key, upload, query, headers, body, etag)
+            save()
+
+    def serve(self, op, key, upload, query, headers, body, odd_etag):
+        pending = uploads.get(upload)
+        if pending is not None and pending["key"] != key:
+            pending = None
+        if op == "CREATE":
+            counter[0] += 1
+            upload = f"up+{counter[0]}/="
+            uploads[upload] = {"key": key, "parts": {}}
+            return self.xml("InitiateMultipartUploadResult", f"<Key>{key}</Key><UploadId>{upload}</UploadId>")
+        if op == "LIST":
+            prefix = query.get("prefix", "")
+            return self.xml("ListMultipartUploadsResult", "<IsTruncated>false</IsTruncated>" + "".join(
+                f"<Upload><Key>{u['key']}</Key><UploadId>{i}</UploadId></Upload>"
+                for i, u in uploads.items() if u["key"].startswith(prefix)))
+        if upload and pending is None:
+            return self.refuse(404, "NoSuchUpload")
+        if op == "PART":
+            etag = odd_etag or f'"{hashlib.md5(body).hexdigest()}"'
+            pending["parts"][int(query["partNumber"])] = (etag, body)
+            return self.reply(200, headers={"ETag": etag})
+        if op == "PARTS":
+            # SeaweedFS writes the quotes as &#34;.
+            quote = "&#34;" if mode == "local" else "&quot;"
+            return self.xml("ListPartsResult", "<IsTruncated>false</IsTruncated>" + "".join(
+                f"<Part><ETag>{(odd_etag or e).replace(chr(34), quote)}</ETag>"
+                f"<PartNumber>{n}</PartNumber><Size>{len(b)}</Size></Part>"
+                for n, (e, b) in sorted(pending["parts"].items())))
+        if op == "COMPLETE":
+            named = re.findall(rb"<PartNumber>(\d+)</PartNumber><ETag>([^<]+)</ETag>", body)
+            if not named or any(pending["parts"].get(int(n), ("",))[0] != e.decode() for n, e in named):
+                return self.refuse(400, "InvalidPart")
+            objects[key] = b"".join(pending["parts"][int(n)][1] for n, _ in named)
+            del uploads[upload]
+            return self.xml("CompleteMultipartUploadResult", f"<Key>{key}</Key>")
+        if op == "ABORT":
+            del uploads[upload]
+            return self.reply(204)
+        if op == "DELETE":
+            objects.pop(key, None)
+            return self.reply(204)
+        if key not in objects:
+            return self.refuse(404, "NoSuchKey")
+        data, extra = objects[key], {}
+        for field, header in (("response-content-type", "Content-Type"),
+                              ("response-content-disposition", "Content-Disposition")):
+            if field in query:
+                extra[header] = query[field]
+        match = re.fullmatch(r"bytes=(\d+)-(\d+)", headers.get("range", ""))
+        if match:
+            return self.reply(206, data[int(match[1]):int(match[2]) + 1], extra)
+        self.reply(200, data, extra)
+
+    do_GET = do_PUT = do_POST = do_DELETE = handle_request
+
+
+save()
+server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+server.daemon_threads = True
+if mode == "local":
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key_file)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+with open(os.path.join(work, "port.tmp"), "w", encoding="utf-8") as fh:
+    fh.write(str(server.server_address[1]))
+os.replace(os.path.join(work, "port.tmp"), os.path.join(work, "port"))
+server.serve_forever()
+PYEOF
+}
+
+# setup <case> <local|external>: a stub, a staging.env that points at it, and argv-logging wrappers.
+setup() {
+  case_name="$1"; case_ok=1; MODE="$2"
+  T="$(mktemp -d)"
+  export ACHILLES_STAGING_HOME="$T/home" ACHILLES_STAGING_ETC="$T/etc"
+  mkdir -p "$T/fakebin" "$T/etc" "$T/home/state" "$T/tmp"
+  printf 'ACHILLES_IMAGE_TAG=sha-%040d\n' 0 >"$T/home/state/release.env"
+  : >"$T/rules"; : >"$T/ops"
+  write_stub
+  python3 -I "$T/stub.py" "$T" "$MODE" "$CERTS/cert.pem" "$CERTS/key.pem" "$KEY_ID" "$SECRET" "$BUCKET" &
+  STUB_PID=$!
+  for _ in $(seq 1 100); do [ -f "$T/port" ] && break; sleep 0.1; done
+  PORT="$(cat "$T/port")"
+  {
+    printf 'ACHILLES_S3_ACCESS_KEY_ID=%s\nACHILLES_S3_SECRET_ACCESS_KEY=%s\n' "$KEY_ID" "$SECRET"
+    printf 'ACHILLES_S3_BUCKET=%s\n' "$BUCKET"
+    if [ "$MODE" = local ]; then
+      printf 'ACHILLES_STAGING_HOST=127.0.0.1\nACHILLES_S3_PORT=%s\n' "$PORT"
+    else
+      printf 'ACHILLES_S3_ENDPOINT=http://%s.localhost:%s\nACHILLES_S3_REGION=auto\n' "$ACCOUNT" "$PORT"
+    fi
+  } >"$T/etc/staging.env"
+  cat >"$T/fakebin/docker" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$T/argv"
+case "\$*" in
+  *" ps -q caddy") echo caddy-cid ;;
+  cp\ *) cp "$CERTS/cert.pem" "\${*: -1}" ;;
+  *) exit 1 ;;
+esac
+EOF
+  cat >"$T/fakebin/curl" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$T/argv"
+exec "$REAL_CURL" "\$@"
+EOF
+  chmod +x "$T/fakebin/docker" "$T/fakebin/curl"
+}
+
+teardown() {
+  kill "$STUB_PID" 2>/dev/null; wait "$STUB_PID" 2>/dev/null
+  [ "$case_ok" -eq 1 ] && passed=$((passed + 1))
+  rm -rf "$T"
+}
+
+# fault <op> <name|*> <nth, 0 for all> <status|accept|stall|etag> [code|seconds|value]
+fault() { printf '%s\n' "$*" >>"$T/rules"; }
+
+run_probe() {
+  PATH="$T/fakebin:$PATH" TMPDIR="$T/tmp" bash "${BASH_FLAGS[@]}" "$PROBE" >"$T/out" 2>&1
+  echo $? >"$T/rc"
+}
+BASH_FLAGS=()
+
+expect_rc() { [ "$(cat "$T/rc")" = "$1" ] || fail "exit $(cat "$T/rc"), want $1: $(tail -5 "$T/out")"; }
+out_has() { grep -qF -- "$1" "$T/out" || fail "output lacks '$1': $(tail -5 "$T/out")"; }
+out_lacks() { ! grep -qF -- "$1" "$T/out" || fail "output contains '$1'"; }
+left_nothing() {
+  local state
+  state="$(cat "$T/state.json")"
+  [ "$state" = '{"uploads": [], "objects": []}' ] || fail "left behind: $state"
+  [ -z "$(ls -A "$T/tmp")" ] || fail "temporary files left"
+}
+# Neither output nor any argv holds a credential, the place of the storage or a signature.
+nothing_leaks() {
+  local secret
+  for secret in "$KEY_ID" "$SECRET" "$BUCKET" "$ACCOUNT" "127.0.0.1" "localhost" "$PORT" \
+    "X-Amz-Signature" "Signature=" "http://" "https://"; do
+    grep -qF -- "$secret" "$T/out" && fail "output holds '$secret'"
+  done
+  for secret in "$KEY_ID" "$SECRET" "$BUCKET" "$ACCOUNT" "X-Amz-Signature" "://"; do
+    grep -qF -- "$secret" "$T/argv" 2>/dev/null && fail "an argv holds '$secret'"
+  done
+}
+
+for mode in local external; do
+  setup "success-$mode" "$mode"
+  run_probe
+  expect_rc 0
+  for line in "create ok" "upload two parts ok" "refuse a part with a wrong length ok: HTTP 403" \
+    "list parts ok" "part ETag form: ok" "list uploads ok" "complete ok" "get a range ok" "response overrides ok" \
+    "delete ok" "abort twice ok" "six parts at once ok: 0 of 6 answered 429" \
+    "multipart probe ok ($mode)"; do
+    out_has "$line"
+  done
+  [ "$(grep -c '^PART burst.bin$' "$T/ops")" = 6 ] || fail "six parts were not sent"
+  left_nothing
+  nothing_leaks
+  teardown
+done
+
+setup "bash -x prints no secret" external
+BASH_FLAGS=(-x)
+run_probe
+BASH_FLAGS=()
+expect_rc 0
+grep -qF -- "$SECRET" "$T/out" && fail "the trace holds the secret"
+grep -qF -- "X-Amz-Signature" "$T/out" && fail "the trace holds a signature"
+teardown
+
+setup "some parts limited" external
+fault PART burst.bin 2 429 TooManyRequests
+fault PART burst.bin 5 429 TooManyRequests
+run_probe
+expect_rc 0
+out_has "six parts at once ok: 2 of 6 answered 429"
+left_nothing
+nothing_leaks
+teardown
+
+# <step>|<fault>: a failure at each step names the step and leaves nothing behind.
+while IFS='|' read -r step rule; do
+  for mode in local external; do
+    setup "fails at $step ($mode)" "$mode"
+    # shellcheck disable=SC2086 # the rule is a list of words
+    fault $rule
+    run_probe
+    expect_rc 1
+    out_has "FAILED at $step"
+    out_lacks "multipart probe ok"
+    out_lacks "clean-up FAILED"
+    left_nothing
+    nothing_leaks
+    teardown
+  done
+done <<'CASES'
+create|CREATE complete.bin 1 500 InternalError
+upload two parts|PART complete.bin 2 500 InternalError
+refuse a part with a wrong length|PART complete.bin 3 accept
+list parts|PARTS complete.bin 1 500 InternalError
+list uploads|LIST - 1 500 InternalError
+complete|COMPLETE complete.bin 1 500 InternalError
+complete|COMPLETE complete.bin 1 200 InternalError
+get a range|GET complete.bin 1 500 InternalError
+response overrides|OVERRIDE complete.bin 1 500 InternalError
+delete|DELETE complete.bin 1 500 InternalError
+abort twice|ABORT aborted.bin 1 500 InternalError
+abort twice|ABORT aborted.bin 2 500 InternalError
+six parts at once|PART burst.bin 4 500 InternalError
+CASES
+
+setup "an unquoted ETag with a part count is the accepted form" external
+fault PART complete.bin 1 etag 0a1B2c3d-12345
+run_probe
+expect_rc 0
+out_has "part ETag form: ok"
+out_lacks "0a1B2c3d"
+teardown
+
+# <case>|<fault>|<what the line says>: the run goes on, then fails, and never shows the value.
+while IFS='|' read -r title rule shape; do
+  for mode in local external; do
+    setup "$title ($mode)" "$mode"
+    # shellcheck disable=SC2086 # the rule is a list of words
+    fault $rule
+    run_probe
+    expect_rc 1
+    out_has "part ETag form: DIFFERENT ("
+    out_has "$shape"
+    out_has "complete ok"
+    out_has "six parts at once ok"
+    out_has "FAILED at part ETag form"
+    out_lacks "multipart probe ok"
+    out_lacks "Zq9x"
+    out_lacks "abc123"
+    left_nothing
+    nothing_leaks
+    teardown
+  done
+done <<'CASES'
+an ETag that is not hex|PART complete.bin 1 etag "Zq9x_Zq9x"|upload answer length 11, characters: quotes digits other-letters other;
+a listed ETag that differs|PARTS complete.bin 1 etag "abc123"|part 1: upload answer length 34, characters: quotes digits a-f; listing length 8, characters: quotes digits a-f; the two differ)
+a burst part with another form|PART burst.bin 3 etag "Zq9x"|upload answer length 6, characters: quotes digits other-letters)
+CASES
+
+setup "a refusal shows the status and the code only" external
+fault CREATE complete.bin 1 403 AccessDenied
+run_probe
+out_has "FAILED at create: HTTP 403 AccessDenied"
+nothing_leaks
+teardown
+
+setup "a create whose answer is lost is found by its prefix" external
+cat >"$T/fakebin/curl" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$T/argv"
+case " \$* " in
+  *" POST "*Content-Disposition*) "$REAL_CURL" "\$@" >/dev/null; exit 52 ;;
+esac
+exec "$REAL_CURL" "\$@"
+EOF
+run_probe
+expect_rc 1
+out_has "FAILED at create: HTTP 000"
+left_nothing
+nothing_leaks
+teardown
+
+setup "no server to reach" external
+kill "$STUB_PID" 2>/dev/null; wait "$STUB_PID" 2>/dev/null
+run_probe
+expect_rc 1
+out_has "FAILED at create: HTTP 000 -"
+out_has "clean-up FAILED: remove by hand complete.bin (prefix _smoke/multipart-"
+nothing_leaks
+teardown
+
+setup "a clean-up that fails says what to remove" external
+fault COMPLETE complete.bin 1 500 InternalError
+fault ABORT complete.bin 0 500 InternalError
+run_probe
+expect_rc 1
+out_has "clean-up FAILED: remove by hand complete.bin (prefix _smoke/multipart-"
+nothing_leaks
+teardown
+
+# Ctrl-C reaches the whole process group, SIGTERM only the script.
+for signal in INT TERM; do
+  setup "stopped by SIG$signal" external
+  fault PART burst.bin 1 stall 2
+  set -m
+  PATH="$T/fakebin:$PATH" TMPDIR="$T/tmp" bash "$PROBE" >"$T/out" 2>&1 &
+  pid=$!
+  set +m
+  for _ in $(seq 1 300); do [ -f "$T/stalled" ] && break; sleep 0.1; done
+  [ -f "$T/stalled" ] || fail "the run never reached the burst"
+  if [ "$signal" = INT ]; then kill -INT -- "-$pid"; else kill -TERM "$pid"; fi
+  wait "$pid"
+  echo $? >"$T/rc"
+  [ "$(cat "$T/rc")" != 0 ] || fail "exit 0 after SIG$signal"
+  # A part the stub was still holding arrives for an upload that is gone.
+  sleep 3
+  left_nothing
+  nothing_leaks
+  teardown
+done
+
+echo "smoke_s3_multipart_test: $passed passed, $failures failures"
+[ "$failures" -eq 0 ]
