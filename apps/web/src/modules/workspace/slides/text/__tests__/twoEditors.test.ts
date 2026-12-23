@@ -5,7 +5,7 @@ import { detachDom } from '../../../../../test/dom';
 import { cursorAt } from '../../../docs/carets/positions';
 import { seeded } from '../../model/__tests__/random';
 import type { ParagraphData } from '../../model/__tests__/docOf';
-import { MAX_UNITS } from '../bodyLimits';
+import { MAX_UNITS, storedUnits } from '../bodyLimits';
 import type { OpenText } from '../openText';
 import { allowed, benchOf, bodyIn, ctrl, deckOf, open, openDom, press, select, snapshot, stored, type, unchanged, type Bench } from './bench';
 
@@ -60,9 +60,12 @@ function act({ text: { editor, commands } }: Person, random: () => bigint): void
 test.each([1, 2, 3, 4])('no change of one person takes a full body past its limit (%i)', (seed) => {
   const random = seeded(seed);
   const [a] = people([{ content: ['x'.repeat(MAX_UNITS - 12)] }, { content: ['a', { el: 'hardBreak' }, 'b', { el: 'slideNumber' }] }, { content: ['c'] }, {}]);
+  const body = bodyIn(a.bench.doc);
   for (let round = 0; round < 150; round += 1) {
+    const { view } = a.text.editor;
+    view.dispatch(view.state.tr.insertText('x'.repeat(MAX_UNITS - storedUnits(body)), 1));
     act(a, random);
-    expect(allowed(bodyIn(a.bench.doc))).toBe(true);
+    expect(allowed(body)).toBe(true);
   }
 });
 
