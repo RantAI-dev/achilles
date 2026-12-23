@@ -251,6 +251,36 @@ describe('a mention in a comment', () => {
     expect(doc.requests.some((r) => r.includes('mention-candidates?scope=comments'))).toBe(true);
   }, 20000);
 
+  it('sends the same comment under the same key, whatever order its people were picked in', async () => {
+    let down = true;
+    const doc = await composing({
+      answer: (req, pass) =>
+        down && req.method === 'POST' ? Promise.reject(new ApiError({ status: 503, code: 'unavailable', message: 'down' })) : pass(),
+    });
+    const pick = async (typed: string, at?: number) => {
+      const place = at === undefined ? {} : { initialSelectionStart: at, initialSelectionEnd: at };
+      await userEvent.type(field(), typed, place);
+      await waitFor(() => expect(options().length).toBe(1));
+      await userEvent.keyboard('{Enter}');
+    };
+    const send = () => userEvent.keyboard('{Control>}{Enter}{/Control}');
+    await pick('@Jor');
+    await pick('@Chr');
+    const body = field().value;
+    await send();
+    await screen.findByRole('button', { name: 'Try again' });
+    // The same text again, with Jordan picked last.
+    fireEvent.change(field(), { target: { value: body.replace('@Jordan Lee ', '') } });
+    await pick('@Jor', 0);
+    expect(field().value).toBe(body);
+    down = false;
+    await send();
+    await waitFor(() => expect(doc.bodies.length).toBe(2));
+    const sorted = [JORDAN_ID, CHRIS_ID].sort();
+    expect(doc.bodies).toMatchObject([{ mentionUserIds: sorted }, { mentionUserIds: sorted }]);
+    expect(doc.keys.at(-1)).toBe(doc.keys.at(-2)!);
+  }, 20000);
+
   it('closes only the list on Escape and does not open it while composing', async () => {
     await composing();
     await userEvent.type(field(), '@Jor');

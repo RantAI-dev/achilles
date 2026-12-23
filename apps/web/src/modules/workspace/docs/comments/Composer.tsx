@@ -6,7 +6,7 @@ import { Button } from '../../../../components/ui/button';
 import { SheetDialog, SheetDialogContent } from '../../../../components/ui/sheet-dialog';
 import { useIsPhone } from '../../../../lib/phone';
 import type { DocPartProps } from '../editor/parts';
-import { sendDraft } from './actions';
+import { mentionIds, namedIn, sendDraft } from './actions';
 import { anchorSelection, type AnchorDraft, type TextRange } from './anchors';
 import { CommentForm } from './CommentForm';
 import { commentsStore, NEW_DRAFT, type Named } from './commentsStore';
@@ -41,7 +41,7 @@ const Form: React.FC<DocPartProps & { composer: AnchorDraft; range: TextRange | 
       generation,
       quotedText: composer.quotedText,
       body,
-      mentionUserIds: mentions.filter((m) => body.includes(`@${m.displayName}`)).map((m) => m.id),
+      mentionUserIds: mentionIds(namedIn(body, mentions)),
     };
     void sendDraft({
       store,
