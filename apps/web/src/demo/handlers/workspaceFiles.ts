@@ -261,7 +261,7 @@ export async function handleAttachWorkspaceFile(ctx: RequestContext): Promise<Re
     createdBy: caller.userId,
     createdAt: now,
     ...NEW_VERSION_FACTS,
-    uploadedBlobId: blobId,
+    uploadedBlobId: null,
   });
   ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', asset.id);
   ctx.store.audit(caller.orgId, 'workspace.file_version_created', 'asset', asset.id, {

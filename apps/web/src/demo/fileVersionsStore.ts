@@ -25,7 +25,7 @@ export interface FileVersionRecord {
   isPinned: boolean;
   unpinnedAt: string | null;
   restoredFromVersion: number | null;
-  /** The blob the upload named, which is how a repeated request finds its version. Null for a restore or a copy. */
+  /** The blob a new-version request named, which is how a repeat of it finds its version; null otherwise. */
   uploadedBlobId: string | null;
 }
 
