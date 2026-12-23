@@ -263,13 +263,6 @@ export function createCalcClient({
         pending.push(change);
         if (change.kind === 'book') locale = change.value.locale;
         else if (change.kind === 'cells') for (const [key, cell] of change.set) markStale(change.sheet, key, cell);
-        else if (change.kind === 'cellStyles') {
-          for (const [key] of change.set) {
-            const entry = stale.get(change.sheet, key);
-            stale.set(change.sheet, key, { value: entry?.value, held: entry?.held ?? false, version });
-            changed.set(change.sheet, key, true);
-          }
-        }
       }
       schedule();
       tell();
