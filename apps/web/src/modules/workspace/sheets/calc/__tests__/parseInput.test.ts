@@ -175,6 +175,46 @@ describe('dates', () => {
   );
 });
 
+describe('a day and a month without a year', () => {
+  const today = { year: 2025, month: 7, day: 14 };
+  const readToday = (text: string, locale = 'en-US', numFmt?: string) => parseInput(text, { locale, numFmt, today });
+
+  test.each(['12 Mar', 'Mar 12', '12 Maret', '12-Mar', 'march 12'])('%p is a date of this year, in the short format of the locale', (text) => {
+    expect(readToday(text, 'id-ID')).toEqual(value(serial(2025, 3, 12), 'dd/mm/yyyy'));
+    expect(readToday(text, 'en-US')).toEqual(value(serial(2025, 3, 12), 'm/d/yyyy'));
+  });
+
+  test('numbers follow the order of the locale', () => {
+    for (const text of ['1/2', '1-2']) {
+      expect(readToday(text, 'en-US')).toEqual(value(serial(2025, 1, 2), 'm/d/yyyy'));
+      expect(readToday(text, 'en-GB')).toEqual(value(serial(2025, 2, 1), 'dd/mm/yyyy'));
+      expect(readToday(text, 'id-ID')).toEqual(value(serial(2025, 2, 1), 'dd/mm/yyyy'));
+    }
+  });
+
+  test('goes together with a time', () => {
+    expect(readToday('12 Mar 06:00')).toEqual(value(serial(2025, 3, 12) + 0.25, 'm/d/yyyy h:mm'));
+  });
+
+  test.each(['30 Feb', '29 Feb', '2/30', '13/1', '0/1', '1.2.', '12 Mars', 'Mar', '1/2/', '1/2-', '12 Mar,'])('%p stays text', (text) => {
+    expect(readToday(text)).toEqual(value(text));
+  });
+
+  test('29 February is a date in a leap year', () => {
+    const leap = parseInput('29 Feb', { today: { year: 2024, month: 1, day: 1 } });
+    expect(leap).toEqual(value(serial(2024, 2, 29), 'm/d/yyyy'));
+  });
+
+  test('keeps the format a cell has, and a text cell takes the text', () => {
+    expect(readToday('12 Mar', 'en-US', 'd-mmm-yyyy')).toEqual(value(serial(2025, 3, 12)));
+    expect(readToday('12 Mar', 'en-US', '@')).toEqual(value('12 Mar'));
+  });
+
+  test('stays text without today', () => {
+    for (const text of ['12 Mar', 'Mar 12', '1/2', '1-2']) expect(read(text)).toEqual(value(text));
+  });
+});
+
 describe('times', () => {
   test('are fractions of a day', () => {
     expect(read('12:00')).toEqual(value(0.5, 'h:mm'));

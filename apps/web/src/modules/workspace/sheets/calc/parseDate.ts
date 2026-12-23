@@ -47,7 +47,14 @@ function fullYear(text: string): number {
   return year < 30 ? 2000 + year : 1900 + year;
 }
 
-function parseDay(text: string, locale: Locale): Parsed | null {
+/** The year of a day and month typed without one. */
+export interface Today {
+  year: number;
+  month: number;
+  day: number;
+}
+
+function parseDay(text: string, locale: Locale, today?: Today): Parsed | null {
   const found = (year: string, month: number | undefined, day: string, numFmt: string): Parsed | null => {
     const value = month === undefined ? null : dateToSerial(fullYear(year), month, Number(day));
     return value === null ? null : { value, numFmt };
@@ -65,20 +72,32 @@ function parseDay(text: string, locale: Locale): Parsed | null {
   if (match) return found(match[3], MONTHS.get(match[2].toLowerCase()), match[1], 'd-mmm-yyyy');
   match = /^([a-z]+)\.?\s+(\d{1,2})(?:,\s*|\s+)(\d{4}|\d{2})$/i.exec(text);
   if (match) return found(match[3], MONTHS.get(match[1].toLowerCase()), match[2], 'd-mmm-yyyy');
+  if (!today) return null;
+
+  const thisYear = (month: number | undefined, day: string) => found(String(today.year), month, day, dateCode(locale));
+  match = /^(\d{1,2})[-/](\d{1,2})$/.exec(text);
+  if (match) {
+    const [day, month] = dayFirst(locale) ? [match[1], match[2]] : [match[2], match[1]];
+    return thisYear(Number(month), day);
+  }
+  match = /^(\d{1,2})[\s-]+([a-z]+)\.?$/i.exec(text);
+  if (match) return thisYear(MONTHS.get(match[2].toLowerCase()), match[1]);
+  match = /^([a-z]+)\.?\s+(\d{1,2})$/i.exec(text);
+  if (match) return thisYear(MONTHS.get(match[1].toLowerCase()), match[2]);
   return null;
 }
 
 /** A date, a time or both; `text` is trimmed. */
-export function parseDate(text: string, locale: Locale): Parsed | null {
+export function parseDate(text: string, locale: Locale, today?: Today): Parsed | null {
   const time = parseTime(text);
   if (time) {
     const clock = time.seconds ? 'h:mm:ss' : 'h:mm';
     return { value: time.fraction, numFmt: time.halfDay ? `${clock} AM/PM` : clock };
   }
-  const day = parseDay(text, locale);
+  const day = parseDay(text, locale, today);
   if (day) return day;
   const both = /^(.+?)(?:\s+|(?<=\d)T)(\d{1,2}(?::\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:\s*[ap]m)?)$/i.exec(text);
-  const date = both && parseDay(both[1], locale);
+  const date = both && parseDay(both[1], locale, today);
   const at = both && parseTime(both[2]);
   if (!date || !at) return null;
   return { value: date.value + at.fraction, numFmt: `${date.numFmt} ${at.seconds ? 'h:mm:ss' : 'h:mm'}` };
