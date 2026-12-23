@@ -147,6 +147,22 @@ describe('retention', () => {
     expect(figures()).toEqual([7, 0, 4]);
   });
 
+  test('each file the rule deletes from gets one audit row with what it freed', async () => {
+    const { alex, file, firstId, third, store } = await threeSizes();
+    await restoreFileVersion(alex.transport, file.id, firstId, third.version.id);
+    const other = await newFile(alex, { filename: 'other.pdf', text: 'dd' });
+    await newVersion(alex, other.id, { filename: 'other.pdf', text: 'eeee' });
+    const start = Date.now();
+    store.nowMs = () => start + 31 * DAY;
+    for (const id of [file.id, other.id, file.id]) await listFileVersions(alex.transport, id);
+    const rows = store.auditLogs.filter((row) => row.action === 'workspace.file_versions_thinned');
+    // The restored version still holds the first one's bytes, so they are not freed.
+    expect(rows.map((row) => [row.objectId, row.metadata])).toEqual([
+      [file.id, { versionNumbers: [1, 2, 3], count: 3, freedBytes: 12 }],
+      [other.id, { versionNumbers: [1], count: 1, freedBytes: 2 }],
+    ]);
+  });
+
   test('a version unpinned less than 24 hours ago stays', async () => {
     const { alex, file, firstId, store } = await threeSizes();
     await setFileVersionPin(alex.transport, file.id, firstId, true);
