@@ -263,7 +263,12 @@ const counterparts: Case[] = [
             adjust: layout([2]),
           }),
           // No counterpart has a frame or a geom, so its own rot and adjust hold.
-          is.shape("d", def(MIDDLE), { ...ph("footer", 3), rot: own(120000), adjust: own([3]) }),
+          is.shape("d", def(MIDDLE), {
+            ...ph("footer", 3),
+            rot: own(120000),
+            geom: def("rect"),
+            adjust: own([3]),
+          }),
         ],
       },
       {
@@ -794,7 +799,7 @@ const numbers: Case[] = [
           b: TEXT({
             frame: at(1),
             pos: "B",
-            levels: [{ list: "number", numbering: "i)" }],
+            levels: [{ list: "number", numbering: "i." }],
             body: [p(["x"]), p(["y"])],
           }),
           t: TABLE(
@@ -818,8 +823,8 @@ const numbers: Case[] = [
             ],
           }),
           is.text("b", own(at(1)), {
-            body: ["i)", "ii)"].map((sign, at) => ({
-              ...is.line("xy"[at], { list: own("number"), numbering: own("i)") }),
+            body: ["i.", "ii."].map((sign, at) => ({
+              ...is.line("xy"[at], { list: own("number"), numbering: own("i.") }),
               sign,
             })),
           }),
