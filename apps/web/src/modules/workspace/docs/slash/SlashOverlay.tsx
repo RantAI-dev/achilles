@@ -28,7 +28,8 @@ const Menu: React.FC<DocPartProps> = ({ editor }) => {
   };
 
   useEffect(() => {
-    if (!open) return;
+    // Also while nothing matches: Escape holds for this `/`, and `listKey` leaves the other keys then.
+    if (!suggestion) return;
     slashSuggest.keys.set(editor, (event) =>
       listKey(event, {
         count: items.length,
