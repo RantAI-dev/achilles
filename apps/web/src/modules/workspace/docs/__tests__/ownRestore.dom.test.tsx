@@ -52,6 +52,8 @@ async function restoreFromPanel(): Promise<void> {
   const panel = await screen.findByRole('dialog', { name: 'Version history' });
   await userEvent.click(await within(panel).findByRole('button', { name: /First outline/ }));
   await userEvent.click(await within(panel).findByRole('button', { name: 'Restore this version' }));
+  // The open document is the saved one, so nothing about a prototype's own text.
+  expect(within(panel).queryByText(/prototype editor/) === null).toBe(true);
   await userEvent.click(await within(panel).findByRole('button', { name: 'Restore this version' }));
 }
 
