@@ -107,6 +107,16 @@ fn the_strict_presentation_and_word_namespaces_read_as_the_transitional_ones() {
 }
 
 #[test]
+fn references_directly_inside_alternate_content_are_dropped_like_its_text() {
+    let xml = concat!(
+        r#"<r xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">"#,
+        "<mc:AlternateContent>&amp;&#65;<mc:Fallback>x</mc:Fallback>&lt;</mc:AlternateContent>",
+        "</r>",
+    );
+    assert_eq!(trace(xml, &[]).unwrap(), ["<|r", "\"x\"", ">"]);
+}
+
+#[test]
 fn attributes_and_text_are_unescaped_and_joined() {
     let xml =
         "<t v='&lt;&#65;&amp;&quot;'>a &amp; b<!-- c -->&#x1F600;<![CDATA[<&>]]>\r\nz\u{2028}</t>";
