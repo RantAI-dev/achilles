@@ -80,8 +80,11 @@ export const COMMENT_KEYS = ["access", "author", "body", "createdAt", "editedAt"
 
 // ---- Requests
 
-export function docsPath(assetId: string, rest = ""): string {
-  return `/v1/docs/${assetId}${rest}`;
+/** The routes a comment call goes to: a Doc's, or a deck's. */
+export type Family = "docs" | "slides";
+
+export function docsPath(assetId: string, rest = "", family: Family = "docs"): string {
+  return `/v1/${family}/${assetId}${rest}`;
 }
 
 /** One request as `who` (no session when undefined), with an Idempotency-Key when `key` is given. */
@@ -163,20 +166,21 @@ export async function reply(
   threadId: string,
   body = "Agreed",
   mentionUserIds?: string[],
+  family?: Family,
 ): Promise<Comment> {
-  const res = await send(target, who, "POST", docsPath(assetId, `/comment-threads/${threadId}/comments`), {
+  const res = await send(target, who, "POST", docsPath(assetId, `/comment-threads/${threadId}/comments`, family), {
     body,
     ...(mentionUserIds === undefined ? {} : { mentionUserIds }),
   });
   return json<Comment>(res, 201);
 }
 
-export async function getThread(target: ContractTarget, who: Person, assetId: string, threadId: string): Promise<Thread> {
-  return json<Thread>(await send(target, who, "GET", docsPath(assetId, `/comment-threads/${threadId}`)), 200);
+export async function getThread(target: ContractTarget, who: Person, assetId: string, threadId: string, family?: Family): Promise<Thread> {
+  return json<Thread>(await send(target, who, "GET", docsPath(assetId, `/comment-threads/${threadId}`, family)), 200);
 }
 
-export async function listThreads(target: ContractTarget, who: Person, assetId: string, query = ""): Promise<Listed<Thread>> {
-  return json<Listed<Thread>>(await send(target, who, "GET", docsPath(assetId, `/comment-threads${query}`)), 200);
+export async function listThreads(target: ContractTarget, who: Person, assetId: string, query = "", family?: Family): Promise<Listed<Thread>> {
+  return json<Listed<Thread>>(await send(target, who, "GET", docsPath(assetId, `/comment-threads${query}`, family)), 200);
 }
 
 export async function listComments(
@@ -185,8 +189,9 @@ export async function listComments(
   assetId: string,
   threadId: string,
   query = "",
+  family?: Family,
 ): Promise<Listed<Comment>> {
-  const path = docsPath(assetId, `/comment-threads/${threadId}/comments${query}`);
+  const path = docsPath(assetId, `/comment-threads/${threadId}/comments${query}`, family);
   return json<Listed<Comment>>(await send(target, who, "GET", path), 200);
 }
 
@@ -196,12 +201,13 @@ export function setResolved(
   assetId: string,
   threadId: string,
   isResolved: boolean,
+  family?: Family,
 ): Promise<Response> {
-  return send(target, who, "PATCH", docsPath(assetId, `/comment-threads/${threadId}`), { isResolved });
+  return send(target, who, "PATCH", docsPath(assetId, `/comment-threads/${threadId}`, family), { isResolved });
 }
 
-export function getComment(target: ContractTarget, who: Person, assetId: string, commentId: string): Promise<Response> {
-  return send(target, who, "GET", docsPath(assetId, `/comments/${commentId}`));
+export function getComment(target: ContractTarget, who: Person, assetId: string, commentId: string, family?: Family): Promise<Response> {
+  return send(target, who, "GET", docsPath(assetId, `/comments/${commentId}`, family));
 }
 
 export function editComment(
@@ -210,12 +216,13 @@ export function editComment(
   assetId: string,
   commentId: string,
   change: { body: string; mentionUserIds?: string[] },
+  family?: Family,
 ): Promise<Response> {
-  return send(target, who, "PATCH", docsPath(assetId, `/comments/${commentId}`), change);
+  return send(target, who, "PATCH", docsPath(assetId, `/comments/${commentId}`, family), change);
 }
 
-export function deleteComment(target: ContractTarget, who: Person, assetId: string, commentId: string): Promise<Response> {
-  return send(target, who, "DELETE", docsPath(assetId, `/comments/${commentId}`));
+export function deleteComment(target: ContractTarget, who: Person, assetId: string, commentId: string, family?: Family): Promise<Response> {
+  return send(target, who, "DELETE", docsPath(assetId, `/comments/${commentId}`, family));
 }
 
 export function notifyMentions(
@@ -233,8 +240,9 @@ export async function candidates(
   who: Person,
   assetId: string,
   query = "?scope=comments",
+  family?: Family,
 ): Promise<Listed<Candidate>> {
-  return json<Listed<Candidate>>(await send(target, who, "GET", docsPath(assetId, `/mention-candidates${query}`)), 200);
+  return json<Listed<Candidate>>(await send(target, who, "GET", docsPath(assetId, `/mention-candidates${query}`, family)), 200);
 }
 
 /** Every candidate page in order, following nextCursor; fails when the pages do not end. */
@@ -243,12 +251,13 @@ export async function candidatePages(
   who: Person,
   assetId: string,
   query = "?scope=comments",
+  family?: Family,
 ): Promise<Listed<Candidate>[]> {
   const pages: Listed<Candidate>[] = [];
   let cursor: string | null = null;
   for (let i = 0; i < 100; i++) {
     const next: string = cursor === null ? query : `${query}&cursor=${encodeURIComponent(cursor)}`;
-    const page = await candidates(target, who, assetId, next);
+    const page = await candidates(target, who, assetId, next, family);
     pages.push(page);
     cursor = page.nextCursor;
     if (cursor === null) return pages;
