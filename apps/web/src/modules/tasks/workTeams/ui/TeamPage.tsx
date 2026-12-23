@@ -22,9 +22,10 @@ import {
   openPeopleTeamsDirectory,
   openRoster,
   PeopleDirectoryButton,
-  TeamTile,
   useOpenPersonProfile,
 } from './WorkTeamBits';
+import { TeamTile } from '../TeamIcon';
+import { useWorkPrefs } from '../../registryWork/useWorkPrefs';
 
 interface TeamPageProps {
   workTeams: WorkTeams;
@@ -45,6 +46,7 @@ const tabClass = (active: boolean) =>
   }`;
 
 export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onOpenWork }) => {
+  const { customTypes } = useWorkPrefs().state;
   const {
     currentUser,
     users,
@@ -114,7 +116,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
 
   return (
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-      <PageHeader title={team.name} leading={<TeamTile team={team} className="h-8 w-8 rounded-xl" />}>
+      <PageHeader title={team.name} leading={<TeamTile name={team.name} className="h-8 w-8 rounded-xl" />}>
         <Button size="sm" onClick={() => onCreateWork({ teamId: team.id, projectId: projectDefault, context: workTeams.focus ?? undefined })}>
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           New task
@@ -241,7 +243,9 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
               />
             ) : (
               <TaskListTable
+                customTypes={customTypes}
                 ariaLabel={`${team.name} work`}
+                omitColumns={['type', 'points']}
                 tasks={work}
                 projects={projects}
                 getUser={getUserById}

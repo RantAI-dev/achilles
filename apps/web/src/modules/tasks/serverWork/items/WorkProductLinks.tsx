@@ -206,7 +206,7 @@ export const WorkProductLinks: React.FC<WorkProductLinksProps> = ({
               type="button"
               onClick={onLoadMoreProducts}
               disabled={loadingMoreProducts}
-              className="text-left text-[11px] font-medium text-primary hover:underline disabled:opacity-50 cursor-pointer"
+              className="text-left text-[11px] font-medium text-link hover:underline disabled:opacity-50 cursor-pointer"
             >
               {loadingMoreProducts ? 'Loading products…' : 'Load more products'}
             </button>

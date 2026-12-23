@@ -1,6 +1,7 @@
 import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, beforeAll, describe, expect, it, mock } from 'bun:test';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import React, { useMemo, useState } from 'react';
 import { TooltipProvider } from '../../../../components/ui/tooltip';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
@@ -117,11 +118,24 @@ const ready = async () => {
   await waitFor(() => expect(store.tasks.length).toBeGreaterThan(0), { timeout: 4000 });
 };
 
-const clickRowAction = async (title: string, action: string) => {
-  const titleNode = await screen.findByText(title);
-  const row = titleNode.closest('[role="listitem"]') as HTMLElement;
-  fireEvent.click(within(row).getByRole('button', { name: action }));
+/** Opens the row's menu, runs `check` on its items, and closes it again. */
+const inRowMenu = async (title: string, check: (names: string[], item: (name: string) => HTMLElement) => void) => {
+  const row = (await screen.findByText(title)).closest('[role="row"]') as HTMLElement;
+  const user = userEvent.setup();
+  await user.click(within(row).getByRole('button', { name: /^Actions for/ }));
+  const menu = await screen.findByRole('menu');
+  check(
+    within(menu).getAllByRole('menuitem').map((item) => item.textContent ?? ''),
+    (name) => within(menu).getByRole('menuitem', { name }),
+  );
+  if (screen.queryByRole('menu')) await user.keyboard('{Escape}');
+  await waitFor(() => expectAbsent(screen.queryByRole('menu')));
 };
+
+const clickRowAction = (title: string, action: string) =>
+  inRowMenu(title, (_names, item) => {
+    fireEvent.click(item(action));
+  });
 
 describe('delivery surfaces', () => {
   it('renders portfolio health, progress, workload and opens projects', async () => {
@@ -251,47 +265,27 @@ describe('delivery surfaces', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Work' }));
 
     // Publication is blocked until artwork and both parallel approvals are complete.
-    const publishNode = await screen.findByText('Publish campaign invitation');
-    const publishRow = publishNode.closest('[role="listitem"]') as HTMLElement;
-    expect(
-      (within(publishRow).getByRole('button', { name: 'Confirm publication' }) as HTMLButtonElement)
-        .disabled
-    ).toBe(true);
-
-    const taskRow = async (title: string) =>
-      (await screen.findByText(title)).closest('[role="listitem"]') as HTMLElement;
+    await inRowMenu('Publish campaign invitation', (_names, item) => {
+      expect(item('Confirm publication').getAttribute('aria-disabled')).toBe('true');
+    });
 
     // Approve the two parallel approvals.
     for (const title of ['Approve campaign budget', 'Approve invitation copy']) {
-      const row = await taskRow(title);
-      fireEvent.click(within(row).getByRole('button', { name: 'Approve' }));
-      await waitFor(() => {
-        expectAbsent(within(row).queryByRole('button', { name: 'Approve' }));
-      });
+      await clickRowAction(title, 'Approve');
+      await inRowMenu(title, (names) => expect(names).not.toContain('Approve'));
     }
 
     for (const title of ['Prepare campaign brief', 'Design campaign artwork']) {
       await clickRowAction(title, 'Start');
-      await waitFor(() => {
-        const row = screen.getByText(title).closest('[role="listitem"]') as HTMLElement;
-        expect(within(row).getByRole('button', { name: 'Submit for review' })).toBeTruthy();
-      });
       await clickRowAction(title, 'Submit for review');
-      await waitFor(() => {
-        const row = screen.getByText(title).closest('[role="listitem"]') as HTMLElement;
-        expect(within(row).getByRole('button', { name: 'Complete' })).toBeTruthy();
-      });
       await clickRowAction(title, 'Complete');
-      await waitFor(() => {
-        const row = screen.getByText(title).closest('[role="listitem"]') as HTMLElement;
-        expectAbsent(within(row).queryByRole('button', { name: 'Complete' }));
-      });
+      await inRowMenu(title, (names) => expect(names).not.toContain('Complete'));
     }
 
-    const publishRowReady = await taskRow('Publish campaign invitation');
-    const publishButton = within(publishRowReady).getByRole('button', { name: 'Confirm publication' }) as HTMLButtonElement;
-    expect(publishButton.disabled).toBe(false);
-    fireEvent.click(publishButton);
+    await inRowMenu('Publish campaign invitation', (_names, item) => {
+      expect(item('Confirm publication').getAttribute('aria-disabled')).not.toBe('true');
+      fireEvent.click(item('Confirm publication'));
+    });
     await waitFor(() => {
       expect(store.tasks.find((task) => task.title === 'Publish campaign invitation')?.status).toBe('done');
     });

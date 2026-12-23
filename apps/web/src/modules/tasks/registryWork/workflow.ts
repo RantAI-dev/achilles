@@ -97,6 +97,7 @@ export function stageLabel(
   customTypes: CustomWorkType[] = [],
 ): string {
   if (item.status === 'declined') return 'Declined';
+  if (item.status === 'triage') return 'Triage';
   return flowFor(item, customTypes)[stageIndex(item.status)];
 }
 

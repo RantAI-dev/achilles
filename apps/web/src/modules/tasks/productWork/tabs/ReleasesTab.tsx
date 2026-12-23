@@ -31,7 +31,7 @@ export const ReleasesTab: React.FC<
         {empty}
       </p>
     ) : (
-      <div className="min-w-0 divide-y divide-border rounded-lg border border-border bg-card">
+      <div className="min-w-0 divide-y divide-border border-y border-border">
         {items.map((release) => (
           <button
             key={release.id}

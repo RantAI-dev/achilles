@@ -7,16 +7,14 @@ import type { Feature, ProductKey } from '../model/types';
 import { itemLinksAcrossProducts } from '../model/membership';
 import { useProductWorkStore } from '../store';
 import {
-  Badge,
   DialogFooter,
   ErrorText,
   ISSUE_TYPE_LABEL,
   SelectField,
-  TASK_STATUS_LABEL,
-  TASK_STATUS_TONE,
   TextField,
 } from '../ui/shared';
 import type { TabBase } from '../ui/types';
+import { WorkStatusBadge } from '../../registryWork/Visuals';
 
 export const TaskRow: React.FC<{
   task: TaskItem;
@@ -36,7 +34,7 @@ export const TaskRow: React.FC<{
     <span className="hidden shrink-0 text-[11px] text-muted-foreground sm:inline">
       {ISSUE_TYPE_LABEL[task.issueType ?? 'task']}
     </span>
-    <Badge tone={TASK_STATUS_TONE[task.status]}>{TASK_STATUS_LABEL[task.status]}</Badge>
+    <WorkStatusBadge item={task} />
     {project && <span className="hidden max-w-24 truncate text-[11px] text-muted-foreground md:inline">{project.name}</span>}
     <span className="hidden max-w-24 truncate text-[11px] text-muted-foreground lg:inline">
       {getUser(task.assigneeId).name}

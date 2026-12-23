@@ -191,9 +191,9 @@ export function FeatureDetail({
       <InlineAlert>{error}</InlineAlert>
       {status && <StatusNote>{status}</StatusNote>}
 
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+      <div className="grid min-w-0 gap-x-8 gap-y-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-4">
-          <section aria-label="Feature work" className="min-w-0 rounded-lg border border-border bg-card p-4">
+          <section aria-label="Feature work" className="min-w-0 border-b border-border pb-5 last:border-b-0 last:pb-0">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-foreground">
                 Linked work{' '}
@@ -269,7 +269,7 @@ export function FeatureDetail({
             )}
           </section>
 
-          <section aria-label="Feature decisions" className="min-w-0 rounded-lg border border-border bg-card p-4">
+          <section aria-label="Feature decisions" className="min-w-0 border-b border-border pb-5 last:border-b-0 last:pb-0">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
                 <Scale className="h-3.5 w-3.5 text-fg-3" aria-hidden="true" />
@@ -286,7 +286,7 @@ export function FeatureDetail({
             ) : (
               <ul className="space-y-2">
                 {feature.decisions.map((decision) => (
-                  <li key={decision.id} className="rounded-md border border-border p-3">
+                  <li key={decision.id} className="border-t border-border pt-2 first:border-t-0 first:pt-0">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="min-w-0 text-[13px] font-medium text-foreground">{decision.title}</p>
                       <Badge tone={decision.isSuperseded ? 'gray' : 'green'}>
@@ -304,7 +304,7 @@ export function FeatureDetail({
             )}
           </section>
 
-          <section aria-label="Feature specifications" className="min-w-0 rounded-lg border border-border bg-card p-4">
+          <section aria-label="Feature specifications" className="min-w-0 border-b border-border pb-5 last:border-b-0 last:pb-0">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
                 <FileText className="h-3.5 w-3.5 text-fg-3" aria-hidden="true" />
@@ -333,8 +333,8 @@ export function FeatureDetail({
           </section>
         </div>
 
-        <div className="min-w-0 space-y-4">
-          <section aria-label="Feature details" className="min-w-0 rounded-lg border border-border bg-card p-4">
+        <div className="min-w-0 space-y-4 lg:border-l lg:border-border lg:pl-8">
+          <section aria-label="Feature details" className="min-w-0 border-b border-border pb-5 last:border-b-0 last:pb-0">
             <h3 className="mb-2 text-sm font-semibold text-foreground">Feature details</h3>
             <dl className="divide-y divide-border/80">
               <KeyValue label="Owner">{findUser(users, feature.ownerId)?.name ?? 'Unassigned'}</KeyValue>
@@ -347,7 +347,7 @@ export function FeatureDetail({
             </dl>
           </section>
 
-          <section aria-label="Subfeatures" className="min-w-0 rounded-lg border border-border bg-card p-4">
+          <section aria-label="Subfeatures" className="min-w-0 border-b border-border pb-5 last:border-b-0 last:pb-0">
             <h3 className="mb-2 text-sm font-semibold text-foreground">Subfeatures</h3>
             {childFeatures.length === 0 ? (
               <p className="text-[13px] text-fg-3">No subfeatures.</p>
@@ -369,7 +369,7 @@ export function FeatureDetail({
             )}
           </section>
 
-          <section aria-label="Feature dependencies" className="min-w-0 rounded-lg border border-border bg-card p-4">
+          <section aria-label="Feature dependencies" className="min-w-0 border-b border-border pb-5 last:border-b-0 last:pb-0">
             <h3 className="mb-2 text-sm font-semibold text-foreground">Depends on</h3>
             {feature.dependencyIds.length === 0 ? (
               <p className="text-[13px] text-fg-3">No feature dependencies.</p>

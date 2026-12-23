@@ -134,7 +134,7 @@ export const WorkRelationsRelated: React.FC<WorkRelationsRelatedProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpen(relatedId)}
-                    className="min-h-7 min-w-0 truncate text-left font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11 cursor-pointer"
+                    className="min-h-7 min-w-0 truncate text-left font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11 cursor-pointer"
                   >
                     {label}
                   </button>
@@ -152,7 +152,7 @@ export const WorkRelationsRelated: React.FC<WorkRelationsRelatedProps> = ({
                         'Related item removed.',
                       )
                     }
-                    className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 max-md:min-h-11 cursor-pointer"
+                    className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 max-md:min-h-11 cursor-pointer"
                   >
                     Remove
                   </button>
@@ -237,7 +237,7 @@ export const WorkRelationsRelated: React.FC<WorkRelationsRelatedProps> = ({
                         'Related item added.',
                       )
                     }
-                    className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 max-md:min-h-11 cursor-pointer"
+                    className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 max-md:min-h-11 cursor-pointer"
                   >
                     Add
                   </button>
@@ -262,7 +262,7 @@ export const WorkRelationsRelated: React.FC<WorkRelationsRelatedProps> = ({
                 <button
                   type="button"
                   onClick={() => void search.fetchNextPage()}
-                  className="text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11 cursor-pointer"
+                  className="text-xs font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11 cursor-pointer"
                 >
                   Retry loading more work
                 </button>

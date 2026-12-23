@@ -3,11 +3,10 @@ import { Plus, Search } from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../../components/ui/dialog';
 import type { TaskIssueType, TaskPriority } from '../../../../types/achilles';
-import { productWorkRows } from '../model/membership';
+import { productWorkRows, type ProductWorkRow } from '../model/membership';
 import { featureById } from '../model/catalog';
 import { useProductWorkStore } from '../store';
 import {
-  Badge,
   CheckField,
   DialogFooter,
   EmptyState,
@@ -15,11 +14,13 @@ import {
   ISSUE_TYPE_LABEL,
   SelectField,
   TASK_STATUS_LABEL,
-  TASK_STATUS_TONE,
   TextField,
-  formatDate,
 } from '../ui/shared';
 import type { TabBase } from '../ui/types';
+import { useAchilles } from '../../../../store/AchillesContext';
+import { workTableRow } from '../../registryWork/AllWorkList';
+import { useWorkPrefs } from '../../registryWork/useWorkPrefs';
+import { WorkTable, type TableColumn } from '../../workOutline';
 
 export const AllWorkTab: React.FC<
   TabBase & { onOpenFeature: (id: string) => void }
@@ -41,6 +42,8 @@ export const AllWorkTab: React.FC<
     open,
     onOpenFeature,
   } = props;
+  const app = useAchilles();
+  const { state: prefs } = useWorkPrefs();
   const [query, setQuery] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [statusFilter, setStatusFilter] = useState('all');
@@ -78,6 +81,42 @@ export const AllWorkTab: React.FC<
     [rows, showArchived, statusFilter, normalized, projectMap, getUser]
   );
 
+  const rowContext = { allItems: items, projects, teams: app.teams, getUser, customTypes: prefs.customTypes };
+  const byId = new Map(filtered.map((row) => [row.task.id, row]));
+  const inHiddenProject = (row: ProductWorkRow) => row.reasons.projectIds.some((id) => !projectMap.has(id));
+  // A linked project is the usual reason and has its own column; only the others need saying.
+  const hasOwnLink = (row: ProductWorkRow) =>
+    row.reasons.direct || row.reasons.featureIds.length > 0 || inHiddenProject(row) || row.archived;
+  const linkColumn: TableColumn = {
+    key: 'link',
+    label: 'Linked by',
+    width: 132,
+    render: ({ id }) => {
+      const row = byId.get(id)!;
+      if (!hasOwnLink(row)) return 'Project';
+      return (
+        <span className="flex min-w-0 flex-wrap gap-x-2.5 gap-y-0.5 whitespace-normal">
+          {row.reasons.direct && <span>Linked directly</span>}
+          {row.reasons.featureIds.map((featureId) => (
+            <button
+              key={featureId}
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenFeature(featureId);
+              }}
+              className="rounded-sm text-left underline decoration-border underline-offset-2 outline-none cursor-pointer hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+            >
+              {featureById(workspace, featureId)?.name ?? 'Feature'}
+            </button>
+          ))}
+          {inHiddenProject(row) && <span>In a project you cannot see</span>}
+          {row.archived && <span>Archived project</span>}
+        </span>
+      );
+    },
+  };
+
   return (
     <div className="min-w-0 space-y-4">
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-2">
@@ -99,9 +138,9 @@ export const AllWorkTab: React.FC<
         </Button>
       </div>
 
-      <div className="flex min-w-0 flex-wrap items-end gap-x-3 gap-y-2">
-        <div className="min-w-[180px] flex-1 space-y-1">
-          <label htmlFor="all-work-search" className="block text-xs font-medium text-fg-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="min-w-[180px] flex-1 md:max-w-xs">
+          <label htmlFor="all-work-search" className="sr-only">
             Search work
           </label>
           <div className="relative">
@@ -122,6 +161,7 @@ export const AllWorkTab: React.FC<
         <div className="w-[150px] min-w-0">
           <SelectField
             label="Status"
+            hideLabel
             value={statusFilter}
             onChange={setStatusFilter}
             options={[
@@ -179,58 +219,12 @@ export const AllWorkTab: React.FC<
           }
         />
       ) : (
-        <div className="min-w-0 divide-y divide-border rounded-lg border border-border bg-card">
-          {filtered.map((row) => {
-            const task = row.task;
-            const project = task.projectId ? projectMap.get(task.projectId) : undefined;
-            const hiddenProject =
-              row.reasons.projectIds.length > 0 &&
-              row.reasons.projectIds.some((id) => !projectMap.has(id));
-            return (
-              <div
-                key={task.id}
-                className="grid min-w-0 grid-cols-[68px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-2.5 text-[13px] lg:grid-cols-[68px_minmax(0,1fr)_64px_140px_128px_64px_96px]"
-              >
-                <span className="text-xs tabular-nums text-muted-foreground">{task.key ?? '—'}</span>
-                <div className="min-w-0">
-                  <button
-                    type="button"
-                    title={task.title}
-                    onClick={() => open({ kind: 'item', id: task.id })}
-                    className="block max-w-full truncate rounded-sm text-left font-medium text-foreground outline-none cursor-pointer hover:underline focus-visible:ring-2 focus-visible:ring-ring/40"
-                  >
-                    {task.title}
-                  </button>
-                  {/* A linked project is the usual reason and has its own column. */}
-                  {(row.reasons.direct || row.reasons.featureIds.length > 0 || hiddenProject || row.archived) && (
-                    <span className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground">
-                      {row.reasons.direct && <span>Linked directly</span>}
-                      {row.reasons.featureIds.map((id) => (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => onOpenFeature(id)}
-                          className="rounded-sm underline decoration-border underline-offset-2 outline-none cursor-pointer hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
-                        >
-                          {featureById(workspace, id)?.name ?? 'Feature'}
-                        </button>
-                      ))}
-                      {hiddenProject && <span>In a project you cannot see</span>}
-                      {row.archived && <span>Archived project</span>}
-                    </span>
-                  )}
-                </div>
-                <span className="text-xs text-fg-2 max-lg:hidden">{ISSUE_TYPE_LABEL[task.issueType ?? 'task']}</span>
-                <span className="truncate text-xs text-fg-2 max-lg:hidden">{project ? project.name : 'No project'}</span>
-                <span className="truncate text-xs text-fg-2 max-lg:hidden">{getUser(task.assigneeId).name}</span>
-                <span className="text-xs tabular-nums text-fg-2 max-lg:hidden">{formatDate(task.dueDate)}</span>
-                <span>
-                  <Badge tone={TASK_STATUS_TONE[task.status]}>{TASK_STATUS_LABEL[task.status]}</Badge>
-                </span>
-              </div>
-            );
-          })}
-        </div>
+        <WorkTable
+          label="Product work"
+          items={filtered.map((row) => workTableRow(row.task, rowContext))}
+          onOpen={(id) => open({ kind: 'item', id })}
+          columns={filtered.some(hasOwnLink) ? [linkColumn] : []}
+        />
       )}
 
       {creating && (

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bookmark, Bug, CheckSquare, Layers } from 'lucide-react';
+import { BookOpen, Bug, CheckSquare, Zap } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import type { TaskIssueType, TaskPriority, TaskStatus } from '../../types/achilles';
 
@@ -20,7 +20,7 @@ export const STATUS_TONE_CLASS: Record<TaskStatus, string> = {
   backlog: 'cal-tone-gray',
   todo: 'cal-tone-gray',
   in_progress: 'cal-tone-blue',
-  in_review: 'cal-tone-orange',
+  in_review: 'cal-tone-purple',
   done: 'cal-tone-green',
   declined: 'cal-tone-red',
 };
@@ -56,7 +56,7 @@ export const StatusIcon: React.FC<{ status: TaskStatus; className?: string }> = 
   );
 };
 
-/** A soft pill without a border: the status icon and label in the tone's text colour. */
+/** A soft pill without a border: a dot and the label in the tone's text colour. */
 export const StatusBadge: React.FC<{ status: TaskStatus; className?: string }> = ({ status, className }) => (
   <span
     className={cn(
@@ -65,7 +65,7 @@ export const StatusBadge: React.FC<{ status: TaskStatus; className?: string }> =
       className
     )}
   >
-    <StatusIcon status={status} className="h-3 w-3" />
+    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
     <span className="truncate">{STATUS_TEXT[status]}</span>
   </span>
 );
@@ -107,8 +107,8 @@ export const ptsText = (n: number) => `${n} ${n === 1 ? 'pt' : 'pts'}`;
 export const TYPE_TEXT: Record<TaskIssueType, string> = { epic: 'Epic', story: 'Story', task: 'Task', bug: 'Bug' };
 
 const TYPE_ICON: Record<TaskIssueType, { Icon: React.FC<{ className?: string }>; tone: string }> = {
-  epic: { Icon: Layers, tone: 'cal-tone-purple' },
-  story: { Icon: Bookmark, tone: 'cal-tone-green' },
+  epic: { Icon: Zap, tone: 'cal-tone-purple' },
+  story: { Icon: BookOpen, tone: 'cal-tone-teal' },
   task: { Icon: CheckSquare, tone: 'cal-tone-blue' },
   bug: { Icon: Bug, tone: 'cal-tone-red' },
 };

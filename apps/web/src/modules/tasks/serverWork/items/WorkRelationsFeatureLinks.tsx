@@ -47,7 +47,7 @@ const FeatureLinkRow: React.FC<{
         aria-label={`Remove feature ${label}`}
         disabled={pending}
         onClick={() => onRemove(featureId)}
-        className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 max-md:min-h-11 cursor-pointer"
+        className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 max-md:min-h-11 cursor-pointer"
       >
         Remove
       </button>
@@ -232,7 +232,7 @@ export const WorkRelationsFeatureLinks: React.FC<WorkRelationsFeatureLinksProps>
                 type="button"
                 onClick={onLoadMoreProducts}
                 disabled={loadingMoreProducts}
-                className="mt-1 text-left text-[11px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 max-md:min-h-11 cursor-pointer"
+                className="mt-1 text-left text-[11px] font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 max-md:min-h-11 cursor-pointer"
               >
                 {loadingMoreProducts ? 'Loading products…' : 'Load more feature products'}
               </button>
@@ -315,7 +315,7 @@ export const WorkRelationsFeatureLinks: React.FC<WorkRelationsFeatureLinksProps>
                         'Feature link added.',
                       )
                     }
-                    className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 max-md:min-h-11 cursor-pointer"
+                    className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 max-md:min-h-11 cursor-pointer"
                   >
                     Add
                   </button>
@@ -340,7 +340,7 @@ export const WorkRelationsFeatureLinks: React.FC<WorkRelationsFeatureLinksProps>
                 <button
                   type="button"
                   onClick={() => void search.fetchNextPage()}
-                  className="text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11 cursor-pointer"
+                  className="text-xs font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11 cursor-pointer"
                 >
                   Retry loading more features
                 </button>

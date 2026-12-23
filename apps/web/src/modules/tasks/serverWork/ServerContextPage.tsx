@@ -1,8 +1,10 @@
 import type { ComponentType, ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Box } from 'lucide-react';
 import { useFeatureTransport } from '../../../api/RuntimeProvider';
 import { createWorkContextsClient } from '../../../api/clients/work/contexts';
 import { Button } from '../../../components/ui/button';
+import { formatDate } from '../deliveryWork/dates';
 import type { ServerCatalogProps, ServerContextsProps, ServerDeliveryProps } from './contract';
 import { useServerNavigation, useWorkQueryClient } from './navigation';
 import { ServerAgenda, ServerDashboard, ServerDocs } from './ServerHub';
@@ -59,8 +61,17 @@ export function ServerContextPage({ kind, id, tab, Contexts, Delivery, Catalog, 
     }
   }
   return <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-    <header className="flex items-center gap-2 px-4 py-3 md:px-6">
-      <h1 className="truncate text-lg font-semibold">{context.name}</h1>
+    <header className="flex min-w-0 items-center gap-2.5 px-4 py-3 md:px-6">
+      {project
+        ? <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: project.color }} aria-hidden="true" />
+        : <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg cal-tone-blue bg-[var(--ce-bg)] text-[var(--ce-text)]" aria-hidden="true">
+          <Box className="h-4.5 w-4.5" />
+        </span>}
+      <h1 className="truncate text-xl font-semibold tracking-[-0.02em]">{context.name}</h1>
+      {project && <p className="flex shrink-0 gap-3 text-xs text-fg-3">
+        <span>{project.key}</span>
+        {project.targetOn && <span className="max-sm:hidden">Target {formatDate(project.targetOn)}</span>}
+      </p>}
       {readOnly && <span className="shrink-0 rounded bg-muted px-2 text-xs">Read only</span>}
     </header>
     <nav aria-label={kind === 'project' ? 'Project sections' : 'Product sections'}

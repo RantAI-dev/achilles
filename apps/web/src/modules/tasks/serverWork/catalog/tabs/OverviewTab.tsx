@@ -64,13 +64,13 @@ export function OverviewTab({ product, open }: { product: WorkProduct; open: Ser
       {product.isArchived && (
         <ReadOnlyNotice>Archived. This product and its strategy history are read-only.</ReadOnlyNotice>
       )}
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+      <div className="grid min-w-0 gap-x-8 gap-y-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
       <div className="min-w-0 space-y-4">
-        <section aria-label="Product strategy" className="min-w-0 rounded-lg border border-border bg-card p-4">
+        <section aria-label="Product strategy" className="min-w-0 border-b border-border pb-5 last:border-b-0 last:pb-0">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-foreground">Product strategy</h2>
             {canManage && (
-              <Button type="button" variant="ghost" size="sm" onClick={() => { setStatus(null); setEditing(true); }}>
+              <Button type="button" variant="ghost" className="text-link hover:text-link" size="sm" onClick={() => { setStatus(null); setEditing(true); }}>
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                 Edit strategy
               </Button>
@@ -99,12 +99,12 @@ export function OverviewTab({ product, open }: { product: WorkProduct; open: Ser
           </div>
         </section>
 
-        <section aria-label="Delivery" className="min-w-0 rounded-lg border border-border bg-card p-4">
+        <section aria-label="Delivery" className="min-w-0 border-b border-border pb-5 last:border-b-0 last:pb-0">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-foreground">Delivery</h2>
             <Button
               type="button"
-              variant="ghost"
+              variant="ghost" className="text-link hover:text-link"
               size="sm"
               onClick={() => open({ kind: 'product', id: product.id, tab: 'projects' })}
             >
@@ -165,8 +165,8 @@ export function OverviewTab({ product, open }: { product: WorkProduct; open: Ser
         </section>
       </div>
 
-      <div className="min-w-0 space-y-4">
-        <section aria-label="Ownership" className="min-w-0 rounded-lg border border-border bg-card p-4">
+      <div className="min-w-0 space-y-4 lg:border-l lg:border-border lg:pl-8">
+        <section aria-label="Ownership" className="min-w-0 border-b border-border pb-5 last:border-b-0 last:pb-0">
           <h2 className="mb-3 text-sm font-semibold text-foreground">Ownership</h2>
           <dl className="divide-y divide-border/80">
             <KeyValue label="Product owner">{owner?.name ?? '—'}</KeyValue>
@@ -192,12 +192,12 @@ export function OverviewTab({ product, open }: { product: WorkProduct; open: Ser
           </dl>
         </section>
 
-        <section aria-label="Upcoming releases" className="min-w-0 rounded-lg border border-border bg-card p-4">
+        <section aria-label="Upcoming releases" className="min-w-0 border-b border-border pb-5 last:border-b-0 last:pb-0">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-foreground">Upcoming releases</h2>
             <Button
               type="button"
-              variant="ghost"
+              variant="ghost" className="text-link hover:text-link"
               size="sm"
               onClick={() => open({ kind: 'product', id: product.id, tab: 'releases' })}
             >

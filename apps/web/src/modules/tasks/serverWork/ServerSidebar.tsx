@@ -1,4 +1,5 @@
 import { ServerWorkCopilot } from './copilot';
+import { TeamIcon } from '../workTeams/TeamIcon';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlarmClock, CalendarDays, CheckCircle2, Inbox, Layers, LayoutDashboard, Sun, Users } from 'lucide-react';
@@ -55,7 +56,7 @@ export function ServerSidebar() {
     {teams.isError ? <button className={button} onClick={() => void teams.refetch()}>Retry loading teams</button>
       : rows?.map(team => <button key={team.id} className={button} onClick={() => open({ kind: 'team', id: team.id })}
         aria-current={state.teamPage?.kind === 'team' && state.teamPage.teamId === team.id ? 'page' : undefined}>
-        <Users size={16} /><span className="truncate">{team.name}</span>
+        <TeamIcon name={team.name} /><span className="truncate">{team.name}</span>
         <span className="ml-auto text-xs tabular-nums text-fg-3">{team.openCount}</span>
       </button>)}
     {!teams.isError && rows?.length === 0 && <p className="p-2 text-xs text-fg-3">{filter === 'all' ? 'No teams' : 'No pinned teams'}</p>}

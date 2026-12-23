@@ -15,9 +15,9 @@ import {
   openOpenWork,
   openPeopleTeamsDirectory,
   PeopleDirectoryButton,
-  TeamTile,
   useOpenPersonProfile,
 } from './WorkTeamBits';
+import { TeamTile } from '../TeamIcon';
 
 function personLabel(count: number) {
   return `${count} ${count === 1 ? 'person' : 'people'}`;
@@ -143,7 +143,7 @@ export const RosterPage: React.FC<{ workTeams: WorkTeams }> = ({ workTeams }) =>
                         onClick={() => workTeams.navigate({ kind: 'team', teamId: team.id, tab: 'work' })}
                         className="inline-flex min-h-8 max-md:min-h-11 max-w-full items-start gap-2.5 rounded-md text-left transition-colors duration-150 hover:text-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                       >
-                        <TeamTile team={team} />
+                        <TeamTile name={team.name} />
                         <span className="min-w-0">
                           <span className="block truncate text-sm font-semibold text-foreground">{team.name}</span>
                           <span className="mt-0.5 block break-words text-xs text-fg-3">{link.responsibility}</span>
@@ -287,7 +287,7 @@ export const RosterPage: React.FC<{ workTeams: WorkTeams }> = ({ workTeams }) =>
                     onClick={() => workTeams.navigate({ kind: 'team', teamId: team.id, tab: 'work' })}
                     className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm font-medium text-foreground transition-colors duration-150 hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   >
-                    <TeamTile team={team} className="h-6 w-6" />
+                    <TeamTile name={team.name} className="h-6 w-6" />
                     <span className="truncate">{team.name}</span>
                   </button>
                 ))}

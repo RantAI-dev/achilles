@@ -19,7 +19,7 @@ export const FeatureDecisionsSection: React.FC<{
       title="Product decisions"
       aside={
         editable && !retired ? (
-          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onAddDecision}>
+          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-link hover:text-link" onClick={onAddDecision}>
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             Add decision
           </Button>
@@ -49,7 +49,7 @@ export const FeatureDecisionsSection: React.FC<{
         title="Specifications"
         aside={
           editable && !retired ? (
-            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onAddSpec}>
+            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-link hover:text-link" onClick={onAddSpec}>
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               Add spec
             </Button>

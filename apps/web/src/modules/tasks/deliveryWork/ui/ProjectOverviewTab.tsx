@@ -6,7 +6,6 @@ import {
   Check,
   Circle,
   ExternalLink,
-  Users,
 } from 'lucide-react';
 import { UserAvatar } from '../../../../components/ui/UserAvatar';
 import { formatDate } from '../dates';
@@ -29,6 +28,7 @@ import {
   SurfaceSection,
 } from './shared';
 import type { ProjectTabProps } from './context';
+import { TeamIcon } from '../../workTeams/TeamIcon';
 
 export const ProjectOverviewTab: React.FC<ProjectTabProps> = (tab) => {
   const {
@@ -167,7 +167,7 @@ export const ProjectOverviewTab: React.FC<ProjectTabProps> = (tab) => {
               {teamRows.map((row) => (
                 <div key={row.key} className="flex flex-wrap items-center gap-3 py-2.5">
                   <span className="inline-flex min-w-28 flex-1 items-center gap-2 text-sm text-foreground">
-                    <Users className="h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden="true" />
+                    <TeamIcon name={row.label} className="h-3.5 w-3.5" />
                     <span className="truncate font-medium">{row.label}</span>
                   </span>
                   <ProgressBar

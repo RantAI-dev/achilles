@@ -3,6 +3,7 @@ import {
   GitBranch,
   Lock,
   MessageSquarePlus,
+  Plus,
 } from 'lucide-react';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { canViewProject } from '../../../../lib/permissions';
@@ -24,7 +25,7 @@ import {
   SecondaryButton,
   PrimaryButton,
 } from './shared';
-import type { ProjectTabProps } from './context';
+import type { AddWorkDefaults, ProjectTabProps } from './context';
 import { ProjectOverviewTab } from './ProjectOverviewTab';
 import { ProjectWorkTab } from './ProjectWorkTab';
 import { ProjectTimelineTab } from './ProjectTimelineTab';
@@ -56,6 +57,8 @@ export const ProjectSurface: React.FC<ProjectSurfaceProps> = (props) => {
   useDeliveryRunner(personaKey);
   const personas = useDeliveryStore((state) => state.personas[personaKey]);
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => normalizeTab(props.tab));
+
+  const [addWork, setAddWork] = useState<AddWorkDefaults | null>(null);
 
   useEffect(() => {
     if (props.tab) setActiveTab(normalizeTab(props.tab));
@@ -130,6 +133,8 @@ export const ProjectSurface: React.FC<ProjectSurfaceProps> = (props) => {
     commit,
     onNavigateTab: navigateTab,
     onClassic: props.onClassic,
+    addWork,
+    onAddWork: setAddWork,
   };
 
   const openRoute = (route: RouteTab) => {
@@ -141,9 +146,9 @@ export const ProjectSurface: React.FC<ProjectSurfaceProps> = (props) => {
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
       <div className="shrink-0 border-b border-border px-4 pt-4 md:px-6">
         <div className="flex min-h-9 flex-wrap items-center gap-3">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5 max-md:items-start">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 max-lg:items-start max-md:basis-full">
             <span
-              className="h-2.5 w-2.5 shrink-0 rounded-full max-md:mt-2"
+              className="h-2.5 w-2.5 shrink-0 rounded-full max-lg:mt-2.5"
               style={{ backgroundColor: project.color }}
               aria-hidden="true"
             />
@@ -168,6 +173,17 @@ export const ProjectSurface: React.FC<ProjectSurfaceProps> = (props) => {
               <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
               Request work
             </SecondaryButton>
+            {delivery.status === 'active' && !archived && currentUser.orgRole !== 'guest' && (activeTab === 'overview' || activeTab === 'work') && (
+              <PrimaryButton
+                onClick={() => {
+                  setActiveTab('work');
+                  setAddWork({});
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Add work
+              </PrimaryButton>
+            )}
           </ButtonRow>
         </div>
 
