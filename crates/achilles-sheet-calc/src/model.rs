@@ -65,12 +65,15 @@ pub(crate) fn build(workbook: &Workbook, refuse_panicking: bool) -> Result<Model
                 }
                 CellContent::Array { formula, to } => {
                     let area = extent(*at, *to).filter(|(width, height)| {
+                        // As the projection counts them: an array that is its anchor alone,
+                        // as one cut back to it is, takes none of the workbook's cells, and
+                        // neither does one that is not filled.
                         let cells = u64::from(*width) * u64::from(*height);
-                        // An array that is not filled takes none of the workbook's cells.
-                        let fits = cells <= MAX_ARRAY_CELLS
-                            && array_cells + cells <= MAX_WORKBOOK_ARRAY_CELLS;
+                        let taken = if cells == 1 { 0 } else { cells };
+                        let fits = taken <= MAX_ARRAY_CELLS
+                            && array_cells + taken <= MAX_WORKBOOK_ARRAY_CELLS;
                         if fits {
-                            array_cells += cells;
+                            array_cells += taken;
                         }
                         fits
                     });
