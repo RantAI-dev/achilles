@@ -66,8 +66,13 @@ pub(crate) fn build(workbook: &Workbook, refuse_panicking: bool) -> Result<Model
                 CellContent::Array { formula, to } => {
                     let area = extent(*at, *to).filter(|(width, height)| {
                         let cells = u64::from(*width) * u64::from(*height);
-                        array_cells += cells;
-                        cells <= MAX_ARRAY_CELLS && array_cells <= MAX_WORKBOOK_ARRAY_CELLS
+                        // An array that is not filled takes none of the workbook's cells.
+                        let fits = cells <= MAX_ARRAY_CELLS
+                            && array_cells + cells <= MAX_WORKBOOK_ARRAY_CELLS;
+                        if fits {
+                            array_cells += cells;
+                        }
+                        fits
                     });
                     // A larger area than a document holds is not filled.
                     let (text, (width, height)) = match area {
@@ -135,7 +140,7 @@ fn defined_names(
             };
             let own = scope.unwrap_or(workbook.sheets.len());
             let a1 = write_a1(&name.formula, resolver, own, &name_of).text;
-            let formula = a1.strip_prefix('=')?;
+            let formula = a1.strip_prefix('=')?.trim();
             let formula = match lex(formula)?.as_slice() {
                 [one] if one.range == (0..formula.len()) => match &one.token {
                     TokenType::Reference { sheet, .. } | TokenType::Range { sheet, .. } => {

@@ -580,6 +580,35 @@ fn an_array_larger_than_a_document_holds_is_not_filled() {
     assert!(matches!(value(&values, 0, 2, 2), Value::Error { .. }));
 }
 
+/// An array of `=1` from the cell at `row`, `col` down to `to`.
+fn array(workbook: &mut Workbook, row: u32, col: u32, to: (u32, u32)) {
+    let content = CellContent::Array {
+        formula: "=1".to_owned(),
+        to: Pos::new(to.0, to.1),
+    };
+    workbook.sheets[0].cells.insert(Pos::new(row, col), content);
+}
+
+#[test]
+fn an_array_that_is_not_filled_takes_no_cells_of_the_workbook() {
+    let mut workbook = book(vec![sheet("Sheet1", 1, 1, &[])]);
+    array(&mut workbook, 1, 1, (1_000, 1_000));
+    array(&mut workbook, 2, 2_000, (3, 2_000));
+    let values = evaluate(&workbook).unwrap();
+    assert_eq!(*value(&values, 0, 3, 2_000), Value::Number(1.0));
+}
+
+#[test]
+fn a_defined_name_with_blanks_around_its_reference_is_taken() {
+    let cells = [(1, 1, "=Both+Lines"), (2, 1, "5")];
+    let mut raw = raw(vec![sheet("Sheet1", 2, 1, &cells)]);
+    for (name, formula) in [("Both", "= `s1!r2,c1` "), ("Lines", "=\n`s1!r2,c1`\t")] {
+        raw.names.insert(name.to_owned(), formula.to_owned());
+    }
+    let values = evaluate(&raw.assemble()).unwrap();
+    assert_eq!(*value(&values, 0, 1, 1), Value::Number(10.0));
+}
+
 fn error(code: &str) -> Value {
     Value::Error {
         error: code.to_owned(),
