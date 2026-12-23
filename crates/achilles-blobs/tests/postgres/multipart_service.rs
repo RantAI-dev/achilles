@@ -776,12 +776,15 @@ async fn abort_refuses_every_state_after_open() {
     let s = Stage::new().await;
     let id = s.started().await.blob_id;
     for state in ["completing", "verifying", "ready", "failed"] {
-        sqlx::query("UPDATE blob_multipart_uploads SET state = $2 WHERE blob_id = $1")
-            .bind(id)
-            .bind(state)
-            .execute(s.pool())
-            .await
-            .unwrap();
+        sqlx::query(
+            "UPDATE blob_multipart_uploads SET state = $2, next_verify_at = now() \
+             WHERE blob_id = $1",
+        )
+        .bind(id)
+        .bind(state)
+        .execute(s.pool())
+        .await
+        .unwrap();
         let refused = s.service.abort_multipart(&s.me, id).await;
         assert!(
             matches!(refused, Err(BlobError::Conflict)),
@@ -803,7 +806,8 @@ async fn expiry_aborts_only_expired_open_uploads() {
     s.expire(expired).await;
     s.expire(checking).await;
     s.run(
-        "UPDATE blob_multipart_uploads SET state = 'verifying' WHERE blob_id = $1",
+        "UPDATE blob_multipart_uploads SET state = 'verifying', next_verify_at = now() \
+         WHERE blob_id = $1",
         checking,
     )
     .await;
