@@ -208,6 +208,26 @@ async fn the_loop_recovers_a_lost_job_also_with_no_format() {
 }
 
 #[tokio::test]
+async fn a_lease_that_ends_while_the_child_runs_settles_nothing() {
+    let world = World::new().await;
+    let (job, source) = world.queued(&world.owner, None).await;
+    world.child.hold();
+    let running = tokio::spawn(world.imports.clone().run_next());
+    world.child.started().await;
+    world.expire_lease(job).await;
+    world.child.release(1);
+    let run = running.await.unwrap().unwrap();
+    assert!(run.is_err(), "{run:?}");
+    assert_eq!(world.job(&world.owner, job).await["status"], "running");
+    assert_eq!(world.assets().await, 0);
+    assert!(world.reserved(source).await);
+    world.imports.recover().await;
+    assert_eq!(world.job(&world.owner, job).await["status"], "queued");
+    assert!(world.reserved(source).await);
+    world.finish().await;
+}
+
+#[tokio::test]
 async fn a_job_lost_twice_fails() {
     let world = World::new().await;
     let (job, source) = world.queued(&world.owner, None).await;

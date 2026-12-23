@@ -110,3 +110,23 @@ async fn somebody_elses_upload_answers_like_an_unknown_one() {
     }
     world.finish().await;
 }
+
+#[tokio::test]
+async fn a_person_of_another_organization_finds_neither_the_job_nor_the_upload() {
+    let world = World::new().await;
+    let (job, blob) = world.queued(&world.owner, None).await;
+    let outsider = world.outsider().await;
+    let uri = format!("/v1/office/imports/{job}");
+    let (status, refused) = world.request(&outsider, "GET", &uri, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    let (status, refused) = world.cancel(&outsider, job).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    let unused = world.upload(&world.owner, "Budget.xlsx", XLSX).await;
+    for theirs in [blob, unused] {
+        let body = json!({ "blobId": theirs, "format": "xlsx" });
+        let (status, refused) = world.start(&outsider, body).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    }
+    assert_eq!(world.job(&world.owner, job).await["status"], "queued");
+    world.finish().await;
+}
