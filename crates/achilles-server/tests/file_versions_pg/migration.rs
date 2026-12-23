@@ -11,7 +11,7 @@ use achilles_db::Db;
 use achilles_workspace::storage::reconcile_org;
 use sqlx::migrate::MigrateError;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{AssertSqlSafe, ConnectOptions, Connection, PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, ConnectOptions, PgConnection, PgPool};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -260,11 +260,12 @@ async fn wait_for_first_try<T>(pool: &PgPool, migration: &JoinHandle<T>) {
 /// connection is its own and closes at the end, as a `migrate` process does: a migrator that fails
 /// keeps its advisory lock on the connection, and the next one on the pool would wait for ever.
 async fn migrate_versions(db: &Db) -> Result<(), MigrateError> {
-    let mut conn = db.pool().connect_options().connect().await?;
-    let outcome = sqlx::migrate!("../../migrations")
-        .run_to(INDEX, &mut conn)
-        .await;
-    conn.close().await?;
+    let own = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(db.pool().connect_options().as_ref().clone())
+        .await?;
+    let outcome = sqlx::migrate!("../../migrations").run_to(INDEX, &own).await;
+    own.close().await;
     outcome
 }
 
