@@ -8,7 +8,7 @@ import { isSheetEditorOn } from '../../../docs/liveEditor';
 import { at } from '../../screen/__tests__/support/mount';
 import * as sheetText from '../sheetText';
 import { failedSheetText } from './failedSheetText';
-import { ALEX_ID, click, input, key, opened, root, settle, storedCell, type, useSheetBrowser } from './sheetHarness';
+import { ALEX_ID, click, input, key, opened, root, settle, storedCell, type, useSheetBrowser, write } from './sheetHarness';
 
 useSheetBrowser(beforeAll, afterAll);
 // `=1+1` stands here for a formula that cannot be written.
@@ -201,6 +201,21 @@ describe('the tab being hidden for good', () => {
       document.removeEventListener('visibilitychange', heard);
       delete (document as unknown as Record<string, unknown>).visibilityState;
     }
+  }, 20000);
+
+  it('keeps it too when the page goes away while it still counts as visible', async () => {
+    const doc = await half('Travel');
+    doc.h.room.holdAcks();
+    hidePage();
+    expect(kept(doc)).toContain('Sheet1!B2: Travel');
+  }, 20000);
+
+  it('keeps then a cell written just before, which the session had yet to store', async () => {
+    const doc = await opened();
+    doc.h.room.holdAcks();
+    write(2, 2, 'Travel');
+    hidePage();
+    expect(kept(doc)).toContain('Sheet1!B2: Travel');
   }, 20000);
 
   it('writes it once, also when the screen goes afterwards', async () => {

@@ -434,6 +434,7 @@ export function createDocSession(options: {
     getSnapshot: () => store.get(),
     subscribe: (run: () => void) => store.subscribe(run),
     textStored: () => unsentSaver.stored,
+    storeUnsent: () => unsentSaver.flush(),
     continueEditing() {
       if (destroyed) return;
       if (state.notice?.kind === 'changeRefused') state.dismissNotice();

@@ -172,6 +172,8 @@ export interface DocSession {
   dismissRecovery(): void;
   /** The unsent changes as text while they are still queued, for "Copy unsaved text". */
   unsentCopy(): RecoveryCopy | null;
+  /** Puts the unsent changes in the tab's store now, for a page that goes away. */
+  storeUnsent(): void;
   restoreStarted(): void;
   restoreSettled(outcome: RestoreOutcome): void;
   /** Sends the caret and flags of this person, at most every 100 ms. Null clears. */
