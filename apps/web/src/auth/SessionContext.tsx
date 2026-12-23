@@ -6,6 +6,7 @@ import { broadcastLogout, desktopAlerts } from '../lib/notifications/desktopAler
 import { resetAllStores } from '../store/resetRegistry';
 import { logout } from './authApi';
 import { ME_QUERY_KEY } from './queryClient';
+import { useSignOutQuestion } from './unsentSignOut';
 
 export type MeResponse = components['schemas']['MeResponse'];
 
@@ -32,8 +33,12 @@ export function SessionProvider({
   children: ReactNode;
 }) {
   const queryClient = useQueryClient();
+  const { ask, question } = useSignOutQuestion(me.user.id, runtime);
 
   const signOut = useCallback(async () => {
+    const answer = ask();
+    // Only a sign-out with text to lose waits. Any other goes on within the click.
+    if (answer && !(await answer)) return;
     // This tab's OS alerts go now, and every other tab closes its own through the presence bus,
     // before any session state clears so the user id is still known.
     desktopAlerts.closeAllFor(me.user.id);
@@ -47,11 +52,16 @@ export function SessionProvider({
       queryClient.removeQueries({ queryKey: ME_QUERY_KEY });
       navigate('/login');
     }
-  }, [me, runtime, queryClient, navigate]);
+  }, [me, runtime, queryClient, navigate, ask]);
 
   const value = useMemo<Session>(() => ({ me, signOut }), [me, signOut]);
 
-  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+  return (
+    <SessionContext.Provider value={value}>
+      {children}
+      {question}
+    </SessionContext.Provider>
+  );
 }
 
 export function useSession(): Session {
