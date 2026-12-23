@@ -123,10 +123,24 @@ describe('pasting from other sources', () => {
       'codeBlock(ts) const a = 1;\n  const b = 2;',
       'horizontalRule',
       `taskList [taskItem(x) [${p('Done')}] | taskItem(o) [${p('Open')}]]`,
+      p('vector text'),
     ]);
     expect(asked).toEqual([]);
     expect(JSON.stringify(blocks())).not.toContain('tracker.example');
     expect('stolen' in window).toBe(false);
+    expect(await violations()).toEqual([]);
+  }, 20000);
+
+  it('keeps what a drawing and a text box show, and not the stand-in of a player', async () => {
+    await empty();
+    const html = [
+      '<svg><title>tip</title><desc>about</desc>',
+      '<defs><text>unused</text></defs><text>Stage</text><text><tspan>Bar </tspan><tspan>area</tspan></text></svg>',
+      '<textarea>first line\n  second &lt;b&gt;</textarea>',
+      '<object>no plugin</object><video>no video</video><audio>no sound</audio><iframe>no frame</iframe>',
+    ].join('');
+    paste({ html, text: 'x' });
+    expect(drawn()).toEqual([p('Stage'), p('Bar area'), p('first linehardBreak  second <b>')]);
     expect(await violations()).toEqual([]);
   }, 20000);
 

@@ -8,7 +8,8 @@ import { lists, listsByLevel, table, tableLines, TABLE_DEPTH, type Cell, type It
 /** Deeper than this the walk stops and takes the text, so that no HTML can exhaust the stack. */
 const MAX_HTML_DEPTH = 200;
 const BLOCKS = new Set(
-  'address article aside body center dd details dialog div dl dt fieldset figcaption figure footer form header legend li main nav p section summary caption tbody thead tfoot tr td th'.split(' '),
+  // `text` is one label of a drawing.
+  'address article aside body center dd details dialog div dl dt fieldset figcaption figure footer form header legend li main nav p section summary caption tbody thead tfoot tr td th text'.split(' '),
 );
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -106,7 +107,8 @@ class Reader {
     const space = style.get('white-space') ?? '';
     const next: State = {
       marks: marksFor(this.context.schema, element, style, state.marks, this.heading),
-      kept: space ? space.startsWith('pre') || space === 'break-spaces' : state.kept,
+      // A text box shows its lines as they are written.
+      kept: space ? space.startsWith('pre') || space === 'break-spaces' : element.localName === 'textarea' || state.kept,
       depth: state.depth + 1,
     };
     this.element(element, style, next);
