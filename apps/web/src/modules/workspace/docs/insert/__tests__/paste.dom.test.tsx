@@ -53,6 +53,14 @@ function draw(node: PmNode): string {
 const drawn = () => blocks().map(draw);
 const p = (value: string) => `paragraph ${value}`.trimEnd();
 
+/** What the Google Docs sample does not hold. */
+const MORE: PmNode[] = [
+  { type: 'blockquote', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'two  spaces', marks: [{ type: 'code' }] }] }] },
+  { type: 'codeBlock', attrs: { language: 'ts' }, content: [{ type: 'text', text: 'if (a) {\n\tb();\n}' }] },
+  { type: 'horizontalRule' },
+  { type: 'paragraph', content: [{ type: 'text', text: 'line' }, { type: 'hardBreak' }, { type: 'text', text: 'next' }] },
+];
+
 /** A document of one empty paragraph, with the caret in it. */
 async function empty() {
   const doc = await opened({ lines: [''] });
@@ -119,6 +127,46 @@ describe('pasting from other sources', () => {
     expect(asked).toEqual([]);
     expect(JSON.stringify(blocks())).not.toContain('tracker.example');
     expect('stolen' in window).toBe(false);
+    expect(await violations()).toEqual([]);
+  }, 20000);
+
+  it('never hands the HTML to the page to parse', async () => {
+    await empty();
+    // Only a parser apart from the page runs and loads nothing; happy-dom shows no difference, so
+    // this watches the door itself.
+    let owner = Object.getPrototypeOf(document.createElement('div')) as object;
+    while (!Object.getOwnPropertyDescriptor(owner, 'innerHTML')) owner = Object.getPrototypeOf(owner) as object;
+    const real = Object.getOwnPropertyDescriptor(owner, 'innerHTML')!;
+    const parsed: string[] = [];
+    Object.defineProperty(owner, 'innerHTML', {
+      ...real,
+      set(this: Element, value: string) {
+        if (this.ownerDocument === document && value.includes('marked')) parsed.push(value);
+        real.set!.call(this, value);
+      },
+    });
+    try {
+      paste({ html: '<p class="marked">seen</p>', text: 'seen' });
+    } finally {
+      Object.defineProperty(owner, 'innerHTML', real);
+    }
+    expect(drawn()).toEqual([p('seen')]);
+    expect(parsed).toEqual([]);
+  }, 20000);
+
+  it('takes back what was copied from this editor as it was', async () => {
+    await empty();
+    paste({ html: GOOGLE_DOCS, text: 'x' });
+    act(() => void editorOf().commands.setContent({ type: 'doc', content: [...blocks(), ...MORE] }));
+    const source = drawn();
+    const clip: Record<string, string> = {};
+    const clipboardData = { clearData: () => {}, setData: (type: string, value: string) => void (clip[type] = value) };
+    act(() => textBox().blur());
+    act(() => void editorOf().commands.selectAll());
+    act(() => void fireEvent.copy(textBox(), { clipboardData }));
+    act(() => void editorOf().commands.clearContent());
+    paste({ html: clip['text/html'], text: clip['text/plain'] });
+    expect(drawn()).toEqual(source);
     expect(await violations()).toEqual([]);
   }, 20000);
 
