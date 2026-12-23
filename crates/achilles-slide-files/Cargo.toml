@@ -8,8 +8,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# For the count of blocks, as the server counts them.
+achilles-crdt.workspace = true
 achilles-office.workspace = true
 achilles-slide-codec.workspace = true
+yrs.workspace = true
 
 [dev-dependencies]
 # The seed as a deck, which only the live handler reads out of its bytes.
@@ -17,6 +20,7 @@ achilles-crdt.workspace = true
 achilles-slides = { workspace = true, features = ["test-support"] }
 # For the shared cases in apps/web.
 serde_json.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true
