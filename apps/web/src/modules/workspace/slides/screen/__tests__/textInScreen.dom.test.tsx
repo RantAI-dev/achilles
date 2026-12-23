@@ -37,6 +37,8 @@ const button = async (view: View, name: string | RegExp) => {
 };
 const choose = async (view: View, role: string, name: string) => {
   const found = [...document.querySelectorAll<HTMLElement>(`[role="${role}"]`)].find((each) => each.textContent === name)!;
+  // A press on the menu's own edge or scrollbar leaves the text open.
+  await act(async () => void fireEvent.pointerDown(found.closest('[role="menu"]')!));
   await act(async () => void fireEvent.click(found));
   await view.settle();
 };
@@ -100,6 +102,7 @@ describe('the text of a box', () => {
       await act(async () => void fireEvent.submit(address().form!));
       await view.settle();
     };
+    await act(async () => void fireEvent.pointerDown(address()));
     await save('not an address');
     expect(document.querySelector('[role="alert"]')!.textContent).toContain('web address');
     await save('example.org');
@@ -117,13 +120,16 @@ describe('the text of a box', () => {
     expect(field(view) === null).toBe(false);
   });
 
-  it('is shown to copy when its box goes away while a person types', async () => {
+  it.each([
+    ['box', (model: DeckModel) => void model.actions.remove('s1', [boxId])],
+    ['slide', (model: DeckModel) => void model.actions.deleteSlides(['s1'])],
+  ])('is shown to copy when its %s goes away while a person types', async (_, take) => {
     const view = await mount(room(withBox));
     const bea = await other(view.h);
     await openBox(view);
     view.h.room.holdAcks();
     await put(view, field(view), 'Half a sentence');
-    await bea.does((model) => void model.actions.remove('s1', [boxId]));
+    await bea.does(take);
     await view.settle();
     expect(document.querySelector<HTMLTextAreaElement>('[aria-label="The text you typed"]')!.value).toBe('Half a sentence');
   });

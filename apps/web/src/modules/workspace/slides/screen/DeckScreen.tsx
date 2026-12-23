@@ -130,9 +130,10 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
   const open = !!text;
   useEffect(() => {
     if (!open) return;
-    // A press anywhere else closes the text, and then does what it does.
+    // A press anywhere else closes the text, and then does what it does. A menu or a panel over the
+    // screen belongs to the toolbar, its edge and scrollbar too.
     const away = (event: Event) => {
-      if (!(event.target as Element).closest?.('[data-text-layer], [data-keeps-text]')) setText(null);
+      if (!(event.target as Element).closest?.('[data-text-layer], [data-keeps-text], [role="menu"], [role="dialog"]')) setText(null);
     };
     document.addEventListener('pointerdown', away, true);
     return () => document.removeEventListener('pointerdown', away, true);

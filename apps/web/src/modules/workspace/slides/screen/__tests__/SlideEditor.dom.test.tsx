@@ -116,6 +116,31 @@ describe('the screen', () => {
     expect(h.room.live()[0].framesOf(2)).toHaveLength(0);
   });
 
+  it('gives the focus back to the button the show was started from', async () => {
+    const view = await mount();
+    const button = view.getByRole('button', { name: 'Present from the first slide' });
+    await act(async () => void fireEvent.click(button));
+    await act(async () => void fireEvent.keyDown(window, { key: 'Escape' }));
+    expect(document.activeElement === button).toBe(true);
+  });
+
+  it('zooms the slide, and copies a box that is dragged with Ctrl', async () => {
+    const view = await mount(room((model) => void model.actions.addShape('s1', 'rect', [952_500, 952_500, 1_905_000, 952_500])));
+    await act(async () => void fireEvent.click(view.getByRole('button', { name: /^Zoom/ })));
+    await act(async () => void fireEvent.click([...document.querySelectorAll('[role="menuitemradio"]')].at(-1)!));
+    expect(view.app().style.width).toBe('2560px');
+    const before = boxes(view.h);
+    const at = (x: number) => ({ clientX: x, clientY: 300, pointerId: 1, button: 0, buttons: 1, ctrlKey: true });
+    await act(async () => {
+      fireEvent.pointerDown(view.app(), at(300));
+      fireEvent.pointerMove(view.app(), at(700));
+    });
+    await act(async () => void fireEvent.pointerUp(view.app(), at(700)));
+    await view.settle();
+    const made = boxes(view.h).slice(before.length);
+    expect([boxes(view.h).slice(0, before.length), made.map((box) => box.frame[0])]).toStrictEqual([before, [952_500 + 200 * 9525]]);
+  });
+
   it('prints with Ctrl+P while it has the focus', async () => {
     const view = await mount(room(slidesOf(2)));
     view.key('p', { ctrlKey: true }, view.options()[0]);

@@ -24,16 +24,13 @@ export function Pick({ label, shown, value, options, onPick }: Props) {
         </MenuTrigger>
       </ToolbarTip>
       <MenuContent side="bottom" align="start" aria-label={label} className="max-h-80 overflow-y-auto">
-        {/* A press in here leaves an open text open. */}
-        <div data-keeps-text="">
-          <MenuRadioGroup value={value} onValueChange={(next) => onPick(next as string)}>
-            {options.map(([option, name]) => (
-              <MenuRadioItem key={option} value={option} closeOnClick>
-                {name}
-              </MenuRadioItem>
-            ))}
-          </MenuRadioGroup>
-        </div>
+        <MenuRadioGroup value={value} onValueChange={(next) => onPick(next as string)}>
+          {options.map(([option, name]) => (
+            <MenuRadioItem key={option} value={option} closeOnClick>
+              {name}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
       </MenuContent>
     </MenuRoot>
   );
