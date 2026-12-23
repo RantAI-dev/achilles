@@ -103,6 +103,9 @@ pub async fn run_export_gc_once_with_config(
                 ));
             }
             Ok(Err(StoreError::Upstream(cause))) => return Err(BlobError::Upstream(cause)),
+            Ok(Err(err @ (StoreError::NoSuchUpload | StoreError::InvalidParts))) => {
+                return Err(BlobError::Upstream(err.to_string()));
+            }
         };
 
         if let Some(next) = page.next_continuation_token.as_deref()
