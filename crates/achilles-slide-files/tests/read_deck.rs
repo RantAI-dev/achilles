@@ -55,6 +55,86 @@ fn theme_colours_stay_names() {
 }
 
 #[test]
+fn a_link_to_a_slide_finds_it() {
+    let jump = r#"<a:hlinkClick r:id="rId2" action="ppaction://hlinksldjump"/>"#;
+    let click = |id: &str| format!(r#"<a:hlinkClick r:id="{id}"/>"#);
+    let linked =
+        |link: &str, text: &str| format!("<a:r><a:rPr>{link}</a:rPr><a:t>{text}</a:t></a:r>");
+    let paragraph = format!(
+        "<a:p>{}{}{}</a:p>",
+        linked(jump, "next"),
+        linked(&click("rId3"), "site"),
+        linked(&click("rId4"), "file")
+    );
+    let mut pptx = Pptx::default();
+    let second = "ppt/slides/slide2.xml";
+    pptx.slide_with(
+        "",
+        &shape("", &xfrm([0, 0, 1, 1]), &words(&paragraph)),
+        "",
+        &[
+            Rel::Part("slide", second),
+            Rel::External("hyperlink", "https://example.com/a"),
+            Rel::External("hyperlink", "file:///etc/passwd"),
+        ],
+    );
+    pptx.slide("");
+    let (read, deck) = read(&pptx.build());
+
+    let Content::Text(body) = &element(slide(&deck, 0), 0).content else {
+        panic!("a text box");
+    };
+    let links: Vec<_> = body[0].runs.iter().map(|run| run.link.clone()).collect();
+    let next = slide(&deck, 1).page.id.clone();
+    let site = Link::Href("https://example.com/a".to_owned());
+    assert_eq!(links, [Some(Link::Page(next)), Some(site), None]);
+    assert_eq!(dropped(&read), [("actions", 1)]);
+}
+
+#[test]
+fn paragraphs_lists_and_levels_are_read() {
+    let style = r#"<a:lstStyle><a:lvl1pPr marL="457200" indent="-457200"><a:buChar char="–"/><a:defRPr sz="2000" b="1"/></a:lvl1pPr></a:lstStyle>"#;
+    let paragraphs = concat!(
+        r#"<a:p><a:pPr lvl="1" algn="ctr"><a:buAutoNum type="alphaLcParenR" startAt="3"/></a:pPr>"#,
+        r#"<a:r><a:rPr b="0" i="1" sz="1400"><a:latin typeface="+mj-lt"/></a:rPr><a:t>one</a:t></a:r>"#,
+        r#"<a:br/><a:fld id="{1}" type="slidenum"><a:t>9</a:t></a:fld>"#,
+        r#"<a:r><a:t>two</a:t></a:r></a:p><a:p/>"#,
+    );
+    let body = format!(
+        "<p:txBody><a:bodyPr anchor=\"ctr\"><a:normAutofit fontScale=\"62500\"/></a:bodyPr>{style}{paragraphs}</p:txBody>"
+    );
+    let (_, deck) = read(&one_slide(&shape("", &xfrm([0, 0, 1, 1]), &body)));
+
+    let element = element(slide(&deck, 0), 0);
+    assert_eq!(element.v_align.value, "middle");
+    assert_eq!(element.levels[0].size, Some(2_000));
+    assert_eq!(element.levels[0].hanging, Some(457_200));
+    // The levels below the first one that is set say nothing of their own.
+    assert_eq!(element.levels[1].size, None);
+    let Content::Text(body) = &element.content else {
+        panic!("a text box");
+    };
+    let first = &body[0];
+    assert_eq!((first.level, first.start), (1, Some(3)));
+    assert_eq!(first.layout.align.value, "center");
+    assert_eq!(first.layout.numbering.value, "a)");
+    let content: Vec<_> = first.runs.iter().map(|run| run.content.clone()).collect();
+    assert_eq!(
+        content,
+        [
+            RunContent::Text("one".to_owned()),
+            RunContent::Break,
+            RunContent::SlideNumber,
+            RunContent::Text("two".to_owned()),
+        ]
+    );
+    let style = &first.runs[0].style;
+    assert_eq!((style.italic.value, style.size.value), (true, 1_400));
+    assert_eq!(style.font.value, "+major");
+    assert_eq!(body.len(), 2);
+}
+
+#[test]
 fn one_picture_used_twice_is_listed_once() {
     let mut pptx = Pptx::default();
     let logo = "ppt/media/image1.png";
