@@ -1,11 +1,14 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { act } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import type { PeerAwareness } from '../../../../../lib/docSync/types';
 import { createSheetModel } from '../../model/sheetModel';
 import * as Y from 'yjs';
 import { SHEET_SEED } from '../../model/seed';
+import { Controller } from '../controller';
 import { gridPeers, readPresence } from '../sheetPresence';
+import { usePresence } from '../usePresence';
 import { mount, person, room, useGridSize, type Mounted } from './support/mount';
+import { StandInText } from './support/standInText';
 
 useGridSize(beforeAll, afterAll);
 
@@ -62,6 +65,16 @@ describe('what arrives from others', () => {
     expect(bad.filter((state) => readPresence(peer(state)) !== null)).toEqual([]);
   });
 
+  test('is dropped when who sent it is not told in text', () => {
+    const odd = [{ connId: 7 }, { userId: { id: 'grace' } }, { userId: undefined }, { displayName: null }, { displayName: ['Grace'] }];
+    expect(odd.filter((more) => readPresence(peer(good, more as unknown as Partial<PeerAwareness>)) !== null)).toEqual([]);
+  });
+
+  test('keeps only the start of a very long name', () => {
+    const name = readPresence(peer(good, { displayName: '😀'.repeat(500) }))!.name;
+    expect([...name]).toEqual([...'😀'.repeat(80)]);
+  });
+
   test('is not drawn on ids the sheet does not have, or on another sheet', () => {
     const gone = readPresence(peer({ ...good, active: ['nosuchrow', good.active[1]] }))!;
     const elsewhere = readPresence(peer({ ...good, sheet: 'other' }))!;
@@ -107,6 +120,30 @@ describe('presence in the editor', () => {
     await say({ connId: 'c2' }, { v: 9 });
     await say({ connId: 'c1' }, null);
     expect(tabText(ui)).toBe('Sheet1');
+  });
+
+  test('asks for a new picture only when the place of a person changed', async () => {
+    const given = room();
+    const me = await person(given.h, 'ada');
+    const controller = new Controller(me.session, new StandInText(), () => ({ year: 2026, month: 12, day: 23 }));
+    renderHook(() => usePresence(controller, me.session));
+    let asked = 0;
+    controller.signal.subscribe(() => (asked += 1));
+    const { sheet: id, ids } = seeded();
+    const state = { v: 1, sheet: id, active: ids(1, 1), area: [...ids(1, 1), ...ids(1, 1)] };
+    const say = async (sent: unknown) => {
+      await act(() => void given.h.room.awareness(peer(sent)));
+      await act(() => given.h.settle());
+    };
+
+    await say(state);
+    await say({ ...state, tone: 3 });
+    await say({ ...state });
+    expect(asked).toBe(1);
+    await say({ ...state, active: ids(2, 2) });
+    await say(null);
+    await say(null);
+    expect(asked).toBe(3);
   });
 
   test('forgets the others while the connection is down', async () => {
