@@ -160,6 +160,12 @@ name = "file_version_ledger_pg"
 path = "tests/file_version_ledger_pg.rs"
 required-features = ["pg-tests"]
 
+# How long a file version thinning pass holds its locks, against PostgreSQL.
+[[test]]
+name = "file_version_thinning_pg"
+path = "tests/file_version_thinning_pg.rs"
+required-features = ["pg-tests"]
+
 # Authorization rechecked under the asset row lock, and the demoted-guest My Drive offer.
 [[test]]
 name = "asset_lock_auth_pg"
