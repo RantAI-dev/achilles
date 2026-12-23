@@ -66,8 +66,8 @@ pub(super) enum Step {
     Leave,
 }
 
-/// Deletes the oldest versions of `batch` that are still what the pass found them to be. Once the
-/// head is locked, everything up to the commit takes at most `lock_limit`, or nothing is deleted.
+/// Deletes the oldest versions of `batch` that are still what the pass found them to be. From the
+/// request for the head to the commit it takes at most `lock_limit`, or nothing is deleted.
 pub(super) async fn batch(
     pool: &PgPool,
     legal_hold: &dyn LegalHoldGuard<PgConnection>,
@@ -100,17 +100,22 @@ pub(super) async fn batch(
     if held.contains(&asset) {
         return Ok(Step::Held);
     }
+    // From before the request: the head can be ours for a while before this task hears of it.
+    let deadline = Instant::now() + lock_limit;
     let Some(head) = steps::lock_head(&mut tx, org, asset).await? else {
         return Ok(Step::Leave);
     };
     let work = under_head_lock(&mut tx, document, batch, head.current_snapshot_id);
-    let step = tokio::time::timeout_at(Instant::now() + lock_limit, work)
-        .await
-        .map_err(|_elapsed| {
-            CrdtError::Db(sqlx::Error::Protocol(
+    let step = tokio::time::timeout_at(deadline, work).await;
+    // Tokio polls the work first, so work that is done too late still comes back as done.
+    let step = match step {
+        Ok(step) if Instant::now() < deadline => step?,
+        _ => {
+            return Err(CrdtError::Db(sqlx::Error::Protocol(
                 "version thinning ran past its lock limit".to_owned(),
-            ))
-        })??;
+            )));
+        }
+    };
     if matches!(step, Step::Done { deleted, .. } if deleted > 0) {
         tx.commit().await?;
     }
