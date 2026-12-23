@@ -26,6 +26,7 @@ function mentionsAfter(comment: DocCommentResponse, body: string, picked: readon
 }
 
 export interface CommentItemProps {
+  assetId: string;
   comment: DocCommentResponse;
   /** None while the thread is not chosen or no longer there: then nothing is offered. */
   tools?: CommentTools;
@@ -33,7 +34,7 @@ export interface CommentItemProps {
   root?: boolean;
 }
 
-export const CommentItem: React.FC<CommentItemProps> = ({ comment, tools, root = false }) => {
+export const CommentItem: React.FC<CommentItemProps> = ({ assetId, comment, tools, root = false }) => {
   const [mode, setMode] = useState<'read' | 'edit' | 'delete'>('read');
   const threadId = comment.threadId;
 
@@ -72,6 +73,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({ comment, tools, root =
       </p>
       {tools && mode === 'edit' ? (
         <CommentForm
+          assetId={assetId}
           store={tools.store}
           draft={editDraft(comment.id)}
           label="Edit comment"

@@ -81,6 +81,7 @@ const Form: React.FC<DocPartProps & { composer: AnchorDraft; range: TextRange | 
         </div>
       )}
       <CommentForm
+        assetId={assetId}
         store={store}
         draft={NEW_DRAFT}
         label="Comment"
