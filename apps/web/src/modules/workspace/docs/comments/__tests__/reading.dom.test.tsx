@@ -26,6 +26,9 @@ import {
 beforeEach(withCommentsPart);
 afterEach(cleanUp);
 
+/** The place beside the text, or the button that opens it on a narrow screen. */
+const sideOfText = () =>
+  document.querySelector('aside[aria-label="Side panel"], button[aria-label="Side panel"]') !== null;
 const reads = (doc: CommentScreen, part: string) => doc.requests.filter((request) => request.includes(part)).length;
 const threadReads = (doc: CommentScreen, id: string) =>
   doc.requests.filter((request) => request.startsWith('GET') && request.endsWith(`/comment-threads/${id}`)).length;
@@ -71,9 +74,11 @@ describe('reading comments', () => {
     const editing = await openCommented();
     await waitFor(() => expect(reads(editing, 'comment')).toBeGreaterThan(0));
     expect(panel() === null).toBe(false);
+    expect(sideOfText()).toBe(true);
     act(() => editing.h.room.setRole(ALEX_ID, 'viewer'));
     await editing.settle();
     expect(panel() === null).toBe(true);
+    expect(sideOfText()).toBe(false);
   }, 20000);
 
   it('asks nothing for someone who joins as a viewer', async () => {
@@ -81,6 +86,7 @@ describe('reading comments', () => {
     act(() => window.dispatchEvent(new Event('focus')));
     await act(() => new Promise((resolve) => setTimeout(resolve, 1300)));
     expect(panel() === null).toBe(true);
+    expect(sideOfText()).toBe(false);
     expect(reads(doc, 'comment')).toBe(0);
     expect(reads(doc, 'mention')).toBe(0);
   }, 20000);

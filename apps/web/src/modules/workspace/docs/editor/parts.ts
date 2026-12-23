@@ -4,6 +4,7 @@ import type { Editor, Extensions } from '@tiptap/core';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type * as Y from 'yjs';
+import type { Access } from '../../../../api/access';
 import type { PmNode } from '../../../../lib/docCodec';
 import type { DocSession, DocSnapshot } from '../../../../lib/docSync/types';
 
@@ -68,4 +69,6 @@ export interface DocPart {
   Overlay?: ComponentType<DocPartProps>;
   /** Beside the text on a wide screen, a sheet on a narrow one. */
   Rail?: ComponentType<DocPartProps>;
+  /** Whether this person has a `Rail` at all; without one, nobody keeps an empty place for it. */
+  hasRail?(snapshot: DocSnapshot, canAccess: Access['canAccess']): boolean;
 }
