@@ -1,7 +1,7 @@
 /**
  * The changes of structure an open edit has not followed yet, while the text functions load or an
  * input method composes. A reference follows every change that came after it was typed and none
- * that came before, so each one keeps how many changes it was typed after.
+ * that came before: from the first change that found it whole in the text on.
  */
 import type { SheetStructure, SheetText } from './types';
 
@@ -33,49 +33,70 @@ export interface Texts {
 
 export class HeldStructure {
   private changes: SheetStructure[] = [];
+  /** For each held change, the references that stood in the text when it came. */
+  private stood: Set<string>[] = [];
   private seen = '';
-  /** For each reference of `seen`, how many held changes it was typed after. */
-  private ages: number[] = [];
+  /** A number for each character of `seen` that it keeps for as long as it stays, wherever it moves. */
+  private marks: number[] = [];
+  private nextMark = 0;
 
   get pending(): boolean {
     return this.changes.length > 0;
   }
 
-  /** Notes what is typed: a reference in what the old and new text share at either end keeps its age. */
-  typed(next: string): void {
-    const before = referencesIn(this.seen);
-    const shorter = Math.min(this.seen.length, next.length);
-    let head = 0;
-    while (head < shorter && this.seen[head] === next[head]) head += 1;
+  /** A new edit takes nothing over from the last one. Its text is typed, or shown by the text functions. */
+  begin(text: string, shown: boolean): void {
+    this.seen = '';
+    this.marks = [];
+    this.typed(text, text.length);
+    // What they show is written for the structure they hold, so it follows every change since.
+    if (shown) for (const reference of this.standing(text)) this.stood[0]?.add(reference);
+  }
+
+  /** Notes what is typed. What lies behind the caret stayed, then what both texts begin with; the rest is new. */
+  typed(next: string, caret: number): void {
+    const { seen, marks } = this;
+    const shorter = Math.min(seen.length, next.length);
+    const behind = Math.min(shorter, Math.max(next.length - caret, 0));
     let tail = 0;
-    while (tail < shorter - head && this.seen[this.seen.length - 1 - tail] === next[next.length - 1 - tail]) tail += 1;
-    this.ages = referencesIn(next).map(({ at, text }) => {
-      const was = at + text.length <= head ? at : at >= next.length - tail ? at - next.length + this.seen.length : -1;
-      const same = before.findIndex((old) => old.at === was && old.text === text);
-      // One that is new or grew, also one typed in two parts, is as old as its last part.
-      return same < 0 ? this.changes.length : (this.ages[same] ?? 0);
-    });
+    while (tail < behind && seen[seen.length - 1 - tail] === next[next.length - 1 - tail]) tail += 1;
+    let head = 0;
+    while (head < shorter - tail && seen[head] === next[head]) head += 1;
+    const fresh = Array.from({ length: next.length - head - tail }, () => this.nextMark++);
+    this.marks = [...marks.slice(0, head), ...fresh, ...marks.slice(marks.length - tail)];
     this.seen = next;
   }
 
-  add(structure: SheetStructure, text: string): void {
-    this.typed(text);
-    // With nothing typed since the last change, the two move every reference as one.
-    if (this.pending && !this.ages.includes(this.changes.length)) this.changes[this.changes.length - 1] = structure;
-    else this.changes.push(structure);
+  add(structure: SheetStructure, text: string, caret: number): void {
+    this.typed(text, caret);
+    const standing = this.standing(text);
+    const last = this.stood.at(-1);
+    // With no reference typed since the last change, the two move every one of them as one.
+    if (last && standing.every((reference) => last.has(reference))) this.changes[this.changes.length - 1] = structure;
+    else {
+      this.changes.push(structure);
+      this.stood.push(new Set(standing));
+    }
   }
 
-  /** Hands the changes to the text functions in order, moving before each the references older than it. */
+  /** Hands the changes to the text functions in order, moving before each the references that were there when it came. */
   release(functions: SheetText, sheet: string, texts: Texts): Texts {
     let { text, caret, opened } = texts;
+    const since = this.standing(text ?? '').map((reference) => this.stood.findIndex((stood) => stood.has(reference)));
     this.changes.forEach((next, change) => {
-      if (text !== null) ({ text, caret } = move(functions, sheet, text, caret, next, (index) => (this.ages[index] ?? 0) <= change));
+      const older = (index: number) => since[index] >= 0 && since[index] <= change;
+      if (text !== null) ({ text, caret } = move(functions, sheet, text, caret, next, older));
       if (opened !== null) opened = move(functions, sheet, opened, 0, next, () => true).text;
       functions.setStructure(next);
     });
     this.changes = [];
-    this.ages = [];
+    this.stood = [];
     return { text, caret, opened };
+  }
+
+  /** The references of the text that was typed last, each by the marks of its characters. */
+  private standing(text: string): string[] {
+    return referencesIn(text).map((reference) => this.marks.slice(reference.at, reference.at + reference.text.length).join());
   }
 }
 
