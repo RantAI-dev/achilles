@@ -467,11 +467,11 @@ pub(crate) async fn delete_row_unless_referenced(
 
 /// Whether any foreign key still references the blob, checked exactly as the reclaim delete
 /// checks it: a trial delete inside a savepoint, always rolled back, so the row itself never
-/// changes. The caller holds the blob row lock, so no new reference can land during the probe:
-/// every attach path takes a conflicting share lock on the row (or the org row) first. Any
+/// changes. The caller holds the blob row lock or the org storage row, so no new reference can
+/// land during the probe: every attach path takes a conflicting lock on one of them first. Any
 /// current or future `ON DELETE NO ACTION`/`RESTRICT` key to `blobs` counts, which is the whole
 /// list `blob.reclaim` would be kept by.
-pub(crate) async fn blob_still_referenced(
+pub async fn blob_still_referenced(
     conn: &mut PgConnection,
     org_id: Uuid,
     blob_id: Uuid,
