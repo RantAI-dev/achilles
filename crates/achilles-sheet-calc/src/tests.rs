@@ -605,6 +605,10 @@ fn arrays_fill_up_to_the_cells_of_the_workbook_and_no_further() {
     let each = u32::try_from(MAX_ARRAY_CELLS).unwrap();
     let full = u32::try_from(MAX_WORKBOOK_ARRAY_CELLS / MAX_ARRAY_CELLS).unwrap();
     let mut workbook = book(vec![sheet("Sheet1", 1, 1, &[])]);
+    // Cut back to their anchors, ahead of the others in reading order.
+    for col in 1..=3 {
+        array(&mut workbook, 1, col, (1, col));
+    }
     for col in 1..=full + 1 {
         array(&mut workbook, 2, col, (each + 1, col));
     }
