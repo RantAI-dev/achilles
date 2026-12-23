@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use achilles_auth::SessionContext;
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::CrdtAssetHandler;
-use tokio::sync::{Semaphore, mpsc::UnboundedSender, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc::UnboundedSender, oneshot};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -57,6 +57,8 @@ pub(crate) struct Shared {
     /// Bounds access checks in flight across every room, so revalidation rounds
     /// cannot drain the database pool between them.
     pub(crate) checks: Arc<Semaphore>,
+    /// Bounds the closed sockets that wait for the client's own close.
+    pub(crate) lingering: Arc<Semaphore>,
     /// Bumped by every recheck before it looks for members. A socket reads it before its access
     /// check and carries it in its join; a join under an older epoch is not admitted, so a
     /// recheck that raced the check is never passed by a stale grant.
@@ -115,6 +117,7 @@ impl RoomManager {
             )),
             loads: Arc::new(Semaphore::new(config.room_load_concurrency)),
             checks: Arc::new(Semaphore::new(config.access_check_concurrency.max(1))),
+            lingering: Arc::new(Semaphore::new(config.max_lingering)),
             rooms: Mutex::new(Rooms::default()),
             access_epoch: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
@@ -264,6 +267,11 @@ impl RoomManager {
 
     pub(crate) fn config(&self) -> &CollabConfig {
         &self.shared.config
+    }
+
+    /// The place of one closed socket that waits for the client's own close, if one is free.
+    pub(crate) fn linger_place(&self) -> Option<OwnedSemaphorePermit> {
+        Arc::clone(&self.shared.lingering).try_acquire_owned().ok()
     }
 
     /// The current access epoch. A socket reads it before its access check.
