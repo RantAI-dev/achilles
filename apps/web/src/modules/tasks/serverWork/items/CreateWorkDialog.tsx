@@ -17,6 +17,12 @@ import { useWorkApi, useIdempotencyKey } from './api';
 import { BUILTIN_TYPE_KEYS, typeLabel } from './labels';
 import type { PersonOption } from './people';
 import type { CreateDefaults, WorkListContext } from './types';
+import {
+  emptyCustomFieldsDraft,
+  validateCustomFields,
+  type CustomFieldsDraft,
+} from './customFields';
+import { WorkCustomFields } from './WorkCustomFields';
 
 interface Draft {
   title: string;
@@ -34,6 +40,7 @@ interface Draft {
   labels: string;
   checklist: string;
   productIds: string[];
+  custom: CustomFieldsDraft;
 }
 
 export interface CreateWorkDialogProps {
@@ -81,6 +88,7 @@ function initialDraft(
         : context.productId
           ? [context.productId]
           : [],
+    custom: emptyCustomFieldsDraft(),
   };
 }
 
@@ -203,6 +211,11 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     setError('');
   };
 
+  const setCustomFields = (custom: CustomFieldsDraft) => {
+    setDraft((previous) => ({ ...previous, custom }));
+    setError('');
+  };
+
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (createMutation.isPending) return;
@@ -239,6 +252,11 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       setError('Choose an assignee.');
       return;
     }
+    const customResult = validateCustomFields({}, draft.custom, draft.typeKey);
+    if (!customResult.ok) {
+      setError(customResult.error ?? 'Check the custom fields.');
+      return;
+    }
     if (draft.assigneeId) {
       const body: NewWorkItem = {
         title,
@@ -257,7 +275,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
         checklist,
         productIds: draft.productIds,
         featureIds: [],
-        fieldValues: {},
+        fieldValues: customResult.fieldValues,
       };
       setError('');
       try {
@@ -487,6 +505,14 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                 </button>
               )}
             </fieldset>
+            <WorkCustomFields
+              typeKey={draft.typeKey}
+              draft={draft.custom}
+              baseFieldValues={{}}
+              disabled={createMutation.isPending}
+              showLegend
+              onChange={setCustomFields}
+            />
             <label className={labelClass}>
               <span>Description</span>
               <textarea
