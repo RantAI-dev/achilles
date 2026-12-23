@@ -60,3 +60,7 @@ export const MIGRATED_MODULES: readonly string[] = [
   // The version history of a document on both doors; the panel comes with it.
   'docs.versions',
 ];
+
+// Features with web code for the server and no demo handlers. Not in the list above on purpose: a
+// contract suite of a listed name is also run against the demo transport.
+export const SERVER_ONLY_FEATURES: readonly string[] = ['office.import'];
