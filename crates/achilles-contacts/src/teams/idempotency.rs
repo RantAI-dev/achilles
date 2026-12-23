@@ -5,6 +5,8 @@
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::appearance::Appearance;
+
 /// Length-prefixed field writer so neighbouring fields cannot bleed into each other.
 struct Canon {
     hasher: Sha256,
@@ -42,6 +44,7 @@ pub fn team_create_request_hash(
     lead_id: Uuid,
     sorted_roster: &[Uuid],
     auto_space: bool,
+    appearance: &Appearance,
 ) -> [u8; 32] {
     let mut canon = Canon::new();
     canon.str_field("team_create");
@@ -55,6 +58,13 @@ pub fn team_create_request_hash(
         canon.str_field(&id.to_string());
     }
     canon.field(if auto_space { b"true" } else { b"false" });
+    // Only a picked icon or colour joins the hash, so a key first used before they existed still replays.
+    if *appearance != Appearance::default() {
+        canon.str_field("icon");
+        canon.str_field(appearance.icon().unwrap_or_default());
+        canon.str_field("color");
+        canon.str_field(appearance.color().unwrap_or_default());
+    }
     canon.finish()
 }
 
@@ -68,21 +78,66 @@ mod tests {
     fn roster_order_does_not_change_the_hash_and_fields_do() {
         let lead = Uuid::from_u128(1);
         let (m1, m2) = (Uuid::from_u128(2), Uuid::from_u128(3));
-        let a = team_create_request_hash("core", "Core", "", lead, &[lead, m1, m2], false);
-        let b = team_create_request_hash("core", "Core", "", lead, &[m2, lead, m1], false);
+        let a = team_create_request_hash(
+            "core",
+            "Core",
+            "",
+            lead,
+            &[lead, m1, m2],
+            false,
+            &Appearance::default(),
+        );
+        let b = team_create_request_hash(
+            "core",
+            "Core",
+            "",
+            lead,
+            &[m2, lead, m1],
+            false,
+            &Appearance::default(),
+        );
         assert_ne!(
             a, b,
             "callers sort before hashing; unsorted input must differ"
         );
-        let sorted = team_create_request_hash("core", "Core", "", lead, &[lead, m1, m2], false);
+        let sorted = team_create_request_hash(
+            "core",
+            "Core",
+            "",
+            lead,
+            &[lead, m1, m2],
+            false,
+            &Appearance::default(),
+        );
         assert_eq!(a, sorted);
         assert_ne!(
             a,
-            team_create_request_hash("core", "Core", "", lead, &[lead, m1, m2], true)
+            team_create_request_hash(
+                "core",
+                "Core",
+                "",
+                lead,
+                &[lead, m1, m2],
+                true,
+                &Appearance::default()
+            )
         );
         assert_ne!(
             a,
-            team_create_request_hash("corex", "Core", "", lead, &[lead, m1, m2], false)
+            team_create_request_hash(
+                "corex",
+                "Core",
+                "",
+                lead,
+                &[lead, m1, m2],
+                false,
+                &Appearance::default()
+            )
+        );
+        let rocket = Appearance::parse(Some("rocket".to_owned()), None).unwrap();
+        assert_ne!(
+            a,
+            team_create_request_hash("core", "Core", "", lead, &[lead, m1, m2], false, &rocket)
         );
     }
 }

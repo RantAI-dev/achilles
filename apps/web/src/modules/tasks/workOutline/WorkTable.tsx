@@ -157,7 +157,7 @@ export const WorkTable: React.FC<WorkTableProps> = (props) => {
                   </span>
                 </td>
                 {!hideProject && <Cell className={FROM_MEDIUM}><ProjectCell project={item.project} /></Cell>}
-                {!hideTeam && <Cell className={FROM_WIDE}><TeamCell name={item.team} /></Cell>}
+                {!hideTeam && <Cell className={FROM_WIDE}><TeamCell name={item.team} tone={item.teamTone} /></Cell>}
                 <Cell><OutlineStatus item={item} /></Cell>
                 {columns.map((column) => <Cell key={column.key} className={cn('text-xs', column.wide ? FROM_WIDE : FROM_MEDIUM)}>{column.render(item)}</Cell>)}
                 <Cell>

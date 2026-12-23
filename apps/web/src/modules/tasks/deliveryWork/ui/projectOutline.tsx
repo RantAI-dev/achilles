@@ -3,6 +3,7 @@ import { formatTaskDueDate, isTaskOverdue } from '../../../../lib/taskDates';
 import { workParent } from '../../../../lib/workHierarchy';
 import type { TaskItem } from '../../../../types/achilles';
 import type { OutlineItem } from '../../workOutline';
+import { findTeamLook, teamVisual } from '../../workTeams/teamVisual';
 import { STATUS_TONE_CLASS } from '../../taskVisuals';
 import { kindOf, stageLabel } from '../../registryWork/workflow';
 import type { CustomWorkType } from '../../registryWork/types';
@@ -60,6 +61,7 @@ export function projectOutlineItems(
       title: item.title,
       kind: approval ? 'Approval' : publish && kindOf(item) === 'Task' ? 'Content' : kindOf(item),
       team: team === 'Unassigned' ? undefined : team,
+      teamTone: teamVisual(team, findTeamLook(orgTeams, team)).tone,
       status: statusOf(item, tab, customTypes),
       blockedReason: blocked ? readiness.reasons.join('; ') : undefined,
       priority: item.priority,

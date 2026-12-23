@@ -10,6 +10,8 @@ import {
   hasControlChars,
   trimWhitespace,
 } from '../http';
+import { APPEARANCE_KEYS, appearanceShapeErrors } from '../appearance';
+
 export const MAX_DEPARTMENT_DEPTH = 10;
 export const MAX_DEPARTMENTS_PER_ORG = 1000;
 export const MAX_JOB_TITLE_LEN = 120;
@@ -18,10 +20,10 @@ const VALID_TIME_ZONES = new Set<string>(timeZonesFixture);
 const START_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const END_TIME_RE = /^(?:([01]\d|2[0-3]):[0-5]\d|24:00)$/;
 
-const CREATE_DEPARTMENT_KEYS = new Set(['name', 'parentId', 'headId']);
-const PATCH_DEPARTMENT_KEYS = new Set(['name', 'parentId', 'headId']);
-const CREATE_USER_GROUP_KEYS = new Set(['handle', 'name', 'description', 'memberIds']);
-const PATCH_USER_GROUP_KEYS = new Set(['handle', 'name', 'description']);
+const CREATE_DEPARTMENT_KEYS = new Set(['name', 'parentId', 'headId', ...APPEARANCE_KEYS]);
+const PATCH_DEPARTMENT_KEYS = new Set(['name', 'parentId', 'headId', ...APPEARANCE_KEYS]);
+const CREATE_USER_GROUP_KEYS = new Set(['handle', 'name', 'description', 'memberIds', ...APPEARANCE_KEYS]);
+const PATCH_USER_GROUP_KEYS = new Set(['handle', 'name', 'description', ...APPEARANCE_KEYS]);
 const PATCH_PROFILE_KEYS = new Set(['departmentId', 'jobTitle', 'timeZone', 'workingHours']);
 const WORKING_HOURS_KEYS = new Set(['days', 'start', 'end']);
 
@@ -41,7 +43,7 @@ export function validateJobTitle(raw: string): { ok: true; value: string } | { o
 }
 
 export function validateCreateDepartmentShape(obj: Record<string, unknown>): FieldError[] {
-  const errors = collectUnknownFields(obj, CREATE_DEPARTMENT_KEYS);
+  const errors = [...collectUnknownFields(obj, CREATE_DEPARTMENT_KEYS), ...appearanceShapeErrors(obj)];
   if (!('name' in obj)) {
     errors.push(fieldError('/name', 'required', 'name is required.'));
   } else if (typeof obj.name !== 'string') {
@@ -56,7 +58,7 @@ export function validateCreateDepartmentShape(obj: Record<string, unknown>): Fie
 }
 
 export function validatePatchDepartmentShape(obj: Record<string, unknown>): FieldError[] {
-  const errors = collectUnknownFields(obj, PATCH_DEPARTMENT_KEYS);
+  const errors = [...collectUnknownFields(obj, PATCH_DEPARTMENT_KEYS), ...appearanceShapeErrors(obj)];
   for (const key of ['name', 'parentId', 'headId'] as const) {
     if (key in obj && obj[key] !== null && typeof obj[key] !== 'string') {
       errors.push(fieldError(`/${key}`, 'invalid_type', `${key} must be a string.`));
@@ -66,7 +68,7 @@ export function validatePatchDepartmentShape(obj: Record<string, unknown>): Fiel
 }
 
 export function validateCreateUserGroupShape(obj: Record<string, unknown>): FieldError[] {
-  const errors = collectUnknownFields(obj, CREATE_USER_GROUP_KEYS);
+  const errors = [...collectUnknownFields(obj, CREATE_USER_GROUP_KEYS), ...appearanceShapeErrors(obj)];
   for (const key of ['handle', 'name'] as const) {
     if (!(key in obj)) {
       errors.push(fieldError(`/${key}`, 'required', `${key} is required.`));
@@ -86,7 +88,7 @@ export function validateCreateUserGroupShape(obj: Record<string, unknown>): Fiel
 }
 
 export function validatePatchUserGroupShape(obj: Record<string, unknown>): FieldError[] {
-  const errors = collectUnknownFields(obj, PATCH_USER_GROUP_KEYS);
+  const errors = [...collectUnknownFields(obj, PATCH_USER_GROUP_KEYS), ...appearanceShapeErrors(obj)];
   for (const key of ['handle', 'name', 'description'] as const) {
     if (key in obj && obj[key] !== null && typeof obj[key] !== 'string') {
       errors.push(fieldError(`/${key}`, 'invalid_type', `${key} must be a string.`));

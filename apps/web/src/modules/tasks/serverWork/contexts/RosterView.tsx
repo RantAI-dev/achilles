@@ -213,7 +213,7 @@ export const RosterView: React.FC<ServerContextsProps> = ({ product, project, op
                               onClick={() => openWork(row.teamId)}
                               className="inline-flex min-h-9 max-md:min-h-11 max-w-full items-start gap-2.5 rounded-md text-left transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                             >
-                              <TeamTile name={row.teamName} className="mt-0.5" />
+                              <TeamTile name={row.teamName} id={row.teamId} className="mt-0.5" />
                               <span className="min-w-0">
                                 <span className="block truncate text-sm font-semibold text-foreground">{row.teamName}</span>
                                 <span className="mt-0.5 block break-words text-xs text-fg-3">
@@ -389,7 +389,7 @@ export const RosterView: React.FC<ServerContextsProps> = ({ product, project, op
                         onClick={() => openWork(row.teamId)}
                         className="inline-flex min-h-9 max-md:min-h-11 items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                       >
-                        <TeamIcon name={row.teamName} className="h-3.5 w-3.5" />
+                        <TeamIcon name={row.teamName} id={row.teamId} className="h-3.5 w-3.5" />
                         <span className="truncate">{row.teamName}</span>
                         <span className="text-xs tabular-nums text-fg-3">{row.openCount} open</span>
                       </button>

@@ -234,6 +234,11 @@ pub struct WorkTeamSpec {
     pub lead_id: String,
     pub member_ids: Vec<String>,
     pub auto_space: bool,
+    /// An icon name or one emoji. Left out of the retry hash while absent, so older keys still replay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 /// Initial Work workflow settings inside `POST /v1/work-teams`.

@@ -3,6 +3,8 @@
 //! team assignment inside one serialized PostgreSQL transaction so any failure rolls everything back.
 use std::collections::HashSet;
 
+use achilles_contacts::ContactsError;
+use achilles_contacts::appearance::Appearance;
 use achilles_contacts::teams::is_valid_handle;
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
@@ -125,6 +127,15 @@ async fn create_work_team(
     if input.team.auto_space {
         return Err(invalid("/team/autoSpace"));
     }
+    let appearance =
+        Appearance::parse(input.team.icon.clone(), input.team.color.clone()).map_err(|err| {
+            match err {
+                ContactsError::Invalid(errors) if errors.iter().all(|e| e.field == "/color") => {
+                    invalid("/team/color")
+                }
+                _ => invalid("/team/icon"),
+            }
+        })?;
     if input.team.member_ids.len() > MAX_MEMBERS {
         return Err(invalid("/team/memberIds"));
     }
@@ -156,8 +167,8 @@ async fn create_work_team(
 
     let team_id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO teams (id, org_id, handle, name, description, lead_id, auto_space)
-         VALUES ($1, $2, $3, $4, $5, $6, false)",
+        "INSERT INTO teams (id, org_id, handle, name, description, lead_id, auto_space, icon, color)
+         VALUES ($1, $2, $3, $4, $5, $6, false, $7, $8)",
     )
     .bind(team_id)
     .bind(c.org_id)
@@ -165,6 +176,8 @@ async fn create_work_team(
     .bind(&name)
     .bind(&description)
     .bind(lead_id)
+    .bind(appearance.icon())
+    .bind(appearance.color())
     .execute(&mut *tx)
     .await
     .map_err(db)?;

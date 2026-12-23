@@ -19,6 +19,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+use crate::appearance::{Appearance, AppearancePatch};
 use crate::caller::Caller;
 use crate::error::ContactsError;
 use crate::members::find as find_membership;
@@ -42,6 +43,7 @@ macro_rules! select_team_columns {
                    AND tm.team_id = t.id \
                    AND om.deactivated_at IS NULL \
                    AND u.status IN ('active', 'invited')) AS member_count, \
+                t.icon, t.color, \
                 to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(t.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
          FROM teams t "
@@ -59,6 +61,7 @@ pub struct Team {
     pub auto_space: bool,
     pub default_space_id: Option<Uuid>,
     pub member_count: i64,
+    pub appearance: Appearance,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -94,6 +97,7 @@ pub struct UpdateTeam {
     pub lead_id: Option<Option<String>>,
     pub auto_space: Option<Option<bool>>,
     pub default_space_id: Option<Option<String>>,
+    pub appearance: AppearancePatch,
 }
 
 /// Test seam around the team PATCH transaction's commit: replaces `tx.commit()` so a
@@ -223,8 +227,14 @@ impl TeamService {
         team_id: Uuid,
         input: CreateTeam,
     ) -> Result<Team, ContactsError> {
-        self.create_inner(caller, team_id, input, IdempotencyHeader::Absent)
-            .await
+        self.create_inner(
+            caller,
+            team_id,
+            input,
+            &AppearancePatch::default(),
+            IdempotencyHeader::Absent,
+        )
+        .await
     }
 
     /// Creates a team, replaying the team an earlier create with the same
@@ -235,8 +245,31 @@ impl TeamService {
         input: CreateTeam,
         idempotency_header: IdempotencyHeader<'_>,
     ) -> Result<Team, ContactsError> {
-        self.create_inner(caller, Uuid::now_v7(), input, idempotency_header)
-            .await
+        self.create_with_appearance(
+            caller,
+            input,
+            &AppearancePatch::default(),
+            idempotency_header,
+        )
+        .await
+    }
+
+    /// [`Self::create_with_key`] with the icon and colour picked in the create form.
+    pub async fn create_with_appearance(
+        &self,
+        caller: &Caller,
+        input: CreateTeam,
+        appearance: &AppearancePatch,
+        idempotency_header: IdempotencyHeader<'_>,
+    ) -> Result<Team, ContactsError> {
+        self.create_inner(
+            caller,
+            Uuid::now_v7(),
+            input,
+            appearance,
+            idempotency_header,
+        )
+        .await
     }
 
     async fn create_inner(
@@ -244,6 +277,7 @@ impl TeamService {
         caller: &Caller,
         team_id: Uuid,
         input: CreateTeam,
+        appearance: &AppearancePatch,
         idempotency_header: IdempotencyHeader<'_>,
     ) -> Result<Team, ContactsError> {
         caller.require_not_guest()?;
@@ -258,6 +292,8 @@ impl TeamService {
             &input.member_ids,
             &mut errors,
         );
+        appearance.validate(&mut errors);
+        let appearance = Appearance::default().patched(appearance);
         let request_key = validate_optional_idempotency_header(idempotency_header, &mut errors);
 
         if validated.lead_id.is_none() {
@@ -322,6 +358,7 @@ impl TeamService {
                 lead_id,
                 &sorted_roster,
                 input.auto_space,
+                &appearance,
             )
         });
         let org = caller.org()?;
@@ -397,8 +434,9 @@ impl TeamService {
         }
 
         sqlx::query(
-            "INSERT INTO teams (id, org_id, handle, name, description, lead_id, auto_space) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO teams \
+                 (id, org_id, handle, name, description, lead_id, auto_space, icon, color) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         )
         .bind(team_id)
         .bind(caller.org_id)
@@ -407,6 +445,8 @@ impl TeamService {
         .bind(&validated.description)
         .bind(lead_id)
         .bind(input.auto_space)
+        .bind(appearance.icon())
+        .bind(appearance.color())
         .execute(&mut *tx)
         .await
         .map_err(map_team_db_error)?;
@@ -710,6 +750,8 @@ type TeamRow = (
     bool,
     Option<Uuid>,
     i64,
+    Option<String>,
+    Option<String>,
     String,
     String,
 );
@@ -725,6 +767,8 @@ impl From<TeamRow> for Team {
             auto_space,
             default_space_id,
             member_count,
+            icon,
+            color,
             created_at,
             updated_at,
         ): TeamRow,
@@ -738,6 +782,7 @@ impl From<TeamRow> for Team {
             auto_space,
             default_space_id,
             member_count,
+            appearance: Appearance::stored(icon, color),
             created_at,
             updated_at,
         }

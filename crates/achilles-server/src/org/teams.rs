@@ -1,6 +1,7 @@
 //! Teams and their rosters under `/v1/teams*`.
 
 use achilles_calendar::PgTeamEventsRemoval;
+use achilles_contacts::appearance::AppearancePatch;
 use achilles_contacts::teams::{
     CreateTeam, Team, TeamMember, TeamService, UpdateTeam, parse_path_uuid,
 };
@@ -68,10 +69,13 @@ pub(crate) struct CreateTeamRequest {
     pub lead_id: String,
     pub member_ids: Option<Vec<String>>,
     pub auto_space: Option<bool>,
+    /// An icon name or one emoji.
+    pub icon: Option<String>,
+    pub color: Option<String>,
 }
 
 /// Request body to update a team. Explicit `null` is rejected with `400` on every
-/// field except `defaultSpaceId`, where it clears the team's default Space.
+/// field except `defaultSpaceId`, `icon` and `color`, where it clears the value.
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PatchTeamRequest {
@@ -93,6 +97,14 @@ pub(crate) struct PatchTeamRequest {
     #[serde(default, deserialize_with = "deserialize_nullable_field")]
     #[schema(required = false)]
     pub default_space_id: Option<Option<String>>,
+    /// An icon name or one emoji; `null` goes back to the automatic icon.
+    #[serde(default, deserialize_with = "deserialize_nullable_field")]
+    #[schema(value_type = Option<String>, required = false)]
+    pub icon: Option<Option<String>>,
+    /// `null` goes back to the automatic color.
+    #[serde(default, deserialize_with = "deserialize_nullable_field")]
+    #[schema(value_type = Option<String>, required = false)]
+    pub color: Option<Option<String>>,
 }
 
 /// Request body to add a member to a team.
@@ -114,12 +126,20 @@ pub(crate) struct TeamResponse {
     pub auto_space: bool,
     pub default_space_id: Option<String>,
     pub member_count: i64,
+    /// An icon name or one emoji; absent while nobody picked one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// `blue`, `purple`, `teal`, `green`, `yellow`, `orange`, `red`, `pink` or `gray`; absent while
+    /// nobody picked one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
 
 impl From<Team> for TeamResponse {
     fn from(team: Team) -> Self {
+        let (icon, color) = team.appearance.into_parts();
         Self {
             id: team.id.to_string(),
             handle: team.handle,
@@ -129,6 +149,8 @@ impl From<Team> for TeamResponse {
             auto_space: team.auto_space,
             default_space_id: team.default_space_id.map(|id| id.to_string()),
             member_count: team.member_count,
+            icon,
+            color,
             created_at: team.created_at,
             updated_at: team.updated_at,
         }
@@ -235,6 +257,7 @@ pub(crate) async fn create_team(
     headers: HeaderMap,
     Json(request): Json<CreateTeamRequest>,
 ) -> Response {
+    let appearance = AppearancePatch::picked(request.icon, request.color);
     let input = CreateTeam {
         handle: request.handle,
         name: request.name,
@@ -245,7 +268,7 @@ pub(crate) async fn create_team(
     };
     let idempotency_header = extract_idempotency_header(&headers);
     match service(&state)
-        .create_with_key(&caller, input, idempotency_header)
+        .create_with_appearance(&caller, input, &appearance, idempotency_header)
         .await
     {
         Ok(team) => (StatusCode::CREATED, Json(TeamResponse::from(team))).into_response(),
@@ -313,6 +336,10 @@ pub(crate) async fn update_team(
         lead_id: request.lead_id,
         auto_space: request.auto_space,
         default_space_id: request.default_space_id,
+        appearance: AppearancePatch {
+            icon: request.icon,
+            color: request.color,
+        },
     };
     match service(&state).update(&caller, team_id, input).await {
         Ok(team) => (StatusCode::OK, Json(TeamResponse::from(team))).into_response(),

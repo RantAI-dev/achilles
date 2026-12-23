@@ -122,7 +122,7 @@ export const TeamView: React.FC<React.PropsWithChildren<ServerContextsProps>> = 
       <PageHeader
         title={team.name}
         leading={
-          <TeamTile name={team.name} className="h-8 w-8" />
+          <TeamTile name={team.name} id={team.id} className="h-8 w-8" />
         }
         className="max-md:h-auto max-md:px-4 max-md:flex-wrap max-md:gap-y-2 max-md:py-2.5"
       >

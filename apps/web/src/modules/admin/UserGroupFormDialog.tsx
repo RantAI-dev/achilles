@@ -5,9 +5,12 @@ import type { UserGroupResponse, PatchUserGroupRequest } from '../../api/clients
 import { formatMutationError, isApiError, type ApiError } from '../../api/errors';
 import { useCreateUserGroup, useUpdateUserGroup } from '../../api/queries/useUserGroups';
 import { mapFieldErrors } from '../../auth/authErrors';
+import { AppearancePicker } from '../../components/appearance/AppearancePicker';
 import { Button } from '../../components/ui/button';
 import { Checkbox } from '../../components/ui/checkbox';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '../../components/ui/dialog';
+import { type Appearance, appearanceChanges } from '../../lib/appearance';
+import { GROUP_VISUAL } from '../contacts/scopeVisuals';
 import { DIALOG_CLASS, FIELD_ERROR_CLASS, INPUT_CLASS, LABEL_CLASS } from './adminFormStyles';
 import { slugifyHandle } from './CreateTeamDialog';
 
@@ -21,7 +24,7 @@ function memberIdsError(err: ApiError): string | undefined {
 
 interface UserGroupFormDialogProps {
   onOpenChange: (open: boolean) => void;
-  /** null creates a group; otherwise edits this one (handle, name, description only). */
+  /** null creates a group; otherwise edits this one (handle, name, description and icon). */
   editing: UserGroupResponse | null;
   members: readonly AdminUserResponse[];
 }
@@ -33,6 +36,7 @@ export const UserGroupFormDialog: React.FC<UserGroupFormDialogProps> = ({ onOpen
   const [handle, setHandle] = useState(editing?.handle ?? '');
   const [handleEdited, setHandleEdited] = useState(Boolean(editing));
   const [description, setDescription] = useState(editing?.description ?? '');
+  const [look, setLook] = useState<Required<Appearance>>({ icon: editing?.icon ?? null, color: editing?.color ?? null });
   const [pickedIds, setPickedIds] = useState<Set<string>>(new Set());
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<GroupField | 'memberIds', string>>>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -68,6 +72,7 @@ export const UserGroupFormDialog: React.FC<UserGroupFormDialogProps> = ({ onOpen
         if (resolvedHandle !== editing.handle) body.handle = resolvedHandle;
         if (trimmedName !== editing.name) body.name = trimmedName;
         if (description.trim() !== editing.description) body.description = description.trim();
+        Object.assign(body, appearanceChanges(look, editing));
         if (Object.keys(body).length > 0) {
           await updateMutation.mutateAsync({ id: editing.id, body });
         }
@@ -78,6 +83,7 @@ export const UserGroupFormDialog: React.FC<UserGroupFormDialogProps> = ({ onOpen
           name: trimmedName,
           description: description.trim(),
           memberIds: [...pickedIds],
+          ...appearanceChanges(look),
         });
         toast.success('User group created');
       }
@@ -118,19 +124,22 @@ export const UserGroupFormDialog: React.FC<UserGroupFormDialogProps> = ({ onOpen
               <label htmlFor="group-name" className={LABEL_CLASS}>
                 Name
               </label>
-              <input
-                id="group-name"
-                type="text"
-                autoFocus
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  if (!handleEdited) setHandle(slugifyHandle(e.target.value));
-                }}
-                placeholder="e.g., Design Reviewers"
-                aria-invalid={Boolean(fieldErrors['/name'])}
-                className={INPUT_CLASS}
-              />
+              <div className="flex items-center gap-2">
+                <AppearancePicker label="Group icon" auto={GROUP_VISUAL} value={look} onChange={setLook} tileClassName="h-9 w-9" />
+                <input
+                  id="group-name"
+                  type="text"
+                  autoFocus
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (!handleEdited) setHandle(slugifyHandle(e.target.value));
+                  }}
+                  placeholder="e.g., Design Reviewers"
+                  aria-invalid={Boolean(fieldErrors['/name'])}
+                  className={INPUT_CLASS}
+                />
+              </div>
               {fieldErrors['/name'] && <p role="alert" className={FIELD_ERROR_CLASS}>{fieldErrors['/name']}</p>}
             </div>
 

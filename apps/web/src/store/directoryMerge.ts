@@ -80,6 +80,8 @@ export function mergeDirectoryTeams(
       leadId: team.leadId,
       memberIds: Array.from(memberSet),
       defaultSpaceId,
+      icon: team.icon,
+      color: team.color,
     };
   });
 }
