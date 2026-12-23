@@ -53,6 +53,7 @@ achilles-collab = { workspace = true, features = ["test-support"] }
 base64ct.workspace = true
 hmac.workspace = true
 http-body-util.workspace = true
+pulldown-cmark.workspace = true
 tower.workspace = true
 
 [[test]]
