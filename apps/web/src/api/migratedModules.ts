@@ -43,6 +43,8 @@ export const MIGRATED_MODULES: readonly string[] = [
   // W4-2w: the Workspace module (Drive, Spaces, sharing, share links) and its contract suites: Spaces
   // and settings, and assets.
   'workspace',
+  'tasks',
+  'approvals',
   'workspace-spaces',
   'workspace-assets',
   // W4-2w: direct asset grants (sharing).

@@ -1,0 +1,326 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
+import { afterEach, describe, expect, it } from 'bun:test';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { resetAllStores } from '../../../../../store/resetRegistry';
+import { renderServerItems } from './harness';
+import {
+  createMockServer,
+  detailOf,
+  OWNER_ID,
+  PRODUCT_1,
+  PROJECT_1,
+  TASK_ID,
+  TEAM_1,
+} from './mockServer';
+
+afterEach(() => {
+  resetAllStores();
+});
+
+function calls(server: ReturnType<typeof createMockServer>, method: string, prefix: string) {
+  return server.requests.filter(
+    (req) =>
+      req.method === method &&
+      (prefix.endsWith('/') ? req.pathname.startsWith(prefix) : req.pathname === prefix),
+  );
+}
+
+describe('API-mode Work registry', () => {
+  it('keeps roster open work scoped to the selected project and team', async () => {
+    const server = createMockServer();
+    renderServerItems(server, { props: { projectId: PROJECT_1, teamId: TEAM_1, openOnly: true } });
+    await waitFor(() => expect(calls(server, 'GET', '/v1/work-items').length).toBeGreaterThan(0));
+    const query = calls(server, 'GET', '/v1/work-items')[0]!.search;
+    expect(query.get('projectId')).toBe(PROJECT_1);
+    expect(query.get('teamId')).toBe(TEAM_1);
+    expect(query.getAll('category')).toEqual(['backlog', 'todo', 'in_progress', 'in_review']);
+  });
+
+  it('names the embedded list Work and leaves out the column its context already fixes', async () => {
+    renderServerItems(createMockServer(), { props: { projectId: PROJECT_1 } });
+    expect(await screen.findByRole('heading', { name: 'Work', level: 2 })).toBeTruthy();
+    const table = await screen.findByRole('treegrid');
+    expect(within(table).getByRole('columnheader', { name: 'Team' })).toBeTruthy();
+    expectAbsent(within(table).queryByRole('columnheader', { name: 'Project' }));
+  });
+
+  it('explains an empty personal bucket without offering to create work', async () => {
+    const server = createMockServer();
+    server.state.details.clear();
+    renderServerItems(server, { props: { mine: true, personalBucket: 'overdue' } });
+    expect(await screen.findByText('Nothing overdue.')).toBeTruthy();
+    expectAbsent(screen.queryByText('No work here yet.'));
+  });
+
+  it('loads every page of a project so its tree is whole', async () => {
+    const server = createMockServer({ pageSize: 2 });
+    renderServerItems(server, { props: { projectId: PROJECT_1 } });
+    expect(await screen.findByText('Launch campaign')).toBeTruthy();
+    expect(calls(server, 'GET', '/v1/work-items').at(-1)!.search.get('cursor')).toBe('2');
+    expectAbsent(screen.queryByRole('button', { name: 'Load more work' }));
+    const epic = screen.getByText('Launch campaign').closest('[role="row"]')!;
+    const child = screen.getByText('Ship brief').closest('[role="row"]')!;
+    expect(epic.getAttribute('aria-level')).toBe('1');
+    expect(child.getAttribute('aria-level')).toBe('2');
+  });
+
+  it('shows work across projects as a tree that names each project', async () => {
+    renderServerItems(createMockServer({ pageSize: 2 }));
+    const epic = (await screen.findByText('Launch campaign')).closest<HTMLElement>('[role="row"]')!;
+    const child = screen.getByText('Ship brief').closest<HTMLElement>('[role="row"]')!;
+    expect([epic, child].map((row) => row.getAttribute('aria-level'))).toEqual(['1', '2']);
+    expect(screen.getByRole('columnheader', { name: 'Project' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }));
+    expectAbsent(screen.queryByText('Ship brief'));
+  });
+
+  it('fills the tree across projects up to a limit and offers the rest', async () => {
+    const server = createMockServer();
+    server.setIntercept((req) => {
+      if (req.method !== 'GET' || req.pathname !== '/v1/work-items') return null;
+      const start = Number(req.search.get('cursor') ?? 0);
+      const data = Array.from({ length: 250 }, (_, i) => detailOf(`row-${start + i}`, `OPS-${start + i}`, { title: `Row ${start + i}` }));
+      return Response.json({ data, nextCursor: String(start + 250) });
+    });
+    renderServerItems(server);
+    expect(await screen.findByText('500 items', undefined, { timeout: 8000 })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Load more work' })).toBeTruthy();
+    expect(calls(server, 'GET', '/v1/work-items')).toHaveLength(2);
+  }, 15000);
+
+  it('lists with context params, pages by cursor, searches, filters and sorts on the server', async () => {
+    const server = createMockServer({ pageSize: 2 });
+    const user = userEvent.setup();
+    renderServerItems(server, {
+      props: { productId: PRODUCT_1, teamId: TEAM_1 },
+    });
+
+    expect(await screen.findByText('Review onboarding copy')).toBeTruthy();
+    expect(screen.getByText('Ship brief')).toBeTruthy();
+    expect(screen.getByText('3 items')).toBeTruthy();
+
+    const first = calls(server, 'GET', '/v1/work-items')[0]!;
+    expect(first.search.get('productId')).toBe(PRODUCT_1);
+    expect(first.search.get('teamId')).toBe(TEAM_1);
+    expect(first.search.get('assigneeId')).toBeNull();
+    expect(first.search.get('sort')).toBe('dueOn');
+    expect(first.search.get('archive')).toBeNull();
+
+    expect(screen.getByText('Launch campaign')).toBeTruthy();
+    const second = calls(server, 'GET', '/v1/work-items')[1]!;
+    expect(second.search.get('cursor')).toBe('2');
+
+    const search = screen.getByLabelText('Search work list');
+    fireEvent.change(search, { target: { value: 'onboarding' } });
+    await waitFor(() => expectAbsent(screen.queryByText('Launch campaign')));
+    expect(screen.getByText('Review onboarding copy')).toBeTruthy();
+    expect(screen.getByText('1 item')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Filter work' });
+    fireEvent.change(within(dialog).getByLabelText('Priority'), { target: { value: 'high' } });
+    fireEvent.change(within(dialog).getByLabelText('Label'), { target: { value: 'launch' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply filters' }));
+    await waitFor(() => {
+      const latest = calls(server, 'GET', '/v1/work-items').at(-1)!;
+      expect(latest.search.get('q')).toBe('onboarding');
+      expect(latest.search.get('priority')).toBe('high');
+      expect(latest.search.get('label')).toBe('launch');
+    });
+    expect(screen.getByRole('button', { name: 'Remove filter Priority: High' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Display options' }));
+    const display = await screen.findByRole('dialog', { name: 'Display options' });
+    fireEvent.change(within(display).getByLabelText('Sort by'), { target: { value: 'Priority' } });
+    fireEvent.click(within(display).getByRole('button', { name: 'Done' }));
+    await waitFor(() => {
+      const latest = calls(server, 'GET', '/v1/work-items').at(-1)!;
+      expect(latest.search.get('sort')).toBe('-priority');
+    });
+  });
+
+  it('names work without an assignee as unassigned, in the list and on the board', async () => {
+    const server = createMockServer();
+    server.setIntercept((req) =>
+      req.method === 'GET' && req.pathname === '/v1/work-items'
+        ? Response.json({
+            data: [detailOf('free', 'OPS-1', { title: 'Free work', assigneeId: null })],
+            nextCursor: null,
+          })
+        : null,
+    );
+    renderServerItems(server);
+    expect(await screen.findByText('Free work')).toBeTruthy();
+    expect(screen.getByText('Unassigned')).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Board' }));
+    expect(await screen.findByRole('button', { name: 'OPS-1 Free work' })).toBeTruthy();
+    expect(screen.getByText('Unassigned')).toBeTruthy();
+    expectAbsent(screen.queryByText('Unknown user'));
+  });
+
+  it('scopes My Work to the active user with the same actor-aware request', async () => {
+    const server = createMockServer();
+    renderServerItems(server, { props: { mine: true } });
+    expect(await screen.findByText('Ship brief')).toBeTruthy();
+    expect(calls(server, 'GET', '/v1/work-items')[0]!.search.get('assigneeId')).toBe(OWNER_ID);
+    expectAbsent(screen.queryByText('Review onboarding copy'));
+  });
+
+  it('shows loading, refused, retryable and empty list states safely', async () => {
+    const refused = createMockServer();
+    refused.setIntercept((req) =>
+      req.method === 'GET' && req.pathname === '/v1/work-items'
+        ? refused.apiError(403, 'permission_denied', 'Permission denied.')
+        : null,
+    );
+    const first = renderServerItems(refused);
+    expect(await screen.findByText('Work list unavailable')).toBeTruthy();
+    expect(screen.getByText('Permission denied.')).toBeTruthy();
+    expectAbsent(screen.queryByRole('button', { name: 'Retry' }));
+    expect(refused.requests.filter((req) => req.pathname === '/v1/work-items')).toHaveLength(1);
+    first.unmount();
+    resetAllStores();
+
+    const failing = createMockServer();
+    let fail = true;
+    failing.setIntercept((req) =>
+      fail && req.method === 'GET' && req.pathname === '/v1/work-items'
+        ? failing.apiError(500, 'internal', 'Something went wrong on our side.')
+        : null,
+    );
+    const second = renderServerItems(failing);
+    expect(await screen.findByText('Could not load work')).toBeTruthy();
+    expect(screen.getByText('Something went wrong on our side.')).toBeTruthy();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Review onboarding copy')).toBeTruthy();
+    expect(failing.requests.filter((req) => req.pathname === '/v1/work-items')).toHaveLength(2);
+    second.unmount();
+    resetAllStores();
+
+    const empty = createMockServer();
+    empty.state.details.clear();
+    renderServerItems(empty);
+    expect(await screen.findByText('No work here yet.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'New work' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Create work' })).toBeTruthy();
+  });
+
+  it('moves work on the board only after a confirmed response and keeps refused cards in place', async () => {
+    const server = createMockServer();
+    renderServerItems(server);
+    await screen.findByText('Review onboarding copy');
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }));
+
+    const epicMove = screen.getByLabelText('Move WRK-1') as HTMLSelectElement;
+    expect(epicMove.disabled).toBe(true);
+    expect(screen.getByText('Epic status follows its children.')).toBeTruthy();
+
+    const taskMove = screen.getByLabelText('Move WRK-2') as HTMLSelectElement;
+    fireEvent.change(taskMove, { target: { value: 'done' } });
+    await waitFor(() => {
+      const post = calls(server, 'POST', `/v1/work-items/${TASK_ID}/transition`)[0];
+      expect(post?.body).toEqual({ expectedVersion: 1, category: 'done' });
+      expect(post?.headers['idempotency-key']).toBeTruthy();
+    });
+    await waitFor(() => expect((screen.getByLabelText('Move WRK-2') as HTMLSelectElement).value).toBe('done'));
+
+    const standaloneMove = screen.getByLabelText('Move WRK-4') as HTMLSelectElement;
+    fireEvent.change(standaloneMove, { target: { value: 'in_progress' } });
+    await waitFor(() => expect(calls(server, 'POST', '/v1/work-items/').length).toBe(2));
+
+    server.setIntercept((req) =>
+      req.method === 'POST' && req.pathname.endsWith('/transition')
+        ? server.apiError(409, 'conflict', 'The request conflicts with the current state.')
+        : null,
+    );
+    fireEvent.change(screen.getByLabelText('Move WRK-4'), { target: { value: 'done' } });
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('The request conflicts with the current state.');
+    await waitFor(() =>
+      expect((screen.getByLabelText('Move WRK-4') as HTMLSelectElement).value).toBe('in_progress'),
+    );
+    expect((server.state.details.get('0193b2c4-6666-7666-8666-666666666664')!).category).toBe('in_progress');
+    expect(calls(server, 'POST', '/v1/work-items/').length).toBe(3);
+  });
+
+  it('creates work in product context with a direct product link and retries the same body idempotently', async () => {
+    const server = createMockServer();
+    const user = userEvent.setup();
+    const view = renderServerItems(server, { props: { productId: PRODUCT_1 } });
+    await screen.findByText('Review onboarding copy');
+
+    await user.click(screen.getByRole('button', { name: 'New work' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New work' });
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Launch checklist' } });
+    expect((within(dialog).getByLabelText('Project') as HTMLSelectElement).value).toBe('');
+    expect(within(dialog).getByRole('checkbox', { name: 'Achilles' }).getAttribute('aria-checked')).toBe('true');
+    await user.selectOptions(within(dialog).getByLabelText('Priority'), 'urgent');
+
+    server.setIntercept((req) =>
+      req.method === 'POST' && req.pathname === '/v1/work-items'
+        ? server.apiError(500, 'internal', 'Something went wrong on our side.')
+        : null,
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create work' }));
+    expect(await within(dialog).findByRole('alert')).toBeTruthy();
+    expect((within(dialog).getByLabelText('Title') as HTMLInputElement).value).toBe('Launch checklist');
+    expect(view.calls).toEqual([]);
+
+    server.setIntercept(null);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create work' }));
+    await waitFor(() => expect(calls(server, 'POST', '/v1/work-items')).toHaveLength(2));
+    const posts = calls(server, 'POST', '/v1/work-items');
+    expect(posts[0]!.headers['idempotency-key']).toBeTruthy();
+    expect(posts[0]!.headers['idempotency-key']).toBe(posts[1]!.headers['idempotency-key']);
+    expect(posts[1]!.body).toMatchObject({
+      title: 'Launch checklist',
+      typeKey: 'task',
+      projectId: null,
+      productIds: [PRODUCT_1],
+      priority: 'urgent',
+      assigneeId: OWNER_ID,
+    });
+    await waitFor(() => expect(view.calls.length).toBe(1));
+    const createdId = view.calls[0]!;
+    expect(createdId).toBeTruthy();
+    expect(await screen.findByRole('complementary', { name: /WRK-5 details/ })).toBeTruthy();
+    expect(await screen.findByDisplayValue('Launch checklist')).toBeTruthy();
+
+    expectAbsent(screen.queryByRole('dialog', { name: 'New work' }));
+  });
+
+  it('defaults creation to the project context and sends explicit no-team values', async () => {
+    const server = createMockServer({ role: 'member' });
+    const user = userEvent.setup();
+    renderServerItems(server, { props: { projectId: PROJECT_1 } });
+    await screen.findByText('Review onboarding copy');
+    await user.click(screen.getByRole('button', { name: 'New work' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New work' });
+    expect((within(dialog).getByLabelText('Project') as HTMLSelectElement).value).toBe(PROJECT_1);
+    expect(within(dialog).getByRole('checkbox', { name: 'Achilles' }).getAttribute('aria-checked')).toBe('false');
+    expect((within(dialog).getByLabelText('Team') as HTMLSelectElement).value).toBe('');
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Scoped task' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create work' }));
+    await waitFor(() => expect(calls(server, 'POST', '/v1/work-items')).toHaveLength(1));
+    expect(calls(server, 'POST', '/v1/work-items')[0]!.body).toMatchObject({
+      projectId: PROJECT_1,
+      teamId: null,
+      productIds: [],
+      assigneeId: '0193b2c4-1111-7111-8111-111111111111',
+    });
+  });
+
+  it('lets an explicit status replace the open-work default', async () => {
+    const server = createMockServer();
+    renderServerItems(server, { props: { openOnly: true } });
+    await screen.findByText('Review onboarding copy');
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Status'), { target: { value: 'done' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /Apply/ }));
+    expect(await screen.findByText('Ship brief')).toBeTruthy();
+    expectAbsent(screen.queryByText('Review onboarding copy'));
+  });
+});

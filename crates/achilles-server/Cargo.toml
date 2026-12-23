@@ -33,6 +33,7 @@ achilles-perm.workspace = true
 achilles-realtime.workspace = true
 achilles-sheet-files.workspace = true
 achilles-sheets.workspace = true
+achilles-tasks.workspace = true
 achilles-workspace.workspace = true
 axum = { workspace = true, features = ["ws"] }
 bytes.workspace = true

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { MessageSquare, Pin, Reply, Smile, Zap } from 'lucide-react';
+import { CheckSquare, Link2, MessageSquare, Pin, Reply, Smile, Zap } from 'lucide-react';
 import { Tooltip } from '../../components/ui/tooltip';
 import { chatFeatures } from './chatFeatures';
 import { useRoomArchived } from './ArchivedRoom';
@@ -33,6 +33,9 @@ export interface MessageHoverToolbarProps {
   onSelectEmoji?: (emoji: string) => void;
   onPin?: () => void;
   onBuzz?: () => void;
+  onCreateWork?: () => void;
+  onLinkExistingWork?: () => void;
+  workDisabledReason?: string;
 }
 
 export const MessageHoverToolbar: React.FC<MessageHoverToolbarProps> = ({
@@ -49,6 +52,9 @@ export const MessageHoverToolbar: React.FC<MessageHoverToolbarProps> = ({
   onSelectEmoji,
   onPin,
   onBuzz,
+  onCreateWork,
+  onLinkExistingWork,
+  workDisabledReason,
 }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
   // An archived room refuses every write here (docs/chat.md "W2-10 additions"), so none is offered.
@@ -60,8 +66,9 @@ export const MessageHoverToolbar: React.FC<MessageHoverToolbarProps> = ({
   const showQuote = canQuote && !isSystem && !archived;
   const showPins = chatFeatures.pins && canPin && !isSystem && !archived;
   const showBuzz = Boolean(canBuzz && isSelf && !isSystem && !archived);
+  const showWork = Boolean((onCreateWork || onLinkExistingWork || workDisabledReason) && !isSystem && !archived);
 
-  if (!showReactions && !showThreads && !showQuote && !showPins && !showBuzz) {
+  if (!showReactions && !showThreads && !showQuote && !showPins && !showBuzz && !showWork) {
     return null;
   }
 
@@ -136,6 +143,34 @@ export const MessageHoverToolbar: React.FC<MessageHoverToolbarProps> = ({
             <Pin className="h-3.5 w-3.5" />
           </button>
         </Tooltip>
+      )}
+      {showWork && (
+        <>
+          <Tooltip content={workDisabledReason ?? 'Create work'} side="top">
+            <button
+              type="button"
+              onClick={onCreateWork}
+              disabled={!onCreateWork}
+              aria-label="Create work"
+              title={onCreateWork ? 'Create work' : workDisabledReason}
+              className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-40 disabled:pointer-events-none"
+            >
+              <CheckSquare className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip content={workDisabledReason ?? 'Link existing work'} side="top">
+            <button
+              type="button"
+              onClick={onLinkExistingWork}
+              disabled={!onLinkExistingWork}
+              aria-label="Link existing work"
+              title={onLinkExistingWork ? 'Link existing work' : workDisabledReason}
+              className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-40 disabled:pointer-events-none"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+        </>
       )}
       {showBuzz && (
         <Tooltip content="Buzz" side="top">

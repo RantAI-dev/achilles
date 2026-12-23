@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Lock, Search, Trash2, Users } from 'lucide-react';
+import { Lock, Trash2, Users } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import type { PatchTeamRequest } from '../../api/clients/teams';
 import { useDirectory } from '../../api/queries/useContacts';
@@ -16,7 +16,9 @@ import { buildTeamPickerCandidates, defaultSpaceSelectOptions, leadSelectOptions
 import { useAchilles } from '../../store/AchillesContext';
 import type { Team } from '../../types/achilles';
 import { canDeleteOrCreateTeam, canManageTeam } from '../../lib/permissions';
+import { useWorkTeams } from '../../modules/tasks/workTeams/useWorkTeams';
 import { Button } from '../ui/button';
+import { TeamMemberPicker } from './TeamMemberPicker';
 import {
   Dialog,
   DialogClose,
@@ -27,7 +29,6 @@ import {
 import { Select, type SelectOption } from '../ui/select';
 import { UserAvatar } from '../ui/UserAvatar';
 import { RemainingDirectGrantsDialog, type RemainingGrantsTarget } from './RemainingDirectGrantsDialog';
-import { TeamMemberRow } from './TeamMemberRow';
 import { checkRemainingGrantsAfterTeamSave, removeMembersStoppingAtFailure } from './teamRemainingGrants';
 
 interface ManageTeamDialogProps {
@@ -42,6 +43,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   onOpenChange,
 }) => {
   const { currentUser, users, setTeamDefaultSpace, getUserById } = useAchilles();
+  const workTeams = useWorkTeams();
   const { canAccess, route } = useAccess();
   const canWorkspace = canAccess('workspace');
   const canPresence = canAccess('presence');
@@ -125,18 +127,6 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
     [spacesQuery.data, spacesQuery.isError, team?.id, team?.defaultSpaceId]
   );
 
-  const filteredUsers = useMemo(() => {
-    const q = memberSearch.trim().toLowerCase();
-    if (!q) return memberCandidates;
-    return memberCandidates.filter(
-      (u) =>
-        u.name.toLowerCase().includes(q) ||
-        u.role.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
-        u.departmentName.toLowerCase().includes(q)
-    );
-  }, [memberCandidates, memberSearch]);
-
   const membersPending = canContacts && Boolean(team) && teamMembersQuery.isPending;
   const membersError =
     canContacts && teamMembersQuery.isError ? formatMutationError(teamMembersQuery.error) : null;
@@ -169,6 +159,20 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
     const nextName = name.trim();
     const cleanedHandle = normalizeHandleInput(handle).replace(/-+$/, '') || team.handle;
     const nextDescription = description.trim();
+    const existingIds = new Set(
+      teamMembersQuery.data ? teamMembersQuery.data.map((m) => m.userId) : team.memberIds
+    );
+    const desiredIds = new Set([effectiveLeadId, ...memberIds]);
+    const toAdd = Array.from(desiredIds).filter(
+      (id) => !existingIds.has(id) && !(effectiveLeadId !== team.leadId && id === effectiveLeadId)
+    );
+    const toRemove = Array.from(existingIds).filter((id) => !desiredIds.has(id));
+    // Only people this save removes can leave work behind. The Work directory may list members this team no longer has.
+    const staying = [...team.memberIds, team.leadId, ...desiredIds].filter((id) => !toRemove.includes(id));
+    if (toRemove.length > 0 && workTeams.membershipConflict(team.id, staying)) {
+      setError('Reassign open work and context roles before removing a member.');
+      return;
+    }
 
     try {
       if (isOrgAdminUser) {
@@ -188,17 +192,6 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
           await updateTeamMutation.mutateAsync({ teamId: team.id, patch });
         }
       }
-
-      const existingIds = new Set(
-        teamMembersQuery.data ? teamMembersQuery.data.map((m) => m.userId) : team.memberIds
-      );
-      const desiredIds = new Set([effectiveLeadId, ...memberIds]);
-      const leadChanged = effectiveLeadId !== team.leadId;
-
-      const toAdd = Array.from(desiredIds).filter(
-        (id) => !existingIds.has(id) && !(leadChanged && id === effectiveLeadId)
-      );
-      const toRemove = Array.from(existingIds).filter((id) => !desiredIds.has(id));
 
       for (const userId of toAdd) {
         await addMemberMutation.mutateAsync({ teamId: team.id, userId });
@@ -440,52 +433,27 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
               </div>
 
               {/* Members Multi-Select Checklist */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-foreground">
-                    Team Members
-                  </span>
-                  <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                    {membersPending
-                      ? 'Loading members...'
-                      : `${memberIds.length} / ${memberCandidates.length} selected`}
-                  </span>
-                </div>
+              <TeamMemberPicker
+                candidates={memberCandidates}
+                leadId={leadId}
+                selectedIds={memberIds}
+                search={memberSearch}
+                onSearchChange={setMemberSearch}
+                onToggle={toggleMember}
+                pending={membersPending}
+                canPresence={canPresence}
+              />
 
-                <div className="relative">
-                  <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={memberSearch}
-                    onChange={(e) => setMemberSearch(e.target.value)}
-                    placeholder="Filter organization members..."
-                    className="w-full h-8 rounded-md border border-input bg-background pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                  />
-                </div>
-
-                <div className="max-h-44 overflow-y-auto rounded-md border border-border divide-y divide-border">
-                  {filteredUsers.length === 0 ? (
-                    <p className="py-5 text-center text-xs text-muted-foreground">
-                      No members match &ldquo;{memberSearch}&rdquo;.
-                    </p>
-                  ) : (
-                    filteredUsers.map((u) => {
-                      const isLead = u.id === leadId;
-                      return (
-                        <TeamMemberRow
-                          key={u.id}
-                          user={u}
-                          isLead={isLead}
-                          selected={isLead || memberIds.includes(u.id)}
-                          disabled={isLead || membersPending}
-                          showPresence={canPresence}
-                          onToggle={toggleMember}
-                        />
-                      );
-                    })
-                  )}
-                </div>
-              </div>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                This changes membership in People across Achilles. It can change access to team Spaces, chat, meetings and team-visible projects. Reassign open work and local roles before removing a member.
+                {(() => {
+                  const currentIds = teamMembersQuery.data ? teamMembersQuery.data.map((m) => m.userId) : team.memberIds;
+                  const removed = currentIds.filter((id) => id !== leadId && !memberIds.includes(id));
+                  return removed.length > 0
+                    ? ` ${removed.length} ${removed.length === 1 ? 'member will be removed' : 'members will be removed'}.`
+                    : '';
+                })()}
+              </p>
 
               {alertMessage && (
                 <p role="alert" className="text-xs text-destructive font-medium">

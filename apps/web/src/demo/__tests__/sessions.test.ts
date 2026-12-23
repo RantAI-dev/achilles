@@ -103,6 +103,7 @@ describe('contract target', () => {
       'admin.chats',
       'admin.departments',
       'admin.groups',
+      'approvals',
       'calendar.events',
       'calendar.notifications',
       'calendar.recurrence',
@@ -119,6 +120,7 @@ describe('contract target', () => {
       'meetings.host',
       'meetings.recording',
       'notifications',
+      'tasks',
       'workspace',
     ]);
     expect(me.organization.id).toBe(user.orgId);

@@ -9,6 +9,8 @@ import type { InboxItem } from './useHomeInbox';
 import { toneClass, toneForSeed } from '../../lib/calendarTone';
 import { HomeInboxPeek } from './HomeInboxPeek';
 import { ApprovalQuickActions } from '../approvals/ApprovalQuickActions';
+import { HomeRequestRows } from './HomeRequestRows';
+import type { HomeRequestsView } from './useHomeRequests';
 
 type Filter = 'all' | 'mentions' | 'approvals';
 
@@ -23,13 +25,15 @@ interface HomeInboxProps {
   onDecide: (id: string, decision: 'approved' | 'rejected') => void;
   /** Narrow widget: four rows and no filter. */
   compact?: boolean;
+  /** Authoritative API Requests inbox; absent on the demo door. */
+  apiRequests?: HomeRequestsView;
 }
 
 const seenKey = (i: InboxItem) => `${i.id}@${i.version}`;
 
 const sub = 'text-[12.5px] text-fg-3 truncate';
 
-export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser, onOpenApproval, onDecide, compact = false }) => {
+export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser, onOpenApproval, onDecide, compact = false, apiRequests }) => {
   const maxRows = compact ? 4 : MAX_ROWS;
   const [filter, setFilter] = useState<Filter>('all');
   const [peekId, setPeekId] = useState<string | null>(null);
@@ -50,10 +54,23 @@ export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser,
   }, [peek]);
   const isUnread = (i: InboxItem) => i.unread && !(i.app === 'Chat' && seen.has(seenKey(i)));
 
+  const apiMode = apiRequests?.mode === 'api';
+  const showRequests = apiMode && filter !== 'mentions';
+  const requestLimit =
+    filter === 'all' ? Math.max(0, maxRows - approvals.length) : undefined;
+  const apiReadyRows =
+    showRequests && apiRequests && apiRequests.status === 'ready'
+      ? apiRequests.apiRequests.slice(0, requestLimit)
+      : [];
   const shownApprovals = filter === 'mentions' ? [] : filter === 'all' ? approvals.slice(0, maxRows) : approvals;
   const rest = filter === 'approvals' ? [] : filter === 'mentions' ? items.filter((i) => i.kind !== 'mail') : items;
-  const shownRest = filter === 'all' ? rest.slice(0, Math.max(0, maxRows - shownApprovals.length)) : rest;
-  const empty = shownApprovals.length + shownRest.length === 0;
+  const reserved = filter === 'all' ? shownApprovals.length + apiReadyRows.length : 0;
+  const shownRest = filter === 'all' ? rest.slice(0, Math.max(0, maxRows - reserved)) : rest;
+  const requestsBlocking = Boolean(showRequests && apiRequests && apiRequests.status !== 'ready');
+  const requestsPresent = Boolean(
+    showRequests && apiRequests && (apiReadyRows.length > 0 || apiRequests.hasNextPage),
+  );
+  const empty = !requestsBlocking && !requestsPresent && shownApprovals.length + shownRest.length === 0;
 
   return (
     <HomeCard
@@ -100,6 +117,17 @@ export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser,
               </div>
             );
           })}
+        {showRequests && apiRequests ? (
+          <HomeRequestRows
+            view={apiRequests}
+            limit={requestLimit}
+            empty={filter === 'approvals' ? 'You’re all caught up on approvals.' : 'No requests waiting.'}
+            onOpen={(id) => apiRequests.openRequest(id)}
+            onRetry={apiRequests.retryRequests}
+            onLoadMore={apiRequests.fetchNextPageRequests}
+            showLoadMore={filter === 'approvals' || (apiReadyRows.length > 0 && apiReadyRows.length <= (requestLimit ?? maxRows))}
+          />
+        ) : null}
         {shownRest.map((i) => (
           <button
             key={i.id}
@@ -128,7 +156,7 @@ export const HomeInbox: React.FC<HomeInboxProps> = ({ approvals, items, getUser,
             <span className={cn('shrink-0 text-xs tabular-nums', isUnread(i) ? 'font-semibold text-foreground' : 'text-fg-3')}>{i.when}</span>
           </button>
         ))}
-        {empty && (
+        {empty && !showRequests && (
           <HomeEmpty>
             {filter === 'approvals' ? 'You’re all caught up on approvals.' : filter === 'mentions' ? 'No recent mentions.' : 'Your inbox is clear.'}
           </HomeEmpty>

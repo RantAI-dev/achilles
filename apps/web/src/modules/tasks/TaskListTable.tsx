@@ -8,7 +8,9 @@ import { cn } from '../../lib/cn';
 import { formatTaskDueDate, isTaskOverdue } from '../../lib/taskDates';
 import type { TaskItem, TaskProject, UserProfile } from '../../types/achilles';
 import { useElementWidth } from '../../lib/useElementWidth';
-import { PriorityIcon, PriorityLabel, PRIORITY_RANK, PRIORITY_TEXT, ptsText, STATUS_ORDER, STATUS_TEXT, STATUS_TONE_CLASS, StatusBadge, StatusIcon, TYPE_TEXT, TypeIcon } from './taskVisuals';
+import { PriorityIcon, PriorityLabel, PRIORITY_RANK, PRIORITY_TEXT, ptsText, STATUS_ORDER, STATUS_TEXT, STATUS_TONE_CLASS, StatusIcon, TYPE_TEXT, TypeIcon } from './taskVisuals';
+import type { CustomWorkType } from './registryWork/types';
+import { WorkStatusBadge } from './registryWork/Visuals';
 
 export interface TaskListTableProps {
   tasks: TaskItem[];
@@ -25,6 +27,8 @@ export interface TaskListTableProps {
   extraColumns?: DataColumn<TaskItem>[];
   /** Column ids to leave out, for a list where another column already says the same thing. */
   omitColumns?: string[];
+  /** Custom types name their own stages. */
+  customTypes?: CustomWorkType[];
   /** For a table stacked under another with the same columns (backlog sections). */
   headerless?: boolean;
   ariaLabel?: string;
@@ -66,7 +70,7 @@ const TitleButton: React.FC<{ task: TaskItem; onOpen: (id: string) => void }> = 
 };
 
 /** Tasks as one-line rows on the shared table: Key · Title · Project · Type · Status · Priority · Assignee · Due · Points. */
-export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, getUser, selectedId, onOpen, onToggle, empty, showProject = true, extraColumns = [], omitColumns = [], headerless, ariaLabel = 'Tasks', showDone = true }) => {
+export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, getUser, selectedId, onOpen, onToggle, empty, showProject = true, extraColumns = [], omitColumns = [], customTypes, headerless, ariaLabel = 'Tasks', showDone = true }) => {
   const [box, width] = useElementWidth<HTMLDivElement>();
   // Below 880 px (a side panel open, a small window) status, priority and assignee keep their icon
   // and move the words to a tooltip, so the title keeps room to be read.
@@ -145,10 +149,10 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
     {
       id: 'status',
       header: 'Status',
-      width: tight ? 44 : 120,
+      width: tight ? 44 : 138,
       iconHeader: tight ? <StatusIcon status="in_progress" className="h-[13px] w-[13px]" /> : undefined,
       sortValue: (t) => STATUS_ORDER.indexOf(t.status),
-      cell: (t) => (tight ? <StatusDot status={t.status} /> : <StatusBadge status={t.status} />),
+      cell: (t) => (tight ? <StatusDot status={t.status} /> : <WorkStatusBadge item={t} customTypes={customTypes} />),
     },
     {
       id: 'priority',

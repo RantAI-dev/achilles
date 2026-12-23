@@ -595,6 +595,8 @@ input[type='number']::-webkit-outer-spin-button {
 .cal-tone-yellow { --ce-bar: #e5b43d; --ce-bg-light: #fbefca; --ce-text-light: #7b5a0d; }
 .cal-tone-red { --ce-bar: #cf3f37; --ce-bg-light: #fbe1de; --ce-text-light: #a1352a; }
 .cal-tone-green { --ce-bar: #5fb06c; --ce-bg-light: #ddf0df; --ce-text-light: #286d34; }
+.cal-tone-pink { --ce-bar: #d2679d; --ce-bg-light: #fae4ee; --ce-text-light: #97305f; }
+.cal-tone-teal { --ce-bar: #3a9f97; --ce-bg-light: #d9f0ed; --ce-text-light: #1c625b; }
 .cal-tone-gray { --ce-bar: #a1a19d; --ce-bg-light: #eeeeec; --ce-text-light: #56564f; }
 [class*='cal-tone-'] {
   --ce-bg: var(--ce-bg-light);

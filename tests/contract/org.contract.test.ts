@@ -409,6 +409,6 @@ describeContract("admin", (target) => {
     // calendar.rsvp and calendar.notifications: calendar-rsvp and calendar-notifications contract tests.
     // docs.comments: comment threads and mentions on a document (doc-comments*.contract.test.ts).
     // docs.versions: the version history of a document (crdt-version*.contract.test.ts).
-    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "calendar.events", "calendar.notifications", "calendar.recurrence", "calendar.rsvp", "calendar.settings", "calls", "chat", "contacts", "contacts.departments", "contacts.groups", "docs.comments", "docs.versions", "meetings", "meetings.host", "meetings.recording", "notifications", "workspace"]);
+    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "approvals", "calendar.events", "calendar.notifications", "calendar.recurrence", "calendar.rsvp", "calendar.settings", "calls", "chat", "contacts", "contacts.departments", "contacts.groups", "docs.comments", "docs.versions", "meetings", "meetings.host", "meetings.recording", "notifications", "tasks", "workspace"]);
   });
 });

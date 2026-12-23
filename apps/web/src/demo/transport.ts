@@ -1,3 +1,4 @@
+import { WORK_ROUTES } from './work/routes';
 import type { DemoFetch, DemoFetchOptions } from '../api/demoRuntimeTypes';
 import type { components } from '../api/schema.gen';
 import { actAs, createBrowserSession } from './browserSession';
@@ -147,17 +148,15 @@ import { errorResponse, parseUuid, rejectBody, resolveRequestId } from './http';
 import { createRecordingContractHook } from './recordingContractHook';
 import { checkDemoOrigin } from './originGuard';
 import { createDemoSocketClass } from './docSocket';
-import { type ContractFixturesApi, DemoStore } from './store';
-
+import type { ContractFixturesApi } from './contractFixturesApi';
+import { DemoStore } from './store';
 export type { DemoFetch, DemoFetchOptions };
-
 type MeResponse = components['schemas']['MeResponse'];
 type OrgRole = components['schemas']['OrgRole'];
 type FixtureUser = (typeof usersFixture)[number];
 type RouteHandler = (ctx: RequestContext) => Response | Promise<Response>;
 /** `[handler, 'json']` marks a method whose route carries axum's `Json` extractor. */
 type MethodSpec = RouteHandler | [RouteHandler, 'json'];
-
 interface ResolvedMethod {
   handler: RouteHandler;
   /** The method's route has a `Json` extractor, so the body checks run before the handler. */
@@ -172,15 +171,8 @@ interface RouteEntry {
   methods: Record<string, ResolvedMethod>;
 }
 
-const MEETING_ROUTES: RouteEntry[] = MEETING_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
-const CALL_ROUTES: RouteEntry[] = CALL_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
-const MULTIPART_ROUTES: RouteEntry[] = MULTIPART_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
-const CALENDAR_ROOM_ROUTES: RouteEntry[] = CALENDAR_ROOM_ROUTE_SPECS.map(([pattern, caller, methods]) =>
-  route(pattern, caller, methods)
-);
-const WORKSPACE_ROUTES: RouteEntry[] = WORKSPACE_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
-
 const ROUTES: RouteEntry[] = [
+  ...WORK_ROUTES.map(([pattern, caller, methods]) => route(pattern, caller, methods)),
   route('/v1/auth/me', false, { GET: handleMe }),
   route('/v1/auth/login', false, { POST: [handleLogin, 'json'] }),
   route('/v1/auth/logout', false, { POST: handleLogout }),
@@ -265,7 +257,7 @@ const ROUTES: RouteEntry[] = [
   route('/v1/conversations/:id/pins', true, { GET: handleListPins }),
   route('/v1/conversations/:id/read', true, { PUT: handleMarkRead }),
   route('/v1/conversations/:id/attachments/:blobId/download', true, { GET: handleDownloadAttachment }),
-  ...MULTIPART_ROUTES,
+  ...MULTIPART_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods)),
   route('/v1/blobs', true, { POST: handleCreateBlob }),
   route('/v1/blobs/:id', true, { GET: handleGetBlob, DELETE: handleDeleteBlob }),
   route('/v1/blobs/:id/complete', true, { POST: handleCompleteBlob }),
@@ -291,7 +283,7 @@ const ROUTES: RouteEntry[] = [
     PATCH: handlePatchHoliday,
     DELETE: handleDeleteHoliday,
   }),
-  ...CALENDAR_ROOM_ROUTES,
+  ...CALENDAR_ROOM_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods)),
   route('/v1/calendar/events', true, {
     GET: handleListEvents,
     POST: handleCreateEvent,
@@ -313,9 +305,9 @@ const ROUTES: RouteEntry[] = [
   }),
   route('/v1/calendar/free-busy', true, { POST: handleFreeBusy }),
   route('/v1/calendar/availability/:userId', true, { GET: handleUserAvailability }),
-  ...MEETING_ROUTES,
-  ...CALL_ROUTES,
-  ...WORKSPACE_ROUTES,
+  ...MEETING_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods)),
+  ...CALL_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods)),
+  ...WORKSPACE_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods)),
   route('/demo-uploads/:blobId', false, { PUT: handleDemoBlobUpload }),
   route('/demo-downloads/:blobId', false, { GET: handleDemoBlobDownload }),
 ];
@@ -568,7 +560,7 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
     // Meeting recordings, listed exactly when meetings is (the contract server runs Egress enabled).
     'meetings.recording',
     'notifications',
-    // W4-2w: Spaces, settings and assets, listed as the server lists it.
+    'approvals', 'tasks',
     'workspace',
   ],
   browserSession: false,
@@ -584,5 +576,6 @@ export const contractFixtures: ContractFixturesApi = contractStore.contractFixtu
 
 export const contractRecordings = createRecordingContractHook(contractStore);
 export const contractWorkspace = createWorkspaceContractHook(contractStore);
+export const contractWork = (orgId: string) => contractStore.work.get(orgId);
 /** `write(assetId, state)` stands for an edit: the demo has no document socket. */
 export const contractDocuments = contractStore.docVersions;

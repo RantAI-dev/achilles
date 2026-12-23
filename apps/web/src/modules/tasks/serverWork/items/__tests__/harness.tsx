@@ -1,0 +1,73 @@
+import { useState, type ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render } from '@testing-library/react';
+import { createAppRuntime } from '../../../../../api/runtime';
+import { RuntimeProvider } from '../../../../../api/RuntimeProvider';
+import { AccessProvider } from '../../../../../api/AccessProvider';
+import { MIGRATED_MODULES } from '../../../../../api/migratedModules';
+import { emptyDataSource } from '../../../../../data/emptySnapshot';
+import { API_ONLY } from '../../../../../auth/__tests__/fakeServer';
+import { AchillesProvider } from '../../../../../store/AchillesContext';
+import { TooltipProvider } from '../../../../../components/ui/tooltip';
+import { ServerItems, type ServerItemsProps } from '..';
+import type { MockServer } from './mockServer';
+
+export interface RenderItemsOptions {
+  props?: Partial<ServerItemsProps>;
+  extra?: ReactNode;
+  itemId?: string | null;
+}
+
+export function renderServerItems(server: MockServer, options: RenderItemsOptions = {}) {
+  const runtime = createAppRuntime(API_ONLY, null, {
+    fetch: server.fetch,
+    migrated: [...MIGRATED_MODULES, 'tasks'],
+  });
+  runtime.setCapabilities(['tasks', 'contacts']);
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+  const calls: (string | null)[] = [];
+  const dataSource = emptyDataSource(server.me);
+
+  function Host() {
+    const [itemId, setItemId] = useState<string | undefined>(options.itemId ?? options.props?.itemId);
+    return (
+      <ServerItems
+        {...options.props}
+        itemId={itemId}
+        onOpen={(id) => {
+          calls.push(id);
+          setItemId(id ?? undefined);
+          options.props?.onOpen?.(id);
+        }}
+      />
+    );
+  }
+
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <RuntimeProvider runtime={runtime}>
+        <AccessProvider
+          config={API_ONLY}
+          capabilities={['tasks', 'contacts']}
+          migrated={[...MIGRATED_MODULES, 'tasks']}
+        >
+          <AchillesProvider dataSource={dataSource}>
+            <TooltipProvider>
+              {options.extra}
+              <div className="h-[720px]">
+                <Host />
+              </div>
+            </TooltipProvider>
+          </AchillesProvider>
+        </AccessProvider>
+      </RuntimeProvider>
+    </QueryClientProvider>,
+  );
+
+  return { ...view, runtime, queryClient, calls, server };
+}

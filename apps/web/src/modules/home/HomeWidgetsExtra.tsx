@@ -1,26 +1,40 @@
+import type { HomeProjectProgress } from './useHomeWork';
 import React from 'react';
 import { Bot, CalendarDays, CalendarRange, CircleCheckBig, FolderKanban } from 'lucide-react';
 import { AgentAvatar } from '../../components/ui/AgentAvatar';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { cn } from '../../lib/cn';
 import { COLOR_BAR, TODAY_BADGE } from '../../lib/calendarTone';
-import type { AgentAuditEntry, AgentDefinition, ApprovalRequest, TaskProject, UserProfile } from '../../types/achilles';
+import type { AgentAuditEntry, AgentDefinition, ApprovalRequest, UserProfile } from '../../types/achilles';
 import { ApprovalQuickActions } from '../approvals/ApprovalQuickActions';
 import { HomeCard, HomeEmpty, HomeLink, ROW_BASE } from './homeUi';
+import { HomeRequestRows } from './HomeRequestRows';
 import type { ScheduleEvent } from './useHomeSchedule';
+import type { HomeRequestsView } from './useHomeRequests';
 import { CancelledEventBadge } from '../calendar/CancelledEventBadge';
 
 const sub = 'truncate text-[12.5px] text-fg-3';
 
 export const HomeApprovals: React.FC<{
   approvals: ApprovalRequest[];
+  apiRequests?: HomeRequestsView;
   getUser: (id: string) => UserProfile;
   onOpen: (id: string) => void;
   onDecide: (id: string, decision: 'approved' | 'rejected') => void;
   onAll: () => void;
-}> = ({ approvals, getUser, onOpen, onDecide, onAll }) => (
+}> = ({ approvals, apiRequests, getUser, onOpen, onDecide, onAll }) => (
   <HomeCard title="Approvals" icon={CircleCheckBig} action={<HomeLink onClick={onAll}>All</HomeLink>}>
-    {approvals.length === 0 ? (
+    {apiRequests?.mode === 'api' ? (
+      <HomeRequestRows
+        view={apiRequests}
+        limit={4}
+        empty="You’re all caught up on approvals."
+        onOpen={(id) => apiRequests.openRequest(id)}
+        onRetry={apiRequests.retryRequests}
+        onLoadMore={apiRequests.fetchNextPageRequests}
+        showLoadMore={false}
+      />
+    ) : approvals.length === 0 ? (
       <HomeEmpty>You’re all caught up on approvals.</HomeEmpty>
     ) : (
       approvals.slice(0, 4).map((a) => (
@@ -144,14 +158,8 @@ export const HomeMonth: React.FC<{
   );
 };
 
-export interface ProjectProgress {
-  project: TaskProject;
-  done: number;
-  total: number;
-}
-
 export const HomeProjects: React.FC<{
-  items: ProjectProgress[];
+  items: HomeProjectProgress[];
   onOpen: (projectId: string) => void;
   onAll: () => void;
 }> = ({ items, onOpen, onAll }) => (
@@ -159,7 +167,7 @@ export const HomeProjects: React.FC<{
     {items.length === 0 ? (
       <HomeEmpty>No projects with tasks yet.</HomeEmpty>
     ) : (
-      items.map(({ project, done, total }) => (
+      items.map(({ project, progress }) => (
         <button
           key={project.id}
           type="button"
@@ -168,12 +176,16 @@ export const HomeProjects: React.FC<{
         >
           <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-[3px]" style={{ backgroundColor: project.color }} />
           <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">{project.name}</span>
-          <span className="shrink-0 text-xs tabular-nums text-fg-2">
-            {done}/{total} tasks
-          </span>
-          <span className="h-1 w-full overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} aria-label={`${project.name} progress`}>
-            <span className="block h-full rounded-full" style={{ width: `${total ? (done / total) * 100 : 0}%`, backgroundColor: project.color }} />
-          </span>
+          {progress && (
+            <>
+              <span className="shrink-0 text-xs tabular-nums text-fg-2">
+                {progress.done}/{progress.total} tasks
+              </span>
+              <span className="h-1 w-full overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done} aria-label={`${project.name} progress`}>
+                <span className="block h-full rounded-full" style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%`, backgroundColor: project.color }} />
+              </span>
+            </>
+          )}
         </button>
       ))
     )}
