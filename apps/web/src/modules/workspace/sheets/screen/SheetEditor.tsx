@@ -38,6 +38,7 @@ function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, cl
   useLeaving(controller, leave, onLost);
   useSheetModel(controller, snapshot.doc, startCalc);
   usePresence(controller, session);
+  useLayoutEffect(() => clipboard?.open?.(controller), [clipboard, controller]);
 
   useLayoutEffect(() => {
     if (status === 'ready') controller.editing.textReady();
