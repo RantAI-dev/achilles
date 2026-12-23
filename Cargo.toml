@@ -32,6 +32,7 @@ achilles-sheet-codec = { path = "crates/achilles-sheet-codec" }
 achilles-sheet-files = { path = "crates/achilles-sheet-files" }
 achilles-sheets = { path = "crates/achilles-sheets" }
 achilles-slide-codec = { path = "crates/achilles-slide-codec" }
+achilles-slide-files = { path = "crates/achilles-slide-files" }
 achilles-slides = { path = "crates/achilles-slides" }
 achilles-workspace = { path = "crates/achilles-workspace" }
 argon2 = { version = "0.5.3", features = ["std", "password-hash"] }

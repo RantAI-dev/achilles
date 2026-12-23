@@ -424,6 +424,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-slide-files"
+version = "0.1.0"
+dependencies = [
+ "achilles-office",
+ "achilles-slide-codec",
+]
+
+[[package]]
 name = "achilles-slides"
 version = "0.1.0"
 dependencies = [
