@@ -45,6 +45,7 @@ describe('a write that is promised', () => {
     ['refused', { refused: 'cells' }, 'the workbook is full, so no more cells can be filled'],
     ['barred', { readOnly: true }, 'you can no longer edit'],
     ['dropped', { dropped: true }, 'the document changed, so the rest of the change was not written'],
+    ['dropped for a reason', { dropped: true, reason: 'cells' }, 'the workbook is full, so no more cells can be filled'],
   ] as const)('gives the text back when it is %s', async (_how, result, reason) => {
     const { controller, promising, commit } = await editor();
     promising('setCells', result);
