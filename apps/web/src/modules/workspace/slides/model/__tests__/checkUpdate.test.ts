@@ -68,6 +68,7 @@ describe('an update that follows the contract', () => {
       body.insert(1, [paragraphOf({ content: ['more'] })]);
       body.delete(0, 1);
     }],
+    ['empties a body', ({ body }) => body.delete(0, 1)],
     ['makes hidden things that are complete, a cell and a picture', ({ elements, doc }) => {
       elements.set('n', elementOf({ ...box('B'), deleted: true }));
       elements.set('p', elementOf({ ...text(['title', 0]), deleted: true }));

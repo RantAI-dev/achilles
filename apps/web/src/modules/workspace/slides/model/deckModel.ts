@@ -1,6 +1,7 @@
 // What the rest of the Slides screen gets from the model.
 import type * as Y from 'yjs';
 import type { Page, Paragraph, ParagraphStyle, RunStyle } from '../deck';
+import type { DeckActions } from './actions';
 
 export interface SlideEntry { id: string; name: string | null; hidden: boolean; layout: string | null }
 export interface LayoutEntry { id: string; name: string | null; master: string }
@@ -27,6 +28,8 @@ export interface DeckHistory {
   /** Ends the current step, so that what follows is its own. */
   cut(): void;
   subscribe(run: () => void): () => void;
+  /** For listening to its steps only: undo and redo go through the calls above, which take a whole action. */
+  readonly manager: Y.UndoManager;
 }
 
 /** The reading half of the model. */
@@ -45,4 +48,11 @@ export interface DeckReading {
   subscribe(run: (change: DeckChange) => void): () => void;
   /** Final: no notice comes after it, and the reader is not to be asked again. */
   destroy(): void;
+}
+
+export interface DeckModel extends DeckReading {
+  readonly actions: DeckActions;
+  readonly history: DeckHistory;
+  /** The screen calls it when nothing waits to be sent any more, and after the first sync. The room that is left under each limit is counted then. */
+  noteSynced(): void;
 }

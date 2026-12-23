@@ -1,0 +1,150 @@
+// Two people do things at random, offline and online by turns. Every update either sends keeps the
+// contract, no document ever lacks something it must have, and after each exchange both read the same.
+import { describe, expect, test } from 'bun:test';
+import * as Y from 'yjs';
+import { checkUpdate } from './checkUpdate';
+import { copyOf } from './docOf';
+import { modelOf, seededDoc, TEXT_ORIGIN } from './modelOf';
+import { seeded } from './random';
+
+type Person = ReturnType<typeof modelOf>;
+const BLOB = '/v1/blobs/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90';
+
+function makeChooser(seed: number) {
+  const random = seeded(seed);
+  const under = (n: number) => Number(random() % BigInt(Math.max(n, 1)));
+  const one = <T>(items: readonly T[]): T | undefined => items[under(items.length)];
+  const some = <T>(items: readonly T[]): T[] => items.filter(() => under(3) === 0).concat(one(items) ?? []);
+  const frame = () => [under(1_000_000), under(1_000_000), under(1_000_000), under(1_000_000)] as const;
+  return { under, one, some, frame };
+}
+type Chooser = ReturnType<typeof makeChooser>;
+
+/** A change to the text of a box or to notes, as the text editor makes it. It never removes a paragraph. */
+function type({ doc, model }: Person, pick: Chooser): void {
+  const slide = pick.one(model.slides())?.id;
+  if (!slide) return;
+  const element = pick.one(model.page(slide)!.elements.filter((found) => found.from === 'slide' && (found.kind === 'text' || found.kind === 'shape')));
+  const body = model.body(element && pick.under(4) > 0 ? { page: slide, element: element.id } : { page: slide, notes: true });
+  if (!body) return;
+  doc.transact(() => {
+    const paragraph = body.get(pick.under(body.length)) as Y.XmlElement;
+    if (!paragraph) return;
+    const text = paragraph.toArray().find((child): child is Y.XmlText => child instanceof Y.XmlText);
+    const what = pick.under(5);
+    if (what === 0) {
+      const made = new Y.XmlElement('paragraph');
+      made.insert(0, [new Y.XmlText('new line')]);
+      body.insert(pick.under(body.length) + 1, [made]);
+    } else if (what === 1 && text && text.length > 0) text.delete(pick.under(text.length), 1);
+    else if (what === 2) paragraph.setAttribute('align', pick.one(['left', 'center', 'right'])!);
+    else if (text) text.insert(pick.under(text.length + 1), 'ab', pick.under(2) === 0 ? { bold: {} } : {});
+    else paragraph.insert(0, [new Y.XmlText('ab')]);
+  }, TEXT_ORIGIN);
+}
+
+function act(person: Person, pick: Chooser): void {
+  const { model, actions, history } = person;
+  const slides = model.slides().map((slide) => slide.id);
+  const slide = pick.one(slides) ?? 's1';
+  const own = model.page(slide)?.elements.filter((element) => element.from === 'slide').map((element) => element.id) ?? [];
+  const moves: (() => unknown)[] = [
+    () => actions.addSlide(pick.under(3) === 0 ? null : slide, pick.one(model.layouts())!.id),
+    () => actions.duplicateSlides(pick.under(3) === 0 ? pick.some(slides) : [slide]),
+    () => actions.deleteSlides([slide]),
+    () => actions.moveSlides(pick.some(slides), pick.under(3) === 0 ? null : (pick.one(slides) ?? null)),
+    () => actions.setHidden(pick.some(slides), pick.under(2) === 0),
+    () => actions.setSlideName(slide, pick.one(['One', 'Two', ''])!),
+    () => actions.setTransition([slide], pick.one([null, { type: 'fade' as const }, { type: 'push' as const, ms: 900 }])!),
+    () => actions.addText(slide, pick.frame()),
+    () => actions.addShape(slide, pick.one(['rect', 'ellipse', 'star5'])!, pick.frame()),
+    () => actions.addLine(slide, pick.one(['straight', 'bentConnector3'])!, pick.frame(), pick.one([null, 'h' as const])!),
+    () => actions.addImage(slide, { src: BLOB, width: 1 + pick.under(3), height: 1 }, pick.frame()),
+    () => actions.duplicate(slide, pick.some(own), [pick.under(100), pick.under(100)]),
+    () => actions.remove(slide, pick.some(own)),
+    () => actions.place(slide, new Map(pick.some(own).map((id) => [id, { frame: pick.frame(), rot: pick.under(3) * 60_000, flip: pick.one([null, 'v' as const])! }]))),
+    () =>
+      actions.format(slide, pick.some(own), {
+        ...pick.one([{ fill: null }, { fill: { type: 'none' as const } }, { geom: 'ellipse' }, { geom: 'bentConnector2' }, { adjust: [pick.under(5)] }, { stroke: null }, { name: 'Named' }, { alt: null }])!,
+      }),
+    () => type(person, pick),
+    () => type(person, pick),
+    () => type(person, pick),
+    () => history.undo(),
+    () => history.undo(),
+    () => history.undo(),
+    () => history.redo(),
+    () => history.redo(),
+    () => history.cut(),
+  ];
+  pick.one(moves)!();
+}
+
+/**
+ * Both change one thing before either hears of the other, then one and the other take it back, and
+ * redo it: what one of the two wrote there lost.
+ */
+function race(people: Person[], exchange: () => void, pick: Chooser): void {
+  exchange();
+  const slides = people[0].model.slides().map((slide) => slide.id);
+  const slide = pick.one(slides);
+  if (!slide) return;
+  const own = people[0].model.page(slide)!.elements.filter((element) => element.from === 'slide');
+  const element = pick.one(own)?.id;
+  const shape = pick.one(own.filter((found) => found.kind === 'shape'))?.id;
+  const what = pick.under(3);
+  for (const { actions, history } of people) {
+    history.cut();
+    if (what === 0 && element) actions.place(slide, new Map([[element, { frame: pick.frame(), rot: 0, flip: null }]]));
+    else if (what === 1 && shape) actions.format(slide, [shape], { geom: pick.one(['ellipse', 'rect', 'star5', 'star6'])! });
+    else actions.moveSlides([slide], pick.one(slides.concat(null as unknown as string))!);
+  }
+  exchange();
+  for (const take of ['undo', 'redo'] as const) {
+    for (const person of pick.under(2) === 0 ? people : [...people].reverse()) {
+      person.history[take]();
+      exchange();
+    }
+  }
+}
+
+/** Everything the model reads, and the document itself. */
+const read = ({ doc, model }: Person) => ({
+  size: model.size,
+  slides: model.slides(),
+  layouts: model.layouts(),
+  pages: model.slides().map(({ id }) => [model.page(id), model.notes(id)]),
+  document: [doc.getMap('pages').toJSON(), doc.getMap('images').toJSON()],
+});
+
+/** Nothing the document holds breaks the contract, whoever wrote which part of it. */
+const whole = ({ doc }: Person) => checkUpdate(new Y.Doc(), Y.encodeStateAsUpdate(doc));
+
+describe('two writers', () => {
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    test(`seed ${seed}`, () => {
+      const pick = makeChooser(seed);
+      const start = seededDoc();
+      const people = [modelOf(copyOf(start), seed * 2), modelOf(copyOf(start), seed * 2 + 1)];
+      const [one, two] = people;
+      const send = (from: Person, to: Person) => Y.applyUpdate(to.doc, Y.encodeStateAsUpdate(from.doc, Y.encodeStateVector(to.doc)), 'remote');
+      const exchange = () => {
+        send(one, two);
+        send(two, one);
+      };
+      for (let round = 0; round < 40; round++) {
+        const online = pick.under(2) === 0;
+        for (let step = pick.under(8); step >= 0; step--) {
+          act(pick.one(people)!, pick);
+          if (online) exchange();
+        }
+        exchange();
+        if (pick.under(3) === 0) race(people, exchange, pick);
+        expect(read(one)).toEqual(read(two));
+        expect(whole(one)).toEqual([]);
+        if (pick.under(5) === 0) people.forEach((person) => person.model.noteSynced());
+      }
+      expect(one.sent.length + two.sent.length).toBeGreaterThan(100);
+    });
+  }
+});
