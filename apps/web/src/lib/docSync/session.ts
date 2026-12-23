@@ -17,6 +17,7 @@ import { SessionState } from './sessionState';
 import { SnapshotStore } from './snapshot';
 import {
   type DocOpenOptions,
+  type DocRole,
   type DocSession,
   type DocSocket,
   type DocSyncDeps,
@@ -231,6 +232,19 @@ export function createDocSession(options: {
     backoff.recordLive(deps.clock.now());
   }
 
+  function takeRole(role: DocRole): void {
+    // Before SYNC there is nothing to change: SYNC brings the role.
+    if (!joined || role === state.role) return;
+    state.role = role;
+    if (role === 'editor') {
+      // The server has said itself that this person may edit, so earlier losses say nothing now.
+      socketEnd.forgetLosses();
+      if (state.notice?.kind === 'accessLost') state.notice = null;
+    }
+    emit();
+    pumpQueue();
+  }
+
   function handleMessage(ws: DocSocket, id: number, data: ArrayBuffer): void {
     if (!isCurrent(id) || ws !== activeSocket) return;
     const frame = decodeServerFrame(data);
@@ -244,6 +258,7 @@ export function createDocSession(options: {
     if (frame.type === 'error') return socketEnded(ws, id, { code: 1006, error: frame.code });
     if (frame.type === 'awareness') return presence.emitAwareness(frame.peer);
     if (frame.type === 'comments') return presence.emitComment(frame.threadId);
+    if (frame.type === 'role') return takeRole(frame.role);
     if (frame.type === 'update') {
       if (state.phase === 'draining') waitingUpdates.push(frame.update);
       else if (!applyServer(frame.update)) loseSocket(ws, id);
