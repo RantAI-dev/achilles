@@ -11,6 +11,7 @@ import { useLeaving } from './leaving';
 import { Notices } from './Notices';
 import { switchSheet, undoKeys } from './rootKeys';
 import { SheetTabs, tabId } from './SheetTabs';
+import { SortRangeDialog } from './SortRangeDialog';
 import { StatusLine } from './StatusLine';
 import type { SheetEditorProps } from './types';
 import { usePresence } from './usePresence';
@@ -104,6 +105,7 @@ function Editor({ controller, clipboard }: { controller: Controller; clipboard: 
       <GridArea controller={controller} clipboard={clipboard} id={`${prefix}-panel`} labelledBy={tabId(prefix, controller.sheetId)} />
       <SheetTabs controller={controller} prefix={prefix} />
       <StatusLine controller={controller} />
+      <SortRangeDialog controller={controller} />
     </>
   );
 }
