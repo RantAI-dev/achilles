@@ -1,12 +1,14 @@
 //! Writes a package. The same calls give the same bytes: entries come in a fixed order with
 //! one fixed time stamp.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Seek, SeekFrom, Write};
 
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
+use crate::archive::{MAX_EXPANSION_RATIO, RATIO_CHECK_MIN_DECOMPRESSED_BYTES};
 use crate::error::OfficeError;
 use crate::ooxml::part_name::PartName;
 use crate::ooxml::relationship::Target;
@@ -20,6 +22,9 @@ struct Part {
     content_type: String,
     data: Vec<u8>,
 }
+
+/// One ZIP entry to write: its name, its bytes and how they are held.
+type Entry<'a> = (&'a str, &'a [u8], CompressionMethod);
 
 struct Link {
     id: String,
@@ -105,6 +110,9 @@ impl PackageWriter {
 
     /// Writes the package, and stops with [`OfficeError::PayloadTooLarge`] as soon as it
     /// would pass `max_bytes`.
+    ///
+    /// A package that deflates further than the import guard accepts has its largest
+    /// entries stored instead, so what is written here can be read back.
     pub fn write(self, max_bytes: u64) -> Result<Vec<u8>, OfficeError> {
         for (source, links) in &self.links {
             let targets = links.iter().filter_map(|link| match &link.target {
@@ -123,7 +131,7 @@ impl PackageWriter {
         for part in &self.parts {
             beside.push(self.relationships_part(Some(&part.name))?);
         }
-        let mut entries: Vec<(&str, &[u8], CompressionMethod)> = Vec::new();
+        let mut entries: Vec<Entry<'_>> = Vec::new();
         let deflated = CompressionMethod::Deflated;
         entries.push(("[Content_Types].xml", &types, deflated));
         if let Some((name, data)) = &root {
@@ -135,13 +143,19 @@ impl PackageWriter {
                 entries.push((name.zip_name(), data, deflated));
             }
         }
-        let mut sink = CappedSink::new(max_bytes);
-        let written = zip_entries(&mut sink, &entries);
-        if sink.full {
-            return Err(OfficeError::PayloadTooLarge);
+        let bytes = zip_package(&entries, max_bytes)?;
+        let total = entries.iter().fold(0_u64, |total, (_, data, _)| {
+            total.saturating_add(data.len() as u64)
+        });
+        // What the guard of `archive` refuses, over the same entries it counts.
+        if total <= RATIO_CHECK_MIN_DECOMPRESSED_BYTES
+            || total <= MAX_EXPANSION_RATIO.saturating_mul(bytes.len() as u64)
+        {
+            return Ok(bytes);
         }
-        written.map_err(|error| OfficeError::Internal(error.to_string()))?;
-        Ok(sink.bytes)
+        drop(bytes);
+        store_largest(&mut entries, total);
+        zip_package(&entries, max_bytes)
     }
 
     /// The `.rels` part of `source`, unless it links to nothing.
@@ -265,10 +279,38 @@ fn relative(source: Option<&PartName>, target: &PartName) -> String {
     format!("{up}{}", down.join("/"))
 }
 
-fn zip_entries(
-    sink: &mut CappedSink,
-    entries: &[(&str, &[u8], CompressionMethod)],
-) -> zip::result::ZipResult<()> {
+/// Stores the largest deflated entries until they alone are one part in
+/// `MAX_EXPANSION_RATIO` of `total`; the package is longer than they are. Not every entry:
+/// many large parts stored could pass the cap on the package.
+fn store_largest(entries: &mut [Entry<'_>], total: u64) {
+    let mut deflated: Vec<&mut Entry<'_>> = entries
+        .iter_mut()
+        .filter(|(_, _, method)| *method == CompressionMethod::Deflated)
+        .collect();
+    // The sort is stable, so entries of one size keep their order.
+    deflated.sort_by_key(|(_, data, _)| Reverse(data.len()));
+    let mut stored = 0_u64;
+    for (_, data, method) in deflated {
+        if stored.saturating_mul(MAX_EXPANSION_RATIO) >= total {
+            break;
+        }
+        *method = CompressionMethod::Stored;
+        stored = stored.saturating_add(data.len() as u64);
+    }
+}
+
+/// The archive of `entries`, or [`OfficeError::PayloadTooLarge`] past `max_bytes`.
+fn zip_package(entries: &[Entry<'_>], max_bytes: u64) -> Result<Vec<u8>, OfficeError> {
+    let mut sink = CappedSink::new(max_bytes);
+    let written = zip_entries(&mut sink, entries);
+    if sink.full {
+        return Err(OfficeError::PayloadTooLarge);
+    }
+    written.map_err(|error| OfficeError::Internal(error.to_string()))?;
+    Ok(sink.bytes)
+}
+
+fn zip_entries(sink: &mut CappedSink, entries: &[Entry<'_>]) -> zip::result::ZipResult<()> {
     let mut zip = ZipWriter::new(sink);
     for (name, data, method) in entries {
         // The default time stamp is the clock when `zip` has its `time` feature.
