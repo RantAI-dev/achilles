@@ -2,6 +2,7 @@ use achilles_slide_files::write_pptx;
 
 use achilles_office::Dropped;
 use achilles_office::ooxml::relationship::Target;
+use achilles_slide_codec::deck::Deck;
 
 use crate::support::{CAP, Package, Xml, deck, every_feature, pictures, seed, written};
 
@@ -420,23 +421,46 @@ fn a_value_that_names_a_theme_colour_keeps_the_name_and_its_changes() {
     assert_eq!(styles.all("a:latin")[0].attr("typeface"), Some("+mj-lt"));
 }
 
+/// One slide with a box for each address.
+fn linked(addresses: &[&str]) -> Deck {
+    let elements: serde_json::Map<_, _> = ('a'..)
+        .zip(addresses)
+        .map(|(id, address)| {
+            let shape = serde_json::json!({"kind": "shape", "pos": id, "geom": "rect",
+                "frame": [0, 0, 100, 100], "link": {"href": address}, "body": []});
+            (id.to_string(), shape)
+        })
+        .collect();
+    deck(&serde_json::json!({"pages": {
+        "s": {"type": "slide", "pos": "V", "elements": elements},
+    }}))
+}
+
 #[test]
-fn a_relative_link_is_never_mistaken_for_a_part() {
-    let shape = |position: &str, link: serde_json::Value| {
-        serde_json::json!({"kind": "shape", "pos": position, "geom": "rect",
-            "frame": [0, 0, 100, 100], "link": link, "body": []})
-    };
-    let parts = serde_json::json!({"pages": {"s": {"type": "slide", "pos": "V", "elements": {
-        "a": shape("A", serde_json::json!({"page": "s"})),
-        "b": shape("B", serde_json::json!({"href": "/ppt/slides/slide1.xml"})),
-    }}}});
-    let package = Package::of(&deck(&parts));
-    let slide = package.xml(SLIDE_1);
-    let goes = |name: &str| {
-        let id = slide.object(name).all("a:hlinkClick")[0].attr("r:id");
-        target(&package, SLIDE_1, id.unwrap())
-    };
-    assert_eq!(goes("Shape 1"), part(SLIDE_1));
-    let relative = Target::External("/ppt/slides/slide1.xml".to_owned());
-    assert_eq!(goes("Shape 2"), relative);
+fn an_address_is_written_as_a_uri() {
+    let cases = [
+        (
+            "https://example.com/50%/a b%20c",
+            "https://example.com/50%25/a%20b%20c",
+        ),
+        ("https://example.com/a#b#c", "https://example.com/a#b%23c"),
+        ("https://[::1]/x[1]", "https://[::1]/x%5B1%5D"),
+        (r"https://example.com\a?b=\", "https://example.com/a?b=%5C"),
+        ("https://example.com/é", "https://example.com/%C3%A9"),
+    ];
+    let package = Package::of(&linked(&cases.map(|case| case.0)));
+    let links = package.links(Some(SLIDE_1));
+    let outside = links.into_iter().filter(|link| link.1 == "hyperlink");
+    let written: Vec<Target> = outside.map(|link| link.2).collect();
+    let wanted = cases.map(|case| Target::External(case.1.to_owned()));
+    assert_eq!(written, wanted);
+}
+
+#[test]
+fn a_link_inside_the_app_is_left_out() {
+    let written = written(&linked(&["/docs/plan", "#top", "/ppt/slides/slide1.xml"]));
+    assert!(written.dropped.is_empty());
+    let package = Package::open(&written.bytes);
+    assert!(package.xml(SLIDE_1).all("a:hlinkClick").is_empty());
+    assert_eq!(package.links(Some(SLIDE_1)).len(), 1);
 }
