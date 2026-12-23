@@ -9,13 +9,13 @@ use achilles_blobs::schedule_blob_reclaim;
 use achilles_core::asset_kind::AssetKind;
 use uuid::Uuid;
 
-use super::{from_blob_error, storage_limit_reached, within_limit};
+use super::from_blob_error;
 use crate::WorkspaceService;
 use crate::assets::row::{AssetRowLock, fetch_asset_row, lock_organization_shared};
 use crate::assets::view::{AccessContext, AssetView, load_view_with_access};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
-use crate::storage::{apply_ref_delta, lock_org_storage, take_reservation, used_bytes};
+use crate::storage::{apply_ref_delta, lock_org_storage, take_reservation};
 
 const STALE_VERSION: &str = "This file has changed; upload the thumbnail again.";
 
@@ -213,17 +213,8 @@ impl WorkspaceService {
         .flatten();
         // The thumbnail that is already set is already counted.
         if consumed.is_none() && previous != Some(thumbnail_blob_id) {
-            let used = used_bytes(
-                &mut tx,
-                caller.org_id,
-                &storage,
-                self.hooks.quota_contributors(),
-            )
-            .await?;
-            let limit = self.hooks.storage_quota_bytes().unwrap_or(u64::MAX);
-            if !within_limit(used, ready.size_bytes, limit) {
-                return Err(storage_limit_reached());
-            }
+            self.require_room(&mut tx, caller.org_id, &storage, ready.size_bytes)
+                .await?;
         }
         let previous_size = match previous {
             Some(previous_id) => {

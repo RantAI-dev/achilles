@@ -170,6 +170,11 @@
 ^crates/achilles-slide-codec/tests/(documented|values|positions|keys|hostile|adapters)\.rs$
 ^crates/achilles-slide-codec/tests/support/
 
+# W4-7 the shared slide cases, which the web reader runs too, and the tests that pin the reading.
+^apps/web/src/lib/__tests__/fixtures/slide-(doc|color|number|position)-cases\.json$
+^crates/achilles-slide-codec/tests/(colors|numbering|position_table|reading|inheritance|merges|hostile_reading)\.rs$
+^crates/achilles-slide-codec/tests/shared/
+
 # W4-6 acceptance tests of the sheet handler, their builders and the first content of a sheet.
 ^crates/achilles-sheets/tests/(grammar|structure)\.rs$
 ^crates/achilles-sheets/tests/limits\.rs$
@@ -269,3 +274,8 @@
 # File version history acceptance tests, written before the build (contract tests are under tests/contract/).
 ^crates/achilles-workspace/tests/file_version_ledger_pg\.rs$
 ^crates/achilles-server/tests/file_versions_pg(\.rs$|/)
+
+# W4-7 acceptance tests of the slides grammar and their builders.
+^crates/achilles-slides/tests/(structure|values|deletes|text|edges|honest_sessions|hostile)\.rs$
+^crates/achilles-slides/tests/keys\.rs$
+^crates/achilles-slides/tests/support/

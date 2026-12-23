@@ -14,7 +14,7 @@ import { DirectorySyncBridge } from '../store/DirectorySyncBridge';
 import { fetchMe } from './authApi';
 import { loginPathFor } from './paths';
 import { ME_QUERY_KEY } from './queryClient';
-import { SessionProvider } from './SessionContext';
+import { SessionProvider } from './SessionProvider';
 
 export interface SessionGateProps {
   runtime: AppRuntime;

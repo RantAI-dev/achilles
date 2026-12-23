@@ -246,6 +246,7 @@ impl Room {
         let wire = WireUpdate::decode(bytes).unwrap();
         self.handler
             .check_update(&self.doc, &wire, &mut *self.state)
+            .map(drop)
     }
 
     /// Check, apply and validate. `Ok(false)` is an update that changed nothing, which the

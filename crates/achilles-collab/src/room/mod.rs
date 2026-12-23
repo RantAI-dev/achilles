@@ -8,6 +8,7 @@ mod commit;
 mod doc;
 mod members;
 mod msg;
+mod parked;
 mod pipeline;
 mod rebuild;
 mod revalidate;
@@ -24,7 +25,8 @@ use tokio::time::{Instant, MissedTickBehavior};
 use uuid::Uuid;
 use yrs::{ClientID, Doc};
 
-pub(crate) use msg::{Checked, Join, JoinReply, RoomMsg};
+pub(crate) use msg::{Checked, Join, JoinReply, PendingUpdate, RoomMsg};
+pub(crate) use parked::Parked;
 
 use crate::manager::{Shared, lock};
 use crate::protocol::{CLOSE_FORBIDDEN, CLOSE_TRY_AGAIN_LATER, Close};
@@ -145,6 +147,8 @@ pub(crate) struct Room {
     pub(crate) round_dones: Vec<oneshot::Sender<bool>>,
     /// The rechecks merged while a round is in flight: one next round.
     pub(crate) pending_recheck: Option<revalidate::PendingRecheck>,
+    /// The heavy updates that wait for a slot.
+    pub(crate) parked: Parked,
 }
 
 /// Runs one room to its end. Joins still queued when it ends are refused with its join close, or
@@ -182,7 +186,7 @@ pub(crate) async fn run(init: RoomInit) {
             RoomMsg::Recheck { done, .. } => {
                 let _ = done.send(true);
             }
-            RoomMsg::Update { .. }
+            RoomMsg::Update(_)
             | RoomMsg::Awareness { .. }
             | RoomMsg::Comments { .. }
             | RoomMsg::Leave { .. } => {}
@@ -305,6 +309,7 @@ impl Room {
             check_handle: None,
             round_dones: Vec::new(),
             pending_recheck: None,
+            parked: Parked::default(),
         })
     }
 
@@ -327,6 +332,7 @@ impl Room {
         loop {
             let flush_due = self.members.flush_due;
             let grace_due = self.grace_due;
+            let wait_due = self.parked.deadline();
             // Biased with the timers first: while messages keep arriving, a due flush, grace or
             // revalidation must still be served before the next message is read.
             let flow = tokio::select! {
@@ -356,11 +362,30 @@ impl Room {
                 // (its answers can be queued while the recv above was pending); a round that
                 // ended without answering (it panicked) counts as unavailable instead.
                 () = round_finished(&mut self.check_handle), if self.check_handle.is_some() => {
-                    self.on_round_ended().await;
+                    let wait = self.parked.take_wait();
+                    let ((), wait) = parked::beside(wait, self.on_round_ended()).await;
+                    self.parked.put_back(wait);
+                    Flow::Continue
+                }
+                // Above new messages, so that a waiting update is not starved by them.
+                slot = self.parked.slot(&self.shared.slots), if self.parked.wants_slot() => {
+                    let flow = self.run_parked(slot).await;
+                    self.parked.let_go_first(rx.len());
+                    flow
+                }
+                // Below the slot: an update whose slot is there is applied, however late.
+                () = wait_until(wait_due), if wait_due.is_some() => {
+                    self.expire_parked();
                     Flow::Continue
                 }
                 message = rx.recv() => match message {
-                    Some(message) => self.handle(message).await,
+                    Some(message) => {
+                        self.parked.took_message();
+                        let wait = self.parked.take_wait();
+                        let (flow, wait) = parked::beside(wait, self.handle(message)).await;
+                        self.parked.put_back(wait);
+                        flow
+                    }
                     None => Flow::End(End::idle()),
                 },
             };
@@ -376,12 +401,7 @@ impl Room {
                 self.on_join(*join).await;
                 Flow::Continue
             }
-            RoomMsg::Update {
-                conn,
-                generation,
-                update,
-                _permit,
-            } => self.on_update(conn, generation, update).await,
+            RoomMsg::Update(update) => self.on_update(update, None).await,
             RoomMsg::Awareness {
                 conn,
                 state,
@@ -426,6 +446,7 @@ impl Room {
 
     /// Closes every member with `close`, or just drops them when there is none.
     fn close_all(&mut self, close: Option<Close>) {
+        self.parked.clear();
         for member in self.members.drain() {
             if let Some(close) = close {
                 member.outbox.close_dropping_queued(close);

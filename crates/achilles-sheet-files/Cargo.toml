@@ -1,0 +1,20 @@
+[package]
+name = "achilles-sheet-files"
+description = "Office files of a Sheet, read and written only inside the office child process."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+achilles-crdt.workspace = true
+achilles-office.workspace = true
+achilles-sheet-calc.workspace = true
+achilles-sheet-codec.workspace = true
+achilles-sheets.workspace = true
+csv.workspace = true
+yrs.workspace = true
+
+[lints]
+workspace = true

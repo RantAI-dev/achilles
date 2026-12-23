@@ -1,0 +1,36 @@
+// What the rest of the Slides screen gets from the model.
+import type * as Y from 'yjs';
+import type { Page, Paragraph, ParagraphStyle, RunStyle } from '../deck';
+
+export interface SlideEntry { id: string; name: string | null; hidden: boolean; layout: string | null }
+export interface LayoutEntry { id: string; name: string | null; master: string }
+/** Where a body is. */
+export type BodyPlace = { page: string; element: string; cell?: string } | { page: string; notes: true };
+/** `pages`: the shown pages that may look different. */
+export interface DeckChange { list: boolean; pages: ReadonlySet<string>; mine: boolean }
+
+/** The two functions that turn attributes and marks into styles. The reader uses the same ones. */
+export interface TextRules {
+  paragraph(attrs: Readonly<Record<string, unknown>>): {
+    style: ParagraphStyle; list: 'none' | 'bullet' | 'number'; bullet: string; numbering: string; start: number; base: RunStyle;
+  };
+  run(attrs: Readonly<Record<string, unknown>>, marks: Readonly<Record<string, unknown>>): RunStyle;
+}
+
+/** The reading half of the model. */
+export interface DeckReading {
+  readonly size: readonly [number, number];
+  /** Live ones, in order. */
+  slides(): readonly SlideEntry[];
+  /** Live ones, by master, in order. */
+  layouts(): readonly LayoutEntry[];
+  /** A slide, layout or master; the same object until it changes. */
+  page(id: string): Page | null;
+  notes(slide: string): readonly Paragraph[];
+  /** `null` when its page, element, row or column is gone or deleted. */
+  body(place: BodyPlace): Y.XmlFragment | null;
+  textRules(place: BodyPlace): TextRules | null;
+  subscribe(run: (change: DeckChange) => void): () => void;
+  /** Final: no notice comes after it, and the reader is not to be asked again. */
+  destroy(): void;
+}

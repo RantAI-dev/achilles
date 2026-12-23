@@ -82,7 +82,7 @@ impl CrdtAssetHandler for DocsHandler {
         doc: &Doc,
         update: &WireUpdate,
         state: &mut (dyn Any + Send),
-    ) -> Result<(), HandlerViolation> {
+    ) -> Result<u64, HandlerViolation> {
         let state = state
             .downcast_mut::<DocsRoomState>()
             .ok_or(HandlerViolation::Structural)?;
@@ -105,12 +105,13 @@ impl CrdtAssetHandler for DocsHandler {
             grammar::CheckMode::Live,
         )?;
         let blocks = update_cost::check(doc, state, update, &resolution, self.cost_limit)?;
+        let cost = blocks.cost();
         state.added_roots = resolution.added_roots().to_vec();
         state.staged = Some(Staged {
             places: resolution.take_staged(),
             blocks,
         });
-        Ok(())
+        Ok(cost)
     }
 
     fn validate_changes(

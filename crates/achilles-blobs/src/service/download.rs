@@ -4,7 +4,7 @@
 use super::*;
 
 /// Options for [`BlobService::download_with_options`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DownloadOptions {
     /// Requested disposition, clamped by the detected type before signing.
     pub disposition: ContentDisposition,
@@ -15,6 +15,9 @@ pub struct DownloadOptions {
     /// Drive asset the blob is served for, recorded in the audit metadata when set: copies
     /// share one stored file, so the blob id alone cannot name what was downloaded.
     pub asset_id: Option<Uuid>,
+    /// The name to sign and answer in place of the blob's own, for a file version whose bytes
+    /// another upload stored.
+    pub filename: Option<String>,
 }
 
 impl BlobService {
@@ -36,7 +39,7 @@ impl BlobService {
     pub(super) async fn issue_download_with_options(
         &self,
         caller: &Caller,
-        row: StoredBlob,
+        mut row: StoredBlob,
         options: DownloadOptions,
     ) -> Result<BlobDownload, BlobError> {
         let actor = caller.actor()?;
@@ -106,6 +109,9 @@ impl BlobService {
         .await?;
         tx.commit().await?;
 
+        if let Some(filename) = options.filename {
+            row.filename = filename;
+        }
         let disposition = content_disposition_for(clamped, &row.filename);
         let path = self.s3_path(&storage_key);
         let url = sigv4::presign_url(

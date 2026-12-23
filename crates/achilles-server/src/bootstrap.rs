@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::{ServerError, logging};
 
 /// Usage text printed on exit code 2. The first two lines are asserted by existing tests.
-pub const USAGE: &str = "usage: achilles-server [openapi|migrate]\n       achilles-server bootstrap --org <name> --owner <email> [--json]\n       achilles-server seed-dev <path>";
+pub const USAGE: &str = "usage: achilles-server [openapi|migrate]\n       achilles-server bootstrap --org <name> --owner <email> [--json]\n       achilles-server seed-dev <path>\n       achilles-server office-worker <task> [args]";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BootstrapArgs {

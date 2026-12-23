@@ -19,6 +19,10 @@ const STACK_BYTES: usize = 256 << 20;
 pub enum CalcError {
     #[error("the calculation engine refused the workbook")]
     Engine(String),
+    /// The thread of the calculation cannot be had, as when its stack no longer fits the address
+    /// space.
+    #[error("the calculation thread cannot be started")]
+    NoThread(String),
 }
 
 /// Calculates every sheet of the workbook, on a thread of its own with a large stack.
@@ -34,8 +38,8 @@ pub enum CalcError {
 ///
 /// # Errors
 ///
-/// [`CalcError`] when the engine takes no model of this workbook, panics the second time too, or
-/// the thread cannot be had.
+/// [`CalcError::Engine`] when the engine takes no model of this workbook or panics the second time
+/// too, [`CalcError::NoThread`] when the thread cannot be had.
 pub fn evaluate(workbook: &Workbook) -> Result<Values, CalcError> {
     attempt(workbook, false)
         .or_else(|| attempt(workbook, true))
@@ -54,7 +58,7 @@ pub(crate) fn attempt(
             .spawn_scoped(scope, move || calculate(workbook, refuse_panicking));
         match spawned {
             Ok(running) => running.join().ok(),
-            Err(error) => Some(Err(CalcError::Engine(error.to_string()))),
+            Err(error) => Some(Err(CalcError::NoThread(error.to_string()))),
         }
     })
 }

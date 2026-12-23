@@ -1,6 +1,7 @@
 //! The ready loop of a joined document socket (W4-3 PR B, plan items 10, 14 and 17). It writes what
 //! the room queues, reads the member's frames into the room, and ends the socket when a close is
-//! queued, the peer goes, or the room is gone. Its last act is to leave the room.
+//! queued, the peer goes, or the room is gone. Its last act is to leave the room. Updates reach the
+//! room through the socket's queue (`queue.rs`); awareness goes to it at once.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,8 +24,10 @@ const CLOSE_BUDGET: Duration = Duration::from_secs(1);
 /// only reads is kept alive by answering these, well inside its 90 s idle timeout.
 const PING_INTERVAL: Duration = Duration::from_secs(25);
 
+use super::queue::UpdateQueue;
 use crate::budget::SocketBudget;
 use crate::config::CollabConfig;
+use crate::lanes::Turn;
 use crate::manager::RoomManager;
 use crate::outbox::{Next, Outbox};
 use crate::protocol::{
@@ -32,7 +35,7 @@ use crate::protocol::{
     CLOSE_TIMEOUT, CLOSE_TRY_AGAIN_LATER, CLOSE_UNAUTHORIZED, ClientFrame, Close,
     decode_client_frame,
 };
-use crate::room::RoomMsg;
+use crate::room::{PendingUpdate, RoomMsg};
 use crate::transport::{DocInbound, DocOutbound, DocTransport};
 
 /// What the handshake hands the ready loop.
@@ -61,13 +64,18 @@ pub(super) struct Joined {
     budget: SocketBudget,
     /// One permit per frame the room has not finished with (plan item 14).
     inflight: Arc<Semaphore>,
+    /// The updates read and not yet handed to the room.
+    queue: UpdateQueue,
     deadline: Instant,
+    /// The idle clock stands: the queue waits and keeps the socket from reading.
+    idle_held: bool,
 }
 
 impl Joined {
     pub(super) fn new(parts: Parts) -> Self {
         let now = Instant::now();
         let config = parts.config;
+        let queue = UpdateQueue::new(parts.manager.lane(parts.user_id));
         Self {
             conn: parts.conn,
             asset_id: parts.asset_id,
@@ -84,7 +92,9 @@ impl Joined {
                 now,
             ),
             inflight: Arc::new(Semaphore::new(config.inbound_frames)),
+            queue,
             deadline: now + config.idle_timeout,
+            idle_held: false,
             config,
         }
     }
@@ -125,12 +135,7 @@ impl Joined {
             ClientFrame::Hello { .. } => self.invalid(),
             ClientFrame::Update { generation, update } => {
                 if let Some(permit) = self.permit() {
-                    let _ = self.room.send(RoomMsg::Update {
-                        conn: self.conn,
-                        generation,
-                        update,
-                        _permit: permit,
-                    });
+                    self.queue.push(generation, update, permit);
                 }
             }
             ClientFrame::Awareness { json } => {
@@ -147,6 +152,30 @@ impl Joined {
                 }
             }
         }
+    }
+
+    /// Hands the front update to the room, with the turn that came for it.
+    fn hand_over(&mut self, turn: Turn) {
+        let Some(update) = self.queue.pop() else {
+            return;
+        };
+        let _ = self.room.send(RoomMsg::Update(PendingUpdate {
+            conn: self.conn,
+            generation: update.generation,
+            bytes: update.update,
+            turn,
+            deadline: update.deadline,
+            _permit: update.permit,
+        }));
+    }
+
+    /// While a waiting queue keeps the socket from reading, silence means nothing: the idle
+    /// clock stands, and starts again with the reading. The queue's deadline ends the wait.
+    fn hold_idle_clock(&mut self, held: bool) {
+        if self.idle_held && !held {
+            self.deadline = Instant::now() + self.config.idle_timeout;
+        }
+        self.idle_held = held;
     }
 
     /// A frame the protocol does not allow: the socket is closed 4400, and the user gets a strike.
@@ -189,10 +218,15 @@ fn awareness_state(json: &[u8], max_bytes: usize) -> Option<Value> {
 struct LeaveGuard {
     room: UnboundedSender<RoomMsg>,
     conn: Uuid,
+    outbox: Arc<Outbox>,
 }
 
 impl Drop for LeaveGuard {
     fn drop(&mut self) {
+        // A slot can come before the room reads the leave: the closed queue tells it that this
+        // socket is gone, so that nothing it left waiting is applied.
+        self.outbox
+            .close_dropping_queued(Close::plain(CLOSE_GOING_AWAY));
         let _ = self.room.send(RoomMsg::Leave { conn: self.conn });
     }
 }
@@ -204,6 +238,7 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
     let _leave_guard = LeaveGuard {
         room: joined.room.clone(),
         conn: joined.conn,
+        outbox: Arc::clone(&joined.outbox),
     };
     let outbox = Arc::clone(&joined.outbox);
     let room = joined.room.clone();
@@ -213,12 +248,17 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
     let mut room_closed = outbox.closed_signal();
     let mut ping = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    // One biased select, in this order: the urgent signals, reading, the idle deadline, the
-    // ping, and last the next queued message. A queue that never empties therefore cannot
-    // starve reading, pings or the idle clock, and one turn writes one message. Nothing is
-    // read once a close is queued.
+    // One biased select, in this order: the urgent signals, the queued updates, reading, the
+    // idle deadline, the ping, and last the next queued message. A queue that never empties
+    // therefore cannot starve reading, pings or the idle clock, and one turn writes one
+    // message. Nothing is read once a close is queued.
     loop {
-        let deadline = joined.deadline;
+        // Read once: a permit that returns after this wakes `wait_permit`.
+        let permits_free = inflight.available_permits() > 0;
+        let readable = permits_free && !joined.queue.is_full();
+        let waits = joined.queue.deadline();
+        joined.hold_idle_clock(waits.is_some() && !readable);
+        let (deadline, idle_held) = (joined.deadline, joined.idle_held);
         tokio::select! {
             biased;
             () = wait_true(&mut disconnect) => {
@@ -236,17 +276,25 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
                 finish_urgent(transport, &outbox, Close::plain(CLOSE_TRY_AGAIN_LATER)).await;
                 break;
             }
-            inbound = transport.recv(),
-                if inflight.available_permits() > 0 && !outbox.is_closed() => match inbound {
+            () = tokio::time::sleep_until(waits.unwrap_or(deadline)),
+                if waits.is_some() && !outbox.is_closed() =>
+            {
+                outbox.close_dropping_queued(Close::plain(CLOSE_TRY_AGAIN_LATER));
+            }
+            // Above reading. The queue keeps the wait, so its place holds however often
+            // another branch runs.
+            turn = joined.queue.turn(), if waits.is_some() && !outbox.is_closed() => {
+                joined.hand_over(turn);
+            }
+            inbound = transport.recv(), if readable && !outbox.is_closed() => match inbound {
                 Some(inbound) => joined.on_inbound(inbound),
                 None => break,
             },
             // While no permit is free the recv above is disabled, and nothing else in this
             // select wakes when one comes back: wait for a permit to free, then loop round
             // and read. The permit taken here is given straight back.
-            () = wait_permit(&inflight),
-                if inflight.available_permits() == 0 && !outbox.is_closed() => {},
-            () = tokio::time::sleep_until(deadline), if !outbox.is_closed() => {
+            () = wait_permit(&inflight), if !permits_free && !outbox.is_closed() => {},
+            () = tokio::time::sleep_until(deadline), if !idle_held && !outbox.is_closed() => {
                 outbox.close_dropping_queued(Close::coded(CLOSE_TIMEOUT))
             },
             _ = ping.tick(), if !outbox.is_closed() => {

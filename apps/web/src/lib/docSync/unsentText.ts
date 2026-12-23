@@ -4,6 +4,8 @@ import { randomUuid } from '../randomUuid';
 import type { UnsentText, UnsentTextStore } from './types';
 
 const KEY_PREFIX = 'achilles.docSync.unsent:';
+/** One for each page load, so every store of this page writes under the same name. */
+const THIS_PAGE = randomUuid();
 
 function entryKey(userId: string, assetId: string, pageId: string): string {
   return `${KEY_PREFIX}${[userId, assetId, pageId].map(encodeURIComponent).join(':')}`;
@@ -68,7 +70,23 @@ function readEntries(storage: Storage | null): { key: string; entry: UnsentText 
   return out;
 }
 
-export function createUnsentTextStore(storage: Storage | null, pageId: string = randomUuid()): UnsentTextStore {
+/** The storage of this tab, or null where the browser blocks it. */
+export function tabStorage(): Storage | null {
+  try {
+    return typeof sessionStorage !== 'undefined' ? sessionStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The entries of one person that an earlier page of the tab left, not what this page is still saving. */
+export function earlierPageText(storage: Storage | null, userId: string, pageId: string = THIS_PAGE): UnsentText[] {
+  return readEntries(storage)
+    .filter(({ key, entry }) => entry.userId === userId && key !== entryKey(userId, entry.assetId, pageId))
+    .map((stored) => stored.entry);
+}
+
+export function createUnsentTextStore(storage: Storage | null, pageId: string = THIS_PAGE): UnsentTextStore {
   function removeKey(key: string): void {
     try {
       storage?.removeItem(key);
@@ -93,9 +111,9 @@ export function createUnsentTextStore(storage: Storage | null, pageId: string = 
     },
 
     discard(entry: UnsentText): void {
-      for (const stored of readEntries(storage)) {
-        if (sameEntry(stored.entry, entry)) removeKey(stored.key);
-      }
+      // One only: an equal entry is what another page left, and still to be read.
+      const found = readEntries(storage).find((stored) => sameEntry(stored.entry, entry));
+      if (found) removeKey(found.key);
     },
 
     list(userId: string): UnsentText[] {

@@ -1,4 +1,4 @@
-// The shapes the Drive upload queue holds and answers with.
+// The shapes the Drive upload queue holds and answers with, and the changes every part of it makes.
 import type { UploadSource, UploadTarget } from '../../../api/clients/blobs';
 import type { UploadLimits } from '../../../api/uploadLimits';
 import type { FetchLike, Transport } from '../../../api/http';
@@ -85,4 +85,23 @@ export interface UploadQueueDeps {
   /** How long a refused thumbnail waits before its next try (default: Retry-After or backoff). */
   thumbnailRetryDelayMs?: (error: unknown, retriesSoFar: number) => number;
   makeThumbnail?: (source: UploadSource) => Promise<Blob | null>;
+}
+
+/** Where one item's requests go: the version routes have their own door. */
+export function doorOf(deps: UploadQueueDeps, item: InternalItem): UploadDoor {
+  return item.version?.door ?? deps;
+}
+
+/** Drops the held bytes and source once an item settles: a done or cancelled row keeps neither. */
+export function releasePayload(item: InternalItem): void {
+  item.bytes = null;
+  item.source = null;
+}
+
+export function setStatus(item: InternalItem, status: UploadStatus): void {
+  item.view.status = status;
+  // A settled item (done, failed, cancelled) keeps the step it stopped at.
+  if (status !== 'done' && status !== 'failed' && status !== 'cancelled') {
+    item.view.step = status;
+  }
 }

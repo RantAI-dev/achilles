@@ -340,7 +340,7 @@ async fn a_wholly_known_multi_value_attribute_passes_the_live_check() {
         )],
     );
     let wire = WireUpdate::decode(&resent.encode()).unwrap();
-    assert_eq!(handler.check_update(&doc, &wire, &mut state), Ok(()));
+    assert!(handler.check_update(&doc, &wire, &mut state).is_ok());
 }
 
 #[tokio::test]
@@ -373,7 +373,7 @@ async fn a_stored_multi_value_attribute_is_judged_whole_in_a_build() {
     assert!(!state.poisoned);
     let wire = WireUpdate::decode(&multi_value_heading(vec![AnySpec::Int(1)], Vec::new()).encode())
         .unwrap();
-    assert_eq!(handler.check_update(&doc, &wire, &mut state), Ok(()));
+    assert!(handler.check_update(&doc, &wire, &mut state).is_ok());
 }
 
 #[tokio::test]
@@ -397,7 +397,7 @@ async fn an_applied_update_whose_validation_was_skipped_is_found_at_the_next_che
     let doc = new_document();
     let mut state = build(&doc);
     let wire = WireUpdate::decode(&base).unwrap();
-    assert_eq!(handler.check_update(&doc, &wire, &mut state), Ok(()));
+    assert!(handler.check_update(&doc, &wire, &mut state).is_ok());
     // Applied without validating: the staged set is left over and the index is behind.
     let mut recorder = ChangeRecorder::start(&doc, handler.roots());
     recorder
@@ -420,10 +420,10 @@ async fn a_check_that_was_not_applied_does_not_poison_the_room() {
     let doc = new_document();
     let mut state = build(&doc);
     let wire = WireUpdate::decode(&base).unwrap();
-    assert_eq!(handler.check_update(&doc, &wire, &mut state), Ok(()));
+    assert!(handler.check_update(&doc, &wire, &mut state).is_ok());
     // A second check drops the first staged set; nothing was applied, so the leftover
     // staged set alone must not refuse the room.
-    assert_eq!(handler.check_update(&doc, &wire, &mut state), Ok(()));
+    assert!(handler.check_update(&doc, &wire, &mut state).is_ok());
     assert!(!state.poisoned);
 }
 
@@ -475,7 +475,7 @@ async fn empty_client_lists_are_accepted_by_check_update() {
         deletes: Vec::new(),
     };
     let wire = WireUpdate::decode(&empty.encode()).unwrap();
-    assert_eq!(handler.check_update(&doc, &wire, &mut state), Ok(()));
+    assert!(handler.check_update(&doc, &wire, &mut state).is_ok());
     // A listed client with no blocks and no delete ranges is likewise empty.
     let listed = UpdateSpec {
         clients: vec![encoder::ClientSpec {
@@ -486,7 +486,7 @@ async fn empty_client_lists_are_accepted_by_check_update() {
         deletes: vec![(42, Vec::new())],
     };
     let wire = WireUpdate::decode(&listed.encode()).unwrap();
-    assert_eq!(handler.check_update(&doc, &wire, &mut state), Ok(()));
+    assert!(handler.check_update(&doc, &wire, &mut state).is_ok());
 }
 
 /// The blob an image-with-src document references.

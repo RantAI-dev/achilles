@@ -1,5 +1,5 @@
 //! The Drive duplicate hook: copies the source's current version as version 1
-//! of the new asset, reusing its blob and thumbnail with 0 new bytes. It never checks the
+//! of the new asset, reusing its blob, thumbnail and filename with 0 new bytes. It never checks the
 //! quota, so a duplicate succeeds when the org is full.
 
 use achilles_audit::{Actor, ActorType, AuditEvent, Outcome};
@@ -20,7 +20,7 @@ use crate::storage::{apply_ref_delta, lock_org_storage};
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DriveDuplicateHook;
 
-type SourceVersionRow = (Uuid, Option<Uuid>, i64, Option<i64>);
+type SourceVersionRow = (Uuid, Option<Uuid>, i64, Option<i64>, Option<String>);
 
 fn hook_error(message: impl Into<String>) -> StorageHookError {
     StorageHookError {
@@ -76,7 +76,7 @@ impl AssetDuplicateHook<PgConnection> for DriveDuplicateHook {
                 .map_err(workspace_failure)?;
 
             let source: Option<SourceVersionRow> = sqlx::query_as(
-                "SELECT v.blob_id, v.thumbnail_blob_id, b.size, tb.size \
+                "SELECT v.blob_id, v.thumbnail_blob_id, b.size, tb.size, v.filename \
                      FROM workspace_assets a \
                      JOIN workspace_file_versions v \
                        ON v.org_id = a.org_id AND v.asset_id = a.id \
@@ -91,7 +91,8 @@ impl AssetDuplicateHook<PgConnection> for DriveDuplicateHook {
             .fetch_optional(&mut *conn)
             .await
             .map_err(hook_failure)?;
-            let Some((blob_id, thumbnail_blob_id, size_bytes, thumbnail_size)) = source else {
+            let Some((blob_id, thumbnail_blob_id, size_bytes, thumbnail_size, filename)) = source
+            else {
                 return Err(hook_error("the source file has no current version"));
             };
 
@@ -101,8 +102,8 @@ impl AssetDuplicateHook<PgConnection> for DriveDuplicateHook {
             sqlx::query(
                 "INSERT INTO workspace_file_versions \
                  (id, org_id, asset_id, version_number, blob_id, thumbnail_blob_id, \
-                  is_pinned, created_by) \
-                 VALUES ($1, $2, $3, 1, $4, $5, false, $6)",
+                  is_pinned, created_by, filename) \
+                 VALUES ($1, $2, $3, 1, $4, $5, false, $6, $7)",
             )
             .bind(version_id)
             .bind(dup.org_id)
@@ -110,6 +111,7 @@ impl AssetDuplicateHook<PgConnection> for DriveDuplicateHook {
             .bind(blob_id)
             .bind(thumbnail_blob_id)
             .bind(dup.actor.user_id)
+            .bind(filename)
             .execute(&mut *conn)
             .await
             .map_err(hook_failure)?;

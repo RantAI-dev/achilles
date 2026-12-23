@@ -1,0 +1,98 @@
+//! What one applied change must satisfy. The check before the apply refused everything a block can
+//! show; here the staged structure is committed, what was deleted is dropped, and every touched
+//! thing must still have its required keys, which only the applied document can say.
+
+use std::any::Any;
+use std::collections::BTreeSet;
+
+use achilles_crdt::{Changes, HandlerViolation, Wid};
+use uuid::Uuid;
+use yrs::branch::BranchID;
+use yrs::{Doc, IdSet, Map, MapRef, ReadTxn, Transact};
+
+use crate::room_state::SlidesRoomState;
+use crate::schema::{DECLARED, Node};
+
+/// Every error poisons the state, so a caller that does not rebuild it is refused at its next
+/// check instead of reading half-updated structure.
+pub(crate) fn validate_changes(
+    doc: &Doc,
+    changes: &Changes,
+    state: &mut (dyn Any + Send),
+) -> Result<BTreeSet<Uuid>, HandlerViolation> {
+    let state = state
+        .downcast_mut::<SlidesRoomState>()
+        .ok_or(HandlerViolation::Structural)?;
+    let result = validate(doc, changes, state);
+    if result.is_err() {
+        state.poisoned = true;
+    }
+    result
+}
+
+fn validate(
+    doc: &Doc,
+    changes: &Changes,
+    state: &mut SlidesRoomState,
+) -> Result<BTreeSet<Uuid>, HandlerViolation> {
+    let declared = |name: &String| DECLARED.iter().any(|(root, _)| *root == name);
+    if state.poisoned
+        || !changes.new_roots.is_empty()
+        || !changes.changed_roots.iter().all(declared)
+    {
+        return Err(HandlerViolation::Structural);
+    }
+    let staged = state.staged.take().ok_or(HandlerViolation::Structural)?;
+    state.index.commit(staged.places);
+
+    let added = staged.additions.structure;
+    let mut touched: BTreeSet<Wid> = added.kept.keys().copied().collect();
+    touched.extend(changes.changed.iter().filter_map(|branch| match branch {
+        BranchID::Nested(id) => Some(Wid::from_yrs_id(id)),
+        BranchID::Root(_) => None,
+    }));
+    state.structure.kept.extend(added.kept);
+    state.structure.removable.extend(added.removable);
+    state.structure.keys.extend(added.keys);
+    forget(state, &changes.deleted);
+
+    let txn = doc.transact();
+    for id in touched {
+        if let Some(node) = state.structure.kept.get(&id) {
+            complete(&txn, id, *node)?;
+        }
+    }
+    Ok(staged.additions.blobs)
+}
+
+/// Drops the paragraphs, texts and inline elements the apply deleted, by range lookup, so the
+/// cost follows what was deleted and not what is stored.
+fn forget(state: &mut SlidesRoomState, deleted: &IdSet) {
+    let mut gone: Vec<Wid> = Vec::new();
+    for (client, ranges) in deleted.iter() {
+        for range in ranges.iter().filter(|range| range.start < range.end) {
+            let ids = Wid::new(client.get(), range.start)..Wid::new(client.get(), range.end);
+            gone.extend(state.structure.removable.range(ids).map(|(id, _)| *id));
+        }
+    }
+    for id in gone {
+        state.structure.removable.remove(&id);
+    }
+}
+
+/// Whether the thing at `id` has every key it must have. A key that two people changed, or that
+/// one deleted, reads as whatever the apply made of it.
+fn complete(txn: &impl ReadTxn, id: Wid, node: Node) -> Result<(), HandlerViolation> {
+    let mut keys = node.required_keys().peekable();
+    if keys.peek().is_none() {
+        return Ok(());
+    }
+    let map = BranchID::get_nested(txn, &id.to_yrs_id())
+        .map(MapRef::from)
+        .ok_or(HandlerViolation::Structural)?;
+    if keys.all(|key| map.get(txn, key).is_some()) {
+        Ok(())
+    } else {
+        Err(HandlerViolation::Structural)
+    }
+}

@@ -130,8 +130,28 @@ Close codes:
 | 4413 | Applying the update costs more than the server spends on one document update. `ERROR` says `update_too_costly`. Nothing of it is stored. | Treat it like `4400`: stop reconnecting, move the queue to a recovery copy, reload `GET .../state` into a new document read-only, and rejoin only when the person continues editing. |
 | 4429 | Too many sockets or frames, or too many frames refused with `4400` or `4413` on this asset. | Back off, then reconnect. |
 | 1009 | A message longer than `ACHILLES_CRDT_MAX_FRAME_BYTES`, or an update past a size limit. | Treat it like `4400`: stop reconnecting, move the queue to a recovery copy, reload `GET .../state` into a new document read-only, and rejoin only when the person continues editing. |
-| 1013 | A dependency is down, or the room did not open. | Reconnect later. |
+| 1013 | A dependency is down, the room did not open, or your update waited 30 seconds to be applied ([Applying updates](#applying-updates)). | Reconnect later and send the queued updates again. |
 | 1001 | The server is shutting down. | Reconnect later. |
+
+### Applying updates
+
+The server applies the updates of one person one at a time, over all their documents, tabs and
+devices. A few updates are costly to apply, and the server applies only so many of those at once,
+over all people. Documents with waiting updates take turns. An ordinary edit never waits for that.
+Awareness never waits at all.
+
+An update that has waited 30 seconds, for your turn or for the server to be free, closes the socket
+with `1013`. While one of your updates waits, another tab or device of yours can be closed with
+`1013` as well, if one of its updates waits too. Nothing acknowledged is lost. An update without an
+`ACK` may have been stored, and sending it again is harmless: reconnect and send the queue again, in
+order.
+
+While updates of yours wait, the server may stop reading the socket, once 32 frames or 4 MiB are
+queued on it. It does not close it for that, and reads on as the queue drains.
+
+The web client stops after five closes in a row with the same first update waiting. It keeps the
+queue, tells the person, and goes on when they retry. So a long queue built up offline gets through
+as long as each update in it is acknowledged within five tries.
 
 When a permission is deleted, the server rechecks the affected document sockets within about
 a second: each server process tails the `permission.revoked` outbox rows the delete wrote and

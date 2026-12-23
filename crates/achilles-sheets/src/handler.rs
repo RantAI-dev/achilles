@@ -100,7 +100,7 @@ impl CrdtAssetHandler for SheetsHandler {
         doc: &Doc,
         update: &WireUpdate,
         state: &mut (dyn Any + Send),
-    ) -> Result<(), HandlerViolation> {
+    ) -> Result<u64, HandlerViolation> {
         let state = state
             .downcast_mut::<SheetsRoomState>()
             .ok_or(HandlerViolation::Structural)?;
@@ -121,14 +121,15 @@ impl CrdtAssetHandler for SheetsHandler {
             update,
             &resolution,
         )?;
-        let cost = update_cost::check(doc, state, update, &resolution)?;
+        let blocks = update_cost::check(doc, state, update, &resolution)?;
+        let cost = blocks.cost();
         state.staged = Some(Staged {
             places: resolution.take_staged(),
             additions,
-            index: cost,
+            index: blocks,
             blocks: BlockEstimate::of_update(update),
         });
-        Ok(())
+        Ok(cost)
     }
 
     fn validate_changes(

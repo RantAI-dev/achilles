@@ -66,6 +66,8 @@ pub struct CollabConfig {
     pub room_load_concurrency: usize,
     /// Closed sockets that wait for the client's own close at once. One more is dropped right away.
     pub max_lingering: usize,
+    /// Heavy updates applied at once, over all people and documents. At least 1.
+    pub apply_slots: usize,
 }
 
 const MIB: usize = 1024 * 1024;
@@ -101,6 +103,27 @@ impl Default for CollabConfig {
             shutdown_checkpoint_wait: Duration::from_secs(10),
             room_load_concurrency: 4,
             max_lingering: 1000,
+            apply_slots: apply_slots_for(
+                std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get),
+            ),
         }
+    }
+}
+
+/// Half the cores stay free for everything else the server does.
+fn apply_slots_for(cores: usize) -> usize {
+    (cores / 2).max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply_slots_for;
+
+    #[test]
+    fn half_the_cores_apply_heavy_updates_and_one_core_still_does() {
+        assert_eq!(apply_slots_for(1), 1);
+        assert_eq!(apply_slots_for(2), 1);
+        assert_eq!(apply_slots_for(3), 1);
+        assert_eq!(apply_slots_for(16), 8);
     }
 }

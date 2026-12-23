@@ -12,20 +12,45 @@ pub mod duplicate;
 pub mod images;
 pub mod thumbnail;
 pub mod upload_target;
+pub mod versions;
 
 pub use duplicate::DriveDuplicateHook;
 pub use thumbnail::ThumbnailPrep;
 
 use achilles_blobs::BlobError;
 use achilles_core::workspace_hooks::StorageHookError;
+use sqlx::PgConnection;
+use uuid::Uuid;
 
+use crate::WorkspaceService;
 use crate::error::WorkspaceError;
 use crate::hooks::AssetCreateRefusal;
+use crate::storage::{OrgStorage, used_bytes};
 
 /// The storage-limit refusal: `409 workspace_storage_limit_reached`, and the one error
 /// `retry_after_prune` may cure by pruning expired reservations.
 pub(crate) fn storage_limit_reached() -> WorkspaceError {
     WorkspaceError::CreateRefused(AssetCreateRefusal::StorageLimitReached)
+}
+
+impl WorkspaceService {
+    /// Refuses bytes that start to count now and do not fit the org quota. The caller holds the
+    /// org storage row, whose counters are `storage`.
+    pub(crate) async fn require_room(
+        &self,
+        conn: &mut PgConnection,
+        org_id: Uuid,
+        storage: &OrgStorage,
+        size_bytes: i64,
+    ) -> Result<(), WorkspaceError> {
+        let used = used_bytes(conn, org_id, storage, self.hooks.quota_contributors()).await?;
+        let limit = self.hooks.storage_quota_bytes().unwrap_or(u64::MAX);
+        if within_limit(used, size_bytes, limit) {
+            Ok(())
+        } else {
+            Err(storage_limit_reached())
+        }
+    }
 }
 
 /// Maps a blob failure onto the workspace error the caller answers with. Internal causes stay
