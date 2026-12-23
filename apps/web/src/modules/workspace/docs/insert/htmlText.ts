@@ -4,9 +4,13 @@ import type { Mark, Node, Schema } from '@tiptap/pm/model';
 import { isAllowedUrl } from '../editor/attributeRules';
 import { DOC_LIMITS, utf8Length } from './limits';
 
-/** Elements whose content is never text of the page. */
+/**
+ * Elements whose content the page does not show. What stands inside `object`, `video`, `audio`,
+ * `iframe` or `canvas` is for a browser that cannot show them, so it is not seen in the source and
+ * stays out; `desc`, `defs` and `metadata` are the parts of a drawing that are not drawn.
+ */
 const NEVER = new Set(
-  'script style template noscript iframe frame frameset object embed applet svg math head meta link title base select textarea audio video canvas map'.split(' '),
+  'script style template noscript iframe frame frameset object embed applet math head meta link title base select audio video canvas map desc defs metadata'.split(' '),
 );
 
 export function styleOf(element: Element): Map<string, string> {
