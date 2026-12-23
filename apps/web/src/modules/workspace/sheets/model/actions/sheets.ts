@@ -1,7 +1,7 @@
 // The tabs: adding, duplicating, renaming, deleting, moving, colouring and hiding sheets.
 import * as Y from 'yjs';
 import { newId } from '../ids';
-import { BATCH_IDS, MAX_SHEET_NAME_UTF16, TRANSACTION_ITEMS } from '../limits';
+import { BATCH_IDS, MAX_FORMULA_UTF16, MAX_NAME_KEY_BYTES, MAX_SHEET_NAME_UTF16, TRANSACTION_ITEMS } from '../limits';
 import type { Step, Write } from '../plan';
 import { type Adds, full } from '../room';
 import { copiedFormula } from '../shiftTokens';
@@ -206,15 +206,22 @@ export function duplicateSheet(context: Context, sourceId: string, name: string)
       const source = context.book.sheet(sourceId);
       const content = source && copyOf(context, source, id, name);
       if (!content) return refused('sheet');
-      // The new ids are longer than the old ones may have been, so a formula can outgrow its limit.
+      // The new ids may be longer than the old ones, so a formula or a key can outgrow its limit.
       for (const [, value] of content.entries.cells ?? []) {
         const reason = cellRefusal(value as StoredCell);
         if (reason) return refused(reason);
+      }
+      for (const [key, formula] of content.names) {
+        if (formula.length > MAX_FORMULA_UTF16) return refused('formulaLength');
+        if (new TextEncoder().encode(key).length > MAX_NAME_KEY_BYTES) return refused('names');
       }
       return roomFor(context, content) ?? { steps: makeSheet(context, id, content, sourceId), sheet: id };
     },
   };
 }
+
+/** How often an id stands in `order`: each place is a delete when it is taken out. */
+const places = (order: Y.Array<string>, id: string): number => order.toArray().filter((held) => held === id).length;
 
 /** Takes every place of an id out of `order`. */
 function unlist(order: Y.Array<string>, id: string): void {
@@ -253,7 +260,8 @@ export function deleteSheet(context: Context, sheetId: string): Prepared {
       if (!sheet) return refused('sheet');
       const shown = visible(context);
       if (shown.length === 1 && shown[0] === sheetId) return refused('lastVisibleSheet');
-      const steps: Step[] = [work(() => unlist(context.book.roots.order, sheetId))];
+      const { order } = context.book.roots;
+      const steps: Step[] = [work(() => unlist(order, sheetId), places(order, sheetId))];
       for (const list of ENTRY_LISTS) {
         const writes: Write[] = [...sheet[list].values.keys()].map((key) => [key, null]);
         steps.push({ kind: 'entries', sheet: sheetId, list, writes });
@@ -318,7 +326,7 @@ export function moveSheet(context: Context, sheetId: string, to: number): Prepar
           unlist(list, sheetId);
           const found = list.toArray().indexOf(at);
           list.insert(found < 0 ? list.length : found + (later ? 1 : 0), [sheetId]);
-        }, 2),
+        }, places(book.roots.order, sheetId) + 1),
       ],
     };
   });
