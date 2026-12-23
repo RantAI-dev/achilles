@@ -31,6 +31,8 @@ export interface PasteContext {
   stands: ((tableRow: number, tableCol: number) => CellPosition) | null;
   /** The places of the table that an array formula of the paste fills, by `row:col`. */
   covered: ReadonlySet<string>;
+  /** The formulas of our own copy that had no value yet; missing for a clipboard that does not say. */
+  unknown?: ReadonlySet<string>;
 }
 
 export interface Content {
@@ -39,6 +41,8 @@ export interface Content {
   /** A format that typed text brought. */
   numFmt?: string;
   dropped?: Dropped;
+  /** The cell is left as it is, because the value to paste was never known. */
+  unknown?: boolean;
 }
 
 /** Asked before each write, so that one bad cell does not cost the paste. */
@@ -110,7 +114,10 @@ function ownContent(context: PasteContext, cell: ClipCell, tableRow: number, tab
     if (context.covered.has(`${tableRow}:${tableCol}`)) return { value: null };
   }
   if (cell.value !== undefined) return checked(literal(cell.value));
-  return formula ? { value: null, dropped: 'formulas' } : { value: null };
+  if (!formula) return { value: null };
+  if (!context.unknown) return { value: null, dropped: 'formulas' };
+  // A result that is an empty text is a value like any other.
+  return context.unknown.has(`${tableRow}:${tableCol}`) ? { value: undefined, unknown: true } : { value: null };
 }
 
 /** A text without a value of its own: what a person who typed it would have meant. */

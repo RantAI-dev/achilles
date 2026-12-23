@@ -8,17 +8,19 @@ import { canonical } from '../model/styles';
 import type { ActionReturn, Area, SheetActions, SheetView, StoredCell } from '../model/types';
 import type { Controller } from '../screen/controller';
 import { STILL_WRITING } from '../screen/refusalText';
+import type { Extra } from './clipData';
 import { inTurn } from './inTurn';
 import { areasNow, boundsNow, idsOf, type AreaIds } from './lines';
 import { arraySize, contentFor, type Origin, type PasteContext } from './pastedCell';
 import { blocks, exactly, taken, type Styled } from './pasteStyles';
-import { NO_ROOM, notPasted } from './words';
+import { NO_ROOM, NO_VALUE_YET, notPasted } from './words';
 
 export interface Incoming {
   table: ClipTable;
   origin: Origin;
   values: boolean;
   stands: PasteContext['stands'];
+  extra?: Extra;
 }
 
 /** For a paste that does not go where the selection is now, as part of a step that has begun. */
@@ -95,7 +97,7 @@ const underMerge = (merges: readonly Area[], row: number, col: number): boolean 
 };
 
 /** `also` is said after the paste, with what could not be taken over. */
-export function pasteTable(c: Controller, { table, origin, values, stands }: Incoming, also?: string, into?: Into): void {
+export function pasteTable(c: Controller, { table, origin, values, stands, extra }: Incoming, also?: string, into?: Into): void {
   if (c.progress) return c.say(STILL_WRITING, 'cell');
   const { model } = c.workbook!;
   const view = into?.view ?? c.view();
@@ -122,7 +124,9 @@ export function pasteTable(c: Controller, { table, origin, values, stands }: Inc
     source: table.source,
     stands,
     covered: values ? new Set() : arrayCovered({ model }, table, stands),
+    unknown: extra && new Set(extra.unknown),
   };
+  let leftUnknown = false;
   const step = into?.step ?? model.oneStep();
   const local = (a: Area): Area => ({ top: a.top - area.top, left: a.left - area.left, bottom: a.bottom - area.top, right: a.right - area.left });
 
@@ -142,6 +146,7 @@ export function pasteTable(c: Controller, { table, origin, values, stands }: Inc
       if (row === null || col === null || (values && underMerge(view.merges, row, col))) continue;
       const content = contentFor(context, pasted.cell, pasted.tableRow, pasted.tableCol, { sheet, row, col });
       if (content.dropped) dropped.add(content.dropped);
+      if (content.unknown) leftUnknown = true;
       if (content.value !== undefined) cells.push([row, col, content.value]);
       if (rich) {
         const style = taken(pasted.cell?.style);
@@ -180,6 +185,7 @@ export function pasteTable(c: Controller, { table, origin, values, stands }: Inc
       show(c, sheet, ids);
       if (also) c.notify(also);
       if (dropped.size) c.notify(notPasted(dropped));
+      if (leftUnknown) c.notify(NO_VALUE_YET);
     },
   );
 }

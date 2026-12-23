@@ -14,6 +14,8 @@ const MAX_PLACES = MAX_INPUT / 9;
 export interface Copied {
   table: ClipTable;
   ids: AreaIds;
+  /** The formulas, by `row:col` of the table, that have no value yet. */
+  unknown: string[];
 }
 
 /** Whole rows and columns end where the sheet stops being used. */
@@ -64,10 +66,14 @@ export function copyTable(c: Controller, cut: boolean): Copied | null {
   const cols = area.right - area.left + 1;
   if (rows * cols > MAX_PLACES) return null;
   const cells = new Map<string, ClipCell>();
+  const unknown: string[] = [];
   for (let row = 0; row < rows; row += 1) {
     for (let col = 0; col < cols; col += 1) {
       const cell = cellAt(c, view, area.top + row, area.left + col);
-      if (cell) cells.set(`${row + 1}:${col + 1}`, cell);
+      if (!cell) continue;
+      cells.set(`${row + 1}:${col + 1}`, cell);
+      // An empty text as a result has a value here; the shared format leaves it out, so it is told apart now.
+      if (cell.stored !== undefined && isFormula(cell.stored) && cell.value === undefined) unknown.push(`${row + 1}:${col + 1}`);
     }
     if (cells.size > MAX_CELLS) return null;
   }
@@ -82,5 +88,5 @@ export function copyTable(c: Controller, cut: boolean): Copied | null {
     colSizes: Array.from({ length: cols }, (_, i) => view.colSize(area.left + i)),
     source: { document: c.session.assetId, sheet: view.id, area, cut, copyId: randomUuid() },
   };
-  return { table, ids: idsOf(view, area) };
+  return { table, ids: idsOf(view, area), unknown };
 }
