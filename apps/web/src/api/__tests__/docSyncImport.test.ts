@@ -73,6 +73,17 @@ describe('what loads at start', () => {
   test('the demo room is something the walk would catch', () => {
     expect(walk('demo/docRoom.ts').heavy).not.toEqual([]);
   });
+
+  // A room loads the rules of its own kind of document, when it opens.
+  test('the demo room holds the rules of no kind from the start', () => {
+    const { files } = walk('demo/docRoom.ts');
+    expect(files).not.toContain('demo/docRules.ts');
+    expect(files).not.toContain('demo/sheetRules.ts');
+  });
+
+  test('the table of kinds loads no yjs', () => {
+    expect(walk('demo/docKinds.ts').heavy).toEqual([]);
+  });
 });
 
 // Plan 31: the shell may read unsent text, so its store stays free of yjs.
