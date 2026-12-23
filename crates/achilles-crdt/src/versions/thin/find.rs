@@ -13,7 +13,9 @@ use crate::versions::retention::{Retention, SupersededVersion, expired_versions}
 const PAGE_DOCUMENTS: i64 = 50;
 
 /// The oldest candidates read per document. A cut list only keeps more: the rule takes its last one
-/// for the newest of its day or week, and a later pass goes on from there.
+/// for the newest of its day or week, and a later pass goes on from there. The setting is at most
+/// 3,650 days, so fewer than 5,000 days and weeks keep a version, and a full list always has one to
+/// delete. Without that bound the oldest 5,000 could all stay and no pass would get past them.
 const CANDIDATES_PER_DOCUMENT: i64 = 5_000;
 
 /// The next documents after `($1, $2)`, each with its oldest candidates older than the time its
