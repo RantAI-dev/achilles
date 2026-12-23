@@ -12,6 +12,8 @@ export type Step =
   | { kind: 'entries'; sheet: string; list: EntryKind; writes: Write[] }
   /** Ids appended to a list of deleted ids. */
   | { kind: 'ids'; sheet: string; list: 'deletedRows' | 'deletedCols'; ids: readonly string[] }
+  /** What follows goes into another transaction. */
+  | { kind: 'break' }
   /** One piece of a transaction: `items` new blocks and deleted items, `bytes` of new or old content. */
   | { kind: 'work'; tracked: boolean; items: number; bytes: number; run(): void };
 
@@ -166,6 +168,7 @@ function commit(doc: Y.Doc, pending: Pending, origins: Origins, around: () => vo
 /** About how many items the steps insert and delete, to tell a large action from a small one. */
 export function sizeOf(steps: readonly Step[]): number {
   return steps.reduce((sum, step) => {
+    if (step.kind === 'break') return sum;
     if (step.kind === 'work') return sum + step.items;
     return sum + (step.kind === 'ids' ? step.ids.length : step.writes.length);
   }, 0);
@@ -193,6 +196,12 @@ export function* transactions(
     yield done;
   };
   for (const step of steps) {
+    if (step.kind === 'break') {
+      yield* flush();
+      continue;
+    }
+    // Structure goes first, so that an entry step finds the sheet it is made for.
+    if (!pending.tracked && step.kind !== 'work') yield* flush();
     if (step.kind === 'work') {
       if (!pending.fits(step.tracked, step.items, step.bytes, 0)) yield* flush();
       pending.add(step.tracked, step.items, step.bytes, 0);
