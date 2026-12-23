@@ -73,8 +73,8 @@ describe('a change past a limit is refused whole', () => {
   });
 
   test('breaks, slide numbers and texts that lost their letters count too', () => {
-    const more = [{ content: ['ab'] }, { content: ['a', { el: 'hardBreak' }, { el: 'slideNumber' }] }];
-    const { editor, doc, refused, body } = refusing(deckOf([{ content: ['x'.repeat(MAX_UNITS - 6)] }, ...more]));
+    const more = [{ content: ['ab'] }, { content: ['a', { el: 'hardBreak' }, { el: 'slideNumber' }] }, { content: ['c'] }];
+    const { editor, doc, refused, body } = refusing(deckOf([{ content: ['x'.repeat(MAX_UNITS - 7)] }, ...more]));
     fromOther(doc, (other) => (bodyIn(other).get(2) as Y.XmlElement).insert(3, [new Y.XmlText()]));
     expect(storedUnits(body)).toBe(MAX_UNITS);
     select(editor, 1, 0, 2);
@@ -84,6 +84,10 @@ describe('a change past a limit is refused whole', () => {
     type(editor, 'y');
     type(editor, 'z');
     expect([refused, storedUnits(body)]).toEqual([['length'], MAX_UNITS]);
+    // Letters that move leave a text without one behind.
+    const { tr, doc: { content: { size } } } = editor.state;
+    editor.view.dispatch(tr.delete(size - 2, size - 1).insertText('c', 1));
+    expect([refused.length, storedUnits(body)]).toEqual([2, MAX_UNITS]);
   });
 
   test('the bytes of one change', () => {
