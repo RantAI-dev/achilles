@@ -113,4 +113,22 @@ describe('formulas of a shared sheet', () => {
     await shows(elena, 3, '#REF!', '=#REF!+A2');
     await shows(alex, 1, '#REF!', '=Plan!A3*2');
   }, 60000);
+
+  it('are finished on Enter when a text or a bracket is open', async () => {
+    const view = server()(ALEX_ID);
+    await saved(view);
+    await addSheet(view);
+    write(view, 1, '2');
+    write(view, 2, '=SUM(A1:A1');
+    await shows(view, 2, '2', '=SUM(A1:A1)');
+    write(view, 3, '=IF(A1>0,"yes');
+    await shows(view, 3, 'yes', '=IF(A1>0,"yes")');
+
+    // Nothing to close: it is kept as typed, and the engine says that it cannot work it out.
+    write(view, 4, '=1+');
+    // Which error it is, the engine says.
+    await waitFor(() => expect(cellOf(view, 4, 1)).toStartWith('#'), { timeout: 8000 });
+    select(view, 4);
+    expect(barOf(view).value).toBe('=1+');
+  }, 45000);
 });

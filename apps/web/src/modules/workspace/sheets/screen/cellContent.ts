@@ -4,6 +4,7 @@ import { parseInput, toStoredText } from '../calc/parseInput';
 import { isPlain } from '../calc/provisional';
 import { scanFormula } from '../model/tokens';
 import type { SheetModel, SheetView, StoredCell } from '../model/types';
+import { closeFormula } from './closeFormula';
 import type { SheetText } from './types';
 
 export const FORMULAS_UNAVAILABLE = 'Formulas cannot be edited now';
@@ -56,7 +57,7 @@ export function writeFor(
     return { kind: 'write', value, numFmt: parsed.numFmt };
   }
   if (text.getSnapshot() !== 'ready') return { kind: 'problem', problem: FORMULAS_UNAVAILABLE };
-  const stable = text.toStable(parsed.text, view.id);
+  const stable = text.toStable(closeFormula(parsed.text), view.id);
   if ('error' in stable) return { kind: 'problem', problem: PROBLEMS[stable.error] };
   const before = view.cellAt(row, col);
   // An array formula keeps its area.
