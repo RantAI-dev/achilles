@@ -55,6 +55,11 @@ describe('readTsv', () => {
     expect([...read.cells.keys()]).toEqual(['1:1', '2:1', '2:2']);
   });
 
+  it('reads many quotes that close nothing in one pass', () => {
+    const read = readTsv(`"\t${'""\t'.repeat(200_000)}`);
+    expect(read.cells.get('1:1')?.text).toBe('"');
+  });
+
   it('stops at the limits and says so', () => {
     const rows = readTsv('a\n'.repeat(MAX_ROWS + 5));
     expect(rows.rows).toBe(MAX_ROWS);

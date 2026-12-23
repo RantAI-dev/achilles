@@ -1,6 +1,6 @@
 import { cutText } from './cellText';
-import { readStyleSheet, readDeclarations, type StyleSheet } from './css';
-import { readCell, type CellContext } from './htmlCell';
+import { readDeclarations, readStyleSheet, type Declarations, type StyleSheet } from './css';
+import { readCell, rowDeclarations, type CellContext } from './htmlCell';
 import { isHidden } from './htmlText';
 import { createGrid, placeTable, type TableSource } from './htmlGrid';
 import { MAX_INPUT, MAX_SIZE_PX } from './limits';
@@ -47,7 +47,7 @@ function widths(table: Element, cols: number): (number | undefined)[] | undefine
     const css = WIDTH.exec(style ? readDeclarations(style).get('width') ?? '' : '');
     const pixels = css ? Number(css[1]) * (css[2] === 'pt' ? 4 / 3 : 1) : Number(column.getAttribute('width') || NaN);
     const size = pixels > 0 && pixels <= MAX_SIZE_PX ? Math.round(pixels) : undefined;
-    const span = Math.min(Number(column.getAttribute('span')) || 1, cols - sizes.length);
+    const span = Math.min(Number.parseInt(column.getAttribute('span') ?? '', 10) || 1, cols - sizes.length);
     for (let i = 0; i < span; i += 1) sizes.push(size);
   }
   return sizes.some((size) => size !== undefined) ? sizes : undefined;
@@ -60,12 +60,16 @@ const spanOf = (cell: Element, name: string) => {
 
 function sourceOf(table: Element, context: CellContext): TableSource<Element> {
   const rows = find(table, (tag) => tag === 'TR');
+  let styled: { row: number; declarations: Declarations } | undefined;
   return {
     rows: rows.length,
     group: (row) => rows[row].parentNode,
     cells: (row) => childrenOf(rows[row], 'TD', 'TH'),
     span: (cell) => ({ across: spanOf(cell, 'colspan'), down: spanOf(cell, 'rowspan') }),
-    read: (cell, _index, row) => readCell(cell, rows[row], context),
+    read: (cell, _index, row) => {
+      if (styled?.row !== row) styled = { row, declarations: rowDeclarations(rows[row], context.sheet) };
+      return readCell(cell, styled.declarations, context);
+    },
   };
 }
 

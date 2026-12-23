@@ -1,3 +1,4 @@
+import { cutText } from './cellText';
 import { readDeclarations, type Declarations, type StyleSheet } from './css';
 import { cellText, spaceOf } from './htmlText';
 import { MAX_FORMULA, MAX_TEXT } from './limits';
@@ -69,12 +70,18 @@ function wrapper(element: Element): Element | null {
   return only;
 }
 
-/** The style of the cell: what CSS gives it, and what an element around its whole content adds. */
-function declarationsOf(td: Element, row: Element, sheet: StyleSheet): Declarations {
+/** What a row gives each of its cells. Read once per row: its attributes can be as long as the input. */
+export function rowDeclarations(row: Element, sheet: StyleSheet): Declarations {
   const into: Declarations = new Map();
-  if (td.tagName.toUpperCase() === 'TH') into.set('font-weight', 'bold');
   attributes(row, into);
   rules(row, sheet, into);
+  return into;
+}
+
+/** The style of the cell: what CSS gives it, and what an element around its whole content adds. */
+function declarationsOf(td: Element, row: Declarations, sheet: StyleSheet): Declarations {
+  const into: Declarations = new Map(row);
+  if (td.tagName.toUpperCase() === 'TH' && !into.has('font-weight')) into.set('font-weight', 'bold');
   attributes(td, into);
   for (const [property, value] of sheet.cell) into.set(property, value);
   rules(td, sheet, into);
@@ -140,7 +147,7 @@ function formatOf(td: Element): string | undefined {
 }
 
 /** What a `<td>` holds, or `null` for a cell with nothing in it. */
-export function readCell(td: Element, row: Element, { sheet, excel, dropped }: CellContext): ClipCell | null {
+export function readCell(td: Element, row: Declarations, { sheet, excel, dropped }: CellContext): ClipCell | null {
   const declarations = declarationsOf(td, row, sheet);
   const format = formatOf(td);
   // As a CSS string, so that it takes the same path and limits as the other formats.
@@ -149,7 +156,10 @@ export function readCell(td: Element, row: Element, { sheet, excel, dropped }: C
   const text = cellText(td, spaceOf(declarations.get('white-space'), 'collapse'), dropped);
   const cell: ClipCell = { text };
   const value = valueOf(td, text);
-  if (value !== undefined) cell.value = value;
+  if (typeof value === 'string' && value.length > MAX_TEXT) {
+    dropped.add('text');
+    cell.value = cutText(value, MAX_TEXT);
+  } else if (value !== undefined) cell.value = value;
   const formula = td.getAttribute('data-sheets-formula');
   if (formula?.startsWith('=') && formula.length <= MAX_FORMULA) cell.r1c1 = formula;
   else if (formula || td.hasAttribute('x:fmla')) dropped.add('formulas');
