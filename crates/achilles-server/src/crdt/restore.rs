@@ -27,7 +27,9 @@ use uuid::Uuid;
 use crate::auth::Session;
 use crate::crdt::CrdtState;
 use crate::crdt::handlers::{RETRY_AFTER_SECONDS, parse_asset_id, try_merge_permit};
-use crate::crdt::versions::{DocumentVersion, failure, field_error, require_editor, write_parts};
+use crate::crdt::versions::{
+    DocumentVersion, failure, field_error, require_editor, scope_and_guard,
+};
 use crate::middleware::ErrorEnvelope;
 use crate::workspace::{parse_uuid, read_json_exact};
 
@@ -209,7 +211,7 @@ pub(crate) async fn restore_document_version(
         require_editor(&state, &session, asset_id).await?;
         let request: RestoreVersionRequest = read_json_exact(&headers, body).await?;
         let expected_generation = valid_generation(&request.expected_generation)?;
-        let (scope, guard) = write_parts(&state, &session, request_id, asset_id);
+        let (scope, guard) = scope_and_guard(&state, &session, request_id, asset_id);
         let restore = Restore {
             store: Arc::clone(&state.store),
             manager: Arc::clone(&state.manager),

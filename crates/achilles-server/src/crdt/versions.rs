@@ -1,6 +1,7 @@
 //! The version history routes (`/v1/crdt/{assetId}/versions`): list, name the live state and name a
-//! kept version. Restoring one is in `restore`. Only an editor may use them, the list included; every
-//! write is judged again on its own transaction by [`Guard`].
+//! kept version. Restoring one is in `restore` and reading its content in `version_state`. Only an
+//! editor may use them, the list included; every write and every content read is judged again on its
+//! own transaction by [`Guard`].
 
 use achilles_collab::transport::BoxFuture;
 use achilles_core::error::{ApiError, FieldError};
@@ -172,7 +173,7 @@ pub(super) async fn require_editor(
     Ok(())
 }
 
-/// Judges and audits one write on the store's transaction.
+/// Judges one call on the store's transaction, and audits it when it writes.
 pub(super) struct Guard {
     workspace: WorkspaceService,
     caller: WorkspaceCaller,
@@ -232,7 +233,7 @@ impl VersionGuard for Guard {
     }
 }
 
-pub(super) fn write_parts(
+pub(super) fn scope_and_guard(
     state: &CrdtState,
     session: &Session,
     request_id: Option<Extension<RequestId>>,
@@ -357,7 +358,7 @@ pub(crate) async fn name_live_document_version(
         let request: NameVersionRequest = read_json_exact(&headers, body).await?;
         let name = valid_name(&request.name)?;
         let permit = try_merge_permit(&state.merge_permits)?;
-        let (scope, guard) = write_parts(&state, &session, request_id, asset_id);
+        let (scope, guard) = scope_and_guard(&state, &session, request_id, asset_id);
         let store = state.store.clone();
         // A task of its own, so a dropped request keeps its merge slot until the merge ends.
         let task = tokio::spawn(
@@ -412,7 +413,7 @@ pub(crate) async fn name_document_version(
         require_editor(&state, &session, asset_id).await?;
         let request: NameVersionRequest = read_json_exact(&headers, body).await?;
         let name = valid_name(&request.name)?;
-        let (scope, guard) = write_parts(&state, &session, request_id, asset_id);
+        let (scope, guard) = scope_and_guard(&state, &session, request_id, asset_id);
         state
             .store
             .name_version(&scope, version_id, &name, &guard)
