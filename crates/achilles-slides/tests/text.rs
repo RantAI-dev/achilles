@@ -1,3 +1,10 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
 //! A text body: paragraphs, their attributes, and in them text, marks and two inline elements.
 
 mod support;
@@ -7,11 +14,13 @@ use support::encoder::{BlockSpec, ContentSpec, RawBlock, UpdateSpec};
 use support::{CLIENT, Roots, any, base, body_at, id_of, map_at, paragraph, run_of};
 use yrs::types::Attrs;
 use yrs::{
-    Map, Text, Transact, TransactionMut, Xml, XmlElementPrelim, XmlElementRef, XmlFragment,
+    Text, Transact, TransactionMut, Xml, XmlElementPrelim, XmlElementRef, XmlFragment,
     XmlFragmentRef, XmlTextPrelim,
 };
 
 type Change = fn(&mut TransactionMut<'_>, &Roots);
+/// One text body of the stored deck.
+type Body = fn(&TransactionMut<'_>, &Roots) -> XmlFragmentRef;
 
 fn first_of(txn: &TransactionMut<'_>, roots: &Roots) -> XmlElementRef {
     paragraph(txn, &roots.body(txn, "e1"), 0)
@@ -20,7 +29,7 @@ fn first_of(txn: &TransactionMut<'_>, roots: &Roots) -> XmlElementRef {
 #[test]
 fn a_body_holds_paragraphs_only() {
     let base = base();
-    let bodies: [(&str, fn(&TransactionMut<'_>, &Roots) -> XmlFragmentRef); 3] = [
+    let bodies: [(&str, Body); 3] = [
         ("a text", |txn, roots| roots.body(txn, "e1")),
         ("the notes", |txn, roots| {
             body_at(txn, &roots.page(txn, "s1"), "notes")
