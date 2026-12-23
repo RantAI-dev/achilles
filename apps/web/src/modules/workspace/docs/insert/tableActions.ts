@@ -39,6 +39,7 @@ import { toast } from 'sonner';
 import { insertBlock } from './blockPlace';
 import { ownUndoStep } from './imageUploads';
 import { DOC_LIMITS, limitProblem } from './limits';
+import { onEvenTable } from './wholeTable';
 
 export interface TableAction {
   label: string;
@@ -87,29 +88,38 @@ const align =
     return true;
   };
 
+/** An alignment needs the grid only to find the cells of a selection of them. */
+const aligned = (value: string): Command => {
+  const [alone, onGrid] = [align(value), onEvenTable(align(value))];
+  return (state, dispatch, view) =>
+    (state.selection instanceof CellSelection ? onGrid : alone)(state, dispatch, view);
+};
+
+export const addRowBelow = onEvenTable(addRowAfter);
+
 export const TABLE_ACTIONS: readonly TableAction[] = [
-  { label: 'Insert row above', icon: ArrowUpToLine, command: addRowBefore, limit: rowLimit },
-  { label: 'Insert row below', icon: ArrowDownToLine, command: addRowAfter, limit: rowLimit },
-  { label: 'Insert column left', icon: ArrowLeftToLine, command: addColumnBefore, limit: columnLimit },
-  { label: 'Insert column right', icon: ArrowRightToLine, command: addColumnAfter, limit: columnLimit },
-  { label: 'Delete row', icon: Rows2, command: deleteRow },
-  { label: 'Delete column', icon: Columns2, command: deleteColumn },
+  { label: 'Insert row above', icon: ArrowUpToLine, command: onEvenTable(addRowBefore), limit: rowLimit },
+  { label: 'Insert row below', icon: ArrowDownToLine, command: addRowBelow, limit: rowLimit },
+  { label: 'Insert column left', icon: ArrowLeftToLine, command: onEvenTable(addColumnBefore), limit: columnLimit },
+  { label: 'Insert column right', icon: ArrowRightToLine, command: onEvenTable(addColumnAfter), limit: columnLimit },
+  { label: 'Delete row', icon: Rows2, command: onEvenTable(deleteRow) },
+  { label: 'Delete column', icon: Columns2, command: onEvenTable(deleteColumn) },
   { label: 'Delete table', icon: Trash2, command: deleteTable },
   {
     label: 'Header row',
     icon: PanelTop,
     // The first row, wherever the caret is; `toggleHeaderRow` would take the caret's.
-    command: toggleHeader('row'),
+    command: onEvenTable(toggleHeader('row')),
     checked: (state) => {
       const rect = selectedRect(state);
       return rowIsHeader(rect.map, rect.table, 0);
     },
   },
-  { label: 'Merge cells', icon: TableCellsMerge, command: mergeCells },
-  { label: 'Split cell', icon: TableCellsSplit, command: splitCell },
-  { label: 'Align left', icon: AlignLeft, command: align('left') },
-  { label: 'Align center', icon: AlignCenter, command: align('center') },
-  { label: 'Align right', icon: AlignRight, command: align('right') },
+  { label: 'Merge cells', icon: TableCellsMerge, command: onEvenTable(mergeCells) },
+  { label: 'Split cell', icon: TableCellsSplit, command: onEvenTable(splitCell) },
+  { label: 'Align left', icon: AlignLeft, command: aligned('left') },
+  { label: 'Align center', icon: AlignCenter, command: aligned('center') },
+  { label: 'Align right', icon: AlignRight, command: aligned('right') },
 ];
 
 /** Runs `command` unless the result would pass a limit; then it says why and changes nothing. */
