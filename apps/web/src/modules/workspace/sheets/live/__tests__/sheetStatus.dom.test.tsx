@@ -27,7 +27,8 @@ afterEach(() => {
   resetDemo();
 });
 
-const button = (name: string) => screen.queryByRole('button', { name });
+// hidden: an open dialog takes the screen behind it out of the accessibility tree.
+const button = (name: string) => screen.queryByRole('button', { name, hidden: true });
 /** Words of a text document that a notice about a sheet may not use. */
 const OF_TEXT = /\btext\b|\bblock\b|deletion/i;
 
@@ -173,5 +174,52 @@ describe('the sync client of a sheet', () => {
     await waitFor(() => expect(doc.loads()).toBe(2));
     await settle(doc, 180);
     expect(status()).toBe('Saved');
+  }, 20000);
+});
+
+const person = (connId: string, userId: string, displayName: string, state: Record<string, unknown> | null = {}) => ({
+  connId,
+  userId,
+  displayName,
+  role: 'editor' as const,
+  state,
+});
+const here = () => screen.queryByRole('list', { name: 'Also here' });
+const names = () => (here() ? within(here()!).getAllByRole('listitem').map((item) => item.textContent) : []);
+
+describe('who is here', () => {
+  async function withPeople(...others: ReturnType<typeof person>[]) {
+    const doc = await opened();
+    for (const other of others) act(() => doc.h.room.awareness(other));
+    await settle(doc);
+    return doc;
+  }
+
+  it('shows nobody when this person is alone, also with a second window of their own', async () => {
+    await withPeople(person('c2', ALEX_ID, 'Alex'));
+    expect(here() === null).toBe(true);
+  }, 20000);
+
+  it('shows each person once, with a name, and takes away who left', async () => {
+    const doc = await withPeople(person('c2', 'u-kim', 'Kim Lee'), person('c3', 'u-kim', 'Kim Lee'), person('c4', 'u-ola', 'Ola'));
+    expect(names()).toEqual(['KLKim Lee', 'OOla']);
+    act(() => doc.h.room.awareness(person('c2', 'u-kim', 'Kim Lee', null)));
+    act(() => doc.h.room.awareness(person('c4', 'u-ola', 'Ola', null)));
+    await settle(doc);
+    expect(names()).toEqual(['KLKim Lee']);
+  }, 20000);
+
+  it('shows five and counts the rest', async () => {
+    await withPeople(...Array.from({ length: 8 }, (_, i) => person(`c${i}`, `u${i}`, `Person ${i}`)));
+    expect(names().length).toBe(6);
+    expect(names().at(-1)).toBe('+3');
+  }, 20000);
+
+  it('shows nobody while the connection is down', async () => {
+    const doc = await withPeople(person('c2', 'u-kim', 'Kim Lee'));
+    doc.h.room.holdSync();
+    act(() => doc.h.room.drop(doc.h.room.joined()[0]));
+    await doc.advance(30_000);
+    expect(here() === null).toBe(true);
   }, 20000);
 });
