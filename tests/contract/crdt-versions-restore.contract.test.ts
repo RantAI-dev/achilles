@@ -79,6 +79,8 @@ describeContract("docs.versions", (target) => {
     }
     const bad = await restore(target(), owner, asset.id, "not-a-uuid");
     expect(fieldsOf(await expectErrorEnvelope(bad, "invalid_request"))).toEqual(["/versionId"]);
+    const both = await restore(target(), owner, "neither", "not-a-uuid");
+    expect(fieldsOf(await expectErrorEnvelope(both, "invalid_request"))).toEqual(["/assetId", "/versionId"]);
     expect((await listVersions(target(), owner, asset.id)).generation).toBe(1);
   });
 
