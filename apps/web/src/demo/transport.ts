@@ -42,6 +42,7 @@ import { handleAddConference, handleAddOccurrenceConference, handleRemoveConfere
 import { handleRemoveFromCalendar } from './handlers/calendarEventRemovals';
 import { handlePropose, handleRsvp } from './handlers/calendarRsvp';
 import { startReminderClock } from './calendarReminders';
+import { MAX_MULTIPART_BYTES } from './multipartStore';
 import {
   handleFreeBusy,
   handleUserAvailability,
@@ -384,6 +385,7 @@ export function buildDemoMe(user: FixtureUser, capabilities: readonly string[] =
     capabilities: [...capabilities],
     // The demo door always has storage; its handlers enforce this same limit (handlers/blobs).
     maxUploadBytes: MAX_SIZE_BYTES,
+    maxMultipartUploadBytes: MAX_MULTIPART_BYTES,
     isStorageConfigured: true,
   };
 }
