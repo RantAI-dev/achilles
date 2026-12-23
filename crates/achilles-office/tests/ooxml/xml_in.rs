@@ -77,6 +77,36 @@ fn the_strict_namespaces_read_as_the_transitional_ones() {
 }
 
 #[test]
+fn the_strict_presentation_and_word_namespaces_read_as_the_transitional_ones() {
+    for (strict, known, local) in [
+        (
+            "http://purl.oclc.org/ooxml/presentationml/main",
+            namespace::PRESENTATION,
+            "sld",
+        ),
+        (
+            "http://purl.oclc.org/ooxml/wordprocessingml/main",
+            namespace::WORDPROCESSING,
+            "document",
+        ),
+    ] {
+        let xml = format!(r#"<x:{local} xmlns:x="{strict}"/>"#);
+        let expected = vec![format!("<{known}|{local}"), ">".to_owned()];
+        assert_eq!(trace(&xml, &[]).unwrap(), expected);
+        // The transitional spelling is the constant itself.
+        let xml = format!(r#"<x:{local} xmlns:x="{known}"/>"#);
+        assert_eq!(trace(&xml, &[]).unwrap(), expected);
+    }
+    assert_eq!(
+        (namespace::PRESENTATION, namespace::WORDPROCESSING),
+        (
+            "http://schemas.openxmlformats.org/presentationml/2006/main",
+            "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+        )
+    );
+}
+
+#[test]
 fn attributes_and_text_are_unescaped_and_joined() {
     let xml =
         "<t v='&lt;&#65;&amp;&quot;'>a &amp; b<!-- c -->&#x1F600;<![CDATA[<&>]]>\r\nz\u{2028}</t>";
