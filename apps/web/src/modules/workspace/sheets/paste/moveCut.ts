@@ -35,7 +35,7 @@ export function moveCut(c: Controller, table: ClipTable, cut: Cut, copy: (into: 
       return;
     }
     outcome = 'moved';
-    yield step.moveCells(cut.sheet, source, sheet, row, col);
+    yield cut.move(() => step.moveCells(cut.sheet, source, sheet, row, col));
   };
   c.run(
     () => inTurn(move()),

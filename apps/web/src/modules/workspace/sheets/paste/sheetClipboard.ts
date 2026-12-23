@@ -3,6 +3,7 @@ import { OWN_TYPE } from '../clipboard/clipboard';
 import { markedCopy, putTable, type Extra } from './clipData';
 import type { ClipTable } from '../clipboard/types';
 import type { Controller } from '../screen/controller';
+import { STILL_WRITING } from '../screen/refusalText';
 import type { SheetClipboard } from '../screen/types';
 import { copyTable } from './copyTable';
 import { holdCut, type Cut } from './cutMark';
@@ -57,6 +58,8 @@ export function createSheetClipboard(): SheetClipboard {
   };
 
   const put = (c: Controller, data: Pick<DataTransfer, 'getData'>, values: boolean) => {
+    // Before the cut is looked at: a move that is running has changed its cells.
+    if (c.progress) return c.say(STILL_WRITING, 'cell');
     // A read without a key press gives the HTML of our copy but not its own type.
     const marked = !data.getData(OWN_TYPE) && last && markedCopy(data.getData('text/html')) === last.id;
     const found = marked ? { table: last!.table, origin: 'own' as const, extra: last!.extra } : readPaste(data);
@@ -70,7 +73,8 @@ export function createSheetClipboard(): SheetClipboard {
     const from = cut.intact();
     if (from && cut.marked) return moveCut(c, last!.table, cut, (into) => pasteTable(c, incoming, CHANGED, into));
     cut.end();
-    pasteTable(c, incoming, from ? CALLED_OFF : CHANGED);
+    // What is pasted is what was cut, from the clipboard, and nothing from cells a move left half cleared.
+    pasteTable(c, incoming, cut.halted || from ? CALLED_OFF : CHANGED);
   };
 
   const refuse = (what: 'cut' | 'paste') => {
