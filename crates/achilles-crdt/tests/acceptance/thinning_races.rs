@@ -117,6 +117,7 @@ async fn a_version_named_after_the_pass_chose_it_stays() {
     assert_eq!(bookkeeping(doc.pool(), versions[0]).await.kind, "named");
     let still = left(doc.pool(), doc.asset).await;
     assert!(!still.contains(&versions[1]) && still.contains(&versions[2]));
+    drop(hold);
     finish(doc).await;
 }
 
@@ -127,6 +128,7 @@ async fn a_name_that_comes_too_late_answers_not_found() {
     let hold = Hold::acting(doc.asset, DELETING, act);
     assert_eq!(finished(thin_with(doc.pool(), &hold).await).deleted, 2);
     assert!(!answer(&naming).await, "the version was gone");
+    drop(hold);
     finish(doc).await;
 }
 
@@ -172,6 +174,7 @@ async fn a_version_restored_after_the_pass_chose_it_is_the_live_state_and_stays(
     let still = left(doc.pool(), doc.asset).await;
     assert!(still.contains(&done.previous_version_id.unwrap()));
     assert_eq!(thin(doc.pool()).await, ThinningReport::default());
+    drop(hold);
     finish(doc).await;
 }
 
@@ -185,6 +188,7 @@ async fn a_restore_that_comes_too_late_answers_not_found_and_changes_nothing() {
     assert!(matches!(err, VersionError::NotFound), "{err:?}");
     assert_eq!(head(doc.pool(), doc.asset).await.unwrap().generation, 1);
     assert_eq!(doc.text().await, "one two three four");
+    drop(hold);
     finish(doc).await;
 }
 
