@@ -1,4 +1,4 @@
-//! The daily sweep for unfinished uploads under `blobs/` that no upload row names. A server that
+//! The daily sweep for unfinished uploads under `blobs/` whose key no row holds. A server that
 //! stops between the S3 start and its database write leaves one, and S3 bills for it unseen.
 
 use std::collections::HashSet;
@@ -22,6 +22,9 @@ const LOCK_NAME: &str = "achilles_blob_unknown_uploads_sweep";
 const PREFIX: &str = "blobs/";
 /// Most keys queued in one transaction.
 const QUEUE_BATCH: usize = 500;
+/// A marker holds an upload id, which R2 writes anew in every answer, so a listing that circles
+/// may never repeat one. This ends such a pass.
+const MAX_PAGES: usize = 1_000;
 
 /// Counts of one sweep of the unfinished uploads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -31,7 +34,7 @@ pub struct UnknownUploadsSweepReport {
     pub queued: usize,
     /// Younger than the minimum age.
     pub young: usize,
-    /// Old, and an upload row names its upload id and key.
+    /// Old, and an upload row or a blob holds its key.
     pub known: usize,
     /// Keys not shaped `blobs/{org}/{blob}/{attempt}`, which the sweep never touches.
     pub strange: usize,
@@ -65,7 +68,7 @@ pub async fn run_unknown_uploads_sweep_loop(
     .await;
 }
 
-/// Queues the old uploads no row names, for the drain to abort.
+/// Queues the old uploads whose key no row holds, for the drain to abort.
 async fn sweep(
     deps: &BlobCleanupDeps,
     config: BlobCleanupConfig,
@@ -76,6 +79,7 @@ async fn sweep(
     let mut after: Option<UploadMarker> = None;
     // A store that cycles its markers must fail the pass instead of paging forever under the lock.
     let mut seen: HashSet<(String, String)> = HashSet::new();
+    let mut pages = 0;
     loop {
         let page = match tokio::time::timeout(
             config.list_timeout,
@@ -94,6 +98,13 @@ async fn sweep(
                 "list_multipart_uploads repeated its marker".to_owned(),
             ));
         }
+        // Such pages could go on for ever without one upload to count against a limit.
+        if page.next.is_some() && page.uploads.is_empty() {
+            return Err(BlobError::Upstream(
+                "list_multipart_uploads gave an empty page that was not the last".to_owned(),
+            ));
+        }
+        pages += 1;
         report.scanned += page.uploads.len();
 
         let mut old = Vec::new();
@@ -116,10 +127,15 @@ async fn sweep(
             report.queued += batch.len();
         }
 
-        match page.next {
-            Some(next) => after = Some(next),
-            None => break,
+        let Some(next) = page.next else { break };
+        if pages == MAX_PAGES {
+            tracing::warn!(
+                pages,
+                "blob unknown uploads sweep stopped at its page limit"
+            );
+            break;
         }
+        after = Some(next);
     }
     tracing::info!(
         scanned = report.scanned,
@@ -157,7 +173,9 @@ fn started_ms(initiated_ms: Option<i64>, attempt_id: Uuid) -> Option<i64> {
     })
 }
 
-/// The uploads of one page that no row names by both upload id and key.
+/// The uploads of one page whose key no row holds. Never by upload id: R2 gives another one in
+/// every listing. A key is used for one create call, so a second upload of a known key, which a
+/// repeated call could leave, stays until the row is gone or the storage's own 7-day limit.
 async fn without_a_row(
     pool: &PgPool,
     mut uploads: Vec<UnfinishedUpload>,
@@ -165,16 +183,17 @@ async fn without_a_row(
     if uploads.is_empty() {
         return Ok(uploads);
     }
-    let upload_ids: Vec<&str> = uploads.iter().map(|u| u.upload_id.as_str()).collect();
-    let rows: HashSet<(String, String)> = sqlx::query_as(
-        "SELECT storage_key, upload_id FROM blob_multipart_uploads WHERE upload_id = ANY($1)",
+    let keys: Vec<&str> = uploads.iter().map(|u| u.key.as_str()).collect();
+    let held: HashSet<String> = sqlx::query_scalar(
+        "SELECT storage_key FROM blob_multipart_uploads WHERE storage_key = ANY($1) \
+         UNION ALL SELECT storage_key FROM blobs WHERE storage_key = ANY($1)",
     )
-    .bind(upload_ids)
+    .bind(keys)
     .fetch_all(pool)
     .await?
     .into_iter()
     .collect();
-    uploads.retain(|u| !rows.contains(&(u.key.clone(), u.upload_id.clone())));
+    uploads.retain(|u| !held.contains(&u.key));
     Ok(uploads)
 }
 
