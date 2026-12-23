@@ -103,4 +103,22 @@ describe('the formula bar', () => {
     expect(sheet.nameBox().value).toBe('A1');
     expect(sheet.stored(1, 1)).toBe('first');
   });
+
+  // Enter of an input method picks a candidate. Safari sends it after the composition, as code 229.
+  it.each([{ isComposing: true }, { keyCode: 229 }])('leaves a composition its Enter in the name box and in the bar: %o', async (composing) => {
+    const sheet = await mount(filled());
+    act(() => sheet.nameBox().focus());
+    fireEvent.change(sheet.nameBox(), { target: { value: 'b20' } });
+    fireEvent.keyDown(sheet.nameBox(), { key: 'Enter', ...composing });
+    await sheet.settle();
+    expect(sheet.nameBox().value).toBe('b20');
+
+    fireEvent.keyDown(sheet.nameBox(), { key: 'Escape' });
+    focusBar(sheet);
+    typeBar(sheet, 'half');
+    barKey(sheet, 'Enter', composing);
+    await sheet.settle();
+    expect(sheet.stored(1, 1)).toBe('first');
+    expect(sheet.bar().value).toBe('half');
+  });
 });
