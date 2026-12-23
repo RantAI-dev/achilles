@@ -284,6 +284,27 @@ test('text another took on purpose and that shows again is not reported', async 
   expect(a.lost).toEqual([]);
 });
 
+test('an undo looks at what it brings back, not at all that was typed', async () => {
+  const [a] = await two(p('start'), p('end'));
+  const text = 'word '.repeat(100);
+  for (let written = 0; written < 100; written += 1) {
+    const paragraph = { type: 'paragraph', content: [{ type: 'text', text }] };
+    a.editor.commands.insertContentAt(a.editor.state.doc.content.size, paragraph);
+  }
+  const { undoManager } = yUndoPluginKey.getState(a.editor.state)!;
+  undoManager.stopCapturing();
+  select(a, after(a, 'st'), after(a, 'start'));
+  a.editor.commands.deleteSelection();
+  const { clients } = a.doc.store;
+  const find = clients.get.bind(clients);
+  let looked = 0;
+  clients.get = (client) => ((looked += 1), find(client));
+  a.editor.commands.undo();
+  expect(a.editor.getText()).toContain('start');
+  // Far below the characters typed, however the step itself is found.
+  expect(looked).toBeLessThan(1000);
+});
+
 describe('updates as they may arrive', () => {
   test('two that hold the same change hide no loss', async () => {
     const [a, b] = await two(p('hello'), p('end'));
