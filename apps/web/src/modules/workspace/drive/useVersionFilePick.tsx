@@ -16,6 +16,9 @@ interface Options {
   finalFocus: React.RefObject<HTMLElement | null>;
 }
 
+/** Asked when the file cannot be read once a file is chosen, so its type is unknown. */
+const UNREAD_QUESTION = 'Could not read the file. Replace it anyway?';
+
 interface Question {
   text: string;
   /** Named, because the question may come up on another screen than the file's. */
@@ -54,7 +57,7 @@ export function useVersionFilePick({ personKey, upload, finalFocus }: Options) {
 
   const pick = (asset: AssetResponse) => {
     // Read as the person chooses: a list row names neither the version number nor the filename.
-    // A read that fails leaves the row's facts, and the upload itself says what is wrong.
+    // A read that fails leaves the row's facts for what the person saw.
     wanted.current = { turn: turn.current, assetId: asset.id, opened: getAsset(transport, asset.id).catch(() => asset) };
     // Drawn before the click, which must still count as the person's own.
     flushSync(() => setAskedBy(personKey));
@@ -66,24 +69,25 @@ export function useVersionFilePick({ personKey, upload, finalFocus }: Options) {
     wanted.current = null;
     if (!request) return;
     // Read again: somebody may have uploaded while the file dialog was open, and the type is theirs.
-    const [seen, asset] = await Promise.all([
-      request.opened,
-      getAsset(transport, request.assetId).catch(() => request.opened),
-    ]);
+    const [seen, read] = await Promise.all([request.opened, getAsset(transport, request.assetId).catch(() => null)]);
     if (turn.current !== request.turn) return;
+    const asset = read ?? seen;
     const version = asset.currentVersion;
     // The number stays the one the person saw. Without one, nothing is said about somebody else's upload.
     const target = {
       assetId: asset.id,
       seenVersionNumber: seen.currentVersion?.versionNumber ?? Number.MAX_SAFE_INTEGER,
     };
-    const text = typeChangeQuestion(
-      {
-        filename: version?.filename ?? asset.title,
-        contentType: version?.contentType ?? asset.fileSummary?.contentType ?? '',
-      },
-      { filename: file.name, contentType: file.type || 'application/octet-stream' },
-    );
+    // The read from before the picker is no answer: somebody may have changed the type since.
+    const text = read
+      ? typeChangeQuestion(
+          {
+            filename: version?.filename ?? asset.title,
+            contentType: version?.contentType ?? asset.fileSummary?.contentType ?? '',
+          },
+          { filename: file.name, contentType: file.type || 'application/octet-stream' },
+        )
+      : UNREAD_QUESTION;
     if (!text) return upload(file, target);
     setQuestion({ text, title: asset.title, file, target });
     setOpen(true);
