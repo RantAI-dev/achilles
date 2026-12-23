@@ -1,4 +1,5 @@
 /** What a key does, as a pure function of the grid's state. The caller carries the action out. */
+import { mergeIndex } from './mergeIndex';
 import * as move from './moveKeys';
 import type { Direction } from './moveKeys';
 import {
@@ -109,10 +110,23 @@ const extendTo = (state: KeyState, lead: Pos): KeyAction => ({
   memory: noMemory,
 });
 
+/**
+ * Every row (or column) of a merge that crosses the moving side gives the same area, so the corner
+ * goes straight to the merge's far edge.
+ */
+function acrossMerge({ sheet, selection }: KeyState, lead: Pos, vertical: boolean, sign: number): Pos {
+  const area = areaOf(selection.anchor, lead);
+  const side = vertical ? { ...area, top: lead.row, bottom: lead.row } : { ...area, left: lead.col, right: lead.col };
+  const held = mergeIndex(sheet.merges).within(side);
+  if (!held.length) return lead;
+  if (vertical) return { ...lead, row: sign > 0 ? Math.max(...held.map((m) => m.bottom)) : Math.min(...held.map((m) => m.top)) };
+  return { ...lead, col: sign > 0 ? Math.max(...held.map((m) => m.right)) : Math.min(...held.map((m) => m.left)) };
+}
+
 /** Shift+arrow: moves the corner until the area changes, past merges that hold it open. */
 function extendStep(state: KeyState, direction: Direction, jump: boolean): KeyAction {
   const { sheet, selection } = state;
-  let lead = leadOf(selection);
+  let lead = leadOf(selection, sheet.merges, direction);
   for (;;) {
     const vertical = direction === 'up' || direction === 'down';
     const sign = direction === 'down' || direction === 'right' ? 1 : -1;
@@ -123,6 +137,7 @@ function extendStep(state: KeyState, direction: Direction, jump: boolean): KeyAc
     if (to === from) return extendTo(state, lead);
     lead = vertical ? { ...lead, row: to } : { ...lead, col: to };
     if (!sameArea(extended(state, lead).area, selection.area)) return extendTo(state, lead);
+    lead = acrossMerge(state, lead, vertical, sign);
   }
 }
 
@@ -152,7 +167,8 @@ function movement(state: KeyState, press: KeyPress, mod: boolean): KeyAction | n
     if (shiftKey) return extendStep(state, direction, mod);
     return go(move.step(sheet, cursor(state), direction, mod));
   }
-  const at = shiftKey ? leadOf(state.selection) : cursor(state);
+  const toward = key === 'PageUp' ? (altKey ? 'left' : 'up') : undefined;
+  const at = shiftKey ? leadOf(state.selection, sheet.merges, toward) : cursor(state);
   let target: Pos;
   switch (key) {
     case 'Home':

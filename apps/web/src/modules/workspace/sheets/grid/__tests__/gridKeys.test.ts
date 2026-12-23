@@ -376,3 +376,54 @@ describe('Ctrl+arrow past the used area', () => {
     expect(looked('Ctrl+ArrowDown', { ...sheet, at: [10, 7] }).to).toEqual([12, 7]);
   });
 });
+
+describe('Shift+arrow and a tall merge', () => {
+  /** The area after each key, and how many rows were stepped over for the last one. */
+  const grow = (setup: Setup, chords: string[]) => {
+    const state = stateOf(setup);
+    const areas: number[][] = [];
+    let steps = 0;
+    for (const chord of chords) {
+      const { prev, next } = state.sheet.rows;
+      steps = 0;
+      const counting = (step: (index: number) => number) => (index: number) => {
+        steps += 1;
+        return step(index);
+      };
+      const rows = { ...state.sheet.rows, prev: counting(prev), next: counting(next) };
+      const action = keyAction({ ...state, sheet: { ...state.sheet, rows } }, press(chord));
+      if (action.type !== 'select') throw new Error(action.type);
+      state.selection = action.selection;
+      const { top, left, bottom, right } = action.selection.area;
+      areas.push([top, left, bottom, right]);
+    }
+    return { areas, steps };
+  };
+  const tall = { merges: [{ top: 5, left: 2, bottom: 9, right: 2 }], at: [5, 2] as [number, number] };
+  const rowsOf = (chords: string[]) => grow(tall, chords).areas.map(([top, , bottom]) => [top, bottom]);
+
+  it('goes on in the direction of the key, and back again', () => {
+    expect(rowsOf(['Shift+ArrowUp', 'Shift+ArrowUp', 'Shift+ArrowDown', 'Shift+ArrowDown', 'Shift+ArrowDown'])).toEqual([
+      [4, 9], [3, 9], [4, 9], [5, 9], [5, 10],
+    ]);
+    expect(rowsOf(['Shift+ArrowDown', 'Shift+ArrowUp', 'Shift+ArrowUp'])).toEqual([[5, 10], [5, 9], [4, 9]]);
+  });
+
+  it('does the same sideways', () => {
+    const wide = { merges: [{ top: 5, left: 3, bottom: 5, right: 6 }], at: [5, 3] as [number, number] };
+    const cols = grow(wide, ['Shift+ArrowLeft', 'Shift+ArrowLeft', 'Shift+ArrowRight', 'Shift+ArrowRight']).areas;
+    expect(cols.map(([, left, , right]) => [left, right])).toEqual([[2, 6], [1, 6], [2, 6], [3, 6]]);
+  });
+
+  it('crosses the merge in one step', () => {
+    const huge = { rows: 100_000, merges: [{ top: 100, left: 2, bottom: 50_000, right: 2 }] };
+    const out = grow({ ...huge, at: [100, 2] }, ['Shift+ArrowUp']);
+    expect(out.areas).toEqual([[99, 2, 50_000, 2]]);
+    expect(out.steps).toBeLessThan(5);
+
+    const up = Array.from({ length: 5 }, () => 'Shift+ArrowUp');
+    const back = grow({ ...huge, at: [50_005, 2] }, [...up, 'Shift+ArrowDown']);
+    expect(back.areas.slice(-2)).toEqual([[100, 2, 50_005, 2], [50_001, 2, 50_005, 2]]);
+    expect(back.steps).toBeLessThan(5);
+  });
+});
