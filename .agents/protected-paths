@@ -277,4 +277,5 @@
 
 # W4-7 acceptance tests of the slides grammar and their builders.
 ^crates/achilles-slides/tests/(structure|values|deletes|text|edges|honest_sessions|hostile)\.rs$
+^crates/achilles-slides/tests/keys\.rs$
 ^crates/achilles-slides/tests/support/

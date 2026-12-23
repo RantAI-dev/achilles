@@ -135,6 +135,16 @@ impl Roots {
         map_at(txn, &self.elements(txn, page), element)
     }
 
+    /// A page of the stored deck, the row `r1`, the cell `r1:c1:n1`, or an element of `s1`.
+    pub fn thing(&self, txn: &impl ReadTxn, name: &str) -> MapRef {
+        match name {
+            "m1" | "l1" | "s1" => self.page(txn, name),
+            "row" => map_at(txn, &self.table(txn, "rows"), "r1"),
+            "cell" => map_at(txn, &self.table(txn, "cells"), "r1:c1:n1"),
+            element => self.element(txn, "s1", element),
+        }
+    }
+
     /// The `rows`, `cols` or `cells` of the table `t1` of the slide `s1`.
     pub fn table(&self, txn: &impl ReadTxn, key: &str) -> MapRef {
         map_at(txn, &self.element(txn, "s1", "t1"), key)
