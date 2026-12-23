@@ -179,6 +179,38 @@ fn the_cap_stops_the_writer() {
 }
 
 #[test]
+fn many_links_over_many_parts_get_their_ids_in_call_order() {
+    let part = |index: usize| format!("p/{index}.xml");
+    let mut writer = PackageWriter::new();
+    for index in 0..500 {
+        writer
+            .add_part(&part(index), "application/xml", b"<a/>".to_vec())
+            .unwrap();
+    }
+    // Every part in turn, 40 times, so that no source's links lie together.
+    for turn in 0..40 {
+        for index in 0..500 {
+            let id = writer
+                .relate(Some(&part(index)), "urn:t", &part((index + turn) % 500))
+                .unwrap();
+            assert_eq!(id, format!("rId{}", turn + 1));
+        }
+    }
+    let bytes = writer.write(10_000_000).unwrap();
+    let package =
+        PackageReader::new(extract_safe_entries(&bytes, OfficeFormat::Pptx).unwrap()).unwrap();
+    let links = package.relationships(Some(&name(&part(7)))).unwrap();
+    assert_eq!(links.len(), 40);
+    for (turn, link) in links.iter().enumerate() {
+        assert_eq!(link.id(), format!("rId{}", turn + 1));
+        assert_eq!(
+            link.target(),
+            Ok(Target::Part(name(&part((7 + turn) % 500))))
+        );
+    }
+}
+
+#[test]
 fn a_part_name_twice_is_refused() {
     let mut writer = PackageWriter::new();
     writer.add_part("a/b.xml", "x", Vec::new()).unwrap();
