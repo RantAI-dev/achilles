@@ -19,7 +19,7 @@ use serde_json::json;
 use support::*;
 use yrs::types::Attrs;
 use yrs::undo::{Options as UndoOptions, UndoManager};
-use yrs::{Map, ReadTxn, Text, XmlFragment, XmlTextPrelim};
+use yrs::{Map, Text, XmlFragment, XmlTextPrelim};
 
 /// The deck with a text `e1` of as many paragraphs as a body takes, nearly full of text.
 fn full_body() -> Vec<u8> {
@@ -140,7 +140,8 @@ fn three_people_who_were_offline_all_pass() {
 #[test]
 fn an_update_past_the_bound_leaves_the_room_as_it_was() {
     let bytes = full_body();
-    let handler = SlidesHandler::with_cost_limit(10);
+    // Above what one small edit costs, far below a letter in every paragraph.
+    let handler = SlidesHandler::with_cost_limit(1_000);
     let doc = Room::load(&bytes).doc;
     let state = handler.room_state(&doc);
     let mut room = Room {
@@ -149,7 +150,7 @@ fn an_update_past_the_bound_leaves_the_room_as_it_was() {
         state,
     };
     let before = (room.snapshot(), room.structure());
-    let update = type_into(&Client::new(CLIENT, &bytes), 0, 100);
+    let update = type_into(&Client::new(CLIENT, &bytes), 0, 1);
 
     assert_eq!(room.check(&update), Err(HandlerViolation::TooCostly));
     assert_eq!((room.snapshot(), room.structure()), before);
