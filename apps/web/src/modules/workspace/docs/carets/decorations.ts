@@ -45,10 +45,12 @@ export function caretDecorations(state: EditorState, peers: readonly Peer[]): De
     if (!place) continue;
     carets += 1;
     const { anchor, head } = place;
+    // What the caret shows of the person is in its key, so a new name or colour draws it anew.
+    const shows = JSON.stringify([peer.connId, peer.userId, peer.name]);
     drawn.push(
       Decoration.widget(head, (view) => caretElement(view, peer), {
         // The key keeps the DOM node, and `ignoreSelection` keeps a composition next to it going.
-        key: `caret:${peer.connId}`,
+        key: `caret:${shows}`,
         side: 10,
         ignoreSelection: true,
       }),
@@ -60,7 +62,7 @@ export function caretDecorations(state: EditorState, peers: readonly Peer[]): De
         'data-doc-selection': peer.connId,
       };
       const range = [Math.min(anchor, head), Math.max(anchor, head)] as const;
-      drawn.push(Decoration.inline(...range, tint, { key: `selection:${peer.connId}` }));
+      drawn.push(Decoration.inline(...range, tint, { key: `selection:${shows}` }));
     }
   }
   return DecorationSet.create(state.doc, drawn);

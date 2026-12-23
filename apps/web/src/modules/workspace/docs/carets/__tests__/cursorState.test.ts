@@ -51,13 +51,36 @@ describe('the cursor of another person', () => {
       const states = [value, { cursor: value }, { cursor: { anchor: value, head: value } }];
       for (const state of states) if (readCursor(state as never) !== null) read += 1;
     }
-    // Some junk is a position by shape, which is harmless: it points into nothing.
-    expect(read).toBeLessThan(200);
+    expect(read).toBe(0);
+  });
+
+  test('a position reads only as this client can send it', () => {
+    const id = { client: 1, clock: 0 };
+    const tried = {
+      type: [undefined, null, id, 'default'],
+      tname: [undefined, null, 'default', 5, 'x'.repeat(65)],
+      item: [undefined, null, id, { client: 1, clock: -1 }],
+      assoc: [undefined, null, -1, 0, 1, 2, -2, 12345, 1.5, '0', Number.MAX_SAFE_INTEGER],
+    };
+    // Yjs writes -1 and 0 for the positions of an editor, and always names a type or an item.
+    const sendable = { type: [undefined, null, id], tname: [undefined, null, 'default'], item: [undefined, null, id], assoc: [-1, 0] };
+    const positions = (values: typeof tried) =>
+      values.type.flatMap((type) =>
+        values.tname.flatMap((tname) =>
+          values.item.flatMap((item) =>
+            values.assoc.map((assoc) => JSON.parse(JSON.stringify({ type, tname, item, assoc })) as Record<string, unknown>),
+          ),
+        ),
+      );
+    const read = positions(tried).filter((position) => readCursor({ cursor: { anchor: position, head: position } }) !== null);
+    const expected = positions(sendable as typeof tried).filter((position) => position.type || position.tname || position.item);
+    expect(read.map((position) => JSON.stringify(position))).toEqual(expected.map((position) => JSON.stringify(position)));
   });
 
   test('one wrong part refuses the whole cursor', () => {
     const position = () => good().cursor as unknown as { anchor: Record<string, unknown>; head: unknown };
     expect(readCursor({ cursor: position() }) === null).toBe(false);
+    const named = (more: object) => ({ assoc: 0, ...more });
     const wrong: unknown[] = [
       undefined,
       null,
@@ -65,19 +88,21 @@ describe('the cursor of another person', () => {
       [],
       {},
       { assoc: -1 },
-      { item: { client: 1, clock: -1 } },
-      { item: { client: 1.5, clock: 0 } },
-      { item: { client: 1, clock: 1e308 } },
-      { item: { client: '1', clock: 0 } },
-      { item: { client: 1, clock: 0, more: 1 } },
-      { item: { client: 1 } },
-      { type: 'text' },
-      { tname: 5 },
-      { tname: 'x'.repeat(5_000) },
+      { tname: 'default' },
+      named({ item: { client: 1, clock: -1 } }),
+      named({ item: { client: 1.5, clock: 0 } }),
+      named({ item: { client: 1, clock: 1e308 } }),
+      named({ item: { client: '1', clock: 0 } }),
+      named({ item: { client: 1, clock: 0, more: 1 } }),
+      named({ item: { client: 1 } }),
+      named({ type: 'text' }),
+      named({ tname: 5 }),
+      named({ tname: 'x'.repeat(5_000) }),
       { tname: 'default', assoc: 'left' },
-      { tname: 'default', extra: 'x'.repeat(5_000) },
-      JSON.parse('{"tname":"default","__proto__":{"a":1}}'),
-      Object.create({ tname: 'default' }),
+      { tname: 'default', assoc: 12345 },
+      named({ tname: 'default', extra: 'x'.repeat(5_000) }),
+      JSON.parse('{"tname":"default","assoc":0,"__proto__":{"a":1}}'),
+      Object.create(named({ tname: 'default' })),
     ];
     for (const anchor of wrong) {
       expect(readCursor({ cursor: { ...position(), anchor } })).toBeNull();

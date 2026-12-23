@@ -11,6 +11,8 @@ export interface Peer {
   /** When the caret last moved, by the clock and as a count for those of one moment. */
   movedAt: number;
   moved: number;
+  /** Which of two connections of one person said something new last. */
+  heard: number;
 }
 
 export interface Peers {
@@ -27,6 +29,7 @@ function createPeers(session: DocSession, now: () => number): Peers {
   const listeners = new Set<() => void>();
   let list: readonly Peer[] = [];
   let moves = 0;
+  let news = 0;
 
   const changed = () => {
     list = [...byConn.values()];
@@ -42,7 +45,8 @@ function createPeers(session: DocSession, now: () => number): Peers {
     const held = byConn.get(connId);
     const cursor = readCursor(state);
     const moved = cursor !== null && (!held?.cursor || !sameCursor(held.cursor, cursor));
-    if (held && !moved && !!cursor === !!held.cursor && held.name === name && held.role === role) return;
+    const known = held && held.userId === userId && held.name === name && held.role === role;
+    if (known && !moved && !!cursor === !!held.cursor) return;
     byConn.set(connId, {
       connId,
       userId,
@@ -51,6 +55,7 @@ function createPeers(session: DocSession, now: () => number): Peers {
       cursor,
       movedAt: moved ? now() : (held?.movedAt ?? 0),
       moved: moved ? ++moves : (held?.moved ?? 0),
+      heard: ++news,
     });
     changed();
   });

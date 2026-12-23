@@ -98,6 +98,19 @@ describe('who is here', () => {
     expect(within(rows()[0]).getByRole('button', { name: 'Ben Ng Editing' }) === null).toBe(false);
   });
 
+  test('follows a new name, also one that only a second tab has heard of', async () => {
+    const { h, ada } = await two();
+    header(ada);
+    const state = stateAt(ada.editor(), 3);
+    const says = (connId: string, displayName: string) => hears(h, stranger(connId, state, { userId: 'eve', displayName }));
+    await says('tab-1', 'Eve');
+    await open();
+    await says('tab-1', 'Evelyn');
+    expect(rows().map((row) => row.textContent)).toEqual(['EEvelyn Editing']);
+    await says('tab-2', 'Eve Adams');
+    expect(rows().map((row) => row.textContent)).toEqual(['EAEve Adams Editing']);
+  });
+
   test('goes to the caret of the chosen person', async () => {
     const { h, ada } = await two();
     header(ada);
