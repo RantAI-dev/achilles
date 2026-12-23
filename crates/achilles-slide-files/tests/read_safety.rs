@@ -157,7 +157,7 @@ fn a_relationship_loop_ends() {
     let (read, deck) = read(&pptx.build());
     assert_eq!(deck.slides.len(), 1);
     assert_eq!(slide(&deck, 0).page.elements.len(), 1);
-    assert_eq!(dropped(&read), [("pictures", 1)]);
+    assert_eq!(dropped(&read), [("images", 1)]);
 }
 
 #[test]
@@ -173,7 +173,7 @@ fn an_external_target_is_never_opened() {
     let (read, deck) = read(&pptx.build());
     assert!(read.pictures.is_empty());
     assert!(slide(&deck, 0).page.elements.is_empty());
-    assert_eq!(dropped(&read), [("pictures", 3)]);
+    assert_eq!(dropped(&read), [("images", 3)]);
 }
 
 fn sample() -> Vec<u8> {

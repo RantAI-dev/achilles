@@ -3,14 +3,14 @@
 
 use achilles_office::OfficeError;
 use achilles_slide_codec::limits::{
-    ALL_PERMILLE, MAX_ADJUST, MAX_ALT_UTF16, MAX_ANGLE, MAX_LENGTH, MAX_LIVE_PAGE_ELEMENTS,
-    MAX_NAME_UTF16, MIN_CROP,
+    ALL_PERMILLE, MAX_ALT_UTF16, MAX_ANGLE, MAX_LENGTH, MAX_LIVE_PAGE_ELEMENTS, MAX_NAME_UTF16,
+    MIN_CROP,
 };
 use achilles_slide_codec::shapes::{LINES, SHAPES};
 
 use super::deck::{Element, Keys, list, num, text};
 use super::dropped::{
-    CHARTS, CUSTOM_SHAPES, HIDDEN_OBJECTS, INK, MEDIA, OLE_OBJECTS, OTHER, PICTURES, SMART_ART,
+    CHARTS, CUSTOM_SHAPES, HIDDEN_OBJECTS, IMAGES, INK, MEDIA, OLE_OBJECTS, OTHER, SMART_ART,
     TABLES,
 };
 use super::fill::{self, Styled};
@@ -196,16 +196,20 @@ pub(crate) fn held(value: &str, max: usize, lines: bool) -> Option<String> {
     (!kept.is_empty()).then_some(kept)
 }
 
-/// The guides of a preset shape, in the order of the file, when all of them are plain numbers.
+/// The guides of a preset shape in the order a deck stores them, when all of them are plain
+/// numbers. A deck has no place for a value whose earlier ones are not given.
 fn adjust(geometry: Option<&Xml>) -> Option<Vec<yrs::Any>> {
-    let guides = geometry?.child("avLst")?;
-    let values = guides.all("gd").map(|guide| {
+    let geometry = geometry?;
+    let guides = geometry.child("avLst")?;
+    let named = |name: &&str| {
+        let guide = guides.all("gd").find(|g| g.attr("name") == Some(name))?;
         let value = guide.attr("fmla")?.strip_prefix("val ")?;
         let value: i64 = value.trim().parse().ok()?;
         Some(num(value.clamp(i32::MIN.into(), i32::MAX.into())))
-    });
-    let values: Option<Vec<_>> = values.collect();
-    values.filter(|values| (1..=MAX_ADJUST).contains(&values.len()))
+    };
+    let names = crate::adjust::names(geometry.attr("prst")?);
+    let values: Vec<_> = names.iter().map_while(named).collect();
+    (!values.is_empty() && values.len() == guides.all("gd").count()).then_some(values)
 }
 
 fn line_name(preset: &str) -> Option<&'static str> {
@@ -450,7 +454,7 @@ impl Walk<'_, '_, '_> {
             None => None,
         };
         if image.is_none() {
-            self.reader.dropped.add(PICTURES);
+            self.reader.dropped.add(IMAGES);
             // A placeholder stays, as the empty box it then is.
             if object.placeholder.is_none() {
                 return Ok(());

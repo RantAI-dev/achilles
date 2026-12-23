@@ -201,6 +201,27 @@ fn paragraphs_lists_and_levels_are_read() {
 }
 
 #[test]
+fn adjust_values_take_the_order_of_the_deck() {
+    let guides = |shape_name: &str, guides: &[(&str, i64)]| {
+        let guides: String = guides
+            .iter()
+            .map(|(name, value)| format!(r#"<a:gd name="{name}" fmla="val {value}"/>"#))
+            .collect();
+        let geometry =
+            format!(r#"<a:prstGeom prst="{shape_name}"><a:avLst>{guides}</a:avLst></a:prstGeom>"#);
+        shape("", &(xfrm([0, 0, 9, 9]) + &geometry), "")
+    };
+    let shapes = guides("hexagon", &[("vf", 2), ("adj", 1)])
+        + &guides("star5", &[("adj", 3)])
+        + &guides("star5", &[("hf", 4)]);
+    let (_, deck) = read(&one_slide(&shapes));
+
+    let elements = &slide(&deck, 0).page.elements;
+    let values: Vec<_> = elements.iter().map(|e| e.adjust.value.clone()).collect();
+    assert_eq!(values, [Some(vec![1, 2]), Some(vec![3]), None]);
+}
+
+#[test]
 fn nested_groups_keep_every_object_in_its_place() {
     let group = |box_: [i64; 4], turn: &str, inner: [i64; 2], shapes: String| {
         let [x, y, w, h] = box_;
@@ -273,7 +294,7 @@ fn one_picture_used_twice_is_listed_once() {
         );
     }
     assert!(slide(&deck, 3).page.elements.is_empty());
-    assert_eq!(dropped(&read), [("pictures", 1)]);
+    assert_eq!(dropped(&read), [("images", 1)]);
 }
 
 #[test]
