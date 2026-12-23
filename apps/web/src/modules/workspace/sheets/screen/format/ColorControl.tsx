@@ -25,8 +25,9 @@ export function ColorControl({ controller, part, style }: { controller: Controll
             <ToolbarButton
               label={label}
               icon={icon}
-              // The colour of the active cell, as a line under the icon.
-              style={current ? { boxShadow: `inset 0 -3px ${current}` } : undefined}
+              // The colour of the active cell, as a line under the icon. Not a shadow: the focus ring is one.
+              className="border-b-[3px] border-transparent"
+              style={current ? { borderBottomColor: current } : undefined}
             />
           }
         />

@@ -113,6 +113,19 @@ describe.each(['Text colour', 'Fill colour'])('%s', (label) => {
   });
 });
 
+describe('the colour buttons', () => {
+  test('show the colour of the active cell and leave the focus ring alone', async () => {
+    const view = await mount(
+      room((model) => void model.actions.setStyle(model.raw.order[0], { top: 1, left: 1, bottom: 1, right: 1 }, { color: '#D93025' })),
+    );
+    await select(view, 1, 1);
+    const own = button(view, 'Text colour').style;
+    // The focus ring is a box shadow, so the colour must not be one.
+    expect([own.borderBottomColor, own.boxShadow]).toEqual(['#D93025', '']);
+    expect(button(view, 'Fill colour').style.borderBottomColor).toBe('');
+  });
+});
+
 describe('a popover', () => {
   test('closed by Escape gives the focus to the grid', async () => {
     const view = await mount();
