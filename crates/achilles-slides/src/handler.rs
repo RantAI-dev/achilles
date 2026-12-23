@@ -8,9 +8,11 @@ use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::{
     BlobCheckError, BlockEstimate, BlockLimits, BoxFuture, Changes, CompactionExtractor,
     CrdtAssetHandler, ExtractError, ExtractedContent, HandlerLimits, HandlerViolation, RootKind,
-    WireUpdate, index_behind_document, resolve_update,
+    WireUpdate, check_asset_images, check_first_content, check_org_blobs, index_behind_document,
+    resolve_update,
 };
 use achilles_slide_codec::limits::{MAX_BLOCKS, MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES};
+use sqlx::PgPool;
 use uuid::Uuid;
 use yrs::Doc;
 
@@ -24,6 +26,8 @@ const BLOCK_RECOUNT_INTERVAL: usize = 30_000;
 /// The Slides handler. The server does not register it yet.
 #[derive(Debug)]
 pub struct SlidesHandler {
+    /// Where the pictures registered on a deck are looked up. Without it no picture is taken.
+    pool: Option<PgPool>,
     blocks: BlockLimits,
     /// The most one update may cost to apply.
     cost: u64,
@@ -36,14 +40,25 @@ impl Default for SlidesHandler {
 }
 
 impl SlidesHandler {
-    /// The handler with the limits of `achilles_slide_codec::limits`.
+    /// The handler with the limits of `achilles_slide_codec::limits` and no database, so it
+    /// takes no picture.
     pub fn new() -> Self {
         Self {
+            pool: None,
             blocks: BlockLimits {
                 max: MAX_BLOCKS,
                 recount_interval: BLOCK_RECOUNT_INTERVAL,
             },
             cost: update_cost::MAX_UPDATE_COST,
+        }
+    }
+
+    /// The handler that looks up in `pool` the pictures registered on a deck.
+    #[must_use]
+    pub fn with_database(pool: PgPool) -> Self {
+        Self {
+            pool: Some(pool),
+            ..Self::new()
         }
     }
 
@@ -97,8 +112,8 @@ impl CrdtAssetHandler for SlidesHandler {
     }
 
     /// Drops any staged set a previous check left uncommitted, refuses a poisoned room, then
-    /// resolves the places and runs the grammar. Nothing is applied on an error and the committed
-    /// state still matches the document.
+    /// checks the seed rule, resolves the places, runs the grammar and counts the cost. Nothing is
+    /// applied on an error and the committed state still matches the document.
     fn check_update(
         &self,
         doc: &Doc,
@@ -116,7 +131,7 @@ impl CrdtAssetHandler for SlidesHandler {
             state.poisoned = true;
             return Err(HandlerViolation::Structural);
         }
-        // The first content is checked here once built.
+        check_first_content(crate::SEED, state.empty, &state.index, update)?;
         let mut resolution = resolve_update(doc, &state.index, update)?;
         let additions = grammar::check_wire(&state.index, &state.structure, update, &resolution)?;
         let cost = update_cost::check(doc, state, update, &resolution, self.cost)?;
@@ -139,17 +154,37 @@ impl CrdtAssetHandler for SlidesHandler {
         validate::validate_changes(doc, changes, state, self.blocks)
     }
 
-    /// The blob check is not built yet, so no picture is taken: only an empty set passes.
     fn check_blobs<'a>(
         &'a self,
-        _org_id: Uuid,
+        org_id: Uuid,
         ids: &'a BTreeSet<Uuid>,
     ) -> BoxFuture<'a, Result<(), BlobCheckError>> {
-        let answer = if ids.is_empty() {
-            Ok(())
-        } else {
-            Err(BlobCheckError::NotInOrg)
+        let Some(pool) = &self.pool else {
+            return without_database(ids);
         };
-        Box::pin(std::future::ready(answer))
+        Box::pin(check_org_blobs(pool, org_id, ids))
     }
+
+    /// A picture must be registered on the very deck that names it.
+    fn check_asset_blobs<'a>(
+        &'a self,
+        org_id: Uuid,
+        asset_id: Uuid,
+        ids: &'a BTreeSet<Uuid>,
+    ) -> BoxFuture<'a, Result<(), BlobCheckError>> {
+        let Some(pool) = &self.pool else {
+            return without_database(ids);
+        };
+        Box::pin(check_asset_images(pool, org_id, asset_id, ids))
+    }
+}
+
+/// What a handler without a database answers: it never says yes unread.
+fn without_database(ids: &BTreeSet<Uuid>) -> BoxFuture<'_, Result<(), BlobCheckError>> {
+    let answer = if ids.is_empty() {
+        Ok(())
+    } else {
+        Err(BlobCheckError::NotInOrg)
+    };
+    Box::pin(std::future::ready(answer))
 }

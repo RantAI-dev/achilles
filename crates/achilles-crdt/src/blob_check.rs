@@ -28,6 +28,37 @@ pub async fn check_org_blobs(
     .bind(org_id)
     .bind(wanted)
     .fetch_all(pool);
+    all_found(ids, query).await
+}
+
+/// Like [`check_org_blobs`], for blobs that must be registered on the asset `asset_id` itself
+/// (`workspace_asset_images`), whose foreign key keeps them in the organization.
+pub async fn check_asset_images(
+    pool: &PgPool,
+    org_id: Uuid,
+    asset_id: Uuid,
+    ids: &BTreeSet<Uuid>,
+) -> Result<(), BlobCheckError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let wanted: Vec<Uuid> = ids.iter().copied().collect();
+    let query = sqlx::query_scalar::<sqlx::Postgres, Uuid>(
+        "SELECT blob_id FROM workspace_asset_images \
+         WHERE org_id = $1 AND asset_id = $2 AND blob_id = ANY($3)",
+    )
+    .bind(org_id)
+    .bind(asset_id)
+    .bind(wanted)
+    .fetch_all(pool);
+    all_found(ids, query).await
+}
+
+/// `query` returns those of `ids` that it finds.
+async fn all_found(
+    ids: &BTreeSet<Uuid>,
+    query: impl Future<Output = Result<Vec<Uuid>, sqlx::Error>>,
+) -> Result<(), BlobCheckError> {
     let rows = tokio::time::timeout(TIMEOUT, query)
         .await
         .map_err(|_| BlobCheckError::Unavailable)?

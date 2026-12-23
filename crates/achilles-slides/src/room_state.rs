@@ -31,6 +31,8 @@ pub(crate) struct SlidesRoomState {
     pub(crate) block_index: BlockIndex,
     /// An upper estimate of the document's blocks.
     pub(crate) estimate: BlockEstimate,
+    /// Whether the document holds nothing yet: it then takes the seed and nothing else.
+    pub(crate) empty: bool,
     pub(crate) staged: Option<Staged>,
     /// Set when the stored document breaks a rule. Every later change is refused.
     pub(crate) poisoned: bool,
@@ -44,6 +46,7 @@ impl SlidesRoomState {
             counts: Counts::default(),
             block_index: BlockIndex::default(),
             estimate: BlockEstimate::new(0),
+            empty: true,
             staged: None,
             poisoned: false,
         }
@@ -76,7 +79,9 @@ pub(crate) fn build(doc: &Doc) -> SlidesRoomState {
     };
     let mut state = SlidesRoomState::new(index);
     state.block_index = BlockIndex::build(&wire, &resolution);
-    state.estimate = BlockEstimate::new(wire.iter_blocks().count());
+    let blocks = wire.iter_blocks().count();
+    state.estimate = BlockEstimate::new(blocks);
+    state.empty = blocks == 0;
     let touched = Touched::new(&additions.structure);
     state.structure = additions.structure;
     // A stored document past a limit still loads: a limit refuses only what grows it.
