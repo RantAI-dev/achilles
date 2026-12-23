@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { storedColor } from '../color';
-import { readDeclarations, readStyleSheet } from '../css';
+import { readDeclarations, readStyleSheet, unquote } from '../css';
 import { styleFromCss } from '../styles';
 import type { SheetStyle } from '../types';
 
@@ -85,6 +85,17 @@ describe('styleFromCss', () => {
       .toEqual({ top: { style: 'dotted', color: '#000000' }, left: { style: 'dashed' } });
   });
 
+  it('takes a carriage return and a form feed as space between words', () => {
+    expect(style('border-top:1px\r\nsolid\fred; text-decoration:underline\nline-through')).toEqual({
+      underline: true, strike: true, border: { top: { style: 'thin', color: '#FF0000' } },
+    });
+  });
+
+  it('reads half a surrogate pair as U+FFFD', () => {
+    expect(unquote('"a\\d800z\\DFFF"')).toBe('a\ufffdz\ufffd');
+    expect(unquote('\\1F600')).toBe('\u{1F600}');
+  });
+
   it('reads an Excel number format', () => {
     const formats: [string, string | undefined][] = [
       ['"\\#\\,\\#\\#0\\.00"', '#,##0.00'], ['"\\@"', '@'], ['\\@', '@'], ['0%', '0%'], ['"d\\/m\\/yy"', 'd/m/yy'],
@@ -105,6 +116,12 @@ describe('styleFromCss', () => {
 });
 
 describe('readStyleSheet', () => {
+  it('starts no comment inside a quoted value', () => {
+    const sheet = readStyleSheet('.a {font-family:"x/*y"} .b {color:red} /* it\'s */ .c {color:lime}');
+    expect([...sheet.classes.keys()]).toEqual(['a', 'b', 'c']);
+    expect(sheet.classes.get('a')?.get('font-family')).toBe('"x/*y"');
+  });
+
   it('reads the td rule and the classes, past comments and at-rules', () => {
     const sheet = readStyleSheet(`<!-- /* c { */ @font-face {font-family:x;} @media print { .a {color:blue} }
       td {color:red; font-size:11pt} .a, td.b {font-weight:700} .a {font-style:italic} p .c {color:green}

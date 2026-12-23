@@ -93,7 +93,7 @@ export function styleFromCss(declarations: Declarations, { normalWraps }: StyleO
   const weight = get('font-weight');
   if (weight === 'bold' || weight === 'bolder' || Number(weight) >= 600) style.bold = true;
   if (get('font-style') === 'italic' || get('font-style') === 'oblique') style.italic = true;
-  const decoration = get('text-decoration-line').split(' ');
+  const decoration = get('text-decoration-line').split(/\s+/);
   const excelUnderline = get('text-underline-style');
   if (decoration.includes('underline') || (excelUnderline && excelUnderline !== 'none')) style.underline = true;
   if (decoration.includes('line-through')) style.strike = true;
