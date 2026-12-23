@@ -16,8 +16,8 @@ use super::{Join, JoinReply, Room};
 use crate::access::DocRole;
 use crate::outbox::{Outbox, PushError};
 use crate::protocol::{
-    CLOSE_INVALID_FRAME, CLOSE_STALE_GENERATION, CLOSE_TRY_AGAIN_LATER, Close, ServerFrame,
-    encode_comments_frame, encode_server_frame,
+    CLOSE_INVALID_FRAME, CLOSE_STALE_GENERATION, CLOSE_TOO_COSTLY, CLOSE_TRY_AGAIN_LATER, Close,
+    ServerFrame, encode_comments_frame, encode_server_frame,
 };
 
 /// One socket that is a member of the room.
@@ -278,8 +278,8 @@ impl Room {
         overflow
     }
 
-    /// Closes each member in `conns` with `close` and removes it. A member whose close is a 4400 is a
-    /// strike against its user (plan item 20). A member closed only because a leave announcement
+    /// Closes each member in `conns` with `close` and removes it. A member whose close is a 4400 or
+    /// a 4413 is a strike against its user (plan item 20). A member closed only because a leave announcement
     /// overflowed its queue is a bystander: it gets 1013, and no strike.
     pub(crate) fn close_conns(&mut self, conns: Vec<Uuid>, close: Close) {
         let mut queue: Vec<(Uuid, Close)> = conns.into_iter().map(|conn| (conn, close)).collect();
@@ -289,7 +289,7 @@ impl Room {
             };
             member.outbox.close_dropping_queued(close);
             let user = member.user_id;
-            if close.code == CLOSE_INVALID_FRAME {
+            if matches!(close.code, CLOSE_INVALID_FRAME | CLOSE_TOO_COSTLY) {
                 self.record_strike(user);
             }
             queue.extend(

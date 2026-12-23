@@ -24,10 +24,10 @@ pub(crate) fn check(
         return Ok(staged);
     }
     let Some(read) = state.block_index.recount(doc)? else {
-        return Err(HandlerViolation::TooManyNodes);
+        return Err(HandlerViolation::TooCostly);
     };
     count_steps(read);
-    count(state, update, resolution).ok_or(HandlerViolation::TooManyNodes)
+    count(state, update, resolution).ok_or(HandlerViolation::TooCostly)
 }
 
 fn count(

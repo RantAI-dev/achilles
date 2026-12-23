@@ -5,7 +5,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use achilles_crdt::{BlobCheckError, ChangeRecorder, CrdtAssetHandler, WireUpdate};
+use achilles_crdt::{
+    BlobCheckError, ChangeRecorder, CrdtAssetHandler, HandlerViolation, WireUpdate,
+};
 use uuid::Uuid;
 use yrs::updates::decoder::Decode;
 use yrs::{ClientID, IdSet, ReadTxn, StateVector, Transact, Update};
@@ -14,7 +16,7 @@ use super::{End, Flow, Live, Room, Sizes, doc};
 use crate::access::DocRole;
 use crate::protocol::{
     CLOSE_FORBIDDEN, CLOSE_INVALID_FRAME, CLOSE_MESSAGE_TOO_BIG, CLOSE_STALE_GENERATION,
-    CLOSE_TRY_AGAIN_LATER, Close,
+    CLOSE_TOO_COSTLY, CLOSE_TRY_AGAIN_LATER, Close,
 };
 
 const MIB: usize = 1 << 20;
@@ -44,6 +46,9 @@ enum Gate {
     /// they leave a clock gap, or they write another user's client id. Nothing was applied, so
     /// the room is not rebuilt. The reason is logged, never sent.
     Invalid(String),
+    /// The handler refused the work of the update. Nothing was applied, and the update is not
+    /// invalid: its sender keeps its document.
+    TooCostly,
     /// The update would take the document past its cap.
     TooBig,
     /// The apply refused the update; the document may hold part of it and must be rebuilt.
@@ -118,6 +123,11 @@ impl Room {
             Gate::Invalid(reason) => {
                 tracing::warn!(asset_id = %self.asset_id, reason, "update refused before its apply");
                 self.reject(conn, Close::coded(CLOSE_INVALID_FRAME));
+                return Flow::Continue;
+            }
+            Gate::TooCostly => {
+                tracing::warn!(asset_id = %self.asset_id, "update refused as too costly");
+                self.reject(conn, Close::coded(CLOSE_TOO_COSTLY));
                 return Flow::Continue;
             }
             Gate::TooBig => {
@@ -229,8 +239,10 @@ fn gate(
     }) {
         return Gate::TooBig;
     }
-    if let Err(violation) = handler.check_update(&live.doc, &wire, &mut *live.state) {
-        return Gate::Invalid(format!("handler check: {violation:?}"));
+    match handler.check_update(&live.doc, &wire, &mut *live.state) {
+        Ok(()) => {}
+        Err(HandlerViolation::TooCostly) => return Gate::TooCostly,
+        Err(violation) => return Gate::Invalid(format!("handler check: {violation:?}")),
     }
     match apply_update(live, handler, update) {
         Ok(applied) => Gate::Applied { applied, fresh },

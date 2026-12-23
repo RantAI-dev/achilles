@@ -37,6 +37,8 @@ pub const CLOSE_FORBIDDEN: u16 = 4403;
 pub const CLOSE_TIMEOUT: u16 = 4408;
 /// The generation is not the room's, or the client must refetch the state (`4409`).
 pub const CLOSE_STALE_GENERATION: u16 = 4409;
+/// One update costs more to apply than the room spends on one (`4413`).
+pub const CLOSE_TOO_COSTLY: u16 = 4413;
 /// Too many sockets, too many frames, or too many strikes (`4429`).
 pub const CLOSE_RATE_LIMITED: u16 = 4429;
 
@@ -141,6 +143,7 @@ pub(crate) fn error_text(code: u16) -> Option<&'static str> {
         CLOSE_FORBIDDEN => ErrorCode::PermissionDenied,
         CLOSE_TIMEOUT => ErrorCode::Timeout,
         CLOSE_STALE_GENERATION => ErrorCode::Conflict,
+        CLOSE_TOO_COSTLY => ErrorCode::UpdateTooCostly,
         CLOSE_RATE_LIMITED => ErrorCode::RateLimited,
         _ => return None,
     };
