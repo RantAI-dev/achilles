@@ -5,10 +5,11 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 
-use yrs::{Doc, IdSet, ReadTxn, StateVector, Transact};
+use yrs::{Doc, IdSet};
 
+use crate::block_estimate::read_block_index;
 use crate::handler::HandlerViolation;
-use crate::places::{NominalPlace, Resolution, resolve_build};
+use crate::places::{NominalPlace, Resolution};
 use crate::wire::{Wid, WireBlock, WireUpdate};
 
 /// An index this far above its document is built again before an update is refused.
@@ -412,12 +413,8 @@ impl BlockIndex {
         if self.drift < DRIFT_RECOUNT {
             return Ok(None);
         }
-        let bytes = doc
-            .transact()
-            .encode_state_as_update_v1(&StateVector::default());
-        let wire = WireUpdate::decode(&bytes).map_err(|_| HandlerViolation::Structural)?;
-        let (_, resolution) = resolve_build(doc, &wire)?;
-        *self = Self::build(&wire, &resolution);
-        Ok(Some(wire.iter_blocks().count()))
+        let (index, read) = read_block_index(doc)?;
+        *self = index;
+        Ok(Some(read))
     }
 }
