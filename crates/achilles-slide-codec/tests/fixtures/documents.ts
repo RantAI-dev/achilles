@@ -12,6 +12,8 @@ export type Case = {
   deck: Obj;
   /** How many parts and values break a rule. */
   skipped?: number;
+  /** The search text of the deck. */
+  search?: string;
 };
 
 /** Sets `key` to `value` on a page, or on what `path` leads to from it. */

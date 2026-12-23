@@ -113,6 +113,7 @@ function build(test: (typeof cases)[number], clientId: number): Obj {
     parts: { settings: read(settings), images: read(images), pages: read(pages) },
     deck: test.deck,
     ...(test.skipped ? { skipped: test.skipped } : {}),
+    ...(test.search === undefined ? {} : { search: test.search }),
   };
 }
 
