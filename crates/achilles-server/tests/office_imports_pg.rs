@@ -2,8 +2,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! Office imports against PostgreSQL: the routes through an in-process router, and the jobs run
-//! by the service boot builds, with a stub importer and a child the test drives; `csv` runs the
-//! registered CSV importer with the real child. Needs
+//! by the service boot builds, with a stub importer and a child the test drives; `registered` runs
+//! the registered importers with the real child. Needs
 //! `--features pg-tests` and `TEST_DATABASE_URL`.
 
 #[path = "../../achilles-perm/tests/support/pg.rs"]
@@ -18,14 +18,14 @@ mod support;
 #[path = "office_imports_pg/access.rs"]
 mod access;
 
-#[path = "office_imports_pg/csv.rs"]
-mod csv;
-
 #[path = "office_imports_pg/jobs.rs"]
 mod jobs;
 
 #[path = "office_imports_pg/pictures.rs"]
 mod pictures;
+
+#[path = "office_imports_pg/registered.rs"]
+mod registered;
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
