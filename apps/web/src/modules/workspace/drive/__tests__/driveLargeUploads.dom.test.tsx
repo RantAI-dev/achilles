@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createAbortError } from '../../../../api/clients/blobs';
+import { ApiError } from '../../../../api/errors';
 import { demoRuntime } from '../../../../api/demoRuntime';
 import type { FetchLike } from '../../../../api/http';
 import type { RuntimeHandle } from '../../../../api/RuntimeProvider';
@@ -144,6 +145,24 @@ describe('a large upload in the Drive', () => {
     await waitFor(() => expect(within(screen.getByRole('table')).getByText('town-hall.mp4')).toBeTruthy());
   });
 
+  it('a dismissed storage banner stays dismissed after leaving the Drive', async () => {
+    const full = driveRuntime([], (req, body) => {
+      if (req.method === 'POST' && req.path === '/v1/workspace/uploads/multipart') {
+        throw new ApiError({ status: 409, code: 'workspace_storage_limit_reached', message: 'full' });
+      }
+      return body;
+    });
+    mount(full);
+    // Only a large upload's row is still there on coming back.
+    await upload(bigFile('minutes.zip'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Dismiss storage limit message' }));
+
+    act(() => navigateToEntity!('chat'));
+    act(() => navigateToEntity!('workspace'));
+    await screen.findByRole('button', { name: 'Dismiss upload of minutes.zip' });
+    expect(screen.queryAllByRole('alert')).toHaveLength(0);
+  });
+
   it('sign_out_clears_the_resume_state_and_stops_the_upload', async () => {
     setDriveUploadClock(fastClock);
     const recorded: RecordedRequest[] = [];
@@ -234,6 +253,13 @@ describe('the rows of a large upload', () => {
 
   it('moves focus to a button the row still has', () => {
     const view = render(panel({ status: 'interrupted' }));
+    // Left on purpose, by a click elsewhere: a later state must not pull it back.
+    act(() => screen.getByRole('button', { name: 'Cancel upload of town-hall.mp4' }).focus());
+    act(() => (document.activeElement as HTMLElement).blur());
+    view.rerender(panel({ status: 'checking' }));
+    expect(document.activeElement === document.body).toBe(true);
+
+    view.rerender(panel({ status: 'interrupted' }));
     act(() => screen.getByRole('button', { name: 'Choose file to resume town-hall.mp4' }).focus());
     view.rerender(panel({ status: 'hashing' }));
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Cancel upload of town-hall.mp4');

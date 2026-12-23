@@ -49,7 +49,8 @@ export function useDriveUploads() {
   }, [uploads, scheduler]);
   // Dismissal is per failed row: enqueueing more files never brings the banner back for a row
   // already dismissed, while a new storage-limit failure raises it again.
-  const [dismissedQuotaRows, setDismissedQuotaRows] = useState<ReadonlySet<string>>(new Set());
+  const { dismissedQuotaRows } = session;
+  const [, setDismissals] = useState(0);
   const quotaReached = uploads.some(
     (u) =>
       u.status === 'failed' &&
@@ -60,10 +61,10 @@ export function useDriveUploads() {
     uploads,
     quotaReached,
     dismissQuotaBanner: () => {
-      const ids = uploads
-        .filter((u) => u.status === 'failed' && isApiError(u.error, 'workspace_storage_limit_reached'))
-        .map((u) => u.id);
-      setDismissedQuotaRows((previous) => new Set([...previous, ...ids]));
+      for (const u of uploads) {
+        if (u.status === 'failed' && isApiError(u.error, 'workspace_storage_limit_reached')) dismissedQuotaRows.add(u.id);
+      }
+      setDismissals((count) => count + 1);
     },
     enqueue: (files: Iterable<UploadSource>, spaceId: string | null) => queue.enqueue(files, spaceId),
     enqueueVersion: (file: UploadSource, target: VersionTarget) => queue.enqueueVersion(file, target),
