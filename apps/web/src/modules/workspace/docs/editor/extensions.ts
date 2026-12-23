@@ -74,6 +74,8 @@ export function docExtensions({ document }: { document?: Y.Doc } = {}): Extensio
       link: {
         openOnClick: false,
         linkOnPaste: false,
+        // As the link popover does with an address typed without a scheme.
+        defaultProtocol: 'https',
         // Autolink asks about the address as typed, before it adds the scheme.
         isAllowedUri: (url) => isAllowedUrl(url) || isBareAddress(url),
       },
