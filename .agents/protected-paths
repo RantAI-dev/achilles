@@ -296,3 +296,10 @@
 
 # W4-7 the tests that pin what a written PowerPoint file holds, with their fixtures.
 ^crates/achilles-slide-files/tests/
+
+# W4-7 comments on a slide or an object: the migrations, their test and the contract tests.
+^migrations/20270210090[01]00_comment_object_anchors(_validate)?\.sql$
+^crates/achilles-docs/tests/comment_anchors_pg\.rs$
+^tests/contract/slide-comments(-access)?\.contract\.test\.ts$
+^tests/contract/slide-comments-fixtures\.ts$
+^crates/achilles-server/tests/slide_comments_pg\.rs$
