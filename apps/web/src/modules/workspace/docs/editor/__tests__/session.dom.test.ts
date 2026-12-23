@@ -326,3 +326,24 @@ test('a listener that comes after a broken document was opened still hears it', 
   second.onEvent((event) => heard.push(event.kind));
   expect(heard).toEqual(['broken']);
 });
+
+test('text that went with a block somebody else wrote anew is reported through the session', async () => {
+  const h = new Harness();
+  const { session } = await live(h);
+  const follow = followSession(session, { clock: h.clock });
+  following.push(follow);
+  const lost: unknown[] = [];
+  follow.onEvent((event) => event.kind === 'textLost' && lost.push(event.text));
+  // The room has not seen the typing when it writes the block anew.
+  h.room.edit((fragment) => {
+    const old = textAt(h.room.doc, 0).toString();
+    fragment.delete(0, 1);
+    fragment.insert(0, [paragraph(old)]);
+  });
+  caret(follow.getEditor()!, 2);
+  type(follow.getEditor()!, 'mine');
+  await h.settle();
+  h.clock.time += 1000;
+  while (h.clock.runDue());
+  expect(lost).toEqual([[{ type: 'paragraph', content: [{ type: 'text', text: 'mine' }] }]]);
+});

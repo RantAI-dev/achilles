@@ -2,8 +2,8 @@
 // split, a wrap or a move deletes the block and writes it anew, without what was typed into it since.
 import * as Y from 'yjs';
 import type { PmNode } from '../../../../lib/docCodec';
+import { onReceivedBytes } from '../../../../lib/docSync/receivedBytes';
 import { SERVER_ORIGIN, type DocClock } from '../../../../lib/docSync/types';
-import { watchReceived } from './receivedUpdates';
 import { deletedText, movedChars, TypedChars, writtenText, type Char, type Deleted } from './typedText';
 
 /** How long nothing may arrive before the loss is taken as real. */
@@ -50,7 +50,8 @@ const textOf = (run: { value: string }[]): string => run.map((one) => one.value)
 /** Watches what `doc` does from now on. The returned function stops it. */
 export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode[]) => void): () => void {
   const typed = new TypedChars();
-  const received = watchReceived(doc);
+  let received: Uint8Array[] = [];
+  const unlisten = onReceivedBytes(doc, (update) => received.push(update));
   let order = 0;
   /** Stretches taken by remote changes that have not settled yet. */
   let pending: { order: number; text: string; before: number }[] = [];
@@ -84,7 +85,9 @@ export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode
 
   const read = (transaction: Y.Transaction) => {
     const remote = transaction.origin === SERVER_ORIGIN;
-    const updates = received.take().map((update) => Y.decodeUpdate(update));
+    // Only one that deletes something can take text away.
+    const updates = received.map((update) => Y.decodeUpdate(update)).filter(({ ds }) => ds.clients.size > 0);
+    received = [];
     const isNew = (id: Y.ID) => id.clock >= (transaction.beforeState.get(id.client) ?? 0);
 
     const written: Char[][] = [];
@@ -148,7 +151,7 @@ export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode
   doc.on('afterTransaction', read);
   return () => {
     doc.off('afterTransaction', read);
-    received.stop();
+    unlisten();
     if (timer !== null) clock.clearTimeout(timer);
   };
 }
