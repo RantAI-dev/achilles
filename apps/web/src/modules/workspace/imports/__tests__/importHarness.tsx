@@ -7,13 +7,21 @@ import { ApiError } from '../../../../api/errors';
 import type { FetchLike, Transport, TransportRequest } from '../../../../api/http';
 import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
 import { OfficeImportDialog } from '../OfficeImportDialog';
-import { OFFICE_IMPORT_KINDS, type OfficeImportKind } from '../importKinds';
+import { OFFICE_IMPORT_KINDS, WORD_IMPORT_KIND, type OfficeImportKind } from '../importKinds';
 
 export const MIB = 1024 * 1024;
 export const BLOB_ID = '0193b2c4-7a1e-7c3f-9d2a-000000000001';
 export const JOB_ID = '0193b2c4-7a1e-7c3f-9d2a-000000000002';
 export const ASSET_ID = '0193b2c4-7a1e-7c3f-9d2a-000000000003';
-export const WORD = OFFICE_IMPORT_KINDS[0];
+export const WORD = WORD_IMPORT_KIND;
+
+/** Puts a kind in the menu's list for one test; the answer takes it out again. */
+export function offerKind(kind: OfficeImportKind): () => void {
+  const list = OFFICE_IMPORT_KINDS as OfficeImportKind[];
+  if (list.includes(kind)) return () => {};
+  list.push(kind);
+  return () => void list.splice(list.indexOf(kind), 1);
+}
 
 /** A kind nothing in the app knows: two endings with their own formats and limits. */
 export const FAKE_KIND: OfficeImportKind = {

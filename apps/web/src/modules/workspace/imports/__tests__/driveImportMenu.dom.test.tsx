@@ -1,5 +1,5 @@
 // Where Drive's New menu offers an import, and what the import is told about the place.
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../../api/AccessProvider';
@@ -17,12 +17,18 @@ import {
   type RecordedRequest,
 } from '../../drive/__tests__/demoDriveHarness';
 import { DriveNewMenu } from '../../drive/DriveNewMenu';
-import { FAKE_KIND, job } from './importHarness';
+import { FAKE_KIND, WORD, job, offerKind } from './importHarness';
 
 const WORD_ITEM = /Import a Word document/;
 const SERVER = { capabilities: ['workspace', 'office.import'], migrated: ['workspace'] };
 
+let withdraw = () => {};
+beforeEach(() => {
+  withdraw = offerKind(WORD);
+});
+
 afterEach(() => {
+  withdraw();
   cleanup();
   resetDemo();
 });

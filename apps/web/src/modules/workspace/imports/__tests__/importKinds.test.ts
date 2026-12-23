@@ -5,7 +5,7 @@ import { UNKNOWN_UPLOAD_LIMITS } from '../../../../api/uploadLimits';
 import { MIGRATED_MODULES } from '../../../../api/migratedModules';
 import { importErrorText } from '../importErrors';
 import { checkImportFile } from '../importFile';
-import { OFFICE_IMPORT_KINDS } from '../importKinds';
+import { OFFICE_IMPORT_KINDS, WORD_IMPORT_KIND } from '../importKinds';
 
 const MIB = 1024 * 1024;
 
@@ -17,20 +17,26 @@ const WORD_KEYS = [
 ];
 
 describe('office import kinds', () => {
-  it('lists Word: .docx up to 25 MiB', () => {
-    expect(OFFICE_IMPORT_KINDS.map((k) => k.id)).toEqual(['word']);
-    expect(OFFICE_IMPORT_KINDS[0].menuLabel).toBe('Import a Word document');
-    expect(OFFICE_IMPORT_KINDS[0].files).toEqual([{ ending: '.docx', format: 'docx', maxBytes: 25 * MIB }]);
+  // One `office.import` capability covers every format, so a listed kind is offered even while the
+  // server answers 400 for its format. A kind joins the list with its importer.
+  it('ships no entry whose importer the server does not have yet', () => {
+    expect(OFFICE_IMPORT_KINDS).toEqual([]);
+  });
+
+  it('keeps Word ready: .docx up to 25 MiB', () => {
+    expect(WORD_IMPORT_KIND.id).toBe('word');
+    expect(WORD_IMPORT_KIND.menuLabel).toBe('Import a Word document');
+    expect(WORD_IMPORT_KIND.files).toEqual([{ ending: '.docx', format: 'docx', maxBytes: 25 * MIB }]);
   });
 
   it('has words for every Word key', () => {
-    const words = OFFICE_IMPORT_KINDS[0].leftOut;
+    const words = WORD_IMPORT_KIND.leftOut;
     expect(Object.keys(words).sort()).toEqual([...WORD_KEYS].sort());
     for (const key of WORD_KEYS) expect(words[key].length).toBeGreaterThan(3);
   });
 
   it('says of what was changed how it was changed, never that it was dropped', () => {
-    const words = OFFICE_IMPORT_KINDS[0].leftOut;
+    const words = WORD_IMPORT_KIND.leftOut;
     expect(words.trackedChanges).toMatch(/accepted/i);
     expect(words.footnotes).toMatch(/moved to the end/i);
     expect(words.textBoxes).toMatch(/plain text/i);
@@ -39,7 +45,7 @@ describe('office import kinds', () => {
   });
 
   it('refuses an empty file and one over the server limit', () => {
-    const word = OFFICE_IMPORT_KINDS[0];
+    const word = WORD_IMPORT_KIND;
     expect(checkImportFile(word, { name: 'a.docx', size: 0 }, UNKNOWN_UPLOAD_LIMITS).refusal).toBeTruthy();
     const small = { ...UNKNOWN_UPLOAD_LIMITS, maxBytes: MIB };
     expect(checkImportFile(word, { name: 'a.docx', size: 2 * MIB }, small).refusal).toBeTruthy();
