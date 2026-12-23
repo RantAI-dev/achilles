@@ -1,6 +1,5 @@
 /* What presenting asks of the browser: the whole screen, a screen that stays awake, and Back. */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useIsPhone } from '../../../../lib/phone';
 import { usePhoneBack } from '../../../../lib/usePhoneBack';
 import { useFullscreen } from '../../../meetings/stage/useFullscreen';
 
@@ -35,7 +34,8 @@ function useWakeLock(): void {
 export function useScreen(onEnd: (reason?: 'empty') => void) {
   const [over, setOver] = useState<{ reason?: 'empty' } | null>(null);
   const end = useCallback((reason?: 'empty') => setOver((held) => held ?? { reason }), []);
-  usePhoneBack(useIsPhone() && !over, () => end());
+  // At every width: a mouse has a Back button too, and it must not leave the deck before an audience.
+  usePhoneBack(!over, () => end());
   // Declared after the line above: its step of the history is let go before the caller takes us away.
   useEffect(() => {
     if (over) onEnd(over.reason);
