@@ -68,6 +68,16 @@ describe('lists and bodies', () => {
     expect(model.textRules({ page: 's', element: 'x', cell: 'r:c:a' })!.paragraph({}).base.size).toBe(1400);
   });
 
+  test('a row or column without a position or a size is left out (R1)', () => {
+    const line = { pos: 'V', size: 5 };
+    const table = {
+      kind: 'table', pos: 'V', frame: [0, 0, 1, 1],
+      rows: { r: line, noPos: { size: 5 }, noSize: { pos: 'W' } }, cols: { c: line, noSize: { pos: 'W', size: 0 } }, cells: {},
+    };
+    const model = reader(docOf({ pages: { s: { type: 'slide', pos: 'V', elements: { t: table } } } }));
+    expect(model.page('s')!.elements[0]).toMatchObject({ rows: [{ id: 'r', size: 5 }], cols: [{ id: 'c', size: 5 }] });
+  });
+
   test('nothing throws, whatever the document holds', () => {
     const junk: unknown[] = [null, 1, 'x', [], {}, new Uint8Array(2), true];
     const doc = docOf(DECK);
