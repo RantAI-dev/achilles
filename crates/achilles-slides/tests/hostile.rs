@@ -9,6 +9,8 @@
 
 mod support;
 
+use std::collections::BTreeSet;
+
 use achilles_crdt::ChangeRecorder;
 use achilles_crdt::CrdtAssetHandler;
 use serde_json::json;
@@ -44,7 +46,7 @@ fn honest(base: &Base) -> Vec<Vec<u8>> {
 }
 
 /// The room pipeline for bytes that may be anything. A refusal leaves the room as it was.
-fn feed(room: &mut Room, bytes: &[u8], case: &str) {
+fn feed(base: &Base, room: &mut Room, bytes: &[u8], case: &str) {
     let before = (room.snapshot(), room.structure());
     if room.check(bytes).is_err() {
         assert_eq!((room.snapshot(), room.structure()), before, "{case}");
@@ -55,6 +57,8 @@ fn feed(room: &mut Room, bytes: &[u8], case: &str) {
     };
     let mut recorder = ChangeRecorder::start(&room.doc, room.handler.roots());
     if recorder.apply(&room.doc, update).is_err() {
+        let next = room.run(&base.probe());
+        assert_eq!(next, Ok(BTreeSet::new()), "{case}: after a refused apply");
         return;
     }
     let changes = recorder.finish();
@@ -86,6 +90,7 @@ fn a_cut_update_never_panics() {
         for length in 0..update.len() {
             let mut room = Room::load(&stored);
             feed(
+                &base,
                 &mut room,
                 &update[..length],
                 &format!("{n} cut at {length}"),
@@ -105,7 +110,12 @@ fn a_changed_byte_never_panics() {
                 let mut bytes = update.clone();
                 bytes[at] ^= mask;
                 let mut room = Room::load(&stored);
-                feed(&mut room, &bytes, &format!("{n}: byte {at} ^ {mask:#x}"));
+                feed(
+                    &base,
+                    &mut room,
+                    &bytes,
+                    &format!("{n}: byte {at} ^ {mask:#x}"),
+                );
             }
         }
     }

@@ -13,14 +13,15 @@ mod support;
 use std::collections::BTreeSet;
 use std::task::{Context, Poll, Waker};
 
-use achilles_crdt::{BlobCheckError, CompactionExtractor, CrdtAssetHandler};
+use achilles_crdt::{BlobCheckError, Changes, CompactionExtractor, CrdtAssetHandler};
 use achilles_slide_codec::limits::{MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES};
 use achilles_slides::SlidesHandler;
 use serde_json::json;
-use support::encoder::{BlockSpec, ContentSpec, RawBlock, UpdateSpec};
-use support::{CLIENT, Client, Room, S, any, base, blob, id_of, map_at, paragraph, run_of};
+use support::encoder::{AnySpec, BlockSpec, ContentSpec, RawBlock, UpdateSpec};
+use support::{CLIENT, Client, Room, S, any, base, blob, id_of, map_at, paragraph, run_id, run_of};
 use yrs::types::Attrs;
-use yrs::{Map, Text, Transact};
+use yrs::updates::decoder::Decode;
+use yrs::{Doc, Map, OffsetKind, Options, Text, Transact, Update};
 
 /// Two people can leave a reference without its target honestly, so only its form is checked.
 #[test]
@@ -92,14 +93,40 @@ fn a_document_that_breaks_a_rule_poisons_the_room() {
 }
 
 #[test]
-fn a_document_that_collects_nothing_poisons_the_room() {
-    let options = yrs::Options {
-        skip_gc: true,
-        offset_kind: yrs::OffsetKind::Utf16,
-        ..yrs::Options::default()
+fn a_document_the_place_index_cannot_follow_poisons_the_room() {
+    let poisoned = |skip_gc: bool, offset_kind: OffsetKind| {
+        let options = Options {
+            skip_gc,
+            offset_kind,
+            ..Options::default()
+        };
+        Room::of(Doc::with_options(options)).poisoned()
     };
-    assert!(Room::of(yrs::Doc::with_options(options)).poisoned());
-    assert!(!Room::empty().poisoned());
+    assert!(poisoned(true, OffsetKind::Utf16), "nothing collected");
+    assert!(poisoned(false, OffsetKind::Bytes), "offsets in bytes");
+    assert!(!poisoned(false, OffsetKind::Utf16));
+}
+
+#[test]
+fn an_apply_that_was_never_validated_poisons_the_room() {
+    let base = base();
+    let update = base.probe();
+    let mut room = base.room();
+    room.check(&update).unwrap();
+    let applied = Update::decode_v1(&update).unwrap();
+    room.doc.transact_mut().apply_update(applied).unwrap();
+    assert_eq!(room.check(&[0, 0]), Err(S));
+    assert!(room.poisoned());
+}
+
+#[test]
+fn a_change_that_was_never_checked_poisons_the_room() {
+    let mut room = base().room();
+    let taken = room
+        .handler
+        .validate_changes(&room.doc, &Changes::default(), &mut *room.state);
+    assert_eq!(taken, Err(S));
+    assert!(room.poisoned());
 }
 
 /// New types that sit in each other in a ring resolve to no place, and end.
@@ -121,7 +148,7 @@ fn new_types_that_hold_each_other_are_refused() {
 }
 
 #[test]
-fn an_update_under_a_value_is_refused() {
+fn a_map_under_a_value_is_refused() {
     let base = base();
     let client = base.client();
     let entry = {
@@ -132,7 +159,7 @@ fn an_update_under_a_value_is_refused() {
     let value = (entry.0, entry.1 + 1);
     let block = RawBlock::item(BlockSpec::child(value, ContentSpec::TypeOther(1)));
     let update = UpdateSpec::one_client(CLIENT, 0, vec![block]).encode();
-    base.refused(&update, "a child of a value");
+    base.refused(&update, "a Map under a value");
 }
 
 #[test]
@@ -198,4 +225,59 @@ fn a_collected_block_comes_with_its_delete() {
     base.refused(&gone().encode(), "a collected block nobody deleted");
     let deleted = gone().with_deletes(vec![(CLIENT, vec![(0, 1)])]);
     base.accepted(&deleted.encode(), "a collected block and its delete");
+}
+
+/// An update may start with blocks the room holds, as after a client merged two of its own. Only
+/// what is new in it is judged.
+#[test]
+fn a_block_the_room_holds_in_part_is_judged_from_where_it_ends() {
+    let base = base();
+    let text = |value: &str| {
+        let block = BlockSpec::child(run_id(), ContentSpec::Text(value.to_owned()));
+        UpdateSpec::one_client(CLIENT, 0, vec![RawBlock::item(block)]).encode()
+    };
+    let deletes = |block: RawBlock, range: (u32, u32)| {
+        UpdateSpec::one_client(CLIENT, 0, vec![block])
+            .with_deletes(vec![(CLIENT, vec![range])])
+            .encode()
+    };
+    let gone = |length: u32, range: (u32, u32)| {
+        let block = BlockSpec::child(run_id(), ContentSpec::Deleted(length));
+        deletes(RawBlock::item(block), range)
+    };
+    let collected = |length: u32, range| deletes(RawBlock::gc(length), range);
+    let after = |first: &[u8], second: &[u8]| {
+        let mut room = base.room();
+        room.run(first).unwrap();
+        let taken = room.run(second).map(drop);
+        let again = Room::load(&room.snapshot());
+        assert!(!again.poisoned(), "the stored document is refused");
+        taken
+    };
+
+    assert_eq!(after(&text("ab"), &text("abcd")), Ok(()), "text");
+    assert_eq!(after(&gone(2, (0, 2)), &gone(4, (0, 4))), Ok(()), "deleted");
+    let held = collected(2, (0, 2));
+    assert_eq!(after(&held, &collected(4, (0, 4))), Ok(()), "collected");
+    assert_eq!(after(&held, &collected(4, (2, 2))), Ok(()), "the new end");
+    assert_eq!(after(&held, &collected(4, (0, 2))), Err(S), "a live end");
+
+    let names = |values: &[&str]| {
+        let values = values
+            .iter()
+            .map(|value| AnySpec::Text((*value).to_owned()));
+        let content = ContentSpec::Any(values.collect());
+        let element = {
+            let client = base.client();
+            let txn = client.doc.transact();
+            id_of(&client.roots.element(&txn, "s1", "e1"))
+        };
+        let block = BlockSpec::child(element, content).with_parent_sub("name");
+        RawBlock::item(block)
+    };
+    let one = UpdateSpec::one_client(CLIENT, 0, vec![names(&["a"])]).encode();
+    let two = UpdateSpec::one_client(CLIENT, 0, vec![names(&["a", "b"])]).encode();
+    assert_eq!(after(&one, &two), Err(S), "a list with a live end");
+    let two = deletes(names(&["a", "b"]), (1, 1));
+    assert_eq!(after(&one, &two), Ok(()), "a list with a deleted end");
 }

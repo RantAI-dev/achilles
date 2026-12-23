@@ -167,7 +167,7 @@ fn the_frame_and_the_picture_are_deleted_only_on_a_placeholder() {
 #[test]
 fn a_required_value_is_never_the_last_one_deleted() {
     let base = base();
-    let cases: [(&str, Change); 7] = [
+    let cases: [(&str, Change); 8] = [
         ("the position of an element", |txn, roots| {
             roots.element(txn, "s1", "e1").remove(txn, "pos");
         }),
@@ -179,6 +179,9 @@ fn a_required_value_is_never_the_last_one_deleted() {
         }),
         ("the colours of a master", |txn, roots| {
             roots.page(txn, "m1").remove(txn, "colors");
+        }),
+        ("the fonts of a master", |txn, roots| {
+            roots.page(txn, "m1").remove(txn, "fonts");
         }),
         ("the shape of a shape", |txn, roots| {
             roots.element(txn, "s1", "sh1").remove(txn, "geom");

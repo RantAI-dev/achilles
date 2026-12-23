@@ -11,6 +11,7 @@ mod support;
 
 use serde_json::{Value, json};
 use support::{Put, any, base, colors, element_entries, make, page_entries, val, with};
+use yrs::Map;
 
 /// The pages, the elements of each kind, a row and a cell of the stored deck.
 const THINGS: [&str; 10] = [
