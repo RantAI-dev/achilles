@@ -18,6 +18,8 @@ interface Options {
 
 interface Question {
   text: string;
+  /** Named, because the question may come up on another screen than the file's. */
+  title: string;
   file: File;
   target: VersionTarget;
 }
@@ -83,7 +85,7 @@ export function useVersionFilePick({ personKey, upload, finalFocus }: Options) {
       { filename: file.name, contentType: file.type || 'application/octet-stream' },
     );
     if (!text) return upload(file, target);
-    setQuestion({ text, file, target });
+    setQuestion({ text, title: asset.title, file, target });
     setOpen(true);
   };
 
@@ -112,7 +114,9 @@ export function useVersionFilePick({ personKey, upload, finalFocus }: Options) {
             showCloseButton={false}
             finalFocus={() => finalFocus.current ?? true}
           >
-            <p className="px-5 py-3 text-sm text-foreground [overflow-wrap:anywhere]">{question.file.name}</p>
+            <p className="px-5 py-3 text-sm text-foreground [overflow-wrap:anywhere]">
+              {question.file.name} becomes the new version of {question.title}.
+            </p>
             <div className="flex items-center justify-end gap-2 border-t border-border bg-muted/35 px-5 py-2.5">
               <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
                 Cancel
