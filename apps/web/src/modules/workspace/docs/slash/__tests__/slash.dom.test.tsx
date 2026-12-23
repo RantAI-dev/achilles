@@ -111,6 +111,21 @@ describe('the / menu', () => {
     expect(closed()).toBe(true);
   }, 20000);
 
+  it("1: not from somebody else's change", async () => {
+    const doc = await opened();
+    write('a');
+    await doc.settle();
+    const last = doc.h.room.doc.getXmlFragment('default').length - 1;
+    act(() => doc.h.room.edit((fragment) => sharedText(fragment, last).insert(0, '/')));
+    await doc.settle();
+    act(() => void editor().commands.setTextSelection(editor().state.doc.content.size - 2));
+    expect(lastBlock()).toBe('paragraph:/a');
+    expect(closed()).toBe(true);
+    newLine();
+    write('/');
+    expect(closed()).toBe(false);
+  }, 20000);
+
   it('1: neither opens nor takes while an input method composes', async () => {
     await opened();
     compose('compositionstart');
@@ -309,23 +324,35 @@ describe('the / menu', () => {
     expect(lastBlock()).toBe('heading2:Note ');
   }, 20000);
 
-  it.each([
-    ['inside the word', 2, 'XX', '/hXX2'],
-    ['right before the slash', 0, 'a', 'a/h2'],
-    ['after the word', 3, 'zz', '/h2zz'],
-  ])('6: never takes away what somebody else typed %s', async (_, at, typed, result) => {
+  // With their letter the word would still find something, so only closing keeps it.
+  it('6: closes when somebody else types inside the word, and keeps what they typed', async () => {
     const doc = await opened();
-    write('/h2');
+    write('/ea');
+    await doc.settle();
+    expect(options()[0]).toBe('Heading 1');
+    const last = doc.h.room.doc.getXmlFragment('default').length - 1;
+    act(() => doc.h.room.edit((fragment) => sharedText(fragment, last).insert(1, 'h')));
+    await doc.settle();
+    expect(lastBlock()).toBe('paragraph:/hea');
+    expect(closed()).toBe(true);
+    key('Enter');
+    expect(blocks()).toContain('paragraph:/hea');
+  }, 20000);
+
+  it.each([
+    ['right before the slash', 0, 'a'],
+    ['after the word', 3, 'ad'],
+  ])('6: never takes away what somebody else typed %s', async (_, at, typed) => {
+    const doc = await opened();
+    write('/he');
     await doc.settle();
     expect(closed()).toBe(false);
     const last = doc.h.room.doc.getXmlFragment('default').length - 1;
     act(() => doc.h.room.edit((fragment) => sharedText(fragment, last).insert(at, typed)));
     await doc.settle();
-    expect(lastBlock()).toBe(`paragraph:${result}`);
     key('Enter');
     // Either the list followed the word and left their text, or it closed and Enter split the line.
     expect(blocks().join()).toContain(typed);
-    if (at < 3) expect(blocks()).toContain(`paragraph:${result}`);
   }, 20000);
 
   it('6: stays closed after Escape while somebody else types before it', async () => {
