@@ -267,6 +267,41 @@ describe('restoring', () => {
     expect(screen.queryByRole('button', { name: 'Name it' }) === null).toBe(true);
   });
 
+  it('can be asked for only once the version is on screen', async () => {
+    const answer = held();
+    mountPanel(LAUNCH_ID, async (req, pass) => {
+      if (is(req, 'GET', STATE)) await answer.gate;
+      return pass();
+    });
+    const all = await rows();
+    await click(all[all.length - 1]);
+    expect((restoreButton() as HTMLButtonElement).disabled).toBe(true);
+    await answer.release();
+    await screen.findByTestId('preview');
+    expect((restoreButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('sends one restore and one name for two clicks in a row', async () => {
+    const seen = mountPanel();
+    const twice = (element: HTMLElement) =>
+      act(async () => {
+        element.click();
+        element.click();
+      });
+    const all = await rows();
+    await click(all[all.length - 1]);
+    await press('Restore this version');
+    await twice(restoreButton()!);
+    await waitFor(() => expect(status().textContent).toBe(RESTORED));
+    expect(seen.requests.filter((req) => is(req, 'POST', RESTORE)).length).toBe(1);
+
+    await press('Name it');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Version name' }), 'Before the rollback');
+    await twice(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(status().textContent).toContain('Before the rollback'));
+    expect(seen.requests.filter((req) => is(req, 'PATCH', VERSION)).length).toBe(1);
+  });
+
   it('drops the message at the next action', async () => {
     mountPanel();
     await rows();
