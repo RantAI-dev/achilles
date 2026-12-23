@@ -19,6 +19,7 @@ import {
 import type { BrowserSessionState } from '../browserSession';
 import type { DemoStore, MembershipRecord, OrgRecord, OrgRole, UserRecord } from '../store';
 import { MAX_SIZE_BYTES } from './blobs';
+import { MAX_MULTIPART_BYTES } from '../multipartStore';
 
 type MeResponse = components['schemas']['MeResponse'];
 
@@ -77,6 +78,7 @@ export function buildMeResponse(
     capabilities: [...capabilities],
     // The demo door always has storage; its handlers enforce this same limit (handlers/blobs).
     maxUploadBytes: MAX_SIZE_BYTES,
+    maxMultipartUploadBytes: MAX_MULTIPART_BYTES,
     isStorageConfigured: true,
   };
 }

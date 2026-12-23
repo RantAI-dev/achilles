@@ -1256,6 +1256,499 @@
         }
       }
     },
+    "/v1/blobs/multipart/{id}": {
+      "get": {
+        "tags": [
+          "crate::blobs::multipart"
+        ],
+        "summary": "One upload, with the parts storage has while it is open.",
+        "operationId": "get_multipart_upload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Blob ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The upload",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultipartUploadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Path id is not a valid UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the caller's upload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Object store error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Blob storage is not configured",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Object store timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "crate::blobs::multipart"
+        ],
+        "summary": "Ends an open upload; its reservation is released at once.",
+        "operationId": "abort_multipart_upload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Blob ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Aborted, now or before"
+          },
+          "400": {
+            "description": "Path id is not a valid UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request origin is not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the caller's upload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The upload is being checked or has ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Blob storage is not configured",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/blobs/multipart/{id}/complete": {
+      "post": {
+        "tags": [
+          "crate::blobs::multipart"
+        ],
+        "summary": "Accepts the parts of an open upload; the file is checked in the background.",
+        "operationId": "complete_multipart_upload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Blob ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteMultipartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The file is already ready",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultipartUploadResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The file is being joined or checked",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultipartUploadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id, body, part numbers or ETag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request origin is not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the caller's upload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A part is missing or differs in storage, or the upload has expired, failed or been aborted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 131072 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Object store error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Blob storage is not configured",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Object store timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/blobs/multipart/{id}/parts": {
+      "post": {
+        "tags": [
+          "crate::blobs::multipart"
+        ],
+        "summary": "URLs to `PUT` parts of an open upload to.",
+        "operationId": "multipart_part_urls",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Blob ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartUrlsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "One URL per asked part",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartUrlsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id, body or part numbers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request origin is not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the caller's upload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The upload is not open or has expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 16384 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Blob storage is not configured",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/blobs/{id}": {
       "get": {
         "tags": [
@@ -17928,6 +18421,149 @@
         }
       }
     },
+    "/v1/workspace/uploads/multipart": {
+      "post": {
+        "tags": [],
+        "summary": "Starts an upload in parts: judges the target first, then reserves the whole size.",
+        "operationId": "start_multipart_upload",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartMultipartUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Upload started",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultipartUploadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or field validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not upload there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Space not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The org quota is full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Declared size exceeds the limit for uploads in parts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller has 20 uploads open",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Object store error; nothing is kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Blob storage is not configured",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ws-ticket": {
       "post": {
         "tags": [
@@ -19515,6 +20151,42 @@
             "type": "string"
           }
         }
+      },
+      "CompleteMultipartRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/blobs/multipart/{id}/complete`.",
+        "required": [
+          "parts"
+        ],
+        "properties": {
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompletedPart"
+            },
+            "description": "Every part of the upload, in order."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CompletedPart": {
+        "type": "object",
+        "description": "One part named to finish an upload, with the ETag storage answered its `PUT` with.",
+        "required": [
+          "partNumber",
+          "etag"
+        ],
+        "properties": {
+          "etag": {
+            "type": "string"
+          },
+          "partNumber": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "ConfirmPasswordResetRequest": {
         "type": "object",
@@ -21911,12 +22583,13 @@
       },
       "MeResponse": {
         "type": "object",
-        "description": "The body of sign-in, invite acceptance and `/me`: the person, their organization and the\nmodules the server backs. `maxUploadBytes` is the blob size limit the server enforces\n(`null` when object storage is not configured) and `isStorageConfigured` says whether\nuploads can reach storage at all; no storage detail beyond that.",
+        "description": "The body of sign-in, invite acceptance and `/me`: the person, their organization and the\nmodules the server backs. `maxUploadBytes` is the blob size limit the server enforces and\n`maxMultipartUploadBytes` the limit of an upload in parts (both `null` when object storage\nis not configured), and `isStorageConfigured` says whether uploads can reach storage at all;\nno storage detail beyond that.",
         "required": [
           "user",
           "organization",
           "capabilities",
           "maxUploadBytes",
+          "maxMultipartUploadBytes",
           "isStorageConfigured"
         ],
         "properties": {
@@ -21928,6 +22601,14 @@
           },
           "isStorageConfigured": {
             "type": "boolean"
+          },
+          "maxMultipartUploadBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
           },
           "maxUploadBytes": {
             "type": [
@@ -22794,6 +23475,86 @@
         },
         "additionalProperties": false
       },
+      "MultipartUpload": {
+        "type": "object",
+        "description": "An upload in parts as the person who started it sees it.",
+        "required": [
+          "blobId",
+          "filename",
+          "contentType",
+          "sizeBytes",
+          "state",
+          "partSizeBytes",
+          "partCount",
+          "uploadedParts",
+          "createdAt",
+          "expiresAt"
+        ],
+        "properties": {
+          "blobId": {
+            "type": "string"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "partCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "partSizeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MultipartUploadState"
+          },
+          "uploadedParts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UploadedPart"
+            },
+            "description": "What storage has, only while `open`; empty otherwise."
+          }
+        }
+      },
+      "MultipartUploadResponse": {
+        "type": "object",
+        "description": "The answer that carries one upload.",
+        "required": [
+          "upload"
+        ],
+        "properties": {
+          "upload": {
+            "$ref": "#/components/schemas/MultipartUpload"
+          }
+        }
+      },
+      "MultipartUploadState": {
+        "type": "string",
+        "description": "Where an upload in parts stands.",
+        "enum": [
+          "open",
+          "completing",
+          "verifying",
+          "ready",
+          "failed",
+          "aborted"
+        ]
+      },
       "NameVersionRequest": {
         "type": "object",
         "required": [
@@ -23038,6 +23799,69 @@
           "member",
           "guest"
         ]
+      },
+      "PartUrl": {
+        "type": "object",
+        "description": "Where to `PUT` one part, and the exact number of bytes it takes.",
+        "required": [
+          "partNumber",
+          "url",
+          "sizeBytes"
+        ],
+        "properties": {
+          "partNumber": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "PartUrlsRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/blobs/multipart/{id}/parts`.",
+        "required": [
+          "partNumbers"
+        ],
+        "properties": {
+          "partNumbers": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "1 to 100 different part numbers of this upload."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PartUrlsResponse": {
+        "type": "object",
+        "description": "Response body for `POST /v1/blobs/multipart/{id}/parts`, in the asked order.",
+        "required": [
+          "parts",
+          "expiresAt"
+        ],
+        "properties": {
+          "expiresAt": {
+            "type": "string",
+            "description": "When every URL stops working."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartUrl"
+            }
+          }
+        }
       },
       "ParticipantRoleResponse": {
         "type": "string",
@@ -24913,6 +25737,34 @@
         },
         "additionalProperties": false
       },
+      "StartMultipartUploadRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/workspace/uploads/multipart`.",
+        "required": [
+          "filename",
+          "contentType",
+          "sizeBytes"
+        ],
+        "properties": {
+          "contentType": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "spaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "SystemInfo": {
         "type": "object",
         "description": "Payload of a `system` message.",
@@ -25300,6 +26152,30 @@
           },
           "url": {
             "type": "string"
+          }
+        }
+      },
+      "UploadedPart": {
+        "type": "object",
+        "description": "One part storage holds.",
+        "required": [
+          "partNumber",
+          "sizeBytes",
+          "etag"
+        ],
+        "properties": {
+          "etag": {
+            "type": "string"
+          },
+          "partNumber": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
