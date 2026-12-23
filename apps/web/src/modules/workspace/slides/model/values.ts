@@ -69,9 +69,8 @@ const MAX_URL_BYTES = 2048;
 /** The URL rule of Docs, the same steps as the document codec's. */
 export function hrefAllowed(raw: string): boolean {
   if (raw.length > MAX_URL_BYTES || new TextEncoder().encode(raw).length > MAX_URL_BYTES) return false;
-  // eslint-disable-next-line no-control-regex -- the C0 controls are what the rule trims and refuses
+  // Control characters stand in both patterns: the C0 controls are what the rule trims and refuses.
   const cleaned = raw.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '').replace(/[\t\n\r]/g, '');
-  // eslint-disable-next-line no-control-regex -- as above
   if (cleaned === '' || /[\u0000-\u001f\u007f]/.test(cleaned)) return false;
   if (cleaned.startsWith('#')) return true;
   if (cleaned.startsWith('/')) return cleaned[1] !== '/' && cleaned[1] !== '\\';

@@ -13,7 +13,7 @@ import { between } from '../positions';
 import { createDeckReader } from '../reader';
 import type { ColorValue, Numbering } from '../styleValues';
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
+// Any: the cases are parsed JSON that each test compares whole, so a type would only repeat the files.
 type Data = any;
 
 describe('shared colour cases', () => {
