@@ -19,5 +19,5 @@ pub use jobs::{
     OfficeImportJobStatus, OfficeImportJobView, OfficeImportService, PreparedImport,
 };
 pub use semaphore::{OfficePermit, OfficeSemaphore, QUEUE_WAIT_TIMEOUT};
-pub use worker::{ChildLimits, OfficeWorker};
+pub use worker::{ChildLimits, OfficeWorker, RESULT_PATH, SUBCOMMAND, exit_code};
 pub use xml::validate_xml;
