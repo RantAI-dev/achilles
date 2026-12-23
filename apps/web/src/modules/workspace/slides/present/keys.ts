@@ -23,10 +23,10 @@ const KEYS: Record<string, ShowKey> = {
   Escape: 'end',
 };
 
-/** Held with another key, so not a key press of their own. */
 /** For a row of buttons: a press would leave the focus on one, and Space would then repeat it instead of going on. */
 export const keepFocus = (event: { preventDefault: () => void }) => event.preventDefault();
 
+/** Held with another key, so not a key press of their own. */
 export const MODIFIERS = ['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock'];
 
 export const showKey = (key: string): ShowKey | undefined => KEYS[key.length === 1 ? key.toLowerCase() : key];
