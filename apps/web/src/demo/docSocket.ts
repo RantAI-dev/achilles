@@ -8,7 +8,8 @@ import {
   docRoleFor,
   MAX_DOC_SOCKETS_PER_USER,
 } from './docSockets';
-import { createContractSocketClass, type ContractSocketOptions, resolveSocketOrigin } from './socket';
+import { hasDuplicateTopLevelKey } from './jsonKeys';
+import { createContractSocketClass, type ContractSocketOptions, hasForbiddenQueryParam, resolveSocketOrigin } from './socket';
 import type { DemoStore } from './store';
 
 /** The part that brings yjs, the room and the codec; the socket imports it lazily. */
@@ -41,7 +42,9 @@ const CLOSE_RATE_LIMITED = 4429;
 const utf8Encoder = new TextEncoder();
 
 type EventListenerFn = (event: unknown) => void;
+type Listener = EventListenerFn | { handleEvent(event: unknown): void };
 interface ListenerEntry {
+  listener: Listener;
   fn: EventListenerFn;
   once: boolean;
 }
@@ -49,15 +52,6 @@ type OutboxItem = { kind: 'message'; data: ArrayBuffer } | { kind: 'close'; code
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function hasForbiddenQueryParam(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl, 'http://demo.invalid');
-    return parsed.searchParams.has('ticket') || parsed.searchParams.has('token');
-  } catch {
-    return true;
-  }
 }
 
 function parseAssetId(rawUrl: string): string | null {
@@ -198,25 +192,25 @@ export function createDemoDocSocketClass(store: DemoStore, options: DemoDocSocke
 
     addEventListener(
       type: string,
-      listener: EventListenerFn | { handleEvent(event: unknown): void } | null,
+      listener: Listener | null,
       options?: boolean | { once?: boolean },
     ): void {
       if (!listener) return;
       const fn: EventListenerFn = typeof listener === 'function' ? listener : (ev) => listener.handleEvent(ev);
       const once = typeof options === 'object' && options !== null ? Boolean(options.once) : false;
       const list = this.listeners.get(type) ?? [];
-      list.push({ fn, once });
+      list.push({ listener, fn, once });
       this.listeners.set(type, list);
     }
 
     removeEventListener(
       type: string,
-      listener: EventListenerFn | { handleEvent(event: unknown): void } | null,
+      listener: Listener | null,
     ): void {
       if (!listener) return;
       const list = this.listeners.get(type);
       if (!list) return;
-      this.listeners.set(type, list.filter((entry) => entry.fn !== listener));
+      this.listeners.set(type, list.filter((entry) => entry.listener !== listener));
     }
 
     send(data: string | ArrayBufferLike | ArrayBufferView | Blob): void {
@@ -265,7 +259,7 @@ export function createDemoDocSocketClass(store: DemoStore, options: DemoDocSocke
       let frame: Record<string, unknown>;
       try {
         const parsed: unknown = JSON.parse(data);
-        if (!isPlainObject(parsed)) {
+        if (!isPlainObject(parsed) || hasDuplicateTopLevelKey(data)) {
           this.refuse(CLOSE_UNAUTHENTICATED, 'unauthenticated');
           return;
         }

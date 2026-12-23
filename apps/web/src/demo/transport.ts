@@ -524,6 +524,7 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
     if (!browserSession.enabled) return;
     const membership = store.findActingMembership(userId);
     browserSession.current = membership ? { userId: membership.userId, orgId: membership.orgId } : null;
+    store.docVersions.sockets.recheck(store);
   };
 
   return demoFetch;
