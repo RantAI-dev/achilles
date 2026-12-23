@@ -4,7 +4,7 @@ import { useFeatureTransport } from '../../../../api/RuntimeProvider';
 import { createWorkDeliveryClient } from '../../../../api/clients/work/delivery';
 import { createWorkItemsClient, type WorkItemSummary } from '../../../../api/clients/work/items';
 import { formatDate } from '../../deliveryWork/dates';
-import { WORKSPACE_TODAY_ISO } from '../../../../lib/taskDates';
+import { todayIsoLocal } from '../items/labels';
 import type { ServerDeliveryProps } from '../contract';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
 import { collectWorkPages } from '../pages';
@@ -25,7 +25,7 @@ function attentionItems(rows: WorkItemSummary[], targetOn?: string | null) {
   return rows.filter(row => {
     const open = row.category !== 'done' && row.category !== 'declined';
     if (!open) return false;
-    if (row.dueOn && row.dueOn < WORKSPACE_TODAY_ISO) return true;
+    if (row.dueOn && row.dueOn < todayIsoLocal()) return true;
     if (row.isBlocked) return true;
     if (row.dueOn && row.publishOn && row.dueOn > row.publishOn) return true;
     if (targetOn) {
@@ -170,7 +170,7 @@ export function OverviewTab({ project, open }: Pick<ServerDeliveryProps, 'projec
                       <span className="text-xs tabular-nums text-fg-3">{item.key}</span>
                       <span className="min-w-0 flex-1 break-words text-sm text-foreground">{item.title}</span>
                       {item.isBlocked && <Badge tone="orange">Blocked</Badge>}
-                      {item.dueOn && item.dueOn < WORKSPACE_TODAY_ISO && <Badge tone="red">Overdue {formatDate(item.dueOn)}</Badge>}
+                      {item.dueOn && item.dueOn < todayIsoLocal() && <Badge tone="red">Overdue {formatDate(item.dueOn)}</Badge>}
                     </button>
                   </li>
                 ))}

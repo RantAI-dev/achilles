@@ -15,7 +15,7 @@ import { useFeatureTransport } from '../../../../api/RuntimeProvider';
 import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../../components/ui/dialog';
 import { PRIMARY_TIMEZONE_OPTIONS, addDays, getTimezoneIana } from '../../../../lib/schedule';
-import { WORKSPACE_TODAY_ISO } from '../../../../lib/taskDates';
+import { todayIsoLocal } from '../items/labels';
 import { instantToWallClock, wallClockToInstant } from '../../../../lib/zonedTime';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { useCalendarUiStore } from '../../../../store/calendarUiStore';
@@ -93,8 +93,8 @@ export function ServerScheduleTime({ item }: ServerScheduleTimeProps) {
 
   const conflictWindow = useMemo(
     () => ({
-      fromAt: new Date(`${addDays(date || WORKSPACE_TODAY_ISO, -1)}T00:00:00.000Z`).toISOString(),
-      toAt: new Date(`${addDays(date || WORKSPACE_TODAY_ISO, 2)}T00:00:00.000Z`).toISOString(),
+      fromAt: new Date(`${addDays(date || todayIsoLocal(), -1)}T00:00:00.000Z`).toISOString(),
+      toAt: new Date(`${addDays(date || todayIsoLocal(), 2)}T00:00:00.000Z`).toISOString(),
     }),
     [date],
   );
@@ -128,7 +128,7 @@ export function ServerScheduleTime({ item }: ServerScheduleTimeProps) {
 
   const openDialog = () => {
     setTitle(`Focus: ${item.title}`.slice(0, 200));
-    setDate(item.dueOn ?? WORKSPACE_TODAY_ISO);
+    setDate(item.dueOn ?? todayIsoLocal());
     setStartTime('09:00');
     setDuration('30');
     setZone(currentTimeZone);

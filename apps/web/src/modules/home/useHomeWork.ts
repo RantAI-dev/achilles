@@ -4,7 +4,8 @@ import { useAccess } from '../../api/AccessProvider';
 import type { WorkItemListQuery } from '../../api/clients/work/items';
 import { useAchilles } from '../../store/AchillesContext';
 import type { TaskProject, TaskStatus } from '../../types/achilles';
-import { compareByDueDate, isTaskDueToday, isTaskOverdue } from '../../lib/taskDates';
+import { compareByDueDate, isTaskDueToday, isTaskOverdue, WORKSPACE_TODAY_ISO } from '../../lib/taskDates';
+import { todayIsoLocal } from '../tasks/serverWork/items/labels';
 import { flattenPages } from '../tasks/serverWork/items/queries';
 import { useWorkClients, useWorkScope, workKeys, workReadRetry } from '../tasks/serverWork/items/api';
 import { useServerNavigation, useWorkQueryClient } from '../tasks/serverWork/navigation';
@@ -34,6 +35,8 @@ export interface HomeWorkView {
   route: HomeWorkRoute;
   status: HomeWorkStatus;
   tasks: HomeWorkItem[];
+  /** The day due dates are compared with: the real one for server work, the demo's fixed one otherwise. */
+  todayIso: string;
   dueTodayCount: number;
   overdueTaskCount: number;
   hiddenCount: number;
@@ -295,12 +298,14 @@ export function useHomeWork(): HomeWorkView {
   }, [route, surface, api.nav]);
 
   if (route === 'api') {
+    const todayIso = todayIsoLocal();
     return {
       route,
       status: api.status,
       tasks: api.rows,
-      dueTodayCount: api.rows.filter((task) => isTaskDueToday(task.dueDate, task.completed, task.status)).length,
-      overdueTaskCount: api.rows.filter((task) => isTaskOverdue(task.dueDate, task.completed, task.status)).length,
+      todayIso,
+      dueTodayCount: api.rows.filter((task) => isTaskDueToday(task.dueDate, task.completed, task.status, todayIso)).length,
+      overdueTaskCount: api.rows.filter((task) => isTaskOverdue(task.dueDate, task.completed, task.status, todayIso)).length,
       hiddenCount: 0,
       projectProgress: api.projects,
       scopedProject: null,
@@ -325,6 +330,7 @@ export function useHomeWork(): HomeWorkView {
       route,
       status: 'hidden',
       tasks: [],
+      todayIso: WORKSPACE_TODAY_ISO,
       dueTodayCount: 0,
       overdueTaskCount: 0,
       hiddenCount: 0,
@@ -350,6 +356,7 @@ export function useHomeWork(): HomeWorkView {
     route,
     status: 'ready',
     tasks: demo.tasks,
+    todayIso: WORKSPACE_TODAY_ISO,
     dueTodayCount: demo.tasks.filter((task) => isTaskDueToday(task.dueDate, task.completed, task.status)).length,
     overdueTaskCount: demo.tasks.filter((task) => isTaskOverdue(task.dueDate, task.completed, task.status)).length,
     hiddenCount: demo.hiddenCount,

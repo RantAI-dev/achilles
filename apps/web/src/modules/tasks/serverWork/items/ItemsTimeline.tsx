@@ -4,7 +4,7 @@ import { Checkbox } from '../../../../components/ui/checkbox';
 import type { WorkItemSummary } from '../../../../api/clients/work/items';
 import type { WorkProject } from '../../../../api/clients/work/contexts';
 import { DueDate, WorkStatusBadge, WorkType } from './ItemBits';
-import { isTerminal, statusLabel } from './labels';
+import { formatDateOnly, isTerminal, statusLabel } from './labels';
 
 const DAY_MS = 86_400_000;
 
@@ -85,8 +85,8 @@ export const ItemsTimeline: React.FC<ItemsTimelineProps> = ({
   const targetLeft = targetMs !== null && minMs !== null && spanMs > 0
     ? ((targetMs - minMs) / spanMs) * 100
     : null;
-  const rangeStart = minMs !== null ? new Date(minMs).toISOString().slice(0, 10) : '';
-  const rangeEnd = maxMs !== null ? new Date(maxMs).toISOString().slice(0, 10) : '';
+  const rangeStart = minMs !== null ? formatDateOnly(new Date(minMs).toISOString().slice(0, 10)) : '';
+  const rangeEnd = maxMs !== null ? formatDateOnly(new Date(maxMs).toISOString().slice(0, 10)) : '';
 
   const checkbox = (item: WorkItemSummary) =>
     onToggleSelect ? (
@@ -101,9 +101,8 @@ export const ItemsTimeline: React.FC<ItemsTimelineProps> = ({
     <div className="space-y-4" aria-label={caption}>
       {scheduled.length > 0 && (
         <div className="overflow-hidden rounded-lg border border-border bg-card">
-          <div className="flex items-center justify-between gap-3 border-b border-border px-3 py-2 text-[11px] font-medium uppercase tracking-wide text-fg-3">
+          <div className="flex items-center justify-between gap-3 border-b border-border px-3 py-2 text-xs tabular-nums text-fg-3">
             <span>{rangeStart}</span>
-            <span>Inclusive range</span>
             <span>{rangeEnd}</span>
           </div>
           <div className="relative divide-y divide-border/70">

@@ -6,6 +6,7 @@ import { resetAllStores } from '../../../../../store/resetRegistry';
 import { renderServerItems } from './harness';
 import {
   createMockServer,
+  detailOf,
   OWNER_ID,
   PRODUCT_1,
   PROJECT_1,
@@ -88,6 +89,25 @@ describe('API-mode Work registry', () => {
       const latest = calls(server, 'GET', '/v1/work-items').at(-1)!;
       expect(latest.search.get('sort')).toBe('-priority');
     });
+  });
+
+  it('names work without an assignee as unassigned, in the list and on the board', async () => {
+    const server = createMockServer();
+    server.setIntercept((req) =>
+      req.method === 'GET' && req.pathname === '/v1/work-items'
+        ? Response.json({
+            data: [detailOf('free', 'OPS-1', { title: 'Free work', assigneeId: null })],
+            nextCursor: null,
+          })
+        : null,
+    );
+    renderServerItems(server);
+    expect(await screen.findByText('Free work')).toBeTruthy();
+    expect(screen.getByText('Unassigned')).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Board' }));
+    expect(await screen.findByRole('button', { name: 'OPS-1 Free work' })).toBeTruthy();
+    expect(screen.getByText('Unassigned')).toBeTruthy();
+    expectAbsent(screen.queryByText('Unknown user'));
   });
 
   it('scopes My Work to the active user with the same actor-aware request', async () => {
