@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::deck::{Cell, CellLook, Merge, Paragraph, Source, Sourced, Table, Track};
-use crate::inherit::{INSET, TextChain};
+use crate::defaults;
+use crate::inherit::TextChain;
 use crate::paint::{Fill, Line};
 use crate::parse::{StoredCell, StoredElement, StoredParagraph, StoredTrack};
 
@@ -170,8 +171,8 @@ fn look(cells: &[&StoredCell<'_>], text: &TextChain<'_>, links: &HashSet<&str>) 
         borders: std::array::from_fn(|side| {
             first(cells, |c| c.borders.get(side)?.as_ref(), Line::None)
         }),
-        v_align: first(cells, |c| c.v_align.as_ref(), "top"),
-        inset: first(cells, |c| c.inset.as_ref(), INSET),
+        v_align: first(cells, |c| c.v_align.as_ref(), defaults::V_ALIGN),
+        inset: first(cells, |c| c.inset.as_ref(), defaults::INSET.map(i64::from)),
         body,
     }
 }

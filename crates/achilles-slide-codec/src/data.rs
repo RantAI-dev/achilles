@@ -9,6 +9,7 @@ use crate::deck::{
     CellLook, Content, Deck, Element, Paragraph, RunContent, Slide, Source, Sourced, Table,
     TextStyle, Track,
 };
+use crate::defaults;
 use crate::numbering::sign;
 use crate::paint::{Fill, Line, Link};
 use crate::props::Fit;
@@ -126,6 +127,8 @@ struct View<'d> {
     /// The notes are not on the slide, and the rules name no colour map for them: their colours
     /// stay as stored.
     stored: bool,
+    /// What a `slideNumber` shows (R13): the place of the slide, or `#` on a page shown alone.
+    number: &'d str,
 }
 
 impl View<'_> {
@@ -173,8 +176,8 @@ impl View<'_> {
             }
             Fill::Image { image, mode, alpha } => map("image")
                 .with("image", self.image(Some(image)))
-                .with("mode", mode.unwrap_or("stretch"))
-                .with("alpha", alpha.unwrap_or(crate::limits::ALL_PERMILLE as u32))
+                .with("mode", mode.unwrap_or(defaults::IMAGE_MODE))
+                .with("alpha", alpha.unwrap_or(defaults::ALPHA))
                 .into(),
         }
     }
@@ -226,7 +229,7 @@ impl View<'_> {
             let content = match &run.content {
                 RunContent::Text(text) => Map::default().with("text", text),
                 RunContent::Break => Map::default().with("break", true),
-                RunContent::SlideNumber => Map::default().with("slideNumber", true),
+                RunContent::SlideNumber => Map::default().with("slideNumber", self.number),
             };
             let link = run.link.as_ref().map(link);
             self.style(content, &run.style).some("link", link)
@@ -380,6 +383,7 @@ impl Deck {
             deck: self,
             palette,
             stored: false,
+            number: "#",
         };
         let id_of = |found: Option<&crate::deck::Page>| -> Data {
             found.map_or_else(null, |page| (&page.id).into())
@@ -401,7 +405,10 @@ impl Deck {
                 .with("master", id_of(master))
                 .with("hideParent", layout.hide_parent)
         });
-        let slides = self.slides.iter().map(|slide| self.slide_data(slide));
+        let slides = (1..).zip(&self.slides).map(|(place, slide): (usize, _)| {
+            let number = place.to_string();
+            self.slide_data(slide, &number)
+        });
         let images = self.images.iter().map(|(id, image)| {
             let entry = Map::default()
                 .with("src", &image.src)
@@ -419,11 +426,12 @@ impl Deck {
         Map(entries.into()).value()
     }
 
-    fn slide_data(&self, slide: &Slide) -> Map {
+    fn slide_data(&self, slide: &Slide, number: &str) -> Map {
         let mut view = View {
             deck: self,
             palette: self.slide_palette(slide),
             stored: false,
+            number,
         };
         let layout = slide.layout.and_then(|at| self.layouts.get(at));
         let master = slide.master.and_then(|at| self.masters.get(at));

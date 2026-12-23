@@ -4,6 +4,7 @@
 import { fill, IMAGE, LAYOUT, MASTER, one, p, SHAPE, SLIDE, stroke, TABLE, TEXT, type Case } from "./documents";
 import * as is from "./expect";
 import {
+  MIDDLE,
   SCHEME,
   def,
   deck,
@@ -217,13 +218,14 @@ const counterparts: Case[] = [
   })(),
 
   {
-    name: "R4 an element with its own frame or geom takes none of the keys that go with it",
+    name: "R4 frame, rot and flip come from one element, and geom and adjust from one",
     doc: one(
       {
         elements: {
           a: SHAPE({ ph: ["body", 1], pos: "A", frame: at(7), geom: undefined }),
           b: SHAPE({ ph: ["body", 1], pos: "B", geom: "diamond" }),
           c: SHAPE({ ph: ["body", 1], pos: "C", rot: 120000, geom: undefined }),
+          d: SHAPE({ ph: ["footer", 3], pos: "D", rot: 120000, adjust: [3], geom: undefined }),
         },
       },
       {
@@ -255,11 +257,13 @@ const counterparts: Case[] = [
           }),
           is.shape("c", layout(at(5)), {
             ...ph("body", 1),
-            rot: own(120000),
+            rot: layout(60000),
             flip: layout("v"),
             geom: layout("ellipse"),
             adjust: layout([2]),
           }),
+          // No counterpart has a frame or a geom, so its own rot and adjust hold.
+          is.shape("d", def(MIDDLE), { ...ph("footer", 3), rot: own(120000), adjust: own([3]) }),
         ],
       },
       {
@@ -270,6 +274,58 @@ const counterparts: Case[] = [
             flip: own("v"),
             geom: own("ellipse"),
             adjust: own([2]),
+          }),
+        ],
+      },
+    ),
+  },
+
+  {
+    name: "R4 what the layout's frame and geom leave out is absent, not taken from the master",
+    doc: one(
+      {
+        elements: {
+          sp: SHAPE({ ph: ["body", 1], pos: "A", geom: undefined }),
+          // Its own rot, flip and adjust do not hold either: a frame and a geom are inherited.
+          sq: SHAPE({
+            ph: ["body", 1],
+            pos: "B",
+            geom: undefined,
+            rot: 120000,
+            flip: "h",
+            adjust: [3],
+          }),
+        },
+      },
+      { elements: { lp: SHAPE({ ph: ["body", 1], frame: at(5), geom: "diamond" }) } },
+      {
+        elements: {
+          mp: SHAPE({
+            ph: ["body", 1],
+            frame: at(6),
+            rot: 60000,
+            flip: "v",
+            geom: "ellipse",
+            adjust: [1],
+          }),
+        },
+      },
+    ),
+    deck: baseDeck(
+      {
+        elements: ["sp", "sq"].map((id) =>
+          is.shape(id, layout(at(5)), { ...ph("body", 1), geom: layout("diamond") }),
+        ),
+      },
+      { elements: [is.shape("lp", own(at(5)), { ...ph("body", 1), geom: own("diamond") })] },
+      {
+        elements: [
+          is.shape("mp", own(at(6)), {
+            ...ph("body", 1),
+            rot: own(60000),
+            flip: own("v"),
+            geom: own("ellipse"),
+            adjust: own([1]),
           }),
         ],
       },
