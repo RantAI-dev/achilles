@@ -66,7 +66,7 @@ export function SlideCanvas({ page, zoom, phone, editable, imageUrl, text, overl
   return (
     <div ref={area} data-canvas="" className="min-h-0 flex-1 overflow-auto bg-muted">
       <div className="flex min-h-full w-max min-w-full items-center justify-center" style={{ padding: phone ? 0 : MARGIN / 2 }}>
-        <div className="relative shrink-0 shadow-sm" style={{ width: w, height: h }}>
+        <div data-page="" className="relative shrink-0 shadow-sm" style={{ width: w, height: h }}>
           <Stage page={shown} scale={scale} imageUrl={imageUrl} layer={layer} prompts={editable} links={editable ? undefined : 'live'} onPage={onPage} />
           {editable ? (
             // Ids are unique only within a page: no focus and no drag may pass to the next one.
