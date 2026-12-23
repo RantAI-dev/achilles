@@ -1,22 +1,20 @@
-import { round } from '../units';
+/*
+ * Our own drawing of the preset shapes, from what each one is. An adjust value is in the order the
+ * deck stores it, a share of 100,000 unless it is an angle.
+ */
+import { ANGULAR } from './angular';
+import { DRAWN } from './drawn';
+import type { Shape, ShapePath } from './path';
+import { ROUNDED } from './rounded';
 
-export type Rect = readonly [x: number, y: number, w: number, h: number];
-export interface ShapePath {
-  d: string;
-  text: Rect;
-}
+export type { Rect, ShapePath } from './path';
 
-function ellipse(w: number, h: number): ShapePath {
-  const [rx, ry] = [round(w / 2), round(h / 2)];
-  const to = (x: number, y: number) => `A ${rx} ${ry} 0 0 1 ${round(x)} ${round(y)}`;
-  const inset = 1 - Math.SQRT1_2;
-  return {
-    d: `M ${round(w)} ${ry} ${to(w / 2, h)} ${to(0, h / 2)} ${to(w / 2, 0)} ${to(w, h / 2)} Z`,
-    text: [rx * inset, ry * inset, w - 2 * rx * inset, h - 2 * ry * inset],
-  };
-}
+const SHAPES = new Map<string, Shape>(Object.entries({ ...ANGULAR, ...ROUNDED, ...DRAWN }));
 
-export function shapePath(geom: string, w: number, h: number, _adjust: readonly number[] | null): ShapePath {
-  if (geom === 'ellipse') return ellipse(w, h);
-  return { d: `M 0 0 L ${round(w)} 0 L ${round(w)} ${round(h)} L 0 ${round(h)} Z`, text: [0, 0, w, h] };
+export function shapePath(geom: string, w: number, h: number, adjust: readonly number[] | null): ShapePath {
+  const shape = SHAPES.get(geom) ?? ANGULAR.rect;
+  return shape(w, h, (place, standard) => {
+    const value = adjust?.[place];
+    return value !== undefined && Number.isFinite(value) ? value : standard;
+  });
 }

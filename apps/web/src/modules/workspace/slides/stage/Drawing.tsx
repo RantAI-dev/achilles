@@ -42,6 +42,8 @@ export function Canvas({ w, h, style, children }: { w: number; h: number; style?
 
 interface DrawingProps {
   d: string;
+  /** What the fill covers, where that is not the outline. */
+  fillD?: string;
   fill: Fill;
   stroke: Stroke;
   w: number;
@@ -50,12 +52,19 @@ interface DrawingProps {
   style?: CSSProperties;
 }
 
-export function Drawing({ d, fill, stroke, w, h, sourceOf, style }: DrawingProps) {
+export function Drawing({ d, fillD, fill, stroke, w, h, sourceOf, style }: DrawingProps) {
   const { defs, props } = paint(fill, useSvgId(), w, h, sourceOf);
   return (
     <Canvas w={w} h={h} style={style}>
       {defs && <defs>{defs}</defs>}
-      <path d={d} {...props} {...strokeProps(stroke)} />
+      {fillD === undefined ? (
+        <path d={d} {...props} {...strokeProps(stroke)} />
+      ) : (
+        <>
+          <path d={fillD} {...props} stroke="none" />
+          <path d={d} fill="none" {...strokeProps(stroke)} />
+        </>
+      )}
     </Canvas>
   );
 }

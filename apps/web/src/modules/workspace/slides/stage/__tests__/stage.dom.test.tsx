@@ -99,6 +99,16 @@ describe('boxes', () => {
     expect(bare.getAttribute('stroke-width')).toBe('1');
   });
 
+  it('fills an arc as a wedge and strokes only its curve', () => {
+    const arc = shape('a', { geom: 'arc', stroke: { type: 'solid', color: color('#000000'), width: emu(1), dash: 'solid' } });
+    const { container } = render(<Stage page={page([arc])} scale={1} imageUrl={noPictures} />);
+    const [filled, stroked] = boxOf(container, 'a').querySelectorAll('path');
+    expect([filled.getAttribute('fill'), filled.getAttribute('stroke')]).toEqual(['#336699', 'none']);
+    expect([stroked.getAttribute('fill'), stroked.getAttribute('stroke')]).toEqual(['none', '#000000']);
+    expect(filled.getAttribute('d')!.endsWith('Z')).toBe(true);
+    expect(stroked.getAttribute('d')!.endsWith('Z')).toBe(false);
+  });
+
   it('does not render a box again when its element did not change', () => {
     let reads = 0;
     const still = shape('still');

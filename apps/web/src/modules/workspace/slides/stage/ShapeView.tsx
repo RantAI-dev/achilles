@@ -18,12 +18,12 @@ interface Props extends Written {
 
 export function ShapeView({ element, w, h, number, live, sourceOf, prompt }: Props) {
   const { flipH, flipV } = element;
-  const { d, text } = shapePath(element.geom, w, h, element.adjust);
+  const { d, fill, text } = shapePath(element.geom, w, h, element.adjust);
   const [x, y, textW, textH] = text;
   const anchor = anchorProps(element.link, live);
   return (
     <>
-      <Drawing d={d} fill={element.fill} stroke={element.stroke} w={w} h={h} sourceOf={sourceOf} style={mirror(w, h, flipH, flipV)} />
+      <Drawing d={d} fillD={fill} fill={element.fill} stroke={element.stroke} w={w} h={h} sourceOf={sourceOf} style={mirror(w, h, flipH, flipV)} />
       {/* Under the text, which lets the pointer through, so a link among the words still wins. */}
       {anchor && <a {...anchor} aria-label={boxLabel(element)} style={{ position: 'absolute', inset: 0 }} />}
       <div
