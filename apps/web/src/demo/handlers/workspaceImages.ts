@@ -67,10 +67,7 @@ function countImage(ctx: RequestContext, caller: CallerContext, blob: BlobRecord
     reservation.expiresAtMs = Math.max(reservation.expiresAtMs, expiresAtMs);
     return true;
   }
-  const referenced = [...files.versionsByAsset.values()].some(
-    (version) => version.orgId === caller.orgId && (version.blobId === blob.id || version.thumbnailBlobId === blob.id),
-  );
-  if (referenced) return true;
+  if (files.holds(caller.orgId, blob.id)) return true;
   if (!files.fitsAfterPrune(ctx.store, caller.orgId, blob.sizeBytes)) return false;
   files.reservations.set(blob.id, { orgId: caller.orgId, blobId: blob.id, sizeBytes: blob.sizeBytes, expiresAtMs });
   return true;

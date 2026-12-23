@@ -9,11 +9,7 @@ import type { RequestContext } from './auth';
  */
 export function demoBlobInUse(ctx: RequestContext, orgId: string, blobId: string): boolean {
   if (ctx.store.workspaceFiles.imageRegistered(orgId, blobId)) return true;
-  for (const version of ctx.store.workspaceFiles.versionsByAsset.values()) {
-    if (version.orgId === orgId && (version.blobId === blobId || version.thumbnailBlobId === blobId)) {
-      return true;
-    }
-  }
+  if (ctx.store.workspaceFiles.holds(orgId, blobId)) return true;
   for (const messages of ctx.store.chat.messagesByConversation.values()) {
     for (const message of messages) {
       if (message.attachments.some((attachment) => attachment.blobId === blobId)) {
