@@ -431,6 +431,8 @@ dependencies = [
  "achilles-slide-codec",
  "achilles-slides",
  "serde_json",
+ "sqlx",
+ "tokio",
  "uuid",
  "yrs",
 ]
