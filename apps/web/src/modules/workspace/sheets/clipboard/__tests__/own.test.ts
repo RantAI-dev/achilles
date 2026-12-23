@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { MAX_CELLS, MAX_COLS, MAX_MERGES, MAX_ROWS, MAX_TEXT } from '../limits';
+import { MAX_CELLS, MAX_COLS, MAX_FORMULA, MAX_MERGES, MAX_ROWS, MAX_TEXT } from '../limits';
 import { readOwn, toOwn } from '../own';
 import type { ClipTable } from '../types';
 
@@ -42,10 +42,10 @@ describe('own format', () => {
       (j) => { j.cols = '3'; }, (j) => { j.cells = {}; }, (j) => { j.cells[0] = ['1:1']; }, (j) => { j.cells[0][0] = '3:1'; },
       (j) => { j.cells[0][0] = '1:4'; }, (j) => { j.cells[0][0] = '01:1'; }, (j) => { j.cells[0][0] = '__proto__'; },
       (j) => { j.cells[1][0] = '1:1'; }, (j) => { delete j.cells[0][1].text; }, (j) => { j.cells[0][1].text = 'x'.repeat(MAX_TEXT + 1); },
-      (j) => { j.cells[0][1].stored = null; }, (j) => { j.cells[0][1].stored = ''; }, (j) => { j.cells[1][1].stored = `=${'1'.repeat(8_192)}`; },
-      (j) => { j.cells[2][1].stored = { f: '1', to: 'r1:c3' }; }, (j) => { j.cells[2][1].stored = { f: '=1', to: 'x' }; },
+      (j) => { j.cells[0][1].stored = null; }, (j) => { j.cells[0][1].stored = ''; },
+      (j) => { j.cells[2][1].stored = { f: 1, to: 'r1:c3' }; }, (j) => { j.cells[2][1].stored = { f: '=1', to: 'x' }; },
       (j) => { j.cells[2][1].stored = { f: '=1', to: 'r1:c3', more: 1 }; },
-      (j) => { j.cells[1][1].formula = 'A1'; }, (j) => { j.cells[0][1].value = {}; },
+      (j) => { j.cells[1][1].formula = 1; }, (j) => { j.cells[0][1].value = {}; },
       (j) => { j.cells[1][1].style = []; }, (j) => { j.cells[1][1].style.bold = false; }, (j) => { j.cells[1][1].style.color = 'red'; },
       (j) => { j.cells[1][1].style.size = 500; }, (j) => { j.cells[1][1].style.align = 'top'; },
       (j) => { j.cells[1][1].style.font = ''; }, (j) => { j.cells[1][1].style.numFmt = 'x'.repeat(256); },
@@ -59,6 +59,32 @@ describe('own format', () => {
       (j) => { delete j.source.copyId; },
     ];
     for (const [index, change] of wrong.entries()) expect([index, changed(change)]).toEqual([index, null]);
+  });
+
+  it('counts the apostrophe of an escaped text on top of the text', () => {
+    const escaped = `'${'x'.repeat(MAX_TEXT)}`;
+    expect(changed((j) => { j.cells[0][1].stored = escaped; })?.cells.get('1:1')?.stored).toBe(escaped);
+    expect(changed((j) => { j.cells[0][1].stored = 'x'.repeat(MAX_TEXT + 1); })).toBeNull();
+  });
+
+  it('drops a formula it refuses and keeps the rest of the paste', () => {
+    const tooLong = `=${'1'.repeat(MAX_FORMULA)}`;
+    const cases: [string, (j: ReturnType<typeof written>) => void][] = [
+      ['1:2', (j) => { j.cells[1][1].stored = tooLong; }],
+      ['1:2', (j) => { j.cells[1][1].formula = 'A1'; }],
+      ['1:2', (j) => { j.cells[1][1].r1c1 = tooLong; }],
+      ['1:3', (j) => { j.cells[2][1].stored = { f: '1', to: 'r1:c3' }; }],
+    ];
+    for (const [key, change] of cases) {
+      const read = changed(change);
+      const { value, text, style } = full.cells.get(key) ?? { text: '' };
+      expect(read?.cells.get(key)).toEqual({ value, text, ...(style ? { style } : {}) });
+      expect([read?.cells.size, read?.dropped]).toEqual([4, ['formulas']]);
+    }
+  });
+
+  it('takes an empty string as no value', () => {
+    expect(changed((j) => { j.cells[0][1].value = ''; })?.cells.get('1:1')).toEqual({ stored: 2, text: '2' });
   });
 
   it('takes nothing from __proto__ and other keys it does not know', () => {
