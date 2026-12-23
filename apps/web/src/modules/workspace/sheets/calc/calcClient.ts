@@ -250,6 +250,7 @@ export function createCalcClient({
       failed = false;
       recovered = false;
       unmarked = true;
+      for (const [sheet, key] of stale.entries()) changed.set(sheet, key, true);
       stale.clear();
       start(false);
       tell();

@@ -56,6 +56,19 @@ describe('loading', () => {
   });
 });
 
+describe('load again, for subscribers', () => {
+  test('names a cell that only had a provisional value and is gone', async () => {
+    const world = await opened([]);
+    world.set(['r1:c1', 1]);
+    world.document.load(book(), []);
+    const heard: string[] = [];
+    world.client.subscribe((changed) => heard.push(...changed.flatMap((entry) => entry.keys)));
+    world.client.load();
+    expect(world.client.valueOf('s1', 'r1:c1')).toBeNull();
+    expect(heard).toContain('r1:c1');
+  });
+});
+
 describe('changes', () => {
   test('are posted after one frame, a burst of them as one calculation', async () => {
     const world = await opened([['r1:c1', 1]]);
