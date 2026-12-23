@@ -86,6 +86,8 @@ export class StandInEngine implements CalcEngine {
       for (const [key, cell] of cells) {
         const [row, col] = key.split(':');
         if (found.deletedRows.includes(row) || found.deletedCols.includes(col)) continue;
+        // A list left empty stands for one that holds every id.
+        if ((found.rows.length && !found.rows.includes(row)) || (found.cols.length && !found.cols.includes(col))) continue;
         const formula = typeof cell === 'object' ? cell.f : typeof cell === 'string' && cell.startsWith('=') ? cell : null;
         let value: CalcValue['value'];
         if (formula === '=boom') {
