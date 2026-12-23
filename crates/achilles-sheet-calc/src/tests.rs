@@ -18,7 +18,8 @@ use ironcalc_base::expressions::token::TokenType;
 use crate::engine_text::{PANICS_ON_A_VALUE, REFUSED, engine_text};
 use crate::evaluate::attempt;
 use crate::lex::lex;
-use crate::{CalcError, Value, Values, evaluate, to_a1, to_stable};
+use crate::stable::AXES_READ;
+use crate::{CalcError, Stabilizer, Value, Values, evaluate, to_a1, to_stable};
 
 /// A stored sheet of `rows` by `cols`, ids `r1..` and `c1..`, with these cells. A number is stored
 /// as one.
@@ -93,6 +94,19 @@ fn the_longest_formulas_a_document_takes_are_calculated() {
     // A minus sign takes a number, and the text of a formula is none.
     assert!(matches!(value(&values, 0, 3, 1), Value::Error { .. }));
     assert_eq!(*value(&values, 0, 4, 1), Value::Number(1.0));
+}
+
+#[test]
+fn many_formulas_of_one_workbook_read_the_axes_of_a_sheet_once() {
+    let rows = u32::try_from(MAX_SHEET_ROWS).unwrap();
+    let workbook = book(vec![sheet("Sheet1", rows, 1, &[])]);
+    let typed = Stabilizer::new(&workbook);
+    let before = AXES_READ.get();
+    for row in 1..=10_000 {
+        let got = typed.to_stable(&format!("=A{row}+Sheet1!A1"), 0);
+        assert_eq!(got, Ok(format!("=`r{row},c1`+`s1!r1,c1`")));
+    }
+    assert_eq!(AXES_READ.get() - before, 1);
 }
 
 #[test]

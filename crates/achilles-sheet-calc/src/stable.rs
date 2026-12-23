@@ -32,58 +32,78 @@ pub enum StableError {
 /// reads as illegal, the whole text stays as typed.
 ///
 /// One call costs one walk over the text, over the sheet names and over the axes of each sheet it
-/// refers to.
+/// refers to. For many formulas of one workbook, keep one [`Stabilizer`].
 ///
 /// # Errors
 ///
 /// [`StableError`] when the text is not a formula, holds a backtick outside a string, or its stored
 /// form is one the document refuses.
 pub fn to_stable(formula: &str, workbook: &Workbook, sheet: usize) -> Result<String, StableError> {
-    if !formula.starts_with('=') {
-        return Err(FormulaError::NotAFormula.into());
-    }
-    let typed = Typed {
-        workbook,
-        own: sheet,
-        names: OnceCell::new(),
-        axes: workbook.sheets.iter().map(|_| OnceCell::new()).collect(),
-    };
-    let lexed = lex(formula)
-        .filter(|lexed| {
-            !lexed
-                .iter()
-                .any(|one| matches!(one.token, TokenType::Illegal(_)))
-        })
-        .unwrap_or_default();
-    let (stored, written) = typed.replace(formula, &lexed);
-    // A backtick the author typed shows as a token nobody wrote here, or as no stored form at all.
-    let found = match formula::tokens(&stored) {
-        Ok(found) => found,
-        Err(FormulaError::UnterminatedToken | FormulaError::BadToken) => {
-            return Err(StableError::Backtick);
-        }
-        Err(other) => return Err(other.into()),
-    };
-    if found.iter().map(|token| token.range.start).ne(written) {
-        return Err(StableError::Backtick);
-    }
-    Ok(stored)
+    Stabilizer::new(workbook).to_stable(formula, sheet)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often the axes of a sheet were read.
+    pub(crate) static AXES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The live ids of the rows and of the columns of one sheet, in order.
 type Live<'a> = (Vec<&'a str>, Vec<&'a str>);
 
-struct Typed<'a> {
+/// Writes the stored form of many formulas typed in one workbook: the sheet names and the axes of
+/// a sheet are read at the first reference that needs them, and kept.
+#[derive(Debug)]
+pub struct Stabilizer<'a> {
     workbook: &'a Workbook,
-    own: usize,
     /// The sheet of each name in lower case.
     names: OnceCell<HashMap<String, usize>>,
     axes: Vec<OnceCell<Live<'a>>>,
 }
 
-impl<'a> Typed<'a> {
+impl<'a> Stabilizer<'a> {
+    #[must_use]
+    pub fn new(workbook: &'a Workbook) -> Self {
+        Self {
+            workbook,
+            names: OnceCell::new(),
+            axes: workbook.sheets.iter().map(|_| OnceCell::new()).collect(),
+        }
+    }
+
+    /// As [`to_stable`].
+    ///
+    /// # Errors
+    ///
+    /// As [`to_stable`].
+    pub fn to_stable(&self, formula: &str, sheet: usize) -> Result<String, StableError> {
+        if !formula.starts_with('=') {
+            return Err(FormulaError::NotAFormula.into());
+        }
+        let lexed = lex(formula)
+            .filter(|lexed| {
+                !lexed
+                    .iter()
+                    .any(|one| matches!(one.token, TokenType::Illegal(_)))
+            })
+            .unwrap_or_default();
+        let (stored, written) = self.replace(sheet, formula, &lexed);
+        // A backtick the author typed shows as a token nobody wrote here, or as no stored form.
+        let found = match formula::tokens(&stored) {
+            Ok(found) => found,
+            Err(FormulaError::UnterminatedToken | FormulaError::BadToken) => {
+                return Err(StableError::Backtick);
+            }
+            Err(other) => return Err(other.into()),
+        };
+        if found.iter().map(|token| token.range.start).ne(written) {
+            return Err(StableError::Backtick);
+        }
+        Ok(stored)
+    }
+
     /// The text with a token or `#REF!` over each reference, and the bytes each token starts at.
-    fn replace(&self, formula: &str, lexed: &[Lexed]) -> (String, Vec<usize>) {
+    fn replace(&self, own: usize, formula: &str, lexed: &[Lexed]) -> (String, Vec<usize>) {
         let mut stored = String::with_capacity(formula.len());
         let mut written = Vec::new();
         let mut from = 0;
@@ -102,10 +122,10 @@ impl<'a> Typed<'a> {
                         absolute_row: *absolute_row,
                         absolute_column: *absolute_column,
                     };
-                    self.token(sheet.as_deref(), &at, None)
+                    self.token(own, sheet.as_deref(), &at, None)
                 }
                 TokenType::Range { sheet, left, right } => {
-                    self.token(sheet.as_deref(), left, Some(right))
+                    self.token(own, sheet.as_deref(), left, Some(right))
                 }
                 _ => continue,
             };
@@ -128,6 +148,7 @@ impl<'a> Typed<'a> {
     /// The text between the backticks, or `None` for a reference to nothing.
     fn token(
         &self,
+        own: usize,
         sheet: Option<&str>,
         first: &ParsedReference,
         last: Option<&ParsedReference>,
@@ -138,7 +159,7 @@ impl<'a> Typed<'a> {
                 let id = &self.workbook.sheets.get(index)?.id;
                 (index, format!("{id}!"))
             }
-            None => (self.own, String::new()),
+            None => (own, String::new()),
         };
         let (rows, cols) = self.live(index)?;
         let row = |end: &ParsedReference| coord(rows, end.row, end.absolute_row, MAX_REF_ROW);
@@ -187,11 +208,11 @@ impl<'a> Typed<'a> {
                 .map(|one| one.id.as_str())
                 .collect()
         };
-        Some(
-            self.axes
-                .get(index)?
-                .get_or_init(|| (ids(&sheet.rows), ids(&sheet.cols))),
-        )
+        Some(self.axes.get(index)?.get_or_init(|| {
+            #[cfg(test)]
+            AXES_READ.set(AXES_READ.get() + 1);
+            (ids(&sheet.rows), ids(&sheet.cols))
+        }))
     }
 }
 

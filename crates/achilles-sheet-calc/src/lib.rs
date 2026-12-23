@@ -14,5 +14,5 @@ mod values;
 
 pub use a1::to_a1;
 pub use evaluate::{CalcError, evaluate};
-pub use stable::{StableError, to_stable};
+pub use stable::{Stabilizer, StableError, to_stable};
 pub use values::{CellValue, SheetValues, Value, Values};
