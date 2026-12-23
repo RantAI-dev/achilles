@@ -56,7 +56,7 @@ services:
     restart: "no"
 
   livekit:
-    image: livekit/livekit-server:v1.13.11
+    image: livekit/livekit-server:v1.14.1
     command: ["--config", "/etc/livekit/livekit.yaml"]
     volumes:
       - ${ACHILLES_LIVEKIT_CONFIG:-./deploy/local/livekit.yaml}:/etc/livekit/livekit.yaml:ro # local-only keys
