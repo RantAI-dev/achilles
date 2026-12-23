@@ -116,7 +116,9 @@ function ownContent(context: PasteContext, cell: ClipCell, tableRow: number, tab
 /** A text without a value of its own: what a person who typed it would have meant. */
 function typed(context: PasteContext, cell: ClipCell, to: CellPosition): Content {
   const { model, view, origin, values, today } = context;
-  const numFmt = cell.style?.numFmt ?? view.styleAt(to.row, to.col)?.numFmt;
+  // The paste of a web page replaces the target's style, so its format does not say how to read the text.
+  const replaced = origin === 'web' && !values;
+  const numFmt = cell.style?.numFmt ?? (replaced ? undefined : view.styleAt(to.row, to.col)?.numFmt);
   const parsed = parseInput(cell.text, { locale: model.raw.locale, numFmt, today });
   if (parsed.kind === 'empty') return { value: null };
   if (parsed.kind === 'value') return { ...checked(literal(parsed.value)), numFmt: parsed.numFmt };

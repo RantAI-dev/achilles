@@ -174,6 +174,19 @@ describe('a paste from another application', () => {
     expect([view.stored(1, 1), view.stored(1, 2)]).toEqual(['007', '1,5']);
   });
 
+  test('keeps the format that the text of a web page brings', async () => {
+    const view = await open(filled((model, sheet) => model.actions.setStyle(sheet, { top: 2, left: 1, bottom: 2, right: 2 }, { numFmt: '#,##0' })));
+    select(view, 1, 1);
+    const row = '<tr><td>50%</td><td>12/23/2026</td></tr>';
+    await paste(view, data({ 'text/html': `<table>${row}${row}</table>` }));
+    // Row 2 had a format, which the paste replaces with that of what is pasted.
+    const formats = [1, 2].map((line) => [styleAt(view, line, 1)?.numFmt, styleAt(view, line, 2)?.numFmt]);
+    expect([view.stored(1, 1), view.stored(2, 1)]).toEqual([0.5, 0.5]);
+    expect(formats[0][0]).toBe('0%');
+    expect(formats[0][1] === undefined).toBe(false);
+    expect(formats[1]).toEqual(formats[0]);
+  });
+
   test('reads plain text as if it was typed', async () => {
     const view = await open(filled(numbers));
     select(view, 1, 3);

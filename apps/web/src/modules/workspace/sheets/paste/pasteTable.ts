@@ -143,8 +143,11 @@ export function pasteTable(c: Controller, { table, origin, values, stands }: Inc
       const content = contentFor(context, pasted.cell, pasted.tableRow, pasted.tableCol, { sheet, row, col });
       if (content.dropped) dropped.add(content.dropped);
       if (content.value !== undefined) cells.push([row, col, content.value]);
-      if (rich) wanted.push({ ...at, style: taken(pasted.cell?.style) });
-      else if (content.numFmt) wanted.push({ ...at, numFmt: content.numFmt });
+      if (rich) {
+        const style = taken(pasted.cell?.style);
+        // A text read as a percent or a date needs the format that shows it so.
+        wanted.push({ ...at, style: content.numFmt && !style.numFmt ? { ...style, numFmt: content.numFmt } : style });
+      } else if (content.numFmt) wanted.push({ ...at, numFmt: content.numFmt });
     }
     if (cells.length) yield step.setCells(sheet, cells);
 
