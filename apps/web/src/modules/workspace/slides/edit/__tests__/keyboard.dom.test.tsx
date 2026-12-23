@@ -169,4 +169,12 @@ describe('editing text', () => {
     ui.change({ editing: null });
     expect(focused()).toBe('a');
   });
+
+  it('leaves the focus where it went when the edit ends by a press elsewhere', () => {
+    const ui = mount([a, b], { selection: ['a'], editing: 'a' });
+    ui.click(450, 350);
+    expect(focused()).toBe('b');
+    ui.change({ editing: null });
+    expect(focused()).toBe('b');
+  });
 });

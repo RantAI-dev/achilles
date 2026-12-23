@@ -140,6 +140,21 @@ describe('a drag of boxes', () => {
     expect(ui.selected()).toEqual(['a']);
   });
 
+  it('ends when the overlay loses the pointer, not when a box under it does', () => {
+    const ui = mount();
+    ui.down(50, 50);
+    ui.to(150, 50);
+    // A finger holds the box it touched until the overlay takes it over.
+    fireEvent.lostPointerCapture(ui.box('a'), { pointerId: 1 });
+    ui.up(150, 50);
+    expect(ui.calls.place).toHaveLength(1);
+    ui.down(450, 350);
+    ui.to(600, 350);
+    fireEvent.lostPointerCapture(ui.root, { pointerId: 1 });
+    ui.up(600, 350);
+    expect(ui.calls.place).toHaveLength(1);
+  });
+
   it('follows one pointer and only the main button', () => {
     const ui = mount();
     ui.down(50, 50, { button: 2 });
