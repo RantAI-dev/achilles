@@ -6,5 +6,6 @@
 mod generated;
 mod package;
 mod relationships;
+mod units;
 mod xml_in;
 mod xml_out;

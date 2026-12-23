@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use achilles_office::SafeEntry;
 use achilles_office::ooxml::package_read::PackageReader;
 use achilles_office::ooxml::part_name::PartName;
+use achilles_office::ooxml::units::{Angle, CentiPoints, Emu, Percent, Points};
 use achilles_office::ooxml::xml_in::{Node, XmlReader, namespace};
 
 /// xorshift64*.
@@ -35,6 +36,23 @@ impl Random {
 const PATHS: &[&str] = &[
     "/", "..", ".", "a", "b.xml", "%", "2", "e", "F", "%2e", "%2f", "%00", "%ff", "\\", ":", "#",
     "?", " ", "é", "\0", "_rels/", ".rels",
+];
+const NUMBERS: &[&str] = &[
+    "-",
+    "+",
+    ".",
+    "%",
+    "0",
+    "1",
+    "9",
+    "99999999999999999999",
+    "e",
+    "E",
+    "inf",
+    "NaN",
+    " ",
+    "é",
+    "2147483647",
 ];
 const VALUES: &[&str] = &[
     "FF0000",
@@ -236,6 +254,14 @@ fn generated_input_never_panics() {
     let started = Instant::now();
     let mut random = Random(0x5EED_0FF1_CE00_0001);
     for _ in 0..3_000 {
+        let number = random.text(NUMBERS);
+        let _ = (
+            Emu::parse(&number),
+            Points::parse(&number).map(|points| (points.to_emu(), points.to_centipoints())),
+            CentiPoints::parse(&number),
+            Angle::parse(&number).map(Angle::normalized),
+            Percent::parse(&number),
+        );
         let path = random.text(PATHS);
         let source = PartName::new(&random.text(PATHS)).ok();
         let _ = PartName::resolve(source.as_ref(), &path);
