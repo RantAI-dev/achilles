@@ -24,10 +24,15 @@ export class History {
     return this.manager;
   }
 
-  /** The transactions until `end` are one action. */
-  begin(): void {
+  /** A number for actions that are to be one step, to give to `begin`. */
+  group(): number {
     this.action += 1;
-    this.current = this.action;
+    return this.action;
+  }
+
+  /** The transactions until `end` are one action, or a part of the one that `group` numbers. */
+  begin(group?: number): void {
+    this.current = group ?? this.group();
   }
 
   end(): void {
