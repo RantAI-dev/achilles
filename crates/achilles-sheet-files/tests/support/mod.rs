@@ -1,10 +1,13 @@
 //! Shared by the import tests: run the task and read its answer back.
 #![allow(dead_code, reason = "shared: each test binary uses a subset")]
 
+pub mod package;
+
 use std::io::Cursor;
 
 use achilles_office::{Dropped, ImportPayload, OfficeError};
-use achilles_sheet_codec::{CellContent, Pos, Sheet, Workbook};
+use achilles_sheet_calc::{Value, evaluate};
+use achilles_sheet_codec::{CellContent, Pos, Sheet, Style, Workbook};
 use achilles_sheet_files::import_sheet;
 use yrs::updates::decoder::Decode;
 use yrs::{Transact, Update};
@@ -23,6 +26,27 @@ impl Imported {
 
     pub fn first(&self) -> &Sheet {
         &self.workbook.sheets[0]
+    }
+
+    /// The style of the cell, the plain one when it has none.
+    pub fn style(&self, sheet: &Sheet, a1: &str) -> Style {
+        self.style_at(sheet, pos(a1))
+    }
+
+    pub fn style_at(&self, sheet: &Sheet, at: Pos) -> Style {
+        let id = sheet.cell_styles.get(&at);
+        id.map_or_else(Style::default, |id| self.workbook.styles[id].clone())
+    }
+
+    /// The calculated value of a cell of the sheet at `index`.
+    pub fn value(&self, index: usize, a1: &str) -> Value {
+        let values = evaluate(&self.workbook).unwrap();
+        values.sheets[index].cells[&pos(a1)].value.clone()
+    }
+
+    pub fn dropped(&self, feature: &str) -> u64 {
+        let found = self.dropped.iter().find(|one| one.feature == feature);
+        found.map_or(0, |one| one.count)
     }
 }
 
@@ -64,4 +88,10 @@ pub fn fixture(name: &str) -> Imported {
     let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
     let format = name.rsplit('.').next().unwrap();
     import(format, &std::fs::read(path).unwrap()).unwrap()
+}
+
+impl package::Package {
+    pub fn import(&self) -> Result<Imported, OfficeError> {
+        import("xlsx", &self.zip())
+    }
 }
