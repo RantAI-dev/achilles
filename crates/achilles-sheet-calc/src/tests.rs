@@ -167,12 +167,14 @@ fn a_formula_the_engine_must_not_have_shows_an_error_and_the_others_calculate() 
     let endless = format!("={}1", "-".repeat(20_000));
     let numbers = format!("={}", "1 ".repeat(30_000));
     let quoted = format!("={}", "'a' ".repeat(15_000));
+    let points = format!("={}", ".5 ".repeat(20_000));
     let hashes = format!("={}", "#".repeat(60_000));
     let cases: &[&str] = &[
         &deep,
         &endless,
         &numbers,
         &quoted,
+        &points,
         &hashes,
         // A column of seven or more letters overflows the lexer's count.
         "=$AAAAAAAAAA1",
@@ -467,6 +469,7 @@ fn the_lexer_gets_no_text_it_cannot_read_safely() {
         repeated("1 "),
         repeated("1.5 "),
         repeated("1e+1 "),
+        repeated(".5 "),
         repeated("'a' "),
         repeated("'a''b'\n"),
         // A table reference reads a quote as plain text, and what follows would look quoted.

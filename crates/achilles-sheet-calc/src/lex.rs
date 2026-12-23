@@ -133,7 +133,8 @@ fn long_chain(code: &[char]) -> bool {
     let mut chain = 0;
     while let Some(first) = rest.first() {
         let mut length = 1;
-        if first.is_ascii_digit() {
+        // A number may start with its point.
+        if first.is_ascii_digit() || *first == '.' {
             length = number_length(rest);
             chain += 1;
         } else if *first == '\'' {
