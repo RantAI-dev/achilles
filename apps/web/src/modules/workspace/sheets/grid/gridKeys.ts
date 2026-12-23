@@ -118,8 +118,8 @@ function extendStep(state: KeyState, direction: Direction, jump: boolean): KeyAc
     const sign = direction === 'down' || direction === 'right' ? 1 : -1;
     const axis = vertical ? sheet.rows : sheet.cols;
     const from = vertical ? lead.row : lead.col;
-    const filled = (i: number) => (vertical ? sheet.text(i, selection.anchor.col) : sheet.text(selection.anchor.row, i)) !== '';
-    const to = jump ? move.blockEdge(axis, from, sign, filled) : move.stepDown(axis, from, sign);
+    const line = vertical ? selection.anchor.col : selection.anchor.row;
+    const to = jump ? move.blockEdge(sheet, vertical, line, from, sign) : move.stepDown(axis, from, sign);
     if (to === from) return extendTo(state, lead);
     lead = vertical ? { ...lead, row: to } : { ...lead, col: to };
     if (!sameArea(extended(state, lead).area, selection.area)) return extendTo(state, lead);
