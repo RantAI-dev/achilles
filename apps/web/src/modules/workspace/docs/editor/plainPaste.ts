@@ -11,7 +11,8 @@ export function pastedLines(text: string): string[] {
     for (; empty > 1; empty -= 1) lines.push('');
     empty = 0;
   };
-  for (const line of text.split(/\r\n?|\n/)) {
+  // A final line break ends the last line; it does not start another.
+  for (const line of text.replace(/(\r\n?|\n)$/, '').split(/\r\n?|\n/)) {
     if (line === '') {
       empty += 1;
       continue;
