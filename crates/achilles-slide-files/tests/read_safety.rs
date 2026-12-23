@@ -70,6 +70,18 @@ fn alternating(slides: usize, runs: usize) -> Vec<u8> {
 }
 
 #[test]
+fn text_is_never_cut() {
+    // Two UTF-16 units each.
+    let text = "\u{1F600}".repeat(16_383) + "a";
+    let (_, deck) = read(&one_slide(&text_box(&[&text])));
+    let Content::Text(body) = &element(slide(&deck, 0), 0).content else {
+        panic!("a text box");
+    };
+    assert_eq!(body[0].runs[0].content, RunContent::Text(text.clone()));
+    assert!(too_large(&one_slide(&text_box(&[&(text + "b")]))));
+}
+
+#[test]
 fn an_external_target_is_never_opened() {
     let linked = r#"<p:pic><p:nvPicPr><p:cNvPr id="3" name="p"/></p:nvPicPr><p:blipFill><a:blip r:link="rId2"/></p:blipFill></p:pic>"#;
     let mut pptx = Pptx::default();

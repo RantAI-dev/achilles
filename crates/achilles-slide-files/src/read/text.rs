@@ -1,0 +1,343 @@
+//! Text bodies: paragraphs, runs and the level styles of boxes and masters. Only what the file
+//! sets becomes a key; R5 gives the rest.
+
+use achilles_office::OfficeError;
+use achilles_office::ooxml::units::Percent;
+use achilles_slide_codec::Value;
+use achilles_slide_codec::limits::ALL_PERMILLE;
+use achilles_slide_codec::limits::{
+    MAX_BODY_PARAGRAPHS, MAX_BODY_UTF16, MAX_BULLET_UTF16, MAX_FONT_SIZE, MAX_FONT_UTF16,
+    MAX_LENGTH, MAX_LEVEL, MAX_LEVEL_STYLES, MAX_LINE_SPACING, MAX_LIST_START, MAX_PARAGRAPH_SPACE,
+    MIN_FIT_SCALE, MIN_FONT_SIZE, MIN_LINE_SPACING,
+};
+use yrs::Any;
+
+use super::color::color;
+use super::deck::{Body, Keys, Paragraph, Piece, list, map, num, text};
+use super::dropped::{ACTIONS, EQUATIONS, TEXT_COLUMNS, VERTICAL_TEXT};
+use super::xml::Xml;
+use super::{Part, Reader};
+
+/// A font as a document names it. A name that is too long is another font, so it gives nothing.
+pub(crate) fn font_name(face: &str) -> Option<String> {
+    if face.starts_with("+mj") {
+        return Some("+major".to_owned());
+    }
+    if face.starts_with("+mn") {
+        return Some("+minor".to_owned());
+    }
+    let length = face.encode_utf16().count();
+    let fits = length > 0 && length <= MAX_FONT_UTF16 && !face.contains(char::is_control);
+    fits.then(|| face.to_owned())
+}
+
+/// The body of a `txBody`, with one empty paragraph when it has none.
+pub(crate) fn body(
+    reader: &mut Reader<'_>,
+    part: &Part<'_>,
+    tx_body: Option<&Xml>,
+) -> Result<Body, OfficeError> {
+    let paragraphs = tx_body.into_iter().flat_map(|body| body.all("p"));
+    let mut body = Vec::new();
+    let mut units = 0_usize;
+    for node in paragraphs {
+        let mut paragraph = Paragraph {
+            attrs: attributes(node.child("pPr")),
+            pieces: Vec::new(),
+        };
+        for piece in &node.kids {
+            let added = match &*piece.name {
+                "r" => {
+                    let marks = marks(reader, part, piece.child("rPr"));
+                    let content = piece.child("t").map_or("", |t| &t.text);
+                    units += content.encode_utf16().count();
+                    push_text(&mut paragraph.pieces, content, &marks);
+                    continue;
+                }
+                "br" => Piece::Break,
+                "fld" if piece.attr("type") == Some("slidenum") => Piece::SlideNumber,
+                // Another field, such as a date, stays as the text it shows.
+                "fld" => {
+                    let marks = marks(reader, part, piece.child("rPr"));
+                    let content = piece.child("t").map_or("", |t| &t.text);
+                    units += content.encode_utf16().count();
+                    push_text(&mut paragraph.pieces, content, &marks);
+                    continue;
+                }
+                "m" => {
+                    reader.dropped.add(EQUATIONS);
+                    continue;
+                }
+                _ => continue,
+            };
+            units += 1;
+            paragraph.pieces.push(added);
+        }
+        body.push(paragraph);
+        // Text is never cut: a body over a limit refuses the file.
+        if body.len() > MAX_BODY_PARAGRAPHS || units > MAX_BODY_UTF16 {
+            return Err(OfficeError::PayloadTooLarge);
+        }
+    }
+    if body.is_empty() {
+        body.push(Paragraph::default());
+    }
+    Ok(body)
+}
+
+/// A line feed inside a run is a break of the line, as `a:br` is.
+fn push_text(pieces: &mut Vec<Piece>, content: &str, marks: &Keys) {
+    for (at, line) in content.split('\n').enumerate() {
+        if at > 0 {
+            pieces.push(Piece::Break);
+        }
+        let line = line.replace('\r', "");
+        if !line.is_empty() {
+            pieces.push(Piece::Text(line, marks.clone()));
+        }
+    }
+}
+
+fn marks(reader: &mut Reader<'_>, part: &Part<'_>, run: Option<&Xml>) -> Keys {
+    let Some(run) = run else {
+        return Vec::new();
+    };
+    let toggle = |on: bool| {
+        map(if on {
+            Vec::new()
+        } else {
+            vec![("off", Any::Bool(true))]
+        })
+    };
+    let mut marks = Vec::new();
+    for (name, value) in text_style(run) {
+        marks.push(match (name, value) {
+            (_, Any::Bool(on)) => (name, toggle(on)),
+            (_, value) => (name, map(vec![("value", value)])),
+        });
+    }
+    if let Some(link) = run.child("hlinkClick").and_then(|h| link(reader, part, h)) {
+        marks.push(("link", link));
+    }
+    marks
+}
+
+/// The text properties of an `a:rPr` or `a:defRPr`, as a level style holds them.
+fn text_style(run: &Xml) -> Keys {
+    let mut keys = Vec::new();
+    if let Some(bold) = run.flag("b") {
+        keys.push(("bold", Any::Bool(bold)));
+    }
+    if let Some(italic) = run.flag("i") {
+        keys.push(("italic", Any::Bool(italic)));
+    }
+    if let Some(underline) = run.attr("u") {
+        keys.push(("underline", Any::Bool(underline != "none")));
+    }
+    if let Some(strike) = run.attr("strike") {
+        keys.push(("strike", Any::Bool(strike != "noStrike")));
+    }
+    if let Some(size) = run.int("sz") {
+        keys.push(("size", num(size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE))));
+    }
+    if let Some(color) = run.child("solidFill").and_then(|fill| color(fill, None)) {
+        keys.push(("color", color));
+    }
+    let face = run.child("latin").and_then(|latin| latin.attr("typeface"));
+    if let Some(font) = face.and_then(font_name) {
+        keys.push(("font", text(&font)));
+    }
+    keys
+}
+
+/// The link of an `a:hlinkClick`: to a slide of the file or to an address the URL rule takes.
+pub(crate) fn link(reader: &mut Reader<'_>, part: &Part<'_>, click: &Xml) -> Option<Any> {
+    let id = click.rel("id").unwrap_or_default();
+    let action = click.attr("action").unwrap_or_default();
+    let target = if action.starts_with("ppaction://hlinksldjump") {
+        let slide = part.rels.part(id);
+        slide.and_then(|slide| Some(("page", reader.slides.get(&slide)?.clone())))
+    } else if action.is_empty() {
+        let address = part.rels.address(id);
+        address.filter(|url| is_link(url)).map(|url| ("href", url))
+    } else {
+        None
+    };
+    match target {
+        Some((key, value)) => Some(map(vec![(key, text(&value))])),
+        None => {
+            reader.dropped.add(ACTIONS);
+            None
+        }
+    }
+}
+
+fn is_link(url: &str) -> bool {
+    let entry = ("href".to_owned(), Value::Text(url.to_owned()));
+    let value = Value::Map([entry].into_iter().collect());
+    achilles_slide_codec::paint::link(&value).is_ok()
+}
+
+/// The attributes of an `a:pPr` that a paragraph and a level style share.
+fn shared(properties: &Xml) -> Keys {
+    let mut keys = Vec::new();
+    let align = properties.attr("algn").and_then(|align| match align {
+        "l" => Some("left"),
+        "ctr" => Some("center"),
+        "r" => Some("right"),
+        "just" | "justLow" | "dist" | "thaiDist" => Some("justify"),
+        _ => None,
+    });
+    if let Some(align) = align {
+        keys.push(("align", text(align)));
+    }
+    bullet(properties, &mut keys);
+    if let Some(indent) = properties.int("marL") {
+        keys.push(("indent", num(indent.clamp(0, MAX_LENGTH))));
+    }
+    // A first line that hangs out to the left. One that is set in has no key.
+    if let Some(first) = properties.int("indent") {
+        keys.push(("hanging", num(first.saturating_neg().clamp(0, MAX_LENGTH))));
+    }
+    let percent = properties.path(&["lnSpc", "spcPct"]);
+    let percent = percent.and_then(|spacing| Percent::parse(spacing.attr("val")?).ok());
+    if let Some(spacing) = percent {
+        let spacing = i64::from(spacing.get()).clamp(MIN_LINE_SPACING, MAX_LINE_SPACING);
+        keys.push(("lineSpacing", num(spacing)));
+    }
+    for (element, key) in [("spcBef", "spaceBefore"), ("spcAft", "spaceAfter")] {
+        let points = properties.path(&[element, "spcPts"]);
+        if let Some(points) = points.and_then(|points| points.int("val")) {
+            keys.push((key, num(points.clamp(0, MAX_PARAGRAPH_SPACE))));
+        }
+    }
+    keys
+}
+
+fn bullet(properties: &Xml, keys: &mut Keys) {
+    let has = |name| properties.child(name).is_some();
+    if has("buNone") {
+        keys.push(("list", text("none")));
+    } else if let Some(sign) = properties.child("buChar").and_then(|c| c.attr("char")) {
+        // The signs of a symbol font mean nothing in another one.
+        let face = properties.child("buFont").and_then(|f| f.attr("typeface"));
+        let symbol = face.is_some_and(|f| f.contains("Wingdings") || f == "Symbol");
+        let fits = sign.encode_utf16().count() <= MAX_BULLET_UTF16;
+        let fits = fits && !sign.is_empty() && !sign.contains(char::is_control);
+        keys.push(("list", text("bullet")));
+        keys.push(("bullet", text(if fits && !symbol { sign } else { "•" })));
+    } else if let Some(number) = properties.child("buAutoNum") {
+        let kind = number.attr("type").unwrap_or_default();
+        let case = ["alphaLc", "alphaUc", "romanLc", "romanUc"];
+        let letter = case.iter().position(|case| kind.starts_with(case));
+        let dot = !kind.contains("Paren");
+        let styles = [
+            ["1)", "1."],
+            ["a)", "a."],
+            ["A)", "A."],
+            ["i.", "i."],
+            ["I.", "I."],
+        ];
+        let at = letter.map_or(0, |at| at + 1);
+        let style = styles.get(at).and_then(|pair| pair.get(usize::from(dot)));
+        keys.push(("list", text("number")));
+        keys.push(("numbering", text(style.copied().unwrap_or("1."))));
+    } else if has("buBlip") {
+        keys.push(("list", text("bullet")));
+    }
+}
+
+fn attributes(properties: Option<&Xml>) -> Keys {
+    let Some(properties) = properties else {
+        return Vec::new();
+    };
+    let mut keys = Vec::new();
+    if let Some(level) = properties.int("lvl") {
+        keys.push(("level", num(level.clamp(0, MAX_LEVEL))));
+    }
+    keys.extend(shared(properties));
+    let start = properties.child("buAutoNum").and_then(|n| n.int("startAt"));
+    if let Some(start) = start {
+        keys.push(("start", num(start.clamp(1, MAX_LIST_START))));
+    }
+    keys
+}
+
+/// The level styles of a `lstStyle`, or of one of the text styles of a master. `color` is what
+/// the style of the shape gives a level that names none.
+pub(crate) fn levels(style: Option<&Xml>, color: Option<Any>) -> Option<Any> {
+    let mut levels: Vec<Keys> = (1..=MAX_LEVEL_STYLES)
+        .map(|level| {
+            let node = style.and_then(|style| style.child(&format!("lvl{level}pPr")));
+            let mut keys = node.map(shared).unwrap_or_default();
+            keys.extend(
+                node.and_then(|n| n.child("defRPr"))
+                    .map(text_style)
+                    .unwrap_or_default(),
+            );
+            keys
+        })
+        .collect();
+    if let Some(color) = color {
+        for keys in &mut levels {
+            if !keys.iter().any(|(key, _)| *key == "color") {
+                keys.push(("color", color.clone()));
+            }
+        }
+    }
+    let set = levels.iter().rposition(|keys| !keys.is_empty())?;
+    // A missing level takes the last one before it, so one empty level ends what is set.
+    levels.truncate(set + 2);
+    Some(list(levels.into_iter().map(map).collect()))
+}
+
+/// The keys that the `bodyPr` of a box sets.
+pub(crate) fn box_keys(reader: &mut Reader<'_>, tx_body: Option<&Xml>) -> Keys {
+    let Some(properties) = tx_body.and_then(|body| body.child("bodyPr")) else {
+        return Vec::new();
+    };
+    if properties.attr("vert").is_some_and(|vert| vert != "horz") {
+        reader.dropped.add(VERTICAL_TEXT);
+    }
+    if properties.int("numCol").is_some_and(|columns| columns > 1) {
+        reader.dropped.add(TEXT_COLUMNS);
+    }
+    let mut keys = Vec::new();
+    let sides = [
+        ("lIns", 91_440),
+        ("tIns", 45_720),
+        ("rIns", 91_440),
+        ("bIns", 45_720),
+    ];
+    if sides
+        .iter()
+        .any(|(name, _)| properties.attr(name).is_some())
+    {
+        let inset = sides
+            .map(|(name, usual)| num(properties.int(name).unwrap_or(usual).clamp(0, MAX_LENGTH)));
+        keys.push(("inset", list(inset.to_vec())));
+    }
+    let anchor = properties.attr("anchor").and_then(|anchor| match anchor {
+        "t" => Some("top"),
+        "ctr" => Some("middle"),
+        "b" => Some("bottom"),
+        _ => None,
+    });
+    if let Some(anchor) = anchor {
+        keys.push(("vAlign", text(anchor)));
+    }
+    if let Some(fit) = properties.child("normAutofit") {
+        let part = |name, usual: i64| {
+            let value = fit.attr(name).and_then(|v| Percent::parse(v).ok());
+            value.map_or(usual, |v| i64::from(v.get()))
+        };
+        let scale = part("fontScale", ALL_PERMILLE).clamp(MIN_FIT_SCALE, ALL_PERMILLE);
+        let cut = part("lnSpcReduction", 0).clamp(0, ALL_PERMILLE);
+        keys.push(("fit", list(vec![num(scale), num(cut)])));
+    } else if properties.child("spAutoFit").is_some() {
+        keys.push(("fit", text("grow")));
+    } else if properties.child("noAutofit").is_some() {
+        keys.push(("fit", text("none")));
+    }
+    keys
+}
