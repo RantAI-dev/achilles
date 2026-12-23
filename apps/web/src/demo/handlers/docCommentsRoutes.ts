@@ -24,6 +24,7 @@ import {
 } from '../workspaceLists';
 import type { RequestContext } from './auth';
 import { claimKey, openRequest, queryValue, readShaped } from './docCommentsRequest';
+import { handleExportMarkdown } from './docExportRoutes';
 import { handleListMentionCandidates, handleNotifyMentions } from './docMentionRoutes';
 import { IDEMPOTENCY_KEY_MESSAGE, readOptionalIdempotencyKey } from './idempotencyKey';
 
@@ -331,4 +332,5 @@ export const DOC_COMMENT_ROUTE_SPECS: [string, boolean, Record<string, RouteHand
   ],
   ['/v1/docs/:assetId/mention-candidates', true, { GET: handleListMentionCandidates }],
   ['/v1/docs/:assetId/mentions', true, { POST: handleNotifyMentions }],
+  ['/v1/docs/:assetId/markdown', true, { GET: handleExportMarkdown }],
 ];

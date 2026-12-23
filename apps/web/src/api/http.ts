@@ -10,6 +10,8 @@ export interface TransportRequest {
   rawBody?: { body: Blob; contentType: string };
   /** Extra request headers, such as `Idempotency-Key`; `Accept` and `Content-Type` stay the transport's. */
   headers?: Record<string, string>;
+  /** For a success body that is not JSON (a Markdown export), answered as text. Errors stay JSON. */
+  responseType?: 'text';
   signal?: AbortSignal;
 }
 
@@ -70,7 +72,7 @@ export function createFetchTransport(options: FetchTransportOptions): Transport 
   return {
     async request<T>(req: TransportRequest): Promise<T> {
       const headers = new Headers(req.headers);
-      headers.set('Accept', 'application/json');
+      headers.set('Accept', req.responseType === 'text' ? 'text/*, application/json' : 'application/json');
       const init: RequestInit = {
         method: req.method,
         credentials: 'include',
@@ -103,7 +105,7 @@ export function createFetchTransport(options: FetchTransportOptions): Transport 
         if (res.status === 204) {
           return undefined as T;
         }
-        return (await res.json()) as T;
+        return (req.responseType === 'text' ? await res.text() : await res.json()) as T;
       }
 
       const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get('Retry-After'));
