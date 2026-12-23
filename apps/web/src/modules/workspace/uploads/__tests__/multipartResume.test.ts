@@ -199,6 +199,18 @@ describe('after a reload', () => {
     expect(later.requests.length).toBe(asked);
   });
 
+  test('an upload the server says has expired is not resumed, however young its record', async () => {
+    const demo = demoUploads();
+    const before = await halfSent(demo);
+    // The server still calls it open until its clean-up comes by; only `expiresAt` tells.
+    demo.parts.uploads.get(before.blobId)!.expiresAtMs = demo.clock.now() - 1;
+    const { queue, id } = await reload(demo, before.queue);
+
+    await reaches(queue, id(), 'expired');
+    expect(row(queue, id()).message).toBe(MULTIPART_MESSAGES.expired);
+    expect(demo.records.list()).toHaveLength(0);
+  });
+
   test('a_second_tab_leaves_the_upload_alone', async () => {
     const held = new Set<string>();
     Object.defineProperty(navigator, 'locks', {
