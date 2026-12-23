@@ -5,7 +5,7 @@
 import { parseInput } from '../calc/parseInput';
 import { anchorOf, selectCell } from '../grid/selection';
 import type { AfterCommit, GridEdit, Pos } from '../grid/types';
-import type { ActionReturn, SheetView } from '../model/types';
+import type { ActionResult, ActionReturn, SheetView } from '../model/types';
 import { contentOf, FORMULAS_UNAVAILABLE, writeFor, type Write } from './cellContent';
 import type { Controller } from './controller';
 import { stepFrom } from './movePos';
@@ -110,13 +110,15 @@ export class Editing {
     if (write.kind === 'problem') return this.keep(write.problem);
     if (c.progress) return this.keep(STILL_WRITING);
     const result = this.write(view, at, edit, write);
-    // A promise comes only behind a large action, which is refused above.
-    if (!(result instanceof Promise)) {
-      if ('refused' in result) return this.keep(REFUSAL_TEXT[result.refused]);
-      if (!('done' in result)) {
-        this.drop(('readOnly' in result ? NO_LONGER_EDITABLE : REST_NOT_WRITTEN).toLowerCase());
-        return true;
-      }
+    if (result instanceof Promise) {
+      // Behind another action the write waits. The edit closes now and comes back as a notice if it fails.
+      void result.then((later) => {
+        if (!('done' in later)) c.notify(`Your edit was not saved: ${whyNot(later)}.`, edit.text || null);
+      });
+    } else if ('refused' in result) return this.keep(REFUSAL_TEXT[result.refused]);
+    else if (!('done' in result)) {
+      this.drop(whyNot(result));
+      return true;
     }
     this.close();
     return true;
@@ -270,3 +272,8 @@ export class Editing {
     c.emit();
   }
 }
+
+const whyNot = (result: Exclude<ActionResult, { done: true }>): string => {
+  if ('refused' in result) return REFUSAL_TEXT[result.refused].toLowerCase();
+  return ('readOnly' in result ? NO_LONGER_EDITABLE : REST_NOT_WRITTEN).toLowerCase();
+};
