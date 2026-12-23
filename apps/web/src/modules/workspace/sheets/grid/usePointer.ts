@@ -245,7 +245,8 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
         return;
       }
       if ((hit.target === 'col' || hit.target === 'row') && hit.resize && !readOnly) {
-        editor.focus();
+        // An edit stays open through a resize, and keeps the focus where it is typed.
+        if (!edit) editor.focus();
         const axis = hit.target;
         const point = axis === 'col' ? x : y;
         const start = startOf(now, axis, hit.resize);
