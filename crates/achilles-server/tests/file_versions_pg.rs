@@ -24,14 +24,22 @@ mod migration;
 mod new_version;
 #[path = "file_versions_pg/no_storage.rs"]
 mod no_storage;
+#[path = "file_versions_pg/pin_races.rs"]
+mod pin_races;
+#[path = "file_versions_pg/pins.rs"]
+mod pins;
 #[path = "file_versions_pg/restore.rs"]
 mod restore;
 #[path = "file_versions_pg/restore_races.rs"]
 mod restore_races;
+#[path = "file_versions_pg/restore_thinning.rs"]
+mod restore_thinning;
 #[path = "file_versions_pg/rows.rs"]
 mod rows;
 #[path = "file_versions_pg/schema.rs"]
 mod schema;
+#[path = "file_versions_pg/storage_mix.rs"]
+mod storage_mix;
 #[path = "file_versions_pg/store.rs"]
 mod store;
 #[path = "file_versions_pg/support.rs"]
