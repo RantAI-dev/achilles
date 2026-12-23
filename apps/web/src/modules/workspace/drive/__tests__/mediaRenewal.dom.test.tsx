@@ -182,6 +182,54 @@ describe.each(['video', 'audio'] as const)('a %s preview whose link expired', (k
   });
 });
 
+describe('what the viewer does while a link is on its way', () => {
+  /** Playing at 42 s when the link fails, with the new link held back and the element in error. */
+  async function failed() {
+    const server = linkServer();
+    render(view(mediaAsset('clip', 'video'), server.mint));
+    const { element, state } = await player('clip.mp4');
+    fireEvent.loadedMetadata(element);
+    Object.assign(state, { currentTime: 42, paused: false });
+    const release = holdNextMint(server);
+    Object.defineProperty(element, 'error', { configurable: true, value: { code: 2 } });
+    fireEvent.error(element);
+    await waitFor(() => expect(server.inline).toBe(2));
+    const arrive = async () => {
+      await act(async () => release());
+      await srcIs(element, link(2));
+      Object.defineProperty(element, 'error', { configurable: true, value: null });
+    };
+    return { element, state, arrive };
+  }
+
+  it('keeps a pause and a new speed, also on an element in error', async () => {
+    const { element, state, arrive } = await failed();
+    Object.assign(state, { paused: true, playbackRate: 2 });
+    await arrive();
+    fireEvent.loadedMetadata(element);
+    expect(state).toMatchObject({ currentTime: 42, paused: true, playbackRate: 2, plays: 0 });
+  });
+
+  it('goes to the second sought on an element in error', async () => {
+    const { element, state, arrive } = await failed();
+    state.currentTime = 95;
+    fireEvent.seeking(element);
+    state.currentTime = 0;
+    await arrive();
+    fireEvent.loadedMetadata(element);
+    expect(state).toMatchObject({ currentTime: 95, paused: false });
+  });
+
+  it('goes to the second sought between the new link and its metadata', async () => {
+    const { element, state, arrive } = await failed();
+    await arrive();
+    state.currentTime = 95;
+    Object.defineProperty(element, 'seeking', { configurable: true, value: true });
+    fireEvent.loadedMetadata(element);
+    expect(state).toMatchObject({ currentTime: 95, paused: false });
+  });
+});
+
 describe('renewals in a row', () => {
   it('start again at zero once a fresh link has played', async () => {
     const server = linkServer();

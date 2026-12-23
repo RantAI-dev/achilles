@@ -162,9 +162,14 @@ export function useMediaRenewal(options: MediaRenewalOptions) {
         next.revoke();
         return;
       }
-      // The viewer may have paused during the fetch; an element in error has nothing newer to say.
+      // The viewer may have paused or changed the speed during the fetch, also on an element in
+      // error. Its position is not trusted then: `onSeeking` keeps the one sought.
       const element = elementRef.current;
-      if (!swappedRef.current && element && !element.error) placeRef.current = readPlace(element);
+      const now = readPlace(element);
+      if (!swappedRef.current && now) {
+        const held = element?.error ? placeRef.current : null;
+        placeRef.current = held ? { ...now, currentTime: held.currentTime } : now;
+      }
       swappedRef.current = true;
       optionsRef.current.onRecovered();
       adopt(key, next);
@@ -203,7 +208,10 @@ export function useMediaRenewal(options: MediaRenewalOptions) {
     swappedRef.current = false;
     const place = placeRef.current;
     placeRef.current = null;
-    if (place && elementRef.current) restorePlace(elementRef.current, place);
+    const element = elementRef.current;
+    if (!place || !element) return;
+    // A seek made before the metadata fires no event; the element carries it out by itself now.
+    restorePlace(element, element.seeking ? { ...place, currentTime: element.currentTime } : place);
   };
 
   const onPlaying = () => {
