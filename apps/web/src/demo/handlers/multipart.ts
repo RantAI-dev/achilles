@@ -38,7 +38,7 @@ const COMPLETE_PART_KEYS = new Set(['partNumber', 'etag']);
 const MAX_URLS_PER_CALL = 100;
 /** 512 numbered ETags do not fit the 16 KiB every other blob route allows. */
 const COMPLETE_BODY_MAX_BYTES = 128 * 1024;
-const ETAG_RE = /^[0-9a-fA-F"-]{1,128}$/;
+const ETAG_RE = /^("?)[0-9a-fA-F]{1,120}(-\d{1,5})?\1$/;
 const NO_STORE = { 'Cache-Control': 'no-store' };
 
 function invalid(requestId: string, errors: FieldError[]): Response {
@@ -303,8 +303,10 @@ export async function handleDemoPartUpload(ctx: RequestContext): Promise<Respons
   if (blob.size !== multipart.partSize(upload, partNumber)) return errorResponse('permission_denied', ctx.requestId);
 
   const sha256 = await computeSha256Hex(new Uint8Array(await blob.arrayBuffer()));
-  // Completed or aborted while the part was read: storage has no such upload any more.
-  if (upload.state !== 'open') return errorResponse('not_found', ctx.requestId);
+  // Completed, aborted or reset while the part was read: storage has no such upload any more.
+  if (multipart.uploads.get(record.blobId) !== upload || upload.state !== 'open') {
+    return errorResponse('not_found', ctx.requestId);
+  }
   const etag = `"${sha256}"`;
   upload.parts.set(partNumber, { blob, sha256, etag });
   return new Response(null, { status: 200, headers: { ETag: etag, 'X-Request-Id': ctx.requestId } });

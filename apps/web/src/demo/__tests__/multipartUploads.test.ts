@@ -438,6 +438,9 @@ describe('refusals', () => {
       [part(1), part(2), part(3)],
       [part(1), part(2, 'xyz')],
       [part(1), part(2, '')],
+      [part(1), part(2, '"')],
+      [part(1), part(2, '---')],
+      [part(1), part(2, '"ab')],
       [part(1), part(2, 'a'.repeat(129))],
       [part(1), { ...part(2), extra: 1 }],
     ]) {
@@ -696,5 +699,18 @@ describe('the check', () => {
     await completed(demo);
     demo.store.reset();
     expect(demo.store.workspaceFiles.multipart.uploads.size).toBe(0);
+  });
+
+  test('a_part_still_being_read_at_a_reset_is_refused', async () => {
+    const demo = await setup();
+    const upload = await start(demo, 64);
+    const [part] = (await getPartUrls(demo.t, upload.blobId, [1])).parts;
+    const content = new Blob([fileBytes(64)]);
+    const read = content.arrayBuffer.bind(content);
+    content.arrayBuffer = async () => {
+      demo.store.reset();
+      return read();
+    };
+    expect(await answer(await demo.fetch(part.url, { method: 'PUT', body: content }))).toEqual(NOT_FOUND);
   });
 });
