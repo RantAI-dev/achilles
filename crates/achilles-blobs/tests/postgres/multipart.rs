@@ -288,6 +288,7 @@ async fn media_link_time_applies_to_inline_media_only() {
                     use_detected_type: true,
                     share_link_id,
                     asset_id,
+                    filename: None,
                 },
             )
             .await
@@ -337,6 +338,7 @@ async fn media_link_time_follows_the_download_time_when_unset() {
         use_detected_type: true,
         share_link_id: None,
         asset_id: Some(Uuid::now_v7()),
+        filename: None,
     };
     let target = f
         .service
