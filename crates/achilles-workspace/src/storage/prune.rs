@@ -18,19 +18,24 @@ pub struct PruneOutcome {
 }
 
 /// Deletes the org's reservations whose `expires_at` has passed, returning each blob and its size.
-/// The blob's `blobs.status` and `expires_at` decide whether it is reclaimed: a blob with no refs row
-/// and no CRDT pin is reclaimed when it is `ready`, or when it is still `pending` past its own
-/// `expires_at` (an upload that never finished).
+/// A reservation whose multipart upload is still running stays, however old: the server may have
+/// been down. The blob's `blobs.status` and `expires_at` decide whether it is reclaimed: a blob with
+/// no refs row and no CRDT pin is reclaimed when it is `ready`, or when it is a single upload still
+/// `pending` past its own `expires_at` (one that never finished).
 const PRUNE_SQL: &str = "\
     WITH pruned AS ( \
-        DELETE FROM workspace_upload_reservations \
-        WHERE org_id = $1 AND expires_at <= now() \
-        RETURNING blob_id, size_bytes \
+        DELETE FROM workspace_upload_reservations v \
+        WHERE v.org_id = $1 AND v.expires_at <= now() \
+          AND NOT EXISTS (SELECT 1 FROM blob_multipart_uploads u \
+                          WHERE u.org_id = v.org_id AND u.blob_id = v.blob_id \
+                            AND u.state IN ('open', 'completing', 'verifying')) \
+        RETURNING v.blob_id, v.size_bytes \
     ) \
     SELECT p.blob_id, p.size_bytes, COALESCE( \
         NOT EXISTS (SELECT 1 FROM workspace_blob_refs r WHERE r.org_id = $1 AND r.blob_id = p.blob_id) \
         AND NOT EXISTS (SELECT 1 FROM crdt_snapshot_blob_pins c WHERE c.org_id = $1 AND c.blob_id = p.blob_id) \
-        AND (b.status = 'ready' OR (b.status = 'pending' AND b.expires_at <= now())), \
+        AND (b.status = 'ready' \
+             OR (b.status = 'pending' AND b.upload_kind = 'single' AND b.expires_at <= now())), \
         false) AS reclaim \
     FROM pruned p LEFT JOIN blobs b ON b.org_id = $1 AND b.id = p.blob_id";
 

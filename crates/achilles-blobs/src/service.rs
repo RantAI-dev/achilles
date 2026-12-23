@@ -42,8 +42,12 @@ mod quota_create;
 mod raster;
 #[path = "service/server_object.rs"]
 mod server_object;
+#[path = "service/stored_row.rs"]
+mod stored_row;
 #[path = "service/trusted_write.rs"]
 mod trusted_write;
+
+use stored_row::{StoredBlob, row_to_stored, row_to_stored_and_now};
 
 pub use download::DownloadOptions;
 pub use exports::{EXPORT_DOWNLOAD_TTL, ExportObject, export_key};
@@ -109,7 +113,11 @@ pub struct NewBlob {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlobStatus {
     Pending,
+    /// A multipart upload whose bytes the server is still checking.
+    Verifying,
     Ready,
+    /// A multipart upload that was refused or aborted.
+    Failed,
 }
 
 impl BlobStatus {
@@ -117,14 +125,18 @@ impl BlobStatus {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Pending => "pending",
+            Self::Verifying => "verifying",
             Self::Ready => "ready",
+            Self::Failed => "failed",
         }
     }
 
     fn parse(raw: &str) -> Result<Self, BlobError> {
         match raw {
             "pending" => Ok(Self::Pending),
+            "verifying" => Ok(Self::Verifying),
             "ready" => Ok(Self::Ready),
+            "failed" => Ok(Self::Failed),
             other => Err(BlobError::Internal(format!("unknown blob status: {other}"))),
         }
     }
@@ -331,7 +343,8 @@ impl BlobService {
             "INSERT INTO blobs \
              (id, org_id, sha256, size, content_type, filename, uploaded_by, status, expires_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', now() + ($8 * interval '1 second')) \
-             RETURNING id, filename, content_type, size, sha256, status, storage_key, detected_type, \
+             RETURNING id, filename, content_type, size, sha256, status, upload_kind, \
+             storage_key, detected_type, \
                trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms, \
                trunc(extract(epoch FROM uploaded_at) * 1000)::bigint AS uploaded_at_ms, \
                trunc(extract(epoch FROM expires_at) * 1000)::bigint AS expires_at_ms, \
@@ -455,6 +468,7 @@ impl BlobService {
         // Built after the lookup: a nil id finds no row and is 404, never an invalid-input 500.
         let blob_ref = blob_object_ref(id)?;
         achilles_perm::require(self.perm.as_ref(), org, &subject, &owner_rel, &blob_ref).await?;
+        row.ensure_served()?;
 
         if row.status == BlobStatus::Ready {
             return row.into_blob();
@@ -469,7 +483,7 @@ impl BlobService {
         let expected = ExpectedObject {
             size: u64::try_from(row.size_bytes)
                 .map_err(|_| BlobError::Internal("negative blob size in database".to_owned()))?,
-            sha256: row.sha256_bytes,
+            sha256: row.sha256_bytes.ok_or(BlobError::Conflict)?,
             content_type: mime_policy::storage_content_type(&row.content_type).to_owned(),
             disposition: content_disposition(&row.filename),
         };
@@ -501,6 +515,7 @@ impl BlobService {
         // Built after the lookup: a nil id finds no row and is 404, never an invalid-input 500.
         let blob_ref = blob_object_ref(id)?;
         achilles_perm::require(self.perm.as_ref(), org, &subject, &viewer_rel, &blob_ref).await?;
+        row.ensure_served()?;
         row.into_blob()
     }
 
@@ -560,18 +575,25 @@ impl BlobService {
             .await?;
         self.quota_guard.release(&mut tx, caller.org_id, id).await?;
 
-        let locked: Option<(String, Option<Uuid>)> = sqlx::query_as(
-            "SELECT status, uploaded_by FROM blobs WHERE org_id = $1 AND id = $2 FOR UPDATE",
+        let locked: Option<(String, Option<Uuid>, String)> = sqlx::query_as(
+            "SELECT status, uploaded_by, upload_kind FROM blobs \
+             WHERE org_id = $1 AND id = $2 FOR UPDATE",
         )
         .bind(caller.org_id)
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((status, uploaded_by)) = locked else {
+        let Some((status, uploaded_by, upload_kind)) = locked else {
             // A concurrent pending cancel deleted the row first; cancelling it again is 404,
             // exactly as a pending cancel has always answered.
             return Err(BlobError::NotFound);
         };
+
+        // An upload in parts that is not ready is ended by its own routes; dropping the
+        // transaction here keeps its reservation.
+        if upload_kind == "multipart" && status != "ready" {
+            return Err(BlobError::Conflict);
+        }
 
         let was_pending = status == "pending";
         let mut write_audit = true;
@@ -705,7 +727,8 @@ impl BlobService {
 
     async fn load_row(&self, org_id: Uuid, id: Uuid) -> Result<StoredBlob, BlobError> {
         let maybe_row = sqlx::query(
-            "SELECT id, filename, content_type, size, sha256, status, storage_key, detected_type, \
+            "SELECT id, filename, content_type, size, sha256, status, upload_kind, \
+             storage_key, detected_type, \
                trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms, \
                trunc(extract(epoch FROM uploaded_at) * 1000)::bigint AS uploaded_at_ms, \
                trunc(extract(epoch FROM expires_at) * 1000)::bigint AS expires_at_ms, \
@@ -858,67 +881,6 @@ enum VerifyOutcome {
     },
 }
 
-struct StoredBlob {
-    id: Uuid,
-    filename: String,
-    content_type: String,
-    size_bytes: i64,
-    sha256_bytes: [u8; 32],
-    status: BlobStatus,
-    storage_key: Option<String>,
-    detected_type: Option<String>,
-    created_at_ms: i64,
-    uploaded_at_ms: Option<i64>,
-    expires_at_ms: i64,
-    is_expired: bool,
-}
-
-impl StoredBlob {
-    fn into_blob(self) -> Result<Blob, BlobError> {
-        Ok(Blob {
-            id: self.id,
-            filename: self.filename,
-            content_type: self.content_type,
-            size_bytes: self.size_bytes,
-            sha256: hex::encode(self.sha256_bytes),
-            status: self.status,
-            created_at: format_epoch_ms(self.created_at_ms),
-            uploaded_at: self.uploaded_at_ms.map(format_epoch_ms),
-            expires_at: format_epoch_ms(self.expires_at_ms),
-        })
-    }
-}
-
-fn row_to_stored(row: &sqlx::postgres::PgRow) -> Result<StoredBlob, BlobError> {
-    let sha_vec: Vec<u8> = row.try_get("sha256")?;
-    let sha256_bytes: [u8; 32] = sha_vec
-        .try_into()
-        .map_err(|_| BlobError::Internal("blob sha256 column is not 32 bytes".to_owned()))?;
-    let status_str: String = row.try_get("status")?;
-    let status = BlobStatus::parse(&status_str)?;
-
-    Ok(StoredBlob {
-        id: row.try_get("id")?,
-        filename: row.try_get("filename")?,
-        content_type: row.try_get("content_type")?,
-        size_bytes: row.try_get("size")?,
-        sha256_bytes,
-        status,
-        storage_key: row.try_get("storage_key")?,
-        detected_type: row.try_get("detected_type")?,
-        created_at_ms: row.try_get("created_at_ms")?,
-        uploaded_at_ms: row.try_get("uploaded_at_ms")?,
-        expires_at_ms: row.try_get("expires_at_ms")?,
-        is_expired: row.try_get("is_expired")?,
-    })
-}
-
-fn row_to_stored_and_now(row: &sqlx::postgres::PgRow) -> Result<(StoredBlob, i64), BlobError> {
-    let stored = row_to_stored(row)?;
-    let now_ms: i64 = row.try_get("now_ms")?;
-    Ok((stored, now_ms))
-}
-
 fn blob_object_ref(id: Uuid) -> Result<ObjectRef, BlobError> {
     let obj_type = ObjectType::new("blob").map_err(BlobError::from)?;
     ObjectRef::new(obj_type, id).map_err(BlobError::from)
@@ -958,5 +920,8 @@ mod tests {
         );
         assert_eq!(BlobStatus::Pending.as_str(), "pending");
         assert_eq!(BlobStatus::Ready.as_str(), "ready");
+        for status in [BlobStatus::Verifying, BlobStatus::Failed] {
+            assert_eq!(BlobStatus::parse(status.as_str()).ok(), Some(status));
+        }
     }
 }

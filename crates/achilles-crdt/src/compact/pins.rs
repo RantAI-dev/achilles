@@ -30,7 +30,8 @@ const PINS_OF_SQL: &str = "SELECT blob_id FROM crdt_snapshot_blob_pins \
 pub(crate) struct BlobStates {
     /// The ready blobs, in id order.
     pub(crate) ready: Vec<Uuid>,
-    /// Whether a blob is still `pending`. The head then keeps `pins_incomplete` (plan item 21).
+    /// Whether a blob is still `pending` or `verifying`. The head then keeps `pins_incomplete`
+    /// (plan item 21).
     pub(crate) pending: bool,
 }
 
@@ -54,7 +55,8 @@ pub(crate) async fn classify(
     for id in ids {
         match statuses.get(id).map(String::as_str) {
             Some("ready") => states.ready.push(*id),
-            Some("pending") => {
+            // `verifying` bytes may still become ready. `failed` never will: it is missing.
+            Some("pending" | "verifying") => {
                 states.pending = true;
                 tracing::warn!(blob_id = %id, "blob is still pending, so it is not pinned yet");
             }
