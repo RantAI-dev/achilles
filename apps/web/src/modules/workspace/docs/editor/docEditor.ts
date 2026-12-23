@@ -2,6 +2,7 @@
 import { Editor } from '@tiptap/core';
 import { ySyncPluginKey } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
+import { CleanDocument } from './cleanDocument';
 import { docExtensions } from './extensions';
 import { OwnChanges } from './ownChanges';
 
@@ -19,7 +20,7 @@ export function createDocEditor({ doc, editable, element, onBroken, onMended }: 
   let broken = false;
   const editor = new Editor({
     element: element ?? document.createElement('div'),
-    extensions: [...docExtensions({ document: doc }), OwnChanges],
+    extensions: [...docExtensions({ document: doc }), OwnChanges, CleanDocument],
     editable,
     // Without it the binding deletes from the shared document what it cannot show, also for a viewer.
     enableContentCheck: true,
