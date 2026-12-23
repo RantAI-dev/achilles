@@ -20,7 +20,7 @@ use yrs::{Doc, ReadTxn, Transact};
 use crate::room_state::{SheetsRoomState, Staged};
 use crate::schema::ROOTS;
 use crate::validate::BlockLimits;
-use crate::{grammar, room_state, search_text, seed, validate};
+use crate::{grammar, room_state, search_text, seed, update_cost, validate};
 
 /// The Sheets handler. Registered on the store for `AssetKind::Sheet`, and on the room manager.
 #[derive(Debug)]
@@ -123,6 +123,7 @@ impl CrdtAssetHandler for SheetsHandler {
             update,
             &resolution,
         )?;
+        update_cost::check(doc, state, update, &resolution)?;
         let ranges: usize = update
             .delete_set
             .iter()
