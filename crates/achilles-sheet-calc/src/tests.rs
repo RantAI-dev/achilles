@@ -282,6 +282,29 @@ fn every_listed_function_leaves_the_other_cells_calculated() {
 }
 
 #[test]
+fn a_call_is_known_under_every_prefix_the_engine_strips() {
+    for formula in [
+        "=_xlfn._xlfn.LAMBDA(x,x)(1)",
+        "=_xlpm.LAMBDA(x,x)(1)",
+        "=_xlfn._xlws._xlfn.XNPV(1,1)",
+        "=_xlpm._xlpm.XNPV(1,1)",
+        "=_xlfn._xlfn.WRAPCOLS({1,2},1E+18)",
+        "=_XLWS._xlfn._xlpm.WRAPCOLS({1,2},1E+18)",
+    ] {
+        assert_eq!(engine_text(formula.to_owned()), REFUSED, "{formula}");
+    }
+    let cells = [
+        (1, 1, "=_xlfn._xlfn.EDATE(1,1E+300)"),
+        (1, 2, "=_xlfn._xlws._xlfn._xlws.EDATE(1,1E+300)"),
+        (1, 3, "=1+1"),
+    ];
+    let values = evaluate(&book(vec![sheet("Sheet1", 1, 3, &cells)])).unwrap();
+    assert_eq!(*value(&values, 0, 1, 1), number_error());
+    assert_eq!(*value(&values, 0, 1, 2), number_error());
+    assert_eq!(*value(&values, 0, 1, 3), Value::Number(2.0));
+}
+
+#[test]
 fn a_workbook_that_calculates_keeps_every_call() {
     assert_eq!(alone("=DATE(2026,12,23)"), Value::Number(46_379.0));
 }

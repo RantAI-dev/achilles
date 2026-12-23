@@ -44,14 +44,16 @@ fn takes(lexed: &[Lexed]) -> bool {
         })
 }
 
-/// Whether `name` calls `function`, with or without a file format's prefix such as `_xlfn.`.
+/// Whether `name` calls `function`, with or without a file format's prefixes. The engine strips
+/// each as often as it repeats.
 fn is_function(name: &str, function: &str) -> bool {
-    let bare = ["_xlfn.", "_xlws."].iter().fold(name, |rest, prefix| {
-        match rest.split_at_checked(prefix.len()) {
-            Some((start, after)) if start.eq_ignore_ascii_case(prefix) => after,
-            _ => rest,
-        }
-    });
+    let mut bare = name;
+    while let Some(rest) = ["_xlfn.", "_xlws.", "_xlpm."].iter().find_map(|prefix| {
+        let (start, rest) = bare.split_at_checked(prefix.len())?;
+        start.eq_ignore_ascii_case(prefix).then_some(rest)
+    }) {
+        bare = rest;
+    }
     bare.eq_ignore_ascii_case(function)
 }
 
