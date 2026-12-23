@@ -17,6 +17,14 @@ const STACK_BYTES: usize = 256 << 20;
 /// and for each bracket around it. The stack of a browser holds far fewer than [`evaluate`]'s does.
 pub const HERE_MAX_NESTING: usize = 256;
 
+/// How far the engine follows a chain of cells in [`evaluate_here`] before it unwinds and goes on
+/// from there, which changes no value. Each cell of a chain also takes the browser's own stack,
+/// which no limit of the engine counts, and the formula at the end of it may be nested as far as
+/// [`HERE_MAX_NESTING`]. With the engine's own limits a Web Worker of Chromium ran out at half the
+/// nesting that one formula alone had.
+const HERE_CHAIN_CELLS: usize = 16;
+const HERE_CHAIN_BYTES: usize = 64 * 1024;
+
 /// Why a workbook was not calculated. A formula that cannot be parsed or calculated is not one of
 /// these: its cell shows an error.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -62,7 +70,7 @@ pub fn evaluate(workbook: &Workbook) -> Result<Values, CalcError> {
 ///
 /// [`CalcError`] when the engine takes no model of this workbook.
 pub fn evaluate_here(workbook: &Workbook, careful: bool) -> Result<Values, CalcError> {
-    calculate(workbook, careful, HERE_MAX_NESTING)
+    calculate(workbook, careful, true)
 }
 
 /// One calculation, or `None` when the engine panicked.
@@ -74,9 +82,7 @@ pub(crate) fn attempt(
         let spawned = thread::Builder::new()
             .name("sheet-calc".to_owned())
             .stack_size(STACK_BYTES)
-            .spawn_scoped(scope, move || {
-                calculate(workbook, refuse_panicking, usize::MAX)
-            });
+            .spawn_scoped(scope, move || calculate(workbook, refuse_panicking, false));
         match spawned {
             Ok(running) => running.join().ok(),
             Err(error) => Some(Err(CalcError::NoThread(error.to_string()))),
@@ -84,12 +90,13 @@ pub(crate) fn attempt(
     })
 }
 
-fn calculate(
-    workbook: &Workbook,
-    refuse_panicking: bool,
-    max_nesting: usize,
-) -> Result<Values, CalcError> {
+fn calculate(workbook: &Workbook, refuse_panicking: bool, here: bool) -> Result<Values, CalcError> {
+    let max_nesting = if here { HERE_MAX_NESTING } else { usize::MAX };
     let mut model = build(workbook, refuse_panicking, max_nesting).map_err(CalcError::Engine)?;
+    if here {
+        model.set_max_evaluation_depth(HERE_CHAIN_CELLS);
+        model.set_max_evaluation_stack(HERE_CHAIN_BYTES);
+    }
     model.evaluate();
     read(workbook, &model).map_err(CalcError::Engine)
 }
