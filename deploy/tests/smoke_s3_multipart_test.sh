@@ -33,6 +33,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 work, mode, cert, key_file, key_id, secret, bucket = sys.argv[1:]
 lock = threading.Lock()
 uploads, objects, seen = {}, {}, {}
+# The other ids a listing gave for an upload, and the key of every aborted upload.
+aliases, aborted = {}, {}
+# The ids of other people's uploads. SeaweedFS may abort by id alone, so one must never come back.
+THEIRS = ("theirs", "their+s/=")
 counter = [0]
 
 
@@ -136,11 +140,12 @@ class Handler(BaseHTTPRequestHandler):
             fault = next((r for r in rules() if r[0] == op and r[1] in ("*", name)
                           and r[2] in ("0", str(nth))), None)
             with open(os.path.join(work, "ops"), "a", encoding="utf-8") as fh:
-                fh.write(f"{op} {name}\n")
-        etag, self.foreign = None, bool(fault and fault[3] == "foreign")
-        self.untimed = bool(fault and fault[3] == "untimed")
-        if self.foreign or self.untimed:
-            fault = None
+                fh.write(f"{op} {name}{' theirs' if upload in THEIRS else ''}\n")
+        etag, self.twist = None, []
+        if fault and fault[3] in ("foreign", "hide", "ghost", "paged", "loop", "endless",
+                                  "garbled", "bogus", "empty", "untimed", "cut",
+                                  "id-marker"):
+            self.twist, fault = fault[3:], None
         if fault and fault[3] == "etag":
             etag, fault = fault[4], None
         if fault and fault[3] == "stall":
@@ -158,7 +163,59 @@ class Handler(BaseHTTPRequestHandler):
             self.serve(op, key, upload, query, headers, body, etag)
             save()
 
+    def listing(self, query):
+        prefix, twist = query.get("prefix", ""), self.twist[0] if self.twist else ""
+        if twist == "garbled":
+            return self.reply(200, b"<html>no listing</html>")
+        entries = [(u["key"], i) for i, u in uploads.items() if u["key"].startswith(prefix)]
+        if twist == "hide":
+            entries = [(k, i) for k, i in entries if not k.endswith("/" + self.twist[1])]
+        if twist == "ghost":
+            entries += [(k, i) for i, k in aborted.items() if k.endswith("/" + self.twist[1])]
+        # As R2 does, external mode writes another id for the same upload in every answer, and
+        # takes each of them.
+        for n, (k, i) in enumerate(entries):
+            if twist == "bogus":
+                entries[n] = (k, "up+0/=")
+            elif mode == "external":
+                counter[0] += 1
+                aliases[f"up+{counter[0]}/="] = aliases.get(i, i)
+                entries[n] = (k, f"up+{counter[0]}/=")
+        more, marker = False, ""
+        if twist == "foreign":
+            entries += [(k, THEIRS[0]) for k in ("people/report.pdf", prefix + "other.bin", "")]
+        if twist == "cut":
+            more = True
+        if twist == "id-marker":
+            # As SeaweedFS may: a page names no key marker, and answers nothing when sent one.
+            entries = [(prefix + "0other.bin", THEIRS[1])] + entries
+            if "key-marker" in query:
+                entries = []
+            elif "upload-id-marker" in query:
+                entries = entries[1:]
+            else:
+                more, entries = True, entries[:1]
+                marker = f"<NextUploadIdMarker>{THEIRS[1]}</NextUploadIdMarker>"
+        if twist == "paged":
+            # One upload a page, with another one's ahead of the probe's own.
+            entries = sorted(entries + [(prefix + "0other.bin", THEIRS[1])])
+            entries = [e for e in entries if e[0] > query.get("key-marker", "")]
+            more, entries = len(entries) > 1, entries[:1]
+            if more:
+                marker = (f"<NextKeyMarker>{entries[0][0]}</NextKeyMarker>"
+                          f"<NextUploadIdMarker>{entries[0][1]}</NextUploadIdMarker>")
+        if twist in ("loop", "endless"):
+            counter[0] += 1
+            more = True
+            marker = (f"<NextKeyMarker>{prefix}x</NextKeyMarker>"
+                      f"<NextUploadIdMarker>m+/={counter[0] if twist == 'endless' else ''}</NextUploadIdMarker>")
+        return self.xml("ListMultipartUploadsResult",
+                        f"<IsTruncated>{'true' if more else 'false'}</IsTruncated>{marker}" + "".join(
+                            "<Upload>" + (f"<Key>{k}</Key>" if k else "") + f"<UploadId>{i}</UploadId></Upload>"
+                            for k, i in entries))
+
     def serve(self, op, key, upload, query, headers, body, odd_etag):
+        upload = aliases.get(upload, upload)
         pending = uploads.get(upload)
         if pending is not None and pending["key"] != key:
             pending = None
@@ -168,13 +225,7 @@ class Handler(BaseHTTPRequestHandler):
             uploads[upload] = {"key": key, "parts": {}}
             return self.xml("InitiateMultipartUploadResult", f"<Key>{key}</Key><UploadId>{upload}</UploadId>")
         if op == "LIST":
-            prefix = query.get("prefix", "")
-            return self.xml("ListMultipartUploadsResult", "<IsTruncated>false</IsTruncated>" + "".join(
-                f"<Upload><Key>{u['key']}</Key><UploadId>{i}</UploadId></Upload>"
-                for i, u in uploads.items() if u["key"].startswith(prefix)) + (
-                "<Upload><Key>people/report.pdf</Key><UploadId>theirs</UploadId></Upload>"
-                f"<Upload><Key>{prefix}other.bin</Key><UploadId>theirs</UploadId></Upload>"
-                "<Upload><UploadId>theirs</UploadId></Upload>" if self.foreign else ""))
+            return self.listing(query)
         if upload and pending is None:
             return self.refuse(404, "NoSuchUpload")
         if op == "PART":
@@ -184,11 +235,11 @@ class Handler(BaseHTTPRequestHandler):
         if op == "PARTS":
             # SeaweedFS writes the quotes as &#34;.
             quote = "&#34;" if mode == "local" else "&quot;"
-            when = "" if self.untimed else "<LastModified>2026-11-11T08:30:00.000Z</LastModified>"
+            when = "" if "untimed" in self.twist else "<LastModified>2026-11-11T08:30:00.000Z</LastModified>"
             return self.xml("ListPartsResult", "<IsTruncated>false</IsTruncated>" + "".join(
                 f"<Part><ETag>{(odd_etag or e).replace(chr(34), quote)}</ETag>"
                 f"<PartNumber>{n}</PartNumber><Size>{len(b)}</Size>{when}</Part>"
-                for n, (e, b) in sorted(pending["parts"].items())))
+                for n, (e, b) in sorted(pending["parts"].items()) if "empty" not in self.twist))
         if op == "COMPLETE":
             named = re.findall(rb"<PartNumber>(\d+)</PartNumber><ETag>([^<]+)</ETag>", body)
             if not named or any(pending["parts"].get(int(n), ("",))[0] != e.decode() for n, e in named):
@@ -197,6 +248,7 @@ class Handler(BaseHTTPRequestHandler):
             del uploads[upload]
             return self.xml("CompleteMultipartUploadResult", f"<Key>{key}</Key>")
         if op == "ABORT":
+            aborted[upload] = pending["key"]
             del uploads[upload]
             return self.reply(204)
         if op == "DELETE":
@@ -284,7 +336,11 @@ teardown() {
   rm -rf "$T"
 }
 
-# fault <op> <name|*> <nth, 0 for all> <status|accept|stall|etag|foreign|untimed> [code|seconds|value]
+# fault <op> <name|*> <nth, 0 for all> <action> [argument]; the first rule that fits a request counts.
+#   any op: <status> <code> | accept | stall <seconds> | etag <value>
+#   LIST: foreign | hide <name> | ghost <aborted name> | paged | id-marker | loop | endless | cut
+#         | garbled | bogus
+#   PARTS: untimed | empty
 fault() { printf '%s\n' "$*" >>"$T/rules"; }
 
 # Where a probe that did not end stands, for the CI log. Names, states and signal masks only: no
@@ -350,7 +406,7 @@ left_nothing() {
 nothing_leaks() {
   local secret
   for secret in "$KEY_ID" "$SECRET" "$BUCKET" "$ACCOUNT" "127.0.0.1" "localhost" "$PORT" \
-    "X-Amz-Signature" "Signature=" "http://" "https://"; do
+    "X-Amz-Signature" "Signature=" "http://" "https://" "up+"; do
     grep -qF -- "$secret" "$T/out" && fail "output holds '$secret'"
   done
   for secret in "$KEY_ID" "$SECRET" "$BUCKET" "$ACCOUNT" "X-Amz-Signature" "://"; do
@@ -358,14 +414,23 @@ nothing_leaks() {
   done
 }
 
+other_uploads_untouched() {
+  local others
+  others="$(grep '^ABORT ' "$T/ops" | grep -vE ' (complete|aborted|burst)\.bin$')"
+  [ -z "$others" ] || fail "another upload was aborted"
+}
+
 for mode in local external; do
   setup "success-$mode" "$mode"
   run_probe
   expect_rc 0
+  id_line="listed upload id: the same"
+  [ "$mode" = local ] || id_line="listed upload id: another one for the same upload"
   for line in "create ok" "upload two parts ok" "refuse a part with a wrong length ok: HTTP 403" \
-    "list parts ok" "part ETag form: ok" "list uploads ok" "complete ok" "get a range ok" "response overrides ok" \
-    "delete ok" "abort twice ok" "six parts at once ok: 0 of 6 answered 429" \
-    "multipart probe ok ($mode)"; do
+    "list parts ok" "part ETag form: ok" "list uploads ok: after 0 s" "$id_line" "complete ok" \
+    "get a range ok" "response overrides ok" "delete ok" "abort twice ok" \
+    "listing after abort ok: aborted.bin gone after 0 s" "six parts at once ok: 0 of 6 answered 429" \
+    "listing after abort ok: burst.bin gone after 0 s" "multipart probe ok ($mode)"; do
     out_has "$line"
   done
   [ "$(grep -c '^PART burst.bin$' "$T/ops")" = 6 ] || fail "six parts were not sent"
@@ -466,8 +531,9 @@ out_has "FAILED at create: HTTP 403 AccessDenied"
 nothing_leaks
 teardown
 
-setup "a create whose answer is lost is found by its prefix" external
-cat >"$T/fakebin/curl" <<EOF
+# A create whose answer is lost leaves an upload that only the clean-up's listing can name.
+lose_the_create_answer() {
+  cat >"$T/fakebin/curl" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"$T/argv"
 case " \$* " in
@@ -475,6 +541,10 @@ case " \$* " in
 esac
 exec "$REAL_CURL" "\$@"
 EOF
+}
+
+setup "a create whose answer is lost is found by its prefix" external
+lose_the_create_answer
 run_probe
 expect_rc 1
 out_has "FAILED at create: HTTP 000"
@@ -486,8 +556,7 @@ setup "a listing with other people's uploads" external
 fault LIST - 0 foreign
 run_probe
 expect_rc 0
-others="$(grep '^ABORT ' "$T/ops" | grep -vE ' (complete|aborted|burst)\.bin$')"
-[ -z "$others" ] || fail "another upload was aborted"
+other_uploads_untouched
 left_nothing
 nothing_leaks
 teardown
@@ -531,12 +600,119 @@ nothing_leaks
 teardown
 
 setup "a failed clean-up listing names no upload that is known to be gone" external
-fault LIST - 2 500 InternalError
+fault LIST - 4 500 InternalError
 run_probe
 expect_rc 0
 out_lacks "clean-up FAILED"
 [ "$(tail -n1 "$T/out")" = "$(grep -F "multipart probe ok (external)" "$T/out")" ] || fail "the ok line is not the last"
 left_nothing
+teardown
+
+# <case>|<rule>|<the line>: a listing step that fails says so at once, the later steps still run, and
+# the run fails.
+while IFS='|' read -r title rule line; do
+  setup "$title" external
+  # shellcheck disable=SC2086 # the rule is a list of words
+  fault $rule
+  SMOKE_LIST_WAITS="0 1" run_probe
+  expect_rc 1
+  out_has "$line"
+  out_has "FAILED at ${line%%:*}: "
+  out_has "complete ok"
+  out_has "six parts at once ok"
+  out_lacks "multipart probe ok"
+  out_lacks "clean-up FAILED"
+  other_uploads_untouched
+  left_nothing
+  nothing_leaks
+  teardown
+done <<'CASES'
+a listing that never shows the upload|LIST - 0 hide complete.bin|list uploads: FAILED (complete.bin not listed after 1 s of readable answers
+a listing the storage refuses|LIST - 0 403 AccessDenied|list uploads: FAILED (the listing itself failed: HTTP 403 AccessDenied)
+a listing that cannot be read|LIST - 1 garbled|list uploads: FAILED (the listing itself failed: HTTP 200 with an unreadable answer)
+a marker that repeats|LIST - 0 loop|list uploads: FAILED (the listing itself failed: HTTP 200 with a marker that repeats)
+a page cut off without a marker|LIST - 0 cut|list uploads: FAILED (the listing itself failed: HTTP 200 cut off without a marker)
+a listing without an end|LIST - 0 endless|list uploads: FAILED (the listing itself failed: more than 10 pages)
+a listed id that names nothing|LIST - 1 bogus|list uploads: FAILED (the listed id does not name this upload: HTTP 404 NoSuchUpload)
+a listed id with other parts|PARTS complete.bin 2 empty|list uploads: FAILED (the listed id names an upload with other parts)
+an aborted upload that stays listed|LIST - 0 ghost aborted.bin|listing after abort: FAILED (aborted.bin still listed after 1 s of readable answers
+the burst upload stays listed|LIST - 0 ghost burst.bin|listing after abort: FAILED (burst.bin still listed after 1 s of readable answers
+CASES
+
+# The waits are the probe's own here: 1 s, then 2 s.
+setup "a listing that shows the upload late" external
+fault LIST - 1 hide complete.bin
+fault LIST - 2 hide complete.bin
+run_probe
+expect_rc 0
+out_has "list uploads ok: after 3 s"
+out_has "multipart probe ok (external)"
+left_nothing
+nothing_leaks
+teardown
+
+setup "an abort that reaches the listing late" external
+fault LIST - 2 ghost aborted.bin
+run_probe
+expect_rc 0
+out_has "listing after abort ok: aborted.bin gone after 1 s"
+left_nothing
+teardown
+
+# The second page comes with markers, which go back in a presigned URL.
+for mode in local external; do
+  setup "the upload on a later page ($mode)" "$mode"
+  fault LIST - 0 paged
+  run_probe
+  expect_rc 0
+  out_has "list uploads ok: after 0 s"
+  out_has "multipart probe ok ($mode)"
+  other_uploads_untouched
+  left_nothing
+  nothing_leaks
+  teardown
+done
+
+setup "a later page named by an upload id alone" external
+fault LIST - 0 id-marker
+run_probe
+expect_rc 0
+out_has "list uploads ok: after 0 s"
+other_uploads_untouched
+left_nothing
+nothing_leaks
+teardown
+
+setup "a failed listing and a different ETag form are both named" external
+fault PART complete.bin 1 etag '"Zq9x_Zq9x"'
+fault LIST - 1 500 InternalError
+run_probe
+expect_rc 1
+out_has "FAILED at list uploads: "
+out_has "FAILED at part ETag form: "
+out_has "six parts at once ok"
+left_nothing
+nothing_leaks
+teardown
+
+setup "the clean-up finds a lost upload on a later page" external
+lose_the_create_answer
+fault LIST - 0 paged
+run_probe
+expect_rc 1
+out_has "FAILED at create: HTTP 000"
+other_uploads_untouched
+left_nothing
+nothing_leaks
+teardown
+
+setup "a clean-up whose listing is refused names the lost upload" external
+lose_the_create_answer
+fault LIST - 0 403 AccessDenied
+run_probe
+expect_rc 1
+out_has "clean-up FAILED: remove by hand complete.bin (prefix _smoke/multipart-"
+nothing_leaks
 teardown
 
 # Ctrl-C, Ctrl-\ and a lost terminal reach the whole process group, SIGTERM only the script.
