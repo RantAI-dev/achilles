@@ -1,11 +1,16 @@
 /** The toolbar above the formula bar. It shows the active cell and never takes the focus on a press. */
+import { RemoveFormatting } from 'lucide-react';
 import { useLayoutEffect } from 'react';
+import { shortcutText } from '../../../docs/toolbarActions';
+import { ToolbarButton, ToolbarTip } from '../../../docs/ToolbarButton';
 import { useToolbarFocus } from '../../../docs/useToolbarFocus';
 import type { Controller } from '../controller';
 import { UndoButtons } from '../UndoButtons';
+import { AlignControls } from './AlignControls';
 import { ColorControl } from './ColorControl';
 import { FontMenu, SizeControl } from './FontControls';
 import { NumberControls } from './NumberControls';
+import { clearFormatting } from './formatCommands';
 import { TextToggles, WrapToggle } from './Toggles';
 import { formatTarget } from './target';
 
@@ -54,7 +59,12 @@ export function FormatToolbar({ controller }: { controller: Controller }) {
       <ColorControl controller={controller} part="color" style={style} />
       <ColorControl controller={controller} part="fill" style={style} />
       <Divide />
+      <AlignControls controller={controller} style={style} />
       <WrapToggle controller={controller} style={style} />
+      <Divide />
+      <ToolbarTip label="Clear formatting" shortcut={shortcutText('Mod+\\')}>
+        <ToolbarButton label="Clear formatting" icon={RemoveFormatting} onClick={() => clearFormatting(controller)} />
+      </ToolbarTip>
     </div>
   );
 }
