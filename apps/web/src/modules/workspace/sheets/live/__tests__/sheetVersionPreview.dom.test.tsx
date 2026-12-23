@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as Y from 'yjs';
+import { createSheetText } from '../../calc/sheetText';
 import { recorder } from '../../grid/__tests__/paintScene';
 import { SHEET_SEED } from '../../model/seed';
 import { createSheetModel } from '../../model/sheetModel';
@@ -147,6 +148,17 @@ describe('the preview of a version of a sheet', () => {
     click(48 + 250, 2);
     expect(held()).toContain('B2');
     expect(held()).toContain('=B1*2');
+  }, 20000);
+
+  it('takes addresses and names from the product text functions', async () => {
+    const state = version((model, doc) => {
+      budget(model);
+      doc.getMap<Y.Map<unknown>>('sheets').get(model.raw.order[1])!.set('name', 'Sheet1');
+    });
+    show(state, { createText: () => createSheetText() });
+    await waitFor(() => expect(tabs()).toEqual(['Sheet1', 'Sheet1 (2)']));
+    click(48 + 250, 2);
+    await waitFor(() => expect(held()).toContain('=B1*2'));
   }, 20000);
 
   it('says so when a formula cannot be shown', async () => {
