@@ -55,12 +55,20 @@ function count(node: Node): Counts {
     }
   }
   if (node.type.name === 'table') {
-    found.maxTableRows = node.childCount;
-    found.maxTableCols = TableMap.get(node).width;
+    // A table inside this one may be the larger.
+    found.maxTableRows = Math.max(found.maxTableRows, node.childCount);
+    found.maxTableCols = Math.max(found.maxTableCols, TableMap.get(node).width);
   }
   counted.set(node, found);
   return found;
 }
+
+/** What the whole document holds, each number named after its limit. */
+export const countsOf = (doc: Node): Limits => {
+  const found = together(doc.content.content);
+  found.maxTopLevelBlockNodes = doc.childCount;
+  return found;
+};
 
 /** Counts a loaded document ahead of the first change that needs it. */
 export const countAhead = (doc: Node): void => void together(doc.content.content);
