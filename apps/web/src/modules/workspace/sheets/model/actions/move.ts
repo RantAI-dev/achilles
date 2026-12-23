@@ -77,8 +77,14 @@ function mergeSteps({ from, to, source, target }: Move): Step[] | Refusal {
   return [...deletes, ...sets];
 }
 
-/** The places of the area, counted from its first cell, where the move has something to do. */
-function places({ book }: Context, { from, to, source, target }: Move): [down: number, along: number][] {
+/** More places than a move within the limits can have. */
+const MAX_PLACES = MAX_CELLS + MAX_CELL_STYLES;
+
+/**
+ * The places of the area, counted from its first cell, where the move has something to do; `null`
+ * when the styles of rows and columns make them too many to write.
+ */
+function places({ book }: Context, { from, to, source, target }: Move): [down: number, along: number][] | null {
   const height = source.bottom - source.top + 1;
   const width = source.right - source.left + 1;
   const found = new Set<number>();
@@ -102,6 +108,7 @@ function places({ book }: Context, { from, to, source, target }: Move): [down: n
       if (known(sheet.rowProps.values.get(rowId)?.style)) {
         for (let along = 0; along < width; along += 1) found.add(down * width + along);
       }
+      if (found.size > MAX_PLACES) return null;
     }
   }
   return [...found].sort((a, b) => a - b).map((at) => [Math.floor(at / width), at % width]);
@@ -146,7 +153,9 @@ function plan(context: Context, move: Move): Planned {
   const clearedCells: Write[] = [];
   const clearedStyles: Write[] = [];
 
-  for (const [dr, dc] of places(context, move)) {
+  const touched = places(context, move);
+  if (!touched) return refused('cellStyles');
+  for (const [dr, dc] of touched) {
     const row = source.top + dr;
     const col = source.left + dc;
     const oldRow = from.rows.at(row) as string;
