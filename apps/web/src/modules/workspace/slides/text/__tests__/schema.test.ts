@@ -1,9 +1,7 @@
 // The schema and its rules against the tables "Text body" of docs/slides.md, written out here.
 import { describe, expect, test } from 'bun:test';
-import { cleanBodyAttrs, MARKS, PARAGRAPH_ATTRS } from '../bodyRules';
+import { cleanBodyAttrs, MARKS } from '../bodyRules';
 import { bodySchema } from '../schema';
-
-const NAMES = ['bold', 'italic', 'underline', 'strike', 'size', 'font', 'color', 'link'];
 
 const words = (name: string, ...takes: string[]) => ({ name, takes: takes as unknown[], refuses: ['other', 1, true] as unknown[] });
 const whole = (name: string, min: number, max: number) => ({
@@ -43,9 +41,8 @@ describe('the schema equals the contract', () => {
     expect(Object.values(schema.nodes.paragraph.create().attrs)).toEqual(attributes.map(() => null));
   });
 
-  test('has its marks', () => {
-    expect(Object.keys(schema.marks).sort()).toEqual([...NAMES].sort());
-    expect(Object.keys(MARKS).sort()).toEqual([...NAMES].sort());
+  test.each([['the schema', schema.marks], ['the rules', MARKS]])('has its marks in %s', (_name, marks) => {
+    expect(Object.keys(marks).sort()).toEqual(['bold', 'color', 'font', 'italic', 'link', 'size', 'strike', 'underline']);
   });
 
   test('a mark holds the keys it was given, so the binding writes no other', () => {
@@ -64,12 +61,9 @@ describe('what the server would refuse is repaired', () => {
       const attrs = { [name]: value };
       expect(cleanBodyAttrs('paragraph', attrs)).toBe(attrs);
     }
-    for (const value of refuses) expect([value, cleanBodyAttrs('paragraph', { [name]: value })![name]]).toEqual([value, null]);
-    expect(Object.keys(PARAGRAPH_ATTRS)).toContain(name);
-  });
-
-  test('of a wrong value only that one goes', () => {
-    expect(cleanBodyAttrs('paragraph', { align: 'middle', level: 2 })).toEqual({ align: null, level: 2 });
+    // Of a wrong value only that one goes.
+    const right = name === 'level' ? { align: 'left' } : { level: 2 };
+    for (const value of refuses) expect([value, cleanBodyAttrs('paragraph', { ...right, [name]: value })]).toEqual([value, { ...right, [name]: null }]);
   });
 
   test.each([
