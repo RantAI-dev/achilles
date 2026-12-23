@@ -31,14 +31,17 @@ export function useSheetModel(controller: Controller, doc: Y.Doc | null, startCa
   useLayoutEffect(() => {
     const client = calc.current;
     if (!doc || !client) return;
-    const workbook = new Workbook(doc, client, {
+    const options = {
       editable: () => controller.mayWrite(doc),
       pause,
-      onProgress: (done, total) => {
+      onProgress: (done: number, total: number) => {
         controller.progress = { done, total };
         controller.emit();
       },
-    });
+    };
+    const workbook = new Workbook(doc, client, options, (stored, sheet) =>
+      controller.text.getSnapshot() === 'ready' ? controller.text.toA1(stored, sheet) : stored,
+    );
     controller.attach(workbook);
     client.load();
     return () => {

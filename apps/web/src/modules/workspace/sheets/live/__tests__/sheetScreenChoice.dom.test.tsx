@@ -17,11 +17,10 @@ import {
   type DemoRewrite,
 } from '../../../drive/__tests__/demoDriveHarness';
 import { CHOICE_KEY, isDocEditorOn, isSheetEditorOn, SHEET_CHOICE_KEY, useShowsSheetScreen } from '../../../docs/liveEditor';
-import { useGridSize } from '../../screen/__tests__/support/mount';
 import { LiveSheetScreen } from '../LiveSheetScreen';
-import { BUDGET_ID, opened, openSheet, root } from './sheetHarness';
+import { BUDGET_ID, NoEngineWorker, opened, openSheet, root, useSheetBrowser } from './sheetHarness';
 
-useGridSize(beforeAll, afterAll);
+useSheetBrowser(beforeAll, afterAll);
 
 const DETAIL = `/v1/workspace/assets/${BUDGET_ID}`;
 const SERVER_DOOR = ['workspace', 'docs.versions'];
@@ -46,6 +45,7 @@ const Probe = () => {
 
 describe('the choice of the sheet screen', () => {
   it('is off until a browser chooses it, and nothing of the new screen is asked for', async () => {
+    const workers = NoEngineWorker.started;
     const doc = openSheet({ chosen: false });
     await findOldScreen();
     await doc.settle();
@@ -54,6 +54,7 @@ describe('the choice of the sheet screen', () => {
     expect(isSheetEditorOn()).toBe(false);
     expect(doc.loads()).toBe(0);
     expect(doc.h.room.connections.length).toBe(0);
+    expect(NoEngineWorker.started).toBe(workers);
   }, 20000);
 
   it('is not the choice of the document screen', () => {
