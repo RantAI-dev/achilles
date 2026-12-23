@@ -32,14 +32,14 @@ async function tryToChange(view: Mounted) {
   fireEvent.doubleClick(surface, { clientX: 148, clientY: 12 });
   for (const point of [{ clientX: 100, clientY: 30 }, { clientX: 10, clientY: 30 }, { clientX: 100, clientY: 12 }]) {
     fireEvent.contextMenu(surface, point);
-    expect(view.queryByRole('menu')).toBeNull();
+    expect(view.queryByRole('menu') === null).toBe(true);
   }
   const tab = view.getByRole('tab', { name: 'Sheet1' });
   fireEvent.doubleClick(tab);
   fireEvent.keyDown(tab, { key: 'F2' });
   fireEvent.contextMenu(tab);
-  expect(view.queryByRole('textbox', { name: 'Sheet name' })).toBeNull();
-  expect(view.queryByRole('menu')).toBeNull();
+  expect(view.queryByRole('textbox', { name: 'Sheet name' }) === null).toBe(true);
+  expect(view.queryByRole('menu') === null).toBe(true);
   expect(tab.getAttribute('draggable')).toBe('false');
   const edge = { clientX: 148, clientY: 12, button: 0, pointerId: 1, pointerType: 'mouse' };
   fireEvent.pointerDown(surface, edge);

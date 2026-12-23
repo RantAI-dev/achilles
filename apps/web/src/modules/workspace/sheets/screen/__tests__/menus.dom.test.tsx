@@ -63,7 +63,7 @@ describe('menus, dialogs and their sheet', () => {
       await view.findByRole(role);
 
       await grace(write);
-      await waitFor(() => expect(view.queryByRole(role)).toBeNull());
+      await waitFor(() => expect(view.queryByRole(role) === null).toBe(true));
       expect(view.getByRole('tab', { selected: true }).textContent).toBe('Two');
       expect(view.cell(1, 1)).toBe('keep');
       expect(view.cell(2, 1)).toBe('me');
@@ -77,10 +77,10 @@ describe('menus, dialogs and their sheet', () => {
     const menu = await view.findByRole('menu');
 
     fireEvent.keyDown(menu, { key: 'PageDown', ctrlKey: true });
-    await waitFor(() => expect(view.queryByRole('menu')).toBeNull());
+    await waitFor(() => expect(view.queryByRole('menu') === null).toBe(true));
     fireEvent.click(view.getByRole('tab', { name: 'Sheet1' }));
     await view.settle();
-    expect(view.queryByRole('menu')).toBeNull();
+    expect(view.queryByRole('menu') === null).toBe(true);
   });
 
   test('a menu of a tab is not shown for a tab that could not be opened', async () => {
@@ -88,7 +88,7 @@ describe('menus, dialogs and their sheet', () => {
     view.type('=SUM(A1))');
     fireEvent.contextMenu(view.getByRole('tab', { name: 'Two' }));
     await view.settle();
-    expect(view.queryByRole('menu')).toBeNull();
+    expect(view.queryByRole('menu') === null).toBe(true);
     expect(view.getByRole('tab', { selected: true }).textContent).toBe('Sheet1');
   });
 
