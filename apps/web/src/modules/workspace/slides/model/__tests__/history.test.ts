@@ -129,6 +129,33 @@ describe('steps', () => {
   });
 });
 
+describe('a listener on the manager', () => {
+  test('keeps what it put on each step through undo and redo, one transaction at a time', () => {
+    const { history, page, act } = setUp();
+    const { manager } = history;
+    let made = 0;
+    // As the text editor does it: a new step is marked, and the other direction takes the mark over.
+    manager.on('stack-item-added', ({ stackItem, origin }) => {
+      stackItem.meta.set('mine', origin === manager ? manager.currStackItem?.meta.get('mine') : ++made);
+    });
+    const marks = (stack: typeof manager.undoStack) => stack.map((item) => item.meta.get('mine'));
+    act(
+      () => page.set('name', 'One'),
+      () => page.set('hidden', true),
+    );
+    act(() => page.set('name', 'Two'));
+    expect(marks(manager.undoStack)).toEqual([1, 2, 3]);
+    history.undo();
+    expect([marks(manager.undoStack), marks(manager.redoStack)]).toEqual([[1, 2], [3]]);
+    history.undo();
+    expect([marks(manager.undoStack), marks(manager.redoStack)]).toEqual([[], [3, 2, 1]]);
+    history.redo();
+    history.redo();
+    expect([marks(manager.undoStack), marks(manager.redoStack)]).toEqual([[1, 2, 3], []]);
+    expect(made).toBe(3);
+  });
+});
+
 describe('two people', () => {
   test('what another person set after me stays, and undo goes on to my step before', () => {
     const { doc, history, page, act } = setUp();
