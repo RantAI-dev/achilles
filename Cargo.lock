@@ -337,8 +337,11 @@ dependencies = [
  "achilles-meetings",
  "achilles-message",
  "achilles-notify",
+ "achilles-office",
  "achilles-perm",
  "achilles-realtime",
+ "achilles-sheet-codec",
+ "achilles-sheet-files",
  "achilles-sheets",
  "achilles-workspace",
  "axum",
@@ -380,6 +383,19 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "achilles-sheet-files"
+version = "0.1.0"
+dependencies = [
+ "achilles-crdt",
+ "achilles-office",
+ "achilles-sheet-calc",
+ "achilles-sheet-codec",
+ "achilles-sheets",
+ "csv",
+ "yrs",
 ]
 
 [[package]]
