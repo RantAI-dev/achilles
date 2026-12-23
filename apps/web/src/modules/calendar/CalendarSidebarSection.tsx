@@ -7,8 +7,9 @@ import { Checkbox } from '../../components/ui/checkbox';
 import { Switch } from '../../components/ui/switch';
 import { Tooltip } from '../../components/ui/tooltip';
 import { useShellModules } from '../../components/layout/useShellModules';
-import { toneClass, type CalendarTone } from '../../lib/calendarTone';
-import { isOrgAdmin, isTeamMember } from '../../lib/permissions';
+import { toneClass } from '../../lib/calendarTone';
+import { isOrgAdmin } from '../../lib/permissions';
+import { calendarLayerItems } from './calendarLayers';
 import {
   addDays,
   formatMonthYear,
@@ -105,18 +106,7 @@ export const CalendarSidebarSection: React.FC<{ live: boolean }> = ({ live }) =>
     return dates;
   }, [calEvents, layers, ianaTz]);
 
-  const isGuest = currentUser.orgRole === 'guest';
-  const firstName = currentUser.name.split(' ')[0];
-  const primaryTeam = teams.find((t) => isTeamMember(currentUser.id, t));
-  const layerItems: { id: CalendarLayer; label: string; tone: CalendarTone }[] = [
-    { id: 'personal', label: `Personal (${firstName})`, tone: 'green' },
-    {
-      id: 'team',
-      label: isGuest ? 'Shared syncs' : primaryTeam ? primaryTeam.name : 'Team syncs',
-      tone: 'blue',
-    },
-  ];
-  if (!isGuest) layerItems.push({ id: 'rooms', label: 'Meeting rooms', tone: 'orange' });
+  const layerItems = calendarLayerItems(currentUser, teams);
 
   const canManage =
     isOrgAdmin(currentUser) &&
