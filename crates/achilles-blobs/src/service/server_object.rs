@@ -255,7 +255,8 @@ impl BlobService {
              (id, org_id, sha256, size, content_type, filename, uploaded_by, status, storage_key, \
               detected_type, uploaded_at, expires_at) \
              VALUES ($1, $2, $3, $4, $5, $6, NULL, 'ready', $7, $8, now(), now()) \
-             RETURNING id, filename, content_type, size, sha256, status, storage_key, detected_type, \
+             RETURNING id, filename, content_type, size, sha256, status, upload_kind, \
+             storage_key, detected_type, \
                trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms, \
                trunc(extract(epoch FROM uploaded_at) * 1000)::bigint AS uploaded_at_ms, \
                trunc(extract(epoch FROM expires_at) * 1000)::bigint AS expires_at_ms, \
