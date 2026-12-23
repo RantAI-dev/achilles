@@ -6,7 +6,7 @@ use achilles_sheet_codec::Workbook;
 use crate::read::Formats;
 use crate::{SheetValues, Value};
 
-/// The digits a shown number keeps when it is not a whole number, as the web shows it.
+/// The digits a shown number keeps, unless its whole part has more, as the web shows it.
 const SHOWN_DIGITS: usize = 11;
 
 /// The most digits a double holds for certain, and the most the CSV import reads.
@@ -20,8 +20,14 @@ pub(crate) fn is_general(code: &str) -> bool {
 /// A number as a cell with the general format shows it: the rule of `generalNumber` in the web's
 /// `provisional.ts`, so a cell does not change when the engine's answer arrives.
 pub(crate) fn shown_number(number: f64, locale: Option<&str>) -> String {
-    let whole = number.fract() == 0.0 && number.abs() < 1e15;
-    let rounded = Rounded::new(number, if whole { FULL_DIGITS } else { SHOWN_DIGITS });
+    let size = number.abs();
+    // Below 1e15 no digit of the whole part is lost: a rounded amount would look exact.
+    let digits = if size < 1e15 {
+        size.trunc().to_string().len().max(SHOWN_DIGITS)
+    } else {
+        SHOWN_DIGITS
+    };
+    let rounded = Rounded::new(number, digits);
     let text = if (-6..15).contains(&rounded.exponent) {
         rounded.plain()
     } else {

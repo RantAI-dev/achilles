@@ -119,7 +119,7 @@ fn cells_outside_a_cycle_are_calculated() {
 }
 
 fn shown(locale: &str, numbers: &[f64]) -> Vec<String> {
-    let mut sheet = raw_sheet("Sheet1", "r1", "c1 c2 c3 c4 c5 c6 c7");
+    let mut sheet = raw_sheet("Sheet1", "r1", "c1 c2 c3 c4 c5 c6 c7 c8");
     for (col, number) in (1..).zip(numbers) {
         sheet
             .cells
@@ -151,6 +151,7 @@ fn a_general_number_is_rounded_to_11_digits_as_the_web_rounds_it() {
         0.000_000_123_456_789_012,
         -0.0,
         5e-324,
+        100_000_000_000_000.5,
     ];
     let want = [
         "1234567890.3",
@@ -160,6 +161,7 @@ fn a_general_number_is_rounded_to_11_digits_as_the_web_rounds_it() {
         "1.2345678901E-7",
         "0",
         "5E-324",
+        "100000000000001",
     ];
     assert_eq!(shown("en", &numbers), want);
 }
