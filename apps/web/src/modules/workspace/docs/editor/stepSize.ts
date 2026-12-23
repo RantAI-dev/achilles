@@ -1,5 +1,5 @@
 // Measures an undo or redo step before it runs. The undo manager writes to the shared document
-// itself, so a step that may be large is tried first on a copy of the document.
+// itself, so a step that may be large or reach a limit is tried first on a copy of the document.
 import { Extension, type Editor } from '@tiptap/core';
 import type { Node } from '@tiptap/pm/model';
 import { Plugin } from '@tiptap/pm/state';
@@ -8,48 +8,9 @@ import * as Y from 'yjs';
 import type { PmNode } from '../../../../lib/docCodec';
 import { MAX_UPDATE_BYTES, writtenParts } from './changeSize';
 import { breaksLimit } from './docLimits';
+import { needsTrial } from './stepReach';
 
 export type StepKind = 'undo' | 'redo';
-
-type StackItem = Y.UndoManager['undoStack'][number];
-
-/** The structs that hold a clock range of `deleted`. */
-function* structsOf(doc: Y.Doc, deleted: StackItem['deletions']): Generator<Y.Item> {
-  for (const [client, ranges] of deleted.clients) {
-    const structs = doc.store.clients.get(client) ?? [];
-    for (const { clock, len } of ranges) {
-      for (let at = Y.findIndexSS(structs as Y.Item[], clock); at < structs.length; at += 1) {
-        const struct = structs[at];
-        if (struct.id.clock >= clock + len) break;
-        if (struct instanceof Y.Item) yield struct;
-      }
-    }
-  }
-}
-
-/** More than one item takes besides what it holds. */
-const ITEM_BYTES = 30;
-
-function bytesIn({ content }: Y.Item): number {
-  if (content instanceof Y.ContentString) return ITEM_BYTES + 3 * content.str.length;
-  if (content instanceof Y.ContentFormat) return ITEM_BYTES + JSON.stringify([content.key, content.value]).length;
-  if (content instanceof Y.ContentDeleted) return 0;
-  return ITEM_BYTES + JSON.stringify(content instanceof Y.ContentType ? '' : content.getContent()).length;
-}
-
-/**
- * Whether the next step may bring back much, judged by the items alone. It looks further down the
- * stack only past steps that may turn out to change nothing.
- */
-function mayBeLarge(doc: Y.Doc, stack: StackItem[]): boolean {
-  let bytes = 0;
-  for (let at = stack.length - 1; at >= 0; at -= 1) {
-    for (const item of structsOf(doc, stack[at].deletions)) bytes += bytesIn(item);
-    if (bytes > MAX_UPDATE_BYTES / 2) return true;
-    for (const item of structsOf(doc, stack[at].insertions)) if (!item.deleted) return false;
-  }
-  return false;
-}
 
 /** A copy that keeps what was deleted, and knows what was brought back before. */
 function copyOf(doc: Y.Doc): Y.Doc {
@@ -70,8 +31,8 @@ function copyOf(doc: Y.Doc): Y.Doc {
   return copy;
 }
 
-/** The step run on a copy: the bytes it would send, and the document it would leave. */
-export function tryStep(manager: Y.UndoManager, kind: StepKind, editor: Editor): { bytes: number; doc: Node } {
+/** The step run on a copy: the bytes it would send, and the document it would leave, if it can be shown. */
+export function tryStep(manager: Y.UndoManager, kind: StepKind, editor: Editor): { bytes: number; doc: Node | null } {
   const shared = manager.doc;
   const copy = copyOf(shared);
   const fragment = copy.getXmlFragment('default');
@@ -81,7 +42,12 @@ export function tryStep(manager: Y.UndoManager, kind: StepKind, editor: Editor):
   let bytes = 0;
   copy.on('update', (update: Uint8Array) => (bytes += update.length));
   trial[kind]();
-  const doc = yXmlFragmentToProseMirrorRootNode(fragment, editor.schema);
+  let doc: Node | null = null;
+  try {
+    doc = yXmlFragmentToProseMirrorRootNode(fragment, editor.schema);
+  } catch {
+    // The mending sees to a tree that cannot be shown; the step is judged by its bytes alone.
+  }
   trial.destroy();
   copy.destroy();
   return { bytes, doc };
@@ -123,10 +89,10 @@ export const stepGuard = ({ onRefused }: { onRefused?: (text: PmNode[]) => void 
               const run = manager[kind];
               manager[kind] = () => {
                 const stack = kind === 'undo' ? manager.undoStack : manager.redoStack;
-                if (editor.isEditable && mayBeLarge(manager.doc, stack)) {
+                if (editor.isEditable && needsTrial(manager.doc, stack, editor.state.doc)) {
                   const { bytes, doc } = tryStep(manager, kind, editor);
-                  if (bytes > MAX_UPDATE_BYTES || breaksLimit(editor.state.doc, doc)) {
-                    onRefused?.(asBlocks(writtenParts(editor.state.doc, doc)));
+                  if (bytes > MAX_UPDATE_BYTES || (doc && breaksLimit(editor.state.doc, doc))) {
+                    onRefused?.(doc ? asBlocks(writtenParts(editor.state.doc, doc)) : []);
                     return null;
                   }
                 }
