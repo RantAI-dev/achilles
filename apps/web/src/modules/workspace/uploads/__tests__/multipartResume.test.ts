@@ -109,6 +109,8 @@ describe('cancel', () => {
     expect(row(queue, id)).toMatchObject({ status: 'checking', cancelPending: true });
     await until(() => demo.clock.sleeping === 1, 'the DELETE answered 409');
     expect(demo.store.chat.blobs.has(blobId)).toBe(true);
+    // The aborted run has ended by now: the row must still say it is cancelling.
+    expect(row(queue, id)).toMatchObject({ status: 'checking', cancelPending: true });
 
     await demo.check(blobId);
     demo.clock.advance(3000);
