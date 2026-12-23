@@ -1,6 +1,7 @@
 // Dissolving a group chat (W2-11, docs/chat.md "W2-11 additions"): the owner or an org admin of the
 // channel's org removes every roster row, marks the channel dissolved and archived, and tells each
 // removed member. The server's rules live in crates/achilles-message/src/service/dissolve.rs.
+import { publishChatMemberRevoked } from '../accessRevokedEvents';
 import { callConversationClosed } from '../callsLifecycle';
 import type { ConversationMemberRecord, ConversationRecord } from '../chatStore';
 import { errorResponse, fieldError, noContentResponse, parseUuid } from '../http';
@@ -69,6 +70,7 @@ export async function handleDissolveConversation(ctx: RequestContext): Promise<R
   callConversationClosed(ctx.store, conv, 'dissolved');
   for (const removedMember of removed) {
     publishDissolvedLeft(ctx.store, conv, removedMember);
+    publishChatMemberRevoked(ctx.store, removedMember.orgId, removedMember.userId);
     ctx.store.notifications.publishRestricted(ctx.store, removedMember.orgId, removedMember.userId);
   }
   return noContentResponse(ctx.requestId);

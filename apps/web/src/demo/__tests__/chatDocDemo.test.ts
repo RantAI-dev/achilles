@@ -139,4 +139,20 @@ describe('a Doc created from a chat, demo door', () => {
 
     expect(repeat.status).toBe(404);
   });
+
+  it('hints each person who leaves, is removed or loses the chat to a dissolve, guests too', async () => {
+    const t = await setup();
+    const [owner, leaver, removed] = [await t.person(), await t.person(), await t.person()];
+    const guest = await t.person('guest');
+    const chatId = await t.channel(owner, [leaver, removed, guest]);
+    const frames = [leaver, removed, guest, owner].map((who) => t.framesTo(who));
+    const path = `/v1/conversations/${chatId}`;
+
+    expect((await t.call(leaver, 'POST', `${path}/leave`)).status).toBe(204);
+    expect((await t.call(owner, 'DELETE', `${path}/members/${removed.userId}`)).status).toBe(204);
+    expect((await t.call(owner, 'POST', `${path}/dissolve`)).status).toBe(204);
+
+    const hints = frames.map((types) => types.filter((type) => type === 'permission.revoked').length);
+    expect(hints).toEqual([1, 1, 1, 1]);
+  });
 });

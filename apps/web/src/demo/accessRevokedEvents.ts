@@ -236,6 +236,12 @@ export function publishAssetTrashed(store: DemoStore, asset: AssetRecord): void 
   }
 }
 
+/** A chat roster row went. Only that person is framed: a chat gives nobody the right to share,
+ *  so the server tells no share-link opener. */
+export function publishChatMemberRevoked(store: DemoStore, orgId: string, userId: string): void {
+  publishRevoked(store, orgId, [userId], 'permission.revoked', {});
+}
+
 /** A team or user-group member was removed: frame that person with no ids. */
 export function publishMembershipRevoked(store: DemoStore, orgId: string, userId: string): void {
   publishRevoked(store, orgId, [userId], 'permission.revoked', {});
