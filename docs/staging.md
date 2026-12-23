@@ -489,8 +489,9 @@ ship (W4-12m).
 
 `ACHILLES_BLOB_MULTIPART_MAX_SIZE_BYTES` sets the largest file uploaded in parts (range 16777216 to
 4294967296 bytes, default 1073741824). `ACHILLES_BLOB_MEDIA_DOWNLOAD_TTL_SECONDS` sets how long a
-presigned link to a video or audio file lives (range 30 to 900 seconds, default 300). Empty means
-the default for both, and `compose.yaml` passes them through.
+presigned link that plays a Drive or shared video or audio file lives (range 30 to 900 seconds).
+Empty means the default for the first, and the time of `ACHILLES_BLOB_DOWNLOAD_TTL_SECONDS` for the
+second. `compose.yaml` passes both through.
 
 Download headers on the S3 origin (`:8444`): SeaweedFS 3.97 ignores the signed
 `response-content-disposition` and `response-content-type` query values, so Caddy (the `:8444`

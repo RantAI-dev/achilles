@@ -36,7 +36,6 @@ const MULTIPART_MAX_SIZE_MAX: u64 = 4_294_967_296;
 const DEFAULT_MULTIPART_MAX_SIZE: u64 = 1_073_741_824;
 const MEDIA_DOWNLOAD_TTL_MIN: u64 = 30;
 const MEDIA_DOWNLOAD_TTL_MAX: u64 = 900;
-const DEFAULT_MEDIA_DOWNLOAD_TTL_SECONDS: u64 = 300;
 
 /// Validated S3 settings. Present only when the four required variables are set.
 #[derive(Clone, PartialEq, Eq)]
@@ -79,15 +78,16 @@ impl fmt::Debug for S3Config {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LargeFileConfig {
     pub multipart_max_size_bytes: u64,
-    /// How long a link to play a Drive or shared video or audio file stays valid.
-    pub media_download_ttl: Duration,
+    /// How long a link to play a Drive or shared video or audio file stays valid. `None` follows
+    /// [`S3Config::download_ttl`], so a short link time set there keeps holding for media.
+    pub media_download_ttl: Option<Duration>,
 }
 
 impl Default for LargeFileConfig {
     fn default() -> Self {
         Self {
             multipart_max_size_bytes: DEFAULT_MULTIPART_MAX_SIZE,
-            media_download_ttl: Duration::from_secs(DEFAULT_MEDIA_DOWNLOAD_TTL_SECONDS),
+            media_download_ttl: None,
         }
     }
 }
@@ -106,12 +106,12 @@ pub(crate) fn parse_large_files(
         )?;
     }
     if let Some(raw) = non_empty(VAR_MEDIA_DOWNLOAD_TTL) {
-        config.media_download_ttl = Duration::from_secs(parse_u64_range(
+        config.media_download_ttl = Some(Duration::from_secs(parse_u64_range(
             &raw,
             MEDIA_DOWNLOAD_TTL_MIN,
             MEDIA_DOWNLOAD_TTL_MAX,
             VAR_MEDIA_DOWNLOAD_TTL,
-        )?);
+        )?));
     }
     Ok(config)
 }

@@ -242,7 +242,7 @@ async fn media_link_time_applies_to_inline_media_only() {
         service,
     } = Fixture::new().await;
     let service = service.with_large_files(LargeFileConfig {
-        media_download_ttl: Duration::from_secs(840),
+        media_download_ttl: Some(Duration::from_secs(840)),
         ..LargeFileConfig::default()
     });
     let f = Fixture {
@@ -304,5 +304,46 @@ async fn media_link_time_applies_to_inline_media_only() {
         let expected = format_epoch_ms(i64::try_from(expires).unwrap() * 1_000);
         assert_eq!(target.expires_at[..19], expected[..19], "{case}");
     }
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn media_link_time_follows_the_download_time_when_unset() {
+    let mut f = Fixture::new().await;
+    f.service = BlobService::new(
+        f.db.pool.clone(),
+        f.perm.clone(),
+        f.store.clone(),
+        S3Config {
+            endpoint: "http://s3.internal:8333".to_owned(),
+            public_endpoint: "https://blobs.example.test".to_owned(),
+            bucket: "achilles-test".to_owned(),
+            region: "us-east-1".to_owned(),
+            access_key_id: "test-key".to_owned(),
+            secret_access_key: "test-secret".to_owned(),
+            timeout: Duration::from_secs(30),
+            upload_ttl: Duration::from_secs(900),
+            download_ttl: Duration::from_secs(60),
+            max_size_bytes: 26_214_400,
+        },
+    )
+    .with_large_files(LargeFileConfig::default());
+    let org_id = f.create_org("Org").await;
+    let me = caller(org_id, f.create_user(org_id, "member").await, false);
+    let mp4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x00\x00isommp41";
+    let video = ready(&f, &me, "clip.mp4", "video/mp4", mp4).await;
+    let options = DownloadOptions {
+        disposition: ContentDisposition::Inline,
+        use_detected_type: true,
+        share_link_id: None,
+        asset_id: Some(Uuid::now_v7()),
+    };
+    let target = f
+        .service
+        .download_with_options(&me, org_id, video, options)
+        .await
+        .unwrap()
+        .download;
+    assert!(target.url.contains("&X-Amz-Expires=60&"), "{}", target.url);
     f.finish().await;
 }
