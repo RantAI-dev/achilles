@@ -56,7 +56,7 @@ pub(crate) fn parse_asset_id(raw: &str) -> Result<Uuid, ApiError> {
 }
 
 /// Parses both ids of a version path. Both are judged, so one answer names every bad one.
-pub(super) fn parse_version_ids(
+pub(crate) fn parse_version_ids(
     raw_asset_id: &str,
     raw_version_id: &str,
 ) -> Result<(Uuid, Uuid), ApiError> {
