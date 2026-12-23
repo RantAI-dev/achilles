@@ -1,4 +1,3 @@
-import type { components } from '../../api/schema.gen';
 import { publishMembershipRevoked, publishSpaceMemberRemoved, spaceAccessLevels } from '../accessRevokedEvents';
 import {
   collectUnknownFields,
@@ -12,8 +11,10 @@ import {
   parseUuid,
   readJsonObject,
 } from '../http';
-import { computeMembershipStatus, type DemoStore, type TeamMemberRecord, type TeamRecord } from '../store';
+import type { DemoStore, TeamMemberRecord, TeamRecord } from '../store';
+import { changedAppearance, patchedAppearance } from '../appearance';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
+import { activeTeamMembers, type TeamMemberResponse, toTeamMemberResponse, toTeamResponse } from './teamsResponse';
 import {
   createTeamEligibilityErrors,
   DEFAULT_SPACE_MESSAGE,
@@ -29,9 +30,6 @@ import { IDEMPOTENCY_KEY_MESSAGE, readOptionalIdempotencyKey } from './idempoten
 import { randomUuid } from '../../lib/randomUuid';
 import { detachTeamSpaces, provisionTeamSpace } from '../workspaceTeamSpaces';
 
-type TeamResponse = components['schemas']['TeamResponse'];
-type TeamMemberResponse = components['schemas']['TeamMemberResponse'];
-
 const ADD_MEMBER_KEYS = new Set(['userId']);
 
 function requireNotGuest(caller: CallerContext, requestId: string): Response | null {
@@ -40,42 +38,6 @@ function requireNotGuest(caller: CallerContext, requestId: string): Response | n
 
 function isOrgAdmin(caller: CallerContext): boolean {
   return caller.role === 'owner' || caller.role === 'admin';
-}
-
-function activeTeamMembers(store: DemoStore, orgId: string, teamId: string): TeamMemberRecord[] {
-  return store.teamMembers.filter((tm) => {
-    if (tm.orgId !== orgId || tm.teamId !== teamId) return false;
-    const membership = store.findMembership(orgId, tm.userId);
-    const user = store.users.get(tm.userId);
-    return membership !== undefined && user !== undefined && computeMembershipStatus(user, membership) !== 'deactivated';
-  });
-}
-
-function toTeamResponse(store: DemoStore, team: TeamRecord): TeamResponse {
-  return {
-    id: team.id,
-    handle: team.handle,
-    name: team.name,
-    description: team.description,
-    leadId: team.leadId,
-    autoSpace: team.autoSpace,
-    defaultSpaceId: team.defaultSpaceId,
-    memberCount: activeTeamMembers(store, team.orgId, team.id).length,
-    createdAt: team.createdAt,
-    updatedAt: team.updatedAt,
-  };
-}
-
-function toTeamMemberResponse(store: DemoStore, team: TeamRecord, tm: TeamMemberRecord): TeamMemberResponse | null {
-  const user = store.users.get(tm.userId);
-  if (!user) return null;
-  return {
-    userId: user.id,
-    displayName: user.displayName,
-    email: user.email,
-    isLead: user.id === team.leadId,
-    addedAt: tm.addedAt,
-  };
 }
 
 function findOrgTeam(store: DemoStore, orgId: string, teamId: string): TeamRecord | undefined {
@@ -163,6 +125,7 @@ export async function handleCreateTeam(ctx: RequestContext): Promise<Response> {
     const roster = [...new Set([domain.leadId, ...domain.memberIds])].sort();
     canonicalBody = stableJsonString([
       'team_create', 1, domain.handle, domain.name, domain.description, domain.leadId, roster, domain.autoSpace,
+      ...(domain.icon || domain.color ? [domain.icon, domain.color] : []),
     ]);
     const hit = ctx.store.idempotency.lookup(
       auth.caller.orgId, auth.caller.userId, 'team_create', idempotencyKey.key, canonicalBody, ctx.store.nowMs()
@@ -208,6 +171,8 @@ export async function handleCreateTeam(ctx: RequestContext): Promise<Response> {
     leadId: domain.leadId,
     autoSpace: domain.autoSpace,
     defaultSpaceId: null,
+    icon: domain.icon,
+    color: domain.color,
     createdAt: now,
     updatedAt: now,
   };
@@ -279,6 +244,8 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
     return errorResponse('invalid_request', ctx.requestId, { errors: fields.errors });
   }
 
+  const finalAppearance = patchedAppearance(obj, team);
+  const appearanceChanges = changedAppearance(team, finalAppearance);
   const finalHandle = fields.handle ?? team.handle;
   const finalName = fields.name ?? team.name;
   const finalDescription = fields.description ?? team.description;
@@ -321,7 +288,8 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
     finalDescription !== team.description ||
     finalLeadId !== team.leadId ||
     finalAutoSpace !== team.autoSpace ||
-    finalDefaultSpaceId !== team.defaultSpaceId;
+    finalDefaultSpaceId !== team.defaultSpaceId ||
+    appearanceChanges.length > 0;
 
   if (!changed) {
     return jsonResponse(toTeamResponse(ctx.store, team), 200, ctx.requestId);
@@ -365,6 +333,7 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
   const turnedOn = finalAutoSpace && !team.autoSpace;
   team.autoSpace = finalAutoSpace;
   team.defaultSpaceId = finalDefaultSpaceId;
+  Object.assign(team, finalAppearance);
   team.updatedAt = now;
   // Linking or clearing moves the old and new Space's updatedAt, as on the server.
   if (finalDefaultSpaceId !== oldDefaultSpaceId) {
@@ -406,6 +375,7 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
       ...(finalLeadId !== oldLeadId ? ['leadId'] : []),
       ...(finalAutoSpace !== oldAutoSpace ? ['autoSpace'] : []),
       ...(team.defaultSpaceId !== oldDefaultSpaceId ? ['defaultSpaceId'] : []),
+      ...appearanceChanges,
     ],
   });
 

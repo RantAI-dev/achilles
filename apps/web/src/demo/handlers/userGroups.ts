@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema.gen';
+import { appearanceErrors, appearanceFields, changedAppearance, patchedAppearance } from '../appearance';
 import type { UserGroupRecord } from '../directoryStore';
 import { publishMembershipRevoked } from '../accessRevokedEvents';
 import {
@@ -42,6 +43,7 @@ function toUserGroupResponse(store: DemoStore, group: UserGroupRecord): UserGrou
     name: group.name,
     description: group.description,
     memberCount: store.directory.countGroupEligibleMembers(store, group.orgId, group.id),
+    ...appearanceFields(group),
     createdAt: group.createdAt,
     updatedAt: group.updatedAt,
   };
@@ -103,7 +105,7 @@ export async function handleCreateUserGroup(ctx: RequestContext): Promise<Respon
   const rawDesc = (obj.description as string | null | undefined) ?? '';
   const rawMemberIds = (obj.memberIds as string[] | null | undefined) ?? [];
 
-  const errors: FieldError[] = [];
+  const errors: FieldError[] = appearanceErrors(obj);
   if (!HANDLE_RE.test(handle)) {
     errors.push(
       fieldError(
@@ -154,6 +156,7 @@ export async function handleCreateUserGroup(ctx: RequestContext): Promise<Respon
     handle,
     name: nameRes.ok ? nameRes.value : '',
     description: descRes.ok ? descRes.value : '',
+    ...patchedAppearance(obj),
     createdAt: now,
     updatedAt: now,
   };
@@ -227,7 +230,7 @@ export async function handleUpdateUserGroup(ctx: RequestContext): Promise<Respon
     return errorResponse('not_found', ctx.requestId);
   }
 
-  const errors: FieldError[] = [];
+  const errors: FieldError[] = appearanceErrors(obj);
   let nextHandle: string | undefined;
   if ('handle' in obj) {
     if (obj.handle === null) {
@@ -275,8 +278,13 @@ export async function handleUpdateUserGroup(ctx: RequestContext): Promise<Respon
   const finalName = nextName ?? group.name;
   const finalDesc = nextDesc ?? group.description;
 
+  const appearance = patchedAppearance(obj, group);
+
   const changed =
-    finalHandle !== group.handle || finalName !== group.name || finalDesc !== group.description;
+    finalHandle !== group.handle ||
+    finalName !== group.name ||
+    finalDesc !== group.description ||
+    changedAppearance(group, appearance).length > 0;
   if (!changed) {
     return jsonResponse(toUserGroupResponse(ctx.store, group), 200, ctx.requestId);
   }
@@ -290,6 +298,7 @@ export async function handleUpdateUserGroup(ctx: RequestContext): Promise<Respon
   group.handle = finalHandle;
   group.name = finalName;
   group.description = finalDesc;
+  Object.assign(group, appearance);
   group.updatedAt = ctx.store.nowIso();
   ctx.store.audit(auth.caller.orgId, 'user_group.updated', 'user_group', group.id);
 

@@ -34,6 +34,7 @@ import {
   isAdmin,
   canJoinTeam,
 } from './access';
+import { appearanceErrors, patchedAppearance } from '../../appearance';
 import { linkTeamInTransaction } from './handlers-links';
 import { cloneSettings, validateSettingsInput } from './settings';
 import { validateCreateWorkTeamRequest } from './validate';
@@ -108,6 +109,8 @@ function createTeamRecord(
     return invalidField('/team/description');
   }
   if (teamInput.autoSpace) return invalidField('/team/autoSpace');
+  const [appearanceError] = appearanceErrors({ ...teamInput });
+  if (appearanceError) return invalidField(`/team${appearanceError.field}`);
   if (teamInput.memberIds.length > 500) {
     return invalidField('/team/memberIds');
   }
@@ -151,6 +154,7 @@ function createTeamRecord(
     leadId: leadId.value,
     autoSpace: false,
     defaultSpaceId: null,
+    ...patchedAppearance({ ...teamInput }),
     createdAt: now,
     updatedAt: now,
   };

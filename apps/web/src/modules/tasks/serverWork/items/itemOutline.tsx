@@ -15,6 +15,7 @@ import {
   type OutlineItem,
   type OutlineSource,
 } from '../../workOutline';
+import { teamVisual } from '../../workTeams/teamVisual';
 import { projectName } from './grouping';
 import { formatDateOnly, isOverdue, isTerminal, statusForIcon, statusLabel, todayIsoLocal, typeLabel } from './labels';
 import { personById, type PersonOption } from './people';
@@ -72,12 +73,14 @@ export function toWorkRow(item: WorkItemSummary, { projects, teams, people, pare
   const source = outlineSource(item);
   const person = personById(people, item.assigneeId);
   const open = !isTerminal(item.category);
+  const team = teams.find((row) => row.id === item.teamId);
   return {
     ...source,
     key: item.key,
     title: item.title,
     kind: typeLabel(item.typeKey),
-    team: teams.find((team) => team.id === item.teamId)?.name,
+    team: team?.name,
+    teamTone: team && teamVisual(team.name, team).tone,
     project: item.projectId
       ? { name: projectName({ projects }, item.projectId), color: projects.find((project) => project.id === item.projectId)?.color }
       : undefined,

@@ -1,9 +1,10 @@
 import React from 'react';
-import { AtSign, Bot, Building2, Globe, LayoutList, Users } from 'lucide-react';
+import { Bot, Globe, LayoutList, Users } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDepartments } from '../../api/queries/useDepartments';
 import { useDirectory, useExternalContacts } from '../../api/queries/useContacts';
 import { useUserGroups } from '../../api/queries/useUserGroups';
+import { EntityIcon, pickedVisual } from '../../components/appearance/EntityIcon';
 import { cn } from '../../lib/cn';
 import { canViewAgent } from '../../lib/permissions';
 import { useAchilles } from '../../store/AchillesContext';
@@ -11,6 +12,7 @@ import { TeamIcon } from '../tasks/workTeams/TeamIcon';
 import { effectiveContactsTab, isContactsTabVisible } from './contactsAccess';
 import { useContactsStore } from './contactsStore';
 import type { DepartmentNode } from './departmentTree';
+import { DEPARTMENT_VISUAL, GROUP_VISUAL } from './scopeVisuals';
 import { teamMemberIds } from './teamMembers';
 import { useDepartmentPeopleCounts } from './useDepartmentPeopleCounts';
 import { useGuestCollaboratorIds } from '../chat/useGuestCollaboratorIds';
@@ -88,7 +90,8 @@ export const ContactsSidebarSection: React.FC = () => {
           onClick={go('org', { selectedDepartmentId: dept.id })}
           className={itemClass(active)}
         >
-          {!nested && <Building2 className="h-4 w-4 shrink-0 opacity-80" />}
+          {/* The branch line already marks a sub-department, so it shows an icon only when someone picked one. */}
+          {(!nested || dept.icon || dept.color) && <EntityIcon visual={pickedVisual(DEPARTMENT_VISUAL, dept)} />}
           <span className="truncate">{dept.name}</span>
           <Count n={peopleCountById.get(dept.id) ?? 0} />
         </button>
@@ -186,7 +189,7 @@ export const ContactsSidebarSection: React.FC = () => {
                     onClick={go('teams', { selectedTeamId: team.id, teamsDirectory: false })}
                     className={itemClass(active)}
                   >
-                    <TeamIcon name={team.name} />
+                    <TeamIcon name={team.name} id={team.id} />
                     <span className="truncate">{team.name}</span>
                     <Count n={teamMemberIds(team).length} />
                   </button>
@@ -210,7 +213,7 @@ export const ContactsSidebarSection: React.FC = () => {
                     onClick={go('groups', { selectedGroupId: group.id })}
                     className={itemClass(active)}
                   >
-                    <AtSign className="h-4 w-4 shrink-0 opacity-80" />
+                    <EntityIcon visual={pickedVisual(GROUP_VISUAL, group)} />
                     <span className="truncate">{group.name}</span>
                     <Count n={group.memberCount} />
                   </button>

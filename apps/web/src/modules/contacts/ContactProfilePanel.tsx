@@ -56,7 +56,7 @@ const TeamLink: React.FC<{ id: string; name: string; lead: boolean }> = ({ id, n
       }}
       className={LINK_ROW}
     >
-      <TeamIcon name={name} />
+      <TeamIcon name={name} id={id} />
       <span className="min-w-0 truncate text-sm text-foreground">{name}</span>
       {lead && <span className="ml-auto shrink-0 text-[13px] text-fg-2">Lead</span>}
     </button>

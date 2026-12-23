@@ -5,11 +5,12 @@ import userGroupsFixture from './fixtures/user-groups.json';
 import usersFixture from './fixtures/users.json';
 import { isEligibleTeamMember } from './handlers/teamsValidate';
 import type { DemoStore } from './store';
+import type { Appearance } from '../lib/appearance';
 import { randomUuid } from '../lib/randomUuid';
 
 export type WorkingHours = components['schemas']['WorkingHours'];
 
-export interface DepartmentRecord {
+export interface DepartmentRecord extends Appearance {
   id: string;
   orgId: string;
   name: string;
@@ -19,7 +20,7 @@ export interface DepartmentRecord {
   updatedAt: string;
 }
 
-export interface UserGroupRecord {
+export interface UserGroupRecord extends Appearance {
   id: string;
   orgId: string;
   handle: string;

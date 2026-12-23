@@ -4,6 +4,7 @@ import { formatTaskDueDate, isTaskOverdue } from '../../../lib/taskDates';
 import type { TaskItem, TaskProject, Team, UserProfile } from '../../../types/achilles';
 import { ptsText, STATUS_TONE_CLASS } from '../taskVisuals';
 import { buildOutline, WorkOutline, type OutlineColumn, type OutlineFold, type OutlineItem } from '../workOutline';
+import { teamVisual } from '../workTeams/teamVisual';
 import type { ColumnPrefs, CustomWorkType } from './types';
 import { kindOf, stageLabel } from './workflow';
 import { parentOf, progressOf, projectOf, readinessOf, teamNameOf } from './workRules';
@@ -64,6 +65,7 @@ export function workTableRow(task: TaskItem, { allItems, projects, teams, getUse
   const user = getUser(task.assigneeId);
   const readiness = readinessOf(task, allItems);
   const done = task.completed || task.status === 'done';
+  const team = teams.find((row) => row.id === task.teamId);
   return {
     id: task.id,
     parentId: parent?.id,
@@ -75,6 +77,7 @@ export function workTableRow(task: TaskItem, { allItems, projects, teams, getUse
     parentLabel: parent && (parent.key ?? parent.title),
     project: projectOf(task, projects),
     team: task.teamId ? teamNameOf(task.teamId, teams) : undefined,
+    teamTone: team && teamVisual(team.name, team).tone,
     status: { label: stageLabel(task, customTypes), tone: STATUS_TONE_CLASS[task.status] },
     blockedReason: !done && readiness.startsWith('Blocked') ? readiness : undefined,
     priority: task.priority,

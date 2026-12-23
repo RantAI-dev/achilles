@@ -1,15 +1,17 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Users } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { useCreateTeam } from '../../../../api/queries/useTeams';
 import { formatMutationError } from '../../../../api/errors';
+import { type Appearance, appearanceChanges } from '../../../../lib/appearance';
 import { canDeleteOrCreateTeam } from '../../../../lib/permissions';
+import { AppearancePicker } from '../../../../components/appearance/AppearancePicker';
 import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '../../../../components/ui/dialog';
 import { Select } from '../../../../components/ui/select';
 import { UserAvatar } from '../../../../components/ui/UserAvatar';
 import { slugifyHandle } from '../../../admin/CreateTeamDialog';
 import type { ContextKey, WorkTeams } from '../contract';
+import { teamVisual } from '../teamVisual';
 import { contextName, InlineAlert } from './WorkTeamBits';
 
 interface CreateWorkTeamDialogProps {
@@ -52,6 +54,8 @@ export const CreateWorkTeamDialog: React.FC<CreateWorkTeamDialogProps> = ({
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
   const [handleEdited, setHandleEdited] = useState(false);
+  const nameId = useId();
+  const [look, setLook] = useState<Required<Appearance>>({ icon: null, color: null });
   const [leadId, setLeadId] = useState(currentUser.id);
   const [memberIds, setMemberIds] = useState<string[]>([]);
   const [contextValue, setContextValue] = useState('__none__');
@@ -67,6 +71,7 @@ export const CreateWorkTeamDialog: React.FC<CreateWorkTeamDialogProps> = ({
     setName('');
     setHandle('');
     setHandleEdited(false);
+    setLook({ icon: null, color: null });
     setLeadId(currentUser.id);
     setMemberIds([]);
     setError(null);
@@ -170,6 +175,7 @@ export const CreateWorkTeamDialog: React.FC<CreateWorkTeamDialogProps> = ({
         leadId,
         memberIds: resolvedMembers,
         autoSpace: false,
+        ...appearanceChanges(look),
       });
       setPending({ teamId: created.id, context: contextKey, leadId, name: trimmedName });
     } catch (err) {
@@ -187,40 +193,41 @@ export const CreateWorkTeamDialog: React.FC<CreateWorkTeamDialogProps> = ({
       <DialogContent className="max-w-lg p-0 overflow-hidden max-h-[88vh] flex flex-col" showCloseButton={false}>
         <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4">
-            <div className="flex min-w-0 items-start gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/60 text-foreground">
-                <Users className="h-4 w-4" aria-hidden="true" />
-              </div>
-              <div className="min-w-0">
-                <DialogTitle>New team</DialogTitle>
-                <DialogDescription className="mt-0.5">
-                  Create the team in People, then optionally link it to a product or project as its first context.
-                </DialogDescription>
-              </div>
+            <div className="min-w-0">
+              <DialogTitle>New team</DialogTitle>
+              <DialogDescription className="mt-0.5">
+                Create the team in People, then optionally link it to a product or project as its first context.
+              </DialogDescription>
             </div>
             <DialogClose disabled={busy} />
           </div>
 
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="block space-y-1.5">
-                <span className="block text-xs font-medium text-foreground">Team name</span>
-                <input
-                  type="text"
-                  autoFocus
-                  required
-                  value={name}
-                  disabled={busy}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setName(next);
-                    if (!handleEdited) setHandle(slugifyHandle(next));
-                    setError(null);
-                  }}
-                  placeholder="e.g. Social Media"
-                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-fg-3 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/10 disabled:opacity-60"
-                />
-              </label>
+              <div className="space-y-1.5">
+                <label htmlFor={nameId} className="block text-xs font-medium text-foreground">
+                  Team name
+                </label>
+                <div className="flex items-center gap-2">
+                  <AppearancePicker label="Team icon" auto={teamVisual(name)} value={look} onChange={setLook} disabled={busy} tileClassName="h-9 w-9" />
+                  <input
+                    id={nameId}
+                    type="text"
+                    autoFocus
+                    required
+                    value={name}
+                    disabled={busy}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setName(next);
+                      if (!handleEdited) setHandle(slugifyHandle(next));
+                      setError(null);
+                    }}
+                    placeholder="e.g. Social Media"
+                    className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-fg-3 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/10 disabled:opacity-60"
+                  />
+                </div>
+              </div>
               <label className="block space-y-1.5">
                 <span className="block text-xs font-medium text-foreground">Team handle</span>
                 <div className="flex h-9 items-center rounded-md border border-input bg-background px-3 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/10">

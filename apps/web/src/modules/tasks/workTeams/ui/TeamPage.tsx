@@ -116,7 +116,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
 
   return (
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-      <PageHeader title={team.name} leading={<TeamTile name={team.name} className="h-8 w-8 rounded-xl" />}>
+      <PageHeader title={team.name} leading={<TeamTile name={team.name} id={team.id} className="h-8 w-8 rounded-xl" />}>
         <Button size="sm" onClick={() => onCreateWork({ teamId: team.id, projectId: projectDefault, context: workTeams.focus ?? undefined })}>
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           New task

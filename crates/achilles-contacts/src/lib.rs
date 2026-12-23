@@ -7,6 +7,7 @@
 //! `PermissionService::check`, never a query on `permission_tuples`.
 
 pub mod admin;
+pub mod appearance;
 pub mod bootstrap;
 mod caller;
 pub mod departments;

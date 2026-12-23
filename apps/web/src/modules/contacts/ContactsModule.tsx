@@ -34,6 +34,7 @@ import { useContactsStore } from './contactsStore';
 import { ExternalContactsTab, filterExternalContacts } from './ExternalContactsTab';
 import { OrgChartView } from './OrgChartView';
 import { ListEmpty, PeopleList } from './PeopleList';
+import { ScopeIcon } from './ScopeIcon';
 import { useWorkTeams } from '../tasks/workTeams/useWorkTeams';
 import { PeopleTeamsDirectory, teamMatchesQuery } from '../tasks/workTeams/ui/PeopleTeamsDirectory';
 
@@ -291,7 +292,12 @@ export const ContactsModule: React.FC = () => {
             </div>
           ) : null
         ) : (
-          <PageHeader title={title} count={count} className={showChart ? 'border-b border-border' : undefined}>
+          <PageHeader
+            title={title}
+            count={count}
+            leading={peopleTab && !showChart && !teamsDirectory && scope && scope.kind !== 'everyone' ? <ScopeIcon scope={scope} /> : undefined}
+            className={showChart ? 'border-b border-border' : undefined}
+          >
             {!showChart && (
               <ExpandingSearch
                 value={search}

@@ -134,7 +134,7 @@ export const DirectoryView: React.FC<{
                           onClick={() => open({ kind: 'team', id: team.id, tab: 'work' })}
                           className="inline-flex min-h-10 max-w-full items-start gap-2.5 rounded-md text-left transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11"
                         >
-                          <TeamTile name={team.name} className="mt-0.5" />
+                          <TeamTile name={team.name} id={team.id} className="mt-0.5" />
                           <span className="min-w-0">
                             <span className="block truncate text-sm font-semibold text-foreground">{team.name}</span>
                             <span className="mt-0.5 block truncate text-xs text-fg-3">

@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AppearancePicker } from '../../../../components/appearance/AppearancePicker';
 import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../../components/ui/dialog';
 import { formatUserFacingError } from '../../../../api/errors';
 import type { CreateWorkTeamRequest, CreatedWorkTeam } from '../../../../api/clients/work/contexts';
+import { type Appearance, appearanceChanges } from '../../../../lib/appearance';
 import { randomUuid } from '../../../../lib/randomUuid';
 import { canDeleteOrCreateTeam } from '../../../../lib/permissions';
+import { teamVisual } from '../../workTeams/teamVisual';
 import { useProductsQuery, useProjectsQuery, useWorkApi, type RosterKind } from './data';
 import {
   activeUsersOf,
@@ -45,6 +48,7 @@ export const CreateWorkTeamDialog: React.FC<{
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
   const [handleEdited, setHandleEdited] = useState(false);
+  const [look, setLook] = useState<Required<Appearance>>({ icon: null, color: null });
   const [leadId, setLeadId] = useState(currentUser.id);
   const [memberIds, setMemberIds] = useState<string[]>([]);
   const [contextValue, setContextValue] = useState(defaultValue);
@@ -61,6 +65,7 @@ export const CreateWorkTeamDialog: React.FC<{
     setName('');
     setHandle('');
     setHandleEdited(false);
+    setLook({ icon: null, color: null });
     setLeadId(currentUser.id);
     setMemberIds([]);
     setContextValue(defaultValue);
@@ -142,6 +147,7 @@ export const CreateWorkTeamDialog: React.FC<{
         leadId,
         memberIds: memberList,
         autoSpace: false,
+        ...appearanceChanges(look),
       },
       settings: {
         template: 'Custom',
@@ -188,20 +194,30 @@ export const CreateWorkTeamDialog: React.FC<{
             )}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Team name" htmlFor="create-team-name" error={fieldErrors.name}>
-                <input
-                  id="create-team-name"
-                  type="text"
-                  value={name}
-                  disabled={pending || !allowed}
-                  maxLength={120}
-                  placeholder="e.g. Social Media"
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    setName(next);
-                    if (!handleEdited) setHandle(slugifyHandle(next));
-                  }}
-                  className={inputClass}
-                />
+                <div className="flex items-center gap-2">
+                  <AppearancePicker
+                    label="Team icon"
+                    auto={teamVisual(name)}
+                    value={look}
+                    onChange={setLook}
+                    disabled={pending || !allowed}
+                    tileClassName="h-9 w-9"
+                  />
+                  <input
+                    id="create-team-name"
+                    type="text"
+                    value={name}
+                    disabled={pending || !allowed}
+                    maxLength={120}
+                    placeholder="e.g. Social Media"
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setName(next);
+                      if (!handleEdited) setHandle(slugifyHandle(next));
+                    }}
+                    className={inputClass}
+                  />
+                </div>
               </Field>
               <Field label="Team handle" htmlFor="create-team-handle" error={fieldErrors.handle}>
                 <input

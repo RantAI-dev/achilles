@@ -58,7 +58,7 @@ export const PeopleTeamsDirectory: React.FC<{ search: string }> = ({ search }) =
                   onClick={() => workTeams.navigate({ kind: 'team', teamId: team.id, tab: 'work' })}
                   className="inline-flex min-h-10 min-w-0 items-start gap-2.5 rounded-md text-left transition-colors duration-150 hover:text-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                 >
-                  <TeamTile name={team.name} />
+                  <TeamTile name={team.name} id={team.id} />
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-medium text-foreground">{team.name}</span>
                     <span className="mt-0.5 block truncate text-[13px] text-fg-2">@{team.handle}</span>

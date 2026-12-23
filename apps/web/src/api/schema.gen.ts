@@ -5172,7 +5172,10 @@ export interface components {
         };
         /** @description Request body to create a department. */
         CreateDepartmentRequest: {
+            color?: string | null;
             headId?: string | null;
+            /** @description An icon name or one emoji. */
+            icon?: string | null;
             name: string;
             /** @description Absent or `null` creates a root department. */
             parentId?: string | null;
@@ -5280,8 +5283,11 @@ export interface components {
         /** @description Request body to create a team. */
         CreateTeamRequest: {
             autoSpace?: boolean | null;
+            color?: string | null;
             description?: string | null;
             handle: string;
+            /** @description An icon name or one emoji. */
+            icon?: string | null;
             leadId: string;
             memberIds?: string[] | null;
             name: string;
@@ -5297,8 +5303,11 @@ export interface components {
         };
         /** @description Request body to create a user group. */
         CreateUserGroupRequest: {
+            color?: string | null;
             description?: string | null;
             handle: string;
+            /** @description An icon name or one emoji. */
+            icon?: string | null;
             memberIds?: string[] | null;
             name: string;
         };
@@ -5376,9 +5385,16 @@ export interface components {
         };
         /** @description One node of the caller's organization department tree. */
         DepartmentResponse: {
+            /**
+             * @description `blue`, `purple`, `teal`, `green`, `yellow`, `orange`, `red`, `pink` or `gray`; absent while
+             *     nobody picked one.
+             */
+            color?: string | null;
             createdAt: string;
             /** @description `null` when there is no head, or the head's membership is deactivated. */
             headId?: string | null;
+            /** @description An icon name or one emoji; absent while nobody picked one. */
+            icon?: string | null;
             id: string;
             /**
              * Format: int64
@@ -7273,7 +7289,11 @@ export interface components {
          *     department a root (`parentId`) or clears its head (`headId`); `null` on `name` is a `400`.
          */
         PatchDepartmentRequest: {
+            /** @description `null` goes back to the automatic color. */
+            color?: string | null;
             headId?: string | null;
+            /** @description An icon name or one emoji; `null` goes back to the automatic icon. */
+            icon?: string | null;
             name?: string | null;
             parentId?: string | null;
         };
@@ -7406,23 +7426,31 @@ export interface components {
         };
         /**
          * @description Request body to update a team. Explicit `null` is rejected with `400` on every
-         *     field except `defaultSpaceId`, where it clears the team's default Space.
+         *     field except `defaultSpaceId`, `icon` and `color`, where it clears the value.
          */
         PatchTeamRequest: {
             autoSpace?: boolean;
+            /** @description `null` goes back to the automatic color. */
+            color?: string | null;
             defaultSpaceId?: string | null;
             description?: string;
             handle?: string;
+            /** @description An icon name or one emoji; `null` goes back to the automatic icon. */
+            icon?: string | null;
             leadId?: string;
             name?: string;
         };
         /**
-         * @description Request body to update a user group. An absent key leaves the field unchanged; `null` on any
-         *     field is a `400`.
+         * @description Request body to update a user group. An absent key leaves the field unchanged; `null` clears
+         *     `icon` and `color` and is a `400` on the others.
          */
         PatchUserGroupRequest: {
+            /** @description `null` goes back to the automatic color. */
+            color?: string | null;
             description?: string;
             handle?: string;
+            /** @description An icon name or one emoji; `null` goes back to the automatic icon. */
+            icon?: string | null;
             name?: string;
         };
         /** @description Request body to patch an existing work item with optimistic locking. */
@@ -8271,10 +8299,17 @@ export interface components {
         /** @description A team in the caller's organization. */
         TeamResponse: {
             autoSpace: boolean;
+            /**
+             * @description `blue`, `purple`, `teal`, `green`, `yellow`, `orange`, `red`, `pink` or `gray`; absent while
+             *     nobody picked one.
+             */
+            color?: string | null;
             createdAt: string;
             defaultSpaceId?: string | null;
             description: string;
             handle: string;
+            /** @description An icon name or one emoji; absent while nobody picked one. */
+            icon?: string | null;
             id: string;
             leadId: string;
             /** Format: int64 */
@@ -8513,10 +8548,17 @@ export interface components {
         };
         /** @description A user group in the caller's organization. */
         UserGroupResponse: {
+            /**
+             * @description `blue`, `purple`, `teal`, `green`, `yellow`, `orange`, `red`, `pink` or `gray`; absent while
+             *     nobody picked one.
+             */
+            color?: string | null;
             createdAt: string;
             description: string;
             /** @description `@mention` handle without the `@`; a separate namespace from team handles. */
             handle: string;
+            /** @description An icon name or one emoji; absent while nobody picked one. */
+            icon?: string | null;
             id: string;
             /**
              * Format: int64
@@ -8809,8 +8851,11 @@ export interface components {
         /** @description Canonical People team payload inside `POST /v1/work-teams`. */
         WorkTeamSpec: {
             autoSpace: boolean;
+            color?: string | null;
             description?: string | null;
             handle: string;
+            /** @description An icon name or one emoji. Left out of the retry hash while absent, so older keys still replay. */
+            icon?: string | null;
             leadId: string;
             memberIds: string[];
             name: string;
