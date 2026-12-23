@@ -160,6 +160,9 @@
 ^crates/achilles-doc-codec/tests/acceptance\.rs$
 ^apps/web/src/lib/__tests__/fixtures/doc-(extract|markdown|validate|y)-cases\.json$
 
+# W4-7 acceptance tests of the shared office package module, written before the build.
+^crates/achilles-office/tests/ooxml/
+
 # W4-6 acceptance tests of the sheet codec, written before the build.
 ^crates/achilles-sheet-codec/tests/(formula|resolve)\.rs$
 
