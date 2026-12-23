@@ -158,6 +158,22 @@ describe('which steps are tried on a copy', () => {
     expect(asked(w)).toBe(false);
   });
 
+  test.each<['maxTableRows' | 'maxTableCols', 'deleteRow' | 'deleteColumn']>([
+    ['maxTableRows', 'deleteRow'],
+    ['maxTableCols', 'deleteColumn'],
+  ])('one that brings back to a table made anew what left it before (%s)', async (key, remove) => {
+    const w = await watched([table(3, 3), p('end')]);
+    const whole = w.editor.state.doc.child(0).toJSON();
+    caret(w.editor, 4);
+    w.editor.commands[remove]();
+    w.undoManager.stopCapturing();
+    w.editor.commands.deleteTable();
+    w.editor.commands.undo();
+    expect(asked(w, { [key]: 2 })).toBe(true);
+    w.editor.commands.undo();
+    expect(w.editor.state.doc.child(0).toJSON()).toEqual(whole);
+  });
+
   test.each<[keyof typeof LIMITS, number]>([
     ['maxNodes', 5],
     ['maxTopLevelBlockNodes', 3],
