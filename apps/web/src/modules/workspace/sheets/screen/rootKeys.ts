@@ -10,8 +10,7 @@ export function switchSheet(controller: Controller, event: KeyboardEvent): void 
   event.preventDefault();
   event.stopPropagation();
   if (!next) return;
-  controller.editing.commitAndMove('stay');
-  controller.open(next.id);
+  controller.choose(next.id);
 }
 
 /** Undo and redo outside the grid, which reads its own; a text field keeps the browser's. */
