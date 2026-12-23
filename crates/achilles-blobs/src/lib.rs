@@ -35,7 +35,7 @@ pub use rate_limit::{
 };
 pub use reclaim::{
     BLOB_RECLAIM_GRACE_SECS, BLOB_RECLAIM_JOB, BlobReclaimHandler, register_job_handlers,
-    register_job_handlers_with_quota_guard, schedule_blob_reclaim,
+    register_job_handlers_with_quota_guard, schedule_blob_reclaim, schedule_blob_reclaims,
 };
 pub use service::{
     Blob, BlobDownload, BlobService, BlobStatus, Caller, CreatedBlob, DownloadOptions,

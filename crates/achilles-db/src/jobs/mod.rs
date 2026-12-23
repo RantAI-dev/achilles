@@ -25,7 +25,7 @@ use crate::BoxFuture;
 pub use recovery::{
     exists_recoverable_failed_job, recover_failed_jobs, run_recovery, run_recovery_every,
 };
-pub use store::{NewScheduledJob, cancel_job, prune_finished_jobs, schedule_job};
+pub use store::{NewScheduledJob, cancel_job, prune_finished_jobs, schedule_job, schedule_jobs};
 pub use sweeper::{
     JobOutcome, RunReport, run_due_job, run_due_jobs_for_org, run_sweeper, run_sweeper_every,
 };

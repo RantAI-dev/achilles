@@ -47,6 +47,37 @@ pub async fn schedule_job(
     .await
 }
 
+/// Inserts many pending jobs in one statement, in the order of `jobs`. None of them may have a
+/// `dedupe_key`, so no insert ever waits on another row. An empty list does nothing.
+pub async fn schedule_jobs(
+    conn: &mut PgConnection,
+    jobs: &[NewScheduledJob],
+) -> Result<(), sqlx::Error> {
+    if jobs.is_empty() {
+        return Ok(());
+    }
+    if jobs.iter().any(|job| job.dedupe_key.is_some()) {
+        return Err(sqlx::Error::Protocol(
+            "schedule_jobs takes no job with a dedupe key".to_owned(),
+        ));
+    }
+    sqlx::query(
+        "INSERT INTO scheduled_jobs (id, org_id, kind, payload, run_at) \
+         SELECT id, org_id, kind, payload, to_timestamp(run_at_ms::float8 / 1000.0) \
+         FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::jsonb[], $5::bigint[]) \
+             WITH ORDINALITY AS job (id, org_id, kind, payload, run_at_ms, position) \
+         ORDER BY position",
+    )
+    .bind(jobs.iter().map(|job| job.id).collect::<Vec<_>>())
+    .bind(jobs.iter().map(|job| job.org_id).collect::<Vec<_>>())
+    .bind(jobs.iter().map(|job| job.kind.as_str()).collect::<Vec<_>>())
+    .bind(jobs.iter().map(|job| &job.payload).collect::<Vec<_>>())
+    .bind(jobs.iter().map(|job| job.run_at_ms).collect::<Vec<_>>())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// Cancels the pending job matching `(org_id, kind, dedupe_key)`, returning `true` when a row
 /// changed. Skips any row currently locked by a runner so callers holding domain locks never block.
 pub async fn cancel_job(
