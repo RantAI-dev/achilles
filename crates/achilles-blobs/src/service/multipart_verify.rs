@@ -7,6 +7,10 @@ use super::*;
 use crate::store::CompletedPart;
 use crate::verifier::{FailReason, VerifierConfig, VerifyStep};
 
+/// Looks that must find neither the object nor the upload before it counts as gone: a complete
+/// whose answer was lost may still be running at S3.
+const LOOKS_BEFORE_GONE: i32 = 3;
+
 /// One upload held by this worker until `lease` runs out.
 pub(super) struct Claim {
     pub(super) org_id: Uuid,
@@ -31,6 +35,8 @@ enum Joined {
     /// The object is there with the exact size.
     Object,
     Fail(FailReason),
+    /// Neither the object nor the upload is there.
+    Gone,
     /// Not known, or not yet: try again without using an attempt.
     Later,
 }
@@ -53,6 +59,11 @@ impl BlobService {
                     }
                 }
                 Joined::Fail(reason) => return self.fail_upload(&claim, reason).await.map(Some),
+                Joined::Gone if claim.attempts.saturating_add(1) >= LOOKS_BEFORE_GONE => {
+                    let gone = FailReason::UploadGone;
+                    return self.fail_upload(&claim, gone).await.map(Some);
+                }
+                Joined::Gone => return self.try_later(&claim, true).await.map(Some),
                 Joined::Later => return self.try_later(&claim, false).await.map(Some),
             }
         }
@@ -142,7 +153,7 @@ impl BlobService {
         // A complete still running at S3 may have made the object since the first look.
         Ok(match self.object_length(&claim.storage_key).await {
             Some(Some(length)) => of_length(claim, length),
-            Some(None) => Joined::Fail(FailReason::UploadGone),
+            Some(None) => Joined::Gone,
             None => Joined::Later,
         })
     }
@@ -220,7 +231,10 @@ impl BlobService {
             Ok(Ok(())) => self.finish_ready(claim, object.sha256, detected_type).await,
             // The scanner broke: it has not judged the file.
             Ok(Err(
-                err @ (BlobError::Upstream(_) | BlobError::Timeout | BlobError::Internal(_)),
+                err @ (BlobError::Upstream(_)
+                | BlobError::Timeout
+                | BlobError::Internal(_)
+                | BlobError::RateLimited { .. }),
             )) => {
                 tracing::warn!(blob_id = %claim.blob_id, error = %err, "scanning a file failed");
                 self.try_later(claim, true).await

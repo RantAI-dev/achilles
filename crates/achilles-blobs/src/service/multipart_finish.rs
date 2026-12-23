@@ -84,7 +84,7 @@ impl BlobService {
         self.quota_guard.lock_org_storage(&mut tx, org_id).await?;
         // Gives the uploader at least an hour to attach, however long the check took.
         self.quota_guard.extend(&mut tx, org_id, blob_id).await?;
-        sqlx::query(
+        let updated = sqlx::query(
             "UPDATE blobs \
              SET status = 'ready', sha256 = $3, detected_type = $4, storage_key = $5, \
                uploaded_at = now(), updated_at = now() \
@@ -97,6 +97,12 @@ impl BlobService {
         .bind(&claim.storage_key)
         .execute(&mut *tx)
         .await?;
+        // Without this row nothing would name the key once the upload is `ready`.
+        if updated.rows_affected() != 1 {
+            return Err(BlobError::Internal(format!(
+                "blob {blob_id} of a checked upload is not verifying"
+            )));
+        }
         let finished = finished_row(&mut tx, claim).await?;
         sqlx::query(
             "UPDATE blob_multipart_uploads \

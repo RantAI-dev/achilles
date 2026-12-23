@@ -185,6 +185,12 @@ async fn an_upload_that_is_gone_from_s3_fails() {
         .await
         .unwrap();
 
+    // Two looks may be too early: a complete could still be running at S3.
+    for _ in 0..2 {
+        assert_eq!(s.verify().await, Some(VerifyStep::Retry));
+        assert_eq!(s.states(sent.id).await.0, "completing");
+        s.make_due(sent.id).await;
+    }
     let failed = Some(VerifyStep::Failed(FailReason::UploadGone));
     assert_eq!(s.verify().await, failed);
     assert_failed(&s, &sent, FailReason::UploadGone).await;
