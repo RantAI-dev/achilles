@@ -213,3 +213,7 @@ required-features = ["pg-tests"]
 [[test]]
 name = "doc_from_chat_pg"
 required-features = ["pg-tests"]
+
+[[test]]
+name = "doc_markdown_export_pg"
+required-features = ["pg-tests"]
