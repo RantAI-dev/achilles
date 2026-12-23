@@ -5,6 +5,7 @@ import type { Frame, LineEnd } from '../deck';
 import { planGroup, planOrder, planUngroup, type Order } from './arrangeActions';
 import { planAddImage, planAddLine, planAddShape, planAddText, planDuplicate, planFormat, planPlace, planRemove } from './boxActions';
 import type { Transition } from './keyValues';
+import { planSetLayout } from './layoutActions';
 import {
   planAddSlide, planDeleteSlides, planDuplicateSlides, planMoveSlides, planSetHidden, planSetName, planSetTransition,
 } from './slideActions';
@@ -46,6 +47,11 @@ export interface DeckActions {
   moveSlides(ids: readonly string[], before: string | null): Refused | undefined;
   setHidden(ids: readonly string[], on: boolean): Refused | undefined;
   setSlideName(id: string, name: string): Refused | undefined;
+  /**
+   * Placeholders find theirs by role and family, those the layout has more are added, and one it has
+   * no room for goes when nothing was done with it, else it stays where it was.
+   */
+  setLayout(ids: readonly string[], layout: string): Refused | undefined;
   setTransition(ids: readonly string[], transition: Transition | null): Refused | undefined;
   addText(page: string, frame: Frame): string | null | Refused;
   addShape(page: string, geom: string, frame: Frame): string | null | Refused;
@@ -76,6 +82,7 @@ export function createActions(submit: Submit): DeckActions {
     moveSlides: (ids, before) => submit((view) => planMoveSlides(view, ids, before), undefined),
     setHidden: (ids, on) => submit((view) => planSetHidden(view, ids, on), undefined),
     setSlideName: (id, name) => submit((view) => planSetName(view, id, name), undefined),
+    setLayout: (ids, layout) => submit((view) => planSetLayout(view, ids, layout), undefined),
     setTransition: (ids, transition) => submit((view) => planSetTransition(view, ids, transition), undefined),
     addText: (page, frame) => submit<string | null>((view) => planAddText(view, page, frame), null),
     addShape: (page, geom, frame) => submit<string | null>((view) => planAddShape(view, page, geom, frame), null),

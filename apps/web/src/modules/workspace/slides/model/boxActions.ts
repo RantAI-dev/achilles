@@ -131,7 +131,7 @@ export function planRemove(view: View, page: string, ids: readonly string[]): Pl
   };
 }
 
-const flipOf = ({ flipH, flipV }: SlideElement): Flip => (flipH ? (flipV ? 'hv' : 'h') : flipV ? 'v' : null);
+export const flipOf = ({ flipH, flipV }: SlideElement): Flip => (flipH ? (flipV ? 'hv' : 'h') : flipV ? 'v' : null);
 
 /** One write that sets each key to its value, or deletes it for `undefined`. */
 function patch(map: Y.Map<unknown>, keys: [string, unknown][]): Write[] {
