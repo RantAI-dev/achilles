@@ -258,7 +258,8 @@ async fn a_full_organization_refuses_a_source_that_lost_its_reservation() {
 #[tokio::test]
 async fn one_person_has_ten_jobs_waiting_at_most() {
     let world = World::new().await;
-    for _ in 0..10 {
+    let (first, first_blob) = world.queued(&world.owner, None).await;
+    for _ in 1..10 {
         world.queued(&world.owner, None).await;
     }
     let blob = world.upload(&world.owner, "Budget.xlsx", XLSX).await;
@@ -266,7 +267,42 @@ async fn one_person_has_ten_jobs_waiting_at_most() {
     let (status, refused) = world.start(&world.owner, body.clone()).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{refused}");
     assert_eq!(error_code(&refused), "rate_limited");
+    let again = json!({ "blobId": first_blob, "format": "xlsx" });
+    let (status, job) = world.start(&world.owner, again).await;
+    assert_eq!((status, id_of(&job)), (StatusCode::OK, first), "{job}");
     let budi = world.member("budi.santoso@sinar-abadi.test").await;
     world.queued(&budi, None).await;
+    world.finish().await;
+}
+
+/// Both requests look for the job before either has queued it, and nine are waiting already.
+#[tokio::test]
+async fn the_tenth_request_sent_twice_at_once_queues_one_job() {
+    let world = World::new().await;
+    for _ in 0..9 {
+        world.queued(&world.owner, None).await;
+    }
+    let blob = world.upload(&world.owner, "Budget.xlsx", XLSX).await;
+    let body = json!({ "blobId": blob, "format": "xlsx" });
+    let mut storage = world.pool.begin().await.unwrap();
+    sqlx::query("SELECT org_id FROM workspace_org_storage WHERE org_id = $1 FOR UPDATE")
+        .bind(world.org_id)
+        .fetch_one(&mut *storage)
+        .await
+        .unwrap();
+    let ask = || {
+        let app = world.app();
+        let who = world.owner.clone();
+        let body = body.clone();
+        tokio::spawn(async move { send(app, who, "POST", "/v1/office/imports", Some(body)).await })
+    };
+    let (first, second) = (ask(), ask());
+    world.wait_until_blocked(2).await;
+    storage.commit().await.unwrap();
+    let ((one, first), (two, second)) = (first.await.unwrap(), second.await.unwrap());
+    let mut statuses = [one.as_u16(), two.as_u16()];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 202], "{first} {second}");
+    assert_eq!(id_of(&first), id_of(&second));
     world.finish().await;
 }
