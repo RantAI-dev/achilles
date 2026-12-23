@@ -9,6 +9,7 @@ import { UndoButtons } from '../UndoButtons';
 import { AlignControls } from './AlignControls';
 import { ColorControl } from './ColorControl';
 import { FontMenu, SizeControl } from './FontControls';
+import { MergeControl } from './MergeControl';
 import { NumberControls } from './NumberControls';
 import { clearFormatting } from './formatCommands';
 import { TextToggles, WrapToggle } from './Toggles';
@@ -18,7 +19,8 @@ const Divide = () => <span role="separator" aria-orientation="vertical" classNam
 
 export function FormatToolbar({ controller }: { controller: Controller }) {
   const { ref, onFocus, onKeyDown } = useToolbarFocus();
-  const { view, anchor } = formatTarget(controller);
+  const target = formatTarget(controller);
+  const { view, anchor } = target;
   const style = view.styleAt(anchor.row, anchor.col);
 
   // Taken away with the focus in it, as when the right to edit is lost: the grid takes the focus.
@@ -58,6 +60,8 @@ export function FormatToolbar({ controller }: { controller: Controller }) {
       <TextToggles controller={controller} style={style} />
       <ColorControl controller={controller} part="color" style={style} />
       <ColorControl controller={controller} part="fill" style={style} />
+      <Divide />
+      <MergeControl controller={controller} target={target} />
       <Divide />
       <AlignControls controller={controller} style={style} />
       <WrapToggle controller={controller} style={style} />
