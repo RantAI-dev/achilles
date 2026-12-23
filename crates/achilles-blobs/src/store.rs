@@ -154,7 +154,8 @@ pub trait ObjectStore: Send + Sync {
     }
 
     // Like the rest of the trait, no multipart method holds a deadline of its own: the caller
-    // bounds them.
+    // bounds them. `complete_multipart` needs a bound of minutes, not the usual request timeout,
+    // because S3 may take that long to join a large object before it answers.
 
     /// Starts a multipart upload of `key`, to be stored with `content_type` and
     /// `content_disposition`, and returns its upload id.

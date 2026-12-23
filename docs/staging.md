@@ -487,6 +487,11 @@ accepts (range 1 to 104857600 bytes, default 26214400). Empty means the default;
 passes the value through, so staging can set 50 MiB (52428800) there until multipart uploads
 ship (W4-12m).
 
+`ACHILLES_BLOB_MULTIPART_MAX_SIZE_BYTES` sets the largest file uploaded in parts (range 16777216 to
+4294967296 bytes, default 1073741824). `ACHILLES_BLOB_MEDIA_DOWNLOAD_TTL_SECONDS` sets how long a
+presigned link to a video or audio file lives (range 30 to 900 seconds, default 300). Empty means
+the default for both, and `compose.yaml` passes them through.
+
 Download headers on the S3 origin (`:8444`): SeaweedFS 3.97 ignores the signed
 `response-content-disposition` and `response-content-type` query values, so Caddy (the `:8444`
 site in `edge/Caddyfile`) sets the answer's `Content-Disposition` and `Content-Type` from those
