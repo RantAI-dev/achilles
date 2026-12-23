@@ -48,6 +48,7 @@ export const ERROR_CODES = {
   space_team_default: { status: 409, message: "This Space is still a team default Space. Unlink it from the team before deleting it." },
   space_not_empty: { status: 409, message: "This Space still contains files. Remove them, including files in Trash, before deleting it." },
   space_legal_hold: { status: 409, message: "This Space is under a legal hold and cannot be deleted." },
+  update_too_costly: { status: 413, message: "The change is too costly to apply." },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

@@ -203,5 +203,5 @@ fn eleven_thousand_deletes_are_refused() {
     });
 
     assert!(pieces(&update).0 >= 11_000);
-    assert_eq!(answer(&doc, &update), Err(HandlerViolation::TooManyNodes));
+    assert_eq!(answer(&doc, &update), Err(HandlerViolation::TooCostly));
 }

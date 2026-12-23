@@ -50,6 +50,7 @@ pub enum ErrorCode {
     SpaceTeamDefault,
     SpaceNotEmpty,
     SpaceLegalHold,
+    UpdateTooCostly,
 }
 
 #[rustfmt::skip]
@@ -101,6 +102,7 @@ impl ErrorCode {
         ErrorCode::SpaceTeamDefault,
         ErrorCode::SpaceNotEmpty,
         ErrorCode::SpaceLegalHold,
+        ErrorCode::UpdateTooCostly,
     ];
 
     /// The string sent to clients.
@@ -152,6 +154,7 @@ impl ErrorCode {
             Self::SpaceTeamDefault => "space_team_default",
             Self::SpaceNotEmpty => "space_not_empty",
             Self::SpaceLegalHold => "space_legal_hold",
+            Self::UpdateTooCostly => "update_too_costly",
         }
     }
 
@@ -205,6 +208,7 @@ impl ErrorCode {
             Self::SpaceTeamDefault => 409,
             Self::SpaceNotEmpty => 409,
             Self::SpaceLegalHold => 409,
+            Self::UpdateTooCostly => 413,
         }
     }
 
@@ -258,6 +262,7 @@ impl ErrorCode {
             Self::SpaceTeamDefault => "This Space is still a team default Space. Unlink it from the team before deleting it.",
             Self::SpaceNotEmpty => "This Space still contains files. Remove them, including files in Trash, before deleting it.",
             Self::SpaceLegalHold => "This Space is under a legal hold and cannot be deleted.",
+            Self::UpdateTooCostly => "The change is too costly to apply.",
         }
     }
 }
