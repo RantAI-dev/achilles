@@ -57,6 +57,13 @@ pub fn structure(state: &(dyn Any + Send)) -> Vec<String> {
     lines
 }
 
+/// The counts the limits are about, sorted.
+#[cfg(any(test, feature = "test-support"))]
+pub fn counts(state: &(dyn Any + Send)) -> Vec<String> {
+    let state = state.downcast_ref::<SlidesRoomState>();
+    state.map_or_else(Vec::new, |state| state.counts.rendered())
+}
+
 /// Counts later updates of this room as in a document whose block lists are `blocks` longer.
 #[cfg(any(test, feature = "test-support"))]
 pub fn lengthen_lists(state: &mut (dyn Any + Send), blocks: u32) {

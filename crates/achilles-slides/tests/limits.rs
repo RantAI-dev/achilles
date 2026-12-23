@@ -15,7 +15,9 @@ use achilles_slide_codec::limits::*;
 use achilles_slides::{SlidesHandler, reset_steps, steps};
 use serde_json::json;
 use support::*;
-use yrs::{Map, MapRef, Text, TransactionMut, XmlElementPrelim, XmlFragment, XmlTextPrelim};
+use yrs::{
+    Map, MapRef, Text, TransactionMut, XmlElementPrelim, XmlElementRef, XmlFragment, XmlTextPrelim,
+};
 
 const NODES: HandlerViolation = HandlerViolation::TooManyNodes;
 const TABLE: HandlerViolation = HandlerViolation::TableTooLarge;
@@ -488,6 +490,97 @@ fn a_small_edit_of_a_large_deck_reads_little() {
         steps()
     };
     assert_eq!(read(&large), read(&small));
+}
+
+/// A letter typed before "Hello" in `e1`, and what the room read to take it.
+fn read_by_a_letter(room: &mut Room, client: &Client) -> usize {
+    let update = client.edit(|txn, roots| {
+        let text = text_of(txn, roots);
+        text.insert(txn, 0, "x");
+    });
+    reset_steps();
+    assert_eq!(room.run(&update).err(), None);
+    steps()
+}
+
+fn push_breaks(txn: &mut TransactionMut<'_>, line: &XmlElementRef, count: usize) {
+    for _ in 0..count {
+        line.push_front(txn, XmlElementPrelim::empty("hardBreak"));
+    }
+}
+
+#[test]
+fn a_letter_reads_as_little_in_a_long_paragraph() {
+    let stored = |breaks: usize| {
+        let server = Client::new(SERVER, &deck());
+        server.edit(|txn, roots| {
+            let line = paragraph(txn, &roots.body(txn, "e1"), 0);
+            push_breaks(txn, &line, breaks);
+        });
+        support::state_of(&server.doc)
+    };
+    let read = |bytes: &[u8]| read_by_a_letter(&mut Room::load(bytes), &Client::new(CLIENT, bytes));
+    let short = read(&deck());
+    assert!(short > 0);
+    assert_eq!(read(&stored(MAX_BODY_UTF16 - 10)), short, "full of breaks");
+
+    let client = Client::new(CLIENT, &deck());
+    let mut room = Room::load(&deck());
+    let made = client.edit(|txn, roots| {
+        let line = paragraph(txn, &roots.body(txn, "e1"), 0);
+        push_breaks(txn, &line, 5_000);
+    });
+    assert_eq!(room.run(&made).err(), None);
+    let deleted = client.edit(|txn, roots| {
+        let line = paragraph(txn, &roots.body(txn, "e1"), 0);
+        line.remove_range(txn, 0, 5_000);
+    });
+    assert_eq!(room.run(&deleted).err(), None);
+    assert_eq!(
+        read_by_a_letter(&mut room, &client),
+        short,
+        "breaks deleted"
+    );
+}
+
+/// The paragraph is made by a client of a higher id than the one that fills it, so the ids of
+/// its children come before its own.
+#[test]
+fn a_deleted_paragraph_gives_all_its_units_back() {
+    let (maker, filler) = (Client::new(OTHER, &deck()), Client::new(CLIENT, &deck()));
+    let mut room = Room::load(&deck());
+    let mut send = |update: Vec<u8>| {
+        assert_eq!(room.run(&update).err(), None);
+        update
+    };
+    let made = send(maker.edit(|txn, roots| {
+        add_paragraph(txn, &roots.body(txn, "e1"));
+    }));
+    filler.receive(&made);
+    send(filler.edit(|txn, roots| {
+        let line = paragraph(txn, &roots.body(txn, "e1"), 1);
+        line.push_back(txn, XmlTextPrelim::new("a".repeat(100)));
+        push_breaks(txn, &line, 3);
+    }));
+
+    // One update with a new text in the paragraph and the delete of the paragraph.
+    let written = filler.edit(|txn, roots| {
+        let line = paragraph(txn, &roots.body(txn, "e1"), 1);
+        line.push_back(txn, XmlTextPrelim::new("new"));
+    });
+    let removed = filler.edit(|txn, roots| roots.body(txn, "e1").remove_range(txn, 1, 1));
+    send(yrs::merge_updates_v1([written, removed]).unwrap());
+
+    send(filler.edit(|txn, roots| {
+        let line = add_paragraph(txn, &roots.body(txn, "e1"));
+        line.push_back(txn, XmlTextPrelim::new("a".repeat(MAX_BODY_UTF16 - 5)));
+    }));
+    assert_eq!(room.counts(), Room::load(&room.snapshot()).counts());
+    let over = filler.edit(|txn, roots| {
+        let text = text_of(txn, roots);
+        text.insert(txn, 0, "x");
+    });
+    assert_eq!(room.run(&over), Err(LONG));
 }
 
 /// A row or a column with a cell for every crossing that is there (W6), one transaction each.
