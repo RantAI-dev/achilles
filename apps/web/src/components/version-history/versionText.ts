@@ -13,6 +13,7 @@ export const VERSION_TEXT = {
   refused: 'Only editors can see the version history.',
   conflict: 'Someone else restored a version a moment ago. Check the list before you restore.',
   changed: 'This document changed while restoring. Check the current list.',
-  notChanged: 'Nothing was changed. Try again.',
+  // The server may still be committing when the list is read, so this says no more than the list does.
+  notChanged: 'The document has not changed so far. Open the history again and look before you retry.',
   maybeUnsaved: 'This may not have been saved. Check the list before you try again.',
 } as const;
