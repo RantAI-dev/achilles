@@ -564,7 +564,8 @@ export class DriveUploadQueue {
   /** A thumbnail failure never fails the upload: the first store is part of the row; refused retries run detached. */
   private async tryThumbnail(item: InternalItem, asset: AssetResponse): Promise<void> {
     try {
-      if (!item.bytes || !item.source) return;
+      const version = asset.currentVersion;
+      if (!item.bytes || !item.source || !version) return;
       if (!isRasterImage(new Uint8Array(item.bytes, 0, Math.min(64, item.bytes.byteLength)))) return;
       // The picker's File is a Blob; only the thumbnail maker needs that wider shape.
       const make =
@@ -574,7 +575,7 @@ export class DriveUploadQueue {
       if (!thumbnail) return;
       // The queue may have ended (unmount, epoch change) while the thumbnail was made.
       if (item.controller.signal.aborted) return;
-      const put = () => setAssetThumbnail(this.deps.transport, asset.id, asset.currentVersion!.id, thumbnail, item.controller.signal);
+      const put = () => setAssetThumbnail(this.deps.transport, asset.id, version.id, thumbnail, item.controller.signal);
       try {
         await put();
       } catch (error) {
@@ -582,7 +583,7 @@ export class DriveUploadQueue {
         // Detached retries run on the queue gate: only ending the queue stops them,
         // and at most THUMBNAIL_RETRY_CONCURRENCY of their PUTs run at once.
         this.thumbnailRetries.launchRetry({
-          put: (signal) => setAssetThumbnail(this.deps.transport, asset.id, asset.currentVersion!.id, thumbnail, signal),
+          put: (signal) => setAssetThumbnail(this.deps.transport, asset.id, version.id, thumbnail, signal),
           error,
           delayMs: this.deps.thumbnailRetryDelayMs,
           onStored: () => this.deps.onThumbnailStored?.(),
