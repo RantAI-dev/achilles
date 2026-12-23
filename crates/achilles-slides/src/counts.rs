@@ -46,9 +46,7 @@ enum Count {
 
 impl Count {
     fn limit(self) -> (usize, HandlerViolation) {
-        use HandlerViolation::{
-            TableTooLarge, TextTooLong, TooManyNodes, TooManyTopLevelBlocks,
-        };
+        use HandlerViolation::{TableTooLarge, TextTooLong, TooManyNodes, TooManyTopLevelBlocks};
         match self {
             Self::LiveSlides => (MAX_LIVE_SLIDES, TooManyNodes),
             Self::Pages => (MAX_PAGES, TooManyNodes),
@@ -79,15 +77,32 @@ pub(crate) struct Counts {
     paragraphs: HashMap<Wid, (Wid, usize)>,
 }
 
-/// What one apply did to the things that are counted.
+/// What one apply made and changed.
 #[derive(Debug, Default)]
-pub(crate) struct Touched<'a> {
-    /// What it made, without what the same update deleted again.
-    pub(crate) added: Structure,
-    /// The maps, texts and paragraphs it made or changed.
+pub(crate) struct Touched {
+    /// The things it made that are never deleted.
+    made: Vec<Node>,
+    /// The entries of `images` it made.
+    images: usize,
+    /// The ids of what it made, and of the maps, texts and paragraphs it changed.
     pub(crate) changed: BTreeSet<Wid>,
-    /// The paragraphs, texts and inline elements it deleted.
-    pub(crate) gone: &'a [Wid],
+}
+
+impl Touched {
+    /// What `added` holds. The caller adds what was changed.
+    pub(crate) fn new(added: &Structure) -> Self {
+        let images = added.keys.iter().filter(|(map, _)| *map == Keys::Images);
+        Self {
+            made: added.kept.values().copied().collect(),
+            images: images.count(),
+            changed: added
+                .kept
+                .keys()
+                .chain(added.removable.keys())
+                .copied()
+                .collect(),
+        }
+    }
 }
 
 /// The totals a change moved, with what each was before it.
@@ -110,21 +125,22 @@ impl Counts {
     }
 
     /// Counts one change of the document and says which limit it passed. Every count is brought up
-    /// to date either way.
+    /// to date either way. `gone` is the paragraphs, texts and inline elements it deleted.
     pub(crate) fn apply(
         &mut self,
         txn: &impl ReadTxn,
         structure: &Structure,
-        touched: &Touched<'_>,
+        touched: &Touched,
+        gone: &[Wid],
     ) -> Result<(), HandlerViolation> {
         let mut moved = Moved::default();
-        for id in touched.gone {
+        for id in gone {
             if let Some((body, units)) = self.paragraphs.remove(id) {
                 self.add(&mut moved, Count::Paragraphs(body), 0, 1);
                 self.add(&mut moved, Count::Units(body), 0, units);
             }
         }
-        self.stored(&mut moved, structure, &touched.added);
+        self.stored(&mut moved, structure, touched);
         let mut paragraphs: BTreeSet<Wid> = BTreeSet::new();
         for &id in &touched.changed {
             match structure.node(id) {
@@ -166,8 +182,8 @@ impl Counts {
     }
 
     /// The counts of what is stored, which never fall.
-    fn stored(&mut self, moved: &mut Moved, structure: &Structure, added: &Structure) {
-        for node in added.kept.values() {
+    fn stored(&mut self, moved: &mut Moved, structure: &Structure, touched: &Touched) {
+        for node in &touched.made {
             match *node {
                 Node::Page(kind) => {
                     self.add(moved, Count::Pages, 1, 0);
@@ -190,8 +206,7 @@ impl Counts {
                 _ => {}
             }
         }
-        let images = added.keys.iter().filter(|(map, _)| *map == Keys::Images);
-        self.add(moved, Count::Images, images.count(), 0);
+        self.add(moved, Count::Images, touched.images, 0);
     }
 
     /// Reads whether the thing at `id` is deleted and moves `count` to match.
@@ -210,13 +225,7 @@ impl Counts {
     }
 
     /// Reads the text of one paragraph again.
-    fn paragraph(
-        &mut self,
-        moved: &mut Moved,
-        txn: &impl ReadTxn,
-        structure: &Structure,
-        id: Wid,
-    ) {
+    fn paragraph(&mut self, moved: &mut Moved, txn: &impl ReadTxn, structure: &Structure, id: Wid) {
         let Some(Node::Paragraph { body }) = structure.node(id) else {
             return;
         };
@@ -235,6 +244,11 @@ impl Counts {
         if before.is_none() {
             self.add(moved, Count::Paragraphs(body), 1, 0);
         }
-        self.add(moved, Count::Units(body), units, before.map_or(0, |held| held.1));
+        self.add(
+            moved,
+            Count::Units(body),
+            units,
+            before.map_or(0, |held| held.1),
+        );
     }
 }

@@ -8,8 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-# A dump of what a room holds, for the tests.
-test-support = []
+# What the tests read and set of a room.
+test-support = ["achilles-crdt/test-support"]
 
 [dependencies]
 achilles-core.workspace = true
