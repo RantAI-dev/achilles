@@ -4,6 +4,8 @@ import { ApiError } from '../../../../api/errors';
 import { uploadRefusal } from '../../../../api/uploadLimits';
 import { MAX_MULTIPART_BYTES, PART_SIZE_BYTES } from '../../../../demo/multipartStore';
 import { driveUploadRefusal, goesInParts, MULTIPART_MESSAGES } from '../multipartRules';
+import { countProgress, newMultipartState } from '../multipartState';
+import type { InternalItem } from '../uploadQueueTypes';
 import {
   bigFile,
   demoUploads,
@@ -51,6 +53,17 @@ describe('which way a file goes', () => {
     expect(goesInParts(100 * MIB, { ...LIMITS, multipartMaxBytes: null })).toBe(false);
   });
 
+  test('without the field in /me a large file goes in one request, and the single limit holds', async () => {
+    const demo = demoUploads();
+    const queue = demo.queue({ ...LIMITS, multipartMaxBytes: null });
+    const [id, over] = queue.enqueue([bigFile('site-survey.zip'), bigFile('archive.zip', 26)], null);
+    await reaches(queue, id, 'done');
+
+    expect(demo.asked('POST', START)).toHaveLength(0);
+    expect(demo.records.list()).toHaveLength(0);
+    expect(row(queue, over).message).toBe('"archive.zip" is larger than the 25 MB limit for one file.');
+  });
+
   test('chat_keeps_the_single_upload_limit', () => {
     const video = { name: 'town-hall.mp4', size: 200 * MIB };
     expect(uploadRefusal(video, LIMITS)).toBe('"town-hall.mp4" is larger than the 25 MB limit for one file.');
@@ -83,6 +96,34 @@ describe('sending the parts', () => {
     expect(seen).toEqual([...seen].sort((a, b) => a - b));
     expect(demo.counts.attached).toBe(1);
     expect(demo.records.list()).toHaveLength(0);
+  });
+
+  test('bytes in flight are counted, and a part that is lost takes none back', () => {
+    const state = newMultipartState(0, null);
+    state.partSizeBytes = 8 * MIB;
+    const item = { view: { sizeBytes: 17 * MIB }, multipart: state } as unknown as InternalItem;
+    state.etags.set(1, '"a"');
+    state.loaded.set(2, 5 * MIB);
+    countProgress(item);
+    expect(item.view.sentBytes).toBe(13 * MIB);
+
+    state.loaded.delete(2);
+    countProgress(item);
+    expect(item.view.sentBytes).toBe(13 * MIB);
+  });
+
+  test('only a large file being sent holds the tab open', async () => {
+    const demo = demoUploads();
+    demo.hooks.put = (_n, init) => hang(init);
+    const queue = demo.queue();
+    queue.enqueue([bigFile('note.txt', 1)], null);
+    await until(() => demo.puts.length === 1, 'the small file is being sent');
+    expect(queue.isSendingLarge()).toBe(false);
+
+    const [id] = queue.enqueue([bigFile('footage.mov')], null);
+    expect(queue.isSendingLarge()).toBe(true);
+    queue.cancel(id);
+    expect(queue.isSendingLarge()).toBe(false);
   });
 
   test('the_whole_file_is_never_read_at_once', async () => {
