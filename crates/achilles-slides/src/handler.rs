@@ -23,7 +23,7 @@ use crate::{grammar, room_state, search_text, update_cost, validate};
 /// The estimated blocks that pass between two counts of a document at its block limit.
 const BLOCK_RECOUNT_INTERVAL: usize = 30_000;
 
-/// The Slides handler. The server does not register it yet.
+/// The Slides handler.
 #[derive(Debug)]
 pub struct SlidesHandler {
     /// Where the pictures registered on a deck are looked up. Without it no picture is taken.

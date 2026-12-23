@@ -343,6 +343,7 @@ dependencies = [
  "achilles-sheet-codec",
  "achilles-sheet-files",
  "achilles-sheets",
+ "achilles-slides",
  "achilles-workspace",
  "axum",
  "base64ct",
