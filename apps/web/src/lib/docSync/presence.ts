@@ -7,6 +7,8 @@ const AWARENESS_INTERVAL_MS = 100;
 export class PresenceController {
   private readonly awarenessListeners = new Set<(peer: PeerAwareness) => void>();
   private readonly commentsListeners = new Set<(threadId: string | null) => void>();
+  /** The last state of each connection of the present join, for a listener that comes late. */
+  private readonly peers = new Map<string, PeerAwareness>();
   private desiredState: Record<string, unknown> | null = null;
   private hasPending = false;
   private timer: unknown = null;
@@ -87,15 +89,21 @@ export class PresenceController {
   onDisconnect(): void {
     this.clearTimer();
     this.hasPending = false;
+    // The next join tells them all again, and who left meanwhile is never told of.
+    this.peers.clear();
   }
 
   emitAwareness(peer: PeerAwareness): void {
-    for (const run of [...this.awarenessListeners]) {
-      try {
-        run(peer);
-      } catch {
-        // Isolate subscriber errors.
-      }
+    if (peer.state === null) this.peers.delete(peer.connId);
+    else this.peers.set(peer.connId, peer);
+    for (const run of [...this.awarenessListeners]) this.tell(run, peer);
+  }
+
+  private tell(run: (peer: PeerAwareness) => void, peer: PeerAwareness): void {
+    try {
+      run(peer);
+    } catch {
+      // Isolate subscriber errors.
     }
   }
 
@@ -111,6 +119,7 @@ export class PresenceController {
 
   onAwareness(run: (peer: PeerAwareness) => void): () => void {
     this.awarenessListeners.add(run);
+    for (const peer of this.peers.values()) this.tell(run, peer);
     return () => {
       this.awarenessListeners.delete(run);
     };
@@ -135,5 +144,6 @@ export class PresenceController {
     this.hasPending = false;
     this.awarenessListeners.clear();
     this.commentsListeners.clear();
+    this.peers.clear();
   }
 }

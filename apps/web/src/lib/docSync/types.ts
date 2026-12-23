@@ -176,6 +176,7 @@ export interface DocSession {
   restoreSettled(outcome: RestoreOutcome): void;
   /** Sends the caret and flags of this person, at most every 100 ms. Null clears. */
   setAwareness(state: Record<string, unknown> | null): void;
+  /** A new listener is told at once what each connection said last. */
   onAwareness(run: (peer: PeerAwareness) => void): () => void;
   /** A comment changed, or the socket joined again and a hint may be missed (`null`). */
   onComments(run: (threadId: string | null) => void): () => void;
