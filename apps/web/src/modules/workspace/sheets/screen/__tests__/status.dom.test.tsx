@@ -60,7 +60,7 @@ describe('the status line', () => {
     const view = await mount(given);
     await waitFor(() => expect(said(view)).toContain('Could not be calculated'));
     given.calc.broken = false;
-    fireEvent.click(within(status(view)).getByRole('button', { name: 'Try again' }));
+    fireEvent.click(within(status(view)).getByRole('button', { name: 'Try formulas again' }));
     await view.settle(180);
     expect(said(view)).not.toContain('Could not be calculated');
   });
@@ -70,8 +70,27 @@ describe('the status line', () => {
     const view = await mount(room(undefined, text));
     await act(() => void text.setStatus('failed'));
     expect(said(view)).toContain('Formulas cannot be edited now');
-    fireEvent.click(within(status(view)).getByRole('button', { name: 'Try again' }));
+    fireEvent.click(within(status(view)).getByRole('button', { name: 'Try formulas again' }));
     expect(text.retries).toBe(1);
+  });
+
+  test('offers no other try for text functions that cannot come', async () => {
+    const text = Object.assign(new StandInText(), { canRetry: () => false });
+    const view = await mount(room(undefined, text));
+    await act(() => void text.setStatus('failed'));
+    expect(said(view)).toContain('Formulas cannot be edited now');
+    expect(within(status(view)).queryByRole('button') === null).toBe(true);
+  });
+
+  test('still offers it when the calculation can be tried again', async () => {
+    const given = room(undefined, Object.assign(new StandInText('failed'), { canRetry: () => false }));
+    given.calc.broken = true;
+    const view = await mount(given);
+    await waitFor(() => expect(said(view)).toContain('Formulas are not calculated'));
+    given.calc.broken = false;
+    fireEvent.click(within(status(view)).getByRole('button', { name: 'Try formulas again' }));
+    await view.settle(180);
+    expect(said(view)).not.toContain('Formulas are not calculated');
   });
 
   test('shows the progress of a split change, which is not started twice', async () => {
