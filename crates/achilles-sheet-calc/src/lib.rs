@@ -8,6 +8,8 @@ mod lex;
 mod model;
 mod read;
 mod stable;
+#[cfg(test)]
+mod tests;
 mod values;
 
 pub use a1::to_a1;
