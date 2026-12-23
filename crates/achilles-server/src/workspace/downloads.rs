@@ -80,7 +80,7 @@ pub(crate) struct ShareLinkDownloadRequest {
 }
 
 /// The `variant` of a download: `file` by default, or `thumbnail`.
-fn parse_variant(raw: Option<&str>) -> Result<DownloadVariant, WorkspaceError> {
+pub(super) fn parse_variant(raw: Option<&str>) -> Result<DownloadVariant, WorkspaceError> {
     match raw {
         None | Some("file") => Ok(DownloadVariant::File),
         Some("thumbnail") => Ok(DownloadVariant::Thumbnail),
@@ -93,7 +93,7 @@ fn parse_variant(raw: Option<&str>) -> Result<DownloadVariant, WorkspaceError> {
 
 /// The `disposition` of a download: `attachment` by default, or `inline` (clamped by the
 /// blob service to the inline-safe types).
-fn parse_disposition(raw: Option<&str>) -> Result<ContentDisposition, WorkspaceError> {
+pub(super) fn parse_disposition(raw: Option<&str>) -> Result<ContentDisposition, WorkspaceError> {
     match raw {
         None | Some("attachment") => Ok(ContentDisposition::Attachment),
         Some("inline") => Ok(ContentDisposition::Inline),
