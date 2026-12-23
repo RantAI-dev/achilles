@@ -23,6 +23,10 @@ mod guards;
 mod mime_guard;
 #[path = "postgres/multipart.rs"]
 mod multipart;
+#[path = "postgres/orphan_keys.rs"]
+mod orphan_keys;
+#[path = "postgres/pending_cleanup.rs"]
+mod pending_cleanup;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 #[path = "support/r2_mock.rs"]

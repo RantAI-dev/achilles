@@ -1,6 +1,7 @@
 // What the server sends is checked here before it is used: whether a frame belongs on its socket,
 // and whether Yjs can read its bytes.
 import * as Y from 'yjs';
+import { announceBytes } from './receivedBytes';
 import { SERVER_ORIGIN, type DocState, type ServerFrame } from './types';
 
 /** A state read over HTTP, with the document it makes. */
@@ -39,7 +40,12 @@ export const canRead = (update: Uint8Array): boolean => applyServerBytes(new Y.D
 export function applyServerBytes(doc: Y.Doc, updates: readonly (Uint8Array | null)[]): boolean {
   try {
     doc.transact(() => {
-      for (const update of updates) if (update) Y.applyUpdate(doc, update, SERVER_ORIGIN);
+      for (const update of updates) {
+        if (!update) continue;
+        Y.applyUpdate(doc, update, SERVER_ORIGIN);
+        // Only what could be read is handed on; the transaction's end still comes after this.
+        announceBytes(doc, update);
+      }
     }, SERVER_ORIGIN);
     return true;
   } catch {

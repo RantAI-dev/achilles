@@ -1,6 +1,3 @@
-// Not run yet: scripts/check.sh must list crates/achilles-doc-codec/doc-schema.v1.json in web_paths
-// before a web test may read that file. Add the line, then drop `.pending` and these three lines.
-//
 // The editor's schema and attribute rules are written by hand; the schema file is what the server
 // checks. This reads the file, so a change of it turns these tests red.
 import { getSchema } from '@tiptap/core';
@@ -8,6 +5,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ATTRIBUTE_RULES, BLOB_PREFIX, URL_RULES } from '../attributeRules';
+import { LIMITS } from '../docLimits';
 import { docExtensions } from '../extensions';
 
 interface FileAttr {
@@ -20,6 +18,7 @@ const file = JSON.parse(
 ) as {
   tiptap: { parityFields: { node: string[]; mark: string[] } };
   markOrder: string[];
+  limits: Record<string, number>;
   urls: Record<string, unknown>;
   blobRef: { prefix: string; uuidFormat: string };
   nodes: Record<string, { attrs: Record<string, FileAttr> } & Record<string, unknown>>;
@@ -110,4 +109,9 @@ describe('the attribute rules equal the schema file', () => {
     expect(BLOB_PREFIX).toBe(file.blobRef.prefix);
     expect(file.blobRef.uuidFormat).toBe('lowercase-hyphenated');
   });
+});
+
+test('holds the limits of the file for editing, which are its `...Local` ones where it has two', () => {
+  const local = Object.fromEntries(Object.keys(LIMITS).map((key) => [key, file.limits[`${key}Local`] ?? file.limits[key]]));
+  expect(LIMITS).toEqual(local as never);
 });

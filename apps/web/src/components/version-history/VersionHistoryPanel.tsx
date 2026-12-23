@@ -1,11 +1,8 @@
 import React from 'react';
 import type { DocumentVersion, RestoredDocumentVersion } from '../../api/clients/docVersions';
-import { cn } from '../../lib/cn';
-import { useMediaQuery } from '../../lib/useMediaQuery';
-import { SheetDialog, SheetDialogContent } from '../ui/sheet-dialog';
+import type { RestoreOutcome } from '../../lib/docSync/types';
 import { VersionHistoryBody } from './VersionHistoryBody';
-
-const WIDE_QUERY = '(min-width: 1024px)';
+import { VersionHistoryFrame } from './VersionHistoryFrame';
 
 export interface VersionHistoryPanelProps {
   assetId: string;
@@ -16,6 +13,9 @@ export interface VersionHistoryPanelProps {
   renderPreview: (state: Uint8Array, version: DocumentVersion) => React.ReactNode;
   /** After this person's restore. The editor loads the new state. */
   onRestored?: (restored: RestoredDocumentVersion) => void;
+  /** A restore request left. It is told how it ended even when this panel is closed by then. */
+  onRestoreStarted?: () => void;
+  onRestoreSettled?: (outcome: RestoreOutcome) => void;
   /** The server said this person is no editor. The panel says so and waits to be closed. */
   onAccessRefused?: () => void;
   /** Where focus goes on close, when the control that opened the panel is not what had focus. */
@@ -33,22 +33,14 @@ export const VersionHistoryPanel: React.FC<VersionHistoryPanelProps> = ({
   onOpenChange,
   renderPreview,
   onRestored,
+  onRestoreStarted,
+  onRestoreSettled,
   onAccessRefused,
   finalFocus,
 }) => {
-  const wide = useMediaQuery(WIDE_QUERY);
   return (
-    <SheetDialog open={open} onOpenChange={onOpenChange}>
-      <SheetDialogContent
-        title="Version history"
-        description={title}
-        closeLabel="Done"
-        finalFocus={finalFocus && (() => (finalFocus.current?.isConnected ? finalFocus.current : true))}
-        className={cn(
-          'flex h-[min(46rem,calc(100dvh-3rem))] flex-col overflow-hidden',
-          wide ? 'max-w-5xl' : 'max-w-2xl',
-        )}
-      >
+    <VersionHistoryFrame subject={title} open={open} onOpenChange={onOpenChange} finalFocus={finalFocus}>
+      {(wide) => (
         <VersionHistoryBody
           key={assetId}
           assetId={assetId}
@@ -57,9 +49,11 @@ export const VersionHistoryPanel: React.FC<VersionHistoryPanelProps> = ({
           onClose={() => onOpenChange(false)}
           renderPreview={renderPreview}
           onRestored={onRestored}
+          onRestoreStarted={onRestoreStarted}
+          onRestoreSettled={onRestoreSettled}
           onAccessRefused={onAccessRefused}
         />
-      </SheetDialogContent>
-    </SheetDialog>
+      )}
+    </VersionHistoryFrame>
   );
 };
