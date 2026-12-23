@@ -1,6 +1,7 @@
 //! User groups that span departments, under `/v1/user-groups*` (W2-7).
 
 use achilles_contacts::PageRequest;
+use achilles_contacts::appearance::AppearancePatch;
 use achilles_contacts::teams::parse_path_uuid;
 use achilles_contacts::user_groups::{CreateUserGroup, UpdateUserGroup, UserGroup};
 use achilles_core::error::ApiError;
@@ -71,18 +72,28 @@ pub(crate) struct UserGroupResponse {
     pub description: String,
     /// Members whose membership is not deactivated (invited members included).
     pub member_count: i64,
+    /// An icon name or one emoji; absent while nobody picked one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// `blue`, `purple`, `teal`, `green`, `yellow`, `orange`, `red`, `pink` or `gray`; absent while
+    /// nobody picked one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
 
 impl From<UserGroup> for UserGroupResponse {
     fn from(group: UserGroup) -> Self {
+        let (icon, color) = group.appearance.into_parts();
         Self {
             id: group.id.to_string(),
             handle: group.handle,
             name: group.name,
             description: group.description,
             member_count: group.member_count,
+            icon,
+            color,
             created_at: group.created_at,
             updated_at: group.updated_at,
         }
@@ -105,10 +116,13 @@ pub(crate) struct CreateUserGroupRequest {
     pub name: String,
     pub description: Option<String>,
     pub member_ids: Option<Vec<String>>,
+    /// An icon name or one emoji.
+    pub icon: Option<String>,
+    pub color: Option<String>,
 }
 
-/// Request body to update a user group. An absent key leaves the field unchanged; `null` on any
-/// field is a `400`.
+/// Request body to update a user group. An absent key leaves the field unchanged; `null` clears
+/// `icon` and `color` and is a `400` on the others.
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PatchUserGroupRequest {
@@ -121,6 +135,14 @@ pub(crate) struct PatchUserGroupRequest {
     #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = String, required = false)]
     pub description: Option<Option<String>>,
+    /// An icon name or one emoji; `null` goes back to the automatic icon.
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
+    #[schema(value_type = Option<String>, required = false)]
+    pub icon: Option<Option<String>>,
+    /// `null` goes back to the automatic color.
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
+    #[schema(value_type = Option<String>, required = false)]
+    pub color: Option<Option<String>>,
 }
 
 /// Request body to add a member to a user group.
@@ -190,6 +212,7 @@ pub(crate) async fn create_user_group(
     OrgCaller(caller): OrgCaller,
     Json(request): Json<CreateUserGroupRequest>,
 ) -> Response {
+    let appearance = AppearancePatch::picked(request.icon, request.color);
     let input = CreateUserGroup {
         handle: request.handle,
         name: request.name,
@@ -197,7 +220,10 @@ pub(crate) async fn create_user_group(
         member_ids: request.member_ids.unwrap_or_default(),
     };
     let service = state.user_group_service();
-    match service.create(&caller, input).await {
+    match service
+        .create_with_appearance(&caller, input, &appearance)
+        .await
+    {
         Ok(group) => (StatusCode::CREATED, Json(UserGroupResponse::from(group))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
@@ -261,6 +287,10 @@ pub(crate) async fn update_user_group(
         handle: request.handle,
         name: request.name,
         description: request.description,
+        appearance: AppearancePatch {
+            icon: request.icon,
+            color: request.color,
+        },
     };
     let service = state.user_group_service();
     match service.update(&caller, group_id, input).await {

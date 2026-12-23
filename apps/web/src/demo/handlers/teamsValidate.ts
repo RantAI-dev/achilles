@@ -7,12 +7,13 @@ import {
   parseUuid,
   trimWhitespace,
 } from '../http';
+import { APPEARANCE_KEYS, appearanceErrors, appearanceShapeErrors, patchedAppearance } from '../appearance';
 import { computeMembershipStatus, type DemoStore } from '../store';
 
 export const HANDLE_RE = /^[a-z0-9][a-z0-9_-]{0,49}$/;
 const MAX_NAME_LEN = 120;
 const MAX_DESCRIPTION_LEN = 500;
-const CREATE_TEAM_KEYS = new Set(['handle', 'name', 'description', 'leadId', 'memberIds', 'autoSpace']);
+const CREATE_TEAM_KEYS = new Set(['handle', 'name', 'description', 'leadId', 'memberIds', 'autoSpace', ...APPEARANCE_KEYS]);
 const PATCH_TEAM_KEYS = new Set([
   'handle',
   'name',
@@ -20,6 +21,7 @@ const PATCH_TEAM_KEYS = new Set([
   'leadId',
   'autoSpace',
   'defaultSpaceId',
+  ...APPEARANCE_KEYS,
 ]);
 
 /** The one message every refused default Space gives, as on the server. */
@@ -53,7 +55,7 @@ export function validateTeamDescription(raw: string): { ok: true; value: string 
 }
 
 export function validateCreateTeamShape(obj: Record<string, unknown>): FieldError[] {
-  const errors = collectUnknownFields(obj, CREATE_TEAM_KEYS);
+  const errors = [...collectUnknownFields(obj, CREATE_TEAM_KEYS), ...appearanceShapeErrors(obj)];
   for (const key of ['handle', 'name', 'leadId'] as const) {
     if (!(key in obj)) {
       errors.push(fieldError(`/${key}`, 'required', `${key} is required.`));
@@ -85,6 +87,8 @@ export interface CreateTeamInput {
   leadId: string;
   memberIds: string[];
   autoSpace: boolean;
+  icon: string | null;
+  color: string | null;
 }
 
 /**
@@ -118,6 +122,7 @@ export function validateCreateTeamPure(
   if (!nameRes.ok) errors.push(nameRes.error);
   const descRes = validateTeamDescription(rawDesc);
   if (!descRes.ok) errors.push(descRes.error);
+  errors.push(...appearanceErrors(obj));
 
   const leadId = parseUuid(rawLeadId);
   if (!leadId) errors.push(fieldError('/leadId', 'invalid', LEAD_MESSAGE));
@@ -140,6 +145,7 @@ export function validateCreateTeamPure(
       leadId: leadId!,
       memberIds: memberIds as string[],
       autoSpace,
+      ...patchedAppearance(obj),
     },
   };
 }
@@ -168,7 +174,7 @@ export function createTeamEligibilityErrors(
  * fields and wrong types. Explicit nulls deserialize fine and fail later in the domain.
  */
 export function validatePatchTeamShape(obj: Record<string, unknown>): FieldError[] {
-  const errors = collectUnknownFields(obj, PATCH_TEAM_KEYS);
+  const errors = [...collectUnknownFields(obj, PATCH_TEAM_KEYS), ...appearanceShapeErrors(obj)];
   for (const key of ['handle', 'name', 'description', 'leadId'] as const) {
     if (key in obj && obj[key] !== null && typeof obj[key] !== 'string') {
       errors.push(fieldError(`/${key}`, 'invalid_type', `${key} must be a string.`));
@@ -273,6 +279,7 @@ export function validatePatchTeamFields(
       } else defaultSpaceId = parsed;
     }
   }
+  errors.push(...appearanceErrors(obj));
 
   if (errors.length > 0) {
     return { ok: false, errors };

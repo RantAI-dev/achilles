@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema.gen';
+import { appearanceErrors, appearanceFields, changedAppearance, patchedAppearance } from '../appearance';
 import type { DepartmentRecord } from '../directoryStore';
 import {
   errorResponse,
@@ -51,6 +52,7 @@ function toDepartmentResponse(store: DemoStore, dept: DepartmentRecord): Departm
     parentId: dept.parentId,
     headId: resolveHeadId(store, dept.orgId, dept.headId),
     memberCount: store.directory.countDepartmentEligibleMembers(store, dept.orgId, dept.id),
+    ...appearanceFields(dept),
     createdAt: dept.createdAt,
     updatedAt: dept.updatedAt,
   };
@@ -113,7 +115,7 @@ export async function handleCreateDepartment(ctx: RequestContext): Promise<Respo
   const denied = requireOrgAdmin(auth.caller, ctx.requestId);
   if (denied) return denied;
 
-  const errors: FieldError[] = [];
+  const errors: FieldError[] = appearanceErrors(obj);
   const nameRes = validateTeamName(obj.name as string);
   if (!nameRes.ok) errors.push(nameRes.error);
 
@@ -170,6 +172,7 @@ export async function handleCreateDepartment(ctx: RequestContext): Promise<Respo
     name: finalName,
     parentId,
     headId,
+    ...patchedAppearance(obj),
     createdAt: now,
     updatedAt: now,
   };
@@ -207,7 +210,7 @@ export async function handleUpdateDepartment(ctx: RequestContext): Promise<Respo
     return errorResponse('not_found', ctx.requestId);
   }
 
-  const errors: FieldError[] = [];
+  const errors: FieldError[] = appearanceErrors(obj);
   let nextName: string | undefined;
   if ('name' in obj) {
     if (obj.name === null) {
@@ -270,8 +273,13 @@ export async function handleUpdateDepartment(ctx: RequestContext): Promise<Respo
   const finalParentId = nextParentId !== undefined ? nextParentId : dept.parentId;
   const finalHeadId = nextHeadId !== undefined ? nextHeadId : dept.headId;
 
+  const appearance = patchedAppearance(obj, dept);
+
   const changed =
-    finalName !== dept.name || finalParentId !== dept.parentId || finalHeadId !== dept.headId;
+    finalName !== dept.name ||
+    finalParentId !== dept.parentId ||
+    finalHeadId !== dept.headId ||
+    changedAppearance(dept, appearance).length > 0;
   if (!changed) {
     return jsonResponse(toDepartmentResponse(ctx.store, dept), 200, ctx.requestId);
   }
@@ -285,6 +293,7 @@ export async function handleUpdateDepartment(ctx: RequestContext): Promise<Respo
   dept.name = finalName;
   dept.parentId = finalParentId;
   dept.headId = finalHeadId;
+  Object.assign(dept, appearance);
   dept.updatedAt = ctx.store.nowIso();
   ctx.store.audit(auth.caller.orgId, 'department.updated', 'department', dept.id);
 

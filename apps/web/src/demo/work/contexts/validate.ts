@@ -386,7 +386,7 @@ export function validateCreateWorkTeamRequest(
 ): Res<SchemaOf<'CreateWorkTeamRequest'>> {
   const errors: FieldError[] = [];
   unknownFields(obj, new Set(['team', 'settings', 'context', 'assignment']), errors);
-  const team = writeNested(obj, 'team', '', errors, new Set(['name', 'handle', 'description', 'leadId', 'memberIds', 'autoSpace']));
+  const team = writeNested(obj, 'team', '', errors, new Set(['name', 'handle', 'description', 'leadId', 'memberIds', 'autoSpace', 'icon', 'color']));
   let teamOut: SchemaOf<'WorkTeamSpec'> | null = null;
   if (team) {
     const name = readString(team, 'name', '/team/name', errors);
@@ -395,6 +395,8 @@ export function validateCreateWorkTeamRequest(
     const leadId = readString(team, 'leadId', '/team/leadId', errors);
     const memberIds = readStringArray(team, 'memberIds', '/team/memberIds', errors);
     const autoSpace = readBoolean(team, 'autoSpace', '/team/autoSpace', errors);
+    const icon = readString(team, 'icon', '/team/icon', errors, { optional: true, nullable: true });
+    const color = readString(team, 'color', '/team/color', errors, { optional: true, nullable: true });
     if (
       typeof name === 'string' &&
       typeof handle === 'string' &&
@@ -409,6 +411,8 @@ export function validateCreateWorkTeamRequest(
         leadId,
         memberIds,
         autoSpace,
+        icon,
+        color,
       };
     }
   }

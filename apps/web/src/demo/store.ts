@@ -19,6 +19,7 @@ import { runScheduledJobs } from './scheduledJobs';
 import { seedTeams } from './teamSeed';
 import { WorkspaceStore } from './workspaceStore';
 import { WorkspaceFilesStore } from './workspaceFiles';
+import type { Appearance } from '../lib/appearance';
 import { randomUuid } from '../lib/randomUuid';
 
 export type OrgRole = components['schemas']['OrgRole'];
@@ -79,7 +80,7 @@ export interface AuthTokenRecord {
   expiresAt: number;
 }
 
-export interface TeamRecord {
+export interface TeamRecord extends Appearance {
   id: string;
   orgId: string;
   handle: string;

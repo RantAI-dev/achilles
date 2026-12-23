@@ -5,9 +5,12 @@ import type { DepartmentResponse, PatchDepartmentRequest } from '../../api/clien
 import { formatMutationError, isApiError } from '../../api/errors';
 import { useCreateDepartment, useUpdateDepartment } from '../../api/queries/useDepartments';
 import { mapFieldErrors } from '../../auth/authErrors';
+import { AppearancePicker } from '../../components/appearance/AppearancePicker';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '../../components/ui/dialog';
 import { Select, type SelectOption } from '../../components/ui/select';
+import { type Appearance, appearanceChanges } from '../../lib/appearance';
+import { DEPARTMENT_VISUAL } from '../contacts/scopeVisuals';
 import { DIALOG_CLASS, FIELD_ERROR_CLASS, INPUT_CLASS, LABEL_CLASS } from './adminFormStyles';
 import { parentChoices } from './departmentTree';
 
@@ -39,6 +42,7 @@ export const DepartmentFormDialog: React.FC<DepartmentFormDialogProps> = ({
   const [name, setName] = useState(editing?.name ?? '');
   const [parentId, setParentId] = useState(editing ? (editing.parentId ?? '') : (initialParentId ?? ''));
   const [headId, setHeadId] = useState(editing?.headId ?? '');
+  const [look, setLook] = useState<Required<Appearance>>({ icon: editing?.icon ?? null, color: editing?.color ?? null });
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<DepartmentField, string>>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const busy = createMutation.isPending || updateMutation.isPending;
@@ -88,12 +92,13 @@ export const DepartmentFormDialog: React.FC<DepartmentFormDialogProps> = ({
         if (trimmed !== editing.name) body.name = trimmed;
         if (nextParent !== (editing.parentId ?? null)) body.parentId = nextParent;
         if (nextHead !== (editing.headId ?? null)) body.headId = nextHead;
+        Object.assign(body, appearanceChanges(look, editing));
         if (Object.keys(body).length > 0) {
           await updateMutation.mutateAsync({ id: editing.id, body });
         }
         toast.success('Department updated');
       } else {
-        await createMutation.mutateAsync({ name: trimmed, parentId: nextParent, headId: nextHead });
+        await createMutation.mutateAsync({ name: trimmed, parentId: nextParent, headId: nextHead, ...appearanceChanges(look) });
         toast.success('Department created');
       }
       onOpenChange(false);
@@ -123,17 +128,20 @@ export const DepartmentFormDialog: React.FC<DepartmentFormDialogProps> = ({
               <label htmlFor="department-name" className={LABEL_CLASS}>
                 Name
               </label>
-              <input
-                id="department-name"
-                type="text"
-                autoFocus
-                value={name}
-                maxLength={200}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g., Engineering, Frontend"
-                aria-invalid={Boolean(fieldErrors['/name'])}
-                className={INPUT_CLASS}
-              />
+              <div className="flex items-center gap-2">
+                <AppearancePicker label="Department icon" auto={DEPARTMENT_VISUAL} value={look} onChange={setLook} tileClassName="h-9 w-9" />
+                <input
+                  id="department-name"
+                  type="text"
+                  autoFocus
+                  value={name}
+                  maxLength={200}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g., Engineering, Frontend"
+                  aria-invalid={Boolean(fieldErrors['/name'])}
+                  className={INPUT_CLASS}
+                />
+              </div>
               {fieldErrors['/name'] && <p role="alert" className={FIELD_ERROR_CLASS}>{fieldErrors['/name']}</p>}
             </div>
 

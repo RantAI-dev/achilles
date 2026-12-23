@@ -11,6 +11,7 @@ use sqlx::{PgConnection, PgPool};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+use crate::appearance::{Appearance, AppearancePatch};
 use crate::caller::Caller;
 use crate::directory::{DirectoryEntry, DirectoryRow, entry_from_row, fetch_eligible_entry};
 use crate::error::ContactsError;
@@ -35,6 +36,7 @@ macro_rules! select_group_columns {
                    AND om.deactivated_at IS NULL \
                    AND u.status IN ('active', 'invited') \
                    AND om.role <> 'guest') AS member_count, \
+                g.icon, g.color, \
                 to_char(g.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(g.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
          FROM user_groups g "
@@ -49,6 +51,7 @@ pub struct UserGroup {
     pub name: String,
     pub description: String,
     pub member_count: i64,
+    pub appearance: Appearance,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -62,13 +65,14 @@ pub struct CreateUserGroup {
     pub member_ids: Vec<String>,
 }
 
-/// Input to update a user group. Explicit `null` (`Some(None)`) on any field is rejected with
-/// `400`.
+/// Input to update a user group. Explicit `null` (`Some(None)`) on the handle, name or description
+/// is rejected with `400`; on the icon or colour it goes back to automatic.
 #[derive(Clone, Debug, Default)]
 pub struct UpdateUserGroup {
     pub handle: Option<Option<String>>,
     pub name: Option<Option<String>>,
     pub description: Option<Option<String>>,
+    pub appearance: AppearancePatch,
 }
 
 /// The members of one mentioned group that a chat send needs (W2-12).
@@ -88,11 +92,24 @@ pub struct UserGroupService {
     outbox_wake: Option<Arc<Notify>>,
 }
 
-type UserGroupRow = (Uuid, String, String, String, i64, String, String);
+/// The locked group row: handle, name, description, icon, colour.
+type ExistingGroup = (String, String, String, Option<String>, Option<String>);
+
+type UserGroupRow = (
+    Uuid,
+    String,
+    String,
+    String,
+    i64,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+);
 
 impl From<UserGroupRow> for UserGroup {
     fn from(
-        (id, handle, name, description, member_count, created_at, updated_at): UserGroupRow,
+        (id, handle, name, description, member_count, icon, color, created_at, updated_at): UserGroupRow,
     ) -> Self {
         Self {
             id,
@@ -100,6 +117,7 @@ impl From<UserGroupRow> for UserGroup {
             name,
             description,
             member_count,
+            appearance: Appearance::stored(icon, color),
             created_at,
             updated_at,
         }
@@ -172,6 +190,17 @@ impl UserGroupService {
         self.create_with_id(caller, Uuid::now_v7(), input).await
     }
 
+    /// [`Self::create`] with the icon and colour picked in the create form.
+    pub async fn create_with_appearance(
+        &self,
+        caller: &Caller,
+        input: CreateUserGroup,
+        appearance: &AppearancePatch,
+    ) -> Result<UserGroup, ContactsError> {
+        self.create_inner(caller, Uuid::now_v7(), input, appearance)
+            .await
+    }
+
     /// Creates a user group with a caller-supplied `group_id`.
     ///
     /// `seed-dev` only; HTTP handlers never call this.
@@ -180,6 +209,17 @@ impl UserGroupService {
         caller: &Caller,
         group_id: Uuid,
         input: CreateUserGroup,
+    ) -> Result<UserGroup, ContactsError> {
+        self.create_inner(caller, group_id, input, &AppearancePatch::default())
+            .await
+    }
+
+    async fn create_inner(
+        &self,
+        caller: &Caller,
+        group_id: Uuid,
+        input: CreateUserGroup,
+        appearance: &AppearancePatch,
     ) -> Result<UserGroup, ContactsError> {
         caller.require_not_guest()?;
         caller.require_org_admin()?;
@@ -200,6 +240,9 @@ impl UserGroupService {
                 String::new()
             }
         };
+
+        appearance.validate(&mut errors);
+        let appearance = Appearance::default().patched(appearance);
 
         let mut member_ids = Vec::with_capacity(input.member_ids.len());
         for (index, raw) in input.member_ids.iter().enumerate() {
@@ -240,14 +283,16 @@ impl UserGroupService {
         }
 
         sqlx::query(
-            "INSERT INTO user_groups (id, org_id, handle, name, description) \
-             VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO user_groups (id, org_id, handle, name, description, icon, color) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(group_id)
         .bind(caller.org_id)
         .bind(&input.handle)
         .bind(&name)
         .bind(&description)
+        .bind(appearance.icon())
+        .bind(appearance.color())
         .execute(&mut *tx)
         .await
         .map_err(map_group_db_error)?;
@@ -305,6 +350,7 @@ impl UserGroupService {
         let parsed_handle = validate_patch_handle(input.handle, &mut errors);
         let parsed_name = validate_patch_name(input.name, &mut errors);
         let parsed_description = validate_patch_description(input.description, &mut errors);
+        input.appearance.validate(&mut errors);
         if !errors.is_empty() {
             return Err(ContactsError::Invalid(errors));
         }
@@ -312,8 +358,8 @@ impl UserGroupService {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
 
-        let existing = sqlx::query_as::<_, (String, String, String)>(
-            "SELECT handle, name, description \
+        let existing = sqlx::query_as::<_, ExistingGroup>(
+            "SELECT handle, name, description, icon, color \
              FROM user_groups WHERE id = $1 AND org_id = $2 FOR UPDATE",
         )
         .bind(group_id)
@@ -322,7 +368,9 @@ impl UserGroupService {
         .await?
         .ok_or(ContactsError::NotFound)?;
 
-        let (old_handle, old_name, old_description) = existing;
+        let (old_handle, old_name, old_description, old_icon, old_color) = existing;
+        let old_appearance = Appearance::stored(old_icon, old_color);
+        let new_appearance = old_appearance.patched(&input.appearance);
         let new_handle = parsed_handle.unwrap_or_else(|| old_handle.clone());
         let new_name = parsed_name.unwrap_or_else(|| old_name.clone());
         let new_description = parsed_description.unwrap_or_else(|| old_description.clone());
@@ -337,16 +385,20 @@ impl UserGroupService {
         if new_description != old_description {
             changed_fields.push("description");
         }
+        changed_fields.extend(old_appearance.changed_fields(&new_appearance));
 
         if !changed_fields.is_empty() {
             sqlx::query(
                 "UPDATE user_groups \
-                 SET handle = $1, name = $2, description = $3, updated_at = now() \
-                 WHERE id = $4 AND org_id = $5",
+                 SET handle = $1, name = $2, description = $3, icon = $4, color = $5, \
+                     updated_at = now() \
+                 WHERE id = $6 AND org_id = $7",
             )
             .bind(&new_handle)
             .bind(&new_name)
             .bind(&new_description)
+            .bind(new_appearance.icon())
+            .bind(new_appearance.color())
             .bind(group_id)
             .bind(caller.org_id)
             .execute(&mut *tx)
