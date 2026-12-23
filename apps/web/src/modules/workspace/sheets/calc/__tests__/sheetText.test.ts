@@ -180,4 +180,33 @@ describe('loading', () => {
     // The first one's instance is gone with it: it makes its own again.
     expect(text.toA1('=`r1,c1`', 's1')).toBe('=A1');
   });
+
+  test('tells its listeners, after the call, that a trapped instance cannot be dropped', async () => {
+    let opened = 0;
+    const output: TextOutput = {
+      open: () => {
+        opened += 1;
+        const trap = () => {
+          throw new WebAssembly.RuntimeError('unreachable');
+        };
+        return { setStructure: () => {}, shownNames: trap, toStable: trap, toA1: trap, retarget: trap };
+      },
+      discard: () => {
+        throw new Error('no new instance');
+      },
+    };
+    const fresh = await ready(createSheetText(() => Promise.resolve(output)));
+    const seen: string[] = [];
+    fresh.subscribe(() => seen.push(fresh.getSnapshot()));
+    expect(fresh.toA1('=`r1,c1`', 's1')).toBe('=`r1,c1`');
+    // A render may have made the call, so nothing is told while it runs.
+    expect(seen).toEqual([]);
+    expect(fresh.getSnapshot()).toBe('failed');
+    await Promise.resolve();
+    expect(seen).toEqual(['failed']);
+    // The dead instance is not asked again, so a redraw does not tell the listeners again.
+    expect(fresh.toA1('=`r1,c1`', 's1')).toBe('=`r1,c1`');
+    await Promise.resolve();
+    expect([opened, seen.length]).toEqual([1, 1]);
+  });
 });
