@@ -8,6 +8,7 @@ import { CellMenu } from './CellMenu';
 import type { Controller } from './controller';
 import { fitSize } from './fitSize';
 import { ResizeDialog } from './ResizeDialog';
+import { gridPeers } from './sheetPresence';
 import type { SheetEditorProps } from './types';
 
 interface GridAreaProps {
@@ -16,8 +17,6 @@ interface GridAreaProps {
   id: string;
   labelledBy: string;
 }
-
-const nothing = () => {};
 
 export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProps) {
   const { editing, readOnly, callout } = controller;
@@ -65,9 +64,9 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
         onEditText={(value) => editing.setText(value, caretOf(value))}
         onEditCommit={editing.commitFromGrid}
         onEditCancel={editing.cancel}
-        pointing={false}
-        onPoint={nothing}
-        peers={[]}
+        pointing={editing.pointing()}
+        onPoint={editing.point}
+        peers={gridPeers(controller.peers.values(), controller.view())}
         onClear={(area) => !readOnly && clearContents(controller, area)}
         onResize={(axis, from, to, size) => !readOnly && resize(axis, from, to, size)}
         onAutoSize={(axis, from, to) => controller.fit(axis, from, to)}

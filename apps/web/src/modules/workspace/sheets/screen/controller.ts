@@ -10,6 +10,7 @@ import { Editing } from './editing';
 import { NO_LONGER_EDITABLE, REFUSAL_TEXT, REST_NOT_WRITTEN, STILL_WRITING } from './refusalText';
 import { sameSelection, toIds, toPositions, type IdSelection } from './selectionIds';
 import { SheetHistory } from './sheetHistory';
+import type { PeerPlace } from './sheetPresence';
 import { Signal } from './signal';
 import type { SheetText } from './types';
 import type { Workbook } from './workbook';
@@ -39,6 +40,8 @@ export class Controller {
   grid: SheetGridHandle | null = null;
   sheetId = '';
   tabs: SheetTab[] = [];
+  /** The other windows on the document, by connection. */
+  readonly peers = new Map<string, PeerPlace>();
   notices: Notice[] = [];
   callout: Callout | null = null;
   /** A large action that is still being written. */
@@ -126,6 +129,12 @@ export class Controller {
     if (this.editing.holdsSelection()) return;
     this.place(selection);
   };
+
+  /** A click on a tab. A formula that is being pointed at stays open across it. */
+  choose(sheetId: string): void {
+    if (!this.editing.keepsAcrossSheets()) this.editing.commitAndMove('stay');
+    this.open(sheetId);
+  }
 
   open(sheetId: string): void {
     if (sheetId === this.sheetId) return;
