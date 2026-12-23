@@ -1,4 +1,4 @@
-//! Office imports (docs/ARCHITECTURE.md §4.6): the worker
+//! Office imports (docs/ARCHITECTURE.md §4.6): the routes under `/v1/office/imports`, the worker
 //! loop that runs the queued jobs, and the one handler that turns a file into an asset.
 //!
 //! The job rows, their leases and their settlement live in `achilles-office`. A format plugs in
@@ -7,6 +7,7 @@
 pub(crate) mod boot;
 mod child;
 mod handler;
+mod routes;
 mod worker;
 
 use std::collections::HashMap;
@@ -26,6 +27,7 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 pub use child::ImportChild;
+pub(crate) use routes::{openapi, router};
 pub use worker::run_import_loop;
 
 /// The capability announced when at least one format can be imported.

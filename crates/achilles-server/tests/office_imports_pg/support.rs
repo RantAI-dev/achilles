@@ -1,0 +1,684 @@
+//! The in-process router with the booted server's Workspace hooks, an import service with a stub
+//! importer and a child the test drives, and an in-memory object store.
+
+use std::collections::{HashMap, VecDeque};
+use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly, NewInvite, OrgRole};
+use achilles_blobs::{
+    BlobQuotaGuard, BlobService, BoxFuture, ObjectStore, StoreError, VerifiedObject,
+};
+use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
+use achilles_core::asset_kind::AssetKind;
+use achilles_core::config::{AppEnv, WebConfig};
+use achilles_core::s3_config::S3Config;
+use achilles_crdt::CrdtStore;
+use achilles_notify::{
+    NotificationEvent, NotificationPublisher, NotificationRegistry, NotificationSource,
+};
+use achilles_office::{
+    ChildLimits, Dropped, ImportPayload, OfficeError, OfficeFormat, OfficeImporter,
+    OfficeImporters, OfficePermit, OfficeSemaphore,
+};
+use achilles_perm::PgPermissionService;
+use achilles_realtime::bus::BroadcastBus;
+use achilles_realtime::clock::SystemClock;
+use achilles_realtime::gateway::{
+    Gateway, GatewaySettings, PresenceVisibility, SessionCheck, SessionCheckError, VisibilityError,
+};
+use achilles_realtime::ticket::{TicketSettings, TicketStore};
+use achilles_server::office::{ImportChild, OfficeImports, OfficeImportsParts};
+use achilles_server::storage_boot::{quota_contributors, workspace_hooks};
+use achilles_server::{
+    AppState, AuthState, CAPABILITIES, ChatState, NotificationsState, OrgState, ProbeError,
+    ReadinessProbe, WsState, build_app_for_env,
+};
+use achilles_workspace::WorkspaceService;
+use achilles_workspace::storage::PgBlobQuotaGuard;
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{PgConnection, PgPool};
+use tokio::sync::{Notify, Semaphore};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use super::pg;
+
+const WEB_ORIGIN: &str = "http://web.allowed.test";
+const PASSWORD: &str = "strong-password-1234";
+pub const LIMIT: u64 = 1_000_000;
+pub const XLSX: &[u8] = b"PK\x03\x04 the office budget workbook";
+pub const CSV: &[u8] = b"Item,Price\nPens,12\n";
+
+struct OkProbe;
+impl ReadinessProbe for OkProbe {
+    fn check_postgres(&self) -> Pin<Box<dyn Future<Output = Result<(), ProbeError>> + Send + '_>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+struct InactiveSessions;
+impl SessionCheck for InactiveSessions {
+    fn session_by_id(
+        &self,
+        _session_id: Uuid,
+    ) -> achilles_realtime::BoxFuture<'_, Result<achilles_auth::SessionContext, SessionCheckError>>
+    {
+        Box::pin(async { Err(SessionCheckError::Inactive) })
+    }
+}
+
+struct EmptyVisibility;
+impl PresenceVisibility for EmptyVisibility {
+    fn visible<'a>(
+        &'a self,
+        _viewer: &'a achilles_auth::SessionContext,
+        _targets: &'a [Uuid],
+    ) -> achilles_realtime::BoxFuture<'a, Result<std::collections::HashSet<Uuid>, VisibilityError>>
+    {
+        Box::pin(async { Ok(std::collections::HashSet::new()) })
+    }
+}
+
+struct NoopPublisher;
+impl NotificationPublisher for NoopPublisher {
+    fn publish_to_user(&self, _org_id: Uuid, _user_id: Uuid, _event: NotificationEvent) {}
+}
+
+struct NoopSource;
+impl NotificationSource for NoopSource {
+    fn key(&self) -> &'static str {
+        "noop"
+    }
+    fn event_types(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn on_event<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _event: &'a achilles_notify::SourceEvent<'a>,
+    ) -> achilles_notify::BoxFuture<
+        'a,
+        Result<Vec<achilles_notify::SourceAction>, achilles_notify::SourceError>,
+    > {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn visible<'a>(
+        &'a self,
+        _viewer: &'a achilles_notify::Viewer,
+        targets: &'a [achilles_notify::TargetRef],
+    ) -> achilles_notify::BoxFuture<'a, Result<Vec<bool>, achilles_notify::SourceError>> {
+        Box::pin(async move { Ok(vec![false; targets.len()]) })
+    }
+}
+
+/// Object keys and their bytes.
+#[derive(Clone, Default)]
+pub struct MemStore {
+    objects: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+}
+
+impl ObjectStore for MemStore {
+    fn head<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<u64>, StoreError>> {
+        Box::pin(async move {
+            let objects = self.objects.lock().unwrap();
+            Ok(objects.get(key).map(|bytes| bytes.len() as u64))
+        })
+    }
+    fn copy<'a>(&'a self, _from: &'a str, _to: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async { Err(StoreError::Missing) })
+    }
+    fn read_verified<'a>(
+        &'a self,
+        _key: &'a str,
+        _max_bytes: u64,
+    ) -> BoxFuture<'a, Result<VerifiedObject, StoreError>> {
+        Box::pin(async { Err(StoreError::Missing) })
+    }
+    fn read_head<'a>(
+        &'a self,
+        key: &'a str,
+        max: usize,
+    ) -> BoxFuture<'a, Result<Vec<u8>, StoreError>> {
+        Box::pin(async move {
+            let objects = self.objects.lock().unwrap();
+            let bytes = objects.get(key).ok_or(StoreError::Missing)?;
+            Ok(bytes.iter().copied().take(max).collect())
+        })
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            self.objects.lock().unwrap().remove(key);
+            Ok(())
+        })
+    }
+}
+
+/// The child process, driven by the test: it may be held until released, and may be told how to
+/// fail. It answers with a small workbook otherwise.
+pub struct FakeChild {
+    holding: Mutex<bool>,
+    released: Semaphore,
+    failures: Mutex<VecDeque<OfficeError>>,
+    /// Gets a permit each time a run starts.
+    pub entered: Semaphore,
+    pub runs: AtomicUsize,
+    /// Runs whose caller dropped them before they answered.
+    pub abandoned: AtomicUsize,
+}
+
+impl Default for FakeChild {
+    fn default() -> Self {
+        Self {
+            holding: Mutex::new(false),
+            released: Semaphore::new(0),
+            failures: Mutex::default(),
+            entered: Semaphore::new(0),
+            runs: AtomicUsize::new(0),
+            abandoned: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl FakeChild {
+    /// Every later run waits for [`Self::release`].
+    pub fn hold(&self) {
+        *self.holding.lock().unwrap() = true;
+    }
+
+    /// Lets `runs` held runs answer, and no longer holds new ones.
+    pub fn release(&self, runs: usize) {
+        *self.holding.lock().unwrap() = false;
+        self.released.add_permits(runs);
+    }
+
+    pub fn fail(&self, error: OfficeError) {
+        self.failures.lock().unwrap().push_back(error);
+    }
+
+    pub async fn started(&self) {
+        self.entered.acquire().await.unwrap().forget();
+    }
+}
+
+struct Abandoned<'a>(Option<&'a AtomicUsize>);
+
+impl Drop for Abandoned<'_> {
+    fn drop(&mut self) {
+        if let Some(count) = self.0 {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+impl ImportChild for FakeChild {
+    fn run<'a>(
+        &'a self,
+        _hold: Arc<OfficePermit>,
+        _task: &'static str,
+        _format: OfficeFormat,
+        _input: Vec<u8>,
+        _limits: ChildLimits,
+    ) -> achilles_db::BoxFuture<'a, Result<Vec<u8>, OfficeError>> {
+        Box::pin(async move {
+            self.runs.fetch_add(1, Ordering::SeqCst);
+            let mut abandoned = Abandoned(Some(&self.abandoned));
+            let held = *self.holding.lock().unwrap();
+            self.entered.add_permits(1);
+            if held {
+                self.released.acquire().await.unwrap().forget();
+            }
+            abandoned.0 = None;
+            if let Some(error) = self.failures.lock().unwrap().pop_front() {
+                return Err(error);
+            }
+            ImportPayload {
+                dropped: vec![Dropped::new("charts", 3)],
+                payload: achilles_sheets::SEED.to_vec(),
+            }
+            .encode()
+        })
+    }
+}
+
+struct StubImporter;
+
+impl OfficeImporter for StubImporter {
+    fn asset_kind(&self) -> AssetKind {
+        AssetKind::Sheet
+    }
+
+    fn task(&self) -> &'static str {
+        "stub"
+    }
+
+    fn limits(&self) -> ChildLimits {
+        ChildLimits {
+            wall: Duration::from_secs(60),
+            heap_bytes: 1 << 28,
+            output_bytes: 1 << 24,
+        }
+    }
+}
+
+fn client() -> ClientInfo {
+    ClientInfo {
+        ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        user_agent: None,
+    }
+}
+
+#[derive(Clone)]
+pub struct Person {
+    pub id: Uuid,
+    pub cookie: String,
+}
+
+pub struct World {
+    pub db: pg::TestDb,
+    pub pool: PgPool,
+    pub org_id: Uuid,
+    pub owner: Person,
+    pub child: Arc<FakeChild>,
+    pub imports: Arc<OfficeImports>,
+    pub store: MemStore,
+    auth: Arc<AuthService>,
+    app: Router,
+}
+
+impl World {
+    pub async fn new() -> Self {
+        let db = pg::TestDb::new().await;
+        let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
+        let options: PgConnectOptions = url.parse().unwrap();
+        let pool = PgPoolOptions::new()
+            .max_connections(10)
+            .connect_with(options.database(db.db_name()))
+            .await
+            .unwrap();
+        let settings = AuthSettings {
+            web_origin: WEB_ORIGIN.to_owned(),
+            session_ttl: Duration::from_secs(3600),
+            session_idle_timeout: Duration::from_secs(1800),
+        };
+        let auth = Arc::new(AuthService::new(pool.clone(), Arc::new(LogOnly), settings));
+        let mut tx = pool.begin().await.unwrap();
+        let created = create_org_with_owner(
+            &mut tx,
+            &auth,
+            OrgCreation::Bootstrap,
+            Uuid::now_v7(),
+            "Sinar Abadi",
+            Uuid::now_v7(),
+            "rina.wijaya@sinar-abadi.test",
+            "Rina Wijaya",
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let token = created.link.rsplit_once("/invite/").unwrap().1.to_owned();
+        let session = auth
+            .accept_invite(&token, PASSWORD, None, &client())
+            .await
+            .unwrap();
+        let store = MemStore::default();
+        let child = Arc::new(FakeChild::default());
+        let imports = import_service(pool.clone(), child.clone(), store.clone(), 2);
+        let app = router(pool.clone(), auth.clone(), store.clone(), imports.clone());
+        Self {
+            org_id: session.me.organization.id,
+            owner: Person {
+                id: session.me.user.id,
+                cookie: format!("achilles_session={}", session.token),
+            },
+            db,
+            pool,
+            child,
+            imports,
+            store,
+            auth,
+            app,
+        }
+    }
+
+    pub async fn finish(self) {
+        self.pool.close().await;
+        self.db.finish().await;
+    }
+
+    pub async fn member(&self, email: &str) -> Person {
+        let mut tx = self.pool.begin().await.unwrap();
+        let invite = NewInvite {
+            org_id: self.org_id,
+            email: email.to_owned(),
+            display_name: email.to_owned(),
+            role: OrgRole::Member,
+            invited_by: Some(self.owner.id),
+        };
+        let prepared = self.auth.prepare_invite(&mut tx, invite).await.unwrap();
+        tx.commit().await.unwrap();
+        let token = prepared.link.rsplit_once("/invite/").unwrap().1;
+        let session = self
+            .auth
+            .accept_invite(token, PASSWORD, None, &client())
+            .await
+            .unwrap();
+        Person {
+            id: session.me.user.id,
+            cookie: format!("achilles_session={}", session.token),
+        }
+    }
+
+    pub async fn request(
+        &self,
+        who: &Person,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        send(self.app.clone(), who.clone(), method, uri, body).await
+    }
+
+    /// The router, for a request on its own task.
+    pub fn app(&self) -> Router {
+        self.app.clone()
+    }
+
+    pub async fn start(&self, who: &Person, body: Value) -> (StatusCode, Value) {
+        self.request(who, "POST", "/v1/office/imports", Some(body))
+            .await
+    }
+
+    /// Starts an import of a new upload of `who` and returns the job's id.
+    pub async fn queued(&self, who: &Person, space: Option<Uuid>) -> (Uuid, Uuid) {
+        let blob = self.upload(who, "Office budget.xlsx", XLSX).await;
+        let body = json!({ "blobId": blob, "format": "xlsx", "spaceId": space });
+        let (status, job) = self.start(who, body).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+        (id_of(&job), blob)
+    }
+
+    pub async fn job(&self, who: &Person, job: Uuid) -> Value {
+        let uri = format!("/v1/office/imports/{job}");
+        let (status, body) = self.request(who, "GET", &uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+
+    pub async fn cancel(&self, who: &Person, job: Uuid) -> (StatusCode, Value) {
+        let uri = format!("/v1/office/imports/{job}/cancel");
+        self.request(who, "POST", &uri, None).await
+    }
+
+    pub async fn space(&self, name: &str, visibility: &str) -> Uuid {
+        let body = json!({ "name": name, "visibility": visibility });
+        let (status, space) = self
+            .request(&self.owner, "POST", "/v1/workspace/spaces", Some(body))
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{space}");
+        id_of(&space)
+    }
+
+    pub async fn space_role(&self, space: Uuid, who: &Person, role: &str) {
+        let uri = format!("/v1/workspace/spaces/{space}/members/{}", who.id);
+        let (status, body) = self
+            .request(&self.owner, "PUT", &uri, Some(json!({ "role": role })))
+            .await;
+        assert!(status.is_success(), "{status}: {body}");
+    }
+
+    /// A ready upload of `who` with its reservation, as a finished upload leaves it.
+    pub async fn upload(&self, who: &Person, filename: &str, bytes: &[u8]) -> Uuid {
+        let size = i64::try_from(bytes.len()).unwrap();
+        let blob = self.blob_row(who, filename, size).await;
+        self.store
+            .objects
+            .lock()
+            .unwrap()
+            .insert(format!("blobs/{blob}"), bytes.to_vec());
+        let mut tx = self.pool.begin().await.unwrap();
+        guard()
+            .reserve(&mut tx, self.org_id, blob, size, Duration::from_secs(3600))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        blob
+    }
+
+    /// The row alone, without an object or a reservation.
+    pub async fn blob_row(&self, who: &Person, filename: &str, size: i64) -> Uuid {
+        let blob = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO blobs (id, org_id, sha256, size, content_type, filename, uploaded_by, \
+             status, storage_key, uploaded_at, expires_at) \
+             VALUES ($1, $2, $3, $4, 'application/octet-stream', $5, $6, 'ready', $7, now(), \
+             now() + interval '1 hour')",
+        )
+        .bind(blob)
+        .bind(self.org_id)
+        .bind(vec![5_u8; 32])
+        .bind(size)
+        .bind(filename)
+        .bind(who.id)
+        .bind(format!("blobs/{blob}"))
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        blob
+    }
+
+    pub async fn count(&self, sql: &'static str, id: Uuid) -> i64 {
+        sqlx::query_scalar(sql)
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    pub async fn reserved(&self, blob: Uuid) -> bool {
+        self.count(
+            "SELECT count(*) FROM workspace_upload_reservations WHERE blob_id = $1",
+            blob,
+        )
+        .await
+            == 1
+    }
+
+    pub async fn reclaim_scheduled(&self, blob: Uuid) -> bool {
+        self.count(
+            "SELECT count(*) FROM scheduled_jobs \
+             WHERE kind = 'blob.reclaim' AND payload->>'blobId' = $1::text",
+            blob,
+        )
+        .await
+            == 1
+    }
+
+    /// The assets of the organization.
+    pub async fn assets(&self) -> i64 {
+        self.count(
+            "SELECT count(*) FROM workspace_assets WHERE org_id = $1",
+            self.org_id,
+        )
+        .await
+    }
+
+    pub async fn set_used_bytes(&self, bytes: u64) {
+        sqlx::query(
+            "INSERT INTO workspace_org_storage (org_id, active_blob_bytes) VALUES ($1, $2) \
+             ON CONFLICT (org_id) DO UPDATE SET active_blob_bytes = EXCLUDED.active_blob_bytes",
+        )
+        .bind(self.org_id)
+        .bind(i64::try_from(bytes).unwrap())
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
+    pub async fn expire_lease(&self, job: Uuid) {
+        let done = sqlx::query(
+            "UPDATE office_import_jobs SET lease_expires_at = clock_timestamp() \
+             - interval '1 second' WHERE id = $1 AND status = 'running'",
+        )
+        .bind(job)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        assert_eq!(done.rows_affected(), 1);
+    }
+}
+
+pub fn id_of(body: &Value) -> Uuid {
+    body["id"].as_str().unwrap().parse().unwrap()
+}
+
+pub fn error_code(body: &Value) -> &str {
+    body["error"]["code"].as_str().unwrap_or_default()
+}
+
+pub async fn send(
+    app: Router,
+    who: Person,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::COOKIE, &who.cookie)
+        .header(header::ORIGIN, WEB_ORIGIN);
+    let body = match body {
+        Some(value) => {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(value.to_string())
+        }
+        None => Body::empty(),
+    };
+    let res = app.oneshot(builder.body(body).unwrap()).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+fn guard() -> Arc<PgBlobQuotaGuard> {
+    Arc::new(PgBlobQuotaGuard::new(LIMIT, quota_contributors()))
+}
+
+/// A service with `jobs` slots, as boot builds it.
+pub fn import_service(
+    pool: PgPool,
+    child: Arc<FakeChild>,
+    store: MemStore,
+    jobs: usize,
+) -> Arc<OfficeImports> {
+    let perm = Arc::new(PgPermissionService::new(pool.clone()));
+    let workspace = WorkspaceService::new(
+        pool.clone(),
+        perm,
+        workspace_hooks(LIMIT, &quota_contributors()).unwrap(),
+    );
+    let importer: Arc<dyn OfficeImporter> = Arc::new(StubImporter);
+    Arc::new(OfficeImports::new(OfficeImportsParts {
+        pool: pool.clone(),
+        quota_guard: guard(),
+        semaphore: Arc::new(OfficeSemaphore::new(jobs)),
+        importers: OfficeImporters::new()
+            .with(OfficeFormat::Xlsx, importer.clone())
+            .with(OfficeFormat::Csv, importer),
+        child,
+        store: Arc::new(store),
+        workspace,
+        crdt: Arc::new(CrdtStore::new(pool)),
+        document_limits: HashMap::from([(AssetKind::Sheet, 16_777_216)]),
+    }))
+}
+
+fn router(
+    pool: PgPool,
+    auth_svc: Arc<AuthService>,
+    store: MemStore,
+    imports: Arc<OfficeImports>,
+) -> Router {
+    let capabilities: Vec<String> = CAPABILITIES.iter().map(|s| (*s).to_owned()).collect();
+    let web = WebConfig {
+        cors_allowed_origins: Vec::new(),
+        web_origin: WEB_ORIGIN.to_owned(),
+        trusted_proxies: Vec::new(),
+    };
+    let auth = AuthState::new(auth_svc, web, false, Duration::from_secs(3600))
+        .with_capabilities(capabilities);
+    let perm: Arc<dyn achilles_perm::PermissionService> =
+        Arc::new(PgPermissionService::new(pool.clone()));
+    let org = OrgState::new(auth.clone(), pool.clone(), Arc::clone(&perm))
+        .with_workspace_hooks(workspace_hooks(LIMIT, &quota_contributors()).unwrap())
+        .with_office_imports(Some(imports));
+    let blobs = BlobService::new(
+        pool.clone(),
+        Arc::clone(&perm),
+        Arc::new(store),
+        S3Config {
+            endpoint: "http://s3.internal:8333".to_owned(),
+            public_endpoint: "https://blobs.example.test".to_owned(),
+            bucket: "achilles-test".to_owned(),
+            region: "us-east-1".to_owned(),
+            access_key_id: "test-key".to_owned(),
+            secret_access_key: "test-secret".to_owned(),
+            timeout: Duration::from_secs(30),
+            upload_ttl: Duration::from_secs(900),
+            download_ttl: Duration::from_secs(300),
+            max_size_bytes: 26_214_400,
+        },
+    )
+    .with_quota_guard(guard());
+    let tickets = Arc::new(TicketStore::new(
+        Arc::new(SystemClock),
+        TicketSettings::default(),
+    ));
+    let gateway = Gateway::new(
+        GatewaySettings::default(),
+        Arc::clone(&tickets),
+        Arc::new(InactiveSessions),
+        Arc::new(EmptyVisibility),
+        Arc::new(BroadcastBus::new(16)),
+    );
+    let ws = WsState::new(auth.clone(), gateway, tickets, Vec::new());
+    let chat = ChatState::new(
+        auth.clone(),
+        pool.clone(),
+        Arc::clone(&perm),
+        Arc::new(Notify::new()),
+        None,
+    );
+    let registry = NotificationRegistry::new()
+        .register(Arc::new(NoopSource))
+        .unwrap();
+    let notifications = NotificationsState::new(
+        auth.clone(),
+        pool.clone(),
+        Arc::new(registry),
+        Arc::new(NoopPublisher),
+    );
+    build_app_for_env(
+        AppState::new(Arc::new(OkProbe), Duration::from_millis(100)),
+        org,
+        Some(Arc::new(blobs)),
+        ws,
+        chat,
+        notifications,
+        AppEnv::Test,
+        None,
+    )
+}
