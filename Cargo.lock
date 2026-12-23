@@ -428,8 +428,11 @@ dependencies = [
 name = "achilles-slide-files"
 version = "0.1.0"
 dependencies = [
+ "achilles-crdt",
  "achilles-office",
  "achilles-slide-codec",
+ "achilles-slides",
+ "serde_json",
 ]
 
 [[package]]
