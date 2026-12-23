@@ -46,7 +46,7 @@ const DOCUMENT_GONE = 'This document is not available any more.';
 const REFUSED = 'Only editors can see the version history.';
 const CONFLICT = 'Someone else restored a version a moment ago. Check the list before you restore.';
 const CHANGED = 'This document changed while restoring. Check the current list.';
-const NOT_CHANGED = 'Nothing was changed. Try again.';
+const NOT_CHANGED = 'The document has not changed so far. Open the history again and look before you retry.';
 const MAYBE_UNSAVED = 'This may not have been saved. Check the list before you try again.';
 const NOT_LOADED = 'This version could not be loaded.';
 
@@ -195,7 +195,7 @@ describe('a restore that may have landed', () => {
     await waitFor(async () => expect((await row('Dates agreed')).textContent).toContain('Current'));
   });
 
-  it.each([503, 0])('%i before it did: says nothing was changed, after reading the list', async (status) => {
+  it.each([503, 0])('%i before it did: says it has not changed so far, after reading the list', async (status) => {
     const seen = mountPanel(LAUNCH_ID, refuseOnce('POST', RESTORE, status));
     await rows();
     await click(await row('Dates agreed'));
