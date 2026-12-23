@@ -175,7 +175,12 @@ pub(crate) fn link(reader: &mut Reader<'_>, part: &Part<'_>, click: &Xml) -> Opt
     }
 }
 
+/// The deck reads a leading `/` or `#` as a place in our application. In a file it is a path beside
+/// the file or on its server, so an address counts only with a scheme.
 fn is_link(url: &str) -> bool {
+    if url.trim_start_matches(|c| c <= ' ').starts_with(['/', '#']) {
+        return false;
+    }
     let entry = ("href".to_owned(), Value::Text(url.to_owned()));
     let value = Value::Map([entry].into_iter().collect());
     achilles_slide_codec::paint::link(&value).is_ok()

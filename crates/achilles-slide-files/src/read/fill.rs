@@ -89,11 +89,22 @@ fn picture_fill(
     let mut keys = vec![("type", text("image")), ("image", text(&image))];
     if node.child("tile").is_some() {
         keys.push(("mode", text("tile")));
+    } else if sides(node.child("srcRect"), |side| side != 0)
+        || sides(node.path(&["stretch", "fillRect"]), |side| side < 0)
+    {
+        // Both are how a picture keeps its proportions: cut, or drawn past the edges.
+        keys.push(("mode", text("cover")));
     }
     if let Some(alpha) = alpha(node) {
         keys.push(("alpha", num(alpha)));
     }
     Ok(Some(map(keys)))
+}
+
+/// Whether a side of a rectangle of a `blipFill` passes `test`.
+fn sides(rect: Option<&Xml>, test: fn(i64) -> bool) -> bool {
+    let named = |side| rect.and_then(|rect| rect.int(side)).is_some_and(test);
+    ["l", "t", "r", "b"].into_iter().any(named)
 }
 
 /// How opaque a `blipFill` draws its picture, when it says so.
