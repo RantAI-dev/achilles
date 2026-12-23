@@ -206,8 +206,17 @@ impl FakeChild {
     }
 
     pub async fn started(&self) {
-        self.entered.acquire().await.unwrap().forget();
+        bounded(&self.entered, "no run started").await;
     }
+}
+
+/// A broken rule must fail its test, not leave it waiting for a run that never comes.
+async fn bounded(semaphore: &Semaphore, stuck: &str) {
+    tokio::time::timeout(Duration::from_secs(30), semaphore.acquire())
+        .await
+        .expect(stuck)
+        .unwrap()
+        .forget();
 }
 
 struct Abandoned<'a>(Option<&'a AtomicUsize>);
@@ -235,7 +244,7 @@ impl ImportChild for FakeChild {
             let held = *self.holding.lock().unwrap();
             self.entered.add_permits(1);
             if held {
-                self.released.acquire().await.unwrap().forget();
+                bounded(&self.released, "a held run was never released").await;
             }
             abandoned.0 = None;
             if let Some(error) = self.failures.lock().unwrap().pop_front() {
