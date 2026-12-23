@@ -9,21 +9,15 @@ import { idsOf } from './lines';
 import { grow, show } from './pasteTable';
 import { NO_ROOM } from './words';
 
-/** False when nothing could be started, so that the cut stays. */
-export function moveCut(c: Controller, table: ClipTable, from: string, source: Area): boolean {
-  if (c.progress) {
-    c.say(STILL_WRITING, 'cell');
-    return false;
-  }
+/** `moved` is called only once the cells are moved: a move that is refused leaves the cut as it is. */
+export function moveCut(c: Controller, table: ClipTable, from: string, source: Area, moved: () => void): void {
+  if (c.progress) return c.say(STILL_WRITING, 'cell');
   const view = c.view();
   const sheet = view.id;
   const { top, left } = c.selection().area;
   // To the first cell of the selection, whatever its size: a move does not repeat.
   const plan = planPaste({ ...table, merges: [] }, { top, left, bottom: top, right: left }, { rows: view.rowCount, cols: view.colCount, merges: [] });
-  if (!plan.ok) {
-    c.say(NO_ROOM[plan.reason], 'cell');
-    return false;
-  }
+  if (!plan.ok) return c.say(NO_ROOM[plan.reason], 'cell');
   const ids = idsOf(view, plan.area);
   const step = c.workbook!.model.oneStep();
   const move = function* (): Generator<ActionReturn> {
@@ -35,7 +29,9 @@ export function moveCut(c: Controller, table: ClipTable, from: string, source: A
   c.run(
     () => inTurn(move()),
     'cell',
-    () => show(c, sheet, ids),
+    () => {
+      moved();
+      show(c, sheet, ids);
+    },
   );
-  return true;
 }

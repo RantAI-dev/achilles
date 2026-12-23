@@ -96,6 +96,24 @@ describe('cut', () => {
     expect(callout(view)).toBe('Cut cells can be pasted once.');
   });
 
+  test('stays when the move is refused', async () => {
+    const view = await open(
+      filled((model, sheet) => {
+        table(model, sheet);
+        model.actions.merge(sheet, { top: 5, left: 1, bottom: 5, right: 2 });
+      }),
+    );
+    const clip = await cutTwo(view);
+    // A4:A5 would take a part of the merged A5:B5.
+    select(view, 4, 1);
+    await paste(view, clip, 180);
+    expect(callout(view) === null).toBe(false);
+    expect([view.stored(1, 1), marked(view)]).toEqual(['one', true]);
+    select(view, 3, 3);
+    await paste(view, clip, 180);
+    expect([view.stored(3, 3), view.stored(4, 3), view.stored(1, 1)]).toEqual(['one', 'two', undefined]);
+  });
+
   test.each([
     ['Escape', (view: Mounted) => view.key('Escape')],
     [
