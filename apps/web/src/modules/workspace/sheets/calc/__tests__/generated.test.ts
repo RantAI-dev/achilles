@@ -72,39 +72,63 @@ async function session(seed: number) {
     else await world.run();
   }
 
-  // Comes to rest: no formula stops the engine any more, and every hung worker runs into its cap.
+  // Half the sessions come to rest with a formula that stops the engine, the others without one.
+  const stops = seed % 2 === 0;
   for (const id of SHEETS) {
     const stopping = world.document.snapshot().sheets.find(([name]) => name === id)?.[1].cells.filter(([, held]) => held === '=boom') ?? [];
     change({ kind: 'cells', sheet: id, set: stopping.map(([key]) => [key, null]) });
   }
-  set(['r3:c2', 5]);
-  for (let turn = 0; turn < 20; turn += 1) {
-    await world.run();
-    if (client.getSnapshot().status === 'ready') break;
-    if (client.getSnapshot().status === 'failed') client.retry();
-    clock.advance(LOAD_CAP);
+  if (stops) {
+    const { cells: _cells, cellStyles: _styles, ...structure } = sheet();
+    change({ kind: 'book', value: book(SHEETS) }, { kind: 'sheet', sheet: 's1', value: structure });
+    set(['r1:c1', '=boom']);
   }
-  return { world, faults };
+  set(['r3:c2', 5]);
+  // Every hung worker runs into its cap.
+  const rest = async () => {
+    for (let turn = 0; turn < 20; turn += 1) {
+      await world.run();
+      if (client.getSnapshot().status === 'ready') break;
+      if (client.getSnapshot().status === 'failed') client.retry();
+      clock.advance(LOAD_CAP);
+    }
+  };
+  await rest();
+  return { world, faults, stops, rest };
+}
+
+function expectFreshValues(world: Awaited<ReturnType<typeof session>>['world'], keys: string[]) {
+  const fresh = new StandInEngine();
+  const { book: finalBook, sheets } = world.document.snapshot();
+  fresh.load(finalBook, sheets);
+  // With care is what a fresh engine can do when a formula stops it, and the same otherwise.
+  const expected = fresh.calculate(true);
+  expect(world.client.getSnapshot().status).toBe('ready');
+  for (const id of SHEETS) {
+    for (const key of keys) {
+      expect({ id, key, value: world.client.valueOf(id, key), stale: world.client.isStale(id, key) }).toEqual({
+        id, key, value: expected.get(id)?.get(key) ?? null, stale: false,
+      });
+    }
+  }
 }
 
 describe('random changes, failures and slow answers', () => {
   test.each(Array.from({ length: 60 }, (_, index) => index + 1))('seed %i ends with the values of a fresh engine', async (seed) => {
-    const { world, faults } = await session(seed);
+    const { world, faults, stops, rest } = await session(seed);
     expect(faults).toEqual([]);
     expect(world.workers.every((worker) => worker.postedAfterTerminate === 0)).toBe(true);
     expect(world.workers.slice(0, -1).every((worker) => worker.terminated)).toBe(true);
-    expect(world.client.getSnapshot().status).toBe('ready');
+    expectFreshValues(world, KEYS);
 
-    const fresh = new StandInEngine();
-    const { book: finalBook, sheets } = world.document.snapshot();
-    fresh.load(finalBook, sheets);
-    const expected = fresh.calculate(false);
-    for (const id of SHEETS) {
-      for (const key of KEYS) {
-        expect({ id, key, value: world.client.valueOf(id, key), stale: world.client.isStale(id, key) }).toEqual({
-          id, key, value: expected.get(id)?.get(key) ?? null, stale: false,
-        });
-      }
-    }
+    // A number costs no new worker, also while a formula stops the engine.
+    world.last().hangs = false;
+    const workers = world.workers.length;
+    world.set(['r4:c1', 7]);
+    await rest();
+    expect(world.workers).toHaveLength(workers);
+    // Without such a formula, the care may or may not have ended: only a formula change ends it.
+    expect(world.last().received.at(-1)).toMatchObject(stops ? { kind: 'changes', careful: true } : { kind: 'changes' });
+    expectFreshValues(world, [...KEYS, 'r4:c1']);
   });
 });
