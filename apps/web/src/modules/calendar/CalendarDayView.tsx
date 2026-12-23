@@ -12,6 +12,7 @@ import type { FocusRequest } from './useGridScroll';
 import { useSlotKeys } from './useSlotKeys';
 import { HourLabels, HourSlots } from './CalendarHourGrid';
 import { openNowHour, type FoldEdge } from './hourScale';
+import { QuickCreateDraft, startQuickDraft, type QuickCreateContext } from './QuickCreateDraft';
 import { useHourGrid } from './useHourGrid';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
@@ -59,6 +60,8 @@ interface CalendarDayViewProps {
   onPrimaryTimezoneChange: (tz: TimezoneId) => void;
   onSecondaryTimezoneChange: (tz: SecondaryTimezoneId) => void;
   onOpenCreateModal: (prefill?: CreateEventPrefill) => void;
+  /** Set where a slot click drafts an event in place instead of opening the full form. */
+  quickCreate?: QuickCreateContext;
   onEditEvent: (ev: CalendarViewEvent) => void;
 }
 
@@ -87,6 +90,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
   onPrimaryTimezoneChange,
   onSecondaryTimezoneChange,
   onOpenCreateModal,
+  quickCreate,
   onEditEvent,
 }) => {
   const { gridScroll, scale, toggleFold } = useHourGrid({
@@ -205,7 +209,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
             dateIso={selectedDate}
             variant="day"
             slotKeys={slotKeys}
-            onCreate={(date, hour) => onOpenCreateModal({ date, startHour: hour })}
+            onCreate={(date, hour) => (quickCreate ? startQuickDraft(date, hour) : onOpenCreateModal({ date, startHour: hour }))}
             onToggleFold={toggleFold}
           />
 
@@ -225,6 +229,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
             onToggleFold={toggleFold}
             nowHour={shownNow}
           />
+          {quickCreate && <QuickCreateDraft dateIso={selectedDate} scale={scale} {...quickCreate} />}
         </div>
       </div>
     </div>
