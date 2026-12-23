@@ -273,6 +273,17 @@ describe('only text this person typed', () => {
   });
 });
 
+test('text another took on purpose and that shows again is not reported', async () => {
+  const [a, b] = await two(p('hello'), p('end'));
+  typeAfter(a, 'hello', 'hello');
+  drop(b);
+  sync(a, b);
+  typeAfter(a, 'end', 'hello');
+  pass(a, 1000);
+  expect(a.editor.getText()).toContain('hello');
+  expect(a.lost).toEqual([]);
+});
+
 describe('updates as they may arrive', () => {
   test('two that hold the same change hide no loss', async () => {
     const [a, b] = await two(p('hello'), p('end'));
