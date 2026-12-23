@@ -8,6 +8,7 @@
     reason = "tests"
 )]
 
+use achilles_sheet_codec::limits::{MAX_SHEET_COLS, MAX_SHEET_ROWS};
 use achilles_sheet_codec::raw::{RawCell, RawSheet, RawWorkbook};
 use achilles_sheet_codec::{CellContent, Pos, Props, Style, Workbook};
 use ironcalc_base::expressions::token::TokenType;
@@ -90,6 +91,46 @@ fn the_longest_formulas_a_document_takes_are_calculated() {
     // A minus sign takes a number, and the text of a formula is none.
     assert!(matches!(value(&values, 0, 3, 1), Value::Error { .. }));
     assert_eq!(*value(&values, 0, 4, 1), Value::Number(1.0));
+}
+
+#[test]
+fn the_longest_text_a_stored_formula_becomes_is_read() {
+    let ids = |count: usize, last: &str| {
+        let mut ids: Vec<String> = (1..count).map(|n| format!("x{n}")).collect();
+        ids.push(last.to_owned());
+        ids
+    };
+    // Quoted, each quote inside is written twice.
+    let name = format!("a{}a", "'".repeat(29));
+    let far = RawSheet {
+        name: Some(name.clone()),
+        rows: ids(MAX_SHEET_ROWS, "r"),
+        cols: ids(MAX_SHEET_COLS, "c"),
+        cells: vec![("r:c".to_owned(), RawCell::Number(1.0))],
+        ..RawSheet::default()
+    };
+    // As many as the form holds, apart and side by side.
+    let calculable = format!("={}", vec!["`t!r,c`"; 1_024].join("+"));
+    let widest = format!("={}+B1", "`t!r,c`".repeat(1_169));
+    for stored in [&calculable, &widest] {
+        assert_eq!(achilles_sheet_codec::formula::check(stored), Ok(()));
+    }
+    let cells = [(1, 1, calculable.as_str())];
+    let mut stored = raw(vec![sheet("Sheet1", 1, 2, &cells)]);
+    // The shortest id a sheet can have.
+    stored.order.push("t".to_owned());
+    stored.sheets.insert("t".to_owned(), far);
+    let workbook = stored.assemble();
+
+    let resolver = workbook.resolver();
+    let shown = to_a1(&calculable, &resolver, 0);
+    let one = format!("'a{}a'!XFD200000", "'".repeat(58));
+    assert_eq!(shown, format!("={}", vec![one.as_str(); 1_024].join("+")));
+    assert_eq!(to_stable(&shown, &workbook, 0).as_ref(), Ok(&calculable));
+    // A reference the lexer did not reach would stay as it was.
+    assert!(to_a1(&widest, &resolver, 0).ends_with("+#REF!"));
+    let values = evaluate(&workbook).unwrap();
+    assert_eq!(*value(&values, 0, 1, 1), Value::Number(1_024.0));
 }
 
 #[test]
