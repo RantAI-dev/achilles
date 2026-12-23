@@ -196,6 +196,26 @@ describe('cut', () => {
     expect(notices(view)).toEqual([]);
   });
 
+  test('is off when another changed a cell that a merge hides', async () => {
+    const view = await open(
+      filled((model, sheet) => {
+        model.actions.setCells(sheet, [[1, 1, 'head'], [1, 2, 'hidden']]);
+        model.actions.merge(sheet, { top: 1, left: 1, bottom: 1, right: 2 });
+      }),
+    );
+    const grace = await other(view);
+    const sheet = view.serverModel((model) => model.raw.order[0]);
+    select(view, 1, 1);
+    const clip = cut(view);
+    await view.settle();
+    await grace((model) => void model.actions.setCells(sheet, [[1, 2, 'newer']]));
+    select(view, 4, 1);
+    await paste(view, clip, 180);
+    const hidden = sheetOf(view, (model) => model.raw.sheets.get(sheet)!.cells.get(`${model.view(sheet).rowAt(1)}:${model.view(sheet).colAt(2)}`));
+    expect([view.stored(1, 1), hidden]).toEqual(['head', 'newer']);
+    expect(notices(view)).toEqual([CHANGED]);
+  });
+
   test('from another document is a copy', async () => {
     const view = await open(filled(table));
     const clip = elsewhere(await cutTwo(view));

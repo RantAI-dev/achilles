@@ -30,30 +30,41 @@ function areaOf(view: SheetView, { rows, cols }: AreaIds): Area | null {
   return { top, left, bottom: top + rows.length - 1, right: left + cols.length - 1 };
 }
 
-/** All that a move takes along: contents, styles and merges, told apart by their place in the area. */
-function printOf(view: SheetView, { top, left, bottom, right }: Area): string {
+/**
+ * All that a move takes along: contents, styles and merges, told apart by their place in the area.
+ * The stored entries, as the move reads them: a merge hides what a cell under it still holds.
+ */
+function printOf(c: Controller, sheet: string, { top, left, bottom, right }: Area): string {
+  const view = c.view(sheet);
+  const raw = c.workbook!.model.raw.sheets.get(sheet)!;
   const cells: unknown[] = [];
   for (let row = top; row <= bottom; row += 1) {
     for (let col = left; col <= right; col += 1) {
       const style = view.styleAt(row, col);
-      cells.push([view.cellAt(row, col) ?? null, style ? canonical(style) : null]);
+      cells.push([raw.cells.get(`${view.rowAt(row)}:${view.colAt(col)}`) ?? null, style ? canonical(style) : null]);
     }
   }
-  const merges = view.merges
+  const merges: unknown[] = view.merges
     .filter((m) => m.top <= bottom && m.bottom >= top && m.left <= right && m.right >= left)
-    .map((m) => [m.top - top, m.left - left, m.bottom - top, m.right - left])
-    .sort();
-  return JSON.stringify([cells, merges]);
+    .map((m) => [m.top - top, m.left - left, m.bottom - top, m.right - left]);
+  // Also the stored merges that another one puts out of force.
+  for (const [first, last] of raw.merges) {
+    const [rowId, colId] = first.split(':');
+    const row = view.rowOf(rowId);
+    const col = view.colOf(colId);
+    if (row !== null && col !== null && row >= top && row <= bottom && col >= left && col <= right) merges.push([row - top, col - left, last]);
+  }
+  return JSON.stringify([cells, merges.sort()]);
 }
 
 export function holdCut(c: Controller, sheet: string, ids: AreaIds): Cut {
   const { model } = c.workbook!;
   const area = () => (c.workbook?.model.raw.order.includes(sheet) ? areaOf(c.view(sheet), ids) : null);
   const first = area();
-  const print = first && printOf(c.view(sheet), first);
+  const print = first && printOf(c, sheet, first);
   const intact = () => {
     const now = area();
-    return now && printOf(c.view(sheet), now) === print ? now : null;
+    return now && printOf(c, sheet, now) === print ? now : null;
   };
   let marked = true;
   let spent = false;
