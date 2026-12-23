@@ -13,10 +13,9 @@ import { useOwnRestore } from '../../../docs/docSessions';
 import { driveRuntime, resetDemo } from '../../../drive/__tests__/demoDriveHarness';
 import { SHEET_SEED } from '../../model/seed';
 import { createSheetModel } from '../../model/sheetModel';
-import { useGridSize } from '../../screen/__tests__/support/mount';
-import { ALEX_ID, BUDGET_ID, BUDGET_TITLE, cell, click, input, key, nameBox, opened, settle, status, stored, type, write } from './sheetHarness';
+import { ALEX_ID, BUDGET_ID, BUDGET_TITLE, cell, click, input, key, nameBox, opened, settle, status, stored, type, write, useSheetBrowser } from './sheetHarness';
 
-useGridSize(beforeAll, afterAll);
+useSheetBrowser(beforeAll, afterAll);
 afterEach(() => resetDemo());
 
 const linesOf = (copy: RecoveryCopy | null) =>

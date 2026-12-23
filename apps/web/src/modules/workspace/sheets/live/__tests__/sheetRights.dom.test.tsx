@@ -3,10 +3,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { PHONE_QUERY } from '../../../../../lib/phone';
 import { resetDemo } from '../../../drive/__tests__/demoDriveHarness';
-import { useGridSize } from '../../screen/__tests__/support/mount';
-import { ALEX_ID, bar, cell, click, input, opened, root, settle, status, storedCell, type, write } from './sheetHarness';
+import { ALEX_ID, bar, cell, click, input, opened, root, settle, status, storedCell, type, write, useSheetBrowser } from './sheetHarness';
 
-useGridSize(beforeAll, afterAll);
+useSheetBrowser(beforeAll, afterAll);
 afterEach(() => resetDemo());
 
 const button = (name: string) => screen.queryByRole('button', { name });
