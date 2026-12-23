@@ -11,7 +11,7 @@ import type { Controller } from './controller';
 import { HeldStructure } from './heldStructure';
 import { stepFrom } from './movePos';
 import { canPoint, referenceTo } from './pointing';
-import { NO_LONGER_EDITABLE, REFUSAL_TEXT, REST_NOT_WRITTEN, STILL_WRITING } from './refusalText';
+import { REFUSAL_TEXT, STILL_WRITING, stoppedBy } from './refusalText';
 
 export interface Edit {
   sheet: string;
@@ -321,7 +321,4 @@ const failedAs =
     return then({ dropped: true });
   };
 
-const whyNot = (result: Exclude<ActionResult, { done: true }>): string => {
-  if ('refused' in result) return REFUSAL_TEXT[result.refused].toLowerCase();
-  return ('readOnly' in result ? NO_LONGER_EDITABLE : REST_NOT_WRITTEN).toLowerCase();
-};
+const whyNot = (result: Exclude<ActionResult, { done: true }>): string => stoppedBy(result).toLowerCase();
