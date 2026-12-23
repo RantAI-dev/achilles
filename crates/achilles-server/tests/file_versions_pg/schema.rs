@@ -6,7 +6,8 @@ use uuid::Uuid;
 
 use crate::pg::TestDb;
 use crate::support::{
-    NEW_COLUMNS, file_asset, member, org, point, superseded, superseded_now, version,
+    NEW_COLUMNS, file_asset, member, org, point, row_stamp, superseded, superseded_now,
+    uploaded_a_year_ago, version,
 };
 
 #[tokio::test]
@@ -194,6 +195,8 @@ async fn moving_the_pointer_keeps_superseded_at_both_ways_and_when_it_is_cleared
     let pool = &db.pool;
     let org = org(pool).await;
     let (asset, [first, second, _]) = three_versions(pool, org).await;
+    uploaded_a_year_ago(pool, first).await;
+    uploaded_a_year_ago(pool, second).await;
     point(pool, asset, Some(first)).await;
 
     point(pool, asset, Some(second)).await;
@@ -237,6 +240,36 @@ async fn a_superseded_time_stays_when_the_pointer_moves_on_or_the_file_changes()
     assert_eq!(superseded(pool, third).await, None);
     assert_eq!(superseded(pool, other_first).await, None);
     assert_eq!(superseded(pool, other_second).await, None);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_file_update_that_keeps_the_current_version_writes_no_version_row() {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    let org = org(pool).await;
+    let (asset, [first, second, _]) = three_versions(pool, org).await;
+    point(pool, asset, Some(first)).await;
+    point(pool, asset, Some(second)).await;
+    let before = [row_stamp(pool, first).await, row_stamp(pool, second).await];
+
+    sqlx::query("UPDATE workspace_assets SET title = 'renamed.jpg' WHERE id = $1")
+        .bind(asset)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        [row_stamp(pool, first).await, row_stamp(pool, second).await],
+        before,
+        "a new title"
+    );
+
+    point(pool, asset, Some(second)).await;
+    assert_eq!(
+        [row_stamp(pool, first).await, row_stamp(pool, second).await],
+        before,
+        "the same pointer again"
+    );
     db.finish().await;
 }
 

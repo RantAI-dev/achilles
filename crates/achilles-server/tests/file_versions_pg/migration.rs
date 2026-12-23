@@ -15,7 +15,9 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::pg::{DbGuard, finish_all};
-use crate::support::{file_asset, member, new_columns, org, point, superseded_now, version};
+use crate::support::{
+    file_asset, member, new_columns, org, point, superseded_now, uploaded_a_year_ago, version,
+};
 
 /// Every migration dated before these two.
 const BEFORE: i64 = 20_270_129_000_000;
@@ -157,6 +159,14 @@ async fn the_migration_gives_a_time_to_every_version_that_is_not_current() {
     let restored = file(&pool, org, 3, 1).await;
     let single = file(&pool, org, 1, 0).await;
     let trashed = file(&pool, org, 2, 1).await;
+    // No version is current, as a purge leaves a file before it deletes the rows.
+    let cleared = file(&pool, org, 1, 0).await;
+    point(&pool, cleared.asset, None).await;
+    for file in [&restored, &single, &trashed, &cleared] {
+        for version in &file.versions {
+            uploaded_a_year_ago(&pool, *version).await;
+        }
+    }
     sqlx::query(
         "UPDATE workspace_assets SET trashed_at = now(), purge_at = now() + interval '30 days' \
          WHERE id = $1",
@@ -169,9 +179,14 @@ async fn the_migration_gives_a_time_to_every_version_that_is_not_current() {
     achilles_db::migrate(&db).await.unwrap();
 
     assert_migrated(&pool).await;
-    for (file, current) in [(&restored, 1), (&single, 0), (&trashed, 1)] {
+    for (file, current) in [
+        (&restored, Some(1)),
+        (&single, Some(0)),
+        (&trashed, Some(1)),
+        (&cleared, None),
+    ] {
         for (position, version) in file.versions.iter().enumerate() {
-            let expected = (position != current).then_some(true);
+            let expected = (Some(position) != current).then_some(true);
             assert_eq!(
                 superseded_now(&pool, *version).await,
                 expected,
