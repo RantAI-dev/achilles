@@ -40,7 +40,7 @@ const commands = (group: SlashItem['group'], actions: BlockCommand[]): MenuItem[
     icon: action.icon,
     group,
     action,
-    canRun: (editor) => action.command(editor.can().chain()).run(),
+    canRun: (editor) => action.inEffect?.(editor) || action.command(editor.can().chain()).run(),
     run: action.run,
   }));
 
@@ -67,7 +67,8 @@ export function takeItem(editor: Editor, item: MenuItem, { from, to }: Suggestio
   separate();
   const without = editor.chain().deleteRange({ from, to });
   if (item.action) {
-    item.action.command(without).run();
+    // Choosing the type the block has already only takes the word away.
+    (item.action.inEffect?.(editor) ? without : item.action.command(without)).run();
     separate();
   } else {
     without.run();

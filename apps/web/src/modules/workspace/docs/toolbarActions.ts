@@ -36,6 +36,8 @@ export interface ToolbarAction {
 /** A command on the block. The `/` menu puts it on the chain that takes its word away. */
 export interface BlockCommand extends ToolbarAction {
   command(chain: ChainedCommands): ChainedCommands;
+  /** Set where running it again would not turn it off, but take the block out of what holds it. */
+  inEffect?(editor: Editor): boolean;
 }
 
 const onBlock = (action: Omit<BlockCommand, 'run'>): BlockCommand => ({
@@ -76,13 +78,12 @@ export const MARK_ACTIONS: ToolbarAction[] = [
 ];
 
 export const TEXT_ACTIONS: BlockCommand[] = [
-  // A block that is of the type already is left alone: set again, it would be lifted out of its list
-  // or quote, which choosing the checked row of the toolbar's menu does not do either.
   onBlock({
     label: 'Text',
     icon: Type,
     keys: 'Mod+Alt+0',
-    command: (chain) => chain.command(({ editor, commands }) => editor.isActive('paragraph') || commands.setParagraph()),
+    inEffect: (editor) => editor.isActive('paragraph'),
+    command: (chain) => chain.setParagraph(),
   }),
   ...([Heading1, Heading2, Heading3] as const).map((icon, index) => {
     const level = (index + 1) as 1 | 2 | 3;
@@ -90,8 +91,8 @@ export const TEXT_ACTIONS: BlockCommand[] = [
       label: `Heading ${level}`,
       icon,
       keys: `Mod+Alt+${level}`,
-      command: (chain) =>
-        chain.command(({ editor, commands }) => editor.isActive('heading', { level }) || commands.setHeading({ level })),
+      inEffect: (editor) => editor.isActive('heading', { level }),
+      command: (chain) => chain.setHeading({ level }),
     });
   }),
 ];
