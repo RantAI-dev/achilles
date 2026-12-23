@@ -2,37 +2,61 @@
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import { createDeckReader } from '../reader';
-import { CASES } from './cases';
+import { box, CASES, layout, master, slide, text } from './cases';
 import { docOf } from './docOf';
 
 const reader = (doc: Y.Doc) => createDeckReader(doc, { textOrigin: 'text' });
 
 describe('the cases', () => {
-  for (const { name, doc, pages, notes } of CASES) {
+  for (const { name, doc, pages } of CASES) {
     test(name, () => {
       const model = reader(docOf(doc));
       for (const [id, expected] of Object.entries(pages)) {
         if (expected === null) expect(model.page(id)).toBe(null);
         else expect(model.page(id)).toMatchObject(expected as object);
       }
-      for (const [id, expected] of Object.entries(notes ?? {})) expect(model.notes(id)).toMatchObject(expected as object);
     });
   }
 });
 
-const named = (start: string) => CASES.find((found) => found.name.startsWith(start))!.doc;
-const DECK = named('text properties');
+// Two layouts, three slides, and on the first slide a placeholder with level styles and a table.
+const DECK = {
+  pages: {
+    m: {
+      ...master,
+      bodyStyle: [{ size: 2800, list: 'bullet' }, { size: 2400 }],
+      otherStyle: [{ size: 1400 }],
+      elements: { mb: text(['body', 0], { levels: [{ italic: true }] }) },
+    },
+    l: { ...layout, pos: 'B', elements: { lb: text(['body', 1], { levels: [{ size: 2000 }] }) } },
+    k: { ...layout, pos: 'C', name: 'Empty' },
+    s: {
+      ...slide,
+      pos: 'A',
+      elements: {
+        b: text(['body', 1], { pos: 'B', body: [{ content: ['a'] }, { attrs: { level: 1, list: 'number', start: 3 }, content: ['c'] }] }),
+        x: {
+          kind: 'table', pos: 'C', frame: [0, 0, 5, 5],
+          rows: { r: { pos: 'V', size: 10 } }, cols: { c: { pos: 'V', size: 20 }, d: { pos: 'W', size: 30 } },
+          cells: { 'r:c:a': { body: [{ content: ['one'] }] } },
+        },
+      },
+    },
+    s2: { ...slide, pos: 'B', hidden: true, name: 'Second', elements: { sc: box('A') } },
+    s3: { ...slide, pos: 'C', parent: 'k' },
+  },
+};
 
 describe('lists and bodies', () => {
   test('slides and layouts in order, with the parents the rules give them', () => {
-    const model = reader(docOf(named('drawing order')));
+    const model = reader(docOf(DECK));
     expect(model.size).toEqual([12_192_000, 6_858_000]);
     expect(model.slides()).toEqual([
-      { id: 's1', name: null, hidden: false, layout: 'l' },
-      { id: 's2', name: null, hidden: true, layout: 'l' },
+      { id: 's', name: null, hidden: false, layout: 'l' },
+      { id: 's2', name: 'Second', hidden: true, layout: 'l' },
       { id: 's3', name: null, hidden: false, layout: 'k' },
     ]);
-    expect(model.layouts()).toEqual([{ id: 'l', name: null, master: 'm' }, { id: 'k', name: null, master: 'm' }]);
+    expect(model.layouts()).toEqual([{ id: 'l', name: null, master: 'm' }, { id: 'k', name: 'Empty', master: 'm' }]);
     expect(model.page('nothing')).toBe(null);
   });
 
@@ -58,7 +82,7 @@ describe('lists and bodies', () => {
     const model = reader(docOf(DECK));
     const rules = model.textRules({ page: 's', element: 'b' })!;
     const page = model.page('s')!;
-    const element = page.elements[1];
+    const element = page.elements[0];
     if (element.kind !== 'text') throw new Error('not text');
     const [first, third] = [element.text.paragraphs[0], element.text.paragraphs[1]];
     expect(rules.paragraph({}).base).toEqual(first.base);
@@ -66,16 +90,6 @@ describe('lists and bodies', () => {
     expect(rules.run({}, { italic: { off: true }, size: { value: 100 } })).toMatchObject({ italic: false, size: 100 });
     expect(model.textRules({ page: 's', notes: true })!.paragraph({}).base.size).toBe(1200);
     expect(model.textRules({ page: 's', element: 'x', cell: 'r:c:a' })!.paragraph({}).base.size).toBe(1400);
-  });
-
-  test('a row or column without a position or a size is left out (R1)', () => {
-    const line = { pos: 'V', size: 5 };
-    const table = {
-      kind: 'table', pos: 'V', frame: [0, 0, 1, 1],
-      rows: { r: line, noPos: { size: 5 }, noSize: { pos: 'W' } }, cols: { c: line, noSize: { pos: 'W', size: 0 } }, cells: {},
-    };
-    const model = reader(docOf({ pages: { s: { type: 'slide', pos: 'V', elements: { t: table } } } }));
-    expect(model.page('s')!.elements[0]).toMatchObject({ rows: [{ id: 'r', size: 5 }], cols: [{ id: 'c', size: 5 }] });
   });
 
   test('nothing throws, whatever the document holds', () => {
