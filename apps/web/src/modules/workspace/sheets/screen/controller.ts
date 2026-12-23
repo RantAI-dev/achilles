@@ -125,6 +125,11 @@ export class Controller {
     this.place(selection);
   };
 
+  /** A tab the person picked. One whose open edit cannot be written stays. */
+  choose(sheetId: string): void {
+    if (this.editing.commitAndMove('stay')) this.open(sheetId);
+  }
+
   open(sheetId: string): void {
     if (sheetId === this.sheetId) return;
     this.sheetId = sheetId;
