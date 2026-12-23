@@ -20,11 +20,14 @@ export const HomeSummary: React.FC<{
   approvals: number;
   dueToday: number;
   meetings: number;
+  tasksAvailable?: boolean;
   onOpen: (module: 'approvals' | 'tasks' | 'calendar') => void;
-}> = ({ todayLabel, approvals, dueToday, meetings, onOpen }) => {
+}> = ({ todayLabel, approvals, dueToday, meetings, tasksAvailable = true, onOpen }) => {
   const facts: Fact[] = [
     { key: 'approvals', icon: Stamp, tone: 'cal-tone-orange', count: approvals, label: `${plural(approvals, 'approval')} waiting`, short: plural(approvals, 'approval'), onOpen: () => onOpen('approvals') },
-    { key: 'tasks', icon: CircleCheckBig, tone: 'cal-tone-red', count: dueToday, label: `${plural(dueToday, 'task')} due today`, short: `${dueToday} due today`, onOpen: () => onOpen('tasks') },
+    ...(tasksAvailable
+      ? [{ key: 'tasks', icon: CircleCheckBig, tone: 'cal-tone-red', count: dueToday, label: `${plural(dueToday, 'task')} due today`, short: `${dueToday} due today`, onOpen: () => onOpen('tasks' as const) }]
+      : []),
     {
       key: 'meetings',
       icon: CalendarDays,

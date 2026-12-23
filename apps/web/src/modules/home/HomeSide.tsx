@@ -1,52 +1,138 @@
 import React from 'react';
-import { CalendarDays, CircleCheck } from 'lucide-react';
+import { CalendarDays, CircleCheck, Lock } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { CompleteCheck } from '../../components/ui/CompleteCheck';
-import type { TaskItem } from '../../types/achilles';
 import { formatTaskDueDate, isTaskDueToday, isTaskOverdue } from '../../lib/taskDates';
-import { HomeCard, HomeEmpty, HomeLink, ROW_BASE } from './homeUi';
+import { HomeCard, HomeLink, ROW_BASE } from './homeUi';
 import type { ScheduleEvent } from './useHomeSchedule';
+import type { HomeWorkItem, HomeWorkStatus } from './useHomeWork';
 import { COLOR_BAR, COLOR_STYLES } from '../../lib/calendarTone';
 import { CancelledEventBadge } from '../calendar/CancelledEventBadge';
 
 interface DueSoonProps {
-  tasks: TaskItem[];
-  onToggle: (id: string) => void;
+  tasks: HomeWorkItem[];
+  status: HomeWorkStatus;
+  canCompleteInline: boolean;
+  onComplete: (id: string) => void;
   onOpen: (id: string) => void;
   onAll: () => void;
+  onRetry: () => void;
+  hasNextPage: boolean;
+  onLoadMore: () => void;
+  loadingMore: boolean;
+  focusActive: boolean;
+  focusName: string | null;
+  onClearFocus: () => void;
 }
 
-export const HomeDueSoon: React.FC<DueSoonProps> = ({ tasks, onToggle, onOpen, onAll }) => (
+export const HomeDueSoon: React.FC<DueSoonProps> = ({
+  tasks,
+  status,
+  canCompleteInline,
+  onComplete,
+  onOpen,
+  onAll,
+  onRetry,
+  hasNextPage,
+  onLoadMore,
+  loadingMore,
+  focusActive,
+  focusName,
+  onClearFocus,
+}) => (
   <HomeCard title="Due soon" icon={CircleCheck} label="My tasks" action={<HomeLink onClick={onAll}>My tasks</HomeLink>}>
-    {tasks.length === 0 ? (
-      <HomeEmpty>All tasks completed.</HomeEmpty>
+    {status === 'loading' ? (
+      <div role="status" aria-busy="true" aria-label="Loading work" className="space-y-2 py-1">
+        {[0, 1, 2].map((row) => (
+          <div key={row} className="flex h-9 items-center gap-3">
+            <span className="h-4 w-4 shrink-0 animate-pulse rounded bg-muted" aria-hidden="true" />
+            <span className="h-3.5 w-2/3 animate-pulse rounded bg-muted" aria-hidden="true" />
+          </div>
+        ))}
+      </div>
+    ) : status === 'denied' || status === 'hidden' ? (
+      <p role="alert" className="flex items-start gap-2 pb-2 pt-1 text-[13px] text-fg-2">
+        <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        {status === 'denied' ? 'Work isn’t available to you.' : 'Work isn’t available in this workspace.'}
+      </p>
+    ) : status === 'error' ? (
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-2 pb-2 pt-1 text-[13px] text-fg-2">
+        <span>Work couldn’t be loaded.</span>
+        <button
+          type="button"
+          onClick={onRetry}
+          className="h-7 rounded-md px-2 text-xs font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Retry
+        </button>
+      </div>
+    ) : tasks.length === 0 ? (
+      <div className="flex flex-wrap items-center gap-2 pb-2 pt-1 text-[13px] text-fg-2">
+        <span>
+          {focusActive
+            ? focusName
+              ? `No open tasks in ${focusName}.`
+              : 'No open tasks match this focus.'
+            : 'All tasks completed.'}
+        </span>
+        {focusActive ? (
+          <button
+            type="button"
+            onClick={onClearFocus}
+            className="text-xs font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Clear focus
+          </button>
+        ) : null}
+      </div>
     ) : (
-      tasks.map((t) => {
-        const overdue = isTaskOverdue(t.dueDate, t.completed, t.status);
-        const today = isTaskDueToday(t.dueDate, t.completed, t.status);
-        return (
-          <div key={t.id} className={cn(ROW_BASE, 'h-11 pr-3')}>
-            <CompleteCheck checked={t.completed} label={t.title} onToggle={() => onToggle(t.id)} className="-ml-[3px]" />
+      <>
+        {tasks.map((t) => {
+          const overdue = isTaskOverdue(t.dueDate, t.completed, t.status);
+          const today = isTaskDueToday(t.dueDate, t.completed, t.status);
+          return (
+            <div key={t.id} className={cn(ROW_BASE, 'h-11 pr-3')}>
+              {canCompleteInline ? (
+                <CompleteCheck
+                  checked={t.completed}
+                  label={t.title}
+                  onToggle={() => onComplete(t.id)}
+                  className="-ml-[3px]"
+                />
+              ) : null}
+              <button
+                type="button"
+                onClick={() => onOpen(t.id)}
+                className="h-6 min-w-0 flex-1 truncate text-left text-sm text-foreground outline-none cursor-pointer focus-visible:underline"
+              >
+                {t.title}
+              </button>
+              {t.dueDate && (
+                <span
+                  className={cn(
+                    'shrink-0 text-[12.5px] tabular-nums',
+                    overdue ? 'text-destructive' : today ? 'text-foreground' : 'text-fg-2'
+                  )}
+                >
+                  {formatTaskDueDate(t.dueDate, { completed: t.completed, status: t.status, includeOverduePrefix: true })}
+                </span>
+              )}
+            </div>
+          );
+        })}
+        {hasNextPage ? (
+          <div className="pt-1">
             <button
               type="button"
-              onClick={() => onOpen(t.id)}
-              className="h-6 min-w-0 flex-1 truncate text-left text-sm text-foreground outline-none cursor-pointer focus-visible:underline"
+              onClick={onLoadMore}
+              disabled={loadingMore}
+              className="h-7 rounded-md px-2 text-xs font-medium text-fg-2 outline-none hover:bg-hover hover:text-foreground disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-ring"
             >
-              {t.title}
+              {loadingMore ? 'Loading…' : 'Load more'}
             </button>
-            {t.dueDate && (
-              <span
-                className={cn(
-                  'shrink-0 text-[12.5px] tabular-nums',
-                  overdue ? 'text-destructive' : today ? 'text-foreground' : 'text-fg-2'
-                )}
-              >
-                {formatTaskDueDate(t.dueDate, { completed: t.completed, status: t.status, includeOverduePrefix: true })}
-              </span>
-            )}
           </div>
-        );
-      })
+        ) : null}
+      </>
     )}
   </HomeCard>
 );
