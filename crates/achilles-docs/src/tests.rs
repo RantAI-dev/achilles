@@ -9,6 +9,7 @@
     reason = "tests"
 )]
 
+mod bound;
 mod convert;
 mod export;
 mod property;
