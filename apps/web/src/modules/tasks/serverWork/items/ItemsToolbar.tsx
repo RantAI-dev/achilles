@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   CalendarRange,
-  ChevronsUpDown,
   Columns3,
   Filter,
   Layers,
@@ -58,7 +57,7 @@ export interface ItemsToolbarProps {
   observedTypeKeys: readonly string[];
   savedViews?: React.ReactNode;
   /** Opens or closes every branch; only where the list is a tree. */
-  onToggleAll?: () => void;
+  toggleAll?: React.ReactNode;
   onBulkEdit?: () => void;
   selectedCount?: number;
   advancedActive?: boolean;
@@ -126,7 +125,7 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
   people,
   observedTypeKeys,
   savedViews,
-  onToggleAll,
+  toggleAll,
   onBulkEdit,
   selectedCount = 0,
   advancedActive = false,
@@ -238,17 +237,7 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
         )}
         {savedViews}
         <span className="hidden md:flex-1 md:block" />
-        {onToggleAll && (
-          <button
-            type="button"
-            onClick={onToggleAll}
-            aria-label="Expand or collapse all"
-            title="Expand or collapse all"
-            className="grid h-8 w-8 place-items-center rounded-md text-fg-2 hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer max-md:h-11 max-md:w-11"
-          >
-            <ChevronsUpDown className="h-4 w-4" aria-hidden="true" />
-          </button>
-        )}
+        {embedded && toggleAll}
         <div className="contents max-md:order-first max-md:block">
         <SegmentedControl
           ariaLabel="View"
@@ -296,6 +285,7 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
             Reset
           </button>
         )}
+        {!embedded && toggleAll}
       </div>}
 
       <WorkFilterDialog

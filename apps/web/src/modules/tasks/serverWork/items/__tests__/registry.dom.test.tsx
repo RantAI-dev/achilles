@@ -65,6 +65,30 @@ describe('API-mode Work registry', () => {
     expect(child.getAttribute('aria-level')).toBe('2');
   });
 
+  it('shows work across projects as a tree that names each project', async () => {
+    renderServerItems(createMockServer({ pageSize: 2 }));
+    const epic = (await screen.findByText('Launch campaign')).closest<HTMLElement>('[role="row"]')!;
+    const child = screen.getByText('Ship brief').closest<HTMLElement>('[role="row"]')!;
+    expect([epic, child].map((row) => row.getAttribute('aria-level'))).toEqual(['1', '2']);
+    expect(screen.getByRole('columnheader', { name: 'Project' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }));
+    expectAbsent(screen.queryByText('Ship brief'));
+  });
+
+  it('fills the tree across projects up to a limit and offers the rest', async () => {
+    const server = createMockServer();
+    server.setIntercept((req) => {
+      if (req.method !== 'GET' || req.pathname !== '/v1/work-items') return null;
+      const start = Number(req.search.get('cursor') ?? 0);
+      const data = Array.from({ length: 250 }, (_, i) => detailOf(`row-${start + i}`, `OPS-${start + i}`, { title: `Row ${start + i}` }));
+      return Response.json({ data, nextCursor: String(start + 250) });
+    });
+    renderServerItems(server);
+    expect(await screen.findByText('500 items', undefined, { timeout: 8000 })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Load more work' })).toBeTruthy();
+    expect(calls(server, 'GET', '/v1/work-items')).toHaveLength(2);
+  }, 15000);
+
   it('lists with context params, pages by cursor, searches, filters and sorts on the server', async () => {
     const server = createMockServer({ pageSize: 2 });
     const user = userEvent.setup();
@@ -74,7 +98,7 @@ describe('API-mode Work registry', () => {
 
     expect(await screen.findByText('Review onboarding copy')).toBeTruthy();
     expect(screen.getByText('Ship brief')).toBeTruthy();
-    expect(screen.getByText('2 items')).toBeTruthy();
+    expect(screen.getByText('3 items')).toBeTruthy();
 
     const first = calls(server, 'GET', '/v1/work-items')[0]!;
     expect(first.search.get('productId')).toBe(PRODUCT_1);
@@ -83,11 +107,9 @@ describe('API-mode Work registry', () => {
     expect(first.search.get('sort')).toBe('dueOn');
     expect(first.search.get('archive')).toBeNull();
 
-    await user.click(screen.getByRole('button', { name: 'Load more work' }));
-    expect(await screen.findByText('Launch campaign')).toBeTruthy();
+    expect(screen.getByText('Launch campaign')).toBeTruthy();
     const second = calls(server, 'GET', '/v1/work-items')[1]!;
     expect(second.search.get('cursor')).toBe('2');
-    expect(screen.getByText('3 items')).toBeTruthy();
 
     const search = screen.getByLabelText('Search work list');
     fireEvent.change(search, { target: { value: 'onboarding' } });

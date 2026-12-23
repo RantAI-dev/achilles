@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { resetAllStores } from '../../../../store/resetRegistry';
 import { expectAbsent } from '../../../../test/expectAbsent';
-import { buildOutline, foldableItems, useOutlineFold, WorkOutline, type OutlineItem } from '..';
+import { buildOutline, foldableItems, useOutlineFold, WorkOutline, type OutlineItem, type WorkOutlineProps } from '..';
 
 afterEach(() => {
   cleanup();
@@ -30,13 +30,13 @@ const ITEMS = [
   row('w-4', 'Book venue', { parentId: 'w-1', blockedReason: 'Waiting on W-2' }),
 ];
 
-const Harness: React.FC<{ onOpen?: (id: string) => void; onAdd?: (id: string) => void }> = ({ onOpen, onAdd }) => {
+const Harness: React.FC<{ onOpen?: (id: string) => void; onAdd?: (id: string) => void; extra?: Partial<WorkOutlineProps> }> = ({ onOpen, onAdd, extra }) => {
   const fold = useOutlineFold('test');
   const nodes = buildOutline(ITEMS);
   return (
     <>
       <button type="button" onClick={() => fold.toggleAll(foldableItems(nodes))}>All</button>
-      <WorkOutline label="Work" nodes={nodes} fold={fold} onOpen={onOpen ?? (() => {})} onAddChild={onAdd && ((item) => onAdd(item.id))} />
+      <WorkOutline label="Work" nodes={nodes} fold={fold} onOpen={onOpen ?? (() => {})} onAddChild={onAdd && ((item) => onAdd(item.id))} {...extra} />
     </>
   );
 };
@@ -90,8 +90,23 @@ describe('work outline', () => {
     expect(rowOf('Launch').textContent).toContain('1 of 2 done');
   });
 
-  it('gives every row one cell per column', () => {
-    render(<Harness onAdd={() => {}} />);
+  it('leaves the checkbox off a parent that is there only for context', () => {
+    const Filtered: React.FC = () => (
+      <WorkOutline label="Work" nodes={buildOutline([ITEMS[3]!], ITEMS)} fold={useOutlineFold('context')} onOpen={() => {}}
+        selectedIds={new Set()} onToggleSelect={() => {}} />
+    );
+    render(<Filtered />);
+    expect(screen.getByRole('checkbox', { name: 'Select W-4' })).toBeTruthy();
+    expectAbsent(screen.queryByRole('checkbox', { name: 'Select W-1' }));
+  });
+
+  it.each([
+    {},
+    { showProject: true },
+    { hideTeam: true, hidePriority: true },
+    { showProject: true, columns: [{ key: 'start', label: 'Start', width: 80, render: () => '–' }] },
+  ])('gives every row one cell per column with %p', (extra) => {
+    render(<Harness onAdd={() => {}} extra={extra} />);
     const columns = screen.getAllByRole('columnheader').length;
     for (const title of ['Launch', 'Write page', 'Check copy']) {
       // Anything else in the row must leave the grid, or it pushes the cells one column over.

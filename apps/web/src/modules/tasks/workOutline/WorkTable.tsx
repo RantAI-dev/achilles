@@ -3,22 +3,20 @@ import { useIsPhone } from '../../../lib/phone';
 import { cn } from '../../../lib/cn';
 import { PRIORITY_TEXT, PriorityIcon } from '../taskVisuals';
 import { TypeCheck } from './TypeCheck';
-import { OutlineStatus, TeamCell, type OutlineItem } from './WorkOutline';
-
-export interface TableItem extends OutlineItem {
-  project?: { name: string; color?: string };
-}
+import { OutlineStatus, ProjectCell, TeamCell, type OutlineItem } from './WorkOutline';
 
 export interface TableColumn {
   key: string;
   label: string;
   width: number;
-  render: (item: TableItem) => React.ReactNode;
+  /** On by default, so it gives way first when the list is narrow. */
+  wide?: boolean;
+  render: (item: OutlineItem) => React.ReactNode;
 }
 
 export interface WorkTableProps {
   label: string;
-  items: readonly TableItem[];
+  items: readonly OutlineItem[];
   onOpen: (id: string) => void;
   /** The page already names it, so every row would repeat the same value. */
   hideProject?: boolean;
@@ -33,6 +31,7 @@ export const priorityColumn: TableColumn = {
   key: 'priority',
   label: 'Priority',
   width: 96,
+  wide: true,
   render: ({ priority }) =>
     priority ? (
       <span className="inline-flex items-center gap-1.5">
@@ -58,18 +57,8 @@ const Cell: React.FC<{ children: React.ReactNode; className?: string }> = ({ chi
   <td className={cn('truncate px-2 py-1.5 align-middle text-[13px] text-fg-2', className)}>{children}</td>
 );
 
-const ProjectName: React.FC<{ project: TableItem['project'] }> = ({ project }) =>
-  project ? (
-    <span className="flex min-w-0 items-center gap-2">
-      <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: project.color ?? 'var(--fg-3)' }} aria-hidden="true" />
-      <span className="truncate" title={project.name}>{project.name}</span>
-    </span>
-  ) : (
-    <span className="text-fg-3">No project</span>
-  );
-
 /** "WEB-104 · Bug · WEB-100 · 1/2": what the row is and where it sits. */
-const Facts: React.FC<{ item: TableItem }> = ({ item }) => (
+const Facts: React.FC<{ item: OutlineItem }> = ({ item }) => (
   <span className="block truncate text-xs text-fg-3">
     <span className="tabular-nums">{item.key}</span>
     {` · ${item.kind}`}
@@ -80,7 +69,7 @@ const Facts: React.FC<{ item: TableItem }> = ({ item }) => (
 
 const titleClass =
   'block max-w-full truncate rounded-sm text-left text-[13.5px] font-medium text-foreground hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer';
-const dueClass = (item: TableItem) =>
+const dueClass = (item: OutlineItem) =>
   cn('whitespace-nowrap tabular-nums', item.late ? 'cal-tone-red font-medium text-[var(--ce-text)]' : item.due ? 'text-fg-2' : 'text-fg-3');
 
 const PhoneList: React.FC<WorkTableProps> = ({ label, items, onOpen, hideProject, selectedIds, onToggleSelect }) => (
@@ -114,16 +103,18 @@ const PhoneList: React.FC<WorkTableProps> = ({ label, items, onOpen, hideProject
 export const WorkTable: React.FC<WorkTableProps> = (props) => {
   const { label, items, onOpen, hideProject, hideTeam, columns = [], selectedIds, onToggleSelect } = props;
   if (useIsPhone()) return <PhoneList {...props} />;
-  const extra = columns.reduce((sum, column) => sum + column.width, 0);
+  const widthOf = (some: readonly TableColumn[]) => some.reduce((sum, column) => sum + column.width, 0);
+  const extra = widthOf(columns.filter((column) => !column.wide));
   const minWidth = TITLE_MIN + WIDTH.status + WIDTH.owner + WIDTH.due + extra + (hideProject ? 0 : WIDTH.project);
+  const minWidthWide = minWidth + widthOf(columns.filter((column) => column.wide)) + (hideTeam ? 0 : WIDTH.team);
   return (
     <div className="@container min-w-0 max-w-full overflow-x-auto">
       <table
         aria-label={label}
         // Fixed widths, so the columns of one group line up with those of the next.
         className="w-full min-w-(--table-min) table-fixed border-collapse text-left @max-[700px]:min-w-0 @min-[980px]:min-w-(--table-min-wide)"
-        // The team column only shows from 980px, so only then does the table need room for it.
-        style={{ '--table-min': `${minWidth}px`, '--table-min-wide': `${minWidth + (hideTeam ? 0 : WIDTH.team)}px` } as React.CSSProperties}
+        // Team and priority only show from 980px, so only then does the table need room for them.
+        style={{ '--table-min': `${minWidth}px`, '--table-min-wide': `${minWidthWide}px` } as React.CSSProperties}
       >
         <thead className="border-b border-border">
           <tr>
@@ -131,7 +122,7 @@ export const WorkTable: React.FC<WorkTableProps> = (props) => {
             {!hideProject && <Head width={WIDTH.project} className={FROM_MEDIUM}>Project</Head>}
             {!hideTeam && <Head width={WIDTH.team} className={FROM_WIDE}>Team</Head>}
             <Head width={WIDTH.status}>Status</Head>
-            {columns.map((column) => <Head key={column.key} width={column.width} className={FROM_MEDIUM}>{column.label}</Head>)}
+            {columns.map((column) => <Head key={column.key} width={column.width} className={column.wide ? FROM_WIDE : FROM_MEDIUM}>{column.label}</Head>)}
             <Head width={WIDTH.owner}>Owner</Head>
             <Head width={WIDTH.due}>Due</Head>
           </tr>
@@ -165,10 +156,10 @@ export const WorkTable: React.FC<WorkTableProps> = (props) => {
                     </span>
                   </span>
                 </td>
-                {!hideProject && <Cell className={FROM_MEDIUM}><ProjectName project={item.project} /></Cell>}
+                {!hideProject && <Cell className={FROM_MEDIUM}><ProjectCell project={item.project} /></Cell>}
                 {!hideTeam && <Cell className={FROM_WIDE}><TeamCell name={item.team} /></Cell>}
                 <Cell><OutlineStatus item={item} /></Cell>
-                {columns.map((column) => <Cell key={column.key} className={cn('text-xs', FROM_MEDIUM)}>{column.render(item)}</Cell>)}
+                {columns.map((column) => <Cell key={column.key} className={cn('text-xs', column.wide ? FROM_WIDE : FROM_MEDIUM)}>{column.render(item)}</Cell>)}
                 <Cell>
                   {item.person ? (
                     <span title={item.person.name}>

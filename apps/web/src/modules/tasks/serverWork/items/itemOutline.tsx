@@ -2,6 +2,7 @@ import React from 'react';
 import { Plus, Zap } from 'lucide-react';
 import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import type { TeamResponse } from '../../../../api/clients/teams';
+import type { WorkProject } from '../../../../api/clients/work/contexts';
 import type { WorkItemSummary } from '../../../../api/clients/work/items';
 import type { TaskPriority } from '../../../../types/achilles';
 import { STATUS_TONE_CLASS } from '../../taskVisuals';
@@ -14,6 +15,7 @@ import {
   type OutlineItem,
   type OutlineSource,
 } from '../../workOutline';
+import { projectName } from './grouping';
 import { formatDateOnly, isOverdue, isTerminal, statusForIcon, statusLabel, todayIsoLocal, typeLabel } from './labels';
 import { personById, type PersonOption } from './people';
 import type { WorkRef } from './queries';
@@ -26,10 +28,18 @@ export interface ItemsOutlineOptions {
   /** Everything loaded, so a match can show the epic it belongs to. */
   pool: readonly WorkItemSummary[];
   onAdd?: (defaults?: CreateDefaults) => void;
+  /** More pages wait on the server, so a total would be wrong. */
+  partial?: boolean;
 }
 
 export interface ItemsOutlineProps extends ItemsOutlineOptions {
   items: readonly WorkItemSummary[];
+  label?: string;
+  /** One of several groups: it shows its own rows only, without the page's footer. */
+  grouped?: boolean;
+  projects: readonly WorkProject[];
+  hideProject?: boolean;
+  hideTeam?: boolean;
   teams: readonly TeamResponse[];
   people: readonly PersonOption[];
   columns: ColumnPrefs;
@@ -50,6 +60,7 @@ function dueLabel(value: string): string {
 }
 
 export interface WorkRowLookups {
+  projects: readonly WorkProject[];
   teams: readonly TeamResponse[];
   people: readonly PersonOption[];
   /** Key of the parent, where the row itself has to name it. */
@@ -57,7 +68,7 @@ export interface WorkRowLookups {
 }
 
 /** One server item as every work list draws it. */
-export function toWorkRow(item: WorkItemSummary, { teams, people, parentKey }: WorkRowLookups): OutlineItem {
+export function toWorkRow(item: WorkItemSummary, { projects, teams, people, parentKey }: WorkRowLookups): OutlineItem {
   const source = outlineSource(item);
   const person = personById(people, item.assigneeId);
   const open = !isTerminal(item.category);
@@ -67,6 +78,9 @@ export function toWorkRow(item: WorkItemSummary, { teams, people, parentKey }: W
     title: item.title,
     kind: typeLabel(item.typeKey),
     team: teams.find((team) => team.id === item.teamId)?.name,
+    project: item.projectId
+      ? { name: projectName({ projects }, item.projectId), color: projects.find((project) => project.id === item.projectId)?.color }
+      : undefined,
     status: { label: statusLabel(item.typeKey, item.category), tone: STATUS_TONE_CLASS[statusForIcon(item.category)] },
     blockedReason: !open || source.isEpic ? undefined
       : item.isBlocked ? 'Waiting on other work'
@@ -83,7 +97,13 @@ export function toWorkRow(item: WorkItemSummary, { teams, people, parentKey }: W
 
 export const ItemsOutline: React.FC<ItemsOutlineProps> = ({
   items,
-  pool,
+  label = 'Work items',
+  grouped = false,
+  projects,
+  hideProject = false,
+  hideTeam = false,
+  pool: loaded,
+  partial = false,
   filtered,
   fold,
   onAdd,
@@ -95,9 +115,13 @@ export const ItemsOutline: React.FC<ItemsOutlineProps> = ({
   selectedIds,
   onToggleSelect,
 }) => {
+  const pool = grouped ? items : loaded;
   const byId = new Map(pool.map((item) => [item.id, item]));
-  const toRow = (item: WorkItemSummary) =>
-    toWorkRow(item, { teams, people, parentKey: item.parentId && !byId.has(item.parentId) ? getRef(item.parentId)?.key : undefined });
+  const toRow = (item: WorkItemSummary) => {
+    if (!item.parentId || byId.has(item.parentId)) return toWorkRow(item, { projects, teams, people });
+    // Under an unseen parent the depth is unknown, so the row cannot say whether a child still fits.
+    return { ...toWorkRow(item, { projects, teams, people, parentKey: getRef(item.parentId)?.key }), canAddChild: false };
+  };
   const nodes = buildOutline(items.map(toRow), pool.map(toRow));
   const progress = outlineProgress(pool.filter((item) => item.category !== 'declined').map(outlineSource));
   const extra: OutlineColumn[] = [];
@@ -110,7 +134,7 @@ export const ItemsOutline: React.FC<ItemsOutlineProps> = ({
   return (
     <div className="min-w-0">
       <WorkOutline
-        label="Work items"
+        label={label}
         nodes={nodes}
         fold={filtered ? { ...fold, isFolded: () => false } : fold}
         onOpen={onOpen}
@@ -121,9 +145,12 @@ export const ItemsOutline: React.FC<ItemsOutlineProps> = ({
         })}
         selectedIds={selectedIds}
         onToggleSelect={onToggleSelect}
+        showProject={!hideProject}
+        hideTeam={hideTeam}
+        hidePriority={!columns.priority}
         columns={extra}
       />
-      <div className="mt-2 flex flex-wrap items-center gap-x-3">
+      {!grouped && <div className="mt-2 flex flex-wrap items-center gap-x-3">
         {onAdd && (
           <>
             <button type="button" className={link} onClick={() => onAdd()}>
@@ -136,13 +163,13 @@ export const ItemsOutline: React.FC<ItemsOutlineProps> = ({
             </button>
           </>
         )}
-        {!filtered && (
+        {!filtered && !partial && (
           <span className="ml-auto text-xs tabular-nums text-fg-2" title="Finished deliverables. Subtasks count under their item.">
             {`${progress.done}/${progress.total}`}
             <span className="sr-only"> deliverables done</span>
           </span>
         )}
-      </div>
+      </div>}
     </div>
   );
 };

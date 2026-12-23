@@ -95,6 +95,11 @@ export const ItemsGroupedResults: React.FC<ItemsGroupedResultsProps> = ({
               <ItemsOutline
                 {...outline}
                 items={groupItems}
+                label={label || 'Work items'}
+                grouped={groups.length > 0}
+                projects={projects}
+                hideProject={hideProject || groups.some((group) => group.field === 'project')}
+                hideTeam={hideTeam || groups.some((group) => group.field === 'team')}
                 teams={teams}
                 people={people}
                 columns={columns}

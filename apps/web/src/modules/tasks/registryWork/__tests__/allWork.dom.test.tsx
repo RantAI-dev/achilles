@@ -117,6 +117,32 @@ describe('All Work registry', () => {
     await waitFor(() => expect(screen.getAllByText(archivedKeys[0]!).length).toBeGreaterThan(0));
   }, 20000);
 
+  it('shows work as a tree, adds below a row and keeps the parent of a match in sight', async () => {
+    const { app } = mount(false);
+    await ready(app);
+    const child = app().tasks.find((task) => task.key === 'WEB-101')!;
+    const epic = app().tasks.find((task) => task.key === 'WEB-100')!;
+    const rowOf = (title: string) => screen.getByRole('button', { name: title }).closest<HTMLElement>('[role="row"]')!;
+    expect(rowOf(epic.title).getAttribute('aria-level')).toBe('1');
+    expect(rowOf(child.title).getAttribute('aria-level')).toBe('2');
+    expect(screen.getByRole('columnheader', { name: 'Project' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: `Collapse ${epic.title}` }));
+    expectAbsent(screen.queryByRole('button', { name: child.title }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add work to WEB-100' }));
+    const dialog = screen.getByRole('dialog');
+    expect((within(dialog).getByLabelText('Parent') as HTMLSelectElement).value).toBe(epic.id);
+    expect((within(dialog).getByLabelText('Project') as HTMLSelectElement).value).toBe(epic.projectId!);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.change(screen.getByLabelText('Search work list'), { target: { value: child.title } });
+    expect(screen.getByRole('status', { name: 'Matching work' }).textContent).toBe('1 item');
+    expect(rowOf(child.title).getAttribute('aria-level')).toBe('2');
+    expect(screen.getByRole('checkbox', { name: 'Select WEB-101' })).toBeTruthy();
+    expectAbsent(screen.queryByRole('checkbox', { name: 'Select WEB-100' }));
+  }, 20000);
+
   it('creates work from the dialog including bug fields and No project', async () => {
     const { app, openCalls } = mount();
     await ready(app);

@@ -15,6 +15,7 @@ export interface OutlineItem extends OutlineSource {
   /** Type name as people read it: "Epic", "Content", "Approval". */
   kind: string;
   team?: string;
+  project?: { name: string; color?: string };
   status: { label: string; tone: string };
   /** Why the work cannot move. The pill then says "Blocked" and keeps the status in its tooltip. */
   blockedReason?: string;
@@ -46,36 +47,71 @@ export interface WorkOutlineProps {
   renderMenu?: (item: OutlineItem) => React.ReactNode;
   selectedIds?: ReadonlySet<string>;
   onToggleSelect?: (id: string, checked: boolean) => void;
-  /** Shown from 1000px of list width, after the priority. */
+  /** For lists that span projects. The team then waits for 1180px, so titles keep their room. */
+  showProject?: boolean;
+  hideTeam?: boolean;
+  hidePriority?: boolean;
+  /** Columns the person switched on, shown from 780px of list width. */
   columns?: readonly OutlineColumn[];
 }
 
 const STATUS = 118;
 /** Fits a date with its year: "Jan 16, 2027". */
 const DUE = 82;
+const PROJECT = 140;
+const TEAM = 124;
+/** The title takes what the other columns leave, but never less than this. */
+const TITLE_MIN = 320;
 const GAP = 'gap-x-2';
+const GAP_PX = 8;
 
-function template(menu: boolean, add: boolean, points: boolean, columns: readonly OutlineColumn[]) {
-  const actions = `${(menu ? 28 : 0) + (add ? 28 : 0) || 8}px`;
-  const extra = columns.map((column) => `${column.width}px`).join(' ');
+interface Layout {
+  menu: boolean;
+  add: boolean;
+  points: boolean;
+  project: boolean;
+  team: boolean;
+  priority: boolean;
+  columns: readonly OutlineColumn[];
+}
+
+function template({ menu, add, points, project, team, priority, columns }: Layout) {
+  const actionsWidth = (menu ? 28 : 0) + (add ? 28 : 0) || 8;
+  const actions = `${actionsWidth}px`;
+  const extra = columns.map((column) => column.width);
+  const wide = (widths: (number | false)[]) => {
+    const fixed = widths.filter((width) => width !== false);
+    const min = TITLE_MIN + fixed.reduce((sum, width) => sum + width + GAP_PX, GAP_PX);
+    return { columns: `minmax(0,1fr) ${fixed.map((width) => `${width}px`).join(' ')}`, min: `${min}px` };
+  };
+  const lg = wide([project && PROJECT, !project && team && TEAM, STATUS, ...extra, 60, DUE, actionsWidth]);
+  const full = (withTeam: boolean) =>
+    wide([project && PROJECT, withTeam && TEAM, STATUS, priority && 84, ...extra, 60, DUE, points && 32, actionsWidth]);
+  const xl = full(team && !project);
+  const xxl = full(team);
   return {
     '--outline-xs': `auto minmax(0,1fr) ${menu ? 36 : 24}px`,
     '--outline-sm': `minmax(0,1fr) ${STATUS}px 28px ${DUE}px ${menu ? 28 : 8}px`,
     '--outline-md': `minmax(0,1fr) ${STATUS}px 60px ${DUE}px ${actions}`,
-    '--outline-lg': `minmax(0,1fr) 124px ${STATUS}px 60px ${DUE}px ${actions}`,
-    '--outline-xl': `minmax(0,1fr) 124px ${STATUS}px 84px ${extra} 60px ${DUE}px ${points ? '32px' : ''} ${actions}`,
+    '--outline-lg': lg.columns,
+    '--outline-lg-min': lg.min,
+    '--outline-xl': xl.columns,
+    '--outline-xl-min': xl.min,
+    '--outline-2xl': xxl.columns,
+    '--outline-2xl-min': xxl.min,
   } as React.CSSProperties;
 }
 
 const gridClass = cn(
   'grid items-center grid-cols-(--outline-xs) @[480px]:grid-cols-(--outline-sm) @[640px]:grid-cols-(--outline-md)',
-  '@[780px]:grid-cols-(--outline-lg) @[1000px]:grid-cols-(--outline-xl)',
+  '@[780px]:grid-cols-(--outline-lg) @[1000px]:grid-cols-(--outline-xl) @[1180px]:grid-cols-(--outline-2xl)',
   GAP,
 );
 const FROM_SM = '@max-[480px]:hidden';
 const FROM_MD = '@max-[640px]:hidden';
 const FROM_LG = '@max-[780px]:hidden';
 const FROM_XL = '@max-[1000px]:hidden';
+const FROM_2XL = '@max-[1180px]:hidden';
 const iconButton =
   'grid h-6 w-6 shrink-0 place-items-center rounded-md text-fg-3 transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer';
 
@@ -108,6 +144,16 @@ export const TeamCell: React.FC<{ name?: string }> = ({ name }) =>
     </span>
   ) : (
     <span className="text-fg-3">No team</span>
+  );
+
+export const ProjectCell: React.FC<{ project: OutlineItem['project'] }> = ({ project }) =>
+  project ? (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: project.color ?? 'var(--fg-3)' }} aria-hidden="true" />
+      <span className="truncate text-fg-2" title={project.name}>{project.name}</span>
+    </span>
+  ) : (
+    <span className="text-fg-3">No project</span>
   );
 
 const Progress: React.FC<{ item: OutlineItem }> = ({ item }) => {
@@ -153,12 +199,25 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
   renderMenu,
   selectedIds,
   onToggleSelect,
+  showProject = false,
+  hideTeam = false,
+  hidePriority = false,
   columns = [],
 }) => {
   const root = useRef<HTMLDivElement>(null);
   const rows = outlineRows(nodes, fold.isFolded);
   const points = rows.some((row) => row.item.points !== undefined);
   const selecting = !!selectedIds?.size;
+  const teamFrom = showProject ? FROM_2XL : FROM_LG;
+  const layout = template({
+    menu: !!renderMenu,
+    add: !!onAddChild,
+    points,
+    project: showProject,
+    team: !hideTeam,
+    priority: !hidePriority,
+    columns,
+  });
 
   const move = (event: React.KeyboardEvent<HTMLElement>, row: OutlineRow<OutlineItem>, index: number) => {
     const target = event.target as HTMLElement;
@@ -178,15 +237,23 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
   };
 
   return (
-    <div className="@container min-w-0">
-      <div ref={root} role="treegrid" aria-label={label} style={template(!!renderMenu, !!onAddChild, points, columns)}>
+    <div className={cn('@container min-w-0', columns.length > 0 && 'overflow-x-auto')}>
+      <div
+        ref={root}
+        role="treegrid"
+        aria-label={label}
+        style={layout}
+        // Only columns the person added can outgrow the list, and then it scrolls sideways.
+        className={cn(columns.length > 0 && '@[780px]:min-w-(--outline-lg-min) @[1000px]:min-w-(--outline-xl-min) @[1180px]:min-w-(--outline-2xl-min)')}
+      >
         <div role="row" className={cn(gridClass, '@max-[480px]:sr-only min-h-9 border-b border-border px-1 text-xs text-fg-3')}>
           <span role="columnheader" className="pl-1.5">Work item</span>
-          <span role="columnheader" className={FROM_LG}>Team</span>
+          {showProject && <span role="columnheader" className={FROM_LG}>Project</span>}
+          {!hideTeam && <span role="columnheader" className={teamFrom}>Team</span>}
           <span role="columnheader">Status</span>
-          <span role="columnheader" className={FROM_XL}>Priority</span>
+          {!hidePriority && <span role="columnheader" className={FROM_XL}>Priority</span>}
           {columns.map((column) => (
-            <span key={column.key} role="columnheader" className={cn('truncate', FROM_XL)}>{column.label}</span>
+            <span key={column.key} role="columnheader" className={cn('truncate', FROM_LG)}>{column.label}</span>
           ))}
           <span role="columnheader" className={cn(renderMenu && FROM_SM)}>
             <span className="@max-[640px]:sr-only">Assignee</span>
@@ -198,6 +265,8 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
         {rows.map((row, index) => {
           const { item } = row;
           const selected = selectedIds?.has(item.id) ?? false;
+          // A parent shown only for context is not part of the result, so it cannot be picked.
+          const onToggle = row.context ? undefined : onToggleSelect;
           return (
             <div
               key={item.id}
@@ -209,7 +278,7 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
               aria-posinset={row.position}
               aria-setsize={row.siblings}
               aria-expanded={row.hasChildren ? row.expanded : undefined}
-              aria-selected={onToggleSelect ? selected : undefined}
+              aria-selected={onToggle ? selected : undefined}
               onKeyDown={(event) => move(event, row, index)}
               className={cn(
                 gridClass,
@@ -245,7 +314,7 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
                   itemKey={item.key}
                   selected={selected}
                   selecting={selecting}
-                  onToggle={onToggleSelect && ((checked) => onToggleSelect(item.id, checked))}
+                  onToggle={onToggle && ((checked) => onToggle(item.id, checked))}
                 />
                 <span className="flex min-w-0 flex-1 items-center gap-2.5 @max-[640px]:flex-col @max-[640px]:items-start @max-[640px]:gap-0 @max-[640px]:py-1.5 @max-[480px]:py-0.5">
                   <span className="shrink-0 text-xs tabular-nums text-fg-3 @min-[640px]:min-w-[54px]">
@@ -271,23 +340,26 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
                   </span>
                 </span>
               </div>
-              <div role="gridcell" className={cn('min-w-0', FROM_LG)}><TeamCell name={item.team} /></div>
+              {showProject && <div role="gridcell" className={cn('min-w-0', FROM_LG)}><ProjectCell project={item.project} /></div>}
+              {!hideTeam && <div role="gridcell" className={cn('min-w-0', teamFrom)}><TeamCell name={item.team} /></div>}
               <div
                 role="gridcell"
                 className="flex min-w-0 @max-[480px]:col-start-1 @max-[480px]:row-start-2 @max-[480px]:pl-(--outline-indent)"
               >
                 <OutlineStatus item={item} />
               </div>
-              <div role="gridcell" className={cn('flex min-w-0 items-center text-xs text-fg-2', FROM_XL)}>
-                {item.priority && !item.isEpic && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <PriorityIcon priority={item.priority} />
-                    {PRIORITY_TEXT[item.priority]}
-                  </span>
-                )}
-              </div>
+              {!hidePriority && (
+                <div role="gridcell" className={cn('flex min-w-0 items-center text-xs text-fg-2', FROM_XL)}>
+                  {item.priority && !item.isEpic && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <PriorityIcon priority={item.priority} />
+                      {PRIORITY_TEXT[item.priority]}
+                    </span>
+                  )}
+                </div>
+              )}
               {columns.map((column) => (
-                <div key={column.key} role="gridcell" className={cn('min-w-0 truncate text-xs text-fg-2', FROM_XL)}>{column.render(item)}</div>
+                <div key={column.key} role="gridcell" className={cn('min-w-0 truncate text-xs text-fg-2', FROM_LG)}>{column.render(item)}</div>
               ))}
               <div role="gridcell" className={cn('flex min-w-0 items-center @max-[480px]:col-start-3 @max-[480px]:row-start-1', renderMenu && FROM_SM)} title={item.person?.name ?? 'Unassigned'}>
                 {item.person ? (
