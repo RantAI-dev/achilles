@@ -1,8 +1,8 @@
 // What file versions cost in storage, and what the demo's retention rule deletes.
 import { describe, expect, test } from 'bun:test';
 import { cancelBlob } from '../../api/clients/blobs';
-import { createFileVersion, listFileVersions, restoreFileVersion, setFileVersionPin } from '../../api/clients/fileVersions';
-import { newFile, newPhoto, newVersion, ORG, readyVersionBlob, world, jpegBytes } from './fileVersionsHarness';
+import { createFileVersion, getFileVersionDownload, listFileVersions, restoreFileVersion, setFileVersionPin } from '../../api/clients/fileVersions';
+import { newFile, newPhoto, newVersion, ORG, readyVersionBlob, world, jpegBytes, refusedAs } from './fileVersionsHarness';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -128,6 +128,23 @@ describe('retention', () => {
     store.nowMs = () => start + 31 * DAY;
     expect(await numbers(alex, file.id)).toEqual([3, 1]);
     expect(figures()).toEqual([10, 0, 0]);
+  });
+
+  test('an aged version is not served: the download applies the rule first', async () => {
+    const { alex, file, figures, firstId, store } = await threeSizes();
+    const start = Date.now();
+    store.nowMs = () => start + 31 * DAY;
+    expect(await refusedAs(getFileVersionDownload(alex.transport, file.id, firstId))).toEqual([404, 'not_found']);
+    expect(figures()).toEqual([7, 0, 0]);
+  });
+
+  test('an upload starts when the rule frees the room it needs', async () => {
+    const { alex, file, figures, store } = await threeSizes();
+    store.workspaceFiles.orgQuotaBytes.set(ORG, 15);
+    const start = Date.now();
+    store.nowMs = () => start + 31 * DAY;
+    await readyVersionBlob(alex, file.id, { text: 'dddd' });
+    expect(figures()).toEqual([7, 0, 4]);
   });
 
   test('a version unpinned less than 24 hours ago stays', async () => {
