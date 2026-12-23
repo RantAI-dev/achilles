@@ -3,10 +3,12 @@
 
 pub mod adjust;
 pub mod dropped;
+mod read;
 mod write;
 
 use achilles_office::Dropped;
 
+pub use read::{ReadPicture, ReadPptx, read_pptx};
 pub use write::write_pptx;
 
 /// A picture format that a .pptx holds and PowerPoint draws.
