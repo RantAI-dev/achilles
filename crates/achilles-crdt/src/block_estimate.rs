@@ -71,9 +71,8 @@ impl BlockEstimate {
         if self.since_recount < limits.recount_interval {
             return Err(HandlerViolation::TooManyNodes);
         }
-        let wire = encoded_document(doc).map_err(|_| HandlerViolation::Structural)?;
-        let blocks = wire.iter_blocks().count();
-        *block_index = build_block_index(doc, &wire)?;
+        let (index, blocks) = read_block_index(doc)?;
+        *block_index = index;
         recounted(blocks);
         self.blocks = blocks;
         self.since_recount = 0;
@@ -92,8 +91,11 @@ pub fn encoded_document(doc: &Doc) -> Result<WireUpdate, WireError> {
     WireUpdate::decode(&bytes)
 }
 
-/// The block index of the document `wire` is the whole of.
-fn build_block_index(doc: &Doc, wire: &WireUpdate) -> Result<BlockIndex, HandlerViolation> {
-    let (_, resolution) = resolve_build(doc, wire)?;
-    Ok(BlockIndex::build(wire, &resolution))
+/// The block index of `doc` as it stands, and the blocks read to build it. It encodes and reads
+/// the whole document, so a caller does this rarely.
+pub(crate) fn read_block_index(doc: &Doc) -> Result<(BlockIndex, usize), HandlerViolation> {
+    let wire = encoded_document(doc).map_err(|_| HandlerViolation::Structural)?;
+    let (_, resolution) = resolve_build(doc, &wire)?;
+    let index = BlockIndex::build(&wire, &resolution);
+    Ok((index, wire.iter_blocks().count()))
 }
