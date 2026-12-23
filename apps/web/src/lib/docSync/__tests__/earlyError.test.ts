@@ -106,13 +106,16 @@ describe('other codes keep their meaning when the client ends the socket', () =>
     expect(session.getSnapshot().unsent).toBe(1);
   });
 
-  test('lost access offers the words back', async () => {
+  test('lost access keeps the words the room had saved', async () => {
     const { h, tab, session } = await waitingForAck();
+    h.room.setRole('ada', 'viewer', { close: false });
     announce(tab, 'permission_denied');
     await h.settle();
     await h.advance(31_000);
     expect(session.getSnapshot().notice).toEqual({ kind: 'accessLost', canRead: true });
     expect(session.getSnapshot().unsent).toBe(0);
+    // The room had saved the change and only its ACK was missing, so the fresh copy holds it.
+    expect(linesOf(docOf(session))[0]).toBe('Shared plan refused');
   });
 
   test('a timeout is a lost connection, and the change is sent again', async () => {
