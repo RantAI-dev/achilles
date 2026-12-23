@@ -1,6 +1,6 @@
 import { readLocale } from './locale';
 import { isGeneral, TEXT } from './numberFormats';
-import { parseDate } from './parseDate';
+import { parseDate, type Today } from './parseDate';
 import { parseNumber } from './parseNumber';
 
 export type ParsedInput =
@@ -13,12 +13,14 @@ export interface InputContext {
   locale?: string;
   /** The cell's. */
   numFmt?: string;
+  /** Without it, a day and a month without a year stay text. */
+  today?: Today;
 }
 
 const literal = (value: string): ParsedInput => ({ kind: 'value', value });
 
 /** What the text a person typed into a cell means, as Google Sheets and Excel read it. */
-export function parseInput(text: string, { locale, numFmt }: InputContext): ParsedInput {
+export function parseInput(text: string, { locale, numFmt, today }: InputContext): ParsedInput {
   if (text === '') return { kind: 'empty' };
   if (numFmt === TEXT) return literal(text);
   if (text.startsWith("'")) return literal(text.slice(1));
@@ -27,7 +29,7 @@ export function parseInput(text: string, { locale, numFmt }: InputContext): Pars
   const trimmed = text.trim();
   if (/^(true|false)$/i.test(trimmed)) return { kind: 'value', value: trimmed.toLowerCase() === 'true' };
   const read = readLocale(locale);
-  const parsed = parseNumber(trimmed, read) ?? parseDate(trimmed, read);
+  const parsed = parseNumber(trimmed, read) ?? parseDate(trimmed, read, today);
   if (!parsed) return literal(text);
   return parsed.numFmt && isGeneral(numFmt)
     ? { kind: 'value', value: parsed.value, numFmt: parsed.numFmt }

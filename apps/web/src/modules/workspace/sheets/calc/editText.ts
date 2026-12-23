@@ -9,6 +9,8 @@ import type { StoredCell } from './types';
 /** A smaller number is shown with an exponent, not with a row of zeros. */
 const SMALLEST_EXPONENT = -20;
 const MAX_SECOND_DECIMALS = 11;
+/** A leap year, so a text that is a day and month in any year is quoted. */
+const ANY_YEAR = { year: 2000, month: 1, day: 1 };
 
 /** `value` times ten to `shift`, digit for digit, in a form that reads back as a number. */
 function numberText(value: number, shift: number, locale: Locale): string {
@@ -72,6 +74,6 @@ export function editText(stored: StoredCell, numFmt: string | undefined, locale:
   if (stored.startsWith('=')) return stored;
   const text = stored.startsWith("'") ? stored.slice(1) : stored;
   if (numFmt === TEXT) return text;
-  const again = parseInput(text, { locale, numFmt });
+  const again = parseInput(text, { locale, numFmt, today: ANY_YEAR });
   return again.kind === 'value' && again.value === text ? text : `'${text}`;
 }

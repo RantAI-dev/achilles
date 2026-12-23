@@ -60,11 +60,27 @@ describe('what the editor shows', () => {
   });
 });
 
+describe('with a day and month without a year', () => {
+  test("text that would be a date in some year gets its '", () => {
+    for (const text of ['1/2', '12 Mar', '29 Feb']) expect(editText(text, undefined, 'en-US')).toBe(`'${text}`);
+    expect(editText('30 Feb', undefined, 'en-US')).toBe('30 Feb');
+  });
+
+  test('a date shows its year', () => {
+    expect(editText(45728, 'm/d/yyyy', 'en-US')).toBe('3/12/2025');
+  });
+});
+
 describe('reading the editor text again gives the stored value', () => {
   const read = (stored: number | boolean | string, numFmt: string | undefined, locale: string) => {
     const shown = editText(stored, numFmt, locale);
-    const result = parseInput(shown, { locale, numFmt });
-    return { shown, value: result.kind === 'value' ? result.value : result };
+    // The same with and without a today, in a leap year and outside one.
+    const results = [undefined, 2024, 2025].map((year) =>
+      parseInput(shown, { locale, numFmt, today: year ? { year, month: 1, day: 1 } : undefined }),
+    );
+    const [first, ...others] = results.map((result) => (result.kind === 'value' ? result.value : result));
+    for (const other of others) expect(other).toEqual(first);
+    return { shown, value: first };
   };
   const check = (stored: number | boolean | string, numFmt: string | undefined, locale: string, expected = stored) => {
     const { shown, value } = read(stored, numFmt, locale);
