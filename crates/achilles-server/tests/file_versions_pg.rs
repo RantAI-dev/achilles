@@ -15,5 +15,11 @@ mod migration;
 mod schema;
 #[path = "file_versions_pg/support.rs"]
 mod support;
+#[path = "file_versions_pg/thinning_hold.rs"]
+mod thinning_hold;
+#[path = "file_versions_pg/thinning_rule.rs"]
+mod thinning_rule;
+#[path = "file_versions_pg/thinning_support.rs"]
+mod thinning_support;
 #[path = "file_versions_pg/thumbnail.rs"]
 mod thumbnail;
