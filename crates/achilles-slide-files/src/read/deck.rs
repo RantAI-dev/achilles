@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use achilles_office::OfficeError;
 use achilles_slide_codec::limits::{
-    MAX_BLOCKS, MAX_DOCUMENT_BYTES, MAX_ELEMENTS, MAX_LIVE_PAGE_ELEMENTS,
+    MAX_BLOCKS, MAX_DECK_CELLS, MAX_DOCUMENT_BYTES, MAX_ELEMENTS, MAX_LIVE_PAGE_ELEMENTS,
 };
 use achilles_slide_codec::positions::between;
 use yrs::Any;
@@ -44,6 +44,22 @@ pub(crate) struct Element {
     pub(crate) id: String,
     pub(crate) keys: Keys,
     pub(crate) body: Option<Body>,
+    pub(crate) table: Option<Table>,
+}
+
+/// The rows, columns and cells of a table element.
+pub(crate) struct Table {
+    /// Each row and each column with its id.
+    pub(crate) rows: Vec<(String, Keys)>,
+    pub(crate) cols: Vec<(String, Keys)>,
+    pub(crate) cells: Vec<Cell>,
+}
+
+pub(crate) struct Cell {
+    /// `rowId:colId:nonce`.
+    pub(crate) key: String,
+    pub(crate) keys: Keys,
+    pub(crate) body: Body,
 }
 
 /// A text body: never without a paragraph (W3).
@@ -96,6 +112,7 @@ pub(crate) struct Budget {
     blocks: usize,
     bytes: usize,
     elements: usize,
+    cells: usize,
 }
 
 impl Budget {
@@ -106,9 +123,21 @@ impl Budget {
         self.elements += page.elements.len();
         self.blocks += 1;
         self.keys(&page.keys);
+        let tables = || page.elements.iter().filter_map(|e| e.table.as_ref());
+        for (_, keys) in tables().flat_map(|table| table.rows.iter().chain(&table.cols)) {
+            self.blocks += 1;
+            self.keys(keys);
+        }
+        for cell in tables().flat_map(|table| &table.cells) {
+            self.cells += 1;
+            // Its entry and its body.
+            self.blocks += 2;
+            self.keys(&cell.keys);
+        }
         let notes = page.notes.iter();
         let bodies = page.elements.iter().filter_map(|e| e.body.as_ref());
-        for paragraph in notes.chain(bodies).flatten() {
+        let cells = tables().flat_map(|table| table.cells.iter().map(|cell| &cell.body));
+        for paragraph in notes.chain(bodies).chain(cells).flatten() {
             self.blocks += 1;
             self.keys(&paragraph.attrs);
             let mut before: &[(&str, Any)] = &[];
@@ -130,6 +159,7 @@ impl Budget {
             self.keys(&element.keys);
         }
         let over = self.elements > MAX_ELEMENTS
+            || self.cells > MAX_DECK_CELLS
             || self.blocks > MAX_BLOCKS
             || self.bytes > MAX_DOCUMENT_BYTES;
         if over {

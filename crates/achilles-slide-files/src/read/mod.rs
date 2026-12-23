@@ -11,6 +11,7 @@ mod pages;
 mod picture;
 mod shapes;
 mod store;
+mod table;
 mod text;
 mod theme;
 mod xml;

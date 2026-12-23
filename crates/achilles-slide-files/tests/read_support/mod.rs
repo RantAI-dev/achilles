@@ -98,6 +98,8 @@ pub struct Pptx {
     pub background: String,
     /// What stands in the theme's `a:fmtScheme`.
     pub formats: String,
+    /// Leaves `p:sldIdLst` out, as a presentation without slides may.
+    pub unlisted: bool,
     slides: Vec<String>,
 }
 
@@ -125,6 +127,7 @@ impl Default for Pptx {
             slide_ids: String::new(),
             background: String::new(),
             formats: String::new(),
+            unlisted: false,
             slides: Vec::new(),
         }
     }
@@ -178,8 +181,12 @@ impl Pptx {
             .map(|(at, id)| format!(r#"<p:sldId id="{}" r:id="{id}"/>"#, 256 + at))
             .chain([self.slide_ids.clone()])
             .collect();
+        let slides = match self.unlisted {
+            true => String::new(),
+            false => format!("<p:sldIdLst>{slides}</p:sldIdLst>"),
+        };
         let presentation = format!(
-            r#"<p:sldMasterIdLst><p:sldMasterId r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>{slides}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/>"#
+            r#"<p:sldMasterIdLst><p:sldMasterId r:id="rId1"/></p:sldMasterIdLst>{slides}<p:sldSz cx="12192000" cy="6858000"/>"#
         );
         self.add(PRESENTATION, part("presentation", "", &presentation));
         let master = format!(

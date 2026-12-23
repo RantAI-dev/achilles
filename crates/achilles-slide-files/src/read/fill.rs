@@ -56,6 +56,35 @@ pub(crate) fn fill(
     Ok(None)
 }
 
+/// Whether the properties of a shape, a cell or a group set a fill of their own.
+pub(crate) fn paints(properties: &Xml) -> bool {
+    let fills = ["noFill", "solidFill", "gradFill", "blipFill", "pattFill"];
+    fills.iter().any(|name| properties.child(name).is_some())
+}
+
+/// The fill of `properties`: its own, what `group` paints for an `a:grpFill`, else `otherwise`.
+pub(crate) fn painted(
+    reader: &mut Reader<'_>,
+    part: &Part<'_>,
+    properties: &Xml,
+    group: Option<&Xml>,
+    otherwise: Option<Any>,
+) -> Result<Option<Any>, OfficeError> {
+    // A gradient or a picture of a group goes over each of its objects alone, not once over the
+    // group: close enough.
+    if properties.child("grpFill").is_some() {
+        return match group {
+            Some(group) => fill(reader, part, group, None),
+            None => Ok(None),
+        };
+    }
+    if paints(properties) {
+        fill(reader, part, properties, None)
+    } else {
+        Ok(otherwise)
+    }
+}
+
 fn gradient(reader: &mut Reader<'_>, node: &Xml, placeholder: Option<&Any>) -> Option<Any> {
     let stops = stops(node, placeholder);
     let linear = node.child("path").is_none();

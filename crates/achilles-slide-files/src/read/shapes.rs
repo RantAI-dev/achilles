@@ -3,17 +3,18 @@
 
 use achilles_office::OfficeError;
 use achilles_slide_codec::limits::{
-    ALL_PERMILLE, MAX_ALT_UTF16, MAX_ANGLE, MAX_LENGTH, MAX_LIVE_PAGE_ELEMENTS, MAX_NAME_UTF16,
-    MIN_CROP,
+    ALL_PERMILLE, MAX_ALT_UTF16, MAX_ANGLE, MAX_DECK_CELLS, MAX_LENGTH, MAX_LIVE_PAGE_ELEMENTS,
+    MAX_NAME_UTF16, MIN_CROP,
 };
 use achilles_slide_codec::shapes::{LINES, SHAPES};
 
-use super::deck::{Element, Keys, list, num, text};
+use super::deck::{Element, Keys, Table, list, num, text};
 use super::dropped::{
-    CHARTS, CUSTOM_SHAPES, HIDDEN_OBJECTS, IMAGES, INK, MEDIA, OLE_OBJECTS, OTHER, SMART_ART,
-    TABLES,
+    ACTIONS, CHARTS, CUSTOM_SHAPES, HIDDEN_OBJECTS, IMAGES, INK, MEDIA, OLE_OBJECTS, OTHER,
+    SMART_ART, TABLES,
 };
 use super::fill::{self, Styled};
+use super::table;
 use super::text as body_text;
 use super::xml::Xml;
 use super::{Part, Reader};
@@ -124,6 +125,8 @@ struct Walk<'a, 'p, 't, 'x> {
     /// The `grpSpPr` of the nearest group around that paints: what an `a:grpFill` shows.
     group_fill: Option<&'x Xml>,
     out: Vec<Element>,
+    /// The cells of the tables among them.
+    cells: usize,
 }
 
 /// The elements of an `spTree`.
@@ -139,6 +142,7 @@ pub(crate) fn elements(
         group: None,
         group_fill: None,
         out: Vec::new(),
+        cells: 0,
     };
     if let Some(tree) = tree {
         walk.tree(tree)?;
@@ -215,12 +219,6 @@ fn adjust(geometry: Option<&Xml>) -> Option<Vec<yrs::Any>> {
     (!values.is_empty() && values.len() == guides.all("gd").count()).then_some(values)
 }
 
-/// Whether the properties of a shape or a group set a fill of their own.
-fn paints(properties: &Xml) -> bool {
-    let fills = ["noFill", "solidFill", "gradFill", "blipFill", "pattFill"];
-    fills.iter().any(|name| properties.child(name).is_some())
-}
-
 fn line_name(preset: &str) -> Option<&'static str> {
     if preset == "line" || preset == "straightConnector1" {
         return Some("straight");
@@ -276,7 +274,7 @@ impl<'x> Walk<'_, '_, '_, 'x> {
         let around = self.groups.len();
         self.groups.extend(group);
         let around_fill = self.group_fill;
-        let painted = node.child("grpSpPr").filter(|p| paints(p));
+        let painted = node.child("grpSpPr").filter(|p| fill::paints(p));
         self.group_fill = painted.or(around_fill);
         self.tree(node)?;
         self.group_fill = around_fill;
@@ -297,7 +295,7 @@ impl<'x> Walk<'_, '_, '_, 'x> {
         match frame(xfrm) {
             Some(own) => {
                 let placed = self.groups.iter().rev();
-                let placed = placed.fold(own, |frame, group| group.place(frame));
+                let mut placed = placed.fold(own, |frame, group| group.place(frame));
                 let [w, h] = placed.size;
                 let [x, y] = placed.middle;
                 let held = |value: f64, low: i64| (value.round() as i64).clamp(low, MAX_LENGTH);
@@ -308,7 +306,13 @@ impl<'x> Walk<'_, '_, '_, 'x> {
                     held(h, 0),
                 ];
                 keys.push(("frame", list(frame.map(num).to_vec())));
-                if placed.rot != 0 && kind != "table" {
+                // A table is neither turned nor mirrored.
+                if kind == "table" && (placed.rot != 0 || placed.flip != [false; 2]) {
+                    self.reader.dropped.add(OTHER);
+                    placed.rot = 0;
+                    placed.flip = [false; 2];
+                }
+                if placed.rot != 0 {
                     keys.push(("rot", num(placed.rot)));
                 }
                 let flip = match placed.flip {
@@ -339,7 +343,11 @@ impl<'x> Walk<'_, '_, '_, 'x> {
             if let Some(alt) = alt.and_then(|a| held(a, MAX_ALT_UTF16, true)) {
                 keys.push(("alt", text(&alt)));
             }
-            let click = named.child("hlinkClick").filter(|_| kind != "line");
+            let mut click = named.child("hlinkClick");
+            // Neither a line nor a table holds a link.
+            if matches!(kind, "line" | "table") && click.take().is_some() {
+                self.reader.dropped.add(ACTIONS);
+            }
             let link = click.and_then(|c| body_text::link(self.reader, self.part, c));
             if let Some(link) = link {
                 keys.push(("link", link));
@@ -348,9 +356,33 @@ impl<'x> Walk<'_, '_, '_, 'x> {
         Some(keys)
     }
 
-    fn push(&mut self, keys: Keys, body: Option<super::deck::Body>) {
+    fn push(&mut self, keys: Keys, body: Option<super::deck::Body>, table: Option<Table>) {
         let id = self.reader.ids.next();
-        self.out.push(Element { id, keys, body });
+        self.out.push(Element {
+            id,
+            keys,
+            body,
+            table,
+        });
+    }
+
+    fn table(&mut self, object: &Object<'_>, node: &Xml) -> Result<(), OfficeError> {
+        let Some(mut keys) = self.keys("table", object, object.node.child("xfrm")) else {
+            return Ok(());
+        };
+        let read = table::read(self.reader, self.part, node, self.group_fill)?;
+        let Some((own, table)) = read else {
+            self.reader.dropped.add(TABLES);
+            return Ok(());
+        };
+        // Before the page is counted: the tables of one page could hold a deck many times over.
+        self.cells += table.cells.len();
+        if self.cells > MAX_DECK_CELLS {
+            return Err(OfficeError::PayloadTooLarge);
+        }
+        keys.extend(own);
+        self.push(keys, None, Some(table));
+        Ok(())
     }
 
     /// A shape, a text box, a line or an empty picture placeholder.
@@ -393,18 +425,8 @@ impl<'x> Walk<'_, '_, '_, 'x> {
         }
         let styled = Styled::of(node.child("style"), self.part.theme);
         if let (Some(properties), "text" | "shape", false) = (properties, kind, custom) {
-            // A gradient or a picture of a group goes over each of its objects alone, not once
-            // over the group: close enough.
-            let fill = if properties.child("grpFill").is_some() {
-                match self.group_fill {
-                    Some(group) => fill::fill(self.reader, self.part, group, None)?,
-                    None => None,
-                }
-            } else if paints(properties) {
-                fill::fill(self.reader, self.part, properties, None)?
-            } else {
-                styled.fill
-            };
+            let group = self.group_fill;
+            let fill = fill::painted(self.reader, self.part, properties, group, styled.fill)?;
             keys.extend(fill.map(|fill| ("fill", fill)));
         }
         if !custom {
@@ -446,7 +468,7 @@ impl<'x> Walk<'_, '_, '_, 'x> {
         } else {
             None
         };
-        self.push(keys, body);
+        self.push(keys, body, None);
         Ok(())
     }
 
@@ -497,7 +519,7 @@ impl<'x> Walk<'_, '_, '_, 'x> {
             keys.extend(crop(fill.child("srcRect")).map(|crop| ("crop", list(crop))));
             keys.extend(fill::alpha(fill).map(|alpha| ("alpha", num(alpha))));
         }
-        self.push(keys, None);
+        self.push(keys, None, None);
         Ok(())
     }
 
@@ -506,6 +528,10 @@ impl<'x> Walk<'_, '_, '_, 'x> {
         let node = object.node;
         let data = node.path(&["graphic", "graphicData"]);
         let uri = data.and_then(|data| data.attr("uri")).unwrap_or_default();
+        let table = data.and_then(|data| data.child("tbl"));
+        if let Some(table) = table.filter(|_| uri.ends_with("/table")) {
+            return self.table(object, table);
+        }
         let feature = match uri.rsplit('/').next().unwrap_or_default() {
             "table" => TABLES,
             "chart" | "chartex" => CHARTS,

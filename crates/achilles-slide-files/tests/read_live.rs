@@ -7,6 +7,7 @@ use achilles_crdt::{ChangeRecorder, CrdtAssetHandler, WireUpdate};
 use achilles_slide_codec::limits::{MAX_BLOCKS, MAX_DOCUMENT_BYTES};
 use achilles_slides::{SlidesHandler, is_poisoned};
 use read_support::*;
+use std::collections::BTreeMap;
 use yrs::updates::decoder::Decode;
 use yrs::{
     Any, ClientID, Doc, Map, MapRef, OffsetKind, Options, Out, ReadTxn, StateVector, Transact,
@@ -102,4 +103,22 @@ fn the_live_handler_takes_the_document() {
     handler
         .validate_changes(&doc, &recorder.finish(), &mut *state)
         .unwrap();
+}
+
+#[test]
+fn a_presentation_without_slides_is_a_deck_without_slides() {
+    for unlisted in [false, true] {
+        let mut pptx = Pptx::default();
+        pptx.unlisted = unlisted;
+        let (read, deck) = read(&pptx.build());
+        assert!(deck.slides.is_empty());
+        assert_eq!((deck.masters.len(), deck.layouts.len()), (1, 1));
+
+        let state = SlidesHandler::new().room_state(&document(&read.update));
+        assert!(!is_poisoned(&*state));
+        let written =
+            achilles_slide_files::write_pptx(&deck, "Deck", BTreeMap::new(), 1 << 28).unwrap();
+        let (_, again) = read_support::read(&written.bytes);
+        assert!(again.slides.is_empty());
+    }
 }

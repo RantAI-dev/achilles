@@ -31,6 +31,8 @@ pub const OTHER: &str = "other";
 pub const PATTERN_FILLS: &str = "patternFills";
 pub const SMART_ART: &str = "smartArt";
 pub const TABLES: &str = "tables";
+/// A table style other than the one that draws nothing.
+pub const TABLE_STYLES: &str = "tableStyles";
 pub const TEXT_COLUMNS: &str = "textColumns";
 pub const TRANSITIONS: &str = "transitions";
 pub const VERTICAL_TEXT: &str = "verticalText";
