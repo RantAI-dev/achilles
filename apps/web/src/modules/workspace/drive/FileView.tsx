@@ -22,6 +22,8 @@ interface FileViewProps {
   onBack: () => void;
   /** Non-link download failures (a toast at the module level). */
   onError?: (err: unknown) => void;
+  /** Opens Trash, where a version that found no room can make some. */
+  onOpenTrash?: () => void;
   /** The minter to use instead of the transport one; tests inject theirs. */
   mint?: MintFileDownload;
 }
@@ -30,7 +32,15 @@ interface FileViewProps {
  * An opened Drive file: its name, size and type, a Download and Back to Drive, then the
  * preview its type allows. Name and size come from the single read's currentVersion.
  */
-export const FileView: React.FC<FileViewProps> = ({ asset, shareLinkId, linkEnd, onBack, onError, mint: mintOverride }) => {
+export const FileView: React.FC<FileViewProps> = ({
+  asset,
+  shareLinkId,
+  linkEnd,
+  onBack,
+  onError,
+  onOpenTrash,
+  mint: mintOverride,
+}) => {
   const external = useRuntime().router.external('workspace');
   const epoch = useSessionEpoch();
   const queryClient = useWorkspaceQueryClient();
@@ -78,6 +88,9 @@ export const FileView: React.FC<FileViewProps> = ({ asset, shareLinkId, linkEnd,
   // A share link may raise the role its answer names; the history is for the file's own editors.
   if (versions && shareLinkId === null && versions.offered(asset)) {
     versionActions.push({ icon: 'history', label: 'Version history', run: (from) => versions.openHistory(asset, from) });
+    if (versions.offersUpload(asset)) {
+      versionActions.push({ icon: 'upload', label: 'Upload new version', run: (from) => versions.uploadVersion(asset, from) });
+    }
   }
 
   return (
@@ -106,6 +119,7 @@ export const FileView: React.FC<FileViewProps> = ({ asset, shareLinkId, linkEnd,
         </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        {versions?.uploadRows(asset.id, onOpenTrash)}
         {endedLink ? (
           <div className="flex min-h-40 items-center justify-center rounded-lg border border-border bg-muted/30 px-6 py-10 text-center">
             <p role="alert" className="max-w-md text-sm font-medium text-foreground">

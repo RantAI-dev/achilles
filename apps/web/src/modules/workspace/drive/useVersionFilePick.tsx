@@ -1,0 +1,117 @@
+import React, { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { getAsset, type AssetResponse } from '../../../api/clients/workspace';
+import { useFeatureTransport } from '../../../api/RuntimeProvider';
+import { Button } from '../../../components/ui/button';
+import { Dialog, DialogContent } from '../../../components/ui/dialog';
+import type { VersionTarget } from '../uploads/versionUpload';
+import { typeChangeQuestion } from './fileTypeChange';
+
+interface Options {
+  /** The person and the open file; a pick made for another screen is dropped. */
+  screenKey: string;
+  upload: (file: File, target: VersionTarget) => void;
+  finalFocus: React.RefObject<HTMLElement | null>;
+}
+
+interface Question {
+  screenKey: string;
+  text: string;
+  file: File;
+  target: VersionTarget;
+}
+
+/**
+ * The one-file picker of "Upload new version", and the question before a file of another type
+ * replaces the current one. `elements` is rendered once, by whoever stays mounted.
+ */
+export function useVersionFilePick({ screenKey, upload, finalFocus }: Options) {
+  const transport = useFeatureTransport('workspace');
+  const input = useRef<HTMLInputElement>(null);
+  const wanted = useRef<{ screenKey: string; current: Promise<AssetResponse> } | null>(null);
+  const screen = useRef(screenKey);
+  screen.current = screenKey;
+  const [question, setQuestion] = useState<Question | null>(null);
+  // The words stay while the dialog fades out.
+  const [open, setOpen] = useState(false);
+  // The input exists from the first pick on a screen: a screen that offers no upload holds no file input.
+  const [askedOn, setAskedOn] = useState<string | null>(null);
+
+  const pick = (asset: AssetResponse) => {
+    // Read as the person chooses: a list row names neither the version number nor the filename.
+    // A read that fails leaves the row's facts, and the upload itself says what is wrong.
+    wanted.current = { screenKey, current: getAsset(transport, asset.id).catch(() => asset) };
+    // Drawn before the click, which must still count as the person's own.
+    flushSync(() => setAskedOn(screenKey));
+    input.current?.click();
+  };
+
+  const chosen = async (file: File) => {
+    const request = wanted.current;
+    wanted.current = null;
+    if (!request) return;
+    const asset = await request.current;
+    if (screen.current !== request.screenKey) return;
+    const version = asset.currentVersion;
+    // Without a number nothing is said about somebody else's upload.
+    const target = { assetId: asset.id, seenVersionNumber: version?.versionNumber ?? Number.MAX_SAFE_INTEGER };
+    const text = typeChangeQuestion(
+      {
+        filename: version?.filename ?? asset.title,
+        contentType: version?.contentType ?? asset.fileSummary?.contentType ?? '',
+      },
+      { filename: file.name, contentType: file.type || 'application/octet-stream' },
+    );
+    if (!text) return upload(file, target);
+    setQuestion({ screenKey: request.screenKey, text, file, target });
+    setOpen(true);
+  };
+
+  const elements = (
+    <>
+      {askedOn === screenKey && (
+        <input
+          ref={input}
+          type="file"
+          hidden
+          aria-label="New version file"
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            // Cleared, so the same file can be chosen again.
+            event.currentTarget.value = '';
+            if (file) void chosen(file);
+          }}
+        />
+      )}
+      <Dialog open={open && question?.screenKey === screenKey} onOpenChange={setOpen}>
+        {question && (
+          <DialogContent
+            className="max-w-sm overflow-hidden"
+            title={question.text}
+            description="The current version stays in the history."
+            showCloseButton={false}
+            finalFocus={() => finalFocus.current ?? true}
+          >
+            <p className="px-5 py-3 text-sm text-foreground [overflow-wrap:anywhere]">{question.file.name}</p>
+            <div className="flex items-center justify-end gap-2 border-t border-border bg-muted/35 px-5 py-2.5">
+              <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setOpen(false);
+                  upload(question.file, question.target);
+                }}
+              >
+                Replace
+              </Button>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
+    </>
+  );
+
+  return { pick, elements };
+}

@@ -13,6 +13,7 @@ import {
   Share2,
   Star,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { Tooltip } from '../../../components/ui/tooltip';
 import type { AssetResponse } from '../../../api/clients/workspace';
@@ -71,7 +72,7 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
       </Tooltip>
       <Menu.Portal>
         <Menu.Positioner sideOffset={4} align="end" className="z-50">
-          <Menu.Popup className="w-48 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+          <Menu.Popup className="w-52 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
             <Menu.Item onClick={() => actions.open(a.id)} className={itemClass}>
               <ExternalLink className="h-4 w-4 text-muted-foreground" />
               <span>Open</span>
@@ -86,6 +87,12 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
               <Menu.Item onClick={() => versions.openHistory(a, trigger.current!)} className={itemClass}>
                 <History className="h-4 w-4 text-muted-foreground" />
                 <span>Version history</span>
+              </Menu.Item>
+            )}
+            {versions?.offersUpload(a) && (
+              <Menu.Item onClick={() => versions.uploadVersion(a, trigger.current!)} className={itemClass}>
+                <Upload className="h-4 w-4 text-muted-foreground" />
+                <span>Upload new version</span>
               </Menu.Item>
             )}
             {a.access.canRename && (

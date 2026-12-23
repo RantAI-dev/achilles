@@ -43,7 +43,7 @@ import { TrashedAssetView } from './drive/TrashedAssetView';
 import { useDriveAiExclusion } from './drive/useDriveAiExclusion';
 import { useDriveLayout } from './drive/useDriveLayout';
 import { useDriveTrash } from './drive/useDriveTrash';
-import { useDriveUploads } from './uploads/driveUploadsHook';
+import { useDriveUploads, type DriveUploadsHandle } from './uploads/driveUploadsHook';
 import { useDriveFilters } from './drive/useDriveFilters';
 import { useDebouncedSearch } from './drive/useDebouncedSearch';
 import { useDriveSort } from './drive/useDriveSort';
@@ -54,13 +54,17 @@ import { useSessionEpoch } from '../../api/RuntimeProvider';
 import { useAssetDownload } from './drive/useAssetDownload';
 import { clearShareLinkEnd, markOpenedShareLinkUnstarred, useShareLinkEnd } from './shareLinkOpened';
 
-export const WorkspaceModule: React.FC = () => (
-  <FileVersionsHost>
-    <WorkspaceScreens />
-  </FileVersionsHost>
-);
+export const WorkspaceModule: React.FC = () => {
+  // One queue for the screens and for "Upload new version", which also starts from an open file.
+  const driveUploads = useDriveUploads();
+  return (
+    <FileVersionsHost uploads={driveUploads}>
+      <WorkspaceScreens driveUploads={driveUploads} />
+    </FileVersionsHost>
+  );
+};
 
-const WorkspaceScreens: React.FC = () => {
+const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driveUploads }) => {
   const {
     currentUser,
     baseRecords,
@@ -134,8 +138,6 @@ const WorkspaceScreens: React.FC = () => {
     () => (activeSpace?.teamId ? teams.find((t) => t.id === activeSpace.teamId) ?? null : null),
     [teams, activeSpace]
   );
-
-  const driveUploads = useDriveUploads();
 
   const kind = typeFilter === 'all' ? undefined : [typeFilter];
   const q = debouncedQ === '' ? undefined : debouncedQ;
@@ -337,6 +339,7 @@ const WorkspaceScreens: React.FC = () => {
             linkEnd={shareLinkEnd}
             onBack={() => setActiveAssetId(null)}
             onError={(err) => failToast('Could not download file', err)}
+            onOpenTrash={driveTrash.openTrash}
           />
         </div>
       );
