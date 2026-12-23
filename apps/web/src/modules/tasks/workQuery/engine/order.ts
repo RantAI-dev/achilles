@@ -1,6 +1,7 @@
 import { fieldKind } from '../contract';
 import type { Field, FieldKind, Ordering, QueryContext, QueryRow, RowValue } from '../contract';
 import { isoToEpochDay, normalizeDateValue } from './dates';
+import { statusRank } from './fields';
 import {
   isEmptyRowValue,
   parseBooleanValue,
@@ -82,6 +83,9 @@ export function sortRows(rows: QueryRow[], order: Ordering[], context: QueryCont
     index,
     keys: order.map(({ field }, i) => {
       const raw = row.values?.[field];
+      if (field === 'status' && !isEmptyRowValue(raw)) {
+        return numberSort(statusRank(String(rowScalars(raw)[0]), context));
+      }
       const names = labels[i];
       const display = (value: string) => names?.get(value) ?? value;
       const value = !names ? raw : Array.isArray(raw) ? raw.map(display) : typeof raw === 'string' ? display(raw) : raw;

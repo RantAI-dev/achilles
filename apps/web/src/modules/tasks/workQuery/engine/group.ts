@@ -1,7 +1,7 @@
 import { fieldKind } from '../contract';
 import type { Bucket, FieldKind, Grouping, QueryContext, QueryRow, RowGroup } from '../contract';
-import { diffDays, isoToEpochDay, normalizeDateValue, startOfWeekIso } from './dates';
-import { findChoice, isKnownField, missingGroupLabel, normalizeStatus } from './fields';
+import { dateLabel, diffDays, isoToEpochDay, monthLabel, normalizeDateValue, startOfWeekIso } from './dates';
+import { findChoice, isKnownField, missingGroupLabel, normalizeStatus, statusRank } from './fields';
 import {
   compareSortValues,
   compareText,
@@ -109,7 +109,7 @@ function dateEntry(dateIso: string, bucket: Bucket, context: QueryContext): Grou
   if (bucket === 'day') {
     return {
       tag: `d:${dateIso}`,
-      label: dateIso,
+      label: dateLabel(dateIso, context.today),
       missing: false,
       ordinal: null,
       sort: numberSort(isoToEpochDay(dateIso) ?? 0),
@@ -119,7 +119,7 @@ function dateEntry(dateIso: string, bucket: Bucket, context: QueryContext): Grou
     const monday = startOfWeekIso(dateIso) ?? dateIso;
     return {
       tag: `w:${monday}`,
-      label: monday,
+      label: `Week of ${dateLabel(monday, context.today)}`,
       missing: false,
       ordinal: null,
       sort: numberSort(isoToEpochDay(monday) ?? 0),
@@ -128,7 +128,7 @@ function dateEntry(dateIso: string, bucket: Bucket, context: QueryContext): Grou
   const month = dateIso.slice(0, 7);
   return {
     tag: `m:${month}`,
-    label: month,
+    label: monthLabel(month),
     missing: false,
     ordinal: null,
     sort: numberSort(isoToEpochDay(`${month}-01`) ?? 0),
@@ -161,7 +161,7 @@ function valueEntry(
       const canonical = parsed ? 'true' : 'false';
       return {
         tag: `v:${canonical}`,
-        label: canonical,
+        label: findChoice(field, canonical, context)?.label ?? (parsed ? 'Blocked' : 'Not blocked'),
         missing: false,
         ordinal: null,
         sort: numberSort(parsed ? 1 : 0),
@@ -177,7 +177,7 @@ function valueEntry(
       label,
       missing: false,
       ordinal: null,
-      sort: textSort(label),
+      sort: numberSort(statusRank(raw, context)),
     };
   }
   if (kind === 'number') {
@@ -196,7 +196,7 @@ function valueEntry(
     if (date) {
       return {
         tag: `v:${date}`,
-        label: date,
+        label: dateLabel(date, context.today),
         missing: false,
         ordinal: null,
         sort: numberSort(isoToEpochDay(date) ?? 0),

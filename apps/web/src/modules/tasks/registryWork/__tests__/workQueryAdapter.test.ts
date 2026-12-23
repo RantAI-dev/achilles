@@ -265,13 +265,13 @@ describe('Work query adapter', () => {
     expect(options.parent).toContainEqual({ value: 'a', label: 'WEB-1' });
     expect(options.parent).toContainEqual({ value: 'c', label: 'WRK-2' });
     expect(options.status?.map((choice) => choice.value)).toEqual([
+      'triage',
+      'backlog',
       'todo',
       'in_progress',
       'in_review',
       'done',
       'declined',
-      'triage',
-      'backlog',
     ]);
     expect(options.blocked).toEqual([
       { value: 'true', label: 'Blocked' },

@@ -47,6 +47,25 @@ export function parseIsoDate(value: string): CivilDate | null {
   return { y, m, d };
 }
 
+const MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+/** `Dec 13`, with the year only when it is not the year of `today`. */
+export function dateLabel(value: string, today: string): string {
+  const date = parseIsoDate(value);
+  if (!date) return value;
+  const label = `${MONTHS[date.m - 1]!.slice(0, 3)} ${date.d}`;
+  return value.slice(0, 4) === today.slice(0, 4) ? label : `${label}, ${date.y}`;
+}
+
+/** `December 2026` for `2026-12`. */
+export function monthLabel(value: string): string {
+  const date = parseIsoDate(`${value}-01`);
+  return date ? `${MONTHS[date.m - 1]} ${date.y}` : value;
+}
+
 export function isIsoDate(value: string): boolean {
   return parseIsoDate(value) !== null;
 }
