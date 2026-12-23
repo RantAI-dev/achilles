@@ -241,12 +241,15 @@ An import of the format `csv` (`POST /v1/office/imports`, a file of at most 10 M
 Sheet with one sheet, `Sheet1`, of at least 1,000 rows and 26 columns. The server writes its content
 with client id 2.
 
-- **Encodings.** A file that starts with a UTF-16 byte order mark is UTF-16. Any other file with a
-  NUL byte is refused. The rest is read as UTF-8, or as Windows-1252 when it is not UTF-8.
+- **Encodings.** A file that starts with a UTF-16 byte order mark is UTF-16, and one that does not
+  decode as that fails the job with `invalid_request`. The rest is read as UTF-8, or as
+  Windows-1252 when it is not UTF-8. A file with a NUL character is refused in every encoding, which
+  refuses UTF-32 too. Other control characters are kept as they are.
 - **Separator.** Comma, semicolon or tab: the one that splits the most of the first 100 records into
   the same number of fields. A tie goes to the first in that order, and a file none of them splits
   has one column.
 - **Rows.** An empty line stays an empty row.
+- **Quotes.** A field in quotes is read by the same rules as one without, so `"12"` is a number.
 - **Numbers.** A field written as a JSON number with at most 15 digits is a number, such as
   `-1250.5` or `2e3`. `TRUE` and `FALSE` are booleans. Everything else is text, so `007`, `+5`,
   `1,250`, `$5` and a number with a space around it stay as written.
