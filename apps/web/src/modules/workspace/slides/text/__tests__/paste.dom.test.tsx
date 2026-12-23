@@ -116,18 +116,19 @@ describe('a change writes at most 500 places of one paragraph', () => {
   const pieces = (count: number, marks: object = {}) =>
     Array.from({ length: count }, (_, i) => ['ab', { size: { value: 1000 + (i % 2) * 100 }, ...marks }] as [string, Record<string, unknown>]);
 
-  test.each([
+  const changes: [string, (text: ReturnType<typeof refusing>) => void][] = [
     ['bold', (text) => text.commands.toggle('bold')],
     ['colour', (text) => text.commands.setColor({ c: 'accent1' })],
     ['clear formatting', (text) => text.commands.clearFormatting()],
-  ] as [string, (text: ReturnType<typeof refusing>) => void][])('%s: 500 pass, 501 are refused whole', (_name, change) => {
-    for (const [count, why] of [[500, []], [501, ['pieces']]] as const) {
-      const text = refusing(deckOf([{ content: pieces(count) }]));
-      const before = snapshot(text.doc);
-      text.editor.commands.selectAll();
-      change(text);
-      expect([count, text.refused, unchanged(text.doc, before)]).toEqual([count, [...why], count === 501]);
-    }
+  ];
+  test.each(
+    changes.flatMap(([name, change]) => [[name, 500, [], change], [name, 501, ['pieces'], change]] as [string, number, string[], typeof change][]),
+  )('%s: 500 pass, 501 are refused whole (%i)', (_name, count, why, change) => {
+    const text = refusing(deckOf([{ content: pieces(count) }]));
+    const before = snapshot(text.doc);
+    text.editor.commands.selectAll();
+    change(text);
+    expect([text.refused, unchanged(text.doc, before)]).toEqual([why, count === 501]);
   });
 
   test.each([
@@ -173,19 +174,25 @@ describe('a change writes at most 500 places of one paragraph', () => {
     expect([refused, words(body)]).toEqual([[], ['x-z', 'last']]);
   });
 
-  test('pieces that move into a text that stands there are places too', () => {
-    const { editor, doc, refused, body } = refusing(deckOf([{ content: ['a'] }, { content: pieces(501) }, {}]));
+  // The letters that move are a place of their own.
+  test.each([[499, []], [501, ['pieces']]] as [number, string[]][])('pieces that move into a text that stands there are places too (%i)', (count, why) => {
+    const { editor, doc, refused } = refusing(deckOf([{ content: ['a'] }, { content: pieces(count) }]));
     const before = snapshot(doc);
     select(editor, 1);
     press(editor, 'Backspace');
-    expect([refused, unchanged(doc, before)]).toEqual([['pieces'], true]);
-    const all = copied(refusing(deckOf([{ content: pieces(501) }])));
-    select(editor, 2);
-    pasteText(editor, ...all);
-    expect([refused.length, stored(body)[2].runs.length]).toEqual([1, 501]);
-    select(editor, 2, 0, 1_002);
-    editor.commands.deleteSelection();
-    pasteText(editor, ...all);
-    expect([refused.length, words(body)[2]]).toEqual([2, '']);
+    expect([refused, unchanged(doc, before)]).toEqual([why, count === 501]);
+  });
+
+  test.each([
+    ['are not counted in a paragraph that never had a text', [], [], 501],
+    ['are counted in a text that lost its letters', ['ab'], ['pieces'], 0],
+  ] as [string, string[], string[], number][])('pasted pieces %s', (_name, content, why, runs) => {
+    const { editor, refused, body } = refusing(deckOf([{ content: pieces(501) }, { content }]));
+    select(editor, 0, 0, 1_002);
+    const { dom, text } = editor.view.serializeForClipboard(editor.state.selection.content());
+    select(editor, 1, 0, content.join('').length);
+    if (content.length) editor.commands.deleteSelection();
+    pasteText(editor, text, dom.innerHTML);
+    expect([refused, stored(body)[1].runs.length]).toEqual([why, runs]);
   });
 });
