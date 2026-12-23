@@ -275,7 +275,9 @@ object of at most 4,096 bytes:
 - `anchor` and `head` are relative positions of Yjs as JSON.
 - A move sends `by`. A resize or a rotation sends `to`. When more than 20 objects are resized, they
   show at their new place on release.
-- The server checks only the size and drops a larger state without an error.
+- The server takes only a JSON object of at most 4,096 bytes and does not look inside it. It closes
+  the socket with 4400 for anything else, so a client leaves out `drag` or `sel` before it sends a
+  state that is too large.
 - The name and the role of a person come only from the envelope of the server, never from the state.
 - A reader checks the form of each part and leaves out a part that does not hold.
 
