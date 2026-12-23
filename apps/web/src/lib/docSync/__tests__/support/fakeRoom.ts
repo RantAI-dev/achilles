@@ -36,6 +36,7 @@ const ERROR_CODES: Record<number, string> = {
 };
 const TICKET_MS = 30_000;
 const MAX_MESSAGE = 1024 * 1024;
+const MAX_AUTH = 4096;
 const MAX_AWARENESS = 4096;
 
 /**
@@ -62,8 +63,8 @@ export class RoomConnection {
   openedAt: number;
   /** The role the socket acts with, read when it joined. */
   memberRole: Role | null = null;
-  /** Binary frames that arrived after a HELLO whose SYNC is held. */
-  pending: Uint8Array[] = [];
+  /** Frames that arrived after a HELLO whose SYNC is held. */
+  pending: { text: boolean; bytes: Uint8Array }[] = [];
   presence: unknown = null;
   /** It had a presence once, so its leaving is announced. */
   hadPresence = false;
@@ -151,22 +152,24 @@ export class FakeRoom {
   }
 
   /**
-   * Changes what a person may do; null takes the view away. A live member who lost the view, or
-   * dropped below editor, is closed 4403 unless `close` is false. A socket already joined takes a
-   * lower role at once and a higher one only when it joins again, as on the server.
+   * Changes what a person may do; null takes the view away. As the server's recheck does, it judges
+   * each member by the role that member holds: an editor lowered below editor, or anyone who lost the
+   * view, is closed 4403 unless `close` is false. A member that stays takes a lower role at once and a
+   * higher one only when it joins again. A socket before HELLO is judged when it joins.
    */
   setRole(userId: string, role: Role | null, options: { close?: boolean } = {}): void {
-    const before = this.role(userId);
     this.roles.set(userId, role);
     const rank = (held: Role | null) => (held === null ? -1 : wire.ROLE_BYTES[held]);
-    for (const conn of this.joined()) {
-      if (conn.userId === userId && rank(role) < rank(conn.memberRole)) conn.memberRole = role;
-    }
-    const lost = role === null || (before === 'editor' && role !== 'editor');
-    if (!lost || options.close === false) return;
+    const lost: RoomConnection[] = [];
     for (const conn of this.live()) {
-      if (conn.userId === userId) this.end(conn, 4403);
+      // A held SYNC is a join under way: the server refuses it as soon as the view is gone.
+      const member = conn.stage === 'joined' || (conn.helloSeen && role === null);
+      if (conn.userId !== userId || !member) continue;
+      const dropped = role === null || (conn.memberRole === 'editor' && role !== 'editor');
+      if (dropped && options.close !== false) lost.push(conn);
+      else if (rank(role) < rank(conn.memberRole)) conn.memberRole = role;
     }
+    for (const conn of lost) this.end(conn, 4403);
   }
 
   // --- HTTP
@@ -232,15 +235,15 @@ export class FakeRoom {
 
   handle(conn: RoomConnection, text: boolean, bytes: Uint8Array): void {
     if (conn.stage === 'auth') return this.auth(conn, text, bytes);
+    // The server reads on after HELLO: what comes before the SYNC is handled after it, in order.
+    if (conn.stage === 'hello' && conn.helloSeen) {
+      conn.pending.push({ text, bytes });
+      return;
+    }
     if (text) return this.end(conn, 4400);
     // Too big a message is closed with no ERROR frame.
     if (bytes.length > MAX_MESSAGE) return conn.end(1009);
     if (conn.stage === 'hello') {
-      // The server reads on after HELLO: what comes before the SYNC is handled after it, in order.
-      if (conn.helloSeen) {
-        conn.pending.push(bytes);
-        return;
-      }
       if (bytes[0] !== wire.TAG.hello) return this.end(conn, 4400);
       return this.hello(conn, bytes);
     }
@@ -251,15 +254,18 @@ export class FakeRoom {
 
   private auth(conn: RoomConnection, text: boolean, bytes: Uint8Array): void {
     if (!text) return this.end(conn, 4401);
+    // Too long a sign-in is closed with no ERROR frame.
+    if (bytes.length > MAX_AUTH) return conn.end(1009);
     let frame: { type?: string; ticket?: string };
     try {
       frame = (JSON.parse(wire.fromUtf8(bytes)) ?? {}) as typeof frame;
     } catch {
       return this.end(conn, 4401);
     }
+    if (frame.type !== 'auth') return this.end(conn, 4401);
     const ticket = this.tickets.get(frame.ticket ?? '');
     this.tickets.delete(frame.ticket ?? '');
-    if (frame.type !== 'auth' || !ticket || this.now() - ticket.at > TICKET_MS) return this.end(conn, 4401);
+    if (!ticket || this.now() - ticket.at > TICKET_MS) return this.end(conn, 4401);
     conn.userId = ticket.userId;
     if (this.limit === 'onAuth') return this.end(conn, 4429);
     if (this.role(conn.userId) === null) return this.end(conn, 4403);
@@ -311,8 +317,8 @@ export class FakeRoom {
     for (const held of this.heldSyncs.splice(0)) {
       if (held.conn.stage === 'closed') continue;
       this.sync(held.conn, held.stateVector);
-      for (const bytes of held.conn.pending.splice(0)) {
-        if ((held.conn.stage as string) !== 'closed') this.handle(held.conn, false, bytes);
+      for (const { text, bytes } of held.conn.pending.splice(0)) {
+        if ((held.conn.stage as string) !== 'closed') this.handle(held.conn, text, bytes);
       }
     }
   }
@@ -432,16 +438,19 @@ export class FakeRoom {
     for (const update of updates) this.fanOut(wire.updateFrame(this.generation, update));
   }
 
-  /** A new generation holding `state`; every socket is closed 4409. */
+  /** A new generation holding `state`, counted from 0; every socket of the old one is closed 4409. */
   restore(state: Uint8Array): void {
     const next = serverDoc();
     Y.applyUpdate(next, state);
     this.doc = next;
     this.generation += 1;
+    this.seq = 0;
     this.heldAcks = [];
+    // A socket that has sent no HELLO names no generation yet, so it stays.
+    const old = this.live().filter((conn) => conn.stage === 'joined' || conn.helloSeen);
     // Everyone goes at once, so nobody is told that the others left.
-    for (const conn of this.live()) conn.hadPresence = false;
-    for (const conn of this.live()) this.end(conn, 4409);
+    for (const conn of old) conn.hadPresence = false;
+    for (const conn of old) this.end(conn, 4409);
   }
 
   private relayAwareness(conn: RoomConnection, bytes: Uint8Array): void {
