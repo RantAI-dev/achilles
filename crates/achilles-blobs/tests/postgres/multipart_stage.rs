@@ -354,6 +354,16 @@ impl Stage {
         self.service.verify_next_upload(LIMITS).await.unwrap()
     }
 
+    /// Takes an upload that S3 no longer has through the two looks that are too early to call it
+    /// gone, and answers what the third did.
+    pub(super) async fn verify_gone(&self, id: Uuid) -> Option<VerifyStep> {
+        for _ in 0..2 {
+            assert_eq!(self.verify().await, Some(VerifyStep::Retry));
+            self.make_due(id).await;
+        }
+        self.verify().await
+    }
+
     /// Makes a waiting upload due now, as if its back-off had passed.
     pub(super) async fn make_due(&self, id: Uuid) {
         // Both times move, so the next back-off still reads the last wait from their distance.

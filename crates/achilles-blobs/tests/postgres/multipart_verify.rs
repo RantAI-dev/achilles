@@ -1,11 +1,11 @@
 //! The verifier against PostgreSQL and S3: every end an upload can come to, the claims that keep
 //! workers apart, and what survives a crash, a broken answer or an S3 outage.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use achilles_blobs::multipart::PART_SIZE;
 use achilles_blobs::{
-    BlobCleanupConfig, FailReason, VerifierConfig, VerifyStep, drain_orphan_keys,
+    BlobCleanupConfig, BlobScanHook, FailReason, VerifierConfig, VerifyStep, drain_orphan_keys,
     run_multipart_verifier,
 };
 use serde_json::json;
@@ -442,7 +442,8 @@ async fn nobody_hears_when_the_uploader_is_gone() {
         .abort_multipart(&bad.key, &bad.upload_id)
         .await
         .unwrap();
-    assert!(matches!(s.verify().await, Some(VerifyStep::Failed(_))));
+    let step = s.verify_gone(bad.id).await;
+    assert!(matches!(step, Some(VerifyStep::Failed(_))), "{step:?}");
     assert!(s.messages().await.is_empty());
     s.f.finish().await;
 }
@@ -587,4 +588,145 @@ async fn seaweedfs_start_to_ready() {
     );
     s.store.delete(&row.1).await.unwrap();
     s.f.finish().await;
+}
+
+#[tokio::test]
+async fn a_broken_read_a_day_later_still_only_uses_an_attempt() {
+    let s = Stage::new().await;
+    let sent = s.completed(unknown_bytes(100)).await;
+    s.run(
+        "UPDATE blob_multipart_uploads SET completed_at = now() - interval '25 hours' \
+         WHERE blob_id = $1",
+        sent.id,
+    )
+    .await;
+    *s.store.read.lock().unwrap() = Some(Trick::Fail(StoreError::Upstream("reset".to_owned())));
+
+    assert_eq!(s.verify().await, Some(VerifyStep::Retry));
+    let (state, _, attempts) = s.states(sent.id).await;
+    assert_eq!((state.as_str(), attempts), ("verifying", 1));
+    s.make_due(sent.id).await;
+    assert_eq!(s.verify().await, Some(VerifyStep::Ready));
+    s.f.finish().await;
+}
+
+#[tokio::test]
+async fn the_check_after_the_join_renews_the_claim() {
+    let s = Stage::new().await;
+    let sent = s.completed(unknown_bytes(100)).await;
+    let (joining, join) = TrickStore::hold(&s.store.complete);
+    let (reading, read) = TrickStore::hold(&s.store.read);
+    let running = worker(&s, LIMITS);
+
+    joining.notified().await;
+    let claimed: String = sqlx::query_scalar(
+        "SELECT verify_lease_until::text FROM blob_multipart_uploads WHERE blob_id = $1",
+    )
+    .bind(sent.id)
+    .fetch_one(s.pool())
+    .await
+    .unwrap();
+    join.notify_one();
+    reading.notified().await;
+    let later: bool = sqlx::query_scalar(
+        "SELECT verify_lease_until > $2::timestamptz FROM blob_multipart_uploads \
+         WHERE blob_id = $1",
+    )
+    .bind(sent.id)
+    .bind(&claimed)
+    .fetch_one(s.pool())
+    .await
+    .unwrap();
+    assert!(later, "claimed until {claimed} and never renewed");
+    read.notify_one();
+    assert_eq!(running.await.unwrap(), Some(VerifyStep::Ready));
+    s.f.finish().await;
+}
+
+/// Says it is throttled, or never answers, the first time it is asked, and passes after that.
+struct BadOnce {
+    throttled: bool,
+    asked: AtomicBool,
+}
+
+impl BlobScanHook for BadOnce {
+    fn scan<'a>(
+        &'a self,
+        _org_id: Uuid,
+        _blob_id: Uuid,
+        _storage_key: &'a str,
+        _detected_type: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        let first = !self.asked.swap(true, Ordering::SeqCst);
+        let throttled = self.throttled;
+        Box::pin(async move {
+            match (first, throttled) {
+                (true, true) => Err(BlobError::RateLimited {
+                    retry_after_seconds: 60,
+                }),
+                (true, false) => std::future::pending().await,
+                (false, _) => Ok(()),
+            }
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_slow_or_throttled_scan_waits_and_uses_an_attempt() {
+    let limits = VerifierConfig {
+        scan_timeout: Duration::from_millis(200),
+        ..LIMITS
+    };
+    for throttled in [false, true] {
+        let scanner = Arc::new(BadOnce {
+            throttled,
+            asked: AtomicBool::new(false),
+        });
+        let s = Stage::build(None, |service| service.with_scan_hook(scanner)).await;
+        let sent = s.completed(unknown_bytes(100)).await;
+
+        let step = tokio::time::timeout(
+            Duration::from_secs(10),
+            s.service.verify_next_upload(limits),
+        )
+        .await
+        .expect("the scan is cut off");
+        assert_eq!(
+            step.unwrap(),
+            Some(VerifyStep::Retry),
+            "throttled: {throttled}"
+        );
+        let (state, _, attempts) = s.states(sent.id).await;
+        assert_eq!((state.as_str(), attempts), ("verifying", 1));
+        s.make_due(sent.id).await;
+        assert_eq!(s.verify().await, Some(VerifyStep::Ready));
+        s.f.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn a_file_that_changes_between_the_join_and_the_read_fails() {
+    for (replacement, reason) in [
+        (None, FailReason::UploadGone),
+        (Some(&b"short"[..]), FailReason::WrongLength),
+    ] {
+        let s = Stage::new().await;
+        let sent = s.completed(unknown_bytes(100)).await;
+        let (reading, read) = TrickStore::hold(&s.store.read);
+        let running = worker(&s, LIMITS);
+        reading.notified().await;
+        match replacement {
+            None => s.store.delete(&sent.key).await.unwrap(),
+            Some(other) => s
+                .store
+                .put(&sent.key, bytes::Bytes::from_static(other), "video/mp4")
+                .await
+                .unwrap(),
+        }
+        read.notify_one();
+
+        assert_eq!(running.await.unwrap(), Some(VerifyStep::Failed(reason)));
+        assert_failed(&s, &sent, reason).await;
+        s.f.finish().await;
+    }
 }
