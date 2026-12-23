@@ -71,6 +71,7 @@ impl Room {
         let wire = WireUpdate::decode(bytes).map_err(|_| S)?;
         self.handler
             .check_update(&self.doc, &wire, &mut *self.state)
+            .map(drop)
     }
 
     /// The room pipeline for one update, as achilles-collab runs it: check, apply, and, when the

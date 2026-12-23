@@ -63,7 +63,7 @@ impl CrdtAssetHandler for SlidesHandler {
         doc: &Doc,
         update: &WireUpdate,
         state: &mut (dyn Any + Send),
-    ) -> Result<(), HandlerViolation> {
+    ) -> Result<u64, HandlerViolation> {
         let state = state
             .downcast_mut::<SlidesRoomState>()
             .ok_or(HandlerViolation::Structural)?;
@@ -82,7 +82,8 @@ impl CrdtAssetHandler for SlidesHandler {
             places: resolution.take_staged(),
             additions,
         });
-        Ok(())
+        // The cost is not counted yet, and an uncounted update must not pass as an ordinary one.
+        Ok(u64::MAX)
     }
 
     fn validate_changes(
