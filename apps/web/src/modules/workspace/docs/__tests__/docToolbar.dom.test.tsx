@@ -64,6 +64,7 @@ describe('the toolbar', () => {
       'Code block',
       'Divider',
       'Image',
+      'Table',
     ]);
   }, 20000);
 
@@ -150,11 +151,11 @@ describe('the toolbar', () => {
     key(document.activeElement!, 'ArrowRight');
     expect(document.activeElement === tool('Redo')).toBe(true);
     key(document.activeElement!, 'End');
-    expect(document.activeElement === tool('Image')).toBe(true);
+    expect(document.activeElement === tool('Table')).toBe(true);
     key(document.activeElement!, 'ArrowRight');
     expect(document.activeElement === tool('Undo')).toBe(true);
     key(document.activeElement!, 'ArrowLeft');
-    expect(stops().map((b) => b.getAttribute('aria-label'))).toEqual(['Image']);
+    expect(stops().map((b) => b.getAttribute('aria-label'))).toEqual(['Table']);
     key(document.activeElement!, 'Home');
     key(document.activeElement!, 'Escape');
     expect(document.activeElement === text()).toBe(true);
