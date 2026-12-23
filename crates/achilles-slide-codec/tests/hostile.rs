@@ -555,8 +555,11 @@ fn generated_positions_never_break_their_order() {
         let Some(made) = between(low.as_deref(), high.as_deref(), n, random.next()) else {
             continue;
         };
-        made_some += 1;
         assert_eq!(made.len(), n);
+        if n == 0 {
+            continue;
+        }
+        made_some += 1;
         let mut all: Vec<&String> = low.iter().chain(&made).chain(&high).collect();
         assert!(made.iter().all(|p| is_position(p)), "{made:?}");
         let count = all.len();

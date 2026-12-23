@@ -10,6 +10,11 @@ use crate::props::{adjust, ends, fit, permille, placeholder, span_to, transition
 use crate::shapes::{line_shape, shape};
 use crate::value::{Plain, RuleError, flag, one_of};
 
+/// The `type` of a page.
+pub const PAGE_TYPES: [&str; 3] = ["slide", "layout", "master"];
+/// The `kind` of an element.
+pub const KINDS: [&str; 5] = ["text", "shape", "line", "image", "table"];
+
 /// The roots of a document.
 pub const ROOTS: [&str; 3] = ["settings", "images", "pages"];
 
@@ -23,7 +28,7 @@ pub enum PageType {
 impl PageType {
     /// The `type` of a page.
     pub fn parse<'a>(value: impl Plain<'a>) -> Result<Self, RuleError> {
-        Ok(match one_of(value, &["slide", "layout", "master"])? {
+        Ok(match one_of(value, &PAGE_TYPES)? {
             "slide" => Self::Slide,
             "layout" => Self::Layout,
             _ => Self::Master,
@@ -43,15 +48,13 @@ pub enum Kind {
 impl Kind {
     /// The `kind` of an element.
     pub fn parse<'a>(value: impl Plain<'a>) -> Result<Self, RuleError> {
-        Ok(
-            match one_of(value, &["text", "shape", "line", "image", "table"])? {
-                "text" => Self::Text,
-                "shape" => Self::Shape,
-                "line" => Self::Line,
-                "image" => Self::Image,
-                _ => Self::Table,
-            },
-        )
+        Ok(match one_of(value, &KINDS)? {
+            "text" => Self::Text,
+            "shape" => Self::Shape,
+            "line" => Self::Line,
+            "image" => Self::Image,
+            _ => Self::Table,
+        })
     }
 }
 

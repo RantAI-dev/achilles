@@ -27,6 +27,8 @@ pub const ROLES: [&str; 9] = [
 pub const LINE_ENDS: [&str; 6] = ["none", "triangle", "stealth", "diamond", "oval", "arrow"];
 /// Where text stands in its box.
 pub const V_ALIGNS: [&str; 3] = ["top", "middle", "bottom"];
+/// The words of `fit`.
+pub const FIT_WORDS: [&str; 2] = ["none", "grow"];
 /// How one slide comes after another.
 pub const TRANSITIONS: [&str; 4] = ["none", "fade", "push", "wipe"];
 
@@ -42,6 +44,7 @@ pub fn placeholder<'a, V: Plain<'a>>(value: V) -> Result<(&'static str, u32), Ru
 /// `adjust`: 1 to 8 numbers in PowerPoint's order.
 pub fn adjust<'a>(value: impl Plain<'a>) -> Result<Vec<i32>, RuleError> {
     list(value, 1, MAX_ADJUST)?
+        .into_iter()
         .map(|number| whole_as(number, i32::MIN.into(), i32::MAX.into()))
         .collect()
 }
@@ -76,7 +79,7 @@ pub enum Fit {
 /// `fit`: `none`, `grow` or `[fontScale, spaceCut]`.
 pub fn fit<'a, V: Plain<'a>>(value: V) -> Result<Fit, RuleError> {
     if let Shape::Text(_) = value.shape() {
-        return Ok(match one_of(value, &["none", "grow"])? {
+        return Ok(match one_of(value, &FIT_WORDS)? {
             "grow" => Fit::Grow,
             _ => Fit::None,
         });
