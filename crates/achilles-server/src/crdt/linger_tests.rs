@@ -13,7 +13,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use crate::crdt::transport::{AxumDocTransport, LINGER_MAX_BYTES, LINGER_TIMEOUT};
+use crate::crdt::transport::AxumDocTransport;
+use crate::ws::linger::{LINGER_MAX_BYTES, LINGER_TIMEOUT};
 
 const BINARY: u8 = 0x82;
 const CLOSE: u8 = 0x88;
@@ -61,7 +62,7 @@ async fn stayed(times: &mut mpsc::UnboundedReceiver<Duration>) -> Duration {
 }
 
 /// One client frame. Its mask is all zeros, so the payload goes out as it is.
-fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+pub(crate) fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
     let mut bytes = vec![opcode, 0x80 | 127];
     bytes.extend_from_slice(&(payload.len() as u64).to_be_bytes());
     bytes.extend_from_slice(&[0; 4]);
@@ -71,6 +72,13 @@ fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
 
 /// A connected client that has sent the frame the server refuses.
 async fn refused_client(addr: SocketAddr) -> TcpStream {
+    let mut stream = upgraded(addr).await;
+    stream.write_all(&frame(BINARY, b"hello")).await.unwrap();
+    stream
+}
+
+/// A client whose upgrade on `/` the server accepted.
+pub(crate) async fn upgraded(addr: SocketAddr) -> TcpStream {
     let mut stream = TcpStream::connect(addr).await.unwrap();
     let request = format!(
         "GET / HTTP/1.1\r\nHost: {addr}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
@@ -82,7 +90,6 @@ async fn refused_client(addr: SocketAddr) -> TcpStream {
         head.push(stream.read_u8().await.unwrap());
     }
     assert!(head.starts_with(b"HTTP/1.1 101 "));
-    stream.write_all(&frame(BINARY, b"hello")).await.unwrap();
     stream
 }
 

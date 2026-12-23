@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::BoxFuture;
 use crate::bus::{BusMessage, RealtimeBus, Topic};
+use crate::linger::LingerPlaces;
 use crate::presence::PresenceTracker;
 use crate::protocol::{Event, PresenceStatus};
 pub use crate::registry::{Admission, AdmitError};
@@ -70,6 +71,8 @@ pub struct GatewaySettings {
     /// The longest a session check or a visibility query may take. A slower answer counts as
     /// unavailable, so the socket's ping and idle timers are never held up for longer than this.
     pub dependency_timeout: Duration,
+    /// Closed sockets that wait for the client's own close at once. One more is dropped right away.
+    pub max_lingering: usize,
 }
 
 impl Default for GatewaySettings {
@@ -92,6 +95,7 @@ impl Default for GatewaySettings {
             rate_window: Duration::from_secs(10),
             rate_max_frames: 30,
             dependency_timeout: Duration::from_secs(5),
+            max_lingering: 1_000,
         }
     }
 }
@@ -112,6 +116,7 @@ pub struct Gateway {
     pub(crate) bus: Arc<dyn RealtimeBus>,
     pub(crate) presence: Arc<PresenceTracker>,
     registry: Arc<SocketRegistry>,
+    pub(crate) lingering: LingerPlaces,
 }
 
 impl Gateway {
@@ -135,6 +140,7 @@ impl Gateway {
             },
             sessions,
         );
+        let lingering = LingerPlaces::new(settings.max_lingering);
         Arc::new(Self {
             settings,
             tickets,
@@ -142,6 +148,7 @@ impl Gateway {
             bus,
             presence: Arc::new(PresenceTracker::new()),
             registry,
+            lingering,
         })
     }
 

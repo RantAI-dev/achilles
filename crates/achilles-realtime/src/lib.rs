@@ -8,6 +8,7 @@ use std::pin::Pin;
 pub mod bus;
 pub mod clock;
 pub mod gateway;
+pub mod linger;
 pub mod presence;
 pub mod protocol;
 pub mod registry;
