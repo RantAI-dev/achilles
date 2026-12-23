@@ -24,6 +24,8 @@ pub mod namespace {
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
     pub const WORDPROCESSING: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    /// What the prefix `xml` stands for, as in `xml:space` and `xml:lang`.
+    pub const XML: &str = "http://www.w3.org/XML/1998/namespace";
 
     const STRICT: [(&str, &str); 4] = [
         ("http://purl.oclc.org/ooxml/drawingml/main", DRAWING),

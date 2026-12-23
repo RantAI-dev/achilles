@@ -305,3 +305,11 @@ fn what_the_guard_refuses_is_never_read() {
     assert_eq!(trace("<p:a/>", &[]), Err(OfficeError::Invalid));
     assert_eq!(trace("<a q:b=\"1\"/>", &[]), Err(OfficeError::Invalid));
 }
+
+#[test]
+fn the_xml_namespace_finds_the_attributes_of_its_prefix() {
+    let xml = r#"<t xml:space="preserve"> </t>"#;
+    let mut reader = XmlReader::new(xml.as_bytes(), &[]).unwrap();
+    let element = next_start(&mut reader).unwrap();
+    assert_eq!(element.attr_in(namespace::XML, "space"), Some("preserve"));
+}
