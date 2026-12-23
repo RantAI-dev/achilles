@@ -6,7 +6,8 @@ export class SheetCalc {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Applies a `CalcChange[]`, all of it or none.
+     * Applies a `CalcChange[]`: all of it, or none when it is not one. A cell whose value breaks
+     * the rules is not refused. It reads as absent, as in `load`, so what the cell held is gone.
      */
     apply(changes: string): void;
     /**

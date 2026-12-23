@@ -18,7 +18,8 @@ export class SheetCalc {
         wasm.__wbg_sheetcalc_free(ptr, 0);
     }
     /**
-     * Applies a `CalcChange[]`, all of it or none.
+     * Applies a `CalcChange[]`: all of it, or none when it is not one. A cell whose value breaks
+     * the rules is not refused. It reads as absent, as in `load`, so what the cell held is gone.
      * @param {string} changes
      */
     apply(changes) {
