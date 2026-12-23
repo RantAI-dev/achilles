@@ -6,7 +6,7 @@
 #   complete.bin  a two-part upload, completed, read back and deleted
 #   aborted.bin   an upload that is aborted twice
 #   burst.bin     an upload that gets six parts at once and is aborted
-# On a failure, Ctrl-C or SIGTERM it aborts its open uploads and deletes its objects.
+# On a failure, Ctrl-C, SIGTERM or a lost terminal it aborts its open uploads and deletes its objects.
 # It prints steps, HTTP statuses and S3 error codes only: never a key, secret, signature, URL,
 # endpoint, bucket or account id.
 # A trace would print the secrets and the signed URLs, so tracing stays off for the whole run.
@@ -241,10 +241,12 @@ cleanup() {
   local status=$? name block id key left=() base="$tmpdir/cleanup"
   # Every step is tried, whatever the one before it did.
   set +e
-  trap '' INT TERM
+  trap '' INT TERM HUP QUIT PIPE
   # shellcheck disable=SC2046 # pids hold no spaces
   kill $(jobs -p) 2>/dev/null
   wait 2>/dev/null
+  # The answers name the bucket and the account, so they go before the slow calls, not after.
+  rm -f "$tmpdir"/*.body "$tmpdir"/*.headers
   if [ "$started" -eq 1 ]; then
     for name in "${!open_uploads[@]}"; do
       abort_or_keep "$name" "${open_uploads[$name]}"
@@ -254,7 +256,11 @@ cleanup() {
       while IFS= read -r block; do
         key="$(text_of "$block" Key)"
         id="$(text_of "$block" UploadId)"
-        [ -n "$id" ] && abort_or_keep "${key#"$prefix"}" "$id"
+        # SeaweedFS may abort by upload id alone, so another person's id must never go out, not
+        # even when the listing ignores the prefix or is cut off.
+        for name in "${!objects[@]}"; do
+          [ -n "$id" ] && [ "$key" = "$prefix$name" ] && abort_or_keep "$name" "$id"
+        done
       done < <(blocks "$base.body" Upload)
     else
       left+=("${!objects[@]}")
@@ -279,6 +285,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+trap 'exit 129' HUP
+trap 'exit 131' QUIT
+trap 'exit 141' PIPE
 
 if [ "$mode" = local ]; then
   step="read the Caddy root certificate"

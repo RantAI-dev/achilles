@@ -143,7 +143,8 @@ step (no key, signature, URL or bucket name), ends with `multipart probe ok (<mo
 many of six parts sent at once were answered `429`. `part ETag form: DIFFERENT` means the service
 writes part ETags in a form multipart uploads will not accept; the run then fails at its end. If it
 prints `clean-up FAILED`, delete the named object, or abort its upload, under that prefix in the
-storage console.
+storage console. After `kill -9` or a power loss nothing is cleaned up: do the same for all three
+objects under the prefix of the first line, and delete the script's directory in `/tmp`.
 
 Ask the office network admin to reserve `192.168.18.171` for this VM in DHCP. The app origin, the
 S3 origin and the certificate all use that address.
