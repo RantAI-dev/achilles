@@ -87,6 +87,11 @@ fn names_the_engine_refuses_do_not_stop_the_calculation() {
     }
     let values = evaluate(&book.assemble()).unwrap();
     assert_eq!(*value(&values, 0, 1, 1), Value::Number(2.0));
+    // `A1B` is no name of the workbook.
+    let unknown = Value::Error {
+        error: "#NAME?".to_owned(),
+    };
+    assert_eq!(*value(&values, 0, 1, 2), unknown);
 }
 
 #[test]
