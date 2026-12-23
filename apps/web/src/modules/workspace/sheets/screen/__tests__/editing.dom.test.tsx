@@ -126,12 +126,13 @@ describe('editing a cell', () => {
 
   it('stays on its sheet when a tab is clicked and the formula cannot be written', async () => {
     const sheet = await mount(room((model) => void model.actions.addSheet('Second')));
-    sheet.type('=SUM(');
+    // Unfinished, but not at a place a reference could be pointed into.
+    sheet.type('=SUM(A1');
     fireEvent.click(sheet.getByRole('tab', { name: 'Second' }));
     await sheet.settle();
 
     expect(sheet.getByRole('tab', { selected: true }).textContent).toBe('Sheet1');
     expect(sheet.getByRole('alert').textContent).toContain('This formula cannot be read');
-    expect(sheet.input().value).toBe('=SUM(');
+    expect(sheet.input().value).toBe('=SUM(A1');
   });
 });
