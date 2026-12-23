@@ -4,7 +4,7 @@
 use achilles_sheet_codec::limits::{MAX_FORMULA_DEPTH, MAX_FORMULA_UTF16, MAX_REF_ROW};
 use ironcalc_base::expressions::token::TokenType;
 
-use crate::lex::{Lexed, lex};
+use crate::lex::{Lexed, has_long_column, lex};
 
 /// A level of a formula takes at least one token, and a stored formula has fewer tokens than it
 /// may have characters. The stack of the calculation is sized for this many.
@@ -18,6 +18,7 @@ pub(crate) fn engine_text(a1: String) -> String {
     let taken = a1
         .strip_prefix('=')
         .is_some_and(|body| !body.trim().is_empty())
+        && !has_long_column(&a1)
         && lex(&a1).is_some_and(|lexed| takes(&lexed) && calls_are_safe(&lexed));
     if taken { a1 } else { REFUSED.to_owned() }
 }
