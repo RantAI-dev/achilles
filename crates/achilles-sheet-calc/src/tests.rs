@@ -439,15 +439,24 @@ fn only_a_name_that_is_one_reference_is_defined() {
 }
 
 #[test]
-fn a_sheets_own_name_reaches_a_cell_of_that_sheet() {
+fn a_name_without_a_sheet_in_its_reference_means_the_sheet_it_belongs_to() {
     let mut raw = raw(vec![
         sheet("One", 1, 1, &[(1, 1, "1")]),
-        sheet("Two", 1, 2, &[(1, 1, "2"), (1, 2, "=Here")]),
+        sheet(
+            "Two",
+            1,
+            3,
+            &[(1, 1, "2"), (1, 2, "=Here"), (1, 3, "=Nowhere")],
+        ),
     ]);
     raw.names
-        .insert("s2/Here".to_owned(), "=`s2!r1,c1`".to_owned());
+        .insert("s2/Here".to_owned(), "=`r1,c1`".to_owned());
+    // A name of the whole workbook belongs to no sheet.
+    raw.names
+        .insert("Nowhere".to_owned(), "=`r1,c1`".to_owned());
     let values = evaluate(&raw.assemble()).unwrap();
     assert_eq!(*value(&values, 1, 1, 2), Value::Number(2.0));
+    assert_eq!(*value(&values, 1, 1, 3), error("#NAME?"));
 }
 
 #[test]
