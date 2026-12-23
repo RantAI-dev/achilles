@@ -67,6 +67,9 @@ impl BlobService {
             Ok(Err(StoreError::Missing)) => Err(BlobError::NotFound),
             Ok(Err(StoreError::Upstream(cause))) => Err(BlobError::Upstream(cause)),
             Ok(Err(StoreError::Timeout)) | Err(_) => Err(BlobError::Timeout),
+            Ok(Err(err @ (StoreError::NoSuchUpload | StoreError::InvalidParts))) => {
+                Err(BlobError::Upstream(err.to_string()))
+            }
         }
     }
 }
