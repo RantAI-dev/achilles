@@ -1,7 +1,7 @@
 // The demo door's document socket, `/v1/crdt/{assetId}/ws` in process (docs/realtime.md, "Document
-// socket"). Loads yjs, the room and the codec only after a socket receives HELLO.
+// socket"). Loads yjs, the room and the rules of the document's kind only after a socket receives HELLO.
 import { randomUuid } from '../lib/randomUuid';
-import type { DocCodec } from '../lib/docCodec';
+import { documentRulesOf } from './docKinds';
 import type { DemoRoom, RoomPeer } from './docRoom';
 import {
   type DemoDocRole,
@@ -13,7 +13,7 @@ import { hasDuplicateTopLevelKey } from './jsonKeys';
 import { createContractSocketClass, type ContractSocketOptions, hasForbiddenQueryParam, resolveSocketOrigin } from './socket';
 import type { DemoStore } from './store';
 
-/** The part that brings yjs, the room and the codec; the socket imports it lazily. */
+/** The part that brings yjs and the room; the socket imports it lazily. */
 export type DocRoomModule = typeof import('./docRoom');
 
 export interface DemoDocSocketOptions {
@@ -320,9 +320,10 @@ export function createDemoDocSocketClass(store: DemoStore, options: DemoDocSocke
     private startLoading(): void {
       void loadRoom()
         .then(async (mod) => {
-          const codec: DocCodec = await mod.loadCodec();
+          // A purged asset has closed the socket already.
+          const rules = await documentRulesOf(store.workspace.assets.get(this.assetId!)?.kind ?? '');
           if (this.closed) return;
-          const room = mod.getOrOpenDemoRoom(store, this.assetId!, codec);
+          const room = mod.getOrOpenDemoRoom(store, this.assetId!, rules);
           this.room = room;
           const queued = this.pending;
           this.pending = [];
