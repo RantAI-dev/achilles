@@ -3,6 +3,7 @@
 //! where (docs/slides.md). No yrs, no database, no clock and no randomness of its own.
 
 pub mod color;
+pub mod defaults;
 pub mod frame;
 pub mod ids;
 pub mod keys;

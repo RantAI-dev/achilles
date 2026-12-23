@@ -4,6 +4,7 @@
 
 mod support;
 
+use achilles_slide_codec::color::SCHEME;
 use achilles_slide_codec::keys::{
     CELL_KEYS, KeyRule, Kind, PageType, ROOTS, Removal, SETTINGS_KEYS, TRACK_KEYS, element_key,
     element_keys, find, page_key, page_keys,
@@ -239,6 +240,8 @@ fn a_key_checks_its_own_value() {
     }
     let colors = page_key(MASTER, "colors").unwrap();
     assert!(colors.check(&red).is_err());
+    let scheme = m(SCHEME.map(|name| (name, s("#112233"))));
+    assert_eq!(colors.check(&scheme), Ok(()));
 
     for (kind, key, good) in [
         (TEXT, "kind", s("text")),

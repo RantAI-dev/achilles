@@ -11,7 +11,7 @@ use achilles_slide_codec::color::{color, color_map, color_scheme, fonts};
 use achilles_slide_codec::frame::{crop, flip, frame, inset, rotation, slide_size, track_size};
 use achilles_slide_codec::ids::{alt, font, id, name, position, split_cell_key};
 use achilles_slide_codec::levels::levels;
-use achilles_slide_codec::paint::{fill, line, link};
+use achilles_slide_codec::paint::{Link, fill, line, link};
 use achilles_slide_codec::props::{
     adjust, ends, fit, image_entry, permille, placeholder, span_to, transition, v_align,
 };
@@ -68,6 +68,10 @@ fn a_cell_key_is_three_ids() {
     for key in ["r1:c1", "r1:c1:n1:x", "r1::n1", "r1:c1:", "r 1:c1:n1"] {
         assert_eq!(split_cell_key(key), None, "{key}");
     }
+    let part = "x".repeat(16);
+    let longest = format!("{part}:{part}:{part}");
+    assert_eq!(split_cell_key(&longest), Some((&*part, &*part, &*part)));
+    assert_eq!(split_cell_key(&format!("{longest}x")), None);
 }
 
 #[test]
@@ -92,9 +96,13 @@ fn a_name_is_1_to_255_units_without_controls() {
 }
 
 #[test]
-fn an_alt_text_is_1_to_1024_units() {
+fn an_alt_text_is_1_to_1024_units_and_takes_no_control_but_the_line_feed() {
     ok(alt, &[s("a"), s("x".repeat(1024)), s("two\nlines")]);
     invalid(alt, &[s(""), n(1)]);
+    let controls = [
+        "\0", "a\tb", "a\r\nb", "\u{1f}", "\u{7f}", "\u{85}", "\u{9f}",
+    ];
+    invalid(alt, &controls.map(s));
     too_long(alt, &[s("x".repeat(1025))]);
 }
 
@@ -360,6 +368,44 @@ fn a_link_is_a_url_of_docs_or_a_page() {
         ],
     );
     invalid(link, &others());
+}
+
+#[test]
+fn a_link_follows_the_url_rule_of_docs_to_the_letter() {
+    // Accepted, and stored exactly as written.
+    for url in [
+        " https://example.com ",
+        "\u{1}https://example.com\n",
+        "https://exa\tmple.com",
+        "ht\ntps:/\r/example.com",
+        "HTTP://example.com",
+        "MailTo:a@b.c",
+        "/",
+        "#",
+    ] {
+        let value = m([("href", s(url))]);
+        assert_eq!(link(&value), Ok(Link::Href(url.to_owned())), "{url:?}");
+    }
+    // 2,048 bytes of the URL as written, before anything is trimmed.
+    let longest = format!("https://a.com/{}", "é".repeat((2048 - 14) / 2));
+    assert_eq!(longest.len(), 2048);
+    assert!(link(&m([("href", s(longest.clone()))])).is_ok());
+    for url in [
+        "/\\evil",
+        "/\t/evil",
+        "\\evil",
+        "http:example.com",
+        "https:/example.com",
+        "https:///path",
+        "https://\\evil",
+        "https://",
+        "mailto:",
+        "https://exa\u{7}mple.com",
+        "https://exa\u{7f}mple.com",
+        &format!(" {longest}"),
+    ] {
+        invalid(link, &[m([("href", s(url))])]);
+    }
 }
 
 #[test]
@@ -710,6 +756,41 @@ fn level_styles_are_1_to_9_maps() {
     );
 }
 
+#[test]
+fn the_keys_of_one_fill_type_stand_on_no_other() {
+    let bases = [
+        m([("type", s("none"))]),
+        m([("type", s("solid")), ("color", red())]),
+        gradient(0.0, &[0.0, 1.0]),
+        m([("type", s("image")), ("image", s("i1"))]),
+    ];
+    let keys = [
+        ("solid", "color", red()),
+        ("gradient", "angle", n(0)),
+        ("gradient", "stops", l([stop(0.0), stop(1.0)])),
+        ("image", "image", s("i1")),
+        ("image", "mode", s("tile")),
+        ("image", "alpha", n(1)),
+    ];
+    for base in &bases {
+        for (owner, key, value) in &keys {
+            if *base == with(base, "type", s(*owner)) {
+                continue;
+            }
+            let mixed = with(base, key, value.clone());
+            assert_eq!(fill(&mixed), Err(RuleError::Invalid), "{mixed:?}");
+        }
+    }
+}
+
+#[test]
+fn a_line_of_style_none_has_no_other_key() {
+    let none = m([("type", s("none"))]);
+    for (key, value) in [("color", red()), ("width", n(1)), ("dash", s("dot"))] {
+        invalid(line, &[with(&none, key, value)]);
+    }
+}
+
 fn attribute(name: &str, value: &Value) -> Result<Paragraph, RuleError> {
     let mut paragraph = Paragraph::default();
     paragraph.set(name, value)?;
@@ -765,6 +846,28 @@ fn a_paragraph_attribute_is_in_its_range() {
             |value: &Value| attribute(unknown, value),
             &[n(100), b(true), Value::Null],
         );
+    }
+}
+
+#[test]
+fn null_makes_each_paragraph_attribute_absent() {
+    for (name, good) in [
+        ("align", s("right")),
+        ("level", n(1)),
+        ("list", s("bullet")),
+        ("bullet", s("-")),
+        ("numbering", s("1)")),
+        ("start", n(2)),
+        ("indent", n(1)),
+        ("hanging", n(1)),
+        ("lineSpacing", n(90_000)),
+        ("spaceBefore", n(1)),
+        ("spaceAfter", n(1)),
+    ] {
+        let mut paragraph = attribute(name, &good).unwrap();
+        assert_ne!(paragraph, Paragraph::default(), "{name}");
+        assert_eq!(paragraph.set(name, &Value::Null), Ok(()), "{name}");
+        assert_eq!(paragraph, Paragraph::default(), "{name}");
     }
 }
 
