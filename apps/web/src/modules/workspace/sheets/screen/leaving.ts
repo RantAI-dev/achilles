@@ -34,10 +34,9 @@ function close(controller: Controller, hand: (lost: LostText) => void): void {
 }
 
 function pageHidden(controller: Controller): void {
-  if (!controller.editing.edit || !writeOpenEdit(controller)) return;
-  // The session puts unsent text in the tab's store when the page turns hidden. A tab that was
-  // hidden before says so no second time, and its timers may not run again.
-  if (document.visibilityState === 'hidden') document.dispatchEvent(new Event('visibilitychange'));
+  if (controller.editing.edit) writeOpenEdit(controller);
+  // The page's timers may not run again, so what waits for one is stored now.
+  controller.session.storeUnsent();
 }
 
 export function useLeaving(controller: Controller, handle: Ref<SheetLeave> | undefined, onLost: ((lost: LostText) => void) | undefined): void {
