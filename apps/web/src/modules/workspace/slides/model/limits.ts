@@ -69,6 +69,9 @@ export function createLimits(doc: () => Y.Doc) {
       usedOnPage = new Map();
     },
     refused(adds: Adds = {}): Limited | null {
+      // Counted before anything is written, also for an action that only takes away.
+      base();
+      for (const key of adds.onPage?.keys() ?? []) onPage(key);
       for (const key of TOTALS) {
         const more = adds[key] ?? 0;
         if (more > 0 && (used[key] ?? 0) + more > share(MAX[key] - base().totals[key])) return key;
@@ -81,8 +84,6 @@ export function createLimits(doc: () => Y.Doc) {
     spend(action: number, adds: Adds = {}) {
       for (const key of TOTALS) if (key !== 'slides') used[key] = (used[key] ?? 0) + (adds[key] ?? 0);
       const part = { slides: adds.slides ?? 0, onPage: adds.onPage ?? new Map() };
-      // Counted before what it adds is there, or the first look at a page would hold it twice.
-      for (const page of part.onPage.keys()) onPage(page);
       give(part, 1);
       taken.set(action, part);
     },

@@ -2,6 +2,7 @@
 // deleting; and no transaction too large.
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
+import { createDeckModel } from '../createDeckModel';
 import { box } from './cases';
 import { elementOf, pageOf } from './docOf';
 import { modelOf, seededDoc, type Shared } from './modelOf';
@@ -20,7 +21,32 @@ function withSlides(count: number): Y.Doc {
   return doc;
 }
 
+/** How many times `add` goes through before the room of this count is used up. */
+function taken(add: () => unknown): number {
+  let made = 0;
+  while (typeof add() === 'string') made += 1;
+  return made;
+}
+
 describe('the room that was left at the last count', () => {
+  test('a page whose first counted action takes a box away is counted before it goes', () => {
+    // Without the checker of the other tests: it reads the whole document for each of many updates.
+    const model = createDeckModel(seededDoc(), { textOrigin: 'text' });
+    model.noteSynced();
+    const slide = model.actions.addSlide(null, 'l4') as string;
+    const ids = model.page(slide)!.elements.map((element) => element.id);
+    expect(ids).toHaveLength(3);
+    model.actions.remove(slide, [ids[0]]);
+    // Half of 500 less the three that were there, and the one given back.
+    expect(taken(() => model.actions.addText(slide, FRAME))).toBe(249);
+  });
+
+  test('and so are the slides of a deck that was never counted', () => {
+    const model = createDeckModel(withSlides(493), { textOrigin: 'text' });
+    model.actions.deleteSlides(['x1']);
+    expect(taken(() => model.actions.addSlide(null))).toBe(4);
+  });
+
   test('half of it is given out, and nothing is written of what does not fit', () => {
     const { model, actions, sent } = modelOf(withSlides(494));
     model.noteSynced();
@@ -53,7 +79,7 @@ describe('the room that was left at the last count', () => {
     const full = modelOf(withSlides(500));
     expect(full.actions.addSlide(null)).toEqual({ refused: 'slides' });
     expect(full.actions.duplicateSlides(['x1'])).toEqual({ refused: 'slides' });
-    expect(full.sent).toEqual([]);
+    expect(full.sent).toStrictEqual([]);
   });
 
   test('the elements of a page are counted by page, and a new page has its own room', () => {
