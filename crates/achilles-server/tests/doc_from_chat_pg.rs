@@ -11,9 +11,6 @@ mod pg;
 #[path = "doc_from_chat_pg/support.rs"]
 mod support;
 
-use std::io::Write;
-use std::sync::{Arc, Mutex};
-
 use achilles_auth::OrgRole;
 use achilles_collab::RecheckScope;
 use achilles_collab::revocation::recheck_scope_for;
@@ -25,7 +22,7 @@ use achilles_server::access_frames::{AssetTrashedHandler, PermissionRevokedHandl
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::Row;
-use support::{Person, World, call, comment, commit, create_doc, exec, id_of};
+use support::{Person, World, call, comment, commit, create_doc, exec, id_of, logged};
 use uuid::Uuid;
 
 #[test]
@@ -354,36 +351,13 @@ async fn the_shallow_asset_list_is_the_full_list_for_a_member_a_guest_and_an_out
     world.finish().await;
 }
 
-#[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Log {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// The number of SQL statements one read of the Doc runs, after a first read has warmed up.
 async fn statements(world: &World, who: &Person, doc: Uuid) -> usize {
     let read = || call(who, "GET", format!("/v1/workspace/assets/{doc}"), None);
     world.ok(read(), StatusCode::OK).await;
-    let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::DEBUG)
-        .with_writer(move || writer.clone())
-        .finish();
-    // The test runtime has one thread, so the request's statements are logged here.
-    let guard = tracing::subscriber::set_default(subscriber);
-    let body = world.ok(read(), StatusCode::OK).await;
-    drop(guard);
+    // `World` installs the binary's subscriber; the test runtime has one thread.
+    let (body, text) = logged(world.ok(read(), StatusCode::OK)).await;
     assert_eq!(body["access"]["role"], "editor");
-    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     let count = text.matches("sqlx::query").count();
     assert!(count > 0, "no statement was logged");
     count

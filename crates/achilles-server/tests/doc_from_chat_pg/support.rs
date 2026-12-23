@@ -4,11 +4,13 @@
 
 #![allow(dead_code, reason = "each suite uses its own part")]
 
+use std::cell::RefCell;
 use std::future::Future;
+use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr};
 use std::pin::Pin;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 
 use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly, NewInvite, OrgRole};
@@ -54,6 +56,49 @@ const LIMIT: u64 = 1 << 30;
 pub const BLOB_SIZE: i64 = 4096;
 // A prefix of its own: a literal starting at the docs folder reads as a repository path to the gate.
 pub const DOCS: &str = "/v1/docs";
+
+thread_local! {
+    /// The log of this thread while a test reads it; `None` keeps nothing.
+    static LOG: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+}
+
+struct ThreadLog;
+
+impl Write for ThreadLog {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        LOG.with_borrow_mut(|log| {
+            if let Some(log) = log {
+                log.extend_from_slice(bytes);
+            }
+        });
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// One subscriber for the whole binary: a scoped one loses events, because `tracing` caches a
+/// callsite's interest as judged by whichever thread reaches it first.
+fn install_log() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(|| ThreadLog)
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).unwrap();
+    });
+}
+
+/// `work` and what this thread logs while it runs.
+pub async fn logged<T>(work: impl Future<Output = T>) -> (T, String) {
+    LOG.set(Some(Vec::new()));
+    let out = work.await;
+    let log = LOG.take().unwrap_or_default();
+    (out, String::from_utf8(log).unwrap())
+}
 
 struct OkProbe;
 impl ReadinessProbe for OkProbe {
@@ -311,6 +356,7 @@ pub struct World {
 
 impl World {
     pub async fn new() -> Self {
+        install_log();
         let db = pg::TestDb::new().await;
         let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
         let options = PgConnectOptions::from_str(&url)
