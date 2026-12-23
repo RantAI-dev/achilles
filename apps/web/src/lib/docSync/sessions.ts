@@ -152,6 +152,7 @@ export function createDocSessions(deps: DocSyncDeps): DocSessions {
   /** Ends every session. The subscribers are told by the caller, once all of its change is done. */
   function dropAll(): void {
     const all = [...entries.values()];
+    // Emptied first: nobody who asks after a failure may meet the sessions of the person before.
     entries.clear();
     for (const entry of all) {
       // Each on its own: a session left alive would go on writing its text.

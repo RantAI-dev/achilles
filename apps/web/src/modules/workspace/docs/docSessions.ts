@@ -60,7 +60,7 @@ export function useDocSession(userId: string, assetId: string, title: string) {
 export function useOwnRestore(file: { id: string; title: string } | undefined, live: boolean) {
   const load = useLoadDocSessions();
   const { currentUser } = useAchilles();
-  const held = useRef<Promise<ReturnType<DocSessions['open']> | null>[]>([]);
+  const held = useRef<{ id: string; opened: Promise<ReturnType<DocSessions['open']> | null> }[]>([]);
   /** A new one for each document, person and door; null once the screen has gone. */
   const scope = useRef<object | null>(null);
   useEffect(() => {
@@ -76,12 +76,15 @@ export function useOwnRestore(file: { id: string; title: string } | undefined, l
       const opened = load().then((sessions) =>
         at && at === scope.current ? sessions.open(currentUser.id, file.id, file.title) : null,
       );
-      held.current.push(opened);
+      held.current.push({ id: file.id, opened });
       // A client that does not load has no editor to lock.
       opened.then((doc) => doc?.session.restoreStarted(), () => {});
     },
     onRestoreSettled(outcome: RestoreOutcome) {
-      held.current.shift()?.then(
+      // Restores of two documents may be answered in the other order.
+      const own = held.current.findIndex(({ id }) => id === file.id);
+      if (own < 0) return;
+      held.current.splice(own, 1)[0].opened.then(
         (doc) => {
           doc?.session.restoreSettled(outcome);
           doc?.release();
