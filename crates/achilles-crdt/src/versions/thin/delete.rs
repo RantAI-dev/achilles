@@ -2,9 +2,11 @@
 //! under the locks.
 
 use std::collections::{BTreeSet, HashMap};
+use std::time::Duration;
 
 use achilles_core::workspace_hooks::LegalHoldGuard;
 use sqlx::{PgConnection, PgPool};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::find::{self, Document};
@@ -19,11 +21,11 @@ pub(super) const VERSIONS_PER_TRANSACTION: usize = 25;
 /// The most pins one transaction deletes, unless a single version has more.
 const PINS_PER_TRANSACTION: i64 = 500;
 
-/// Typing in the document waits on the head that this transaction locks, so PostgreSQL ends it soon,
-/// also when nothing runs in it.
+/// `$1` is the lock limit. Work under the head lock ends after it and a statement still running then
+/// ends by this timer: the head is free about twice the limit after its grant, under an edit's 5 s.
 const TIMERS_SQL: &str = "SELECT set_config('lock_timeout', '5s', true), \
-     set_config('statement_timeout', '2s', true), \
-     set_config('idle_in_transaction_session_timeout', '2s', true)";
+     set_config('statement_timeout', $1, true), \
+     set_config('idle_in_transaction_session_timeout', $1, true)";
 
 // Not the `FOR SHARE` of `steps::lock_asset`: a legal hold writer takes `FOR KEY SHARE` here, which
 // only `FOR UPDATE` makes wait until the versions are gone or kept.
@@ -64,16 +66,23 @@ pub(super) enum Step {
     Leave,
 }
 
-/// Deletes the oldest versions of `batch` that are still what the pass found them to be.
+/// Deletes the oldest versions of `batch` that are still what the pass found them to be. Once the
+/// head is locked, everything up to the commit takes at most `lock_limit`, or nothing is deleted.
 pub(super) async fn batch(
     pool: &PgPool,
     legal_hold: &dyn LegalHoldGuard<PgConnection>,
     document: &Document,
     batch: &[SupersededVersion],
+    lock_limit: Duration,
 ) -> Result<Step, CrdtError> {
     let (org, asset) = (document.cursor.org_id, document.cursor.asset_id);
     let mut tx = achilles_db::begin_request(pool).await?;
-    sqlx::query(TIMERS_SQL).execute(&mut *tx).await?;
+    // Rounded up, and never zero, which would mean no timeout.
+    let millis = lock_limit.as_micros().div_ceil(1_000).max(1);
+    sqlx::query(TIMERS_SQL)
+        .bind(millis.to_string())
+        .execute(&mut *tx)
+        .await?;
     if !lock_organization(&mut tx, org).await? {
         return Ok(Step::Leave);
     }
@@ -94,6 +103,29 @@ pub(super) async fn batch(
     let Some(head) = steps::lock_head(&mut tx, org, asset).await? else {
         return Ok(Step::Leave);
     };
+    let work = under_head_lock(&mut tx, document, batch, head.current_snapshot_id);
+    let step = tokio::time::timeout_at(Instant::now() + lock_limit, work)
+        .await
+        .map_err(|_elapsed| {
+            CrdtError::Db(sqlx::Error::Protocol(
+                "version thinning ran past its lock limit".to_owned(),
+            ))
+        })??;
+    if matches!(step, Step::Done { deleted, .. } if deleted > 0) {
+        tx.commit().await?;
+    }
+    Ok(step)
+}
+
+/// Reads the batch again under the head lock and deletes what still goes, without committing.
+/// `current` is the snapshot the head points to.
+async fn under_head_lock(
+    tx: &mut PgConnection,
+    document: &Document,
+    batch: &[SupersededVersion],
+    current: Option<Uuid>,
+) -> Result<Step, CrdtError> {
+    let (org, asset) = (document.cursor.org_id, document.cursor.asset_id);
     let setting: Option<(i32, i32, i32)> = sqlx::query_as(RETENTION_SQL)
         .bind(org)
         .fetch_optional(&mut *tx)
@@ -125,7 +157,7 @@ pub(super) async fn batch(
     let mut taken = batch.len();
     for (position, seen) in batch.iter().enumerate() {
         let now = rows.get(&seen.id);
-        if !still_goes(seen, now, head.current_snapshot_id) {
+        if !still_goes(seen, now, current) {
             continue;
         }
         let of_version = pins.get(&seen.id).copied().unwrap_or(0);
@@ -139,8 +171,7 @@ pub(super) async fn batch(
     if going.is_empty() {
         return Ok(Step::Done { deleted: 0, taken });
     }
-    delete(&mut tx, org, asset, &going).await?;
-    tx.commit().await?;
+    delete(tx, org, asset, &going).await?;
     Ok(Step::Done {
         deleted: going.len() as u64,
         taken,
