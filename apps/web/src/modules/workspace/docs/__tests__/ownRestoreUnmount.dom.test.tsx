@@ -11,6 +11,7 @@ import { createDemoRuntime } from '../../../../demo';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import { Harness } from '../../../../lib/docSync/__tests__/support/harness';
 import { createDocSessions } from '../../../../lib/docSync/sessions';
+import type { RestoreOutcome } from '../../../../lib/docSync/types';
 import { createUnsentTextStore } from '../../../../lib/docSync/unsentText';
 import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
 import { resetAllStores } from '../../../../store/resetRegistry';
@@ -36,6 +37,7 @@ function waiting() {
   const h = new Harness();
   const tab = h.tab('ada');
   const opened: string[] = [];
+  const told: [assetId: string, outcome: RestoreOutcome][] = [];
   const module: DocSyncModule = {
     createDocSessions: () => {
       const made = createDocSessions({ ...tab.deps, unsentText: createUnsentTextStore(sessionStorage) });
@@ -43,7 +45,13 @@ function waiting() {
       const { open } = made;
       made.open = (...args) => {
         opened.push(args[1]);
-        return open(...args);
+        const doc = open(...args);
+        const { restoreSettled } = doc.session;
+        doc.session.restoreSettled = (outcome) => {
+          told.push([args[1], outcome]);
+          restoreSettled(outcome);
+        };
+        return doc;
       };
       return made;
     },
@@ -73,15 +81,17 @@ function waiting() {
     blocks: [{ type: 'paragraph' }],
     savedAt: 1,
   });
-  const arriveAndSettle = async () => {
-    await act(async () => {
+  const arriveNow = () =>
+    act(async () => {
       arrive();
       await loading;
     });
+  const arriveAndSettle = async () => {
+    await arriveNow();
     act(() => restore.onRestoreSettled!({ kind: 'failed' }));
     await act(async () => {});
   };
-  return { ...view, opened, arriveAndSettle };
+  return { ...view, restore, opened, told, arrive: arriveNow, arriveAndSettle };
 }
 
 type Waiting = ReturnType<typeof waiting>;
@@ -115,5 +125,17 @@ describe('a restore whose document client arrives late', () => {
     w.rerender({ file: { id: 'asset-1', title: 'Monthly plan' }, live: true });
     await w.arriveAndSettle();
     expect(w.opened).toEqual(['asset-1']);
+  });
+
+  it('gives each of two restores its own answer, also when the later one is answered first', async () => {
+    const w = waiting();
+    w.rerender({ file: { id: 'asset-3', title: 'Offsite' }, live: true });
+    const later = w.result.current.restore;
+    act(() => later.onRestoreStarted!());
+    await w.arrive();
+    act(() => later.onRestoreSettled!({ kind: 'restored', generation: 99 }));
+    act(() => w.restore.onRestoreSettled!({ kind: 'restored', generation: 55 }));
+    await act(async () => {});
+    expect(w.told).toEqual([['asset-3', { kind: 'restored', generation: 99 }]]);
   });
 });
