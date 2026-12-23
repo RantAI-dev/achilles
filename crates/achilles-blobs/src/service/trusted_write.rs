@@ -124,7 +124,8 @@ impl BlobService {
              VALUES ($1, $2, $3, $4, $5, $6, $7, 'ready', $8, $9, now(), \
               now() + ($10 * interval '1 second')) \
              ON CONFLICT (id) DO NOTHING \
-             RETURNING id, filename, content_type, size, sha256, status, storage_key, detected_type, \
+             RETURNING id, filename, content_type, size, sha256, status, upload_kind, \
+             storage_key, detected_type, \
                trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms, \
                trunc(extract(epoch FROM uploaded_at) * 1000)::bigint AS uploaded_at_ms, \
                trunc(extract(epoch FROM expires_at) * 1000)::bigint AS expires_at_ms, \
@@ -155,7 +156,9 @@ impl BlobService {
             // A row with this id appeared after the lookup: keep its state, drop this copy.
             drop(tx);
             self.best_effort_delete(&key).await;
-            return self.load_row(caller.org_id, id).await?.into_blob();
+            let raced = self.load_row(caller.org_id, id).await?;
+            raced.ensure_served()?;
+            return raced.into_blob();
         };
         let stored = match row_to_stored(&row) {
             Ok(stored) => stored,

@@ -41,6 +41,12 @@ mod room_media;
 #[path = "postgres/room_media_reclaim.rs"]
 mod room_media_reclaim;
 
+#[path = "../../achilles-blobs/tests/support/unready.rs"]
+mod unready;
+
+#[path = "postgres/room_media_unready.rs"]
+mod room_media_unready;
+
 #[path = "postgres/cancelled_events.rs"]
 mod cancelled_events;
 

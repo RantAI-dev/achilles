@@ -7,8 +7,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use achilles_core::config::DbConfig;
-use achilles_db::{Db, DbError};
+use achilles_db::Db;
 use achilles_workspace::storage::reconcile_org;
+use sqlx::migrate::MigrateError;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, ConnectOptions, PgConnection, PgPool};
 use tokio::task::JoinHandle;
@@ -255,9 +256,22 @@ async fn wait_for_first_try<T>(pool: &PgPool, migration: &JoinHandle<T>) {
     }
 }
 
-fn spawn_migration(db: &Db) -> JoinHandle<Result<usize, DbError>> {
+/// Runs the two migrations and no later one, whose own locks would answer instead of theirs. The
+/// connection is its own and closes at the end, as a `migrate` process does: a migrator that fails
+/// keeps its advisory lock on the connection, and the next one on the pool would wait for ever.
+async fn migrate_versions(db: &Db) -> Result<(), MigrateError> {
+    let own = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(db.pool().connect_options().as_ref().clone())
+        .await?;
+    let outcome = sqlx::migrate!("../../migrations").run_to(INDEX, &own).await;
+    own.close().await;
+    outcome
+}
+
+fn spawn_migration(db: &Db) -> JoinHandle<Result<(), MigrateError>> {
     let db = db.clone();
-    tokio::spawn(async move { achilles_db::migrate(&db).await })
+    tokio::spawn(async move { migrate_versions(&db).await })
 }
 
 #[tokio::test]
@@ -331,11 +345,7 @@ async fn the_migration_needs_no_lock_on_organizations() {
         .await
         .unwrap();
 
-    // Only the two: a later migration may create a table that references organizations.
-    sqlx::migrate!("../../migrations")
-        .run_to(INDEX, db.pool())
-        .await
-        .unwrap();
+    migrate_versions(&db).await.unwrap();
 
     holder.rollback().await.unwrap();
     assert_migrated(&pool).await;
@@ -427,6 +437,13 @@ async fn a_recount_that_read_the_versions_before_the_files_never_deadlocks_with_
 async fn the_storage_recount_beside_the_migration_never_deadlocks() {
     let mut stage = Stage::new().await;
     let pool = stage.pool(&stage.template).await;
+    // The recount is this server's own, so what it reads from later migrations must be there.
+    for later in [
+        include_str!("../../../../migrations/20270202090000_blobs_upload_kind.sql"),
+        include_str!("../../../../migrations/20270202110000_blob_multipart_uploads.sql"),
+    ] {
+        sqlx::raw_sql(later).execute(&pool).await.unwrap();
+    }
     let mut orgs = Vec::new();
     for _ in 0..3 {
         let org = org(&pool).await;

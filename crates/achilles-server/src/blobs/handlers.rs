@@ -38,8 +38,12 @@ pub(crate) enum BlobStatus {
 impl From<achilles_blobs::BlobStatus> for BlobStatus {
     fn from(status: achilles_blobs::BlobStatus) -> Self {
         match status {
-            achilles_blobs::BlobStatus::Pending => Self::Pending,
             achilles_blobs::BlobStatus::Ready => Self::Ready,
+            // The service refuses an unready multipart blob before it gets here, so the wire
+            // enum needs no value for the other two.
+            achilles_blobs::BlobStatus::Pending
+            | achilles_blobs::BlobStatus::Verifying
+            | achilles_blobs::BlobStatus::Failed => Self::Pending,
         }
     }
 }

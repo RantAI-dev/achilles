@@ -23,6 +23,10 @@ mod guards;
 mod mime_guard;
 #[path = "postgres/multipart.rs"]
 mod multipart;
+#[path = "postgres/multipart_migrations.rs"]
+mod multipart_migrations;
+#[path = "postgres/multipart_tables.rs"]
+mod multipart_tables;
 #[path = "postgres/orphan_keys.rs"]
 mod orphan_keys;
 #[path = "postgres/pending_cleanup.rs"]
@@ -35,6 +39,10 @@ mod r2_mock;
 mod reclaim_post_commit;
 #[path = "postgres/server_object.rs"]
 mod server_object;
+#[path = "support/unready.rs"]
+mod unready;
+#[path = "postgres/unready_blobs.rs"]
+mod unready_blobs;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::SocketAddr;

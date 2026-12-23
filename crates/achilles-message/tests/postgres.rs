@@ -44,6 +44,12 @@ mod group_request_key;
 #[path = "postgres/attachment_media.rs"]
 mod attachment_media;
 
+#[path = "../../achilles-blobs/tests/support/unready.rs"]
+mod unready;
+
+#[path = "postgres/unready_attachments.rs"]
+mod unready_attachments;
+
 use std::sync::{Arc, Mutex};
 
 use achilles_auth::{MembershipHook, OrgRole};
