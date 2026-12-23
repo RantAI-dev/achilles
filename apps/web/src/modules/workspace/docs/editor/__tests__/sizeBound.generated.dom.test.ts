@@ -18,6 +18,30 @@ const STEPS = 60;
 const words = (letter: string) => `${letter.repeat(400)} ${letter.repeat(400)}`;
 
 describe('the count of a change', () => {
+  test('covers its update when marks change across many blocks', async () => {
+    const mixed = () =>
+      block('paragraph', [text('a', { type: 'italic' }), block('hardBreak'), text('b', { type: 'bold' }), text('c')]);
+    const w = await watched(Array.from({ length: 800 }, mixed));
+    const short: string[] = [];
+    let changes = 0;
+    w.editor.on('transaction', ({ transaction }) => {
+      if (!transaction.docChanged) return;
+      changes += 1;
+      const sent = w.sizes.splice(0).reduce((sum, size) => sum + size, 0);
+      const counted = writtenBytes(transaction.before, w.editor.state.doc);
+      if (sent > counted) short.push(`${sent} > ${counted}`);
+    });
+    const link = { href: 'https://example.com/a' };
+    for (const change of ['toggleBold', 'toggleStrike', 'setLink', 'unsetLink', 'toggleCode', 'toggleCode'] as const) {
+      w.editor.commands.selectAll();
+      if (change === 'setLink') w.editor.commands.setLink(link);
+      else w.editor.commands[change]();
+    }
+    expect(changes).toBeGreaterThan(3);
+    expect(short).toEqual([]);
+    expect(w.refused).toBe(0);
+  });
+
   test.each(Array.from({ length: SEEDS }, (_, at) => at + 1))('covers its update (seed %d)', async (seed) => {
     const random = seeded(seed);
     const w = await watched([
