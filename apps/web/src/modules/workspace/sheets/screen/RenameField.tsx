@@ -7,14 +7,15 @@ interface RenameFieldProps {
   name: string;
   /** `back`: the focus returns to the tab, which it does not after leaving the field. */
   onDone(name: string | null, back: boolean): void;
-  /** The field was taken away while the name was still being typed. */
-  onGone(typed: string): void;
+  /** The field was taken away while the name was still being typed, with that name or null if it says nothing. */
+  onGone(typed: string | null): void;
 }
 
 export function RenameField({ name, onDone, onGone }: RenameFieldProps) {
   const [value, setValue] = useState(name);
   const done = useRef(false);
-  const finish = useUnfinished(value, onGone);
+  const [opened] = useState(name);
+  const finish = useUnfinished(value, (typed) => onGone(typed && typed !== opened ? typed : null));
   const problem = nameProblem(value);
   const end = (result: string | null, back: boolean) => {
     if (done.current) return;
