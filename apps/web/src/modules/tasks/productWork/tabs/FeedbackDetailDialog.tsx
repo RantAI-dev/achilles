@@ -22,6 +22,7 @@ import {
   PlanProjectForm,
   EvidenceForm,
 } from './FeedbackForms';
+import { countOf } from '../../serverWork/items/labels';
 
 type Panel = 'priority' | 'project' | 'evidence' | 'work' | null;
 
@@ -220,7 +221,7 @@ export const FeedbackDetailDialog: React.FC<
           )}
           <ErrorText>{error}</ErrorText>
 
-          <Card title={`Evidence · ${opportunity.evidence.length} signal(s)`}>
+          <Card title={`Evidence · ${countOf(opportunity.evidence.length, 'signal')}`}>
             {opportunity.evidence.length === 0 ? (
               <p className="text-[13px] text-muted-foreground">No evidence recorded yet.</p>
             ) : (
@@ -253,7 +254,7 @@ export const FeedbackDetailDialog: React.FC<
           )}
 
           <Card
-            title={`Delivery · ${opportunity.itemIds.length} required item(s)`}
+            title={`Delivery · ${countOf(opportunity.itemIds.length, 'required item')}`}
             aside={
               editable ? (
                 <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setPanel('work')}>

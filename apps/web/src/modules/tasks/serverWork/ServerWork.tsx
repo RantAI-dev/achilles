@@ -3,6 +3,7 @@ import { CalendarSource } from './CalendarSource';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAccess } from '../../../api/AccessProvider';
+import { Button } from '../../../components/ui/button';
 import { useFeatureTransport } from '../../../api/RuntimeProvider';
 import { createWorkItemsClient } from '../../../api/clients/work/items';
 import { ServerRequests } from '../../approvals/serverRequests';
@@ -12,6 +13,7 @@ import { TeamView } from './contexts/TeamView';
 import { ServerDelivery } from './delivery';
 import { ServerItemResources } from './resources';
 import { ServerItems } from './items';
+import { formatDateOnly } from './items/labels';
 import { serverLocation, useServerNavigation, useWorkQueryClient } from './navigation';
 import { collectWorkPages } from './pages';
 import { ServerContextPage } from './ServerContextPage';
@@ -28,23 +30,32 @@ function TeamSchedule({ teamId }: { teamId: string }) {
       teamId, productId, projectId, cursor, archive: 'exclude',
     }, signal), signal),
   }, useWorkQueryClient());
-  if (result.isError) return <button className="p-4 text-sm" onClick={() => void result.refetch()}>Retry team calendar</button>;
-  if (result.isPending) return <p role="status">Loading calendar…</p>;
+  if (result.isError) return <div role="alert" className="flex items-center gap-2 p-4 text-sm md:px-6">
+    Couldn’t load the team calendar.
+    <Button variant="outline" size="sm" onClick={() => void result.refetch()}>Retry</Button>
+  </div>;
+  if (result.isPending) return <p role="status" className="p-4 text-sm text-fg-3 md:px-6">Loading calendar…</p>;
   const rows = result.data.filter(row => row.typeKey !== 'epic' && !['done', 'declined'].includes(row.category))
-    .map(row => ({ row, date: (publication && row.publishOn) || row.dueOn || 'Unscheduled' }))
-    .sort((a, b) => a.date.localeCompare(b.date));
-  return <section aria-label="Team calendar" className="h-full overflow-auto p-4 pb-24 text-sm">
-    <select className="mb-3 rounded border bg-background p-2" aria-label="Show dates by"
-      onChange={event => setPublication(event.target.value === 'publication')} value={publication ? 'publication' : 'deadline'}>
-      <option value="publication">Publication</option>
-      <option value="deadline">Deadline</option>
-    </select>
-    {!rows.length && <p>No open work for this team.</p>}
-    {rows.map(({ row, date }) => <button key={row.id} className="flex w-full flex-wrap gap-2 border-b py-3 text-left"
+    .map(row => ({ row, date: (publication && row.publishOn) || row.dueOn || '' }))
+    .sort((a, b) => Number(!a.date) - Number(!b.date) || a.date.localeCompare(b.date));
+  return <section aria-label="Team calendar" className="h-full overflow-auto p-4 pb-24 text-sm md:px-6">
+    <label className="mb-3 inline-flex items-center gap-2 text-fg-2">
+      Show dates by
+      <select className="h-9 rounded-md border border-border bg-background px-2 text-foreground"
+        onChange={event => setPublication(event.target.value === 'publication')} value={publication ? 'publication' : 'deadline'}>
+        <option value="publication">Publication</option>
+        <option value="deadline">Deadline</option>
+      </select>
+    </label>
+    {!rows.length && <p className="text-fg-2">No open work for this team.</p>}
+    {rows.map(({ row, date }) => <button key={row.id}
+      className="flex w-full items-baseline gap-3 border-b border-border py-3 text-left hover:bg-muted"
       onClick={() => open({ kind: 'item', id: row.id })}>
-      <span className="tabular-nums">{date}</span>
-      <span className="text-fg-3">{date === 'Unscheduled' ? '' : publication && row.publishOn ? 'Publication' : 'Deadline'}</span>
-      {row.title}
+      <span className="w-24 shrink-0 tabular-nums text-fg-2">{date ? formatDateOnly(date) : 'No date'}</span>
+      <span className="min-w-0 flex-1 break-words">
+        <span className="mr-2 text-xs tabular-nums text-fg-3">{row.key}</span>{row.title}
+      </span>
+      {date && <span className="shrink-0 text-xs text-fg-2">{publication && row.publishOn ? 'Publish' : 'Due'}</span>}
     </button>)}
   </section>;
 }

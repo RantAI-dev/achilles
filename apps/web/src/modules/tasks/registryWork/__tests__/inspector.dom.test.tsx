@@ -6,6 +6,7 @@ import { AccessProvider } from '../../../../api/AccessProvider';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
 import type { WorkDestination, WorkSurface } from '../../workSurface';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { useWorkTeams } from '../../workTeams/useWorkTeams';
 import { WorkInspector } from '../index';
 
@@ -74,7 +75,9 @@ describe('Work inspector', () => {
     act(() => control.select?.(id));
     const aside = await screen.findByRole('complementary');
     expect(within(aside).getByRole('button', { name: 'Linked doc slot' })).toBeTruthy();
-    expect(within(aside).getByText('No product linked')).toBeTruthy();
+    // The slot replaces the inspector's own resource and product blocks, so neither shows twice.
+    expectAbsent(within(aside).queryByText('No linked resources.'));
+    expectAbsent(within(aside).queryByText('No product linked'));
 
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Updated routine' } });
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.title).toBe('Updated routine'));

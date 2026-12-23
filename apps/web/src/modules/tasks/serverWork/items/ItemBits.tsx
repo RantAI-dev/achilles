@@ -14,10 +14,17 @@ import {
 } from './labels';
 import type { PersonOption } from './people';
 
-export const WorkType: React.FC<{ typeKey: string; className?: string }> = ({ typeKey, className }) => (
-  <span className={cn('inline-flex min-w-0 items-center gap-1.5 text-[13px] text-fg-2', className)}>
+export const WorkType: React.FC<{ typeKey: string; iconOnly?: boolean; className?: string }> = ({
+  typeKey,
+  iconOnly = false,
+  className,
+}) => (
+  <span
+    title={iconOnly ? typeLabel(typeKey) : undefined}
+    className={cn('inline-flex min-w-0 items-center gap-1.5 align-middle text-[13px] text-fg-2', iconOnly && 'shrink-0', className)}
+  >
     <WorkTypeIcon kind={typeLabel(typeKey)} />
-    <span className="truncate">{typeLabel(typeKey)}</span>
+    <span className={iconOnly ? 'sr-only' : 'truncate'}>{typeLabel(typeKey)}</span>
   </span>
 );
 

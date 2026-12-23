@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button } from '../../../../components/ui/button';
 import { formatMutationError } from '../../../../api/errors';
+import type { TasksFilter } from '../../../../store/types';
 
 export const WorkUnavailable: React.FC = () => (
   <div className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-2 bg-background px-6 text-center">
@@ -17,7 +18,7 @@ export const ItemsErrorPanel: React.FC<{
   onRetry?: () => void;
   retryLabel?: string;
 }> = ({ title, message, onRetry, retryLabel = 'Retry' }) => (
-  <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border py-14 text-center">
+  <div className="mb-6 flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border px-4 py-14 text-center">
     <h2 className="text-base font-semibold text-foreground">{title}</h2>
     <p role="alert" className="max-w-md text-sm text-fg-2">
       {typeof message === 'string' ? message : formatMutationError(message)}
@@ -30,19 +31,30 @@ export const ItemsErrorPanel: React.FC<{
   </div>
 );
 
+/** An empty bucket is usually good news, so it says so and does not ask for more work. */
+const BUCKET_EMPTY: Partial<Record<TasksFilter, readonly [string, string]>> = {
+  today: ['Nothing due today.', 'Work assigned to you shows up here on its due date.'],
+  upcoming: ['Nothing coming up.', 'Work assigned to you with a later due date shows up here.'],
+  overdue: ['Nothing overdue.', 'All your open work is on time.'],
+  completed: ['Nothing completed yet.', 'Work you finish shows up here.'],
+};
+
 export const ItemsEmptyPanel: React.FC<{
+  bucket?: TasksFilter;
   filtered: boolean;
   canCreate: boolean;
   onReset: () => void;
   onCreate: () => void;
-}> = ({ filtered, canCreate, onReset, onCreate }) => (
-  <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border py-14 text-center">
+}> = ({ bucket, filtered, canCreate, onReset, onCreate }) => {
+  const bucketText = !filtered && bucket ? BUCKET_EMPTY[bucket] : undefined;
+  return (
+  <div className="mb-6 flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border px-4 py-14 text-center">
     <p className="text-sm font-medium text-foreground">
-      {filtered ? 'No work matches this view.' : 'No work here yet.'}
+      {bucketText ? bucketText[0] : filtered ? 'No work matches this view.' : 'No work here yet.'}
     </p>
     <p className="max-w-sm text-xs text-fg-3">
-      {filtered
-        ? 'Active filters stay visible above. Reset filters to widen the list.'
+      {bucketText ? bucketText[1] : filtered
+        ? 'Reset the filters to see more work.'
         : canCreate
           ? 'Create a work item to get started.'
           : 'No work is available to you in this view.'}
@@ -59,11 +71,12 @@ export const ItemsEmptyPanel: React.FC<{
           Reset filters
         </Button>
       ) : null}
-      {canCreate ? (
+      {canCreate && !bucketText ? (
         <Button type="button" size="sm" onClick={onCreate} className="max-md:h-11">
           Create work
         </Button>
       ) : null}
     </div>
   </div>
-);
+  );
+};

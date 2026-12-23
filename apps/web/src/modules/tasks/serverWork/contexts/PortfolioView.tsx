@@ -6,6 +6,7 @@ import { formatUserFacingError, isRefused } from '../../../../api/errors';
 import type { ServerDestination } from '../contract';
 import { useProductsQuery, useProjectsQuery } from './data';
 import { findUser, useDirectoryIdentity, visibilityLabel } from './identity';
+import { countOf } from '../items/labels';
 import { NewProductDialog } from './NewProductDialog';
 import { NewProjectDialog } from './PortfolioDialogs';
 import {
@@ -94,7 +95,7 @@ export const PortfolioView: React.FC<{ open: (destination: ServerDestination) =>
       <PageHeader
         title="Portfolio"
         leading={<span className="grid h-8 w-8 place-items-center rounded-lg border border-border bg-card text-fg-2" aria-hidden="true"><FolderKanban className="h-4 w-4" /></span>}
-        className="max-md:h-auto max-md:flex-wrap max-md:gap-y-2 max-md:py-2.5"
+        className="max-md:h-auto max-md:px-4 max-md:flex-wrap max-md:gap-y-2 max-md:py-2.5"
       >
         <Button
           type="button"
@@ -124,7 +125,7 @@ export const PortfolioView: React.FC<{ open: (destination: ServerDestination) =>
       </PageHeader>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-12 md:px-6">
-        <div className="mx-auto max-w-5xl space-y-4">
+        <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <label className="relative min-w-[180px] flex-1 sm:max-w-sm">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" aria-hidden="true" />
@@ -199,11 +200,11 @@ export const PortfolioView: React.FC<{ open: (destination: ServerDestination) =>
                         : undefined;
                       const archived = project.state === 'archived';
                       return (
-                        <li key={project.id} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 py-3">
+                        <li key={project.id} className="flex min-w-0 items-center gap-x-3 gap-y-1 py-3 max-md:flex-wrap">
                           <button
                             type="button"
                             onClick={() => open({ kind: 'project', id: project.id, tab: 'overview' })}
-                            className="flex min-h-9 min-w-[200px] flex-1 items-center gap-2.5 rounded-md text-left transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11"
+                            className="flex min-h-9 min-w-0 flex-1 items-center max-md:basis-[calc(100%-3.5rem)] gap-2.5 rounded-md text-left transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11"
                           >
                             <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: project.color }} aria-hidden="true" />
                             <span className="min-w-0">
@@ -214,13 +215,13 @@ export const PortfolioView: React.FC<{ open: (destination: ServerDestination) =>
                               </span>
                             </span>
                           </button>
-                          <span className="flex flex-wrap items-center gap-1.5">
+                          <span className="flex shrink-0 items-center gap-1.5 max-md:order-3 max-md:w-full max-md:pl-5">
                             {archived && <Badge tone="gray">Archived</Badge>}
                             <Badge tone={project.visibility === 'private' ? 'purple' : project.visibility === 'team' ? 'blue' : 'gray'}>
                               {visibilityLabel(project.visibility)}
                             </Badge>
                             <span className="text-xs tabular-nums text-fg-3">
-                              {1 + project.memberIds.filter((id) => id !== project.leadId).length} members
+                              {countOf(1 + project.memberIds.filter((id) => id !== project.leadId).length, 'member')}
                             </span>
                           </span>
                           <Button
@@ -264,11 +265,11 @@ export const PortfolioView: React.FC<{ open: (destination: ServerDestination) =>
                     {filteredProducts.map((product) => {
                       const owner = findUser(users, product.ownerId);
                       return (
-                        <li key={product.id} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 py-3">
+                        <li key={product.id} className="flex min-w-0 items-center gap-x-3 gap-y-1 py-3 max-md:flex-wrap">
                           <button
                             type="button"
                             onClick={() => open({ kind: 'product', id: product.id, tab: 'overview' })}
-                            className="flex min-h-9 min-w-[200px] flex-1 items-center gap-2.5 rounded-md text-left transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11"
+                            className="flex min-h-9 min-w-0 flex-1 items-center max-md:basis-[calc(100%-3.5rem)] gap-2.5 rounded-md text-left transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11"
                           >
                             <Box className="h-4 w-4 shrink-0 text-fg-3" aria-hidden="true" />
                             <span className="min-w-0">
@@ -279,13 +280,13 @@ export const PortfolioView: React.FC<{ open: (destination: ServerDestination) =>
                               </span>
                             </span>
                           </button>
-                          <span className="flex flex-wrap items-center gap-1.5">
+                          <span className="flex shrink-0 items-center gap-1.5 max-md:order-3 max-md:w-full max-md:pl-5">
                             {product.isArchived && <Badge tone="orange">Archived</Badge>}
                             <Badge tone={product.visibility === 'private' ? 'purple' : 'gray'}>
                               {visibilityLabel(product.visibility)}
                             </Badge>
                             <span className="text-xs tabular-nums text-fg-3">
-                              {1 + product.memberIds.filter((id) => id !== product.ownerId).length} members
+                              {countOf(1 + product.memberIds.filter((id) => id !== product.ownerId).length, 'member')}
                             </span>
                           </span>
                           <Button

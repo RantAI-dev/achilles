@@ -12,6 +12,7 @@ import {
   useLinkedProjects,
   useMetricsQuery,
 } from '../data';
+import { countOf, sentenceCase } from '../../items/labels';
 import type { ServerNavigation } from '../../contract';
 import { findUser, useDirectoryIdentity } from '../../contexts/identity';
 import { CreateGoalDialog, CreateInitiativeDialog } from './GoalDialogs';
@@ -177,7 +178,7 @@ export function InsightsTab({ product, open }: { product: WorkProduct; open: Ser
   };
 
   return (
-    <div className="min-w-0 space-y-4 p-4">
+    <div className="min-w-0 space-y-4 p-4 md:px-6">
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-2">
         <h2 className="text-base font-semibold tracking-[-0.01em] text-foreground">Insights</h2>
         <div className="flex flex-wrap gap-2">
@@ -227,14 +228,14 @@ export function InsightsTab({ product, open }: { product: WorkProduct; open: Ser
         ) : goalsQuery.isError ? (
           <ErrorState error={goalsQuery.error} fallback="Goals could not be loaded." onRetry={() => void goalsQuery.refetch()} />
         ) : visibleGoals.length === 0 ? (
-          <EmptyState className="py-4">No goals linked to this product yet.</EmptyState>
+          <p className="text-sm text-fg-2">No goals linked to this product yet.</p>
         ) : (
-          <ul className="space-y-3">
+          <ul className="divide-y divide-border">
             {visibleGoals.map((goal) => {
               const owner = findUser(users, goal.ownerId);
               const canEditGoal = canWrite && (isAdmin || goal.ownerId === currentUser.id);
               return (
-                <li key={goal.id} className="min-w-0 rounded-md border border-border p-3">
+                <li key={goal.id} className="min-w-0 py-3 first:pt-0 last:pb-0">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-[13px] font-medium text-foreground">{goal.title}</p>
@@ -243,17 +244,17 @@ export function InsightsTab({ product, open }: { product: WorkProduct; open: Ser
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge tone={OUTCOME_TONE[goal.outcomeStatus] ?? 'gray'}>{goal.outcomeStatus}</Badge>
-                      <Badge tone="gray">{goal.status}</Badge>
+                      <Badge tone={OUTCOME_TONE[goal.outcomeStatus] ?? 'gray'}>{sentenceCase(goal.outcomeStatus)}</Badge>
+                      <Badge tone="gray">{sentenceCase(goal.status)}</Badge>
                     </div>
                   </div>
                   {goal.description && <p className="mt-1 whitespace-pre-wrap text-xs text-fg-2">{goal.description}</p>}
                   {goal.keyResults.length > 0 && (
-                    <ul className="mt-2 space-y-1 border-t border-border pt-2">
+                    <ul className="mt-2 space-y-1">
                       {goal.keyResults.map((kr) => (
                         <li key={kr.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <span className="min-w-0 truncate text-fg-2">{kr.title}</span>
-                          <Badge tone={OUTCOME_TONE[kr.outcomeStatus] ?? 'gray'}>{kr.outcomeStatus}</Badge>
+                          <Badge tone={OUTCOME_TONE[kr.outcomeStatus] ?? 'gray'}>{sentenceCase(kr.outcomeStatus)}</Badge>
                         </li>
                       ))}
                     </ul>
@@ -309,20 +310,20 @@ export function InsightsTab({ product, open }: { product: WorkProduct; open: Ser
         ) : initiativesQuery.isError ? (
           <ErrorState error={initiativesQuery.error} fallback="Initiatives could not be loaded." onRetry={() => void initiativesQuery.refetch()} />
         ) : visibleInitiatives.length === 0 ? (
-          <EmptyState className="py-4">No initiatives linked to this product yet.</EmptyState>
+          <p className="text-sm text-fg-2">No initiatives linked to this product yet.</p>
         ) : (
-          <ul className="space-y-2">
+          <ul className="divide-y divide-border">
             {visibleInitiatives.map((initiative) => (
-              <li key={initiative.id} className="min-w-0 rounded-md border border-border p-3">
+              <li key={initiative.id} className="min-w-0 py-3 first:pt-0 last:pb-0">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-[13px] font-medium text-foreground">{initiative.title}</p>
                     <p className="mt-0.5 text-[11px] text-fg-3">
-                      {findUser(users, initiative.ownerId)?.name ?? 'Unassigned'} · {initiative.goalIds.length} goal(s) ·{' '}
-                      {initiative.projectIds.length} project(s)
+                      {findUser(users, initiative.ownerId)?.name ?? 'Unassigned'} · {countOf(initiative.goalIds.length, 'goal')} ·{' '}
+                      {countOf(initiative.projectIds.length, 'project')}
                     </p>
                   </div>
-                  <Badge tone="blue">{initiative.status}</Badge>
+                  <Badge tone="blue">{sentenceCase(initiative.status)}</Badge>
                 </div>
                 {initiative.description && <p className="mt-1 whitespace-pre-wrap text-xs text-fg-2">{initiative.description}</p>}
               </li>

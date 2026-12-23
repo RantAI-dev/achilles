@@ -4,6 +4,7 @@ import { Button } from '../../../../../components/ui/button';
 import type { WorkProduct } from '../../../../../api/clients/work/contexts';
 import type { Opportunity } from '../client';
 import { useOpportunitiesQuery } from '../data';
+import { countOf } from '../../items/labels';
 import type { ServerNavigation } from '../../contract';
 import { useDirectoryIdentity } from '../../contexts/identity';
 import { OpportunityCreateDialog } from './OpportunityCreateDialog';
@@ -41,7 +42,7 @@ export function DiscoveryTab({ product, open }: { product: WorkProduct; open: Se
   const selected = opportunities.find((entry) => entry.id === selectedId) ?? selectedFallback;
 
   return (
-    <div className="min-w-0 space-y-4 p-4">
+    <div className="min-w-0 space-y-4 p-4 md:px-6">
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-2">
         <h2 className="text-base font-semibold tracking-[-0.01em] text-foreground">
           Opportunities{' '}
@@ -80,7 +81,7 @@ export function DiscoveryTab({ product, open }: { product: WorkProduct; open: Se
         />
       ) : opportunities.length === 0 ? (
         <EmptyState>
-          No feedback yet. Add customer evidence to start discovery; signals are counted separately from work.
+          No feedback yet. Add what customers tell you, then turn it into work.
         </EmptyState>
       ) : (
         <div className="min-w-0 divide-y divide-border rounded-lg border border-border bg-card">
@@ -102,8 +103,11 @@ export function DiscoveryTab({ product, open }: { product: WorkProduct; open: Se
                     {opportunity.problem}
                   </span>
                   <span className="mt-0.5 block truncate text-[11px] text-fg-3">
-                    {opportunity.evidenceCount} signal(s) · {PRIORITY_LABEL[opportunity.priority] ?? opportunity.priority} priority ·{' '}
-                    {opportunity.requiredItemIds.length} linked · {formatTimestamp(opportunity.updatedAt)}
+                    {[
+                      countOf(opportunity.evidenceCount, 'signal'),
+                      opportunity.requiredItemIds.length > 0 && countOf(opportunity.requiredItemIds.length, 'linked work item'),
+                      formatTimestamp(opportunity.updatedAt),
+                    ].filter(Boolean).join(' · ')}
                   </span>
                 </span>
                 <span className="flex shrink-0 flex-wrap justify-end gap-1">

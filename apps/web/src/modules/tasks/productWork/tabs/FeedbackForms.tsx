@@ -11,6 +11,7 @@ import {
   TextField,
 } from '../ui/shared';
 import type { TabBase } from '../ui/types';
+import { countOf } from '../../serverWork/items/labels';
 
 export const PriorityForm: React.FC<
   TabBase & {
@@ -223,7 +224,7 @@ export const PriorityForm: React.FC<
       </div>
       {needingApproval.length > 0 && (
         <CheckField
-          label={`Approve adding a direct product link for ${needingApproval.length} item(s) outside this product`}
+          label={`Approve adding a direct product link for ${countOf(needingApproval.length, 'item')} outside this product`}
           checked={approveDirect}
           onCheckedChange={setApproveDirect}
           hint="A project link or another product path can also provide membership; approval adds an explicit direct link without removing other reasons."

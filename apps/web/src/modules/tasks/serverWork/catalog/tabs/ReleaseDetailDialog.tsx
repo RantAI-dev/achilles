@@ -11,6 +11,7 @@ import {
   useIdempotencyKey,
   useProductWorkQuery,
 } from '../data';
+import { statusLabel } from '../../items/labels';
 import type { ServerNavigation } from '../../contract';
 import { canManageProductCandidate, findUser, useDirectoryIdentity } from '../../contexts/identity';
 import {
@@ -149,11 +150,12 @@ export function ReleaseDetailDialog({
         className={dialogContentClass}
       >
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone={published ? 'green' : 'purple'}>{published ? 'Released' : 'Planned'}</Badge>
-            {current.correctsReleaseId && <Badge tone="gray">Corrects an earlier release</Badge>}
-            {published && <Badge tone="gray">Immutable snapshot</Badge>}
-          </div>
+          {(published || current.correctsReleaseId) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {current.correctsReleaseId && <Badge tone="gray">Corrects an earlier release</Badge>}
+              {published && <Badge tone="gray">Contents locked</Badge>}
+            </div>
+          )}
           <InlineAlert>{error}</InlineAlert>
           {status && <StatusNote>{status}</StatusNote>}
 
@@ -176,7 +178,6 @@ export function ReleaseDetailDialog({
                 <KeyValue label="Product">{product.name}</KeyValue>
                 <KeyValue label="Release lead">{lead?.name ?? 'Unassigned'}</KeyValue>
                 <KeyValue label="Planned date">{formatOn(current.plannedOn)}</KeyValue>
-                <KeyValue label="Version">{current.version}</KeyValue>
                 {current.notes && <KeyValue label="Notes"><span className="whitespace-pre-wrap">{current.notes}</span></KeyValue>}
               </dl>
               <section aria-label="Release scope" className="space-y-2">
@@ -208,14 +209,13 @@ export function ReleaseDetailDialog({
                                 'Linked work item'
                               )}
                             </span>
-                            {item && (
+                            {item?.isBlocked && (
                               <span className="block text-[11px] text-fg-3">
-                                {item.category}
-                                {item.isBlocked ? ' · Blocked' : ''}
+                                Blocked
                               </span>
                             )}
                           </button>
-                          {item && <Badge tone={item.category === 'done' ? 'green' : 'gray'}>{item.category}</Badge>}
+                          {item && <Badge tone={item.category === 'done' ? 'green' : 'gray'}>{statusLabel(item.typeKey, item.category)}</Badge>}
                         </li>
                       );
                     })}
@@ -230,7 +230,7 @@ export function ReleaseDetailDialog({
                   </h3>
                   {review.isReady ? (
                     <p className="text-xs text-fg-2">
-                      Server readiness passed for every included item. Confirm explicitly to record the immutable snapshot.
+                      All included work is ready. Confirming records the release, and its contents cannot change after that.
                     </p>
                   ) : (
                     <ul className="space-y-1.5">

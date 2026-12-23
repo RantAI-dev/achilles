@@ -41,7 +41,10 @@ it('keeps project documents, dates and Base drilldown scoped and read-only', asy
   expectAbsent(screen.queryByRole('button', { name: /Unlink/ }));
   expect(await screen.findByText('Publish artwork')).toBeTruthy();
   expect(await screen.findByText('Proofread')).toBeTruthy();
-  fireEvent.click(screen.getByText('done'));
+  // Statuses read as words and follow the workflow, whatever order the rows arrive in.
+  const bars = screen.getAllByRole('button', { name: /^(To do|Done) \d+$/ }).map((bar) => bar.textContent);
+  expect(bars).toEqual(['To do1', 'Done1']);
+  fireEvent.click(screen.getByText('Done'));
   expectAbsent(screen.queryByText('Proofread'));
   fireEvent.click(screen.getByText('Artwork'));
   await waitFor(() => expect(window.location.search).toBe('?item=a'));

@@ -311,7 +311,7 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
             })}
           </div>
         </fieldset>
-        <label className="mt-3 block space-y-1.5 text-xs font-medium text-muted-foreground">
+        <label className="mt-3 flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
           <span>Repeat after completion</span>
           <select
             aria-label="Repeat after completion"

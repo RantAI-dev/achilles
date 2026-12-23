@@ -1,6 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Archive, CheckCircle2, Lock, RotateCcw, Undo2 } from 'lucide-react';
+import { Archive, CheckCircle2, CircleAlert, CircleCheck, Lock, RotateCcw, Undo2 } from 'lucide-react';
 import { useFeatureTransport } from '../../../../api/RuntimeProvider';
 import {
   createWorkDeliveryClient,
@@ -15,6 +15,7 @@ import { formatDate, isValidDate } from '../../deliveryWork/dates';
 import type { ServerDeliveryProps } from '../contract';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
 import { collectWorkPages } from '../pages';
+import { countOf, sentenceCase } from '../items/labels';
 import {
   healthLabel,
   healthTone,
@@ -249,7 +250,7 @@ export function HandoverTab({ project }: Pick<ServerDeliveryProps, 'project' | '
   const canSubmit = isActive && actor.isManager && !pending;
 
   return (
-    <div className="grid min-w-0 gap-x-6 gap-y-1 p-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+    <div className="grid min-w-0 gap-x-6 gap-y-1 px-4 pb-6 md:px-6 lg:grid-cols-[minmax(0,1fr)_340px]">
       <div className="min-w-0">
         <Section
           title="Readiness"
@@ -261,41 +262,38 @@ export function HandoverTab({ project }: Pick<ServerDeliveryProps, 'project' | '
             <div className="space-y-2 text-sm">
               <div className="flex flex-wrap items-center gap-3">
                 <ProgressBar done={done} total={total} label={`${done} of ${total} deliverables done`} />
-                <span className="text-fg-2">{done}/{total} deliverables complete</span>
+                <span className="text-fg-2">deliverables complete</span>
               </div>
               <ul className="space-y-1.5" aria-label="Handover readiness checks">
-                <li className={total > 0 ? 'text-fg-2' : 'text-amber-700 dark:text-amber-300'}>
-                  {total > 0 ? '✓' : '•'} At least one deliverable exists{total > 0 ? ` (${total})` : ''}.
-                </li>
-                <li className={total > 0 && done === total ? 'text-fg-2' : 'text-amber-700 dark:text-amber-300'}>
-                  {total > 0 && done === total ? '✓' : '•'} All deliverables are complete
-                  {total > 0 && done < total ? ` (${total - done} open)` : ''}.
-                </li>
+                <Check ok={total > 0}>{total > 0 ? `The project has ${countOf(total, 'deliverable')}.` : 'The project needs at least one deliverable.'}</Check>
+                <Check ok={total > 0 && done === total}>
+                  {total > 0 && done === total ? 'All deliverables are complete.' : `${countOf(total - done, 'deliverable')} still open.`}
+                </Check>
                 {milestones.isPending && <li className="text-fg-3">Checking required milestones…</li>}
                 {milestones.isError && (
-                  <li className="text-amber-700 dark:text-amber-300">
-                    • Required milestones could not be verified. <button type="button" className="underline" onClick={() => milestones.refetch()}>Retry</button>
-                  </li>
+                  <Check ok={false}>
+                    Required milestones could not be verified. <button type="button" className="underline" onClick={() => milestones.refetch()}>Retry</button>
+                  </Check>
                 )}
                 {milestones.isSuccess && (
-                  <li className={incompleteMilestones.length === 0 ? 'text-fg-2' : 'text-amber-700 dark:text-amber-300'}>
+                  <Check ok={incompleteMilestones.length === 0}>
                     {incompleteMilestones.length === 0
-                      ? '✓ Required milestones are complete.'
-                      : `• ${incompleteMilestones.length} required milestone${incompleteMilestones.length === 1 ? '' : 's'} incomplete.`}
-                  </li>
+                      ? 'Required milestones are complete.'
+                      : `${countOf(incompleteMilestones.length, 'required milestone')} incomplete.`}
+                  </Check>
                 )}
                 {risks.isPending && <li className="text-fg-3">Checking open risks…</li>}
                 {risks.isError && (
-                  <li className="text-amber-700 dark:text-amber-300">
-                    • Open risks could not be verified. <button type="button" className="underline" onClick={() => risks.refetch()}>Retry</button>
-                  </li>
+                  <Check ok={false}>
+                    Open risks could not be verified. <button type="button" className="underline" onClick={() => risks.refetch()}>Retry</button>
+                  </Check>
                 )}
                 {risks.isSuccess && (
-                  <li className={openRisks.length === 0 ? 'text-fg-2' : 'text-amber-700 dark:text-amber-300'}>
+                  <Check ok={openRisks.length === 0}>
                     {openRisks.length === 0
-                      ? '✓ No open risks need written acceptance.'
-                      : `• ${openRisks.length} open risk${openRisks.length === 1 ? '' : 's'} require written acceptance in the handover package.`}
-                  </li>
+                      ? 'No open risks need written acceptance.'
+                      : `${countOf(openRisks.length, 'open risk')} to accept in writing in the handover package.`}
+                  </Check>
                 )}
               </ul>
             </div>
@@ -308,8 +306,7 @@ export function HandoverTab({ project }: Pick<ServerDeliveryProps, 'project' | '
               <div className="flex flex-wrap items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 text-fg-3" aria-hidden="true" />
                 <span className="font-medium text-foreground">Pending review</span>
-                <Badge tone="orange">pending</Badge>
-              </div>
+                              </div>
               <dl className="space-y-1 text-xs text-fg-2">
                 <div><dt className="inline text-fg-3">Recipient: </dt><dd className="inline">{directory.nameOf(pending.recipientId)}</dd></div>
                 <div><dt className="inline text-fg-3">Submitted by: </dt><dd className="inline">{directory.nameOf(pending.submittedBy)} · {formatDate(pending.createdAt.slice(0, 10))}</dd></div>
@@ -360,7 +357,7 @@ export function HandoverTab({ project }: Pick<ServerDeliveryProps, 'project' | '
             <form aria-label="Submit handover" onSubmit={submitHandover} noValidate className="space-y-3">
               <FormError>{formError || (submitMutation.mutation.isError ? formatMutationError(submitMutation.mutation.error) : '')}</FormError>
               <Field label="Recipient" htmlFor="handover-recipient"
-                hint="Active directory member who will accept or return the package.">
+                hint="The person who accepts or returns the package.">
                 <select id="handover-recipient" className={selectClass} value={recipientId}
                   disabled={directory.isPending || eligible.length === 0}
                   onChange={event => setRecipientId(event.target.value)}>
@@ -449,7 +446,7 @@ export function HandoverTab({ project }: Pick<ServerDeliveryProps, 'project' | '
           )}
         </Section>
 
-        <Section title="Project lifecycle">
+        {(!isActive || !actor.isManager) && <Section title="Project lifecycle">
           <FormError>
             {archiveMutation.mutation.isError
               ? formatMutationError(archiveMutation.mutation.error)
@@ -506,11 +503,21 @@ export function HandoverTab({ project }: Pick<ServerDeliveryProps, 'project' | '
             </Button>
           )}
           {((isActive || isAccepted) && !actor.isManager) || (isArchived && !actor.isManager) ? (
-            <ReadOnlyNote>Only the project lead or an authorized manager can change lifecycle state.</ReadOnlyNote>
+            <ReadOnlyNote>Only the project lead or an authorized manager can close, archive or restore this project.</ReadOnlyNote>
           ) : null}
-        </Section>
+        </Section>}
       </aside>
     </div>
+  );
+}
+
+function Check({ ok, children }: { ok: boolean; children: ReactNode }) {
+  const Icon = ok ? CircleCheck : CircleAlert;
+  return (
+    <li className="flex items-start gap-2 text-fg-2">
+      <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`} aria-hidden="true" />
+      <span className="min-w-0"><span className="sr-only">{ok ? 'Ready: ' : 'Not ready: '}</span>{children}</span>
+    </li>
   );
 }
 
@@ -518,7 +525,7 @@ function HandoverHistoryRow({ row, nameOf }: { row: ProjectHandover; nameOf: (id
   return (
     <li className="space-y-1 rounded-md border border-border px-3 py-2 text-xs text-fg-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge tone={row.status === 'accepted' ? 'green' : row.status === 'returned' ? 'orange' : 'gray'}>{row.status}</Badge>
+        <Badge tone={row.status === 'accepted' ? 'green' : row.status === 'returned' ? 'orange' : 'gray'}>{sentenceCase(row.status)}</Badge>
         <span className="tabular-nums text-fg-3">{formatDate(row.createdAt.slice(0, 10))}</span>
       </div>
       <p className="break-words"><span className="text-fg-3">Recipient: </span>{nameOf(row.recipientId)}</p>

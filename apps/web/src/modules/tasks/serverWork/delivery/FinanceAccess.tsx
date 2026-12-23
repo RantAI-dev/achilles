@@ -130,7 +130,7 @@ export function FinanceAccess({ project }: { project: WorkProject }) {
   return (
     <Section title="Finance access">
       <p className="text-xs leading-relaxed text-fg-3">
-        Explicit Finance grants control budget access for every role, including project leads, admins and owners. Organization owners and admins with project access manage grants; people can only be granted if they are active, non-guest and can see this project.
+        Only people listed here can see the budget, whatever their role. Organization owners and admins manage this list. Guests cannot be added.
       </p>
       <FormError>{error || mutationError}</FormError>
       {status && <p role="status" className="text-xs text-fg-2">{status}</p>}
@@ -144,7 +144,7 @@ export function FinanceAccess({ project }: { project: WorkProject }) {
           retry={() => grantsQuery.refetch()}
         />
       ) : grants.length === 0 ? (
-        <p className="text-sm text-fg-2">No one has explicit Finance access yet.</p>
+        <p className="text-sm text-fg-2">No one has Finance access yet.</p>
       ) : (
         <ul aria-label="Finance grants" className="divide-y divide-border border-y border-border">
           {grants.map(grant => {
@@ -155,7 +155,7 @@ export function FinanceAccess({ project }: { project: WorkProject }) {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm text-foreground">{name}</p>
                   {!nameByUser.has(grant.userId) && (
-                    <p className="truncate text-xs text-fg-3">Not shown in the live People directory</p>
+                    <p className="truncate text-xs text-fg-3">No longer in the People directory</p>
                   )}
                 </div>
                 <select
@@ -192,7 +192,7 @@ export function FinanceAccess({ project }: { project: WorkProject }) {
         <h3 className="text-sm font-medium text-foreground">Grant Finance access</h3>
         {!directory.enabled ? (
           <ReadOnlyNote>
-            The live People directory is unavailable. Finance grants need live directory access; no members are inferred.
+            The People directory is unavailable, so access cannot be granted right now.
           </ReadOnlyNote>
         ) : directory.isPending ? (
           <Loading>Loading People directory…</Loading>
@@ -221,7 +221,7 @@ export function FinanceAccess({ project }: { project: WorkProject }) {
                   setSearch(event.target.value);
                   if (selectedUserId) setSelectedUserId('');
                 }}
-                placeholder="Search the live People directory"
+                placeholder="Search people"
                 className={inputClass}
               />
             </Field>

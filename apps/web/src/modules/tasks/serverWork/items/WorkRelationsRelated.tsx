@@ -56,7 +56,8 @@ export const WorkRelationsRelated: React.FC<WorkRelationsRelatedProps> = ({
     setConflict(false);
   }, [detail.id, actorKey]);
 
-  const search = useRelationItemSearch(query, canManage);
+  const searching = query.trim() !== '';
+  const search = useRelationItemSearch(query, canManage && searching);
   const results = useMemo(
     () => flattenPages<WorkItemSummary>(search.data?.pages ?? []),
     [search.data],
@@ -185,7 +186,7 @@ export const WorkRelationsRelated: React.FC<WorkRelationsRelatedProps> = ({
             />
           </label>
 
-          {searchDenied ? (
+          {!searching ? null : searchDenied ? (
             <p
               role="alert"
               className="cal-tone-orange rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]"
@@ -245,7 +246,7 @@ export const WorkRelationsRelated: React.FC<WorkRelationsRelatedProps> = ({
             </ul>
           )}
 
-          {search.hasNextPage && (
+          {searching && search.hasNextPage && (
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
@@ -268,7 +269,7 @@ export const WorkRelationsRelated: React.FC<WorkRelationsRelatedProps> = ({
               )}
             </div>
           )}
-          {(searchError || searchDenied) && results.length > 0 && (
+          {searching && (searchError || searchDenied) && results.length > 0 && (
             <p className="text-xs text-fg-3">Showing loaded candidates only.</p>
           )}
         </div>

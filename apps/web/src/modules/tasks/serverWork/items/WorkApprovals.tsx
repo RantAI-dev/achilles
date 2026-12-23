@@ -201,7 +201,7 @@ export const WorkApprovals: React.FC<WorkApprovalsProps> = ({ detail, people }) 
             Request approval
           </Button>
           <span className="text-xs text-fg-3">
-            Decisions happen in Requests → Approvals.
+            Approvers decide on the Requests page.
           </span>
         </div>
       )}

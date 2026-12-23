@@ -37,7 +37,7 @@ describe('API-mode Work inspector structure and activity', () => {
     const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
     expect(((await within(aside).findByLabelText('Parent')) as HTMLSelectElement).value).toBe(EPIC_ID);
     expectAbsent(within(aside).queryByRole('button', { name: 'Move work' }));
-    expect(within(aside).getByText('0 of 0 done')).toBeTruthy();
+    expectAbsent(within(aside).queryByRole('progressbar', { name: 'Child progress' }));
 
     fireEvent.click(within(aside).getByRole('button', { name: 'Add child' }));
     const dialog = await screen.findByRole('dialog', { name: 'New work' });

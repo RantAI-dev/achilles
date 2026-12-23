@@ -59,16 +59,16 @@ export function ServerContextPage({ kind, id, tab, Contexts, Delivery, Catalog, 
     }
   }
   return <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-    <header className="flex items-center gap-2 px-4 py-3">
+    <header className="flex items-center gap-2 px-4 py-3 md:px-6">
       <h1 className="truncate text-lg font-semibold">{context.name}</h1>
       {readOnly && <span className="shrink-0 rounded bg-muted px-2 text-xs">Read only</span>}
     </header>
     <nav aria-label={kind === 'project' ? 'Project sections' : 'Product sections'}
-      className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-3">
+      className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-2 md:px-4">
       {tabs.map(value => <button key={value} type="button" aria-current={value === active ? 'page' : undefined}
         onClick={() => open({ kind, id, tab: value })}
         className="min-h-10 shrink-0 border-b-2 border-transparent px-2 text-[13px] text-fg-2 hover:text-foreground aria-[current=page]:border-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground">
-        {value === 'work' && product ? 'All Work' : value.charAt(0).toUpperCase() + value.slice(1)}
+        {value.charAt(0).toUpperCase() + value.slice(1)}
       </button>)}
     </nav>
     <div key={JSON.stringify([scope, kind, id, active])} className="min-h-0 flex-1 overflow-auto pb-24 md:pb-0">

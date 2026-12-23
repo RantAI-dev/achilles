@@ -13,7 +13,6 @@ import { FeatureLinkWorkDialog } from './FeatureLinkWorkDialog';
 import { AddDecisionDialog, AddDocumentDialog } from './FeatureReferenceDialogs';
 import {
   Badge,
-  EmptyState,
   ErrorState,
   InlineAlert,
   KeyValue,
@@ -136,7 +135,7 @@ export function FeatureDetail({
   };
 
   return (
-    <div className="min-w-0 space-y-4 p-4">
+    <div className="min-w-0 space-y-4 p-4 md:px-6">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onBack}>
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -197,7 +196,7 @@ export function FeatureDetail({
           <section aria-label="Feature work" className="min-w-0 rounded-lg border border-border bg-card p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-foreground">
-                Work attribution{' '}
+                Linked work{' '}
                 <span className="font-normal tabular-nums text-fg-3">
                   {work.isSuccess ? work.data.length : ''}
                 </span>
@@ -227,11 +226,11 @@ export function FeatureDetail({
               <ErrorState error={work.error} fallback="Linked work could not be loaded." onRetry={() => void work.refetch()} />
             )}
             {work.isSuccess && work.data.length === 0 && (
-              <EmptyState>
+              <p className="text-sm text-fg-2">
                 {workIds.length > 1
-                  ? 'No visible product work is linked to this feature or its subfeatures yet.'
-                  : 'No visible work is linked to this feature yet.'}
-              </EmptyState>
+                  ? 'No work is linked to this feature or its subfeatures yet.'
+                  : 'No work is linked to this feature yet.'}
+              </p>
             )}
             {work.isSuccess && work.data.length > 0 && (
               <ul className="divide-y divide-border">

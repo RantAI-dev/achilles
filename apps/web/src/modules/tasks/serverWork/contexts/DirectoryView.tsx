@@ -45,7 +45,7 @@ export const DirectoryView: React.FC<{
         title="Teams"
         count={query.data ? teams.length : undefined}
         leading={<span className="grid h-8 w-8 place-items-center rounded-lg border border-border bg-card text-fg-2" aria-hidden="true"><UsersRound className="h-4 w-4" /></span>}
-        className="max-md:h-auto max-md:flex-wrap max-md:gap-y-2 max-md:py-2.5"
+        className="max-md:h-auto max-md:px-4 max-md:flex-wrap max-md:gap-y-2 max-md:py-2.5"
       >
         {canCreate && (
           <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
@@ -56,7 +56,7 @@ export const DirectoryView: React.FC<{
       </PageHeader>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-12 md:px-6">
-        <div className="mx-auto max-w-4xl space-y-3">
+        <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <label className="relative min-w-[180px] flex-1 sm:max-w-sm">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" aria-hidden="true" />
@@ -110,7 +110,7 @@ export const DirectoryView: React.FC<{
             </EmptyState>
           ) : (
             <>
-              <div className="hidden grid-cols-[minmax(0,1.6fr)_minmax(0,0.7fr)_minmax(0,0.8fr)_minmax(0,0.7fr)_2.5rem] items-center gap-x-4 rounded-lg border border-border bg-muted/35 px-3 py-2 text-xs text-fg-3 md:grid">
+              <div className="hidden grid-cols-[minmax(0,1.6fr)_minmax(0,0.7fr)_minmax(0,0.8fr)_minmax(0,0.7fr)_2.5rem] items-center gap-x-4 border-b border-border px-3 py-2 text-xs text-fg-2 md:grid">
                 <span>Team</span>
                 <span>Members</span>
                 <span>Contexts</span>

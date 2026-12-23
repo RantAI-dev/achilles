@@ -47,7 +47,7 @@ function UnavailableView({ message }: { message: string }) {
           </span>
           <div className="min-w-0">
             <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground">Requests</h1>
-            <p className="mt-0.5 text-[13px] leading-snug text-fg-3">Intake and approvals across all projects.</p>
+            <p className="mt-0.5 text-[13px] leading-snug text-fg-3">Work requests and approvals from every project.</p>
           </div>
         </div>
       </header>
@@ -190,8 +190,9 @@ export const ServerRequests: React.FC<ServerRequestsProps> = ({ open, teamId }) 
       <div className="flex h-full min-h-0 flex-col lg:flex-row">
         <div
           className={cn(
-            'w-full border-b border-border bg-card lg:w-[360px] lg:shrink-0 lg:overflow-y-auto lg:border-b-0 lg:border-r',
-            detailOpen && 'hidden lg:block',
+            'w-full border-b border-border bg-card lg:shrink-0 lg:overflow-y-auto lg:border-b-0',
+            // Alone, the list has the whole page; beside an open request it becomes a column.
+            detailOpen && 'hidden lg:block lg:w-[360px] lg:border-r',
           )}
         >
           {list.isLoading ? (
@@ -259,7 +260,7 @@ export const ServerRequests: React.FC<ServerRequestsProps> = ({ open, teamId }) 
     }];
     return (
       <section aria-label={`${scopedTeamName} team inbox`} className="flex h-full min-h-0 flex-col bg-background">
-        <header className="shrink-0 border-b border-border bg-background px-4 py-3">
+        <header className="shrink-0 border-b border-border bg-background px-4 py-3 md:px-6">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <h2 className="text-[13px] font-semibold text-foreground">Team inbox</h2>
@@ -290,7 +291,7 @@ export const ServerRequests: React.FC<ServerRequestsProps> = ({ open, teamId }) 
           <div className="min-w-0">
             <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground">Requests</h1>
             <p className="mt-0.5 max-w-xl text-[13px] leading-snug text-fg-3">
-              Intake and approvals across all projects. Focus marks context and never hides required decisions.
+              Work requests and approvals from every project.
             </p>
           </div>
         </div>

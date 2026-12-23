@@ -34,7 +34,7 @@ describe('ServerCatalog safety', () => {
       'GET /v1/products/p-archived/releases': () => page([]),
     });
     mountCatalog(ARCHIVED_PRODUCT, 'releases', second.runtime);
-    expect(await screen.findByText(/Archived\. Drafts and immutable release history stay readable/)).toBeTruthy();
+    expect(await screen.findByText(/Archived\. Drafts and release history stay readable/)).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Plan release' }) as HTMLButtonElement).disabled).toBe(true);
   }, 20000);
 

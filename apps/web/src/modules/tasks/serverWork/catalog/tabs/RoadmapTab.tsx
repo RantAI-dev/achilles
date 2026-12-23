@@ -4,6 +4,7 @@ import { Button } from '../../../../../components/ui/button';
 import type { WorkProduct } from '../../../../../api/clients/work/contexts';
 import type { Opportunity } from '../client';
 import { useOpportunitiesQuery } from '../data';
+import { countOf } from '../../items/labels';
 import type { ServerNavigation } from '../../contract';
 import { useDirectoryIdentity } from '../../contexts/identity';
 import { OpportunityCreateDialog } from './OpportunityCreateDialog';
@@ -63,7 +64,7 @@ export function RoadmapTab({ product, open }: { product: WorkProduct; open: Serv
       >
         <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-3">
           <Lightbulb className="h-3.5 w-3.5" aria-hidden="true" />
-          {opportunity.evidenceCount} signals
+          {countOf(opportunity.evidenceCount, 'signal')}
           <Badge tone={PRIORITY_TONE[opportunity.priority] ?? 'gray'}>
             {PRIORITY_LABEL[opportunity.priority] ?? opportunity.priority}
           </Badge>
@@ -75,15 +76,17 @@ export function RoadmapTab({ product, open }: { product: WorkProduct; open: Serv
         {opportunity.evidenceContext && (
           <span className="mt-1 line-clamp-2 block text-xs text-fg-2">{opportunity.evidenceContext}</span>
         )}
-        <span className="mt-2 block text-[11px] text-fg-3">
-          Rank {opportunity.rank} · {opportunity.requiredItemIds.length} required work item(s)
-        </span>
+        {opportunity.requiredItemIds.length > 0 && (
+          <span className="mt-2 block text-[11px] text-fg-3">
+            {countOf(opportunity.requiredItemIds.length, 'required work item')}
+          </span>
+        )}
       </button>
     );
   };
 
   return (
-    <div className="min-w-0 space-y-4 p-4">
+    <div className="min-w-0 space-y-4 p-4 md:px-6">
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-2">
         <h2 className="text-base font-semibold tracking-[-0.01em] text-foreground">Roadmap</h2>
         <Button type="button" size="sm" disabled={!canContribute} onClick={() => setCreating(true)}>
@@ -110,14 +113,14 @@ export function RoadmapTab({ product, open }: { product: WorkProduct; open: Serv
             {HORIZONS.map(([key, label]) => {
               const entries = laneEntries(key);
               return (
-                <section key={key} aria-label={`${label} lane`} className="min-w-0 rounded-lg border border-border bg-muted/20 p-3">
+                <section key={key} aria-label={`${label} lane`} className="min-w-0 rounded-lg bg-muted/40 p-3">
                   <h3 className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
                     {label}
                     <span className="font-normal tabular-nums text-fg-3">{entries.length}</span>
                   </h3>
                   <div className="space-y-2">
                     {entries.length === 0 ? (
-                      <p className="rounded-md border border-dashed border-border px-3 py-4 text-center text-xs text-fg-3">
+                      <p className="px-1 py-2 text-xs text-fg-3">
                         No opportunities here
                       </p>
                     ) : (

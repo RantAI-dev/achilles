@@ -89,7 +89,7 @@ describe('duplicate link editor mounted in the inspector', () => {
     fireEvent.change(within(aside).getByLabelText('Search duplicate work'), {
       target: { value: 'onboarding' },
     });
-    expect(await within(aside).findByText('No matching duplicate candidates.')).toBeTruthy();
+    expect(await within(aside).findByText('No matching work.')).toBeTruthy();
     expectAbsent(
       within(aside).queryByRole('button', {
         name: 'Choose WRK-2 Review onboarding copy as duplicate',

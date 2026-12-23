@@ -57,8 +57,8 @@ describe('ServerDelivery handover', () => {
     }, { migrated: ['tasks', 'contacts'] });
     mountDelivery(makeProject({ version: 2 }), 'handover', runtime);
 
-    expect(await screen.findByText('✓ All deliverables are complete.')).toBeTruthy();
-    expect(screen.getByText('✓ Required milestones are complete.')).toBeTruthy();
+    expect(await screen.findByText('All deliverables are complete.')).toBeTruthy();
+    expect(screen.getByText('Required milestones are complete.')).toBeTruthy();
     expectAbsent(screen.queryByRole('button', { name: 'Archive project' }));
     const form = screen.getByRole('form', { name: 'Submit handover' });
     await waitFor(() => expect((within(form).getByLabelText('Recipient') as HTMLSelectElement).value).toBe(RECIPIENT));

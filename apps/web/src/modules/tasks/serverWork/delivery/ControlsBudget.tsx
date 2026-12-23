@@ -202,7 +202,7 @@ export function ControlsBudget({ project }: { project: WorkProject }) {
         </dl>
       )}
       <p className="text-xs text-fg-3">
-        One currency per project, stored in integer minor units. Remaining = approved − spent − outstanding commitments. Negative remaining is an overrun.
+        Remaining is the approved budget minus what is spent and committed.
       </p>
 
       {editOpen && (

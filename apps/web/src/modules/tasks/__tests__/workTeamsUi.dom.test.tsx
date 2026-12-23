@@ -117,7 +117,7 @@ describe('WorkTeams sidebar and focus surfaces', () => {
 
     await user.click(screen.getByRole('button', { name: 'All products & projects' }));
     await user.click(await screen.findByRole('button', { name: 'Open Teams for Q4 Launch' }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Q4 Launch' })).toBeTruthy();
+    expect(await screen.findByRole('list', { name: 'Teams in Q4 Launch' })).toBeTruthy();
     expect(state().dataset.focus).toBe(Q4L);
     expect(screen.getByText('Release readiness')).toBeTruthy();
     expect(screen.getByText('Jordan Lee')).toBeTruthy();

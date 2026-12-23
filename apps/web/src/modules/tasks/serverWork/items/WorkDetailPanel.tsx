@@ -81,7 +81,7 @@ export const WorkDetailPanel: React.FC<WorkDetailPanelProps> = ({
   return (
     <aside
       aria-label={detail ? `${detail.key} details` : 'Work item details'}
-      className="flex min-h-0 w-full shrink-0 flex-col border-l border-border bg-background md:w-[460px] xl:w-[540px]"
+      className="flex min-h-0 w-full shrink-0 flex-col border-l border-border bg-background lg:w-[460px] xl:w-[540px]"
     >
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-fg-3">

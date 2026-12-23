@@ -152,16 +152,15 @@ describe('Server Work Schedule time', () => {
 
     expect(
       await screen.findByText(
-        /Work dates stay unchanged: Due 2026-12-13 · Publication 2026-12-15/,
+        /The due date \(Dec 13\) and\s+publish date \(Dec 15\) stay the same\. Times\s+use Asia\/Jakarta\./,
       ),
     ).toBeTruthy();
-    expect(screen.getByText(/Default time zone: Asia\/Jakarta/)).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Schedule time' }));
     const dialog = await screen.findByRole('dialog', { name: 'Schedule time' });
-    expect(dialog.textContent).toContain('2026-12-13');
-    expect(dialog.textContent).toContain('2026-12-15');
-    expect(dialog.textContent).toContain('Asia/Jakarta (WIB (GMT+7))');
+    expect(dialog.textContent).toContain('Dec 13');
+    expect(dialog.textContent).toContain('Dec 15');
+    expect(dialog.textContent).toContain('Asia/Jakarta, WIB (GMT+7)');
     expect(
       (within(dialog).getByLabelText('Calendar title') as HTMLInputElement).value,
     ).toBe('Focus: Checkout visual regression');

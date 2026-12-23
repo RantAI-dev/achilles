@@ -145,7 +145,7 @@ export const ItemsBoard: React.FC<ItemsBoardProps> = ({
                             setDragOver(null);
                           }}
                           aria-label={`Drag ${item.key}`}
-                          className="mt-0.5 inline-flex h-6 w-5 shrink-0 cursor-grab items-center justify-center rounded text-fg-3 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                          className="mt-0.5 inline-flex h-6 w-5 shrink-0 cursor-grab items-center justify-center rounded text-fg-3 pointer-coarse:hidden hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                         >
                           <GripVertical className="h-4 w-4" aria-hidden="true" />
                         </button>

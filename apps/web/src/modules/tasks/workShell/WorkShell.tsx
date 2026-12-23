@@ -386,7 +386,8 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
     }
     return (
       <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
-        <ContextTabs context={context} name={name} kind={kind} active={tab} onOpen={open} />
+        <ContextTabs context={context} name={name} kind={kind} active={tab} onOpen={open}
+          color={surface.projects.find((project) => project.id === id)?.color} />
         <div className="min-h-0 flex-1 overflow-hidden">
           <WorkHub {...surface} kind={hubKind(tab)} context={context} />
         </div>
@@ -485,7 +486,7 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
   return (
     <div {...pageRoot} className="h-full flex flex-col bg-background overflow-hidden outline-none">
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">{renderMain()}</div>
+        <div className={`flex min-w-0 flex-1 flex-col overflow-hidden${inspectorOpen ? ' max-lg:hidden' : ''}`}>{renderMain()}</div>
         {inspectorOpen && !isPhone && !phoneLegacyMy && (
           <WorkItemInspector
             {...surface}

@@ -8,6 +8,7 @@ import {
   EmptyState,
   LoadingState,
   StatusNote,
+  formatTimestamp,
   type Tone,
 } from '../ui';
 
@@ -84,17 +85,17 @@ export function MetricCard({
         <Badge tone={status.tone}>{status.label}</Badge>
       </div>
 
-      <dl className="mb-3 grid grid-cols-3 gap-2 text-center">
-        <div className="rounded-md bg-muted/40 px-2 py-2">
-          <dt className="text-[10px] uppercase tracking-wide text-fg-3">Baseline</dt>
+      <dl className="mb-3 grid grid-cols-3 gap-4">
+        <div className="min-w-0">
+          <dt className="text-xs text-fg-3">Baseline</dt>
           <dd className="mt-0.5 truncate text-sm font-semibold tabular-nums text-foreground">{formatMetricValue(metric, metric.baseline)}</dd>
         </div>
-        <div className="rounded-md bg-muted/40 px-2 py-2">
-          <dt className="text-[10px] uppercase tracking-wide text-fg-3">Target</dt>
+        <div className="min-w-0">
+          <dt className="text-xs text-fg-3">Target</dt>
           <dd className="mt-0.5 truncate text-sm font-semibold tabular-nums text-foreground">{formatMetricValue(metric, metric.target)}</dd>
         </div>
-        <div className="rounded-md bg-muted/40 px-2 py-2">
-          <dt className="text-[10px] uppercase tracking-wide text-fg-3">Actual</dt>
+        <div className="min-w-0">
+          <dt className="text-xs text-fg-3">Actual</dt>
           <dd className="mt-0.5 truncate text-sm font-semibold tabular-nums text-foreground">
             {formatMetricValue(metric, metric.latestValue ?? null)}
           </dd>
@@ -120,9 +121,9 @@ export function MetricCard({
         {metric.absoluteDelta !== null && metric.absoluteDelta !== undefined
           ? `Change from baseline ${metric.absoluteDelta > 0 ? '+' : ''}${metric.absoluteDelta}`
           : 'No measured change yet'}
-        {metric.latestObservedOn ? ` · Latest ${metric.latestObservedOn}` : ''}
-        {metric.reviewOn ? ` · Review ${metric.reviewOn}` : ''}
-        {metric.sourceKind === 'base' ? ' · Base source' : ' · Manual source'}
+        {metric.latestObservedOn ? ` · Latest ${formatTimestamp(metric.latestObservedOn)}` : ''}
+        {metric.reviewOn ? ` · Review ${formatTimestamp(metric.reviewOn)}` : ''}
+        {metric.sourceKind === 'base' ? ' · From Base' : ''}
         {releaseName ? ` · Release ${releaseName}` : ''}
       </p>
 
@@ -151,7 +152,7 @@ export function MetricCard({
       </div>
 
       {followUp && (
-        <div className="mt-3 rounded-md border border-border bg-muted/30 p-2.5">
+        <div className="mt-3">
           <StatusNote>
             Follow-up created as {followUp.targetKind === 'opportunity' ? 'an opportunity' : 'a standalone task'}.
           </StatusNote>
@@ -171,12 +172,12 @@ export function MetricCard({
       ) : (
         <details className="mt-3 text-xs">
           <summary className="cursor-pointer text-fg-2">Observation history ({observations.length})</summary>
-          <ul className="mt-2 space-y-1.5">
+          <ul className="mt-2 divide-y divide-border">
             {ordered.map((entry) => (
-              <li key={entry.id} className="rounded-md border border-border px-2.5 py-2">
+              <li key={entry.id} className="py-2">
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <span className="font-medium text-foreground">
-                    {formatMetricValue(metric, entry.value)} · {entry.observedOn}
+                    {formatMetricValue(metric, entry.value)} · {formatTimestamp(entry.observedOn)}
                   </span>
                   <span className="flex gap-1">
                     {superseded.has(entry.id) && <Badge tone="gray">Corrected</Badge>}
@@ -185,7 +186,7 @@ export function MetricCard({
                 </div>
                 {entry.learning && <p className="mt-1 whitespace-pre-wrap text-fg-2">{entry.learning}</p>}
                 <p className="mt-0.5 text-[11px] text-fg-3">
-                  {entry.sourceKind} · {users.find((user) => user.id === entry.recordedBy)?.name ?? 'Team member'}
+                  {entry.sourceKind === 'base' ? 'From Base' : 'Entered by hand'} · {users.find((user) => user.id === entry.recordedBy)?.name ?? 'Team member'}
                 </p>
               </li>
             ))}
