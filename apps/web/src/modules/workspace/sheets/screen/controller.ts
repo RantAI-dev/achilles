@@ -32,6 +32,11 @@ export interface Callout {
 
 export type Today = () => { year: number; month: number; day: number };
 
+const stoppedBy = (result: Exclude<ActionResult, { done: true }>): string => {
+  if ('refused' in result) return REFUSAL_TEXT[result.refused];
+  return 'readOnly' in result ? NO_LONGER_EDITABLE : REST_NOT_WRITTEN;
+};
+
 export class Controller {
   readonly signal = new Signal();
   readonly editing = new Editing(this);
@@ -183,12 +188,17 @@ export class Controller {
 
   private perform(action: () => ActionReturn, place: Place, done?: (sheet?: string) => void): void {
     if (this.progress) return this.say(STILL_WRITING, place);
+    const { workbook } = this;
     const end = (result: ActionResult) => {
+      // The document was loaded anew: its progress, callout and tabs belong to later actions.
+      if (this.workbook !== workbook) {
+        if (!('done' in result)) this.notify(stoppedBy(result));
+        return;
+      }
       this.progress = null;
       if ('done' in result) done?.(result.sheet);
-      else if ('refused' in result) this.callout = { text: REFUSAL_TEXT[result.refused], place };
-      else if ('readOnly' in result) this.callout = { text: NO_LONGER_EDITABLE, place };
-      else this.notify(REST_NOT_WRITTEN);
+      else if ('dropped' in result) this.notify(stoppedBy(result));
+      else this.callout = { text: stoppedBy(result), place };
       this.emit();
     };
     const result = action();
