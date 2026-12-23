@@ -236,3 +236,7 @@ required-features = ["pg-tests"]
 [[test]]
 name = "multipart_blob_routes_pg"
 required-features = ["pg-tests"]
+
+[[test]]
+name = "office_imports_pg"
+required-features = ["pg-tests"]
