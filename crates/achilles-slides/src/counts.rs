@@ -1,0 +1,240 @@
+//! The counts the limits are about, kept by difference: only the things and paragraphs an update
+//! made, changed or deleted are read.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use achilles_crdt::{HandlerViolation, Wid};
+use achilles_slide_codec::keys::PageType;
+use achilles_slide_codec::limits::{
+    MAX_BODY_PARAGRAPHS, MAX_BODY_UTF16, MAX_COLS, MAX_DECK_CELLS, MAX_ELEMENTS, MAX_IMAGES,
+    MAX_LAYOUTS, MAX_LIVE_COLS, MAX_LIVE_PAGE_ELEMENTS, MAX_LIVE_ROWS, MAX_LIVE_SLIDES,
+    MAX_MASTERS, MAX_PAGES, MAX_ROWS, MAX_TABLE_CELLS,
+};
+use yrs::branch::BranchID;
+use yrs::{Map, MapRef, ReadTxn, Text, XmlElementRef, XmlFragment, XmlOut};
+
+use crate::schema::{Keys, Node, Structure};
+use crate::test_support::count_steps;
+
+/// The key whose presence takes a page, element, row or column out of the deck.
+const DELETED: &str = "deleted";
+
+/// One number that has a limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Count {
+    LiveSlides,
+    Pages,
+    Masters,
+    Layouts,
+    Elements,
+    Images,
+    DeckCells,
+    /// The elements not deleted of a page.
+    PageElements(Wid),
+    /// The rows of a table, by its `rows` Map.
+    Rows(Wid),
+    Cols(Wid),
+    LiveRows(Wid),
+    LiveCols(Wid),
+    /// The cells of a table, by the table.
+    TableCells(Wid),
+    /// The paragraphs of a body.
+    Paragraphs(Wid),
+    /// The UTF-16 units of the text of a body.
+    Units(Wid),
+}
+
+impl Count {
+    fn limit(self) -> (usize, HandlerViolation) {
+        use HandlerViolation::{
+            TableTooLarge, TextTooLong, TooManyNodes, TooManyTopLevelBlocks,
+        };
+        match self {
+            Self::LiveSlides => (MAX_LIVE_SLIDES, TooManyNodes),
+            Self::Pages => (MAX_PAGES, TooManyNodes),
+            Self::Masters => (MAX_MASTERS, TooManyNodes),
+            Self::Layouts => (MAX_LAYOUTS, TooManyNodes),
+            Self::Elements => (MAX_ELEMENTS, TooManyNodes),
+            Self::Images => (MAX_IMAGES, TooManyNodes),
+            Self::DeckCells => (MAX_DECK_CELLS, TooManyNodes),
+            Self::PageElements(_) => (MAX_LIVE_PAGE_ELEMENTS, TooManyNodes),
+            Self::Rows(_) => (MAX_ROWS, TableTooLarge),
+            Self::Cols(_) => (MAX_COLS, TableTooLarge),
+            Self::LiveRows(_) => (MAX_LIVE_ROWS, TableTooLarge),
+            Self::LiveCols(_) => (MAX_LIVE_COLS, TableTooLarge),
+            Self::TableCells(_) => (MAX_TABLE_CELLS, TableTooLarge),
+            Self::Paragraphs(_) => (MAX_BODY_PARAGRAPHS, TooManyTopLevelBlocks),
+            Self::Units(_) => (MAX_BODY_UTF16, TextTooLong),
+        }
+    }
+}
+
+/// The counts of a document.
+#[derive(Debug, Default)]
+pub(crate) struct Counts {
+    totals: HashMap<Count, usize>,
+    /// The slides, elements, rows and columns that are counted as not deleted.
+    live: HashSet<Wid>,
+    /// Each paragraph with its body and the units of its text.
+    paragraphs: HashMap<Wid, (Wid, usize)>,
+}
+
+/// What one apply did to the things that are counted.
+#[derive(Debug, Default)]
+pub(crate) struct Touched<'a> {
+    /// What it made, without what the same update deleted again.
+    pub(crate) added: Structure,
+    /// The maps, texts and paragraphs it made or changed.
+    pub(crate) changed: BTreeSet<Wid>,
+    /// The paragraphs, texts and inline elements it deleted.
+    pub(crate) gone: &'a [Wid],
+}
+
+/// The totals a change moved, with what each was before it.
+#[derive(Default)]
+struct Moved(HashMap<Count, usize>);
+
+impl Counts {
+    /// The units of a paragraph's text, or 0 for a paragraph that is not counted.
+    pub(crate) fn units(&self, paragraph: Wid) -> usize {
+        self.paragraphs.get(&paragraph).map_or(0, |held| held.1)
+    }
+
+    fn add(&mut self, moved: &mut Moved, count: Count, more: usize, less: usize) {
+        if more == less {
+            return;
+        }
+        let total = self.totals.entry(count).or_default();
+        moved.0.entry(count).or_insert(*total);
+        *total = total.saturating_add(more).saturating_sub(less);
+    }
+
+    /// Counts one change of the document and says which limit it passed. Every count is brought up
+    /// to date either way.
+    pub(crate) fn apply(
+        &mut self,
+        txn: &impl ReadTxn,
+        structure: &Structure,
+        touched: &Touched<'_>,
+    ) -> Result<(), HandlerViolation> {
+        let mut moved = Moved::default();
+        for id in touched.gone {
+            if let Some((body, units)) = self.paragraphs.remove(id) {
+                self.add(&mut moved, Count::Paragraphs(body), 0, 1);
+                self.add(&mut moved, Count::Units(body), 0, units);
+            }
+        }
+        self.stored(&mut moved, structure, &touched.added);
+        let mut paragraphs: BTreeSet<Wid> = BTreeSet::new();
+        for &id in &touched.changed {
+            match structure.node(id) {
+                Some(Node::Page(PageType::Slide)) => {
+                    self.liveness(&mut moved, txn, id, Count::LiveSlides);
+                }
+                Some(Node::Element { page, .. }) => {
+                    self.liveness(&mut moved, txn, id, Count::PageElements(page));
+                }
+                Some(Node::Track { axis }) => match structure.node(axis) {
+                    Some(Node::Rows { .. }) => {
+                        self.liveness(&mut moved, txn, id, Count::LiveRows(axis));
+                    }
+                    Some(Node::Cols { .. }) => {
+                        self.liveness(&mut moved, txn, id, Count::LiveCols(axis));
+                    }
+                    _ => {}
+                },
+                Some(Node::Paragraph { .. }) => {
+                    paragraphs.insert(id);
+                }
+                Some(Node::Text { paragraph }) => {
+                    paragraphs.insert(paragraph);
+                }
+                _ => {}
+            }
+        }
+        for id in paragraphs {
+            self.paragraph(&mut moved, txn, structure, id);
+        }
+        for (count, before) in moved.0 {
+            let after = self.totals.get(&count).copied().unwrap_or(0);
+            let (limit, refusal) = count.limit();
+            if after > before && after > limit {
+                return Err(refusal);
+            }
+        }
+        Ok(())
+    }
+
+    /// The counts of what is stored, which never fall.
+    fn stored(&mut self, moved: &mut Moved, structure: &Structure, added: &Structure) {
+        for node in added.kept.values() {
+            match *node {
+                Node::Page(kind) => {
+                    self.add(moved, Count::Pages, 1, 0);
+                    match kind {
+                        PageType::Master => self.add(moved, Count::Masters, 1, 0),
+                        PageType::Layout => self.add(moved, Count::Layouts, 1, 0),
+                        PageType::Slide => {}
+                    }
+                }
+                Node::Element { .. } => self.add(moved, Count::Elements, 1, 0),
+                Node::Track { axis } => match structure.node(axis) {
+                    Some(Node::Rows { .. }) => self.add(moved, Count::Rows(axis), 1, 0),
+                    Some(Node::Cols { .. }) => self.add(moved, Count::Cols(axis), 1, 0),
+                    _ => {}
+                },
+                Node::Cell { table } => {
+                    self.add(moved, Count::DeckCells, 1, 0);
+                    self.add(moved, Count::TableCells(table), 1, 0);
+                }
+                _ => {}
+            }
+        }
+        let images = added.keys.iter().filter(|(map, _)| *map == Keys::Images);
+        self.add(moved, Count::Images, images.count(), 0);
+    }
+
+    /// Reads whether the thing at `id` is deleted and moves `count` to match.
+    fn liveness(&mut self, moved: &mut Moved, txn: &impl ReadTxn, id: Wid, count: Count) {
+        let Some(map) = BranchID::get_nested(txn, &id.to_yrs_id()).map(MapRef::from) else {
+            return;
+        };
+        count_steps(1);
+        if map.contains_key(txn, DELETED) {
+            if self.live.remove(&id) {
+                self.add(moved, count, 0, 1);
+            }
+        } else if self.live.insert(id) {
+            self.add(moved, count, 1, 0);
+        }
+    }
+
+    /// Reads the text of one paragraph again.
+    fn paragraph(
+        &mut self,
+        moved: &mut Moved,
+        txn: &impl ReadTxn,
+        structure: &Structure,
+        id: Wid,
+    ) {
+        let Some(Node::Paragraph { body }) = structure.node(id) else {
+            return;
+        };
+        let Some(element) = BranchID::get_nested(txn, &id.to_yrs_id()).map(XmlElementRef::from)
+        else {
+            return;
+        };
+        let mut units = 0_usize;
+        for child in element.children(txn) {
+            count_steps(1);
+            if let XmlOut::Text(text) = child {
+                units = units.saturating_add(text.len(txn) as usize);
+            }
+        }
+        let before = self.paragraphs.insert(id, (body, units));
+        if before.is_none() {
+            self.add(moved, Count::Paragraphs(body), 1, 0);
+        }
+        self.add(moved, Count::Units(body), units, before.map_or(0, |held| held.1));
+    }
+}
