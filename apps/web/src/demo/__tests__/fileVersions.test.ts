@@ -190,6 +190,9 @@ describe('a new version', () => {
     expect(await refusedAs(createFileVersion(alex.transport, file.id, theirs))).toEqual([404, 'not_found']);
     expect(await refusedAs(createFileVersion(alex.transport, file.id, pending))).toEqual([409, 'conflict']);
     expect(await refusedAs(createFileVersion(alex.transport, file.id, used))).toEqual([409, 'conflict']);
+    // The blob of the first upload is in use by this very file: no new-version request made it.
+    const firstBlob = w.store.workspaceFiles.versionsByAsset.get(file.id)!.blobId;
+    expect(await refusedAs(createFileVersion(alex.transport, file.id, firstBlob))).toEqual([409, 'conflict']);
   });
 
   test('no room refuses the upload start, reserves nothing and keeps the current version', async () => {
