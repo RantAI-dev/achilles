@@ -49,6 +49,8 @@ function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, cl
       field.setSelectionRange(edit.moveCaret, edit.moveCaret);
       edit.moveCaret = null;
     }
+    // While the sheet loads there is no grid: what it should do waits for one.
+    if (!controller.grid) return;
     const { after } = controller;
     controller.after = {};
     if (after.reveal && controller.workbook) controller.grid?.reveal(controller.selection().active);
