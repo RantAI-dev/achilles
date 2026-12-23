@@ -63,6 +63,9 @@ async fn stuck(waits: Waits) -> Stuck {
     let client = rig.join(&ada, room).await;
     rig.handler.heavy(1);
     send(&client, 1).await;
+    // A join is answered after what reached the room before it, so the update waits now, however
+    // long its check took on the blocking pool.
+    rig.join(&rig.person(), room).await;
     Stuck {
         rig,
         ada,

@@ -99,9 +99,11 @@ async fn no_more_heavy_updates_apply_at_once_than_there_are_slots() {
         rooms.push(Uuid::now_v7());
         sockets.push(rig.join(&rig.person(), rooms[rooms.len() - 1]).await);
         send(&sockets[sockets.len() - 1], writer).await;
+        // One at a time, so that it is known which two find the slots.
+        if writer != 23 {
+            rig.applying(writer).await;
+        }
     }
-    rig.applying(21).await;
-    rig.applying(22).await;
     edit(&rig, rooms[2], 2).await;
     assert_eq!(rig.handler.checks_of(23), 1);
     assert!(!rig.handler.applies().contains(&23));
