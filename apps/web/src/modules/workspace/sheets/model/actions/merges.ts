@@ -17,7 +17,9 @@ function removals(sheet: SheetMirror, area: Area): Step[] {
   for (const [first, last] of sheet.raw.merges) {
     const found = mergeArea(first, last, sheet.rows, sheet.cols);
     if (found && overlaps(found, area)) {
-      out.push({ kind: 'work', tracked: true, items: 1, bytes: 0, adds: [['merges', -1]], run: () => merges.delete(first) });
+      // One that another person took away first makes no room.
+      const when = () => merges.has(first);
+      out.push({ kind: 'work', tracked: true, items: 1, bytes: 0, adds: [['merges', -1]], when, run: () => merges.delete(first) });
     }
   }
   return out;
