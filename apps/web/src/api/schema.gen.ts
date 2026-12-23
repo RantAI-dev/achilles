@@ -6782,7 +6782,9 @@ export interface components {
             description?: string;
             dueOn?: string | null;
             featureIds?: string[];
-            fieldValues?: Record<string, never>;
+            fieldValues?: {
+                [key: string]: unknown;
+            };
             labels?: string[];
             parentId?: string | null;
             priority?: string;
@@ -6806,7 +6808,9 @@ export interface components {
         /** @description Request body to create a saved work view. */
         NewWorkView: {
             columns?: string[];
-            filters?: Record<string, never>;
+            filters?: {
+                [key: string]: unknown;
+            };
             groupBy?: string | null;
             layout?: string;
             name: string;
@@ -7337,7 +7341,9 @@ export interface components {
             data: {
                 columns: string[];
                 createdAt: string;
-                filters: Record<string, never>;
+                filters: {
+                    [key: string]: unknown;
+                };
                 groupBy?: string | null;
                 id: string;
                 layout: string;
@@ -7479,6 +7485,7 @@ export interface components {
                 childTotalCount: number;
                 createdAt: string;
                 dueOn?: string | null;
+                facets?: null | components["schemas"]["WorkFacets"];
                 hasRestrictedBlockers: boolean;
                 id: string;
                 isArchived: boolean;
@@ -7828,7 +7835,9 @@ export interface components {
             columns?: string[] | null;
             /** Format: int64 */
             expectedVersion: number;
-            filters?: Record<string, never> | null;
+            filters?: {
+                [key: string]: unknown;
+            } | null;
             groupBy?: string | null;
             layout?: string | null;
             name?: string | null;
@@ -8439,7 +8448,9 @@ export interface components {
         SavedWorkView: {
             columns: string[];
             createdAt: string;
-            filters: Record<string, never>;
+            filters: {
+                [key: string]: unknown;
+            };
             groupBy?: string | null;
             id: string;
             layout: string;
@@ -9026,6 +9037,16 @@ export interface components {
             replyToId?: string | null;
             updatedAt: string;
         };
+        WorkFacets: {
+            description: string;
+            features: components["schemas"]["WorkChoice"][];
+            fields: {
+                [key: string]: unknown;
+            };
+            products: components["schemas"]["WorkChoice"][];
+            sources: string[];
+            sprints: components["schemas"]["WorkChoice"][];
+        };
         /** @description One append-only history event on a work item. */
         WorkHistoryEntry: {
             actorId: string;
@@ -9077,7 +9098,9 @@ export interface components {
             assigneeId?: string | null;
             description?: string | null;
             dueOn?: string | null;
-            fieldValues?: Record<string, never> | null;
+            fieldValues?: {
+                [key: string]: unknown;
+            } | null;
             isArchived?: boolean | null;
             labels?: string[] | null;
             priority?: string | null;
@@ -9106,7 +9129,9 @@ export interface components {
             dueOn?: string | null;
             duplicateOfId?: string | null;
             featureIds: string[];
-            fieldValues: Record<string, never>;
+            fieldValues: {
+                [key: string]: unknown;
+            };
             hasRestrictedBlockers: boolean;
             id: string;
             isArchived: boolean;
@@ -9141,6 +9166,7 @@ export interface components {
             childTotalCount: number;
             createdAt: string;
             dueOn?: string | null;
+            facets?: null | components["schemas"]["WorkFacets"];
             hasRestrictedBlockers: boolean;
             id: string;
             isArchived: boolean;
@@ -24686,7 +24712,7 @@ export interface operations {
     list_work_items: {
         parameters: {
             query?: {
-                /** @description Search query across key and title */
+                /** @description Search query across key, title, description and labels */
                 q?: string;
                 /** @description Global focus kind: product or project */
                 focusKind?: string;

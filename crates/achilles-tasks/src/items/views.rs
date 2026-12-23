@@ -16,6 +16,7 @@ const TS_FMT: &str = "YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"";
 
 const ALLOWED_FILTER_KEYS: &[&str] = &[
     "q",
+    "explorer",
     "projectId",
     "productId",
     "featureId",
@@ -39,6 +40,9 @@ const ALLOWED_FILTER_KEYS: &[&str] = &[
 fn validate_view_filters(filters: &Map<String, Value>, field: &str) -> Result<()> {
     // Saved views store local filters only; global focus must not be frozen inside a saved view (C05).
     for key in filters.keys() {
+        if key == "explorer" && !super::explorer::valid(&filters[key]) {
+            return Err(invalid(&format!("{field}/explorer")));
+        }
         if key == "focusKind" || key == "focusId" || !ALLOWED_FILTER_KEYS.contains(&key.as_str()) {
             return Err(invalid(&format!("{field}/{key}")));
         }
