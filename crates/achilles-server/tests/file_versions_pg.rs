@@ -9,6 +9,10 @@
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
+#[allow(dead_code, reason = "the recorder is shared with other test binaries")]
+#[path = "../../achilles-workspace/tests/support/events.rs"]
+mod events;
+
 #[path = "file_versions_pg/migration.rs"]
 mod migration;
 #[path = "file_versions_pg/schema.rs"]
@@ -19,6 +23,8 @@ mod support;
 mod thinning_hold;
 #[path = "file_versions_pg/thinning_rule.rs"]
 mod thinning_rule;
+#[path = "file_versions_pg/thinning_storage.rs"]
+mod thinning_storage;
 #[path = "file_versions_pg/thinning_support.rs"]
 mod thinning_support;
 #[path = "file_versions_pg/thumbnail.rs"]
