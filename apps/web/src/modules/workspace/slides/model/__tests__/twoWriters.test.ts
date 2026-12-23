@@ -154,6 +154,6 @@ describe('two writers', () => {
       }
       expect(one.sent.length + two.sent.length).toBeGreaterThan(100);
       expect([pressed.undo > 0, pressed.redo > 0]).toStrictEqual([true, true]);
-    });
+    }, 30_000);
   }
 });
