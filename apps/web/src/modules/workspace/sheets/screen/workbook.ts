@@ -15,12 +15,14 @@ export class Workbook {
   private readonly held = new Set<string>();
   /** Nothing was written to the document yet, so the model reads the seed in its place. */
   private unseeded: boolean;
+  private failed = false;
   private readonly off: (() => void)[];
 
   constructor(
     readonly doc: Y.Doc,
     readonly calc: CalcClient,
     options: SheetModelOptions,
+    private readonly formulaText?: (stored: string, sheetId: string) => string,
   ) {
     this.unseeded = doc.store.clients.size === 0;
     this.model = createSheetModel(doc, options);
@@ -29,6 +31,11 @@ export class Workbook {
       this.model.subscribe((changes, origin) => this.follow(changes, origin)),
       calc.subscribe((changed) => {
         for (const { sheet } of changed) this.sources.get(sheet)?.notify('cells');
+        // A calculation that gave up posts no cells, and formula cells then read another way.
+        const failed = calc.getSnapshot().status === 'failed';
+        if (failed === this.failed) return;
+        this.failed = failed;
+        for (const source of this.sources.values()) source.notify('cells');
       }),
     ];
   }
@@ -51,7 +58,11 @@ export class Workbook {
 
   source(sheetId: string): SheetSource {
     let source = this.sources.get(sheetId);
-    if (!source) this.sources.set(sheetId, (source = createSheetSource(this.model, this.calc, sheetId)));
+    if (!source) {
+      const { formulaText } = this;
+      const written = formulaText && ((stored: string) => formulaText(stored, sheetId));
+      this.sources.set(sheetId, (source = createSheetSource(this.model, this.calc, sheetId, written)));
+    }
     return source;
   }
 

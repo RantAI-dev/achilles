@@ -15,7 +15,13 @@ export function kindOfValue(value: CalcValue['value']): GridCell['kind'] {
   return typeof value === 'string' ? 'text' : 'error';
 }
 
-export function createSheetSource(model: SheetModel, calc: CalcClient, sheetId: string): SheetSource {
+/** `formulaText` is what a formula cell shows while nothing can calculate it. */
+export function createSheetSource(
+  model: SheetModel,
+  calc: CalcClient,
+  sheetId: string,
+  formulaText: (stored: string) => string = (stored) => stored,
+): SheetSource {
   // The view goes on reading what is left of a sheet that is deleted while the grid still shows it.
   const view = model.view(sheetId);
   let sheet = model.raw.sheets.get(sheetId);
@@ -45,14 +51,20 @@ export function createSheetSource(model: SheetModel, calc: CalcClient, sheetId: 
       const stored = view.cellAt(row, col);
       const style = view.styleAt(row, col) ?? null;
       const value = calc.valueOf(sheetId, key);
+      const failed = calc.getSnapshot().status === 'failed';
+      const plain = stored !== undefined && isPlain(stored);
       let cell: GridCell | null = null;
       if (value) cell = { text: value.text, kind: kindOfValue(value.value), style };
       else if (stored !== undefined && isPlain(stored)) {
         const shown = provisionalValue(stored, model.raw.locale);
         cell = { text: shown.text, kind: kindOfValue(shown.value), style };
-      } else if (stored !== undefined) return { text: '', kind: 'text', style, pending: true };
+      } else if (stored !== undefined) {
+        if (!failed) return { text: '', kind: 'text', style, pending: true };
+        return { text: formulaText(typeof stored === 'object' ? stored.f : (stored as string)), kind: 'text', style };
+      }
       if (!cell) return style ? { text: '', kind: 'text', style } : null;
-      if (calc.isStale(sheetId, key)) cell.pending = true;
+      // What a person typed is what it is, whether or not anything can calculate.
+      if (calc.isStale(sheetId, key) && !(failed && plain)) cell.pending = true;
       return cell;
     },
     get merges() {
