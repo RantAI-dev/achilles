@@ -83,6 +83,18 @@ impl OfficeSemaphore {
         u64::try_from(self.active_permits.load(Ordering::Relaxed)).unwrap_or(0)
     }
 
+    /// A slot if one is free now.
+    #[must_use]
+    pub fn try_acquire(&self) -> Option<OfficePermit> {
+        let permit = Arc::clone(&self.inner).try_acquire_owned().ok()?;
+        self.acquired_total.fetch_add(1, Ordering::Relaxed);
+        self.active_permits.fetch_add(1, Ordering::Relaxed);
+        Some(OfficePermit {
+            _permit: permit,
+            active_permits: Arc::clone(&self.active_permits),
+        })
+    }
+
     /// Waits up to the queue-wait timeout for a free slot.
     ///
     /// On timeout (or a closed semaphore) the wait is counted and logged, and the caller gets
