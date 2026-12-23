@@ -72,7 +72,7 @@ export function useOwnRestore(
     // Loaded only for a sheet: its reader brings yjs.
     const sheet = file.kind === 'sheet' ? await import('../sheets/live/sheetSessions') : null;
     const sessions = await load();
-    return sessions.open(currentUser.id, file.id, file.title, sheet?.sheetOpenOptions());
+    return sessions.open(currentUser.id, file.id, file.title, sheet?.sheetOpenOptions(file.id));
   };
   return {
     onRestoreStarted() {

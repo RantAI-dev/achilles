@@ -1,5 +1,5 @@
 // The screen of one shared sheet. A lazy chunk: the sheet editor and yjs load with it.
-import React, { useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { loginPathFor } from '../../../../auth/paths';
 import { LiveSessionNotices } from '../../../../components/live-status/LiveSessionNotices';
 import { LiveStatusLine } from '../../../../components/live-status/LiveStatusLine';
@@ -12,7 +12,7 @@ import type { SheetEditorProps } from '../screen/types';
 import type { SheetScreenProps } from './LiveSheetScreen';
 import { SheetRecovery } from './SheetRecovery';
 import { SheetScreenMenu } from './SheetScreenMenu';
-import { linesText, sheetOpenOptions } from './sheetSessions';
+import { linesText, nameSheetsAs, sheetOpenOptions } from './sheetSessions';
 import { createSheetText } from './sheetText';
 import { WhoIsHere } from './WhoIsHere';
 
@@ -29,6 +29,7 @@ const Frame: React.FC<{ bar?: React.ReactNode; children: React.ReactNode }> = ({
 const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> = ({ session, me }) => {
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [text] = useState(createSheetText);
+  useEffect(() => nameSheetsAs(session.assetId, () => text.shownNames?.()), [session, text]);
   const grid = useRef<HTMLDivElement>(null);
   // The button that was pressed goes away with its notice.
   const thenToGrid = (act: () => void) => () => {
@@ -64,7 +65,7 @@ const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> =
 
 const SheetScreen: React.FC<SheetScreenProps> = ({ assetId, title }) => {
   const { currentUser } = useAchilles();
-  const { session, failed, retry } = useDocSession(currentUser.id, assetId, title, sheetOpenOptions());
+  const { session, failed, retry } = useDocSession(currentUser.id, assetId, title, sheetOpenOptions(assetId));
   if (session) {
     const me = { id: currentUser.id, displayName: currentUser.name };
     return <OpenSheet key={session.assetId} session={session} me={me} />;
