@@ -20,6 +20,18 @@ export type Step =
   | { kind: 'ids'; sheet: string; list: 'deletedRows' | 'deletedCols'; ids: readonly string[] }
   /** What follows goes into another transaction. */
   | { kind: 'break' }
+  /**
+   * Writes of several keys that go into one transaction (W1, `null` clears). They are asked for at
+   * their turn, and again when another turn came first, so that they build on what others wrote
+   * meanwhile; `taken` is called for the answer that is written.
+   */
+  | {
+      kind: 'together';
+      sheet: string;
+      /** What this counts to in the progress. */
+      size: number;
+      ask(): { writes: readonly (readonly [list: EntryKind, key: string, value: unknown])[]; taken(): void };
+    }
   /** One piece of a transaction: `items` new blocks and deleted items, `bytes` of new or old content. */
   | {
       kind: 'work';
@@ -234,6 +246,7 @@ export function sizeOf(steps: readonly Step[]): number {
   return steps.reduce((sum, step) => {
     if (step.kind === 'break') return sum;
     if (step.kind === 'work') return sum + step.items;
+    if (step.kind === 'together') return sum + step.size;
     return sum + (step.kind === 'ids' ? step.ids.length : step.writes.length);
   }, 0);
 }
@@ -281,6 +294,27 @@ export function* transactions(
     written = false;
     yield done;
   };
+  const listFor = (sheetId: string, kind: EntryKind | 'deletedRows' | 'deletedCols'): ListWrites | null => {
+    const id = `${sheetId}/${kind}`;
+    let target = pending.lists.get(id);
+    if (target) return target;
+    const sheet = book.all.get(sheetId);
+    if (!sheet) return null;
+    const root = sheet.map.get(kind) as Y.Array<unknown>;
+    target =
+      kind === 'deletedRows' || kind === 'deletedCols'
+        ? { root, room: BATCH_IDS, held: BATCH_IDS, writes: new Map() }
+        : { root, room: BATCH_ENTRIES, held: BATCH_ITEMS_WITH_DELETED, holding: (key) => sheet[kind].holding(key), writes: new Map() };
+    pending.lists.set(id, target);
+    return target;
+  };
+  /** A key with more entries than one transaction may delete loses the older ones first. */
+  const trim = (list: EntryList<unknown>, key: string, older: number, oldBytes: number): void => {
+    if (!pending.empty) return;
+    const batches = list.holding(key);
+    pending.add(true, older, 0, oldBytes);
+    pending.work.push(() => deleteOldest(batches, key, older));
+  };
   for (const step of steps) {
     if (step.kind === 'break') {
       const stopped = flush();
@@ -303,33 +337,51 @@ export function* transactions(
       taken += step.items;
       continue;
     }
-    const id = `${step.sheet}/${step.list}`;
-    const listFor = (): ListWrites | null => {
-      let target = pending.lists.get(id);
-      if (target) return target;
-      const sheet = book.all.get(step.sheet);
-      if (!sheet) return null;
-      const root = sheet.map.get(step.list) as Y.Array<unknown>;
-      target =
-        step.kind === 'ids'
-          ? { root, room: BATCH_IDS, held: BATCH_IDS, writes: new Map() }
-          : {
-              root,
-              room: BATCH_ENTRIES,
-              held: BATCH_ITEMS_WITH_DELETED,
-              holding: (key) => sheet[step.list].holding(key),
-              writes: new Map(),
-            };
-      pending.lists.set(id, target);
-      return target;
-    };
+    if (step.kind === 'together') {
+      for (;;) {
+        yield* turn();
+        const sheet = book.all.get(step.sheet);
+        if (!sheet) break;
+        const { writes, taken: accepted } = step.ask();
+        let long: { list: EntryList<unknown>; key: string; older: number; bytes: number } | undefined;
+        let items = 0;
+        let bytes = 0;
+        let oldBytes = 0;
+        for (const [kind, key, value] of writes) {
+          const list: EntryList<unknown> = sheet[kind];
+          const old = deletable(list, key);
+          if (old.older > 0) {
+            long = { list, key, ...old };
+            break;
+          }
+          items += list.count(key) + (value === null ? 0 : 1);
+          bytes += value === null ? 0 : key.length + bytesOf(value);
+          oldBytes += old.bytes;
+        }
+        if (long) trim(long.list, long.key, long.older, long.bytes);
+        if (long || !pending.fits(true, items, bytes, oldBytes)) {
+          const stopped = flush();
+          if (stopped) return stopped;
+          continue;
+        }
+        if (writes.length > 0) pending.add(true, items, bytes, oldBytes);
+        for (const [kind, key, value] of writes) {
+          pending.count(COUNTED[kind], (value === null ? 0 : 1) - sheet[kind].count(key));
+          listFor(step.sheet, kind)?.writes.set(key, value);
+        }
+        taken += step.size;
+        accepted();
+        break;
+      }
+      continue;
+    }
     if (step.kind === 'ids') {
       for (const added of step.ids) {
         const bytes = added.length + 3;
         const stopped = pending.fits(true, 1, bytes, 0) ? null : flush();
         if (stopped) return stopped;
         yield* turn();
-        const target = listFor();
+        const target = listFor(step.sheet, step.list);
         if (!target) break;
         pending.add(true, 1, bytes, 0);
         pending.count('deletedIds', 1);
@@ -344,14 +396,9 @@ export function* transactions(
         yield* turn();
         const list = book.all.get(step.sheet)?.[step.list];
         if (!list || (step.when && !step.when(key))) break;
-        // A key with more entries than one transaction may delete loses the older ones first.
         const { older, bytes: oldBytes } = deletable(list, key);
         if (older > 0) {
-          if (pending.empty) {
-            const batches = list.holding(key);
-            pending.add(true, older, 0, oldBytes);
-            pending.work.push(() => deleteOldest(batches, key, older));
-          }
+          trim(list, key, older, oldBytes);
           const stopped = flush();
           if (stopped) return stopped;
           continue;
@@ -365,7 +412,7 @@ export function* transactions(
         }
         pending.add(true, items, bytes, oldBytes);
         pending.count(COUNTED[step.list], (value === null ? 0 : 1) - list.count(key));
-        listFor()?.writes.set(key, value);
+        listFor(step.sheet, step.list)?.writes.set(key, value);
         taken += 1;
         break;
       }

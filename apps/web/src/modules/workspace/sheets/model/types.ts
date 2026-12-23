@@ -149,7 +149,9 @@ export type Refusal =
   | 'lastVisibleSheet'
   | 'arrayFormula'
   /** The action would take, or write over, only a part of a merge. */
-  | 'mergeCut';
+  | 'mergeCut'
+  /** A sort has a merged cell in its area. */
+  | 'merged';
 
 export type ActionResult =
   | { done: true; sheet?: string }
@@ -200,6 +202,17 @@ export interface SheetActions {
   colorSheet(id: string, color: string | null): ActionReturn;
   setSheetState(id: string, state: 'visible' | 'hidden'): ActionReturn;
   moveCells(sheet: string, area: Area, toSheet: string, row: number, col: number): ActionReturn;
+  /**
+   * Each row of the area gets what another row of it had: row `i`, counted from 0, gets row
+   * `order[i]`, contents and shown styles, inside the columns of the area. A formula is written as a
+   * copy to its new row would be; references to the area stay where they are. Sizes and hidden rows
+   * stay. A merge in the area, or an array formula over more than one row of it, refuses the sort.
+   *
+   * It is one step to undo, and a large one is written in parts. It goes by the ids of the rows and
+   * columns: what another person inserts meanwhile stays where it is, a row they delete is left out,
+   * and an edit of theirs goes with its row, unless the row was written there before the edit.
+   */
+  sortRows(sheet: string, area: Area, order: readonly number[]): ActionReturn;
 }
 
 export interface SheetModelOptions {
