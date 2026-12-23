@@ -210,8 +210,8 @@ export function sizeOf(steps: readonly Step[]): number {
 }
 
 /**
- * Runs the steps, one transaction for each `next`, and gives the items done so far. `around` is
- * called before and after each tracked transaction.
+ * Runs the steps, one transaction for each `next`, and gives the items done so far. It yields only
+ * when another transaction follows. `around` is called before and after each tracked transaction.
  */
 export function* transactions(
   doc: Y.Doc,
@@ -223,22 +223,30 @@ export function* transactions(
   let pending = new Pending();
   let done = 0;
   let taken = 0;
-  const flush = function* () {
+  /** A transaction was written, and the caller has not had its turn since. */
+  let written = false;
+  const flush = () => {
     if (pending.empty) return;
     commit(doc, pending, origins, around);
     pending = new Pending();
     done = taken;
+    written = true;
+  };
+  const turn = function* () {
+    if (!written) return;
+    written = false;
     yield done;
   };
   for (const step of steps) {
     if (step.kind === 'break') {
-      yield* flush();
+      flush();
       continue;
     }
     // Structure goes first, so that an entry step finds the sheet it is made for.
-    if (!pending.tracked && step.kind !== 'work') yield* flush();
+    if (!pending.tracked && step.kind !== 'work') flush();
     if (step.kind === 'work') {
-      if (!pending.fits(step.tracked, step.items, step.bytes, 0)) yield* flush();
+      if (!pending.fits(step.tracked, step.items, step.bytes, 0)) flush();
+      yield* turn();
       pending.add(step.tracked, step.items, step.bytes, 0);
       pending.work.push(() => step.run());
       taken += step.items;
@@ -267,7 +275,8 @@ export function* transactions(
     if (step.kind === 'ids') {
       for (const added of step.ids) {
         const bytes = added.length + 3;
-        if (!pending.fits(true, 1, bytes, 0)) yield* flush();
+        if (!pending.fits(true, 1, bytes, 0)) flush();
+        yield* turn();
         const target = listFor();
         if (!target) break;
         pending.add(true, 1, bytes, 0);
@@ -277,24 +286,35 @@ export function* transactions(
       continue;
     }
     for (const [key, value] of step.writes) {
-      const list = book.all.get(step.sheet)?.[step.list];
-      if (!list) break;
-      // A key with more entries than one transaction may delete loses the older ones first.
-      for (let count = excess(list, key); count > 0; count = excess(list, key)) {
-        yield* flush();
-        const batches = list.holding(key);
-        pending.add(true, count, 0, entryBytes(key, list.entries(key).slice(0, count)));
-        pending.work.push(() => deleteOldest(batches, key, count));
-        yield* flush();
+      // Read again after every turn: others may have written during it.
+      for (;;) {
+        yield* turn();
+        const list = book.all.get(step.sheet)?.[step.list];
+        if (!list) break;
+        // A key with more entries than one transaction may delete loses the older ones first.
+        const older = excess(list, key);
+        if (older > 0) {
+          if (pending.empty) {
+            const batches = list.holding(key);
+            pending.add(true, older, 0, entryBytes(key, list.entries(key).slice(0, older)));
+            pending.work.push(() => deleteOldest(batches, key, older));
+          }
+          flush();
+          continue;
+        }
+        const items = list.count(key) + (value === null ? 0 : 1);
+        const bytes = value === null ? 0 : key.length + bytesOf(value);
+        const oldBytes = entryBytes(key, list.entries(key));
+        if (!pending.fits(true, items, bytes, oldBytes)) {
+          flush();
+          continue;
+        }
+        pending.add(true, items, bytes, oldBytes);
+        listFor()?.writes.set(key, value);
+        taken += 1;
+        break;
       }
-      const items = list.count(key) + (value === null ? 0 : 1);
-      const bytes = value === null ? 0 : key.length + bytesOf(value);
-      const oldBytes = entryBytes(key, list.entries(key));
-      if (!pending.fits(true, items, bytes, oldBytes)) yield* flush();
-      pending.add(true, items, bytes, oldBytes);
-      listFor()?.writes.set(key, value);
-      taken += 1;
     }
   }
-  yield* flush();
+  flush();
 }
