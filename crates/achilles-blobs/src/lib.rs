@@ -62,4 +62,6 @@ pub use store::{
     BoxFuture, CompletedPart, ListedObject, ListedPage, ObjectStore, S3ObjectStore, StoreError,
     StoredPart, UnfinishedUpload, UploadMarker, UploadsPage, VerifiedObject,
 };
-pub use validation::{ContentDisposition, content_disposition, content_disposition_for};
+pub use validation::{
+    ContentDisposition, check_new_blob, content_disposition, content_disposition_for,
+};
