@@ -26,7 +26,7 @@ use achilles_realtime::gateway::{
     Gateway, GatewaySettings, PresenceVisibility, SessionCheck, SessionCheckError, VisibilityError,
 };
 use achilles_realtime::ticket::{TicketSettings, TicketStore};
-use achilles_server::office::{OfficeImports, OfficeImportsParts};
+use achilles_server::office::{ImportChild, OfficeImports, OfficeImportsParts};
 use achilles_server::storage_boot::{quota_contributors, workspace_hooks};
 use achilles_server::{
     AppState, AuthState, CAPABILITIES, ChatState, NotificationsState, OrgState, ProbeError,
@@ -528,9 +528,9 @@ pub fn import_service(
     service_with(pool, child, store, jobs, importers)
 }
 
-fn service_with(
+pub fn service_with(
     pool: PgPool,
-    child: Arc<FakeChild>,
+    child: Arc<dyn ImportChild>,
     store: MemStore,
     jobs: usize,
     importers: OfficeImporters,

@@ -6,7 +6,8 @@
     clippy::indexing_slicing,
     reason = "tests"
 )]
-//! The CSV of a sheet through the office child: the runner, the real binary and its limits.
+//! CSV through the office child, out of a sheet and into one: the runner, the real binary and its
+//! limits.
 
 // The document writer of the sheet handler's tests.
 #[path = "../../achilles-sheets/tests/support/mod.rs"]
@@ -14,8 +15,8 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use achilles_office::{ChildLimits, OfficeError, OfficeWorker};
-use achilles_sheet_files::{EXPORT_CSV, EXPORT_CSV_LIMITS};
+use achilles_office::{ChildLimits, ImportPayload, OfficeError, OfficeWorker};
+use achilles_sheet_files::{EXPORT_CSV, EXPORT_CSV_LIMITS, IMPORT_SHEET, IMPORT_SHEET_LIMITS};
 use support::*;
 
 const BIN: &str = env!("CARGO_BIN_EXE_achilles-server");
@@ -208,4 +209,43 @@ async fn a_long_chain_of_cells_still_calculates() {
 
     assert_eq!(csv.split("\r\n").next(), Some("20000"));
     assert_eq!(csv.split("\r\n").count(), LENGTH);
+}
+
+async fn import(file: &[u8]) -> Result<ImportPayload, OfficeError> {
+    let answer = OfficeWorker::with_program(BIN)
+        .run(
+            (),
+            IMPORT_SHEET,
+            &["csv"],
+            file.to_vec(),
+            IMPORT_SHEET_LIMITS,
+        )
+        .await?;
+    ImportPayload::decode(answer)
+}
+
+#[tokio::test]
+async fn a_csv_file_becomes_the_first_update_of_a_sheet() {
+    let answer = import(b"Nama,Saldo\r\nRina Wijaya,1250.5\r\n")
+        .await
+        .unwrap();
+
+    assert_eq!(answer.dropped, []);
+    let workbook = workbook_of(&answer.payload);
+    assert_eq!(workbook.sheets[0].name, "Sheet1");
+    assert_eq!(workbook.sheets[0].cells.len(), 4);
+    // What the document holds goes out again as it came in.
+    let state = state_of(&loaded(&answer.payload));
+    let id = workbook.sheets[0].id.clone();
+    let out = child(EXPORT_CSV, &[&id], state, EXPORT_CSV_LIMITS).await;
+    assert_eq!(out.as_deref(), Ok("Nama,Saldo\r\nRina Wijaya,1250.5"));
+}
+
+#[tokio::test]
+async fn a_file_that_is_no_text_is_refused_by_the_child() {
+    let binary = import(b"\0\x01\x02 not a table").await;
+    assert_eq!(binary.unwrap_err(), OfficeError::UnsupportedMediaType);
+    let large = import(&vec![b'a'; 10 * 1024 * 1024 + 1]).await;
+    assert_eq!(large.unwrap_err(), OfficeError::PayloadTooLarge);
+    the_next_child_runs_as_usual().await;
 }

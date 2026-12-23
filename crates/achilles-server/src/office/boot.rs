@@ -7,7 +7,10 @@ use std::sync::Arc;
 use achilles_blobs::{BlobQuotaGuard, ObjectStore};
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::CrdtStore;
-use achilles_office::{OfficeError, OfficeFormat, OfficeImporters, OfficeSemaphore, OfficeWorker};
+use achilles_office::{
+    ChildLimits, OfficeError, OfficeFormat, OfficeImporter, OfficeImporters, OfficeSemaphore,
+    OfficeWorker,
+};
 use achilles_workspace::WorkspaceService;
 use sqlx::PgPool;
 use tokio::sync::{Notify, watch};
@@ -21,10 +24,28 @@ pub(crate) struct Readers {
     importers: OfficeImporters,
 }
 
+/// A file the child reads into a new sheet. What the child answers already is the first update.
+struct SheetFile;
+
+impl OfficeImporter for SheetFile {
+    fn asset_kind(&self) -> AssetKind {
+        AssetKind::Sheet
+    }
+
+    fn task(&self) -> &'static str {
+        achilles_sheet_files::IMPORT_SHEET
+    }
+
+    fn limits(&self) -> ChildLimits {
+        achilles_sheet_files::IMPORT_SHEET_LIMITS
+    }
+}
+
 /// Every format this server has an importer for.
-fn registered() -> OfficeImporters {
+#[must_use]
+pub fn registered() -> OfficeImporters {
     // A format is added here, one `with` line each.
-    OfficeImporters::new()
+    OfficeImporters::new().with(OfficeFormat::Csv, Arc::new(SheetFile))
 }
 
 /// The child and the formats it can import, possibly none: the routes still answer then, and
@@ -139,7 +160,7 @@ impl Loop {
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod tests {
     use achilles_db::BoxFuture;
-    use achilles_office::{ChildLimits, OfficeImporter, OfficePermit};
+    use achilles_office::OfficePermit;
 
     use super::*;
 

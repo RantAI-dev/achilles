@@ -27,6 +27,7 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 pub use boot::Loop as ImportLoop;
+pub use boot::registered as registered_importers;
 pub use child::ImportChild;
 pub(crate) use routes::{openapi, router};
 pub use worker::run_import_loop;

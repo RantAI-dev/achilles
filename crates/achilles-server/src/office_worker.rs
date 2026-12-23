@@ -15,6 +15,7 @@ type Task = fn(&[String], &mut dyn Read) -> Result<Vec<u8>, OfficeError>;
 fn task(name: &str) -> Option<Task> {
     match name {
         achilles_sheet_files::EXPORT_CSV => Some(achilles_sheet_files::export_csv),
+        achilles_sheet_files::IMPORT_SHEET => Some(achilles_sheet_files::import_sheet),
         _ => None,
     }
 }
