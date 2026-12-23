@@ -42,8 +42,9 @@ export function applyServerBytes(doc: Y.Doc, updates: readonly (Uint8Array | nul
     doc.transact(() => {
       for (const update of updates) {
         if (!update) continue;
-        announceBytes(doc, update);
         Y.applyUpdate(doc, update, SERVER_ORIGIN);
+        // Only what could be read is handed on; the transaction's end still comes after this.
+        announceBytes(doc, update);
       }
     }, SERVER_ORIGIN);
     return true;
