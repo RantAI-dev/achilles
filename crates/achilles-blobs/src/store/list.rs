@@ -1,4 +1,4 @@
-//! S3 `ListObjectsV2` XML response parser and types.
+//! S3 `ListObjectsV2` XML response parser and types, and the XML helpers the multipart calls share.
 
 use achilles_core::time::days_from_civil;
 
@@ -23,19 +23,9 @@ pub struct ListedPage {
 pub(crate) fn parse_list_objects_v2(body: &[u8]) -> Result<ListedPage, StoreError> {
     let xml = std::str::from_utf8(body)
         .map_err(|_| StoreError::Upstream("LIST response was not valid UTF-8".to_owned()))?;
-    let inner = extract_root_inner(xml)?;
+    let inner = extract_root_inner(xml, "ListBucketResult")?;
 
-    let is_truncated = match extract_leaf_text(inner, "IsTruncated")? {
-        Some("true") => true,
-        Some("false") => false,
-        Some(_) | None => {
-            return Err(StoreError::Upstream(
-                "LIST response missing or invalid IsTruncated".to_owned(),
-            ));
-        }
-    };
-
-    let next_continuation_token = if is_truncated {
+    let next_continuation_token = if extract_is_truncated(inner)? {
         let raw_token = extract_leaf_text(inner, "NextContinuationToken")?.ok_or_else(|| {
             StoreError::Upstream("LIST response truncated without NextContinuationToken".to_owned())
         })?;
@@ -51,24 +41,8 @@ pub(crate) fn parse_list_objects_v2(body: &[u8]) -> Result<ListedPage, StoreErro
     };
 
     let mut objects = Vec::new();
-    let mut rest = inner;
-    while let Some(block_start) = find_open_tag(rest, "Contents") {
-        let after_open = rest
-            .get(block_start..)
-            .ok_or_else(|| StoreError::Upstream("LIST XML slice error".to_owned()))?;
-        let Some(end_rel) = after_open.find("</Contents>") else {
-            return Err(StoreError::Upstream(
-                "LIST response has unclosed Contents element".to_owned(),
-            ));
-        };
-        let block = after_open
-            .get(..end_rel)
-            .ok_or_else(|| StoreError::Upstream("LIST XML slice error".to_owned()))?;
+    for block in extract_blocks(inner, "Contents")? {
         objects.push(parse_contents_block(block)?);
-        let next_offset = end_rel + "</Contents>".len();
-        rest = after_open
-            .get(next_offset..)
-            .ok_or_else(|| StoreError::Upstream("LIST XML slice error".to_owned()))?;
     }
 
     Ok(ListedPage {
@@ -77,23 +51,52 @@ pub(crate) fn parse_list_objects_v2(body: &[u8]) -> Result<ListedPage, StoreErro
     })
 }
 
-fn extract_root_inner(xml: &str) -> Result<&str, StoreError> {
-    let start = find_open_tag(xml, "ListBucketResult").ok_or_else(|| {
-        StoreError::Upstream("LIST response missing ListBucketResult element".to_owned())
-    })?;
+/// The text inside every `<tag>` element, in document order.
+pub(super) fn extract_blocks<'a>(xml: &'a str, tag: &str) -> Result<Vec<&'a str>, StoreError> {
+    let close_tag = format!("</{tag}>");
+    let mut blocks = Vec::new();
+    let mut rest = xml;
+    while let Some(block_start) = find_open_tag(rest, tag) {
+        let after_open = rest
+            .get(block_start..)
+            .ok_or_else(|| StoreError::Upstream("S3 XML slice error".to_owned()))?;
+        let Some((block, after_block)) = after_open.split_once(&close_tag) else {
+            return Err(StoreError::Upstream(format!(
+                "S3 XML has an unclosed {tag} element"
+            )));
+        };
+        blocks.push(block);
+        rest = after_block;
+    }
+    Ok(blocks)
+}
+
+pub(super) fn extract_is_truncated(xml: &str) -> Result<bool, StoreError> {
+    match extract_leaf_text(xml, "IsTruncated")? {
+        Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        Some(_) | None => Err(StoreError::Upstream(
+            "S3 XML is missing a valid IsTruncated".to_owned(),
+        )),
+    }
+}
+
+pub(super) fn extract_root_inner<'a>(xml: &'a str, root: &str) -> Result<&'a str, StoreError> {
+    let start = find_open_tag(xml, root)
+        .ok_or_else(|| StoreError::Upstream(format!("S3 XML is missing the {root} element")))?;
     let after_open = xml
         .get(start..)
-        .ok_or_else(|| StoreError::Upstream("LIST XML slice error".to_owned()))?;
-    let end = after_open.find("</ListBucketResult>").ok_or_else(|| {
-        StoreError::Upstream("LIST response missing closing ListBucketResult".to_owned())
-    })?;
+        .ok_or_else(|| StoreError::Upstream("S3 XML slice error".to_owned()))?;
+    let end = after_open
+        .find(&format!("</{root}>"))
+        .ok_or_else(|| StoreError::Upstream(format!("S3 XML has an unclosed {root} element")))?;
     after_open
         .get(..end)
-        .ok_or_else(|| StoreError::Upstream("LIST XML slice error".to_owned()))
+        .ok_or_else(|| StoreError::Upstream("S3 XML slice error".to_owned()))
 }
 
 /// Finds `<tag>` or `<tag ...>` and returns the byte offset immediately after `>`.
-fn find_open_tag(xml: &str, tag: &str) -> Option<usize> {
+pub(super) fn find_open_tag(xml: &str, tag: &str) -> Option<usize> {
     let mut search_from = 0;
     while let Some(rel) = xml.get(search_from..)?.find('<') {
         let lt_idx = search_from + rel;
@@ -118,25 +121,28 @@ fn find_open_tag(xml: &str, tag: &str) -> Option<usize> {
     None
 }
 
-fn extract_leaf_text<'a>(xml: &'a str, tag: &str) -> Result<Option<&'a str>, StoreError> {
+pub(super) fn extract_leaf_text<'a>(
+    xml: &'a str,
+    tag: &str,
+) -> Result<Option<&'a str>, StoreError> {
     let Some(start) = find_open_tag(xml, tag) else {
         return Ok(None);
     };
     let after_open = xml
         .get(start..)
-        .ok_or_else(|| StoreError::Upstream("LIST XML slice error".to_owned()))?;
+        .ok_or_else(|| StoreError::Upstream("S3 XML slice error".to_owned()))?;
     let close_tag = format!("</{tag}>");
     let Some(end) = after_open.find(&close_tag) else {
         return Err(StoreError::Upstream(format!(
-            "LIST response has unclosed {tag} element"
+            "S3 XML has an unclosed {tag} element"
         )));
     };
     let text = after_open
         .get(..end)
-        .ok_or_else(|| StoreError::Upstream("LIST XML slice error".to_owned()))?;
+        .ok_or_else(|| StoreError::Upstream("S3 XML slice error".to_owned()))?;
     if text.contains('<') {
         return Err(StoreError::Upstream(format!(
-            "LIST response has unexpected nested tag in {tag}"
+            "S3 XML has an unexpected nested tag in {tag}"
         )));
     }
     Ok(Some(text))
@@ -170,7 +176,7 @@ fn parse_contents_block(block: &str) -> Result<ListedObject, StoreError> {
     })
 }
 
-fn unescape_xml(raw: &str) -> Result<String, StoreError> {
+pub(super) fn unescape_xml(raw: &str) -> Result<String, StoreError> {
     if !raw.contains('&') {
         return Ok(raw.to_owned());
     }
@@ -179,21 +185,21 @@ fn unescape_xml(raw: &str) -> Result<String, StoreError> {
     while let Some(amp) = rest.find('&') {
         let before = rest
             .get(..amp)
-            .ok_or_else(|| StoreError::Upstream("LIST XML entity slice error".to_owned()))?;
+            .ok_or_else(|| StoreError::Upstream("S3 XML entity slice error".to_owned()))?;
         out.push_str(before);
         let after_amp = rest
             .get(amp + 1..)
-            .ok_or_else(|| StoreError::Upstream("LIST XML entity slice error".to_owned()))?;
-        let semi = after_amp.find(';').ok_or_else(|| {
-            StoreError::Upstream("LIST response contains unterminated XML entity".to_owned())
-        })?;
+            .ok_or_else(|| StoreError::Upstream("S3 XML entity slice error".to_owned()))?;
+        let semi = after_amp
+            .find(';')
+            .ok_or_else(|| StoreError::Upstream("S3 XML has an unterminated entity".to_owned()))?;
         let entity = after_amp
             .get(..semi)
-            .ok_or_else(|| StoreError::Upstream("LIST XML entity slice error".to_owned()))?;
+            .ok_or_else(|| StoreError::Upstream("S3 XML entity slice error".to_owned()))?;
         out.push(decode_xml_entity(entity)?);
         rest = after_amp
             .get(semi + 1..)
-            .ok_or_else(|| StoreError::Upstream("LIST XML entity slice error".to_owned()))?;
+            .ok_or_else(|| StoreError::Upstream("S3 XML entity slice error".to_owned()))?;
     }
     out.push_str(rest);
     Ok(out)
@@ -213,39 +219,39 @@ fn decode_xml_entity(entity: &str) -> Result<char, StoreError> {
             {
                 if hex_str.is_empty() {
                     return Err(StoreError::Upstream(
-                        "LIST response has empty hex XML character reference".to_owned(),
+                        "S3 XML has an empty hex character reference".to_owned(),
                     ));
                 }
                 u32::from_str_radix(hex_str, 16).map_err(|_| {
-                    StoreError::Upstream("LIST response has invalid hex XML entity".to_owned())
+                    StoreError::Upstream("S3 XML has an invalid hex entity".to_owned())
                 })?
             } else if let Some(dec_str) = entity.strip_prefix('#') {
                 if dec_str.is_empty() {
                     return Err(StoreError::Upstream(
-                        "LIST response has empty numeric XML character reference".to_owned(),
+                        "S3 XML has an empty numeric character reference".to_owned(),
                     ));
                 }
                 dec_str.parse::<u32>().map_err(|_| {
-                    StoreError::Upstream("LIST response has invalid numeric XML entity".to_owned())
+                    StoreError::Upstream("S3 XML has an invalid numeric entity".to_owned())
                 })?
             } else {
                 return Err(StoreError::Upstream(
-                    "LIST response has unknown XML entity".to_owned(),
+                    "S3 XML has an unknown entity".to_owned(),
                 ));
             };
             if code_point == 0 {
                 return Err(StoreError::Upstream(
-                    "LIST response has disallowed NUL XML character reference".to_owned(),
+                    "S3 XML has a NUL character reference".to_owned(),
                 ));
             }
             char::from_u32(code_point).ok_or_else(|| {
-                StoreError::Upstream("LIST response has invalid Unicode XML entity".to_owned())
+                StoreError::Upstream("S3 XML has an invalid Unicode entity".to_owned())
             })
         }
     }
 }
 
-fn parse_iso8601_utc_ms(raw: &str) -> Result<i64, StoreError> {
+pub(super) fn parse_iso8601_utc_ms(raw: &str) -> Result<i64, StoreError> {
     let trimmed = raw.trim();
     let body = trimmed
         .strip_suffix('Z')

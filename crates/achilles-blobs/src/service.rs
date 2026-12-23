@@ -740,6 +740,12 @@ impl BlobService {
                     delete_final_key: false,
                 };
             }
+            Err(err @ (StoreError::NoSuchUpload | StoreError::InvalidParts)) => {
+                return VerifyOutcome::Failed {
+                    err: BlobError::Upstream(err.to_string()),
+                    delete_final_key: false,
+                };
+            }
         }
 
         match self.store.copy(staging, final_key).await {
@@ -754,6 +760,12 @@ impl BlobService {
             Err(StoreError::Upstream(cause)) => {
                 return VerifyOutcome::Failed {
                     err: BlobError::Upstream(cause),
+                    delete_final_key: false,
+                };
+            }
+            Err(err @ (StoreError::NoSuchUpload | StoreError::InvalidParts)) => {
+                return VerifyOutcome::Failed {
+                    err: BlobError::Upstream(err.to_string()),
                     delete_final_key: false,
                 };
             }
@@ -789,6 +801,12 @@ impl BlobService {
                 err: BlobError::Upstream(cause),
                 delete_final_key: true,
             },
+            Err(err @ (StoreError::NoSuchUpload | StoreError::InvalidParts)) => {
+                VerifyOutcome::Failed {
+                    err: BlobError::Upstream(err.to_string()),
+                    delete_final_key: true,
+                }
+            }
         }
     }
 
