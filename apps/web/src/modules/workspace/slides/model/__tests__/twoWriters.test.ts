@@ -2,6 +2,7 @@
 // contract, no document ever lacks something it must have, and after each exchange both read the same.
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
+import type { ColorScheme, Fonts } from '../keyValues';
 import { checkUpdate } from './checkUpdate';
 import { copyOf } from './docOf';
 import { modelOf, seededDoc, TEXT_ORIGIN } from './modelOf';
@@ -50,6 +51,11 @@ function press(person: Person, kind: keyof Pressed, pressed: Pressed): void {
   if (person.history[kind]() === true) pressed[kind] += 1;
 }
 
+const themeOf = ({ pages }: Person) => {
+  const master = pages.get('m')!;
+  return { colors: master.get('colors') as ColorScheme, fonts: master.get('fonts') as Fonts };
+};
+
 function act(person: Person, pick: Chooser, pressed: Pressed): void {
   const { model, actions, history } = person;
   const slides = model.slides().map((slide) => slide.id);
@@ -78,6 +84,11 @@ function act(person: Person, pick: Chooser, pressed: Pressed): void {
     () => actions.order(slide, pick.some(own), pick.one(['front', 'back', 'forward', 'backward'] as const)!),
     () => actions.group(slide, pick.some(own).concat(pick.some(own))),
     () => actions.ungroup(slide, pick.some(own)),
+    () => actions.setBackground([pick.one([slide, 'l1', 'm'])!], pick.one([null, { type: 'solid' as const, color: { c: 'accent2' } }])!),
+    () => actions.setThemeColors('m', { accent1: pick.one(['#101010', '#202020'])! }),
+    () => actions.setThemeFonts('m', { minor: pick.one(['Arial', 'Georgia'])! }),
+    () => actions.setTheme('m', { ...themeOf(person), name: pick.one(['Night', null])! }),
+    () => actions.setSize(pick.one([[12_192_000, 6_858_000], [9_144_000, 6_858_000]] as const)!),
     () => type(person, pick),
     () => type(person, pick),
     () => type(person, pick),
@@ -125,7 +136,7 @@ const read = ({ doc, model }: Person) => ({
   slides: model.slides(),
   layouts: model.layouts(),
   pages: model.slides().map(({ id }) => [model.page(id), model.notes(id)]),
-  document: [doc.getMap('pages').toJSON(), doc.getMap('images').toJSON()],
+  document: [doc.getMap('settings').toJSON(), doc.getMap('pages').toJSON(), doc.getMap('images').toJSON()],
 });
 
 /** Nothing the document holds breaks the contract, whoever wrote which part of it. */

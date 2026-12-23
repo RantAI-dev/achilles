@@ -4,7 +4,8 @@ import type * as Y from 'yjs';
 import type { Frame, LineEnd } from '../deck';
 import { planGroup, planOrder, planUngroup, type Order } from './arrangeActions';
 import { planAddImage, planAddLine, planAddShape, planAddText, planDuplicate, planFormat, planPlace, planRemove } from './boxActions';
-import type { Transition } from './keyValues';
+import { planSetBackground, planSetSize, planSetTheme, planSetThemeColors, planSetThemeFonts, type Theme } from './deckActions';
+import type { ColorScheme, Fonts, Transition } from './keyValues';
 import { planSetLayout } from './layoutActions';
 import {
   planAddSlide, planDeleteSlides, planDuplicateSlides, planMoveSlides, planSetHidden, planSetName, planSetTransition,
@@ -17,7 +18,7 @@ import type { Plan } from './writer';
 export type Limited = 'slides' | 'pages' | 'elements' | 'pageElements' | 'cells' | 'images' | 'blocks' | 'bytes' | 'text' | 'table';
 export interface Refused { refused: Limited }
 
-export type { Order };
+export type { Order, Theme };
 export type Flip = 'h' | 'v' | 'hv' | null;
 export interface Placed { frame: Frame; rot: number; flip: Flip }
 export interface NewPicture { src: string; width: number; height: number }
@@ -67,6 +68,14 @@ export interface DeckActions {
   group(page: string, ids: readonly string[]): string | null | Refused;
   /** Ends the groups the boxes are in. */
   ungroup(page: string, ids: readonly string[]): Refused | undefined;
+  /** Of slides, layouts and masters; `null` goes back to the one inherited. */
+  setBackground(ids: readonly string[], fill: FillValue | null): Refused | undefined;
+  setTheme(master: string, theme: Theme): Refused | undefined;
+  /** One colour or several of a master's theme; the others stay. */
+  setThemeColors(master: string, colors: Partial<ColorScheme>): Refused | undefined;
+  setThemeFonts(master: string, fonts: Partial<Fonts>): Refused | undefined;
+  /** Of every page. No box moves. */
+  setSize(size: readonly [number, number]): Refused | undefined;
 }
 
 /** What an action is planned on. */
@@ -95,5 +104,10 @@ export function createActions(submit: Submit): DeckActions {
     order: (page, ids, how) => submit((view) => planOrder(view, page, ids, how), undefined),
     group: (page, ids) => submit<string | null>((view) => planGroup(view, page, ids), null),
     ungroup: (page, ids) => submit((view) => planUngroup(view, page, ids), undefined),
+    setBackground: (ids, fill) => submit((view) => planSetBackground(view, ids, fill), undefined),
+    setTheme: (master, theme) => submit((view) => planSetTheme(view, master, theme), undefined),
+    setThemeColors: (master, colors) => submit((view) => planSetThemeColors(view, master, colors), undefined),
+    setThemeFonts: (master, fonts) => submit((view) => planSetThemeFonts(view, master, fonts), undefined),
+    setSize: (size) => submit((view) => planSetSize(view, size), undefined),
   };
 }
