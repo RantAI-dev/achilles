@@ -9,6 +9,7 @@ import { SheetEditor } from '../screen/SheetEditor';
 import type { SheetEditorProps } from '../screen/types';
 import type { SheetScreenProps } from './LiveSheetScreen';
 import { SheetScreenMenu } from './SheetScreenMenu';
+import { sheetOpenOptions } from './sheetSessions';
 import { createSheetText } from './sheetText';
 
 const Frame: React.FC<{ bar?: React.ReactNode; children: React.ReactNode }> = ({ bar, children }) => (
@@ -35,7 +36,7 @@ const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> =
 
 const SheetScreen: React.FC<SheetScreenProps> = ({ assetId, title }) => {
   const { currentUser } = useAchilles();
-  const { session, failed, retry } = useDocSession(currentUser.id, assetId, title);
+  const { session, failed, retry } = useDocSession(currentUser.id, assetId, title, sheetOpenOptions());
   if (session) {
     const me = { id: currentUser.id, displayName: currentUser.name };
     return <OpenSheet key={session.assetId} session={session} me={me} />;
