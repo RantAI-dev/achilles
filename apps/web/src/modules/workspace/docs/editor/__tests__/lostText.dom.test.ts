@@ -6,8 +6,8 @@ import type { PmNode } from '../../../../../lib/docCodec';
 import { onReceivedBytes } from '../../../../../lib/docSync/receivedBytes';
 import { applyServerBytes } from '../../../../../lib/docSync/serverBytes';
 import { detachDom } from '../../../../../test/dom';
-import { block, caret, loaded, openDom, p, type } from './helpers';
-import { pair, pass, sync, type Person } from './pair';
+import { block, caret, loaded, openDom, p, type, text } from './helpers';
+import { deliverReversed, pair, pass, sync, type Person } from './pair';
 
 const people: Person[] = [];
 beforeAll(openDom);
@@ -235,6 +235,33 @@ describe('only text this person typed', () => {
     expect(a.lost).toEqual([[' world']]);
   });
 
+  test('holds no line break that a change of the block wrote', async () => {
+    const broken = block('paragraph', [text('one'), block('hardBreak'), text('two')]);
+    const [a, b] = await two(block('blockquote', [broken]), p('end'));
+    caret(a.editor, 3);
+    a.editor.commands.toggleCodeBlock();
+    drop(b);
+    sync(a, b);
+    pass(a, 1000);
+    expect(a.lost).toEqual([]);
+  });
+
+  test.each<[string, (who: Person) => void]>([
+    ['moved', (a) => void (caret(a.editor, after(a, 'hello')), a.editor.commands.splitBlock())],
+    ['brought back by undo', (a) => (select(a, after(a, 'hello'), after(a, 'hello world')), a.editor.commands.deleteSelection(), void a.editor.commands.undo())],
+  ])('is not told of when it was %s while another deleted it on purpose', async (_name, rewrite) => {
+    const [a, b] = await two(block('blockquote', [p('hello')]), p('end'));
+    typeAfter(a, 'hello', ' world');
+    sync(a, b);
+    yUndoPluginKey.getState(a.editor.state)!.undoManager.stopCapturing();
+    rewrite(a);
+    drop(b);
+    sync(a, b);
+    pass(a, 1000);
+    expect(a.editor.getText()).not.toContain('world');
+    expect(a.lost).toEqual([]);
+  });
+
   test('inside the same letters is told as lost', async () => {
     const [a, b] = await two(p('ab'), p('end'));
     caret(a.editor, 2);
@@ -256,6 +283,20 @@ describe('updates as they may arrive', () => {
     expect(applyServerBytes(a.doc, [...b.out.splice(0), again])).toBe(true);
     pass(a, 1000);
     expect(a.lost).toEqual([['hello']]);
+  });
+
+  test('a move that arrives before what it builds on is still followed', async () => {
+    const [a, b] = await two(block('blockquote', [p('quoted')]), p('tail'), p('end'));
+    typeAfter(a, 'tail', ' world');
+    sync(a, b);
+    drop(a);
+    typeAfter(b, 'end', ' more');
+    caret(b.editor, after(b, 'tail world') - 'tail world'.length);
+    b.editor.commands.joinBackward();
+    deliverReversed(b, a);
+    pass(a, 1000);
+    expect(a.editor.getText()).not.toContain('world');
+    expect(a.lost).toEqual([[' world']]);
   });
 
   test('a deletion that waits for the change before it is still one that was meant', async () => {

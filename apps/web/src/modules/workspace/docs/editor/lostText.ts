@@ -92,8 +92,13 @@ export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode
     typed.add(client, clock, at);
     mine.add(client, clock, at);
   };
+  // The version of a character that this person replaced themselves, by a move, an undo or a redo.
+  const earlier = new Map<string, Y.ID>();
+  const key = ({ client, clock }: Y.ID) => `${client}:${clock}`;
   /** Updates applied while some of what they name has not arrived. */
   let waiting: Received[] = [];
+  // Yjs deletes at once and writes what it builds on later, so what was taken waits for its new place.
+  let held: { deleted: Deleted[]; written: Char[][] } = { deleted: [], written: [] };
   let received: Uint8Array[] = [];
   const unlisten = onReceivedBytes(doc, (update) => received.push(update));
   // Nothing of one transaction counts for the next.
@@ -142,7 +147,7 @@ export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode
     const updates = remote ? [...waiting, ...received.map((update) => Y.decodeUpdate(update))] : [];
     received = [];
     if (remote) waiting = doc.store.pendingStructs || doc.store.pendingDs ? updates : [];
-    const written = writtenIn(doc, transaction, updates);
+    let written = writtenIn(doc, transaction, updates);
 
     const texts = new Set<Y.AbstractType<unknown>>();
     Y.iterateDeletedStructs(transaction, transaction.deleteSet, (struct) => {
@@ -150,11 +155,23 @@ export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode
         texts.add(struct.parent as Y.AbstractType<unknown>);
       }
     });
-    const deleted = [...texts].flatMap((text) => deletedText(text, transaction));
+    let deleted = [...texts].flatMap((text) => deletedText(text, transaction));
+    if (remote) {
+      deleted = [...held.deleted, ...deleted];
+      written = [...held.written, ...written];
+      const early = doc.store.pendingStructs !== null;
+      held = early ? { deleted, written } : { deleted: [], written: [] };
+      if (early) return;
+    }
     // A remote change names what its maker had; this person's own changes had everything.
-    const had = ({ client, clock }: Char) =>
+    const had = ({ client, clock }: Pick<Char, 'client' | 'clock'>) =>
       !remote || updates.some(({ ds }) => Y.isDeleted(ds, Y.createID(client, clock)));
     const moved = movedChars(deleted, written, had);
+    // Whoever deleted a version this person has since replaced had the text, and meant it.
+    const meant = (char: Y.ID) => {
+      for (let id: Y.ID | undefined = char; id; id = earlier.get(key(id))) if (had(id)) return true;
+      return false;
+    };
 
     const lost: Lost[] = [];
     for (const stretch of deleted) {
@@ -164,13 +181,14 @@ export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode
         const copy = moved.get(char);
         if (copy) {
           remember(copy, at);
+          if (!remote) earlier.set(key(copy), Y.createID(char.client, char.clock));
           const struct = Y.getItem(doc.store, Y.createID(copy.client, copy.clock));
           // Moved along, and alive: nothing is lost.
           if (!struct.deleted) continue;
           typed.take(copy.client, copy.clock);
           // Whoever moved it may have deleted it from its new place.
-          if (had(copy)) continue;
-        } else if (had(char)) {
+          if (meant(copy)) continue;
+        } else if (meant(char)) {
           // Deleted by this person, or by one who had it and meant to.
           continue;
         }
@@ -185,8 +203,16 @@ export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode
       for (const stretch of written) {
         for (const char of stretch) {
           if (copies.has(char)) continue;
-          const at = back ? back.get(`${char.client}:${char.clock}`) : order++;
-          if (at !== undefined) remember(char, at);
+          // A code block holds a line break as text where a paragraph holds a node: nobody typed it.
+          if (char.value === '\n') continue;
+          if (!back) {
+            remember(char, order++);
+            continue;
+          }
+          const old = back.get(`${char.client}:${char.clock}`);
+          if (!old) continue;
+          remember(char, old.order);
+          earlier.set(`${char.client}:${char.clock}`, old.from);
         }
       }
       return;

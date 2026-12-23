@@ -206,23 +206,27 @@ export function movedChars(
 
 /**
  * The characters of `mine` that an undo or redo of `transaction` brought back, under their new ids,
- * each with the order it was typed in. Yjs links what it deleted to what it wrote in its place.
+ * each with the order it was typed in and the version it replaces. Yjs links what it deleted to what
+ * it wrote in its place.
  */
 export function broughtBack(
   mine: TypedChars,
   store: Y.Doc['store'],
   transaction: Y.Transaction,
-): Map<string, number> {
-  const back = new Map<string, number>();
+): Map<string, { order: number; from: Y.ID }> {
+  const back = new Map<string, { order: number; from: Y.ID }>();
   for (const { client, clock, length, order } of mine) {
     for (let at = 0; at < length; at += 1) {
       let id = Y.createID(client, clock + at);
       let item = Y.getItem(store, id);
+      let from = id;
       while (item instanceof Y.Item && item.redone) {
+        from = id;
         id = Y.createID(item.redone.client, item.redone.clock + id.clock - item.id.clock);
         item = Y.getItem(store, id);
       }
-      if (id.clock >= (transaction.beforeState.get(id.client) ?? 0)) back.set(`${id.client}:${id.clock}`, order + at);
+      if (id.clock < (transaction.beforeState.get(id.client) ?? 0)) continue;
+      back.set(`${id.client}:${id.clock}`, { order: order + at, from });
     }
   }
   return back;
