@@ -73,10 +73,20 @@ export function getSortValue(field: Field, raw: RowValue | undefined, kind: Fiel
 
 export function sortRows(rows: QueryRow[], order: Ordering[], context: QueryContext): QueryRow[] {
   if (!order.length) return rows;
+  const labels = order.map(({ field }) => {
+    if (fieldKind(field, context) !== 'choice' || ['blocked', 'priority'].includes(field)) return null;
+    return new Map(context.options[field]?.map(({ value, label }) => [value, label]));
+  });
   const decorated = rows.map((row, index) => ({
     row,
     index,
-    keys: order.map((entry) => getSortValue(entry.field, row.values?.[entry.field], fieldKind(entry.field, context))),
+    keys: order.map(({ field }, i) => {
+      const raw = row.values?.[field];
+      const names = labels[i];
+      const display = (value: string) => names?.get(value) ?? value;
+      const value = !names ? raw : Array.isArray(raw) ? raw.map(display) : typeof raw === 'string' ? display(raw) : raw;
+      return getSortValue(field, value, fieldKind(field, context));
+    }),
   }));
   decorated.sort((left, right) => {
     for (let i = 0; i < order.length; i += 1) {

@@ -344,3 +344,23 @@ describe('ExplorerControls grouped criteria and query text', () => {
     }
   });
 });
+
+it('shows operators in nested filters and syncs text choices with visual checkboxes', () => {
+  const { changes } = renderExplorer();
+  press('Advanced search');
+  const dialog = screen.getByRole('dialog');
+  fireEvent.change(within(dialog).getByLabelText('Query text'), {
+    target: { value: 'NOT (priority IN (High, Urgent) OR team = "Growth team") AND status != done' },
+  });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Basic rules' }));
+  for (const name of ['High', 'Urgent']) {
+    expect(within(dialog).getAllByRole('checkbox', { name })).toHaveLength(1);
+    expect(within(dialog).getByRole('checkbox', { name, checked: true })).toBeTruthy();
+  }
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Apply filters' }));
+  const filters = screen.getByRole('group', { name: 'Active filters' });
+  expect(filters.textContent).toContain('NOT (');
+  expect(filters.textContent).toContain('OR');
+  expect(filters.textContent).toContain(') AND');
+  expect((lastValue(changes).where.children[0] as Clause).not).toBe(true);
+});

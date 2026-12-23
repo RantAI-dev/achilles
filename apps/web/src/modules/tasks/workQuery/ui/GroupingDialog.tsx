@@ -197,7 +197,7 @@ export const GroupingDialog: React.FC<GroupingDialogProps> = ({
             group.
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-5 py-3">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-5 py-3 max-sm:gap-1 max-sm:px-2 max-sm:[&>button]:px-2 max-sm:[&>button]:text-xs">
           <Button
             type="button"
             variant="ghost"

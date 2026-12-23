@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Ban,
+  ListFilter,
   CalendarClock,
   CircleDot,
   Clock,
   Code,
-  Filter,
   Layers,
   RotateCcw,
   User,
@@ -17,6 +17,7 @@ import type { ChipEntry } from './queryModel';
 import {
   QUICK_TOGGLES,
   activeChips,
+  fieldTitle,
   clearAll,
   removeRuleAtPath,
   toggleQuick,
@@ -85,9 +86,9 @@ export const ExplorerControls: React.FC<ExplorerControlsProps> = ({
     chips.length > 0 || value.order.length > 0 || value.groups.length > 0;
 
   return (
-    <div className="flex w-full min-w-0 flex-col gap-2" data-work-query-toolbar>
-      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Work query">
-        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Quick filters">
+    <div className="flex w-full min-w-0 flex-col gap-1.5" data-work-query-toolbar>
+      <div className="flex flex-wrap items-center gap-1.5 max-md:flex-nowrap max-md:overflow-x-auto max-md:[&>*]:shrink-0" role="group" aria-label="Work query">
+        <div className="flex flex-wrap items-center gap-1 max-md:order-last max-md:flex-nowrap" role="group" aria-label="Quick filters">
           {QUICK_TOGGLES.map((definition) => {
             const active = !!quick[definition.key];
             return (
@@ -116,11 +117,13 @@ export const ExplorerControls: React.FC<ExplorerControlsProps> = ({
           type="button"
           variant="outline"
           size="sm"
+          aria-label="Add filter"
+          title="Build filter rules and sort results"
           onClick={(event) => openBuilder('basic', event.currentTarget)}
           className="max-md:h-11"
         >
-          <Filter className="h-3.5 w-3.5" aria-hidden="true" />
-          Add filter
+          <ListFilter className="h-3.5 w-3.5" aria-hidden="true" />
+          Rules
         </Button>
         <Button
           type="button"
@@ -136,6 +139,7 @@ export const ExplorerControls: React.FC<ExplorerControlsProps> = ({
           type="button"
           variant="outline"
           size="sm"
+          aria-label="Group"
           aria-haspopup="dialog"
           onClick={(event) => openDialog({ kind: 'group' }, event.currentTarget)}
           className="max-md:h-11"
@@ -147,7 +151,7 @@ export const ExplorerControls: React.FC<ExplorerControlsProps> = ({
               aria-hidden="true"
               className="rounded-full bg-primary/12 px-1.5 text-[11px] tabular-nums text-primary"
             >
-              {value.groups.length}
+              {value.groups.map(g => fieldTitle(g.field, context)).join(' › ')}
             </span>
           )}
         </Button>
@@ -179,11 +183,12 @@ export const ExplorerControls: React.FC<ExplorerControlsProps> = ({
         <div
           role="group"
           aria-label="Active filters"
-          className="flex flex-wrap items-center gap-1.5 text-xs text-fg-3"
+          className="flex flex-wrap items-center gap-1.5 text-xs text-fg-3 max-md:flex-nowrap max-md:overflow-x-auto max-md:[&>*]:shrink-0"
         >
           {chips.map((chip) => (
+            <React.Fragment key={chip.key}>
+            {chip.prefix && <span className="text-[11px] font-medium whitespace-nowrap">{chip.prefix}</span>}
             <span
-              key={chip.key}
               className="inline-flex h-6 max-w-full items-center gap-1 rounded-full border border-border bg-muted/40 pl-2 pr-1 text-[11px] text-fg-2 max-md:h-9"
             >
               <button
@@ -204,6 +209,8 @@ export const ExplorerControls: React.FC<ExplorerControlsProps> = ({
                 <X className="h-3 w-3" aria-hidden="true" />
               </button>
             </span>
+            {chip.suffix && <span className="text-[11px] font-medium">{chip.suffix}</span>}
+            </React.Fragment>
           ))}
         </div>
       )}

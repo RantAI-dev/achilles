@@ -186,10 +186,10 @@ export function rulesEqual(a: Rule, b: Rule): boolean {
   );
 }
 
-export function hasRule(clause: Clause, target: Rule): boolean {
-  return clause.children.some((child) =>
-    child.kind === 'rule' ? rulesEqual(child, target) : hasRule(child, target),
-  );
+// A matching term inside OR or NOT does not constrain the whole result set.
+function hasRule(clause: Clause, target: Rule): boolean {
+  return clause.kind === 'all' && !clause.not &&
+    clause.children.some(child => child.kind === 'rule' && rulesEqual(child, target));
 }
 
 export function quickActive(value: Explorer, key: QuickKey, context: QueryContext): boolean {
@@ -198,14 +198,9 @@ export function quickActive(value: Explorer, key: QuickKey, context: QueryContex
 }
 
 function removeRules(clause: Clause, targets: Rule[]): Clause {
-  const children: Clause['children'] = [];
-  for (const child of clause.children) {
-    if (child.kind === 'rule') {
-      if (!targets.some((rule) => rulesEqual(child, rule))) children.push(child);
-    } else {
-      children.push(removeRules(child, targets));
-    }
-  }
+  const children = clause.children.filter(child =>
+    child.kind !== 'rule' || !targets.some(rule => rulesEqual(child, rule)),
+  );
   return { ...clause, children };
 }
 
@@ -263,7 +258,7 @@ export function removeRuleAtPath(clause: Clause, path: number[]): Clause {
     const updated = removeRuleAtPath(child, rest);
     return updated.children.length === 0 ? [] : [updated];
   });
-  return { ...clause, children };
+  return children.length ? { ...clause, children } : emptyExplorer().where;
 }
 
 const OP_CHARS: Partial<Record<Operator, string>> = {
@@ -290,7 +285,8 @@ export function ruleSummary(rule: Rule, context: QueryContext): string {
   if (rule.op === '!=') return `${field} is not ${values}`;
   if (rule.op === 'IN') return `${field} is any of ${values}`;
   if (rule.op === 'NOT IN') return `${field} is none of ${values}`;
-  return `${field} ${OP_CHARS[rule.op] ?? rule.op} ${values}`;
+  const op = fieldKind(rule.field, context) === 'number' ? rule.op : OP_CHARS[rule.op] ?? rule.op;
+  return `${field} ${op} ${values}`;
 }
 
 export interface ChipEntry {
@@ -298,6 +294,26 @@ export interface ChipEntry {
   label: string;
   quick?: QuickKey;
   path?: number[];
+  prefix?: string;
+  suffix?: string;
+}
+
+function expressionChips(where: Clause, context: QueryContext): ChipEntry[] {
+  const chips: ChipEntry[] = [];
+  function visit(group: Clause, path: number[], prefix: string, suffix: string) {
+    const bracket = path.length > 0 || group.not;
+    group.children.forEach((child, index) => {
+      const before = index > 0 ? (group.kind === 'all' ? ' AND ' : ' OR ') :
+        prefix + (group.not ? 'NOT (' : bracket ? '(' : '');
+      const after = index + 1 === group.children.length ? (bracket ? ')' : '') + suffix : '';
+      const next = [...path, index];
+      if (child.kind !== 'rule') visit(child, next, before, after);
+      else chips.push({ key: 'term-' + next.join('-'), label: ruleSummary(child, context),
+        path: next, prefix: before, suffix: after });
+    });
+  }
+  visit(where, [], '', '');
+  return chips;
 }
 
 export function activeChips(value: Explorer, context: QueryContext): {
@@ -312,15 +328,18 @@ export function activeChips(value: Explorer, context: QueryContext): {
   for (const definition of QUICK_TOGGLES) {
     const rules = quickRules(definition.key, context);
     const matches = rules.map((rule) =>
-      leaves.findIndex((leaf, index) => !consumed.has(index) && rulesEqual(leaf.rule, rule)),
+      leaves.findIndex((leaf, index) => leaf.path.length === 1 && !consumed.has(index) && rulesEqual(leaf.rule, rule)),
     );
-    const active = matches.length > 0 && matches.every((index) => index >= 0);
+    const active = value.where.kind === 'all' && !value.where.not && matches.length > 0 && matches.every((index) => index >= 0);
     quickState[definition.key] = active;
     if (!active) continue;
     for (const index of matches) consumed.add(index);
     chips.push({ key: `quick-${definition.key}`, label: definition.label, quick: definition.key });
   }
 
+  if (value.where.not || value.where.kind === 'any' || value.where.children.some(c => c.kind !== 'rule')) {
+    return { chips: expressionChips(value.where, context), quick: quickState };
+  }
   leaves.forEach((leaf, index) => {
     if (consumed.has(index)) return;
     chips.push({

@@ -161,7 +161,7 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
       </header>
 
       <div className="flex flex-wrap items-center gap-1.5">
-        <label className="relative min-w-[180px] flex-1 sm:max-w-xs">
+        <label className="relative min-w-[120px] flex-1 sm:max-w-xs">
           <Search
             className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3"
             aria-hidden="true"
@@ -202,6 +202,7 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
           <SlidersHorizontal className="h-3.5 w-3.5" />
           Display
         </Button>
+        <div className="contents max-md:flex max-md:w-full max-md:items-center max-md:gap-1.5 max-md:overflow-x-auto max-md:[&>*]:shrink-0">
         {onBulkEdit && (
           <Button
             type="button"
@@ -212,7 +213,7 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
             className="max-md:h-11"
           >
             <ListChecks className="h-3.5 w-3.5" />
-            Bulk edit
+            <span className="max-sm:sr-only">Bulk edit</span>
             {selectedCount > 0 && (
               <span className="rounded-full bg-primary/12 px-1.5 text-[11px] tabular-nums text-primary">
                 {selectedCount}
@@ -221,7 +222,8 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
           </Button>
         )}
         {savedViews}
-        <span className="flex-1" />
+        <span className="hidden md:flex-1 md:block" />
+        <div className="contents max-md:order-first max-md:block">
         <SegmentedControl
           ariaLabel="View"
           size="sm"
@@ -233,9 +235,11 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
             { value: 'Timeline', label: 'Timeline', icon: <CalendarRange className="h-3.5 w-3.5" /> },
           ]}
         />
+        </div>
+        </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5 text-xs text-fg-3">
+      <div className="flex flex-wrap items-center gap-1.5 text-xs text-fg-3 max-md:flex-nowrap max-md:overflow-x-auto max-md:[&>*]:shrink-0">
         <span className="tabular-nums" data-work-count>
           {countPending ? 'Counting…' : `${count} ${count === 1 ? 'item' : 'items'}`}
         </span>
