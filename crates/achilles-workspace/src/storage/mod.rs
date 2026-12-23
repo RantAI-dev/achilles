@@ -20,8 +20,8 @@
 //! a version row also holds its file's `workspace_assets` row, locked or inserted in the same
 //! transaction, so no writer locks a version row by itself. But a `DELETE FROM blobs` does, without
 //! the file: its foreign key check takes `FOR KEY SHARE` on the version rows that refer to the blob,
-//! and waits for one that is being deleted. A cancelled upload tries that delete while it holds the
-//! org storage row. So a transaction takes the org storage row before it deletes a version row. The
+//! and waits for one that is being deleted. A cancelled upload and the upload of a new version try
+//! that delete while they hold the org storage row. So a transaction takes the org storage row before it deletes a version row. The
 //! hourly pass that deletes old versions (`files::versions`) locks the organization row, then the
 //! file `FOR UPDATE`, chooses the versions, and only then takes the org storage row, because every
 //! upload of the organization waits for that row.

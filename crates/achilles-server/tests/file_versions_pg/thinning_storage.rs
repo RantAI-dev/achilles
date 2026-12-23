@@ -10,8 +10,9 @@ use crate::pg::TestDb;
 use crate::thinning_hold::Hold;
 use crate::thinning_support::{
     DriveFile, assert_no_drift, audits, finished, ledger, pinned, reclaim_jobs, refs, report,
-    settle, sized_blob, sized_blob_as, stored, thin, thin_with, trash,
+    settle, sized_blob, sized_blob_as, stored, superseded, thin, thin_with, trash,
 };
+use crate::world::{ROOMY, World, filled};
 
 /// A blob each, in the order of their ids.
 async fn blobs<const N: usize>(pool: &PgPool, org: Uuid, sizes: [i64; N]) -> [Uuid; N] {
@@ -150,6 +151,41 @@ async fn a_pass_leaves_an_image_registered_on_a_doc_and_its_blob_to_the_reclaim(
     assert_eq!(reclaim_jobs(pool, file.org).await, [content]);
     assert_no_drift(pool, file.org).await;
     db.finish().await;
+}
+
+/// The upload of bytes the file already holds makes a version on the older blob and has its own
+/// blob reclaimed. So the version names two blobs, and only the older one is the pass's to give back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_version_uploaded_with_the_bytes_of_an_older_one_gives_their_blob_back_last() {
+    let world = World::new(ROOMY).await;
+    let pool = &world.pool;
+    let bytes = filled(1, 1_000);
+    let (asset, older) = world.file(&bytes).await;
+    let (uploaded, _) = world.new_version(&world.owner, asset, &bytes).await;
+    let versions = world.versions(asset).await;
+    superseded(pool, versions[0].id, "40 days").await;
+
+    assert_eq!(thin(pool).await, report(1, 1));
+    assert_eq!(world.refs(older).await, Some((1, 0)), "version 2 uses it");
+    assert_eq!(world.reclaim_jobs(older).await, 0);
+    assert_eq!(world.ledger().await, (1_000, 0, 0));
+
+    world.run_reclaims().await;
+    assert_eq!(world.blob_rows(uploaded).await, 0);
+    let uploads_own = world.reclaim_jobs(uploaded).await;
+    world
+        .new_version(&world.owner, asset, &filled(2, 700))
+        .await;
+    superseded(pool, versions[1].id, "40 days").await;
+
+    assert_eq!(thin(pool).await, report(1, 1));
+    assert_eq!(world.refs(older).await, None);
+    assert_eq!(world.reclaim_jobs(older).await, 1);
+    assert_eq!(world.reclaim_jobs(uploaded).await, uploads_own);
+    assert_eq!(world.ledger().await, (700, 0, 0));
+    world.run_reclaims().await;
+    assert_eq!(world.blob_rows(older).await, 0);
+    world.finish().await;
 }
 
 #[tokio::test]
