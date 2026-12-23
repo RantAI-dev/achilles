@@ -16,15 +16,11 @@ import {
   readJsonObject,
   trimWhitespace,
 } from '../http';
+import type { BrowserSessionState } from '../browserSession';
 import type { DemoStore, MembershipRecord, OrgRecord, OrgRole, UserRecord } from '../store';
 import { MAX_SIZE_BYTES } from './blobs';
 
 type MeResponse = components['schemas']['MeResponse'];
-
-export interface BrowserSessionState {
-  enabled: boolean;
-  current: { userId: string; orgId: string } | null;
-}
 
 export interface CallerContext {
   userId: string;

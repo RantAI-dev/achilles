@@ -224,6 +224,46 @@ describe('after a request that changes something', () => {
     expect(member.errors()).toEqual(['unauthenticated']);
   });
 
+  test('a ticket from before a sign-out stays ended when the same person signs in again', async () => {
+    const app = demo();
+    const ticket = await ticketOf(app, LAUNCH);
+    expect((await app.fetch('/v1/auth/logout', { method: 'POST' })).status).toBe(204);
+    const signIn = await app.fetch('/v1/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: DEFAULT_DEMO_USER.email, password: 'demo' }),
+    });
+    expect(signIn.status).toBe(200);
+    const member = new Member(app, LAUNCH);
+    await until('open', () => member.opened);
+    member.socket.send(encodeAuth(ticket));
+    await member.ends(4401);
+  });
+
+  test('a ticket from before a change of person stays ended after the change back', async () => {
+    const app = demo();
+    const ticket = await ticketOf(app, LAUNCH);
+    app.fetch.setActingUser(OTHER_PERSON);
+    app.fetch.setActingUser(DEFAULT_DEMO_USER.id);
+    const member = new Member(app, LAUNCH);
+    await until('open', () => member.opened);
+    member.socket.send(encodeAuth(ticket));
+    await member.ends(4401);
+  });
+
+  test('choosing the person who is already acting ends nothing', async () => {
+    const app = demo();
+    const ticket = await ticketOf(app, LAUNCH);
+    const member = await join(app);
+    app.fetch.setActingUser(DEFAULT_DEMO_USER.id);
+    const late = new Member(app, LAUNCH);
+    await until('open', () => late.opened);
+    late.socket.send(encodeAuth(ticket));
+    late.hello(1);
+    await until('synced', () => late.count('sync') === 1);
+    await member.write(1, 'Still here');
+  });
+
   test('a restore closes the sockets as a conflict', async () => {
     const app = demo();
     const member = await join(app);
