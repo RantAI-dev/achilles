@@ -22,6 +22,8 @@ export type FeatureKey =
   | 'docs.comments'
   // The version history of a document.
   | 'docs.versions'
+  // The version history of a Drive file. Not in MIGRATED_MODULES until the server has the routes.
+  | 'drive.versions'
   // Calendar settings, holidays and rooms (W3-2w); the module itself is the `calendar` ModuleId.
   | 'calendar.settings'
   // Host controls for Meetings (W3-6w).
