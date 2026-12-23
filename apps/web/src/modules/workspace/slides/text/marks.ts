@@ -34,14 +34,13 @@ function remark(change: (marks: readonly Mark[], paragraph: Node, tr: Transactio
   return (state, dispatch) => {
     const { tr } = state;
     if (state.selection.empty) return send(tr.setStoredMarks(change(typedMarks(state), state.selection.$from.parent, tr)), dispatch);
-    for (const { node, from, to, parent } of pieces(state)) rewrite(tr, from, to, node.marks, change(node.marks, parent, tr));
+    for (const { node, from, to, parent } of pieces(state)) {
+      const after = change(node.marks, parent, tr);
+      for (const mark of node.marks) if (!after.some(({ type }) => type === mark.type)) tr.removeMark(from, to, mark);
+      for (const mark of after) if (!mark.isInSet(node.marks)) tr.addMark(from, to, mark);
+    }
     return send(tr, dispatch);
   };
-}
-
-function rewrite(tr: Transaction, from: number, to: number, before: readonly Mark[], after: readonly Mark[]): void {
-  for (const mark of before) if (!mark.isInSet(after) && !after.some(({ type }) => type === mark.type)) tr.removeMark(from, to, mark);
-  for (const mark of after) if (!mark.isInSet(before)) tr.addMark(from, to, mark);
 }
 
 /** How the selected text looks, or else what would be typed next. */

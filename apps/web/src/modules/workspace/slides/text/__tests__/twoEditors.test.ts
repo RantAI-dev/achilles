@@ -4,6 +4,8 @@ import * as Y from 'yjs';
 import { detachDom } from '../../../../../test/dom';
 import { cursorAt } from '../../../docs/carets/positions';
 import { seeded } from '../../model/__tests__/random';
+import type { ParagraphData } from '../../model/__tests__/docOf';
+import { MAX_UNITS } from '../bodyLimits';
 import type { OpenText } from '../openText';
 import { allowed, benchOf, bodyIn, ctrl, deckOf, open, openDom, press, select, snapshot, stored, type, unchanged, type Bench } from './bench';
 
@@ -12,8 +14,8 @@ afterAll(detachDom);
 
 interface Person { bench: Bench; text: OpenText; waiting: Uint8Array[] }
 
-function people(): [Person, Person] {
-  const start = benchOf(deckOf([{ attrs: { list: 'number' }, content: ['one two'] }, { content: ['three'] }])).doc;
+function people(body: ParagraphData[] = [{ attrs: { list: 'number' }, content: ['one two'] }, { content: ['three'] }]): [Person, Person] {
+  const start = benchOf(deckOf(body)).doc;
   return [1, 2].map((id) => {
     const bench = benchOf(start);
     bench.doc.clientID = id;
@@ -39,7 +41,7 @@ function act({ text: { editor, commands } }: Person, random: () => bigint): void
   const at = below(editor.state.doc.childCount);
   const size = editor.state.doc.child(at).content.size;
   const from = below(size + 1);
-  select(editor, at, from, from + below(size - from + 1));
+  select(editor, at, from, from + below(Math.min(size - from, 7) + 1));
   const does = [
     () => type(editor, 'xy '.slice(0, 1 + below(3))),
     () => void press(editor, 'Enter'),
@@ -54,6 +56,15 @@ function act({ text: { editor, commands } }: Person, random: () => bigint): void
   ];
   does[below(does.length)]();
 }
+
+test.each([1, 2, 3, 4])('no change of one person takes a full body past its limit (%i)', (seed) => {
+  const random = seeded(seed);
+  const [a] = people([{ content: ['x'.repeat(MAX_UNITS - 12)] }, { content: ['a', { el: 'hardBreak' }, 'b', { el: 'slideNumber' }] }, { content: ['c'] }, {}]);
+  for (let round = 0; round < 150; round += 1) {
+    act(a, random);
+    expect(allowed(bodyIn(a.bench.doc))).toBe(true);
+  }
+});
 
 describe('two people in one body', () => {
   test.each([1, 2, 3, 4, 5, 6, 7, 8])('read the same after any changes and undo (%i)', (seed) => {

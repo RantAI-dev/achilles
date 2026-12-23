@@ -40,7 +40,7 @@ interface StackEvent {
  * Marks the steps of `manager` that changed a body. `onStep` runs when such a step was undone or
  * redone while its body is not open; in the open one the caret goes back by itself.
  */
-export function followTextSteps(manager: Y.UndoManager, onStep: (step: TextStep) => void): () => void {
+export function followTextSteps(manager: Y.UndoManager, onStep: (step: TextStep) => void): void {
   const added = ({ stackItem, origin }: StackEvent) => {
     const open = openIn.get(manager.doc);
     if (origin === TEXT_ORIGIN) {
@@ -62,10 +62,6 @@ export function followTextSteps(manager: Y.UndoManager, onStep: (step: TextStep)
   };
   manager.on('stack-item-added', added);
   manager.on('stack-item-popped', popped);
-  return () => {
-    manager.off('stack-item-added', added);
-    manager.off('stack-item-popped', popped);
-  };
 }
 
 export function putCaret(view: EditorView, caret: CaretCursor): boolean {
