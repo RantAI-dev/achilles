@@ -122,6 +122,13 @@ describe('the others', () => {
     expect(view.options()[1].getAttribute('aria-label')).toContain('open for Bea');
   });
 
+  it('show a box they are resizing and turning', async () => {
+    const view = await mount(room(withBox));
+    await arrive(view, 'c1', { page: 's1', sel: [boxId], drag: { to: { [boxId]: [...frame(300).slice(0, 2), 400 * EMU_PER_PX, 200 * EMU_PER_PX, 5_400_000] } } });
+    const { left, width, height, transform } = view.find('[data-peer="c1"]').style;
+    expect([left, width, height, transform]).toStrictEqual(['300px', '400px', '200px', 'rotate(90deg)']);
+  });
+
   it('are read with care: a long name is cut and a wrong state is left out', async () => {
     const view = await mount(room(withBox));
     await arrive(view, 'c1', { page: 's1', sel: 'all', drag: 9 }, '😀'.repeat(100));

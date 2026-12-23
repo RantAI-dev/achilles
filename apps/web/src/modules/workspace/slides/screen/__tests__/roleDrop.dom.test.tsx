@@ -14,16 +14,9 @@ describe('a right that is lost', () => {
       fireEvent.pointerMove(view.app(), at(250));
     });
     const app = view.app();
-    // A role is told when the session joins, so the socket drops and it joins again.
-    const rejoinAs = async (role: 'editor' | 'viewer') => {
-      view.h.room.setRole('ada', role, { close: false });
-      await act(async () => {
-        view.h.room.drop();
-        await view.h.advance(5_000);
-      });
-      await view.settle();
-    };
-    await rejoinAs('viewer');
+    // The server closes the socket, and the session opens the deck again as a reader.
+    await act(async () => view.h.room.setRole('ada', 'viewer'));
+    await view.settle();
     fireEvent.pointerUp(app, at(250));
     await view.settle();
     expect(view.queryByRole('application') === null).toBe(true);
@@ -32,7 +25,13 @@ describe('a right that is lost', () => {
     expect(boxes(view.h)).toStrictEqual(before);
     fireEvent.click(view.options()[1]);
     expect(view.open()).toBe(2);
-    await rejoinAs('editor');
+    // A higher role is told at the next join.
+    view.h.room.setRole('ada', 'editor');
+    await act(async () => {
+      view.h.room.drop();
+      await view.h.advance(5_000);
+    });
+    await view.settle();
     expect(view.getByRole('toolbar').getAttribute('aria-label')).toBe('Slide editing');
   });
 

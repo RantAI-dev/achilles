@@ -141,6 +141,50 @@ describe('the screen', () => {
     expect([boxes(view.h).slice(0, before.length), made.map((box) => box.frame[0])]).toStrictEqual([before, [952_500 + 200 * 9525]]);
   });
 
+  it('has undo, redo and print in the toolbar', async () => {
+    const view = await mount();
+    const press = async (name: string) => {
+      await act(async () => void fireEvent.click(view.getByRole('button', { name })));
+      await view.settle();
+    };
+    await press('New slide');
+    await press('Undo');
+    expect(view.options()).toHaveLength(1);
+    await press('Redo');
+    expect(view.options()).toHaveLength(2);
+    await press('Print');
+    expect(document.querySelectorAll('[data-print-page]').length).toBeGreaterThan(0);
+  });
+
+  it('resizes and turns a box by its handles, each in one step of undo', async () => {
+    let id = '';
+    const view = await mount(room((model) => void (id = model.actions.addShape('s1', 'rect', [952_500, 952_500, 1_905_000, 952_500]) as string)));
+    const rest = boxes(view.h);
+    const at = ([clientX, clientY]: number[]) => ({ clientX, clientY, pointerId: 1, button: 0, buttons: 1, pointerType: 'mouse' });
+    fireEvent.click(view.box(id));
+    for (const [handle, from, via, to] of [
+      ['se', [300, 200], [350, 230], [400, 250]],
+      ['turn', [200, 76], [260, 90], [300, 150]],
+    ] as const) {
+      await act(async () => {
+        fireEvent.pointerDown(view.find(`[data-handle="${handle}"]`), at([...from]));
+        fireEvent.pointerMove(view.app(), at([...via]));
+      });
+      await view.settle();
+      await act(async () => {
+        fireEvent.pointerMove(view.app(), at([...to]));
+        fireEvent.pointerUp(view.app(), at([...to]));
+      });
+      await view.settle();
+      const changed = boxes(view.h)[rest.length - 1];
+      if (handle === 'se') expect(changed.frame).toStrictEqual([952_500, 952_500, 2_857_500, 1_428_750]);
+      else expect(changed.rot).toBe(5_400_000);
+      await act(async () => void fireEvent.click(view.getByRole('button', { name: 'Undo' })));
+      await view.settle();
+      expect(boxes(view.h)).toStrictEqual(rest);
+    }
+  });
+
   it('prints with Ctrl+P while it has the focus', async () => {
     const view = await mount(room(slidesOf(2)));
     view.key('p', { ctrlKey: true }, view.options()[0]);
