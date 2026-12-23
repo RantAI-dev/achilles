@@ -94,7 +94,7 @@ async fn the_shell_sets_every_limit() {
     assert_eq!(set["cpu"], "12");
     assert_eq!(set["cpuHard"], "13");
     // The heap, the calculation's stack and the program, in KiB.
-    assert_eq!(set["addressSpace"], ((64 + 256 + 256) * 1024).to_string());
+    assert_eq!(set["addressSpace"], ((64 + 256 + 128) * 1024).to_string());
     for key in ["core", "coreHard", "fileSize", "fileSizeHard"] {
         assert_eq!(set[key], "0", "{key}");
     }
@@ -295,6 +295,39 @@ async fn a_limit_that_cannot_be_set_keeps_the_program_from_running() {
             "a_limit_that_cannot_be_set_keeps_the_program_from_running",
         ])
         .env(UNDER_A_LOW_LIMIT, "1")
+        .output()
+        .unwrap();
+
+    let report = String::from_utf8_lossy(&status.stdout);
+    assert!(status.status.success(), "{report}");
+    assert!(report.contains("1 passed"), "{report}");
+}
+
+/// Set by the test below on the copy of itself that removes its own file.
+const OWN_FILE_GONE: &str = "OFFICE_WORKER_TEST_OWN_FILE_GONE";
+
+#[tokio::test]
+async fn the_running_binary_still_runs_after_its_file_is_gone() {
+    if std::env::var_os(OWN_FILE_GONE).is_some() {
+        std::fs::remove_file(std::env::current_exe().unwrap()).unwrap();
+        let worker = OfficeWorker::from_current_process().unwrap();
+        // The test harness takes the arguments as name filters, runs nothing and ends with 0.
+        let result = worker
+            .run((), "no-such-test", &[], Vec::new(), LIMITS)
+            .await;
+        assert_eq!(result, Ok(Vec::new()));
+        return;
+    }
+    // A second name of this binary: removing it stands for a deploy that replaces the file.
+    let copy =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("worker-gone-{}", std::process::id()));
+    std::fs::hard_link(std::env::current_exe().unwrap(), &copy).unwrap();
+    let status = std::process::Command::new(&copy)
+        .args([
+            "--exact",
+            "the_running_binary_still_runs_after_its_file_is_gone",
+        ])
+        .env(OWN_FILE_GONE, "1")
         .output()
         .unwrap();
 

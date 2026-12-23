@@ -25,7 +25,7 @@ const NO_LIMIT: u8 = 71;
 const STACK_BYTES: u64 = 256 << 20;
 
 /// The address space of the program itself, its libraries and the stacks of its own threads.
-const PROGRAM_BYTES: u64 = 256 << 20;
+const PROGRAM_BYTES: u64 = 128 << 20;
 
 /// CPU seconds past the wall time, so that a child whose server died also ends.
 const CPU_SPARE_SECS: u64 = 5;

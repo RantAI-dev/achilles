@@ -49,10 +49,13 @@ pub(super) async fn supervise(
     // Before the answer: whoever gets it finds the slot free.
     drop(hold);
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    if matches!(
-        result,
-        Err(OfficeError::Internal(_) | OfficeError::Overloaded { .. })
-    ) {
+    // A caller that goes away is no fault.
+    if outcome != "cancelled"
+        && matches!(
+            result,
+            Err(OfficeError::Internal(_) | OfficeError::Overloaded { .. })
+        )
+    {
         tracing::warn!(
             task,
             outcome,
