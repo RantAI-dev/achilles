@@ -388,6 +388,11 @@ async fn a_row_that_stays_locked_past_the_limit_is_left_for_a_later_pass() {
     let db = TestDb::new().await;
     let pool = &db.pool;
     let (file, _) = two_to_go(pool).await;
+    let behind = file.beside(pool).await;
+    behind.old(pool, 1, "40 days").await;
+    behind.current(pool, 2).await;
+    settle(pool, file.org).await;
+    assert!(file.asset < behind.asset, "the pass comes to it later");
     let (holder, _) = hold_row(pool, file).await;
     let limits = FileVersionThinningLimits {
         lock_limit: Duration::from_secs(1),
@@ -402,7 +407,9 @@ async fn a_row_that_stays_locked_past_the_limit_is_left_for_a_later_pass() {
     let done = finished(join(passing).await);
     holder.rollback().await.unwrap();
 
-    assert_eq!((done.failed, done.deleted), (1, 0));
+    assert_eq!((done.failed, done.deleted), (1, 1));
+    assert_eq!(file.numbers(pool).await, [1, 2, 3]);
+    assert_eq!(behind.numbers(pool).await, [2]);
     assert_eq!(thin(pool).await, report(1, 2));
     assert_no_drift(pool, file.org).await;
     db.finish().await;

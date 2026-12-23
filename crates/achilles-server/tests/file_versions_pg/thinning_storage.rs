@@ -107,9 +107,10 @@ async fn bytes_that_a_file_in_trash_still_uses_move_to_the_trashed_bytes() {
 }
 
 /// A registration on a Doc is permission to fetch, not a reference of the ledger: the last version
-/// gives the bytes back and schedules the reclaim, which the image's key on the blob then refuses.
+/// gives the bytes back and schedules the reclaim. The pass itself deletes neither the registration
+/// nor the blob. The reclaim drops both after its grace period, unless something refers to the blob.
 #[tokio::test]
-async fn an_image_registered_on_a_doc_keeps_its_registration_and_its_blob() {
+async fn a_pass_leaves_an_image_registered_on_a_doc_and_its_blob_to_the_reclaim() {
     let db = TestDb::new().await;
     let pool = &db.pool;
     let file = DriveFile::new(pool).await;
