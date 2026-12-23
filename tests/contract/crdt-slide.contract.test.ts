@@ -308,6 +308,16 @@ describeContract("crdt-slide", (target) => {
       expect((after.getMap("images").get("picture001") as unknown[])[0]).toBe(`/v1/blobs/${blobId}`);
     });
 
+    test("a picture of another organization closes 4400 and is not stored", async () => {
+      const { owner, asset, A } = await seededDeck(target());
+      const other = await ownedDoc(target(), "slide");
+      const foreign = await docImage(target(), other.owner, other.asset.id);
+      await registered(target(), other.owner, other.asset.id, foreign);
+      A.socket.update(A.generation, imageEntry(A.doc, "picture001", foreign));
+      await A.socket.expectClose(4400);
+      expect([...(await stored(target(), owner, asset.id)).getMap("images").keys()]).toEqual([]);
+    });
+
     test("restore gives the old slides, closes open sockets and takes new edits, and the old picture downloads", async () => {
       const { owner, asset, A } = await seededDeck(target());
       const blobId = await addPicture(target(), owner, asset.id, A);
