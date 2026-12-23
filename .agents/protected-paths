@@ -167,6 +167,9 @@
 ^crates/achilles-sheets/tests/(grammar|structure)\.rs$
 ^crates/achilles-sheets/tests/limits\.rs$
 ^crates/achilles-sheets/tests/(support|fixtures)/
+# Acceptance tests of the sheet calculation and the cases both languages read, written before the build.
+^crates/achilles-sheet-calc/tests/
+^apps/web/src/lib/__tests__/fixtures/sheet-calc-cases\.json$
 
 # WebAssembly pipeline acceptance test, written by the lead before the build.
 ^apps/web/src/lib/__tests__/docCodecWasm\.test\.ts$
