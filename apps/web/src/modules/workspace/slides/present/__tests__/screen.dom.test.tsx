@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { act, fireEvent, screen as page } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { PHONE_QUERY } from '../../../../../lib/phone';
 import { page as slidePage, paragraph, runStyle, shape, textBox } from '../../stage/__tests__/slideFixtures';
 import { fakeScreen } from './fakeScreen';
@@ -42,6 +43,23 @@ describe('full screen', () => {
   it('ends the show when the browser leaves it', async () => {
     const { ends } = mount();
     await settle();
+    act(() => screen.leave());
+    expect(ends.calls).toStrictEqual([undefined]);
+  });
+
+  it('goes on when a clean-up of its own left it and the browser says so only later', async () => {
+    // In strict mode React takes the presenter down once and puts it up again at once.
+    Object.defineProperty(document, 'exitFullscreen', {
+      configurable: true,
+      value: () => new Promise<void>((done) => setTimeout(() => done(screen.leave()), 0)),
+    });
+    const { ends } = mount({}, { wrapper: StrictMode });
+    await act(() => new Promise<void>((done) => setTimeout(done, 10)));
+    expect(ends.calls).toStrictEqual([]);
+    // A loss that comes from the browser ends it still, once.
+    screen.full = document.documentElement;
+    act(() => void document.dispatchEvent(new Event('fullscreenchange')));
+    act(() => screen.leave());
     act(() => screen.leave());
     expect(ends.calls).toStrictEqual([undefined]);
   });

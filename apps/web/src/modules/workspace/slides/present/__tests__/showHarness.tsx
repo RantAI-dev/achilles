@@ -1,5 +1,5 @@
 /* A deck of four slides, the third hidden, and the presenter over it. */
-import { render, screen } from '@testing-library/react';
+import { render, screen, type RenderOptions } from '@testing-library/react';
 import { act, fireEvent } from '@testing-library/react';
 import type { Page, Paragraph, Picture } from '../../deck';
 import { emu, image, page, paragraph, shape, textBox } from '../../stage/__tests__/slideFixtures';
@@ -26,7 +26,7 @@ export interface Ends {
   calls: (string | undefined)[];
 }
 
-export function mount(over: Partial<PresenterProps> = {}) {
+export function mount(over: Partial<PresenterProps> = {}, options?: RenderOptions) {
   const ends: Ends = { calls: [] };
   const props: PresenterProps = {
     slides,
@@ -38,7 +38,7 @@ export function mount(over: Partial<PresenterProps> = {}) {
     onEnd: (reason) => ends.calls.push(reason),
     ...over,
   };
-  const view = render(<Presenter {...props} />);
+  const view = render(<Presenter {...props} />, options);
   const change = (next: Partial<PresenterProps>) => view.rerender(<Presenter {...Object.assign(props, next)} />);
   return { ...view, ends, change };
 }
