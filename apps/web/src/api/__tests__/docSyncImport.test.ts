@@ -6,6 +6,7 @@ import ts from 'typescript';
 
 const SRC = join(import.meta.dir, '..', '..');
 const HEAVY = /^(yjs|lib0|@tiptap)(\/|$)|generated\/doc-codec/;
+const UI = /^(@base-ui|react-dom|lucide-react)(\/|$)|(^|\/)components\//;
 const scanner = new Bun.Transpiler({ loader: 'jsx' });
 
 /** The static imports that survive compiling: type-only ones are gone, and lazy ones do not count. */
@@ -30,8 +31,8 @@ function sourceOf(from: string, specifier: string): string | null {
   return found ?? null;
 }
 
-/** Every file reached from `entry`, and the heavy imports met on the way. */
-function walk(entry: string) {
+/** Every file reached from `entry`, and the imports met on the way that `unwanted` names. */
+function walk(entry: string, unwanted = HEAVY) {
   const seen = new Set<string>();
   const heavy: string[] = [];
   const queue = [join(SRC, entry)];
@@ -40,7 +41,7 @@ function walk(entry: string) {
     if (seen.has(file)) continue;
     seen.add(file);
     for (const specifier of staticImports(file)) {
-      if (HEAVY.test(specifier)) heavy.push(`${relative(SRC, file)} -> ${specifier}`);
+      if (unwanted.test(specifier)) heavy.push(`${relative(SRC, file)} -> ${specifier}`);
       else {
         const next = sourceOf(file, specifier);
         if (next) queue.push(next);
@@ -77,4 +78,16 @@ describe('what loads at start', () => {
 // Plan 31: the shell may read unsent text, so its store stays free of yjs.
 test('the store of unsent text loads no yjs, also not through another file', () => {
   expect(walk('lib/docSync/unsentText.ts').heavy).toEqual([]);
+});
+
+// Stores and data hooks ask who is signed in, also where no page exists. Base UI decides once, when it
+// loads, whether there is one, so a dialog mounted later in the same process would never open.
+describe('the session hook', () => {
+  test('loads no UI component', () => {
+    expect(walk('auth/SessionContext.tsx', UI).heavy).toEqual([]);
+  });
+
+  test('its provider, which draws the question before a sign-out, is something the walk would catch', () => {
+    expect(walk('auth/SessionProvider.tsx', UI).heavy).not.toEqual([]);
+  });
 });

@@ -13,7 +13,8 @@ import { Harness } from '../../lib/docSync/__tests__/support/harness';
 import { createDocSessions, type DocSessions } from '../../lib/docSync/sessions';
 import { createUnsentTextStore } from '../../lib/docSync/unsentText';
 import { queryClient as appQueryClient } from '../queryClient';
-import { SessionProvider, useSession } from '../SessionContext';
+import { useSession } from '../SessionContext';
+import { SessionProvider } from '../SessionProvider';
 import { SessionGate } from '../SessionGate';
 import { ME } from './fakeServer';
 
