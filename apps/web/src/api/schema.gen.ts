@@ -1082,6 +1082,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{conversationId}/docs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Creates an empty document from a chat; the chat's members get Editor. */
+        post: operations["create_doc_from_chat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/{id}": {
         parameters: {
             query?: never;
@@ -1533,6 +1550,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/crdt/{assetId}/versions/{versionId}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reads one kept version of a document as one Yjs v1 update. Nothing changes. There is no generation
+         *     header, because a generation names the live state.
+         */
+        get: operations["document_version_state"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/crdt/{assetId}/ws-ticket": {
         parameters: {
             query?: never;
@@ -1660,6 +1697,23 @@ export interface paths {
         head?: never;
         /** Edits a comment's body and optionally replaces its mentions (author only). */
         patch: operations["edit_comment"];
+        trace?: never;
+    };
+    "/v1/docs/{assetId}/markdown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Downloads a Doc as a Markdown file: images are their alt text, comments are left out. */
+        get: operations["export_markdown"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/docs/{assetId}/mention-candidates": {
@@ -4821,6 +4875,20 @@ export interface components {
             /** @description `admin` or `member`. Ownership moves only through transfer-ownership or leave. */
             role: string;
         };
+        /** @description The new document and who in the chat can reach it, not counting the caller. */
+        ChatDocResponse: {
+            asset: components["schemas"]["AssetResponse"];
+            /**
+             * Format: int64
+             * @description Active members of the caller's organization who are not guests.
+             */
+            membersWithAccess: number;
+            /**
+             * Format: int64
+             * @description Guests and people of other organizations: each needs a direct share.
+             */
+            membersWithoutAccess: number;
+        };
         /** @description One checklist entry inside a work item. */
         ChecklistEntry: {
             createdAt: string;
@@ -4982,6 +5050,10 @@ export interface components {
         CreateCardRequest: {
             cardType?: string | null;
             input?: Record<string, never> | null;
+        };
+        /** @description Request body for creating a document from a chat. */
+        CreateChatDocRequest: {
+            title: string;
         };
         /** @description Request body for posting a reply comment. */
         CreateCommentRequest: {
@@ -13163,6 +13235,81 @@ export interface operations {
             };
         };
     };
+    create_doc_from_chat: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys. */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description Conversation ID (UUID) */
+                conversationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateChatDocRequest"];
+            };
+        };
+        responses: {
+            /** @description Document created, or the one this key created before */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatDocResponse"];
+                };
+            };
+            /** @description Invalid conversationId, body or Idempotency-Key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guest caller */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation not found or caller is not a member */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Chat hosted by another organization or archived, Idempotency-Key reused, or storage limit reached */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_conversation: {
         parameters: {
             query?: never;
@@ -15298,6 +15445,80 @@ export interface operations {
             };
         };
     };
+    document_version_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset ID (UUID) */
+                assetId: string;
+                /** @description Version ID (UUID) */
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The content of the version as one Yjs v1 update */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            /** @description Invalid assetId or versionId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit the document */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The document is not visible, or it has no kept version with this id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many whole states in memory at once */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     issue_document_ticket: {
         parameters: {
             query?: never;
@@ -16234,6 +16455,89 @@ export interface operations {
             /** @description Document is trashed */
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    export_markdown: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Document asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The document as a Markdown file */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    /** @description attachment, named after the document */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": unknown;
+                };
+            };
+            /** @description Path assetId is not a valid UUID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller was deactivated */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not a Doc, or missing, foreign, trashed or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The document is too large to export */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many state merges at once */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {

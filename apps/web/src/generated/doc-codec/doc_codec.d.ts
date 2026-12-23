@@ -5,6 +5,11 @@ export function pmToMarkdown(json: string): string;
 
 export function validateDoc(json: string): string;
 
+/**
+ * The root fragment's children as `YNode` JSON, returned as checked and repaired ProseMirror JSON.
+ */
+export function yToPm(json: string): string;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
@@ -12,6 +17,7 @@ export interface InitOutput {
     readonly markdownToPm: (a: number, b: number, c: number) => void;
     readonly pmToMarkdown: (a: number, b: number, c: number) => void;
     readonly validateDoc: (a: number, b: number, c: number) => void;
+    readonly yToPm: (a: number, b: number, c: number) => void;
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_add_to_stack_pointer: (a: number) => number;
     readonly __wbindgen_export: (a: number, b: number) => number;

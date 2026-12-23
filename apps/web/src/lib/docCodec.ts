@@ -7,6 +7,15 @@ export interface PmNode {
   marks?: { type: string; attrs?: Record<string, unknown> }[];
 }
 
+/** A value of an element attribute or a text format in the codec's neutral Yjs tree. */
+export type YAny = null | boolean | number | string | YAny[] | { [key: string]: YAny };
+
+/** The codec's neutral tree of one Yjs XML node (`YNode` in achilles-doc-codec). */
+export type YNode =
+  | { kind: "element"; name: string; attrs: Record<string, YAny>; children: YNode[] }
+  | { kind: "text"; runs: { text: string; format: Record<string, YAny> }[] }
+  | { kind: "embed" };
+
 export interface Violation {
   path: number[];
   kind: { type: string; attr?: string; parent?: string };
@@ -25,6 +34,8 @@ export interface DocCodec {
   markdownToPm(md: string): PmNode;
   pmToMarkdown(doc: PmNode | object): string;
   validateDoc(doc: PmNode | object): Violation[];
+  /** The root fragment's children as a checked and repaired ProseMirror document. */
+  yToPm(nodes: YNode[]): PmNode;
 }
 
 const ERROR_CODES: ReadonlySet<string> = new Set(["payload_too_large", "invalid_request", "internal"]);
@@ -71,6 +82,13 @@ async function load(): Promise<DocCodec> {
       validateDoc(doc: PmNode | object): Violation[] {
         try {
           return JSON.parse(mod.validateDoc(JSON.stringify(doc))) as Violation[];
+        } catch (err) {
+          throw toDocCodecError(err);
+        }
+      },
+      yToPm(nodes: YNode[]): PmNode {
+        try {
+          return JSON.parse(mod.yToPm(JSON.stringify(nodes))) as PmNode;
         } catch (err) {
           throw toDocCodecError(err);
         }

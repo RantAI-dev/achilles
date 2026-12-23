@@ -20,6 +20,8 @@ interface SheetDialogContentProps {
   finalFocus?: DialogContentProps['finalFocus'];
   /** Replaces the phone header's Cancel with a Back that returns to the sheet this one came from. */
   backLabel?: string;
+  /** The word for leaving a sheet that has nothing to cancel. */
+  closeLabel?: string;
   children: React.ReactNode;
 }
 
@@ -88,7 +90,7 @@ export const SheetDialog: React.FC<{ open: boolean; onOpenChange: (open: boolean
   );
 };
 
-export const SheetDialogContent: React.FC<SheetDialogContentProps> = ({ title, description, className, action, error, finalFocus, backLabel, children }) => {
+export const SheetDialogContent: React.FC<SheetDialogContentProps> = ({ title, description, className, action, error, finalFocus, backLabel, closeLabel, children }) => {
   const rootMode = useContext(SheetMode);
   const ownMode = useIsPhone();
   if (!(rootMode ?? ownMode)) {
@@ -99,7 +101,7 @@ export const SheetDialogContent: React.FC<SheetDialogContentProps> = ({ title, d
       </DialogContent>
     );
   }
-  return <PhoneSheet title={title} description={description} action={action} error={error} finalFocus={finalFocus} backLabel={backLabel}>{children}</PhoneSheet>;
+  return <PhoneSheet title={title} description={description} action={action} error={error} finalFocus={finalFocus} backLabel={backLabel} closeLabel={closeLabel}>{children}</PhoneSheet>;
 };
 
 /** The open sheets, oldest first, each with the control focus returns to when it closes. */
@@ -114,7 +116,7 @@ function dropSheet(entry: OpenSheet | null): void {
   if (at >= 0) openSheets.splice(at, 1);
 }
 
-const PhoneSheet: React.FC<SheetDialogContentProps> = ({ title, description, action, error, finalFocus, backLabel, children }) => {
+const PhoneSheet: React.FC<SheetDialogContentProps> = ({ title, description, action, error, finalFocus, backLabel, closeLabel = 'Cancel', children }) => {
   const keyboard = useKeyboardInset();
   const opener = useRef<Element | null>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -161,7 +163,7 @@ const PhoneSheet: React.FC<SheetDialogContentProps> = ({ title, description, act
               {backLabel}
             </Drawer.Close>
           ) : (
-            <Drawer.Close className={cn(HEADER_BUTTON, 'justify-self-start text-muted-foreground')}>Cancel</Drawer.Close>
+            <Drawer.Close className={cn(HEADER_BUTTON, 'justify-self-start text-muted-foreground')}>{closeLabel}</Drawer.Close>
           )}
           <Drawer.Title className="truncate text-[17px] font-semibold">{title}</Drawer.Title>
           {action && (

@@ -10,13 +10,15 @@ use crate::caller::WorkspaceContext;
 use crate::error::WorkspaceError;
 use crate::tuples::{diff, grant_tuples};
 
-/// One principal a grant may name: a user, a guest, a group or a team, by id.
+/// One principal a grant may name: a user, a guest, a group, a team or a chat, by id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GrantSubject {
     User(Uuid),
     Guest(Uuid),
     Group(Uuid),
     Team(Uuid),
+    /// A chat: access follows its roster. Only the create-from-chat route writes one.
+    Conversation(Uuid),
 }
 
 impl GrantSubject {
@@ -28,22 +30,27 @@ impl GrantSubject {
             Self::Guest(_) => "guest",
             Self::Group(_) => "group",
             Self::Team(_) => "team",
+            Self::Conversation(_) => "conversation",
         }
     }
 
     #[must_use]
     pub const fn subject_id(self) -> Uuid {
         match self {
-            Self::User(id) | Self::Guest(id) | Self::Group(id) | Self::Team(id) => id,
+            Self::User(id)
+            | Self::Guest(id)
+            | Self::Group(id)
+            | Self::Team(id)
+            | Self::Conversation(id) => id,
         }
     }
 
-    /// The permission subject for a `user`/`guest` grant; `None` for a group or team.
+    /// The permission subject for a `user`/`guest` grant; `None` for a userset subject.
     pub fn principal(self) -> Option<Subject> {
         match self {
             Self::User(id) => Subject::new(achilles_perm::SubjectType::User, id).ok(),
             Self::Guest(id) => Subject::new(achilles_perm::SubjectType::Guest, id).ok(),
-            Self::Group(_) | Self::Team(_) => None,
+            Self::Group(_) | Self::Team(_) | Self::Conversation(_) => None,
         }
     }
 }

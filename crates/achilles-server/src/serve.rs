@@ -263,6 +263,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let outbox_router = Arc::new(build_outbox_router()?);
     let mut cards = achilles_message::CardRegistry::with_builtins();
     register_call_card(&mut cards)?;
+    crate::docs::card::register_doc_card(&mut cards)?;
     let cards = Arc::new(cards);
     let mut chat = ChatState::new(
         auth.clone(),

@@ -163,6 +163,11 @@
 # W4-6 acceptance tests of the sheet codec, written before the build.
 ^crates/achilles-sheet-codec/tests/(formula|resolve)\.rs$
 
+# W4-6 acceptance tests of the sheet handler, their builders and the first content of a sheet.
+^crates/achilles-sheets/tests/(grammar|structure)\.rs$
+^crates/achilles-sheets/tests/limits\.rs$
+^crates/achilles-sheets/tests/(support|fixtures)/
+
 # WebAssembly pipeline acceptance test, written by the lead before the build.
 ^apps/web/src/lib/__tests__/docCodecWasm\.test\.ts$
 # W4-12 acceptance test for the two-stage MIME allowlist, written by the lead before the build.
@@ -225,3 +230,17 @@
 ^migrations/20270125090000_workspace_asset_images\.sql$
 ^tests/contract/workspace-asset-images(-[a-z]+)?(\.contract\.test)?\.ts$
 ^crates/achilles-server/tests/asset_images_pg(\.rs$|/)
+
+# W4-4 Doc from a chat: the migration and the acceptance tests, written before the build.
+^migrations/20270128090000_chat_doc_grants\.sql$
+^tests/contract/doc-from-chat(-[a-z]+)?(\.contract\.test)?\.ts$
+^crates/achilles-server/tests/doc_from_chat_pg(\.rs$|/)
+
+# W4-4 Markdown export: the acceptance tests, written before the build.
+^tests/contract/doc-markdown-export\.contract\.test\.ts$
+^crates/achilles-server/tests/doc_markdown_export_pg\.rs$
+
+# Document sync client: the acceptance tests and their fake server, written before the build.
+^apps/web/src/lib/docSync/__tests__/(closeTable|convergence|fakeRoom\.selftest|frames|interrupted|join|limit|presence|queue|reconnect|restore|sessions|unsent)\.test\.ts$
+^apps/web/src/lib/docSync/__tests__/support/
+^apps/web/src/api/__tests__/docSync(Http|Import)\.test\.ts$

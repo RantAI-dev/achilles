@@ -183,3 +183,56 @@ a JPEG, PNG, WebP or GIF of at most 16384 by 16384 pixels; SVG is refused. A blo
 uploaded nor can paste from `sourceAssetId` is `404`, as an unknown id is. A copy of a document
 keeps its images. An image that is registered and never inserted stops counting against the quota
 when its upload reservation expires.
+
+## Documents created from a chat
+
+`POST /v1/conversations/{conversationId}/docs` `{title}` creates an empty Doc in the caller's My
+Drive and gives the chat Editor. No message is copied into it. The answer is `201`
+`{asset, membersWithAccess, membersWithoutAccess}`. The counts are the chat's active people other
+than the caller: guests and people of other organizations are in the second one and need a direct
+share.
+
+Access follows the chat's roster. A person who joins gets it at once, and a person who leaves or is
+removed loses it, live sockets included, unless another grant gives it. An archived chat keeps it.
+Guests and other organizations get nothing through the chat. In the grant list the subject is
+`{type: "conversation"}`, and its `displayName` is the chat name only for a reader who is in the
+chat (a dm has none). Clients cannot create such a grant through the sharing routes.
+
+Answers, in order: `401`; `404` when the caller is not in the chat; `403` for a guest; `400` for
+the body and `Idempotency-Key` together; `409 conflict` for a chat another organization hosts
+(every `ext_dm` too), because that organization decides who is a member; `409
+conversation_archived`.
+
+`Idempotency-Key` is optional and covers the chat and the title. A repeat answers `201` with the
+same document and the counts of that moment, also after the chat was archived, and `404` once the
+caller can no longer view the document. The same key with another chat or title is `409 conflict`.
+
+The document, the grant, the key and the card (chat.md "`docs.document`") commit in one
+transaction. It locks the caller's membership first, then writes the workspace rows, and takes the
+chat's counter lock last. A caller deactivated or made a guest while the request runs gets `403`
+and nothing is kept, on a repeat too.
+
+## Markdown export
+
+`GET /v1/docs/{assetId}/markdown` answers `200` `text/markdown; charset=utf-8` with
+`Content-Disposition: attachment` (the document's title plus `.md`) and `Cache-Control: no-store`.
+The file is rendered from the committed state, as `GET /v1/crdt/{assetId}/state` reads it, so an
+edit that is not stored yet is not in it. Images are their alt text, so no URL of ours leaves.
+Comments are not exported. The title is only the file name. Links outside http, https, mailto, tel,
+root-relative and fragments keep their text and lose their target. Control characters, which a
+terminal would obey, leave as spaces.
+
+Whoever may view the document may export it, a guest with a grant included. Answers, in order:
+`400` for a bad id; `401`; `404` for another kind, a trashed, missing or foreign document, or
+without view access; `503` with `Retry-After` when every merge slot (shared with the state route) is
+taken; `413 payload_too_large` for a document that would be cut or could pass 32 MiB. The size limit
+is judged from an upper bound before anything is rendered, and a cut happens at the codec's full
+limits (64 KiB per text block, 100,000 nodes, 20,000 top-level blocks, 500 table rows, 50 columns),
+which live editing may exceed.
+
+After rendering, one transaction judges the caller again under the access locks and writes the audit
+row `docs.exported` (object: the asset). The file leaves only after it commits. A caller who lost
+the view meanwhile gets `404`, one who was deactivated gets `403`, and neither leaves an audit row.
+No database connection is held while the document is converted.
+
+The demo door stores no document content, so its file is empty.

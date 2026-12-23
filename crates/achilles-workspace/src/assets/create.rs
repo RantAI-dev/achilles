@@ -24,6 +24,17 @@ pub async fn create_asset(
     ctx: &WorkspaceContext<'_>,
     new: NewAsset,
 ) -> Result<AssetRow, WorkspaceError> {
+    create_asset_with_id(conn, ctx, Uuid::now_v7(), new).await
+}
+
+/// [`create_asset`] under an id the caller chose, for a create that claims its Idempotency-Key
+/// with the asset id before the row exists.
+pub async fn create_asset_with_id(
+    conn: &mut PgConnection,
+    ctx: &WorkspaceContext<'_>,
+    asset_id: Uuid,
+    new: NewAsset,
+) -> Result<AssetRow, WorkspaceError> {
     let caller = ctx.caller;
     if let Some(space_id) = new.space_id {
         let locked: Option<Uuid> = sqlx::query_scalar(
@@ -71,7 +82,6 @@ pub async fn create_asset(
         .await?
         .map_err(WorkspaceError::CreateRefused)?;
 
-    let asset_id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, space_id, ai_excluded) \
          VALUES ($1, $2, $3, $4, $5, $6, $7)",

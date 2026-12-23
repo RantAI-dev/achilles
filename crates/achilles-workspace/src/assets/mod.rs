@@ -5,6 +5,8 @@ pub mod create;
 pub mod document_access;
 pub mod document_write;
 pub mod duplicate;
+mod export;
+mod for_chat;
 pub mod grants;
 pub mod moving;
 pub mod principals;
@@ -24,7 +26,7 @@ use uuid::Uuid;
 
 use crate::error::WorkspaceError;
 
-pub use create::create_asset;
+pub use create::{create_asset, create_asset_with_id};
 pub use document_access::DocumentAccessInfo;
 pub use document_write::DocumentWriteAccess;
 pub use grants::{AssetRole, GrantSubject, set_principal_role};
@@ -66,8 +68,8 @@ pub struct CreateAssetInput {
 }
 
 /// A trimmed asset title: 1 to 255 characters, no control characters. Anything else is a
-/// field error on `/title`, shared by create, rename and duplicate.
-pub(crate) fn valid_title(raw: &str) -> Result<String, WorkspaceError> {
+/// field error on `/title`, shared by create, rename, duplicate and create from a chat.
+pub fn valid_title(raw: &str) -> Result<String, WorkspaceError> {
     let title = raw.trim();
     let length = title.chars().count();
     if length == 0 || length > 255 || title.chars().any(char::is_control) {

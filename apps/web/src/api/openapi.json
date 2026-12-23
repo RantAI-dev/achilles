@@ -5644,6 +5644,108 @@
         }
       }
     },
+    "/v1/conversations/{conversationId}/docs": {
+      "post": {
+        "tags": [],
+        "summary": "Creates an empty document from a chat; the chat's members get Editor.",
+        "operationId": "create_doc_from_chat",
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "description": "Conversation ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateChatDocRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Document created, or the one this key created before",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatDocResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid conversationId, body or Idempotency-Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Guest caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation not found or caller is not a member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Chat hosted by another organization or archived, Idempotency-Key reused, or storage limit reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/conversations/{id}": {
       "get": {
         "tags": [],
@@ -8464,6 +8566,109 @@
         }
       }
     },
+    "/v1/crdt/{assetId}/versions/{versionId}/state": {
+      "get": {
+        "tags": [
+          "crate::crdt::version_state"
+        ],
+        "summary": "Reads one kept version of a document as one Yjs v1 update. Nothing changes. There is no generation\nheader, because a generation names the live state.",
+        "operationId": "document_version_state",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "versionId",
+            "in": "path",
+            "description": "Version ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The content of the version as one Yjs v1 update",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "400": {
+            "description": "Invalid assetId or versionId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not edit the document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The document is not visible, or it has no kept version with this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Too many whole states in memory at once",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/crdt/{assetId}/ws-ticket": {
       "post": {
         "tags": [
@@ -9683,6 +9888,114 @@
           },
           "409": {
             "description": "Document is trashed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/docs/{assetId}/markdown": {
+      "get": {
+        "tags": [],
+        "summary": "Downloads a Doc as a Markdown file: images are their alt text, comments are left out.",
+        "operationId": "export_markdown",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Document asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The document as a Markdown file",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              },
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "attachment, named after the document"
+              }
+            },
+            "content": {
+              "text/markdown": {}
+            }
+          },
+          "400": {
+            "description": "Path assetId is not a valid UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller was deactivated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a Doc, or missing, foreign, trashed or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The document is too large to export",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Too many state merges at once",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -27139,6 +27452,30 @@
         },
         "additionalProperties": false
       },
+      "ChatDocResponse": {
+        "type": "object",
+        "description": "The new document and who in the chat can reach it, not counting the caller.",
+        "required": [
+          "asset",
+          "membersWithAccess",
+          "membersWithoutAccess"
+        ],
+        "properties": {
+          "asset": {
+            "$ref": "#/components/schemas/AssetResponse"
+          },
+          "membersWithAccess": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Active members of the caller's organization who are not guests."
+          },
+          "membersWithoutAccess": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Guests and people of other organizations: each needs a direct share."
+          }
+        }
+      },
       "ChecklistEntry": {
         "type": "object",
         "description": "One checklist entry inside a work item.",
@@ -27725,6 +28062,19 @@
               "object",
               "null"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateChatDocRequest": {
+        "type": "object",
+        "description": "Request body for creating a document from a chat.",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
           }
         },
         "additionalProperties": false

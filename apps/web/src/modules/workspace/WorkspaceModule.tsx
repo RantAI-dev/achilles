@@ -48,6 +48,7 @@ import { useDriveFilters } from './drive/useDriveFilters';
 import { useDebouncedSearch } from './drive/useDebouncedSearch';
 import { useDriveSort } from './drive/useDriveSort';
 import { useEditorAsset } from './drive/useEditorAsset';
+import { useDocVersionHistory } from './drive/useDocVersionHistory';
 import { useAssetProjectLinks } from './drive/projectLinks';
 import { useSessionEpoch } from '../../api/RuntimeProvider';
 import { useAssetDownload } from './drive/useAssetDownload';
@@ -218,6 +219,7 @@ export const WorkspaceModule: React.FC = () => {
     useEditorAsset(activeAssetId);
   const sessionEpoch = useSessionEpoch();
   const shareLinkEnd = useShareLinkEnd(activeAssetId, sessionEpoch, currentUser.id);
+  const versionHistory = useDocVersionHistory(screenKey, openedQuery.data, openedQuery.error);
   // Normal access keeping the file open forgets why its link ended: losing that access later
   // shows the plain not-available text, not a stale share-link message.
   useEffect(() => {
@@ -362,18 +364,22 @@ export const WorkspaceModule: React.FC = () => {
       : [];
 
     const assetHeader = (
-      <AssetHeader
-        asset={activeAsset}
-        place={place}
-        projects={activeAssetProjects}
-        canEdit={rights.canEdit}
-        canMove={rights.canMove}
-        canLinkToProject={rights.canMove && showProjects}
-        canShare={canShareActiveAsset}
-        canTrash={openedQuery.data ? driveTrash.canTrash(openedQuery.data) : false}
-        actions={assetActions}
-        onToggleStar={opened.canStar ? toggleOpenedStar : undefined}
-      />
+      <>
+        <AssetHeader
+          asset={activeAsset}
+          place={place}
+          projects={activeAssetProjects}
+          canEdit={rights.canEdit}
+          canMove={rights.canMove}
+          canLinkToProject={rights.canMove && showProjects}
+          canShare={canShareActiveAsset}
+          canTrash={openedQuery.data ? driveTrash.canTrash(openedQuery.data) : false}
+          actions={assetActions}
+          onToggleStar={opened.canStar ? toggleOpenedStar : undefined}
+          onOpenHistory={versionHistory.onOpen}
+        />
+        {versionHistory.panel}
+      </>
     );
     const kindRoute = route(workspaceKindKey(activeAsset.type));
     const prototypeNote =

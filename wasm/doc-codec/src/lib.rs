@@ -3,7 +3,7 @@
 //! Errors cross the boundary as the codec's API error code and nothing else, so no
 //! document text, parser detail, or limit number reaches JavaScript.
 
-use achilles_doc_codec::{CodecError, Violation};
+use achilles_doc_codec::{CodecError, Violation, YNode};
 use wasm_bindgen::prelude::*;
 
 fn markdown_to_pm_json(md: &str) -> Result<String, &'static str> {
@@ -29,6 +29,54 @@ fn validate_doc_json(json: &str) -> Result<String, &'static str> {
     serde_json::to_string(&violations).map_err(|_| "internal")
 }
 
+/// Deepest bracket nesting `yToPm` reads. A document 64 levels deep, the limit of the web caller,
+/// stays under it with its text runs and mark attributes.
+const MAX_JSON_DEPTH: usize = 256;
+
+/// Whether `json` nests `[` and `{` at most `max` deep, so parsing it cannot exhaust the stack.
+fn nesting_within(json: &str, max: usize) -> bool {
+    let (mut depth, mut in_string, mut escaped) = (0_usize, false, false);
+    for byte in json.bytes() {
+        if in_string {
+            match byte {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'[' | b'{' => {
+                depth += 1;
+                if depth > max {
+                    return false;
+                }
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    true
+}
+
+fn y_to_pm_json(json: &str) -> Result<String, &'static str> {
+    if !nesting_within(json, MAX_JSON_DEPTH) {
+        return Err("invalid_request");
+    }
+    let mut reader = serde_json::Deserializer::from_str(json);
+    // serde_json stops at 128 brackets, which is under 64 levels of elements.
+    reader.disable_recursion_limit();
+    let mut values = reader.into_iter::<Vec<YNode>>();
+    let (Some(Ok(nodes)), None) = (values.next(), values.next()) else {
+        return Err("invalid_request");
+    };
+    let (doc, _repairs) =
+        achilles_doc_codec::y_to_pm(&nodes).map_err(|err| err.api_error_code())?;
+    serde_json::to_string(&doc).map_err(|_| "internal")
+}
+
 #[wasm_bindgen(js_name = "markdownToPm")]
 pub fn markdown_to_pm_wasm(md: &str) -> Result<String, JsError> {
     markdown_to_pm_json(md).map_err(JsError::new)
@@ -44,6 +92,12 @@ pub fn validate_doc_wasm(json: &str) -> Result<String, JsError> {
     validate_doc_json(json).map_err(JsError::new)
 }
 
+/// The root fragment's children as `YNode` JSON, returned as checked and repaired ProseMirror JSON.
+#[wasm_bindgen(js_name = "yToPm")]
+pub fn y_to_pm_wasm(json: &str) -> Result<String, JsError> {
+    y_to_pm_json(json).map_err(JsError::new)
+}
+
 #[cfg(test)]
 #[allow(
     clippy::panic,
@@ -52,7 +106,7 @@ pub fn validate_doc_wasm(json: &str) -> Result<String, JsError> {
     reason = "tests"
 )]
 mod tests {
-    use super::{markdown_to_pm_json, pm_to_markdown_text, validate_doc_json};
+    use super::{markdown_to_pm_json, pm_to_markdown_text, validate_doc_json, y_to_pm_json};
 
     #[test]
     fn markdown_round_trips() {
@@ -95,5 +149,27 @@ mod tests {
     fn valid_document_has_no_violations() {
         let json = markdown_to_pm_json("Hello").expect("markdown converts");
         assert_eq!(validate_doc_json(&json).expect("validates"), "[]");
+    }
+
+    /// `levels` block quotes around one paragraph, as `YNode` JSON.
+    fn quoted(levels: usize) -> String {
+        let open = "{\"kind\":\"element\",\"name\":\"blockquote\",\"children\":[".repeat(levels);
+        let paragraph = "{\"kind\":\"element\",\"name\":\"paragraph\",\"children\":[{\"kind\":\"text\",\"runs\":[{\"text\":\"[{\\\"\",\"format\":{\"link\":{\"href\":\"https://example.com\"}}}]}]}";
+        format!("[{open}{paragraph}{}]", "]}".repeat(levels))
+    }
+
+    #[test]
+    fn a_tree_of_64_levels_is_read_and_a_far_deeper_one_is_invalid_request() {
+        let doc = y_to_pm_json(&quoted(63)).expect("64 levels are read");
+        assert!(doc.starts_with("{\"type\":\"doc\""), "got: {doc}");
+        assert_eq!(y_to_pm_json(&quoted(200)), Err("invalid_request"));
+        assert_eq!(y_to_pm_json(&"[".repeat(1_000_000)), Err("invalid_request"));
+    }
+
+    #[test]
+    fn malformed_y_nodes_are_invalid_request() {
+        for bad in ["not json", "{}", "[{\"kind\":\"nope\"}]", "[] []", ""] {
+            assert_eq!(y_to_pm_json(bad), Err("invalid_request"), "{bad:?}");
+        }
     }
 }

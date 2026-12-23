@@ -4,7 +4,8 @@
 use crate::formula::{self, FormulaError};
 use crate::ids::is_id;
 use crate::limits::{
-    MAX_FROZEN, MAX_NAME_LEN, MAX_SETTING_LEN, MAX_SHEET_NAME_UTF16, MAX_SIZE_PX, MAX_TEXT_UTF16,
+    MAX_FROZEN, MAX_NAME_KEY_BYTES, MAX_NAME_LEN, MAX_SETTING_LEN, MAX_SHEET_NAME_UTF16,
+    MAX_SIZE_PX, MAX_TEXT_UTF16,
 };
 
 /// Why a value breaks its rule.
@@ -108,6 +109,9 @@ pub fn defined_name(name: &str) -> Result<(), RuleError> {
 
 /// A key of `names`: `name`, or `sheetId/name`. Gives the sheet id and the name.
 pub fn name_key(key: &str) -> Result<(Option<&str>, &str), RuleError> {
+    if key.len() > MAX_NAME_KEY_BYTES {
+        return Err(RuleError::TooLong);
+    }
     let (sheet, name) = match key.split_once('/') {
         Some((sheet, name)) => (Some(sheet), name),
         None => (None, key),

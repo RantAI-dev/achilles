@@ -1,7 +1,8 @@
-// Helpers for the document version history suites (crdt-versions, crdt-restore). Written before the
+// Helpers for the document version history suites (crdt-version*, crdt-restore). Written before the
 // build; do not edit to make the suites pass.
 import { expect } from "bun:test";
 
+import * as Y from "../../apps/web/node_modules/yjs";
 import type { ContractTarget, ErrorEnvelope } from "./harness.ts";
 import { api, json, type Person } from "./org-fixtures.ts";
 import { appendParagraph, CRDT, docOfState, editOf, fetchState, type Joined, join, TAG, xmlOf } from "./crdt-fixtures.ts";
@@ -44,6 +45,38 @@ export async function joinAndWrite(target: ContractTarget, who: Person, assetId:
   await write(joined, words);
   return joined;
 }
+
+/**
+ * Edits the stored document as `who`, on either door: through a document socket that is closed again
+ * on the server, through the store on the demo, which has no document socket yet.
+ */
+export async function edit(target: ContractTarget, who: Person, assetId: string, change: (doc: Y.Doc) => void): Promise<void> {
+  if (target.name === "demo") {
+    const { contractDocuments } = await import("../../apps/web/src/demo/transport.ts");
+    const doc = docOfState((await fetchState(target, who, assetId)).update);
+    doc.transact(() => change(doc));
+    contractDocuments.write(assetId, Y.encodeStateAsUpdate(doc));
+    return;
+  }
+  const joined = await join(target, who, assetId);
+  joined.socket.update(joined.generation, editOf(joined.doc, () => change(joined.doc)));
+  await joined.socket.next(TAG.ACK);
+  joined.socket.close();
+}
+
+/** Appends one paragraph to the stored document, on either door. */
+export const editText = (target: ContractTarget, who: Person, assetId: string, words: string): Promise<void> =>
+  edit(target, who, assetId, (doc) => appendParagraph(doc, words));
+
+export interface Restored {
+  version: Version;
+  generation: number;
+  previousVersionId: string | null;
+}
+
+/** One restore request; `who` null sends no session. */
+export const restore = (target: ContractTarget, who: Person | null, assetId: string, versionId: string, body: unknown = { expectedGeneration: 1 }) =>
+  api(target, "POST", `${versionsPath(assetId)}/${versionId}/restore`, { cookie: who?.cookie, body });
 
 /** The document as GET state returns it, printed as XML. */
 export async function contentOf(target: ContractTarget, who: Person, assetId: string): Promise<string> {

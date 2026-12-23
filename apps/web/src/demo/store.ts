@@ -10,6 +10,7 @@ import orgFixture from './fixtures/org.json';
 import usersFixture from './fixtures/users.json';
 import { isValidEmail, normalizeEmail } from './http';
 import { DocCommentsStore } from './docCommentsStore';
+import { DocVersionsStore } from './docVersionsStore';
 import { DemoIdempotencyStore } from './idempotencyStore';
 import { MeetingsStore } from './meetingsStore';
 import { NotificationsStore } from './notificationsStore';
@@ -188,6 +189,7 @@ export class DemoStore {
   readonly eventBus = new DemoEventBus();
   readonly idempotency = new DemoIdempotencyStore();
   readonly docComments = new DocCommentsStore();
+  readonly docVersions = new DocVersionsStore();
 
   private seq = 0;
 
@@ -268,6 +270,7 @@ export class DemoStore {
     seedTeams(this, now);
     this.workspace.reset(this);
     this.workspaceFiles.reset();
+    this.docVersions.reset(this.nowMs());
 
     for (const extOrg of externalFixture.organizations) {
       this.orgs.set(extOrg.id, { id: extOrg.id, name: extOrg.name });

@@ -408,6 +408,7 @@ describeContract("admin", (target) => {
     // calendar.recurrence: recurring events (calendar-recurrence.contract.test.ts).
     // calendar.rsvp and calendar.notifications: calendar-rsvp and calendar-notifications contract tests.
     // docs.comments: comment threads and mentions on a document (doc-comments*.contract.test.ts).
-    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "approvals", "calendar.events", "calendar.notifications", "calendar.recurrence", "calendar.rsvp", "calendar.settings", "calls", "chat", "contacts", "contacts.departments", "contacts.groups", "docs.comments", "meetings", "meetings.host", "meetings.recording", "notifications", "tasks", "workspace"]);
+    // docs.versions: the version history of a document (crdt-version*.contract.test.ts).
+    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "approvals", "calendar.events", "calendar.notifications", "calendar.recurrence", "calendar.rsvp", "calendar.settings", "calls", "chat", "contacts", "contacts.departments", "contacts.groups", "docs.comments", "docs.versions", "meetings", "meetings.host", "meetings.recording", "notifications", "tasks", "workspace"]);
   });
 });

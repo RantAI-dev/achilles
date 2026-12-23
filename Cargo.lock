@@ -347,6 +347,7 @@ dependencies = [
  "hex",
  "hmac",
  "http-body-util",
+ "pulldown-cmark",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -368,6 +369,20 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "achilles-sheets"
+version = "0.1.0"
+dependencies = [
+ "achilles-core",
+ "achilles-crdt",
+ "achilles-sheet-codec",
+ "achilles-sheets",
+ "base64ct",
+ "serde_json",
+ "uuid",
+ "yrs",
 ]
 
 [[package]]

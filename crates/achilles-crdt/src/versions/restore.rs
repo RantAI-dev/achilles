@@ -26,7 +26,7 @@ use crate::store::CrdtStore;
 
 const ATTEMPTS: u32 = 4;
 
-const KEPT_SQL: &str = "SELECT 1 FROM crdt_snapshots \
+pub(super) const KEPT_SQL: &str = "SELECT 1 FROM crdt_snapshots \
      WHERE org_id = $1 AND asset_id = $2 AND id = $3 AND kind <> 'working'";
 
 /// Waits for a restore that holds the head `FOR UPDATE`, and holds up no append.
@@ -128,7 +128,7 @@ async fn checked_head(
         .ok_or(VersionError::NotFound)
 }
 
-async fn begin_read(store: &CrdtStore) -> Result<Tx, CrdtError> {
+pub(super) async fn begin_read(store: &CrdtStore) -> Result<Tx, CrdtError> {
     let mut tx = begin_request(&store.pool).await?;
     sqlx::query(READ_ONLY_SQL).execute(&mut *tx).await?;
     Ok(tx)

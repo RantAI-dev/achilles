@@ -25,6 +25,7 @@ pub(crate) mod revocation;
 )]
 mod socket_doubles;
 mod transport;
+pub(crate) mod version_state;
 pub(crate) mod versions;
 
 use std::collections::HashSet;
@@ -48,6 +49,8 @@ use crate::auth::AuthState;
 /// How many state merges run at once. A merge applies every stored update in memory, so
 /// the bound keeps a burst of fresh loads from stacking up whole documents.
 const STATE_MERGE_PERMITS: usize = 4;
+/// A slow client keeps a whole version in memory until it has taken it, so those answers are bounded.
+const VERSION_ANSWER_PERMITS: usize = 16;
 
 /// Shared state for the document routes.
 #[derive(Clone)]
@@ -64,6 +67,8 @@ pub struct CrdtState {
     pub(crate) handler_kinds: HashSet<AssetKind>,
     pub(crate) max_frame_bytes: usize,
     pub(crate) merge_permits: Arc<Semaphore>,
+    /// Version answers under way, apart from the merges so that no slow reader holds up a document.
+    pub(crate) answer_permits: Arc<Semaphore>,
 }
 
 /// The open document rooms are told of a comment change after its commit (frame `0x07`).
@@ -102,6 +107,7 @@ impl CrdtState {
             handler_kinds,
             max_frame_bytes,
             merge_permits: Arc::new(Semaphore::new(STATE_MERGE_PERMITS)),
+            answer_permits: Arc::new(Semaphore::new(VERSION_ANSWER_PERMITS)),
         }
     }
 
@@ -136,6 +142,10 @@ pub fn router() -> Router<CrdtState> {
         .route(
             "/v1/crdt/{assetId}/versions/{versionId}",
             patch(versions::name_document_version),
+        )
+        .route(
+            "/v1/crdt/{assetId}/versions/{versionId}/state",
+            get(version_state::document_version_state),
         )
         .route(
             "/v1/crdt/{assetId}/versions/{versionId}/restore",

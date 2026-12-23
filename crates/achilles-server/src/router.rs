@@ -265,7 +265,9 @@ fn module_routes(
         routes = routes.merge(calls::router().with_state(calls_state));
     }
     if let Some(crdt_state) = crdt {
-        routes = routes.merge(crate::crdt::router().with_state(crdt_state));
+        routes = routes
+            .merge(crate::docs::export_router().with_state(crdt_state.clone()))
+            .merge(crate::crdt::router().with_state(crdt_state));
     }
     if env == AppEnv::Test
         && let Some(test_jobs_state) = test_jobs

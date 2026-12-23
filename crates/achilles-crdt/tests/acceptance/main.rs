@@ -34,6 +34,7 @@ mod thinning;
 mod thinning_races;
 mod thinning_support;
 mod version_races;
+mod version_read;
 mod version_support;
 mod version_upkeep;
 mod versions;

@@ -63,6 +63,10 @@ fn defined_names() {
         assert_eq!(rules::name_key(key), Err(RuleError::Invalid), "{key}");
     }
     assert_eq!(rules::defined_name(&"a".repeat(256)), LONG);
+    // A name of the most characters, four bytes each, fits under a sheet id of three bytes.
+    let name = "\u{20000}".repeat(255);
+    assert!(rules::name_key(&format!("abc/{name}")).is_ok());
+    assert_eq!(rules::name_key(&format!("abcd/{name}")).map(drop), LONG);
 }
 
 #[test]

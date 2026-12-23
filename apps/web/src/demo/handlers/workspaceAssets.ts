@@ -56,7 +56,7 @@ function trashed(requestId: string): Response {
 }
 
 /** The server's asset-create guard: a new or duplicated non-file asset in a full org is refused. */
-function storageFull(ctx: RequestContext, orgId: string): boolean {
+export function storageFull(ctx: RequestContext, orgId: string): boolean {
   return !ctx.store.workspaceFiles.admitsAssetAfterPrune(ctx.store, orgId);
 }
 
@@ -323,6 +323,7 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
     });
   }
   ctx.store.workspaceFiles.copyImages(asset.id, copy.id);
+  ctx.store.docVersions.copyState(asset.id, copy.id);
   ctx.store.audit(caller.orgId, 'workspace.asset_duplicated', 'asset', copy.id, { sourceAssetId: asset.id });
   return jsonResponse(toAssetResponse(ctx.store, copy, caller, { detail: true }), 201, ctx.requestId);
 }

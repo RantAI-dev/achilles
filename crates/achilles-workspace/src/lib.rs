@@ -2,8 +2,9 @@
 //!
 //! No HTTP here: the server maps [`WorkspaceError`] onto the error envelope through
 //! `ApiError::from`. ADR-001: this crate reads only its own tables plus
-//! `users.display_name`; it never reads `teams`. Membership questions go to perm or to
-//! `achilles_contacts::find_membership`.
+//! `users.display_name`. Membership questions go to perm or to
+//! `achilles_contacts::find_membership`. The exceptions are the access locks in
+//! `share_links/gate.rs`, and the name of a chat that holds a grant (`assets/sharing/read.rs`).
 
 pub mod assets;
 pub mod caller;

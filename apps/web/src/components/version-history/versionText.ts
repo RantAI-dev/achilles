@@ -1,0 +1,19 @@
+/** The panel's messages (the plan's final texts). */
+export const VERSION_TEXT = {
+  intro: 'Automatic versions disappear with time. Name a version to keep it.',
+  empty: 'No versions yet. They appear as people edit, and you can name the current one.',
+  listFailed: 'The version history could not be loaded.',
+  previewFailed: 'This version could not be loaded.',
+  nameLength: 'Name must be between 1 and 120 characters.',
+  question: 'The text people see now is kept as a version.',
+  restored: 'Restored. The text it replaced is kept as a version.',
+  restoredNamed: (name: string) => `Restored. The text it replaced is kept as "${name}".`,
+  gone: 'That version is no longer there. This is the current list.',
+  documentGone: 'This document is not available any more.',
+  refused: 'Only editors can see the version history.',
+  conflict: 'Someone else restored a version a moment ago. Check the list before you restore.',
+  changed: 'This document changed while restoring. Check the current list.',
+  // The server may still be committing when the list is read, so this says no more than the list does.
+  notChanged: 'The document has not changed so far. Open the history again and look before you retry.',
+  maybeUnsaved: 'This may not have been saved. Check the list before you try again.',
+} as const;

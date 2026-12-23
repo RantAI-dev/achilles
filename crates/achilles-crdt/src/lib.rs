@@ -20,6 +20,7 @@ mod state;
 mod store;
 #[cfg(feature = "test-support")]
 pub mod test_support;
+mod update_cost;
 mod versions;
 mod wire;
 mod worker;
@@ -44,6 +45,7 @@ pub use policy::{HeadStats, SnapshotKind, decide};
 pub use snapshot::{PgSnapshotStore, SnapshotMeta, SnapshotStore, StorageBackend};
 pub use state::{DocState, StoredUpdate, UpdateAck};
 pub use store::{CommitSeam, CrdtStore};
+pub use update_cost::{BlockIndex, StagedBlocks, UpdateTooCostly, check_update_cost};
 pub use versions::{
     RestoreOutcome, Restored, Retention, SupersededVersion, ThinningCursor, ThinningLimits,
     ThinningOutcome, ThinningReport, UnsettledRestore, VERSION_THINNING_FIRST_DELAY,

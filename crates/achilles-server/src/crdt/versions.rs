@@ -1,6 +1,7 @@
 //! The version history routes (`/v1/crdt/{assetId}/versions`): list, name the live state and name a
-//! kept version. Restoring one is in `restore`. Only an editor may use them, the list included; every
-//! write is judged again on its own transaction by [`Guard`].
+//! kept version. Restoring one is in `restore` and reading its content in `version_state`. Only an
+//! editor may use them, the list included; every write and every content read is judged again on its
+//! own transaction by [`Guard`].
 
 use achilles_collab::transport::BoxFuture;
 use achilles_core::error::{ApiError, FieldError};
@@ -27,10 +28,11 @@ use uuid::Uuid;
 use crate::auth::Session;
 use crate::crdt::CrdtState;
 use crate::crdt::handlers::{
-    RETRY_AFTER_SECONDS, parse_asset_id, require_document_access, try_merge_permit,
+    RETRY_AFTER_SECONDS, parse_asset_id, parse_version_ids, require_document_access,
+    try_merge_permit,
 };
 use crate::middleware::ErrorEnvelope;
-use crate::workspace::{parse_uuid, query_value, read_json_exact};
+use crate::workspace::{query_value, read_json_exact};
 
 /// The longest version name, in characters. `ck_crdt_snapshots_name` holds the same bound.
 const MAX_NAME_CHARS: usize = 120;
@@ -172,7 +174,7 @@ pub(super) async fn require_editor(
     Ok(())
 }
 
-/// Judges and audits one write on the store's transaction.
+/// Judges one call on the store's transaction, and audits it when it writes.
 pub(super) struct Guard {
     workspace: WorkspaceService,
     caller: WorkspaceCaller,
@@ -232,7 +234,7 @@ impl VersionGuard for Guard {
     }
 }
 
-pub(super) fn write_parts(
+pub(super) fn scope_and_guard(
     state: &CrdtState,
     session: &Session,
     request_id: Option<Extension<RequestId>>,
@@ -357,7 +359,7 @@ pub(crate) async fn name_live_document_version(
         let request: NameVersionRequest = read_json_exact(&headers, body).await?;
         let name = valid_name(&request.name)?;
         let permit = try_merge_permit(&state.merge_permits)?;
-        let (scope, guard) = write_parts(&state, &session, request_id, asset_id);
+        let (scope, guard) = scope_and_guard(&state, &session, request_id, asset_id);
         let store = state.store.clone();
         // A task of its own, so a dropped request keeps its merge slot until the merge ends.
         let task = tokio::spawn(
@@ -407,12 +409,11 @@ pub(crate) async fn name_document_version(
     body: Body,
 ) -> Response {
     let named = async {
-        let asset_id = parse_asset_id(&raw_asset_id)?;
-        let version_id = parse_uuid("/versionId", &raw_version_id)?;
+        let (asset_id, version_id) = parse_version_ids(&raw_asset_id, &raw_version_id)?;
         require_editor(&state, &session, asset_id).await?;
         let request: NameVersionRequest = read_json_exact(&headers, body).await?;
         let name = valid_name(&request.name)?;
-        let (scope, guard) = write_parts(&state, &session, request_id, asset_id);
+        let (scope, guard) = scope_and_guard(&state, &session, request_id, asset_id);
         state
             .store
             .name_version(&scope, version_id, &name, &guard)
