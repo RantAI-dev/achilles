@@ -302,7 +302,7 @@ export const CASES: Case[] = [
         size: [1_000_000, 2_000_000],
         background: { type: 'image', image: { id: 'i', width: 40, height: 30 }, mode: 'tile', alpha: 100_000 },
         elements: [
-          { id: 'a', group: 'g', link: { page: 's' }, geom: 'rect', adjust: null },
+          { id: 'a', group: 'g', link: { page: 's' }, geom: 'no-such-shape', adjust: [1] },
           { id: 'b', group: 'g', link: null },
           { id: 'c', group: null, link: { href: 'https://example.com' }, text: { paragraphs: [{ runs: [{ text: 'x', link: null }] }] } },
           {
