@@ -249,20 +249,23 @@ fn entries(values: &Values) -> Entries<'_, Stored<'_>> {
 }
 
 fn raw_body(body: &[StoredBlock]) -> RawBody<'_, Stored<'_>> {
-    let piece = |piece: &'_ StoredPiece| match piece {
+    body.iter()
+        .map(|block| RawBlock {
+            name: &block.name,
+            attrs: entries(&block.attrs),
+            content: block.content.iter().map(raw_piece).collect(),
+        })
+        .collect()
+}
+
+fn raw_piece(piece: &StoredPiece) -> RawPiece<'_, Stored<'_>> {
+    match piece {
         StoredPiece::Text { text, marks } => RawPiece::Text {
             text,
             marks: entries(marks),
         },
         StoredPiece::Element(name) => RawPiece::Element { name },
-    };
-    body.iter()
-        .map(|block| RawBlock {
-            name: &block.name,
-            attrs: entries(&block.attrs),
-            content: block.content.iter().map(piece).collect(),
-        })
-        .collect()
+    }
 }
 
 fn raw_page(page: &StoredPage) -> RawPage<'_, Stored<'_>> {
@@ -275,16 +278,12 @@ fn raw_page(page: &StoredPage) -> RawPage<'_, Stored<'_>> {
 }
 
 fn raw_element(element: &StoredElement) -> RawElement<'_, Stored<'_>> {
-    let track = |(id, values): &'_ (Arc<str>, Values)| RawTrack {
-        id,
-        values: entries(values),
-    };
     RawElement {
         id: &element.id,
         values: entries(&element.values),
         body: raw_body(&element.body),
-        rows: element.rows.iter().map(track).collect(),
-        cols: element.cols.iter().map(track).collect(),
+        rows: element.rows.iter().map(raw_track).collect(),
+        cols: element.cols.iter().map(raw_track).collect(),
         cells: element
             .cells
             .iter()
@@ -294,6 +293,13 @@ fn raw_element(element: &StoredElement) -> RawElement<'_, Stored<'_>> {
                 body: raw_body(&cell.body),
             })
             .collect(),
+    }
+}
+
+fn raw_track((id, values): &(Arc<str>, Values)) -> RawTrack<'_, Stored<'_>> {
+    RawTrack {
+        id,
+        values: entries(values),
     }
 }
 
