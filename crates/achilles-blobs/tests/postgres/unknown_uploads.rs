@@ -280,10 +280,10 @@ async fn an_upload_with_a_row_is_left() {
     row_for(&f, &open, "open").await;
     row_for(&f, &aborted, "aborted").await;
     let old = Some(hours_ago(25));
-    // The mock lists none of them under the stored `upload-1`.
+    // R2 lists an upload under another id than the `upload-1` its row holds.
     let store = UploadStore::listing(vec![
-        upload(&open, "upload-1", old),
-        upload(&aborted, "upload-1", old),
+        upload(&open, "listed-1", old),
+        upload(&aborted, "listed-2", old),
         // The id of a row does not protect another key.
         upload(&unheld, "upload-1", old),
     ]);
