@@ -79,6 +79,31 @@ export function fromOther(doc: Y.Doc, change: (doc: Y.Doc) => void): void {
   Y.applyUpdate(doc, Y.encodeStateAsUpdate(other, before), 'server');
 }
 
+/**
+ * At how many separate places of a body each update of this person writes something new, undo and
+ * redo included. Between the same two letters is one place.
+ */
+export function followPlaces(doc: Y.Doc, element = 'a'): number[] {
+  const seen: number[] = [];
+  doc.on('afterTransaction', (transaction: Y.Transaction) => {
+    if (transaction.origin === 'server') return;
+    let places = 0;
+    for (const text of bodyIn(doc, element).toArray().flatMap((paragraph) => (paragraph as Y.XmlElement).toArray())) {
+      if (!(text instanceof Y.XmlText)) continue;
+      let within = false;
+      for (let item = text._start; item; item = item.right) {
+        if (item.deleted) continue;
+        const made = item.id.clock >= (transaction.beforeState.get(item.id.client) ?? 0);
+        if (made && !within) places += 1;
+        // Marks that stand there already do not part two new ones.
+        within = made || (within && item.content instanceof Y.ContentFormat);
+      }
+    }
+    seen.push(places);
+  });
+  return seen;
+}
+
 export const elementsOf = (doc: Y.Doc, page = 's') => (doc.getMap('pages').get(page) as Y.Map<unknown>).get('elements') as Y.Map<Y.Map<unknown>>;
 export const bodyIn = (doc: Y.Doc, element = 'a') => elementsOf(doc).get(element)!.get('body') as Y.XmlFragment;
 
