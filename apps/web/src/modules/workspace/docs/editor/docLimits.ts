@@ -20,52 +20,72 @@ type Counts = Limits;
 
 const counted = new WeakMap<Node, Counts>();
 const encoder = new TextEncoder();
+const none = (): Counts => ({
+  maxDepth: 0,
+  maxNodes: 0,
+  maxTopLevelBlockNodes: 0,
+  maxTextblockBytes: 0,
+  maxTableRows: 0,
+  maxTableCols: 0,
+});
 
-function count(node: Node): Counts {
-  let found = counted.get(node);
-  if (found) return found;
-  found = {
-    maxDepth: 0,
-    maxNodes: 1,
-    maxTopLevelBlockNodes: 0,
-    maxTextblockBytes: 0,
-    maxTableRows: 0,
-    maxTableCols: 0,
-  };
-  if (node.isTextblock) {
-    node.forEach((child) => {
-      if (child.text) found!.maxTextblockBytes += encoder.encode(child.text).length;
-    });
-  }
-  if (node.type.name === 'table') {
-    found.maxTableRows = node.childCount;
-    found.maxTableCols = TableMap.get(node).width;
-  }
-  for (const child of node.content.content) {
-    const inner = count(child);
+/** What the nodes hold together, one level below their parent. */
+function together(nodes: readonly Node[]): Counts {
+  const found = none();
+  for (const node of nodes) {
+    const inner = count(node);
     // A text node adds no level: it is part of its block.
-    found.maxDepth = Math.max(found.maxDepth, child.isText ? 0 : inner.maxDepth + 1);
+    found.maxDepth = Math.max(found.maxDepth, node.isText ? 0 : inner.maxDepth + 1);
     found.maxNodes += inner.maxNodes;
     found.maxTextblockBytes = Math.max(found.maxTextblockBytes, inner.maxTextblockBytes);
     found.maxTableRows = Math.max(found.maxTableRows, inner.maxTableRows);
     found.maxTableCols = Math.max(found.maxTableCols, inner.maxTableCols);
   }
+  return found;
+}
+
+function count(node: Node): Counts {
+  let found = counted.get(node);
+  if (found) return found;
+  found = together(node.content.content);
+  found.maxNodes += 1;
+  if (node.isTextblock) {
+    for (const child of node.content.content) {
+      if (child.text) found.maxTextblockBytes += encoder.encode(child.text).length;
+    }
+  }
+  if (node.type.name === 'table') {
+    found.maxTableRows = node.childCount;
+    found.maxTableCols = TableMap.get(node).width;
+  }
   counted.set(node, found);
   return found;
 }
 
-function countDoc(doc: Node): Counts {
-  const found = count(doc);
-  // The document itself is not one of its nodes.
-  return { ...found, maxNodes: found.maxNodes - 1, maxTopLevelBlockNodes: doc.childCount };
-}
+/** Counts a loaded document ahead of the first change that needs it. */
+export const countAhead = (doc: Node): void => void together(doc.content.content);
 
 /**
  * Whether `after` is over a limit by more than `before` already was. A document that is over one can
- * still be edited, and made smaller.
+ * still be edited, and made smaller. Only the blocks that differ are looked at, unless they grew.
  */
 export function breaksLimit(before: Node, after: Node, limits: Limits = LIMITS): boolean {
-  const was = countDoc(before);
-  const is = countDoc(after);
-  return (Object.keys(limits) as (keyof Limits)[]).some((key) => is[key] > limits[key] && is[key] > was[key]);
+  if (after.childCount > limits.maxTopLevelBlockNodes && after.childCount > before.childCount) return true;
+  const old = before.content.content;
+  const now = after.content.content;
+  const most = Math.min(old.length, now.length);
+  let left = 0;
+  while (left < most && old[left] === now[left]) left += 1;
+  let right = 0;
+  while (right < most - left && old[old.length - right - 1] === now[now.length - right - 1]) right += 1;
+  const was = together(old.slice(left, old.length - right));
+  const is = together(now.slice(left, now.length - right));
+  let same: Counts | null = null;
+  const rest = () => (same ??= together([...now.slice(0, left), ...now.slice(now.length - right)]));
+  return (Object.keys(limits) as (keyof Limits)[]).some((key) => {
+    if (is[key] <= was[key]) return false;
+    // Nodes add up over the document; of the others only the largest counts.
+    if (key === 'maxNodes') return rest()[key] + is[key] > limits[key];
+    return is[key] > limits[key] && is[key] > rest()[key];
+  });
 }
