@@ -69,7 +69,7 @@ function uuidField(obj: Record<string, unknown>, allowed: Set<string>, name: str
   return errors;
 }
 
-/** 404 unseen, 403 for a viewer, 409 not a file, 409 in Trash. */
+/** 404 unseen, 403 for a viewer, 409 not a file, 409 in Trash. A file that passes drops its expired versions. */
 function openFile(ctx: RequestContext, session: Session): Checked<AssetRecord> {
   const refuse = (response: Response) => ({ ok: false as const, response });
   const asset = viewedAsset(ctx.store, session.caller, session.assetId);
@@ -80,6 +80,7 @@ function openFile(ctx: RequestContext, session: Session): Checked<AssetRecord> {
     return refuse(errorResponse('conflict', ctx.requestId));
   }
   if (asset.trashedAt !== null) return refuse(errorResponse('asset_trashed', ctx.requestId));
+  applyRetention(ctx, asset);
   return { ok: true, value: asset };
 }
 
@@ -195,7 +196,6 @@ async function handleCreateVersion(ctx: RequestContext): Promise<Response> {
   const asset = file.value;
   const files = ctx.store.workspaceFiles;
   const blobId = body.value.blobId as string;
-  applyRetention(ctx, asset);
 
   // Asked before the blob is judged: a repeat finds its version even once the upload was reclaimed.
   const made = files.history.of(asset.id).find((version) => version.uploadedBlobId === blobId && version.createdBy === caller.userId);
@@ -251,7 +251,6 @@ function handleListVersions(ctx: RequestContext): Response {
   const file = openFile(ctx, session.value);
   if (!file.ok) return file.response;
 
-  applyRetention(ctx, file.value);
   const before = after === null ? Number.POSITIVE_INFINITY : Number(after.k[0]);
   const rows = ctx.store.workspaceFiles.history.of(assetId).filter((version) => version.versionNumber < before);
   const page = rows.slice(0, limit.limit);
@@ -279,7 +278,6 @@ async function handleRestoreVersion(ctx: RequestContext): Promise<Response> {
   if (!file.ok) return file.response;
 
   const asset = file.value;
-  applyRetention(ctx, asset);
   const old = ctx.store.workspaceFiles.history.find(asset.id, session.value.versionId);
   if (!old) return errorResponse('not_found', ctx.requestId);
   const current = ctx.store.workspaceFiles.versionsByAsset.get(asset.id)!;
@@ -308,7 +306,6 @@ async function handlePinVersion(ctx: RequestContext): Promise<Response> {
   if (!file.ok) return file.response;
 
   const asset = file.value;
-  applyRetention(ctx, asset);
   const version = ctx.store.workspaceFiles.history.find(asset.id, session.value.versionId);
   if (!version) return errorResponse('not_found', ctx.requestId);
   const isPinned = body.value.isPinned as boolean;
