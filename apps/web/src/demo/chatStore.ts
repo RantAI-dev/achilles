@@ -143,6 +143,8 @@ export interface WsTicketRecord {
   assetId: string | null;
   sessionKey: string;
   sessionToken: string | null;
+  /** The browser session's epoch at issue, or null for a cookie session. */
+  browserEpoch: number | null;
   origin: string | null;
   expiresAtMs: number;
 }
@@ -358,6 +360,7 @@ export class ChatStore {
     assetId?: string | null;
     sessionKey: string;
     sessionToken: string | null;
+    browserEpoch: number | null;
     origin: string | null;
   }): WsTicketRecord {
     const now = Date.now();
@@ -380,6 +383,7 @@ export class ChatStore {
       assetId: opts.assetId ?? null,
       sessionKey: opts.sessionKey,
       sessionToken: opts.sessionToken,
+      browserEpoch: opts.browserEpoch,
       origin: opts.origin,
       expiresAtMs: now + WS_TICKET_TTL_MS,
     };

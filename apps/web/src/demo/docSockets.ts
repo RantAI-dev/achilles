@@ -1,5 +1,6 @@
 // Tracks the demo door's open document sockets, rooms, per-person socket limits and strike bans.
 // Contains no yjs or codec imports so the app shell stays light.
+import type { BrowserSessionState } from './browserSession';
 import { memberCaller } from './docCommentsAccess';
 import type { DemoStore } from './store';
 import { assetAccess, canViewAsset } from './workspaceAccess';
@@ -13,16 +14,17 @@ export const STRIKE_WINDOW_MS = 5 * 60_000;
 
 export const ROLE_RANK: Record<DemoDocRole, number> = { viewer: 0, commenter: 1, editor: 2 };
 
-export interface DemoBrowserSessionRef {
-  enabled: boolean;
-  current: { userId: string; orgId: string } | null;
-}
-
-export interface DemoDocMember {
+/** What a ticket or a member holds of the session that made it. */
+export interface DemoSessionHeld {
   readonly userId: string;
   readonly orgId: string;
-  readonly assetId: string;
   readonly sessionToken: string | null;
+  /** The browser session's epoch, or null for a cookie session. */
+  readonly browserEpoch: number | null;
+}
+
+export interface DemoDocMember extends DemoSessionHeld {
+  readonly assetId: string;
   readonly role: DemoDocRole | null;
   readonly generation: number | null;
   isOpen(): boolean;
@@ -68,7 +70,7 @@ export class DocSockets {
   private readonly openClosers = new Set<() => void>();
   private readonly rooms = new Map<string, DemoDocRoomHandle>();
   private readonly strikes = new Map<string, StrikeEntry>();
-  browserSession: DemoBrowserSessionRef | null = null;
+  browserSession: BrowserSessionState | null = null;
 
   get hasOpen(): boolean {
     return this.members.size > 0;
@@ -130,18 +132,19 @@ export class DocSockets {
     }
   }
 
-  isSessionActive(store: DemoStore, sessionToken: string | null, userId: string, orgId: string): boolean {
-    if (sessionToken !== null) {
-      const session = store.sessions.get(sessionToken);
+  isSessionActive(store: DemoStore, held: DemoSessionHeld): boolean {
+    if (held.sessionToken !== null) {
+      const session = store.sessions.get(held.sessionToken);
       return session !== undefined && session.revokedAt === null && session.expiresAt > Date.now();
     }
     const browser = this.browserSession;
     return (
       browser !== null &&
       browser.enabled &&
+      browser.epoch === held.browserEpoch &&
       browser.current !== null &&
-      browser.current.userId === userId &&
-      browser.current.orgId === orgId
+      browser.current.userId === held.userId &&
+      browser.current.orgId === held.orgId
     );
   }
 
@@ -192,7 +195,7 @@ export class DocSockets {
     // Iterate a snapshot because refusing a member mutates `this.members` and announces its leave.
     for (const member of [...this.members]) {
       if (!member.isOpen()) continue;
-      if (!this.isSessionActive(store, member.sessionToken, member.userId, member.orgId)) {
+      if (!this.isSessionActive(store, member)) {
         member.refuse(4401, 'unauthenticated');
         continue;
       }

@@ -1,5 +1,6 @@
 import type { DemoFetch, DemoFetchOptions } from '../api/demoRuntimeTypes';
 import type { components } from '../api/schema.gen';
+import { actAs, createBrowserSession } from './browserSession';
 import orgFixture from './fixtures/org.json';
 import usersFixture from './fixtures/users.json';
 import {
@@ -12,7 +13,6 @@ import {
   handleSetManager,
 } from './handlers/adminUsers';
 import {
-  type BrowserSessionState,
   handleAcceptInvite,
   handleConfirmPasswordReset,
   handleLogin,
@@ -393,10 +393,10 @@ export const DEFAULT_DEMO_USER: FixtureUser = usersFixture[0];
 export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOptions = {}): DemoFetch {
   const capabilities = [...(options.capabilities ?? [])];
   const browserSessionEnabled = options.browserSession ?? true;
-  const browserSession: BrowserSessionState = {
-    enabled: browserSessionEnabled,
-    current: browserSessionEnabled ? { userId: DEFAULT_DEMO_USER.id, orgId: orgFixture.id } : null,
-  };
+  const browserSession = createBrowserSession(
+    browserSessionEnabled,
+    browserSessionEnabled ? { userId: DEFAULT_DEMO_USER.id, orgId: orgFixture.id } : null,
+  );
   if (browserSessionEnabled) store.docVersions.sockets.browserSession = browserSession;
 
   const env = { store, browserSession, capabilities };
@@ -523,7 +523,7 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
   demoFetch.setActingUser = (userId: string) => {
     if (!browserSession.enabled) return;
     const membership = store.findActingMembership(userId);
-    browserSession.current = membership ? { userId: membership.userId, orgId: membership.orgId } : null;
+    actAs(browserSession, membership ? { userId: membership.userId, orgId: membership.orgId } : null);
     store.docVersions.sockets.recheck(store);
   };
 

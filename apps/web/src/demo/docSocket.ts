@@ -127,6 +127,7 @@ export function createDemoDocSocketClass(store: DemoStore, options: DemoDocSocke
     private orgId = '';
     private displayName = '';
     private sessionToken: string | null = null;
+    private browserEpoch: number | null = null;
     private role: DemoDocRole | null = null;
     private generation: number | null = null;
     private room: DemoRoom | null = null;
@@ -150,6 +151,7 @@ export function createDemoDocSocketClass(store: DemoStore, options: DemoDocSocke
         get displayName() { return self.displayName; },
         get assetId() { return self.assetId ?? ''; },
         get sessionToken() { return self.sessionToken; },
+        get browserEpoch() { return self.browserEpoch; },
         get role() { return self.role; },
         get generation() { return self.generation; },
         isOpen: () => !self.closed,
@@ -277,7 +279,7 @@ export function createDemoDocSocketClass(store: DemoStore, options: DemoDocSocke
         !ticket ||
         ticket.assetId !== this.assetId ||
         ticket.origin !== this.socketOrigin ||
-        !store.docVersions.sockets.isSessionActive(store, ticket.sessionToken, ticket.userId, ticket.orgId)
+        !store.docVersions.sockets.isSessionActive(store, ticket)
       ) {
         this.refuse(CLOSE_UNAUTHENTICATED, 'unauthenticated');
         return;
@@ -294,6 +296,7 @@ export function createDemoDocSocketClass(store: DemoStore, options: DemoDocSocke
       this.userId = ticket.userId;
       this.orgId = ticket.orgId;
       this.sessionToken = ticket.sessionToken;
+      this.browserEpoch = ticket.browserEpoch;
       this.displayName = store.users.get(ticket.userId)?.displayName ?? '';
       this.stage = 'hello';
       this.registered = true;
