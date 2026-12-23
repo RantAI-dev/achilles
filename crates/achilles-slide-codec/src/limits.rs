@@ -36,7 +36,8 @@ pub const MAX_DECK_CELLS: usize = 40_000;
 pub const MAX_IMAGES: usize = 2_000;
 /// Paragraphs of one text body.
 pub const MAX_BODY_PARAGRAPHS: usize = 1_000;
-/// UTF-16 units of one text body.
+/// UTF-16 units of one text body, where a hard break, a slide number and an empty text count as one
+/// each.
 pub const MAX_BODY_UTF16: usize = 32_767;
 /// The searchable text is cut at this many bytes.
 pub const MAX_SEARCH_TEXT_BYTES: usize = 1 << 20;
