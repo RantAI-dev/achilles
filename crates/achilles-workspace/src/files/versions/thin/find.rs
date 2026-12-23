@@ -58,18 +58,24 @@ pub(super) enum Work {
 
 /// The files after `after`, in the order of the pass, each with at most `versions` to delete.
 /// Empty after the last one.
+///
+/// In a request's transaction for its limit on lock waits: without one, a page that waits for a
+/// locked table would keep the pass lock from every server. It needs no limit on its running time,
+/// because it reads a bounded number of files and so always ends.
 pub(super) async fn page(
     pool: &PgPool,
     after: FileVersionThinningCursor,
     versions: i64,
 ) -> Result<Vec<File>, sqlx::Error> {
+    let mut tx = achilles_db::begin_request(pool).await?;
     let rows: Vec<(Uuid, Uuid, Option<Vec<Uuid>>)> = sqlx::query_as(PAGE_SQL)
         .bind(after.org_id)
         .bind(after.asset_id)
         .bind(PAGE_FILES)
         .bind(versions)
-        .fetch_all(pool)
+        .fetch_all(&mut *tx)
         .await?;
+    tx.rollback().await?;
     let files = rows.into_iter().map(|(org_id, asset_id, ids)| File {
         cursor: FileVersionThinningCursor { org_id, asset_id },
         work: ids.map_or(Work::Nothing, Work::Delete),

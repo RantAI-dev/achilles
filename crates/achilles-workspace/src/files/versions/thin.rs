@@ -90,7 +90,7 @@ pub enum FileVersionThinningOutcome {
 ///
 /// # Errors
 ///
-/// Returns an error when the pass cannot take its lock or list the files.
+/// Returns an error when the pass cannot take its lock, loses it or cannot list the files.
 pub async fn run_file_version_thinning_once(
     pool: &PgPool,
     legal_hold: &dyn LegalHoldGuard<PgConnection>,
@@ -117,7 +117,7 @@ pub async fn run_file_version_thinning_once(
         looked_at: 0,
         report: FileVersionThinningReport::default(),
     };
-    let result = pass.run(after).await;
+    let result = pass.run(&mut lock_conn, after).await;
     unlock(lock_conn).await;
     let report = pass.report;
     if report.held > 0 {
@@ -165,6 +165,17 @@ async fn unlock(mut lock_conn: PgConnection) {
     }
 }
 
+/// Fails when the connection that holds the pass lock is gone, and the lock with it. Another server
+/// may have started by then. That does no harm, because each file is judged under its own row lock:
+/// the pass lock only saves two servers the same work.
+async fn check_lock(lock_conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    let answer = sqlx::query("SELECT 1").execute(lock_conn);
+    tokio::time::timeout(STORAGE_RECONCILE_UNLOCK_TIMEOUT, answer)
+        .await
+        .map_err(std::io::Error::from)??;
+    Ok(())
+}
+
 /// One pass under the advisory lock.
 struct Pass<'a> {
     pool: &'a PgPool,
@@ -176,10 +187,11 @@ struct Pass<'a> {
 }
 
 impl Pass<'_> {
-    /// Goes through the files after `after`. Returns where the next pass goes on when the
-    /// transactions ran out, or `None` when this one reached the end.
+    /// Goes through the files after `after`, while `lock_conn` holds the pass lock. Returns where
+    /// the next pass goes on when the transactions ran out, or `None` when this one reached the end.
     async fn run(
         &mut self,
+        lock_conn: &mut PgConnection,
         after: Option<FileVersionThinningCursor>,
     ) -> Result<Option<FileVersionThinningCursor>, WorkspaceError> {
         let start = FileVersionThinningCursor {
@@ -191,6 +203,7 @@ impl Pass<'_> {
         let versions = i64::from(self.limits.transactions_per_file)
             .saturating_mul(delete::VERSIONS_PER_TRANSACTION as i64);
         loop {
+            check_lock(lock_conn).await?;
             let mut files = find::page(self.pool, last, versions).await?;
             if files.is_empty() {
                 return Ok(None);
