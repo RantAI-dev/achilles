@@ -17,6 +17,10 @@ import { CHOICE_KEY } from '../liveEditor';
 export const LAUNCH_ID = '5006adc9-ab6f-58c6-9997-b44aacfa4ef0';
 export const TITLE = 'Q4 Product Launch Plan';
 
+// happy-dom has no `Selection.modify`, which ProseMirror calls to place a caret.
+const selection = Object.getPrototypeOf(document.getSelection()) as { modify?: () => void };
+selection.modify ??= () => {};
+
 /** Sees each request before the demo does: `pass` runs it and hands back its answer. */
 export type Script = (req: TransportRequest, pass: () => Promise<unknown>) => Promise<unknown>;
 
