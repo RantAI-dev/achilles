@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { getAsset, type AssetResponse } from '../../../api/clients/workspace';
 import { useFeatureTransport } from '../../../api/RuntimeProvider';
@@ -10,14 +10,13 @@ import type { VersionTarget } from '../uploads/versionUpload';
 import { typeChangeQuestion } from './fileTypeChange';
 
 interface Options {
-  /** The person and the open file; a pick made for another screen is dropped. */
-  screenKey: string;
+  /** The signed-in person and their session; a pick made for another one is dropped. */
+  personKey: string;
   upload: (file: File, target: VersionTarget) => void;
   finalFocus: React.RefObject<HTMLElement | null>;
 }
 
 interface Question {
-  screenKey: string;
   text: string;
   file: File;
   target: VersionTarget;
@@ -27,27 +26,36 @@ interface Question {
  * The one-file picker of "Upload new version", and the question before a file of another type
  * replaces the current one. `elements` is rendered once, by whoever stays mounted.
  */
-export function useVersionFilePick({ screenKey, upload, finalFocus }: Options) {
+export function useVersionFilePick({ personKey, upload, finalFocus }: Options) {
   const transport = useFeatureTransport('workspace');
   const input = useRef<HTMLInputElement>(null);
-  const wanted = useRef<{ screenKey: string; assetId: string; opened: Promise<AssetResponse> } | null>(null);
-  const screen = useRef(screenKey);
-  screen.current = screenKey;
+  const wanted = useRef<{ turn: number; assetId: string; opened: Promise<AssetResponse> } | null>(null);
+  // Goes up when the person changes or the Drive is left, which cancels the queue: what was picked
+  // before is dropped. Another screen of the same person keeps it.
+  const turn = useRef(0);
   const [question, setQuestion] = useState<Question | null>(null);
   // The words stay while the dialog fades out.
   const [open, setOpen] = useState(false);
-  // The input exists from the first pick on a screen: a screen that offers no upload holds no file input.
-  const [askedOn, setAskedOn] = useState<string | null>(null);
-  const asking = open && question?.screenKey === screenKey;
+  // The input exists from the first pick: a Drive where nobody asked for one holds no file input.
+  const [askedBy, setAskedBy] = useState<string | null>(null);
+  const asking = open && question !== null;
   const isPhone = useIsPhone();
   usePhoneBack(isPhone && asking, () => setOpen(false));
+  useEffect(
+    () => () => {
+      turn.current += 1;
+      setQuestion(null);
+      setOpen(false);
+    },
+    [personKey],
+  );
 
   const pick = (asset: AssetResponse) => {
     // Read as the person chooses: a list row names neither the version number nor the filename.
     // A read that fails leaves the row's facts, and the upload itself says what is wrong.
-    wanted.current = { screenKey, assetId: asset.id, opened: getAsset(transport, asset.id).catch(() => asset) };
+    wanted.current = { turn: turn.current, assetId: asset.id, opened: getAsset(transport, asset.id).catch(() => asset) };
     // Drawn before the click, which must still count as the person's own.
-    flushSync(() => setAskedOn(screenKey));
+    flushSync(() => setAskedBy(personKey));
     input.current?.click();
   };
 
@@ -60,7 +68,7 @@ export function useVersionFilePick({ screenKey, upload, finalFocus }: Options) {
       request.opened,
       getAsset(transport, request.assetId).catch(() => request.opened),
     ]);
-    if (screen.current !== request.screenKey) return;
+    if (turn.current !== request.turn) return;
     const version = asset.currentVersion;
     // The number stays the one the person saw. Without one, nothing is said about somebody else's upload.
     const target = {
@@ -75,13 +83,13 @@ export function useVersionFilePick({ screenKey, upload, finalFocus }: Options) {
       { filename: file.name, contentType: file.type || 'application/octet-stream' },
     );
     if (!text) return upload(file, target);
-    setQuestion({ screenKey: request.screenKey, text, file, target });
+    setQuestion({ text, file, target });
     setOpen(true);
   };
 
   const elements = (
     <>
-      {askedOn === screenKey && (
+      {askedBy === personKey && (
         <input
           ref={input}
           type="file"

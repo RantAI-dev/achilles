@@ -11,10 +11,12 @@ import { newFile, newVersion, type Person } from '../../../../demo/__tests__/fil
 import { PHONE_QUERY } from '../../../../lib/phone';
 import {
   driveRuntime,
+  JORDAN_ID,
   mountDrive,
   openWorkspaceAsset,
   PersonaSwitcher,
   resetDemo,
+  switchToUser,
   type DemoRewrite,
   type RecordedRequest,
 } from './demoDriveHarness';
@@ -184,6 +186,31 @@ describe('Upload new version', () => {
 });
 
 describe('between opening the picker and the upload', () => {
+  /** The open file with a chosen new version whose re-read of the file is still on its way. */
+  async function chosenWhileReading(picked: File) {
+    const file = await twoVersions();
+    let gate: Promise<void> | null = null;
+    let release = () => {};
+    const { recorded } = mount((req, body) =>
+      gate && req.method === 'GET' && req.path === `/v1/workspace/assets/${file.id}` ? gate.then(() => body) : body,
+    );
+    openFile(file.id);
+    await screen.findByText('second words, longer');
+    gate = new Promise<void>((resolve) => (release = resolve));
+    await userEvent.click(await screen.findByRole('button', { name: 'Upload new version' }));
+    await userEvent.upload(picker(), picked);
+    return {
+      recorded,
+      release: () =>
+        act(async () => {
+          release();
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }),
+    };
+  }
+  const leave = () => userEvent.click(screen.getByRole('button', { name: 'Back to Drive' }));
+  const picture = () => new File(['pixels'], 'plan.png', { type: 'image/png' });
+
   it('asks against the type the file has once a file is chosen', async () => {
     const file = await twoVersions();
     mount();
@@ -195,6 +222,30 @@ describe('between opening the picker and the upload', () => {
     await userEvent.click(within(question).getByRole('button', { name: 'Replace' }));
     // The number the person saw is still the one from before that upload.
     await screen.findByText(/Someone else also uploaded a new version\./);
+  });
+
+  it('goes on with the upload when the person leaves the file', async () => {
+    const { release } = await chosenWhileReading(textFile('notes.txt', 'third words'));
+    await leave();
+    await release();
+    await screen.findByText('New version saved');
+  });
+
+  it('asks on the next screen when the type differs', async () => {
+    const { release } = await chosenWhileReading(picture());
+    await leave();
+    await release();
+    const question = await screen.findByRole('dialog', { name: 'Replace a TXT with a PNG?' });
+    await userEvent.click(within(question).getByRole('button', { name: 'Replace' }));
+    await screen.findByText('New version saved');
+  });
+
+  it('drops the file when another person signs in', async () => {
+    const { recorded, release } = await chosenWhileReading(picture());
+    await act(async () => switchToUser!(JORDAN_ID));
+    await release();
+    expect(screen.queryByRole('dialog') === null).toBe(true);
+    expect(recorded.some((req) => req.method === 'POST' && req.path.includes('/versions'))).toBe(false);
   });
 });
 
