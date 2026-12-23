@@ -10,6 +10,7 @@ import { createFetchTransport } from '../../../../api/http';
 import { newFile, newVersion, type Person } from '../../../../demo/__tests__/fileVersionsHarness';
 import { PHONE_QUERY } from '../../../../lib/phone';
 import {
+  ALEX_ID,
   driveRuntime,
   JORDAN_ID,
   mountDrive,
@@ -20,6 +21,7 @@ import {
   type DemoRewrite,
   type RecordedRequest,
 } from './demoDriveHarness';
+import { mountShareLink } from './shareLinkOpenHarness';
 
 const originalMatchMedia = window.matchMedia;
 const noMotion = document.createElement('style');
@@ -371,6 +373,27 @@ describe('the open file', () => {
       expect(historyButton() === null).toBe(true);
     });
   }
+
+  it('offers nothing on a file opened through a share link that raises the role', async () => {
+    demoRuntime!.fetch.setActingUser(ALEX_ID);
+    const file = await twoVersions();
+    const created = await demoRuntime!.fetch(`/v1/workspace/assets/${file.id}/share-links`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ role: 'editor', audience: 'members' }),
+    });
+    const { token } = (await created.json()) as { token: string };
+    let opened = '';
+    mountShareLink(JORDAN_ID, token, [], (req, body) => {
+      if (req.path.endsWith('/share-links/open')) opened = JSON.stringify(body);
+      return body;
+    });
+    await download();
+    // The link did raise the role, so only the way in hides the entries.
+    expect(opened).toContain('"role":"editor"');
+    expect(historyButton() === null).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Upload new version' }) === null).toBe(true);
+  });
 
   it('offers it with the capability on the server door', async () => {
     const file = await twoVersions();
