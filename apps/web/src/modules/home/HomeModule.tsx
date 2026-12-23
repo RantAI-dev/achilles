@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import { Checkbox } from '../../components/ui/checkbox';
 import {
   ArrowRight,
   ArrowUp,
@@ -39,6 +38,8 @@ import { ComposerAskMenu } from './ComposerAskMenu';
 import { HistoryMenu } from './HomeComposerMenus';
 import { HomeOverview } from './HomeOverview';
 import { HomeRailFiles } from './HomeRailFiles';
+import { HomeRequestRows } from './HomeRequestRows';
+import { HomeWorkRail } from './HomeWorkRail';
 import { HOVER_SPARKLE_BTN } from './homeUi';
 import { chatNav } from '../chat/state/chatNav';
 import { useAchilles } from '../../store/AchillesContext';
@@ -61,15 +62,9 @@ import {
   canViewAgent,
   canViewCopilotSession,
   canViewNotification,
-  canViewProject,
-  isApprovalPendingForUser,
 } from '../../lib/permissions';
-import {
-  compareByDueDate,
-  formatTaskDueDate,
-  isTaskDueToday,
-  isTaskOverdue,
-} from '../../lib/taskDates';
+import { useHomeRequests } from './useHomeRequests';
+import { useHomeWork } from './useHomeWork';
 type RailTab = 'inbox' | 'today' | 'files';
 type InboxSubFilter = 'all' | 'mentions' | 'approvals';
 const iconBtnClass =
@@ -80,14 +75,8 @@ export const HomeModule: React.FC = () => {
     currentUser,
     teams,
     projects,
-    activeProjectScope,
-    setActiveProjectScope,
     openWorkspaceAsset,
     openBaseTemplateModal,
-    approvals,
-    decideApproval,
-    tasks,
-    toggleTask,
     getUserById,
     setActiveModule,
     homeInConversation: inConversation,
@@ -112,6 +101,9 @@ export const HomeModule: React.FC = () => {
   } = useAchilles();
   const { createFile } = useCreateFile();
   const { canAccess } = useAccess();
+  const work = useHomeWork();
+  const requests = useHomeRequests();
+  const scopedProject = work.scopedProject;
   const workCommands = useCopilotWorkCommands('inline');
   const canNotifications = canAccess('notifications');
   const notificationsQuery = useNotificationsList({ enabled: canNotifications });
@@ -145,19 +137,6 @@ export const HomeModule: React.FC = () => {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const overviewInboxRef = useRef<HTMLDivElement>(null);
   const overviewTodayRef = useRef<HTMLDivElement>(null);
-
-  const scopedProject = useMemo(
-    () =>
-      activeProjectScope
-        ? projects.find(
-            (p) =>
-              p.id === activeProjectScope &&
-              p.status !== 'archived' &&
-              canViewProject(currentUser, p, teams)
-          ) ?? null
-        : null,
-    [projects, activeProjectScope, currentUser, teams]
-  );
 
   const scopedCopilotSessions = useMemo(
     () =>
@@ -205,52 +184,8 @@ export const HomeModule: React.FC = () => {
     el.style.height = `${Math.min(Math.max(el.scrollHeight, minH), maxH)}px`;
   }, [promptInput, inConversation]);
 
-  const pendingApprovals = useMemo(
-    () => approvals.filter((a) => isApprovalPendingForUser(currentUser, a)),
-    [approvals, currentUser]
-  );
-
-  const allOpenTasks = useMemo(
-    () =>
-      tasks
-        .filter((t) => {
-          if (
-            t.completed ||
-            t.issueType === 'epic' ||
-            t.status === 'triage' ||
-            t.status === 'declined' ||
-            t.assigneeId !== currentUser.id
-          ) {
-            return false;
-          }
-          if (t.projectId) {
-            const proj = projects.find((p) => p.id === t.projectId);
-            if (!proj || proj.status === 'archived' || !canViewProject(currentUser, proj, teams)) {
-              return false;
-            }
-          }
-          return true;
-        })
-        .sort(compareByDueDate),
-    [tasks, projects, currentUser, teams]
-  );
-
-  const openTasks = useMemo(
-    () =>
-      scopedProject
-        ? allOpenTasks.filter((t) => t.projectId === scopedProject.id)
-        : allOpenTasks,
-    [allOpenTasks, scopedProject]
-  );
-
-  const hiddenTasksCount = scopedProject
-    ? allOpenTasks.length - openTasks.length
-    : 0;
-
-  const overdueTaskCount = useMemo(
-    () => openTasks.filter((t) => isTaskOverdue(t.dueDate, t.completed, t.status)).length,
-    [openTasks]
-  );
+  const pendingCount = requests.count;
+  const overdueTaskCount = work.overdueTaskCount;
 
   const { data: meetingsList = [] } = useMeetingsList({ enabled: canAccess('meetings') });
   const liveMeetings = useMemo(
@@ -291,7 +226,7 @@ export const HomeModule: React.FC = () => {
 
   const unreadCount = unreadQuery.data?.unreadCount ?? 0;
 
-  const inboxBadgeCount = unreadCount + pendingApprovals.length;
+  const inboxBadgeCount = unreadCount + pendingCount;
 
   const viewablePublishedAgents = useMemo(
     () =>
@@ -539,13 +474,13 @@ export const HomeModule: React.FC = () => {
         </button>
       )}
 
-      {overdueTaskCount > 0 && pendingApprovals.length > 0 && (
+      {overdueTaskCount > 0 && pendingCount > 0 && (
         <span aria-hidden="true" className="text-muted-foreground/40">
           ·
         </span>
       )}
 
-      {pendingApprovals.length > 0 && (
+      {pendingCount > 0 && (
         <button
           type="button"
           onClick={() => {
@@ -564,12 +499,12 @@ export const HomeModule: React.FC = () => {
           }}
           className="hover:text-foreground transition-colors cursor-pointer"
         >
-          {pendingApprovals.length} {pendingApprovals.length === 1 ? 'approval' : 'approvals'}{' '}
+          {pendingCount} {pendingCount === 1 ? 'approval' : 'approvals'}{' '}
           waiting
         </button>
       )}
 
-      {(overdueTaskCount > 0 || pendingApprovals.length > 0) && liveMeetings.length > 0 && (
+      {(overdueTaskCount > 0 || pendingCount > 0) && liveMeetings.length > 0 && (
         <span aria-hidden="true" className="text-muted-foreground/40">
           ·
         </span>
@@ -586,7 +521,7 @@ export const HomeModule: React.FC = () => {
         </button>
       )}
 
-      {overdueTaskCount === 0 && pendingApprovals.length === 0 && !liveMeeting && (
+      {overdueTaskCount === 0 && pendingCount === 0 && !liveMeeting && (
         <span>You’re all caught up for today.</span>
       )}
     </div>
@@ -594,10 +529,8 @@ export const HomeModule: React.FC = () => {
 
   const overviewProps = {
     firstName,
-    approvals: pendingApprovals,
-    tasks: openTasks.slice(0, 5),
-    dueTodayCount: openTasks.filter((t) => isTaskDueToday(t.dueDate, t.completed, t.status)).length,
-    scopedProject,
+    work,
+    requests,
     liveMeetings: liveMeetings.map((m) => ({ id: m.id, title: m.title })),
     meetings: meetingsList,
     meetingsTodayIso,
@@ -844,7 +777,7 @@ export const HomeModule: React.FC = () => {
                     {
                       value: 'approvals',
                       label: 'Approvals',
-                      count: pendingApprovals.length > 0 ? pendingApprovals.length : undefined,
+                      count: pendingCount > 0 ? pendingCount : undefined,
                     },
                   ]}
                 />
@@ -862,7 +795,8 @@ export const HomeModule: React.FC = () => {
 
               {/* Pending Approvals Cards */}
               {(inboxFilter === 'all' || inboxFilter === 'approvals') &&
-                pendingApprovals.map((apr) => {
+                requests.mode !== 'api' &&
+                requests.approvals.map((apr) => {
                   const reqUser = getUserById(apr.requesterId);
                   return (
                     <div
@@ -875,7 +809,7 @@ export const HomeModule: React.FC = () => {
                           <div className="min-w-0">
                             <button
                               type="button"
-                              onClick={() => navigateToEntity('approvals', apr.id)}
+                              onClick={() => requests.openRequest(apr.id)}
                               className="text-left text-sm font-medium text-foreground hover:text-primary transition-colors truncate block max-w-full cursor-pointer"
                             >
                               {apr.title}
@@ -908,7 +842,7 @@ export const HomeModule: React.FC = () => {
                         <Button
                           variant="default"
                           size="sm"
-                          onClick={() => decideApproval(apr.id, 'approved')}
+                          onClick={() => requests.decideRequest(apr.id, 'approved')}
                           className="h-7 px-2.5 text-xs"
                         >
                           <Check className="h-3.5 w-3.5" />
@@ -917,7 +851,7 @@ export const HomeModule: React.FC = () => {
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => decideApproval(apr.id, 'rejected')}
+                          onClick={() => requests.decideRequest(apr.id, 'rejected')}
                           className="h-7 px-2.5 text-xs hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
                         >
                           <X className="h-3.5 w-3.5" />
@@ -928,6 +862,18 @@ export const HomeModule: React.FC = () => {
                   );
                 })}
 
+              {requests.mode === 'api' && (inboxFilter === 'all' || inboxFilter === 'approvals') && (
+                <div className="rounded-xl border border-border bg-card px-3">
+                  <HomeRequestRows
+                    view={requests}
+                    empty={inboxFilter === 'approvals' ? 'You’re all caught up on approvals.' : 'No requests waiting.'}
+                    onOpen={requests.openRequest}
+                    onRetry={requests.retryRequests}
+                    onLoadMore={requests.fetchNextPageRequests}
+                  />
+                </div>
+              )}
+
               {/* Notifications & Mentions */}
               {visibleNotifications.length > 0 && (
                 <div className="rounded-xl border border-border bg-card divide-y divide-border overflow-hidden">
@@ -936,14 +882,15 @@ export const HomeModule: React.FC = () => {
               )}
 
               {inboxFilter === 'all' &&
-                pendingApprovals.length === 0 &&
+                requests.mode !== 'api' &&
+                pendingCount === 0 &&
                 visibleNotifications.length === 0 && (
                   <div className="rounded-xl border border-border bg-card px-4 py-8 text-center text-sm text-muted-foreground">
                     Your inbox is clear.
                   </div>
                 )}
 
-              {inboxFilter === 'approvals' && pendingApprovals.length === 0 && (
+              {inboxFilter === 'approvals' && requests.mode !== 'api' && pendingCount === 0 && (
                 <div className="rounded-xl border border-border bg-card px-4 py-8 text-center text-sm text-muted-foreground">
                   You’re all caught up on approvals.
                 </div>
@@ -960,121 +907,16 @@ export const HomeModule: React.FC = () => {
           {railTab === 'today' && (
             <>
               {/* Open Tasks */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    My Open Tasks
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => setActiveModule('tasks')}
-                    className="text-xs font-medium text-muted-foreground hover:text-foreground transition-colors inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <span>View all</span>
-                    <ArrowRight className="h-3 w-3" />
-                  </button>
-                </div>
-
-                <div className="rounded-xl border border-border bg-card divide-y divide-border overflow-hidden">
-                  {openTasks.length === 0 ? (
-                    <div className="px-3.5 py-4 text-sm text-muted-foreground flex items-center justify-between gap-2">
-                      <span>
-                        {scopedProject
-                          ? `No open tasks in ${scopedProject.name}.`
-                          : 'All tasks completed.'}
-                      </span>
-                      {scopedProject && hiddenTasksCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setActiveProjectScope(null)}
-                          className="text-xs font-medium text-primary hover:underline cursor-pointer shrink-0"
-                        >
-                          Show all
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    openTasks.slice(0, 6).map((t) => {
-                      const overdue = isTaskOverdue(t.dueDate, t.completed, t.status);
-                      const dueToday = isTaskDueToday(t.dueDate, t.completed, t.status);
-                      const dueLabel = formatTaskDueDate(t.dueDate, {
-                        completed: t.completed,
-                        status: t.status,
-                        includeOverduePrefix: true,
-                      });
-                      return (
-                        <div
-                          key={t.id}
-                          className="group px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-muted/35 transition-colors"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                            <Checkbox
-                              checked={t.completed}
-                              onCheckedChange={() => toggleTask(t.id)}
-                              aria-label={`Complete ${t.title}`}
-                              className="h-4 w-4"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => navigateToEntity('tasks', t.id)}
-                              className="text-left text-sm font-medium text-foreground hover:text-primary transition-colors truncate cursor-pointer min-w-0"
-                            >
-                              {t.title}
-                            </button>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <Tooltip content="Ask Copilot about this task" side="left">
-                              <button
-                                type="button"
-                                aria-label={`Ask Copilot about ${t.title}`}
-                                onClick={() =>
-                                  handleHandoffToCopilot(
-                                    `Help me check status and next steps for task: ${t.title}`,
-                                    'tasks'
-                                  )
-                                }
-                                className={HOVER_SPARKLE_BTN}
-                              >
-                                <Sparkles className="h-3.5 w-3.5" />
-                              </button>
-                            </Tooltip>
-
-                            {t.dueDate && (
-                              <span
-                                className={cn(
-                                  'shrink-0 text-[11px] font-medium tabular-nums rounded px-1.5 py-0.5',
-                                  overdue
-                                    ? 'bg-red-500/12 text-red-600 dark:text-red-400'
-                                    : dueToday
-                                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                                      : 'text-muted-foreground'
-                                )}
-                              >
-                                {dueLabel}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                  {scopedProject && openTasks.length > 0 && hiddenTasksCount > 0 && (
-                    <div className="px-3.5 py-2 bg-muted/20 text-xs text-muted-foreground flex items-center justify-between gap-2 tabular-nums">
-                      <span>
-                        {hiddenTasksCount} more in other projects
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setActiveProjectScope(null)}
-                        className="font-medium text-primary hover:underline cursor-pointer shrink-0"
-                      >
-                        View all
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
+              <HomeWorkRail
+                work={work}
+                onCopilotTask={(t) =>
+                  handleHandoffToCopilot(
+                    `Help me check status and next steps for task: ${t.title}`,
+                    'tasks'
+                  )
+                }
+                onViewAll={work.openAll}
+              />
 
               {/* Today's Schedule */}
               <div className="space-y-2 pt-1">
@@ -1158,7 +1000,7 @@ export const HomeModule: React.FC = () => {
               scopeProjectName={scopedProject?.name ?? null}
               onOpen={openWorkspaceAsset}
               onSummarize={(title) => handleHandoffToCopilot(`Summarize ${title}`, 'files')}
-              onClearScope={() => setActiveProjectScope(null)}
+              onClearScope={work.clearFocus}
               onAll={() => setActiveModule('workspace')}
             />
           )}

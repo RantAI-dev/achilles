@@ -4,11 +4,9 @@ import { toast } from 'sonner';
 import { buttonVariants } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
 import { cn } from '../../lib/cn';
-import { canViewProject } from '../../lib/permissions';
 import { useIsPhone } from '../../lib/phone';
 import { getDynamicGreeting } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
-import type { ApprovalRequest, TaskItem, TaskProject } from '../../types/achilles';
 import { HomeBackdrop } from './HomeBackdrop';
 import { BackgroundMenu, GHOST_BTN, OUTLINE_BTN, PHONE_ICON_BTN, TemplatesMenu } from './HomeCustomize';
 import { HomeFilesCard, HomeFilesPreview } from './HomeFilesCard';
@@ -23,14 +21,13 @@ import { homeMeetingsTodayCount, type HomeMeetingRow } from './homeMeetingCount'
 import { useHomePrefs } from './homePrefs';
 import { useHomeInbox } from './useHomeInbox';
 import { useHomeSchedule } from './useHomeSchedule';
+import type { HomeRequestsView } from './useHomeRequests';
+import type { HomeWorkView } from './useHomeWork';
 
 interface HomeOverviewProps {
   firstName: string;
-  approvals: ApprovalRequest[];
-  /** Open tasks, soonest first; the Due soon widget shows as many as its size fits. */
-  tasks: TaskItem[];
-  dueTodayCount: number;
-  scopedProject: TaskProject | null;
+  work: HomeWorkView;
+  requests: HomeRequestsView;
   liveMeetings: { id: string; title: string }[];
   /** Every meeting the caller participates in, ended ones included, for the header count. */
   meetings: readonly HomeMeetingRow[];
@@ -47,10 +44,8 @@ const PRIMARY_BTN = cn(buttonVariants({ variant: 'default', size: 'sm' }), 'h-8 
 
 export const HomeOverview: React.FC<HomeOverviewProps> = ({
   firstName,
-  approvals,
-  tasks,
-  dueTodayCount,
-  scopedProject,
+  work,
+  requests,
   liveMeetings,
   meetings,
   meetingsTodayIso,
@@ -59,7 +54,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   composer,
 }) => {
   const ctx = useAchilles();
-  const { currentUser, getUserById, decideApproval, toggleTask, navigateToEntity, openWorkspaceAsset, setActiveModule, setActiveProjectScope } = ctx;
+  const { currentUser, getUserById, navigateToEntity, openWorkspaceAsset, setActiveModule } = ctx;
   const schedule = useHomeSchedule(currentUser.id, meetingsTodayIso);
   const inbox = useHomeInbox();
   const prefs = useHomePrefs(currentUser.id);
@@ -67,19 +62,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   const [editing, setEditing] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-
-  const projects = useMemo(
-    () =>
-      ctx.projects
-        .filter((p) => p.status !== 'archived' && canViewProject(currentUser, p, ctx.teams))
-        .map((project) => {
-          const own = ctx.tasks.filter((t) => t.projectId === project.id);
-          return { project, done: own.filter((t) => t.completed).length, total: own.length };
-        })
-        .filter((p) => p.total > 0)
-        .slice(0, 4),
-    [ctx.projects, ctx.tasks, ctx.teams, currentUser]
-  );
+  const scopedProject = work.scopedProject;
   const agentRuns = useMemo(
     () => ctx.agentAuditLogs.filter((e) => e.invokedByUserId === currentUser.id || e.agentOwnerId === currentUser.id),
     [ctx.agentAuditLogs, currentUser.id]
@@ -109,22 +92,24 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
       case 'inbox':
         return (
           <HomeInbox
-            approvals={approvals}
+            approvals={requests.approvals}
+            apiRequests={requests}
             items={inbox}
             getUser={getUserById}
             compact={w.size === 'm'}
-            onOpenApproval={(id) => navigateToEntity('approvals', id)}
-            onDecide={decideApproval}
+            onOpenApproval={requests.openRequest}
+            onDecide={requests.decideRequest}
           />
         );
       case 'approvals':
         return (
           <HomeApprovals
-            approvals={approvals}
+            approvals={requests.approvals}
+            apiRequests={requests}
             getUser={getUserById}
-            onOpen={(id) => navigateToEntity('approvals', id)}
-            onDecide={decideApproval}
-            onAll={() => setActiveModule('approvals')}
+            onOpen={requests.openRequest}
+            onDecide={requests.decideRequest}
+            onAll={requests.openAllRequests}
           />
         );
       case 'upnext':
@@ -145,21 +130,27 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
       case 'due':
         return (
           <HomeDueSoon
-            tasks={tasks.slice(0, w.size === 's' ? 3 : 5)}
-            onToggle={toggleTask}
-            onOpen={(id) => navigateToEntity('tasks', id)}
-            onAll={() => setActiveModule('tasks')}
+            tasks={work.tasks.slice(0, w.size === 's' ? 3 : 5)}
+            status={work.status}
+            canCompleteInline={work.canCompleteInline}
+            onComplete={work.completeTask}
+            onOpen={work.openTask}
+            onAll={work.openAll}
+            onRetry={work.retry}
+            hasNextPage={work.hasNextPage}
+            onLoadMore={work.fetchNextPage}
+            loadingMore={work.isFetchingNextPage}
+            focusActive={work.focusActive}
+            focusName={work.focusName}
+            onClearFocus={work.clearFocus}
           />
         );
       case 'projects':
         return (
           <HomeProjects
-            items={projects}
-            onOpen={(id) => {
-              ctx.setActiveProjectId(id);
-              setActiveModule('tasks');
-            }}
-            onAll={() => setActiveModule('tasks')}
+            items={work.projectProgress}
+            onOpen={work.openProject}
+            onAll={work.openAll}
           />
         );
       case 'files':
@@ -171,7 +162,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
             scopeProjectId={scopedProject?.id ?? null}
             onOpen={openWorkspaceAsset}
             onAll={() => setActiveModule('workspace')}
-            onClearScope={() => setActiveProjectScope(null)}
+            onClearScope={work.clearFocus}
           />
         );
       case 'agents':
@@ -240,9 +231,10 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           ) : (
             <HomeSummary
               todayLabel={schedule.todayLabel}
-              approvals={approvals.length}
-              dueToday={dueTodayCount}
+              approvals={requests.count}
+              dueToday={work.dueTodayCount}
               meetings={homeMeetingsTodayCount(schedule.today, meetings, meetingsTodayIso, meetingsTimeZone)}
+              tasksAvailable={work.status !== 'hidden'}
               onOpen={setActiveModule}
             />
           )}
@@ -254,7 +246,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                 <button
                   type="button"
                   aria-label="Clear project scope"
-                  onClick={() => setActiveProjectScope(null)}
+                  onClick={work.clearFocus}
                   className="rounded-full p-0.5 text-fg-3 transition-colors duration-150 hover:bg-hover hover:text-foreground cursor-pointer"
                 >
                   <X className="h-3 w-3" />

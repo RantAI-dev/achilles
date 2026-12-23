@@ -7,20 +7,33 @@ import { COLOR_BAR, TODAY_BADGE } from '../../lib/calendarTone';
 import type { AgentAuditEntry, AgentDefinition, ApprovalRequest, TaskProject, UserProfile } from '../../types/achilles';
 import { ApprovalQuickActions } from '../approvals/ApprovalQuickActions';
 import { HomeCard, HomeEmpty, HomeLink, ROW_BASE } from './homeUi';
+import { HomeRequestRows } from './HomeRequestRows';
 import type { ScheduleEvent } from './useHomeSchedule';
+import type { HomeRequestsView } from './useHomeRequests';
 import { CancelledEventBadge } from '../calendar/CancelledEventBadge';
 
 const sub = 'truncate text-[12.5px] text-fg-3';
 
 export const HomeApprovals: React.FC<{
   approvals: ApprovalRequest[];
+  apiRequests?: HomeRequestsView;
   getUser: (id: string) => UserProfile;
   onOpen: (id: string) => void;
   onDecide: (id: string, decision: 'approved' | 'rejected') => void;
   onAll: () => void;
-}> = ({ approvals, getUser, onOpen, onDecide, onAll }) => (
+}> = ({ approvals, apiRequests, getUser, onOpen, onDecide, onAll }) => (
   <HomeCard title="Approvals" icon={CircleCheckBig} action={<HomeLink onClick={onAll}>All</HomeLink>}>
-    {approvals.length === 0 ? (
+    {apiRequests?.mode === 'api' ? (
+      <HomeRequestRows
+        view={apiRequests}
+        limit={4}
+        empty="You’re all caught up on approvals."
+        onOpen={(id) => apiRequests.openRequest(id)}
+        onRetry={apiRequests.retryRequests}
+        onLoadMore={apiRequests.fetchNextPageRequests}
+        showLoadMore={false}
+      />
+    ) : approvals.length === 0 ? (
       <HomeEmpty>You’re all caught up on approvals.</HomeEmpty>
     ) : (
       approvals.slice(0, 4).map((a) => (
