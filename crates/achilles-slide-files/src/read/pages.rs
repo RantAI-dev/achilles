@@ -12,8 +12,8 @@ use achilles_slide_codec::limits::{
 };
 use yrs::Any;
 
-use super::deck::{Budget, Keys, Page, Paragraph, map, place, text};
-use super::dropped::{ANIMATIONS, COMMENTS, EMBEDDED_FONTS, MACROS, NOTES, TRANSITIONS};
+use super::deck::{Budget, Keys, Page, map, place, text};
+use super::dropped::{ANIMATIONS, COMMENTS, EMBEDDED_FONTS, MACROS};
 use super::fill;
 use super::package::{Rels, part_xml};
 use super::shapes::{self, held};
@@ -21,6 +21,7 @@ use super::text as body_text;
 use super::theme::Theme;
 use super::xml::Xml;
 use super::{Part, Reader};
+use super::{notes, transition};
 
 /// What a slide or a layout without a usable parent hangs from.
 struct Parent {
@@ -36,8 +37,10 @@ struct Pages {
     /// The parent of each layout part.
     by_part: BTreeMap<PartName, Parent>,
     budget: Budget,
-    /// The notes and comments parts counted so far: each is read once, however often it is named.
+    /// The comments parts counted so far: each is read once, however often it is named.
     counted: BTreeSet<PartName>,
+    /// The notes pages that a slide has.
+    noted: BTreeSet<PartName>,
 }
 
 /// The slide size and every page: masters, then layouts, then slides.
@@ -77,6 +80,7 @@ pub(crate) fn read(reader: &mut Reader<'_>) -> Result<([i64; 2], Vec<Page>), Off
         by_part: BTreeMap::new(),
         budget: Budget::default(),
         counted: BTreeSet::new(),
+        noted: BTreeSet::new(),
     };
     let masters = presentation.child("sldMasterIdLst");
     let masters = masters.into_iter().flat_map(|list| {
@@ -179,37 +183,6 @@ fn overrides(keys: &mut Keys, page: &Xml) {
     }
     let map = page.path(&["clrMapOvr", "overrideClrMapping"]);
     keys.extend(map.and_then(color_map).map(|map| ("colorMap", map)));
-}
-
-/// Counts the transition and the notes of a slide, which are not read yet.
-fn not_read_yet(
-    reader: &mut Reader<'_>,
-    counted: &mut BTreeSet<PartName>,
-    slide: &Part<'_>,
-    page: &Xml,
-) -> Result<(), OfficeError> {
-    let shows = |child: &Xml| !matches!(&*child.name, "cut" | "extLst");
-    if page
-        .child("transition")
-        .is_some_and(|t| t.kids.iter().any(shows))
-    {
-        reader.dropped.add(TRANSITIONS);
-    }
-    let notes = slide.rels.first("notesSlide");
-    let Some(name) = notes.filter(|name| counted.insert(name.clone())) else {
-        return Ok(());
-    };
-    let notes = part_xml(reader.package, &name)?;
-    let shapes = notes.path(&["cSld", "spTree"]).into_iter();
-    let written = shapes.flat_map(|tree| tree.all("sp")).any(|shape| {
-        let ph = shape.path(&["nvSpPr", "nvPr", "ph"]);
-        ph.and_then(|ph| ph.attr("type")) == Some("body")
-            && shape.count(&|node| &*node.name == "t" && !node.text.is_empty()) > 0
-    });
-    if written {
-        reader.dropped.add(NOTES);
-    }
-    Ok(())
 }
 
 impl Pages {
@@ -368,7 +341,9 @@ impl Pages {
         overrides(&mut keys, &xml);
         keys.extend(background(reader, &part, &xml)?.map(|bg| ("bg", bg)));
         let elements = shapes::elements(reader, &part, xml.path(&["cSld", "spTree"]))?;
-        not_read_yet(reader, &mut self.counted, &part, &xml)?;
+        let bytes = package.part(name).ok_or(OfficeError::Invalid)?;
+        keys.extend(transition::read(reader, bytes)?.map(|how| ("transition", how)));
+        let notes = notes::read(reader, &part, &mut self.noted)?;
         let comments = part.rels.ending("comments");
         for comments in comments.filter(|name| self.counted.insert(name.clone())) {
             let count = part_xml(package, &comments)?.all("cm").count();
@@ -382,7 +357,7 @@ impl Pages {
         let page = Page {
             id,
             keys,
-            notes: Some(vec![Paragraph::default()]),
+            notes: Some(notes),
             elements,
         };
         self.budget.add(&page)?;
