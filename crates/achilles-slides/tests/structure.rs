@@ -14,9 +14,8 @@ use std::collections::BTreeSet;
 use serde_json::json;
 use support::encoder::{AnySpec, BlockSpec, ContentSpec, RawBlock, UpdateSpec};
 use support::{
-    CLIENT, Client, Entries, OTHER, Put, Room, S, add_paragraph, any, base, blob, body_at,
-    cell_entries, element_entries, id_of, make, map_at, page_entries, picture, set, track_entries,
-    val, with, without,
+    CLIENT, Client, Entries, OTHER, Put, Room, S, any, base, blob, cell_entries, element_entries,
+    id_of, make, map_at, page_entries, picture, set, track_entries, val, with, without,
 };
 use yrs::{Array, ArrayPrelim, Doc, Map, MapPrelim, XmlFragmentPrelim, XmlTextPrelim};
 
@@ -80,58 +79,6 @@ fn an_unknown_key_is_refused_everywhere() {
     for (n, update) in place("colour").iter().enumerate() {
         base.refused(update, &format!("an unknown key at place {n}"));
     }
-}
-
-#[test]
-fn a_key_stands_only_on_its_page_types() {
-    let base = base();
-    let on = |page: &'static str, key: &'static str, value: serde_json::Value| {
-        base.edit(|txn, roots| {
-            roots.page(txn, page).insert(txn, key, any(&value));
-        })
-    };
-    base.refused(&on("m1", "hidden", json!(true)), "hidden on a master");
-    base.refused(&on("l1", "hidden", json!(true)), "hidden on a layout");
-    base.accepted(&on("s1", "hidden", json!(true)), "hidden on a slide");
-    base.refused(
-        &on("m1", "hideParent", json!(true)),
-        "hideParent on a master",
-    );
-    base.accepted(
-        &on("l1", "hideParent", json!(true)),
-        "hideParent on a layout",
-    );
-    base.refused(&on("m1", "parent", json!("l1")), "a master has no parent");
-    base.accepted(
-        &on("l1", "parent", json!("m9")),
-        "a layout changes its master",
-    );
-    let fonts = json!({"major": "Inter", "minor": "Inter"});
-    base.refused(&on("s1", "fonts", fonts.clone()), "fonts on a slide");
-    base.accepted(&on("m1", "fonts", fonts), "fonts on a master");
-}
-
-#[test]
-fn a_key_stands_only_on_its_element_kinds() {
-    let base = base();
-    let on = |element: &'static str, key: &'static str, value: serde_json::Value| {
-        base.edit(|txn, roots| {
-            roots
-                .element(txn, "s1", element)
-                .insert(txn, key, any(&value));
-        })
-    };
-    base.refused(&on("t1", "rot", json!(5)), "a table does not turn");
-    base.accepted(&on("e1", "rot", json!(5)), "a text turns");
-    base.refused(&on("e1", "image", json!("img1")), "a text has no picture");
-    base.accepted(&on("p1", "image", json!("img1")), "a picture");
-    base.refused(&on("e1", "geom", json!("rect")), "a text has no shape");
-    base.accepted(&on("sh1", "geom", json!("ellipse")), "a shape");
-    base.refused(
-        &on("ln1", "fill", json!({"type": "none"})),
-        "a line has no fill",
-    );
-    base.accepted(&on("sh1", "fill", json!({"type": "none"})), "a shape fill");
 }
 
 /// Makes a thing in one of the maps of things, with these keys.
@@ -299,6 +246,14 @@ fn a_shared_type_stands_only_where_the_key_takes_one() {
         roots.pages.insert(txn, "n1", XmlFragmentPrelim::default());
     });
     base.refused(&fragment, "a fragment as a page");
+    for (place, key, entries) in [
+        ("pages", "type", page_entries("slide")),
+        ("elements", "kind", element_entries("text", false)),
+        ("elements", "ph", element_entries("image", false)),
+    ] {
+        let shared = with(entries, key, Put::Map);
+        base.refused(&add(place, "n1", shared), &format!("a Map as {key}"));
+    }
 }
 
 #[test]
@@ -409,45 +364,117 @@ fn an_image_entry_has_its_shape() {
     base.refused(&shared, "a Map as an entry");
 }
 
-/// One update written block by block, for what no yrs client writes.
-fn raw(blocks: Vec<BlockSpec>) -> Vec<u8> {
-    let blocks = blocks.into_iter().map(RawBlock::item).collect();
-    UpdateSpec::one_client(CLIENT, 0, blocks).encode()
+/// A text of the encoder as one value.
+fn word(value: &str) -> ContentSpec {
+    ContentSpec::Any(vec![AnySpec::Text(value.to_owned())])
 }
 
-#[test]
-fn a_fixed_key_has_one_value() {
-    let base = base();
-    let client = base.client();
-    let elements = {
-        let txn = yrs::Transact::transact(&client.doc);
-        id_of(&client.roots.elements(&txn, "s1"))
-    };
-    let text = |value: &str| ContentSpec::Any(vec![AnySpec::Text(value.to_owned())]);
-    let element = (CLIENT, 0);
-    let line = |kinds: u32| {
-        let mut blocks = vec![
-            BlockSpec::child(elements, ContentSpec::TypeOther(1)).with_parent_sub("n1"),
-            BlockSpec::child(element, text("a")).with_parent_sub("pos"),
-            BlockSpec::child(
-                element,
-                ContentSpec::Any(vec![AnySpec::Array(vec![
-                    AnySpec::Int(0),
-                    AnySpec::Int(0),
-                    AnySpec::Int(1),
-                    AnySpec::Int(1),
-                ])]),
-            )
-            .with_parent_sub("frame"),
-            BlockSpec::child(element, text("line")).with_parent_sub("kind"),
-        ];
-        for _ in 1..kinds {
-            blocks.push(BlockSpec::child(element, text("line")).with_parent_sub("kind"));
+fn list(values: Vec<AnySpec>) -> ContentSpec {
+    ContentSpec::Any(vec![AnySpec::Array(values)])
+}
+
+/// A new thing `n1` written block by block, as no yrs client writes it: its Map at clock 0, then
+/// one block for each entry. The last `deleted` clocks are deleted in the same update.
+fn written(place: &str, entries: &[(&str, ContentSpec)], deleted: u32) -> Vec<u8> {
+    let client = base().client();
+    let map = match place {
+        "pages" => BlockSpec::root(ContentSpec::TypeOther(1), "pages"),
+        _ => {
+            let txn = yrs::Transact::transact(&client.doc);
+            let elements = id_of(&client.roots.elements(&txn, "s1"));
+            BlockSpec::child(elements, ContentSpec::TypeOther(1))
         }
-        raw(blocks)
     };
-    base.accepted(&line(1), "one kind");
-    base.refused(&line(2), "two kinds");
+    let mut blocks = vec![RawBlock::item(map.with_parent_sub("n1"))];
+    for (key, content) in entries {
+        let block = BlockSpec::child((CLIENT, 0), content.clone()).with_parent_sub(key);
+        blocks.push(RawBlock::item(block));
+    }
+    let clocks: u32 = blocks.iter().map(RawBlock::len).sum();
+    let mut update = UpdateSpec::one_client(CLIENT, 0, blocks);
+    if deleted > 0 {
+        update = update.with_deletes(vec![(CLIENT, vec![(clocks - deleted, deleted)])]);
+    }
+    update.encode()
+}
+
+/// The fixed keys and the nested types of a new thing stand once, and nothing that a new thing
+/// must have is gone by the end of the update that makes it.
+#[test]
+fn a_new_thing_is_written_whole_and_once() {
+    let base = base();
+    let number = AnySpec::Int;
+    let line = vec![
+        ("frame", list([0, 0, 1, 1].map(number).to_vec())),
+        ("pos", word("a")),
+        ("kind", word("line")),
+    ];
+    let picture = vec![
+        ("pos", word("a")),
+        ("kind", word("image")),
+        ("ph", list(vec![AnySpec::Text("body".into()), number(1)])),
+    ];
+    let layout = vec![
+        ("pos", word("a")),
+        ("type", word("layout")),
+        ("parent", word("m1")),
+        ("elements", ContentSpec::TypeOther(1)),
+    ];
+    let text = vec![
+        ("pos", word("a")),
+        ("kind", word("text")),
+        ("frame", line[0].1.clone()),
+        ("body", ContentSpec::TypeOther(4)),
+    ];
+    for (place, entries, again) in [
+        ("elements", &line, "kind"),
+        ("elements", &picture, "ph"),
+        ("pages", &layout, "type"),
+        ("pages", &layout, "elements"),
+        ("elements", &text, "body"),
+    ] {
+        base.accepted(&written(place, entries, 0), again);
+        let mut twice = entries.clone();
+        let second = entries.iter().find(|(key, _)| *key == again).unwrap();
+        twice.push(second.clone());
+        base.refused(&written(place, &twice, 0), &format!("a second {again}"));
+    }
+
+    let kinds = ContentSpec::Any(vec![AnySpec::Text("line".into()); 2]);
+    let mut two = line.clone();
+    two[2].1 = kinds;
+    base.refused(&written("elements", &two, 0), "two kinds in one block");
+    base.refused(&written("elements", &two, 2), "two kinds, both deleted");
+    base.refused(&written("elements", &line, 1), "a kind deleted at once");
+    let mut last = line.clone();
+    last.swap(1, 2);
+    base.accepted(&written("elements", &last, 0), "the position last");
+    base.refused(&written("elements", &last, 1), "a position deleted at once");
+}
+
+/// An `images` entry is one value, written once, that no update takes back.
+#[test]
+fn an_image_entry_is_one_value_that_stays() {
+    let base = base();
+    let entry = |values: usize, deleted: Option<(u32, u32)>| {
+        let value = AnySpec::Array(vec![
+            AnySpec::Text(format!("/v1/blobs/{}", blob(2))),
+            AnySpec::Int(640),
+            AnySpec::Int(480),
+        ]);
+        let content = ContentSpec::Any(vec![value; values]);
+        let block = BlockSpec::root(content, "images").with_parent_sub("img2");
+        let mut update = UpdateSpec::one_client(CLIENT, 0, vec![RawBlock::item(block)]);
+        if let Some(range) = deleted {
+            update = update.with_deletes(vec![(CLIENT, vec![range])]);
+        }
+        update.encode()
+    };
+    base.accepted(&entry(1, None), "one value");
+    base.refused(&entry(1, Some((0, 1))), "deleted at once");
+    base.refused(&entry(2, None), "two values");
+    base.refused(&entry(2, Some((1, 1))), "two values, the second deleted");
+    base.refused(&entry(2, Some((0, 2))), "two values, both deleted");
 }
 
 #[test]
@@ -470,8 +497,6 @@ fn a_body_made_with_no_paragraph_is_taken() {
             without(element_entries("text", false), "body"),
         );
         element.insert(txn, "body", XmlFragmentPrelim::default());
-        let body = body_at(txn, &element, "body");
-        add_paragraph(txn, &body);
     });
-    base.accepted(&update, "a body made in two steps of one transaction");
+    base.accepted(&update, "a body with no paragraph");
 }

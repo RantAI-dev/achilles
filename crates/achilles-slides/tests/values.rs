@@ -11,7 +11,7 @@ mod support;
 
 use serde_json::{Value, json};
 use support::encoder::{AnySpec, BlockSpec, ContentSpec, RawBlock, UpdateSpec};
-use support::{CLIENT, any, base, colors, id_of, map_at};
+use support::{CLIENT, any, base, colors, id_of};
 use yrs::{Any, Map, Transact};
 
 /// The key, a value its rule refuses, and the nearest value it takes.
@@ -24,10 +24,7 @@ fn each(of: &'static str, cases: &[Case]) {
             base.edit(|txn, roots| {
                 let map = match of {
                     "settings" => roots.settings.clone(),
-                    "row" => map_at(txn, &roots.table(txn, "rows"), "r1"),
-                    "cell" => map_at(txn, &roots.table(txn, "cells"), "r1:c1:n1"),
-                    "s1" | "l1" | "m1" => roots.page(txn, of),
-                    element => roots.element(txn, "s1", element),
+                    thing => roots.thing(txn, thing),
                 };
                 map.insert(txn, *key, any(value));
             })
@@ -202,6 +199,10 @@ fn a_key_takes_one_value() {
     base.refused(&raw("name", two(), 0), "two live values");
     base.accepted(&raw("name", one(text("a")), 0), "one value");
     base.accepted(&raw("name", two(), 2), "two values, both deleted");
+    for pair in [["a", ""], ["", "a"]] {
+        let values = ContentSpec::Any(pair.map(text).to_vec());
+        base.refused(&raw("name", values, 2), &format!("{pair:?}, both deleted"));
+    }
 }
 
 #[test]
