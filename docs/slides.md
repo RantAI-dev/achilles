@@ -137,8 +137,8 @@ The URL rule of Docs, in this order:
 4. A `#` at the start is allowed. So is a `/` at the start that no `/` and no `\` follows. A `\` at
    the start is refused.
 5. Anything else is a scheme, `:` and at least one more character. The scheme is `http`, `https`,
-   `mailto` or `tel`, in capital or small letters. After `http:` and `https:` come `//` and then a
-   character that is neither `/` nor `\`.
+   `mailto` or `tel`, in any mix of capital and small letters. After `http:` and `https:` come `//`
+   and then a character that is neither `/` nor `\`.
 
 ## Text body
 
@@ -300,16 +300,16 @@ The file with the bytes of the seed comes with the server's live handler.
 - **R4.** The counterpart of a placeholder on its layout is the first of: same index and same
   family; same role; same family. Its counterpart on the master is the first of the family of the
   layout's counterpart, or of its own family when the layout has none. "First" is by `pos`, then id.
-  Both look through all the placeholders that are not deleted, and only when none of those fits
-  through the deleted ones. A placeholder takes a key it lacks from the layout's counterpart, else
-  from the master's, as far as its kind has it: `fill`, `stroke`, `inset`, `vAlign` and `fit` each
-  alone. `frame`, `rot` and `flip` go together: all three come from the first of the element, the
-  layout's counterpart and the master's that has a `frame`, and one that is absent there is absent.
-  `geom` and `adjust` go together in the same way, from the first that has a `geom`. When none has
-  the `frame` or the `geom`, the element's own `rot` and `flip`, or `adjust`, hold. No other key is
-  inherited here; `levels` are read by R5. Families: title (`title`, `centerTitle`), body (`body`,
-  `subtitle`, `object`), and each other role alone. Without any `frame` it reads as `[w / 4, h / 4,
-  w / 2, h / 2]` of the slide's size, rounded down.
+  Both look through the placeholders that are not deleted; a deleted one is tried only when none of
+  those fits at any of the three steps. A placeholder takes a key it lacks from the layout's
+  counterpart, else from the master's, as far as its kind has it: `fill`, `stroke`, `inset`,
+  `vAlign` and `fit` each alone. `frame`, `rot` and `flip` go together: all three come from the
+  first of the element, the layout's counterpart and the master's that has a `frame`, and one that
+  is absent there is absent. `geom` and `adjust` go together in the same way, from the first that
+  has a `geom`. When none has the `frame` or the `geom`, the element's own `rot` and `flip`, or
+  `adjust`, hold. No other key is inherited here; `levels` are read by R5. Families: title (`title`,
+  `centerTitle`), body (`body`, `subtitle`, `object`), and each other role alone. Without any
+  `frame` it reads as `[w / 4, h / 4, w / 2, h / 2]` of the slide's size, rounded down.
 - **R5.** A text property comes from the mark; else the paragraph's attribute; else `levels` of the
   element, its layout counterpart, its master counterpart, each at the paragraph's level; else the
   master's `titleStyle` (title family), `bodyStyle` (body family) or `otherStyle`; else 1800,
