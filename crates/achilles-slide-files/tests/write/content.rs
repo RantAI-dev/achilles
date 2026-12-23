@@ -74,6 +74,12 @@ fn a_merged_table_has_every_cell() {
     let slide = package.xml(SLIDE_3);
     let table = slide.object("Plan table");
     assert_eq!(table.all("a:tblPr")[0].attr("firstRow"), Some("1"));
+    // "No Style, No Grid": without an id each program may pick a style of its own.
+    let style = table.all("a:tblPr")[0].child("a:tableStyleId");
+    assert_eq!(
+        style.map(|style| style.text.as_str()),
+        Some("{2D5ABB26-0587-4C30-8999-92F81FD0307C}")
+    );
     assert_eq!(table.all("a:gridCol").len(), 3);
     let rows = table.all("a:tr");
     assert_eq!(rows.len(), 3);
@@ -463,4 +469,66 @@ fn a_link_inside_the_app_is_left_out() {
     let package = Package::open(&written.bytes);
     assert!(package.xml(SLIDE_1).all("a:hlinkClick").is_empty());
     assert_eq!(package.links(Some(SLIDE_1)).len(), 1);
+}
+
+#[test]
+fn a_slide_without_a_colour_map_keeps_the_one_of_its_layout() {
+    let parts = serde_json::json!({"pages": {
+        "m": {"type": "master", "pos": "V", "elements": {}},
+        "l": {"type": "layout", "pos": "V", "parent": "m", "colorMap": {"bg1": "dk2"},
+            "elements": {}},
+        "s": {"type": "slide", "pos": "V", "parent": "l", "elements": {}},
+    }});
+    let slide = Package::of(&deck(&parts)).xml(SLIDE_1);
+    let map = slide.path(&["p:clrMapOvr", "a:overrideClrMapping"]);
+    let map = map.expect("the map of the layout");
+    assert_eq!(map.attributes.len(), 12);
+    assert_eq!(map.attr("bg1"), Some("dk2"));
+    assert_eq!(map.attr("tx1"), Some("dk1"));
+}
+
+#[test]
+fn a_group_with_a_table_is_taken_apart() {
+    let element = |kind: &str, position: &str, group: &str| {
+        serde_json::json!({"kind": kind, "pos": position, "group": group, "name": position,
+            "frame": [0, 0, 100, 100]})
+    };
+    let mut table = element("table", "A", "t");
+    table["cols"] = serde_json::json!({"c1": {"pos": "A", "size": 100}});
+    table["rows"] = serde_json::json!({"r1": {"pos": "A", "size": 100}});
+    let mut beside = element("shape", "B", "t");
+    beside["geom"] = "rect".into();
+    let mut picture = element("image", "D", "g");
+    picture["image"] = "wide".into();
+    let parts = serde_json::json!({
+        "images": {"wide": ["/v1/blobs/00000000-0000-0000-0000-000000000001", 160, 90]},
+        "pages": {"s": {"type": "slide", "pos": "V", "elements": {
+            "a": table, "b": beside, "c": element("line", "C", "g"), "d": picture,
+        }}},
+    });
+    let written = written(&deck(&parts));
+    assert_eq!(written.dropped, [Dropped::new("grouping", 1)]);
+    let slide = Package::open(&written.bytes).xml(SLIDE_1);
+    let tree = slide.path(&["p:cSld", "p:spTree"]).unwrap();
+    let kinds: Vec<&str> = tree.children.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(
+        kinds[2..],
+        ["p:graphicFrame", "p:sp", "p:grpSp"],
+        "the table and its neighbour stand alone"
+    );
+    let group = slide.all("p:grpSp")[0];
+    assert!(group.child("p:cxnSp").is_some() && group.child("p:pic").is_some());
+}
+
+#[test]
+fn the_presentation_lists_the_slides_in_their_order() {
+    const PRESENTATION: &str = "/ppt/presentation.xml";
+    let package = Package::of(&every_feature());
+    let presentation = package.xml(PRESENTATION);
+    let listed: Vec<Target> = presentation
+        .all("p:sldId")
+        .into_iter()
+        .map(|slide| target(&package, PRESENTATION, slide.attr("r:id").unwrap()))
+        .collect();
+    assert_eq!(listed, [SLIDE_1, SLIDE_2, SLIDE_3, SLIDE_4].map(part));
 }

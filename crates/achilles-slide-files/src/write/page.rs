@@ -37,12 +37,15 @@ fn color_map(maps: &[&ColorMap]) -> Attributes {
         })
 }
 
-/// `p:clrMapOvr`: the page's own map over those behind it, else the master's.
+/// `p:clrMapOvr`. The last of `maps` is the master's: an entry in any before it is an override,
+/// since a slide without a map of its own still has the one of its layout.
 fn map_override(writer: &mut XmlWriter, maps: &[&ColorMap]) {
     writer.element("p:clrMapOvr", &[], |writer| {
-        match maps.first().filter(|own| !own.is_empty()) {
-            Some(_) => color_map(maps).empty(writer, "a:overrideClrMapping"),
-            None => writer.empty("a:masterClrMapping", &[]),
+        let below_master = maps.split_last().map_or(&[][..], |(_, below)| below);
+        if below_master.iter().any(|map| !map.is_empty()) {
+            color_map(maps).empty(writer, "a:overrideClrMapping");
+        } else {
+            writer.empty("a:masterClrMapping", &[]);
         }
     });
 }

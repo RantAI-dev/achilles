@@ -4,5 +4,6 @@
 
 /// A picture without a file: WebP, not registered or not readable.
 pub const IMAGES: &str = "images";
-/// A group whose objects do not stand together in drawing order, or that holds a placeholder.
+/// A group whose objects do not stand together in drawing order, or that holds a placeholder or
+/// a table.
 pub const GROUPING: &str = "grouping";

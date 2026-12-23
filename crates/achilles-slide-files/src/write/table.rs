@@ -13,6 +13,8 @@ use super::text::paragraphs;
 use super::xml::Attributes;
 
 const TABLE: &str = "http://schemas.openxmlformats.org/drawingml/2006/table";
+/// The built-in "No Style, No Grid". Without an id each program may pick a style of its own.
+const NO_STYLE: &str = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}";
 
 /// The spans and merge marks of the cell at `row` and `col`, which `merge` covers.
 fn spans(merge: Option<&Merge>, row: usize, col: usize) -> Attributes {
@@ -60,7 +62,9 @@ impl PageRefs<'_, '_> {
                     writer.element("a:tbl", &[], |writer| {
                         let header = table.header_row.then_some(1);
                         let header = Attributes::new().maybe("firstRow", header);
-                        header.empty(writer, "a:tblPr");
+                        header.element(writer, "a:tblPr", |writer| {
+                            writer.text_element("a:tableStyleId", &[], NO_STYLE);
+                        });
                         writer.element("a:tblGrid", &[], |writer| {
                             for col in &table.cols {
                                 let width = Attributes::new().with("w", col.size);
