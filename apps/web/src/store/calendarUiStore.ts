@@ -16,6 +16,20 @@ export interface CreateEventPrefill {
   roomId?: string;
   title?: string;
   attendeeIds?: string[];
+  durationHours?: number;
+  layer?: CalendarLayer;
+}
+
+/** The slot a click on the grid is drafting, in the viewer's wall clock; its popover saves it. */
+export interface QuickDraft {
+  /** A new click is a new draft, even on the same slot: the form starts empty again. */
+  id: number;
+  date: string;
+  startHour: number;
+  endHour: number;
+  /** Shown on the draft block while it is typed. */
+  title: string;
+  layer: CalendarLayer;
 }
 
 /** An event to open from outside the Calendar: a notification target (`parentId` is the series master). */
@@ -53,6 +67,8 @@ export interface CalendarUiState {
   setSecondaryTimezone: (value: SecondaryTimezoneId) => void;
   openCreateEventModal: (prefill?: CreateEventPrefill) => void;
   setCreateEventModalOpen: (open: boolean) => void;
+  quickDraft: QuickDraft | null;
+  setQuickDraft: (draft: QuickDraft | null) => void;
   focusCalendarEvent: (id: string, parentId: string | null) => void;
   clearFocusEvent: () => void;
   viewUserCalendar: (userId: string) => void;
@@ -72,6 +88,7 @@ function viewDefaults() {
     viewMode: 'week' as CalendarViewMode,
     createEventModalOpen: false,
     createEventPrefill: null,
+    quickDraft: null as QuickDraft | null,
     focusEvent: null as CalendarFocusEvent | null,
     focusFrom: null as CalendarUiState['focusFrom'],
     viewedUserId: null as string | null,
@@ -92,6 +109,7 @@ export const useCalendarUiStore = create<CalendarUiState>()((set) => ({
   openCreateEventModal: (prefill) => set({ createEventModalOpen: true, createEventPrefill: prefill ?? null }),
   setCreateEventModalOpen: (open) =>
     set((s) => ({ createEventModalOpen: open, createEventPrefill: open ? s.createEventPrefill : null })),
+  setQuickDraft: (quickDraft) => set({ quickDraft }),
   focusCalendarEvent: (id, parentId) =>
     set((s) => ({ focusEvent: { id, parentId }, focusFrom: { selectedDate: s.selectedDate, viewMode: s.viewMode } })),
   clearFocusEvent: () => set({ focusEvent: null, focusFrom: null }),
