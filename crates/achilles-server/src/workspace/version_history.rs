@@ -15,6 +15,7 @@ use super::downloads::{FileDownloadResponse, issue_download, parse_disposition, 
 use super::file_versions::{FileVersionResponse, FileVersionResultResponse};
 use super::files::unavailable;
 use super::{AssetResponse, parse_uuid, query_value, read_json_exact, workspace_caller};
+use crate::crdt::handlers::parse_version_ids;
 use crate::middleware::ErrorEnvelope;
 use crate::org::{OrgCaller, OrgState};
 
@@ -146,12 +147,8 @@ pub(crate) async fn restore_file_version(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let asset_id = match parse_uuid("/assetId", &raw_asset_id) {
-        Ok(id) => id,
-        Err(err) => return err.into_response(),
-    };
-    let version_id = match parse_uuid("/versionId", &raw_version_id) {
-        Ok(id) => id,
+    let (asset_id, version_id) = match parse_version_ids(&raw_asset_id, &raw_version_id) {
+        Ok(ids) => ids,
         Err(err) => return err.into_response(),
     };
     let request: RestoreVersionRequest = match read_json_exact(&headers, body).await {
@@ -212,12 +209,8 @@ pub(crate) async fn download_file_version(
     let Some(blobs) = state.blobs() else {
         return unavailable().into_response();
     };
-    let asset_id = match parse_uuid("/assetId", &raw_asset_id) {
-        Ok(id) => id,
-        Err(err) => return err.into_response(),
-    };
-    let version_id = match parse_uuid("/versionId", &raw_version_id) {
-        Ok(id) => id,
+    let (asset_id, version_id) = match parse_version_ids(&raw_asset_id, &raw_version_id) {
+        Ok(ids) => ids,
         Err(err) => return err.into_response(),
     };
     let variant = match parse_variant(query_value(&uri, "variant").as_deref()) {

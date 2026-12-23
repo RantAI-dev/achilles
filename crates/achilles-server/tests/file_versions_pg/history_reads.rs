@@ -11,7 +11,7 @@ use crate::events::Events;
 use crate::history::{History, download, expect, history, list, listed, restore};
 use crate::no_storage;
 use crate::rows::release;
-use crate::world::{ROOMY, World, jpeg, put_thumbnail};
+use crate::world::{ROOMY, World, call, jpeg, put_thumbnail};
 
 /// A connection that holds the version rows whole, so a read of them waits until [`release`].
 async fn holding_versions(world: &World) -> PgConnection {
@@ -263,6 +263,25 @@ async fn a_version_or_a_cursor_of_another_file_is_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_path_with_two_bad_ids_names_both() {
+    let world = World::new(ROOMY).await;
+    let base = "/v1/workspace/assets/latest/versions/newest";
+    let body = json!({ "expectedCurrentVersionId": Uuid::now_v7() });
+
+    for request in [
+        call(&world.owner, "POST", format!("{base}/restore"), Some(body)),
+        call(&world.owner, "GET", format!("{base}/download"), None),
+    ] {
+        let reply = world.send(request).await;
+        expect(&reply, StatusCode::BAD_REQUEST, "invalid_request");
+        let errors = reply.1["error"]["errors"].as_array().unwrap();
+        let fields: Vec<_> = errors.iter().map(|error| &error["field"]).collect();
+        assert_eq!(fields, ["/assetId", "/versionId"]);
+    }
+    world.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn without_storage_only_the_download_is_unavailable() {
     let h = history(2, ROOMY).await;
     let who = &h.world.owner;
@@ -273,6 +292,7 @@ async fn without_storage_only_the_download_is_unavailable() {
     for uri in [
         format!("{base}/{first}/download"),
         format!("{base}/latest/download"),
+        "/v1/workspace/assets/latest/versions/newest/download".to_owned(),
     ] {
         let reply = no_storage::send(&h.world, who, "GET", uri, None).await;
         expect(&reply, StatusCode::SERVICE_UNAVAILABLE, "unavailable");
