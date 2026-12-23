@@ -10,6 +10,7 @@ interface Setup extends ModelSpec {
   range?: [number, number, number, number];
   selection?: GridSelection;
   edit?: 'typed' | 'present';
+  caret?: boolean;
   readOnly?: boolean;
   pointing?: boolean;
   point?: KeyState['point'];
@@ -30,7 +31,7 @@ function stateOf(setup: Setup): KeyState {
     sheet,
     selection,
     memory: { tabStart: setup.tabStart ?? null, via: setup.via ?? null },
-    edit: setup.edit ? { mode: setup.edit, at: selection.active } : null,
+    edit: setup.edit ? { mode: setup.edit, at: selection.active, caret: setup.caret } : null,
     readOnly: setup.readOnly ?? false,
     pointing: setup.pointing ?? false,
     point: setup.point ?? null,
@@ -455,4 +456,20 @@ describe('Tab and Enter in a range that is hidden', () => {
       }
     });
   }
+});
+
+describe('F2 while pointing', () => {
+  const pointing = { edit: 'typed' as const, pointing: true };
+
+  it('leaves the arrows to the caret, and F2 again gives them back to pointing', () => {
+    expect(act('F2', pointing).type).toBe('caretMode');
+    expect(act('ArrowLeft', { ...pointing, caret: true }).type).toBe('ignore');
+    expect(act('Shift+ArrowLeft', { ...pointing, caret: true }).type).toBe('ignore');
+    expect(act('F2', { ...pointing, caret: true }).type).toBe('caretMode');
+    expect(act('ArrowLeft', pointing).type).toBe('point');
+  });
+
+  it('keeps them there also once the parent has stopped pointing', () => {
+    expect(act('ArrowLeft', { edit: 'typed', caret: true }).type).toBe('ignore');
+  });
 });
