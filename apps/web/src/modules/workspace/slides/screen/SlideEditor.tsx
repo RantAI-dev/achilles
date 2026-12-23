@@ -8,6 +8,7 @@ import { LostText } from './LostText';
 import type { Zoom } from './SlideCanvas';
 import { EMPTY_STRIP, type Strip } from './strip';
 import { useDeck } from './useDeck';
+import { usePresence } from './usePresence';
 
 export interface SlideEditorProps {
   session: DocSession;
@@ -25,6 +26,7 @@ function OpenDeck(props: SlideEditorProps) {
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const phone = useIsPhone();
   const deck = useDeck(session, snapshot.doc);
+  const presence = usePresence(session);
   // What a restore or a reload keeps.
   const memory = useRef<Strip>(EMPTY_STRIP);
   const [zoom, setZoom] = useState<Zoom>('fit');
@@ -36,6 +38,7 @@ function OpenDeck(props: SlideEditorProps) {
         <DeckScreen
           key={deck.generation}
           {...props}
+          {...presence}
           deck={deck}
           // A phone only looks.
           editable={snapshot.editable && !phone}

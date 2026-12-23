@@ -17,21 +17,24 @@ import type { TextEditorHandle, TextEditorProps } from '../text/TextEditor';
 import type { TextModel } from '../text/textModel';
 import { changedPages } from './changedPages';
 import { createCommands } from './commands';
-import { FilmStrip, type Mark } from './FilmStrip';
+import { FilmStrip } from './FilmStrip';
 import { middle, type Drawn, type Tool } from './insert';
 import { isRefused, REFUSALS, useLine } from './messages';
+import { bodyName, caretsIn, dragOf, marksOf, peersOn, type Cursor, type Person } from './presence';
 import { NotesPane } from './NotesPane';
 import { SlideCanvas, type Zoom } from './SlideCanvas';
 import type { Strip } from './strip';
 import { Toolbar } from './Toolbar';
 import { useDeckVersion, type Deck } from './useDeck';
+import type { Send } from './usePresence';
 import { useStrip } from './useStrip';
 
 interface Props {
   deck: Deck;
   session: DocSession;
-  me: { id: string; displayName: string };
   title: string;
+  people: ReadonlyMap<string, Person>;
+  send: Send;
   imageUrl: ImageUrl;
   editable: boolean;
   phone: boolean;
@@ -47,10 +50,9 @@ interface Open {
   at: TextEditorProps['at'];
 }
 
-const NO_MARKS: ReadonlyMap<string, readonly Mark[]> = new Map();
 const FIELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
 
-export function DeckScreen({ deck, session, title, imageUrl, editable, phone, memory, zoom, onZoom, onLostText }: Props) {
+export function DeckScreen({ deck, session, people, send, title, imageUrl, editable, phone, memory, zoom, onZoom, onLostText }: Props) {
   useDeckVersion(deck);
   const { model, doc } = deck;
   const [line, say] = useLine();
@@ -70,6 +72,11 @@ export function DeckScreen({ deck, session, title, imageUrl, editable, phone, me
   const opener = useRef<HTMLElement | null>(null);
   // A text of a slide that is not open is closed.
   if (text && text.place.page !== strip.open) setText(null);
+  const marks = useMemo(() => marksOf(people.values()), [people]);
+
+  useEffect(() => send({ page: strip.open ?? undefined, sel: selection.length ? [...selection] : undefined }));
+  // A drag does not go along to another slide, or past a lost right. A text that closes takes its caret itself.
+  useEffect(() => send({ drag: undefined }), [send, page?.id, editable]);
 
   const liveOrder = () => model.slides().map((slide) => slide.id);
   const choose = (ids: readonly string[]) => chooseSlides(ids, liveOrder());
@@ -139,6 +146,8 @@ export function DeckScreen({ deck, session, title, imageUrl, editable, phone, me
     at,
     editable,
     ref: setHandle,
+    peers: caretsIn(people.values(), place),
+    onCaret: (caret) => send({ cursor: caret ? ({ body: bodyName(place), ...caret } as Cursor) : undefined }),
     onRefused: (why) => say(REFUSALS[why]),
     onLost: (words) => {
       setText(null);
@@ -207,7 +216,7 @@ export function DeckScreen({ deck, session, title, imageUrl, editable, phone, me
       row={phone}
       width={phone ? 96 : narrow ? 72 : 160}
       imageUrl={imageUrl}
-      marks={NO_MARKS}
+      marks={marks}
       commands={commands}
       onPress={pressSlide}
     />
@@ -253,7 +262,8 @@ export function DeckScreen({ deck, session, title, imageUrl, editable, phone, me
               selection,
               onSelect: select,
               onEdit: (id: string, point: Point | null) => openText({ page: page.id, element: id }, point ?? 'end'),
-              onDrag: (_: Placements | null) => {},
+              peers: peersOn(people.values(), page),
+              onDrag: (places: Placements | null) => send({ drag: places ? dragOf(page.elements.filter((element) => element.from === page.type), places) : undefined }),
               onPlace: commands.place,
               onCommand: commands.box,
             }}
