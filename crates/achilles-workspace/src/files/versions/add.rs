@@ -2,7 +2,7 @@
 //! uploaded blob the file's current version. The same POST again finds its version, and bytes
 //! the file already holds are stored once.
 
-use achilles_blobs::{blob_still_referenced, lock_ready_blob, schedule_blob_reclaim};
+use achilles_blobs::{BlobError, blob_still_referenced, lock_ready_blob, schedule_blob_reclaim};
 use achilles_core::asset_kind::AssetKind;
 use serde_json::json;
 use sqlx::PgConnection;
@@ -119,15 +119,20 @@ impl WorkspaceService {
         let org_id = caller.org_id;
         let storage = lock_org_storage(conn, org_id).await?;
 
-        // Another person's blob reads like an unknown id.
-        let uploaded_by: Option<Option<Uuid>> =
-            sqlx::query_scalar("SELECT uploaded_by FROM blobs WHERE org_id = $1 AND id = $2")
+        let upload: Option<(Option<Uuid>, String)> =
+            sqlx::query_as("SELECT uploaded_by, status FROM blobs WHERE org_id = $1 AND id = $2")
                 .bind(org_id)
                 .bind(blob_id)
                 .fetch_optional(&mut *conn)
                 .await?;
-        if uploaded_by.flatten() != Some(caller.user_id) {
-            return Err(WorkspaceError::NotFound);
+        // Another person's blob reads like an unknown id.
+        let status = match upload {
+            Some((Some(uploader), status)) if uploader == caller.user_id => status,
+            _ => return Err(WorkspaceError::NotFound),
+        };
+        // Before the search for the same bytes, which an unfinished upload would pass unseen.
+        if status != "ready" {
+            return Err(from_blob_error(BlobError::Conflict));
         }
         // Given back below if anything refuses: the transaction rolls back.
         let reserved = take_reservation(conn, org_id, blob_id).await?;
@@ -239,7 +244,7 @@ async fn version_of_upload(
 
 /// The blob of a version of this file with the upload's bytes and declared type, which decides
 /// how they are served. Never another file's, so it tells nobody what other files hold. Those
-/// columns never change once a blob exists, so no row is locked to compare them.
+/// columns never change once a blob is ready, so no row is locked to compare them.
 async fn same_bytes(
     conn: &mut PgConnection,
     org_id: Uuid,
