@@ -19,9 +19,6 @@ export const ApprovalChain: React.FC<{ request: RequestView }> = ({ request }) =
     <section aria-label="Approval chain" className="space-y-3">
       <div>
         <h3 className="text-[13px] font-semibold text-foreground">Approval chain</h3>
-        <p className="mt-0.5 text-xs text-fg-3">
-          Authoritative routing via your team directory. Decisions apply to the current version.
-        </p>
       </div>
       <ol className="divide-y divide-border rounded-lg border border-border bg-card">
         {approval.chain.map((step, index) => {

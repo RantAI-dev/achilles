@@ -387,7 +387,7 @@ function ServerItemsApi(props: ServerItemsProps) {
       <section
         className={cn(
           'flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-4 pt-3 md:px-6 md:pt-4',
-          itemId && 'max-md:hidden',
+          itemId && 'max-lg:hidden',
         )}
       >
         <ItemsToolbar
@@ -471,6 +471,7 @@ function ServerItemsApi(props: ServerItemsProps) {
           ) : items.length === 0 ? (
             <ItemsEmptyPanel
               filtered={emptyFiltered}
+              bucket={personalBucket}
               canCreate={canCreate}
               onReset={resetAllFilters}
               onCreate={() => openCreate(undefined)}
@@ -494,6 +495,8 @@ function ServerItemsApi(props: ServerItemsProps) {
               people={people}
               columns={columns}
               getRef={listGetRef}
+              hideProject={!!projectId}
+              hideTeam={!!teamId}
               selectedIds={selectedIds}
               canBulkEdit={canBulkEdit}
               onToggleSelect={toggleSelect}

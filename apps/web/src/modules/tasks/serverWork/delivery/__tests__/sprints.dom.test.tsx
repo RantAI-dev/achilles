@@ -4,12 +4,13 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { scriptedRuntime, envelope } from '../../../../../auth/__tests__/fakeServer';
 import { resetAllStores } from '../../../../../store/resetRegistry';
 import { makeProject, mountDelivery, page } from './harness';
+import { todayIsoLocal } from '../../items/labels';
 
 afterEach(() => resetAllStores());
 
 const workItems = [
-  { id: 'i1', key: 'PRJ-1', title: 'Build login', category: 'todo', priority: 'high' },
-  { id: 'i2', key: 'PRJ-2', title: 'Ship docs', category: 'done', priority: 'medium' },
+  { id: 'i1', key: 'PRJ-1', title: 'Build login', typeKey: 'task', category: 'todo', priority: 'high' },
+  { id: 'i2', key: 'PRJ-2', title: 'Ship docs', typeKey: 'task', category: 'done', priority: 'medium' },
 ];
 
 interface SprintRow {
@@ -153,6 +154,7 @@ describe('ServerDelivery sprints', () => {
     expect(await screen.findByText('Sprint 1')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'New sprint' }));
     const form = screen.getByRole('form', { name: 'New sprint' });
+    expect((within(form).getByLabelText('Starts on') as HTMLInputElement).value).toBe(todayIsoLocal());
     fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Sprint 3' } });
     fireEvent.change(within(form).getByLabelText('Goal'), { target: { value: 'Launch' } });
     fireEvent.change(within(form).getByLabelText('Starts on'), { target: { value: '2027-01-01' } });
@@ -175,8 +177,8 @@ describe('ServerDelivery sprints', () => {
     expect(await screen.findByRole('button', { name: 'Start sprint' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Edit items' }));
     const editForm = screen.getByRole('form', { name: 'Edit sprint items' });
-    fireEvent.click(await within(editForm).findByRole('checkbox', { name: 'PRJ-2 Ship docs done' }));
-    fireEvent.click(within(editForm).getByRole('button', { name: 'Save membership' }));
+    fireEvent.click(await within(editForm).findByRole('checkbox', { name: 'PRJ-2 Ship docs Done' }));
+    fireEvent.click(within(editForm).getByRole('button', { name: 'Save items' }));
     await waitFor(() => expect(calls.some(call => call.key === 'PUT /v1/sprints/sp1/items')).toBe(true));
     expect(calls.find(call => call.key === 'PUT /v1/sprints/sp1/items')?.body).toEqual({
       expectedVersion: 2, itemIds: ['i1', 'i2'],

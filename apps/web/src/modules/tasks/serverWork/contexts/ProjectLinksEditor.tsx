@@ -130,8 +130,7 @@ export const ProjectLinksEditor: React.FC<{
             Product links
           </h3>
           <p className="mt-0.5 text-xs text-fg-3">
-            Explicit project contributions. A link includes all work or only the selected items; removing a link preserves
-            item-level product links and release history.
+            A link brings in all of this project's work or only the items you choose. Removing it keeps release history.
           </p>
         </div>
         <Button

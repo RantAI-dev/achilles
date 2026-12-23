@@ -59,7 +59,7 @@ export const WorkCustomFields: React.FC<WorkCustomFieldsProps> = ({
       className: fieldClass,
     };
     return (
-      <label key={spec.key} className="block space-y-1 text-xs font-medium text-muted-foreground">
+      <label key={spec.key} className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
         <span>{spec.label}</span>
         {spec.kind === 'select' ? (
           <select
@@ -118,7 +118,6 @@ export const WorkCustomFields: React.FC<WorkCustomFieldsProps> = ({
         </div>
       )}
       <div className="space-y-1.5">
-        <p className="text-[11px] font-medium text-fg-3">Fields</p>
         {draft.rows.length === 0 && (
           <p className="text-[11px] text-fg-3">No custom fields yet.</p>
         )}
@@ -196,7 +195,7 @@ export const WorkCustomFields: React.FC<WorkCustomFieldsProps> = ({
         )}
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <label className="block space-y-1 text-xs font-medium text-muted-foreground">
+        <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
           <span>Estimate</span>
           <input
             type="number"
@@ -211,7 +210,7 @@ export const WorkCustomFields: React.FC<WorkCustomFieldsProps> = ({
             aria-describedby={estimateError ? 'custom-estimate-error' : undefined}
             className={fieldClass}
           />
-          <span className="block text-[11px] font-normal text-fg-3">Story points, including 0.</span>
+          <span className="block text-[11px] font-normal text-fg-3">In story points</span>
           {estimateError && (
             <span id="custom-estimate-error" role="alert" className={`block ${errorClass}`}>
               {estimateError}

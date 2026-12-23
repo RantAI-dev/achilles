@@ -37,6 +37,22 @@ describe('API-mode Work registry', () => {
     expect(query.getAll('category')).toEqual(['backlog', 'todo', 'in_progress', 'in_review']);
   });
 
+  it('names the embedded list Work and leaves out the column its context already fixes', async () => {
+    renderServerItems(createMockServer(), { props: { projectId: PROJECT_1 } });
+    expect(await screen.findByRole('heading', { name: 'Work', level: 2 })).toBeTruthy();
+    const table = await screen.findByRole('table');
+    expect(within(table).getByRole('columnheader', { name: 'Team' })).toBeTruthy();
+    expectAbsent(within(table).queryByRole('columnheader', { name: 'Project' }));
+  });
+
+  it('explains an empty personal bucket without offering to create work', async () => {
+    const server = createMockServer();
+    server.state.details.clear();
+    renderServerItems(server, { props: { mine: true, personalBucket: 'overdue' } });
+    expect(await screen.findByText('Nothing overdue.')).toBeTruthy();
+    expectAbsent(screen.queryByText('No work here yet.'));
+  });
+
   it('lists with context params, pages by cursor, searches, filters and sorts on the server', async () => {
     const server = createMockServer({ pageSize: 2 });
     const user = userEvent.setup();
@@ -79,12 +95,12 @@ describe('API-mode Work registry', () => {
       expect(latest.search.get('priority')).toBe('high');
       expect(latest.search.get('label')).toBe('launch');
     });
-    expect(screen.getByRole('button', { name: 'Remove filter Priority: high' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Remove filter Priority: High' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Display options' }));
     const display = await screen.findByRole('dialog', { name: 'Display options' });
     fireEvent.change(within(display).getByLabelText('Sort by'), { target: { value: 'Priority' } });
-    fireEvent.click(within(display).getByRole('button', { name: 'Apply display' }));
+    fireEvent.click(within(display).getByRole('button', { name: 'Done' }));
     await waitFor(() => {
       const latest = calls(server, 'GET', '/v1/work-items').at(-1)!;
       expect(latest.search.get('sort')).toBe('-priority');

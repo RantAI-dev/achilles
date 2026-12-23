@@ -101,6 +101,7 @@ export const ItemProductLinks: React.FC<ItemSurfaceProps> = ({
   return (
     <Card
       title="Product context"
+      className="mt-7 rounded-none border-0 bg-transparent p-0"
       aside={
         canEdit ? (
           <Button

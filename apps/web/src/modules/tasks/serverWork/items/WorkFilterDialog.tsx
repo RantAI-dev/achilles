@@ -55,13 +55,15 @@ export const WorkFilterDialog: React.FC<WorkFilterDialogProps> = ({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         title="Filter work"
-        description="Filters combine with AND; reset restores every permitted item."
+        description="Only work that matches every filter is shown."
         className="max-w-2xl p-0 overflow-hidden"
       >
         <div className="max-h-[72vh] space-y-3 overflow-y-auto p-5">
           {context.mine || context.productId || context.projectId || context.teamId ? (
             <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-fg-2">
-              {context.mine ? 'Scoped to work assigned to you.' : 'Some columns are fixed by the current view.'}
+              {context.mine
+                ? 'This page only shows work assigned to you.'
+                : `This page only shows work in this ${context.projectId ? 'project' : context.teamId ? 'team' : 'product'}.`}
             </p>
           ) : null}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -190,7 +192,7 @@ export const WorkFilterDialog: React.FC<WorkFilterDialogProps> = ({
               </select>
             </label>
             <label className={labelClass}>
-              <span>Archived projects</span>
+              <span>Archived work</span>
               <select
                 value={draft.archive}
                 onChange={(event) => set('archive', event.target.value as WorkFilterState['archive'])}

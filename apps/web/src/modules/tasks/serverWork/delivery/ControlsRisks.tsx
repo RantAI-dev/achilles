@@ -14,6 +14,7 @@ import { Button } from '../../../../components/ui/button';
 import { formatDate, isValidDate } from '../../deliveryWork/dates';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
 import { collectWorkPages } from '../pages';
+import { sentenceCase } from '../items/labels';
 import {
   severityTone,
   useActiveDirectory,
@@ -300,8 +301,8 @@ export function ControlsRisks({ project }: { project: WorkProject }) {
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <ShieldAlert className="h-4 w-4 shrink-0 text-fg-3" aria-hidden="true" />
                 <span className="min-w-0 flex-1 break-words text-sm font-medium text-foreground">{risk.title}</span>
-                <Badge tone={severityTone(risk.severity)}>{risk.severity}</Badge>
-                <Badge tone={statusTone(risk.status)}>{risk.status}</Badge>
+                <Badge tone={severityTone(risk.severity)}>{sentenceCase(risk.severity)}</Badge>
+                <Badge tone={statusTone(risk.status)}>{sentenceCase(risk.status)}</Badge>
               </div>
               {risk.mitigation && <p className="break-words text-sm text-fg-2">{risk.mitigation}</p>}
               <p className="break-words text-xs text-fg-3">

@@ -1,11 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  BookOpen,
-  CalendarDays,
   GitBranch,
   Lock,
   MessageSquarePlus,
-  Users,
 } from 'lucide-react';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { canViewProject } from '../../../../lib/permissions';
@@ -34,27 +31,13 @@ import { ProjectTimelineTab } from './ProjectTimelineTab';
 import { ProjectScopeTab } from './ProjectScopeTab';
 import { ProjectControlsTab } from './ProjectControlsTab';
 import { ProjectResultsTab } from './ProjectResultsTab';
+import { PROJECT_SECTIONS, sectionBarClass, sectionTabClass } from '../../workShell/sectionTabs';
 
 export interface ProjectSurfaceProps extends DeliverySurfaceProps {
   onClassic?: () => void;
 }
 
-const DELIVERY_TABS: ReadonlyArray<{ key: DeliveryTab; label: string }> = [
-  { key: 'overview', label: 'Overview' },
-  { key: 'work', label: 'Work' },
-  { key: 'timeline', label: 'Timeline' },
-  { key: 'scope', label: 'Scope' },
-  { key: 'controls', label: 'Controls' },
-  { key: 'results', label: 'Results' },
-];
-
-const ROUTE_TABS = [
-  { key: 'teams', label: 'Teams', Icon: Users },
-  { key: 'docs', label: 'Docs', Icon: BookOpen },
-  { key: 'calendar', label: 'Calendar', Icon: CalendarDays },
-] as const;
-
-type RouteTab = (typeof ROUTE_TABS)[number]['key'];
+type RouteTab = 'teams' | 'docs' | 'calendar';
 type ActiveTab = DeliveryTab | RouteTab;
 
 function normalizeTab(tab?: string): ActiveTab {
@@ -156,23 +139,23 @@ export const ProjectSurface: React.FC<ProjectSurfaceProps> = (props) => {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
-      <div className="shrink-0 px-4 pt-4 md:px-6">
-        <div className="flex flex-wrap items-start gap-3">
-          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+      <div className="shrink-0 border-b border-border px-4 pt-4 md:px-6">
+        <div className="flex min-h-9 flex-wrap items-center gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 max-md:items-start">
             <span
-              className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full"
+              className="h-2.5 w-2.5 shrink-0 rounded-full max-md:mt-2"
               style={{ backgroundColor: project.color }}
               aria-hidden="true"
             />
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+              <div className="flex min-w-0 items-center gap-2">
                 <h1 className="truncate text-xl font-semibold tracking-[-0.02em] text-foreground">
                   {project.name}
                 </h1>
                 <HealthBadge health={health.health} />
                 {archived && !health.health.includes('Archived') && <span className="text-xs text-fg-3">Archived</span>}
               </div>
-              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-3">
                 <span className="tabular-nums">{project.key}</span>
                 <AvatarName user={lead} fallback="No lead" size="xs" />
                 <span>Target {formatDate(delivery.targetDate)}</span>
@@ -201,38 +184,17 @@ export const ProjectSurface: React.FC<ProjectSurfaceProps> = (props) => {
         <div
           role="tablist"
           aria-label="Project sections"
-          className="-mx-1 mt-3 flex items-center gap-0.5 overflow-x-auto border-b border-border pb-0"
+          className={sectionBarClass}
         >
-          {DELIVERY_TABS.map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === tab.key}
-              onClick={() => setActiveTab(tab.key)}
-              className={
-                activeTab === tab.key
-                  ? 'inline-flex h-11 shrink-0 items-center border-b-2 border-foreground px-2.5 text-sm font-medium text-foreground md:h-10'
-                  : 'inline-flex h-11 shrink-0 items-center border-b-2 border-transparent px-2.5 text-sm text-fg-2 hover:text-foreground md:h-10'
-              }
-            >
-              {tab.label}
-            </button>
-          ))}
-          {ROUTE_TABS.map(({ key, label, Icon }) => (
+          {PROJECT_SECTIONS.map(({ key, label }) => (
             <button
               key={key}
               type="button"
               role="tab"
               aria-selected={activeTab === key}
-              onClick={() => openRoute(key)}
-              className={
-                activeTab === key
-                  ? 'inline-flex h-11 shrink-0 items-center gap-1.5 border-b-2 border-foreground px-2.5 text-sm font-medium text-foreground md:h-10'
-                  : 'inline-flex h-11 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-2.5 text-sm text-fg-2 hover:text-foreground md:h-10'
-              }
+              onClick={() => (key === 'teams' || key === 'docs' || key === 'calendar' ? openRoute(key) : setActiveTab(key))}
+              className={sectionTabClass(activeTab === key)}
             >
-              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
               {label}
             </button>
           ))}
@@ -240,7 +202,7 @@ export const ProjectSurface: React.FC<ProjectSurfaceProps> = (props) => {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 md:px-6">
-        <div className="mx-auto max-w-6xl">
+        <div className="min-w-0">
           {activeTab === 'overview' && <ProjectOverviewTab {...tabProps} />}
           {activeTab === 'work' && <ProjectWorkTab {...tabProps} />}
           {activeTab === 'timeline' && <ProjectTimelineTab {...tabProps} />}

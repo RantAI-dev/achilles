@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Box, Calendar, FileText, Users } from 'lucide-react';
+import { Box } from 'lucide-react';
 import { WORKSPACE_TODAY_ISO } from '../../../lib/taskDates';
 import type { ProductSurfaceProps } from '../workSurface';
 import type { WorkContext } from '../workTeams/contract';
@@ -18,24 +18,17 @@ import { ReleasesTab } from './tabs/ReleasesTab';
 import { InsightsTab } from './tabs/InsightsTab';
 import { SettingsTab } from './tabs/SettingsTab';
 import { useProductMembership } from './useProductMembership';
+import { PRODUCT_SECTIONS, sectionBarClass, sectionTabClass } from '../workShell/sectionTabs';
+import { countOf } from '../serverWork/items/labels';
 
-const NAV_TABS = [
-  ['overview', 'Overview'],
-  ['catalog', 'Catalog'],
-  ['all-work', 'All Work'],
-  ['projects', 'Projects'],
-  ['discovery', 'Discovery'],
-  ['roadmap', 'Roadmap'],
-  ['releases', 'Releases'],
-  ['insights', 'Insights'],
-  ['settings', 'Settings'],
-] as const;
-type NavTab = (typeof NAV_TABS)[number][0];
+/** Teams, Docs and Calendar are pages of their own, so they never open as a tab here. */
+type NavTab = Exclude<(typeof PRODUCT_SECTIONS)[number]['key'], 'teams' | 'docs' | 'calendar'>;
 
 function normalizeTab(value?: string): NavTab {
   const lower = (value ?? '').trim().toLowerCase().replace(/[\s_]+/g, '-');
   if (!lower) return 'overview';
-  return NAV_TABS.find(([key, label]) => key === lower || label.toLowerCase().replace(/\s+/g, '-') === lower)?.[0] ?? 'overview';
+  const key = PRODUCT_SECTIONS.find((section) => section.key === lower)?.key;
+  return key && key !== 'teams' && key !== 'docs' && key !== 'calendar' ? key : 'overview';
 }
 
 export const ProductSurface: React.FC<ProductSurfaceProps> = (props) => {
@@ -146,14 +139,14 @@ const ProductSurfaceInner: React.FC<
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-y-auto bg-background text-foreground">
-      <div className="mx-auto w-full min-w-0 max-w-6xl px-3 pb-8 pt-4 sm:px-6">
-        <header className="min-w-0 border-b border-border pb-3">
-          <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-            <div className="flex min-w-0 items-start gap-2.5">
-              <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-border bg-card text-muted-foreground" aria-hidden="true">
+      <div className="w-full min-w-0 pb-8 pt-4">
+        <header className="min-w-0 border-b border-border px-4 md:px-6">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-border bg-card text-muted-foreground" aria-hidden="true">
                 <Box className="h-4.5 w-4.5" />
               </span>
-              <div className="min-w-0">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="break-words text-xl font-semibold tracking-[-0.02em] text-foreground">
                     {context.name}
@@ -161,61 +154,36 @@ const ProductSurfaceInner: React.FC<
                   {archived && <Badge tone="gray">Archived</Badge>}
                   {!context.canManage && <Badge tone="gray">View only</Badge>}
                 </div>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  Product workspace · {workspace.areas.length} area(s) · {workspace.features.length} feature(s)
+                <p className="text-xs text-muted-foreground">
+                  {countOf(workspace.areas.length, 'area')} · {countOf(workspace.features.length, 'feature')}
                 </p>
               </div>
             </div>
           </div>
 
-          <nav aria-label="Product sections" className="mt-3 flex min-w-0 flex-wrap items-center gap-1">
-            {NAV_TABS.map(([key, label]) => (
+          <nav aria-label="Product sections" className={sectionBarClass}>
+            {PRODUCT_SECTIONS.map(({ key, label }) => (
               <button
                 key={key}
                 type="button"
                 aria-current={activeTab === key && !featureView ? 'page' : undefined}
                 onClick={() => {
+                  if (key === 'calendar' || key === 'docs' || key === 'teams') {
+                    external(key);
+                    return;
+                  }
                   setFeatureView(null);
                   setActiveTab(key);
                 }}
-                className={
-                  activeTab === key && !featureView
-                    ? 'rounded-md bg-secondary px-2.5 py-1.5 text-[13px] font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40'
-                    : 'rounded-md px-2.5 py-1.5 text-[13px] text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40'
-                }
+                className={sectionTabClass(activeTab === key && !featureView)}
               >
                 {label}
               </button>
             ))}
-            <span className="mx-1 hidden h-4 w-px bg-border sm:inline-block" aria-hidden="true" />
-            <button
-              type="button"
-              onClick={() => external('calendar')}
-              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
-            >
-              <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
-              Calendar
-            </button>
-            <button
-              type="button"
-              onClick={() => external('docs')}
-              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
-            >
-              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-              Docs
-            </button>
-            <button
-              type="button"
-              onClick={() => external('teams')}
-              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
-            >
-              <Users className="h-3.5 w-3.5" aria-hidden="true" />
-              Teams
-            </button>
           </nav>
         </header>
 
-        <main className="min-w-0 pt-4">
+        <main className="min-w-0 px-4 pt-4 md:px-6">
           {archived ? (
             <div className="mb-4">
               <ReadOnlyNotice>

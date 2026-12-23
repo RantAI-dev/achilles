@@ -101,7 +101,7 @@ export const DashboardHub: React.FC<WorkHubProps> = (props) => {
 
   return (
     <div className="flex h-full flex-col overflow-y-auto bg-background">
-      <div className="mx-auto w-full max-w-5xl px-4 pb-24 pt-5 sm:px-6">
+      <div className="w-full px-4 pb-24 pt-5 md:px-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="flex items-center gap-2 text-lg font-semibold tracking-[-0.01em] text-foreground">

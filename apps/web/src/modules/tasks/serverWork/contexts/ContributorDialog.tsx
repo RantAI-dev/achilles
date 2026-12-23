@@ -153,8 +153,7 @@ export const ContributorDialog: React.FC<{
                 Remove {displayName} from {target.name}?
               </DialogTitle>
               <DialogDescription className="mt-1">
-                This removes the local Individual role only. Directory membership, access, ACL, assigned work and history
-                stay unchanged.
+                They no longer show as a contributor here. Their access, assigned work and history stay the same.
               </DialogDescription>
             </div>
             <DialogClose disabled={pending} />
@@ -233,8 +232,7 @@ export const ContributorDialog: React.FC<{
               />
             </Field>
             <p className="text-xs leading-relaxed text-fg-3">
-              A direct contributor does not need a team and can have a different role from any team role in the same
-              context. Adding them grants no team membership or access.
+              They take part without joining a team. This does not give them access.
             </p>
             {pending && <StatusNote busy>{editing ? 'Saving contributor…' : 'Adding contributor…'}</StatusNote>}
           </div>

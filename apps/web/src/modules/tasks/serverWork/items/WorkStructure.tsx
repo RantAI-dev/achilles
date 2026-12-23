@@ -224,7 +224,7 @@ export const WorkStructure: React.FC<WorkStructureProps> = ({
           </Button>
         )}
       </div>
-      <div className="mt-2 flex items-center gap-2 text-xs text-fg-3">
+      {total > 0 && <div className="mt-2 flex items-center gap-2 text-xs text-fg-3">
         <div
           className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted"
           role="progressbar"
@@ -241,7 +241,7 @@ export const WorkStructure: React.FC<WorkStructureProps> = ({
         <span className="shrink-0 tabular-nums">
           {done} of {total} done
         </span>
-      </div>
+      </div>}
       {detail.childIds.length > 0 ? (
         <ul className="mt-1.5 space-y-0.5">
           {detail.childIds.map((childId) => {

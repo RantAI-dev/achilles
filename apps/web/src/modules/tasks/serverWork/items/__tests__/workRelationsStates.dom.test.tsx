@@ -190,6 +190,10 @@ describe('relation editors states, drafts and scoped queries', () => {
     server.state.details.get(TASK_ID)!.productIds = [PRODUCT_1];
     const view = renderServerItems(server, { props: { itemId: TASK_ID } });
     const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
+    expect(relationSearches(server)).toHaveLength(0);
+    fireEvent.change(within(aside).getByLabelText('Search related work'), {
+      target: { value: 'Ship' },
+    });
     await waitFor(() => expect(relationSearches(server).length).toBeGreaterThan(0));
     const keys = view.queryClient.getQueryCache().getAll().map((query) => query.queryKey);
     expect(
@@ -203,9 +207,6 @@ describe('relation editors states, drafts and scoped queries', () => {
       ),
     ).toBe(true);
 
-    fireEvent.change(within(aside).getByLabelText('Search related work'), {
-      target: { value: 'Ship' },
-    });
     const add = await within(aside).findByRole('button', {
       name: 'Add WRK-3 Ship brief as related',
     });

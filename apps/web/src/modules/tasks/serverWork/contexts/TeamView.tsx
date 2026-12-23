@@ -126,7 +126,7 @@ export const TeamView: React.FC<React.PropsWithChildren<ServerContextsProps>> = 
             <UsersRound className="h-4 w-4" />
           </span>
         }
-        className="max-md:h-auto max-md:flex-wrap max-md:gap-y-2 max-md:py-2.5"
+        className="max-md:h-auto max-md:px-4 max-md:flex-wrap max-md:gap-y-2 max-md:py-2.5"
       >
         <Button type="button" variant="outline" size="sm" onClick={() => open({ kind: 'directory' })}>
           All teams
@@ -180,12 +180,12 @@ export const TeamView: React.FC<React.PropsWithChildren<ServerContextsProps>> = 
 
       {activeTab !== 'members' && activeTab !== 'contexts' ? children :
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 pb-16 md:px-6">
-        <div className="mx-auto w-full max-w-[880px]">
+        <div className="w-full">
           {activeTab === 'members' && (
             <section aria-labelledby="team-members-heading">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
                 <h2 id="team-members-heading" className="text-[15px] font-semibold text-foreground">
-                  Directory members <span className="ml-1 text-xs font-normal tabular-nums text-fg-3">{team.memberCount}</span>
+                  Members <span className="ml-1 text-xs font-normal tabular-nums text-fg-3">{team.memberCount}</span>
                 </h2>
                 {directoryTeam && team.canManageMembers && (
                   <Button type="button" size="sm" variant="outline" onClick={() => setManaging(true)}>
@@ -194,8 +194,7 @@ export const TeamView: React.FC<React.PropsWithChildren<ServerContextsProps>> = 
                 )}
               </div>
               <p className="mt-3 text-xs leading-relaxed text-fg-3">
-                Membership comes from People. Context roles live on each roster and never change People membership or
-                access on their own.
+                Members are managed in People. Roles in a project or product are set on its Teams tab.
               </p>
               {members.length === 0 ? (
                 <EmptyState className="mt-3">No directory members are visible for this team.</EmptyState>

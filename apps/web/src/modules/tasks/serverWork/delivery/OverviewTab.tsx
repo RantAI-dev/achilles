@@ -4,7 +4,7 @@ import { useFeatureTransport } from '../../../../api/RuntimeProvider';
 import { createWorkDeliveryClient } from '../../../../api/clients/work/delivery';
 import { createWorkItemsClient, type WorkItemSummary } from '../../../../api/clients/work/items';
 import { formatDate } from '../../deliveryWork/dates';
-import { todayIsoLocal } from '../items/labels';
+import { sentenceCase, todayIsoLocal } from '../items/labels';
 import type { ServerDeliveryProps } from '../contract';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
 import { collectWorkPages } from '../pages';
@@ -62,10 +62,10 @@ export function OverviewTab({ project, open }: Pick<ServerDeliveryProps, 'projec
     retry: false,
   }, cache);
 
-  if (controls.isPending) return <div className="p-4"><Loading>Loading project overview…</Loading></div>;
+  if (controls.isPending) return <div className="p-4 md:px-6"><Loading>Loading project overview…</Loading></div>;
   if (controls.isError) {
     return (
-      <div className="p-4">
+      <div className="p-4 md:px-6">
         <QueryError label="Couldn’t load project controls." error={controls.error} retry={() => controls.refetch()} />
       </div>
     );
@@ -79,15 +79,15 @@ export function OverviewTab({ project, open }: Pick<ServerDeliveryProps, 'projec
   const leadName = directory.nameOf(project.leadId);
 
   return (
-    <div className="grid min-w-0 gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+    <div className="grid min-w-0 gap-x-8 px-4 pb-6 md:px-6 lg:grid-cols-[minmax(0,1fr)_320px]">
       <div className="min-w-0">
         <Section
           title="Delivery health"
           aside={<Badge tone={healthTone(health)}>{healthLabel(health)}</Badge>}
         >
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-            <span className="min-w-0">
-              <span className="text-fg-3">Deliverables </span>
+            <span className="inline-flex min-w-0 items-center gap-2">
+              <span className="text-fg-3">Deliverables</span>
               <ProgressBar
                 done={data.deliverableDone}
                 total={data.deliverableTotal}
@@ -159,13 +159,13 @@ export function OverviewTab({ project, open }: Pick<ServerDeliveryProps, 'projec
               <Empty>No open work matches the reported attention reasons.</Empty>
             )}
             {attention.length > 0 && (
-              <ul className="space-y-2">
+              <ul className="divide-y divide-border border-y border-border">
                 {attention.map(item => (
                   <li key={item.id}>
                     <button
                       type="button"
                       onClick={() => open({ kind: 'item', id: item.id })}
-                      className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border px-3 py-2 text-left hover:bg-muted/50"
+                      className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2.5 text-left hover:bg-muted/50"
                     >
                       <span className="text-xs tabular-nums text-fg-3">{item.key}</span>
                       <span className="min-w-0 flex-1 break-words text-sm text-foreground">{item.title}</span>
@@ -182,15 +182,15 @@ export function OverviewTab({ project, open }: Pick<ServerDeliveryProps, 'projec
         {data.pendingHandoverId && (
           <Section title="Handover">
             <p className="text-sm text-fg-2">A handover package is waiting for the designated recipient.</p>
-            <button type="button" className="text-sm underline" onClick={() => open({ kind: 'project', id: project.id, tab: 'handover' })}>
+            <button type="button" className="text-sm text-link hover:underline" onClick={() => open({ kind: 'project', id: project.id, tab: 'handover' })}>
               Open handover
             </button>
           </Section>
         )}
       </div>
 
-      <aside className="min-w-0 space-y-3 lg:border-l lg:border-border lg:pl-4">
-        <h2 className="text-sm font-semibold text-foreground">Project details</h2>
+      <aside className="min-w-0 space-y-3 py-4 lg:pl-0">
+        <h2 className="flex min-h-8 items-center text-sm font-semibold text-foreground">Project details</h2>
         <dl className="space-y-2 text-[13px]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <dt className="text-fg-3">Lead</dt>
@@ -212,20 +212,20 @@ export function OverviewTab({ project, open }: Pick<ServerDeliveryProps, 'projec
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <dt className="text-fg-3">Project state</dt>
-            <dd className="capitalize text-foreground">{data.state}</dd>
+            <dd className="text-foreground">{sentenceCase(data.state)}</dd>
           </div>
         </dl>
         <p className="break-words text-sm leading-relaxed text-fg-2">
           {project.description || 'No project brief yet.'}
         </p>
         <div className="flex flex-wrap gap-2 pt-1">
-          <button type="button" className="text-xs underline" onClick={() => open({ kind: 'project', id: project.id, tab: 'controls' })}>
+          <button type="button" className="text-xs text-link hover:underline" onClick={() => open({ kind: 'project', id: project.id, tab: 'controls' })}>
             Open controls
           </button>
-          <button type="button" className="text-xs underline" onClick={() => open({ kind: 'project', id: project.id, tab: 'sprints' })}>
+          <button type="button" className="text-xs text-link hover:underline" onClick={() => open({ kind: 'project', id: project.id, tab: 'sprints' })}>
             Open sprints
           </button>
-          <button type="button" className="text-xs underline" onClick={() => open({ kind: 'project', id: project.id, tab: 'handover' })}>
+          <button type="button" className="text-xs text-link hover:underline" onClick={() => open({ kind: 'project', id: project.id, tab: 'handover' })}>
             Open handover
           </button>
         </div>

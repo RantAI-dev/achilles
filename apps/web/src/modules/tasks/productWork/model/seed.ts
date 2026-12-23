@@ -12,6 +12,7 @@ import type {
 } from './types';
 import { productIdOf } from './types';
 import { normalizeText } from './util';
+import { countOf } from '../../serverWork/items/labels';
 
 interface SeedFeatureSpec {
   suffix: string;
@@ -90,7 +91,7 @@ function seedOpportunity(
         id: `seed-evidence-${prefixOf(key)}`,
         sourceKind: 'source',
         sourceId: `${project.key}-${prefixOf(key)}`,
-        quote: `${sourceLabel} lists ${items.length} visible work item(s) for ${project.name}.`,
+        quote: `${sourceLabel} lists ${countOf(items.length, 'visible work item')} for ${project.name}.`,
         sender: sourceLabel,
         recordedAt: today,
       },

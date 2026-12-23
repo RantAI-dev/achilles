@@ -1,5 +1,5 @@
 import React, { useId } from 'react';
-import { CircleCheck, Info } from 'lucide-react';
+import { Info } from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
 import { Checkbox } from '../../../../components/ui/checkbox';
 import { Select } from '../../../../components/ui/select';
@@ -76,11 +76,11 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
 };
 
 export const TASK_STATUS_TONE: Record<TaskStatus, Tone> = {
-  triage: 'orange',
+  triage: 'red',
   backlog: 'gray',
   todo: 'gray',
   in_progress: 'blue',
-  in_review: 'purple',
+  in_review: 'orange',
   done: 'green',
   declined: 'red',
 };
@@ -116,7 +116,6 @@ export const EmptyState: React.FC<{
   action?: React.ReactNode;
 }> = ({ title, description, action }) => (
   <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border px-4 py-10 text-center">
-    <CircleCheck className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
     <p className="text-[13px] font-medium text-foreground">{title}</p>
     {description && <p className="max-w-md text-xs text-muted-foreground">{description}</p>}
     {action && <div className="mt-1 flex flex-wrap justify-center gap-2">{action}</div>}
@@ -221,15 +220,17 @@ export const SelectField: React.FC<{
       <label htmlFor={id} className="block text-xs font-medium text-fg-2">
         {label}
       </label>
-      <Select
-        id={id}
-        aria-label={label}
-        value={value}
-        onValueChange={onChange}
-        options={options}
-        disabled={disabled}
-        className="w-full"
-      />
+      <div className="flex">
+        <Select
+          id={id}
+          aria-label={label}
+          value={value}
+          onValueChange={onChange}
+          options={options}
+          disabled={disabled}
+          className="w-full"
+        />
+      </div>
       {hint && <p className="text-[11px] text-muted-foreground">{hint}</p>}
     </div>
   );

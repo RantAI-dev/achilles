@@ -79,7 +79,7 @@ export function ProjectsTab({ product, open }: { product: WorkProduct; open: Ser
   const entries = linked.entries.slice().sort((a, b) => a.project.name.localeCompare(b.project.name) || a.project.id.localeCompare(b.project.id));
 
   return (
-    <div className="min-w-0 space-y-4 p-4">
+    <div className="min-w-0 space-y-4 p-4 md:px-6">
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-2">
         <h2 className="text-base font-semibold tracking-[-0.01em] text-foreground">
           Linked projects{' '}
@@ -99,8 +99,7 @@ export function ProjectsTab({ product, open }: { product: WorkProduct; open: Ser
         </Button>
       </div>
       <p className="text-xs text-fg-3">
-        Only explicit project links are listed. New links include all current and future work in the project;
-        direct item and feature links stay independent.
+        Linking a project brings in all of its current and future work. Use Scope to include only part of it.
       </p>
       {product.isArchived ? (
         <ReadOnlyNotice>Archived. Linked projects stay visible as read-only history.</ReadOnlyNotice>

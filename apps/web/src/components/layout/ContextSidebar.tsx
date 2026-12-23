@@ -33,6 +33,7 @@ import { isRefused } from '../../api/errors';
 import { useWorkspaceAsset } from '../../api/queries/useWorkspaceAssets';
 import { useRecentWorkspaceAssets } from '../../api/queries/useRecentWorkspaceAssets';
 import { TasksSidebarSection } from '../../modules/tasks/TasksSidebarSection';
+import { useHasModuleMenu } from './moduleMenus';
 import { useShellModules } from './useShellModules';
 import { AgentAvatar } from '../ui/AgentAvatar';
 import { Button } from '../ui/button';
@@ -95,7 +96,8 @@ export const ContextSidebar: React.FC<{
   } = useAchilles();
   const { canAccess } = useAccess();
   const shellModules = useShellModules();
-  const open = (sidebarOpen || sheet) && liveModule !== 'home' && shellModules.includes(liveModule);
+  const hasModuleMenu = useHasModuleMenu();
+  const open = (sidebarOpen || sheet) && hasModuleMenu(liveModule) && shellModules.includes(liveModule);
   // While the frame slides shut, keep showing the section it was showing instead of going blank.
   const shownRef = useRef(liveModule);
   const everOpen = useRef(false);

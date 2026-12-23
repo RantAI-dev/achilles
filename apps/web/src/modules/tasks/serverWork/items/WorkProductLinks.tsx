@@ -163,7 +163,7 @@ export const WorkProductLinks: React.FC<WorkProductLinksProps> = ({
       )}
       <form onSubmit={submit} noValidate className="mt-2 space-y-2">
         <fieldset className="space-y-1">
-          <legend className="text-xs font-medium text-muted-foreground">Direct products</legend>
+          <legend className="text-xs font-medium text-muted-foreground">Products</legend>
           {activeProducts.length === 0 && missing.length === 0 ? (
             <p className="text-xs text-fg-3">No products available in this view.</p>
           ) : (

@@ -11,13 +11,14 @@ import {
   useProductWorkQuery,
   useProjectsQuery,
 } from '../data';
+import { statusLabel } from '../../items/labels';
 import { useDirectoryIdentity } from '../../contexts/identity';
 import {
   Badge,
   CheckboxRow,
   Field,
   InlineAlert,
-  PRIORITY_TONE,
+  CATEGORY_TONE,
   dialogContentClass,
   formatOn,
   inputClass,
@@ -156,7 +157,7 @@ export function ReleaseFormDialog({
     <Dialog open onOpenChange={(next) => !next && !pending && onClose()}>
       <DialogContent
         title={editing ? 'Edit release' : 'Plan release'}
-        description="Draft a version with its owner, planned date and explicit work scope. Review readiness before confirming."
+        description="Choose who leads it, when it ships and the work it includes."
         className={dialogContentClass}
       >
         <form aria-label={editing ? 'Edit release' : 'Plan release'} onSubmit={submit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -214,8 +215,8 @@ export function ReleaseFormDialog({
                       >
                         <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                           <span className="truncate font-medium"><span className="mr-1.5 text-xs tabular-nums text-fg-3">{item.key}</span>{item.title}</span>
-                          <Badge tone={item.category === 'done' ? 'green' : PRIORITY_TONE[item.priority] ?? 'gray'}>
-                            {item.category}
+                          <Badge tone={CATEGORY_TONE[item.category] ?? 'gray'}>
+                            {statusLabel(item.typeKey, item.category)}
                           </Badge>
                         </span>
                         <span className="block text-[11px] text-fg-3">
@@ -229,7 +230,7 @@ export function ReleaseFormDialog({
                 </div>
               )}
               <p className="px-2 text-[11px] text-fg-3">
-                Epics are excluded. Every included item must pass server readiness before a release can be confirmed.
+                Epics cannot be included. All included work must be done before you can confirm the release.
               </p>
             </fieldset>
           </div>

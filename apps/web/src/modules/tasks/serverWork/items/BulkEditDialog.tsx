@@ -125,7 +125,7 @@ export const BulkEditDialog: React.FC<BulkEditDialogProps> = ({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         title="Bulk edit"
-        description="Select explicit work items in this filtered view and apply one atomic change set."
+        description="Change several work items at once. Either all of them change, or none do."
         className="max-w-xl overflow-hidden p-0"
       >
         <form onSubmit={submit} className="flex max-h-[80vh] flex-col">

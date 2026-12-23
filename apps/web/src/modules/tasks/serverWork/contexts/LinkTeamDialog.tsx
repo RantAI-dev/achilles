@@ -298,7 +298,7 @@ export const LinkTeamDialog: React.FC<{
         description={
           editing
             ? `${selectedTeamName} · ${target.name}`
-            : 'Link an existing People team and give its participants roles in this context. Linking never changes People membership or access.'
+            : 'Bring in an existing team and choose who takes part. This does not change who is on the team or who has access.'
         }
         className={dialogContentClass}
       >
@@ -383,11 +383,10 @@ export const LinkTeamDialog: React.FC<{
             <fieldset className="space-y-2">
               <legend className="text-sm font-semibold text-foreground">Roles in {target.name}</legend>
               <p className="text-xs leading-relaxed text-fg-3">
-                Enter a role of 1 to 60 characters to include a member. Leave it blank to exclude them. The point of
-                contact must have a role. These are local labels only and grant no access.
+                Give a role to each member who takes part and leave the others blank. The point of contact needs a role.
               </p>
               {members.length === 0 ? (
-                <p className="text-xs text-fg-3">Choose a team with active directory members.</p>
+                <p className="text-xs text-fg-3">Choose a team to see its members.</p>
               ) : (
                 <div className="space-y-2">
                   {members.map((member) => (
@@ -429,7 +428,7 @@ export const LinkTeamDialog: React.FC<{
                 Remove team from context
               </Button>
             ) : (
-              <span className="text-[11px] text-fg-3">Directory membership and access stay in People.</span>
+              <span />
             )}
             <div className="flex items-center gap-2">
               <Button type="button" variant="ghost" size="sm" disabled={pending} onClick={() => onOpenChange(false)}>

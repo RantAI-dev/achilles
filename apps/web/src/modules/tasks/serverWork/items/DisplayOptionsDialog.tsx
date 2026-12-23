@@ -46,7 +46,7 @@ export const DisplayOptionsDialog: React.FC<DisplayOptionsDialogProps> = ({
   <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent
       title="Display options"
-      description="Group, sort and choose optional list columns."
+      description="Choose how the list is grouped, sorted and laid out."
       className="max-w-lg p-0 overflow-hidden"
     >
       <div className="max-h-[72vh] space-y-4 overflow-y-auto p-5">
@@ -81,10 +81,7 @@ export const DisplayOptionsDialog: React.FC<DisplayOptionsDialogProps> = ({
           </label>
         </div>
         <fieldset className="space-y-2">
-          <legend className="text-xs font-medium text-muted-foreground">Columns</legend>
-          <p className="text-xs text-fg-3">
-            Key, title, type, parent, project, team, status, readiness, assignee and due always show.
-          </p>
+          <legend className="text-xs font-medium text-muted-foreground">Extra columns</legend>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {COLUMNS.map((column) => (
               <label
@@ -106,7 +103,7 @@ export const DisplayOptionsDialog: React.FC<DisplayOptionsDialogProps> = ({
       </div>
       <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-5 py-3">
         <Button type="button" onClick={() => onOpenChange(false)} className="max-md:h-11">
-          Apply display
+          Done
         </Button>
       </div>
     </DialogContent>

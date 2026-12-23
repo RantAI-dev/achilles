@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, ChevronRight, Lock, Plus } from 'lucide-react';
+import { AlertTriangle, Lock, Plus } from 'lucide-react';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { StatusBadge } from '../../taskVisuals';
+import { cn } from '../../../../lib/cn';
 import type { TaskItem, TaskStatus } from '../../../../types/achilles';
 import { formatDate } from '../dates';
 import { applyApprovalAction, approvalStatusText, type ApprovalAction } from '../approvals';
@@ -370,7 +371,7 @@ export const ProjectWorkTab: React.FC<ProjectTabProps> = (tab) => {
         ) : shownItems.length === 0 ? (
           <EmptyState>No work matches these filters.</EmptyState>
         ) : (
-          <div className="divide-y divide-border border-y border-border" role="list" aria-label="Project work">
+          <div className="@container divide-y divide-border border-y border-border" role="list" aria-label="Project work">
             {shownItems.map((item) => {
               const isApproval = isApprovalTask(item, delivery);
               const approval = isApproval ? getApproval(item, delivery) : null;
@@ -390,19 +391,22 @@ export const ProjectWorkTab: React.FC<ProjectTabProps> = (tab) => {
                 : [];
               return (
                 <div key={item.id} role="listitem" className="space-y-1.5 py-2.5">
-                  <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-                    <div className="flex min-w-[200px] flex-1 items-start gap-2">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 @[900px]:grid @[900px]:grid-cols-[minmax(0,1fr)_112px_136px_112px_104px_200px]">
+                    <div className="w-full min-w-0">
                       <button
                         type="button"
                         onClick={() => props.open({ kind: 'item', id: item.id })}
-                        className="min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                        className="group/title block max-w-full cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                       >
-                        <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                          <span className="text-xs tabular-nums text-fg-3">{item.key ?? '—'}</span>
-                          <span className={done ? 'truncate text-sm text-fg-3 line-through' : 'truncate text-sm font-medium text-foreground'}>
+                        <span className="flex min-w-0 items-baseline gap-2">
+                          <span className="shrink-0 text-xs tabular-nums text-fg-3">{item.key ?? '—'}</span>
+                          <span className={cn(
+                              'min-w-0 text-sm group-hover/title:underline @[900px]:truncate',
+                              done ? 'text-fg-3 line-through' : 'font-medium text-foreground'
+                            )}
+                            title={item.title}>
                             {item.title}
                           </span>
-                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden="true" />
                         </span>
                         {isEpic && childItems.length > 0 && (
                           <span className="mt-1 block max-w-[220px]">
@@ -415,10 +419,10 @@ export const ProjectWorkTab: React.FC<ProjectTabProps> = (tab) => {
                         )}
                       </button>
                     </div>
-                    <span className="w-28 shrink-0 truncate text-xs text-fg-2" title={team}>
+                    <span className="max-w-40 truncate text-xs text-fg-2" title={team}>
                       {team}
                     </span>
-                    <span className="w-32 shrink-0">
+                    <span className="min-w-0">
                       {isApproval && approval ? (
                         <Badge tone={approval.status === 'approved' ? 'green' : approval.status === 'rejected' ? 'red' : 'orange'}>
                           {approvalStatusText(approval.status)}
@@ -429,13 +433,13 @@ export const ProjectWorkTab: React.FC<ProjectTabProps> = (tab) => {
                         <StatusBadge status={item.status} />
                       )}
                     </span>
-                    <span className="w-24 shrink-0 truncate text-xs text-fg-2" title={assignee?.name}>
+                    <span className="max-w-40 truncate text-xs text-fg-2" title={assignee?.name}>
                       {assignee?.name ?? 'Unassigned'}
                     </span>
-                    <span className="w-24 shrink-0 text-xs tabular-nums text-fg-2">
+                    <span className="whitespace-nowrap text-xs tabular-nums text-fg-2">
                       {publish ? `Publish ${formatDate(publish)}` : formatDate(item.dueDate)}
                     </span>
-                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 @max-[900px]:w-full @[900px]:justify-end">
                       {canEdit && !isEpic && !isApproval && !isPublish && step && (
                         <PrimaryButton
                           disabled={!readiness.ready}
@@ -530,7 +534,7 @@ export const ProjectWorkTab: React.FC<ProjectTabProps> = (tab) => {
           </div>
         )}
         <p className="text-xs text-fg-3">
-          Status changes are blocked while prerequisites or subtasks are open. Completion uses the shared workflow guards.
+          Work cannot move forward while its prerequisites or subtasks are open.
         </p>
       </SurfaceSection>
 

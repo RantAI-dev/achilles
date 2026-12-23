@@ -15,8 +15,8 @@ import {
   useProductWorkQuery,
   useReleasesQuery,
 } from '../data';
+import { countOf } from '../../items/labels';
 import {
-  Badge,
   EmptyState,
   ErrorState,
   Field,
@@ -60,7 +60,7 @@ export function OverviewTab({ product, open }: { product: WorkProduct; open: Ser
   );
 
   return (
-    <div className="min-w-0 space-y-4 p-4">
+    <div className="min-w-0 space-y-4 p-4 md:px-6">
       {product.isArchived && (
         <ReadOnlyNotice>Archived. This product and its strategy history are read-only.</ReadOnlyNotice>
       )}
@@ -86,7 +86,6 @@ export function OverviewTab({ product, open }: { product: WorkProduct; open: Ser
               </p>
             </div>
             <dl className="divide-y divide-border/80">
-              <KeyValue label="Product owner">{owner?.name ?? 'Owner unavailable'}</KeyValue>
               <KeyValue label="Areas">
                 {areas.isSuccess ? areas.data.length : areas.isError ? '—' : 'Loading…'}
               </KeyValue>
@@ -212,13 +211,13 @@ export function OverviewTab({ product, open }: { product: WorkProduct; open: Ser
           ) : planned.length === 0 ? (
             <p className="text-[13px] text-fg-3">No planned releases.</p>
           ) : (
-            <ul className="space-y-2">
+            <ul className="space-y-1">
               {planned.map((release) => (
                 <li key={release.id}>
                   <button
                     type="button"
                     onClick={() => open({ kind: 'product', id: product.id, tab: 'releases' })}
-                    className="flex w-full min-w-0 items-start gap-2 rounded-md border border-border px-2.5 py-2 text-left hover:bg-hover/60"
+                    className="flex w-full min-w-0 items-start gap-2 rounded-md px-2 py-2 text-left hover:bg-hover/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   >
                     <Rocket className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden="true" />
                     <span className="min-w-0 flex-1">
@@ -226,10 +225,9 @@ export function OverviewTab({ product, open }: { product: WorkProduct; open: Ser
                         {release.name}
                       </span>
                       <span className="block text-[11px] text-fg-3">
-                        {formatOn(release.plannedOn)} · {release.itemIds.length} work items
+                        {formatOn(release.plannedOn)} · {countOf(release.itemIds.length, 'work item')}
                       </span>
                     </span>
-                    <Badge tone="purple">Planned</Badge>
                   </button>
                 </li>
               ))}

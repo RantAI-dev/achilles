@@ -119,7 +119,7 @@ describe('ProductSurface', () => {
     expect(screen.getByText('Task management specification')).toBeTruthy();
     expect(screen.getByText('Keep type when changing parent')).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Work' }));
-    expect(screen.getByText(/linked item\(s\)/)).toBeTruthy();
+    expect(screen.getByText(/linked items?$/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Projects' }));
     expect(screen.getByText(/Q4 Launch/)).toBeTruthy();

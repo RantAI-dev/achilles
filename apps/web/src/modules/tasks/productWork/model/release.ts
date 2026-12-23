@@ -12,6 +12,7 @@ import type {
 } from './types';
 import { descendantFeatureIds, featureById } from './catalog';
 import { newId, deepFreeze, normalizeText, unique } from './util';
+import { countOf } from '../../serverWork/items/labels';
 
 export interface ReleaseVisibility {
   items: TaskItem[];
@@ -151,7 +152,7 @@ export function releaseBlockers(
       blockers.push({
         itemId,
         title: item.title,
-        reason: `${openSubtasks.length} open subtask(s) remain.`,
+        reason: `${countOf(openSubtasks.length, 'open subtask')} left.`,
         visible: true,
       });
     }
@@ -162,7 +163,7 @@ export function releaseBlockers(
       blockers.push({
         itemId,
         title: item.title,
-        reason: `${openChildren.length} child work item(s) are open.`,
+        reason: `${countOf(openChildren.length, 'child item')} still open.`,
         visible: true,
       });
     }
@@ -460,7 +461,7 @@ export function confirmRelease(
     id: newId('hist'),
     at: input.now,
     actorId: input.actorId,
-    text: `Confirmed ${release.name} · ${snapshot.itemIds.length} item(s)`,
+    text: `Confirmed ${release.name} · ${countOf(snapshot.itemIds.length, 'item')}`,
   };
   const nextRelease: Release = {
     ...release,

@@ -6,7 +6,7 @@ import { formatTaskDueDate, isTaskOverdue } from '../../../lib/taskDates';
 import type { TaskItem, TaskProject, TaskStatus, UserProfile } from '../../../types/achilles';
 import { PersonChip, WorkStatusBadge, WorkTypeIcon } from './Visuals';
 import type { CustomWorkType } from './types';
-import { directMoveBlocked, flowFor, flowKey, kindOf, statusForStage } from './workflow';
+import { directMoveBlocked, flowFor, flowKey, kindOf, stageLabel, statusForStage } from './workflow';
 import { isBlocked, isTaskArchived } from './workRules';
 
 const DRAG_TYPE = 'application/x-achilles-work';
@@ -143,7 +143,7 @@ export const AllWorkBoard: React.FC<AllWorkBoardProps> = ({
                       </button>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      {common ? null : <WorkStatusBadge item={task} customTypes={customTypes} />}
+                      {stageLabel(task, customTypes) === label ? null : <WorkStatusBadge item={task} customTypes={customTypes} />}
                       {blocked && (
                         <span className="cal-tone-red inline-flex items-center gap-1 text-xs font-medium text-[var(--ce-text)]">
                           <AlertCircle className="h-3 w-3" />

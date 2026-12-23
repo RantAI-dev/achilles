@@ -293,7 +293,7 @@ describe('Approvals sidebar archive Base from the server', () => {
     expect(screen.queryAllByRole('button', { name: 'Open Archive in Base →' })).toHaveLength(0);
   });
 
-  it('without the workspace door the sidebar shows restricted, not loading', async () => {
+  it('server Requests has no sidebar, so a closed workspace door leaves nothing loading', async () => {
     const setup = readerSetup();
     renderOnDemo(
       setup,
@@ -309,7 +309,8 @@ describe('Approvals sidebar archive Base from the server', () => {
       }
     );
     await userEvent.click(screen.getByRole('button', { name: 'Go approvals' }));
-    expect(await screen.findByText('Archive access is restricted.')).toBeTruthy();
+    await tick(20);
+    expect(screen.queryAllByText('Base Archive')).toHaveLength(0);
     expect(screen.queryAllByText('Loading archive…')).toHaveLength(0);
   });
 });

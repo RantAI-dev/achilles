@@ -392,7 +392,7 @@ describe('ServerDelivery controls', () => {
       calls.some(call => call.key === `DELETE /v1/projects/p/finance-access/${RECIPIENT}`),
     ).toBe(true));
     expect(await screen.findByText('Finance access revoked.')).toBeTruthy();
-    expect(await screen.findByText('No one has explicit Finance access yet.')).toBeTruthy();
+    expect(await screen.findByText('No one has Finance access yet.')).toBeTruthy();
   });
 
   it('does not fall back to project members when live People is unavailable', async () => {
@@ -405,7 +405,7 @@ describe('ServerDelivery controls', () => {
     mountDelivery(makeProject({ budgetAccess: null }), 'controls', runtime, ['tasks']);
 
     expect(await screen.findByRole('heading', { name: 'Finance access' })).toBeTruthy();
-    expect(await screen.findByText(/live People directory is unavailable/)).toBeTruthy();
+    expect(await screen.findByText(/People directory is unavailable/)).toBeTruthy();
     expectAbsent(screen.queryByRole('option'));
     expectAbsent(screen.queryByText('Sam Lee'));
     expect(calls.some(call => call.key.includes('/v1/contacts'))).toBe(false);

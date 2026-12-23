@@ -12,12 +12,12 @@ import {
   useProductWorkQuery,
   useProjectsQuery,
 } from '../data';
+import { countOf } from '../../items/labels';
 import type { ServerNavigation } from '../../contract';
 import { canManageProductCandidate, findUser, useDirectoryIdentity } from '../../contexts/identity';
 import {
   Badge,
   CheckboxRow,
-  EmptyState,
   ErrorState,
   Field,
   InlineAlert,
@@ -218,7 +218,7 @@ export function OpportunityDetailDialog({
     <Dialog open onOpenChange={(next) => !next && !pending && onClose()}>
       <DialogContent
         title="Feedback"
-        description={`${product.name} · priority ${PRIORITY_LABEL[current.priority] ?? current.priority} · ${current.evidenceCount} signal(s)`}
+        description={`${product.name} · ${countOf(current.evidenceCount, 'signal')}`}
         className={dialogContentClass}
       >
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -247,15 +247,15 @@ export function OpportunityDetailDialog({
 
             <dl className="rounded-lg border border-border px-3 py-1">
               <KeyValue label="Owner">{findUser(users, current.ownerId)?.name ?? 'Unassigned'}</KeyValue>
-              <KeyValue label="Rank">{current.rank}</KeyValue>
+              {current.rank > 0 && <KeyValue label="Rank">{current.rank}</KeyValue>}
               <KeyValue label="Features">
                 {current.featureIds.length === 0
-                  ? '—'
+                  ? 'None'
                   : current.featureIds.map((id) => featureName.get(id) ?? 'Linked feature').join(', ')}
               </KeyValue>
               <KeyValue label="Projects">
                 {current.projectIds.length === 0 ? (
-                  '—'
+                  'None'
                 ) : (
                   <span className="flex flex-wrap justify-end gap-1">
                     {current.projectIds.map((id) => (
@@ -273,7 +273,7 @@ export function OpportunityDetailDialog({
               </KeyValue>
               <KeyValue label="Required work">
                 {current.requiredItemIds.length === 0 ? (
-                  '—'
+                  'None'
                 ) : (
                   <span className="flex flex-wrap justify-end gap-1">
                     {current.requiredItemIds.map((id) => {
@@ -299,12 +299,12 @@ export function OpportunityDetailDialog({
                     onClick={() => open({ kind: 'product', id: product.id, tab: 'releases' })}
                     className="text-link hover:underline"
                   >
-                    {current.contributingReleaseIds.length} delivered release(s)
+                    {countOf(current.contributingReleaseIds.length, 'release')}
                   </button>
                 </KeyValue>
               )}
               {current.contributingReleaseIds.length > 0 && !current.resolvedReleaseId && (
-                <KeyValue label="Partial deliveries">{current.contributingReleaseIds.length} release(s)</KeyValue>
+                <KeyValue label="Partial deliveries">{countOf(current.contributingReleaseIds.length, 'release')}</KeyValue>
               )}
             </dl>
 
@@ -349,7 +349,7 @@ export function OpportunityDetailDialog({
                 <ErrorState error={evidenceQuery.error} fallback="Evidence could not be loaded." onRetry={() => void evidenceQuery.refetch()} />
               )}
               {evidenceQuery.isSuccess && evidence.length === 0 && (
-                <EmptyState className="py-4">No evidence captured yet.</EmptyState>
+                <p className="text-sm text-fg-2">No evidence captured yet.</p>
               )}
               {evidenceQuery.isSuccess && evidence.length > 0 && (
                 <ul className="space-y-2">

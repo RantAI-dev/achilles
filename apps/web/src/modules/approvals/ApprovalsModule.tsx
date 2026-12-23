@@ -188,7 +188,7 @@ const LocalRequests: React.FC = () => {
               Requests
             </h1>
             <p className="mt-0.5 max-w-xl text-[13px] leading-snug text-fg-3">
-              Intake and approvals across all projects. Demo includes the reviewer’s view.
+              Work requests and approvals from every project.
             </p>
           </div>
         </div>

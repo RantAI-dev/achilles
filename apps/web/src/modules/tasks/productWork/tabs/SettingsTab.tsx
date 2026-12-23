@@ -14,6 +14,7 @@ import {
   formatDate,
 } from '../ui/shared';
 import type { TabBase } from '../ui/types';
+import { countOf } from '../../serverWork/items/labels';
 
 export const SettingsTab: React.FC<TabBase & { onNavigateTab: (tab: string) => void }> = ({
   productKey,
@@ -69,9 +70,6 @@ export const SettingsTab: React.FC<TabBase & { onNavigateTab: (tab: string) => v
           <KeyValue label="Review date">{formatDate(meta.reviewDate)}</KeyValue>
           <KeyValue label="State">{archived ? 'Archived' : 'Active'}</KeyValue>
         </dl>
-        <p className="mt-3 text-[11px] text-muted-foreground">
-          Product identity and archive follow the shared workspace context. Editing keeps links and history intact.
-        </p>
       </Card>
 
       <Card
@@ -94,14 +92,14 @@ export const SettingsTab: React.FC<TabBase & { onNavigateTab: (tab: string) => v
         {areaRows.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">No areas yet.</p>
         ) : (
-          <ul className="divide-y divide-border rounded-md border border-border">
+          <ul className="divide-y divide-border border-y border-border">
             {areaRows.map(({ area, count }) => (
-              <li key={area.id} className="flex min-w-0 items-center justify-between gap-2 px-3 py-2">
+              <li key={area.id} className="flex min-w-0 items-center justify-between gap-2 py-1.5">
                 <span className="flex min-w-0 items-center gap-2 text-[13px] text-foreground">
                   <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span className="truncate">{area.name}</span>
                   <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                    {count} feature(s)
+                    {countOf(count, 'feature')}
                   </span>
                 </span>
                 <Button
@@ -120,16 +118,14 @@ export const SettingsTab: React.FC<TabBase & { onNavigateTab: (tab: string) => v
             ))}
           </ul>
         )}
-        <p className="mt-3 text-[11px] text-muted-foreground">
-          General starts as the default area for a new product. Moving an area keeps its subfeatures and validates sibling names.
-        </p>
+        <p className="mt-3 text-[11px] text-muted-foreground">Areas group the features in the catalog.</p>
       </Card>
 
       <Card title="Projects">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <p className="flex items-center gap-2 text-[13px] text-foreground">
             <FolderKanban className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-            {linkedProjects.length} linked project(s)
+            {countOf(linkedProjects.length, 'linked project')}
           </p>
           <Button type="button" size="sm" variant="outline" onClick={() => onNavigateTab('projects')}>
             Manage projects
@@ -141,7 +137,7 @@ export const SettingsTab: React.FC<TabBase & { onNavigateTab: (tab: string) => v
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <p className="flex items-center gap-2 text-[13px] text-foreground">
             <Users className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-            {linkedTeams.length} linked team(s)
+            {countOf(linkedTeams.length, 'linked team')}
           </p>
           <Button
             type="button"
@@ -153,7 +149,7 @@ export const SettingsTab: React.FC<TabBase & { onNavigateTab: (tab: string) => v
           </Button>
         </div>
         <p className="mt-2 text-[11px] text-muted-foreground">
-          Team participation is managed in the shared Teams workspace. Linking a team does not change project access.
+          Linking a team does not change who can open the projects.
         </p>
       </Card>
 

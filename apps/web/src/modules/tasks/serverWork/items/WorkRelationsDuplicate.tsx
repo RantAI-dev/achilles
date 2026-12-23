@@ -77,7 +77,8 @@ export const WorkRelationsDuplicate: React.FC<WorkRelationsDuplicateProps> = ({
     baselineRef.current = detail.duplicateOfId ?? '';
   }, [detail.id, detail.version, detail.duplicateOfId, actorKey]);
 
-  const search = useRelationItemSearch(query, canManage);
+  const searching = query.trim() !== '';
+  const search = useRelationItemSearch(query, canManage && searching);
   const results = useMemo(
     () => flattenPages<WorkItemSummary>(search.data?.pages ?? []),
     [search.data],
@@ -252,7 +253,7 @@ export const WorkRelationsDuplicate: React.FC<WorkRelationsDuplicateProps> = ({
             />
           </label>
 
-          {searchDenied ? (
+          {!searching ? null : searchDenied ? (
             <p
               role="alert"
               className="cal-tone-orange rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]"
@@ -282,7 +283,7 @@ export const WorkRelationsDuplicate: React.FC<WorkRelationsDuplicateProps> = ({
               Searching work…
             </p>
           ) : candidates.length === 0 ? (
-            <p className="text-xs text-fg-3">No matching duplicate candidates.</p>
+            <p className="text-xs text-fg-3">No matching work.</p>
           ) : (
             <ul aria-label="Duplicate candidates" className="space-y-1">
               {candidates.map((item) => (
@@ -307,7 +308,7 @@ export const WorkRelationsDuplicate: React.FC<WorkRelationsDuplicateProps> = ({
             </ul>
           )}
 
-          {search.hasNextPage && (
+          {searching && search.hasNextPage && (
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
@@ -333,7 +334,7 @@ export const WorkRelationsDuplicate: React.FC<WorkRelationsDuplicateProps> = ({
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="min-w-0 flex-1 break-words text-xs text-fg-2">
-              {draft ? `Selected duplicate: ${draftLabel}` : dirty ? 'Duplicate link will be cleared.' : 'No duplicate change.'}
+              {draft ? `Selected duplicate: ${draftLabel}` : dirty ? 'Duplicate link will be cleared.' : ''}
             </span>
             {draft && (
               <button

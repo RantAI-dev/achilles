@@ -111,13 +111,10 @@ export const ExplorerControls: React.FC<ExplorerControlsProps> = ({
           })}
         </div>
 
-        <span className="mx-0.5 hidden h-5 w-px bg-border sm:inline-block" aria-hidden="true" />
-
         <Button
           type="button"
           variant="outline"
           size="sm"
-          aria-label="Add filter"
           title="Build filter rules and sort results"
           onClick={(event) => openBuilder('basic', event.currentTarget)}
           className="max-md:h-11"

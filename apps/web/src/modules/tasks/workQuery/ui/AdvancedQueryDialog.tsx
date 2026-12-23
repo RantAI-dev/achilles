@@ -361,7 +361,7 @@ export const AdvancedQueryDialog: React.FC<AdvancedQueryDialogProps> = ({
             </>
           ) : (
             <div className="space-y-3">
-              <label className="block space-y-1.5 text-xs font-medium text-muted-foreground">
+              <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
                 <span>Query text</span>
                 <textarea
                   aria-label="Query text"

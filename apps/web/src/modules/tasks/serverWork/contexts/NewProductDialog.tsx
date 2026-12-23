@@ -113,7 +113,7 @@ export const NewProductDialog: React.FC<{
     <Dialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
       <DialogContent
         title="New product"
-        description="Create a standalone product. Projects link to it explicitly and remain independent."
+        description="A product groups its features, releases and the projects that deliver them."
         className={dialogContentClass}
       >
         <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col overflow-hidden">

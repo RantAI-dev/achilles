@@ -49,6 +49,7 @@ import {
   formatDate,
 } from '../ui/shared';
 import type { TabBase } from '../ui/types';
+import { countOf } from '../../serverWork/items/labels';
 
 const FEATURE_TABS = ['Overview', 'Work', 'Feedback', 'Releases', 'Metrics', 'Decisions'] as const;
 type FeatureTab = (typeof FEATURE_TABS)[number];
@@ -327,7 +328,7 @@ export const FeatureDetail: React.FC<
                   onCheckedChange={setIncludeChildren}
                 />
               )}
-              <span className="text-xs text-muted-foreground">{workTabRows.length} linked item(s)</span>
+              <span className="text-xs text-muted-foreground">{countOf(workTabRows.length, 'linked item')}</span>
             </div>
             <Button
               type="button"
@@ -409,7 +410,7 @@ export const FeatureDetail: React.FC<
                     <div className="min-w-0">
                       <p className="text-[13px] font-medium text-foreground">{opportunity.title}</p>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        {opportunity.evidence.length} signal(s) · {opportunity.priority} priority · {opportunity.itemIds.length} linked
+                        {countOf(opportunity.evidence.length, 'signal')} · {opportunity.priority} priority · {opportunity.itemIds.length} linked
                       </p>
                     </div>
                     <Badge tone={status === 'Released' ? 'green' : status === 'Needs relink' ? 'orange' : status === 'In delivery' ? 'blue' : 'gray'}>

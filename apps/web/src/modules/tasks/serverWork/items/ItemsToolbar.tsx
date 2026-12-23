@@ -19,6 +19,7 @@ import { inputClass } from '../../registryWork/formStyles';
 import { DisplayOptionsDialog } from './DisplayOptionsDialog';
 import { WorkFilterDialog } from './WorkFilterDialog';
 import { projectName, teamName } from './grouping';
+import { formatDateOnly, priorityLabel, statusLabel, typeLabel } from './labels';
 import type { PersonOption } from './people';
 import type { TeamResponse } from '../../../../api/clients/teams';
 import type { WorkProduct, WorkProject } from '../../../../api/clients/work/contexts';
@@ -84,12 +85,12 @@ function filterCaptions(filters: WorkFilterState, context: WorkListContext, proj
     const person = people.find((row) => row.id === filters.assigneeId);
     rows.push({ key: 'assigneeId', caption: `Assignee: ${person?.name ?? 'Selected'}` });
   }
-  if (filters.typeKey) rows.push({ key: 'typeKey', caption: `Type: ${filters.typeKey}` });
-  if (filters.category) rows.push({ key: 'category', caption: `Status: ${filters.category}` });
-  if (filters.priority) rows.push({ key: 'priority', caption: `Priority: ${filters.priority}` });
+  if (filters.typeKey) rows.push({ key: 'typeKey', caption: `Type: ${typeLabel(filters.typeKey)}` });
+  if (filters.category) rows.push({ key: 'category', caption: `Status: ${filters.category === 'open' ? 'Open work' : statusLabel('task', filters.category)}` });
+  if (filters.priority) rows.push({ key: 'priority', caption: `Priority: ${priorityLabel(filters.priority)}` });
   if (filters.label.trim()) rows.push({ key: 'label', caption: `Label: ${filters.label.trim()}` });
-  if (filters.dueFromOn) rows.push({ key: 'dueFromOn', caption: `Due from ${filters.dueFromOn}` });
-  if (filters.dueToOn) rows.push({ key: 'dueToOn', caption: `Due to ${filters.dueToOn}` });
+  if (filters.dueFromOn) rows.push({ key: 'dueFromOn', caption: `Due from ${formatDateOnly(filters.dueFromOn)}` });
+  if (filters.dueToOn) rows.push({ key: 'dueToOn', caption: `Due to ${formatDateOnly(filters.dueToOn)}` });
   if (filters.blocker) rows.push({ key: 'blocker', caption: filters.blocker === 'blocked' ? 'Has blocker' : 'No blocker' });
   if (filters.archive !== 'exclude') {
     rows.push({
@@ -140,18 +141,21 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
     else onFiltersChange({ ...filters, [key]: '' });
   };
   const bucket = context.personalBucket;
+  // Inside a project, product or team, that page already carries the h1.
+  const embedded = !!(context.projectId || context.productId || context.teamId);
+  const Heading = embedded ? 'h2' : 'h1';
   const heading = bucket && bucket !== 'all' ? bucket[0].toUpperCase() + bucket.slice(1)
-    : context.mine ? 'My Work' : 'All Work';
+    : context.mine ? 'My Work' : embedded ? 'Work' : 'All Work';
 
   return (
     <>
       <header className="flex flex-wrap items-center gap-2">
-        <span className="cal-tone-blue inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[var(--ce-bg)] text-[var(--ce-text)]">
+        {!embedded && <span className="cal-tone-blue inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[var(--ce-bg)] text-[var(--ce-text)]">
           <Layers className="h-4 w-4" aria-hidden="true" />
-        </span>
-        <h1 className="min-w-0 flex-1 truncate text-[17px] font-semibold tracking-[-0.01em] text-foreground">
+        </span>}
+        <Heading className={cn('min-w-0 flex-1 truncate font-semibold tracking-[-0.01em] text-foreground', embedded ? 'text-sm' : 'text-[17px]')}>
           {heading}
-        </h1>
+        </Heading>
         {canCreate && (
           <Button type="button" size="sm" onClick={onNewWork} className="max-md:h-11">
             <Plus className="h-3.5 w-3.5" />
@@ -161,7 +165,7 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
       </header>
 
       <div className="flex flex-wrap items-center gap-1.5">
-        <label className="relative min-w-[120px] flex-1 sm:max-w-xs">
+        <label className="relative min-w-[180px] flex-1 max-md:min-w-[120px] sm:max-w-xs">
           <Search
             className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3"
             aria-hidden="true"

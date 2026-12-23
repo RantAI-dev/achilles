@@ -16,6 +16,7 @@ import {
   formatDate,
 } from '../ui/shared';
 import type { TabBase } from '../ui/types';
+import { countOf } from '../../serverWork/items/labels';
 
 export const ProjectsTab: React.FC<TabBase> = ({
   productKey,
@@ -156,8 +157,8 @@ export const ProjectsTab: React.FC<TabBase> = ({
                 </div>
                 <p className="mt-2 text-[11px] text-muted-foreground">
                   {scope.mode === 'all'
-                    ? `${total} visible item(s) in project · all current and future work`
-                    : `${linkedCount} of ${total} visible item(s) selected · new items do not join silently`}
+                    ? `${countOf(total, 'visible item')} in project · all current and future work`
+                    : `${linkedCount} of ${countOf(total, 'visible item')} selected · new items do not join silently`}
                 </p>
               </div>
             );

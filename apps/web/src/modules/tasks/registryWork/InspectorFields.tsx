@@ -103,8 +103,10 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
         />
       </Section>
 
+      {/* The shell's resource and product blocks bring their own headings. */}
+      {children ?? <>
       <Section title="Linked resources">
-        {children ?? <p className="text-[13px] text-fg-3">No linked resources.</p>}
+        <p className="text-[13px] text-fg-3">No linked resources.</p>
       </Section>
 
       <Section title="Product context">
@@ -127,6 +129,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
           <p className="text-[13px] text-fg-3">No product linked</p>
         )}
       </Section>
+      </>}
 
       <Section title="Properties">
         <dl className="grid grid-cols-[112px_minmax(0,1fr)] gap-x-3 gap-y-0.5">
@@ -350,7 +353,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
               />
             </Prop>
           </dl>
-          <label className="mt-3 block space-y-1.5 text-xs font-medium text-muted-foreground">
+          <label className="mt-3 flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
             <span>Steps to reproduce</span>
             <textarea
               aria-label="Steps to reproduce"

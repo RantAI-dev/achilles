@@ -160,7 +160,7 @@ describe('API-mode Work advanced explorer, timeline, saved views and bulk edit',
     expect(within(row).getByText('Ready')).toBeTruthy();
     const unscheduled = screen.getByRole('region', { name: 'Unscheduled' });
     expect(within(unscheduled).getByText('Personal follow-up')).toBeTruthy();
-    expect(screen.getByTitle(/2026-12-18 to 2026-12-20/)).toBeTruthy();
+    expect(screen.getByTitle(/Dec 18.* to Dec 20/)).toBeTruthy();
     expect(screen.getByText('Target')).toBeTruthy();
     const standaloneRow = within(table).getByText('WRK-4').closest('tr')!;
     expect(within(standaloneRow).getAllByText('Unscheduled')).toHaveLength(2);
@@ -178,7 +178,7 @@ describe('API-mode Work advanced explorer, timeline, saved views and bulk edit',
     const display = await screen.findByRole('dialog', { name: 'Display options' });
     fireEvent.change(within(display).getByLabelText('Group by'), { target: { value: 'Team' } });
     fireEvent.change(within(display).getByLabelText('Sort by'), { target: { value: 'Priority' } });
-    fireEvent.click(within(display).getByRole('button', { name: 'Apply display' }));
+    fireEvent.click(within(display).getByRole('button', { name: 'Done' }));
 
     await user.click(screen.getByRole('button', { name: 'Save view' }));
     const saveDialog = await screen.findByRole('dialog', { name: 'Save view' });
@@ -318,8 +318,8 @@ describe('API-mode Work advanced explorer, timeline, saved views and bulk edit',
     const select = (await screen.findByLabelText('Saved views')) as HTMLSelectElement;
     await waitFor(() => expect([...select.options].some((option) => option.value === 'view-1')).toBe(true));
     fireEvent.change(select, { target: { value: 'view-1' } });
-    const first = await screen.findByTitle(/2026-12-01 to 2026-12-02/);
-    const last = await screen.findByTitle(/2026-12-09 to 2026-12-10/);
+    const first = await screen.findByTitle(/Dec 1\b.* to Dec 2\b/);
+    const last = await screen.findByTitle(/Dec 9\b.* to Dec 10\b/);
     // Ten days in all: two of them cover a fifth, and the later item starts after eight.
     expect([first.style.left, first.style.width]).toEqual(['0%', '20%']);
     expect([last.style.left, last.style.width]).toEqual(['80%', '20%']);

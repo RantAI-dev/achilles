@@ -219,9 +219,12 @@ export const ProjectOverviewTab: React.FC<ProjectTabProps> = (tab) => {
         )}
       </div>
 
-      <aside className="min-w-0 space-y-4 lg:border-l lg:border-border lg:pl-5">
+      <aside className="min-w-0 space-y-4 py-4 lg:border-l lg:border-border lg:pl-5">
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold tracking-[-0.01em] text-foreground">Project details</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold tracking-[-0.01em] text-foreground">Project details</h2>
+            <GhostButton onClick={() => onNavigateTab('scope')}>Edit scope</GhostButton>
+          </div>
           <p className="text-sm leading-relaxed text-fg-2">{brief || 'Scope to be confirmed.'}</p>
           <dl className="space-y-2 text-[13px]">
             <div className="flex items-center justify-between gap-3">
@@ -277,7 +280,6 @@ export const ProjectOverviewTab: React.FC<ProjectTabProps> = (tab) => {
               </div>
             )}
           </dl>
-          <GhostButton onClick={() => onNavigateTab('scope')}>Edit scope</GhostButton>
         </section>
 
         <section className="space-y-2 border-t border-border pt-4">

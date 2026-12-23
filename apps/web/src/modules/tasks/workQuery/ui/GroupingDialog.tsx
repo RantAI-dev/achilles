@@ -5,7 +5,7 @@ import { cn } from '../../../../lib/cn';
 import { inputClass } from '../../registryWork/formStyles';
 import { fieldKind } from '../contract';
 import type { Bucket, Field, Grouping, QueryContext } from '../contract';
-import { fieldOptions, normalizeGroups } from './queryModel';
+import { fieldOptions, fieldTitle, normalizeGroups } from './queryModel';
 
 const BUCKETS: { value: Bucket; label: string }[] = [
   { value: 'day', label: 'Day' },
@@ -13,6 +13,8 @@ const BUCKETS: { value: Bucket; label: string }[] = [
   { value: 'month', label: 'Month' },
   { value: 'relative', label: 'Relative' },
 ];
+
+const UNGROUPABLE = new Set<Field>(['key', 'title', 'text', 'description']);
 
 export interface GroupingDialogProps {
   open: boolean;
@@ -36,7 +38,8 @@ export const GroupingDialog: React.FC<GroupingDialogProps> = ({
     if (open) setDraft(groups.map((group) => ({ ...group })));
   }, [open]);
 
-  const fields = fieldOptions(context);
+  // Keys and free text are nearly always unique, so grouping by them makes one group per item.
+  const fields = fieldOptions(context).filter((option) => !UNGROUPABLE.has(option.field));
   const first = draft[0];
   const second = draft[1];
   const firstKind = first ? fieldKind(first.field, context) : null;
@@ -100,7 +103,7 @@ export const GroupingDialog: React.FC<GroupingDialogProps> = ({
     bucketLabel: string,
   ) => (
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_130px]">
-      <label className="block space-y-1 text-xs font-medium text-muted-foreground">
+      <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
         <span>{label}</span>
         <select
           value={field}
@@ -114,11 +117,11 @@ export const GroupingDialog: React.FC<GroupingDialogProps> = ({
             </option>
           ))}
           {field !== '' && !options.some((option) => option.field === field) && (
-            <option value={field}>{field}</option>
+            <option value={field}>{fieldTitle(field, context)}</option>
           )}
         </select>
       </label>
-      <label className="block space-y-1 text-xs font-medium text-muted-foreground">
+      <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
         <span>{directionLabel}</span>
         <select
           value={direction}
@@ -131,7 +134,7 @@ export const GroupingDialog: React.FC<GroupingDialogProps> = ({
         </select>
       </label>
       {kind === 'date' && (
-        <label className="block space-y-1 text-xs font-medium text-muted-foreground sm:col-span-2">
+        <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground sm:col-span-2">
           <span>{bucketLabel}</span>
           <select
             value={BUCKETS.some((option) => option.value === bucket) ? bucket : 'day'}
@@ -146,19 +149,6 @@ export const GroupingDialog: React.FC<GroupingDialogProps> = ({
           </select>
         </label>
       )}
-      {field && (
-        <div className="sm:col-span-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => pickField(index, '')}
-            className="max-md:h-11"
-          >
-            Clear {index === 0 ? 'group' : 'subgroup'}
-          </Button>
-        </div>
-      )}
     </div>
   );
 
@@ -166,7 +156,7 @@ export const GroupingDialog: React.FC<GroupingDialogProps> = ({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         title="Group"
-        description="Group results by up to two distinct fields, in either direction."
+        description="Split the results into groups, with an optional second level."
         className="max-w-xl overflow-hidden p-0"
       >
         <div className="max-h-[70vh] space-y-4 overflow-y-auto p-5">
@@ -196,10 +186,6 @@ export const GroupingDialog: React.FC<GroupingDialogProps> = ({
               'Subgroup date bucket',
             )}
           </section>
-          <p className="text-xs text-fg-3">
-            Grouping is independent of filters and sorting. Missing values appear as their own
-            group.
-          </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-5 py-3 max-sm:gap-1 max-sm:px-2 max-sm:[&>button]:px-2 max-sm:[&>button]:text-xs">
           <Button

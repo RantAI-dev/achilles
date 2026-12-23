@@ -208,9 +208,6 @@ export const ProjectScopeTab: React.FC<ProjectTabProps> = (tab) => {
 
       <SurfaceSection>
         <SectionHeading>Product contributions</SectionHeading>
-        <p className="text-xs text-fg-3">
-          Product links are stored on the project. The top picker does not rewrite them.
-        </p>
         {linkedKeys.length === 0 ? (
           <EmptyState>This project stands alone. No products are linked.</EmptyState>
         ) : (
@@ -258,14 +255,14 @@ export const ProjectScopeTab: React.FC<ProjectTabProps> = (tab) => {
                   <button
                     type="button"
                     onClick={() => props.open({ kind: 'item', id: item.id })}
-                    className="flex w-full flex-wrap items-center gap-2 py-2 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    className="grid w-full grid-cols-[72px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-2 text-left md:grid-cols-[72px_minmax(0,1fr)_72px_104px] hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   >
                     <span className="text-xs tabular-nums text-fg-3">{item.key ?? '—'}</span>
-                    <span className={done ? 'min-w-0 flex-1 truncate text-sm text-fg-3 line-through' : 'min-w-0 flex-1 truncate text-sm text-foreground'}>
+                    <span className={done ? 'truncate text-sm text-fg-3 line-through' : 'truncate text-sm text-foreground'}>
                       {item.title}
                     </span>
-                    <span className="text-xs tabular-nums text-fg-3">{formatDate(item.dueDate)}</span>
-                    <Badge tone={done ? 'green' : 'gray'}>{done ? 'Done' : STATUS_TEXT[item.status]}</Badge>
+                    <span className="text-xs tabular-nums text-fg-3 max-md:hidden">{formatDate(item.dueDate)}</span>
+                    <Badge tone={done ? 'green' : 'gray'} className="justify-self-start">{done ? 'Done' : STATUS_TEXT[item.status]}</Badge>
                   </button>
                 </li>
               );

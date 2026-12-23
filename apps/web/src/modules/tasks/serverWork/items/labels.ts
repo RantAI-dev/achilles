@@ -160,6 +160,17 @@ export function reasonLabel(reason: string): string {
   return known[reason] ?? reason;
 }
 
+/** Server codes such as `in_review` as words a person reads. */
+export function sentenceCase(code: string): string {
+  const words = code.replace(/_/g, ' ').trim();
+  return words ? words[0]!.toUpperCase() + words.slice(1) : words;
+}
+
+/** "1 item", "3 items". */
+export function countOf(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
 export function shortId(id: string): string {
   return id.slice(0, 8);
 }

@@ -127,7 +127,7 @@ export const EmptyState: React.FC<{
 }> = ({ children, action, className }) => (
   <div
     className={cn(
-      'flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-fg-3',
+      'flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-fg-2',
       className,
     )}
   >
@@ -193,6 +193,12 @@ export const STAGE_TONE: Record<string, Tone> = {
   live: 'green',
   deprecated: 'orange',
   retired: 'gray',
+};
+
+export const CATEGORY_TONE: Record<string, Tone> = {
+  in_progress: 'blue',
+  in_review: 'orange',
+  done: 'green',
 };
 
 export const PRIORITY_TONE: Record<string, Tone> = {

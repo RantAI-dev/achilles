@@ -2,15 +2,12 @@ import { useServerNavigation } from '../navigation';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowUpRight,
-  Box,
-  FolderKanban,
   Pencil,
   Plus,
   UserPlus,
   UsersRound,
 } from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
-import { PageHeader } from '../../../../components/layout/PageHeader';
 import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import { formatUserFacingError, isRefused } from '../../../../api/errors';
 import { canDeleteOrCreateTeam } from '../../../../lib/permissions';
@@ -110,16 +107,11 @@ export const RosterView: React.FC<ServerContextsProps> = ({ product, project, op
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
-      <PageHeader
-        title="Teams"
-        count={linkedQuery.data ? linkedRows.length : undefined}
-        leading={
-          <span className="grid h-8 w-8 place-items-center rounded-lg border border-border bg-card text-fg-2" aria-hidden="true">
-            {target.kind === 'product' ? <Box className="h-4 w-4" /> : <FolderKanban className="h-4 w-4" />}
-          </span>
-        }
-        className="max-md:h-auto max-md:flex-wrap max-md:gap-y-2 max-md:py-2.5"
-      >
+      <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-2 pt-3 md:px-6">
+        <h2 id="roster-teams-heading" className="mr-auto text-[15px] font-semibold text-foreground">
+          Teams{' '}
+          {linkedQuery.data && <span className="ml-1 text-xs font-normal tabular-nums text-fg-3">{linkedRows.length}</span>}
+        </h2>
         <Button type="button" variant="ghost" size="sm" onClick={() => open({ kind: 'directory' })}>
           <UsersRound className="h-3.5 w-3.5" aria-hidden="true" />
           People directory
@@ -151,10 +143,10 @@ export const RosterView: React.FC<ServerContextsProps> = ({ product, project, op
             Add team
           </Button>
         )}
-      </PageHeader>
+      </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-16 md:px-6">
-        <div className="mx-auto w-full max-w-[1180px] space-y-4">
+        <div className="w-full space-y-4">
           {archived && (
             <p role="status" className="rounded-lg bg-muted/50 px-3 py-2 text-xs text-fg-2">
               Archived {target.kind === 'product' ? 'product' : 'project'} · The roster is read only. Work, history and
@@ -167,9 +159,7 @@ export const RosterView: React.FC<ServerContextsProps> = ({ product, project, op
             </p>
           )}
           <p className="text-xs leading-relaxed text-fg-3">
-            Roster for <span className="font-medium text-foreground">{target.name}</span>. Local roles and contacts apply
-            to this context only. Linking teams or adding contributors never changes People membership, ACL or project
-            ownership.
+            Roles and contacts here apply to this {target.kind} only. They don’t change who is on a team or who has access.
           </p>
           <InlineAlert>{actionError}</InlineAlert>
 
@@ -191,18 +181,13 @@ export const RosterView: React.FC<ServerContextsProps> = ({ product, project, op
           ) : (
             <>
               <section aria-labelledby="roster-teams-heading" className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <h2 id="roster-teams-heading" className="text-[15px] font-semibold text-foreground">
-                    Teams <span className="ml-1 text-xs font-normal tabular-nums text-fg-3">{linkedRows.length}</span>
-                  </h2>
-                </div>
-                <div className="hidden grid-cols-[minmax(170px,1.45fr)_minmax(145px,1.15fr)_minmax(100px,0.7fr)_minmax(85px,0.55fr)_2.5rem] items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-muted/35 px-3 py-2 text-xs text-fg-3 md:grid">
+                {linkedRows.length > 0 && <div className="hidden grid-cols-[minmax(170px,1.45fr)_minmax(145px,1.15fr)_minmax(100px,0.7fr)_minmax(85px,0.55fr)_2.5rem] items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-muted/35 px-3 py-2 text-xs text-fg-3 md:grid">
                   <span>Team &amp; responsibility</span>
                   <span>Point of contact</span>
                   <span>Participants</span>
                   <span>Open work</span>
                   <span className="sr-only">Actions</span>
-                </div>
+                </div>}
                 {linkedRows.length === 0 ? (
                   <EmptyState>
                     No teams linked yet.{writable ? ' Use Add team above, create one, or add a person directly.' : ''}
@@ -394,8 +379,7 @@ export const RosterView: React.FC<ServerContextsProps> = ({ product, project, op
                 <section aria-label="Other teams with work here" className="space-y-2">
                   <h2 className="text-[15px] font-semibold text-foreground">Other teams with work here</h2>
                   <p className="text-xs text-fg-3">
-                    Teams that own visible work in this context without a roster link. Assignees alone do not imply
-                    participation.
+                    These teams own work here but aren’t linked yet.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {otherRows.map((row) => (

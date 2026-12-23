@@ -208,7 +208,7 @@ export const NewProjectDialog: React.FC<{
     <Dialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
       <DialogContent
         title="New project"
-        description="Create a standalone project now, or explicitly link it to one or more products."
+        description="A project can stand alone or link to one or more products."
         className={dialogContentClass}
       >
         <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -324,7 +324,7 @@ export const NewProjectDialog: React.FC<{
             <fieldset className="space-y-2">
               <legend className="text-xs font-medium text-fg-2">Members</legend>
               <p className="text-xs text-fg-3">
-                Private projects and team-visible projects use these explicit members. You are always included.
+                These people can see a private or team project. You are always included.
               </p>
               <div className="max-h-40 space-y-0.5 overflow-y-auto rounded-lg border border-border p-1">
                 {activeUsers.map((user) => {
@@ -358,7 +358,7 @@ export const NewProjectDialog: React.FC<{
             <fieldset className="space-y-2">
               <legend className="text-xs font-medium text-fg-2">Products · optional</legend>
               <p className="text-xs text-fg-3">
-                Leave all unchecked for a standalone project. Checked products get an explicit link covering all work.
+                Leave all unchecked for a standalone project. A checked product shows all of this project's work.
               </p>
               {availableProducts.length === 0 ? (
                 <p className="text-xs text-fg-3">No active products are available to link.</p>

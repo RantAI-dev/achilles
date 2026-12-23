@@ -3,7 +3,6 @@ import { ArrowUpRight, Layers, Pencil, Plus, UserPlus } from 'lucide-react';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { canDeleteOrCreateTeam } from '../../../../lib/permissions';
 import { Button } from '../../../../components/ui/button';
-import { PageHeader } from '../../../../components/layout/PageHeader';
 import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import type { Contributor, Participation, WorkTeams } from '../contract';
 import { CreateWorkTeamDialog } from './CreateWorkTeamDialog';
@@ -12,7 +11,6 @@ import { ParticipantsDialog } from './ParticipantsDialog';
 import { PersonDialog } from './PersonDialog';
 import {
   AvatarStack,
-  ContextGlyph,
   contextName,
   openOpenWork,
   openPeopleTeamsDirectory,
@@ -63,11 +61,10 @@ export const RosterPage: React.FC<{ workTeams: WorkTeams }> = ({ workTeams }) =>
 
   return (
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-      <PageHeader
-        title={context.name}
-        leading={<ContextGlyph context={context} />}
-        className="max-md:h-auto max-md:flex-wrap max-md:gap-y-2 max-md:py-2.5 max-md:[&>div:first-child]:w-full"
-      >
+      <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-2 pt-3 md:px-6">
+        <h2 className="mr-auto text-[15px] font-semibold text-foreground">
+          Teams <span className="ml-1 text-xs font-normal tabular-nums text-fg-3">{links.length}</span>
+        </h2>
         <PeopleDirectoryButton onClick={() => openPeopleTeamsDirectory(setActiveModule, setContactsTab)} />
         {writable && (
           <Button variant="outline" size="sm" className="max-md:h-10" onClick={() => setPersonDialog({ mode: 'create' })}>
@@ -81,9 +78,9 @@ export const RosterPage: React.FC<{ workTeams: WorkTeams }> = ({ workTeams }) =>
             Add team
           </Button>
         )}
-      </PageHeader>
+      </div>
       <div className="min-h-0 flex-1 overflow-y-auto scroll-fade-y">
-        <div className="mx-auto w-full max-w-[1180px] px-6 pt-1 pb-16 max-md:px-4">
+        <div className="w-full px-4 pb-16 md:px-6">
           {context.archived && (
             <p className="mb-4 rounded-lg bg-muted/50 px-3 py-2 text-xs text-fg-2" role="status">
               Archived project · The roster is read only. Work, history and links are kept for reference.
@@ -113,13 +110,7 @@ export const RosterPage: React.FC<{ workTeams: WorkTeams }> = ({ workTeams }) =>
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 pt-2 pb-2">
-            <h2 className="text-[15px] font-semibold text-foreground">
-              Teams <span className="ml-1 text-xs font-normal tabular-nums text-fg-3">{links.length}</span>
-            </h2>
-          </div>
-
-          <div className="hidden grid-cols-[minmax(160px,1.45fr)_minmax(145px,1.1fr)_minmax(95px,0.7fr)_minmax(78px,0.55fr)_2rem] items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-muted/35 px-3 py-2 text-xs text-fg-3 md:grid">
+          <div className="hidden grid-cols-[minmax(160px,1.45fr)_minmax(145px,1.1fr)_minmax(95px,0.7fr)_minmax(78px,0.55fr)_2rem] items-center gap-x-4 gap-y-2 border-b border-border px-3 py-2 text-xs text-fg-2 md:grid">
             <span>Team &amp; responsibility</span>
             <span>Point of contact</span>
             <span>Participants</span>

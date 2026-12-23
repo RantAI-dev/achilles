@@ -26,6 +26,8 @@ export interface ItemsGroupedResultsProps {
   people: readonly PersonOption[];
   columns: ColumnPrefs;
   getRef: (id: string | null | undefined) => WorkRef | undefined;
+  hideProject?: boolean;
+  hideTeam?: boolean;
   selectedIds: ReadonlySet<string>;
   canBulkEdit: boolean;
   onToggleSelect: (id: string, checked: boolean) => void;
@@ -52,6 +54,8 @@ export const ItemsGroupedResults: React.FC<ItemsGroupedResultsProps> = ({
   people,
   columns,
   getRef,
+  hideProject,
+  hideTeam,
   selectedIds,
   canBulkEdit,
   onToggleSelect,
@@ -91,6 +95,8 @@ export const ItemsGroupedResults: React.FC<ItemsGroupedResultsProps> = ({
                 people={people}
                 columns={columns}
                 getRef={getRef}
+                hideProject={hideProject}
+                hideTeam={hideTeam}
                 onOpen={onOpen}
                 caption={label || 'Work items'}
                 selectedIds={canBulkEdit ? selectedIds : undefined}
