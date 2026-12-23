@@ -8,7 +8,9 @@
     reason = "tests"
 )]
 
-use achilles_sheet_codec::limits::{MAX_SHEET_COLS, MAX_SHEET_ROWS};
+use achilles_sheet_codec::limits::{
+    MAX_ARRAY_CELLS, MAX_SHEET_COLS, MAX_SHEET_ROWS, MAX_WORKBOOK_ARRAY_CELLS,
+};
 use achilles_sheet_codec::raw::{RawCell, RawSheet, RawWorkbook};
 use achilles_sheet_codec::{CellContent, Pos, Props, Style, Workbook};
 use ironcalc_base::expressions::token::TokenType;
@@ -596,6 +598,24 @@ fn an_array_that_is_not_filled_takes_no_cells_of_the_workbook() {
     array(&mut workbook, 2, 2_000, (3, 2_000));
     let values = evaluate(&workbook).unwrap();
     assert_eq!(*value(&values, 0, 3, 2_000), Value::Number(1.0));
+}
+
+#[test]
+fn arrays_fill_up_to_the_cells_of_the_workbook_and_no_further() {
+    let each = u32::try_from(MAX_ARRAY_CELLS).unwrap();
+    let full = u32::try_from(MAX_WORKBOOK_ARRAY_CELLS / MAX_ARRAY_CELLS).unwrap();
+    let mut workbook = book(vec![sheet("Sheet1", 1, 1, &[])]);
+    for col in 1..=full + 1 {
+        array(&mut workbook, 2, col, (each + 1, col));
+    }
+    let values = evaluate(&workbook).unwrap();
+    assert_eq!(*value(&values, 0, each + 1, full), Value::Number(1.0));
+    assert!(matches!(
+        value(&values, 0, 2, full + 1),
+        Value::Error { .. }
+    ));
+    let past = Pos::new(3, full + 1);
+    assert!(!values.sheets[0].cells.contains_key(&past));
 }
 
 #[test]
