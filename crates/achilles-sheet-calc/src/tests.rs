@@ -10,8 +10,9 @@
 
 use achilles_sheet_codec::raw::{RawCell, RawSheet, RawWorkbook};
 use achilles_sheet_codec::{CellContent, Pos, Props, Style, Workbook};
+use ironcalc_base::expressions::token::TokenType;
 
-use crate::engine_text::PANICS_ON_A_VALUE;
+use crate::engine_text::{PANICS_ON_A_VALUE, REFUSED, engine_text};
 use crate::evaluate::attempt;
 use crate::lex::lex;
 use crate::{CalcError, Value, Values, evaluate, to_a1, to_stable};
@@ -318,7 +319,7 @@ fn a_formula_with_an_illegal_token_shows_as_typed_with_its_tokens_resolved() {
     let resolver = workbook.resolver();
     assert_eq!(to_a1("=`r1,c1`+'abc", &resolver, 0), "=A1+'abc");
     assert_eq!(to_a1("=B2+'abc", &resolver, 0), "=#REF!+'abc");
-    // A text the lexer must not see stays whole.
+    // A column too long to count is illegal, and the text stays whole.
     let long = "=$AAAAAAAAAA1";
     assert_eq!(to_a1(long, &resolver, 0), long);
     assert_eq!(to_stable(long, &workbook, 0).as_deref(), Ok(long));
@@ -372,11 +373,7 @@ fn the_lexer_gets_no_text_it_cannot_read_safely() {
         // A table reference reads a quote as plain text, and what follows would look quoted.
         format!("=a[\"]+{}", "1 ".repeat(20)),
         format!("={}", "#".repeat(2_000)),
-        format!("={}", "+".repeat(70_000)),
-        "=$AAAAAAA1".to_owned(),
-        "=AAAAAAA$1".to_owned(),
-        "=x!AAAAAAA".to_owned(),
-        "=A1:ABCDEFGH".to_owned(),
+        format!("={}", "+".repeat(90_000)),
     ] {
         assert!(lex(&formula).is_none(), "{formula:.40}");
     }
@@ -389,6 +386,100 @@ fn the_lexer_gets_no_text_it_cannot_read_safely() {
     ] {
         assert!(lex(formula).is_some(), "{formula}");
     }
+    // The lexer reads these with the word hidden, and the engine gets none of them.
+    for formula in [
+        "=$AAAAAAA1",
+        "=$A$1:ABCDEFGH",
+        "=AAAAAAA$1",
+        "=x!AAAAAAA",
+        "=A1:ABCDEFGH",
+        "='a b'!A1:ABCDEFGH",
+        "=\"é\":ABCDEFGH",
+        "=.5ABCDEFGH$1",
+    ] {
+        assert!(lex(formula).is_some(), "{formula}");
+        assert_eq!(engine_text(formula.to_owned()), REFUSED, "{formula}");
+    }
+    let names: Vec<String> = lex("=SUM(A1:TotalRow)")
+        .unwrap()
+        .into_iter()
+        .filter_map(|one| match one.token {
+            TokenType::Ident(name) => Some(name),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, ["SUM", "TotalRow"]);
+}
+
+/// `formula` typed on a sheet of three rows: its stored form, what that shows with a row inserted
+/// above, and what it calculates to in `C3`.
+fn after_an_insert(formula: &str) -> (String, String, Value) {
+    let mut raw = raw(vec![
+        sheet("Sheet1", 3, 3, &[]),
+        sheet("Summaries", 1, 1, &[]),
+    ]);
+    let stored = to_stable(formula, &raw.clone().assemble(), 0).unwrap();
+    let mut calculated = raw.clone();
+    calculated
+        .sheets
+        .get_mut("s1")
+        .unwrap()
+        .cells
+        .push(("r3:c3".to_owned(), RawCell::Text(stored.clone())));
+    let values = evaluate(&calculated.assemble()).unwrap();
+    let got = value(&values, 0, 3, 3).clone();
+    raw.sheets
+        .get_mut("s1")
+        .unwrap()
+        .rows
+        .insert(0, "new".to_owned());
+    let shown = to_a1(&stored, &raw.assemble().resolver(), 0);
+    (stored, shown, got)
+}
+
+#[test]
+fn a_long_word_after_a_colon_leaves_the_references_followed() {
+    for (typed, stored, shown) in [
+        (
+            "=SUM(A1:XLOOKUP(\"b\",B1:B3,A1:A3))",
+            "=SUM(`r1,c1`:XLOOKUP(\"b\",`r1,c2:r3,c2`,`r1,c1:r3,c1`))",
+            "=SUM(A2:XLOOKUP(\"b\",B2:B4,A2:A4))",
+        ),
+        (
+            "=SUM(A1:TotalRow)",
+            "=SUM(`r1,c1`:TotalRow)",
+            "=SUM(A2:TotalRow)",
+        ),
+        (
+            "=SUM(A1:INDIRECT(\"A3\"))+B1",
+            "=SUM(`r1,c1`:INDIRECT(\"A3\"))+`r1,c2`",
+            "=SUM(A2:INDIRECT(\"A3\"))+B2",
+        ),
+        (
+            "=SUM(A1:TotalRow)+$B$2",
+            "=SUM(`r1,c1`:TotalRow)+`$r2,$c2`",
+            "=SUM(A2:TotalRow)+$B$3",
+        ),
+        (
+            "=A1:Summaries!A1",
+            "=`r1,c1`:`s2!r1,c1`",
+            "=A2:Summaries!A1",
+        ),
+        (
+            "=\"ab\"&SUM(A1:TotalRow)",
+            "=\"ab\"&SUM(`r1,c1`:TotalRow)",
+            "=\"ab\"&SUM(A2:TotalRow)",
+        ),
+    ] {
+        let (got_stored, got_shown, got) = after_an_insert(typed);
+        assert_eq!((got_stored.as_str(), got_shown.as_str()), (stored, shown));
+        // The engine reads the word with its own lexer, so it gets no part of the formula.
+        assert_eq!(got, error("#NAME?"), "{typed}");
+    }
+    // A reference outside any token would follow no insert.
+    let workbook = book(vec![sheet("Sheet1", 3, 3, &[])]);
+    let shown = to_a1("=SUM(`r1,c1`:INDIRECT(\"A3\"))+B1", &workbook.resolver(), 0);
+    assert_eq!(shown, "=SUM(A1:INDIRECT(\"A3\"))+#REF!");
 }
 
 #[test]
