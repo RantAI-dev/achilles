@@ -1,5 +1,4 @@
 import {
-  cancelBlob,
   completeBlob,
   createAbortError,
   hashUploadFile,
@@ -12,7 +11,17 @@ import { uploadRefusal, UNKNOWN_UPLOAD_LIMITS, type UploadLimits } from '../../.
 import { randomUuid } from '../../../lib/randomUuid';
 import { isAbortError, isFinalError, UploadRefusedError } from './uploadErrors';
 import { ThumbnailRetryGate } from './thumbnailRetry';
-import type { InternalItem, UploadDoor, UploadItem, UploadQueueDeps, UploadStatus, UploadStep } from './uploadQueueTypes';
+import { cancelBlobQuietly, cancelItem, clearAttachCancelWait, finishAttachCancel, type CancelHost } from './uploadCancel';
+import {
+  doorOf,
+  releasePayload,
+  setStatus,
+  type InternalItem,
+  type UploadItem,
+  type UploadQueueDeps,
+  type UploadStatus,
+  type UploadStep,
+} from './uploadQueueTypes';
 import { storeUploadThumbnail } from './uploadThumbnail';
 import { VersionUpload, type VersionTarget } from './versionUpload';
 
@@ -20,9 +29,6 @@ export type { UploadItem, UploadQueueDeps, UploadStatus, UploadStep };
 
 /** At most three files upload at once; the rest wait their turn in the panel. */
 const MAX_CONCURRENT_UPLOADS = 3;
-
-/** The transport sets no deadline, so a cancel during `attaching` bounds its wait itself. */
-const ATTACH_CANCEL_WAIT_MS = 30_000;
 
 /**
  * The Drive upload queue: hash, init, PUT with progress, complete, attach, then a best-effort
@@ -37,8 +43,11 @@ export class DriveUploadQueue {
   private snapshot: UploadItem[] = [];
   private activeCount = 0;
   private readonly thumbnailRetries = new ThumbnailRetryGate();
+  private readonly cancelHost: CancelHost;
 
-  constructor(private readonly deps: UploadQueueDeps) {}
+  constructor(private readonly deps: UploadQueueDeps) {
+    this.cancelHost = { deps, items: this.items, emit: () => this.emit(), pump: () => this.pump() };
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -108,171 +117,8 @@ export class DriveUploadQueue {
     return id;
   }
 
-  /** Where one item's requests go: the version routes have their own door. */
-  private door(item: InternalItem): UploadDoor {
-    return item.version?.door ?? this.deps;
-  }
-
   cancel(id: string): void {
-    this.cancelItem(id, false);
-  }
-
-  private cancelItem(id: string, abortAttached: boolean): void {
-    const item = this.items.get(id);
-    if (!item || item.view.status === 'done' || item.view.status === 'cancelled') return;
-    // Once attached, cancelling cannot take the file back. A queue-wide abort still aborts
-    // its controller; the row settles done from the attach that already landed.
-    if (item.view.assetId !== null && !abortAttached) return;
-    // A sent version may have landed, and deleting its blob cannot tell whether shared bytes did,
-    // so only the end of the whole queue stops it, and nothing is deleted.
-    if (item.version?.sent) {
-      if (!abortAttached) return;
-      item.cancelled = true;
-      item.controller.abort();
-      return;
-    }
-    // A cancel asked while the attach is in flight waits for its answer: aborting now would race
-    // the server's commit (DELETE answers 204, then the attach lands, and the row would say
-    // cancelled for good). A failed attach sends the DELETE then; a queue-wide abort aborts at once.
-    if (!abortAttached && item.running && item.view.status === 'attaching' && item.view.assetId === null) {
-      if (item.pendingAttachCancel) return;
-      item.pendingAttachCancel = true;
-      item.view.cancelPending = true;
-      item.attachCancelTimer = setTimeout(() => {
-        item.attachCancelTimer = null;
-        // No answer within the bound: abort, and let the run go on to the deferred DELETE.
-        if (item.pendingAttachCancel) item.controller.abort();
-      }, this.deps.attachCancelWaitMs ?? ATTACH_CANCEL_WAIT_MS);
-      this.emit();
-      return;
-    }
-    this.clearAttachCancelWait(item);
-    // A settled-failed row keeps its payload for the cancel's answer: if the DELETE fails, the
-    // row comes back as failed and Retry still attaches the same ready blob. A running row
-    // settles from its own abort instead and never restores.
-    const wasFailed = item.view.status === 'failed' && !item.running;
-    // A failed row keeps its step, so a Cancel on a failed attach counts as attaching too.
-    const wasAttaching = item.view.step === 'attaching';
-    const priorRetryable = item.view.retryable;
-    item.cancelled = true;
-    item.controller.abort();
-    if (item.view.assetId === null && item.blobId !== null && !item.cancelDeleteSent) {
-      // One DELETE per cancel: a second Cancel while it is under way sends no second one. A
-      // pending blob's row goes; a ready unattached one's reservation is released and its
-      // bytes are reclaimed in the background.
-      item.cancelDeleteSent = true;
-      const onGone = () => {
-        this.deps.onBlobCancelled?.();
-        const current = this.items.get(id);
-        if (current && wasFailed && current.view.status === 'cancelled') {
-          this.releasePayload(current);
-          this.emit();
-        }
-      };
-      void cancelBlob(this.door(item).transport, item.blobId).then(
-        onGone,
-        (err) => {
-          // Already reclaimed, or cancelled from another tab: nothing is left to cancel.
-          if (isApiError(err) && err.status === 404) return onGone();
-          // A 409 at the attach step means the server already committed the attach: the file
-          // is in the Drive, so the row ends done and the list refreshes.
-          // The asset id is unknown (its answer was lost); the panel's done wording needs
-          // none and offers no open action for it.
-          if (wasAttaching && isApiError(err) && err.status === 409) {
-            const current = this.items.get(id);
-            if (!current) return;
-            current.attachedAfterCancel = true;
-            current.view.error = null;
-            current.view.message = null;
-            this.setStatus(current, 'done');
-            this.releasePayload(current);
-            this.deps.onAttached?.();
-            this.emit();
-            return;
-          }
-          if (!wasFailed) return;
-          const current = this.items.get(id);
-          if (!current || current.view.status !== 'cancelled') return;
-          current.cancelled = false;
-          current.cancelDeleteSent = false;
-          current.view.retryable = priorRetryable;
-          current.view.message = 'Could not cancel this upload. Try again.';
-          this.setStatus(current, 'failed');
-          this.emit();
-        }
-      );
-    }
-    if (!item.running) {
-      item.queued = false;
-      this.setStatus(item, 'cancelled');
-      const willDelete = item.view.assetId === null && item.blobId !== null;
-      if (!wasFailed || !willDelete) this.releasePayload(item);
-      this.emit();
-      this.pump();
-    }
-  }
-
-  private clearAttachCancelWait(item: InternalItem): void {
-    if (item.attachCancelTimer !== null) {
-      clearTimeout(item.attachCancelTimer);
-      item.attachCancelTimer = null;
-    }
-    item.pendingAttachCancel = false;
-    item.view.cancelPending = false;
-  }
-
-  /**
-   * The deferred cancel's DELETE, sent once the attach failed (or its wait ran out): 204 or
-   * 404 ends cancelled, a 409 means the attach landed after all (done, list refreshes), and
-   * any other failure brings the row back as failed so Retry or Cancel works again. Runs even
-   * when dismissed meanwhile; bounded like the attach wait, as the run holds an upload slot.
-   */
-  private async finishAttachCancel(item: InternalItem): Promise<void> {
-    if (item.blobId === null || item.cancelDeleteSent) {
-      this.setStatus(item, 'cancelled');
-      this.releasePayload(item);
-      return;
-    }
-    item.cancelDeleteSent = true;
-    // Its own timer: dismiss and cancelAll clear the attach wait, and must not lift this bound.
-    const bound = AbortSignal.timeout(this.deps.attachCancelWaitMs ?? ATTACH_CANCEL_WAIT_MS);
-    try {
-      await cancelBlob(this.door(item).transport, item.blobId, bound);
-    } catch (err) {
-      if (isApiError(err) && err.status === 404) {
-        // Already gone: nothing is left to cancel, as a landed DELETE.
-      } else if (isApiError(err) && err.status === 409) {
-        item.attachedAfterCancel = true;
-        item.view.error = null;
-        item.view.message = null;
-        this.setStatus(item, 'done');
-        this.releasePayload(item);
-        this.deps.onAttached?.();
-        return;
-      } else if (item.cancelled) {
-        this.setStatus(item, 'cancelled');
-        this.releasePayload(item);
-        return;
-      } else {
-        item.cancelDeleteSent = false;
-        item.view.error = null;
-        item.view.message = 'Could not cancel this upload. Try again.';
-        item.view.retryable = true;
-        this.setStatus(item, 'failed');
-        return;
-      }
-    }
-    this.deps.onBlobCancelled?.();
-    this.setStatus(item, 'cancelled');
-    this.releasePayload(item);
-  }
-
-  /** Best-effort blob delete for the queue's own recoveries; a landed delete frees space. */
-  private cancelBlobQuietly(item: InternalItem, blobId: string): void {
-    void cancelBlob(this.door(item).transport, blobId).then(
-      () => this.deps.onBlobCancelled?.(),
-      () => undefined
-    );
+    cancelItem(this.cancelHost, id, false);
   }
 
   retry(id: string): void {
@@ -281,7 +127,7 @@ export class DriveUploadQueue {
     item.cancelled = false;
     item.cancelDeleteSent = false;
     item.attachedAfterCancel = false;
-    this.clearAttachCancelWait(item);
+    clearAttachCancelWait(item);
     item.controller = new AbortController();
     item.view.error = null;
     item.view.message = null;
@@ -292,7 +138,7 @@ export class DriveUploadQueue {
       if (Date.parse(item.upload.expiresAt) <= Date.now()) {
         // The presigned URL is gone: cancel the old blob and start again under a new init.
         if (item.blobId !== null) {
-          this.cancelBlobQuietly(item, item.blobId);
+          cancelBlobQuietly(this.deps, item, item.blobId);
         }
         item.blobId = null;
         item.upload = null;
@@ -300,7 +146,7 @@ export class DriveUploadQueue {
       }
     }
     item.queued = true;
-    this.setStatus(item, item.resumeStep);
+    setStatus(item, item.resumeStep);
     this.emit();
     this.pump();
   }
@@ -310,7 +156,7 @@ export class DriveUploadQueue {
     // Detached thumbnail retries belong to the queue, not a row: ending the queue stops
     // them even when their row already settled done or was dismissed.
     this.thumbnailRetries.abortAll();
-    for (const id of [...this.order]) this.cancelItem(id, true);
+    for (const id of [...this.order]) cancelItem(this.cancelHost, id, true);
   }
 
   dismiss(id: string): void {
@@ -329,20 +175,6 @@ export class DriveUploadQueue {
     this.items.delete(id);
     this.order = this.order.filter((existing) => existing !== id);
     this.emit();
-  }
-
-  /** Drops the held bytes and source once an item settles: a done or cancelled row keeps neither. */
-  private releasePayload(item: InternalItem): void {
-    item.bytes = null;
-    item.source = null;
-  }
-
-  private setStatus(item: InternalItem, status: UploadStatus): void {
-    item.view.status = status;
-    // A settled item (done, failed, cancelled) keeps the step it stopped at.
-    if (status !== 'done' && status !== 'failed' && status !== 'cancelled') {
-      item.view.step = status;
-    }
   }
 
   private emit(): void {
@@ -371,22 +203,22 @@ export class DriveUploadQueue {
       await this.execute(item);
       // An attach that answered after a cancel still landed in the Drive: settle done, never stuck.
       if (item.view.assetId !== null || item.attachedAfterCancel || (!item.cancelled && this.items.has(item.view.id))) {
-        this.setStatus(item, 'done');
-        this.releasePayload(item);
+        setStatus(item, 'done');
+        releasePayload(item);
       } else if (item.cancelled && this.items.has(item.view.id)) {
-        this.setStatus(item, 'cancelled');
-        this.releasePayload(item);
+        setStatus(item, 'cancelled');
+        releasePayload(item);
       }
     } catch (err) {
       if (item.view.assetId !== null || item.attachedAfterCancel) {
-        this.setStatus(item, 'done');
-        this.releasePayload(item);
+        setStatus(item, 'done');
+        releasePayload(item);
       } else if (item.pendingAttachCancel && !item.cancelled) {
         // The attach failed under a waiting cancel: only now does its DELETE go out.
-        await this.finishAttachCancel(item);
+        await finishAttachCancel(this.deps, item);
       } else if (item.cancelled || isAbortError(err)) {
-        this.setStatus(item, 'cancelled');
-        this.releasePayload(item);
+        setStatus(item, 'cancelled');
+        releasePayload(item);
       } else {
         const refused = err instanceof UploadRefusedError ? err : null;
         const forVersion = item.version?.refusal(err, item.view.step) ?? null;
@@ -395,12 +227,12 @@ export class DriveUploadQueue {
         item.view.offersTrash = forVersion?.offersTrash ?? false;
         item.view.retryable = forVersion ? forVersion.retryable : refused ? !refused.final : !isFinalError(err, item.view.step);
         if (item.version) this.deps.onStale?.();
-        this.setStatus(item, 'failed');
+        setStatus(item, 'failed');
         // A final failure is never retried (the panel hides Retry), so its payload can go.
-        if (!item.view.retryable) this.releasePayload(item);
+        if (!item.view.retryable) releasePayload(item);
       }
     } finally {
-      this.clearAttachCancelWait(item);
+      clearAttachCancelWait(item);
       item.running = false;
       this.activeCount -= 1;
       this.emit();
@@ -409,13 +241,13 @@ export class DriveUploadQueue {
   }
 
   private async execute(item: InternalItem): Promise<void> {
-    const { transport, external } = this.door(item);
+    const { transport, external } = doorOf(this.deps, item);
     const signal = () => item.controller.signal;
     let step: UploadStep = item.resumeStep;
     let finishingRecoveries = 0;
     for (;;) {
       if (signal().aborted) throw createAbortError();
-      this.setStatus(item, step);
+      setStatus(item, step);
       // Marked before the row is shown, so no Cancel is offered for a request that is going out.
       if (step === 'attaching' && item.version) {
         item.version.sent = true;
@@ -453,7 +285,7 @@ export class DriveUploadQueue {
         if (signal().aborted) {
           // Cancel landed while init was in flight and saw no blob yet: delete the pending
           // blob this late answer just created. The loop-top abort check settles the row.
-          this.cancelBlobQuietly(item, created.blob.id);
+          cancelBlobQuietly(this.deps, item, created.blob.id);
         }
         item.resumeStep = 'uploading';
         step = 'uploading';
@@ -483,7 +315,7 @@ export class DriveUploadQueue {
             item.resumeStep = uploadAhead ? 'uploading' : 'starting';
             item.view.step = item.resumeStep;
             if (!uploadAhead && item.blobId !== null) {
-              this.cancelBlobQuietly(item, item.blobId);
+              cancelBlobQuietly(this.deps, item, item.blobId);
               item.blobId = null;
               item.upload = null;
             }
@@ -495,7 +327,7 @@ export class DriveUploadQueue {
             step = 'uploading';
           } else {
             if (item.blobId !== null) {
-              this.cancelBlobQuietly(item, item.blobId);
+              cancelBlobQuietly(this.deps, item, item.blobId);
             }
             item.blobId = null;
             item.upload = null;
@@ -530,7 +362,7 @@ export class DriveUploadQueue {
 
   private landed(item: InternalItem, assetId: string): void {
     item.view.assetId = assetId;
-    this.clearAttachCancelWait(item);
+    clearAttachCancelWait(item);
     this.emit();
     this.deps.onAttached?.();
   }
@@ -538,7 +370,7 @@ export class DriveUploadQueue {
   private async tryThumbnail(item: InternalItem, assetId: string, versionId: string): Promise<void> {
     if (!item.bytes || !item.source) return;
     await storeUploadThumbnail({
-      transport: this.door(item).transport,
+      transport: doorOf(this.deps, item).transport,
       bytes: item.bytes,
       source: item.source,
       assetId,
