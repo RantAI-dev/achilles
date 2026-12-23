@@ -172,5 +172,11 @@ name = "unready_blobs_pg"
 path = "tests/unready_blobs_pg.rs"
 required-features = ["pg-tests"]
 
+# Uploads in parts against the real quota guard.
+[[test]]
+name = "multipart_upload_pg"
+path = "tests/multipart_upload_pg.rs"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
