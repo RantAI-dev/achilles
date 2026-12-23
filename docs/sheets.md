@@ -323,3 +323,23 @@ with client id 2.
 - **Limits.** More than 200,000 rows, 16,384 columns or 250,000 filled cells, a text of more than
   32,767 UTF-16 code units, or a document of more than 16,777,216 bytes fails the job with
   `payload_too_large`.
+
+## Export
+
+`POST /v1/sheets/{assetId}/exports` with `{ "format": "csv", "sheetId": "s1" }` makes a file from
+the sheet as it is stored, for anyone who may view it. The answer is `201` with `id`, `format`,
+`filename` (`<title> - <sheet name>.csv`), `url` and `urlExpiresAt`. The URL downloads the file
+for 300 seconds. `xlsx` is not offered yet and answers `400` on `/format`; it takes no `sheetId`,
+as it will hold every sheet.
+
+The CSV holds the text each cell shows, with formulas calculated, in UTF-8 with CRLF line ends.
+It runs to the last row and column with a value, hidden ones included. A text that starts with `=`
+is written as it is, so a spreadsheet program that opens the file reads it as a formula.
+
+| Status | Why |
+|---|---|
+| `400` | The body is wrong, or the document has no sheet with that id |
+| `404` | No view access, or the asset is missing, foreign, trashed or no Sheet |
+| `413` | The CSV is over 50 MiB, or the sheet takes too much time or memory to calculate |
+| `429` | You have another export running. Wait for `Retry-After` |
+| `503` | The server is busy. Wait for `Retry-After` |
