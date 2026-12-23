@@ -34,6 +34,7 @@ const EVEN: Record<string, Spec> = {
 
 const UNEVEN: Record<string, Spec> = {
   short: [[c('a'), c('b')], [c('c')]],
+  'short at the top': [[c('a')], [c('b'), c('c')]],
   collision: [[c('a'), c('b', 1, 2), c('d')], [c('c', 3)]],
   overlong: [[c('a', 1, 3), c('b')], [c('c')]],
 };
@@ -171,6 +172,25 @@ describe('a command in an uneven table', () => {
     expect(threw).toEqual([]);
     expect(ran).toBeGreaterThan(5);
   }, 60000);
+});
+
+// Why nothing here may run a table command of the library as it is.
+it('the header row of the library throws on an uneven table, and that of the menu does not', () => {
+  const editor = bare(UNEVEN['short at the top']);
+  caret(editor, cellsOf(editor)[0]);
+  expect(() => editor.commands.toggleHeaderRow()).toThrow('Invalid content for node type tableHeader');
+  expect(runChecked(editor, TABLE_ACTIONS.find((action) => action.label === 'Header row')!.command)).toBe(true);
+  expect(uneven(editor)).toEqual([]);
+  editor.destroy();
+});
+
+it("the library's own Tab changes no table: with it, a row could be written into a row", () => {
+  const editor = bare(UNEVEN.short);
+  caret(editor, cellsOf(editor)[2]);
+  const before = editor.getJSON();
+  editor.commands.keyboardShortcut('Tab');
+  expect(editor.getJSON()).toEqual(before);
+  editor.destroy();
 });
 
 describe('an uneven table from another person', () => {
