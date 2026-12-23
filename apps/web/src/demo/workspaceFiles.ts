@@ -1,19 +1,10 @@
+import { FileVersionsStore, type FileVersionRecord } from './fileVersionsStore';
 import type { DemoStore } from './store';
+
+export type { FileVersionRecord };
 
 /** The per-org Workspace storage quota a demo org starts with, in bytes. */
 export const WORKSPACE_ORG_QUOTA_BYTES = 53_687_091_200;
-
-/** One Drive file's current version: its bytes blob, its thumbnail blob, the version id assets carry. */
-export interface FileVersionRecord {
-  id: string;
-  orgId: string;
-  assetId: string;
-  versionNumber: number;
-  blobId: string;
-  thumbnailBlobId: string | null;
-  createdBy: string;
-  createdAt: string;
-}
 
 /** One image registered on a Doc or Slide, as a `workspace_asset_images` row holds it. */
 export interface AssetImageRecord {
@@ -37,7 +28,9 @@ export interface UploadReservationRecord {
  * and its reservation with it.
  */
 export class WorkspaceFilesStore {
-  versionsByAsset = new Map<string, FileVersionRecord>();
+  readonly history = new FileVersionsStore();
+  /** Each file's current version, by asset id. */
+  readonly versionsByAsset = this.history.current;
   reservations = new Map<string, UploadReservationRecord>();
   /** Registered images: asset id, then blob id. A registration alone never counts against quota. */
   imagesByAsset = new Map<string, Map<string, AssetImageRecord>>();
@@ -54,7 +47,7 @@ export class WorkspaceFilesStore {
   reclaimCounts = new Map<string, number>();
 
   reset(): void {
-    this.versionsByAsset.clear();
+    this.history.reset();
     this.reservations.clear();
     this.imagesByAsset.clear();
     this.orgQuotaBytes.clear();
@@ -116,11 +109,20 @@ export class WorkspaceFilesStore {
     return this.orgQuotaBytes.get(orgId) ?? WORKSPACE_ORG_QUOTA_BYTES;
   }
 
+  /** The version that uses this blob: as its content, or as the upload whose same bytes it shares. */
   versionForBlob(orgId: string, blobId: string): FileVersionRecord | undefined {
-    for (const version of this.versionsByAsset.values()) {
-      if (version.orgId === orgId && version.blobId === blobId) return version;
+    for (const version of this.history.all()) {
+      if (version.orgId === orgId && (version.blobId === blobId || version.uploadedBlobId === blobId)) return version;
     }
     return undefined;
+  }
+
+  /** Whether any version of any file still holds the blob, as its content or as its thumbnail. */
+  holds(orgId: string, blobId: string): boolean {
+    for (const version of this.history.all()) {
+      if (version.orgId === orgId && (version.blobId === blobId || version.thumbnailBlobId === blobId)) return true;
+    }
+    return false;
   }
 
   /**
@@ -144,7 +146,7 @@ export class WorkspaceFilesStore {
   rawFigures(store: DemoStore, orgId: string): { activeBytes: number; trashBytes: number; reservedBytes: number } {
     const live = new Set<string>();
     const trashed = new Set<string>();
-    for (const version of this.versionsByAsset.values()) {
+    for (const version of this.history.all()) {
       if (version.orgId !== orgId) continue;
       const asset = store.workspace.assets.get(version.assetId);
       const bucket = asset !== undefined && asset.trashedAt !== null ? trashed : live;

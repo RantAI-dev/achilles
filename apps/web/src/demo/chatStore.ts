@@ -130,6 +130,8 @@ export interface DownloadTokenRecord {
   disposition?: 'inline' | 'attachment';
   /** The clamped type the presigned URL signs; served instead of the declared type when set. */
   responseContentType?: string;
+  /** The name the download serves when it is not the blob's own, as a file version's is. */
+  filename?: string;
 }
 
 export interface WsTicketRecord {

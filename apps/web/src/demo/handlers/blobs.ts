@@ -553,7 +553,7 @@ export async function handleDemoBlobDownload(ctx: RequestContext): Promise<Respo
   // The token is authoritative: on the server the disposition is signed into the presigned URL,
   // so editing `response-content-disposition` fails verification there. Never let the unverified
   // query parameter override what was issued — general blobs (no token disposition) are attachment.
-  const disposition = contentDisposition(blob.filename, tokenRec.disposition ?? 'attachment');
+  const disposition = contentDisposition(tokenRec.filename ?? blob.filename, tokenRec.disposition ?? 'attachment');
   const servedType = tokenRec.responseContentType ?? blob.contentType;
   const rangeHeader = new Headers(ctx.init.headers).get('range');
   const range = rangeHeader ? parseByteRange(rangeHeader, total) : null;

@@ -116,11 +116,8 @@ export async function handleSetAssetThumbnail(ctx: RequestContext): Promise<Resp
   version.thumbnailBlobId = thumbnailId;
   if (replacedThumbnailId !== null) {
     // The server drops the replaced thumbnail's refs row and schedules its reclaim only when no
-    // version still references the blob (a duplicate copies the version onto the same blob).
-    const stillReferenced = [...ctx.store.workspaceFiles.versionsByAsset.values()].some(
-      (other) => other.blobId === replacedThumbnailId || other.thumbnailBlobId === replacedThumbnailId
-    );
-    if (!stillReferenced) {
+    // version still references the blob (a duplicate or a restore shares it).
+    if (!ctx.store.workspaceFiles.holds(caller.orgId, replacedThumbnailId)) {
       ctx.store.chat.blobs.delete(replacedThumbnailId);
       ctx.store.workspaceFiles.recordReclaim(caller.orgId, replacedThumbnailId);
     }

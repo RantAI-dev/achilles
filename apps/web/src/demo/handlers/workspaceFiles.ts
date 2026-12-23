@@ -10,6 +10,7 @@ import {
   parseUuid,
 } from '../http';
 import { detectMediaType, isGifBytes } from '../../lib/mediaSniff';
+import { type FileVersionRecord, NEW_VERSION_FACTS } from '../fileVersionsStore';
 import { randomUuid } from '../../lib/randomUuid';
 import { assetAccess, toAssetResponse, viewedAsset } from '../workspaceAccess';
 import { readWorkspaceBody } from '../workspaceBody';
@@ -256,8 +257,11 @@ export async function handleAttachWorkspaceFile(ctx: RequestContext): Promise<Re
     versionNumber: 1,
     blobId,
     thumbnailBlobId: null,
+    filename: blob.filename,
     createdBy: caller.userId,
     createdAt: now,
+    ...NEW_VERSION_FACTS,
+    uploadedBlobId: blobId,
   });
   ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', asset.id);
   ctx.store.audit(caller.orgId, 'workspace.file_version_created', 'asset', asset.id, {
@@ -301,12 +305,12 @@ function clampDisposition(
     : 'attachment';
 }
 
-type ParsedDownloadField =
+export type ParsedDownloadField =
   | { ok: true; raw: string | undefined }
   | { ok: false; response: Response };
 
 /** downloads.rs parse_variant: `file` by default, or `thumbnail`. */
-function parseDownloadVariant(raw: string | undefined, requestId: string): ParsedDownloadField {
+export function parseDownloadVariant(raw: string | undefined, requestId: string): ParsedDownloadField {
   if (raw !== undefined && raw !== 'file' && raw !== 'thumbnail') {
     return {
       ok: false,
@@ -317,7 +321,7 @@ function parseDownloadVariant(raw: string | undefined, requestId: string): Parse
 }
 
 /** downloads.rs parse_disposition: `attachment` by default, or `inline` (clamped when signed). */
-function parseDownloadDisposition(raw: string | undefined, requestId: string): ParsedDownloadField {
+export function parseDownloadDisposition(raw: string | undefined, requestId: string): ParsedDownloadField {
   if (raw !== undefined && raw !== 'attachment' && raw !== 'inline') {
     return {
       ok: false,
@@ -329,7 +333,7 @@ function parseDownloadDisposition(raw: string | undefined, requestId: string): P
   return { ok: true, raw };
 }
 
-type ResolvedFileBlob = { ok: true; blob: BlobRecord } | { ok: false; response: Response };
+type ResolvedFileBlob = { ok: true; blob: BlobRecord; filename: string } | { ok: false; response: Response };
 
 /**
  * files/download.rs resolve_blob beside the caller's own trashed check: not a live file with
@@ -341,12 +345,21 @@ function resolveFileBlob(ctx: RequestContext, assetId: string, variantRaw: strin
   if (!asset || asset.kind !== 'file') return { ok: false, response: errorResponse('conflict', ctx.requestId) };
   const version = ctx.store.workspaceFiles.versionsByAsset.get(asset.id);
   if (!version) return { ok: false, response: errorResponse('conflict', ctx.requestId) };
+  return resolveVersionBlob(ctx, version, variantRaw);
+}
+
+/** The blob and filename one version's download serves: a thumbnail keeps its own name. */
+export function resolveVersionBlob(
+  ctx: RequestContext,
+  version: FileVersionRecord,
+  variantRaw: string | undefined,
+): ResolvedFileBlob {
   const targetBlobId = variantRaw === 'thumbnail' ? version.thumbnailBlobId : version.blobId;
   if (targetBlobId === null) return { ok: false, response: errorResponse('not_found', ctx.requestId) };
   const blob = ctx.store.chat.blobs.get(targetBlobId);
   if (!blob) return { ok: false, response: errorResponse('not_found', ctx.requestId) };
   if (blob.status !== 'ready') return { ok: false, response: errorResponse('conflict', ctx.requestId) };
-  return { ok: true, blob };
+  return { ok: true, blob, filename: variantRaw === 'thumbnail' ? blob.filename : version.filename };
 }
 
 /** downloads.rs issue_download: mint the presigned answer and audit it, with the link when one opened it. */
@@ -356,6 +369,7 @@ export function issueFileDownload(
   blob: BlobRecord,
   dispositionRaw: string | undefined,
   shareLinkId: string | null,
+  filename: string = blob.filename,
 ): Response {
   const nowMs = Date.now();
   const expiresAtMs = nowMs + DOWNLOAD_TTL_MS;
@@ -369,6 +383,7 @@ export function issueFileDownload(
     expiresAtMs,
     disposition,
     responseContentType: signedType,
+    filename,
   });
   ctx.store.audit(
     caller.orgId,
@@ -382,7 +397,7 @@ export function issueFileDownload(
   const signedQuery = new URLSearchParams({
     token,
     'X-Amz-Expires': '300',
-    'response-content-disposition': contentDisposition(blob.filename, disposition),
+    'response-content-disposition': contentDisposition(filename, disposition),
     'response-content-type': signedType,
     'response-cache-control': 'private, no-store',
   });
@@ -390,7 +405,7 @@ export function issueFileDownload(
     {
       url: `https://blobs.demo.invalid/demo-downloads/${blob.id}?${signedQuery}`,
       expiresAt: new Date(expiresAtMs).toISOString(),
-      filename: blob.filename,
+      filename,
       // The JSON answers the declared type (downloads.rs FileDownloadResponse copies
       // blob.content_type), never the sniff or the storage clamp signed into the URL.
       contentType: blob.contentType,
@@ -425,7 +440,7 @@ export function handleDownloadAssetFile(ctx: RequestContext): Response {
   if (asset.trashedAt !== null) return errorResponse('asset_trashed', ctx.requestId);
   const resolved = resolveFileBlob(ctx, asset.id, variant.raw);
   if (!resolved.ok) return resolved.response;
-  return issueFileDownload(ctx, caller, resolved.blob, disposition.raw, null);
+  return issueFileDownload(ctx, caller, resolved.blob, disposition.raw, null, resolved.filename);
 }
 
 const SHARE_LINK_DOWNLOAD_KEYS = new Set(['token', 'linkId', 'variant', 'disposition']);
@@ -506,5 +521,5 @@ export async function handleDownloadShareLinkFile(ctx: RequestContext): Promise<
   if (!resolved.ok) return resolved.response;
   // Only a token open records a use: the server's link_access_by_id (share_links/access.rs) does not.
   if (linkId === null) recordShareLinkUse(ctx.store, caller.orgId, link.id, caller.userId);
-  return issueFileDownload(ctx, caller, resolved.blob, disposition.raw, link.id);
+  return issueFileDownload(ctx, caller, resolved.blob, disposition.raw, link.id, resolved.filename);
 }
