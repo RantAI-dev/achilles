@@ -151,8 +151,9 @@ describeContract("workspace-sharing", (target) => {
     const { asset } = await createDoc(target(), creator, channel.id);
     const reviewer = await person(target(), "member", orgId);
     // Only people who may share read the list. In a Space that everybody edits, all three may.
+    const admin = await person(target(), "admin", orgId);
     await syncOrgTuples(target(), orgId);
-    const { id: spaceId } = await editSpace(target(), creator);
+    const { id: spaceId } = await editSpace(target(), admin);
     const move = { cookie: creator.cookie, body: { spaceId } };
     await json(await api(target(), "POST", `${ASSETS}/${asset.id}/move`, move), 200);
 
