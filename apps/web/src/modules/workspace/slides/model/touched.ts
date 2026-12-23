@@ -1,7 +1,7 @@
 // The work of a person that did not reach the server, for a deck: the paragraphs their updates
 // touched, in the notes, the boxes and the cells. Deleted boxes count, because the text is in them.
 import * as Y from 'yjs';
-import { blocksToPm } from '../../../../lib/docSync/recovery';
+import { blocksToPm, touchedBy } from '../../../../lib/docSync/recovery';
 import type { TouchedReader } from '../../../../lib/docSync/types';
 import { sharedMap } from './raw';
 
@@ -18,25 +18,6 @@ function paragraphOf(item: Y.Item): Y.XmlElement | null {
     at = parent._item;
   }
   return null;
-}
-
-function touchedBy(doc: Y.Doc, updates: readonly Uint8Array[]): Set<Y.XmlElement> {
-  const touched = new Set<Y.XmlElement>();
-  const record = (client: number, clock: number, length: number) => {
-    const structs = doc.store.clients.get(client);
-    if (!structs || length <= 0) return;
-    for (let i = Y.findIndexSS(structs, clock); i < structs.length && structs[i].id.clock < clock + length; i++) {
-      const struct = structs[i];
-      const paragraph = struct instanceof Y.Item ? paragraphOf(struct) : null;
-      if (paragraph) touched.add(paragraph);
-    }
-  };
-  for (const update of updates) {
-    const { structs, ds } = Y.decodeUpdate(update);
-    for (const struct of structs) if (!(struct instanceof Y.Skip)) record(struct.id.client, struct.id.clock, struct.length);
-    for (const [client, ranges] of ds.clients) for (const range of ranges) record(client, range.clock, range.len);
-  }
-  return touched;
 }
 
 /** The things of a Map of things by position, then id; one without a position first, for its text counts too. */
@@ -72,7 +53,7 @@ function* bodies(pages: unknown): Generator<unknown> {
 export const unsavedSlideText: TouchedReader = (doc, updates) => {
   // Asked for only when it is there: asking would add the root to a document that has none.
   if (!doc.share.has('pages')) return [];
-  const touched = touchedBy(doc, updates);
+  const touched = touchedBy(doc, updates, paragraphOf);
   const found: Y.XmlElement[] = [];
   if (touched.size > 0) {
     for (const body of bodies(doc.getMap('pages'))) {
