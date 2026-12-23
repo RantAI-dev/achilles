@@ -276,7 +276,7 @@ describe('Keep forever', () => {
     await press('Keep forever');
     await waitFor(() => expect(message().textContent).toBe('Version 2 is kept forever.'));
     expect(screen.getByText('1 of 200 kept forever')).toBeTruthy();
-    expect((await row(2)).textContent).toContain('Keep forever');
+    expect((await row(2)).textContent).toContain('Kept forever');
     expect((await row(2)).textContent).not.toContain('Deleted after');
     await waitFor(() => expect(focused() === button('Stop keeping')).toBe(true));
     // A young version is not about to be deleted, so there is nothing to ask.

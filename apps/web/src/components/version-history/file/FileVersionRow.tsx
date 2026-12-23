@@ -24,7 +24,7 @@ export const FileVersionRow: React.FC<{
         <span className="flex w-full flex-wrap items-center gap-x-2 gap-y-1">
           <span className="mr-auto text-sm font-medium text-foreground tabular-nums">{versionTitle(version)}</span>
           {version.isCurrent && <span className={BADGE}>Current</span>}
-          {version.isPinned && <span className={BADGE}>Keep forever</span>}
+          {version.isPinned && <span className={BADGE}>Kept forever</span>}
         </span>
         {newName && <span className="text-xs text-foreground [overflow-wrap:anywhere]">{version.filename}</span>}
         <span className="text-xs text-muted-foreground tabular-nums [overflow-wrap:anywhere]">{versionDetail(version)}</span>
