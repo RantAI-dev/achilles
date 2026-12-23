@@ -121,8 +121,9 @@ export const WorkTable: React.FC<WorkTableProps> = (props) => {
       <table
         aria-label={label}
         // Fixed widths, so the columns of one group line up with those of the next.
-        className="w-full min-w-(--table-min) table-fixed border-collapse text-left @max-[700px]:min-w-0"
-        style={{ '--table-min': `${minWidth}px` } as React.CSSProperties}
+        className="w-full min-w-(--table-min) table-fixed border-collapse text-left @max-[700px]:min-w-0 @min-[980px]:min-w-(--table-min-wide)"
+        // The team column only shows from 980px, so only then does the table need room for it.
+        style={{ '--table-min': `${minWidth}px`, '--table-min-wide': `${minWidth + (hideTeam ? 0 : WIDTH.team)}px` } as React.CSSProperties}
       >
         <thead className="border-b border-border">
           <tr>

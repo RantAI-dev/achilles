@@ -163,14 +163,16 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
       teamMembersQuery.data ? teamMembersQuery.data.map((m) => m.userId) : team.memberIds
     );
     const desiredIds = new Set([effectiveLeadId, ...memberIds]);
-    if (workTeams.membershipConflict(team.id, Array.from(desiredIds))) {
-      setError('Reassign open work and context roles before removing a member.');
-      return;
-    }
     const toAdd = Array.from(desiredIds).filter(
       (id) => !existingIds.has(id) && !(effectiveLeadId !== team.leadId && id === effectiveLeadId)
     );
     const toRemove = Array.from(existingIds).filter((id) => !desiredIds.has(id));
+    // Only people this save removes can leave work behind. The Work directory may list members this team no longer has.
+    const staying = [...team.memberIds, team.leadId, ...desiredIds].filter((id) => !toRemove.includes(id));
+    if (toRemove.length > 0 && workTeams.membershipConflict(team.id, staying)) {
+      setError('Reassign open work and context roles before removing a member.');
+      return;
+    }
 
     try {
       if (isOrgAdminUser) {
