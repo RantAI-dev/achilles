@@ -86,3 +86,27 @@ async fn a_change_to_guest_that_commits_first_leaves_no_asset() {
     changed_before_the_settlement_locks("UPDATE org_members SET role = 'guest' WHERE user_id = $1")
         .await;
 }
+
+#[tokio::test]
+async fn somebody_elses_upload_answers_like_an_unknown_one() {
+    let world = World::new().await;
+    let budi = world.member("budi.santoso@sinar-abadi.test").await;
+    let open = world.space("Company news", "company").await;
+    sqlx::query("UPDATE workspace_spaces SET default_access = 'view' WHERE id = $1")
+        .bind(open)
+        .execute(&world.pool)
+        .await
+        .unwrap();
+    let (_, imported) = world.queued(&world.owner, None).await;
+    for space in [Some(open), None] {
+        let ask = |blob: Uuid| json!({ "blobId": blob, "format": "xlsx", "spaceId": space });
+        let (unknown, unknown_body) = world.start(&budi, ask(Uuid::now_v7())).await;
+        let (foreign, foreign_body) = world.start(&budi, ask(imported)).await;
+        assert_eq!(
+            (foreign, error_code(&foreign_body)),
+            (unknown, error_code(&unknown_body)),
+            "into {space:?}"
+        );
+    }
+    world.finish().await;
+}
