@@ -101,6 +101,27 @@ pub async fn version(pool: &PgPool, org: Uuid, asset: Uuid, number: i32) -> Uuid
     id
 }
 
+/// Makes `version` an old upload, so a time copied from `created_at` differs from one set now.
+pub async fn uploaded_a_year_ago(pool: &PgPool, version: Uuid) {
+    let aged = sqlx::query(
+        "UPDATE workspace_file_versions SET created_at = now() - interval '1 year' WHERE id = $1",
+    )
+    .bind(version)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert_eq!(aged.rows_affected(), 1);
+}
+
+/// What any write of a version row would change: the row's transaction and `updated_at`.
+pub async fn row_stamp(pool: &PgPool, version: Uuid) -> (String, String) {
+    sqlx::query_as("SELECT xmin::text, updated_at::text FROM workspace_file_versions WHERE id = $1")
+        .bind(version)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
 /// Moves the file's current version pointer, in a transaction of its own.
 pub async fn point(pool: &PgPool, asset: Uuid, version: Option<Uuid>) {
     let moved = sqlx::query(
