@@ -61,8 +61,16 @@ export function useScreen(onEnd: (reason?: 'empty') => void) {
     document.addEventListener('fullscreenchange', changed);
     return () => document.removeEventListener('fullscreenchange', changed);
   }, [end]);
-  const { enter } = useFullscreen(root);
-  useEffect(() => void enter(), [enter]);
+  const { enter, exit } = useFullscreen(root);
+  const up = useRef(false);
+  useEffect(() => {
+    up.current = true;
+    void enter().then(() => {
+      // Granted only after the show was gone: nobody else would leave it.
+      if (!up.current && document.fullscreenElement === root.current) void exit();
+    });
+    return () => void (up.current = false);
+  }, [enter]);
   // Declared after `useFullscreen`: its clean-up has asked to leave, and the full screen is still there.
   useEffect(
     () => () => {
