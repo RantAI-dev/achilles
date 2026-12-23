@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { FromWorker, ToWorker } from '../protocol';
 import { startCalcWorker } from '../startCalcWorker';
+import { book, sheet } from './support/engine';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const scope = globalThis as unknown as Record<string, unknown>;
@@ -59,15 +60,20 @@ describe('the real worker', () => {
     });
   });
 
-  test('says that the calculation fails while the app has no engine', async () => {
+  test('calculates with the engine it loads', async () => {
     const posted: FromWorker[] = [];
     await withGlobals({ postMessage: (message: FromWorker) => posted.push(message), onmessage: null }, async () => {
       await import('../calcWorker');
+      const cells = sheet([['r1:c1', 6], ['r2:c1', '=`r1,c1`*7']]);
       (scope.onmessage as (event: { data: ToWorker }) => void)({
-        data: { kind: 'load', book: { order: [], styles: [], names: [] }, sheets: [], version: 1, careful: false },
+        data: { kind: 'load', book: book(), sheets: [['s1', cells]], version: 1, careful: false },
       });
-      await settle();
+      // The engine is WebAssembly that loads on the first message.
+      const finished = () => posted.some((message) => message.kind === 'failed' || (message.kind === 'values' && message.done));
+      for (let tries = 0; tries < 500 && !finished(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
     });
-    expect(posted).toMatchObject([{ kind: 'failed', version: 1 }]);
+    expect(posted.filter((message) => message.kind === 'failed')).toEqual([]);
+    const values = posted.flatMap((message) => (message.kind === 'values' ? message.sheets : []));
+    expect(Object.fromEntries(values.flatMap(([, found]) => found))['r2:c1']).toEqual({ value: 42, text: '42' });
   });
 });
