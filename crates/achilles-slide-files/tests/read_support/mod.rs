@@ -96,6 +96,8 @@ pub struct Pptx {
     pub slide_ids: String,
     /// What stands in `p:cSld` of the slides added from here on, before their shapes.
     pub background: String,
+    /// What stands in the theme's `a:fmtScheme`.
+    pub formats: String,
     slides: Vec<String>,
 }
 
@@ -122,6 +124,7 @@ impl Default for Pptx {
             layout_ids: String::new(),
             slide_ids: String::new(),
             background: String::new(),
+            formats: String::new(),
             slides: Vec::new(),
         }
     }
@@ -196,7 +199,8 @@ impl Pptx {
         .map(|(at, name)| format!(r#"<a:{name}><a:srgbClr val="{at:06X}"/></a:{name}>"#))
         .collect();
         let theme = format!(
-            r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="c">{colors}</a:clrScheme><a:fontScheme name="f"><a:majorFont><a:latin typeface="Georgia"/></a:majorFont><a:minorFont><a:latin typeface="Verdana"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#
+            r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="c">{colors}</a:clrScheme><a:fontScheme name="f"><a:majorFont><a:latin typeface="Georgia"/></a:majorFont><a:minorFont><a:latin typeface="Verdana"/></a:minorFont></a:fontScheme><a:fmtScheme name="s">{}</a:fmtScheme></a:themeElements></a:theme>"#,
+            self.formats
         );
         self.add(THEME, theme.into_bytes());
         self.writer.write(1 << 28).unwrap()

@@ -360,3 +360,73 @@ fn each_dropped_feature_is_named_once_with_its_count() {
     // The custom shape with text stays as a text box, so its words are kept.
     assert_eq!(slide(&deck, 0).page.elements.len(), 6);
 }
+
+#[test]
+fn a_cropped_picture_fill_covers_its_shape() {
+    let mut pptx = Pptx::default();
+    pptx.add("ppt/media/image1.png", png(8, 8));
+    let filled = |rest: &str| {
+        let fill = format!(r#"<a:blipFill><a:blip r:embed="rId2"/>{rest}</a:blipFill>"#);
+        shape("", &format!("{}{fill}", xfrm([0, 0, 1, 1])), "")
+    };
+    let shapes = [
+        filled(r#"<a:srcRect l="10000" r="10000"/><a:stretch><a:fillRect/></a:stretch>"#),
+        filled(r#"<a:stretch><a:fillRect t="-5000" b="-5000"/></a:stretch>"#),
+        filled(r#"<a:srcRect l="0"/><a:stretch><a:fillRect l="5000"/></a:stretch>"#),
+        filled("<a:stretch><a:fillRect/></a:stretch>"),
+    ];
+    let rels = [Rel::Part("image", "ppt/media/image1.png")];
+    pptx.slide_with("", &shapes.concat(), "", &rels);
+    let (_, deck) = read(&pptx.build());
+
+    let elements = slide(&deck, 0).page.elements.iter();
+    let modes: Vec<_> = elements
+        .map(|element| match &element.fill.value {
+            Fill::Image { mode, .. } => *mode,
+            other => panic!("a picture fill, not {other:?}"),
+        })
+        .collect();
+    assert_eq!(modes, [Some("cover"), Some("cover"), None, None]);
+}
+
+#[test]
+fn a_free_form_keeps_words_that_follow_an_empty_run() {
+    let body = words(&format!("<a:p>{}{}</a:p>", run("", ""), run("", "later")));
+    let geometry = format!("{}<a:custGeom/>", xfrm([0, 0, 1, 1]));
+    let (read, deck) = read(&one_slide(&shape("", &geometry, &body)));
+
+    assert_eq!(slide(&deck, 0).page.elements.len(), 1);
+    assert_eq!(dropped(&read), [("customShapes", 1)]);
+}
+
+#[test]
+fn a_group_fill_reaches_its_shapes() {
+    let inherits = shape("", &format!("{}<a:grpFill/>", xfrm([0, 0, 1, 1])), "");
+    let group = |fill: &str, body: &str| {
+        format!("<p:grpSp><p:nvGrpSpPr/><p:grpSpPr>{fill}</p:grpSpPr>{body}</p:grpSp>")
+    };
+    let paint = r#"<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>"#;
+    let nested = group("<a:grpFill/>", &inherits);
+    let shapes = group(paint, &nested) + &group("", &inherits);
+    let (_, deck) = read(&one_slide(&shapes));
+
+    let elements = &slide(&deck, 0).page.elements;
+    assert_eq!(elements[0].fill.value, Fill::Solid(theme("accent1")));
+    assert_eq!(elements[1].fill.from, Source::Default);
+}
+
+#[test]
+fn a_theme_background_that_is_no_colour_is_counted() {
+    let mut pptx = Pptx::default();
+    let styles = "<a:solidFill/><a:gradFill/><a:blipFill/>";
+    pptx.formats = format!("<a:bgFillStyleLst>{styles}</a:bgFillStyleLst>");
+    for index in [1001, 1002, 1003, 1003] {
+        let colour = r#"<a:schemeClr val="bg2"/>"#;
+        pptx.background = format!(r#"<p:bg><p:bgRef idx="{index}">{colour}</p:bgRef></p:bg>"#);
+        pptx.slide("");
+    }
+    let (read, deck) = read(&pptx.build());
+
+    assert_eq!(slide(&deck, 1).page.bg.value, Fill::Solid(theme("bg2")));
+    assert_eq!(dropped(&read), [("gradients", 1), ("images", 2)]);
+}
