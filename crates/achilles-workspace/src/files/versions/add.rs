@@ -2,7 +2,7 @@
 //! uploaded blob the file's current version. The same POST again finds its version, and bytes
 //! the file already holds are stored once.
 
-use achilles_blobs::{ReadyBlob, blob_still_referenced, lock_ready_blob, schedule_blob_reclaim};
+use achilles_blobs::{blob_still_referenced, lock_ready_blob, schedule_blob_reclaim};
 use achilles_core::asset_kind::AssetKind;
 use serde_json::json;
 use sqlx::PgConnection;
@@ -131,14 +131,26 @@ impl WorkspaceService {
         }
         // Given back below if anything refuses: the transaction rolls back.
         let reserved = take_reservation(conn, org_id, blob_id).await?;
+        // Blob rows are locked in id order, all before the refs row: `blob.reclaim` holds a blob
+        // row while its delete reads that row.
+        let older = same_bytes(conn, org_id, asset_id, blob_id).await?;
+        if let Some(older) = older.filter(|id| *id < blob_id) {
+            lock_ready_blob(conn, org_id, older)
+                .await
+                .map_err(from_blob_error)?;
+        }
         let ready = lock_ready_blob(conn, org_id, blob_id)
             .await
             .map_err(from_blob_error)?;
+        if let Some(older) = older.filter(|id| *id > blob_id) {
+            lock_ready_blob(conn, org_id, older)
+                .await
+                .map_err(from_blob_error)?;
+        }
         if blob_still_referenced(conn, org_id, blob_id).await? {
             return Err(WorkspaceError::Conflict("This upload is already in use."));
         }
 
-        let older = same_bytes(conn, org_id, asset_id, &ready).await?;
         let stored = older.unwrap_or(blob_id);
         // Judged after the search: bytes the file holds already add nothing.
         if older.is_none() && reserved.is_none() {
@@ -226,25 +238,25 @@ async fn version_of_upload(
 }
 
 /// The blob of a version of this file with the upload's bytes and declared type, which decides
-/// how they are served. Never another file's, so it tells nobody what other files hold.
+/// how they are served. Never another file's, so it tells nobody what other files hold. Those
+/// columns never change once a blob exists, so no row is locked to compare them.
 async fn same_bytes(
     conn: &mut PgConnection,
     org_id: Uuid,
     asset_id: Uuid,
-    upload: &ReadyBlob,
+    upload_id: Uuid,
 ) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT v.blob_id FROM workspace_file_versions v \
          JOIN blobs b ON b.org_id = v.org_id AND b.id = v.blob_id \
+         JOIN blobs u ON u.org_id = $1 AND u.id = $3 \
          WHERE v.org_id = $1 AND v.asset_id = $2 \
-           AND b.sha256 = $3 AND b.size = $4 AND b.content_type = $5 \
+           AND b.sha256 = u.sha256 AND b.size = u.size AND b.content_type = u.content_type \
          ORDER BY v.version_number LIMIT 1",
     )
     .bind(org_id)
     .bind(asset_id)
-    .bind(&upload.sha256)
-    .bind(upload.size_bytes)
-    .bind(&upload.content_type)
+    .bind(upload_id)
     .fetch_optional(conn)
     .await
 }
