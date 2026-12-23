@@ -100,6 +100,12 @@ pub(crate) fn validate_new_blob(
     })
 }
 
+/// The field checks [`crate::BlobService::create`] runs, for a route that answers them before it
+/// looks anything up. The size limit is not judged here.
+pub fn check_new_blob(input: &NewBlob) -> Result<(), BlobError> {
+    validate_new_blob(input.clone(), u64::MAX).map(|_| ())
+}
+
 pub(crate) fn validate_filename(raw: &str) -> Result<String, FieldError> {
     let filename = raw.trim().to_owned();
     let char_count = filename.chars().count();

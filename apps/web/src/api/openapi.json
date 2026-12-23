@@ -15882,6 +15882,250 @@
         }
       }
     },
+    "/v1/workspace/assets/{assetId}/versions": {
+      "post": {
+        "tags": [],
+        "summary": "Makes a completed upload the next version of the file. The same POST again answers 200 with\nthe version it made.",
+        "operationId": "create_file_version",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateVersionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The version this upload had already made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersionResultResponse"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "A new current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersionResultResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid asset id, body or blobId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not edit this file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset or upload not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not a file, the file is in Trash, the upload is not complete or already used, or the org quota is full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Blob storage is not configured",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspace/assets/{assetId}/versions/uploads": {
+      "post": {
+        "tags": [],
+        "summary": "Starts the upload of a new version: judges the file first, then creates the pending blob with\na quota reservation, answering exactly like `POST /v1/blobs`.",
+        "operationId": "create_file_version_upload",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Pending blob created with a presigned upload URL",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateBlobResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid asset id, body or field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not edit this file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not a file, the file is in Trash, or the org quota is full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Declared size exceeds the blob limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Blob storage is not configured",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspace/files": {
       "post": {
         "tags": [],
@@ -19854,6 +20098,19 @@
         },
         "additionalProperties": false
       },
+      "CreateVersionRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/workspace/assets/{assetId}/versions`.",
+        "required": [
+          "blobId"
+        ],
+        "properties": {
+          "blobId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "CreatedShareLinkResponse": {
         "type": "object",
         "description": "The create response: the link, and the token and the path a client opens, shown once.",
@@ -20752,6 +21009,121 @@
           "sizeBytes": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "FileVersionAuthorResponse": {
+        "type": "object",
+        "description": "Who made a version.",
+        "required": [
+          "id",
+          "displayName"
+        ],
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "FileVersionResponse": {
+        "type": "object",
+        "description": "One version of a Drive file.",
+        "required": [
+          "id",
+          "versionNumber",
+          "filename",
+          "contentType",
+          "sizeBytes",
+          "hasThumbnail",
+          "isPinned",
+          "isCurrent",
+          "restoredFromVersion",
+          "createdBy",
+          "createdAt",
+          "supersededAt",
+          "keptUntil"
+        ],
+        "properties": {
+          "contentType": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "createdBy": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FileVersionAuthorResponse",
+                "description": "`null` when the account is gone."
+              }
+            ]
+          },
+          "filename": {
+            "type": "string"
+          },
+          "hasThumbnail": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "isCurrent": {
+            "type": "boolean"
+          },
+          "isPinned": {
+            "type": "boolean"
+          },
+          "keptUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the age rule may delete it; `null` for the current one, a pinned one and one that\nwas never superseded."
+          },
+          "restoredFromVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The number it was restored from."
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "supersededAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` for the current version."
+          },
+          "versionNumber": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "FileVersionResultResponse": {
+        "type": "object",
+        "description": "The file as it is now, and the version the request made.",
+        "required": [
+          "asset",
+          "version"
+        ],
+        "properties": {
+          "asset": {
+            "$ref": "#/components/schemas/AssetResponse"
+          },
+          "version": {
+            "$ref": "#/components/schemas/FileVersionResponse"
           }
         }
       },
@@ -24543,6 +24915,32 @@
             "type": "string"
           }
         }
+      },
+      "VersionUploadRequest": {
+        "type": "object",
+        "description": "Request body of the upload start of a new version: the `POST /v1/blobs` fields. The file is\nthe one in the path.",
+        "required": [
+          "filename",
+          "contentType",
+          "sizeBytes",
+          "sha256"
+        ],
+        "properties": {
+          "contentType": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
       },
       "WorkingHours": {
         "type": "object",

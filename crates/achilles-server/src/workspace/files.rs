@@ -6,7 +6,7 @@
 use achilles_auth::OrgRole;
 use achilles_blobs::image_dims;
 use achilles_blobs::sniff;
-use achilles_blobs::{Caller as BlobCaller, NewBlob};
+use achilles_blobs::{BlobService, Caller as BlobCaller, NewBlob};
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use achilles_workspace::WorkspaceError;
@@ -172,25 +172,28 @@ pub(crate) async fn create_workspace_upload(
     if let Err(err) = service.check_upload_target(&ws_caller, &target).await {
         return ApiError::from(err).into_response();
     }
+    let upload = NewBlob {
+        filename: request.filename,
+        content_type: request.content_type,
+        size_bytes: request.size_bytes,
+        sha256: request.sha256,
+    };
     let bc = blob_caller(&org_caller);
-    let filename = request.filename;
-    let content_type = request.content_type;
-    let created = retry_after_prune(
-        state.pool(),
-        ws_caller.org_id,
-        "workspace.upload.create",
-        || {
-            blobs.create_with_quota(
-                &bc,
-                NewBlob {
-                    filename: filename.clone(),
-                    content_type: content_type.clone(),
-                    size_bytes: request.size_bytes,
-                    sha256: request.sha256.clone(),
-                },
-            )
-        },
-    )
+    start_upload(&state, &blobs, &bc, upload, "workspace.upload.create").await
+}
+
+/// Creates the pending blob with its quota reservation and answers like `POST /v1/blobs`. The
+/// caller has judged the target.
+pub(super) async fn start_upload(
+    state: &OrgState,
+    blobs: &BlobService,
+    caller: &BlobCaller,
+    upload: NewBlob,
+    operation: &'static str,
+) -> Response {
+    let created = retry_after_prune(state.pool(), caller.org_id, operation, || {
+        blobs.create_with_quota(caller, upload.clone())
+    })
     .await;
     match created {
         Ok(created) => (

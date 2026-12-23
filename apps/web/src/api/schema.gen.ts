@@ -2524,6 +2524,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace/assets/{assetId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Makes a completed upload the next version of the file. The same POST again answers 200 with
+         *     the version it made.
+         */
+        post: operations["create_file_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/assets/{assetId}/versions/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Starts the upload of a new version: judges the file first, then creates the pending blob with
+         *     a quota reservation, answering exactly like `POST /v1/blobs`.
+         */
+        post: operations["create_file_version_upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspace/files": {
         parameters: {
             query?: never;
@@ -3481,6 +3521,10 @@ export interface components {
             memberIds?: string[] | null;
             name: string;
         };
+        /** @description Request body for `POST /v1/workspace/assets/{assetId}/versions`. */
+        CreateVersionRequest: {
+            blobId: string;
+        };
         /** @description The create response: the link, and the token and the path a client opens, shown once. */
         CreatedShareLinkResponse: {
             audience: string;
@@ -3732,6 +3776,43 @@ export interface components {
             hasThumbnail: boolean;
             /** Format: int64 */
             sizeBytes: number;
+        };
+        /** @description Who made a version. */
+        FileVersionAuthorResponse: {
+            displayName: string;
+            id: string;
+        };
+        /** @description One version of a Drive file. */
+        FileVersionResponse: {
+            contentType: string;
+            createdAt: string;
+            createdBy: null | components["schemas"]["FileVersionAuthorResponse"];
+            filename: string;
+            hasThumbnail: boolean;
+            id: string;
+            isCurrent: boolean;
+            isPinned: boolean;
+            /**
+             * @description When the age rule may delete it; `null` for the current one, a pinned one and one that
+             *     was never superseded.
+             */
+            keptUntil: string | null;
+            /**
+             * Format: int32
+             * @description The number it was restored from.
+             */
+            restoredFromVersion: number | null;
+            /** Format: int64 */
+            sizeBytes: number;
+            /** @description `null` for the current version. */
+            supersededAt: string | null;
+            /** Format: int32 */
+            versionNumber: number;
+        };
+        /** @description The file as it is now, and the version the request made. */
+        FileVersionResultResponse: {
+            asset: components["schemas"]["AssetResponse"];
+            version: components["schemas"]["FileVersionResponse"];
         };
         FreeBusyRequestBody: {
             fromAt: string;
@@ -4801,6 +4882,17 @@ export interface components {
             memberCount: number;
             name: string;
             updatedAt: string;
+        };
+        /**
+         * @description Request body of the upload start of a new version: the `POST /v1/blobs` fields. The file is
+         *     the one in the path.
+         */
+        VersionUploadRequest: {
+            contentType: string;
+            filename: string;
+            sha256: string;
+            /** Format: int64 */
+            sizeBytes: number;
         };
         /** @description The days and local hours a member works, in their own time zone. */
         WorkingHours: {
@@ -17307,6 +17399,192 @@ export interface operations {
             /** @description Asset is already trashed */
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_file_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description The version this upload had already made */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileVersionResultResponse"];
+                };
+            };
+            /** @description A new current version */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileVersionResultResponse"];
+                };
+            };
+            /** @description Invalid asset id, body or blobId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit this file */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset or upload not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not a file, the file is in Trash, the upload is not complete or already used, or the org quota is full */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_file_version_upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Pending blob created with a presigned upload URL */
+            201: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateBlobResponse"];
+                };
+            };
+            /** @description Invalid asset id, body or field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit this file */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not a file, the file is in Trash, or the org quota is full */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Declared size exceeds the blob limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
