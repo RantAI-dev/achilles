@@ -111,8 +111,11 @@ impl PackageWriter {
     /// Writes the package, and stops with [`OfficeError::PayloadTooLarge`] as soon as it
     /// would pass `max_bytes`.
     ///
-    /// A package that deflates further than the import guard accepts has its largest
-    /// entries stored instead, so what is written here can be read back.
+    /// A package that deflates further than the import guard's ratio allows has its largest
+    /// entries stored instead. That keeps the ratio only: the guard's limits on compressed
+    /// size, total size and entry count are not checked here. A single very repetitive part
+    /// over the format's compressed limit, for example, is refused whether it is stored
+    /// (size) or deflated (ratio).
     pub fn write(self, max_bytes: u64) -> Result<Vec<u8>, OfficeError> {
         for (source, links) in &self.links {
             let targets = links.iter().filter_map(|link| match &link.target {
