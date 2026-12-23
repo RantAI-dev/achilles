@@ -1,5 +1,7 @@
 // The screen of one shared sheet. A lazy chunk: the sheet editor and yjs load with it.
-import React, { useState, useSyncExternalStore } from 'react';
+import React, { useRef, useState, useSyncExternalStore } from 'react';
+import { loginPathFor } from '../../../../auth/paths';
+import { LiveSessionNotices } from '../../../../components/live-status/LiveSessionNotices';
 import { LiveStatusLine } from '../../../../components/live-status/LiveStatusLine';
 import type { DocSession } from '../../../../lib/docSync/types';
 import { useAchilles } from '../../../../store/AchillesContext';
@@ -9,7 +11,7 @@ import { SheetEditor } from '../screen/SheetEditor';
 import type { SheetEditorProps } from '../screen/types';
 import type { SheetScreenProps } from './LiveSheetScreen';
 import { SheetScreenMenu } from './SheetScreenMenu';
-import { sheetOpenOptions } from './sheetSessions';
+import { linesText, sheetOpenOptions } from './sheetSessions';
 import { createSheetText } from './sheetText';
 
 const Frame: React.FC<{ bar?: React.ReactNode; children: React.ReactNode }> = ({ bar, children }) => (
@@ -25,9 +27,25 @@ const Frame: React.FC<{ bar?: React.ReactNode; children: React.ReactNode }> = ({
 const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> = ({ session, me }) => {
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [text] = useState(createSheetText);
+  const grid = useRef<HTMLDivElement>(null);
+  // The button that was pressed goes away with its notice.
+  const thenToGrid = (act: () => void) => () => {
+    act();
+    grid.current?.querySelector<HTMLElement>('[data-grid-scroller] textarea')?.focus({ preventScroll: true });
+  };
   return (
     <Frame bar={<LiveStatusLine snapshot={snapshot} noun="sheet" className="min-w-0 flex-1 truncate" />}>
-      <div className="min-h-0 flex-1">
+      <LiveSessionNotices
+        snapshot={snapshot}
+        noun="sheet"
+        signInHref={loginPathFor(window.location)}
+        unsentText={() => linesText(session.unsentCopy()?.blocks)}
+        copyLabel="Copy unsaved"
+        onDismiss={thenToGrid(() => session.dismissNotice())}
+        onContinue={thenToGrid(() => session.continueEditing())}
+        onRetry={thenToGrid(() => session.retry())}
+      />
+      <div ref={grid} className="min-h-0 flex-1">
         <SheetEditor session={session} me={me} text={text} />
       </div>
     </Frame>
