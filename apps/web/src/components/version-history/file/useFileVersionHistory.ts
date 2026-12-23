@@ -70,6 +70,8 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
   const [busy, setBusy] = useState(false);
   // The question whose Yes is on its way. Cancel and Escape clear it: the answer is then only told.
   const confirmed = useRef<FileVersionQuestion | null>(null);
+  // Gone, and told to someone who had left its change: its preview stays, as it may hold their focus.
+  const toldGone = useRef<string | null>(null);
 
   const pinnedCount = list.data?.pages[0]?.pinnedCount ?? null;
   const pinLimit = list.data?.pages[0]?.pinLimit ?? 200;
@@ -81,6 +83,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
 
   const pick = (version: FileVersion | null) => {
     chosenId.current = version?.id ?? null;
+    toldGone.current = null;
     setChosen(version);
     setQuestion(null);
   };
@@ -96,11 +99,12 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
     return text !== null;
   };
 
-  const versionGone = (versionId: string) => {
+  const versionGone = (versionId: string, letGo = false) => {
     if (chosenId.current !== versionId) return;
-    pick(null);
+    if (letGo) toldGone.current = versionId;
+    else pick(null);
     setDone(null);
-    fail(VERSION_TEXT.gone);
+    fail(VERSION_TEXT.gone, letGo);
     void list.refetch();
   };
 
@@ -128,6 +132,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
   // With every page read, a chosen version that is not in them was deleted.
   useEffect(() => {
     if (!chosen || !list.data || list.isFetching || list.hasNextPage || list.isError) return;
+    if (toldGone.current === chosen.id) return;
     if (!versions.some((version) => version.id === chosen.id)) versionGone(chosen.id);
   }, [list.data, list.isFetching]);
 
@@ -199,7 +204,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
     } catch (error) {
       if (stop(error) || chosenId.current !== version.id) return;
       if (!letGo()) setQuestion(null);
-      if (statusOf(error) === 404) return versionGone(version.id);
+      if (statusOf(error) === 404) return versionGone(version.id, letGo());
       if (isApiError(error, 'conflict')) return fail(FILE_VERSION_TEXT.full(pinLimit), letGo());
       if (!isUncertain(error)) return fail(formatMutationError(error), letGo());
       await list.refetch();
@@ -260,7 +265,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
       if (stop(error)) return;
       if (chosenId.current !== versionId) return void list.refetch();
       if (!letGo()) setQuestion(null);
-      if (statusOf(error) === 404) return versionGone(versionId);
+      if (statusOf(error) === 404) return versionGone(versionId, letGo());
       if (isApiError(error, 'conflict')) {
         void list.refetch();
         fail(FILE_VERSION_TEXT.newer, letGo());
