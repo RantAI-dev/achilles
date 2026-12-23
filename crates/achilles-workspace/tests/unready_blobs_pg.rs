@@ -200,12 +200,15 @@ async fn prune_keeps_a_reservation_of_a_running_upload() {
             Unready::Pending
         };
         let blob = unready_blob(&pool, org, user, kind).await;
-        sqlx::query("UPDATE blob_multipart_uploads SET state = $2 WHERE blob_id = $1")
-            .bind(blob)
-            .bind(state)
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "UPDATE blob_multipart_uploads SET state = $2, next_verify_at = now() \
+             WHERE blob_id = $1",
+        )
+        .bind(blob)
+        .bind(state)
+        .execute(&pool)
+        .await
+        .unwrap();
         running.push(blob);
     }
     let failed = unready_blob(&pool, org, user, Unready::Failed).await;

@@ -90,8 +90,9 @@ pub async fn upload_row(pool: &PgPool, org: Uuid, id: Uuid, key: &str, state: &s
     sqlx::query(
         "INSERT INTO blob_multipart_uploads \
          (org_id, blob_id, storage_key, upload_id, part_size_bytes, expected_parts, state, \
-          expires_at) \
-         VALUES ($1, $2, $3, 'upload-1', 8388608, 1, $4, now() + interval '1 day')",
+          expires_at, next_verify_at) \
+         VALUES ($1, $2, $3, 'upload-1', 8388608, 1, $4, now() + interval '1 day', \
+          CASE WHEN $4 IN ('completing', 'verifying') THEN now() END)",
     )
     .bind(org)
     .bind(id)
