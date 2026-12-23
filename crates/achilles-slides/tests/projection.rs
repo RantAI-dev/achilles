@@ -121,3 +121,18 @@ fn a_document_no_rule_takes_is_still_read() {
     assert_eq!(found.text, "");
     assert!(stored_deck(&doc).skipped > 0);
 }
+
+#[test]
+fn compaction_keeps_the_blob_of_an_entry_no_reader_takes() {
+    let client = Client::new(CLIENT, &deck());
+    let update = client.edit(|txn, roots| {
+        let unsized_picture = json!([format!("/v1/blobs/{}", blob(2)), 0, 10]);
+        roots.images.insert(txn, "img2", any(&unsized_picture));
+        roots.images.insert(txn, "not an id", any(&picture(3)));
+    });
+    let doc = applied(&[deck(), update]);
+    assert_eq!(stored_deck(&doc).images.len(), 1);
+    let found = SlidesHandler::new().extract(&doc).unwrap();
+    let kept: Vec<_> = found.blob_ids.into_iter().collect();
+    assert_eq!(kept, [blob(1), blob(2), blob(3)]);
+}

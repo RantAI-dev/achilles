@@ -3,20 +3,27 @@
 
 use achilles_crdt::{ExtractError, ExtractedContent};
 use achilles_doc_codec::parse_blob_ref;
+use achilles_slide_codec::{Plain, Shape};
 use uuid::Uuid;
 use yrs::Doc;
 
-use crate::project::project;
+use crate::project::Parts;
 
 pub(crate) fn extract(doc: &Doc) -> Result<ExtractedContent, ExtractError> {
-    let deck = project(doc);
-    let blob_ids = deck
-        .images
-        .values()
-        .filter_map(|image| Uuid::parse_str(parse_blob_ref(&image.src)?).ok())
-        .collect();
+    let parts = Parts::of(doc);
+    let raw = parts.raw();
+    // From the stored entries, also one that the reading leaves out: what the document still names
+    // keeps its blob.
+    let sources =
+        raw.images
+            .iter()
+            .filter_map(|(_, entry)| match entry.items().next().map(Plain::shape) {
+                Some(Shape::Text(src)) => parse_blob_ref(src),
+                _ => None,
+            });
+    let blob_ids = sources.filter_map(|id| Uuid::parse_str(id).ok()).collect();
     Ok(ExtractedContent {
-        text: deck.search_text(),
+        text: raw.assemble().search_text(),
         blob_ids,
     })
 }
