@@ -199,6 +199,52 @@ describeContract("slides.comments", (target) => {
     });
   });
 
+  describe("access, asked from outside", () => {
+    test("A11: without view access a trashed deck is 404 on every route, never asset_trashed", async () => {
+      const t = target();
+      const s = await seeded(t);
+      const { reads, writes } = deckCalls(s);
+      const outsider = await person(t, "member", s.owner.orgId);
+      const stranger = await person(t, "owner");
+      const guest = await person(t, "guest", s.owner.orgId);
+      await trashAsset(t, s.assetId);
+      for (const who of [outsider, stranger, guest]) await expectEach(t, who, [...reads, ...writes], "not_found");
+    });
+
+    test("A12: a viewer of a Doc under the slides routes, and a viewer of a deck under the docs routes, get 404 and not 403", async () => {
+      const t = target();
+      const s = await seeded(t);
+      const c = await cast(t);
+      const docThread = await createThread(t, c.commenter, c.assetId);
+
+      const asSlides = calls((rest) => slidesPath(c.assetId, rest), docThread.id, docThread.rootComment.id, slideThreadInput());
+      await expectEach(t, c.viewer, [...asSlides.writes, ...asSlides.reads], "not_found");
+      const asDocs = calls((rest) => docsPath(s.assetId, rest), s.thread.id, s.thread.rootComment.id, threadInput());
+      await expectEach(t, s.viewer, [...asDocs.writes, ...asDocs.reads], "not_found");
+      await expectUntouched(t, s);
+    });
+
+    test("A13: a key replayed by who may no longer comment is refused as a first call is, and answers no resource", async () => {
+      const t = target();
+      const s = await seeded(t);
+      const who = await person(t, "member", s.owner.orgId);
+      const grantId = await grantWithId(t, s.owner, s.assetId, who, "commenter");
+      const replayed = [
+        { name: "create thread", path: slidesPath(s.assetId, "/comment-threads"), body: slideThreadInput(), key: Bun.randomUUIDv7() },
+        { name: "reply", path: slidesPath(s.assetId, `/comment-threads/${s.thread.id}/comments`), body: { body: "Done" }, key: Bun.randomUUIDv7() },
+      ];
+      for (const call of replayed) expect((await send(t, who, "POST", call.path, call.body, call.key)).status).toBe(201);
+
+      const again = async (code: "permission_denied" | "not_found") => {
+        for (const call of replayed) await expectErrorEnvelope(await send(t, who, "POST", call.path, call.body, call.key), code);
+      };
+      await setGrantRole(t, s.owner, s.assetId, grantId, "viewer");
+      await again("permission_denied");
+      await deleteGrant(t, s.owner, s.assetId, grantId);
+      await again("not_found");
+    });
+  });
+
   describe("mentions", () => {
     test("A7: a mention of someone without access to the deck is refused as on a Doc, and notifies nobody", async () => {
       const t = target();
@@ -326,6 +372,26 @@ describeContract("slides.comments", (target) => {
       await viewer.socket.next(TAG.UPDATE);
       expect(viewer.socket.history.filter((frame) => frame.tag === COMMENTS)).toEqual([]);
       for (const joined of [editor, commenter, viewer]) joined.socket.close();
+    });
+
+    test("A14: a commenter lowered to viewer while joined gets no 0x07 frame any more", async () => {
+      const t = target();
+      const d = await deck(t);
+      const who = await person(t, "member", d.owner.orgId);
+      const grantId = await grantWithId(t, d.owner, d.assetId, who, "commenter");
+      const editor = await join(t, d.editor, d.assetId);
+      const lowered = await join(t, who, d.assetId);
+      await createSlideThread(t, d.commenter, d.assetId);
+      await lowered.socket.next(COMMENTS);
+      await editor.socket.next(COMMENTS);
+
+      await setGrantRole(t, d.owner, d.assetId, grantId, "viewer");
+      await createSlideThread(t, d.commenter, d.assetId);
+      await editor.socket.next(COMMENTS);
+      editor.socket.update(editor.generation, new Uint8Array(await Bun.file(SEED_FILE).arrayBuffer()));
+      await lowered.socket.next(TAG.UPDATE);
+      expect(lowered.socket.history.filter((frame) => frame.tag === COMMENTS).length).toBe(1);
+      for (const joined of [editor, lowered]) joined.socket.close();
     });
   });
 });
