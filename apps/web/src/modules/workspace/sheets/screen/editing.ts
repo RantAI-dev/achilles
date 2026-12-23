@@ -249,7 +249,9 @@ export class Editing {
   sessionChanged(): void {
     const { c } = this;
     if (!this.edit || !c.workbook || c.mayWrite(c.workbook.doc)) return;
-    this.drop(c.session.getSnapshot().doc === c.workbook.doc ? 'you can no longer edit' : 'the document was reloaded');
+    const { doc, phase } = c.session.getSnapshot();
+    const reloading = doc !== c.workbook.doc || phase === 'loading' || phase === 'joining';
+    this.drop(reloading ? 'the document was reloaded' : 'you can no longer edit');
   }
 
   /** Rows, columns or names moved: an open formula follows, but never under an input method. */
