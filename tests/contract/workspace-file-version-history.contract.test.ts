@@ -1,6 +1,6 @@
 // Version history of Drive files: the list, the restore of an older version and the download of one
 // version, with the refusals of all three routes and what Trash does to the list. Runs under
-// `drive.versions`, on the server only until the demo door has the module. Setting a pin is not
+// `drive.versions`. Setting a pin is not
 // covered here. Written before the build; do not edit to make them pass.
 import { expect, setDefaultTimeout, test } from "bun:test";
 

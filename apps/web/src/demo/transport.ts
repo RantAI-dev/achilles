@@ -563,6 +563,7 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
     'contacts.groups',
     'docs.comments',
     'docs.versions',
+    'drive.versions',
     // W3-5: the contract server runs a noop media plane, so it lists meetings; the demo matches it.
     'meetings',
     // W3-6: lobby and host controls, listed with meetings.
