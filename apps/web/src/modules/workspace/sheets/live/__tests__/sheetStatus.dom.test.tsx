@@ -1,11 +1,13 @@
 // What the screen says about the open sheet, over the real session and the fake room.
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from 'bun:test';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import * as Y from 'yjs';
 import { resetDemo } from '../../../drive/__tests__/demoDriveHarness';
 import { SHEET_SEED } from '../../model/seed';
 import { writeToken } from '../../model/tokens';
+import * as sheetText from '../sheetText';
+import { failedSheetText } from './failedSheetText';
 import { ALEX_ID, cell, input, notice, opened, openSheet, settle, status, storedCell, write, useSheetBrowser } from './sheetHarness';
 
 useSheetBrowser(beforeAll, afterAll);
@@ -238,6 +240,9 @@ describe('who is here', () => {
 });
 
 describe('with no calculation and no text functions', () => {
+  let made: { mockRestore(): void };
+  beforeAll(() => void (made = spyOn(sheetText, 'createSheetText').mockImplementation(failedSheetText)));
+  afterAll(() => made.mockRestore());
   const foot = () => within(screen.getByRole('group', { name: 'Status' }));
   const described = (row: number, col: number) => cell(row, col);
 
@@ -257,7 +262,7 @@ describe('with no calculation and no text functions', () => {
       },
     });
     await waitFor(() => expect(foot().getByText('Formulas are not calculated')).toBeTruthy(), { timeout: 8000 });
-    return { doc, stored: storedCell(doc, 2, 1) as string };
+    return { doc };
   }
 
   it('says so in one quiet line', async () => {
@@ -270,10 +275,10 @@ describe('with no calculation and no text functions', () => {
     expect(foot().queryByRole('button', { name: 'Try again' }) === null).toBe(true);
   }, 20000);
 
-  it('shows values as they are and a formula cell by its stored text', async () => {
-    const { stored } = await withFormula();
+  it('shows values as they are and a formula cell by its addresses', async () => {
+    await withFormula();
     expect(described(1, 1)).toBe('41');
-    expect(described(2, 1)).toBe(stored);
+    expect(described(2, 1)).toBe('=A1+1');
   }, 20000);
 
   it('takes values and text, and keeps a formula open with the reason', async () => {

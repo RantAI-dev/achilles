@@ -5,6 +5,7 @@ import { createCalcClient } from '../calc/calcClient';
 import type { CalcPort } from '../calc/protocol';
 import { browserClock } from '../calc/startCalcWorker';
 import type { CalcClient } from '../calc/types';
+import { writtenFormula } from './cellContent';
 import type { Controller } from './controller';
 import { Workbook } from './workbook';
 
@@ -39,9 +40,7 @@ export function useSheetModel(controller: Controller, doc: Y.Doc | null, startCa
         controller.emit();
       },
     };
-    const workbook = new Workbook(doc, client, options, (stored, sheet) =>
-      controller.text.getSnapshot() === 'ready' ? controller.text.toA1(stored, sheet) : stored,
-    );
+    const workbook = new Workbook(doc, client, options, (stored, sheet) => writtenFormula(controller.text, stored, sheet));
     controller.attach(workbook);
     client.load();
     return () => {

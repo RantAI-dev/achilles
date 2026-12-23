@@ -5,6 +5,7 @@ import * as Y from 'yjs';
 import { ALEX_ID, mountDrive, openWorkspaceAsset, PersonaSwitcher } from '../../../drive/__tests__/demoDriveHarness';
 import { screenSetup, type Screen, type ScreenOptions } from '../../../docs/__tests__/screenHarness';
 import { SHEET_CHOICE_KEY } from '../../../docs/liveEditor';
+import { loadCalcEngine } from '../../calc/engine';
 import type { FromWorker, ToWorker } from '../../calc/protocol';
 import { runWorkerProgram } from '../../calc/workerProgram';
 import { SHEET_SEED } from '../../model/seed';
@@ -16,17 +17,15 @@ export const BUDGET_ID = '461c34b1-cc61-5594-941f-bcff5bc1d770';
 export const BUDGET_TITLE = 'Q4 Marketing Budget';
 export { ALEX_ID };
 
-/** The app's worker as it is now: its program, with no engine to load. */
-export class NoEngineWorker {
-  static started = 0;
+/** The worker's program run in the page, over the engine `load` gives. */
+class PageWorker {
   onmessage: ((event: { data: FromWorker }) => void) | null = null;
   onerror: unknown = null;
   onmessageerror: unknown = null;
   private toWorker: (message: ToWorker) => void = () => {};
   private alive = true;
 
-  constructor() {
-    NoEngineWorker.started += 1;
+  constructor(load: Parameters<typeof runWorkerProgram>[1]) {
     runWorkerProgram(
       {
         post: (data) => queueMicrotask(() => this.alive && this.onmessage?.({ data })),
@@ -34,7 +33,7 @@ export class NoEngineWorker {
           this.toWorker = run;
         },
       },
-      () => Promise.reject(new Error('no engine')),
+      load,
     );
   }
 
@@ -48,14 +47,31 @@ export class NoEngineWorker {
   }
 }
 
+/** A worker whose engine cannot be loaded, so nothing is calculated. */
+export class NoEngineWorker extends PageWorker {
+  static started = 0;
+
+  constructor() {
+    super(() => Promise.reject(new Error('no engine')));
+    NoEngineWorker.started += 1;
+  }
+}
+
+/** The worker with the real engine. */
+export class EngineWorker extends PageWorker {
+  constructor() {
+    super(loadCalcEngine);
+  }
+}
+
 type Hook = (run: () => void) => void;
 
 /** happy-dom has no layout and runs no module worker. */
-export function useSheetBrowser(beforeAll: Hook, afterAll: Hook): void {
+export function useSheetBrowser(beforeAll: Hook, afterAll: Hook, worker: new () => PageWorker = NoEngineWorker): void {
   useGridSize(beforeAll, afterAll);
   const real = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
   beforeAll(() => {
-    Object.defineProperty(globalThis, 'Worker', { configurable: true, writable: true, value: NoEngineWorker });
+    Object.defineProperty(globalThis, 'Worker', { configurable: true, writable: true, value: worker });
   });
   afterAll(() => {
     if (real) Object.defineProperty(globalThis, 'Worker', real);

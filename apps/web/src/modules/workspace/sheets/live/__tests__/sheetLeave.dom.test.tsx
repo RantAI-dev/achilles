@@ -1,14 +1,20 @@
 // Leaving the screen with a cell still open: it is written, or what was typed stays within reach.
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from 'bun:test';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { JORDAN_ID, openWorkspaceAsset, resetDemo, switchToUser } from '../../../drive/__tests__/demoDriveHarness';
 import { LAUNCH_ID, type Screen } from '../../../docs/__tests__/screenHarness';
 import { isSheetEditorOn } from '../../../docs/liveEditor';
 import { at } from '../../screen/__tests__/support/mount';
+import * as sheetText from '../sheetText';
+import { failedSheetText } from './failedSheetText';
 import { ALEX_ID, click, input, key, opened, root, settle, storedCell, type, useSheetBrowser } from './sheetHarness';
 
 useSheetBrowser(beforeAll, afterAll);
+// `=1+1` stands here for a formula that cannot be written.
+let made: { mockRestore(): void };
+beforeAll(() => void (made = spyOn(sheetText, 'createSheetText').mockImplementation(failedSheetText)));
+afterAll(() => made.mockRestore());
 
 const clipboard: string[] = [];
 const realClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');

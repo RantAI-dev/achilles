@@ -1,8 +1,7 @@
-// Stands in for the text functions until the module that has them is part of the app: formulas are
-// then neither typed nor shown, and the editor says so.
-import type { SheetText } from '../screen/types';
+// Text functions that have failed for good, for tests of a screen that has none.
+import type { SheetText } from '../../screen/types';
 
-export function createSheetText(): SheetText {
+export function failedSheetText(): SheetText {
   return {
     getSnapshot: () => 'failed',
     subscribe: () => () => {},
