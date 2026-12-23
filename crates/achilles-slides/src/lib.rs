@@ -1,6 +1,6 @@
 //! Slides handler for the document sync socket (docs/slides.md). [`SlidesHandler`] checks the
 //! places and the structure of a live update and leaves the rules of the values to
-//! achilles-slide-codec. The server does not register it yet. No HTTP or socket code lives here.
+//! achilles-slide-codec. No HTTP or socket code lives here.
 
 mod counts;
 mod grammar;

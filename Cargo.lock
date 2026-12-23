@@ -340,6 +340,7 @@ dependencies = [
  "achilles-perm",
  "achilles-realtime",
  "achilles-sheets",
+ "achilles-slides",
  "achilles-workspace",
  "axum",
  "base64ct",

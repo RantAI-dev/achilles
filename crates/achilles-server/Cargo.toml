@@ -31,6 +31,7 @@ achilles-notify.workspace = true
 achilles-perm.workspace = true
 achilles-realtime.workspace = true
 achilles-sheets.workspace = true
+achilles-slides.workspace = true
 achilles-workspace.workspace = true
 axum = { workspace = true, features = ["ws"] }
 bytes.workspace = true

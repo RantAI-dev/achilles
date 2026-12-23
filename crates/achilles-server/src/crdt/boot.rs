@@ -1,5 +1,5 @@
-//! Boot wiring of the document sync: one store with the Docs and Sheets handlers, one room
-//! manager over it, the compaction worker on its own shutdown signal, and the revocation tailer
+//! Boot wiring of the document sync: one store with the Docs, Sheets and Slides handlers, one
+//! room manager over it, the compaction worker on its own shutdown signal, and the revocation tailer
 //! that rechecks sockets after a permission delete. Shutdown runs in order: the tailer
 //! is signalled first (in `drain_and_join_workers`), the gateway drains its sockets,
 //! the tailer is joined, the rooms drain and checkpoint, and only then does the
@@ -20,6 +20,7 @@ use achilles_docs::DocsHandler;
 use achilles_realtime::gateway::Gateway;
 use achilles_realtime::ticket::TicketStore;
 use achilles_sheets::SheetsHandler;
+use achilles_slides::SlidesHandler;
 use achilles_workspace::{WorkspaceHooks, WorkspaceService};
 use sqlx::PgPool;
 use tokio::sync::{Notify, watch};
@@ -191,9 +192,11 @@ pub fn build(
 ) -> Result<CrdtBoot, ServerError> {
     let docs = Arc::new(DocsHandler::new(pool.clone()));
     let sheets = Arc::new(SheetsHandler::new());
+    let slides = Arc::new(SlidesHandler::with_database(pool.clone()));
     let handlers: HashMap<AssetKind, Arc<dyn CrdtAssetHandler>> = HashMap::from([
         (AssetKind::Doc, docs.clone() as Arc<dyn CrdtAssetHandler>),
         (AssetKind::Sheet, sheets.clone()),
+        (AssetKind::Slide, slides.clone()),
     ]);
     let store_config = CrdtConfig::default();
     check_handler_limits(&handlers, &store_config)?;
@@ -204,6 +207,7 @@ pub fn build(
             .with_config(store_config)
             .with_extractor(docs)
             .with_extractor(sheets)
+            .with_extractor(slides)
             .with_outbox_wake(notify)
             .with_reservation_releaser(hooks.reservation_releaser().clone()),
     );
@@ -251,8 +255,11 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use achilles_core::config::{DbConfig, WebConfig};
+    use achilles_crdt::WireUpdate;
     use achilles_db::Db;
     use uuid::Uuid;
+    use yrs::updates::decoder::Decode;
+    use yrs::{Map, Out, ReadTxn, Transact, Update, XmlFragment, XmlOut, XmlTextPrelim};
 
     use super::*;
 
@@ -429,12 +436,53 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn docs_and_sheets_are_registered() {
+    async fn docs_sheets_and_slides_are_registered() {
         let boot = test_boot();
         assert_eq!(
             boot.state.handler_kinds,
-            HashSet::from([AssetKind::Doc, AssetKind::Sheet])
+            HashSet::from([AssetKind::Doc, AssetKind::Sheet, AssetKind::Slide])
         );
+    }
+
+    /// The room makes an update that costs much to apply wait for one of the server's slots. A
+    /// handler that does not count its updates would put every edit of a deck in that line.
+    #[tokio::test]
+    async fn an_ordinary_edit_of_a_deck_is_not_a_heavy_update() {
+        let seeded = || {
+            let doc = achilles_crdt::new_document();
+            let seed = Update::decode_v1(achilles_slides::SEED).unwrap();
+            doc.transact_mut().apply_update(seed).unwrap();
+            doc
+        };
+        // What a client sends when a person types into the title of the first slide.
+        let client = seeded();
+        let pages = client.get_or_insert_map("pages");
+        let typed = {
+            let mut txn = client.transact_mut();
+            let before = txn.state_vector();
+            let title = ["s1", "elements", "title"].iter().fold(pages, |map, key| {
+                let Some(Out::YMap(child)) = map.get(&txn, key) else {
+                    panic!("the seed has no {key}");
+                };
+                child
+            });
+            let Some(Out::YXmlFragment(body)) = title.get(&txn, "body") else {
+                panic!("the title has no body");
+            };
+            let Some(XmlOut::Element(paragraph)) = body.get(&txn, 0) else {
+                panic!("the body has no paragraph");
+            };
+            paragraph.push_back(&mut txn, XmlTextPrelim::new("Quarterly review"));
+            txn.encode_state_as_update_v1(&before)
+        };
+
+        // The handler as `build` registers it.
+        let handler = SlidesHandler::with_database(test_boot().revocation_pool.clone());
+        let stored = seeded();
+        let mut room = handler.room_state(&stored);
+        let update = WireUpdate::decode(&typed).unwrap();
+        let cost = handler.check_update(&stored, &update, &mut *room).unwrap();
+        assert!(cost < achilles_collab::HEAVY_UPDATE_COST, "cost {cost}");
     }
 
     #[tokio::test]
