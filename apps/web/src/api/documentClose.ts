@@ -16,9 +16,9 @@ const LOST_EDITS = 'Your last edits were not saved.';
 export function documentCloseAction(
   close: { code: number; error?: string | null },
   state: { restoredHere: boolean; hasUnsavedEdits: boolean },
-): { reload: true; message: string | null } | null {
+): { reload: true; message: string | null } | { refetch: true } | null {
   if (close.code !== CLOSE_STALE_GENERATION) return null;
-  if (close.error === STATE_REFETCH) return { reload: true, message: null };
+  if (close.error === STATE_REFETCH) return { refetch: true };
   const said = [state.restoredHere ? null : RESTORED, state.hasUnsavedEdits ? LOST_EDITS : null].filter(Boolean);
   return { reload: true, message: said.length > 0 ? said.join(' ') : null };
 }
