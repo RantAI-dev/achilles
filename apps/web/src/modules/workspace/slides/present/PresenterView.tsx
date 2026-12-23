@@ -71,14 +71,14 @@ export function PresenterView({ win, page, next, blank, number, total, timer, no
 
       <div className="flex min-h-0 flex-1 gap-3">
         <div className="flex flex-col gap-2" style={{ width: main }}>
-          {page ? <SlideView page={page} width={main} height={mainHeight} imageUrl={imageUrl} /> : <End height={mainHeight} />}
+          {page ? <SlideView page={page} width={main} height={mainHeight} imageUrl={imageUrl} edge /> : <End height={mainHeight} />}
           {blank && <p className="text-center text-muted-foreground">The audience sees a {blank} screen.</p>}
         </div>
         <div className="flex min-h-0 flex-col gap-2" style={{ width: side }}>
           {page && (
             <>
               <h2 className="text-xs font-medium text-muted-foreground">Next</h2>
-              {next ? <SlideView page={next} width={side} height={nextHeight} imageUrl={imageUrl} /> : <End height={nextHeight} />}
+              {next ? <SlideView page={next} width={side} height={nextHeight} imageUrl={imageUrl} edge /> : <End height={nextHeight} />}
             </>
           )}
           {notes}

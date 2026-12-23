@@ -155,8 +155,8 @@ describe('the screen and the focus', () => {
     opener.remove();
   });
 
-  it('ends on Back on a phone, and takes its step of the history away when it ends otherwise', async () => {
-    window.matchMedia = ((query: string) => ({ matches: query === PHONE_QUERY, addEventListener() {}, removeEventListener() {} })) as unknown as typeof matchMedia;
+  it.each(['phone', 'desktop'])('ends on Back, and takes its step of the history away when it ends otherwise (%s)', async (at) => {
+    window.matchMedia = ((query: string) => ({ matches: at === 'phone' && query === PHONE_QUERY, addEventListener() {}, removeEventListener() {} })) as unknown as typeof matchMedia;
     window.history.replaceState({ at: 'deck' }, '');
     const first = mount();
     await settle();
