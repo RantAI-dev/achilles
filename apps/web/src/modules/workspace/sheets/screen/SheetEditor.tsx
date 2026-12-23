@@ -75,9 +75,12 @@ function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, cl
       {ready ? (
         <Editor controller={controller} clipboard={clipboard} />
       ) : (
-        <p role="status" className="p-4 text-sm text-muted-foreground">
-          Loading sheet
-        </p>
+        // A stopped session loads nothing more; its notice says why.
+        snapshot.phase !== 'stopped' && (
+          <p role="status" className="p-4 text-sm text-muted-foreground">
+            Loading sheet
+          </p>
+        )
       )}
     </div>
   );
