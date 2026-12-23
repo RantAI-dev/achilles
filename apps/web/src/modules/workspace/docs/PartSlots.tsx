@@ -1,6 +1,7 @@
 // The places on the screen that the parts of the editor fill.
 import { PanelRight } from 'lucide-react';
 import React, { useState } from 'react';
+import { useAccess } from '../../../api/AccessProvider';
 import { Button } from '../../../components/ui/button';
 import { SheetDialog, SheetDialogContent } from '../../../components/ui/sheet-dialog';
 import { useMediaQuery } from '../../../lib/useMediaQuery';
@@ -17,7 +18,10 @@ export const PartSlot: React.FC<{ slot: 'Toolbar' | 'Header' | 'Overlay'; props:
 export function useRail(props: DocPartProps | null): { button: React.ReactNode; panel: React.ReactNode } {
   const wide = useMediaQuery('(min-width: 1024px)');
   const [open, setOpen] = useState(false);
-  const rails = DOC_PARTS.filter((part) => part.Rail);
+  const { canAccess } = useAccess();
+  const rails = DOC_PARTS.filter(
+    (part) => part.Rail && props && (part.hasRail?.(props.snapshot, canAccess) ?? true),
+  );
   if (!props || rails.length === 0) return { button: null, panel: null };
   const content = rails.map(({ name, Rail }) => Rail && <Rail key={name} {...props} />);
   if (wide) {

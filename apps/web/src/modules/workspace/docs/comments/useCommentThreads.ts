@@ -1,6 +1,7 @@
 // What the panel and the text share: who may comment, the threads and the chosen one.
 import { useEffect, useMemo } from 'react';
 import { useStore } from 'zustand';
+import type { Access } from '../../../../api/access';
 import { useAccess } from '../../../../api/AccessProvider';
 import type { CommentThreadResponse } from '../../../../api/clients/docComments';
 import { threadRows, useThread, useThreadList } from '../../../../api/queries/useDocComments';
@@ -8,10 +9,10 @@ import type { DocSnapshot } from '../../../../lib/docSync/types';
 import type { CommentsState, CommentsStore } from './commentsStore';
 
 /** A viewer may not read comments, so nothing is shown and nothing asked. */
-export function useCanComment(snapshot: DocSnapshot): boolean {
-  const { canAccess } = useAccess();
-  return canAccess('docs.comments') && (snapshot.role === 'commenter' || snapshot.role === 'editor');
-}
+export const canComment = (snapshot: DocSnapshot, canAccess: Access['canAccess']): boolean =>
+  canAccess('docs.comments') && (snapshot.role === 'commenter' || snapshot.role === 'editor');
+
+export const useCanComment = (snapshot: DocSnapshot): boolean => canComment(snapshot, useAccess().canAccess);
 
 export const useComments = (store: CommentsStore): CommentsState => useStore(store);
 
