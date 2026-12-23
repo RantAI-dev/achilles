@@ -65,6 +65,12 @@ async fn the_new_checks_refuse_what_they_should() {
     let part = "INSERT INTO blob_multipart_parts (org_id, blob_id, part_number, etag, size_bytes) \
                 SELECT org_id, blob_id, 1,";
     let from = "FROM blob_multipart_uploads WHERE blob_id = $1";
+    let numbered = |number: i32, size: i32| {
+        format!(
+            "INSERT INTO blob_multipart_parts (org_id, blob_id, part_number, etag, size_bytes) \
+             SELECT org_id, blob_id, {number}, 'aa', {size} {from}"
+        )
+    };
     let refused = [
         (
             single,
@@ -118,6 +124,45 @@ async fn the_new_checks_refuse_what_they_should() {
             multipart,
             format!("{upload} expected_parts = 10001 WHERE blob_id = $1"),
             "ck_blob_multipart_uploads_expected_parts",
+        ),
+        (
+            multipart,
+            format!("{upload} upload_id = '' WHERE blob_id = $1"),
+            "ck_blob_multipart_uploads_upload_id",
+        ),
+        (
+            multipart,
+            format!("{upload} upload_id = repeat('é', 1025) WHERE blob_id = $1"),
+            "ck_blob_multipart_uploads_upload_id",
+        ),
+        (
+            multipart,
+            format!("{upload} part_size_bytes = 0 WHERE blob_id = $1"),
+            "ck_blob_multipart_uploads_part_size_bytes",
+        ),
+        (
+            single,
+            "INSERT INTO blob_multipart_uploads (org_id, blob_id, storage_key, upload_id, \
+             part_size_bytes, expected_parts, state, expires_at) \
+             SELECT org_id, id, 'blobs/y', 'upload-2', 1, 1, 'open', now() FROM blobs \
+             WHERE id = $1"
+                .to_owned(),
+            "ck_blob_multipart_uploads_kind",
+        ),
+        (
+            multipart,
+            numbered(0, 1),
+            "ck_blob_multipart_parts_part_number",
+        ),
+        (
+            multipart,
+            numbered(10_001, 1),
+            "ck_blob_multipart_parts_part_number",
+        ),
+        (
+            multipart,
+            numbered(1, 0),
+            "ck_blob_multipart_parts_size_bytes",
         ),
         (
             multipart,

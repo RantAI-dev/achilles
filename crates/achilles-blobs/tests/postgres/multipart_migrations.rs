@@ -15,6 +15,7 @@ use super::*;
 
 /// The last version before the three migrations.
 const BEFORE: i64 = 20_270_201_100_000;
+const KINDS: i64 = 20_270_202_090_000;
 const VALIDATE: i64 = 20_270_202_100_000;
 const TABLES: i64 = 20_270_202_110_000;
 
@@ -190,11 +191,18 @@ async fn wait_for_first_try(pool: &PgPool, first_line: &str, migration: &JoinHan
 #[tokio::test]
 async fn a_migration_lock_timeout_can_be_retried() {
     const KIND: &str = "-- Blobs uploaded in parts";
+    const ROWS: &str = "-- Checks the rows that were there";
     const UPLOADS: &str = "-- The S3 multipart upload behind a blob";
     // The statement a request holds its lock with, the migration that waits for it, the
     // migrations applied when that one gives up, and what other requests keep doing meanwhile.
     let cases = [
         ("SELECT id FROM blobs", KIND, 0, "SELECT id FROM blobs"),
+        (
+            "LOCK TABLE blobs IN SHARE UPDATE EXCLUSIVE MODE",
+            ROWS,
+            1,
+            "UPDATE blobs SET filename = filename",
+        ),
         (
             "UPDATE organizations SET name = name",
             UPLOADS,
@@ -212,7 +220,7 @@ async fn a_migration_lock_timeout_can_be_retried() {
         let old = Old::new().await;
         if applied > 0 {
             sqlx::migrate!("../../migrations")
-                .run_to(VALIDATE, &old.pool)
+                .run_to(if applied == 1 { KINDS } else { VALIDATE }, &old.pool)
                 .await
                 .unwrap();
         }
