@@ -27,9 +27,9 @@ export function nextNotices(
       return { ...state, broken: event.kind === 'broken' };
     case 'changeTooLarge':
       return { ...state, changeTooLarge: true };
-    case 'stepTooLarge':
-      return { ...state, stepTooLarge: event.text };
     // A second loss must not replace the first: this is the only copy of both.
+    case 'stepTooLarge':
+      return { ...state, stepTooLarge: [...(state.stepTooLarge ?? []), ...event.text] };
     case 'textLost':
       return { ...state, textLost: [...(state.textLost ?? []), ...event.text] };
     case 'dismiss':
