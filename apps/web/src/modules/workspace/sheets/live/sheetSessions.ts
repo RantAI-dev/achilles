@@ -1,0 +1,6 @@
+// How every session of a sheet is opened. A session keeps the reader of whoever opened it first, so
+// the screen and the history panel both take theirs from here. It loads yjs.
+import type { DocOpenOptions } from '../../../../lib/docSync/types';
+import { readSheetWork } from '../screen/sheetWork';
+
+export const sheetOpenOptions = (): DocOpenOptions => ({ touched: readSheetWork });
