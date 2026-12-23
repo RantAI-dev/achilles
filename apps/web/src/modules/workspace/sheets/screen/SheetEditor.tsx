@@ -1,5 +1,6 @@
 /** One open sheet document: the grid, the formula bar and the tabs over one model and calculation. */
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type SyntheticEvent } from 'react';
+import { useIsPhone } from '../../../../lib/phone';
 import { startCalcWorker } from '../calc/startCalcWorker';
 import { Controller, type Today } from './controller';
 import { FormulaBar } from './FormulaBar';
@@ -27,6 +28,8 @@ function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, cl
   controller.today = today;
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const status = useSyncExternalStore(text.subscribe, text.getSnapshot);
+  const phone = useIsPhone();
+  controller.phone = phone;
   useSyncExternalStore(controller.signal.subscribe, controller.signal.version);
   useSheetModel(controller, snapshot.doc, startCalc);
   usePresence(controller, session);
@@ -36,6 +39,9 @@ function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, cl
     controller.text.setStructure(controller.workbook.structure());
     controller.emit();
   }, [controller, status]);
+
+  // A window narrowed to a phone's takes the edit away like a lost right.
+  useLayoutEffect(() => controller.editing.sessionChanged(), [controller, phone]);
 
   // After the grid's own effects: a caret set here is not moved again.
   useLayoutEffect(() => {
