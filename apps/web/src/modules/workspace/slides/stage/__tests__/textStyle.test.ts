@@ -78,8 +78,19 @@ describe('safeHref', () => {
     expect(safeHref('HTTP://rantai.dev')).toBe('http://rantai.dev/');
     expect(safeHref('mailto:ops@rantai.dev')).toBe('mailto:ops@rantai.dev');
     expect(safeHref('tel:+6221555')).toBe('tel:+6221555');
-    for (const bad of ['javascript:alert(1)', ' JavaScript:alert(1)', 'java\tscript:alert(1)', 'data:text/html,x', '/drive', 'rantai.dev', '']) {
+    for (const bad of ['javascript:alert(1)', ' JavaScript:alert(1)', 'java\tscript:alert(1)', 'data:text/html,x', 'rantai.dev', 'drive', '']) {
       expect(safeHref(bad) === null).toBe(true);
     }
+  });
+
+  it('keeps an address on the same origin that begins with one slash', () => {
+    expect(safeHref('/drive')).toBe('/drive');
+    expect(safeHref('/')).toBe('/');
+    expect(safeHref('/docs/plan?view=2#intro')).toBe('/docs/plan?view=2#intro');
+  });
+
+  it('refuses a bare fragment and anything that would leave the origin', () => {
+    const away = ['#intro', '//evil.example', '/\\evil.example', '\\\\evil.example', ' //evil.example', '/\t/evil.example', '/\n\\evil.example', '/.//evil.example', '/a/..//evil.example'];
+    for (const bad of away) expect([bad, safeHref(bad)]).toEqual([bad, null]);
   });
 });
