@@ -60,6 +60,24 @@ fn kept_number(text: &str) -> bool {
         .is_ok_and(|number| number.is_normal() || number == 0.0 && zero)
 }
 
+/// Whether an element without content is a cell the importer reads right as it stands: one with a
+/// place on a sheet and no type. With a type it reads the missing value as 0 or `FALSE`.
+fn bare(start: &BytesStart<'_>) -> Result<bool, OfficeError> {
+    let mut placed = false;
+    for attribute in start.attributes() {
+        let attribute = attribute.map_err(invalid)?;
+        match attribute.key.as_ref() {
+            b"r" => {
+                placed = std::str::from_utf8(&attribute.value)
+                    .is_ok_and(|reference| position(reference).is_some());
+            }
+            b"t" => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(placed)
+}
+
 /// The 1-based row and column of `A1`, within a sheet.
 fn position(reference: &str) -> Option<(u32, u32)> {
     let digits = reference.find(|c: char| c.is_ascii_digit())?;
@@ -115,6 +133,12 @@ impl Sheets {
     ) -> Result<Vec<u8>, OfficeError> {
         let mut merged = 0;
         let out = rewrite(xml, |path, start, element| {
+            // A file can hold millions of cells with nothing but a format, so one goes through as
+            // it is, before anything is allocated for it.
+            if start.local_name().as_ref() == b"c" && !element.is_open() && bare(start)? {
+                self.count_cell()?;
+                return Ok(Visit::Keep);
+            }
             let name = local(start);
             if path.len() == 1 {
                 const KEPT: [&str; 7] = [
@@ -167,6 +191,11 @@ impl Sheets {
         Ok(out)
     }
 
+    fn count_cell(&mut self) -> Result<(), OfficeError> {
+        self.cells += 1;
+        within(self.cells, MAX_CELL_ELEMENTS)
+    }
+
     /// One cell as the importer is to read it.
     fn cell<'a>(
         &mut self,
@@ -174,8 +203,7 @@ impl Sheets {
         events: &[Event<'a>],
         dropped: &mut LeftOut,
     ) -> Result<Vec<Event<'a>>, OfficeError> {
-        self.cells += 1;
-        within(self.cells, MAX_CELL_ELEMENTS)?;
+        self.count_cell()?;
         let mut cell = attributes(start)?;
         let reference = cell.remove("r").unwrap_or_default();
         position(&reference).ok_or(OfficeError::Invalid)?;

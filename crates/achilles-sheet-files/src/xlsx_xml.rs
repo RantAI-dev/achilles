@@ -113,6 +113,11 @@ pub(crate) struct Element<'r, 'a> {
 }
 
 impl<'a> Element<'_, 'a> {
+    /// Whether it has an end tag, so it may hold something.
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
     /// All of its events. Reads them on the first call.
     pub(crate) fn events(&mut self) -> Result<&[Event<'a>], OfficeError> {
         if self.events.is_none() {
