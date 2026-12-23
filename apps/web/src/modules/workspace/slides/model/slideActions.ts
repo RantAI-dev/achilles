@@ -21,11 +21,11 @@ const slidesOf = (view: View): Ordered[] =>
 
 const chosen = (view: View, ids: readonly string[]) => slidesOf(view).filter((slide) => ids.includes(slide.id));
 
-/** What a layout offers a new slide: its placeholders, but date, footer and number. */
-function placeholders(layout: Y.Map<unknown>): [string, BoxSpec][] {
-  return ordered(layout.get('elements')).flatMap(({ pos, map }): [string, BoxSpec][] => {
+/** What a layout offers a slide: its placeholders, but date, footer, number and those in `but`. */
+export function placeholders(layout: Y.Map<unknown>, but: ReadonlySet<string> = new Set()): [string, BoxSpec][] {
+  return ordered(layout.get('elements')).flatMap(({ id, pos, map }): [string, BoxSpec][] => {
     const ph = placeholder(map.get('ph'));
-    if (map.get('deleted') === true || !ph || ph[0] === 'date' || ph[0] === 'footer' || ph[0] === 'number') return [];
+    if (but.has(id) || map.get('deleted') === true || !ph || ph[0] === 'date' || ph[0] === 'footer' || ph[0] === 'number') return [];
     const source = kindOf(map);
     const kind = source === 'shape' || source === 'image' ? source : 'text';
     const geom = map.get('geom');

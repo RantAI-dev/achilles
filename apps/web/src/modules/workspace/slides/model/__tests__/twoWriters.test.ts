@@ -62,6 +62,7 @@ function act(person: Person, pick: Chooser, pressed: Pressed): void {
     () => actions.moveSlides(pick.some(slides), pick.under(3) === 0 ? null : (pick.one(slides) ?? null)),
     () => actions.setHidden(pick.some(slides), pick.under(2) === 0),
     () => actions.setSlideName(slide, pick.one(['One', 'Two', ''])!),
+    () => actions.setLayout(pick.under(3) === 0 ? pick.some(slides) : [slide], pick.one(model.layouts())!.id),
     () => actions.setTransition([slide], pick.one([null, { type: 'fade' as const }, { type: 'push' as const, ms: 900 }])!),
     () => actions.addText(slide, pick.frame()),
     () => actions.addShape(slide, pick.one(['rect', 'ellipse', 'star5'])!, pick.frame()),
