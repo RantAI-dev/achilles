@@ -7,7 +7,9 @@ import { useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { Button } from '../../../components/ui/button';
 import { formatBytes } from '../../../lib/formatBytes';
 import { AiExcludedBadge } from './AiExcludedBadge';
+import { AssetHeaderActions, type HeaderAction } from './AssetHeaderActions';
 import { FilePreview } from './FilePreview';
+import { useFileVersionEntry } from './fileVersionEntry';
 import { isShareLinkEndError, useMintFileDownload, type MintFileDownload } from './useAssetDownload';
 import { invalidateAssetRead } from './useAssetRecheck';
 
@@ -71,6 +73,13 @@ export const FileView: React.FC<FileViewProps> = ({ asset, shareLinkId, linkEnd,
 
   const meta = [sizeText, contentType].filter(Boolean).join(' · ');
 
+  const versions = useFileVersionEntry();
+  const versionActions: HeaderAction[] = [];
+  // A share link may raise the role its answer names; the history is for the file's own editors.
+  if (versions && shareLinkId === null && versions.offered(asset)) {
+    versionActions.push({ icon: 'history', label: 'Version history', run: (from) => versions.openHistory(asset, from) });
+  }
+
   return (
     <div className="flex h-full flex-col bg-background">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3">
@@ -84,6 +93,7 @@ export const FileView: React.FC<FileViewProps> = ({ asset, shareLinkId, linkEnd,
           </div>
           {meta && <p className="truncate text-xs text-muted-foreground">{meta}</p>}
         </div>
+        <AssetHeaderActions actions={versionActions} />
         <Button
           type="button"
           variant="default"
@@ -110,6 +120,8 @@ export const FileView: React.FC<FileViewProps> = ({ asset, shareLinkId, linkEnd,
           </div>
         ) : (
           <FilePreview
+            // Keyed by the version, so a restore or an upload shows nothing of the one before.
+            key={version.id}
             contentType={contentType}
             filename={filename}
             sizeBytes={sizeBytes}

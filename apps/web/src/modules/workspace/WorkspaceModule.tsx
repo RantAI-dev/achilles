@@ -35,6 +35,7 @@ import {
   type LinkAssetTarget,
 } from './drive/driveTypes';
 import { DriveStorageUnavailableNote, DriveUploadsFeedback } from './drive/DriveUploadsPanel';
+import { FileVersionsHost } from './drive/FileVersionsHost';
 import { FileView } from './drive/FileView';
 import { OpenedAssetStatus } from './drive/OpenedAssetStatus';
 import { TrashView } from './drive/TrashView';
@@ -53,7 +54,13 @@ import { useSessionEpoch } from '../../api/RuntimeProvider';
 import { useAssetDownload } from './drive/useAssetDownload';
 import { clearShareLinkEnd, markOpenedShareLinkUnstarred, useShareLinkEnd } from './shareLinkOpened';
 
-export const WorkspaceModule: React.FC = () => {
+export const WorkspaceModule: React.FC = () => (
+  <FileVersionsHost>
+    <WorkspaceScreens />
+  </FileVersionsHost>
+);
+
+const WorkspaceScreens: React.FC = () => {
   const {
     currentUser,
     baseRecords,
