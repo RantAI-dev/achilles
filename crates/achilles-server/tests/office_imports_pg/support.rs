@@ -1,18 +1,15 @@
-//! The in-process router with the booted server's Workspace hooks, an import service with a stub
-//! importer and a child the test drives, and an in-memory object store.
+//! The world of one test: its database, its people and the in-process router with the booted
+//! server's Workspace hooks and import service.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly, NewInvite, OrgRole};
-use achilles_blobs::{
-    BlobQuotaGuard, BlobService, BoxFuture, ObjectStore, StoreError, VerifiedObject,
-};
+use achilles_blobs::{BlobQuotaGuard, BlobService};
 use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
 use achilles_core::asset_kind::AssetKind;
 use achilles_core::config::{AppEnv, WebConfig};
@@ -21,10 +18,7 @@ use achilles_crdt::CrdtStore;
 use achilles_notify::{
     NotificationEvent, NotificationPublisher, NotificationRegistry, NotificationSource,
 };
-use achilles_office::{
-    ChildLimits, Dropped, ImportPayload, OfficeError, OfficeFormat, OfficeImporter,
-    OfficeImporters, OfficePermit, OfficeSemaphore,
-};
+use achilles_office::{OfficeFormat, OfficeImporter, OfficeImporters, OfficeSemaphore};
 use achilles_perm::PgPermissionService;
 use achilles_realtime::bus::BroadcastBus;
 use achilles_realtime::clock::SystemClock;
@@ -32,7 +26,7 @@ use achilles_realtime::gateway::{
     Gateway, GatewaySettings, PresenceVisibility, SessionCheck, SessionCheckError, VisibilityError,
 };
 use achilles_realtime::ticket::{TicketSettings, TicketStore};
-use achilles_server::office::{ImportChild, OfficeImports, OfficeImportsParts};
+use achilles_server::office::{OfficeImports, OfficeImportsParts};
 use achilles_server::storage_boot::{quota_contributors, workspace_hooks};
 use achilles_server::{
     AppState, AuthState, CAPABILITIES, ChatState, NotificationsState, OrgState, ProbeError,
@@ -47,10 +41,11 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgConnection, PgPool};
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::Notify;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+use super::fakes::{FakeChild, MemStore, StubImporter};
 use super::pg;
 
 const WEB_ORIGIN: &str = "http://web.allowed.test";
@@ -118,175 +113,6 @@ impl NotificationSource for NoopSource {
         targets: &'a [achilles_notify::TargetRef],
     ) -> achilles_notify::BoxFuture<'a, Result<Vec<bool>, achilles_notify::SourceError>> {
         Box::pin(async move { Ok(vec![false; targets.len()]) })
-    }
-}
-
-/// Object keys and their bytes.
-#[derive(Clone, Default)]
-pub struct MemStore {
-    objects: Arc<Mutex<HashMap<String, Vec<u8>>>>,
-    /// How many of the next reads fail.
-    pub failing_reads: Arc<AtomicUsize>,
-}
-
-impl ObjectStore for MemStore {
-    fn head<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<u64>, StoreError>> {
-        Box::pin(async move {
-            let objects = self.objects.lock().unwrap();
-            Ok(objects.get(key).map(|bytes| bytes.len() as u64))
-        })
-    }
-    fn copy<'a>(&'a self, _from: &'a str, _to: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
-        Box::pin(async { Err(StoreError::Missing) })
-    }
-    fn read_verified<'a>(
-        &'a self,
-        _key: &'a str,
-        _max_bytes: u64,
-    ) -> BoxFuture<'a, Result<VerifiedObject, StoreError>> {
-        Box::pin(async { Err(StoreError::Missing) })
-    }
-    fn read_head<'a>(
-        &'a self,
-        key: &'a str,
-        max: usize,
-    ) -> BoxFuture<'a, Result<Vec<u8>, StoreError>> {
-        Box::pin(async move {
-            let failing = |left: usize| left.checked_sub(1);
-            let order = Ordering::SeqCst;
-            if self
-                .failing_reads
-                .fetch_update(order, order, failing)
-                .is_ok()
-            {
-                return Err(StoreError::Missing);
-            }
-            let objects = self.objects.lock().unwrap();
-            let bytes = objects.get(key).ok_or(StoreError::Missing)?;
-            Ok(bytes.iter().copied().take(max).collect())
-        })
-    }
-    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
-        Box::pin(async move {
-            self.objects.lock().unwrap().remove(key);
-            Ok(())
-        })
-    }
-}
-
-/// The child process, driven by the test: it may be held until released, and may be told how to
-/// fail. It answers with a small workbook otherwise.
-pub struct FakeChild {
-    holding: Mutex<bool>,
-    released: Semaphore,
-    failures: Mutex<VecDeque<OfficeError>>,
-    /// Gets a permit each time a run starts.
-    pub entered: Semaphore,
-    pub runs: AtomicUsize,
-    /// Runs whose caller dropped them before they answered.
-    pub abandoned: AtomicUsize,
-}
-
-impl Default for FakeChild {
-    fn default() -> Self {
-        Self {
-            holding: Mutex::new(false),
-            released: Semaphore::new(0),
-            failures: Mutex::default(),
-            entered: Semaphore::new(0),
-            runs: AtomicUsize::new(0),
-            abandoned: AtomicUsize::new(0),
-        }
-    }
-}
-
-impl FakeChild {
-    /// Every later run waits for [`Self::release`].
-    pub fn hold(&self) {
-        *self.holding.lock().unwrap() = true;
-    }
-
-    /// Lets `runs` held runs answer, and no longer holds new ones.
-    pub fn release(&self, runs: usize) {
-        *self.holding.lock().unwrap() = false;
-        self.released.add_permits(runs);
-    }
-
-    pub fn fail(&self, error: OfficeError) {
-        self.failures.lock().unwrap().push_back(error);
-    }
-
-    pub async fn started(&self) {
-        bounded(&self.entered, "no run started").await;
-    }
-}
-
-/// A broken rule must fail its test, not leave it waiting for a run that never comes.
-async fn bounded(semaphore: &Semaphore, stuck: &str) {
-    tokio::time::timeout(Duration::from_secs(30), semaphore.acquire())
-        .await
-        .expect(stuck)
-        .unwrap()
-        .forget();
-}
-
-struct Abandoned<'a>(Option<&'a AtomicUsize>);
-
-impl Drop for Abandoned<'_> {
-    fn drop(&mut self) {
-        if let Some(count) = self.0 {
-            count.fetch_add(1, Ordering::SeqCst);
-        }
-    }
-}
-
-impl ImportChild for FakeChild {
-    fn run<'a>(
-        &'a self,
-        _hold: Arc<OfficePermit>,
-        _task: &'static str,
-        _format: OfficeFormat,
-        _input: Vec<u8>,
-        _limits: ChildLimits,
-    ) -> achilles_db::BoxFuture<'a, Result<Vec<u8>, OfficeError>> {
-        Box::pin(async move {
-            self.runs.fetch_add(1, Ordering::SeqCst);
-            let mut abandoned = Abandoned(Some(&self.abandoned));
-            let held = *self.holding.lock().unwrap();
-            self.entered.add_permits(1);
-            if held {
-                bounded(&self.released, "a held run was never released").await;
-            }
-            abandoned.0 = None;
-            if let Some(error) = self.failures.lock().unwrap().pop_front() {
-                return Err(error);
-            }
-            ImportPayload {
-                dropped: vec![Dropped::new("charts", 3)],
-                payload: achilles_sheets::SEED.to_vec(),
-            }
-            .encode()
-        })
-    }
-}
-
-struct StubImporter;
-
-impl OfficeImporter for StubImporter {
-    fn asset_kind(&self) -> AssetKind {
-        AssetKind::Sheet
-    }
-
-    fn task(&self) -> &'static str {
-        "stub"
-    }
-
-    fn limits(&self) -> ChildLimits {
-        ChildLimits {
-            wall: Duration::from_secs(60),
-            heap_bytes: 1 << 28,
-            output_bytes: 1 << 24,
-        }
     }
 }
 
@@ -555,6 +381,86 @@ impl World {
         .unwrap();
     }
 
+    /// No asset, and no trace of the source.
+    pub async fn assert_nothing_left(&self, source: Uuid) {
+        assert_eq!(self.assets().await, 0);
+        assert!(!self.reserved(source).await);
+        assert!(self.reclaim_scheduled(source).await);
+    }
+
+    /// Waits until `count` backends of this database stand at a lock.
+    pub async fn wait_until_blocked(&self, count: i64) {
+        let waiting = "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        for _ in 0..500 {
+            let blocked: i64 = sqlx::query_scalar(waiting)
+                .fetch_one(&self.pool)
+                .await
+                .unwrap();
+            if blocked >= count {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("fewer than {count} callers are waiting for a lock");
+    }
+
+    /// Waits until the loop has moved `job` to `status`.
+    pub async fn wait_until_status(&self, job: Uuid, status: &str) {
+        for _ in 0..500 {
+            let now: String =
+                sqlx::query_scalar("SELECT status FROM office_import_jobs WHERE id = $1")
+                    .bind(job)
+                    .fetch_one(&self.pool)
+                    .await
+                    .unwrap();
+            if now == status {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the job never became {status}");
+    }
+
+    /// The service of a server that can import nothing.
+    pub fn without_formats(&self) -> Arc<OfficeImports> {
+        service_with(
+            self.pool.clone(),
+            self.child.clone(),
+            self.store.clone(),
+            2,
+            OfficeImporters::new(),
+        )
+    }
+
+    /// The owner of a second organization on the same server.
+    pub async fn outsider(&self) -> Person {
+        let mut tx = self.pool.begin().await.unwrap();
+        let created = create_org_with_owner(
+            &mut tx,
+            &self.auth,
+            OrgCreation::Seed,
+            Uuid::now_v7(),
+            "Cahaya Timur",
+            Uuid::now_v7(),
+            "dewi.lestari@cahaya-timur.test",
+            "Dewi Lestari",
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let token = created.link.rsplit_once("/invite/").unwrap().1.to_owned();
+        let session = self
+            .auth
+            .accept_invite(&token, PASSWORD, None, &client())
+            .await
+            .unwrap();
+        Person {
+            id: session.me.user.id,
+            cookie: format!("achilles_session={}", session.token),
+        }
+    }
+
     pub async fn expire_lease(&self, job: Uuid) {
         let done = sqlx::query(
             "UPDATE office_import_jobs SET lease_expires_at = clock_timestamp() \
@@ -615,20 +521,31 @@ pub fn import_service(
     store: MemStore,
     jobs: usize,
 ) -> Arc<OfficeImports> {
+    let importer: Arc<dyn OfficeImporter> = Arc::new(StubImporter);
+    let importers = OfficeImporters::new()
+        .with(OfficeFormat::Xlsx, importer.clone())
+        .with(OfficeFormat::Csv, importer);
+    service_with(pool, child, store, jobs, importers)
+}
+
+fn service_with(
+    pool: PgPool,
+    child: Arc<FakeChild>,
+    store: MemStore,
+    jobs: usize,
+    importers: OfficeImporters,
+) -> Arc<OfficeImports> {
     let perm = Arc::new(PgPermissionService::new(pool.clone()));
     let workspace = WorkspaceService::new(
         pool.clone(),
         perm,
         workspace_hooks(LIMIT, &quota_contributors()).unwrap(),
     );
-    let importer: Arc<dyn OfficeImporter> = Arc::new(StubImporter);
     Arc::new(OfficeImports::new(OfficeImportsParts {
         pool: pool.clone(),
         quota_guard: guard(),
         semaphore: Arc::new(OfficeSemaphore::new(jobs)),
-        importers: OfficeImporters::new()
-            .with(OfficeFormat::Xlsx, importer.clone())
-            .with(OfficeFormat::Csv, importer),
+        importers,
         child,
         store: Arc::new(store),
         workspace,

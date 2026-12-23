@@ -15,13 +15,6 @@ use super::support::{LIMIT, World, XLSX, error_code, import_service, send};
 
 const HEADS: &str = "SELECT count(*) FROM crdt_heads WHERE asset_id = $1";
 
-/// Ends one job with no asset and no trace of its source.
-async fn assert_nothing_left(world: &World, source: Uuid) {
-    assert_eq!(world.assets().await, 0);
-    assert!(!world.reserved(source).await);
-    assert!(world.reclaim_scheduled(source).await);
-}
-
 #[tokio::test]
 async fn a_finished_import_makes_the_sheet_and_gives_up_its_source() {
     let world = World::new().await;
@@ -108,7 +101,7 @@ async fn a_right_taken_away_while_the_job_runs_leaves_no_asset() {
     let space = world.space("Board", "private").await;
     let (ended, source) = run_while(&world, Some(space), "leaves the space").await;
     assert_eq!(ended, json!({ "status": "failed", "code": "not_found" }));
-    assert_nothing_left(&world, source).await;
+    world.assert_nothing_left(source).await;
     world.finish().await;
 }
 
@@ -120,7 +113,7 @@ async fn a_person_deactivated_while_the_job_runs_gets_no_asset() {
         ended,
         json!({ "status": "failed", "code": "permission_denied" })
     );
-    assert_nothing_left(&world, source).await;
+    world.assert_nothing_left(source).await;
     world.finish().await;
 }
 
@@ -132,7 +125,7 @@ async fn a_person_made_a_guest_while_the_job_runs_gets_no_asset() {
         ended,
         json!({ "status": "failed", "code": "permission_denied" })
     );
-    assert_nothing_left(&world, source).await;
+    world.assert_nothing_left(source).await;
     world.finish().await;
 }
 
@@ -155,7 +148,7 @@ async fn cancel_while_it_runs_ends_the_child_and_leaves_nothing() {
         .unwrap();
     assert_eq!(run.status.as_str(), "cancelled");
     assert_eq!(world.child.abandoned.load(Ordering::SeqCst), 1);
-    assert_nothing_left(&world, source).await;
+    world.assert_nothing_left(source).await;
     let (status, refused) = world.cancel(&world.owner, job).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(error_code(&refused), "conflict");
@@ -213,7 +206,7 @@ async fn a_job_lost_twice_fails() {
     let view = world.job(&world.owner, job).await;
     assert_eq!(view["status"], "failed", "{view}");
     assert_eq!(view["error"]["code"], "internal");
-    assert_nothing_left(&world, source).await;
+    world.assert_nothing_left(source).await;
     world.finish().await;
 }
 
@@ -232,7 +225,7 @@ async fn a_child_that_somebody_killed_is_tried_twice_more() {
     }
     let view = world.job(&world.owner, job).await;
     assert_eq!(view["error"]["code"], "unavailable");
-    assert_nothing_left(&world, source).await;
+    world.assert_nothing_left(source).await;
     world.finish().await;
 }
 
@@ -267,7 +260,7 @@ async fn storage_that_stays_away_fails_the_job_as_unavailable() {
     let view = world.job(&world.owner, job).await;
     assert_eq!(view["error"]["code"], "unavailable", "{view}");
     assert_eq!(world.child.runs.load(Ordering::SeqCst), 0);
-    assert_nothing_left(&world, source).await;
+    world.assert_nothing_left(source).await;
     world.finish().await;
 }
 
@@ -300,7 +293,7 @@ async fn a_file_the_child_refuses_fails_at_once() {
     let view = world.job(&world.owner, job).await;
     assert_eq!(view["error"]["code"], "invalid_request", "{view}");
     assert_eq!(world.child.runs.load(Ordering::SeqCst), 1);
-    assert_nothing_left(&world, source).await;
+    world.assert_nothing_left(source).await;
     world.finish().await;
 }
 
@@ -325,7 +318,7 @@ async fn a_full_organization_fails_the_job_and_keeps_no_asset() {
     let view = world.job(&world.owner, job).await;
     assert_eq!(view["status"], "failed", "{view}");
     assert_eq!(view["error"]["code"], "workspace_storage_limit_reached");
-    assert_nothing_left(&world, source).await;
+    world.assert_nothing_left(source).await;
     world.finish().await;
 }
 

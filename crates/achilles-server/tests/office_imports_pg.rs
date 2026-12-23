@@ -8,6 +8,9 @@
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
+#[path = "office_imports_pg/fakes.rs"]
+mod fakes;
+
 #[path = "office_imports_pg/support.rs"]
 mod support;
 
