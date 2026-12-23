@@ -34,6 +34,12 @@ export type Scanned = { tokens: Token[] } | { error: 'formula' | 'formulaLength'
 const ID = /^[A-Za-z0-9_-]{1,16}$/;
 export const isId = (text: string): boolean => ID.test(text);
 
+/** The row id and column id of a `row:col` key, null when it is not one. */
+export function splitKey(key: string): [row: string, col: string] | null {
+  const [row, col, more] = key.split(':');
+  return col !== undefined && more === undefined && isId(row) && isId(col) ? [row, col] : null;
+}
+
 function coord(text: string, max: number): Coord | null {
   const absolute = text.startsWith('$');
   const rest = absolute ? text.slice(1) : text;
