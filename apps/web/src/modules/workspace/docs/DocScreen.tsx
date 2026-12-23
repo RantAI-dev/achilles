@@ -8,8 +8,12 @@ import { useAchilles } from '../../../store/AchillesContext';
 import { blocksToText } from './blocksToText';
 import { DocRecovery } from './DocRecovery';
 import { useDocSession } from './docSessions';
+import type { DocPartContext } from './editor/parts';
+import { EditorNotices } from './EditorNotices';
 import { EditorLoadFailed } from './LiveDocScreen';
+import { PartSlot, useRail } from './PartSlots';
 import { ScreenMenu } from './ScreenMenu';
+import { useDocEditor } from './useDocEditor';
 
 export interface DocScreenProps {
   assetId: string;
@@ -26,20 +30,46 @@ const Frame: React.FC<{ bar?: React.ReactNode; children: React.ReactNode }> = ({
   </div>
 );
 
-const OpenDocument: React.FC<{ session: DocSession }> = ({ session }) => {
+const OpenDocument: React.FC<{ session: DocSession; me: DocPartContext['me'] }> = ({ session, me }) => {
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const context: DocPartContext = { assetId: session.assetId, me, session };
+  const { host, editor, notices, dismiss } = useDocEditor(context);
+  const partProps = editor ? { ...context, editor, snapshot } : null;
+  const rail = useRail(partProps);
+  // The button that was pressed goes away with its notice.
+  const thenToText = (act: () => void) => () => {
+    act();
+    editor?.view.dom.focus({ preventScroll: true });
+  };
   return (
-    <Frame bar={<LiveStatusLine snapshot={snapshot} noun="document" />}>
+    <Frame
+      bar={
+        <>
+          <LiveStatusLine snapshot={snapshot} noun="document" className="min-w-0 flex-1" />
+          {partProps && <PartSlot slot="Header" props={partProps} />}
+          {rail.button}
+        </>
+      }
+    >
       <LiveSessionNotices
         snapshot={snapshot}
         noun="document"
         signInHref={loginPathFor(window.location)}
         unsentText={() => blocksToText(session.unsentCopy()?.blocks ?? [])}
-        onDismiss={() => session.dismissNotice()}
-        onContinue={() => session.continueEditing()}
-        onRetry={() => session.retry()}
+        onDismiss={thenToText(() => session.dismissNotice())}
+        onContinue={thenToText(() => session.continueEditing())}
+        onRetry={thenToText(() => session.retry())}
       />
+      <EditorNotices notices={notices} onDismiss={(notice) => thenToText(() => dismiss(notice))()} />
       <DocRecovery session={session} snapshot={snapshot} />
+      <div className="flex min-h-0 flex-1">
+        <div className="relative min-w-0 flex-1 overflow-y-auto">
+          {/* The editor draws into it; React gives it no children. */}
+          <div ref={host} className="mx-auto w-full max-w-3xl px-4 py-6 md:px-10" hidden={snapshot.doc === null} />
+          {partProps && <PartSlot slot="Overlay" props={partProps} />}
+        </div>
+        {rail.panel}
+      </div>
     </Frame>
   );
 };
@@ -47,7 +77,10 @@ const OpenDocument: React.FC<{ session: DocSession }> = ({ session }) => {
 const DocScreen: React.FC<DocScreenProps> = ({ assetId, title }) => {
   const { currentUser } = useAchilles();
   const { session, failed, retry } = useDocSession(currentUser.id, assetId, title);
-  if (session) return <OpenDocument session={session} />;
+  if (session) {
+    const me = { id: currentUser.id, name: currentUser.name };
+    return <OpenDocument key={session.assetId} session={session} me={me} />;
+  }
   return (
     <Frame>
       {failed ? (
