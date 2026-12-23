@@ -325,6 +325,20 @@ describe('downloads and names', () => {
     expect(answer.headers.get('cache-control')).toBe('no-store');
   });
 
+  test('a version that shares an older blob is downloaded under its own name', async () => {
+    const w = world();
+    const alex = await w.signIn('alex');
+    const file = await newFile(alex, { filename: 'draft.pdf', text: 'aaa' });
+    await newVersion(alex, file.id, { filename: 'other.pdf', text: 'bbbbb' });
+    const { version } = await newVersion(alex, file.id, { filename: 'final.pdf', text: 'aaa' });
+    const [current, , first] = w.store.workspaceFiles.history.of(file.id);
+    expect(current.blobId).toBe(first.blobId);
+    const download = await getFileVersionDownload(alex.transport, file.id, version.id);
+    expect(download.filename).toBe('final.pdf');
+    expect(await disposition(alex, download.url)).toContain('filename="final.pdf"');
+    expect((await getAssetDownload(alex.transport, file.id)).filename).toBe('final.pdf');
+  });
+
   test('a thumbnail belongs to the current version and keeps its own name', async () => {
     const w = world();
     const alex = await w.signIn('alex');
