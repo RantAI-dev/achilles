@@ -26,16 +26,24 @@ import {
 } from './fileHarness';
 
 const originalMatchMedia = window.matchMedia;
+const realAnchorClick = HTMLAnchorElement.prototype.click;
+/** The filenames handed to the browser. A real click would move the page of the next test file. */
+let saved: string[] = [];
 const noMotion = document.createElement('style');
 noMotion.textContent = '[role="dialog"], [data-vaul-overlay] { animation-name: none !important; }';
 
 beforeEach(() => {
   document.head.appendChild(noMotion);
   setViewport('wide');
+  saved = [];
+  HTMLAnchorElement.prototype.click = function recordClick(this: HTMLAnchorElement) {
+    saved.push(this.download);
+  };
 });
 afterEach(() => {
   noMotion.remove();
   window.matchMedia = originalMatchMedia;
+  HTMLAnchorElement.prototype.click = realAnchorClick;
 });
 
 const RULE = 'Old versions are deleted after 30 days, or when 100 newer ones exist, unless kept forever.';
@@ -128,7 +136,7 @@ describe('the preview', () => {
     await chooseRow(1);
     await press('Download');
     const [, , first] = await versions(w);
-    await waitFor(() => expect(seen.requests.some((req) => is(req, 'GET', DOWNLOAD))).toBe(true));
+    await waitFor(() => expect(saved).toEqual(['plan.pdf']));
     expect(seen.requests.find((req) => is(req, 'GET', DOWNLOAD))!.path).toContain(`/${first.id}/download`);
     expect(screen.queryByRole('alert') === null).toBe(true);
   });
