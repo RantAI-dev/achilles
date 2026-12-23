@@ -25,6 +25,8 @@ mod mime_guard;
 mod multipart;
 #[path = "postgres/multipart_migrations.rs"]
 mod multipart_migrations;
+#[path = "postgres/multipart_service.rs"]
+mod multipart_service;
 #[path = "postgres/multipart_tables.rs"]
 mod multipart_tables;
 #[path = "postgres/orphan_keys.rs"]
