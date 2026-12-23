@@ -128,6 +128,7 @@ export class BookMirror {
     const { styles, names, settings } = this.roots;
     this.styleMap.clear();
     for (const [id, style] of styles.entries()) this.styleMap.set(id, style);
+    for (const sheet of this.all.values()) sheet.restyled();
     this.nameMap.clear();
     for (const [key, formula] of names.entries()) this.nameMap.set(key, formula);
     this.raw.locale = settings.get('locale');
