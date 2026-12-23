@@ -103,6 +103,8 @@ function walkBody(out: Walk, path: string, body: Y.XmlFragment): void {
       else if (value !== null && !ATTRIBUTES[key](value)) out.wrong.add(`${at}/${key}: bad value ${JSON.stringify(value)}`);
     }
     for (const child of node.toArray()) {
+      // A break, a slide number and an empty text node count as one unit each.
+      if (!(child instanceof Y.XmlText) || child.length === 0) units += 1;
       if (child instanceof Y.XmlText) {
         for (const { insert, attributes } of child.toDelta() as { insert: unknown; attributes?: Record<string, unknown> }[]) {
           if (typeof insert !== 'string') out.wrong.add(`${at}: not text`);
@@ -215,7 +217,9 @@ export function checkUpdate(before: Y.Doc, update: Uint8Array): string[] {
   Y.applyUpdate(after, update);
   if (after.store.pendingStructs !== null || after.store.pendingDs !== null) return ['the update does not apply'];
   const [old, now] = [walk(before), walk(after)];
-  const found = [...now.wrong].filter((line) => !old.wrong.has(line));
+  // A body that was there may be emptied, by two who each remove a paragraph; a new one starts with one (W3).
+  const emptied = (line: string) => line.endsWith(': no paragraph') && old.kept.has(line.slice(0, -': no paragraph'.length));
+  const found = [...now.wrong].filter((line) => !old.wrong.has(line) && !emptied(line));
   if (update.length > 512 * 1024) found.push('update: above 512 KiB');
   for (const [path, item] of old.kept) {
     if (now.kept.get(path) !== item) found.push(`${path}: deleted, replaced or written again`);

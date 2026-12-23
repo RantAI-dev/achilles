@@ -1,0 +1,81 @@
+// What the screen can do to the deck. Each call is one step for undo. A call that has nothing to do,
+// or whose values are not of the document, writes nothing.
+import type * as Y from 'yjs';
+import type { Frame, LineEnd } from '../deck';
+import { planAddImage, planAddLine, planAddShape, planAddText, planDuplicate, planFormat, planPlace, planRemove } from './boxActions';
+import type { Transition } from './keyValues';
+import {
+  planAddSlide, planDeleteSlides, planDuplicateSlides, planMoveSlides, planSetHidden, planSetName, planSetTransition,
+} from './slideActions';
+import type { FillValue, LineValue, LinkValue } from './styleValues';
+import type { DeckReading } from './deckModel';
+import type { Plan } from './writer';
+
+/** What an action would take over its limit. Nothing of it is written. */
+export type Limited = 'slides' | 'pages' | 'elements' | 'pageElements' | 'cells' | 'images' | 'blocks' | 'bytes' | 'text' | 'table';
+export interface Refused { refused: Limited }
+
+export type Flip = 'h' | 'v' | 'hv' | null;
+export interface Placed { frame: Frame; rot: number; flip: Flip }
+export interface NewPicture { src: string; width: number; height: number }
+/** `null` deletes a key that may be absent; a key that is left out stays. */
+export interface BoxFormat {
+  fill?: FillValue | null;
+  stroke?: LineValue | null;
+  vAlign?: 'top' | 'middle' | 'bottom' | null;
+  inset?: readonly [number, number, number, number] | null;
+  fit?: 'none' | 'grow' | readonly [number, number] | null;
+  ends?: readonly [LineEnd, LineEnd] | null;
+  geom?: string | null;
+  adjust?: readonly number[] | null;
+  crop?: readonly [number, number, number, number] | null;
+  alpha?: number | null;
+  link?: LinkValue | null;
+  alt?: string | null;
+  name?: string | null;
+}
+
+export interface DeckActions {
+  /** After the slide `after`, or first. Without a layout, that of `after`, or the first one. */
+  addSlide(after: string | null, layout?: string): string | null | Refused;
+  duplicateSlides(ids: readonly string[]): string[] | Refused;
+  deleteSlides(ids: readonly string[]): Refused | undefined;
+  /** Before the slide `before`, or to the end. */
+  moveSlides(ids: readonly string[], before: string | null): Refused | undefined;
+  setHidden(ids: readonly string[], on: boolean): Refused | undefined;
+  setSlideName(id: string, name: string): Refused | undefined;
+  setTransition(ids: readonly string[], transition: Transition | null): Refused | undefined;
+  addText(page: string, frame: Frame): string | null | Refused;
+  addShape(page: string, geom: string, frame: Frame): string | null | Refused;
+  addLine(page: string, geom: string, frame: Frame, flip: Flip): string | null | Refused;
+  addImage(page: string, picture: NewPicture, frame: Frame): string | null | Refused;
+  duplicate(page: string, ids: readonly string[], by: readonly [number, number]): string[] | Refused;
+  remove(page: string, ids: readonly string[]): Refused | undefined;
+  place(page: string, changes: ReadonlyMap<string, Placed>): Refused | undefined;
+  format(page: string, ids: readonly string[], change: BoxFormat): Refused | undefined;
+}
+
+/** What an action is planned on. */
+export interface View { doc: Y.Doc; read: DeckReading; random: () => bigint }
+export type Planned<T> = Plan<T> | Refused | null;
+export type Submit = <T>(plan: (view: View) => Planned<T>, none: T) => T | Refused;
+
+export function createActions(submit: Submit): DeckActions {
+  return {
+    addSlide: (after, layout) => submit<string | null>((view) => planAddSlide(view, after, layout), null),
+    duplicateSlides: (ids) => submit<string[]>((view) => planDuplicateSlides(view, ids), []),
+    deleteSlides: (ids) => submit((view) => planDeleteSlides(view, ids), undefined),
+    moveSlides: (ids, before) => submit((view) => planMoveSlides(view, ids, before), undefined),
+    setHidden: (ids, on) => submit((view) => planSetHidden(view, ids, on), undefined),
+    setSlideName: (id, name) => submit((view) => planSetName(view, id, name), undefined),
+    setTransition: (ids, transition) => submit((view) => planSetTransition(view, ids, transition), undefined),
+    addText: (page, frame) => submit<string | null>((view) => planAddText(view, page, frame), null),
+    addShape: (page, geom, frame) => submit<string | null>((view) => planAddShape(view, page, geom, frame), null),
+    addLine: (page, geom, frame, flip) => submit<string | null>((view) => planAddLine(view, page, geom, frame, flip), null),
+    addImage: (page, picture, frame) => submit<string | null>((view) => planAddImage(view, page, picture, frame), null),
+    duplicate: (page, ids, by) => submit<string[]>((view) => planDuplicate(view, page, ids, by), []),
+    remove: (page, ids) => submit((view) => planRemove(view, page, ids), undefined),
+    place: (page, changes) => submit((view) => planPlace(view, page, changes), undefined),
+    format: (page, ids, change) => submit((view) => planFormat(view, page, ids, change), undefined),
+  };
+}

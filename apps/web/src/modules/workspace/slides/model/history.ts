@@ -107,6 +107,7 @@ export function createHistory(doc: Y.Doc, textOrigin: unknown, replayed?: (actio
 
   return {
     origin,
+    manager,
     step(write) {
       const action = ++made;
       current = action;
