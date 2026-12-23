@@ -105,6 +105,25 @@ describe('a key with more entries than a transaction may delete', () => {
     withinW4(found);
   });
 
+  test('reads each of them a few times at most', async () => {
+    const texts = Array.from({ length: 390 }, (_, i) => `mark${i} ${'x'.repeat(2_000)}`);
+    const doc = repeated(texts);
+    const { model } = open({}, doc);
+    const { encode } = TextEncoder.prototype;
+    let reads = 0;
+    TextEncoder.prototype.encode = function (input) {
+      if (input?.startsWith('"mark')) reads += 1;
+      return encode.call(this, input);
+    };
+    try {
+      await done(model.actions.setCells('s1', [[1, 1, 'new']]));
+    } finally {
+      TextEncoder.prototype.encode = encode;
+    }
+    expect(model.view('s1').cellAt(1, 1)).toBe('new');
+    expect(reads).toBeLessThanOrEqual(2 * texts.length);
+  });
+
   test('counts every entry it takes away towards the limit of cells', async () => {
     const doc = repeated([1, 2, 3]);
     const batch = new Y.Array<[string, number]>();
