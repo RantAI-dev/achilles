@@ -30,7 +30,7 @@ interface Question {
 export function useVersionFilePick({ screenKey, upload, finalFocus }: Options) {
   const transport = useFeatureTransport('workspace');
   const input = useRef<HTMLInputElement>(null);
-  const wanted = useRef<{ screenKey: string; current: Promise<AssetResponse> } | null>(null);
+  const wanted = useRef<{ screenKey: string; assetId: string; opened: Promise<AssetResponse> } | null>(null);
   const screen = useRef(screenKey);
   screen.current = screenKey;
   const [question, setQuestion] = useState<Question | null>(null);
@@ -45,7 +45,7 @@ export function useVersionFilePick({ screenKey, upload, finalFocus }: Options) {
   const pick = (asset: AssetResponse) => {
     // Read as the person chooses: a list row names neither the version number nor the filename.
     // A read that fails leaves the row's facts, and the upload itself says what is wrong.
-    wanted.current = { screenKey, current: getAsset(transport, asset.id).catch(() => asset) };
+    wanted.current = { screenKey, assetId: asset.id, opened: getAsset(transport, asset.id).catch(() => asset) };
     // Drawn before the click, which must still count as the person's own.
     flushSync(() => setAskedOn(screenKey));
     input.current?.click();
@@ -55,11 +55,18 @@ export function useVersionFilePick({ screenKey, upload, finalFocus }: Options) {
     const request = wanted.current;
     wanted.current = null;
     if (!request) return;
-    const asset = await request.current;
+    // Read again: somebody may have uploaded while the file dialog was open, and the type is theirs.
+    const [seen, asset] = await Promise.all([
+      request.opened,
+      getAsset(transport, request.assetId).catch(() => request.opened),
+    ]);
     if (screen.current !== request.screenKey) return;
     const version = asset.currentVersion;
-    // Without a number nothing is said about somebody else's upload.
-    const target = { assetId: asset.id, seenVersionNumber: version?.versionNumber ?? Number.MAX_SAFE_INTEGER };
+    // The number stays the one the person saw. Without one, nothing is said about somebody else's upload.
+    const target = {
+      assetId: asset.id,
+      seenVersionNumber: seen.currentVersion?.versionNumber ?? Number.MAX_SAFE_INTEGER,
+    };
     const text = typeChangeQuestion(
       {
         filename: version?.filename ?? asset.title,
