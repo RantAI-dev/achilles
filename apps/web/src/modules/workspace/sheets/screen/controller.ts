@@ -166,7 +166,9 @@ export class Controller {
 
   /** The document of `workbook` is no longer the one of the session, or is being loaded anew. */
   reloading(workbook: Workbook): boolean {
-    const { doc, phase } = this.session.getSnapshot();
+    const { doc, phase, notice } = this.session.getSnapshot();
+    // A lost right also reads the document anew; the right is what the person has to hear of.
+    if (notice?.kind === 'accessLost') return false;
     return this.workbook !== workbook || doc !== workbook.doc || phase === 'loading' || phase === 'joining';
   }
 
