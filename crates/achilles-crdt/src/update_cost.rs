@@ -84,6 +84,8 @@ struct Count<'a, F> {
     limit: u64,
     copies: u64,
     moved: u64,
+    /// The bytes of strings copied, kept whole so that short ones are not each rounded to none.
+    chars: u64,
     /// The length, once the update is in, of the block list of each client the update names.
     lists: HashMap<u64, u64>,
     added: HashMap<u64, Added>,
@@ -113,6 +115,7 @@ pub fn check_update_cost(
         limit,
         copies: 0,
         moved: 0,
+        chars: 0,
         lists: HashMap::new(),
         added: HashMap::new(),
         reach: Reach::default(),
@@ -129,7 +132,7 @@ pub fn check_update_cost(
     count.joins(&new)?;
     #[cfg(test)]
     {
-        count.staged.cost = count.copies + count.moved / MOVES_PER_COPY;
+        count.staged.cost = count.cost();
         count.staged.clients_read = count.lists.len();
     }
     Ok(count.staged)
@@ -139,10 +142,22 @@ impl<'a, F: Fn(Wid) -> u64> Count<'a, F> {
     fn spend(&mut self, copies: u64, moved: u64) -> Result<(), UpdateTooCostly> {
         self.copies = self.copies.saturating_add(copies);
         self.moved = self.moved.saturating_add(moved);
-        if self.copies.saturating_add(self.moved / MOVES_PER_COPY) > self.limit {
+        if self.cost() > self.limit {
             return Err(UpdateTooCostly);
         }
         Ok(())
+    }
+
+    /// Copies `bytes` of strings.
+    fn spend_chars(&mut self, bytes: u64) -> Result<(), UpdateTooCostly> {
+        self.chars = self.chars.saturating_add(bytes);
+        self.spend(0, 0)
+    }
+
+    fn cost(&self) -> u64 {
+        let moves = self.moved / MOVES_PER_COPY;
+        let chars = self.chars / CHARS_PER_COPY;
+        self.copies.saturating_add(moves).saturating_add(chars)
     }
 
     fn client(&self, client: u64) -> Option<&'a ClientBlocks> {
