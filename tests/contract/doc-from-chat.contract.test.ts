@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { dissolve, assignOwner, restore } from "./chat-w2-dissolve-actions.ts";
 import { addMembers, cardAction, createExternalGroup, leaveConversation, removeMember } from "./chat-w2-pr3b-actions.ts";
 import { type Conversation, createChannel, externalPair, key, type Message, openDm } from "./chat-fixtures.ts";
-import { grant, join, setGrantRole, deleteGrant } from "./crdt-fixtures.ts";
+import { join, setGrantRole, deleteGrant } from "./crdt-fixtures.ts";
 import { createThread, send, threadInput, docsPath } from "./doc-comments-fixtures.ts";
 import {
   ASSETS,
@@ -20,7 +20,8 @@ import {
 } from "./doc-from-chat-fixtures.ts";
 import { describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, auditActions, deactivateInDb, json, person } from "./org-fixtures.ts";
-import type { Asset } from "./workspace-fixtures.ts";
+import { editSpace } from "./workspace-files-fixtures.ts";
+import { type Asset, syncOrgTuples } from "./workspace-fixtures.ts";
 
 describeContract("workspace-sharing", (target) => {
   test("a member creates a Doc: it is theirs in My Drive and the other member edits and comments", async () => {
@@ -119,10 +120,8 @@ describeContract("workspace-sharing", (target) => {
     const made = await createDoc(target(), creator, dm.id);
     expect(made).toMatchObject({ membersWithAccess: 1, membersWithoutAccess: 0 });
     expect(await roleOf(target(), member, made.asset.id)).toBe("editor");
-    for (const reader of [creator, member]) {
-      const [only] = await grantsOf(target(), reader, made.asset.id);
-      expect(only.subject).toMatchObject({ type: "conversation", id: dm.id, displayName: null });
-    }
+    const [only] = await grantsOf(target(), creator, made.asset.id);
+    expect(only.subject).toMatchObject({ type: "conversation", id: dm.id, displayName: null });
   });
 
   test("the chat gets one card that opens the Doc, and no client can post that card type", async () => {
@@ -151,7 +150,11 @@ describeContract("workspace-sharing", (target) => {
     const { orgId, creator, member, channel } = await launchRoom(target(), "Tim rilis seluler");
     const { asset } = await createDoc(target(), creator, channel.id);
     const reviewer = await person(target(), "member", orgId);
-    await grant(target(), creator, asset.id, reviewer, "editor");
+    // Only people who may share read the list. In a Space that everybody edits, all three may.
+    await syncOrgTuples(target(), orgId);
+    const { id: spaceId } = await editSpace(target(), creator);
+    const move = { cookie: creator.cookie, body: { spaceId } };
+    await json(await api(target(), "POST", `${ASSETS}/${asset.id}/move`, move), 200);
 
     const forReader = async (who: typeof creator) =>
       (await grantsOf(target(), who, asset.id)).find((g) => g.subject.type === "conversation");
