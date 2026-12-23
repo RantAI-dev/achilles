@@ -163,6 +163,10 @@
 # W4-6 acceptance tests of the sheet codec, written before the build.
 ^crates/achilles-sheet-codec/tests/(formula|resolve)\.rs$
 
+# W4-6 acceptance tests of the sheet handler, their builders and the first content of a sheet.
+^crates/achilles-sheets/tests/(grammar|structure)\.rs$
+^crates/achilles-sheets/tests/(support|fixtures)/
+
 # WebAssembly pipeline acceptance test, written by the lead before the build.
 ^apps/web/src/lib/__tests__/docCodecWasm\.test\.ts$
 # W4-12 acceptance test for the two-stage MIME allowlist, written by the lead before the build.
