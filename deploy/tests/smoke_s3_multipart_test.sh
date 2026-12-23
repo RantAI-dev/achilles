@@ -443,7 +443,8 @@ for signal in INT TERM; do
   setup "stopped by SIG$signal" external
   fault PART burst.bin 1 stall 2
   set -m
-  PATH="$T/fakebin:$PATH" TMPDIR="$T/tmp" bash "$PROBE" >"$T/out" 2>&1 &
+  # CI starts this test with SIGINT ignored, and bash cannot trap a signal it inherits as ignored.
+  PATH="$T/fakebin:$PATH" TMPDIR="$T/tmp" env --default-signal=INT bash "$PROBE" >"$T/out" 2>&1 &
   pid=$!
   set +m
   for _ in $(seq 1 300); do [ -f "$T/stalled" ] && break; sleep 0.1; done
