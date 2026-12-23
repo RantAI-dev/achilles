@@ -2,8 +2,9 @@
 
 use std::collections::HashMap;
 
-use super::index::parent_of;
+use super::index::{Start, parent_of};
 use super::{Count, New, UpdateTooCostly};
+use crate::places::NominalPlace;
 use crate::wire::{Wid, WireBlock};
 
 impl<F: Fn(Wid) -> u64> Count<'_, F> {
@@ -51,6 +52,15 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
         Ok(())
     }
 
+    /// Whether the stored block at `id` is collected already, before this apply.
+    fn gone(&self, id: Wid) -> bool {
+        match self.places.nominal_at(id) {
+            Some(NominalPlace::Child { parent, .. }) => self.blocks.deleted(parent),
+            Some(NominalPlace::Collected) => true,
+            _ => false,
+        }
+    }
+
     /// The split between `clock - 1` and `clock`, unless a block surely starts there already.
     fn cut(
         &mut self,
@@ -68,8 +78,15 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
         let (copied, place) = if clock < self.end(client) {
             let held = self.client(client);
             let start = held.and_then(|held| held.starts.get(&clock));
-            // Collected blocks join whatever they were written after.
-            if start.is_some_and(|start| !start.left.follows()) {
+            // Collected blocks join whatever they were written after. But yrs never joins one that
+            // is collected or deleted to one that is not.
+            let apart = |start: &Start| {
+                let at = Wid::new(client, clock);
+                !start.left.follows()
+                    || self.blocks.deleted(before) != self.blocks.deleted(at)
+                    || self.gone(before) != self.gone(at)
+            };
+            if start.is_some_and(apart) {
                 return self.spend(0, if delete { list } else { 0 });
             }
             let mut place = None;

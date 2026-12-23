@@ -2,7 +2,7 @@
 
 use yrs::{Array, ArrayPrelim, ArrayRef, Map, MapPrelim, Out};
 
-use super::encoder::UpdateSpec;
+use super::encoder::{AnySpec, BlockSpec, ContentSpec, RawBlock, UpdateSpec};
 use super::*;
 
 const SERVER: u64 = 1_000;
@@ -195,4 +195,24 @@ fn a_delete_of_a_map_reaches_the_entries_it_shows() {
     let room = Room::load(doc);
 
     assert_eq!(room.cost(&delete(FILLER as u32, 1)), room.cost(&named));
+}
+
+#[test]
+fn no_split_is_charged_between_a_block_and_the_collected_one_after_it() {
+    let doc = filled(|txn, top| {
+        top.push_back(txn, ArrayPrelim::default());
+        list_at(txn, &top, 0).push_back(txn, ArrayPrelim::default());
+    });
+    doc.get_or_insert_array("p")
+        .remove_range(&mut doc.transact_mut(), 0, 1);
+    // Loaded again, what the deleted list held is a collected block right after it.
+    let room = Room::load(doc);
+    let after = BlockSpec::inherited(
+        (SERVER, FILLER as u32),
+        ContentSpec::Any(vec![AnySpec::Null]),
+    );
+    let update = UpdateSpec::one_client(CLIENT, 0, vec![RawBlock::item(after)]).encode();
+
+    // One step of the walk, and no move of the list.
+    assert_eq!(room.cost(&update), COPIES_PER_STEP);
 }
