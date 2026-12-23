@@ -39,6 +39,7 @@ use crate::notifications::{
     DocsNotificationSource, GatewayNotificationPublisher, NotificationsState,
     WorkspaceNotificationSource,
 };
+use crate::office;
 use crate::org::OrgState;
 use crate::ready::AppState;
 use crate::recordings::RecordingWorkers;
@@ -169,11 +170,23 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         }
         None => (None, None, String::new(), None),
     };
-    let capabilities = server_capabilities(
+    let mut capabilities = server_capabilities(
         config.media.is_some(),
         config.s3.is_some(),
         config.recording.egress_enabled,
     );
+    // An import reads its source from object storage, so without it there is no import.
+    let office_readers = if config.s3.is_some() {
+        office::boot::readers().await
+    } else {
+        None
+    };
+    if office_readers
+        .as_ref()
+        .is_some_and(office::boot::Readers::offers_a_format)
+    {
+        capabilities.push(office::CAPABILITY.to_owned());
+    }
     let auth = AuthState::new(
         auth_service,
         config.web.clone(),
@@ -335,7 +348,22 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         config.crdt.max_frame_bytes,
         config.shutdown_timeout,
     )?;
-    let org = org.with_thread_notifier(Arc::new(crdt_boot.state.clone()));
+    let office_imports = match (office_readers, blob_store.clone()) {
+        (Some(readers), Some(store)) => Some(readers.service(office::boot::Services {
+            pool: db.pool().clone(),
+            quota_guard: blob_quota_guard.clone(),
+            store,
+            max_concurrent_jobs: config.office.max_concurrent_jobs,
+            workspace: org.workspace_service(),
+            crdt: Arc::clone(&crdt_boot.state.store),
+            document_limits: crdt_boot.document_limits.clone(),
+            outbox_wake: Arc::clone(&notify),
+        })),
+        _ => None,
+    };
+    let org = org
+        .with_thread_notifier(Arc::new(crdt_boot.state.clone()))
+        .with_office_imports(office_imports.clone());
     let mut job_registry = JobRegistry::new();
     if config.env == AppEnv::Test {
         job_registry = job_registry.register(Arc::new(ContractPingJob))?;
@@ -395,6 +423,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     crdt_boot.spawn_worker();
+    let import_loop = office::boot::Loop::spawn(office_imports, &shutdown_tx);
     let dispatcher_handle = tokio::spawn(achilles_db::outbox::run_dispatcher(
         db.pool().clone(),
         outbox_router,
@@ -496,6 +525,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                 )
                 .await;
                 wait_for_detached_tasks(&thumbnail_tasks, &complete_tasks).await;
+                import_loop.stopped().await;
             };
             let _ = run_bounded_shutdown(config.shutdown_timeout, shutdown).await;
             result.map_err(ServerError::Serve)?;
@@ -524,6 +554,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                 // blob completions must land (or lose to this timeout) before the
                 // process goes.
                 wait_for_detached_tasks(&thumbnail_tasks, &complete_tasks).await;
+                import_loop.stopped().await;
                 server_res
             };
             if let Ok(result) = run_bounded_shutdown(config.shutdown_timeout, shutdown).await {

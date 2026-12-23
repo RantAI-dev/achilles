@@ -15,6 +15,7 @@ pub mod logging;
 pub mod meetings;
 mod middleware;
 pub mod notifications;
+pub mod office;
 pub mod openapi;
 pub mod org;
 mod pending_tasks;
