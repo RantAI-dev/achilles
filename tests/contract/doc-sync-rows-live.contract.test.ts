@@ -221,6 +221,8 @@ forEveryDoor(({ door: open, target, unless }) => {
         { name: "a root other than default", update: () => made((doc) => appendParagraph(doc, "Hidden notes", "stray")) },
         { name: "an element the schema lacks", update: () => made((doc) => appendElement(doc, "marquee")) },
         { name: "an attribute the schema lacks", update: () => made((doc) => appendElement(doc, "paragraph", { onclick: "alert()" })) },
+        { name: "a map key on the root", update: () => made((doc) => doc.getMap(ROOT).set("title", "Quarterly plan")) },
+        { name: "an empty text at the top", update: () => made((doc) => doc.getXmlFragment(ROOT).insert(0, [new Y.XmlText()])) },
       ]);
     });
   });
