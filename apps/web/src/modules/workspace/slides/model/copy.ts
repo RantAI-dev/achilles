@@ -6,7 +6,7 @@ import { newId, type BoxSpec, type CellSpec, type PageSpec } from './build';
 import * as rule from './keyValues';
 import { ATTRIBUTE_RULES, BOX_RULES, CELL_RULES, keep, MARK_RULES, SLIDE_RULES, TRACK_RULES, type Values } from './keys';
 import { LIMIT } from './limits';
-import { fragment, inOrder, sharedMap, type Kind } from './raw';
+import { fragment, inOrder, readTracks, sharedMap, type Kind } from './raw';
 import { bodyUnits, readBody, type RawParagraph } from './text';
 import { id, oneOf, position } from './values';
 
@@ -41,7 +41,9 @@ function copyBody(value: unknown): RawParagraph[] {
 
 /** The live rows or columns under new ids, and where the end of a merge goes (R8). */
 function copyTracks(value: unknown) {
-  const all = ordered(value);
+  // A row or column the reader leaves out stays behind (R1).
+  const shown = new Set(readTracks(value).map((track) => track.id));
+  const all = ordered(value).filter((track) => shown.has(track.id));
   const live = all.filter(({ map }) => map.get('deleted') !== true);
   if (live.length > LIMIT.tracks) throw new TooLarge('table');
   const renamed = new Map(live.map((track) => [track.id, newId()]));

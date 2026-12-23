@@ -6,13 +6,30 @@ import { createDeckModel } from '../createDeckModel';
 import { seedIfEmpty } from '../firstContent';
 import { seedUpdate } from '../seed';
 import { copyOf, modelOf, seededDoc, TEXT_ORIGIN, type Shared } from './modelOf';
-import { bodyOf } from './docOf';
+import { bodyOf, elementOf } from './docOf';
 
 const BLOB = '/v1/blobs/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90';
 const FRAME = [100, 200, 3000, 4000] as const;
 
 const plain = (value: unknown): unknown => (value instanceof Y.AbstractType ? value.toJSON() : value);
 const keysOf = (map: Shared) => Object.fromEntries([...map].map(([key, value]) => [key, plain(value)]));
+
+describe('a table with a row nobody can show', () => {
+  test('is copied without that row, its cells and the merge that ends on it', () => {
+    const start = seededDoc();
+    const elements = start.getMap<Shared>('pages').get('s1')!.get('elements') as Y.Map<Shared>;
+    const track = (pos: string, size: number) => ({ pos, size });
+    const rows = { r1: track('V', 9), r2: track('W', 0), r3: track('X', 9) };
+    const cells = { 'r1:c1:a': { spanTo: ['r2', 'c1'] }, 'r2:c1:a': {}, 'r3:c1:a': {} };
+    elements.set('grid', elementOf({ kind: 'table', pos: 'W', frame: [...FRAME], rows, cols: { c1: track('V', 9) }, cells }));
+    const { actions, elementsOf } = modelOf(start);
+    const [made] = actions.duplicate('s1', ['grid'], [1, 1]) as string[];
+    const copy = elementsOf('s1').get(made)!;
+    const held = (key: string) => [...(copy.get(key) as Y.Map<Shared>).values()];
+    expect(held('rows').map((row) => row.get('size'))).toStrictEqual([9, 9]);
+    expect(held('cells').map((cell) => cell.has('spanTo'))).toStrictEqual([false, false]);
+  });
+});
 
 describe('the first content', () => {
   test('an empty document reads as the seed, and reading writes nothing', () => {
@@ -170,7 +187,7 @@ describe('slides', () => {
     actions.setTransition([b], null);
     expect([pages.get(b)!.has('hidden'), pages.get(b)!.has('name'), pages.get(b)!.has('transition')]).toEqual([false, false, false]);
     actions.deleteSlides(['s1', b, 'l1']);
-    expect(model.slides()).toEqual([]);
+    expect(model.slides()).toStrictEqual([]);
     expect([pages.get('s1')!.get('deleted'), pages.get('l1')!.has('deleted')]).toEqual([true, false]);
     model.history.undo();
     expect(model.slides()).toHaveLength(2);
@@ -278,7 +295,7 @@ describe('boxes', () => {
     const { model, actions, elementsOf } = modelOf();
     const [title, sub] = model.page('s1')!.elements.map((element) => element.id);
     actions.remove('s1', [title, sub, 'nothing']);
-    expect(model.page('s1')!.elements).toEqual([]);
+    expect(model.page('s1')!.elements).toStrictEqual([]);
     expect(elementsOf('s1').get(title)!.get('deleted')).toBe(true);
     model.history.undo();
     expect(model.page('s1')!.elements).toHaveLength(2);
