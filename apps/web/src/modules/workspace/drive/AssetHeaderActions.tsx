@@ -5,8 +5,8 @@ import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../../../component
 import { Tooltip } from '../../../components/ui/tooltip';
 import { useMediaQuery } from '../../../lib/useMediaQuery';
 
-/** Tailwind's `max-sm`: below it the header has room for the title, Star, Share and one menu. */
-const NARROW_QUERY = '(width < 40rem)';
+/** Tailwind's `max-lg`: from 768 px the sidebar leaves the header too little room for every button. */
+const NARROW_QUERY = '(width < 64rem)';
 
 const ICONS = { history: History, link: FolderKanban, move: FolderInput, trash: Trash2 };
 

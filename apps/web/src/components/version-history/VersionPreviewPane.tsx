@@ -44,7 +44,7 @@ export const VersionPreviewPane: React.FC<VersionPreviewPaneProps> = ({ history,
             <h3
               tabIndex={-1}
               data-focus="previewHeading"
-              className="rounded-sm text-sm font-semibold text-foreground tabular-nums outline-none [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="-mx-2 rounded-sm px-2 text-sm font-semibold text-foreground tabular-nums outline-none [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-ring/40"
             >
               {title}
             </h3>

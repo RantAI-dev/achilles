@@ -20,7 +20,7 @@ export const VersionMessages: React.FC<{ history: VersionHistory }> = ({ history
           tabIndex={-1}
           className={cn(
             'rounded-sm text-sm text-foreground outline-none [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-ring/40',
-            restored && 'min-w-0 flex-1',
+            restored && '-mx-2 min-w-0 flex-1 px-2 py-1',
           )}
         >
           {restored && (
@@ -56,7 +56,7 @@ export const VersionMessages: React.FC<{ history: VersionHistory }> = ({ history
           role="alert"
           tabIndex={-1}
           data-focus="problem"
-          className="rounded-sm text-sm font-medium text-destructive outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          className="-mx-2 rounded-sm px-2 py-1 text-sm font-medium text-destructive outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
         >
           {problem}
         </p>
