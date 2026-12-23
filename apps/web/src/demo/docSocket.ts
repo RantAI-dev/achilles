@@ -4,7 +4,6 @@ import { randomUuid } from '../lib/randomUuid';
 import type { DocCodec } from '../lib/docCodec';
 import type { DemoRoom, RoomPeer } from './docRoom';
 import {
-  type DemoDocMember,
   type DemoDocRole,
   docRoleFor,
   MAX_DOC_SOCKETS_PER_USER,
@@ -27,6 +26,7 @@ export interface DemoDocSocketOptions {
 const DOC_SOCKET_PATH = /^\/v1\/crdt\/([^/]+)\/ws$/;
 const DEFAULT_AUTH_TIMEOUT_MS = 10_000;
 const DEFAULT_HELLO_TIMEOUT_MS = 10_000;
+const MAX_AUTH_BYTES = 4096;
 const MAX_FRAME_BYTES = 1024 * 1024;
 const TAG_HELLO = 0x01;
 const TAG_ERROR = 0x06;
@@ -221,7 +221,7 @@ export function createDemoDocSocketClass(store: DemoStore, options: DemoDocSocke
 
     send(data: string | ArrayBufferLike | ArrayBufferView | Blob): void {
       if (this.closed || this.readyState !== 1) return;
-      if (typeof data !== 'string' && !(data instanceof ArrayBuffer) && !ArrayBuffer.isView(data) && !(data instanceof SharedArrayBuffer)) {
+      if (typeof data !== 'string' && !(data instanceof ArrayBuffer) && !ArrayBuffer.isView(data)) {
         this.refuse(this.stage === 'auth' ? CLOSE_UNAUTHENTICATED : CLOSE_INVALID, this.stage === 'auth' ? 'unauthenticated' : 'invalid_request');
         return;
       }
@@ -256,6 +256,10 @@ export function createDemoDocSocketClass(store: DemoStore, options: DemoDocSocke
       }
       if (typeof data !== 'string') {
         this.refuse(CLOSE_UNAUTHENTICATED, 'unauthenticated');
+        return;
+      }
+      if (utf8Encoder.encode(data).length > MAX_AUTH_BYTES) {
+        this.closePlain(CLOSE_TOO_LARGE);
         return;
       }
       let frame: Record<string, unknown>;
@@ -299,7 +303,7 @@ export function createDemoDocSocketClass(store: DemoStore, options: DemoDocSocke
       this.displayName = store.users.get(ticket.userId)?.displayName ?? '';
       this.stage = 'hello';
       this.registered = true;
-      store.docVersions.sockets.add(this.peer as DemoDocMember);
+      store.docVersions.sockets.add(this.peer);
       this.helloTimer = setTimeout(() => {
         this.helloTimer = null;
         if (this.stage === 'hello' && !this.closed) {
@@ -395,7 +399,7 @@ export function createDemoDocSocketClass(store: DemoStore, options: DemoDocSocke
       this.untrack();
       if (this.registered) {
         this.registered = false;
-        store.docVersions.sockets.remove(this.peer as DemoDocMember);
+        store.docVersions.sockets.remove(this.peer);
       }
       if (this.room) {
         const room = this.room;
