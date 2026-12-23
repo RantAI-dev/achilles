@@ -43,7 +43,14 @@ function type({ doc, model }: Person, pick: Chooser): void {
   }, TEXT_ORIGIN);
 }
 
-function act(person: Person, pick: Chooser): void {
+/** How many presses of each kind did something, to see that the two do take steps back. */
+type Pressed = { undo: number; redo: number };
+
+function press(person: Person, kind: keyof Pressed, pressed: Pressed): void {
+  if (person.history[kind]() === true) pressed[kind] += 1;
+}
+
+function act(person: Person, pick: Chooser, pressed: Pressed): void {
   const { model, actions, history } = person;
   const slides = model.slides().map((slide) => slide.id);
   const slide = pick.one(slides) ?? 's1';
@@ -70,11 +77,11 @@ function act(person: Person, pick: Chooser): void {
     () => type(person, pick),
     () => type(person, pick),
     () => type(person, pick),
-    () => history.undo(),
-    () => history.undo(),
-    () => history.undo(),
-    () => history.redo(),
-    () => history.redo(),
+    () => press(person, 'undo', pressed),
+    () => press(person, 'undo', pressed),
+    () => press(person, 'undo', pressed),
+    () => press(person, 'redo', pressed),
+    () => press(person, 'redo', pressed),
     () => history.cut(),
   ];
   pick.one(moves)!();
@@ -84,7 +91,7 @@ function act(person: Person, pick: Chooser): void {
  * Both change one thing before either hears of the other, then one and the other take it back, and
  * redo it: what one of the two wrote there lost.
  */
-function race(people: Person[], exchange: () => void, pick: Chooser): void {
+function race(people: Person[], exchange: () => void, pick: Chooser, pressed: Pressed): void {
   exchange();
   const slides = people[0].model.slides().map((slide) => slide.id);
   const slide = pick.one(slides);
@@ -102,7 +109,7 @@ function race(people: Person[], exchange: () => void, pick: Chooser): void {
   exchange();
   for (const take of ['undo', 'redo'] as const) {
     for (const person of pick.under(2) === 0 ? people : [...people].reverse()) {
-      person.history[take]();
+      press(person, take, pressed);
       exchange();
     }
   }
@@ -132,19 +139,21 @@ describe('two writers', () => {
         send(one, two);
         send(two, one);
       };
+      const pressed = { undo: 0, redo: 0 };
       for (let round = 0; round < 40; round++) {
         const online = pick.under(2) === 0;
         for (let step = pick.under(8); step >= 0; step--) {
-          act(pick.one(people)!, pick);
+          act(pick.one(people)!, pick, pressed);
           if (online) exchange();
         }
         exchange();
-        if (pick.under(3) === 0) race(people, exchange, pick);
+        if (pick.under(3) === 0) race(people, exchange, pick, pressed);
         expect(read(one)).toEqual(read(two));
         expect(whole(one)).toEqual([]);
         if (pick.under(5) === 0) people.forEach((person) => person.model.noteSynced());
       }
       expect(one.sent.length + two.sent.length).toBeGreaterThan(100);
+      expect([pressed.undo > 0, pressed.redo > 0]).toStrictEqual([true, true]);
     });
   }
 });

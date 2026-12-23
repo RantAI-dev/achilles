@@ -136,7 +136,10 @@ function walkKeys(out: Walk, path: string, map: Y.Map<unknown>, keys: Record<str
       continue;
     }
     const test = typeof known === 'function' ? known : known.rule;
-    if (typeof known !== 'function') out.kept.set(at, stamp(item));
+    if (typeof known !== 'function') {
+      out.kept.set(at, stamp(item));
+      if (item.left !== null) out.wrong.add(`${at}: a fixed key written twice (${stamp(item)})`);
+    }
     if (!test(value)) out.wrong.add(`${at}: bad value (${stamp(item)})`);
     else if (value instanceof Y.XmlFragment) walkBody(out, at, value);
   }
@@ -197,7 +200,8 @@ function walk(doc: Y.Doc): Walk {
         });
       }
       walkThings(out, `${path}/cells`, element.get('cells'), (cell, map) => {
-        if (cell.slice(cell.lastIndexOf('/') + 1).split(':').filter((part) => id(part) !== null).length !== 3) out.wrong.add(`${cell}: bad key`);
+        const parts = cell.slice(cell.lastIndexOf('/') + 1).split(':');
+        if (parts.length !== 3 || !parts.every((part) => id(part) !== null)) out.wrong.add(`${cell}: bad key`);
         walkKeys(out, cell, map, CELL, ['body']);
       });
     });
