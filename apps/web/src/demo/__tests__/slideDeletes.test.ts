@@ -172,6 +172,15 @@ describe('what a person types', () => {
     check.destroy();
   });
 
+  test.each<[string, unknown]>([
+    ['a buffer', new Uint8Array([1])],
+    ['a buffer in a value', { x: [new Uint8Array([1])] }],
+    ['a BigInt in a value', { x: 1n }],
+  ])('%s in a deleted paragraph is refused', (_label, held) => {
+    const late = change(copyOf(base, 43), (doc) => lineOf(doc).setAttribute('align', held as string));
+    expect(takes(after(base, (doc) => bodyOf(doc).delete(0, 1)), late)).toBe(false);
+  });
+
   test('under a deleted paragraph only what a paragraph holds lands', () => {
     const under = idOf(lineOf(base));
     const removed = after(base, (doc) => bodyOf(doc).delete(0, 1));
