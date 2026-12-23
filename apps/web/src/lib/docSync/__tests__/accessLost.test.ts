@@ -63,3 +63,22 @@ describe('an editor who is lowered', () => {
     expect(sessions.open('ada', 'asset-1', 'Weekly plan').session).not.toBe(handle.session);
   });
 });
+
+describe('somebody who loses the document altogether', () => {
+  test.each(['editor', 'viewer'] as const)('while reading live as %s sees it close, and no socket follows', async (role) => {
+    const h = new Harness();
+    const tab = h.tab();
+    const session = await joined(h, tab);
+    if (role === 'viewer') h.room.setRole('ada', role);
+    await h.settle();
+    expect(session.getSnapshot()).toMatchObject({ phase: 'live', role });
+    const sockets = tab.sockets.length;
+    h.room.setRole('ada', null);
+    await h.settle();
+    const shot = session.getSnapshot();
+    expect([shot.phase, shot.doc, shot.editable]).toEqual(['stopped', null, false]);
+    expect(shot.notice).toEqual({ kind: 'accessLost', canRead: false });
+    await h.advance(10 * 60_000);
+    expect(tab.sockets.length).toBe(sockets);
+  });
+});
