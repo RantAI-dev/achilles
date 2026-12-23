@@ -3,9 +3,9 @@
 use achilles_crdt::WireUpdate;
 use achilles_office::OfficeError;
 use achilles_slide_codec::limits::{MAX_BLOCKS, MAX_DOCUMENT_BYTES};
-use yrs::types::Delta;
+use yrs::types::{Attrs, Delta};
 use yrs::{
-    Any, Attrs, ClientID, Doc, Map, MapPrelim, MapRef, OffsetKind, Options, StateVector, Text,
+    Any, ClientID, Doc, Map, MapPrelim, MapRef, OffsetKind, Options, ReadTxn, StateVector, Text,
     Transact, TransactionMut, Xml, XmlElementPrelim, XmlFragment, XmlFragmentPrelim,
     XmlFragmentRef, XmlTextPrelim,
 };

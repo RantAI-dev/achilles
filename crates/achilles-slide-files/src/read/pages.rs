@@ -51,7 +51,7 @@ pub(crate) fn read(reader: &mut Reader<'_>) -> Result<([i64; 2], Vec<Page>), Off
     let macros = package
         .part_names()
         .filter(|name| name.as_str().ends_with("vbaProject.bin"));
-    reader.dropped.add_all(MACROSmacros.count() as u64);
+    reader.dropped.add_all(MACROS, macros.count() as u64);
 
     // The slide ids come first: any text may link to a slide.
     let mut seen = BTreeSet::from([main.clone()]);
