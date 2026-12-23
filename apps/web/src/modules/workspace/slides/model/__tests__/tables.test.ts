@@ -201,6 +201,17 @@ describe('the limits of a table', () => {
     expect(actions.insertCols('s1', id, null, 37)).toHaveLength(37);
   });
 
+  test('what is taken back after a new count is room once', () => {
+    const { model, actions, history, table } = onSlide();
+    const id = table(5, 1);
+    actions.insertRows('s1', id, null, 30);
+    model.noteSynced();
+    history.undo();
+    // Half of what 35 rows left, and the 30 that are gone again.
+    expect(actions.insertRows('s1', id, null, 51)).toEqual({ refused: 'table' });
+    expect(actions.insertRows('s1', id, null, 50)).toHaveLength(50);
+  });
+
   test('a row that is deleted still counts as stored', () => {
     const model = unchecked(crafted(5, 1, { deleted: 290 }));
     expect(model.actions.insertRows('s1', 't', null, 3)).toEqual({ refused: 'table' });
