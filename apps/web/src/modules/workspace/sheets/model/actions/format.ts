@@ -153,6 +153,11 @@ function plan({ book }: Context, sheetId: string, target: Target, restyle: Resty
     full(book, 'cellStyles', added('cellStyles', out.cellStyles));
   if (reason) return refused(reason);
 
+  // What clears a key goes first, so that the list never holds more than it does in the end.
+  for (const writes of [out.rowProps, out.colProps, out.cellStyles]) {
+    writes.sort(([, a], [, b]) => Number(a !== null) - Number(b !== null));
+  }
+
   // The table is outside undo: an id that undo or another writer points at stays.
   const steps: Step[] = [...out.styles].map(([id, style]) => ({
     kind: 'work',

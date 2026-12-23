@@ -1,13 +1,14 @@
 // Cut and paste: contents, styles and merges go to their new place, and whatever refers to the
 // moved cells follows them.
 import type * as Y from 'yjs';
-import { MAX_CELL_STYLES, MAX_CELLS } from '../limits';
-import { overlaps } from '../mergeBoxes';
+import { MAX_CELL_STYLES, MAX_CELLS, MAX_MERGED_CELLS } from '../limits';
+import { mergeArea, overlaps, sizeOf } from '../mergeBoxes';
 import type { Step, Write } from '../plan';
 import { full } from '../room';
 import type { SheetMirror } from '../sheetMirror';
 import { type Grids, moveReferences, type MovedFrom } from '../shiftTokens';
 import { canonical, styleId } from '../styles';
+import { scanFormula } from '../tokens';
 import type { Area, CellPosition, Refusal, SheetStyle, SheetView, StoredCell } from '../types';
 import { cellRefusal } from '../validate';
 import { validArea } from './format';
@@ -52,30 +53,74 @@ function cutsArray({ from, to, source, target }: Move): boolean {
   return arrays(to).some((area) => overlaps(area, target) && !inside(area, target) && !(from === to && inside(area, source)));
 }
 
+/** Whether the row and the column of the target sheet are still there. */
+type There = (rowId: string, colId: string) => boolean;
+
+/** The stored merges of a sheet with where they stand, those that rule R6 drops among them. */
+const storedMerges = (sheet: SheetMirror): [key: string, area: Area][] =>
+  [...sheet.raw.merges].flatMap(([first, last]): [string, Area][] => {
+    const area = mergeArea(first, last, sheet.rows, sheet.cols);
+    return area ? [[first, area]] : [];
+  });
+
 /** The steps that move the merges, or why they cannot. */
-function mergeSteps({ from, to, source, target }: Move): Step[] | Refusal {
+function mergeSteps({ from, to, source, target }: Move, there: There): Step[] | Refusal {
   const standing = from.merges().areas;
   const moving = standing.filter((area) => overlaps(area, source));
   if (!moving.every((area) => inside(area, source))) return 'mergeCut';
-  const covered = to.merges().areas.filter((area) => overlaps(area, target) && !(from === to && moving.includes(area)));
-  if (!covered.every((area) => inside(area, target))) return 'mergeCut';
+  const stayed = to.merges().areas.filter((area) => !(from === to && moving.includes(area)));
+  if (!stayed.every((area) => !overlaps(area, target) || inside(area, target))) return 'mergeCut';
+  const cells = [...stayed.filter((area) => !overlaps(area, target)), ...moving].reduce((sum, area) => sum + sizeOf(area), 0);
+  if (moving.length > 0 && cells > MAX_MERGED_CELLS) return 'merges';
 
-  const merges = (sheet: SheetMirror) => sheet.map.get('merges') as Y.Map<string>;
-  const firstKey = (sheet: SheetMirror, area: Area) => `${sheet.rows.at(area.top)}:${sheet.cols.at(area.left)}`;
-  const gone = new Map<SheetMirror, Set<string>>([[from, new Set(moving.map((area) => firstKey(from, area)))]]);
-  if (!gone.has(to)) gone.set(to, new Set());
-  for (const area of covered) gone.get(to)?.add(firstKey(to, area));
   const down = target.top - source.top;
   const along = target.left - source.left;
-  const deletes = [...gone].flatMap(([sheet, keys]) =>
-    [...keys].map((key): Step => ({ kind: 'work', tracked: true, items: 1, bytes: 0, adds: [['merges', -1]], run: () => merges(sheet).delete(key) })),
-  );
+  const merges = (sheet: SheetMirror) => sheet.map.get('merges') as Y.Map<string>;
+  const moved = (area: Area) => {
+    const corner = (row: number, col: number) => [to.rows.at(row + down) as string, to.cols.at(col + along) as string] as const;
+    const first = corner(area.top, area.left);
+    const last = corner(area.bottom, area.right);
+    return { first: first.join(':'), last: last.join(':'), arrives: () => there(...first) && there(...last) };
+  };
+  const remove = (sheet: SheetMirror, key: string, when?: () => boolean): Step => ({
+    kind: 'work',
+    tracked: true,
+    items: 1,
+    bytes: 0,
+    adds: [['merges', -1]],
+    when,
+    run: () => merges(sheet).delete(key),
+  });
+  // Every stored merge in the target goes, so that none comes back under what is moved there.
+  const covered = new Set(storedMerges(to).flatMap(([key, area]) => (overlaps(area, target) ? [key] : [])));
+  const taken = storedMerges(from).filter(([key, area]) => inside(area, source) && !(from === to && covered.has(key)));
+  const deletes = [
+    ...[...covered].map((key) => remove(to, key)),
+    ...taken.map(([key, area]) => remove(from, key, moved(area).arrives)),
+  ];
   const sets = moving.map((area): Step => {
-    const first = `${to.rows.at(area.top + down)}:${to.cols.at(area.left + along)}`;
-    const last = `${to.rows.at(area.bottom + down)}:${to.cols.at(area.right + along)}`;
-    return { kind: 'work', tracked: true, items: 2, bytes: 0, adds: [['merges', 1]], run: () => merges(to).set(first, last) };
+    const { first, last, arrives } = moved(area);
+    return { kind: 'work', tracked: true, items: 2, bytes: 0, adds: [['merges', 1]], when: arrives, run: () => merges(to).set(first, last) };
   });
   return [...deletes, ...sets];
+}
+
+/** The ids a formula of the sheet `home` refers to in the sheet `sheet` that are not there now. */
+function gone(value: StoredCell | undefined, home: string, sheet: SheetMirror): string[] {
+  const formula = typeof value === 'object' ? value.f : value;
+  if (typeof formula !== 'string') return [];
+  const scanned = scanFormula(formula);
+  if (!('tokens' in scanned)) return [];
+  return scanned.tokens.flatMap((token) => {
+    if ((token.sheet ?? home) !== sheet.id) return [];
+    const { reference } = token;
+    const corners = reference.shape === 'cell' ? [reference.first] : reference.shape === 'range' ? [reference.first, reference.last] : [];
+    const rows = reference.shape === 'rows' ? [reference.first, reference.last] : corners.map((corner) => corner.row);
+    const cols = reference.shape === 'cols' ? [reference.first, reference.last] : corners.map((corner) => corner.col);
+    const lost = (coords: typeof rows, lines: SheetMirror['rows']) =>
+      coords.flatMap(({ at }) => (typeof at === 'string' && lines.numberOf(at) === null ? [at] : []));
+    return [...lost(rows, sheet.rows), ...lost(cols, sheet.cols)];
+  });
 }
 
 /** More places than a move within the limits can have. */
@@ -120,14 +165,25 @@ function plan(context: Context, move: Move): Planned {
   const { from, to, source, target } = move;
   if (from === to && source.top === target.top && source.left === target.left) return { steps: [] };
   if (cutsArray(move)) return refused('arrayFormula');
-  const merges = mergeSteps(move);
+  const down = target.top - source.top;
+  const along = target.left - source.left;
+  const there: There = (rowId, colId) => {
+    const sheet = book.sheet(to.id);
+    return sheet !== undefined && sheet.rows.numberOf(rowId) !== null && sheet.cols.numberOf(colId) !== null;
+  };
+  const merges = mergeSteps(move, there);
   if (typeof merges === 'string') return refused(merges);
+  /** A formula is not pointed to a place that went while the move ran. */
+  const stillPoints = (old: StoredCell | undefined, next: StoredCell, home: string): boolean => {
+    const sheet = book.sheet(to.id);
+    if (!sheet) return false;
+    const before = new Set(gone(old, home, sheet));
+    return gone(next, home, sheet).every((id) => before.has(id));
+  };
 
   const grids: Grids = { raw: book.raw, view: (id) => views.find(id) as SheetView };
   const movedFrom: MovedFrom = { sheet: from.id, area: source };
   const movedTo: CellPosition = { sheet: to.id, row: target.top, col: target.left };
-  const down = target.top - source.top;
-  const along = target.left - source.left;
   const rewrite = (formula: string, own: CellPosition) => moveReferences(formula, own, movedFrom, movedTo, grids);
   /** The content of the cell at `own` after the move; the same value when nothing in it changes. */
   const rewritten = (value: StoredCell, own: CellPosition): StoredCell => {
@@ -153,9 +209,14 @@ function plan(context: Context, move: Move): Planned {
   const targetStyles: Write[] = [];
   const clearedCells: Write[] = [];
   const clearedStyles: Write[] = [];
+  /** Where each cleared key goes to: it is cleared only while that place is there. */
+  const goesTo = new Map<string, [row: string, col: string]>();
 
   const touched = places(context, move);
   if (!touched) return refused('cellStyles');
+  // Where the two areas overlap, a cell is copied on before another is written over it, so that a
+  // move that ends early loses none.
+  if (from === to && overlaps(source, target) && (down > 0 || (down === 0 && along > 0))) touched.reverse();
   for (const [dr, dc] of touched) {
     const row = source.top + dr;
     const col = source.left + dc;
@@ -193,6 +254,7 @@ function plan(context: Context, move: Move): Planned {
 
     // Cleared only where the source is not also the target.
     if (from === to && holds(target, row, col)) continue;
+    goesTo.set(oldKey, [newRow, newCol]);
     if (value !== undefined) clearedCells.push([oldKey, null]);
     if (ownId !== undefined) clearedStyles.push([oldKey, null]);
   }
@@ -202,16 +264,21 @@ function plan(context: Context, move: Move): Planned {
   for (const sheetId of book.raw.order) {
     const sheet = book.sheet(sheetId) as SheetMirror;
     const writes: Write[] = [];
+    const old = new Map<string, StoredCell>();
+    const next = new Map<string, StoredCell>();
     for (const [key, value] of sheet.cells.values) {
       if (typeof value !== 'object' && !(typeof value === 'string' && value.startsWith('='))) continue;
       const at = positionOf(sheet, key);
       if (!at || (sheet === from && holds(source, at.row, at.col)) || (sheet === to && holds(target, at.row, at.col))) continue;
-      const next = rewritten(value, { sheet: sheetId, ...at });
-      if (next === value) continue;
-      writes.push([key, next]);
-      written.push(next);
+      const changed = rewritten(value, { sheet: sheetId, ...at });
+      if (changed === value) continue;
+      writes.push([key, changed]);
+      written.push(changed);
+      old.set(key, value);
+      next.set(key, changed);
     }
-    if (writes.length > 0) elsewhere.push({ kind: 'entries', sheet: sheetId, list: 'cells', writes });
+    const when = (key: string) => stillPoints(old.get(key), next.get(key) as StoredCell, sheetId);
+    if (writes.length > 0) elsewhere.push({ kind: 'entries', sheet: sheetId, list: 'cells', writes, when });
   }
   const names: Step[] = [];
   for (const [key, formula] of book.raw.names) {
@@ -220,7 +287,8 @@ function plan(context: Context, move: Move): Planned {
     const next = rewrite(formula, { sheet: scope, row: 0, col: 0 });
     if (next === formula) continue;
     written.push(next);
-    names.push({ kind: 'work', tracked: true, items: 2, bytes: key.length + next.length, run: () => book.roots.names.set(key, next) });
+    const when = () => stillPoints(formula, next, scope);
+    names.push({ kind: 'work', tracked: true, items: 2, bytes: key.length + next.length, when, run: () => book.roots.names.set(key, next) });
   }
 
   // A longer sheet name or id can push a formula past its limit.
@@ -228,15 +296,20 @@ function plan(context: Context, move: Move): Planned {
     const reason = cellRefusal(value);
     if (reason) return refused(reason);
   }
-  const grows = (kind: 'cells' | 'cellStyles', changes: [SheetMirror, Write[]][]) => {
+  // The target is written before the source is cleared, so both have to fit at once.
+  const fits = (kind: 'cells' | 'cellStyles', writes: Write[]): boolean => {
     let added = 0;
-    for (const [sheet, writes] of changes) {
-      for (const [key, value] of writes) added += (value === null ? 0 : 1) - sheet[kind].count(key);
+    let most = 0;
+    for (const [key, value] of writes) {
+      added += (value === null ? 0 : 1) - to[kind].count(key);
+      most = Math.max(most, added);
     }
-    return full(book, kind, added) !== null;
+    return full(book, kind, most) === null;
   };
-  if (grows('cells', [[to, targetCells], [from, clearedCells]])) return refused('cells');
-  if (grows('cellStyles', [[to, targetStyles], [from, clearedStyles]])) return refused('cellStyles');
+  if (!fits('cells', targetCells)) return refused('cells');
+  if (!fits('cellStyles', targetStyles)) return refused('cellStyles');
+  const noRoom = full(book, 'styles', styles.size);
+  if (noRoom) return refused(noRoom);
 
   const table = [...styles].map(
     ([id, style]): Step => ({
@@ -248,14 +321,25 @@ function plan(context: Context, move: Move): Planned {
       run: () => book.setStyle(id, style),
     }),
   );
+  const arrives = (key: string) => there(...(key.split(':') as [string, string]));
+  const left = (key: string) => there(...(goesTo.get(key) as [string, string]));
+  const targetRows = Array.from({ length: target.bottom - target.top + 1 }, (_, i) => to.rows.at(target.top + i) as string);
+  const targetCols = Array.from({ length: target.right - target.left + 1 }, (_, i) => to.cols.at(target.left + i) as string);
   return {
+    halt() {
+      const sheet = book.sheet(to.id);
+      if (!sheet) return 'sheet';
+      // Where the areas overlap, a cell that has to stay blocks the ones behind it.
+      const whole = () => targetRows.every((id) => sheet.rows.numberOf(id) !== null) && targetCols.every((id) => sheet.cols.numberOf(id) !== null);
+      return from === to && overlaps(source, target) && !whole() ? 'area' : null;
+    },
     steps: [
       ...table,
       // The target is written before the source is cleared, so that nothing is ever missing.
-      { kind: 'entries', sheet: to.id, list: 'cells', writes: targetCells },
-      { kind: 'entries', sheet: to.id, list: 'cellStyles', writes: targetStyles },
-      { kind: 'entries', sheet: from.id, list: 'cells', writes: clearedCells },
-      { kind: 'entries', sheet: from.id, list: 'cellStyles', writes: clearedStyles },
+      { kind: 'entries', sheet: to.id, list: 'cells', writes: targetCells, when: arrives },
+      { kind: 'entries', sheet: to.id, list: 'cellStyles', writes: targetStyles, when: arrives },
+      { kind: 'entries', sheet: from.id, list: 'cells', writes: clearedCells, when: left },
+      { kind: 'entries', sheet: from.id, list: 'cellStyles', writes: clearedStyles, when: left },
       ...elsewhere,
       ...merges,
       ...names,
