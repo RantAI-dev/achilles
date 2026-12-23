@@ -760,6 +760,16 @@ The built-in card type. Clients may create it.
   every action is disabled and `status` is `"Closed"`.
 - Votes live in `chat_poll_votes`, one row per voter.
 
+### `docs.document`
+
+Posted by the server when a member creates a document from the chat (doc-comments.md "Documents
+created from a chat"). Clients may not create it through route 26.
+- `input`: `{ assetId, title, creatorName }`.
+- The view's title is the document title, cut to 199 characters and "…" when it is longer than 200.
+  The text says who created it and that members of the chat in the same organization can edit it.
+- One action `{ id: "open", value: { assetId } }`. The client opens the document; the action changes
+  nothing. A person without access gets `404` there.
+
 ### `system` messages (producers)
 
 - Written only in external groups: `members_added` (route 7), `member_removed` (route 25) and

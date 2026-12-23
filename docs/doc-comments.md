@@ -183,3 +183,29 @@ a JPEG, PNG, WebP or GIF of at most 16384 by 16384 pixels; SVG is refused. A blo
 uploaded nor can paste from `sourceAssetId` is `404`, as an unknown id is. A copy of a document
 keeps its images. An image that is registered and never inserted stops counting against the quota
 when its upload reservation expires.
+
+## Documents created from a chat
+
+`POST /v1/conversations/{conversationId}/docs` `{title}` creates an empty Doc in the caller's My
+Drive and gives the chat Editor. No message is copied into it. The answer is `201`
+`{asset, membersWithAccess, membersWithoutAccess}`. The counts are the chat's active people other
+than the caller: guests and people of other organizations are in the second one and need a direct
+share.
+
+Access follows the chat's roster. A person who joins gets it at once, and a person who leaves or is
+removed loses it, live sockets included, unless another grant gives it. An archived chat keeps it.
+Guests and other organizations get nothing through the chat. In the grant list the subject is
+`{type: "conversation"}`, and its `displayName` is the chat name only for a reader who is in the
+chat (a dm has none). Clients cannot create such a grant through the sharing routes.
+
+Answers, in order: `401`; `404` when the caller is not in the chat; `403` for a guest; `400` for
+the body and `Idempotency-Key` together; `409 conflict` for a chat another organization hosts
+(every `ext_dm` too), because that organization decides who is a member; `409
+conversation_archived`.
+
+`Idempotency-Key` is optional and covers the chat and the title. A repeat answers `201` with the
+same document and the counts of that moment, also after the chat was archived, and `404` once the
+caller can no longer view the document. The same key with another chat or title is `409 conflict`.
+
+The document, the grant, the key and the card (chat.md "`docs.document`") commit in one
+transaction. It writes the workspace rows first and takes the chat's counter lock last.
