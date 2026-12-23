@@ -4,6 +4,8 @@ import type { Parsed } from './parseNumber';
 import { dateToSerial } from './serialDate';
 
 export const DAY_SECONDS = 86_400;
+/** No date or time is longer, and the search for one in a long text is slow. */
+const MAX_TEXT = 64;
 
 const MONTHS = new Map<string, number>(
   [
@@ -89,6 +91,7 @@ function parseDay(text: string, locale: Locale, today?: Today): Parsed | null {
 
 /** A date, a time or both; `text` is trimmed. */
 export function parseDate(text: string, locale: Locale, today?: Today): Parsed | null {
+  if (text.length > MAX_TEXT) return null;
   const time = parseTime(text);
   if (time) {
     const clock = time.seconds ? 'h:mm:ss' : 'h:mm';

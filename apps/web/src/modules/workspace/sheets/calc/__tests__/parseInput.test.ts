@@ -48,7 +48,7 @@ describe('empty, formula and text', () => {
 describe('a formula that starts with a sign', () => {
   test.each([
     '+A1', '-A1', '+a1', '+$A$1', '-AB$12', '+XFD1048576', '+ZZZ9999999', '+A1+B1', '-A1*2', '+A1:B3', '+A1 + 2', '-A1%', '+A1&"x"',
-    '+SUM(A1:A3)', '-sum(1,2)', '+LOG10(2)', '+_xlfn.XLOOKUP(1)', '+(1+2)', '-(5)', "+'Sheet 2'!A1", "-'It''s'!B2",
+    '+SUM(A1:A3)', '-sum(1,2)', '+LOG10(2)', '+_xlfn.XLOOKUP(1)', "+'Sheet 2'!A1", "-'It''s'!B2",
   ])('%p', (text) => {
     expect(read(text)).toEqual({ kind: 'formula', text: `=${text}` });
     expect(read(text, 'id-ID')).toEqual({ kind: 'formula', text: `=${text}` });
@@ -59,6 +59,25 @@ describe('a formula that starts with a sign', () => {
     '+A1 more', '-A1.', '+SUM', '+SUM (1)', '+1(2)', '+Sheet 2', "+'open", "+'Sheet 2' A1", '- item (one)', '-TRUE', ' +A1',
   ])('%p stays text', (text) => {
     expect(read(text)).toEqual(value(text));
+  });
+
+  test.each([
+    '+(1+2)', '-(A1+B1)*2', '+(A1)', '+(62)*2', '+((1+2)*3)', '+(1+2) * 3', '-(A1)%', '+(A1)-(B1)', '+(A1&")")', "+(')'!A1)", '+("(")', '+("say ""(""")',
+  ])('a sign and a bracket that closes make %p one', (text) => {
+    expect(read(text)).toEqual({ kind: 'formula', text: `=${text}` });
+  });
+
+  test.each([
+    '+(62) 812 3456', '+62 (812) 3456', '+(62)-812-3456', '+(62)', '-(62) 812 3456', '+(62 21) 555.1234', '+(62) (812)-3456', '+()', '-(5)',
+    '+(hello) world', '+(1+2', '+((1)', '+(A1) B1', '+(A1&")"', '+(")', '+(1+2)x',
+  ])('%p, a telephone number or a note, stays text', (text) => {
+    expect(read(text)).toEqual(value(text));
+  });
+
+  test('a long text is read without trouble', () => {
+    for (const text of [`+(${'('.repeat(30_000)}`, `+(1)${' '.repeat(30_000)}x`, `+("${'"'.repeat(30_001)}`, `a${' '.repeat(30_000)}b`, `1${' '.repeat(30_000)}b`]) {
+      expect(read(text)).toEqual(value(text));
+    }
   });
 
   test('a number with a sign stays a number', () => {

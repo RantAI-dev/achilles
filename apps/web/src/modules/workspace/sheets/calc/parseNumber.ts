@@ -41,10 +41,11 @@ export function parseNumber(text: string, locale: Locale): Parsed | null {
 
   takeSign();
   const before = /^(rp\.?|[$€£¥])\s*/i.exec(rest);
-  const after = before ? null : /\s*(€)$/.exec(rest);
-  const currency = (before ?? after)?.[1];
+  // Not a regular expression: one that looks for spaces before the end is slow on a long text.
+  const after = !before && rest.endsWith('€');
+  const currency = before?.[1] ?? (after ? '€' : undefined);
   if (before) rest = rest.slice(before[0].length);
-  if (after) rest = rest.slice(0, after.index);
+  if (after) rest = rest.slice(0, -1).trimEnd();
   takeSign();
   const percent = !currency && rest.endsWith('%');
   if (percent) rest = rest.slice(0, -1).trimEnd();
@@ -64,7 +65,7 @@ export function parseNumber(text: string, locale: Locale): Parsed | null {
   const value = sign === '-' && size !== 0 ? -size : size;
 
   const number = fraction ? '#,##0.00' : '#,##0';
-  if (currency) return { value, numFmt: currencyCode(currency, number, !!after) };
+  if (currency) return { value, numFmt: currencyCode(currency, number, after) };
   if (percent) return { value, numFmt: fraction ? '0.00%' : '0%' };
   if (exponent !== undefined) return { value, numFmt: '0.00E+00' };
   return grouped.length > whole.length ? { value, numFmt: number } : { value };
