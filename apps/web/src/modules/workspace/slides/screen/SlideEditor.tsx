@@ -1,0 +1,58 @@
+/* The slide editor over one document session. */
+import { useRef, useState, useSyncExternalStore } from 'react';
+import type { DocSession } from '../../../../lib/docSync/types';
+import { useIsPhone } from '../../../../lib/phone';
+import type { ImageUrl } from '../stage/pictures';
+import { DeckScreen } from './DeckScreen';
+import { LostText } from './LostText';
+import type { Zoom } from './SlideCanvas';
+import { EMPTY_STRIP, type Strip } from './strip';
+import { useDeck } from './useDeck';
+
+export interface SlideEditorProps {
+  session: DocSession;
+  me: { id: string; displayName: string };
+  title: string;
+  imageUrl: ImageUrl;
+}
+
+export function SlideEditor(props: SlideEditorProps) {
+  return <OpenDeck key={props.session.assetId} {...props} />;
+}
+
+function OpenDeck(props: SlideEditorProps) {
+  const { session } = props;
+  const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const phone = useIsPhone();
+  const deck = useDeck(session, snapshot.doc);
+  // What a restore or a reload keeps.
+  const memory = useRef<Strip>(EMPTY_STRIP);
+  const [zoom, setZoom] = useState<Zoom>('fit');
+  const [lost, setLost] = useState<string | null>(null);
+
+  return (
+    <>
+      {deck ? (
+        <DeckScreen
+          key={deck.generation}
+          {...props}
+          deck={deck}
+          // A phone only looks.
+          editable={snapshot.editable && !phone}
+          phone={phone}
+          memory={memory}
+          zoom={zoom}
+          onZoom={setZoom}
+          onLostText={setLost}
+        />
+      ) : (
+        snapshot.phase !== 'stopped' && (
+          <p role="status" className="p-4 text-sm text-muted-foreground">
+            Loading slides
+          </p>
+        )
+      )}
+      {lost !== null && <LostText words={lost} onClose={() => setLost(null)} />}
+    </>
+  );
+}
