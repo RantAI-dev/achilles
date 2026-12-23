@@ -14,7 +14,7 @@ const LINE_STYLES = new Set([
 const KEPT = new Set([
   'color', 'background-color', 'font-family', 'font-size', 'font-weight', 'font-style', 'text-decoration-line',
   'text-underline-style', 'white-space', 'overflow-wrap', 'word-wrap', 'text-align', 'vertical-align', 'display',
-  'mso-number-format',
+  'mso-number-format', 'width',
   ...SIDES.flatMap((side) => BORDER_PARTS.map((part) => `border-${side}-${part}`)),
 ]);
 
@@ -127,9 +127,12 @@ const SELECTOR = /^(?:td|(?:td)?\.([A-Za-z_-][\w-]*))$/;
 function addRule(sheet: StyleSheet, selectors: string, body: string): void {
   if (selectors.trimStart().startsWith('@')) return;
   const declarations = readDeclarations(body);
-  for (const selector of selectors.split(',')) {
-    const match = SELECTOR.exec(selector.trim());
-    if (!match) continue;
+  const names = selectors.split(',').map((selector) => selector.trim());
+  // A rule that also names `body` sets the font of a whole document, as LibreOffice's does.
+  const documentWide = names.includes('body');
+  for (const name of names) {
+    const match = SELECTOR.exec(name);
+    if (!match || (match[1] === undefined && documentWide)) continue;
     let target = sheet.cell;
     if (match[1] !== undefined) {
       target = sheet.classes.get(match[1]) ?? new Map();
