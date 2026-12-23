@@ -104,6 +104,15 @@ fn control_characters_leave_as_spaces() {
         let image = element(txn, body, "image");
         image.insert_attribute(txn, "src", "/v1/blobs/0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d91");
         image.insert_attribute(txn, "alt", "site\u{1b}plan");
+        let line = element(txn, body, "paragraph");
+        let mention = element(txn, &line, "mention");
+        mention.insert_attribute(txn, "id", "0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90");
+        mention.insert_attribute(txn, "label", "Sari\u{1b}W");
+        let run = block(txn, body, "paragraph", "");
+        let target = [("href", "https://example.com/a"), ("title", "the\u{7}plan")];
+        let target = target.map(|(key, value)| (key.to_owned(), Any::from(value)));
+        let mark = Attrs::from([(Arc::from("link"), Any::from(HashMap::from(target)))]);
+        run.insert_with_attributes(txn, 0, "code", mark);
     });
     let markdown = document_markdown(&doc).unwrap();
     let left = |c: char| c.is_control() && c != '\n' && c != '\t';
@@ -113,7 +122,8 @@ fn control_characters_leave_as_spaces() {
         markdown.contains("```\n\tone ]0;x \ntwo\n```"),
         "{markdown:?}"
     );
-    assert!(markdown.ends_with("site plan"), "{markdown:?}");
+    let end = "site plan\n\n@Sari W\n\n[code](https://example.com/a \"the plan\")";
+    assert!(markdown.ends_with(end), "{markdown:?}");
 }
 
 #[test]
