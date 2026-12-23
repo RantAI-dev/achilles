@@ -47,7 +47,7 @@ A sheet Map has these keys and no other. The nine nested types (the id lists, th
 
 | Key | Type | Value |
 |---|---|---|
-| `name` | Any | 1 to 31 UTF-16 units, none of `` []:*?/\ `` and no control character, no `'` at either end |
+| `name` | Any | 1 to 31 UTF-16 units, none of `` []:*?/\` `` and no control character, no `'` at either end |
 | `state` | Any | `visible` or `hidden` |
 | `color` | Any | `#RRGGBB` |
 | `frozenRows`, `frozenCols` | Any | integer, 0 to 1,000 |
@@ -148,7 +148,8 @@ The server (`achilles_sheets::project`) and every client read the same document 
 - **R1.** An id list, or `order`, that holds an id twice reads as if only the first one were there. In
   an entry list the last entry of a key wins.
 - **R2.** A sheet id in `order` without an entry in `sheets` is skipped. An entry of `sheets` that is
-  not in `order` is not part of the workbook. A missing name reads as `Sheet`.
+  not in `order` is not part of the workbook, and neither is a defined name of such a sheet. A
+  missing sheet name reads as `Sheet`.
 - **R3.** A row is live when its id is in the axis and not in `deletedRows`. The live rows, counted
   from 1, are the A1 row numbers. Columns alike.
 - **R4.** A cell, style, prop or merge key whose row or column is not live is not part of the grid.
@@ -180,7 +181,7 @@ The server (`achilles_sheets::project`) and every client read the same document 
 
 The searchable text of a Sheet is, per sheet in tab order, its name, then the literal texts and
 numbers of the grid in row then column order, with a tab between cells of a row and a newline between
-rows. Formulas and booleans are left out. It is cut at 1 MiB.
+rows. Formulas and booleans are left out, and so is a row that holds nothing else. It is cut at 1 MiB.
 
 ## Limits
 
@@ -224,8 +225,9 @@ The server refuses:
 - an update that deletes structure (a sheet Map, one of its nested types or a batch), or writes inside
   a deleted type;
 - a new sheet without its nine nested types in the same update;
-- an update that takes the document past a limit;
+- an update that takes the document past a limit, other than the two sizes in bytes;
 - an update with a gap in your clocks, or with another user's client id.
 
-A frame longer than `ACHILLES_CRDT_MAX_FRAME_BYTES` closes with `1009`. The other close codes are
-those of every document socket ([realtime.md](realtime.md)).
+An update larger than 1,048,576 bytes, one that takes the document past 16,777,216 bytes and a frame
+longer than `ACHILLES_CRDT_MAX_FRAME_BYTES` close with `1009` and without an `ERROR` frame. The other
+close codes are those of every document socket ([realtime.md](realtime.md)).
