@@ -117,13 +117,11 @@ impl Readers {
 
 /// The running loop, when there is a format to run. Without one, queued jobs wait for a server
 /// that can run them.
-pub(crate) struct Loop(Option<JoinHandle<()>>);
+pub struct Loop(Option<JoinHandle<()>>);
 
 impl Loop {
-    pub(crate) fn spawn(
-        imports: Option<Arc<OfficeImports>>,
-        shutdown: &watch::Sender<bool>,
-    ) -> Self {
+    #[must_use]
+    pub fn spawn(imports: Option<Arc<OfficeImports>>, shutdown: &watch::Sender<bool>) -> Self {
         Self(
             imports
                 .filter(|imports| imports.offers_a_format())
@@ -132,7 +130,7 @@ impl Loop {
     }
 
     /// Waits for the loop to end after the shutdown signal.
-    pub(crate) async fn stopped(self) {
+    pub async fn stopped(self) {
         if let Some(handle) = self.0
             && let Err(error) = handle.await
         {
