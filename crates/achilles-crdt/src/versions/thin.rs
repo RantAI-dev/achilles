@@ -197,6 +197,7 @@ impl Pass<'_> {
                     Work::Delete(_) if self.transactions_left == 0 => return Ok(Some(last)),
                     Work::Delete(versions) => {
                         if self.thin(document, versions).await {
+                            self.looked_at += 1;
                             return Ok(Some(document.cursor));
                         }
                     }
