@@ -11,6 +11,7 @@ import { useIsPhone } from '../../../../lib/phone';
 import type { DocPartProps } from '../editor/parts';
 import { runChecked, TABLE_ACTIONS, type TableAction } from './tableActions';
 import { onOpenTableMenu } from './tablePlugin';
+import { evenState } from './wholeTable';
 
 /** The position of the table with the caret, while the person may change it. */
 function useCaretTable(editor: Editor, editable: boolean): number | null {
@@ -67,7 +68,8 @@ export const TableMenu: React.FC<DocPartProps> = ({ editor, snapshot }) => {
   }, [table]);
 
   if (table === null) return null;
-  const { state } = editor;
+  // What an entry would do is asked of the table as the command will see it.
+  const state = evenState(editor.state);
   const items = TABLE_ACTIONS.map((action) => {
     const why = action.limit?.(state) ?? null;
     return {
