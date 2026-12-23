@@ -47,13 +47,13 @@ async function live(doc: Screen) {
   return held;
 }
 
-async function restoreFromPanel(): Promise<void> {
+async function restoreFromPanel(oldScreen = false): Promise<void> {
   await userEvent.click(await screen.findByRole('button', { name: 'Version history' }));
   const panel = await screen.findByRole('dialog', { name: 'Version history' });
   await userEvent.click(await within(panel).findByRole('button', { name: /First outline/ }));
   await userEvent.click(await within(panel).findByRole('button', { name: 'Restore this version' }));
-  // The open document is the saved one, so nothing about a prototype's own text.
-  expect(within(panel).queryByText(/prototype editor/) === null).toBe(true);
+  // Only the old screen keeps a text of its own beside the saved document.
+  expect(within(panel).queryByText(/prototype editor/) !== null).toBe(oldScreen);
   await userEvent.click(await within(panel).findByRole('button', { name: 'Restore this version' }));
 }
 
@@ -103,7 +103,7 @@ describe('a restore from the history panel', () => {
 
   it('asks for no sync client on the old screen', async () => {
     const doc = openScreen({ chosen: false });
-    await restoreFromPanel();
+    await restoreFromPanel(true);
     await screen.findByText(/^Restored\./);
     expect(doc.loads()).toBe(0);
   }, 20000);
