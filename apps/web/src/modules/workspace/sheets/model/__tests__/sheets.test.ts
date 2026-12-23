@@ -164,11 +164,21 @@ describe('the other actions on tabs', () => {
     for (const name of ['', 'x'.repeat(32), 'a[1]', 'a:b', 'a*', 'a?', 'a/b', 'a\\b', 'a`b', "'a", "a'", 'a\nb']) {
       expect(model.actions.renameSheet('s1', name)).toEqual({ refused: 'sheetName' });
       expect(model.actions.addSheet(name)).toEqual({ refused: 'sheetName' });
+      expect(model.actions.duplicateSheet('s1', name)).toEqual({ refused: 'sheetName' });
     }
     expect(model.actions.renameSheet('s1', `It's ${'x'.repeat(26)}`)).toEqual({ done: true });
     expect(model.actions.colorSheet('s1', 'blue')).toEqual({ refused: 'value' });
     expect(model.actions.moveSheet('s1', 1)).toEqual({ refused: 'area' });
     expect(model.actions.renameSheet('gone', 'x')).toEqual({ refused: 'sheet' });
+  });
+
+  test('refuse a copy past the 2,000 defined names, those of sheets that are gone included', () => {
+    const { doc, model } = open({}, seededDoc());
+    doc.transact(() => {
+      doc.getMap('names').set('s1/own', '=1');
+      for (let i = 0; i < 1_999; i += 1) doc.getMap('names').set(`gone/n${i}`, '=1');
+    });
+    expect(model.actions.duplicateSheet('s1', 'Copy')).toEqual({ refused: 'names' });
   });
 
   test('refuse a sheet past the 200 tabs', () => {
