@@ -226,6 +226,16 @@ async fn abort_twice_is_success_on_404_and_204() {
     mock.answer_next(204, "");
     store.abort_multipart("k", &id).await.unwrap();
 
+    for body in ["<Error><Code>InternalError</Code></Error>", "<Error>"] {
+        mock.answer_next(200, body);
+        assert!(
+            matches!(
+                store.abort_multipart("k", &id).await,
+                Err(StoreError::Upstream(_))
+            ),
+            "{body}"
+        );
+    }
     for body in ["<Error><Code>NoSuchBucket</Code></Error>", ""] {
         mock.answer_next(404, body);
         assert!(

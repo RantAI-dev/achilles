@@ -133,10 +133,11 @@ impl S3ObjectStore {
             )
             .await?;
         let status = res.status();
-        if status.is_success() {
+        let body = read_bounded_body(res.into_body(), MAX_ERROR_BODY_BYTES).await?;
+        // S3 aborts with an empty 204, so a body in a success can only be an error.
+        if status.is_success() && body.trim_ascii().is_empty() {
             return Ok(());
         }
-        let body = read_bounded_body(res.into_body(), MAX_ERROR_BODY_BYTES).await?;
         match refusal("AbortMultipartUpload", status, &body) {
             StoreError::NoSuchUpload if status == StatusCode::NOT_FOUND => Ok(()),
             err => Err(err),

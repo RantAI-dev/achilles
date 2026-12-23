@@ -646,7 +646,13 @@ fn extract_s3_error_code(body: &[u8]) -> Option<&str> {
     let start = text.find("<Code>")? + "<Code>".len();
     let rest = text.get(start..)?;
     let end = rest.find("</Code>")?;
-    Some(rest.get(..end)?.trim())
+    let code = rest.get(..end)?.trim();
+    // It goes into logs. A stand-in, not `None`: a code that cannot be read is still an error.
+    let is_token = (1..=64).contains(&code.len())
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+    Some(if is_token { code } else { "unreadable" })
 }
 
 #[cfg(test)]
@@ -675,6 +681,15 @@ mod tests {
             b"<Error><Code>AccessDenied</Code></Error>"
         ));
         assert!(!is_missing_s3_code(b"not xml"));
+    }
+
+    #[test]
+    fn an_odd_error_code_stays_an_error_without_its_text() {
+        let long = "A".repeat(65);
+        for odd in ["", "two words", "a\nb", long.as_str()] {
+            let body = format!("<Error><Code>{odd}</Code></Error>");
+            assert_eq!(extract_s3_error_code(body.as_bytes()), Some("unreadable"));
+        }
     }
 
     #[test]
