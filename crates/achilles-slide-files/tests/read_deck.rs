@@ -136,7 +136,7 @@ fn a_link_to_a_slide_finds_it() {
     let second = "ppt/slides/slide2.xml";
     pptx.slide_with(
         "",
-        &shape("", &xfrm([0, 0, 1, 1]), &words(&paragraph)),
+        &boxed(&xfrm([0, 0, 1, 1]), &words(&paragraph)),
         "",
         &[
             Rel::Part("slide", second),
@@ -169,7 +169,7 @@ fn paragraphs_lists_and_levels_are_read() {
     let body = format!(
         "<p:txBody><a:bodyPr anchor=\"ctr\"><a:normAutofit fontScale=\"62500\"/></a:bodyPr>{style}{paragraphs}</p:txBody>"
     );
-    let (_, deck) = read(&one_slide(&shape("", &xfrm([0, 0, 1, 1]), &body)));
+    let (_, deck) = read(&one_slide(&boxed(&xfrm([0, 0, 1, 1]), &body)));
 
     let element = element(slide(&deck, 0), 0);
     assert_eq!(element.v_align.value, "middle");

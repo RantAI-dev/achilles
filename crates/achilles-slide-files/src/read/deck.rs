@@ -71,7 +71,7 @@ impl Ids {
         const DIGITS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
         self.0 += 1;
         let mut rest = self.0 as usize;
-        let mut id = Vec::new();
+        let mut id: Vec<u8> = Vec::new();
         while rest > 0 {
             id.extend(DIGITS.get(rest % DIGITS.len()));
             rest /= DIGITS.len();

@@ -70,7 +70,7 @@ impl Theme {
 
     /// The width of the line style `index` of the theme, counted from 1.
     pub(crate) fn line_width(&self, index: i64) -> i64 {
-        let at = usize::try_from(index - 1).ok();
+        let at = index.checked_sub(1).and_then(|at| usize::try_from(at).ok());
         let width = at.and_then(|at| self.lines.get(at));
         width.copied().unwrap_or(DEFAULT_LINE)
     }
