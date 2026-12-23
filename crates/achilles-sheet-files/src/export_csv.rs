@@ -8,7 +8,7 @@ use std::io::{self, Read, Write};
 use std::time::Duration;
 
 use achilles_office::{ChildLimits, OfficeError};
-use achilles_sheet_calc::{CellValue, evaluate};
+use achilles_sheet_calc::{CalcError, CellValue, evaluate};
 use achilles_sheet_codec::Pos;
 
 use crate::document;
@@ -35,7 +35,8 @@ const END: &[u8] = b"\r\n";
 /// # Errors
 ///
 /// [`OfficeError::Invalid`] for a state that is no sheet document, a sheet it does not have or a
-/// workbook the engine does not calculate, and [`OfficeError::PayloadTooLarge`] above 50 MiB.
+/// workbook the engine does not calculate, and [`OfficeError::PayloadTooLarge`] above 50 MiB or
+/// when the document leaves the calculation no room.
 pub fn export_csv(args: &[String], input: &mut dyn Read) -> Result<Vec<u8>, OfficeError> {
     let [sheet_id] = args else {
         return Err(OfficeError::Internal(format!(
@@ -47,13 +48,22 @@ pub fn export_csv(args: &[String], input: &mut dyn Read) -> Result<Vec<u8>, Offi
     if !workbook.sheets.iter().any(|sheet| sheet.id == *sheet_id) {
         return Err(OfficeError::Invalid);
     }
-    let values = evaluate(&workbook).map_err(|_| OfficeError::Invalid)?;
+    let values = evaluate(&workbook).map_err(calc_failed)?;
     let sheet = values
         .sheets
         .into_iter()
         .find(|sheet| sheet.id == *sheet_id)
         .ok_or(OfficeError::Invalid)?;
     write(&sheet.cells, MAX_CSV_BYTES)
+}
+
+/// The child's address space is the limit set on it, so a thread that no longer fits it is the
+/// document taking too much. An engine that refuses or panics is the file's fault.
+fn calc_failed(error: CalcError) -> OfficeError {
+    match error {
+        CalcError::NoThread(_) => OfficeError::PayloadTooLarge,
+        CalcError::Engine(_) => OfficeError::Invalid,
+    }
 }
 
 /// The cells as CSV of at most `limit` bytes.
@@ -159,6 +169,14 @@ mod tests {
 
     fn csv(texts: &[(u32, u32, &str)]) -> String {
         String::from_utf8(write(&cells(texts), 1_000).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_calculation_without_room_is_too_large_and_one_the_engine_refuses_invalid() {
+        let no_thread = CalcError::NoThread(String::new());
+        assert_eq!(calc_failed(no_thread), OfficeError::PayloadTooLarge);
+        let refused = CalcError::Engine(String::new());
+        assert_eq!(calc_failed(refused), OfficeError::Invalid);
     }
 
     #[test]
