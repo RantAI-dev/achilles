@@ -93,6 +93,26 @@ describe('sheet tabs', () => {
     for (const name of tried) expect([name, nameProblem(name) === null]).toEqual([name, validName(name)]);
   });
 
+  test('an open edit is written before another sheet opens', async () => {
+    const view = await mount(withSheets('Two'));
+    view.type('kept');
+    fireEvent.click(view.getByRole('button', { name: 'Add sheet' }));
+    await view.settle(180);
+    expect(view.stored(1, 1)).toBe('kept');
+    expect(view.input().value).not.toContain('kept');
+  });
+
+  test('a formula that cannot be read keeps its sheet open', async () => {
+    const view = await mount(withSheets('Two'));
+    view.type('=SUM(A1))');
+    fireEvent.click(tab(view, 'Two'));
+    fireEvent.click(view.getByRole('button', { name: 'Add sheet' }));
+    await view.settle();
+    expect(selected(view)).toBe('Sheet1');
+    expect(names(view)).toEqual(['Sheet1', 'Two']);
+    expect(view.getByRole('alert').textContent).toBe('This formula cannot be read');
+  });
+
   test('duplicates a sheet beside it and moves it', async () => {
     const view = await mount(withSheets('Two'));
     await choose(view, 'Duplicate');
