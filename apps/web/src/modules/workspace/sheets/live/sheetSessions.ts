@@ -8,8 +8,10 @@ import { sheetWorkReader } from '../screen/sheetWork';
 /** By asset, what the last screen of it calls its sheets. */
 const shown = new Map<string, () => ReadonlyMap<string, string> | undefined>();
 
-export function nameSheetsAs(assetId: string, names: () => ReadonlyMap<string, string> | undefined): void {
+/** The returned call takes the names back, unless a later screen has given its own. */
+export function nameSheetsAs(assetId: string, names: () => ReadonlyMap<string, string> | undefined): () => void {
   shown.set(assetId, names);
+  return () => void (shown.get(assetId) === names && shown.delete(assetId));
 }
 
 export const sheetOpenOptions = (assetId: string): DocOpenOptions => ({ touched: sheetWorkReader(() => shown.get(assetId)?.()) });
