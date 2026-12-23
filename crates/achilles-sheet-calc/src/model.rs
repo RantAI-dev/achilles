@@ -139,12 +139,10 @@ fn defined_names(
             let formula = match lex(formula)?.as_slice() {
                 [one] if one.range == (0..formula.len()) => match &one.token {
                     TokenType::Reference { sheet, .. } | TokenType::Range { sheet, .. } => {
-                        match (sheet, scope) {
-                            (Some(_), _) => formula.to_owned(),
-                            (None, Some(own)) => {
-                                format!("{}!{formula}", quote_name(name_of(own)?))
-                            }
-                            (None, None) => return None,
+                        match sheet {
+                            Some(_) => formula.to_owned(),
+                            // A name of the whole workbook has no sheet of its own to add.
+                            None => format!("{}!{formula}", quote_name(name_of(own)?)),
                         }
                     }
                     _ => return None,
