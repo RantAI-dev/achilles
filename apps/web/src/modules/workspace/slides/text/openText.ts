@@ -8,7 +8,7 @@ import { cursorAt } from '../../docs/carets/positions';
 import { cleanDocument } from '../../docs/editor/cleanDocument';
 import { fromBinding, OwnChanges } from '../../docs/editor/ownChanges';
 import { plainPasteProps } from '../../docs/editor/plainPaste';
-import type { BodyPlace, TextRules } from '../model/deckModel';
+import type { BodyPlace } from '../model/deckModel';
 import { THEME_NAMES } from '../model/styleValues';
 import { bodyLimits } from './bodyLimits';
 import { cleanBodyAttrs } from './bodyRules';
@@ -16,7 +16,7 @@ import { composedText } from './composing';
 import { elementAt } from './editing';
 import { backspace, enter, moveLevel, setAlign, setLineSpacing, setList, setNumbering, setStart, tab, type TextCommand } from './lists';
 import { lookKey, lookPlugin, type Look } from './look';
-import { clearFormatting, removeLink, setColor, setFont, setLink, setSize, toggle, linkEnd } from './marks';
+import { clearFormatting, removeLink, setColor, setFont, setLink, setSize, toggle, typedMarks, linkEnd } from './marks';
 import { ownPaste } from './paste';
 import { peersPlugin, showPeers, type TextPeer } from './peers';
 import { bodyExtensions } from './schema';
@@ -68,9 +68,10 @@ export interface OpenText {
   lose(): void;
 }
 
-/** Tells rules apart by what they give, so that a key press does not style the whole body again. */
-const signature = (rules: TextRules) =>
+/** Tells looks apart by what they give, so that a key press does not style the whole body again. */
+const signature = ({ rules, number, fit }: Look) =>
   JSON.stringify([
+    number, fit,
     Array.from({ length: 9 }, (_, level) => rules.paragraph({ level })),
     THEME_NAMES.map((c) => rules.run({}, { color: { value: { c } } }).color),
     ['+major', '+minor'].map((value) => rules.run({}, { font: { value } }).font),
@@ -105,8 +106,7 @@ const keys = (history: TextModel['history'], onEscape: () => void) =>
         'Mod-Shift-x': run(toggle('strike')),
         Enter: run(enter),
         'Shift-Enter': run((state, dispatch) => {
-          const marks = state.storedMarks ?? state.selection.$from.marks();
-          dispatch?.(state.tr.replaceSelectionWith(state.schema.nodes.hardBreak.create(), false).ensureMarks(marks).scrollIntoView());
+          dispatch?.(state.tr.replaceSelectionWith(state.schema.nodes.hardBreak.create(), false).ensureMarks(typedMarks(state)).scrollIntoView());
           return true;
         }),
         Backspace: run(backspace),
@@ -124,7 +124,7 @@ export function openText(options: OpenTextOptions): OpenText {
   const { model, place, body, element, label, onCaret, onRefused, onLost, onEscape, onState } = options;
   const doc = body.doc!;
   const first = lookAt(model, place)!;
-  let shown = { ...first, signature: signature(first.rules) };
+  let shown = signature(first);
   let unknown = !allKnown(body);
   let typed = false;
   let over = false;
@@ -152,7 +152,7 @@ export function openText(options: OpenTextOptions): OpenText {
       bound,
       textSteps(doc, place),
       OwnChanges,
-      bodyLimits(() => onRefused?.('length')),
+      bodyLimits(body, () => onRefused?.('length')),
       cleanDocument(cleanBodyAttrs),
       keys(model.history, () => onEscape?.()),
       shows,
@@ -219,9 +219,9 @@ export function openText(options: OpenTextOptions): OpenText {
     if (model.body(place) !== body) return lose();
     const next = lookAt(model, place);
     if (!next) return lose();
-    const signed = signature(next.rules);
-    if (signed === shown.signature && next.number === shown.number && JSON.stringify(next.fit) === JSON.stringify(shown.fit)) return;
-    shown = { ...next, signature: signed };
+    const signed = signature(next);
+    if (signed === shown) return;
+    shown = signed;
     editor.view.dispatch(editor.state.tr.setMeta(lookKey, next).setMeta('addToHistory', false));
   };
   const unsubscribe = model.subscribe(follow);

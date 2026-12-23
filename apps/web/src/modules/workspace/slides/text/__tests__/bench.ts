@@ -7,6 +7,7 @@ import type { BodyPlace } from '../../model/deckModel';
 import { createDeckReader } from '../../model/reader';
 import { layout, master, slide, text } from '../../model/__tests__/cases';
 import { docOf, type DocData, type ParagraphData } from '../../model/__tests__/docOf';
+import { MAX_UNITS, storedUnits } from '../bodyLimits';
 import { cleanBodyAttrs } from '../bodyRules';
 import { openText, type OpenText, type OpenTextOptions } from '../openText';
 import type { Placed, TextModel } from '../textModel';
@@ -81,15 +82,6 @@ export function fromOther(doc: Y.Doc, change: (doc: Y.Doc) => void): void {
 export const elementsOf = (doc: Y.Doc, page = 's') => (doc.getMap('pages').get(page) as Y.Map<unknown>).get('elements') as Y.Map<Y.Map<unknown>>;
 export const bodyIn = (doc: Y.Doc, element = 'a') => elementsOf(doc).get(element)!.get('body') as Y.XmlFragment;
 
-/** The body as text, a paragraph a line; a break is `|` and a slide number `#`. */
-export const words = (body: Y.XmlFragment): string[] =>
-  body.toArray().map((paragraph) =>
-    (paragraph as Y.XmlElement)
-      .toArray()
-      .map((child) => (child instanceof Y.XmlText ? (child.toDelta() as { insert: string }[]).map(({ insert }) => insert).join('') : (child as Y.XmlElement).nodeName === 'hardBreak' ? '|' : '#'))
-      .join(''),
-  );
-
 /** Attributes of each paragraph and the runs of its text with their marks, as they are stored. */
 export const stored = (body: Y.XmlFragment) =>
   body.toArray().map((paragraph) => ({
@@ -101,10 +93,15 @@ export const stored = (body: Y.XmlFragment) =>
     ),
   }));
 
+const SIGNS: Record<string, string> = { hardBreak: '|', slideNumber: '#' };
+/** The body as text, a paragraph a line; a break is `|` and a slide number `#`. */
+export const words = (body: Y.XmlFragment): string[] => stored(body).map(({ runs }) => runs.map(([insert]) => SIGNS[insert as string] ?? insert).join(''));
+
 /** Whether the server would take the body as it is. */
 export function allowed(body: Y.XmlFragment): boolean {
   return (
     allKnown(body) &&
+    storedUnits(body) <= MAX_UNITS &&
     body.length > 0 &&
     stored(body).every(
       ({ attrs, runs }) =>

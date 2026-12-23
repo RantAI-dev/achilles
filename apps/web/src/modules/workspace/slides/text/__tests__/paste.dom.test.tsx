@@ -1,8 +1,8 @@
 // What a paste brings, and the limits that no change passes.
 import '@testing-library/react';
 import { beforeAll, describe, expect, test } from 'bun:test';
-import type * as Y from 'yjs';
-import { MAX_PARAGRAPHS, MAX_UNITS } from '../bodyLimits';
+import * as Y from 'yjs';
+import { MAX_PARAGRAPHS, MAX_UNITS, storedUnits } from '../bodyLimits';
 import { allowed, benchOf, bodyIn, deckOf, end, fromOther, open, openDom, pasteText, select, stored, type, unchanged, snapshot, words } from './bench';
 
 beforeAll(openDom);
@@ -70,6 +70,20 @@ describe('a change past a limit is refused whole', () => {
     expect(refused.length).toBe(1);
     type(editor, 'z');
     expect(refused.length).toBe(2);
+  });
+
+  test('breaks, slide numbers and texts that lost their letters count too', () => {
+    const more = [{ content: ['ab'] }, { content: ['a', { el: 'hardBreak' }, { el: 'slideNumber' }] }];
+    const { editor, doc, refused, body } = refusing(deckOf([{ content: ['x'.repeat(MAX_UNITS - 6)] }, ...more]));
+    fromOther(doc, (other) => (bodyIn(other).get(2) as Y.XmlElement).insert(3, [new Y.XmlText()]));
+    expect(storedUnits(body)).toBe(MAX_UNITS);
+    select(editor, 1, 0, 2);
+    editor.commands.deleteSelection();
+    expect([words(body)[1], storedUnits(body)]).toEqual(['', MAX_UNITS - 1]);
+    select(editor, 0, 3);
+    type(editor, 'y');
+    type(editor, 'z');
+    expect([refused, storedUnits(body)]).toEqual([['length'], MAX_UNITS]);
   });
 
   test('the bytes of one change', () => {
