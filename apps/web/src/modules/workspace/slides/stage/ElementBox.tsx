@@ -6,6 +6,7 @@ import { LineView } from './LineView';
 import { picturesOf, sameSources, type PictureSource, type SourceOf } from './pictures';
 import type { LiveLinks } from './RunLink';
 import { ShapeView } from './ShapeView';
+import { TableView } from './TableView';
 import type { Written } from './TextBody';
 import { degrees, px, round } from './units';
 
@@ -19,12 +20,11 @@ interface Props {
 }
 
 function content(element: SlideElement, w: number, h: number, sourceOf: SourceOf, written: Written) {
-  if (element.kind === 'text' || element.kind === 'shape') {
-    return <ShapeView element={element} w={w} h={h} sourceOf={sourceOf} {...written} />;
-  }
+  // ShapeBox has two kinds, which narrowing only takes out when it is the last one left.
+  if (element.kind === 'table') return <TableView element={element} sourceOf={sourceOf} {...written} />;
   if (element.kind === 'image') return <ImageView element={element} w={w} h={h} sourceOf={sourceOf} live={written.live} />;
   if (element.kind === 'line') return <LineView element={element} w={w} h={h} />;
-  return null;
+  return <ShapeView element={element} w={w} h={h} sourceOf={sourceOf} {...written} />;
 }
 
 function role(element: SlideElement, live: LiveLinks): 'img' | 'group' | undefined {
