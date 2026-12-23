@@ -1,6 +1,6 @@
 // The open documents of this tab. A screen holds a session only while it shows it.
 import { createDocSession, type TrackedDocSession } from './session';
-import type { DocSession, DocSyncDeps, RecoveryCopy, UnsentTextStore } from './types';
+import type { DocOpenOptions, DocSession, DocSyncDeps, RecoveryCopy, UnsentTextStore } from './types';
 
 export interface UnsentDocument {
   assetId: string;
@@ -10,7 +10,12 @@ export interface UnsentDocument {
 }
 
 export interface DocSessions {
-  open(userId: string, assetId: string, title: string): { session: DocSession; release(): void };
+  open(
+    userId: string,
+    assetId: string,
+    title: string,
+    options?: DocOpenOptions,
+  ): { session: DocSession; release(): void };
   unsent(): UnsentDocument[];
   subscribe(run: () => void): () => void;
   /** Something is unsent or a recovery is open. */
@@ -161,7 +166,7 @@ export function createDocSessions(deps: DocSyncDeps): DocSessions {
   }
 
   return {
-    open(userId: string, assetId: string, title: string) {
+    open(userId: string, assetId: string, title: string, options?: DocOpenOptions) {
       const changed = currentUserId !== userId;
       if (changed) {
         if (currentUserId !== null) dropAll();
@@ -175,7 +180,7 @@ export function createDocSessions(deps: DocSyncDeps): DocSessions {
         entry.refs += 1;
       } else {
         const trackedDeps: DocSyncDeps = { ...deps, unsentText: watchedStore() };
-        const session = createDocSession({ assetId, title, userId, deps: trackedDeps });
+        const session = createDocSession({ assetId, title, userId, deps: trackedDeps, touched: options?.touched });
         const created: Entry = { assetId, title, session, refs: 1, closeTimer: null, unsub: () => {} };
         created.unsub = session.subscribe(() => {
           maybeScheduleClose(created);

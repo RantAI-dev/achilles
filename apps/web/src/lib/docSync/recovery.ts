@@ -1,7 +1,7 @@
 // The work of a person that did not reach the server, offered back as blocks.
 import * as Y from 'yjs';
 import type { PmNode } from '../docCodec';
-import type { RecoveryCopy } from './types';
+import type { RecoveryCopy, TouchedReader } from './types';
 
 const ROOT_FRAGMENT = 'default';
 const MARK_ORDER = ['link', 'bold', 'italic', 'strike', 'underline', 'code'];
@@ -183,10 +183,14 @@ export function touchedBlocks(doc: Y.Doc, updates: readonly Uint8Array[]): Y.Xml
   return ordered;
 }
 
+/** The reader of a text document. */
+export const readTextBlocks: TouchedReader = (doc, updates) => blocksToPm(touchedBlocks(doc, updates));
+
 export function buildRecovery(
   oldDoc: Y.Doc,
   updates: readonly Uint8Array[],
   freshDoc: Y.Doc | null,
+  read: TouchedReader = readTextBlocks,
 ): RecoveryCopy | null {
   if (updates.length === 0) return null;
   const missing: Uint8Array[] = [];
@@ -205,10 +209,14 @@ export function buildRecovery(
   }
 
   if (missing.length === 0 && !deletionsLost) return null;
-  return { blocks: blocksToPm(touchedBlocks(oldDoc, missing)), deletionsLost };
+  return { blocks: read(oldDoc, missing), deletionsLost };
 }
 
-export function buildUnsentCopy(doc: Y.Doc, updates: readonly Uint8Array[]): RecoveryCopy | null {
+export function buildUnsentCopy(
+  doc: Y.Doc,
+  updates: readonly Uint8Array[],
+  read: TouchedReader = readTextBlocks,
+): RecoveryCopy | null {
   if (updates.length === 0) return null;
   let deletionsLost = false;
   for (const update of updates) {
@@ -217,7 +225,7 @@ export function buildUnsentCopy(doc: Y.Doc, updates: readonly Uint8Array[]): Rec
       break;
     }
   }
-  return { blocks: blocksToPm(touchedBlocks(doc, updates)), deletionsLost };
+  return { blocks: read(doc, updates), deletionsLost };
 }
 
 export function mergeRecovery(existing: RecoveryCopy | null, incoming: RecoveryCopy | null): RecoveryCopy | null {
