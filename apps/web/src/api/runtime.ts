@@ -4,6 +4,7 @@ import { type FeatureKey, type FeatureRoute, routeFeature } from './access';
 import { expandCapabilities } from './capabilities';
 import type { ApiConfig } from './config';
 import type { DemoNotifyDraft, DemoRuntime } from './demoRuntimeTypes';
+import { openDocSocket } from './docSocket';
 import type { DocSocket } from '../lib/docSync/types';
 import { createFetchTransport, type FetchLike } from './http';
 import { createLiveKitAdapter } from './media/livekitSession';
@@ -239,6 +240,22 @@ export function createAppRuntime(
   });
 
   let liveKitAdapter: MediaSessionAdapter | undefined;
+  let docSessionsPromise: Promise<DocSessions> | null = null;
+  const createDocSocket = (assetId: string): DocSocket => {
+    const target = route('docs.versions');
+    const encoded = encodeURIComponent(assetId);
+    if (target === 'api') {
+      const base = config.wsBaseUrl.replace(/\/+$/, '');
+      return openDocSocket(`${base}/v1/crdt/${encoded}/ws`);
+    }
+    if (target === 'demo') {
+      if (!demo?.DocWebSocket) {
+        throw new Error('Demo DocWebSocket is not configured.');
+      }
+      return openDocSocket(`ws://demo.invalid/v1/crdt/${encoded}/ws`, demo.DocWebSocket);
+    }
+    throw new Error('Document sockets are not available.');
+  };
   return {
     config,
     router,
@@ -276,11 +293,26 @@ export function createAppRuntime(
       }
       throw new Error('Meetings media is not available.');
     },
-    createDocSocket(): DocSocket {
-      throw new Error('not built');
-    },
+    createDocSocket,
     loadDocSessions(): Promise<DocSessions> {
-      throw new Error('not built');
+      if (!docSessionsPromise) {
+        const load = deps.importDocSync ?? (() => import('../lib/docSync/sessions'));
+        docSessionsPromise = load()
+          .then(async (mod) => {
+            const { createBrowserDocDeps } = await import('../lib/docSync/browserDeps');
+            return mod.createDocSessions(
+              createBrowserDocDeps({
+                transport: router.forFeature('docs.versions'),
+                openSocket: createDocSocket,
+              })
+            );
+          })
+          .catch((err) => {
+            docSessionsPromise = null;
+            throw err;
+          });
+      }
+      return docSessionsPromise;
     },
     createDataSource(me: MeResponse): WorkspaceDataSource {
       if (config.mode === 'demo') {
