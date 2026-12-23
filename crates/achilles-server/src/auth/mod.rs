@@ -54,6 +54,8 @@ pub struct AuthState {
     /// The blob size limit in bytes from the same S3 configuration the blob service enforces;
     /// `None` when object storage is not configured, so uploads answer `503`.
     pub(crate) upload_max_bytes: Option<u64>,
+    /// The limit of an upload in parts; `None` with `upload_max_bytes`.
+    pub(crate) multipart_upload_max_bytes: Option<u64>,
 }
 
 impl AuthState {
@@ -74,6 +76,7 @@ impl AuthState {
             gateway: None,
             capabilities: CAPABILITIES.iter().map(|name| (*name).to_owned()).collect(),
             upload_max_bytes: None,
+            multipart_upload_max_bytes: None,
         }
     }
 
@@ -96,6 +99,13 @@ impl AuthState {
     #[must_use]
     pub fn with_upload_max_bytes(mut self, upload_max_bytes: Option<u64>) -> Self {
         self.upload_max_bytes = upload_max_bytes;
+        self
+    }
+
+    /// Sets the limit of an upload in parts, returned beside the single one.
+    #[must_use]
+    pub fn with_multipart_upload_max_bytes(mut self, max_bytes: Option<u64>) -> Self {
+        self.multipart_upload_max_bytes = max_bytes;
         self
     }
 }

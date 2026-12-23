@@ -89,6 +89,7 @@ function expectMe(body: MeResponse, userId: string, orgId: string): void {
   expect(Object.keys(body).sort()).toEqual([
     "capabilities",
     "isStorageConfigured",
+    "maxMultipartUploadBytes",
     "maxUploadBytes",
     "organization",
     "user",
@@ -96,6 +97,7 @@ function expectMe(body: MeResponse, userId: string, orgId: string): void {
   // Both doors name the same upload facts here: storage configured, the default blob limit.
   expect(body.isStorageConfigured).toBe(true);
   expect(body.maxUploadBytes).toBe(26_214_400);
+  expect(body.maxMultipartUploadBytes).toBe(1_073_741_824);
   expect(body.user.id).toBe(userId);
   expect(typeof body.user.email).toBe("string");
   expect(typeof body.user.displayName).toBe("string");

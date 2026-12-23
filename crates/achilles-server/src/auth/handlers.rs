@@ -114,9 +114,10 @@ pub(crate) struct MeOrganization {
 }
 
 /// The body of sign-in, invite acceptance and `/me`: the person, their organization and the
-/// modules the server backs. `maxUploadBytes` is the blob size limit the server enforces
-/// (`null` when object storage is not configured) and `isStorageConfigured` says whether
-/// uploads can reach storage at all; no storage detail beyond that.
+/// modules the server backs. `maxUploadBytes` is the blob size limit the server enforces and
+/// `maxMultipartUploadBytes` the limit of an upload in parts (both `null` when object storage
+/// is not configured), and `isStorageConfigured` says whether uploads can reach storage at all;
+/// no storage detail beyond that.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct MeResponse {
@@ -125,11 +126,13 @@ pub(crate) struct MeResponse {
     pub capabilities: Vec<String>,
     #[schema(required = true)]
     pub max_upload_bytes: Option<u64>,
+    #[schema(required = true)]
+    pub max_multipart_upload_bytes: Option<u64>,
     pub is_storage_configured: bool,
 }
 
 impl MeResponse {
-    pub(crate) fn from_me(me: Me, capabilities: &[String], upload_max_bytes: Option<u64>) -> Self {
+    pub(crate) fn from_me(me: Me, auth: &AuthState) -> Self {
         Self {
             user: MeUser {
                 id: me.user.id.to_string(),
@@ -141,9 +144,10 @@ impl MeResponse {
                 name: me.organization.name,
                 role: OrgRole::from(me.organization.role),
             },
-            capabilities: capabilities.to_vec(),
-            is_storage_configured: upload_max_bytes.is_some(),
-            max_upload_bytes: upload_max_bytes,
+            capabilities: auth.capabilities.to_vec(),
+            is_storage_configured: auth.upload_max_bytes.is_some(),
+            max_upload_bytes: auth.upload_max_bytes,
+            max_multipart_upload_bytes: auth.multipart_upload_max_bytes,
         }
     }
 }
@@ -190,15 +194,7 @@ pub(crate) async fn login(
 )]
 pub(crate) async fn me(State(auth): State<AuthState>, session: Session) -> Response {
     match auth.service.me(&session.ctx).await {
-        Ok(me) => (
-            StatusCode::OK,
-            Json(MeResponse::from_me(
-                me,
-                &auth.capabilities,
-                auth.upload_max_bytes,
-            )),
-        )
-            .into_response(),
+        Ok(me) => (StatusCode::OK, Json(MeResponse::from_me(me, &auth))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
@@ -311,15 +307,7 @@ pub(crate) async fn confirm_password_reset(
 
 /// The `200 Me` plus `Set-Cookie` shape shared by sign-in and invite acceptance.
 fn signed_in(auth: &AuthState, token: &str, me: Me) -> Response {
-    let mut response = (
-        StatusCode::OK,
-        Json(MeResponse::from_me(
-            me,
-            &auth.capabilities,
-            auth.upload_max_bytes,
-        )),
-    )
-        .into_response();
+    let mut response = (StatusCode::OK, Json(MeResponse::from_me(me, auth))).into_response();
     cookie::set_session(
         response.headers_mut(),
         token,
