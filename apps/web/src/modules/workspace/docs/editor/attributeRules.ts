@@ -90,10 +90,12 @@ const byteLength = (value: string) => new TextEncoder().encode(value).length;
 /** The server's steps (`validate_url` in the codec), in its order. */
 export function isAllowedUrl(raw: string): boolean {
   if (byteLength(raw) > URL_RULES.maxBytes) return false;
-  // eslint-disable-next-line no-control-regex -- control characters are what this strips
-  const url = raw.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '').replace(/[\t\n\r]/g, '');
-  // eslint-disable-next-line no-control-regex -- and what it then refuses
-  if (!url || /[\u0000-\u001f\u007f]/.test(url)) return false;
+  let from = 0;
+  let to = raw.length;
+  while (from < to && raw[from] <= ' ') from += 1;
+  while (to > from && raw[to - 1] <= ' ') to -= 1;
+  const url = raw.slice(from, to).replace(/[\t\n\r]/g, '');
+  if (!url || [...url].some((char) => char < ' ' || char === '\u007f')) return false;
   if (url.startsWith('#')) return URL_RULES.allowFragment;
   if (url.startsWith('/')) return url[1] !== '/' && url[1] !== '\\';
   const [, scheme, rest] = /^([A-Za-z][A-Za-z0-9+.-]*):(.*)$/s.exec(url) ?? [];
