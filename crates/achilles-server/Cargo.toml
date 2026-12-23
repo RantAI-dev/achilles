@@ -247,3 +247,8 @@ required-features = ["pg-tests"]
 [[test]]
 name = "office_imports_pg"
 required-features = ["pg-tests"]
+
+# `store_export`, the one way an Office export reaches a person.
+[[test]]
+name = "office_export_store_pg"
+required-features = ["pg-tests"]

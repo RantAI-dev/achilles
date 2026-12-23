@@ -3,9 +3,12 @@
 //!
 //! The job rows, their leases and their settlement live in `achilles-office`. A format plugs in
 //! as an `OfficeImporter` in the registry [`OfficeImports`] is built with.
+//!
+//! [`exports::store_export`] is how a finished export reaches a person.
 
 pub(crate) mod boot;
 mod child;
+pub mod exports;
 mod handler;
 mod routes;
 mod worker;
