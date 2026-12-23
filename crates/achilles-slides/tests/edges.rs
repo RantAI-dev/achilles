@@ -192,18 +192,24 @@ fn a_handler_without_a_database_takes_no_picture() {
     assert_eq!(limits.max_update_bytes, MAX_UPDATE_BYTES);
     assert_eq!(limits.max_document_bytes, MAX_DOCUMENT_BYTES);
 
-    let answer = |ids: BTreeSet<uuid::Uuid>| {
-        let mut check = handler.check_blobs(blob(9), &ids);
-        match check.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
-            Poll::Ready(answer) => answer,
-            Poll::Pending => panic!("nothing is asked"),
-        }
+    let answers = |ids: BTreeSet<uuid::Uuid>| {
+        let checks = [
+            handler.check_blobs(blob(9), &ids),
+            handler.check_asset_blobs(blob(9), blob(8), &ids),
+        ];
+        checks.map(
+            |mut check| match check.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+                Poll::Ready(answer) => answer,
+                Poll::Pending => panic!("nothing is asked"),
+            },
+        )
     };
-    assert!(answer(BTreeSet::new()).is_ok());
-    assert!(matches!(
-        answer(BTreeSet::from([blob(1)])),
-        Err(BlobCheckError::NotInOrg)
-    ));
+    for answer in answers(BTreeSet::new()) {
+        assert!(answer.is_ok());
+    }
+    for answer in answers(BTreeSet::from([blob(1)])) {
+        assert!(matches!(answer, Err(BlobCheckError::NotInOrg)));
+    }
 }
 
 #[test]
