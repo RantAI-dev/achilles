@@ -228,15 +228,24 @@ export function createDeckReader(doc: Y.Doc, options: { textOrigin: unknown }): 
     }
     if (list || pages.size > 0) queue.push({ list, pages, mine: transaction.local || transaction.origin === options.textOrigin });
   };
-  // Listeners run after Yjs is done, so that one may write to the document.
+  // Listeners run after Yjs is done, so that one may write to the document. One that throws takes
+  // nothing from the others; its error comes out when all have heard everything.
   let telling = false;
   const tell = () => {
     if (telling) return;
     telling = true;
+    const errors: unknown[] = [];
     for (let change = queue.shift(); change; change = queue.shift()) {
-      for (const listener of listeners) listener(change);
+      for (const listener of listeners) {
+        try {
+          listener(change);
+        } catch (error) {
+          errors.push(error);
+        }
+      }
     }
     telling = false;
+    if (errors.length > 0) throw errors[0];
   };
   const destroy = () => {
     doc.off('afterTransaction', follow);
