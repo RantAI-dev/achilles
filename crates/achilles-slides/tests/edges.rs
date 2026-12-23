@@ -185,10 +185,9 @@ fn bytes_that_are_no_update_are_refused() {
 }
 
 #[test]
-fn what_is_not_built_yet_says_no() {
+fn a_handler_without_a_database_takes_no_picture() {
     let handler = SlidesHandler::new();
     let base = base();
-    assert!(handler.extract(&base.room().doc).is_err());
     let mut room = base.room();
     let wire = WireUpdate::decode(&base.probe()).unwrap();
     let cost = handler.check_update(&room.doc, &wire, &mut *room.state);

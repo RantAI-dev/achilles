@@ -1,5 +1,5 @@
-//! `SlidesHandler`: the Slides kind's compaction extractor and live-room handler, as far as the
-//! grammar goes. What is not built yet refuses: it never says yes unread.
+//! `SlidesHandler`: the Slides kind's compaction extractor and live-room handler. Each trait
+//! method delegates to the module that owns its rule.
 
 use std::any::Any;
 use std::collections::BTreeSet;
@@ -18,7 +18,7 @@ use yrs::Doc;
 
 use crate::room_state::{SlidesRoomState, Staged};
 use crate::schema::DECLARED;
-use crate::{grammar, room_state, update_cost, validate};
+use crate::{grammar, room_state, search_text, update_cost, validate};
 
 /// The estimated blocks that pass between two counts of a document at its block limit.
 const BLOCK_RECOUNT_INTERVAL: usize = 30_000;
@@ -89,9 +89,9 @@ impl CompactionExtractor for SlidesHandler {
         AssetKind::Slide
     }
 
-    /// The reading of a deck is not built yet, so it is never compacted.
-    fn extract(&self, _doc: &Doc) -> Result<ExtractedContent, ExtractError> {
-        Err(ExtractError("slides have no search text yet".into()))
+    /// The search text of the deck the document reads as, and the blobs of its pictures.
+    fn extract(&self, doc: &Doc) -> Result<ExtractedContent, ExtractError> {
+        search_text::extract(doc)
     }
 }
 
