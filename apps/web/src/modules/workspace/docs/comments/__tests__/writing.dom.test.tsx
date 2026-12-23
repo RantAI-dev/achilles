@@ -221,11 +221,11 @@ describe('a thread', () => {
 
     await userEvent.click(card().getByRole('button', { name: 'Resolve' }));
     await waitFor(() => expect(marked()).toEqual([]));
-    await userEvent.click(within(panel()!).getByRole('button', { name: 'Resolved' }));
+    await userEvent.click(within(panel()!).getByRole('tab', { name: 'Resolved' }));
     await waitFor(() => expect(listed()).toEqual(['Is that date final?']));
     await choose('November');
     await userEvent.click(card().getByRole('button', { name: 'Reopen' }));
-    await userEvent.click(within(panel()!).getByRole('button', { name: 'Open' }));
+    await userEvent.click(within(panel()!).getByRole('tab', { name: 'Open' }));
     await waitFor(() => expect(marked()).toEqual(['November']));
 
     await choose('November');
@@ -291,8 +291,8 @@ describe('a thread', () => {
     await userEvent.type(card().getByRole('textbox', { name: 'Reply' }), 'Yes');
     await userEvent.click(card().getByRole('button', { name: 'Reply' }));
     await card().findByRole('button', { name: 'Try again' });
-    await userEvent.click(within(panel()!).getByRole('button', { name: 'Resolved' }));
-    await userEvent.click(within(panel()!).getByRole('button', { name: 'Open' }));
+    await userEvent.click(within(panel()!).getByRole('tab', { name: 'Resolved' }));
+    await userEvent.click(within(panel()!).getByRole('tab', { name: 'Open' }));
     down = false;
     await userEvent.click(await card().findByRole('button', { name: 'Try again' }));
     await card().findByText('Yes', { selector: '[data-comment-body]' });
