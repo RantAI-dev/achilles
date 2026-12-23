@@ -6,6 +6,7 @@
 mod blobs;
 pub mod comments;
 pub mod convert;
+pub mod export;
 mod extract;
 pub(crate) mod grammar;
 mod handler;
