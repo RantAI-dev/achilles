@@ -45,6 +45,7 @@ async fn direct_drive_download_writes_the_asset_id_in_the_audit_metadata() {
                 use_detected_type: true,
                 share_link_id: None,
                 asset_id: Some(asset_id),
+                filename: None,
             },
         )
         .await
@@ -92,6 +93,7 @@ async fn share_link_download_writes_the_asset_id_beside_the_share_link_id() {
                 use_detected_type: true,
                 share_link_id: Some(share_link_id),
                 asset_id: Some(asset_id),
+                filename: None,
             },
         )
         .await

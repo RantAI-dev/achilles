@@ -105,6 +105,7 @@ async fn pdf_inline_download_clamps_to_attachment_and_signs_the_pdf_type() {
                 use_detected_type: false,
                 share_link_id: None,
                 asset_id: None,
+                filename: None,
             },
         )
         .await
@@ -173,6 +174,7 @@ async fn share_link_id_lands_in_the_download_audit_row() {
                 use_detected_type: false,
                 share_link_id: Some(share_link_id),
                 asset_id: None,
+                filename: None,
             },
         )
         .await
@@ -318,6 +320,7 @@ async fn every_presigned_get_signs_no_store_and_a_clamped_type() {
                     use_detected_type: true,
                     share_link_id: None,
                     asset_id: None,
+                    filename: None,
                 },
             )
             .await
