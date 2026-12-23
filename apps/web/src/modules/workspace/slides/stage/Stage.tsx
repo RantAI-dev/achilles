@@ -1,8 +1,9 @@
-import type { ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { Page } from '../deck';
 import { ElementBox } from './ElementBox';
 import { pageLabel } from './labels';
 import { picturesOf, type ImageUrl } from './pictures';
+import type { LiveLinks } from './RunLink';
 import { px, round } from './units';
 
 export interface StageProps {
@@ -18,7 +19,19 @@ export interface StageProps {
   onPage?: (id: string) => void;
 }
 
-export function Stage({ page, scale, imageUrl, layer, peersLayer, overflow }: StageProps) {
+/** The same object from render to render, whatever function the caller passes, so no box renders for it. */
+function useLiveLinks(links: StageProps['links'], onPage: StageProps['onPage']): LiveLinks {
+  const latest = useRef(onPage);
+  useLayoutEffect(() => {
+    latest.current = onPage;
+  });
+  const open = useCallback((id: string) => latest.current?.(id), []);
+  const opens = !!onPage;
+  return useMemo(() => (links === 'live' ? { onPage: opens ? open : undefined } : null), [links, opens, open]);
+}
+
+export function Stage({ page, scale, imageUrl, layer, peersLayer, overflow, links, onPage }: StageProps) {
+  const live = useLiveLinks(links, onPage);
   const [w, h] = page.size.map((value) => round(px(value)));
   return (
     <div style={{ position: 'relative', width: w * scale, height: h * scale }}>
@@ -46,7 +59,13 @@ export function Stage({ page, scale, imageUrl, layer, peersLayer, overflow }: St
         }}
       >
         {page.elements.map((element) => (
-          <ElementBox key={element.id} element={element} sources={picturesOf(element).map(imageUrl)} />
+          <ElementBox
+            key={element.id}
+            element={element}
+            sources={picturesOf(element).map(imageUrl)}
+            number={page.number}
+            live={live}
+          />
         ))}
         {layer}
         {peersLayer}

@@ -1,15 +1,21 @@
 import type { ShapeBox } from '../deck';
 import { Drawing, mirror } from './Drawing';
+import { boxLabel } from './labels';
+import { anchorProps } from './RunLink';
 import { shapePath } from './shapes/shapePath';
+import { Paragraphs, TextColumn, type Written } from './TextBody';
 import { round } from './units';
 
-export function ShapeView({ element, w, h }: { element: ShapeBox; w: number; h: number }) {
+export function ShapeView({ element, w, h, number, live }: Written & { element: ShapeBox; w: number; h: number }) {
   const { flipH, flipV } = element;
   const { d, text } = shapePath(element.geom, w, h, element.adjust);
   const [x, y, textW, textH] = text;
+  const anchor = anchorProps(element.link, live);
   return (
     <>
       <Drawing d={d} fill={element.fill} stroke={element.stroke} w={w} h={h} style={mirror(w, h, flipH, flipV)} />
+      {/* Under the text, which lets the pointer through, so a link among the words still wins. */}
+      {anchor && <a {...anchor} aria-label={boxLabel(element)} style={{ position: 'absolute', inset: 0 }} />}
       <div
         data-text=""
         style={{
@@ -19,11 +25,12 @@ export function ShapeView({ element, w, h }: { element: ShapeBox; w: number; h: 
           width: round(textW),
           height: round(textH),
           transform: flipV ? 'rotate(180deg)' : undefined,
+          pointerEvents: anchor ? 'none' : undefined,
         }}
       >
-        {element.text.paragraphs.map((paragraph, i) => (
-          <div key={i}>{paragraph.runs.map((run, j) => (run.type === 'text' ? <span key={j}>{run.text}</span> : null))}</div>
-        ))}
+        <TextColumn inset={element.text.inset} vAlign={element.text.vAlign}>
+          <Paragraphs paragraphs={element.text.paragraphs} fit={element.text.fit} number={number} live={live} />
+        </TextColumn>
       </div>
     </>
   );
