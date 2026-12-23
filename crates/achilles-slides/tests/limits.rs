@@ -15,7 +15,7 @@ use achilles_slide_codec::limits::*;
 use achilles_slides::{SlidesHandler, reset_steps, steps};
 use serde_json::json;
 use support::*;
-use yrs::{Map, MapRef, ReadTxn, Text, TransactionMut, XmlFragment, XmlTextPrelim};
+use yrs::{Map, MapRef, Text, TransactionMut, XmlFragment, XmlTextPrelim};
 
 const NODES: HandlerViolation = HandlerViolation::TooManyNodes;
 const TABLE: HandlerViolation = HandlerViolation::TableTooLarge;
