@@ -2,6 +2,8 @@
 
 #![allow(dead_code, reason = "each test binary uses a part")]
 
+pub mod parts;
+
 use achilles_slide_codec::Value;
 
 /// A file of `apps/web/src/lib/__tests__/fixtures`.
