@@ -2,9 +2,13 @@
 //! by item id. It is built by running the grammar of a live update over the stored document, so a
 //! document that breaks a rule poisons the room instead of being trusted.
 
-use achilles_crdt::{PlaceIndex, StagedPlaces, encoded_document, resolve_build};
-use yrs::Doc;
+use achilles_crdt::{
+    BlockEstimate, BlockIndex, PlaceIndex, StagedBlocks, StagedPlaces, encoded_document,
+    resolve_build,
+};
+use yrs::{Doc, Transact};
 
+use crate::counts::{Counts, Touched};
 use crate::grammar::{self, Additions};
 use crate::schema::Structure;
 
@@ -12,23 +16,43 @@ use crate::schema::Structure;
 pub(crate) struct Staged {
     pub(crate) places: StagedPlaces,
     pub(crate) additions: Additions,
+    /// The blocks this update adds to the estimate.
+    pub(crate) blocks: usize,
+    /// What it adds to the block index.
+    pub(crate) index: StagedBlocks,
 }
 
 pub(crate) struct SlidesRoomState {
     pub(crate) index: PlaceIndex,
     pub(crate) structure: Structure,
+    /// The counts the limits are about.
+    pub(crate) counts: Counts,
+    /// The blocks of the document, which the cost of an update is counted from.
+    pub(crate) block_index: BlockIndex,
+    /// An upper estimate of the document's blocks.
+    pub(crate) estimate: BlockEstimate,
     pub(crate) staged: Option<Staged>,
     /// Set when the stored document breaks a rule. Every later change is refused.
     pub(crate) poisoned: bool,
 }
 
 impl SlidesRoomState {
+    fn new(index: PlaceIndex) -> Self {
+        Self {
+            index,
+            structure: Structure::default(),
+            counts: Counts::default(),
+            block_index: BlockIndex::default(),
+            estimate: BlockEstimate::new(0),
+            staged: None,
+            poisoned: false,
+        }
+    }
+
     fn poisoned() -> Self {
         Self {
-            index: PlaceIndex::empty(),
-            structure: Structure::default(),
-            staged: None,
             poisoned: true,
+            ..Self::new(PlaceIndex::empty())
         }
     }
 }
@@ -50,10 +74,14 @@ pub(crate) fn build(doc: &Doc) -> SlidesRoomState {
     else {
         return SlidesRoomState::poisoned();
     };
-    SlidesRoomState {
-        index,
-        structure: additions.structure,
-        staged: None,
-        poisoned: false,
-    }
+    let mut state = SlidesRoomState::new(index);
+    state.block_index = BlockIndex::build(&wire, &resolution);
+    state.estimate = BlockEstimate::new(wire.iter_blocks().count());
+    let touched = Touched::new(&additions.structure);
+    state.structure = additions.structure;
+    // A stored document past a limit still loads: a limit refuses only what grows it.
+    let _ = state
+        .counts
+        .apply(&doc.transact(), &state.structure, &touched, &[]);
+    state
 }
