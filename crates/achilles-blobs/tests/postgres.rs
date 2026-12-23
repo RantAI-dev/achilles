@@ -39,6 +39,8 @@ mod r2_mock;
 mod reclaim_post_commit;
 #[path = "postgres/server_object.rs"]
 mod server_object;
+#[path = "postgres/unknown_uploads.rs"]
+mod unknown_uploads;
 #[path = "support/unready.rs"]
 mod unready;
 #[path = "postgres/unready_blobs.rs"]

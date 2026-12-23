@@ -54,7 +54,7 @@ pub struct BlobCleanupConfig {
     /// started in time may still be copying.
     pub pending_grace: Duration,
     pub pending_batch_limit: i64,
-    /// Minimum age before the sweep treats an `uploads/` object as left behind.
+    /// Minimum age before a sweep treats an `uploads/` object or an unfinished upload as left behind.
     pub sweep_min_age: Duration,
     pub list_timeout: Duration,
 }
