@@ -1,5 +1,5 @@
 import type { BlobRecord } from '../chatStore';
-import { errorResponse, fieldError, jsonResponse, parseUuid } from '../http';
+import { errorResponse, fieldError, jsonResponse, parseRawQuery, parseUuid } from '../http';
 import { detectMediaType } from '../../lib/mediaSniff';
 import { randomUuid } from '../../lib/randomUuid';
 import { assetAccess, toAssetResponse, viewedAsset } from '../workspaceAccess';
@@ -16,9 +16,9 @@ async function readBodyBytes(init: RequestInit): Promise<Uint8Array> {
   return new Uint8Array(await new Response(init.body).arrayBuffer());
 }
 
-// crates/achilles-server/src/workspace/files.rs set_asset_thumbnail (permission before the body
-// is read, the byte cap while reading, then type and dimensions on /body), and
-// crates/achilles-workspace/src/files/thumbnail.rs:30-80 prepare_thumbnail.
+// crates/achilles-server/src/workspace/files.rs set_asset_thumbnail (ids before any lookup,
+// permission and version before the body is read, the byte cap while reading, then type and
+// dimensions on /body), and crates/achilles-workspace/src/files/thumbnail.rs prepare_thumbnail_at.
 export async function handleSetAssetThumbnail(ctx: RequestContext): Promise<Response> {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
@@ -26,6 +26,11 @@ export async function handleSetAssetThumbnail(ctx: RequestContext): Promise<Resp
   const assetId = parseUuid(ctx.params.assetId ?? '');
   if (!assetId) {
     return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
+  }
+  const rawVersionId = parseRawQuery(ctx.rawQuery).values.get('versionId');
+  const drawnFrom = rawVersionId === undefined ? null : parseUuid(rawVersionId);
+  if (rawVersionId !== undefined && !drawnFrom) {
+    return invalid(ctx.requestId, [fieldError('/versionId', 'invalid', 'Use a valid UUID.')]);
   }
   const asset = viewedAsset(ctx.store, caller, assetId);
   if (!asset) return errorResponse('not_found', ctx.requestId);
@@ -38,6 +43,9 @@ export async function handleSetAssetThumbnail(ctx: RequestContext): Promise<Resp
   const fileBlob = ctx.store.chat.blobs.get(version.blobId);
   const detected = fileBlob ? detectedTypeOf(fileBlob) : null;
   if (!detected || !detected.startsWith('image/')) return errorResponse('conflict', ctx.requestId);
+  // A tab of the previous release names no version, so it may reach version 1 only.
+  const drawnFromCurrent = drawnFrom === null ? version.versionNumber === 1 : drawnFrom === version.id;
+  if (!drawnFromCurrent) return errorResponse('conflict', ctx.requestId);
 
   const bytes = await readBodyBytes(ctx.init);
   if (bytes.byteLength > THUMBNAIL_MAX_BYTES) {
