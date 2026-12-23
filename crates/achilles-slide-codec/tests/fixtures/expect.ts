@@ -80,8 +80,7 @@ export const line = (text: string, over: Obj = {}): Obj => {
   return para([run(text, chars)], over);
 };
 export const empty = (over: Obj = {}): Json[] => [para([], over)];
-/** A colour of the notes is given as stored: the rules name no map for them. */
-export const NOTES: Obj = { size: def(1200), color: def({ c: "tx1" }) };
+export const NOTES: Obj = { size: def(1200) };
 export const notes = (): Json[] => empty(NOTES);
 
 const turned = (): Obj => ({ rot: def(0), flip: def("none") });

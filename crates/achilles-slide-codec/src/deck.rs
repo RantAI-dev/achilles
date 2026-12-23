@@ -1,6 +1,6 @@
 //! The neutral deck: what a Slides document reads as after the reading rules. Every value that a
 //! key can leave out stands here as it reads, with the place it comes from, so a writer can write
-//! only what a page sets itself. Colours stay as stored; [`Deck::slide_palette`] and its two
+//! only what a page sets itself. Colours stay as stored; [`Deck::slide_palette`] and its three
 //! fellows say what they are where they are shown (R6).
 //!
 //! Three things have no value of their own to stand here, and a writer decides them: an absent
@@ -294,6 +294,13 @@ impl Deck {
         let layout = slide.layout.and_then(|at| self.layouts.get(at));
         let layout = layout.map(|layout| &layout.page);
         self.palette([Some(&slide.page), layout], slide.master)
+    }
+
+    /// The colours of a slide's notes, which take no `colorMap` (R6).
+    #[must_use]
+    pub fn notes_palette(&self, slide: &Slide) -> Palette {
+        let master = slide.master.and_then(|at| self.masters.get(at));
+        Palette::new(&[], master.and_then(|master| master.colors.as_ref()))
     }
 
     /// The colours of a layout shown alone.

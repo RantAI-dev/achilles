@@ -4,7 +4,7 @@
 //! walks [`Deck::drawing`].
 
 use crate::Value;
-use crate::color::{Color, ColorBase};
+use crate::color::Color;
 use crate::deck::{
     CellLook, Content, Deck, Element, Paragraph, RunContent, Slide, Source, Sourced, Table,
     TextStyle, Track,
@@ -123,29 +123,12 @@ fn null() -> Data {
 struct View<'d> {
     deck: &'d Deck,
     palette: Palette,
-    /// The notes are not on the slide, and the rules name no colour map for them: their colours
-    /// stay as stored.
-    stored: bool,
     /// What a `slideNumber` shows (R13): the place of the slide, or `#` on a page shown alone.
     number: &'d str,
 }
 
 impl View<'_> {
     fn color(&self, color: &Color) -> Data {
-        if self.stored {
-            let base = match &color.base {
-                ColorBase::Rgb(hex) => hex.as_str(),
-                ColorBase::Theme(name) => name,
-            };
-            let changes = Map::default()
-                .with("c", base)
-                .some("tint", color.tint)
-                .some("shade", color.shade)
-                .some("alpha", color.alpha)
-                .some("mod", color.lum_mod)
-                .some("off", color.lum_off.map(i64::from));
-            return changes.into();
-        }
         let Some(found) = self.palette.resolve(color) else {
             return null();
         };
@@ -381,7 +364,6 @@ impl Deck {
         let view = |palette| View {
             deck: self,
             palette,
-            stored: false,
             number: "#",
         };
         let id_of = |found: Option<&crate::deck::Page>| -> Data {
@@ -426,10 +408,9 @@ impl Deck {
     }
 
     fn slide_data(&self, slide: &Slide, number: &str) -> Map {
-        let mut view = View {
+        let view = View {
             deck: self,
             palette: self.slide_palette(slide),
-            stored: false,
             number,
         };
         let layout = slide.layout.and_then(|at| self.layouts.get(at));
@@ -450,7 +431,10 @@ impl Deck {
             .with("hideParent", slide.hide_parent)
             .with("transition", transition)
             .with("under", under);
-        view.stored = true;
-        map.with("notes", view.body(&slide.notes))
+        let notes = View {
+            palette: self.notes_palette(slide),
+            ..view
+        };
+        map.with("notes", notes.body(&slide.notes))
     }
 }
