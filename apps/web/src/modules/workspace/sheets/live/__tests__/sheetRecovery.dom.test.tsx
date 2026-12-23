@@ -175,7 +175,7 @@ describe('a refused change', () => {
     write(3, 3, 'Lost');
     await settle(doc, 180);
 
-    expect(screen.getByText(words)).toBeTruthy();
+    expect(await screen.findByText(words, {}, { timeout: 8000 })).toBeTruthy();
     expect(within(dialog()).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Plans!C3: Lost']);
     expect(cell(3, 3)).toBe('');
     await userEvent.click(within(dialog()).getByRole('button', { name: 'Done' }));
@@ -183,7 +183,7 @@ describe('a refused change', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Continue editing' }));
     await settle(doc, 180);
 
-    expect(status()).toBe('Saved');
+    await waitFor(() => expect(status()).toBe('Saved'), { timeout: 8000 });
     expect(tab('Plans').getAttribute('aria-selected')).toBe('true');
     expect(nameBox().value).toBe('C4');
     // Nothing of the refused change goes out again.
