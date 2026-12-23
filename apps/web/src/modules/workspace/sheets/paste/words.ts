@@ -28,3 +28,7 @@ export const notPasted = (dropped: Iterable<Dropped>): string =>
 export const CHANGED = 'The cut cells had changed, so they were pasted as a copy.';
 export const CALLED_OFF = 'The cut was called off, so the cells were pasted as a copy.';
 export const ONCE = 'Cut cells can be pasted once.';
+export const READ_ONLY = {
+  cut: 'You can only read this sheet, so nothing can be cut.',
+  paste: 'You can only read this sheet, so nothing can be pasted.',
+};
