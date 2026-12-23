@@ -492,17 +492,17 @@ pub async fn blob_still_referenced(
             .execute(&mut *conn)
             .await
     };
-    match deleted {
-        Ok(_) => {
-            rollback.await?;
-            Ok(false)
+    let referenced = match deleted {
+        Ok(_) => false,
+        Err(err) if is_foreign_key_violation(&err) => true,
+        Err(err) => {
+            // Best effort: the first error is the one to report.
+            let _ = rollback.await;
+            return Err(err);
         }
-        Err(err) if is_foreign_key_violation(&err) => {
-            rollback.await?;
-            Ok(true)
-        }
-        Err(err) => Err(err),
-    }
+    };
+    rollback.await?;
+    Ok(referenced)
 }
 
 enum BlobTuplesError {
