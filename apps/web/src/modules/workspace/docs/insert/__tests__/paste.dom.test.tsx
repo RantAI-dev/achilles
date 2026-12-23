@@ -1,10 +1,10 @@
 // Pasting formatted text: what of a source's HTML arrives, the limits, and that nothing else does.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { toast } from 'sonner';
-import { demoRuntime } from '../../../../../api/demoRuntime';
 import type { PmNode } from '../../../../../lib/docCodec';
 import { resetDemo } from '../../../drive/__tests__/demoDriveHarness';
+import type { Script } from '../../__tests__/screenHarness';
 import { TABLE_TOO_LARGE, TOO_LARGE } from '../limits';
 import { blocks, editorOf, endOfBlock, opened, place, textBox, unchanged, violations, written } from './support';
 import { GOOGLE_DOCS, WEB_PAGE, WORD } from './pasteSamples';
@@ -61,9 +61,11 @@ const MORE: PmNode[] = [
   { type: 'paragraph', content: [{ type: 'text', text: 'line' }, { type: 'hardBreak' }, { type: 'text', text: 'next' }] },
 ];
 
+const NOWHERE = '99999999-2222-4333-8444-555555555555';
+
 /** A document of one empty paragraph, with the caret in it. */
-async function empty() {
-  const doc = await opened({ lines: [''] });
+async function empty(script?: Script) {
+  const doc = await opened({ lines: [''], script });
   place(1);
   return doc;
 }
@@ -102,9 +104,14 @@ describe('pasting from other sources', () => {
   }, 20000);
 
   it('takes a web page without its scripts, hidden parts and picture addresses, and asks for nothing', async () => {
-    await empty();
     const asked: string[] = [];
-    const real = { fetch: globalThis.fetch, demo: demoRuntime!.fetch.bind(demoRuntime) };
+    // The app asks through its transport, which does not pass the global `fetch`; both are watched.
+    await empty((req, pass) => {
+      asked.push(req.path);
+      return pass();
+    });
+    asked.length = 0;
+    const real = globalThis.fetch;
     globalThis.fetch = ((input: RequestInfo | URL) => {
       asked.push(String(input));
       return Promise.reject(new Error('no requests'));
@@ -112,8 +119,12 @@ describe('pasting from other sources', () => {
     try {
       paste({ html: WEB_PAGE, text: 'Offsite notes' });
       await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(asked).toEqual([]);
+      // The same watch sees a paste that does ask: a picture of another document is registered here.
+      paste({ html: `<img data-doc-image="" data-blob="${NOWHERE}" data-source="${NOWHERE}">` });
+      await waitFor(() => expect(asked).toHaveLength(1), { timeout: 5000 });
     } finally {
-      globalThis.fetch = real.fetch;
+      globalThis.fetch = real;
     }
     expect(drawn()).toEqual([
       'heading(3) Offsite <italic>notes</>',
@@ -125,7 +136,6 @@ describe('pasting from other sources', () => {
       `taskList [taskItem(x) [${p('Done')}] | taskItem(o) [${p('Open')}]]`,
       p('vector text'),
     ]);
-    expect(asked).toEqual([]);
     expect(JSON.stringify(blocks())).not.toContain('tracker.example');
     expect('stolen' in window).toBe(false);
     expect(await violations()).toEqual([]);
@@ -317,7 +327,7 @@ describe('pasting into a table', () => {
     expect(cellTexts()[0].slice(0, 2)).toEqual([p('1'), p('2')]);
 
     // The last cell: the second pasted cell would be the 51st column.
-    place(editorOf().state.doc.child(0).nodeSize - 6);
+    place(editorOf().state.doc.child(0).nodeSize - 5);
     const before = written();
     paste(two);
     expect(unchanged(before)).toBe(true);
