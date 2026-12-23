@@ -57,9 +57,13 @@ function refused(doc: Y.Doc, history: History, kind: 'undo' | 'redo', limit: str
   const sent: Uint8Array[] = [];
   const note = (update: Uint8Array) => void sent.push(update);
   const before = Y.encodeStateAsUpdate(doc);
+  let heard = 0;
+  const stop = history.subscribe(() => void (heard += 1));
   doc.on('update', note);
   expect(history[kind]()).toEqual({ refused: limit } as never);
   doc.off('update', note);
+  stop();
+  expect(heard).toBe(0);
   expect([sent.length, Buffer.from(Y.encodeStateAsUpdate(doc)).equals(Buffer.from(before))]).toEqual([0, true]);
   expect(kind === 'undo' ? history.canUndo : history.canRedo).toBe(true);
 }
@@ -280,7 +284,7 @@ describe('several writers close to the limits', () => {
   }
 
   test('no update raises a count past its limit, and some presses are held back', () => {
-    let pressed = 0;
+    const done = { undo: 0, redo: 0 };
     let held = 0;
     for (const seed of [1, 2, 3]) {
       const under = makeChooser(seed);
@@ -314,9 +318,9 @@ describe('several writers close to the limits', () => {
           const count = Math.min(1 + under(15), body().length - 1);
           if (count > 0) doc.transact(() => body().delete(1, count), TEXT);
         } else {
-          const done = what === 'undo' ? history.undo() : history.redo();
-          if (typeof done === 'object') held++;
-          else if (done) pressed++;
+          const answer = history[what]();
+          if (typeof answer === 'object') held++;
+          else if (answer) done[what]++;
         }
         for (const update of sent.splice(0)) {
           expect(checkUpdate(server, update)).toEqual([]);
@@ -324,6 +328,6 @@ describe('several writers close to the limits', () => {
         }
       }
     }
-    expect([pressed > 0, held > 0]).toEqual([true, true]);
+    expect([done.undo > 0, done.redo > 0, held > 0]).toStrictEqual([true, true, true]);
   }, 30_000);
 });

@@ -92,10 +92,12 @@ export function createHistory(doc: Y.Doc, textOrigin: unknown, replayed?: (actio
   let current: number | null = null;
   const listeners = new Set<() => void>();
   let dirty = false;
+  let replaying = false;
 
   const changed = () => void (dirty = true);
+  // One press is one notice, after its last transaction.
   const tell = () => {
-    if (!dirty) return;
+    if (!dirty || replaying) return;
     dirty = false;
     for (const listener of listeners) listener();
   };
@@ -115,7 +117,8 @@ export function createHistory(doc: Y.Doc, textOrigin: unknown, replayed?: (actio
     return Array.from({ length: transactions }, () => () => void takeOne(twin, kind));
   };
 
-  const replay = (kind: 'undo' | 'redo'): boolean | Refused => {
+  /** Takes the next step that has something left, unless a limit holds it back. */
+  const takeStep = (kind: 'undo' | 'redo'): boolean | Refused => {
     const stack = () => (kind === 'undo' ? manager.undoStack : manager.redoStack);
     let done: boolean | Refused = false;
     // A step of which nothing is left is passed over, so that a press does something.
@@ -131,11 +134,22 @@ export function createHistory(doc: Y.Doc, textOrigin: unknown, replayed?: (actio
           current = null;
         }
         if (action !== null) replayed?.(action, kind === 'undo' ? -1 : 1);
+        // A step of which nothing is left raises no event of its own.
+        changed();
       }
     }
-    changed();
-    tell();
     return done;
+  };
+
+  const replay = (kind: 'undo' | 'redo'): boolean | Refused => {
+    replaying = true;
+    try {
+      return takeStep(kind);
+    } finally {
+      replaying = false;
+      current = null;
+      tell();
+    }
   };
 
   return {
