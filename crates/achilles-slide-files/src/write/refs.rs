@@ -8,6 +8,7 @@ use achilles_office::ooxml::relationship::kind;
 use achilles_slide_codec::deck::Deck;
 use achilles_slide_codec::paint::Link;
 
+use super::address::address;
 use crate::{PictureFile, PictureKind};
 
 /// What all pages of one file share.
@@ -76,9 +77,9 @@ pub(super) struct PageRefs<'a, 'd> {
     pub jumps: bool,
     /// The last object id given; 1 is the root group.
     pub objects: u32,
-    /// The relationship of each thing already linked, by its type and target. The type is part of
-    /// the key because a relative address can be spelled like a part.
-    linked: BTreeMap<(&'static str, String), String>,
+    /// The relationship of each target already linked: a part starts with `/`, an address with a
+    /// scheme.
+    linked: BTreeMap<String, String>,
 }
 
 impl<'a, 'd> PageRefs<'a, 'd> {
@@ -120,7 +121,10 @@ impl<'a, 'd> PageRefs<'a, 'd> {
         link: &Link,
     ) -> Result<Option<(String, Option<&'static str>)>, OfficeError> {
         let (name, target, action) = match link {
-            Link::Href(href) => ("hyperlink", address(href), None),
+            Link::Href(href) => match address(href) {
+                Some(address) => ("hyperlink", address, None),
+                None => return Ok(None),
+            },
             Link::Page(page) => match self.shared.slides.get(page.as_str()) {
                 Some(part) if self.jumps => {
                     ("slide", part.clone(), Some("ppaction://hlinksldjump"))
@@ -132,45 +136,17 @@ impl<'a, 'd> PageRefs<'a, 'd> {
     }
 
     /// The one relationship of this page to `target`. An address is external, a part is not.
-    fn related(&mut self, name: &'static str, target: String) -> Result<String, OfficeError> {
-        let key = (name, target);
-        if let Some(id) = self.linked.get(&key) {
+    fn related(&mut self, name: &str, target: String) -> Result<String, OfficeError> {
+        if let Some(id) = self.linked.get(&target) {
             return Ok(id.clone());
         }
         let id = if name == "hyperlink" {
             let package = &mut self.shared.package;
-            package.relate_external(Some(&self.part), &kind(name), &key.1)?
+            package.relate_external(Some(&self.part), &kind(name), &target)?
         } else {
-            self.relate(name, &key.1)?
+            self.relate(name, &target)?
         };
-        self.linked.insert(key, id.clone());
+        self.linked.insert(target, id.clone());
         Ok(id)
     }
-}
-
-/// A URL that passed the codec's rule, cleaned as that rule cleans it and written as a URI
-/// reference. In a web address a `\` before the query is a `/`, as a browser reads it: encoded as
-/// it stands, the link could lead to another host.
-fn address(href: &str) -> String {
-    let cleaned: String = href
-        .trim_matches(|ch: char| ch <= ' ')
-        .chars()
-        .filter(|ch| !matches!(ch, '\t' | '\n' | '\r'))
-        .collect();
-    let scheme = cleaned.split_once(':').map(|(scheme, _)| scheme);
-    let web = scheme.is_some_and(|scheme| {
-        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
-    });
-    let path_end = cleaned.find(['?', '#']).unwrap_or(cleaned.len());
-    let mut written = String::with_capacity(cleaned.len());
-    for (at, ch) in cleaned.char_indices() {
-        match ch {
-            '\\' if web && at < path_end => written.push('/'),
-            ' ' | '"' | '<' | '>' | '\\' | '^' | '`' | '{' | '|' | '}' => {
-                written.push_str(&format!("%{:02X}", u32::from(ch)));
-            }
-            other => written.push(other),
-        }
-    }
-    written
 }
