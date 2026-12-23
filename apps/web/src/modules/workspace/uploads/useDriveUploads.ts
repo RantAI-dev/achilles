@@ -290,9 +290,11 @@ export class DriveUploadQueue {
     this.pump();
   }
 
-  /** Before a sign-out, while the server still takes the caller's DELETE. */
-  stopForSignOut(): Promise<unknown> | null {
-    return stopLargeUploads(this.multipartHost);
+  /** Before a sign-out, while the server still takes the caller's DELETE. Ends the queue's requests. */
+  stopForSignOut(signal: AbortSignal): Promise<unknown> | null {
+    const sent = stopLargeUploads(this.multipartHost, signal);
+    this.lifetime.abort();
+    return sent;
   }
 
   /** Cancels every queued and running item (a session switch ends the queue). */
@@ -312,6 +314,8 @@ export class DriveUploadQueue {
   /** Ends the queue for good (sign-out, another person): everything cancelled, no row left. */
   destroy(): void {
     this.cancelAll();
+    // After the first DELETEs: asking on is no use, the next session cannot see these uploads.
+    this.lifetime.abort();
     this.items.clear();
     this.order = [];
     this.emit();
