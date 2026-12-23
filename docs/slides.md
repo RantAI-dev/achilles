@@ -5,8 +5,9 @@ follows when it reads one.
 
 A value in this page is one plain value. No value holds a buffer or a BigInt. A "whole" number has no
 fraction. Lengths are EMU (914,400 to the inch, 12,700 to the point), angles are 1/60000 of a degree,
-font sizes are 1/100 of a point, and "permille" is 1/1000 of a percent, so 100,000 is all of it.
-"Only `true`" means that you delete the key to turn it off.
+font sizes are 1/100 of a point, and "permille" is 1/1000 of a percent, so 100,000 is all of it. A
+"control character" is one of the Unicode category Cc. "Only `true`" means that you delete the key to
+turn it off.
 
 ## Ids, positions and names
 
@@ -69,7 +70,7 @@ organization.
 | `rot` | all but table | whole, 0 to 21,599,999, clockwise around the middle of the frame |
 | `flip` | all but table | `h`, `v`, `hv` |
 | `group` | all | id shared by the elements of one group. One level |
-| `name`, `alt` | all | `name`: a name. `alt`: 1 to 1,024 UTF-16 units |
+| `name`, `alt` | all | `name`: a name. `alt`: 1 to 1,024 UTF-16 units, no control character but the line feed |
 | `link` | text, shape, image | link |
 | `fill` | text, shape, table | fill |
 | `stroke` | text, shape, line, image | line style |
@@ -115,16 +116,29 @@ organization.
 - **Fill**, one of:
   - `{"type": "none"}`
   - `{"type": "solid", "color": colour}`
-  - `{"type": "gradient", "angle": 0 to 21,599,999, "stops": [[place, colour], ...]}` with 2 to 10
-    stops. Places are whole permille, 0 to 100,000, and never fall.
+  - `{"type": "gradient", "angle": whole, 0 to 21,599,999, "stops": [[place, colour], ...]}` with
+    2 to 10 stops. Places are whole permille, 0 to 100,000, and never fall.
   - `{"type": "image", "image": image id, "mode"?: "stretch", "cover" or "tile", "alpha"?: permille}`
 - **Line style:** `{"type": "none"}`, or `{"type": "solid", "color": colour, "width": whole, 0 to
   20,116,800, "dash"?: "dash", "dot", "dashDot" or "longDash"}`.
-- **Link:** `{"href": URL}` or `{"page": page id}`. The URL follows the rule of Docs: `http`, `https`,
-  `mailto`, `tel`, a path that starts with one `/`, or a `#` fragment, at most 2,048 bytes.
+- **Link:** `{"href": URL}` or `{"page": page id}`. The URL follows the rule of Docs, below, and is
+  stored as written.
 - **Level styles:** 1 to 9 maps, for levels 0 to 8. Each has any of `size` (whole, 100 to 400,000),
   `font`, `color` (a colour), `bold`, `italic`, `underline`, `strike` (`true` or `false`) and the
-  attributes of a paragraph except `level` and `start`.
+  attributes of a paragraph except `level` and `start`. A level style has no `null`: it leaves out a
+  key that it does not set.
+
+The URL rule of Docs, in this order:
+
+1. The URL is at most 2,048 bytes of UTF-8, counted as it is written.
+2. A copy is checked. U+0000 to U+001F and spaces are cut from both ends of it, and every tab, line
+   feed and carriage return inside it is taken out.
+3. The copy is not empty, and has no U+0000 to U+001F and no U+007F.
+4. A `#` at the start is allowed. So is a `/` at the start that no `/` and no `\` follows. A `\` at
+   the start is refused.
+5. Anything else is a scheme, `:` and at least one more character. The scheme is `http`, `https`,
+   `mailto` or `tel`, in capital or small letters. After `http:` and `https:` come `//` and then a
+   character that is neither `/` nor `\`.
 
 ## Text body
 
@@ -143,7 +157,7 @@ empty paragraph.
 | `lineSpacing` | whole permille, 10,000 to 1,000,000 |
 | `spaceBefore`, `spaceAfter` | whole, 1/100 point, 0 to 158,400 |
 
-`null` means that the attribute is absent.
+On a paragraph, `null` means that the attribute is absent.
 
 A paragraph holds text and the elements `hardBreak` and `slideNumber`, which have no attributes and
 no content. The marks are:
@@ -160,8 +174,8 @@ Each mark is a format of its own. Writing `null` ends a mark.
 
 ## Shape names
 
-The names are those of OOXML `prstGeom`, with the same spelling. A shape and the crop of an image take
-one of these, which are all 177 names of the standard that are not lines:
+The names are those of OOXML `prstGeom`, with the same spelling. The `geom` of a shape and of an image
+takes one of these, which are all 177 names of the standard that are not lines:
 
 ```text
 lineInv triangle rtTriangle rect diamond parallelogram trapezoid nonIsoscelesTrapezoid pentagon
@@ -253,18 +267,24 @@ The file with the bytes of the seed comes with the server's live handler.
   an editor that opens it writes nothing.
 - **W4.** Use one undo manager for the whole deck: the roots, and the origin of the text binding.
 - **W5.** A new position lies between its neighbours'. Choose it at random among the shortest that
-  leave at least 1,000 choices. At an open end stay within 1,000 steps of the last one. Several new
-  things take evenly spread positions in one random part of the gap. Never write a new position for a
-  thing the person did not move. There are two exceptions: between two equal positions, the later
-  neighbour gets a new one right after, and the same when no position of 256 characters is left.
+  leave at least 1,000 choices; at an open end stay within 1,000 steps of the last one. Several new
+  things take evenly spread positions in one random part of the gap. Never write a new position for
+  a thing the person did not move, except to make room: among things with equal positions, or where
+  no position of 256 characters is left. Then move as few as make room.
 - **W6.** A new row or column brings a cell for every crossing with a row or column that is not
-  deleted. Make a missing cell only when a person types into it, by W1 and before the typing.
-- **W7.** During a drag, resize or turn send the frames through AWARENESS and write `frame`, `rot` and
-  `flip` once at the end.
+  deleted. Make a missing cell only when a person types into it or formats it, by W1 and before
+  that. Where two cells share a crossing, a format goes to the one with the lowest key, and typing
+  into the body the person is in.
+- **W7.** During a drag, resize or turn send the frames through AWARENESS and write `frame`, `rot`
+  and `flip` once at the end. On an element with `ph` that has no `frame` yet write all three, or
+  leave `rot` or `flip` out when it is 0 or none.
 - **W8.** Register a picture on the asset before writing its `images` entry. After a long time offline
   register it again before sending the queued updates.
 - **W9.** No transaction is above 512 KiB. A client that was offline sends its updates one by one,
   never merged.
+- **W10.** `start` stands on every paragraph of a list that does not begin at 1, as `list` and
+  `numbering` do. A paragraph made by a line break inside a list takes all attributes of the one
+  before it.
 
 ## Reading rules
 
@@ -276,39 +296,54 @@ The file with the bytes of the seed comes with the server's live handler.
 - **R3.** Drawing order: the master's elements, the layout's, the slide's, each by `pos` then id.
   Elements with `ph` of a layout or master are never drawn on a slide. `hideParent` on the slide
   leaves out both, `hideParent` on the layout leaves out the master's.
-- **R4.** A placeholder takes the keys it lacks from its counterpart on the layout: same index and
-  same family, else the first of the same role, else the first of the same family. The counterpart on
-  the master is the first of the family of the layout's counterpart, or of its own family when the
-  layout has none. The families are title (`title`, `centerTitle`), body (`body`, `subtitle`,
-  `object`), and each other role alone. Without any `frame` it reads as the middle half of the slide.
-  `body`, `pos`, `deleted`, `group`, `name`, `alt`, `link` and `image` are never inherited.
+- **R4.** The counterpart of a placeholder on its layout is the first of: same index and same
+  family; same role; same family. Its counterpart on the master is the first of the family of the
+  layout's counterpart, or of its own family when the layout has none. "First" is by `pos`, then id.
+  A deleted placeholder counts only when no other fits. From the layout's counterpart, else the
+  master's, an element takes the keys it lacks, as far as its kind has them: `frame` together with
+  `rot` and `flip`, `geom` together with `adjust`, `fill`, `stroke`, `inset`, `vAlign`, `fit`. No
+  other key is inherited here; `levels` are read by R5. An element with its own `frame` or `geom`
+  takes none of the keys that go with it. Families: title (`title`, `centerTitle`), body (`body`,
+  `subtitle`, `object`), and each other role alone. Without any `frame` it reads as `[w / 4, h / 4,
+  w / 2, h / 2]` of the slide's size, rounded down.
 - **R5.** A text property comes from the mark; else the paragraph's attribute; else `levels` of the
   element, its layout counterpart, its master counterpart, each at the paragraph's level; else the
   master's `titleStyle` (title family), `bodyStyle` (body family) or `otherStyle`; else 1800,
   `+minor`, `tx1`, left, no list, numbering `1.`, bullet `•`, line spacing 100,000, all other values
-  0 or off. A missing level in a list of level styles takes the last one before it.
-- **R6.** A theme colour name goes through `colorMap` of the page, its layout, its master, the first
-  one that has it. Without one, `bg1` goes to `lt1`, `tx1` to `dk1`, `bg2` to `lt2`, `tx2` to `dk2`,
-  and others to themselves. Then it goes through `colors`. Then apply in this order: `tint` (each
-  linear RGB part becomes part * tint + 1 - tint), `shade` (linear part * shade), `mod` and `off` (HSL
-  lightness of the sRGB parts, times mod plus off, held in 0 to 1), `alpha`. Linear means the sRGB
-  transfer function of IEC 61966-2-1: at or below 0.04045 the part / 12.92, else
-  ((part + 0.055) / 1.055) ^ 2.4, and back. Work in 64-bit floats and round once, at the end, to the
-  nearest of 0 to 255, a half upwards.
-- **R7.** Several cells at one crossing: `fill`, borders, `spanTo` and the rest come from the lowest
-  key. The bodies stand one below the other in key order, leaving out empty ones after the first. No
-  cell reads as an empty one.
-- **R8.** A merge runs from its cell to `spanTo`. An end that is deleted moves to the nearest one not
-  deleted towards the start. An end that is unknown or before the start means no merge. Merges are
-  taken by row, then column, of their cell. One that would cover a cell of an earlier one is left out.
-  Covered cells are not shown and keep their content.
+  0 or off. A missing level in a list of level styles takes the last one before it. In a table, with
+  or without `ph`, there are no counterparts: `otherStyle`, else those last values. In `notes` there
+  are no level styles at all, and the size is 1200.
+- **R6.** A theme colour name goes through one `colorMap` for everything that is shown on a slide,
+  what comes from the layout and the master too: that of the slide, else its layout's, else its
+  master's, name by name. A layout or master shown alone starts at itself. Without one `bg1` to
+  `lt1`, `tx1` to `dk1`, `bg2` to `lt2`, `tx2` to `dk2`, others to themselves; then through
+  `colors`. Then in this order: `tint` (each linear RGB part becomes part * tint + 1 - tint),
+  `shade` (linear part * shade), `mod` and `off` (HSL lightness of the sRGB parts, times mod plus
+  off, held in 0 to 1), `alpha`. Linear means the sRGB transfer function of IEC 61966-2-1: at or
+  below 0.04045 the part / 12.92, else ((part + 0.055) / 1.055) ^ 2.4, and back. Work in 64-bit
+  floats and round once, at the end, to the nearest of 0 to 255, a half upwards.
+- **R7.** Several cells at one crossing: each of `fill`, the borders, `spanTo`, `vAlign` and `inset`
+  comes from the lowest key that has it; the bodies stand one below the other in key order, leaving
+  out empty ones after the first. No cell reads as an empty one.
+- **R8.** A merge runs from its cell to `spanTo`. A cell in a deleted row or column is not shown and
+  its merge does not count. An end that is deleted moves to the nearest one not deleted towards the
+  start; an end that is unknown or before the start means no merge. Merges are taken by row, then
+  column, of their cell; one that would cover a cell of an earlier one is left out. Covered cells
+  are not shown and keep their content.
 - **R9.** A group with one element not deleted is no group. An `image` or fill that names no entry is
   drawn as an empty box. A link to a page that is deleted or is not a slide does nothing. A shape
   name that a reader cannot draw is drawn as `rect` and kept.
-- **R10.** The number of a paragraph whose `list` is `number` is `start`, or 1, when it begins a list,
+- **R10.** The number of a paragraph whose `list` is `number`: `start`, or 1, when it begins a list;
   else one more than the paragraph before it on the same level of the same body. It begins a list
-  when, going back over paragraphs of deeper levels, the next one is of a lower level, is no `number`,
-  has another `numbering` or another `start`, or is not there. `a.` goes on after z with aa, bb.
+  when, going back over paragraphs of deeper levels, the next one is of a lower level, is no
+  `number`, has another `numbering` or another `start` (absent is 1), or is not there. After z and Z
+  come aa, bb and AA, BB, then three letters, and so on. Above 3,999 letters and Roman numbers are
+  written as digits.
 - **R11.** A crop: the frame shows the part of the picture from `left` to 100,000 - `right` and from
   `top` to 100,000 - `bottom`, stretched to fill it. A negative side lies outside the picture and is
   empty.
+- **R12.** What an absent key reads as, after R4: no `fill`, no `stroke`, `rot` 0, no `flip`,
+  `vAlign` `top`, `inset` `[91440, 45720, 91440, 45720]` (a cell too), `fit` `none`, `ends`
+  `["none", "none"]`, `adjust` the standard's values for the shape, `alpha` 100,000, `mode`
+  `stretch`, `ms` 500, no `dash` a solid line, no `transition` none. `bg` comes from the slide, its
+  layout, its master, else a solid `bg1`. A line of width 0 is drawn as thin as the screen can.

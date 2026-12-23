@@ -1,16 +1,25 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
-//! `docs/slides.md` and the crate say the same: the limits, the keys and the shape names.
+//! `docs/slides.md` and the crate say the same: the limits, the keys, the values, the defaults and
+//! the shape names.
 
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use achilles_slide_codec::color::{COLOR_MAP_KEYS, SCHEME};
+use achilles_slide_codec::defaults;
+use achilles_slide_codec::frame::FLIPS;
+use achilles_slide_codec::ids::THEME_FONTS;
 use achilles_slide_codec::keys::{
-    CELL_KEYS, KeyRule, Kind, PageType, Presence, ROOTS, TRACK_KEYS, element_keys, page_keys,
+    CELL_KEYS, KINDS, KeyRule, Kind, PAGE_TYPES, PageType, Presence, ROOTS, SETTINGS_KEYS,
+    TRACK_KEYS, element_keys, page_keys,
 };
 use achilles_slide_codec::limits::*;
+use achilles_slide_codec::paint::IMAGE_MODES;
+use achilles_slide_codec::props::{FIT_WORDS, LINE_ENDS, ROLES, TRANSITIONS, V_ALIGNS, fit};
 use achilles_slide_codec::shapes::{LINES, SHAPES, line_shape, shape};
+use achilles_slide_codec::text::{ALIGNS, LISTS, NUMBERINGS};
 use support::s;
 
 fn page() -> String {
@@ -27,17 +36,26 @@ fn section(title: &str) -> String {
     rest.split("\n## ").next().unwrap().to_owned()
 }
 
-/// The cells of the table rows of a section, without the header.
-fn rows(title: &str) -> Vec<Vec<String>> {
-    section(title)
-        .lines()
-        .filter(|line| line.starts_with('|'))
-        .skip(2)
-        .map(|line| {
-            let cells = line.trim_matches('|').split('|');
-            cells.map(|cell| cell.trim().to_owned()).collect()
+/// The tables of a section, each as the cells of its rows without the header.
+fn tables(title: &str) -> Vec<Vec<Vec<String>>> {
+    let section = section(title);
+    let lines: Vec<&str> = section.lines().collect();
+    lines
+        .chunk_by(|a, b| a.starts_with('|') == b.starts_with('|'))
+        .filter(|block| block[0].starts_with('|'))
+        .map(|block| {
+            let cells = |line: &&str| {
+                let cells = line.trim_matches('|').split('|');
+                cells.map(|cell| cell.trim().to_owned()).collect()
+            };
+            block.iter().skip(2).map(cells).collect()
         })
         .collect()
+}
+
+/// The rows of the first table of a section.
+fn rows(title: &str) -> Vec<Vec<String>> {
+    tables(title).swap_remove(0)
 }
 
 /// The first number of a cell, with its unit.
@@ -165,15 +183,13 @@ fn coded<'a>(rules: impl Iterator<Item = &'a KeyRule>) -> Documented {
 
 #[test]
 fn the_documented_keys_equal_the_key_table() {
-    let pages = ["slide", "layout", "master"];
-    for (word, page) in pages
+    for (word, page) in PAGE_TYPES
         .iter()
         .zip([PageType::Slide, PageType::Layout, PageType::Master])
     {
-        let documented = documented_for("Page", word, &pages);
+        let documented = documented_for("Page", word, &PAGE_TYPES);
         assert_eq!(documented, coded(page_keys(page)), "{word}");
     }
-    let kinds = ["text", "shape", "line", "image", "table"];
     let all = [
         Kind::Text,
         Kind::Shape,
@@ -181,8 +197,8 @@ fn the_documented_keys_equal_the_key_table() {
         Kind::Image,
         Kind::Table,
     ];
-    for (word, kind) in kinds.iter().zip(all) {
-        let documented = documented_for("Element", word, &kinds);
+    for (word, kind) in KINDS.iter().zip(all) {
+        let documented = documented_for("Element", word, &KINDS);
         assert_eq!(documented, coded(element_keys(kind)), "{word}");
     }
     for (title, table) in [("Row and column", TRACK_KEYS), ("Cell", CELL_KEYS)] {
@@ -217,6 +233,303 @@ fn the_documented_keys_equal_the_key_table() {
         .flat_map(|row| backticked(&row[0]))
         .collect();
     assert_eq!(roots, ROOTS);
+}
+
+/// The keys of a table row, and what its value cell says: the words in backticks and the numbers.
+type Said = (String, Vec<String>, Vec<i64>);
+
+/// In a backticked JSON shape the words are the quoted ones, `true` and `false`, and the numbers
+/// count as in the text around it.
+fn said(cell: &str) -> (Vec<String>, Vec<i64>) {
+    let mut words = Vec::new();
+    let mut prose = String::new();
+    for (at, part) in cell.split('`').enumerate() {
+        if at % 2 == 0 {
+            prose.push_str(part);
+        } else if part.starts_with('{') {
+            let mut rest = String::new();
+            for (at, piece) in part.split('"').enumerate() {
+                if at % 2 == 0 {
+                    rest.push_str(piece);
+                } else {
+                    words.push(piece.to_owned());
+                }
+            }
+            let flags = rest.split(|c: char| !c.is_ascii_alphabetic());
+            let flags = flags.filter(|word| ["true", "false"].contains(word));
+            words.extend(flags.map(str::to_owned));
+            prose.push_str(&rest);
+        } else {
+            let found = part.split_whitespace();
+            words.extend(found.map(|word| word.trim_matches(['[', ']', ',']).to_owned()));
+        }
+        prose.push(' ');
+    }
+    let prose = prose.replace("UTF-16", " ").replace("1/100", " ");
+    let numbers = prose
+        .split(|c: char| !(c.is_ascii_digit() || c == ',' || c == '-'))
+        .filter_map(|word| word.trim_matches(',').replace(',', "").parse().ok())
+        .collect();
+    (words, numbers)
+}
+
+/// A row as the crate has it.
+fn row(keys: &str, words: &[&str], numbers: &[i64]) -> Said {
+    let words = words.iter().map(|&word| word.to_owned()).collect();
+    (keys.to_owned(), words, numbers.to_vec())
+}
+
+fn holds(title: &str, table: &[Vec<String>], column: usize, expected: &[Said]) {
+    let documented: Vec<Said> = table
+        .iter()
+        .map(|cells| {
+            let (words, numbers) = said(&cells[column]);
+            (backticked(&cells[0]).join(" "), words, numbers)
+        })
+        .collect();
+    for (documented, expected) in documented.iter().zip(expected) {
+        assert_eq!(documented, expected, "{title}");
+    }
+    assert_eq!(documented.len(), expected.len(), "{title}");
+}
+
+#[test]
+fn the_documented_roots_and_pages_say_what_the_crate_holds() {
+    let [width, height] = defaults::SLIDE_SIZE.map(|side| side.to_string());
+    holds(
+        "Roots",
+        &rows("Roots"),
+        2,
+        &[
+            row(
+                "settings",
+                &[SETTINGS_KEYS[0].name, "w", "h", &width, &height],
+                &[MIN_SLIDE_SIDE, MAX_SLIDE_SIDE],
+            ),
+            row(
+                "images",
+                &[
+                    "src",
+                    "width",
+                    "height",
+                    "src",
+                    "/v1/blobs/<lowercase",
+                    "uuid>",
+                ],
+                &[1, MAX_IMAGE_SIDE_PX],
+            ),
+            row("pages", &[], &[]),
+        ],
+    );
+    holds(
+        "Page",
+        &rows("Page"),
+        2,
+        &[
+            row("type", &PAGE_TYPES, &[]),
+            row("pos", &[], &[]),
+            row("parent", &[], &[]),
+            row("deleted", &["true"], &[]),
+            row("hidden", &["true"], &[]),
+            row("hideParent", &["true"], &[]),
+            row("name", &[], &[]),
+            row("bg", &[], &[]),
+            row(
+                "transition",
+                &[&["type"][..], &TRANSITIONS, &["ms"]].concat(),
+                &[MIN_TRANSITION_MS, MAX_TRANSITION_MS],
+            ),
+            row("colors", &[&SCHEME[..], &["#RRGGBB"]].concat(), &[]),
+            row(
+                "colorMap",
+                &[&COLOR_MAP_KEYS[..], &["colors"]].concat(),
+                &[],
+            ),
+            row(
+                "fonts",
+                &[&["major", "minor"][..], &THEME_FONTS].concat(),
+                &[],
+            ),
+            row("titleStyle bodyStyle otherStyle", &[], &[]),
+            row("notes", &[], &[]),
+            row("elements", &[], &[]),
+        ],
+    );
+}
+
+#[test]
+fn the_documented_elements_rows_and_cells_say_what_the_crate_holds() {
+    let sides = ["left", "top", "right", "bottom"];
+    let count = |limit: usize| i64::try_from(limit).unwrap();
+    holds(
+        "Element",
+        &rows("Element"),
+        2,
+        &[
+            row("kind", &KINDS, &[]),
+            row(
+                "ph",
+                &[&["role", "index"][..], &ROLES].concat(),
+                &[0, MAX_PLACEHOLDER_INDEX],
+            ),
+            row("pos", &[], &[]),
+            row("deleted", &["true"], &[]),
+            row(
+                "frame",
+                &["x", "y", "w", "h", "ph"],
+                &[-MAX_LENGTH, MAX_LENGTH, 0, MAX_LENGTH],
+            ),
+            row("rot", &[], &[0, MAX_ANGLE]),
+            row("flip", &FLIPS, &[]),
+            row("group", &[], &[]),
+            row("name alt", &["name", "alt"], &[1, count(MAX_ALT_UTF16)]),
+            row("link", &[], &[]),
+            row("fill", &[], &[]),
+            row("stroke", &[], &[]),
+            row("geom", &[defaults::LINE_GEOM, defaults::GEOM], &[]),
+            row(
+                "adjust",
+                &[],
+                &[1, count(MAX_ADJUST), i32::MIN.into(), i32::MAX.into()],
+            ),
+            row("ends", &[&["start", "end"][..], &LINE_ENDS].concat(), &[]),
+            row("image", &["ph"], &[]),
+            row("crop", &sides, &[MIN_CROP, ALL_PERMILLE, ALL_PERMILLE]),
+            row("alpha", &[], &[0, ALL_PERMILLE]),
+            row("inset", &sides, &[0, MAX_LENGTH]),
+            row("vAlign", &V_ALIGNS, &[]),
+            row(
+                "fit",
+                &[&FIT_WORDS[..], &["fontScale", "spaceCut"]].concat(),
+                &[MIN_FIT_SCALE, ALL_PERMILLE, 0, ALL_PERMILLE],
+            ),
+            row("levels", &[], &[]),
+            row("body", &[], &[]),
+            row("headerRow", &["true"], &[]),
+            row("rows cols", &[], &[]),
+            row("cells", &["rowId:colId:nonce"], &[]),
+        ],
+    );
+    holds(
+        "Row and column",
+        &rows("Row and column"),
+        2,
+        &[
+            row("pos", &[], &[]),
+            row("size", &[], &[1, MAX_LENGTH]),
+            row("deleted", &["true"], &[]),
+        ],
+    );
+    holds(
+        "Cell",
+        &rows("Cell"),
+        2,
+        &[
+            row("body", &[], &[]),
+            row("fill", &[], &[]),
+            row("vAlign", &V_ALIGNS, &[]),
+            row("inset", &sides, &[0, MAX_LENGTH]),
+            row("spanTo", &["rowId", "colId"], &[]),
+            row("borderTop borderRight borderBottom borderLeft", &[], &[]),
+        ],
+    );
+}
+
+#[test]
+fn the_documented_text_body_says_what_the_crate_holds() {
+    let count = |limit: usize| i64::try_from(limit).unwrap();
+    let [attributes, marks] = &tables("Text body")[..] else {
+        panic!("a table of attributes and a table of marks");
+    };
+    holds(
+        "paragraph",
+        attributes,
+        1,
+        &[
+            row("align", &ALIGNS, &[]),
+            row("level", &[], &[0, MAX_LEVEL]),
+            row("list", &LISTS, &[]),
+            row("bullet", &[], &[1, count(MAX_BULLET_UTF16)]),
+            row("numbering", &NUMBERINGS, &[]),
+            row("start", &[], &[1, MAX_LIST_START]),
+            row("indent hanging", &[], &[0, MAX_LENGTH]),
+            row("lineSpacing", &[], &[MIN_LINE_SPACING, MAX_LINE_SPACING]),
+            row("spaceBefore spaceAfter", &[], &[0, MAX_PARAGRAPH_SPACE]),
+        ],
+    );
+    holds(
+        "mark",
+        marks,
+        1,
+        &[
+            row(
+                "bold italic underline strike",
+                &["off", "false", "off", "true"],
+                &[],
+            ),
+            row("link", &[], &[]),
+            row("color", &["value"], &[]),
+            row("size", &["value"], &[MIN_FONT_SIZE, MAX_FONT_SIZE]),
+            row("font", &["value"], &[]),
+        ],
+    );
+}
+
+/// The text of one reading rule, on one line.
+fn reading_rule(name: &str) -> String {
+    let section = section("Reading rules");
+    let start = format!("{name}.** ");
+    let mut rules = section.split("\n- **");
+    let rule = rules.find_map(|rule| rule.strip_prefix(&start));
+    let lines: Vec<_> = rule.expect(name).split_whitespace().collect();
+    lines.join(" ")
+}
+
+/// A number with a comma at each thousand, as the page writes it.
+fn grouped(number: u32) -> String {
+    let digits = number.to_string();
+    let mut written = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            written.push(',');
+        }
+        written.push(digit);
+    }
+    written
+}
+
+#[test]
+fn the_documented_defaults_equal_the_constants() {
+    assert_eq!(FIT_WORDS[0], "none");
+    assert_eq!(fit(&s(FIT_WORDS[0])), Ok(defaults::FIT));
+    assert!(IMAGE_MODES.contains(&defaults::IMAGE_MODE));
+    let [left, top, right, bottom] = defaults::INSET;
+    let [start, end] = defaults::ENDS;
+    let absent = reading_rule("R12");
+    for said in [
+        format!("`rot` {},", defaults::ROTATION),
+        format!("`vAlign` `{}`,", defaults::V_ALIGN),
+        format!("`inset` `[{left}, {top}, {right}, {bottom}]` (a cell too),"),
+        format!("`fit` `{}`,", FIT_WORDS[0]),
+        format!("`ends` `[\"{start}\", \"{end}\"]`,"),
+        format!("`alpha` {},", grouped(defaults::ALPHA)),
+        format!("`mode` `{}`,", defaults::IMAGE_MODE),
+        format!("`ms` {},", defaults::TRANSITION_MS),
+        format!("no `transition` {}.", defaults::TRANSITION),
+        format!("else a solid `{}`.", defaults::BACKGROUND),
+    ] {
+        assert!(absent.contains(&said), "R12 lacks {said:?}");
+    }
+    for (rule, said) in [
+        ("R5", format!("the size is {}.", defaults::NOTES_FONT_SIZE)),
+        ("R9", format!("drawn as `{}` and kept.", defaults::GEOM)),
+        (
+            "R10",
+            format!("Above {} letters", grouped(defaults::MAX_LETTERED_NUMBER)),
+        ),
+    ] {
+        assert!(reading_rule(rule).contains(&said), "{rule} lacks {said:?}");
+    }
 }
 
 #[test]
