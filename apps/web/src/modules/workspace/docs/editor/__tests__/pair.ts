@@ -28,6 +28,28 @@ export function deliver(from: Person, to: Person): boolean {
   return !!update && applyServerBytes(to.doc, [update]);
 }
 
+/** Hands over all that waits in one call. */
+export function deliverAll(from: Person, to: Person): void {
+  if (from.out.length > 0) applyServerBytes(to.doc, from.out.splice(0));
+}
+
+/** Hands over all that waits in one call, followed by one update that holds the same changes again. */
+export function deliverTogether(from: Person, to: Person): void {
+  if (from.out.length === 0) return;
+  const updates = from.out.splice(0);
+  applyServerBytes(to.doc, [...updates, Y.mergeUpdates(updates)]);
+}
+
+/** Hands over all that waits, one update a call, the newest first. */
+export function deliverReversed(from: Person, to: Person): void {
+  for (const update of from.out.splice(0).reverse()) applyServerBytes(to.doc, [update]);
+}
+
+/** Hands over the newest waiting update before those it may build on. */
+export function deliverEarly(from: Person, to: Person): void {
+  if (from.out.length > 1) applyServerBytes(to.doc, [from.out.pop()!]);
+}
+
 export function sync(a: Person, b: Person): void {
   while ([deliver(a, b), deliver(b, a)].some(Boolean));
 }
