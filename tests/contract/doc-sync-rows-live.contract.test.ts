@@ -232,9 +232,20 @@ forEveryDoor(({ door: open, target, unless }) => {
       const stranger = await person(target(), "owner");
       const blob = await readyBlob(target(), stranger);
       await expectRefusedContent(door, doc, [
-        { name: "a foreign blob", update: () => made((y) => appendElement(y, "image", { src: `/v1/blobs/${blob}` })) },
+        { name: "a foreign blob", update: () => made((y) => appendElement(y, "image", { src: `/v1/blobs/${blob.id}` })) },
       ]);
       expect(apiPerson(doc.owner).orgId).not.toBe(stranger.orgId);
+    });
+
+    test("an image that points at a blob of the document's organization is taken", async () => {
+      const door = open();
+      const doc = await door.doc();
+      const blob = await readyBlob(target(), apiPerson(doc.owner));
+      const writer = await enter(door, doc.owner, doc);
+      const src = `/v1/blobs/${blob.id}`;
+      writer.socket.update(writer.generation, editOf(writer.doc, () => appendElement(writer.doc, "image", { src })));
+      await writer.socket.next(TAG.ACK);
+      expect(await storedXml(door, doc)).toContain(src);
     });
   });
 
