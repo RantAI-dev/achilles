@@ -116,9 +116,12 @@ export class EntryList<V> {
     return this.held(key).reduce((sum, batch) => sum + 1 + (batch.repeats.get(key)?.length ?? 0), 0);
   }
 
-  /** The values of all entries of a key, in the order they are read. */
-  entries(key: string): V[] {
-    return this.held(key).flatMap((batch) => [...(batch.repeats.get(key) ?? []), batch.own.get(key) as V]);
+  /** The values of the entries of a key, in the order they are read, one at a time. */
+  *entries(key: string): IterableIterator<V> {
+    for (const batch of this.held(key)) {
+      yield* batch.repeats.get(key) ?? [];
+      yield batch.own.get(key) as V;
+    }
   }
 
   private held(key: string): Batch<V>[] {

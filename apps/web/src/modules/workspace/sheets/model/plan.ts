@@ -40,22 +40,23 @@ export function itemsHeld(list: { _start: Y.Item | null }): number {
 const encoder = new TextEncoder();
 const bytesOf = (value: unknown): number => encoder.encode(JSON.stringify(value)).length;
 
-/** The bytes of the entries of a key: what an undo of deleting them puts back. */
-const entryBytes = (key: string, values: readonly unknown[]): number =>
-  values.reduce((sum: number, value) => sum + key.length + bytesOf(value), 0);
-
-/** How many of the oldest entries of a key one transaction can delete, when it cannot delete all. */
-function excess(list: EntryList<unknown>, key: string): number {
-  const values = list.entries(key);
-  if (values.length < TRANSACTION_ITEMS && (values.length < 2 || entryBytes(key, values) <= TRANSACTION_BYTES)) return 0;
-  let count = 1;
-  let bytes = entryBytes(key, [values[0]]);
-  while (count < Math.min(values.length - 1, TRANSACTION_ITEMS)) {
-    bytes += entryBytes(key, [values[count]]);
-    if (bytes > TRANSACTION_BYTES) break;
+/**
+ * What a write of a key does with the entries it has now. When one transaction cannot delete them
+ * all, `older` of the oldest go first, and the newest, which reads, stays. `bytes` is what an undo
+ * of the deletes puts back. It reads no more entries than one transaction takes.
+ */
+function deletable(list: EntryList<unknown>, key: string): { older: number; bytes: number } {
+  let count = 0;
+  let bytes = 0;
+  let last = 0;
+  for (const value of list.entries(key)) {
+    const size = key.length + bytesOf(value);
+    if (count > 0 && (count === TRANSACTION_ITEMS || bytes + size > TRANSACTION_BYTES)) return { older: count, bytes };
     count += 1;
+    bytes += size;
+    last = size;
   }
-  return count;
+  return count < TRANSACTION_ITEMS ? { older: 0, bytes } : { older: count - 1, bytes: bytes - last };
 }
 
 interface Target {
@@ -323,11 +324,11 @@ export function* transactions(
         const list = book.all.get(step.sheet)?.[step.list];
         if (!list || (step.when && !step.when(key))) break;
         // A key with more entries than one transaction may delete loses the older ones first.
-        const older = excess(list, key);
+        const { older, bytes: oldBytes } = deletable(list, key);
         if (older > 0) {
           if (pending.empty) {
             const batches = list.holding(key);
-            pending.add(true, older, 0, entryBytes(key, list.entries(key).slice(0, older)));
+            pending.add(true, older, 0, oldBytes);
             pending.work.push(() => deleteOldest(batches, key, older));
           }
           const stopped = flush();
@@ -336,7 +337,6 @@ export function* transactions(
         }
         const items = list.count(key) + (value === null ? 0 : 1);
         const bytes = value === null ? 0 : key.length + bytesOf(value);
-        const oldBytes = entryBytes(key, list.entries(key));
         if (!pending.fits(true, items, bytes, oldBytes)) {
           const stopped = flush();
           if (stopped) return stopped;
