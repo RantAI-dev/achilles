@@ -47,8 +47,9 @@ pub use rate_limit::{
     EXPORT_DOWNLOAD_LIMIT, EXPORT_LIMIT_WINDOW, EXPORT_MAX_KEYS, EXPORT_PUT_LIMIT, ExportLimiter,
 };
 pub use reclaim::{
-    BLOB_RECLAIM_GRACE_SECS, BLOB_RECLAIM_JOB, BlobReclaimHandler, register_job_handlers,
-    register_job_handlers_with_quota_guard, schedule_blob_reclaim, schedule_blob_reclaims,
+    BLOB_RECLAIM_GRACE_SECS, BLOB_RECLAIM_JOB, BlobReclaimHandler, blob_still_referenced,
+    register_job_handlers, register_job_handlers_with_quota_guard, schedule_blob_reclaim,
+    schedule_blob_reclaims,
 };
 pub use service::{
     Blob, BlobDownload, BlobService, BlobStatus, Caller, CreatedBlob, DownloadOptions,

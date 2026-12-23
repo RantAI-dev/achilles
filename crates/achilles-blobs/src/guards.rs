@@ -19,6 +19,7 @@ pub struct ReadyBlob {
     pub content_type: String,
     pub detected_type: Option<String>,
     pub filename: String,
+    pub sha256: Vec<u8>,
 }
 
 /// Locks the blob row `FOR SHARE` in the caller's transaction and returns it when it is `ready`.
@@ -33,7 +34,7 @@ pub async fn lock_ready_blob(
     blob_id: Uuid,
 ) -> Result<ReadyBlob, BlobError> {
     let row = sqlx::query(
-        "SELECT id, size, content_type, detected_type, filename, status \
+        "SELECT id, size, content_type, detected_type, filename, sha256, status \
          FROM blobs WHERE org_id = $1 AND id = $2 FOR SHARE",
     )
     .bind(org_id)
@@ -53,6 +54,7 @@ pub async fn lock_ready_blob(
         content_type: row.try_get("content_type")?,
         detected_type: row.try_get("detected_type")?,
         filename: row.try_get("filename")?,
+        sha256: row.try_get("sha256")?,
     })
 }
 
