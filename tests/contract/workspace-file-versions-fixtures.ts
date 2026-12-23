@@ -168,13 +168,14 @@ export interface Downloaded {
   bytes: Uint8Array;
 }
 
-/** Fetches what a download answer points at. On the server the file is also saved under its filename. */
+/** Fetches what a download answer points at. On the server the signed URL also names the file as the answer does. */
 async function fetchDownload(target: ContractTarget, res: Response): Promise<Downloaded> {
   const issued = await json<Omit<Downloaded, "bytes">>(res, 200);
   const file = await target.external(issued.url);
   expect(file.status).toBe(200);
   if (target.name === "server") {
-    expect(file.headers.get("content-disposition") ?? "").toContain(`filename="${issued.filename}"`);
+    // The served header is not it: SeaweedFS ignores this override, AWS S3 honours it.
+    expect(new URL(issued.url).searchParams.get("response-content-disposition") ?? "").toContain(`filename="${issued.filename}"`);
   }
   return { ...issued, bytes: new Uint8Array(await file.arrayBuffer()) };
 }
