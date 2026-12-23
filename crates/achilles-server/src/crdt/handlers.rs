@@ -30,13 +30,14 @@ use crate::crdt::CrdtState;
 use crate::crdt::transport::AxumDocTransport;
 use crate::middleware::ErrorEnvelope;
 use crate::web_guard::Client;
+use crate::workspace::parse_uuid;
 use crate::ws::handlers::{
     AdmittedUpgrade, WsTicketResponse, admit_upgrade, issue_ticket_response, ticket_origin,
 };
 
 /// The generation of the state a `GET .../state` answer carries.
 const GENERATION_HEADER: HeaderName = HeaderName::from_static("achilles-crdt-generation");
-/// Seconds to ask callers to wait when no state merge slot is free.
+/// Seconds to ask callers to wait when no slot for a whole state is free.
 pub(super) const RETRY_AFTER_SECONDS: u64 = 5;
 /// Headroom above the frame cap for axum's own limits, so a frame one byte over the cap
 /// reaches the socket loop, which closes it 1009 itself.
@@ -52,6 +53,24 @@ pub(super) fn parse_asset_id(raw: &str) -> Result<Uuid, ApiError> {
             message: "Use a valid UUID.".to_owned(),
         }])
     })
+}
+
+/// Parses both ids of a version path. Both are judged, so one answer names every bad one.
+pub(super) fn parse_version_ids(
+    raw_asset_id: &str,
+    raw_version_id: &str,
+) -> Result<(Uuid, Uuid), ApiError> {
+    let asset_id = parse_asset_id(raw_asset_id);
+    let version_id = parse_uuid("/versionId", raw_version_id);
+    match (asset_id, version_id) {
+        (Ok(asset_id), Ok(version_id)) => Ok((asset_id, version_id)),
+        (asset_id, version_id) => {
+            let errors = [asset_id.err(), version_id.err()].into_iter().flatten();
+            Err(ApiError::invalid(
+                errors.flat_map(|err| err.field_errors().to_vec()).collect(),
+            ))
+        }
+    }
 }
 
 /// The one access check of the ticket and state routes: the caller's document access, or
@@ -159,7 +178,7 @@ fn merge_under_permit(
     merge(&loaded)
 }
 
-/// Takes one merge slot without queueing: with none free the caller answers the
+/// Takes one slot of `permits` without queueing: with none free the caller answers the
 /// documented 503 at once, before any state is loaded.
 pub(super) fn try_merge_permit(permits: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, ApiError> {
     Arc::clone(permits)
