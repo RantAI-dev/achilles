@@ -166,7 +166,7 @@ const tab = (name: string) => screen.getByRole('tab', { name: new RegExp(name) }
 describe('a refused change', () => {
   it.each([
     ['4400', 4400, undefined, 'Your last change could not be saved.'],
-    ['4413', 4413, undefined, 'Your last change could not be saved.'],
+    ['4413', 4413, undefined, 'Your last change was too complex to save. This is the last saved version.'],
     ['1009', 1009, null, 'This change is too large to save.'],
   ] as const)('after %s opens the fresh copy on the same sheet and place', async (_name, code, error, words) => {
     const doc = await opened({ fill: (model) => void model.actions.addSheet('Plans') });
