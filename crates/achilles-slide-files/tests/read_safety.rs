@@ -186,6 +186,43 @@ fn an_external_target_is_never_opened() {
     assert_eq!(dropped(&read), [("images", 3)]);
 }
 
+#[test]
+fn an_address_inside_the_application_is_not_taken() {
+    let ids = ["rId2", "rId3", "rId4", "rId5", "rId6"];
+    let runs: String = ids
+        .iter()
+        .map(|id| {
+            format!(r#"<a:r><a:rPr><a:hlinkClick r:id="{id}"/></a:rPr><a:t>{id}</a:t></a:r>"#)
+        })
+        .collect();
+    let targets = [
+        "/admin",
+        "#top",
+        " /admin",
+        "\t/admin",
+        "https://example.com/",
+    ];
+    let rels: Vec<Rel> = targets
+        .iter()
+        .map(|target| Rel::External("hyperlink", target))
+        .collect();
+    let mut pptx = Pptx::default();
+    let shapes = boxed(&xfrm([0, 0, 1, 1]), &words(&format!("<a:p>{runs}</a:p>")));
+    pptx.slide_with("", &shapes, "", &rels);
+    let (read, deck) = read(&pptx.build());
+
+    let Content::Text(body) = &element(slide(&deck, 0), 0).content else {
+        panic!("a text box");
+    };
+    let links: Vec<_> = body[0]
+        .runs
+        .iter()
+        .filter_map(|run| run.link.clone())
+        .collect();
+    assert_eq!(links, [Link::Href("https://example.com/".to_owned())]);
+    assert_eq!(dropped(&read), [("actions", 4)]);
+}
+
 fn sample() -> Vec<u8> {
     let geometry = format!(
         r#"{}<a:prstGeom prst="star5"><a:avLst><a:gd name="adj" fmla="val 5"/></a:avLst></a:prstGeom>"#,
