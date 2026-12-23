@@ -8,11 +8,13 @@ use std::sync::Arc;
 use achilles_crdt::{
     BlobCheckError, ChangeRecorder, CrdtAssetHandler, HandlerViolation, WireUpdate,
 };
+use tokio::sync::OwnedSemaphorePermit;
 use uuid::Uuid;
 use yrs::updates::decoder::Decode;
 use yrs::{ClientID, IdSet, ReadTxn, StateVector, Transact, Update};
 
-use super::{End, Flow, Live, Room, Sizes, doc};
+use super::parked::SlotFor;
+use super::{End, Flow, Live, PendingUpdate, Room, Sizes, doc};
 use crate::access::DocRole;
 use crate::protocol::{
     CLOSE_FORBIDDEN, CLOSE_INVALID_FRAME, CLOSE_MESSAGE_TOO_BIG, CLOSE_STALE_GENERATION,
@@ -49,6 +51,8 @@ enum Gate {
     /// The handler refused the work of the update. Nothing was applied, and the update is not
     /// invalid: its sender keeps its document.
     TooCostly,
+    /// The update is heavy and got no slot. Nothing was applied, and it waits for one.
+    Busy,
     /// The update would take the document past its cap.
     TooBig,
     /// The apply refused the update; the document may hold part of it and must be rebuilt.
@@ -61,11 +65,19 @@ enum Gate {
 }
 
 impl Room {
-    /// Handles one update frame from `conn`. The cheap checks run here, in order: the empty
+    /// Handles one update frame of a member. The cheap checks run here, in order: the empty
     /// update by its bytes, the sender's role, the generation, the length. Only then does the
     /// update go to the blocking pool, where it is decoded and checked against the document.
-    pub(crate) async fn on_update(&mut self, conn: Uuid, generation: i64, bytes: Vec<u8>) -> Flow {
-        if bytes.as_slice() == Update::EMPTY_V1 {
+    /// The sender's turn ends with the apply, and on every return before it. `slot` is the one
+    /// the room waited for, when this update did.
+    pub(crate) async fn on_update(
+        &mut self,
+        update: PendingUpdate,
+        slot: Option<OwnedSemaphorePermit>,
+    ) -> Flow {
+        let conn = update.conn;
+        // No check of `update.deadline`: it ends a wait, and this one's turn has come.
+        if update.bytes.as_slice() == Update::EMPTY_V1 {
             self.ack(conn);
             return Flow::Continue;
         }
@@ -77,12 +89,12 @@ impl Room {
             self.reject(conn, Close::coded(CLOSE_FORBIDDEN));
             return Flow::Continue;
         }
-        if generation != self.generation {
+        if update.generation != self.generation {
             self.reject(conn, Close::coded(CLOSE_STALE_GENERATION));
             return Flow::Continue;
         }
         let limits = self.handler.limits();
-        if bytes.len() > limits.max_update_bytes {
+        if update.bytes.len() > limits.max_update_bytes {
             self.reject(conn, Close::plain(CLOSE_MESSAGE_TOO_BIG));
             return Flow::Continue;
         }
@@ -97,8 +109,22 @@ impl Room {
         let pre_sv = live.doc.transact().state_vector();
         let mut sizes = self.sizes;
         let bindings = self.bindings.clone();
-        let max_document_bytes = limits.max_document_bytes;
         let handler = Arc::clone(&self.handler);
+        let slot = SlotFor {
+            held: slot,
+            free: self
+                .parked
+                .is_empty()
+                .then(|| Arc::clone(&self.shared.slots)),
+        };
+        let PendingUpdate {
+            generation,
+            bytes,
+            turn,
+            deadline,
+            _permit: permit,
+            ..
+        } = update;
         let joined = tokio::task::spawn_blocking(move || {
             let gate = gate(
                 &mut live,
@@ -106,20 +132,35 @@ impl Room {
                 &bindings,
                 user,
                 &mut sizes,
-                max_document_bytes,
                 &bytes,
+                slot,
             );
-            (live, sizes, bytes, gate)
+            // Dropped here with the apply, before the blob check and the commit, unless the
+            // update goes on waiting.
+            let turn = matches!(gate, Gate::Busy).then_some(turn);
+            (live, sizes, bytes, gate, turn)
         })
         .await;
-        let Ok((live, sizes, bytes, gate)) = joined else {
+        let Ok((live, sizes, bytes, gate, waiting)) = joined else {
             return self
                 .recover(conn, Close::coded(CLOSE_INVALID_FRAME), pre_sv)
                 .await;
         };
         self.live = Some(live);
         self.sizes = sizes;
+        if let Some(turn) = waiting {
+            self.park(PendingUpdate {
+                conn,
+                generation,
+                bytes,
+                turn,
+                deadline,
+                _permit: permit,
+            });
+            return Flow::Continue;
+        }
         let (applied, fresh_clients) = match gate {
+            Gate::Busy => return Flow::Continue,
             Gate::Invalid(reason) => {
                 tracing::warn!(asset_id = %self.asset_id, reason, "update refused before its apply");
                 self.reject(conn, Close::coded(CLOSE_INVALID_FRAME));
@@ -206,8 +247,8 @@ fn gate(
     bindings: &HashMap<ClientID, Uuid>,
     user: Uuid,
     sizes: &mut Sizes,
-    max_document_bytes: usize,
     bytes: &[u8],
+    slot: SlotFor,
 ) -> Gate {
     let wire = match WireUpdate::decode(bytes) {
         Ok(wire) => wire,
@@ -228,16 +269,21 @@ fn gate(
     let fresh: Vec<ClientID> = past(&known, &inserted).collect();
     // What the room already holds adds nothing, such as an update sent again after a lost ACK.
     let adds_content = past(&known, &update.insertions(false)).next().is_some();
-    if !fits(sizes, bytes.len(), adds_content, max_document_bytes, || {
+    let max = handler.limits().max_document_bytes;
+    if !fits(sizes, bytes.len(), adds_content, max, || {
         doc::measure(&live.doc)
     }) {
         return Gate::TooBig;
     }
-    match handler.check_update(&live.doc, &wire, &mut *live.state) {
-        Ok(()) => {}
+    let cost = match handler.check_update(&live.doc, &wire, &mut *live.state) {
+        Ok(cost) => cost,
         Err(HandlerViolation::TooCostly) => return Gate::TooCostly,
         Err(violation) => return Gate::Invalid(format!("handler check: {violation:?}")),
-    }
+    };
+    // Held over the apply.
+    let Ok(_slot) = slot.take(cost) else {
+        return Gate::Busy;
+    };
     match apply_update(live, handler, update) {
         Ok(applied) => Gate::Applied { applied, fresh },
         Err(failure) => Gate::Refused(failure),

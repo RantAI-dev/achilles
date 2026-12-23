@@ -7,7 +7,7 @@ use achilles_core::asset_kind::AssetKind;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{from_blob_error, storage_limit_reached, within_limit};
+use super::from_blob_error;
 use crate::WorkspaceService;
 use crate::assets::create::create_asset;
 use crate::assets::row::{AssetRowLock, fetch_asset_row, lock_organization_shared};
@@ -16,7 +16,7 @@ use crate::assets::{NewAsset, valid_title};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 use crate::hooks::AssetCreateSource;
-use crate::storage::{apply_ref_delta, lock_org_storage, take_reservation, used_bytes};
+use crate::storage::{apply_ref_delta, lock_org_storage, take_reservation};
 
 impl WorkspaceService {
     /// Attaches `blob_id` as a new file asset owned by `caller`, in My Drive or in a Space
@@ -118,17 +118,8 @@ impl WorkspaceService {
         if consumed.is_none() {
             // No reservation was consumed (a plain /v1/blobs upload, or an expired one):
             // the blob counts now, so the full org quota decides under the org lock.
-            let used = used_bytes(
-                &mut tx,
-                caller.org_id,
-                &storage,
-                self.hooks.quota_contributors(),
-            )
-            .await?;
-            let limit = self.hooks.storage_quota_bytes().unwrap_or(u64::MAX);
-            if !within_limit(used, ready.size_bytes, limit) {
-                return Err(storage_limit_reached());
-            }
+            self.require_room(&mut tx, caller.org_id, &storage, ready.size_bytes)
+                .await?;
         }
 
         apply_ref_delta(&mut tx, caller.org_id, blob_id, ready.size_bytes, 1, 0).await?;

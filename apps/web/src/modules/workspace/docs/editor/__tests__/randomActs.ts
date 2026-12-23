@@ -1,6 +1,7 @@
 // What a person does at random in an editor, for the runs of two editors with crossing changes.
 import type { Editor } from '@tiptap/core';
 import type { Random } from '../../../../../lib/docSync/__tests__/support/randomEdits';
+import { runChecked, TABLE_ACTIONS } from '../../insert/tableActions';
 import { pasteText, type } from './helpers';
 
 export const pick = <T>(random: Random, from: readonly T[]): T => from[random(from.length)];
@@ -21,6 +22,9 @@ function select(random: Random, editor: Editor, wide: boolean): void {
   const to = wide ? Math.min(from + random(14), editor.state.doc.content.size) : from;
   if (from > 0) editor.commands.setTextSelection({ from, to });
 }
+
+const onTable = (editor: Editor, label: string) =>
+  runChecked(editor, TABLE_ACTIONS.find((action) => action.label === label)!.command);
 
 type Act = (random: Random, editor: Editor) => void;
 
@@ -54,19 +58,21 @@ export const acts = (typed: (random: Random) => string, pasted: (random: Random)
   at(true, (_r, e) => e.commands.unsetLink()),
   at(false, (r, e) => pasteText(e, pasted(r))),
   at(false, (_r, e) => e.commands.insertTable({ rows: 2, cols: 2 })),
+  // The entries of the table menu: the library's own commands can throw on an uneven table.
   at(false, (r, e) =>
-    e.commands[
+    onTable(
+      e,
       pick(r, [
-        'addRowAfter',
-        'addColumnAfter',
-        'addColumnBefore',
-        'deleteRow',
-        'deleteColumn',
-        'toggleHeaderRow',
-        'splitCell',
-        'deleteTable',
-      ] as const)
-    ](),
+        'Insert row below',
+        'Insert column right',
+        'Insert column left',
+        'Delete row',
+        'Delete column',
+        'Header row',
+        'Split cell',
+        'Delete table',
+      ]),
+    ),
   ),
   // Merging needs a selection of two cells of one row.
   (random, editor) => {
@@ -82,7 +88,7 @@ export const acts = (typed: (random: Random) => string, pasted: (random: Random)
     if (pairs.length === 0) return;
     const [anchorCell, headCell] = pick(random, pairs);
     editor.commands.setCellSelection({ anchorCell, headCell });
-    editor.commands.mergeCells();
+    onTable(editor, 'Merge cells');
   },
   (_r, editor) => editor.commands.undo(),
   (_r, editor) => editor.commands.undo(),

@@ -124,16 +124,17 @@ pub trait CrdtAssetHandler: CompactionExtractor {
     /// The state a room keeps between applies, built once from the document the room loaded.
     fn room_state(&self, doc: &Doc) -> Box<dyn Any + Send>;
 
-    /// Checks one decoded update against `doc` before it is applied, and stages what the
-    /// apply needs to commit. An error means nothing was applied and `state` still matches
-    /// the document, so the room needs no reload. The room decodes the bytes first: an
-    /// update the wire decoder refuses never reaches this call.
+    /// Checks one decoded update against `doc` before it is applied, stages what the apply
+    /// needs to commit, and returns what the apply costs, in the units of
+    /// [`check_update_cost`](crate::check_update_cost). An error means nothing was applied and
+    /// `state` still matches the document, so the room needs no reload. The room decodes the
+    /// bytes first: an update the wire decoder refuses never reaches this call.
     fn check_update(
         &self,
         doc: &Doc,
         update: &WireUpdate,
         state: &mut (dyn Any + Send),
-    ) -> Result<(), HandlerViolation>;
+    ) -> Result<u64, HandlerViolation>;
 
     /// Validates one change that has just been applied to `doc`, and commits what
     /// `check_update` staged. Calling it without a preceding `check_update` is `Structural`.

@@ -2,6 +2,7 @@
 //! frame to its close: the auth frame, the ticket, the claim, the access check and the HELLO. A
 //! joined socket then runs the ready loop in `ready.rs`.
 
+mod queue;
 mod ready;
 
 use std::sync::Arc;

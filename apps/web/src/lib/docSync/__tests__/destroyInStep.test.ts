@@ -1,7 +1,7 @@
 // A subscriber may destroy the session while it is in the middle of a step: nothing starts after that.
 import { describe, expect, test } from 'bun:test';
 import type { DocPhase, DocSession } from '../types';
-import { append } from './support/docs';
+import { append, linesOf } from './support/docs';
 import { Harness, joined } from './support/harness';
 
 const steps: [string, DocPhase, (h: Harness, session: DocSession) => void][] = [
@@ -40,6 +40,33 @@ describe('destroyed by a subscriber', () => {
     expect(calls).not.toBeNull();
     expect(tab.calls.length).toBe(Number(calls));
     expect(asked).toBe(0);
+    expect(h.clock.nextDue()).toBe(Infinity);
+  });
+
+  test('between two changes that waited for a reconnect, the session goes no further', async () => {
+    const h = new Harness();
+    const tab = h.tab();
+    const session = await joined(h, tab);
+    const doc = session.getSnapshot().doc!;
+    tab.setOnline(false);
+    h.room.drop();
+    await h.settle();
+    append(doc, 0, ' mine');
+    h.room.holdAcks();
+    tab.setOnline(true);
+    await h.settle();
+    expect(session.getSnapshot().phase).toBe('draining');
+    h.room.edit(() => append(h.room.doc, 1, ' one'));
+    h.room.edit(() => append(h.room.doc, 1, ' two'));
+    await h.settle();
+
+    doc.on('afterTransaction', () => {
+      if (linesOf(doc)[1].endsWith(' one')) session.destroy();
+    });
+    h.room.releaseAcks();
+    await h.settle();
+    expect(linesOf(doc)[1]).toBe('Second point one');
+    expect(session.getSnapshot().phase).toBe('draining');
     expect(h.clock.nextDue()).toBe(Infinity);
   });
 });

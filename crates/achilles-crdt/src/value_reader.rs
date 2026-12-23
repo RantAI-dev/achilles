@@ -38,6 +38,11 @@ impl<'a> ValueReader<'a> {
         })
     }
 
+    /// The bytes not read yet.
+    pub fn rest(&self) -> &'a [u8] {
+        self.bytes
+    }
+
     /// A string without its head: the key of a map entry.
     pub fn text(&mut self) -> Option<&'a str> {
         let len = usize::try_from(self.count()?).ok()?;

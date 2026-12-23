@@ -4,6 +4,7 @@
 
 mod budget;
 mod checkpoint;
+mod lanes;
 mod outbox;
 mod room;
 mod rooms;

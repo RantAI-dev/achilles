@@ -28,8 +28,10 @@ achilles-db.workspace = true
 achilles-meetings.workspace = true
 achilles-message.workspace = true
 achilles-notify.workspace = true
+achilles-office.workspace = true
 achilles-perm.workspace = true
 achilles-realtime.workspace = true
+achilles-sheet-files.workspace = true
 achilles-sheets.workspace = true
 achilles-tasks.workspace = true
 achilles-workspace.workspace = true
@@ -52,6 +54,7 @@ yrs.workspace = true
 [dev-dependencies]
 achilles-audit.workspace = true
 achilles-collab = { workspace = true, features = ["test-support"] }
+achilles-sheet-codec.workspace = true
 base64ct.workspace = true
 hmac.workspace = true
 http-body-util.workspace = true

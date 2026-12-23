@@ -144,7 +144,7 @@ impl CrdtAssetHandler for TestHandler {
         doc: &Doc,
         _update: &WireUpdate,
         _state: &mut (dyn Any + Send),
-    ) -> Result<(), HandlerViolation> {
+    ) -> Result<u64, HandlerViolation> {
         let sv = doc.transact().state_vector().encode_v1();
         self.check_svs
             .lock()
@@ -153,7 +153,7 @@ impl CrdtAssetHandler for TestHandler {
         if self.refuse_next_check.swap(false, Ordering::SeqCst) {
             return Err(HandlerViolation::Structural);
         }
-        Ok(())
+        Ok(0)
     }
 
     fn validate_changes(

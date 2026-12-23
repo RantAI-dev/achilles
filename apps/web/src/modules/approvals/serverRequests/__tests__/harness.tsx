@@ -5,7 +5,7 @@ import { createAppRuntime } from '../../../../api/runtime';
 import { AccessProvider } from '../../../../api/AccessProvider';
 import { RuntimeProvider } from '../../../../api/RuntimeProvider';
 import { API_ONLY, ME, envelope, tick } from '../../../../auth/__tests__/fakeServer';
-import { SessionProvider } from '../../../../auth/SessionContext';
+import { SessionProvider } from '../../../../auth/SessionProvider';
 import { TooltipProvider } from '../../../../components/ui/tooltip';
 import { AchillesProvider } from '../../../../store/AchillesContext';
 import type { ServerNavigation } from '../../../tasks/serverWork/contract';

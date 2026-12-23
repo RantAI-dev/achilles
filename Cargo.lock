@@ -337,8 +337,11 @@ dependencies = [
  "achilles-meetings",
  "achilles-message",
  "achilles-notify",
+ "achilles-office",
  "achilles-perm",
  "achilles-realtime",
+ "achilles-sheet-codec",
+ "achilles-sheet-files",
  "achilles-sheets",
  "achilles-tasks",
  "achilles-workspace",
@@ -384,6 +387,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-sheet-files"
+version = "0.1.0"
+dependencies = [
+ "achilles-crdt",
+ "achilles-office",
+ "achilles-sheet-calc",
+ "achilles-sheet-codec",
+ "achilles-sheets",
+ "csv",
+ "yrs",
+]
+
+[[package]]
 name = "achilles-sheets"
 version = "0.1.0"
 dependencies = [
@@ -402,7 +418,22 @@ name = "achilles-slide-codec"
 version = "0.1.0"
 dependencies = [
  "achilles-doc-codec",
+ "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "achilles-slides"
+version = "0.1.0"
+dependencies = [
+ "achilles-core",
+ "achilles-crdt",
+ "achilles-doc-codec",
+ "achilles-slide-codec",
+ "achilles-slides",
+ "serde_json",
+ "uuid",
+ "yrs",
 ]
 
 [[package]]

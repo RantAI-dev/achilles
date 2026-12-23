@@ -5,6 +5,7 @@ import { expandCapabilities } from './capabilities';
 import type { ApiConfig } from './config';
 import type { DemoNotifyDraft, DemoRuntime } from './demoRuntimeTypes';
 import { openDocSocket } from './docSocket';
+import { askBeforeLosingText } from '../lib/docSync/leaveGuard';
 import type { DocSocket } from '../lib/docSync/types';
 import { createFetchTransport, type FetchLike } from './http';
 import { createLiveKitAdapter } from './media/livekitSession';
@@ -47,6 +48,8 @@ export interface AppRuntime {
   createDocSocket(assetId: string): DocSocket;
   /** The sync client, imported on the first call. Every caller gets the same list. */
   loadDocSessions(): Promise<DocSessions>;
+  /** The list, once a call of `loadDocSessions` has made it. Loads nothing. */
+  loadedDocSessions(): DocSessions | null;
   createDataSource(me: MeResponse): WorkspaceDataSource;
 }
 
@@ -241,6 +244,7 @@ export function createAppRuntime(
 
   let liveKitAdapter: MediaSessionAdapter | undefined;
   let docSessionsPromise: Promise<DocSessions> | null = null;
+  let docSessions: DocSessions | null = null;
   const createDocSocket = (assetId: string): DocSocket => {
     const target = route('docs.versions');
     const encoded = encodeURIComponent(assetId);
@@ -300,12 +304,14 @@ export function createAppRuntime(
         docSessionsPromise = load()
           .then(async (mod) => {
             const { createBrowserDocDeps } = await import('../lib/docSync/browserDeps');
-            return mod.createDocSessions(
+            docSessions = mod.createDocSessions(
               createBrowserDocDeps({
                 transport: router.forFeature('docs.versions'),
                 openSocket: createDocSocket,
               })
             );
+            askBeforeLosingText(docSessions);
+            return docSessions;
           })
           .catch((err) => {
             docSessionsPromise = null;
@@ -314,6 +320,7 @@ export function createAppRuntime(
       }
       return docSessionsPromise;
     },
+    loadedDocSessions: () => docSessions,
     createDataSource(me: MeResponse): WorkspaceDataSource {
       if (config.mode === 'demo') {
         return demo!.seedDataSource;

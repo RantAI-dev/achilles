@@ -3,6 +3,7 @@
 //! and `TEST_DATABASE_URL`; included by `revocation.rs` as its `pg_tests` module.
 
 use std::collections::HashMap;
+use std::str::FromStr;
 use std::sync::atomic::Ordering;
 
 use achilles_collab::RecheckScope;
@@ -15,6 +16,7 @@ use achilles_collab::transport::BoxFuture;
 use achilles_crdt::{CompactOutcome, CrdtError, DocState, UpdateAck};
 use serde_json::json;
 use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 
 use super::*;
@@ -119,6 +121,43 @@ async fn frontier_of(pool: &PgPool) -> u64 {
     text.parse().unwrap()
 }
 
+/// A pool on `db` where `pg_snapshot_xmin` counts only this database's transactions. PostgreSQL
+/// computes the frontier over the whole server, so another test's open transaction holds the
+/// cursor below rows these tests must see it cross, for as long as it likes. The product's SQL
+/// runs unchanged: this function is found first on the search path. Autovacuum is left out,
+/// because it writes no outbox row.
+async fn own_frontier_pool(db: &TestDb) -> PgPool {
+    sqlx::raw_sql(
+        "CREATE SCHEMA own_frontier; \
+         CREATE FUNCTION own_frontier.pg_snapshot_xmin(s pg_snapshot) RETURNS xid8 \
+         LANGUAGE sql AS $$ \
+             SELECT coalesce( \
+                 (SELECT x FROM pg_catalog.pg_snapshot_xip(s) AS x \
+                  JOIN pg_catalog.pg_stat_activity a \
+                    ON a.backend_xid::text::bigint = mod(x::text::numeric, 4294967296) \
+                  WHERE a.datname = current_database() AND a.backend_type = 'client backend' \
+                  ORDER BY x LIMIT 1), \
+                 pg_catalog.pg_snapshot_xmax(s)) \
+         $$",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let url = std::env::var("TEST_DATABASE_URL").unwrap();
+    let options = PgConnectOptions::from_str(&url)
+        .unwrap()
+        .database(db.db_name())
+        .options([
+            ("search_path", "own_frontier,pg_catalog,public"),
+            ("synchronous_commit", "off"),
+        ]);
+    PgPoolOptions::new()
+        .max_connections(4)
+        .connect_with(options)
+        .await
+        .unwrap()
+}
+
 /// Reads and folds one page from `page_cursor`, exactly as one `poll_once` page does.
 async fn drive_page(
     pool: &PgPool,
@@ -156,7 +195,7 @@ async fn drive_poll(pool: &PgPool, progress: &mut RevocationProgress) -> Vec<Rec
 #[tokio::test]
 async fn a_commit_between_pages_is_not_skipped_by_the_second_page() {
     let db = TestDb::new().await;
-    let pool = db.pool.clone();
+    let pool = own_frontier_pool(&db).await;
     let org = Uuid::now_v7();
     let (asset_a, who) = (Uuid::now_v7(), Uuid::now_v7());
 
@@ -200,10 +239,11 @@ async fn a_commit_between_pages_is_not_skipped_by_the_second_page() {
         500,
         "page 1 acted on B's first 500 rows"
     );
-    assert!(
-        progress.cursor().0 < a_tx,
-        "the cursor stays below the open A: {:?} vs {a_tx}",
-        progress.cursor()
+    let below_a = (a_tx - 1, Uuid::from_u128(u128::MAX));
+    assert_eq!(
+        progress.cursor(),
+        below_a,
+        "the cursor stays just below the open A"
     );
 
     // A commits between the pages; page 2 starts after B's 500th row.
@@ -216,10 +256,10 @@ async fn a_commit_between_pages_is_not_skipped_by_the_second_page() {
         100,
         "page 2 acted on B's remaining rows"
     );
-    assert!(
-        progress.cursor().0 < a_tx,
-        "page 2 must not move the cursor past A's unread row: {:?} vs {a_tx}",
-        progress.cursor()
+    assert_eq!(
+        progress.cursor(),
+        below_a,
+        "page 2 must not move the cursor past A's unread row"
     );
 
     // The next poll rereads from below A: A acts once, B never repeats.
@@ -232,34 +272,22 @@ async fn a_commit_between_pages_is_not_skipped_by_the_second_page() {
         }],
         "A's row survived to the next poll and B's rows were not repeated"
     );
-    // Bounded wait for the cluster frontier to pass B (parallel tests can hold it for
-    // seconds each).
-    let last_b = (b_tx, b_ids[599]);
-    let mut crossed = progress.cursor() >= last_b;
-    for _ in 0..200 {
-        if crossed {
-            break;
-        }
-        let again = drive_poll(&pool, &mut progress).await;
-        assert!(again.is_empty(), "nothing is acted on twice: {again:?}");
-        crossed = progress.cursor() >= last_b;
-        if crossed {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert!(
-        crossed,
-        "the cursor crossed both transactions once the frontier passed them: {:?} vs {last_b:?}",
-        progress.cursor()
+    let last_b = (b_tx, *b_ids.iter().max().unwrap());
+    assert_eq!(
+        progress.cursor(),
+        last_b,
+        "the same poll crossed both transactions, to B's last row"
     );
+    let again = drive_poll(&pool, &mut progress).await;
+    assert!(again.is_empty(), "nothing is acted on twice: {again:?}");
+    pool.close().await;
     db.finish().await;
 }
 
 #[tokio::test]
 async fn a_later_commit_is_acted_on_first_but_never_skips_the_earlier_open_one() {
     let db = TestDb::new().await;
-    let pool = db.pool.clone();
+    let pool = own_frontier_pool(&db).await;
     let org = Uuid::now_v7();
     let (asset_old, asset_a, asset_b, who) = (
         Uuid::now_v7(),
@@ -277,8 +305,7 @@ async fn a_later_commit_is_acted_on_first_but_never_skips_the_earlier_open_one()
     )
     .await;
     drop(plain);
-    // Boot at old_tx + 1 directly: the cluster frontier can be held below old_tx by a
-    // parallel test's open transaction, which would put the pre-boot row back in scope.
+    // Boot just past the pre-boot row.
     let old_tx = tx_id_of(&pool, old_id).await;
     let mut progress = RevocationProgress::boot(old_tx + 1);
 
@@ -305,7 +332,7 @@ async fn a_later_commit_is_acted_on_first_but_never_skips_the_earlier_open_one()
             .fetch_one(&mut *tx_a)
             .await
             .unwrap();
-    let (a_tx, b_tx) = (a_tx_text.parse().unwrap(), tx_id_of(&pool, b_id).await);
+    let (a_tx, b_tx): (u64, u64) = (a_tx_text.parse().unwrap(), tx_id_of(&pool, b_id).await);
     assert!(a_tx < b_tx, "test setup needs A below B: {a_tx} !< {b_tx}");
 
     let first = drive_poll(&pool, &mut progress).await;
@@ -314,10 +341,11 @@ async fn a_later_commit_is_acted_on_first_but_never_skips_the_earlier_open_one()
         vec![RecheckScope::Asset { asset_id: asset_b }],
         "B acted on at once, the pre-boot row and invisible A not"
     );
-    assert!(
-        progress.cursor().0 < a_tx,
-        "cursor stays below the open A: {:?} vs {a_tx}",
-        progress.cursor()
+    let below_a = (a_tx - 1, Uuid::from_u128(u128::MAX));
+    assert_eq!(
+        progress.cursor(),
+        below_a,
+        "cursor stays just below the open A"
     );
 
     let held = drive_poll(&pool, &mut progress).await;
@@ -325,7 +353,7 @@ async fn a_later_commit_is_acted_on_first_but_never_skips_the_earlier_open_one()
         held.is_empty(),
         "B is remembered, not acted on twice: {held:?}"
     );
-    assert!(progress.cursor().0 < a_tx);
+    assert_eq!(progress.cursor(), below_a);
 
     tx_a.commit().await.unwrap();
     let after = drive_poll(&pool, &mut progress).await;
@@ -337,30 +365,16 @@ async fn a_later_commit_is_acted_on_first_but_never_skips_the_earlier_open_one()
         }],
         "A acted on once it commits; B not repeated"
     );
-    // The frontier is cluster-wide: a parallel test's still-open transaction can hold
-    // it below B for a while, so poll (bounded) until it passes and the cursor crosses.
-    let mut crossed = progress.cursor() >= (b_tx, b_id);
-    for _ in 0..200 {
-        if crossed {
-            break;
-        }
-        let again = drive_poll(&pool, &mut progress).await;
-        assert!(again.is_empty(), "nothing is acted on twice: {again:?}");
-        crossed = progress.cursor() >= (b_tx, b_id);
-        if crossed {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
     assert!(
-        crossed,
-        "the cursor crossed both rows once the frontier passed them: {:?} vs {:?}",
+        progress.cursor() >= (b_tx, b_id),
+        "the same poll crossed both rows: {:?} vs {:?}",
         progress.cursor(),
         (b_tx, b_id)
     );
 
     let idle = drive_poll(&pool, &mut progress).await;
-    assert!(idle.is_empty());
+    assert!(idle.is_empty(), "nothing is acted on twice: {idle:?}");
+    pool.close().await;
     db.finish().await;
 }
 
@@ -414,7 +428,8 @@ async fn a_page_orders_tx_ids_by_value_not_by_text() {
     let pool = db.pool.clone();
     let org = Uuid::now_v7();
     let (asset_low, asset_high) = (Uuid::now_v7(), Uuid::now_v7());
-    let mut progress = RevocationProgress::boot(frontier_of(&pool).await);
+    // A fixed boot, not this server's frontier, which on an older server is past both ids.
+    let mut progress = RevocationProgress::boot(9_999_999);
     let mut plain = pool.acquire().await.unwrap();
     for (tx_text, asset) in [("9999999", asset_low), ("10000000", asset_high)] {
         sqlx::query(
@@ -452,7 +467,7 @@ async fn a_page_orders_tx_ids_by_value_not_by_text() {
 #[tokio::test]
 async fn poll_once_drains_pages_and_moves_the_cursor_to_the_last_row() {
     let db = TestDb::new().await;
-    let pool = db.pool.clone();
+    let pool = own_frontier_pool(&db).await;
     let org = Uuid::now_v7();
     let progress = RevocationProgress::boot(frontier_of(&pool).await);
     let mut last_id = Uuid::nil();
@@ -467,14 +482,6 @@ async fn poll_once_drains_pages_and_moves_the_cursor_to_the_last_row() {
     }
     drop(plain);
     let last_tx = tx_id_of(&pool, last_id).await;
-    // Another test's open transaction, a database drop included, holds the cluster frontier below
-    // these rows for a while. The cursor cannot pass them until it has moved on.
-    for _ in 0..200 {
-        if frontier_of(&pool).await > last_tx {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
 
     let (done, owed) = poll_once(pool.clone(), manager(), progress, Vec::new())
         .await
@@ -483,11 +490,10 @@ async fn poll_once_drains_pages_and_moves_the_cursor_to_the_last_row() {
         owed.is_empty(),
         "with no rooms nothing stays owed: {owed:?}"
     );
-    assert!(
-        done.cursor() >= (last_tx, last_id),
-        "cursor reached the last row: {:?} vs {:?}",
+    assert_eq!(
         done.cursor(),
-        (last_tx, last_id)
+        (last_tx, last_id),
+        "cursor reached the last row"
     );
 
     let (again, owed) = poll_once(pool.clone(), manager(), done, Vec::new())
@@ -495,6 +501,7 @@ async fn poll_once_drains_pages_and_moves_the_cursor_to_the_last_row() {
         .expect("an idle poll still succeeds");
     assert!(owed.is_empty(), "an idle poll owes nothing: {owed:?}");
     assert!(again.cursor().0 >= last_tx);
+    pool.close().await;
     db.finish().await;
 }
 
