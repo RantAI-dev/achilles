@@ -1,6 +1,9 @@
 //! PostgreSQL tests for storing a person's answer to "this meeting is being recorded": who may
 //! answer, which answer counts, the limits, and the host's own answer at the start.
 
+#[path = "recordings_consent_admission.rs"]
+mod admission;
+
 use std::sync::Arc;
 
 use achilles_auth::OrgRole;
