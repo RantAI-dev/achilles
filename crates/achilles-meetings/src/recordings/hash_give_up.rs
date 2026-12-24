@@ -47,13 +47,15 @@ async fn compose_again(
     recording_id: Uuid,
     claim: Option<(i32, i64)>,
 ) -> Result<bool, MeetingError> {
-    let runs: Option<i32> = sqlx::query_scalar(
-        "SELECT attempts FROM meeting_recording_jobs \
+    // The rejected file is one more full try of the job. A claim that came to nothing before
+    // it does not make this wait longer.
+    let full_tries: Option<i32> = sqlx::query_scalar(
+        "SELECT full_tries FROM meeting_recording_jobs \
          WHERE recording_id = $1 AND kind = 'compose'",
     )
     .bind(recording_id)
     .fetch_optional(&mut *conn)
     .await?;
-    let delay = compose_again_delay(runs.unwrap_or(0));
+    let delay = compose_again_delay(full_tries.unwrap_or(0).saturating_add(1));
     processing_to_composing(conn, recording_id, claim, delay).await
 }

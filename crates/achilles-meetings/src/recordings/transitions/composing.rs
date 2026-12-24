@@ -331,8 +331,8 @@ pub(crate) async fn composing_to_processing(
 /// Hands a file the hash worker rejected back to the composer. Fenced on the hash worker's
 /// `claim`, the attempt and its lease in microseconds, as `fail_claimed_processing` is. `None` is
 /// for a row whose last attempt never came back. Only before the compose deadline: at the deadline
-/// and after it the row may only fail. The compose job waits `retry_delay`, keeps its count of
-/// attempts and remembers its first failure.
+/// and after it the row may only fail. The compose job waits `retry_delay`, counts one more full
+/// try and remembers its first failure.
 pub(crate) async fn processing_to_composing(
     conn: &mut PgConnection,
     recording_id: Uuid,
@@ -369,17 +369,25 @@ pub(crate) async fn processing_to_composing(
         return Ok(false);
     }
 
-    requeue_compose(conn, recording_id, retry_delay, OUTPUT_REJECTED, true).await?;
+    requeue_compose(
+        conn,
+        recording_id,
+        retry_delay,
+        OUTPUT_REJECTED,
+        RunEnd::FullTry,
+    )
+    .await?;
 
     emit_recording_changed(conn, recording_id).await?;
     Ok(true)
 }
 
-/// How long the next compose run waits after `runs` runs. The same log mostly gives the same file,
-/// and one compose runs at a time, so after three tries the wait is long.
-pub(crate) const fn compose_again_delay(runs: i32) -> Duration {
+/// How long the next compose run waits after the `full_tries`th full try of its job. The same log
+/// mostly gives the same file, and one compose runs at a time, so after three tries the wait is
+/// long. A claim that was no full try does not count here: see [`RunEnd`].
+pub(crate) const fn compose_again_delay(full_tries: i32) -> Duration {
     const MINUTE: u64 = 60;
-    Duration::from_secs(match runs {
+    Duration::from_secs(match full_tries {
         ..=1 => MINUTE,
         2 => 5 * MINUTE,
         3 => 15 * MINUTE,
@@ -387,15 +395,28 @@ pub(crate) const fn compose_again_delay(runs: i32) -> Duration {
     })
 }
 
+/// What a compose run that gave no usable file says about its job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RunEnd {
+    /// The run went all the way and its file is no good. It is one of the job's full tries, and
+    /// the file is late.
+    FullTry,
+    /// The run could not do its work, and the file is late because of it.
+    Late,
+    /// The run could not do its work for a reason that says nothing about this recording.
+    Unrelated,
+}
+
 /// Puts the compose job back in the queue after a run that gave no usable file: nobody owns it,
-/// it is due after `delay`, and `last_error` says why. `is_delay` is for a failure that makes the
-/// file late: the job remembers the first one. The caller holds the recording.
+/// it is due after `delay`, and `last_error` says why. `end` says whether the run counts as a
+/// full try and whether the job remembers it as its first failure. The caller holds the
+/// recording.
 pub(crate) async fn requeue_compose(
     conn: &mut PgConnection,
     recording_id: Uuid,
     delay: Duration,
     last_error: &str,
-    is_delay: bool,
+    end: RunEnd,
 ) -> Result<(), MeetingError> {
     let delay_ms = i64::try_from(delay.as_millis()).unwrap_or(i64::MAX);
     sqlx::query(
@@ -405,6 +426,7 @@ pub(crate) async fn requeue_compose(
              lease_until = NULL, \
              next_at = now() + ($2 * interval '1 millisecond'), \
              last_error = $3, \
+             full_tries = full_tries + $5, \
              first_failed_at = CASE WHEN $4 THEN COALESCE(first_failed_at, now()) \
                                     ELSE first_failed_at END, \
              updated_at = now() \
@@ -413,7 +435,8 @@ pub(crate) async fn requeue_compose(
     .bind(recording_id)
     .bind(delay_ms)
     .bind(last_error)
-    .bind(is_delay)
+    .bind(end != RunEnd::Unrelated)
+    .bind(i32::from(end == RunEnd::FullTry))
     .execute(&mut *conn)
     .await?;
     Ok(())

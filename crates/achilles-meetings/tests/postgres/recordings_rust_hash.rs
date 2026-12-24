@@ -211,6 +211,49 @@ async fn a_file_given_up_before_the_deadline_is_composed_again() {
 }
 
 #[tokio::test]
+async fn a_rejected_file_is_a_full_try_whatever_the_claims_before_it() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let full_tries = |pool: PgPool, rec: Uuid| async move {
+        sqlx::query_scalar::<_, i32>(
+            "SELECT full_tries FROM meeting_recording_jobs \
+             WHERE recording_id = $1 AND kind = 'compose'",
+        )
+        .bind(rec)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+
+    // Three claims came to nothing before the run that made this file.
+    let rec = composed_recording(&db.pool, &fix, 1).await;
+    set_compose(&db.pool, rec, 4, 600).await;
+    assert_eq!(
+        give_up(&db.pool, rec, GiveUp::Invalid, "first file").await,
+        HashOutcome::ComposeAgain
+    );
+    assert_eq!(first_failed_and_wait(&db.pool, rec).await.1, 60);
+    assert_eq!(full_tries(db.pool.clone(), rec).await, 1);
+
+    // The second file is rejected too: the second full try.
+    let key = recording_output_key(fix.org_id, rec, 5);
+    assert!(
+        run_composing_to_processing(&db.pool, rec, &key, 8192, None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        give_up(&db.pool, rec, GiveUp::Missing, "second file").await,
+        HashOutcome::ComposeAgain
+    );
+    assert_eq!(first_failed_and_wait(&db.pool, rec).await.1, 300);
+    assert_eq!(full_tries(db.pool.clone(), rec).await, 2);
+    assert_eq!(job_of(&db.pool, rec, "compose").await.unwrap().attempts, 4);
+
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn a_file_given_up_after_the_deadline_fails_the_recording() {
     let db = TestDb::new().await;
     let fix = setup_live_meeting(&db.pool, false).await;

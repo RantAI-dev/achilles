@@ -88,6 +88,9 @@ CREATE TABLE meeting_recording_jobs (
     consent_seq bigint NOT NULL DEFAULT 0,
     consent_view_seq bigint NOT NULL DEFAULT 0,
     attempts integer NOT NULL DEFAULT 0,
+    -- Compose: the runs that went all the way and gave no usable file. The wait before the next
+    -- such run grows with this number alone, not with every claim.
+    full_tries integer NOT NULL DEFAULT 0,
     next_at timestamptz NOT NULL DEFAULT now(),
     -- Compose: the end of the capture plus 72 hours. The raw log is not kept longer.
     deadline_at timestamptz NULL,
@@ -109,6 +112,7 @@ CREATE TABLE meeting_recording_jobs (
         CHECK ((status = 'running') = (owner IS NOT NULL AND lease_until IS NOT NULL)),
     CONSTRAINT ck_meeting_recording_jobs_consent_seq CHECK (consent_seq >= 0),
     CONSTRAINT ck_meeting_recording_jobs_attempts CHECK (attempts >= 0),
+    CONSTRAINT ck_meeting_recording_jobs_full_tries CHECK (full_tries >= 0),
     CONSTRAINT ck_meeting_recording_jobs_last_error
         CHECK (last_error IS NULL OR char_length(last_error) BETWEEN 1 AND 64),
     CONSTRAINT ck_meeting_recording_jobs_progress_ms CHECK (progress_ms IS NULL OR progress_ms >= 0)
