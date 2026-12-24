@@ -122,6 +122,19 @@ describe('dates', () => {
     expect(Number.isInteger(next)).toBe(true);
   });
 
+  test('past the last date the source is repeated', () => {
+    const last = dateToSerial(9999, 12, 31)!;
+    expect(filled([day(9999, 12, 30), day(9999, 12, 31)], 2)).toEqual([last - 1, last]);
+    expect(seriesOf([day(9999, 12, 31)], { mode: 'count' })(1)).toEqual({ from: 0 });
+  });
+
+  test('one time counts by the hour, two go on as a line', () => {
+    const time = (stored: number): SourceCell => ({ stored, numFmt: 'h:mm' });
+    expect(seriesOf([time(0.5)], { mode: 'count' })(2).value).toBeCloseTo(14 / 24, 12);
+    expect(seriesOf([time(0.5)], { mode: 'series' })(1)).toEqual({ from: 0 });
+    expect(filled([time(0.25), time(0.5)], 1)).toEqual([0.75]);
+  });
+
   test('a time of day goes with its months', () => {
     const noon = (month: number) => ({ stored: dateToSerial(2026, month, 1)! + 0.5, numFmt: 'm/d/yyyy h:mm' });
     expect(filled([noon(1), noon(2)], 1)).toEqual([dateToSerial(2026, 3, 1)! + 0.5]);
@@ -139,7 +152,7 @@ describe('texts that end in a number', () => {
     ['also beside one without', ['Item 09', 'Item 10'], ['Item 11'], ['Item 08']],
     ['digits alone', ['007'], ['008', '009'], ['006']],
     ['two give the step', ['Week 1', 'Week 3'], ['Week 5', 'Week 7'], ['Week -1']],
-    ['an uneven three follow the best line', ['n1', 'n2', 'n4'], ['n5', 'n7'], ['n-1']],
+    ['an uneven three repeat', ['n1', 'n2', 'n4'], ['n1', 'n2'], ['n4', 'n2']],
     ['longer than a double holds', ['ID 9007199254740993'], ['ID 9007199254740994'], ['ID 9007199254740992']],
     ['a quarter', ['Q4'], ['Q1', 'Q2'], ['Q3', 'Q2']],
     ['quarters', ['Q3', 'Q4'], ['Q1', 'Q2', 'Q3'], ['Q2', 'Q1', 'Q4']],
