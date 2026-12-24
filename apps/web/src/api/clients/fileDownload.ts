@@ -1,6 +1,7 @@
 import { ApiError } from '../errors';
 import type { FetchLike } from '../http';
 import { createMediaObjectUrl, holdObjectUrl } from '../queries/objectUrls';
+import { followFileLink } from './followFileLink';
 
 /** The demo door's blob origin; presigned URLs there are fetched in process, never navigated to. */
 export const DEMO_BLOB_PREFIX = 'https://blobs.demo.invalid/';
@@ -35,9 +36,6 @@ async function triggerDownload(
   filename: string,
   blobType: string
 ): Promise<void> {
-  const anchor = document.createElement('a');
-  anchor.download = filename;
-  anchor.rel = 'noopener noreferrer';
   if (isDemoBlobUrl(url)) {
     const res = await externalFetch(url, { method: 'GET' });
     if (!res.ok) {
@@ -51,6 +49,9 @@ async function triggerDownload(
     // Plain `createObjectURL`, not the media guard in `objectUrls`: the anchor's `download`
     // saves the bytes, they never render on this origin.
     const objectUrl = URL.createObjectURL(new Blob([blob], { type: blobType }));
+    const anchor = document.createElement('a');
+    anchor.download = filename;
+    anchor.rel = 'noopener noreferrer';
     anchor.href = objectUrl;
     document.body.appendChild(anchor);
     anchor.click();
@@ -58,10 +59,7 @@ async function triggerDownload(
     setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     return;
   }
-  anchor.href = url;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
+  followFileLink(url, filename);
 }
 
 /**
