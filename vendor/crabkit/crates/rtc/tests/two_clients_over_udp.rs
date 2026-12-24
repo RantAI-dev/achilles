@@ -28,6 +28,8 @@ const VIDEO_LEN: usize = 3000;
 
 struct Frame {
     codec: Codec,
+    /// the m-line it came in on
+    mid: Mid,
     data: Vec<u8>,
 }
 
@@ -194,7 +196,7 @@ impl Client {
                 // a full socket buffer loses the packet, as a network would
                 Output::Transmit(t) => drop(self.socket.try_send_to(&t.contents, t.destination)),
                 Output::Event(Event::MediaData(d)) => {
-                    self.received.push(Frame { codec: d.params.spec().codec, data: d.data.to_vec() });
+                    self.received.push(Frame { codec: d.params.spec().codec, mid: d.mid, data: d.data.to_vec() });
                 }
                 Output::Event(Event::KeyframeRequest(_)) => self.keyframe_requested = true,
                 Output::Event(_) => {}
@@ -327,7 +329,7 @@ async fn maya_leaves(maya: &mut Client, tom: &mut Client) {
 }
 
 #[test]
-fn one_publishes_and_leaves_and_the_other_follows() {
+fn one_publishes_leaves_and_comes_back_and_the_other_follows() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     tokio::task::LocalSet::new().block_on(&rt, async {
         let shard = shard();
@@ -335,13 +337,24 @@ fn one_publishes_and_leaves_and_the_other_follows() {
         // tom only listens: his connection starts with the data channel alone
         tom.offer(|api| api.add_channel("_reliable".into()));
 
-        let mut maya = Client::join(&shard.engine, "maya").await;
-        let mut publication = maya.publish();
-        until("both connect", &mut maya, &mut tom, |m, t| m.rtc.is_connected() && t.rtc.is_connected()).await;
-        publication.next = Instant::now();
-        tom_hears_and_sees(&mut maya, &mut tom, &mut publication).await;
-        maya_leaves(&mut maya, &mut tom).await;
-        let left = shard.engine.borrow().list_participants("design-review").expect("room");
-        assert_eq!(left.iter().map(|p| p.identity.as_str()).collect::<Vec<_>>(), ["tom"]);
+        // a browser reports a track once per m-line, so nobody who comes back may get a used one
+        let mut used: Vec<Mid> = Vec::new();
+        for _ in 0..2 {
+            let mut maya = Client::join(&shard.engine, "maya").await;
+            let mut publication = maya.publish();
+            until("both connect", &mut maya, &mut tom, |m, t| m.rtc.is_connected() && t.rtc.is_connected()).await;
+            publication.next = Instant::now();
+            tom_hears_and_sees(&mut maya, &mut tom, &mut publication).await;
+            let mut mids: Vec<Mid> = tom.received.iter().map(|f| f.mid).collect();
+            mids.sort();
+            mids.dedup();
+            assert_eq!(mids.len(), 2, "one m-line for sound, one for pictures");
+            assert!(mids.iter().all(|m| !used.contains(m)), "m-lines used before: {used:?}, now {mids:?}");
+            used.extend(mids);
+            maya_leaves(&mut maya, &mut tom).await;
+            let left = shard.engine.borrow().list_participants("design-review").expect("room");
+            assert_eq!(left.iter().map(|p| p.identity.as_str()).collect::<Vec<_>>(), ["tom"]);
+            tom.received.clear();
+        }
     });
 }
