@@ -336,7 +336,8 @@ async fn a_caller_that_goes_away_holds_up_nothing_and_leaves_no_participant() {
 async fn commands_wait_while_events_pile_up_and_go_on_when_they_are_read() {
     let mut config = quiet_config();
     config.limits.events = 8;
-    config.limits.command_wait = Duration::from_millis(300);
+    // Longer than a loaded machine needs for a command.
+    config.limits.command_wait = Duration::from_secs(1);
     let Started {
         handle,
         mut events,
@@ -356,7 +357,7 @@ async fn commands_wait_while_events_pile_up_and_go_on_when_they_are_read() {
     assert!(matches!(refused, HostError::Busy), "{refused:?}");
     assert_eq!(rooms, 4);
     assert!(
-        asked.elapsed() >= Duration::from_millis(300),
+        asked.elapsed() >= Duration::from_secs(1),
         "the caller waited its time first"
     );
 

@@ -18,8 +18,11 @@ use crate::{HostStats, Started};
 
 /// Maya talks until Tom has half a second of sound and pictures, all of it as it was sent.
 async fn tom_hears_and_sees(maya: &mut Client, tom: &mut Client, publication: &mut Publication) {
+    let first = publication.sent;
     until("tom hears and sees maya", maya, tom, |maya, tom| {
         maya.talk(publication);
+        // What was under way when Maya left the last time may still come in.
+        tom.received.retain(|frame| frame.number() >= first);
         tom.received(Codec::Opus).len() >= 25 && tom.received(Codec::Vp8).len() >= 25
     })
     .await;
@@ -75,13 +78,14 @@ async fn maya_publishes_leaves_and_comes_back(wire: Wire) -> HostStats {
 
     // A browser reports a track once per m-line, so nobody who comes back may get a used one.
     let mut used: Vec<Mid> = Vec::new();
-    for _ in 0..2 {
+    for visit in 0..2 {
         let mut maya = Client::join(&handle, "maya", wire).await;
         let mut publication = maya.publish().await;
         let connected =
             |maya: &mut Client, tom: &mut Client| maya.rtc.is_connected() && tom.rtc.is_connected();
         until("both connect", &mut maya, &mut tom, connected).await;
         publication.next = Instant::now();
+        publication.sent = visit * 1000;
         tom_hears_and_sees(&mut maya, &mut tom, &mut publication).await;
         let mut mids: Vec<Mid> = tom.received.iter().map(|frame| frame.mid).collect();
         mids.sort();

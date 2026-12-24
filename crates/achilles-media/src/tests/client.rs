@@ -192,7 +192,8 @@ pub(crate) struct Client {
 pub(crate) struct Publication {
     mic: Mid,
     cam: Mid,
-    sent: u64,
+    /// The number of the next sound and picture.
+    pub(crate) sent: u64,
     pub(crate) next: Instant,
 }
 
