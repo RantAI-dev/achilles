@@ -61,7 +61,7 @@ fn keys(reader: &mut Reader<'_>, node: &Xml) -> Option<Any> {
         _ => None,
     });
     if let Some(ms) = node.int("dur").or(speed) {
-        let held = ms.clamp(MIN_TRANSITION_MS.into(), MAX_TRANSITION_MS.into());
+        let held = ms.clamp(MIN_TRANSITION_MS, MAX_TRANSITION_MS);
         keys.push(("ms", num(held)));
     }
     Some(map(keys))
