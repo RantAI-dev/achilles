@@ -7,7 +7,7 @@ import type { ActiveRecordingResponse, WithActiveRecording } from '../../../api/
 import { createLiveKitAdapter } from '../../../api/media/livekitSession';
 import { meetingKeys } from '../../../api/queries/meetingKeys';
 import type { useMeetingSession } from '../state/useMeetingSession';
-import { createHarness, makeActiveRec, makeMeeting, MEETING_ID, wsRec } from './recordingConsentHarness';
+import { createHarness, makeActiveRec, makeMeeting, MEETING_ID, wsRec, type ConsentCall } from './recordingConsentHarness';
 
 export const realLivekitClient = { ...(await import('livekit-client')) };
 const { ConnectionState, RoomEvent } = realLivekitClient;
@@ -115,10 +115,13 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
   let gate: Promise<void> | null = null;
   let asked = 0;
   let state!: State;
+  const storeAsSent = (call: ConsentCall): unknown => ({ ...call, decidedAt: minute(0) });
+  let answerConsent = storeAsSent;
   const h = createHarness({
     meeting: server,
     adapter: createLiveKitAdapter(),
     onState: (s) => { state = s; },
+    onConsent: (call) => answerConsent(call),
     onJoin: () => ({
       serverUrl: 'wss://lk', roomName: 'room', token: 't', identity: 'user-1-id', expiresAt: minute(59),
       activeRecording: server.activeRecording ?? null, ...holdField(),
@@ -154,6 +157,13 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
     /** What the server answers from now on about holding the devices after a reconnect. */
     serverHolds(value: boolean) { hold = value; server = meetingWith(server.activeRecording ?? null); },
     serverFails(fails: boolean) { serverFails = fails; },
+    /** How the server answers a withdrawal from now on; without a function it stores it. */
+    withdrawalAnswer(answer?: (call: ConsentCall) => unknown) {
+      answerConsent = (call) => (call.decision === 'withdraw' && answer ? answer(call) : storeAsSent(call));
+    },
+    async withdraw() {
+      await act(async () => { state.consentControls.withdraw(); await flush(); });
+    },
     /** Holds back the answers the page asks for, until the returned function is called. */
     holdAnswers() {
       let release = () => {};
@@ -189,6 +199,25 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
         clock.advance(1000);
         await flush();
         await leaving;
+      });
+    },
+    async leaveRoom() {
+      await act(async () => {
+        const leaving = state.leave();
+        await flush();
+        // The media session waits a moment for its goodbye to go out.
+        clock.advance(1000);
+        await flush();
+        await leaving;
+      });
+    },
+    async removed() {
+      await act(async () => {
+        room().state = ConnectionState.Disconnected;
+        room().emit(RoomEvent.Disconnected, realLivekitClient.DisconnectReason.PARTICIPANT_REMOVED);
+        await flush();
+        clock.advance(1000);
+        await flush();
       });
     },
     async flag(up: boolean) {
@@ -230,6 +259,8 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
     },
     notice: () => (state.consentPrompt ? (state.consentPrompt.recordingId ?? 'unnamed') : 'none'),
     line: () => screen.queryByTestId('recording-check')?.textContent ?? '',
+    /** The same line as a screen reader gets it. */
+    announced: () => screen.queryByTestId('recording-check')?.closest('[aria-live="polite"]')?.textContent ?? '',
     rows: () => h.getConsentCalls().map((c) => `${c.path.split('/')[5]} ${c.connectionId} ${c.decision}`),
     connectionId: () => room().localParticipant.sid,
     stop() { unsubscribe(); h.stop(); },
