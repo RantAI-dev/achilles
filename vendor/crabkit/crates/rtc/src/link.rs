@@ -21,7 +21,7 @@ use bytes::Bytes;
 use crabkit_proto as pb;
 use crabkit_sfu::Codec;
 use crabkit_sfu::audio_level::AudioLevel;
-use rustc_hash::FxHashMap;
+use std::collections::HashMap as FxHashMap;
 use str0m::media::{MediaKind, Mid};
 use str0m::rtp::{Ssrc, VideoOrientation};
 
