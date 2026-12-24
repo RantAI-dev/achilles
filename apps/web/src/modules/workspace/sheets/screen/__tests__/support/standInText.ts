@@ -2,6 +2,7 @@
  * The text functions for tests. They know plain references only: `A1`, `$A$1`, `A1:B2` and
  * `Sheet!A1` or `'My sheet'!A1`. The product's are WebAssembly.
  */
+import type { FilterCell, FilterCondition } from '../../../model/filterTypes';
 import { mapTokens, type Coord, type Token, writeToken } from '../../../model/tokens';
 import type { SheetStructure, SheetText } from '../../types';
 
@@ -17,6 +18,22 @@ const live = (ids: string[], deleted: string[]) => {
   const gone = new Set(deleted);
   return ids.filter((id) => !gone.has(id));
 };
+
+const lower = (text: string) => text.toLowerCase();
+
+/** Enough of the codec's matching for the tests of the screen. */
+function matches({ hide, show, if: test }: FilterCondition, [text, number]: FilterCell): boolean {
+  if (hide?.includes(text) || (show && !show.includes(text))) return false;
+  if (!test) return true;
+  if (test.is === 'empty') return text === '';
+  if (test.is === 'notEmpty') return text !== '';
+  if (test.is === 'contains') return lower(text).includes(lower(test.value));
+  if (test.is === 'textIs') return lower(text) === lower(test.value);
+  if (test.is === 'gt') return number !== null && number > test.value;
+  if (test.is === 'between') return number !== null && number >= test.value && number <= test.to;
+  if (test.is === 'dateAfter') return number !== null && Math.floor(number) > test.value;
+  throw new Error(`the stand-in does not match ${test.is}`);
+}
 
 export class StandInText implements SheetText {
   structure: SheetStructure = { book: { order: [], styles: [], names: [] }, sheets: [] };
@@ -41,6 +58,8 @@ export class StandInText implements SheetText {
   setStructure = (structure: SheetStructure) => {
     this.structure = structure;
   };
+  filterCells = (condition: FilterCondition, cells: readonly FilterCell[]): boolean[] | null =>
+    this.status === 'ready' ? cells.map((cell) => matches(condition, cell)) : null;
 
   toStable(text: string, sheet: string): { ok: string } | { error: 'syntax' | 'tooLong' } {
     if (text.length > 8192) return { error: 'tooLong' };

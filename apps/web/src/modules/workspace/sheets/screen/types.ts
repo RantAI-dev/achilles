@@ -2,6 +2,7 @@ import type { Ref } from 'react';
 import type { DocSession } from '../../../../lib/docSync/types';
 import type { CalcPort } from '../calc/protocol';
 import type { CalcBook, CalcSheet } from '../calc/types';
+import type { FilterCell, FilterCondition } from '../model/filterTypes';
 import type { Area } from '../model/types';
 import type { Controller } from './controller';
 
@@ -71,6 +72,8 @@ export interface SheetText {
   /** `=A1+1` typed in a sheet to the stored form with ids. An error is a formula that cannot be read. */
   toStable(text: string, sheet: string): { ok: string } | { error: 'syntax' | 'tooLong' };
   toA1(stored: string, sheet: string): string;
+  /** Whether each cell passes; null while there is no instance to ask. */
+  filterCells(condition: FilterCondition, cells: readonly FilterCell[]): boolean[] | null;
   /**
    * Called with the new structure while the old one is still set: the typed text, finished or not, with its references moved.
    * One reference alone comes back as exactly one, `#REF!` included: held structure changes are applied that way.

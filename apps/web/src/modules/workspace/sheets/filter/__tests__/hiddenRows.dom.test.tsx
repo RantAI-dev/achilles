@@ -2,24 +2,24 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { act, fireEvent } from '@testing-library/react';
 import { selectCell } from '../../grid/selection';
+import type { FilterCondition } from '../../model/filterTypes';
+import type { Area, SheetModel } from '../../model/types';
 import { mount, useGridSize, type Mounted, type MountOptions, type Room } from '../../screen/__tests__/support/mount';
 import { other } from '../../screen/__tests__/support/others';
 import { slowCalc } from '../../screen/__tests__/support/sortScreen';
+import { StandInText } from '../../screen/__tests__/support/standInText';
 import { sortRows } from '../../screen/sorting';
-import { FakeFilter, FakeText, fakeFilters } from './support/fakeFilter';
-import { AREA, people, rowsShown } from './support/people';
+import { watchControllers } from './support/controllers';
+import { AREA, filtering, people, rowsShown } from './support/people';
 
 useGridSize(beforeAll, afterAll);
 
-let fake: FakeFilter;
-let restore: () => void;
-beforeEach(() => {
-  fake = new FakeFilter();
-  restore = fakeFilters(() => fake);
-});
-afterEach(() => restore());
+let watched: ReturnType<typeof watchControllers>;
+beforeEach(() => void (watched = watchControllers()));
+afterEach(() => watched.restore());
 
-const noBandung: [number, { hide: string[] }] = [2, { hide: ['Bandung'] }];
+const controller = () => watched.last();
+const noBandung: [number, FilterCondition] = [2, { hide: ['Bandung'] }];
 
 async function open(given: Room = people(), options?: MountOptions): Promise<Mounted> {
   const view = await mount(given, options);
@@ -27,65 +27,73 @@ async function open(given: Room = people(), options?: MountOptions): Promise<Mou
   return view;
 }
 
-const state = () => fake.controller.filters!.status(fake.controller.sheetId)!;
-const activeRow = () => fake.controller.selection().active.row;
+/** People whose sheet holds a filter when it opens. */
+const held = (conditions: [number, FilterCondition][], area: Area = AREA, open = false) =>
+  people(filtering(conditions, area, open));
+
+/** A second person, who writes the filter or cells. */
+async function others(view: Mounted) {
+  const write = await other(view);
+  return (change: (model: SheetModel, sheet: string) => void) => write((model) => change(model, model.raw.order[0]));
+}
+
+const state = () => controller().filters!.status(controller().sheetId)!;
+const activeRow = () => controller().selection().active.row;
 
 describe('the rows of a filter', () => {
   test('those that fail a condition are hidden when the sheet opens', async () => {
-    fake.holds(AREA, [noBandung]);
-    const view = await open();
+    const view = await open(held([noBandung]));
     expect(rowsShown(view)).toEqual([1, 2, 4, 5, 7, 8]);
     expect(state()).toMatchObject({ total: 5, shown: 3, waiting: false, stale: false });
   });
 
   test('pass the condition of every column', async () => {
-    fake.holds(AREA, [noBandung, [3, { if: { is: 'gt', value: 6 } }]]);
-    const view = await open();
+    const view = await open(held([noBandung, [3, { if: { is: 'gt', value: 6 } }]]));
     expect(rowsShown(view)).toEqual([1, 4, 5, 7, 8]);
   });
 
   test('never include the header row or a row outside the area', async () => {
-    fake.holds(AREA, [[2, { hide: ['City', 'Bandung'] }]]);
-    const view = await open(people((model, sheet) => void model.actions.setCells(sheet, [[8, 2, 'Bandung']])));
+    const view = await open(
+      people((model, sheet) => {
+        model.actions.setCells(sheet, [[8, 2, 'Bandung']]);
+        filtering([[2, { hide: ['City', 'Bandung'] }]])(model, sheet);
+      }),
+    );
     expect(rowsShown(view)).toEqual([1, 2, 4, 5, 7, 8]);
   });
 
   test('of an open filter are all rows below the header, counted up to the last used one', async () => {
-    fake.holds(AREA, [[2, { show: ['Jakarta'] }]], true);
-    const view = await open();
+    const view = await open(held([[2, { show: ['Jakarta'] }]], AREA, true));
     expect(rowsShown(view, 1000)).toEqual([1, 2, 4]);
     expect(state()).toMatchObject({ total: 5, shown: 2 });
   });
 
   test('follow a filter that another person writes, and all show once it is gone', async () => {
     const view = await open();
+    const write = await others(view);
     expect(rowsShown(view)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-    await fake.others(AREA, [noBandung]);
-    await view.settle(180);
+    await write(filtering([noBandung]));
     expect(rowsShown(view)).toEqual([1, 2, 4, 5, 7, 8]);
-    await fake.others(null);
-    await view.settle(180);
+    await write((model, sheet) => void model.actions.setFilter(sheet, null));
     expect(rowsShown(view)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   });
 
   test('are not hidden or shown by an edit alone, which puts the filter out of date', async () => {
-    fake.holds(AREA, [noBandung]);
-    const view = await open();
+    const view = await open(held([noBandung]));
     view.click(2, 2);
     view.type('Bandung');
     view.key('Enter');
     await view.settle(180);
     expect(rowsShown(view)).toEqual([1, 2, 4, 5, 7, 8]);
     expect(state().stale).toBe(true);
-    await act(async () => fake.controller.filters!.apply(fake.controller.sheetId));
+    await act(async () => controller().filters!.apply(controller().sheetId));
     await view.settle(180);
     expect(rowsShown(view)).toEqual([1, 4, 5, 7, 8]);
     expect(state().stale).toBe(false);
   });
 
   test('stay up to date through an edit of another column', async () => {
-    fake.holds(AREA, [noBandung]);
-    const view = await open();
+    const view = await open(held([noBandung]));
     view.click(2, 1);
     view.type('Ani');
     view.key('Enter');
@@ -94,46 +102,67 @@ describe('the rows of a filter', () => {
   });
 
   test('are out of date after a style in a column with a condition', async () => {
-    fake.holds(AREA, [noBandung]);
-    const view = await open();
-    const write = await other(view);
-    await write((model) => void model.actions.setStyle(model.raw.order[0], { top: 2, left: 1, bottom: 2, right: 1 }, { bold: true }));
+    const view = await open(held([noBandung]));
+    const write = await others(view);
+    await write((model, sheet) => void model.actions.setStyle(sheet, { top: 2, left: 1, bottom: 2, right: 1 }, { bold: true }));
     expect(state().stale).toBe(false);
-    await write((model) => void model.actions.setStyle(model.raw.order[0], { top: 2, left: 2, bottom: 2, right: 2 }, { numFmt: '@' }));
+    await write((model, sheet) => void model.actions.setStyle(sheet, { top: 2, left: 2, bottom: 2, right: 2 }, { numFmt: '@' }));
     expect(state().stale).toBe(true);
   });
 
   test('are not out of date after an empty row, but after the first value in it', async () => {
-    fake.holds(AREA, [noBandung]);
-    const view = await open();
-    const write = await other(view);
-    await write((model) => void model.actions.insertRows(model.raw.order[0], 4, 1));
+    const view = await open(held([noBandung]));
+    const write = await others(view);
+    await write((model, sheet) => void model.actions.insertRows(sheet, 4, 1));
     expect(state().stale).toBe(false);
     expect(rowsShown(view)).toEqual([1, 2, 4, 5, 6, 8]);
-    await write((model) => void model.actions.setCells(model.raw.order[0], [[4, 2, 'Medan']]));
+    await write((model, sheet) => void model.actions.setCells(sheet, [[4, 2, 'Medan']]));
     expect(state().stale).toBe(true);
   });
 
+  test.each([
+    ['inserts', (model: SheetModel, sheet: string) => void model.actions.insertRows(sheet, 4, 1), [1, 2, 4, 5, 6, 8]],
+    ['deletes', (model: SheetModel, sheet: string) => void model.actions.deleteRows(sheet, 4, 4), [1, 2, 4, 6, 7, 8]],
+  ])('stay as they are when another person %s a row of an open filter', async (_does, change, shown) => {
+    const view = await open(held([noBandung], AREA, true));
+    const write = await others(view);
+    view.click(2, 2);
+    view.type('Bandung');
+    view.key('Enter');
+    await view.settle(180);
+    await write(change);
+    // Worked out again, row 2 would be gone: it now fails the condition.
+    expect(rowsShown(view)).toEqual(shown);
+    expect(state().stale).toBe(true);
+  });
+
+  test.each([
+    ['the header row', (model: SheetModel, sheet: string) => void model.actions.deleteRows(sheet, 1, 1)],
+    ['the column with the condition', (model: SheetModel, sheet: string) => void model.actions.deleteCols(sheet, 2, 2)],
+  ])('all show after another person deletes %s', async (_what, change) => {
+    const view = await open(held([noBandung]));
+    const write = await others(view);
+    await write(change);
+    expect(rowsShown(view)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
   test('are out of date after another person sorts them', async () => {
-    fake.holds(AREA, [noBandung]);
-    const view = await open();
-    const write = await other(view);
-    await write((model) => void model.actions.sortRows(model.raw.order[0], { top: 2, left: 1, bottom: 6, right: 3 }, [4, 3, 2, 1, 0]));
+    const view = await open(held([noBandung]));
+    const write = await others(view);
+    await write((model, sheet) => void model.actions.sortRows(sheet, { top: 2, left: 1, bottom: 6, right: 3 }, [4, 3, 2, 1, 0]));
     expect(state().stale).toBe(true);
   });
 
   test('are out of date after the locale of the workbook changes', async () => {
-    fake.holds(AREA, [noBandung]);
-    const view = await open();
+    const view = await open(held([noBandung]));
     await act(async () => void (view.me.session.getSnapshot().doc as import('yjs').Doc).getMap('settings').set('locale', 'id-ID'));
     await view.settle(180);
     expect(state().stale).toBe(true);
   });
 
   test('are worked out again after an own sort', async () => {
-    fake.holds(AREA, [noBandung]);
-    const view = await open();
-    await act(async () => sortRows(fake.controller, { top: 2, left: 1, bottom: 6, right: 3 }, [{ col: 2, descending: false }]));
+    const view = await open(held([noBandung]));
+    await act(async () => sortRows(controller(), { top: 2, left: 1, bottom: 6, right: 3 }, [{ col: 2, descending: false }]));
     await view.settle(180);
     // Bandung sorts first, so the two hidden rows are now 2 and 3.
     expect(rowsShown(view)).toEqual([1, 4, 5, 6, 7, 8]);
@@ -141,8 +170,7 @@ describe('the rows of a filter', () => {
   });
 
   test('are worked out again after undo and redo', async () => {
-    fake.holds(AREA, [noBandung]);
-    const view = await open();
+    const view = await open(held([noBandung]));
     const write = (value: string) => {
       view.click(2, 2);
       view.type(value);
@@ -162,8 +190,10 @@ describe('the rows of a filter', () => {
 
   test('all show while the formulas of a filtered column are calculated', async () => {
     const calc = slowCalc();
-    fake.holds(AREA, [[3, { if: { is: 'gt', value: 6 } }]]);
-    const given = people((model, sheet) => void model.actions.setCells(sheet, [[2, 3, '=`r3,c3`']]));
+    const given = people((model, sheet) => {
+      model.actions.setCells(sheet, [[2, 3, '=`r3,c3`']]);
+      filtering([[3, { if: { is: 'gt', value: 6 } }]])(model, sheet);
+    });
     calc.wait();
     const view = await open({ ...given, calc });
     expect(rowsShown(view)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -176,9 +206,8 @@ describe('the rows of a filter', () => {
   });
 
   test('all show while there is nothing to match with', async () => {
-    const text = new FakeText('loading');
-    fake.holds(AREA, [noBandung]);
-    const view = await open(people(undefined, text));
+    const text = new StandInText('loading');
+    const view = await open(people(filtering([noBandung]), text));
     expect(rowsShown(view)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     await act(async () => text.setStatus('ready'));
     await view.settle(180);
@@ -187,28 +216,27 @@ describe('the rows of a filter', () => {
 
   test('take the active cell to the next shown row below in its column', async () => {
     const view = await open();
+    const write = await others(view);
     view.click(3, 2);
-    await fake.others(AREA, [noBandung]);
-    await view.settle(180);
-    expect(fake.controller.selection()).toEqual(selectCell([], { row: 4, col: 2 }));
+    await write(filtering([noBandung]));
+    expect(controller().selection()).toEqual(selectCell([], { row: 4, col: 2 }));
   });
 
   test('take the active cell up when no shown row is below', async () => {
     const view = await open();
     view.click(6, 2);
-    const write = await other(view);
-    await write((model) => void model.actions.hideRows(model.raw.order[0], 7, 1000));
-    await fake.others(AREA, [noBandung]);
-    await view.settle(180);
+    const write = await others(view);
+    await write((model, sheet) => void model.actions.hideRows(sheet, 7, 1000));
+    await write(filtering([noBandung]));
     expect(activeRow()).toBe(5);
   });
 
   test('leave the row of an open edit until it ends', async () => {
     const view = await open();
+    const write = await others(view);
     view.click(3, 1);
     view.type('Bud');
-    await fake.others(AREA, [noBandung]);
-    await view.settle(180);
+    await write(filtering([noBandung]));
     expect(rowsShown(view)).toEqual([1, 2, 3, 4, 5, 7, 8]);
     view.key('Enter');
     await view.settle(180);
@@ -219,8 +247,7 @@ describe('the rows of a filter', () => {
   });
 
   test('are passed over by Enter in the formula bar', async () => {
-    fake.holds(AREA, [noBandung]);
-    const view = await open();
+    const view = await open(held([noBandung]));
     view.click(2, 1);
     await act(() => void view.bar().focus());
     fireEvent.change(view.bar(), { target: { value: 'Ani' } });
@@ -239,15 +266,14 @@ describe('the rows of a filter', () => {
     fireEvent.scroll(scroller);
     await view.settle(180);
     // Rows above the window are hidden: the same row stays at its top.
-    await fake.others(area, [[1, { hide: ['x'] }]]);
-    await view.settle(180);
+    const write = await others(view);
+    await write(filtering([[1, { hide: ['x'] }]], area));
     // Row 1 stays in the list: it holds the active cell.
     expect(rowsShown(view, 1000).slice(0, 2)).toEqual([1, 41]);
   });
 
   test('are shown to a reader too', async () => {
-    fake.holds(AREA, [noBandung]);
-    const given = people();
+    const given = held([noBandung]);
     given.h.room.setRole('ada', 'viewer');
     const view = await open(given);
     expect(rowsShown(view)).toEqual([1, 2, 4, 5, 7, 8]);

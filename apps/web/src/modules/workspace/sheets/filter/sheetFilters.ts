@@ -4,6 +4,7 @@
  * hides nor shows a row: it puts the filter out of date.
  */
 import { selectCell } from '../grid/selection';
+import { same as sameValue } from '../model/entryList';
 import type { SheetFilter } from '../model/filterTypes';
 import type { RawChange, SheetView } from '../model/types';
 import type { Controller } from '../screen/controller';
@@ -21,9 +22,12 @@ export interface FilterStatus {
 }
 
 interface Sheet {
-  /** What the rows were worked out for; null to work them out again. */
-  key: string | null;
-  /** The ids of the columns with a condition. */
+  /** The stored filter the rows were worked out for, and the columns it then had a condition on. */
+  stored: unknown;
+  conditions: string;
+  /** To be worked out again at the next look. */
+  due: boolean;
+  /** The ids of those columns. */
   cols: ReadonlySet<string>;
   failing: ReadonlySet<string>;
   /** Null until the columns could be read. */
@@ -45,12 +49,12 @@ interface Sheet {
 
 const NONE: ReadonlySet<string> = new Set();
 
-/** The header row and the conditions, by ids: rows that others insert move them without changing them. */
-function keyOf(view: SheetView, filter: SheetFilter | null): string {
-  if (!filter || filter.cols.size === 0) return '';
-  const cols = [...filter.cols].map(([col, condition]) => [view.colAt(col), condition] as const);
-  return JSON.stringify([view.rowAt(filter.area.top), cols.sort(([a], [b]) => String(a).localeCompare(String(b)))]);
-}
+/**
+ * The ids of the columns that have a condition where the filter stands now. Rows that others insert
+ * or delete move the filter without changing it: what they leave stored alone says that.
+ */
+const conditionsOf = (view: SheetView, filter: SheetFilter | null): string[] =>
+  [...(filter?.cols.keys() ?? [])].map((col) => view.colAt(col)!).sort();
 
 const same = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((id) => b.has(id));
 
@@ -108,7 +112,7 @@ export class SheetFilters {
 
   /** Works the rows out again: of one sheet, or of all as they are next looked at. */
   apply(sheetId?: string): void {
-    for (const [id, held] of this.sheets) if (sheetId === undefined || id === sheetId) held.key = null;
+    for (const [id, held] of this.sheets) if (sheetId === undefined || id === sheetId) held.due = true;
     this.look();
   }
 
@@ -149,7 +153,7 @@ export class SheetFilters {
     const filter = view.filter();
     let held = this.sheets.get(view.id);
     if (!held && !filter) return;
-    if (!held || held.key !== keyOf(view, filter) || (held.waiting && woken)) {
+    if (!held || this.outdated(held, view, filter) || (held.waiting && woken)) {
       this.sheets.set(view.id, (held = this.work(view, filter, held)));
     } else if (filter && held.seen && !held.stale && (held.dirty || (held.unsure && woken))) {
       this.check(held, view, filter, held.seen);
@@ -157,10 +161,24 @@ export class SheetFilters {
     this.settle(held, view, filter);
   }
 
+  private stored(sheetId: string): unknown {
+    return this.workbook.model.raw.sheets.get(sheetId)?.filter;
+  }
+
+  /** Whether the filter itself changed since the rows were worked out, or they are asked for again. */
+  private outdated(held: Sheet, view: SheetView, filter: SheetFilter | null): boolean {
+    const conditions = conditionsOf(view, filter).join(' ');
+    // A filter without conditions hides nothing, whatever range it has.
+    return held.due || held.conditions !== conditions || (conditions !== '' && !sameValue(held.stored, this.stored(view.id)));
+  }
+
   private work(view: SheetView, filter: SheetFilter | null, before: Sheet | undefined): Sheet {
+    const cols = conditionsOf(view, filter);
     const held: Sheet = {
-      key: keyOf(view, filter),
-      cols: new Set([...(filter?.cols.keys() ?? [])].map((col) => view.colAt(col)!)),
+      stored: this.stored(view.id),
+      conditions: cols.join(' '),
+      due: false,
+      cols: new Set(cols),
       failing: NONE,
       seen: null,
       locale: this.workbook.model.raw.locale,
@@ -211,7 +229,7 @@ export class SheetFilters {
         moved = true;
       }
     }
-    const said = JSON.stringify([held.key, held.waiting, held.failed, held.stale, held.hidden.size]);
+    const said = JSON.stringify([held.conditions, held.waiting, held.failed, held.stale, held.hidden.size]);
     const news = said !== held.said;
     held.said = said;
     if (moved) this.leaveHidden(view);
