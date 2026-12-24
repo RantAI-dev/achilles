@@ -1,5 +1,6 @@
 // A composition is one step of the deck's own undo, however long the person thinks meanwhile.
 import '@testing-library/react';
+import type { Editor } from '@tiptap/core';
 import { afterEach, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
 import * as Y from 'yjs';
 import { createHistory } from '../../model/history';
@@ -23,7 +24,8 @@ function opened() {
   const bench = benchOf(deckOf([{ content: ['ab'] }, { content: ['cd'] }]));
   bench.undo.destroy();
   const history = createHistory(bench.doc, TEXT_ORIGIN);
-  const text = open({ ...bench, model: { ...bench.model, history } });
+  const shown = { ...bench, model: { ...bench.model, history } };
+  const text = open(shown);
   const { editor } = text;
   editor.view.focus();
   end(editor, 0);
@@ -57,7 +59,7 @@ function opened() {
     history.undo();
     history.undo();
   };
-  return { doc: bench.doc, history, line, slow, quick, send, back, typesAsBefore, ...text };
+  return { doc: bench.doc, shown, history, line, slow, quick, send, back, typesAsBefore, ...text };
 }
 
 describe('a slow composition', () => {
@@ -99,6 +101,24 @@ describe('a slow composition', () => {
     await slow(['ご', '語']);
     typesAsBefore();
     expect(back()).toEqual(['ab日本', 'ab']);
+  });
+
+  test('goes on when the browser starts it a second time', async () => {
+    const { editor, history, line, send, typesAsBefore } = opened();
+    const node = textNode(editor.view.dom, 'ab');
+    for (const value of ['に', '日本']) {
+      send('compositionstart');
+      node.replaceData(2, node.length - 2, value);
+      document.getSelection()!.collapse(node, node.length);
+      await wait(60);
+      pause();
+    }
+    send('compositionend', '日本');
+    await wait(60);
+    expect(line()).toBe('ab日本');
+    history.undo();
+    expect(line()).toBe('ab');
+    typesAsBefore();
   });
 
   test('that is cancelled leaves typing as it was', async () => {
@@ -286,6 +306,82 @@ describe('typing is as before when a composition is left open', () => {
     const { editor, history, send } = opened();
     editor.setEditable(false, false);
     send('compositionstart');
+    expect(history.manager.captureTimeout).toBe(500);
+  });
+});
+
+describe('two texts of one deck open at once', () => {
+  /** The second box holds "cd". */
+  const both = () => {
+    const first = opened();
+    const { editor, close } = open(first.shown, { page: 's', element: 'b' });
+    type(editor, 'cd');
+    pause();
+    const there = () => words(bodyIn(first.doc, 'b'))[0];
+    const write = async (to: Editor, value: string) => {
+      const line = to === editor ? there() : first.line();
+      const node = textNode(to.view.dom, line);
+      to.view.focus();
+      to.view.dom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      for (let end = 1; end <= value.length; end += 1) {
+        node.replaceData(line.length, node.length - line.length, value.slice(0, end));
+        document.getSelection()!.collapse(node, node.length);
+        await wait(20);
+        pause();
+      }
+    };
+    const finish = (to: Editor) => to.view.dom.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    return { ...first, other: editor, close, closeFirst: first.close, there, write, finish };
+  };
+
+  test('a composition in one right after one in the other keeps the step and then the time of typing', async () => {
+    const { editor, other, history, line, there, write, finish, typesAsBefore } = both();
+    const before = history.manager.undoStack.length;
+    await write(editor, '한');
+    finish(editor);
+    // Longer in all than the first waits for its last write.
+    await write(other, '日本語');
+    expect(history.manager.captureTimeout).toBe(Infinity);
+    finish(other);
+    await wait(60);
+    expect([line(), there(), history.manager.captureTimeout]).toEqual(['ab한', 'cd日本語', 500]);
+    // As quick typing in two places.
+    expect(history.manager.undoStack.length - before).toBe(1);
+    typesAsBefore();
+    history.undo();
+    expect([line(), there()]).toEqual(['ab', 'cd']);
+  });
+
+  test.each([
+    ['is closed', ({ closeFirst }) => closeFirst()],
+    ['turns read-only', ({ editor }) => editor.setEditable(false, false)],
+    ['ends late', ({ editor, finish }) => finish(editor)],
+  ] as [string, (made: ReturnType<typeof both>) => void][])('one that %s leaves the composition in the other alone', async (_name, leave) => {
+    const made = both();
+    const { editor, other, history, there, write, finish } = made;
+    await write(editor, '한');
+    await write(other, '日');
+    leave(made);
+    await wait(60);
+    expect(history.manager.captureTimeout).toBe(Infinity);
+    finish(other);
+    await wait(60);
+    expect([there(), history.manager.captureTimeout]).toEqual(['cd日', 500]);
+  });
+
+  test('a letter typed in one parts quick compositions in the other', async () => {
+    const { other, line, there, history, quick } = both();
+    await quick(0, [SYLLABLES[0]]);
+    type(other, 'x');
+    await quick(0, [SYLLABLES[1]]);
+    history.undo();
+    expect([line(), there()]).toEqual(['ab한', 'cdx']);
+  });
+
+  test('a key in one ends a composition that the other was never told the end of', async () => {
+    const { editor, other, history, write } = both();
+    await write(editor, '한');
+    other.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', keyCode: 65, bubbles: true }));
     expect(history.manager.captureTimeout).toBe(500);
   });
 });
