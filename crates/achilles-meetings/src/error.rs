@@ -10,6 +10,7 @@ use crate::media::MediaError;
 
 const MEDIA_UNAVAILABLE_RETRY_AFTER_SECS: u64 = 60;
 const RECORDING_BUSY_RETRY_AFTER_SECS: u64 = 60;
+const RECORDING_QUEUE_FULL_RETRY_AFTER_SECS: u64 = 300;
 const RECORDING_MEETING_NOT_LIVE_MESSAGE: &str =
     "This meeting is not running. Join it before you record.";
 
@@ -76,6 +77,9 @@ pub enum MeetingError {
     /// Another meeting on this server is currently being recorded.
     #[error("recording busy")]
     RecordingBusy,
+    /// Too much earlier recording work is still stored or waiting, so no new one may start.
+    #[error("recording queue full")]
+    RecordingQueueFull,
     /// The organization has reached its recording storage limit.
     #[error("recording storage limit reached")]
     RecordingStorageLimitReached,
@@ -145,6 +149,8 @@ impl From<MeetingError> for ApiError {
             MeetingError::RecordingAlreadyActive => Self::new(ErrorCode::RecordingAlreadyActive),
             MeetingError::RecordingBusy => Self::new(ErrorCode::RecordingBusy)
                 .with_retry_after(RECORDING_BUSY_RETRY_AFTER_SECS),
+            MeetingError::RecordingQueueFull => Self::new(ErrorCode::RecordingQueueFull)
+                .with_retry_after(RECORDING_QUEUE_FULL_RETRY_AFTER_SECS),
             MeetingError::RecordingStorageLimitReached => {
                 Self::new(ErrorCode::RecordingStorageLimitReached)
             }
@@ -373,6 +379,14 @@ mod tests {
         assert_eq!(busy.code(), ErrorCode::RecordingBusy);
         assert_eq!(busy.status(), 503);
         assert_eq!(busy.retry_after(), Some(60));
+    }
+
+    #[test]
+    fn a_full_recording_queue_answers_503_with_its_code_and_a_retry_after() {
+        let full = ApiError::from(MeetingError::RecordingQueueFull);
+        assert_eq!(full.code(), ErrorCode::RecordingQueueFull);
+        assert_eq!(full.status(), 503);
+        assert_eq!(full.retry_after(), Some(300));
     }
 
     #[test]
