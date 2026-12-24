@@ -12,6 +12,7 @@ import { TextEditor, type TextEditorProps } from '../text/TextEditor';
 import { InsertLayer } from './InsertLayer';
 import type { Drawn, Tool } from './insert';
 import { TableLayer } from './table/TableLayer';
+import { TableMenuArea } from './table/TableTools';
 import type { Tables } from './table/useTables';
 
 export type Zoom = 'fit' | 0.5 | 0.75 | 1 | 1.5 | 2;
@@ -69,19 +70,21 @@ export function SlideCanvas({ page, zoom, phone, editable, imageUrl, text, table
   return (
     <div ref={area} data-canvas="" className="min-h-0 flex-1 overflow-auto bg-muted">
       <div className="flex min-h-full w-max min-w-full items-center justify-center" style={{ padding: phone ? 0 : MARGIN / 2 }}>
-        <div data-page="" className="relative shrink-0 shadow-sm" style={{ width: w, height: h }} {...tables.handlers}>
-          <Stage page={shown} scale={scale} imageUrl={imageUrl} layer={layer} prompts={editable} links={editable ? undefined : 'live'} onPage={onPage} />
-          {editable ? (
-            // Ids are unique only within a page: no focus and no drag may pass to the next one.
-            <Overlay key={page.id} {...overlay} page={shown} scale={scale} editable editing={text && 'element' in text.place ? text.place.element : null} />
-          ) : (
-            <div className="pointer-events-none absolute inset-0">
-              <Peers peers={peers} own={page.elements.filter((element) => element.from === page.type)} css={(emu) => (emu / EMU_PER_PX) * scale} />
-            </div>
-          )}
-          {editable && <TableLayer tables={tables} page={shown} scale={scale} />}
-          {tool && <InsertLayer tool={tool} scale={scale} onDraw={onDraw} onLeave={onLeaveTool} />}
-        </div>
+        <TableMenuArea tables={tables} page={page.id}>
+          <div data-page="" className="relative shrink-0 shadow-sm" style={{ width: w, height: h }} {...tables.handlers}>
+            <Stage page={shown} scale={scale} imageUrl={imageUrl} layer={layer} prompts={editable} links={editable ? undefined : 'live'} onPage={onPage} />
+            {editable ? (
+              // Ids are unique only within a page: no focus and no drag may pass to the next one.
+              <Overlay key={page.id} {...overlay} page={shown} scale={scale} editable editing={text && 'element' in text.place ? text.place.element : null} />
+            ) : (
+              <div className="pointer-events-none absolute inset-0">
+                <Peers peers={peers} own={page.elements.filter((element) => element.from === page.type)} css={(emu) => (emu / EMU_PER_PX) * scale} />
+              </div>
+            )}
+            {editable && <TableLayer tables={tables} page={shown} scale={scale} />}
+            {tool && <InsertLayer tool={tool} scale={scale} onDraw={onDraw} onLeave={onLeaveTool} />}
+          </div>
+        </TableMenuArea>
       </div>
     </div>
   );

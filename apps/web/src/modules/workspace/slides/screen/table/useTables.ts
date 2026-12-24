@@ -5,6 +5,7 @@ import type { BodyPlace, DeckModel } from '../../model/deckModel';
 import type { TextEditorHandle, TextEditorProps } from '../../text/TextEditor';
 import { isRefused, REFUSALS } from '../messages';
 import { areaOf, following, shownAt } from './area';
+import { useTableCommands } from './commands';
 import { tableGestures } from './gestures';
 import { tableOn, useChoice } from './useChoice';
 
@@ -76,7 +77,9 @@ export function useTables(ground: TableGround) {
     if (page && table && rect && done(model.actions.emptyCells(page.id, table.id, areaOf(table, rect)))) announce('Cell text deleted');
   };
 
-  const tables = { ...choosing, choose, openCell, placeFor, tabbed, empty };
+  const commands = useTableCommands(ground, choosing, done);
+
+  const tables = { ...choosing, ...commands, textRules: model.textRules, choose, openCell, placeFor, tabbed, empty };
   return { ...tables, ...tableGestures(ground, tables) };
 }
 

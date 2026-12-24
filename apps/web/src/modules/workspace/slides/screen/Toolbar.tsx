@@ -7,6 +7,8 @@ import type { BodyPlace, DeckModel } from '../model/deckModel';
 import type { ImageUrl } from '../stage/pictures';
 import type { TextEditorHandle } from '../text/TextEditor';
 import { InsertMenus } from './InsertMenus';
+import { TableTools } from './table/TableTools';
+import type { Tables } from './table/useTables';
 import type { Tool } from './insert';
 import { Pick } from './Pick';
 import type { Zoom } from './SlideCanvas';
@@ -19,6 +21,9 @@ interface Props {
   tool: Tool | null;
   /** The open text and where it is. */
   text: { handle: TextEditorHandle; place: BodyPlace } | null;
+  tables: Tables;
+  /** The open slide. */
+  page: string | null;
   zoom: Zoom;
   onZoom: (zoom: Zoom) => void;
   onUndo: () => void;
@@ -68,6 +73,12 @@ export function Toolbar(props: Props) {
           <Divide />
           <InsertMenus model={model} imageUrl={props.imageUrl} tool={props.tool} onAddSlide={props.onAddSlide} onPick={props.onPick} />
           <Divide />
+          {props.tables.table && props.page && (
+            <>
+              <TableTools tables={props.tables} page={props.page} />
+              <Divide />
+            </>
+          )}
           {text && rules && (
             <>
               <TextTools handle={text.handle} rules={rules} />
