@@ -5,7 +5,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use serde_json::{Value, json};
 
+use super::values::{keys, list};
 use super::{Step, case_files, mismatch, state_after, steps};
+
+/// The recorder dumps the state after every 16th step.
+pub const DUMP_EVERY: usize = 16;
 
 /// Every field that differs, by its path, so a field one side does not have is named.
 pub fn differences(go: &Value, rust: &Value, at: &str, found: &mut Vec<String>) {
@@ -70,23 +74,24 @@ pub fn replay<T>(
     dump: &impl Fn(&T) -> Value,
 ) -> Result<(), String> {
     let id = &case["id"];
+    keys(case, &["id", "init", "steps", "state", "final"]);
     let mut object =
         guarded(|| new(&case["init"])).map_err(|e| format!("{id} init {}: {e}", case["init"]))?;
     let steps = steps(case);
-    let mut dumps = 0;
+    // a dump at a step the replay never reaches, or one that is not there, would go uncompared
+    let dumped: Vec<Option<u64>> = list(&case["state"]).iter().map(|e| e[0].as_u64()).collect();
+    let expected: Vec<Option<u64>> = (1..=steps.len() / DUMP_EVERY)
+        .map(|nth| u64::try_from(nth * DUMP_EVERY).ok())
+        .collect();
+    assert_eq!(dumped, expected, "the steps with a dump");
     for step in &steps {
         let go = Value::from(step.outputs.to_vec());
         let rust = guarded(|| Value::from(call(&mut object, step)))
             .map_err(|e| mismatch(case, step, "replay", &go, &json!(e)))?;
         compare(case, step, "output", &go, &rust)?;
         if let Some(go) = state_after(case, step.number) {
-            dumps += 1;
             compare(case, step, "state", go, &dump(&object))?;
         }
-    }
-    let recorded = case["state"].as_array().expect("state is an array").len();
-    if dumps != recorded {
-        return Err(format!("{id}: {dumps} of {recorded} state dumps compared"));
     }
     let last = steps.last().ok_or_else(|| format!("{id}: no steps"))?;
     compare(case, last, "final state", &case["final"], &dump(&object))
