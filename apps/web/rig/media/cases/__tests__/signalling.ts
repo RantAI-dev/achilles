@@ -1,0 +1,152 @@
+/** The part of the made-up server that speaks with people without a browser, and with the host that asks for lists. */
+import type { Source, StateEvent } from '../../types.ts';
+import { isPicture } from '../../signal/people.ts';
+import type { Address } from '../../wire/protocol.ts';
+
+export const SERVER = '10.0.0.1';
+/** How long an empty room stays in the list. */
+const DEPARTURE_S = 20;
+const PING_S = 5;
+const RIGHTS = { canSubscribe: true, canPublish: true, canPublishData: true };
+
+export interface Track {
+  sid: string;
+  muted?: boolean;
+}
+
+export interface Wired {
+  address: Address;
+  holds: boolean;
+  rights: typeof RIGHTS;
+  /** The offer that waits for an answer, and whether something changed since. */
+  open: number | null;
+  again: boolean;
+  wants: Set<string>;
+}
+
+export interface Member {
+  name: string;
+  sid: string;
+  room: string | null;
+  tracks: Map<Source, Track>;
+  wired?: Wired;
+}
+
+export interface Reply {
+  status: number;
+  body: unknown;
+}
+
+export interface WrongSignals {
+  /** Another answer to the host. */
+  service?(method: string, reply: Reply, body: Record<string, unknown>): Reply;
+  /** Offers again although the last offer has no answer. */
+  offersAgain?: boolean;
+  /** An answer that comes late is as good as none. */
+  ignoresAnswers?: boolean;
+}
+
+export function madeUpSignalling(call: {
+  wrong: WrongSignals;
+  inside(room: string | null): Member[];
+  state(who: string, name: string, detail?: StateEvent['detail']): void;
+  at(ms: number, what: () => void): void;
+}) {
+  const { wrong, inside, state, at } = call;
+  const rooms = new Map<string, string>();
+  let ids = 0;
+
+  const person = ({ name, sid, tracks, wired }: Member, now = 'ACTIVE') => ({
+    identity: name, sid, state: now, permission: wired?.rights ?? RIGHTS,
+    tracks: [...tracks].map(([source, track]) => ({
+      sid: track.sid, source: source.toUpperCase(), muted: track.muted ?? false,
+      ...(isPicture(source) ? { type: 'VIDEO', mimeType: 'video/VP8' } : { type: 'AUDIO', mimeType: 'audio/opus' }),
+    })),
+  });
+
+  function offer(member: Member, wired: Wired) {
+    wired.open = ++ids;
+    wired.again = false;
+    const there = inside(member.room).flatMap(({ tracks }) => [...tracks.values()]).filter(({ sid }) => wired.wants.has(sid));
+    state(member.name, 'signal.offer', { id: ids, midToTrackId: Object.fromEntries(there.map(({ sid }, i) => [String(i + 1), sid])) });
+    if (!wired.holds) answer(member, wired);
+  }
+  function answer(member: Member, wired: Wired) {
+    if (wired.open === null) return;
+    state(member.name, 'signal.answered', { id: wired.open });
+    if (wrong.ignoresAnswers) return;
+    wired.open = null;
+    if (wired.again) offer(member, wired);
+  }
+  const changed = (member: Member, wired: Wired) => {
+    if (wired.address !== 'older') return;
+    if (wired.open === null || wrong.offersAgain) offer(member, wired);
+    else wired.again = true;
+  };
+
+  /** Everybody without a browser is told, also the one it is about. */
+  function news(about: Member, now?: string, room = about.room) {
+    for (const { name, wired } of inside(room)) if (wired) state(name, 'signal.update', { participants: [person(about, now)] });
+  }
+
+  return {
+    news,
+    opens: (room: string) => void (rooms.has(room) || rooms.set(room, `RM_${++ids}`)),
+    empties: (room: string) => at(DEPARTURE_S * 1000, () => void (inside(room).length === 0 && rooms.delete(room))),
+    /** Somebody took a track away. New ones are given only to who has media. */
+    without({ sid }: Track, room: string | null) {
+      for (const member of inside(room)) if (member.wired?.wants.has(sid)) changed(member, member.wired);
+    },
+    joined(member: Member, wired: Wired, others: Member[]) {
+      const { name, room } = member;
+      const detail = {
+        room: { name: room, sid: rooms.get(room!), departureTimeout: DEPARTURE_S },
+        participant: person(member, 'JOINING'), otherParticipants: others.map((each) => person(each)),
+        pingInterval: PING_S, pingTimeout: 3 * PING_S, subscriberPrimary: wired.address === 'older', iceServers: [{ urls: ['stun:stun.example.com:3478'] }],
+      };
+      state(name, 'signal.join', detail);
+      state(name, 'signal.trickle', { candidateInit: JSON.stringify({ candidate: `candidate:1 1 udp 1 ${SERVER} 7882 typ host` }) });
+      const pong = () => {
+        if (member.room === null) return;
+        state(name, 'signal.pongResp');
+        at(PING_S * 1000, pong);
+      };
+      at(PING_S * 1000, pong);
+      for (const each of others) for (const { sid } of each.tracks.values()) wired.wants.add(sid);
+      if (wired.address === 'older') offer(member, wired);
+      return detail;
+    },
+    sentAway(name: string, reason: string) {
+      state(name, 'signal.leave', { reason, action: 'DISCONNECT' });
+      state(name, 'signal.closed', { code: 1000 });
+    },
+    answers(member: Member, on: boolean) {
+      member.wired!.holds = !on;
+      if (on) answer(member, member.wired!);
+    },
+    asksFor(member: Member, sids: string[]) {
+      for (const sid of sids) member.wired!.wants.add(sid);
+      changed(member, member.wired!);
+    },
+    knocked(who: string, about: string, address: Address, door: 'join' | 'check') {
+      const status = about === 'good' ? (door === 'join' ? 101 : 200) : 401;
+      state(who, 'signal.knocked', { address, at: door, about, status });
+      return { status };
+    },
+    /** What the host asks and what does not change who is inside. */
+    asked(method: string, body: Record<string, unknown>, grant: { roomList?: true }): Reply {
+      const members = inside(body.room as string);
+      const one = members.find(({ name }) => name === body.identity);
+      const reply = (): Reply => {
+        if (method === 'ListRooms') {
+          if (!grant.roomList) return { status: 401, body: { code: 'unauthenticated' } };
+          return { status: 200, body: { rooms: [...rooms].map(([name, sid]) => ({ name, sid, num_participants: inside(name).length })) } };
+        }
+        if (method === 'DeleteRoom') rooms.delete(body.room as string);
+        if (method === 'MutePublishedTrack') [...one!.tracks.values()].find(({ sid }) => sid === body.trackSid)!.muted = true;
+        return { status: 200, body: method === 'GetParticipant' ? person(one!) : { participants: members.map((each) => person(each)) } };
+      };
+      return wrong.service?.(method, reply(), body) ?? reply();
+    },
+  };
+}

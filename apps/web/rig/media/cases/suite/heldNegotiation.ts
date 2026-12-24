@@ -34,7 +34,7 @@ async function whileOfferWaits(stage: Stage) {
   await held;
 }
 
-const newest = ({ events }: Pick<Seen, 'events'>, after: number) => offeredTracks(events, 'dan', after).at(-1);
+const newest = ({ events }: Pick<Seen, 'events'>) => offeredTracks(events, 'dan').at(-1);
 
 export const heldNegotiation: Case = {
   name: 'held-negotiation',
@@ -73,12 +73,8 @@ export const heldNegotiation: Case = {
     await until(NEXT, 'ben', ARRIVE_MS, arrives(ALL));
 
     // Only on the older address the server makes offers. The answers have no media behind them.
-    let joined = 0;
-    await step('dan joins without a browser and does not answer the server', async () => {
-      joined = Date.now();
-      await wired.join('dan', { address: 'older', holdsAnswers: true });
-    });
-    await until('the server made him an offer', 'dan', 2000, (seen) => (newest(seen, joined) ? [] : ['it made none']));
+    await step('dan joins without a browser and does not answer the server', () => wired.join('dan', { address: 'older', holdsAnswers: true }).then(() => {}));
+    await until('the server made him an offer', 'dan', 2000, (seen) => (newest(seen) ? [] : ['it made none']));
     let track = '';
     const again = async () => {
       await tell('ana', 'unpublish', { source: 'microphone' });
@@ -87,7 +83,7 @@ export const heldNegotiation: Case = {
       await wired.subscribe('dan', [track]);
     };
     const offersIt = (seen: Seen) => {
-      const offer = newest(seen, joined);
+      const offer = newest(seen);
       return offer?.tracks.includes(track) ? [] : [`the last offer to dan has ${offer?.tracks.join(', ') || 'no track'}, and not ${track}`];
     };
     await step('ana sends her microphone anew, and dan still does not answer', async () => {
