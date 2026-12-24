@@ -23,7 +23,6 @@ export interface ValidityInput {
   senders: readonly { who: string; source: Source; fps: number }[];
   /** Share of throttled periods (`nr_throttled`) per browser container. */
   throttledShare: Readonly<Record<string, number>>;
-  notStarted?: readonly string[];
 }
 
 export interface Validity {
@@ -50,8 +49,8 @@ function shapingFaults(step: StepMark): string[] {
 }
 
 export function validity(input: ValidityInput): Validity {
-  const { events, steps, senders, throttledShare, notStarted = [] } = input;
-  const reasons = notStarted.map((name) => `${name}: did not start`);
+  const { events, steps, senders, throttledShare } = input;
+  const reasons: string[] = [];
   const start = Math.min(...steps.map((s) => s.start));
   const end = Math.max(...steps.map((s) => s.end));
   const inRun = (t: number): boolean => t >= start && t <= end;

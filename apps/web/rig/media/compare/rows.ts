@@ -1,4 +1,5 @@
 /** One row per part of the timeline, watched track and metric, out of the pairs that count. */
+import { median } from '../metrics/median.ts';
 import { isRateStep, judge, LIMITS, limitOf, type Metric, type Pair, type Verdict } from '../metrics/verdict.ts';
 import { DELAY_MAX_MS } from '../signal/melody.ts';
 import type { StepName } from '../types.ts';
@@ -33,16 +34,6 @@ export interface Row {
 
 /** These are measured in the clean part after the fault, and belong to the fault. */
 const AFTER_THE_FAULT: readonly Metric[] = ['backToTopMs', 'backToPictureMs', 'backToSoundMs', 'lipSyncBackMs'];
-
-function median(values: readonly (number | null | undefined)[]): number | null | undefined {
-  const sorted = values
-    .flatMap((v) => (v === undefined ? [] : [v ?? Number.POSITIVE_INFINITY]))
-    .sort((a, b) => a - b);
-  if (sorted.length === 0) return undefined;
-  const half = sorted.length >> 1;
-  const middle = sorted.length % 2 ? sorted[half]! : (sorted[half - 1]! + sorted[half]!) / 2;
-  return Number.isFinite(middle) ? middle : null;
-}
 
 /** Median distance from zero of both sides, when the candidate's is more than twice the reference's. */
 function farOff(values: readonly PairValue[]): Row['lookAtThis'] {
