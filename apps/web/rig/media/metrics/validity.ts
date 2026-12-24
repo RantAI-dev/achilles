@@ -2,7 +2,7 @@
  * Whether a run may be thrown away. Only things the server can not cause count: a join that fails or
  * a layer that never returns is a result.
  */
-import { EXPECTED_LOSS, lossShare } from '../stack/shape';
+import { BURST_BYTES, EXPECTED_LOSS, LINK_RATE, lossShare } from '../stack/shape';
 import { audioClock } from './clock';
 import { gapsWithin, longest } from './gaps';
 import type { RigEvent, Source, StepMark, StepName, TcCounters } from '../types';
@@ -18,6 +18,8 @@ const RANDOM: readonly StepName[] = ['loss10', 'jitter', 'bunched'];
 const LOSS_TOLERANCE = 0.03;
 /** Few packets stray further from the set share by chance: this many standard deviations are allowed. */
 const LOSS_DEVIATIONS = 4;
+/** More than this times the set rate, and one burst, means that the link was not slow. */
+const RATE_TOLERANCE = 1.1;
 
 export interface ValidityInput {
   events: readonly RigEvent[];
@@ -40,6 +42,13 @@ function shapingFaults(step: StepMark): string[] {
   for (const [direction, counters] of Object.entries(step.shaped) as [string, TcCounters][]) {
     const where = `${step.step} ${direction}`;
     if (counters.bypassedPackets > 0) reasons.push(`${where}: traffic went around the filter`);
+    if (step.step === 'cut' && counters.sentPackets > 0) reasons.push(`${where}: ${counters.sentPackets} packets came through`);
+    const rate = LINK_RATE[step.step];
+    const seconds = (step.end - step.start) / 1000;
+    if (rate !== undefined && counters.sentBytes > (rate / 8) * seconds * RATE_TOLERANCE + BURST_BYTES) {
+      const seen = (counters.sentBytes * 8) / seconds / 1000;
+      reasons.push(`${where}: ${seen.toFixed(0)} kbit/s came through instead of ${rate / 1000}`);
+    }
     const lost = lossShare(counters);
     // Nothing was sent, so nothing was shaped wrongly: a server that sends nothing has a bad result.
     if (lost === null || !RANDOM.includes(step.step)) continue;

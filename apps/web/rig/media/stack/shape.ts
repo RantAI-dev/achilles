@@ -1,9 +1,18 @@
 import type { StepName, TcCounters } from '../types.ts';
 
+/** What a slow link lets through, in bits per second. */
+export const LINK_RATE: Partial<Record<StepName, number>> = { rate400: 400_000, rate600: 600_000 };
+/** Packets that wait for a slow link. What does not fit is dropped. */
+const QUEUE_PACKETS = 60;
+/** A full packet with its Ethernet header, which is how the queue counts it. */
+const PACKET_BYTES = 1514;
+/** `netem` saves up no credit, so the most that can leave at once is a full queue. */
+export const BURST_BYTES = QUEUE_PACKETS * PACKET_BYTES;
+
 /** The network settings of the plan as `netem` arguments, the same in both directions. */
 const NETEM: Record<Exclude<StepName, 'clean'>, string> = {
-  rate400: 'rate 400kbit limit 60',
-  rate600: 'rate 600kbit limit 60',
+  rate400: `rate ${LINK_RATE.rate400! / 1000}kbit limit ${QUEUE_PACKETS}`,
+  rate600: `rate ${LINK_RATE.rate600! / 1000}kbit limit ${QUEUE_PACKETS}`,
   loss10: 'loss 10% limit 2000',
   jitter: 'delay 80ms 30ms distribution normal loss 3% limit 2000',
   // Packets wait for the next slot and leave together, in order. For a stream of packets the wait in

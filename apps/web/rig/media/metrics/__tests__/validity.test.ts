@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { RigEvent, StepMark, TcCounters } from '../../types';
+import { BURST_BYTES } from '../../stack/shape';
 import { validity, type ValidityInput } from '../validity';
 import { step, T0 } from './run';
 
@@ -108,6 +109,24 @@ describe('validity', () => {
     expect(lost(77, 23)).toEqual(['loss10 up: lost 23.0% instead of 10%']);
     // Of 10,000 it is 1.2 points, so the 3 points hold.
     expect(lost(8690, 1310)).toHaveLength(1);
+  });
+
+  test('is void when a slow link let through more than its rate and one burst', () => {
+    const through = (name: StepMark['step'], bytes: number) => {
+      const fast = { ...counters(5000, 0), sentBytes: bytes };
+      return reasons({ steps: [step(0, 5000), shaped(name, counters(500, 200), fast)] });
+    };
+    // 5 s at 400 kbit/s are 250,000 bytes.
+    expect(through('rate400', 275_000 + BURST_BYTES)).toEqual([]);
+    expect(through('rate400', 275_001 + BURST_BYTES)).toEqual(['rate400 down: 585 kbit/s came through instead of 400']);
+    expect(through('rate600', 275_001 + BURST_BYTES)).toEqual([]);
+    expect(through('rate600', 412_501 + BURST_BYTES)).toHaveLength(1);
+  });
+
+  test('is void when anything came through a cut', () => {
+    const cut = (up: number) => reasons({ steps: [step(0, 5000), shaped('cut', counters(up, 900), counters(0, 900))] });
+    expect(cut(0)).toEqual([]);
+    expect(cut(1)).toEqual(['cut up: 1 packets came through']);
   });
 
   test('never blames the run for a bad server', () => {
