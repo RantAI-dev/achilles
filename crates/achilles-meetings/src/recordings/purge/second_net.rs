@@ -6,7 +6,7 @@
 //! complete.
 
 use std::collections::{BTreeSet, HashSet};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -38,6 +38,13 @@ pub struct SecondNetReport {
     pub failed_calls: usize,
     /// The run reached its overall time limit with work left.
     pub out_of_time: bool,
+}
+
+impl SecondNetReport {
+    /// Whether the run got through all listings and recordings.
+    pub(super) const fn listed_everything(&self) -> bool {
+        self.failed_calls == 0 && !self.out_of_time
+    }
 }
 
 /// Runs the second net once, under the purge lock.
@@ -80,6 +87,7 @@ type ParseKey = fn(&str) -> Option<(Uuid, Uuid)>;
 struct Run<'a> {
     store: &'a dyn RecordingPurgeStore,
     timings: PurgeTimings,
+    started: Instant,
     /// Everything of an unknown recording must be from before this time, in milliseconds since
     /// 1970.
     cutoff_ms: i64,
@@ -100,11 +108,20 @@ impl<'a> Run<'a> {
         Self {
             store,
             timings,
+            started: Instant::now(),
             cutoff_ms: now_ms.saturating_sub(min_age_ms),
             found: BTreeSet::new(),
             recent: HashSet::new(),
             report: SecondNetReport::default(),
         }
+    }
+
+    /// Whether the run is over its time limit. Asked only while there is work left.
+    fn is_out_of_time(&mut self) -> bool {
+        if self.started.elapsed() > self.timings.second_net_limit {
+            self.report.out_of_time = true;
+        }
+        self.report.out_of_time
     }
 
     fn note(&mut self, ids: Option<(Uuid, Uuid)>, time_ms: Option<i64>) {
@@ -120,6 +137,9 @@ impl<'a> Run<'a> {
     async fn objects(&mut self, root: &str, parse: ParseKey) {
         let mut pager = ObjectPager::new(self.store, root, self.timings.store_timeout);
         while !pager.is_done() {
+            if self.is_out_of_time() {
+                return;
+            }
             let Ok(page) = pager.next_page().await else {
                 self.report.failed_calls += 1;
                 return;
@@ -133,6 +153,9 @@ impl<'a> Run<'a> {
     async fn uploads(&mut self, root: &str, parse: ParseKey) {
         let mut pager = UploadPager::new(self.store, root, self.timings.store_timeout);
         while !pager.is_done() {
+            if self.is_out_of_time() {
+                return;
+            }
             let Ok(page) = pager.next_page().await else {
                 self.report.failed_calls += 1;
                 return;
@@ -143,14 +166,17 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Writes the missing rows. A recording the database knows needs no complete listing.
+    /// Writes the missing rows. A run that is out of time still goes through what it found,
+    /// because a recording the database knows needs no complete listing. It calls the store no
+    /// more.
     async fn arm(&mut self, pool: &PgPool) -> Result<(), MeetingError> {
         let found = std::mem::take(&mut self.found);
         self.report.found = found.len();
         for (org_id, recording_id) in found {
+            self.is_out_of_time();
             // Without every listing, a young object of this recording may have been missed.
             let may_arm_unknown =
-                self.report.failed_calls == 0 && !self.recent.contains(&recording_id);
+                self.report.listed_everything() && !self.recent.contains(&recording_id);
             match arm_if_unwatched(pool, org_id, recording_id, may_arm_unknown).await? {
                 Armed::Written => self.report.armed += 1,
                 Armed::HeldBack => self.report.held_back += 1,
