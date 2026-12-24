@@ -8,8 +8,10 @@
 
 mod read_support;
 
+use achilles_office::OfficeError;
 use achilles_slide_codec::deck::{Paragraph, RunContent, Transition};
 use achilles_slide_codec::paint::Link;
+use achilles_slide_files::read_pptx;
 use read_support::*;
 
 const NOTES: &str = "ppt/notesSlides/notesSlide1.xml";
@@ -155,5 +157,58 @@ fn what_a_transition_cannot_hold_is_counted() {
     assert_eq!(
         dropped,
         [("media".to_owned(), 1), ("transitions".to_owned(), 4)]
+    );
+}
+
+#[test]
+fn notes_over_a_limit_are_refused() {
+    let of = |paragraphs: usize| {
+        let body = shape(
+            r#"<p:ph type="body" idx="1"/>"#,
+            "",
+            &words(&"<a:p/>".repeat(paragraphs)),
+        );
+        let mut pptx = Pptx::default();
+        pptx.add(NOTES, notes_page(&body));
+        pptx.slide_with("", "", "", &[Rel::Part("notesSlide", NOTES)]);
+        pptx.build()
+    };
+    assert_eq!(slide(&read(&of(1_000)).1, 0).notes.len(), 1_000);
+    assert!(matches!(
+        read_pptx(&of(1_001)),
+        Err(OfficeError::PayloadTooLarge)
+    ));
+}
+
+#[test]
+fn a_length_of_any_number_is_held_or_left() {
+    let lengths = ["99999999999999999999", "-3", "1", "", "soon"].map(|length| {
+        format!(
+            r#"<p:transition spd="fast" dur="{length}" advTm="{length}"><p:fade/></p:transition>"#
+        )
+    });
+    let (read, _) = transitions(&lengths);
+
+    let read: Vec<_> = read.iter().map(|t| t.ms).collect();
+    assert_eq!(read, [500, 100, 100, 500, 500]);
+}
+
+#[test]
+fn notes_count_what_a_box_counts() {
+    let words = format!(
+        r#"<p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr><a:defRPr sz="900"/></a:lvl1pPr></a:lstStyle><a:p><a:pPr><a:buBlip><a:blip r:embed="rId9"/></a:buBlip></a:pPr>{}</a:p></p:txBody>"#,
+        run(r#"cap="all""#, "loud")
+    );
+    let body = shape(r#"<p:ph type="body" idx="1"/>"#, "", &words);
+    let mut pptx = Pptx::default();
+    pptx.add(NOTES, notes_page(&body));
+    pptx.slide_with("", "", "", &[Rel::Part("notesSlide", NOTES)]);
+    let (read, deck) = read(&pptx.build());
+
+    assert_eq!(lines(&slide(&deck, 0).notes), ["loud"]);
+    // A deck gives notes no list styles of their own.
+    assert_eq!(
+        dropped(&read),
+        [("images", 1), ("other", 1), ("textEffects", 1)]
     );
 }

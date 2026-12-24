@@ -140,12 +140,13 @@ fn masters_and_layouts_over_a_limit_are_refused() {
 /// Slides whose one body is `runs` letters, each a run of its own with the properties given for
 /// its place.
 fn runs(slides: usize, runs: usize, properties: fn(usize) -> &'static str) -> Vec<u8> {
-    let text: String = (0..runs).map(|n| run(properties(n), "x")).collect();
-    let body = shape(
-        "",
-        &xfrm([0, 0, 1, 1]),
-        &words(&format!("<a:p>{text}</a:p>")),
-    );
+    let letters: Vec<String> = (0..runs).map(|n| run(properties(n), "x")).collect();
+    // Short paragraphs: the document is built far faster than from one long one.
+    let paragraphs = letters.chunks(100);
+    let text: String = paragraphs
+        .map(|runs| format!("<a:p>{}</a:p>", runs.concat()))
+        .collect();
+    let body = shape("", &xfrm([0, 0, 1, 1]), &words(&text));
     let mut pptx = Pptx::default();
     for _ in 0..slides {
         pptx.slide(&body);
@@ -155,15 +156,21 @@ fn runs(slides: usize, runs: usize, properties: fn(usize) -> &'static str) -> Ve
 
 #[test]
 fn a_document_with_too_many_blocks_is_refused() {
-    // Bold and not bold in turn: every run costs blocks.
-    let turns = |n| if n % 2 == 0 { r#"b="1""# } else { r#"b="0""# };
-    assert!(read_pptx(&runs(1, 20_000, turns)).is_ok());
+    // Every mark changes from run to run, so each run costs as many blocks as a run can.
+    let turns = |n| {
+        if n % 2 == 0 {
+            r#"b="1" i="1" u="sng" strike="sngStrike" sz="900""#
+        } else {
+            r#"b="0" i="0" u="none" strike="noStrike" sz="1000""#
+        }
+    };
+    assert!(read_pptx(&runs(1, 8_000, turns)).is_ok());
     // Under the count of what was read, over the count of the built document.
-    assert!(too_large(&runs(4, 30_000, turns)));
+    assert!(too_large(&runs(4, 12_000, turns)));
     // Over before anything is built.
-    assert!(too_large(&runs(6, 30_000, turns)));
+    assert!(too_large(&runs(4, 13_000, turns)));
     // Runs that look the same are one piece of text, however a program splits them.
-    assert!(read_pptx(&runs(4, 30_000, |_| r#"b="1" i="1" sz="900""#)).is_ok());
+    assert!(read_pptx(&runs(4, 13_000, |_| r#"b="1" i="1" sz="900""#)).is_ok());
 }
 
 #[test]
@@ -260,19 +267,22 @@ fn an_external_target_is_never_opened() {
 
 #[test]
 fn an_address_inside_the_application_is_not_taken() {
-    let ids = ["rId2", "rId3", "rId4", "rId5", "rId6"];
+    let ids = ["rId2", "rId3", "rId4", "rId5", "rId6", "rId7"];
     let runs: String = ids
         .iter()
         .map(|id| {
             format!(r#"<a:r><a:rPr><a:hlinkClick r:id="{id}"/></a:rPr><a:t>{id}</a:t></a:r>"#)
         })
         .collect();
+    // Longer than an address of a deck may be as it is written, though short once trimmed.
+    let padded = format!("https://example.com/{}", " ".repeat(2_048));
     let targets = [
         "/admin",
         "#top",
         " /admin",
         "\t/admin",
         "https://example.com/",
+        &padded,
     ];
     let rels: Vec<Rel> = targets
         .iter()
@@ -292,7 +302,40 @@ fn an_address_inside_the_application_is_not_taken() {
         .filter_map(|run| run.link.clone())
         .collect();
     assert_eq!(links, [Link::Href("https://example.com/".to_owned())]);
-    assert_eq!(dropped(&read), [("actions", 4)]);
+    assert_eq!(dropped(&read), [("actions", 5)]);
+}
+
+/// A table, a transition and the shapes of a notes page, with a number or a name in most places.
+fn rich() -> [String; 3] {
+    let cell = r#"<a:tc gridSpan="2" rowSpan="2"><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz="900"/><a:t>x</a:t></a:r></a:p></a:txBody><a:tcPr marL="1" anchor="ctr"><a:lnL w="1"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:lnL></a:tcPr></a:tc>"#;
+    let under =
+        r#"<a:tc hMerge="1" vMerge="0"><a:txBody><a:bodyPr/><a:p/></a:txBody><a:tcPr/></a:tc>"#;
+    let row = format!(r#"<a:tr h="100">{cell}{under}</a:tr>"#);
+    let table = format!(
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="t"/><p:nvPr/></p:nvGraphicFramePr><p:xfrm rot="0"><a:off x="1" y="2"/><a:ext cx="3" cy="4"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1"/><a:tblGrid><a:gridCol w="10"/><a:gridCol w="10"/></a:tblGrid>{row}{row}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#
+    );
+    let transition = r#"<p:transition spd="slow" advTm="10"><p:wipe dir="l"/></p:transition>"#;
+    let notes = shape(
+        r#"<p:ph type="body" idx="1"/>"#,
+        "",
+        &words(r#"<a:p><a:pPr lvl="1"/><a:r><a:rPr b="1"/><a:t>y</a:t></a:r></a:p>"#),
+    );
+    [table, transition.to_owned(), notes]
+}
+
+const NOTES: &str = "ppt/notesSlides/notesSlide1.xml";
+
+/// A slide of these shapes, with this after its shapes and these on its notes page.
+fn with_notes(pptx: &mut Pptx, shapes: &str, after: &str, notes: &str, rels: &[Rel<'_>]) {
+    pptx.add(NOTES, part("notes", "", &tree(notes)));
+    let mut all = vec![Rel::Part("notesSlide", NOTES)];
+    for rel in rels {
+        all.push(match rel {
+            Rel::Part(of, to) => Rel::Part(of, to),
+            Rel::External(of, to) => Rel::External(of, to),
+        });
+    }
+    pptx.slide_with("", shapes, after, &all);
 }
 
 fn sample() -> Vec<u8> {
@@ -313,15 +356,13 @@ fn sample() -> Vec<u8> {
         &words("<a:p/>"),
     );
     pptx.add("ppt/media/image1.png", png(4, 4));
+    let [table, transition, notes] = rich();
     let shapes = shape("", &format!("{geometry}{styled}"), &text)
         + &shape(r#"<p:ph idx="1"/>"#, "", &text)
-        + &picture("rId2");
-    pptx.slide_with(
-        "",
-        &shapes,
-        "",
-        &[Rel::Part("image", "ppt/media/image1.png")],
-    );
+        + &picture("rId3")
+        + &table;
+    let image = [Rel::Part("image", "ppt/media/image1.png")];
+    with_notes(&mut pptx, &shapes, &transition, &notes, &image);
     pptx.slide(&text_box(&["second"]));
     pptx.build()
 }
@@ -386,8 +427,12 @@ fn reading_never_panics_on_changed_files() {
             r#"<a:p><a:pPr lvl="1" marL="5" indent="-5"><a:spcBef><a:spcPts val="1"/></a:spcBef></a:pPr><a:r><a:rPr sz="1800" b="1"><a:hlinkClick r:id="rId1"/></a:rPr><a:t>x</a:t></a:r></a:p>"#,
         ),
     );
-    for _ in 0..400 {
-        let mut changed = slide.clone();
+    let [table, transition, notes] = rich();
+    let whole = [slide + &table, transition, notes];
+    for _ in 0..600 {
+        let mut all = whole.clone();
+        // The shapes most often: they hold the most.
+        let changed = &mut all[[0, 0, 1, 2][random.below(4)]];
         for _ in 0..1 + random.below(3) {
             let quotes: Vec<usize> = changed.match_indices('"').map(|(at, _)| at).collect();
             let pick = random.below(quotes.len() / 2) * 2;
@@ -396,7 +441,7 @@ fn reading_never_panics_on_changed_files() {
             };
             changed.replace_range(from + 1..to, values[random.below(values.len())]);
         }
-        if random.below(4) == 0 {
+        if random.below(4) == 0 && changed.contains("<a:") {
             // One element less, or one twice.
             let tags: Vec<usize> = changed.match_indices("<a:").map(|(at, _)| at).collect();
             let at = tags[random.below(tags.len())];
@@ -409,7 +454,10 @@ fn reading_never_panics_on_changed_files() {
                 }
             }
         }
-        if let Ok(read) = read_pptx(&one_slide(&changed)) {
+        let mut pptx = Pptx::default();
+        let [shapes, after, notes] = &all;
+        with_notes(&mut pptx, shapes, after, notes, &[]);
+        if let Ok(read) = read_pptx(&pptx.build()) {
             // Whatever is stored breaks no rule.
             deck(&read.update);
         }

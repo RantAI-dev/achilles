@@ -230,3 +230,79 @@ fn a_table_over_a_limit_is_refused() {
     }
     assert!(too_large(&pptx.build()));
 }
+
+fn merges(source: &[u8]) -> Vec<(usize, usize, usize, usize)> {
+    let table = first_table(source);
+    let merges = table.merges.iter();
+    merges.map(|m| (m.row, m.col, m.rows, m.cols)).collect()
+}
+
+#[test]
+fn rows_that_do_not_fill_the_grid_are_read() {
+    let three = cell("", "b", "") + &cell("", "c", "") + &cell("", "d", "");
+    let rows = [cell("", "a", ""), String::new(), three];
+    let source = one_slide(&table("", &[1, 1, 1], &rows));
+    let (read, _) = read(&source);
+
+    assert!(read.dropped.is_empty(), "{:?}", read.dropped);
+    let table = first_table(&source);
+    assert_eq!((table.rows.len(), table.cells.len()), (3, 4));
+    assert_eq!(words_of(&table, 2, 2), "d");
+}
+
+#[test]
+fn a_span_of_any_number_stays_inside_the_grid() {
+    let spanned = |span: &str| {
+        let corner = format!(r#"gridSpan="{span}" rowSpan="{span}""#);
+        let rows = [
+            cell(&corner, "a", "") + &cell("", "b", ""),
+            cell("", "c", "") + &cell("", "d", ""),
+        ];
+        merges(&one_slide(&table("", &[1, 1], &rows)))
+    };
+    for huge in ["9", "4294967296", "9223372036854775807"] {
+        assert_eq!(spanned(huge), [(0, 0, 2, 2)], "{huge}");
+    }
+    for none in ["99999999999999999999", "-1", "0", "two", ""] {
+        assert_eq!(spanned(none), [], "{none}");
+    }
+}
+
+#[test]
+fn a_merge_over_an_earlier_one_is_left_out_and_counted() {
+    // The second merge of each pair takes a cell of the first.
+    let rows = [
+        cell("", "a", "") + &cell(r#"rowSpan="2""#, "b", ""),
+        cell(r#"gridSpan="2""#, "c", "") + &cell(r#"vMerge="1""#, "", ""),
+    ];
+    let source = one_slide(&table("", &[1, 1], &rows));
+    let (read, _) = read(&source);
+
+    assert_eq!(dropped(&read), [("other", 1)]);
+    assert_eq!(merges(&source), [(0, 1, 2, 1)]);
+    assert_eq!(words_of(&first_table(&source), 1, 0), "c");
+}
+
+#[test]
+fn the_text_of_a_cell_is_never_cut() {
+    let of = |units: usize| one_slide(&table("", &[1], &[cell("", &"x".repeat(units), "")]));
+    assert_eq!(words_of(&first_table(&of(32_767)), 0, 0).len(), 32_767);
+    assert!(matches!(
+        read_pptx(&of(32_768)),
+        Err(OfficeError::PayloadTooLarge)
+    ));
+}
+
+#[test]
+fn a_cell_counts_what_a_box_counts() {
+    let text = format!(
+        r#"<a:p><a:pPr><a:buBlip><a:blip r:embed="rId9"/></a:buBlip></a:pPr>{}</a:p>"#,
+        run(r#"cap="all""#, "loud")
+    );
+    let rows = [format!(
+        "<a:tc><a:txBody><a:bodyPr/>{text}</a:txBody><a:tcPr/></a:tc>"
+    )];
+    let (read, _) = read(&one_slide(&table("", &[100], &rows)));
+
+    assert_eq!(dropped(&read), [("images", 1), ("textEffects", 1)]);
+}

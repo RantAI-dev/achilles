@@ -4,6 +4,7 @@
 mod read_support;
 
 use achilles_crdt::{ChangeRecorder, CrdtAssetHandler, WireUpdate};
+use achilles_slide_codec::deck::Content;
 use achilles_slide_codec::limits::{MAX_BLOCKS, MAX_DOCUMENT_BYTES};
 use achilles_slides::{SlidesHandler, is_poisoned};
 use read_support::*;
@@ -43,14 +44,37 @@ fn the_live_handler_takes_the_document() {
     pptx.master = shape("", &xfrm([0, 0, 10, 10]), "");
     pptx.add("ppt/media/image1.png", png(8, 8));
     let fill = r#"<a:blipFill><a:blip r:embed="rId2"/><a:tile/></a:blipFill>"#;
+    // A table of two by two with a merge over its first row.
+    let cell = |attributes: &str| {
+        let body = "<a:txBody><a:bodyPr/><a:p><a:r><a:t>x</a:t></a:r></a:p></a:txBody>";
+        format!("<a:tc {attributes}>{body}<a:tcPr/></a:tc>")
+    };
+    let top = cell(r#"gridSpan="2""#) + &cell(r#"hMerge="1""#);
+    let rows = format!(
+        r#"<a:tr h="100">{top}</a:tr><a:tr h="100">{}{}</a:tr>"#,
+        cell(""),
+        cell("")
+    );
+    let grid = r#"<a:tblGrid><a:gridCol w="100"/><a:gridCol w="100"/></a:tblGrid>"#;
+    let table = format!(
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="t"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="200" cy="200"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>{grid}{rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#
+    );
+    let notes = "ppt/notesSlides/notesSlide1.xml";
+    let said = words(&format!("<a:p>{}</a:p>", run(r#"b="1""#, "Say this")));
+    let said = shape(r#"<p:ph type="body" idx="1"/>"#, "", &said);
+    pptx.add(notes, part("notes", "", &tree(&said)));
     let shapes = picture("rId2")
         + &shape("", &format!("{}{fill}", xfrm([0, 0, 1, 1])), "")
+        + &table
         + &text_box(&["one", "two"]);
     pptx.slide_with(
         "",
         &shapes,
-        "",
-        &[Rel::Part("image", "ppt/media/image1.png")],
+        "<p:transition><p:wipe/></p:transition>",
+        &[
+            Rel::Part("image", "ppt/media/image1.png"),
+            Rel::Part("notesSlide", notes),
+        ],
     );
     let read = achilles_slide_files::read_pptx(&pptx.build()).unwrap();
 
@@ -75,6 +99,14 @@ fn the_live_handler_takes_the_document() {
     assert!(WireUpdate::decode(&stored).unwrap().iter_blocks().count() <= MAX_BLOCKS);
     let projected = deck(&stored);
     assert_eq!(projected.images.len(), read.pictures.len());
+    let slide = projected.slides.first().unwrap();
+    assert_eq!(slide.transition.kind, "wipe");
+    assert_eq!(slide.notes.first().map(|note| note.runs.len()), Some(1));
+    let merged = slide.page.elements.iter().find_map(|e| match &e.content {
+        Content::Table(table) => Some(table.merges.len()),
+        _ => None,
+    });
+    assert_eq!(merged, Some(1));
 
     let doc = document(&stored);
     let handler = SlidesHandler::new();
@@ -84,7 +116,6 @@ fn the_live_handler_takes_the_document() {
     let editor = client(44, &stored);
     let since = editor.transact().state_vector();
     let pages = editor.get_or_insert_map("pages");
-    let slide = projected.slides.first().unwrap();
     let element = slide.page.elements.last().unwrap();
     let mut txn = editor.transact_mut();
     let page = map_at(&txn, &pages, &slide.page.id);
