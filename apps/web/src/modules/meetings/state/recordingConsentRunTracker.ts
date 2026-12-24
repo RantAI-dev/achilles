@@ -31,10 +31,12 @@ export interface LivekitRunTracker {
   // Only a server answer newer than it can say that nothing is being recorded.
   roseSeq: number | null;
   roseAtMs: number | null;
+  /** Stamp of the last time the room stopped recording. */
+  fellSeq: number | null;
 }
 
 export function createLivekitRunTracker(): LivekitRunTracker {
-  return { runId: 0, prevRecording: false, prevReconnectEpoch: 0, prevReconnecting: false, boundByRun: new Map(), roseSeq: null, roseAtMs: null };
+  return { runId: 0, prevRecording: false, prevReconnectEpoch: 0, prevReconnecting: false, boundByRun: new Map(), roseSeq: null, roseAtMs: null, fellSeq: null };
 }
 
 export function advanceLivekitRun(
@@ -53,6 +55,7 @@ export function advanceLivekitRun(
   // The rise is stamped on the shared clock, so a server terminal state received after it can end the run.
   // A fall clears the stamp: with LiveKit not recording there is no current rise to compare against.
   if (!isRec) {
+    if (tracker.prevRecording) tracker.fellSeq = nextRecordingClockSeq();
     tracker.roseAtMs = null;
     tracker.roseSeq = null;
   } else if (!tracker.prevRecording || cut || reconnectBumped) {
