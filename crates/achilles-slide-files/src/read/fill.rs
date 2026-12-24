@@ -114,7 +114,11 @@ pub(crate) fn alpha(blip_fill: &Xml) -> Option<i64> {
 
 /// The line style of an `a:ln`. `styled` is the colour and width that the style of the shape
 /// gives a line that names none.
-pub(crate) fn line(ln: Option<&Xml>, styled: Option<(Any, i64)>) -> Option<Any> {
+pub(crate) fn line(
+    reader: &mut Reader<'_>,
+    ln: Option<&Xml>,
+    styled: Option<(Any, i64)>,
+) -> Option<Any> {
     let width = ln.and_then(|ln| ln.int("w"));
     let width = width.or(styled.as_ref().map(|(_, width)| *width));
     let dash = ln.and_then(|ln| ln.child("prstDash"));
@@ -132,7 +136,11 @@ pub(crate) fn line(ln: Option<&Xml>, styled: Option<(Any, i64)>) -> Option<Any> 
         painted = match &*node.name {
             "noFill" => return Some(none()),
             "solidFill" => color(node, None),
-            "gradFill" => stops(node).into_iter().next().map(|(_, c)| c),
+            // A line has one colour: that of the first stop.
+            "gradFill" => {
+                reader.dropped.add(GRADIENTS);
+                stops(node).into_iter().next().map(|(_, c)| c)
+            }
             _ => continue,
         };
         break;

@@ -419,7 +419,7 @@ impl<'x> Walk<'_, '_, '_, 'x> {
         }
         if !custom {
             let ln = properties.and_then(|p| p.child("ln"));
-            keys.extend(fill::line(ln, styled.line).map(|line| ("stroke", line)));
+            keys.extend(fill::line(self.reader, ln, styled.line).map(|line| ("stroke", line)));
         }
         match kind {
             "line" => {
@@ -496,7 +496,7 @@ impl<'x> Walk<'_, '_, '_, 'x> {
         }
         let styled = Styled::of(node.child("style"), self.part.theme);
         let ln = properties.and_then(|p| p.child("ln"));
-        keys.extend(fill::line(ln, styled.line).map(|line| ("stroke", line)));
+        keys.extend(fill::line(self.reader, ln, styled.line).map(|line| ("stroke", line)));
         let geometry = properties.and_then(|p| p.child("prstGeom"));
         let preset = geometry.and_then(|g| g.attr("prst"));
         let known = SHAPES.iter().find(|name| Some(**name) == preset);
