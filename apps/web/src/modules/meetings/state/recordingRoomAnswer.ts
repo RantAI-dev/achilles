@@ -2,7 +2,7 @@
 // until it has answered. The media session itself turns the devices off when it is back
 // (MediaConnectOptions.isRecordingConsented); this file decides when they may come on again.
 import type { QueryClient } from '@tanstack/react-query';
-import { getActiveRecording } from '../../../api/clients/meetingRecordings';
+import { getActiveRecording, type ActiveRecordingResponse } from '../../../api/clients/meetingRecordings';
 import { getMeeting, type MeetingDetail } from '../../../api/clients/meetings';
 import type { Transport } from '../../../api/http';
 import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
@@ -18,8 +18,9 @@ import {
   isUnconsentedRecording,
 } from './recordingConsentRunTracker';
 import {
-  followHeldDevices, holdsDevices, noteShareStopped, notifyRoomCheck, startRoomCheck, type RoomAnswers, type RoomCheck,
+  followHeldDevices, noteShareStopped, notifyRoomCheck, startRoomCheck, waitsForAnswer, type RoomAnswers, type RoomCheck,
 } from './recordingRoomCheck';
+import { holdsAfterReconnect, noteReconnectHold } from './recordingReconnectHold';
 import {
   getDetailFetchedStamp, getEffectiveActiveRecording, getMonotonicRecording, getTerminalRecordingSeq,
   isHostRecordingStartPending, markDetailFetchSucceeded, nextRecordingClockSeq, recordRecordingChange,
@@ -75,6 +76,10 @@ async function askForMeeting(params: QuestionParams): Promise<{ fresh: MeetingDe
   }
 }
 
+function recordActive(epoch: number, meetingId: string, active: ActiveRecordingResponse): void {
+  recordRecordingChange(epoch, { ...active, meetingId, recordingId: active.id, endedAt: null, endReason: null });
+}
+
 /** Puts the answer where the page reads the meeting, stamped with the time it was asked for. */
 function storeAnswer(
   { queryClient, epoch, meetingId }: QuestionParams,
@@ -86,14 +91,11 @@ function storeAnswer(
   // A poll that was asked later has already answered.
   if (cached && stamped?.fromFetchStart && stamped.seq > asked.seq) return { meeting: cached, stamp: stamped };
   queryClient.setQueryData(queryKey, fresh);
+  noteReconnectHold(epoch, meetingId, fresh);
   const active = getActiveRecording(fresh);
   markDetailFetchSucceeded(epoch, meetingId, asked, active !== null);
   // The answer confirms what the live socket said, so that is as new as the answer.
-  if (active && getMonotonicRecording(epoch, meetingId)?.id === active.id) {
-    recordRecordingChange(epoch, {
-      ...active, meetingId, recordingId: active.id, endedAt: null, endReason: null,
-    });
-  }
+  if (active && getMonotonicRecording(epoch, meetingId)?.id === active.id) recordActive(epoch, meetingId, active);
   return { meeting: fresh, stamp: { ...asked, fromFetchStart: true } };
 }
 
@@ -142,6 +144,14 @@ async function turnWantedOn(session: MediaSession, consent: SessionConsentState,
   );
 }
 
+/** The devices no longer wait for Stay: what it would have turned on is what the person wants on. */
+export function keepWanted(consent: SessionConsentState, session: MediaSession): void {
+  const local = session.getSnapshot().participants.find((p) => p.isLocal);
+  consent.preReconnectMedia = resolveReconnectMediaBase(consent.preReconnectMedia, consent.pendingConnectRestore, local);
+  consent.pendingConnectRestore = null;
+  consent.pendingReconnectRestore = null;
+}
+
 async function askThePerson(params: RoomSnapshotParams, recordingId: string | null, isStillValid: () => boolean): Promise<void> {
   const { session, epoch, meeting, consent, setPrompt } = params;
   const check = consent.roomCheck;
@@ -183,7 +193,14 @@ function settle(params: RoomSnapshotParams, answer: Awaited<ReturnType<typeof as
   const { runTracker } = consent;
   const effective = getRoomRecording(meeting, epoch, roomIsRecording, stamp, runTracker);
   check.replacedRecordingId = before === effective.recordingId ? null : before;
+  // A notice that waits for Stay has nothing left to ask when the recording is over.
+  const isOver = !effective.isActive && (consent.prompt?.reason === 'reconnect' || consent.prompt?.reason === 'connect_race');
+  if (isOver) {
+    keepWanted(consent, session);
+    params.setPrompt(null);
+  }
   const isUnagreed =
+    !leavesOutUntilStay(effective) &&
     !isHostRecordingStartPending(meeting.id) &&
     isUnconsentedRecording(effective, consent.livekitToken, meeting.id, epoch, runTracker.runId, runTracker.boundByRun);
   if (!isUnagreed) {
@@ -191,6 +208,9 @@ function settle(params: RoomSnapshotParams, answer: Awaited<ReturnType<typeof as
     if (consent.prompt === null) void bringDevicesBack(session, consent, isSessionActive);
   } else if (roomIsRecording) {
     void askThePerson(params, effective.recordingId, isStillValid);
+  } else if (effective.activeRecording) {
+    // Its notice opens with the next render. Until then a snapshot must not read the held devices as the person's choice.
+    recordActive(epoch, meeting.id, effective.activeRecording);
   }
   notifyRoomCheck(check);
 }
@@ -206,11 +226,15 @@ function askAfterReconnect(params: RoomSnapshotParams, before: string | null): v
       },
       () => {
         if (!isStillValid()) return;
-        check.isRetrying = true;
-        check.retryTimer = setTimeout(() => {
+        const askNow = () => {
+          if (check.retryTimer !== null) clearTimeout(check.retryTimer);
           check.retryTimer = null;
+          check.askNow = null;
           if (isStillValid()) ask(failures + 1);
-        }, RETRY_WAITS_MS[Math.min(failures, RETRY_WAITS_MS.length - 1)]);
+        };
+        check.isRetrying = true;
+        check.askNow = askNow;
+        check.retryTimer = setTimeout(askNow, RETRY_WAITS_MS[Math.min(failures, RETRY_WAITS_MS.length - 1)]);
         notifyRoomCheck(check);
       }
     );
@@ -236,24 +260,26 @@ export function createRoomAnswers(params: {
     const meeting = queryClient.getQueryData<MeetingDetail>(meetingKeys.detail(epoch, meetingId)) ?? params.meeting();
     return { epoch, meeting, detailFetched: params.detailFetched(meeting, epoch) };
   };
-  const mayPublish: RoomAnswers['mayPublish'] = (
-    roomIsRecording = consent.runTracker.prevRecording,
-    afterReconnect = false
-  ) => {
+  const isAllowed = (roomIsRecording: boolean, afterReconnect: boolean): boolean => {
     const now = known();
     if (now.meeting?.kind === 'call') return true;
-    if (consent.prompt?.reason === 'reconnect' || consent.prompt?.reason === 'connect_race') return false;
     // Whatever the page knows at that moment is from before the cut.
-    if (afterReconnect && roomIsRecording) {
-      // The media session now turns the devices off, and reports the reconnect after that.
-      check.isChangingDevices = true;
-      return false;
-    }
-    if (holdsDevices(check, roomIsRecording)) return false;
+    if (afterReconnect) check.isHolding = holdsAfterReconnect(now.epoch, meetingId);
+    if (check.isHolding) return false;
+    if (consent.prompt?.reason === 'reconnect' || consent.prompt?.reason === 'connect_race') return false;
     const running = getRoomRecording(now.meeting, now.epoch, roomIsRecording, now.detailFetched, consent.runTracker);
     return leavesOutUntilStay(running) || isRoomRecordingConsented({
       ...now, meetingId, roomIsRecording, livekitToken: consent.livekitToken, tracker: consent.runTracker,
     });
+  };
+  const mayPublish: RoomAnswers['mayPublish'] = (
+    roomIsRecording = consent.runTracker.prevRecording,
+    afterReconnect = false
+  ) => {
+    const isYes = isAllowed(roomIsRecording, afterReconnect);
+    // The media session now turns the devices off, and reports the reconnect after that.
+    if (afterReconnect && !isYes) check.isChangingDevices = true;
+    return isYes;
   };
   const isTooOld = () => {
     const { epoch, meeting, detailFetched } = known();
@@ -321,15 +347,12 @@ export async function resumeAfterStay(params: {
   return (await restoreSessionTracks(session, restore, isSessionActive)) ? restore : null;
 }
 
-function followCheck(check: RoomCheck, params: { cut: boolean; reconnected: boolean; roomIsRecording: boolean; roomWasRecording: boolean }): boolean {
-  const { cut, reconnected, roomIsRecording, roomWasRecording } = params;
+function followCheck(check: RoomCheck, params: { cut: boolean; reconnected: boolean; holds: boolean; roomWasRecording: boolean }): void {
+  const { cut, reconnected, holds, roomWasRecording } = params;
   // A reconnect whose cut the page did not see is a cut too.
   if (cut || (reconnected && (!check.awaitingAnswer || check.isAsking))) startRoomCheck(check, roomWasRecording);
   if (reconnected) check.isAsking = true;
-  const risesNow = !cut && !reconnected && check.awaitingAnswer && roomIsRecording && !check.isHolding;
-  if (cut || reconnected) check.isHolding = roomIsRecording;
-  else if (risesNow) check.isHolding = true;
-  return risesNow;
+  if (cut || reconnected) check.isHolding = holds;
 }
 
 export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void {
@@ -342,7 +365,7 @@ export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void
   const reconnectEpoch = snapshot.reconnectEpoch ?? 0;
   const reconnected = reconnectEpoch > consent.lastReconnectEpoch;
   if (reconnected) consent.lastReconnectEpoch = reconnectEpoch;
-  const risesWhileAsking = followCheck(check, { cut, reconnected, roomIsRecording, roomWasRecording });
+  followCheck(check, { cut, reconnected, holds: holdsAfterReconnect(epoch, meeting.id), roomWasRecording });
 
   if (roomIsRecording && !check.isHolding) {
     const effective = getEffectiveActiveRecording(meeting, epoch, true, null, detailFetched);
@@ -359,6 +382,7 @@ export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void
     hasOpenPrompt: consent.prompt !== null,
     openPromptReason: consent.prompt?.reason ?? null,
     isLeftOut: consent.prompt?.leftOutUntilStay,
+    isWaiting: waitsForAnswer(check),
     prevMedia: consent.preReconnectMedia,
     pendingConnectRestore: consent.pendingConnectRestore,
     detailFetched,
@@ -370,17 +394,17 @@ export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void
     consent.preReconnectMedia = decision.nextPreReconnect;
   }
   if (reconnected) check.isChangingDevices = false;
-  const turnOff = decision.shouldDisableLocal ?? (risesWhileAsking ? { mic: true, camera: true, screenShare: true } : null);
+  const turnOff = decision.shouldDisableLocal;
   check.lastLocal = check.isHolding && !turnOff && (reconnected || check.lastLocal) ? localFlags(snapshot) : null;
   if (turnOff) turnDevicesOff(session, consent, turnOff);
   // A flag that was up before the cut can be left over from a recording that ended: the answer tells.
-  const waitsForAnswer = reconnected && check.roomWasRecording && !decision.prompt?.recordingId && consent.prompt === null;
-  if (decision.prompt && !waitsForAnswer) {
+  const isLeftToAnswer = check.isHolding && reconnected && check.roomWasRecording && !decision.prompt?.recordingId && consent.prompt === null;
+  if (decision.prompt && !isLeftToAnswer) {
     consent.pendingReconnectRestore = decision.restore;
     setPrompt(decision.prompt);
   }
 
-  if (!cut && !reconnected && !risesWhileAsking) return;
+  if (!cut && !reconnected) return;
   if (reconnected) {
     const known = getEffectiveActiveRecording(meeting, epoch, false, null, detailFetched).recordingId;
     if (!check.isHolding && check.refusedDevice) void bringDevicesBack(session, consent, isSessionActive);

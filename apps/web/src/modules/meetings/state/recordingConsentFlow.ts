@@ -20,7 +20,7 @@ import {
 } from './recordingState';
 import { disableLocalSessionTracks } from './consentSessionTracks';
 import { fitNoticeToRecorder, leavesOutUntilStay } from './recordingNoticeDevices';
-import { createRoomCheck, resetRoomCheck, type RoomCheck } from './recordingRoomCheck';
+import { createRoomCheck, resetRoomCheck, waitsForAnswer, type RoomCheck } from './recordingRoomCheck';
 
 export {
   advanceLivekitRun,
@@ -164,17 +164,19 @@ export function evaluateReconnectConsent(params: {
   openPromptReason?: RecordingConsentReason | null;
   /** The open notice keeps no device off. */
   isLeftOut?: boolean;
+  /** The devices wait for the server's answer after a cut. */
+  isWaiting?: boolean;
   prevMedia: LocalMediaFlags | null;
   pendingConnectRestore?: { micOn: boolean; cameraOn: boolean } | null;
   detailFetched?: { atMs?: number | null; seq?: number | null } | null;
 }): ReconnectConsentDecision {
   const {
     meeting, epoch, snapshot, livekitToken, tracker, reconnectIncremented,
-    hasOpenPrompt, openPromptReason, isLeftOut, prevMedia, pendingConnectRestore, detailFetched,
+    hasOpenPrompt, openPromptReason, isLeftOut, isWaiting, prevMedia, pendingConnectRestore, detailFetched,
   } = params;
   const effective = getEffectiveActiveRecording(meeting, epoch, Boolean(snapshot.isRecording), null, detailFetched);
   const unconsented = isUnconsentedRecording(effective, livekitToken, meeting.id, epoch, tracker.runId, tracker.boundByRun);
-  const holdsDevices = unconsented && !leavesOutUntilStay(effective);
+  const holdsDevices = unconsented && (isWaiting || !leavesOutUntilStay(effective));
   const local = snapshot.participants.find((p) => p.isLocal);
 
   if (reconnectIncremented) {
@@ -242,12 +244,12 @@ export function evaluateConnectedRecording(params: {
   tracker: LivekitRunTracker;
   openPrompt: RecordingConsentPrompt | null;
   detailFetched?: { atMs?: number | null; seq?: number | null } | null;
-  /** The server is being asked, so the room's flag alone opens no notice. */
-  awaitingAnswer?: boolean;
+  roomCheck?: RoomCheck;
 }): { nextLivekitToken: LivekitConsentToken | null; nextPrompt: RecordingConsentPrompt | null } {
-  const { meeting, epoch, livekitRecording, livekitToken, tracker, openPrompt, detailFetched } = params;
+  const { meeting, epoch, livekitRecording, livekitToken, tracker, openPrompt, detailFetched, roomCheck } = params;
   const effective = getRoomRecording(meeting, epoch, livekitRecording, detailFetched, tracker);
-  const leavesOut = leavesOutUntilStay(effective);
+  // What the page knew before a cut says nothing about the recording that runs after it.
+  const leavesOut = leavesOutUntilStay(effective) && !(roomCheck && waitsForAnswer(roomCheck));
   const nextLivekitToken = bindLivekitConsentIfReady({ effective, livekitToken, meetingId: meeting.id, epoch, livekitRecording, tracker });
 
   // A live_start prompt asks about one recording. Once the server reports that recording ended, the prompt closes
@@ -277,7 +279,8 @@ export function evaluateConnectedRecording(params: {
   }
   if (
     isHostRecordingStartPending(meeting.id) ||
-    (params.awaitingAnswer && effective.recordingId === null) ||
+    // The server is being asked, so a flag that was up before the cut opens no notice.
+    (roomCheck?.isHolding && roomCheck.roomWasRecording && effective.recordingId === null) ||
     !isUnconsentedRecording(effective, nextLivekitToken, meeting.id, epoch, tracker.runId, tracker.boundByRun)
   ) {
     return { nextLivekitToken, nextPrompt: null };
