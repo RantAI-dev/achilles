@@ -5,7 +5,7 @@ import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAccess } from '../../api/AccessProvider';
-import { formatDayHeader, formatShortDate } from '../../lib/schedule';
+import { addDays, formatDayHeader, formatShortDate } from '../../lib/schedule';
 import { instantToWallClock } from '../../lib/zonedTime';
 import { useAchilles } from '../../store/AchillesContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
@@ -13,13 +13,23 @@ import { useActingCaller } from '../../store/useActingCaller';
 import { useOpenChatDm } from '../chat/useOpenChatDm';
 import { formatInstantRange, hourFloatOfWallClock, type CalendarBusyBlock } from './calendarMappers';
 
-/** "Wed, Dec 16 · 09:00–09:30"; a block that ends the next day names that day once: "22:00 – Thu 02:00". */
+/**
+ * The time of a block that starts on `startDate`: "09:00–09:30"; one that ends at midnight "23:00–24:00";
+ * the next day once, "22:00 – Thu 02:00"; anything longer with its end date, "14:00 – Mon, Dec 28 14:00".
+ */
+export function spanAfterDay(startAt: string, endAt: string, startDate: string, timeZone: string): string {
+  const endDate = instantToWallClock(endAt, timeZone).slice(0, 10);
+  const range = formatInstantRange(startAt, endAt, timeZone);
+  if (endDate === startDate) return range;
+  const [start, end] = range.split('–');
+  if (endDate === addDays(startDate, 1) && end === '00:00') return `${start}–24:00`;
+  if (endDate === addDays(startDate, 1)) return `${start} – ${formatDayHeader(endDate).weekdayShort} ${end}`;
+  return `${start} – ${formatShortDate(endDate)} ${end}`;
+}
+
+/** "Wed, Dec 16 · 09:00–09:30", with the span rules of `spanAfterDay`. */
 export function busyWhenLabel(busy: CalendarBusyBlock, timeZone: string): string {
-  const day = formatShortDate(busy.date);
-  const endDate = instantToWallClock(busy.endAt, timeZone).slice(0, 10);
-  if (endDate === busy.date) return `${day} · ${formatInstantRange(busy.startAt, busy.endAt, timeZone)}`;
-  const [start, end] = formatInstantRange(busy.startAt, busy.endAt, timeZone).split('–');
-  return `${day} · ${start} – ${formatDayHeader(endDate).weekdayShort} ${end}`;
+  return `${formatShortDate(busy.date)} · ${spanAfterDay(busy.startAt, busy.endAt, busy.date, timeZone)}`;
 }
 
 interface BusyPopoverBodyProps {
@@ -33,11 +43,12 @@ interface BusyPopoverBodyProps {
  * meeting with them right after it, or message them.
  */
 export const BusyPopoverBody: React.FC<BusyPopoverBodyProps> = ({ busy, viewerTimeZone, onClose }) => {
-  const { getUserById } = useAchilles();
+  const { users } = useAchilles();
   const { canAccess } = useAccess();
   const { isGuest } = useActingCaller();
   const openChatDm = useOpenChatDm();
-  const owner = getUserById(busy.ownerId);
+  // Not getUserById: it falls back to the first user, which would put someone else's face here.
+  const owner = users.find((u) => u.id === busy.ownerId);
   const firstName = busy.ownerDisplayName.split(' ')[0];
 
   const meetAfter = () => {
