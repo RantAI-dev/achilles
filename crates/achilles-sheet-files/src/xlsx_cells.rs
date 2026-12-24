@@ -6,11 +6,12 @@ use std::collections::HashSet;
 use achilles_office::OfficeError;
 use achilles_sheet_calc::{Stabilizer, readable_formula};
 use achilles_sheet_codec::limits::{
-    MAX_CELL_STYLES, MAX_DOCUMENT_BYTES, MAX_FROZEN, MAX_MERGES, MAX_PROPS, MAX_SHEET_COLS,
+    MAX_CELL_STYLES, MAX_DOCUMENT_BYTES, MAX_FROZEN, MAX_PROPS, MAX_SHEET_COLS,
     MAX_SHEET_NAME_UTF16,
 };
 use achilles_sheet_codec::raw::{RawCell, RawSheet, RawWorkbook};
 use achilles_sheet_codec::{Props, SheetState, Workbook as Structure, rules};
+use ironcalc::base::expressions::token::Error;
 use ironcalc::base::expressions::types::CellReferenceRC;
 use ironcalc::base::types::{
     ArrayKind, Cell, FormulaValue, SheetState as XlsxState, SpillValue, Workbook, Worksheet,
@@ -33,8 +34,10 @@ pub(crate) fn workbook(
 ) -> Result<RawWorkbook, OfficeError> {
     let mut budget = Budget::default();
     let mut sheets = Vec::with_capacity(book.worksheets.len());
-    for sheet in &book.worksheets {
-        let (rows, cols) = extent(sheet)?;
+    let none_kept = SheetKept::default();
+    let kept = |index: usize| prepared.kept.get(index).unwrap_or(&none_kept);
+    for (index, sheet) in book.worksheets.iter().enumerate() {
+        let (rows, cols) = extent(sheet, &kept(index).merges)?;
         sheets.push(sheet_of(rows, cols, &mut budget)?);
     }
     let structure = structure(book, &sheets);
@@ -50,7 +53,6 @@ pub(crate) fn workbook(
         dropped,
         lookups: prepared.lookups,
         formula_bytes: prepared.formula_bytes,
-        merges: 0,
         props: 0,
         cell_styles: 0,
     };
@@ -62,11 +64,9 @@ pub(crate) fn workbook(
         .worksheets
         .iter()
         .all(|s| s.state != XlsxState::Visible);
-    let none_kept = SheetKept::default();
     for (index, (source, mut sheet)) in book.worksheets.iter().zip(sheets).enumerate() {
-        let kept = prepared.kept.get(index).unwrap_or(&none_kept);
-        reader.cells(index, source, kept, &mut sheet)?;
-        reader.layout(source, &mut sheet)?;
+        let styled = reader.layout(source, &kept(index).merges, &mut sheet)?;
+        reader.cells(index, source, kept(index), &styled, &mut sheet)?;
         if none_shown && index == 0 {
             sheet.state = SheetState::Visible;
         }
@@ -78,8 +78,15 @@ pub(crate) fn workbook(
     Ok(workbook)
 }
 
+/// The rows and the columns that have a style.
+#[derive(Default)]
+struct Styled {
+    rows: HashSet<u32>,
+    cols: HashSet<u32>,
+}
+
 /// The last row and column that hold content or belong to a merge.
-fn extent(sheet: &Worksheet) -> Result<(u32, u32), OfficeError> {
+fn extent(sheet: &Worksheet, merges: &[(Place, Place)]) -> Result<(u32, u32), OfficeError> {
     let (mut rows, mut cols) = (0, 0);
     for (row, col, cell) in sheet.sheet_data.cells() {
         let empty = matches!(cell.as_ref(), Cell::EmptyCell { .. });
@@ -88,12 +95,13 @@ fn extent(sheet: &Worksheet) -> Result<(u32, u32), OfficeError> {
             cols = cols.max(col);
         }
     }
-    for merge in &sheet.merged_cells {
-        rows = rows.max(merge.row.saturating_add(merge.height - 1));
-        cols = cols.max(merge.column.saturating_add(merge.width - 1));
-    }
     let count = |n: i32| u32::try_from(n).map_err(|_| OfficeError::Invalid);
-    Ok((count(rows)?, count(cols)?))
+    let (mut rows, mut cols) = (count(rows)?, count(cols)?);
+    for (_, last) in merges {
+        rows = rows.max(last.0);
+        cols = cols.max(last.1);
+    }
+    Ok((rows, cols))
 }
 
 /// The sheets as the formulas name them, with their axes: what a reference becomes ids by.
@@ -122,7 +130,6 @@ struct Reader<'a, 's> {
     lookups: Lookups,
     /// The bytes of formula text read so far.
     formula_bytes: usize,
-    merges: usize,
     props: usize,
     cell_styles: usize,
 }
@@ -133,6 +140,7 @@ impl Reader<'_, '_> {
         index: usize,
         source: &Worksheet,
         kept: &SheetKept,
+        styled: &Styled,
         sheet: &mut RawSheet,
     ) -> Result<(), OfficeError> {
         let (rows, cols) = (sheet.rows.len(), sheet.cols.len());
@@ -147,7 +155,12 @@ impl Reader<'_, '_> {
                 continue;
             }
             let format = cell.get_style();
-            if let Some(id) = self.styles.id(format, self.dropped)? {
+            let mut id = self.styles.id(format, self.dropped)?;
+            // A plain cell of the file stays plain in a row or column that has a style.
+            if id.is_none() && (styled.rows.contains(&row) || styled.cols.contains(&col)) {
+                id = Some(self.styles.plain_id()?);
+            }
+            if let Some(id) = id {
                 self.cell_styles += 1;
                 within(self.cell_styles, MAX_CELL_STYLES)?;
                 sheet.cell_styles.push((key(row, col), id));
@@ -179,7 +192,7 @@ impl Reader<'_, '_> {
                 SpillValue::Boolean(flag) => Some(RawCell::Bool(flag)),
                 SpillValue::Number(number) => Some(self.number(number, format)?),
                 SpillValue::Text(text) => text_cell(&text)?,
-                SpillValue::Error(error) => Some(RawCell::Text(error.to_string())),
+                SpillValue::Error(error) => Some(error_formula(&error)),
             };
             if let Some(content) = content {
                 self.budget.cell(&content)?;
@@ -200,7 +213,7 @@ impl Reader<'_, '_> {
             Cell::EmptyCell { .. } | Cell::SpillCell { .. } => None,
             Cell::BooleanCell { v, .. } => Some(RawCell::Bool(*v)),
             Cell::NumberCell { v, s } => Some(self.number(*v, *s)?),
-            Cell::ErrorCell { ei, .. } => Some(RawCell::Text(ei.to_string())),
+            Cell::ErrorCell { ei, .. } => Some(error_formula(ei)),
             Cell::SharedString { si, .. } => {
                 let text = usize::try_from(*si)
                     .ok()
@@ -322,13 +335,19 @@ impl Reader<'_, '_> {
             FormulaValue::Boolean(flag) => Some(RawCell::Bool(*flag)),
             FormulaValue::Number(number) => Some(self.number(*number, format)?),
             FormulaValue::Text(text) => text_cell(text)?,
-            FormulaValue::Error { ei, .. } => Some(RawCell::Text(ei.to_string())),
+            FormulaValue::Error { ei, .. } => Some(error_formula(ei)),
         })
     }
 
-    /// Sizes, merges, frozen panes, the tab.
-    fn layout(&mut self, source: &Worksheet, sheet: &mut RawSheet) -> Result<(), OfficeError> {
+    /// Sizes, merges, frozen panes, the tab. Answers which rows and columns have a style.
+    fn layout(
+        &mut self,
+        source: &Worksheet,
+        merges: &[(Place, Place)],
+        sheet: &mut RawSheet,
+    ) -> Result<Styled, OfficeError> {
         let (rows, cols) = (sheet.rows.len(), sheet.cols.len());
+        let mut styled = Styled::default();
         for row in &source.rows {
             let Ok(number) = u32::try_from(row.r) else {
                 continue;
@@ -347,6 +366,9 @@ impl Reader<'_, '_> {
             };
             if row.custom_format {
                 props.style = self.styles.id(row.s, self.dropped)?;
+                if props.style.is_some() {
+                    styled.rows.insert(number);
+                }
             }
             if props != Props::default() {
                 self.props += 1;
@@ -380,18 +402,15 @@ impl Reader<'_, '_> {
                 self.props += 1;
                 within(self.props, MAX_PROPS)?;
                 let number = u32::try_from(number).map_err(|_| OfficeError::Invalid)?;
+                if props.style.is_some() {
+                    styled.cols.insert(number);
+                }
                 sheet.col_props.push((col_id(number), props.clone()));
             }
         }
-        for merge in &source.merged_cells {
-            self.merges += 1;
-            within(self.merges, MAX_MERGES)?;
-            let corner = |row: i32, col: i32| match (u32::try_from(row), u32::try_from(col)) {
-                (Ok(row), Ok(col)) => Ok(key(row, col)),
-                _ => Err(OfficeError::Invalid),
-            };
-            let last = corner(merge.row + merge.height - 1, merge.column + merge.width - 1)?;
-            sheet.merges.insert(corner(merge.row, merge.column)?, last);
+        for (first, last) in merges {
+            let (first, last) = (key(first.0, first.1), key(last.0, last.1));
+            sheet.merges.insert(first, last);
         }
         let frozen = |count: i32, most: usize| {
             let count = u32::try_from(count).unwrap_or(0).min(MAX_FROZEN);
@@ -403,7 +422,7 @@ impl Reader<'_, '_> {
         if source.state != XlsxState::Visible {
             sheet.state = SheetState::Hidden;
         }
-        Ok(())
+        Ok(styled)
     }
 
     fn names(&mut self, names: &[Name], workbook: &mut RawWorkbook) -> Result<(), OfficeError> {
@@ -434,6 +453,11 @@ impl Reader<'_, '_> {
 fn store(stabilizer: &Stabilizer<'_>, typed: &str, index: usize) -> Option<String> {
     let stored = readable_formula(typed).then(|| stabilizer.to_stable(typed, index).ok());
     stored.flatten()
+}
+
+/// An error a cell holds, as the formula that gives it.
+fn error_formula(error: &Error) -> RawCell {
+    RawCell::Text(format!("={error}"))
 }
 
 /// An empty text is no content. No cell holds NUL, which a file can spell `_x0000_`.

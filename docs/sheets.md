@@ -341,9 +341,12 @@ colour and defined names. What a document does not hold is left out and counted 
   defines, a table named without a column, and every formula of a sheet with `!` in its name. The
   cells such an array formula filled keep their values.
 - **Values.** A value that is none of its cell's type, such as a number too large for a double, is
-  text, and so is an error value the reader has no name for.
+  text, and so is an error value the reader has no name for. An error value is the formula that
+  gives it.
 - **Looks.** A pattern fill keeps only its background colour, one without a pattern type has no
-  colour, a font size is rounded to a whole point, and raised or lowered text becomes plain.
+  colour, a font size is rounded to a whole point, and raised or lowered text becomes plain. A
+  plain cell in a row or column with a style gets the empty style.
+- **Merges.** A cell under a merged area keeps its content, hidden until the area is unmerged.
 - **Names.** A defined name keeps the text of the file. One a document cannot hold, such as a name
   of two areas, is left out and counted under `definedNames`. A sheet name a document refuses is
   changed and kept unique. If every sheet would be hidden, the first is shown.
