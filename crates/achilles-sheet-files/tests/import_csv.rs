@@ -127,6 +127,15 @@ fn a_number_no_double_holds_stays_text() {
 }
 
 #[test]
+fn a_number_is_the_double_closest_to_its_text() {
+    // Without float_roundtrip serde_json reads each of these one bit off.
+    let out = csv(b"3e23,7e-25,-17e300,3e-300");
+    for (at, value) in [("A1", 3e23), ("B1", 7e-25), ("C1", -17e300), ("D1", 3e-300)] {
+        assert_eq!(cell(out.first(), at), Some(&number(value)), "{at}");
+    }
+}
+
+#[test]
 fn a_text_that_looks_like_a_formula_survives_export_and_a_second_import() {
     let first = csv(b"=1+1,'x,''y,=");
     let state = first.update.clone();

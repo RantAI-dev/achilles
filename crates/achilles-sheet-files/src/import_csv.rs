@@ -168,8 +168,10 @@ fn number(field: &str) -> Option<f64> {
     if digits > MAX_DIGITS || !bare {
         return None;
     }
-    let number: serde_json::Number = serde_json::from_str(field).ok()?;
+    // serde_json checks the form only: without float_roundtrip its value can be one bit off.
+    serde_json::from_str::<serde_json::Number>(field).ok()?;
+    let number = field.parse::<f64>().ok()?;
     // Below the smallest normal double a number loses its digits or turns into 0.
     let zero = mantissa.bytes().all(|b| !b.is_ascii_digit() || b == b'0');
-    number.as_f64().filter(|number| number.is_normal() || zero)
+    Some(number).filter(|number| number.is_normal() || zero)
 }
