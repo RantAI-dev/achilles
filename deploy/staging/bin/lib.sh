@@ -248,10 +248,12 @@ stg_object_backup_enabled() {
 # Writes a custom-format dump of the live database to $1, over the postgres container's local
 # socket (no password on any command line). The file appears only when the dump is complete.
 # zstd at level 1 replaces pg_dump's default gzip (W4-11). pg_restore reads both formats.
+# The rows of meeting_recording_log_keys stay out: a deleted key must not come back from a dump.
 stg_pg_dump() {
   local dest="$1" tmp="$1.partial"
   mkdir -p "$(dirname "$dest")"
-  ( umask 077; stg_compose exec -T postgres pg_dump -Fc --compress=zstd:1 -U achilles -d achilles >"$tmp" ) \
+  ( umask 077; stg_compose exec -T postgres pg_dump -Fc --compress=zstd:1 \
+      --exclude-table-data=public.meeting_recording_log_keys -U achilles -d achilles >"$tmp" ) \
     || { rm -f "$tmp"; return 1; }
   [ -s "$tmp" ] || { rm -f "$tmp"; return 1; }
   mv -f "$tmp" "$dest"
