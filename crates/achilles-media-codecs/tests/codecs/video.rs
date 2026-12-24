@@ -12,7 +12,7 @@ fn scene(length: u32, start: u32) -> Vec<Planes> {
         .collect()
 }
 
-fn decode_all<'a>(
+pub fn decode_all<'a>(
     track: &mut Vp8TrackDecoder,
     frames: impl IntoIterator<Item = &'a Vec<u8>>,
 ) -> Vec<Vec<u8>> {
