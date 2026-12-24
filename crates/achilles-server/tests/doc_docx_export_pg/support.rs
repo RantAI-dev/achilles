@@ -23,7 +23,7 @@ use achilles_realtime::gateway::{
 };
 use achilles_realtime::ticket::{TicketSettings, TicketStore};
 use achilles_server::crdt::boot;
-use achilles_server::office::exports::ExportServices;
+use achilles_server::office::exports::{ExportServices, RunningExports};
 use achilles_server::storage_boot::{quota_contributors, workspace_hooks};
 use achilles_server::{
     AppState, AuthState, CallsState, ChatState, LiveKitWebhookState, MeetingsState,
@@ -262,6 +262,7 @@ impl ExportServer {
             blobs: Arc::clone(&blobs),
             store: store.clone(),
             semaphore: Arc::clone(&setup.semaphore),
+            running: RunningExports::default(),
             child: Some(Arc::new(OfficeWorker::with_program(setup.program))),
             pool: pool.clone(),
             perm: Arc::clone(&perm),

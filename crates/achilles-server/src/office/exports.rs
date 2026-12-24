@@ -1,15 +1,16 @@
 //! The one way a finished Office export of Sheets, Slides or Word reaches a person
-//! (docs/ARCHITECTURE.md §4.6). A caller holds its Office permit around rendering the file and
+//! (docs/ARCHITECTURE.md §4.6). A caller holds its [`ExportTurn`] around rendering the file and
 //! around [`store_export`].
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use achilles_blobs::{BlobError, BlobService, ObjectStore};
 use achilles_core::asset_kind::AssetKind;
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use achilles_office::format::OfficeFormat;
-use achilles_office::{OfficeSemaphore, OfficeWorker};
+use achilles_office::{OfficePermit, OfficeSemaphore, OfficeWorker};
 use achilles_perm::PermissionService;
 use achilles_workspace::{WorkspaceCaller, WorkspaceService};
 use bytes::Bytes;
@@ -22,6 +23,8 @@ const MIB: u64 = 1_048_576;
 const MAX_FILENAME_CHARS: usize = 255;
 /// What a client waits before it asks again when the object store did not answer.
 const STORE_RETRY_AFTER_SECONDS: u64 = 5;
+/// What a client waits before it asks again while its own export still runs.
+const OWN_EXPORT_RETRY_SECONDS: u64 = 5;
 
 /// What an export route needs beside the document state. Without object storage there is no
 /// such value.
@@ -31,10 +34,68 @@ pub struct ExportServices {
     pub store: Arc<dyn ObjectStore>,
     /// The one set of Office job slots of this server, shared with the imports.
     pub semaphore: Arc<OfficeSemaphore>,
+    /// Who has an export running, so that one person cannot hold every job slot.
+    pub running: RunningExports,
     /// The program that writes the file. Without it there is no export.
     pub child: Option<Arc<OfficeWorker>>,
     pub pool: PgPool,
     pub perm: Arc<dyn PermissionService>,
+}
+
+/// The people with an export running on this server.
+#[derive(Clone, Debug, Default)]
+pub struct RunningExports(Arc<Mutex<HashSet<Uuid>>>);
+
+impl RunningExports {
+    fn people(&self) -> MutexGuard<'_, HashSet<Uuid>> {
+        // The set holds ids only, so a panic elsewhere cannot leave it half written.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// One person's mark in [`RunningExports`], taken back when it is dropped.
+struct Mark {
+    running: RunningExports,
+    user_id: Uuid,
+}
+
+impl Drop for Mark {
+    fn drop(&mut self) {
+        self.running.people().remove(&self.user_id);
+    }
+}
+
+/// One running export: its job slot and its person's mark. Dropping it gives both back.
+pub struct ExportTurn {
+    _permit: OfficePermit,
+    _mark: Mark,
+}
+
+impl ExportServices {
+    /// How every export starts, once the caller is allowed it: one export per person at a time,
+    /// then a job slot. A second one by the same person is `429 rate_limited` and takes no slot.
+    /// Hold the answer until [`store_export`] returns, and give the child a clone, which keeps it
+    /// until the child has ended even when the request is dropped.
+    ///
+    /// # Errors
+    ///
+    /// `429 rate_limited` while this person's other export runs, and `503 unavailable` when no job
+    /// slot frees up, both with `Retry-After`.
+    pub async fn begin_export(&self, user_id: Uuid) -> Result<Arc<ExportTurn>, ApiError> {
+        if !self.running.people().insert(user_id) {
+            return Err(
+                ApiError::new(ErrorCode::RateLimited).with_retry_after(OWN_EXPORT_RETRY_SECONDS)
+            );
+        }
+        let mark = Mark {
+            running: self.running.clone(),
+            user_id,
+        };
+        Ok(Arc::new(ExportTurn {
+            _permit: self.semaphore.acquire().await?,
+            _mark: mark,
+        }))
+    }
 }
 
 /// Something the source holds that the exported file does not.
