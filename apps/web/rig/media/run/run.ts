@@ -46,7 +46,7 @@ export function brokeTheRig(reason: string, began: boolean): boolean {
   return !began || /container \S+ stopped|said nothing|was replaced|went away|interrupted/.test(reason);
 }
 
-function pageFacts(events: readonly RigEvent[]): { browser: string | null; client: string | null } {
+export function pageFacts(events: readonly RigEvent[]): { browser: string | null; client: string | null } {
   for (const e of events) {
     if (e.k !== 'state' || e.name !== 'page') continue;
     const agent = /(?:Headless)?(?:Chrome|Firefox)\/[\d.]+/.exec(String(e.detail?.agent))?.[0] ?? null;

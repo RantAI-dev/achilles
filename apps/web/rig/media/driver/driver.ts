@@ -5,7 +5,7 @@
  */
 import { appendFileSync, createWriteStream } from 'node:fs';
 import type { StallEvent } from '../types.ts';
-import { ORDERS, PORT, REPORTS, type Answer, type Order, type PageMessage, type Report } from './protocol.ts';
+import { ORDERS, PORT, REPORTS, type Answer, type HttpAnswer, type Order, type PageMessage, type Report } from './protocol.ts';
 import { redact } from './redact.ts';
 import { silenceWatch } from './silence.ts';
 import { lineTail } from './tail.ts';
@@ -15,6 +15,7 @@ const events = createWriteStream('/out/events.ndjson', { flags: 'a' });
 const pages = new Map<string, Bun.ServerWebSocket<string>>();
 const waiting = new Map<number, string>();
 const silence = silenceWatch();
+const HTTP_MS = 5000;
 
 const report = (line: Report) => appendFileSync(`/exchange/${REPORTS}`, `${redact(JSON.stringify(line))}\n`);
 const answer = (given: Answer) => {
@@ -94,11 +95,29 @@ Bun.serve<string>({
   },
 });
 
+/** A refusal is an answer too. Only a server that says nothing is an error. */
+async function askServer({ id, path, token, body }: Extract<Order, { to: 'server' }>) {
+  waiting.set(id, 'the server');
+  try {
+    const response = await fetch(new URL(path, process.env.SERVER), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(HTTP_MS),
+    });
+    const gives: HttpAnswer = { status: response.status, body: await response.json().catch(() => null) };
+    answer({ id, ok: true, gives });
+  } catch (error) {
+    answer({ id, ok: false, error: String(error) });
+  }
+}
+
 function obey(order: Order) {
   if (order.to === 'driver') {
     events.write('', () => report({ type: 'answer', answer: { id: order.id, ok: true, gives: null } }));
     return;
   }
+  if (order.to === 'server') return void askServer(order);
   const { who, call } = order;
   waiting.set(call.id, who);
   const page = pages.get(who);

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { browserContainer } from '../browser.ts';
 import { runArgs, type ContainerSpec } from '../docker.ts';
 import { cpuStatPath, parseCpuStat, ServerDidNotStart, serverFault, withStack, type StackOptions } from '../stack.ts';
-import { joinToken } from '../token.ts';
+import { joinToken, serviceToken } from '../token.ts';
 
 const spec: ContainerSpec = { part: 'ana', image: 'i', command: ['go'], net: { ip: '10.231.0.20' }, memory: '1g', cpus: 2, pids: 64 };
 const text = (more: Partial<ContainerSpec> = {}) => runArgs('mrig-1', { ...spec, ...more }).join(' ');
@@ -80,6 +80,12 @@ test('the token of a person carries the grants and the right signature', () => {
   expect(claims.nbf).toBe(990);
   expect(claims.video).toEqual({ room: 'one', roomJoin: true, canPublish: false, canSubscribe: true, canPublishData: true });
   expect(signature).toBe(createHmac('sha256', 'made up').update(`${head}.${body}`).digest('base64url'));
+});
+
+test('the token of a call to the server names nobody, allows only that call and lasts a minute', () => {
+  const [, body] = serviceToken({ key: 'rig', secret: 'made up' }, { roomAdmin: true, room: 'one' }, 1_000_000).split('.');
+  const claims = JSON.parse(Buffer.from(body ?? '', 'base64url').toString()) as unknown;
+  expect(claims).toEqual({ iss: 'rig', nbf: 1000, exp: 1060, video: { roomAdmin: true, room: 'one' } });
 });
 
 test('throttling is read from the counters of the container', () => {

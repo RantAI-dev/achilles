@@ -15,5 +15,3 @@ export function sourceOf(given: Track.Source): Source {
   if (!found) throw new Error(`a track without a known source: ${given}`);
   return found;
 }
-
-export const isPicture = (source: Source): boolean => source === 'camera' || source === 'screen_share';

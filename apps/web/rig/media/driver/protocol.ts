@@ -9,6 +9,16 @@ import type { RigEvent, Source } from '../types.ts';
 /** `small` is 640x360 at 15 pictures a second with two layers, `product` 1280x720 with the layers of our client. */
 export type PictureSize = 'small' | 'product';
 
+/** What a page knows of one person in its room. The sid changes with every new connection. */
+export interface PersonView {
+  identity: string;
+  sid: string;
+  tracks: { source: Source; sid: string; muted: boolean }[];
+}
+
+/** Ways of losing the connection that the client library can make itself. */
+export type Scenario = 'signal-reconnect' | 'full-reconnect';
+
 /** Every command a page can get, with what it needs and what it answers. */
 export interface Commands {
   join: {
@@ -45,7 +55,6 @@ export interface Commands {
   subscribe: { needs: { from: string; source: Source; on: boolean }; gives: null };
   /** Loads the page again. It answers before it goes, and knows nothing of the room afterwards. */
   reload: { needs: Record<string, never>; gives: null };
-  /** `to` empty or absent: everyone in the room. */
   /** Before a join: the page sends to itself for `ms`, without a server. */
   loopback: { needs: { person: number; ms: number }; gives: null };
   /**
@@ -54,6 +63,12 @@ export interface Commands {
    * makes it late until the next `delay`. `rest` stops painting.
    */
   fault: { needs: { kind: 'hide' | 'silence' | 'delay' | 'rest'; ms: number }; gives: null };
+  /** The microphone goes on sending, with the melody or with silence. A mute is something else: it stops the track. */
+  talk: { needs: { on: boolean }; gives: null };
+  /** The room as the client library has it right now. */
+  look: { needs: Record<string, never>; gives: { state: string; me: PersonView; others: PersonView[] } };
+  simulate: { needs: { scenario: Scenario }; gives: null };
+  /** `to` empty or absent: everyone in the room. */
   sendData: { needs: { text: string; topic?: string; to?: string[]; reliable?: boolean }; gives: null };
 }
 
@@ -64,8 +79,18 @@ export type Call = { [K in CommandName]: { id: number; do: K; with: Commands[K][
 
 export type Answer = { id: number; ok: true; gives: unknown } | { id: number; ok: false; error: string };
 
+/** What the server said to a call over HTTP. `body` is null when it is not JSON. */
+export interface HttpAnswer {
+  status: number;
+  body: unknown;
+}
+
 /** Host to driver. `finish` writes everything that is still in memory. */
-export type Order = { to: 'page'; who: string; call: Call } | { to: 'driver'; id: number; do: 'finish' };
+export type Order =
+  | { to: 'page'; who: string; call: Call }
+  | { to: 'driver'; id: number; do: 'finish' }
+  /** A call of the host of a meeting to the server, which only the driver can reach. */
+  | { to: 'server'; id: number; path: string; token: string; body: unknown };
 
 /** Page to driver. */
 export type PageMessage =

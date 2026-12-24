@@ -22,6 +22,11 @@ const sidecar = (part: string, cores?: string): ContainerSpec => ({
 export interface Shaper {
   /** Sets one step and returns the function that ends it. The marks hold the times the network really changed. */
   begin(step: StepName): Promise<() => Promise<StepMark>>;
+  /**
+   * One step of a given length. Both ends wait for it themselves, because reaching into a container
+   * takes up to a second and a half on a busy machine.
+   */
+  hold(step: Exclude<StepName, 'clean'>, ms: number): Promise<StepMark>;
 }
 
 /** Shapes the packets between one person and the server, each direction where it is sent. */
@@ -41,11 +46,27 @@ export async function startShaper(
   const [personPeer, serverPeer] = await Promise.all([peer(person), peer(server)]);
   let busy: StepName | null = null;
   let cleanSince: number | null = null;
+  const take = (step: StepName) => {
+    if (busy) throw new Error(`the step ${busy} has not ended`);
+    busy = step;
+  };
 
   return {
+    async hold(step, ms) {
+      take(step);
+      const run = async (part: string, to: Peer) => {
+        const out = await inside(part, [...shapeCommands(step, to), PRINT_TIME, ['sleep', String(ms / 1000)], ...READ_AND_CLEAR]);
+        const line = out.indexOf('\n') + 1;
+        return { start: parseTime(out.slice(0, line)), ...parseCleared(out.slice(line)) };
+      };
+      const [up, down] = await Promise.all([run(person.part, serverPeer), run(server.part, personPeer)]);
+      busy = null;
+      cleanSince = Math.max(up.at, down.at);
+      return { step, start: Math.min(up.start, down.start), end: cleanSince, shaped: { up: up.counters, down: down.counters } };
+    },
+
     async begin(step) {
-      if (busy) throw new Error(`the step ${busy} has not ended`);
-      busy = step;
+      take(step);
       if (step === 'clean') {
         const start = cleanSince ?? Date.now();
         return async () => {

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { freemem, loadavg, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { BrowserKind, ServerRecipe, StepMark, StepName } from '../types.ts';
-import { PORT, type CommandName, type Commands } from '../driver/protocol.ts';
+import { PORT, type CommandName, type Commands, type HttpAnswer } from '../driver/protocol.ts';
 import { redact } from '../driver/redact.ts';
 import { browserContainer } from './browser.ts';
 import { splitCores, type Split } from './cores.ts';
@@ -12,7 +12,7 @@ import { openDriverLink } from './driverLink.ts';
 import { keepUntilDown } from './lifetime.ts';
 import { fillConfig, type ServerKeys } from './recipe.ts';
 import { startShaper } from './shaper.ts';
-import { joinToken, type Grants } from './token.ts';
+import { joinToken, serviceToken, type Grants, type ServiceGrant } from './token.ts';
 
 const RIG = resolve(import.meta.dir, '..');
 /** The signalling port every recipe has to use. */
@@ -44,12 +44,16 @@ export interface Stack {
   run: string;
   out: string;
   tell<K extends CommandName>(who: string, name: K, needs: Commands[K]['needs'], ms?: number): Promise<Commands[K]['gives']>;
-  /** Tells a page to join, with a token made here. */
-  join(who: string, grants: Grants, needs?: Partial<Commands['join']['needs']>): Promise<Commands['join']['gives']>;
+  /** Tells a page to join, with a token made here. `as` is the identity in the room, the name of the page when absent. */
+  join(who: string, grants: Grants, needs?: Partial<Commands['join']['needs']>, as?: string): Promise<Commands['join']['gives']>;
+  /** One call to the room service of the server, over HTTP and with a token made for it, as our server does it. */
+  service(method: string, body: object, grant: ServiceGrant): Promise<HttpAnswer>;
   /** Waits until the page of this person is there again, after `reload`. */
   pageOf(who: string): Promise<void>;
   /** Starts a step for the shaped person. The returned function ends it. */
   begin(step: StepName): Promise<() => Promise<StepMark>>;
+  /** One step of a length that is kept to the millisecond, which `begin` and its end can not promise. */
+  hold(step: Exclude<StepName, 'clean'>, ms: number): Promise<StepMark>;
   /** Waits, and rejects at once when a page falls silent or a container stops. */
   pause(ms: number): Promise<void>;
   /** CPU use of each browser container, by the first person in it. */
@@ -222,6 +226,10 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
     const shaper = shaped
       ? await startShaper(docker, { part: shaped, ip: ip.person(parts.indexOf(shaped)) }, { part: 'server', ip: ip.server }, split.others)
       : null;
+    const someShaper = () => {
+      if (!shaper) throw new Error('nobody is shaped in this stack');
+      return shaper;
+    };
     const pageOf = (who: string) => link.waitFor(`page of ${who}`, 60_000);
     await Promise.all(browsers.flatMap(({ people }) => people).map(pageOf));
 
@@ -231,13 +239,12 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
         run,
         out,
         tell: link.tell,
-        join: (who, grants, needs) =>
-          link.tell(who, 'join', { url: `ws://${ip.server}:${SIGNAL_PORT}`, token: joinToken(keys, who, grants), ...needs }),
+        join: (who, grants, needs, as = who) =>
+          link.tell(who, 'join', { url: `ws://${ip.server}:${SIGNAL_PORT}`, token: joinToken(keys, as, grants), ...needs }),
+        service: (method, body, grant) => link.post(`/twirp/livekit.RoomService/${method}`, serviceToken(keys, grant), body),
         pageOf,
-        begin(step) {
-          if (!shaper) throw new Error('nobody is shaped in this stack');
-          return guarded(shaper.begin(step));
-        },
+        begin: (step) => guarded(someShaper().begin(step)),
+        hold: (step, ms) => guarded(someShaper().hold(step, ms)),
         pause: link.pause,
         cpu,
         serverCpu,

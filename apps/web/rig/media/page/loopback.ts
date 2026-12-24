@@ -1,5 +1,5 @@
 import type { Commands } from '../driver/protocol.ts';
-import { isPicture } from './sources.ts';
+import { isPicture } from '../signal/people.ts';
 import type { Sending } from './sending.ts';
 import type { Watching } from './watching.ts';
 
