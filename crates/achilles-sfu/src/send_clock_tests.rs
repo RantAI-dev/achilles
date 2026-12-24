@@ -2,15 +2,48 @@
 //! value is worked out from the Go lines named next to it.
 #![allow(clippy::arithmetic_side_effects, reason = "tests")]
 
-use super::{RtpConverter, SendClock};
+use super::{RtpConverter, SendClock, SentPacket};
 use crate::forwarder::SenderReport;
 
 const SECOND: i64 = 1_000_000_000;
 const NOW: i64 = 50 * SECOND;
 
-fn started() -> SendClock {
+const SN: u64 = 1_000;
+
+/// A packet with a payload, in order.
+fn sent(time: i64, sn: u64, ts: u64) -> SentPacket {
+    SentPacket {
+        time,
+        ext_sequence_number: sn,
+        ext_timestamp: ts,
+        has_payload: true,
+        is_out_of_order: false,
+    }
+}
+
+fn padding(time: i64, sn: u64, ts: u64) -> SentPacket {
+    SentPacket {
+        has_payload: false,
+        ..sent(time, sn, ts)
+    }
+}
+
+fn out_of_order(packet: SentPacket) -> SentPacket {
+    SentPacket {
+        is_out_of_order: true,
+        ..packet
+    }
+}
+
+fn new_clock() -> SendClock {
     let mut clock = SendClock::new();
-    clock.on_first_packet(NOW, NOW, 1_000_000, 90_000);
+    clock.set_clock_rate(90_000);
+    clock
+}
+
+fn started() -> SendClock {
+    let mut clock = new_clock();
+    clock.on_packet(NOW, &sent(NOW, SN, 1_000_000));
     clock
 }
 
@@ -60,15 +93,41 @@ fn a_conversion_cuts_towards_zero_and_wraps() {
 
 #[test]
 fn nothing_is_expected_before_the_first_packet() {
-    // rtpstats_sender.go:855-858
+    // rtpstats_sender.go:509, a stream without a clock rate does not start
     let mut clock = SendClock::new();
+    clock.on_packet(NOW, &sent(NOW, SN, 1));
     assert_eq!(clock.expected_rtp_timestamp(NOW), None);
+    // rtpstats_sender.go:855-858
     clock.set_clock_rate(90_000);
     assert_eq!(clock.expected_rtp_timestamp(NOW), None);
-    // rtpstats_sender.go:506, a stream without a clock rate does not start
-    clock.on_first_packet(NOW, NOW, 1, 0);
+    assert_eq!(clock.debug_state(), new_clock().debug_state());
+}
+
+#[test]
+fn padding_does_not_start_the_stream() {
+    // rtpstats_sender.go:514-517
+    let mut clock = new_clock();
+    clock.on_packet(NOW - SECOND, &padding(NOW - SECOND, SN - 1, 999_000));
+    assert_eq!(clock.debug_state(), new_clock().debug_state());
+    clock.on_packet(NOW, &sent(NOW, SN, 1_000_000));
+    assert_eq!(clock.debug_state(), started().debug_state());
+}
+
+#[test]
+fn a_packet_out_of_order_starts_the_stream_without_a_first_time() {
+    // rtpstats_sender.go:519-528 and 544-549
+    let mut clock = new_clock();
+    clock.on_packet(NOW, &out_of_order(sent(NOW, SN, 1_000_000)));
+    assert_eq!(clock.debug_state().start_time, Some(NOW));
+    assert_eq!(clock.debug_state().ext_start_ts, Some(1_000_000));
     assert_eq!(clock.expected_rtp_timestamp(NOW), None);
-    assert_eq!(clock.debug_state().clock_rate, 90_000);
+
+    // the next one in order gives the time, padding too
+    let later = NOW + SECOND;
+    clock.on_packet(later, &padding(later, SN + 1, 1_003_000));
+    assert_eq!(clock.debug_state().start_time, Some(NOW));
+    assert_eq!(clock.debug_state().first_time, Some(later));
+    assert_eq!(clock.expected_rtp_timestamp(later), Some(1_000_000));
 }
 
 #[test]
@@ -84,8 +143,8 @@ fn the_expected_timestamp_grows_with_the_time() {
 #[test]
 fn the_first_packet_counts_from_its_arrival_and_the_start_from_now() {
     // rtpstats_sender.go:521 and 548
-    let mut clock = SendClock::new();
-    clock.on_first_packet(NOW, NOW - SECOND, 1_000_000, 90_000);
+    let mut clock = new_clock();
+    clock.on_packet(NOW, &sent(NOW - SECOND, SN, 1_000_000));
     assert_eq!(clock.debug_state().start_time, Some(NOW));
     assert_eq!(clock.debug_state().first_time, Some(NOW - SECOND));
     assert_eq!(clock.expected_rtp_timestamp(NOW), Some(1_090_000));
@@ -101,23 +160,37 @@ fn the_first_packet_counts_from_its_arrival_and_the_start_from_now() {
 fn only_the_first_packet_sets_the_start() {
     // rtpstats_sender.go:513 and 544
     let mut clock = started();
-    clock.on_first_packet(NOW + SECOND, NOW + SECOND, 5, 48_000);
+    clock.on_packet(NOW + SECOND, &sent(NOW + SECOND, SN + 1, 1_000_001));
     assert_eq!(clock.debug_state(), started().debug_state());
 }
 
 #[test]
 fn an_older_timestamp_moves_the_start_timestamp_alone() {
     // rtpstats_sender.go:635-643
+    let late = NOW + SECOND;
     let mut clock = started();
-    clock.on_packet(1_000_001);
-    assert_eq!(clock.debug_state(), started().debug_state());
-    clock.on_packet(999_000);
+    clock.on_packet(late, &out_of_order(sent(late, SN - 1, 999_000)));
     assert_eq!(clock.expected_rtp_timestamp(NOW), Some(999_000));
-    // before the start there is nothing to lower
-    let mut clock = SendClock::new();
-    clock.set_clock_rate(90_000);
-    clock.on_packet(5);
-    assert_eq!(clock.debug_state().ext_start_ts, None);
+    assert_eq!(clock.debug_state().first_time, Some(NOW));
+
+    // a later number with an older time does it too, padding or not
+    let mut clock = started();
+    clock.on_packet(late, &padding(late, SN + 1, 999_000));
+    assert_eq!(clock.expected_rtp_timestamp(NOW), Some(999_000));
+}
+
+#[test]
+fn padding_from_before_the_first_packet_moves_nothing() {
+    // rtpstats_sender.go:569-573
+    let late = NOW + SECOND;
+    let mut clock = started();
+    clock.on_packet(late, &out_of_order(padding(late, SN - 1, 999_000)));
+    assert_eq!(clock.debug_state(), started().debug_state());
+
+    // rtpstats_sender.go:575-596: an older packet with a payload becomes the first one
+    clock.on_packet(late, &out_of_order(sent(late, SN - 3, 990_000)));
+    clock.on_packet(late, &out_of_order(padding(late, SN - 2, 980_000)));
+    assert_eq!(clock.expected_rtp_timestamp(NOW), Some(980_000));
 }
 
 #[test]
