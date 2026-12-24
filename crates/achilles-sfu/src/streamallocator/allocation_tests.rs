@@ -72,7 +72,7 @@ fn three_tracks_are_allocated_in_the_order_of_adding() {
 fn a_lower_capacity_is_shared_layer_by_layer() {
     let mut bench = Bench::cameras(3, false);
     bench.congest(SECOND, 1_000 * K);
-    // :1206-1224. Everyone gets 0/0 to 1/1, which leaves 100 for the first 1/2
+    // :1204-1229. Everyone gets 0/0 to 1/1, which leaves 100 for the first 1/2
     assert_eq!(
         bench.effects(),
         [allocated(1, 1, 2), allocated(2, 1, 1), allocated(3, 1, 1)]
@@ -96,7 +96,7 @@ fn a_track_that_steps_down_gives_its_bits_to_the_farthest() {
     assert_eq!(bench.state().video_tracks[1].max_layer, layer(0, 3)); // :533
     bench.run();
     // :968-983. 1/1 to 0/3 leaves 150 of 1000. Track 3 is 1.5 away, track 1 is 1.25 away, so track 3
-    // gets 1/2 for 100. Then both are 1.25 away and need 100 of the last 50 (:1116-1137)
+    // gets 1/2 for 100. Then both are 1.25 away and need 100 of the last 50 (:1116-1142)
     assert_eq!(
         bench.effects(),
         [
@@ -127,7 +127,7 @@ fn third_comes_back(allow_pause: bool, capacity: i64) -> Bench {
 fn a_track_that_comes_back_takes_from_the_best_offer() {
     for allow_pause in [false, true] {
         let mut bench = third_comes_back(allow_pause, 1_000 * K);
-        // :1028-1066. No headroom. From 1/3 the best offer is 1/0, forwarder.go:1391-1419: 300 at a
+        // :1040-1075. No headroom. From 1/3 the best offer is 1/0, forwarder.go:1390-1419: 300 at a
         // cost of 3, and the ties 200 at 2 and 100 at 1 save less. That is enough for 0/0
         assert_eq!(bench.effects(), [allocated(1, 1, 0), allocated(3, 0, 0)]);
         assert_eq!(bench.targets(), [layer(1, 0), layer(1, 3), layer(0, 0)]);
@@ -136,14 +136,42 @@ fn a_track_that_comes_back_takes_from_the_best_offer() {
 }
 
 #[test]
+fn the_nearest_track_of_the_lowest_priority_offers_first() {
+    // 1/0 is out of reach for the first one
+    let costly = [
+        [50 * K, 75 * K, 100 * K, 150 * K],
+        [400 * K, 500 * K, 600 * K, 700 * K],
+        [1_000 * K, 1_200 * K, 1_400 * K, 1_600 * K],
+    ];
+    for (priority_of_second, offers) in [(1, allocated(2, 1, 0)), (5, allocated(1, 0, 2))] {
+        let mut bench = Bench::new(false);
+        bench.add(key(1), TrackSource::Camera, false, costly, layer(2, 3));
+        bench.add_camera(2);
+        bench.add_camera(3);
+        bench.alloc.set_track_priority(key(2), priority_of_second);
+        assert!(bench.forwarder(3).mute(true, true));
+        bench.run();
+        bench.congest(SECOND, 450 * K);
+        assert_eq!(bench.targets(), [layer(0, 3), layer(1, 1), INVALID_LAYER]);
+        bench.forget();
+        assert!(bench.forwarder(3).mute(false, true));
+        bench.alloc.on_subscription_changed(key(3));
+        bench.run();
+        // track.go:269-279. The second one is 1.5 away and the first one 2, but a lower priority
+        // comes before that. Either offer is enough for the 50 of 0/0
+        assert_eq!(bench.effects(), [offers, allocated(3, 0, 0)]);
+    }
+}
+
+#[test]
 fn a_track_that_comes_back_without_an_offer_is_paused_only_when_allowed() {
     // both others are at 0/0 already and have nothing to give
     let mut bench = third_comes_back(false, 100 * K);
-    assert_eq!(bench.effects(), [allocated(3, 0, 0)]); // :1070-1072
+    assert_eq!(bench.effects(), [allocated(3, 0, 0)]); // :1073-1075
     assert_eq!(bench.targets(), [layer(0, 0); 3]);
 
     let bench = third_comes_back(true, 100 * K);
-    // :1073-1077
+    // :1076-1080
     assert_eq!(
         bench.effects(),
         [without_layer(3, VideoPauseReason::Bandwidth, false)]
@@ -167,7 +195,7 @@ fn a_track_that_comes_back_climbs_in_steps_of_the_headroom() {
     assert!(bench.forwarder(2).mute(false, true));
     bench.alloc.on_subscription_changed(key(2));
     bench.run();
-    // :981-1022. The 80 are not lowered from layer to layer, and forwarder.go:1175 adds what the
+    // :993-1034. The 80 are not lowered from layer to layer, and forwarder.go:1177 adds what the
     // layer before has. So every step up to 80 is taken: 50, 25, 25, 50, 50. The next one is 100
     assert_eq!(bench.effects(), [allocated(2, 1, 0)]);
 }
@@ -233,7 +261,7 @@ fn a_new_priority_shares_again_only_when_deficient() {
 
     bench.alloc.set_track_priority(key(3), 7);
     bench.alloc.set_track_priority(key(2), 5);
-    // one event for both, :365-370
+    // one event for both, :364-370
     assert_eq!(bench.state().events_queue, [Event::AllocateAllTracks]);
     bench.run();
     assert!(bench.effects().is_empty()); // :695
@@ -273,7 +301,7 @@ fn with_plain_share(config: StreamAllocatorConfig, allow_pause: bool) -> Bench {
 fn a_share_with_one_layer_is_exempt() {
     let mut bench = with_plain_share(StreamAllocatorConfig::default(), false);
     bench.congest(SECOND, 1_000 * K);
-    // :1178-1194, its 500 come off first
+    // :1176-1188, its 500 come off first
     assert_eq!(bench.effects(), [allocated(2, 0, 0), allocated(1, 1, 3)]);
 
     let config = StreamAllocatorConfig {
@@ -282,7 +310,7 @@ fn a_share_with_one_layer_is_exempt() {
     };
     let mut bench = with_plain_share(config, false);
     bench.congest(SECOND, 1_000 * K);
-    // :1191, they do not come off
+    // :1185, they do not come off
     assert_eq!(bench.effects(), [allocated(2, 0, 0), allocated(1, 2, 1)]);
 }
 
@@ -290,7 +318,7 @@ fn a_share_with_one_layer_is_exempt() {
 fn an_exempt_share_can_leave_nothing() {
     let mut bench = with_plain_share(StreamAllocatorConfig::default(), true);
     bench.congest(SECOND, 400 * K);
-    // :1196-1208
+    // :1190-1202
     assert_eq!(
         bench.effects(),
         [
@@ -309,7 +337,7 @@ fn an_exempt_share_can_leave_nothing() {
 fn a_video_that_does_not_fit_keeps_the_lowest_layer_or_pauses() {
     let mut bench = Bench::cameras(3, false);
     bench.congest(SECOND, 100 * K);
-    // forwarder.go:1183-1193, the third 0/0 is taken although nothing is left
+    // forwarder.go:1190-1193, the third 0/0 is taken although nothing is left
     assert_eq!(
         bench.effects(),
         [allocated(1, 0, 0), allocated(2, 0, 0), allocated(3, 0, 0)]
@@ -351,7 +379,7 @@ fn a_video_that_does_not_fit_keeps_the_lowest_layer_or_pauses() {
 fn without_any_capacity_every_managed_track_is_paused_in_one_update() {
     let mut bench = Bench::cameras(2, true);
     bench.congest(SECOND, 0);
-    // :1200-1208
+    // :1193-1202
     assert_eq!(
         bench.effects(),
         [
@@ -376,7 +404,7 @@ fn the_minimum_capacity_replaces_a_lower_estimate() {
     bench.add_camera(1);
     bench.run();
     bench.congest(SECOND, 10 * K);
-    assert_eq!(bench.effects(), [allocated(1, 0, 3)]); // :1258-1266
+    assert_eq!(bench.effects(), [allocated(1, 0, 3)]); // :1258-1259
 }
 
 #[test]
@@ -440,7 +468,7 @@ fn a_bitrate_that_is_not_known_is_not_made_up() {
     // it may forward what comes, but counts as 0
     assert_eq!(bench.targets()[0], layer(2, 3));
     bench.congest(SECOND, 500 * K);
-    // the other one gets all, the rest is what forwarder.go:1465-1476 does without a bitrate
+    // the other one gets all, the rest is what forwarder.go:1466-1479 does without a bitrate
     assert_eq!(
         bench.effects(),
         [
@@ -510,7 +538,7 @@ fn the_end_of_an_early_warning_allocates_everything_again() {
     // the estimate from REMB never does this
     bench.alloc.post_event(Event::CongestionStateChange(change));
     bench.run();
-    assert_eq!(bench.effects(), [allocated(1, 2, 3), allocated(2, 2, 3)]); // :864-873
+    assert_eq!(bench.effects(), [allocated(1, 2, 3), allocated(2, 2, 3)]); // :865-872
     assert_eq!(bench.state().committed_channel_capacity, 0);
 }
 
