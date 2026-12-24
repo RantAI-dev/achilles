@@ -996,6 +996,27 @@ fn publish_red_offer(disable_red: bool) -> (Engine, Vec<String>, TrackKey) {
     (e, pts, key)
 }
 
+/// The browser ends a publication ("Stop sharing") by setting its m-line inactive in
+/// the next offer. No signal message follows, so the direction change ends the track.
+#[test]
+fn a_published_track_ends_when_its_media_section_stops_sending() {
+    use str0m::media::Direction;
+    let (mut e, _, key) = publish_red_offer(false);
+    let (pid, pc) = e
+        .parts
+        .iter()
+        .find(|(_, p)| p.published.contains(&key))
+        .map(|(pid, p)| (*pid, p.publisher))
+        .expect("publisher");
+    let now = Instant::now();
+    e.on_media_changed(pc, Mid::from("0"), Direction::RecvOnly, now);
+    e.on_media_changed(pc, Mid::from("1"), Direction::Inactive, now);
+    assert!(e.tracks.contains_key(&key), "the track stays while its own m-line sends");
+    e.on_media_changed(pc, Mid::from("0"), Direction::Inactive, now);
+    assert!(!e.tracks.contains_key(&key), "the track ends with its m-line");
+    assert!(e.parts[&pid].published.is_empty());
+}
+
 /// RED rides its own payload type: str0m folds it onto Opus (it never shows in
 /// `remote_pts`), so crabkit must still learn that 63 is RED. Otherwise RED
 /// packets are taken for Opus and reach subscribers as undecodable "Opus".
