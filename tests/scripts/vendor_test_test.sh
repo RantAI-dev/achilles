@@ -60,6 +60,14 @@ check "the copy that is off prints its reason" 1 "$(grep -c '^vendor-test: quiet
 check "cargo runs once, in the copy, locked, optimised, with overflow checks and its own target directory" \
   "codec: test --locked --workspace --features a,codec/b opt=3 overflow=true,true target=$work/t/vendor/codec" "$(cat "$work/calls")"
 
+describe quiet $'tests = true\noptimise = false'
+run >/dev/null
+check "a copy can be built without optimisation, and the others keep theirs" "codec opt=3,quiet opt=0" \
+  "$(sed -E 's/^([a-z]+):.* (opt=[0-9]).*/\1 \2/' "$work/calls" | paste -sd,)"
+describe quiet 'optimise = "no"'
+check "a wrong value for optimise fails" 1 "$(run | grep -c 'quiet.toml: optimise must be true or false$')"
+describe quiet $'tests = false\nreason = "needs a network"'
+
 describe broken 'tests = true'
 out="$(run)"; rc=$?
 check "a failing copy fails the script" 1 "$rc"

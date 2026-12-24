@@ -29,9 +29,8 @@ fi
 
 # A directory for each copy: two copies may hold crates of the same name.
 target="$(realpath -m "${CARGO_TARGET_DIR:-$root/target}")/vendor"
-# A codec without optimisation takes minutes for its tests. Overflow checks are set because a copy's
-# own manifest could turn them off.
-export CARGO_PROFILE_DEV_OPT_LEVEL=3 CARGO_PROFILE_DEV_OVERFLOW_CHECKS=true CARGO_PROFILE_TEST_OVERFLOW_CHECKS=true
+# Overflow checks are set because a copy's own manifest could turn them off.
+export CARGO_PROFILE_DEV_OVERFLOW_CHECKS=true CARGO_PROFILE_TEST_OVERFLOW_CHECKS=true
 log="$(mktemp)" || exit 2
 trap 'rm -f "$log"' EXIT
 failed=()
@@ -40,8 +39,10 @@ for copy in "${copies[@]}"; do
     echo "vendor-test: $copy is off: $(field "$copy" reason)"; continue
   fi
   features="$(field "$copy" features | paste -sd,)"
+  # A codec without optimisation takes minutes for its tests. Other code spends them on the build.
+  opt=3; [ "$(field "$copy" optimise)" = false ] && opt=0
   start=$SECONDS
-  if (cd "vendor/$copy" && CARGO_TARGET_DIR="$target/$copy" \
+  if (cd "vendor/$copy" && CARGO_TARGET_DIR="$target/$copy" CARGO_PROFILE_DEV_OPT_LEVEL="$opt" \
       cargo test --locked --workspace ${features:+--features "$features"}) >"$log" 2>&1; then
     echo "vendor-test: $copy ok ($((SECONDS - start))s)"
   else

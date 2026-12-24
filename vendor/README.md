@@ -38,6 +38,7 @@ security = "https://github.com/example/codec/security/advisories"
 | `added` | Files that are ours and not upstream's, `[]` for none. They have no hash, so review reads them |
 | `tests` | `true` when `scripts/vendor-test.sh` runs the copy's tests |
 | `features` | Optional. The Cargo features those tests need, `package/feature` when the root has no package |
+| `optimise` | Optional. `false` builds the tests without optimisation, for code whose build takes longer than its tests. The default is `true` |
 | `reason` | One line that says why the tests are off. Required with `tests = false` |
 | `security` | Where upstream publishes security news |
 

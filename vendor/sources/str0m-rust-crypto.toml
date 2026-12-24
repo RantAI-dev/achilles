@@ -7,4 +7,5 @@ licence = "MIT OR Apache-2.0"
 left_out = []
 added = []
 tests = true
+optimise = false
 security = "https://github.com/algesten/str0m/security/advisories"
