@@ -34,7 +34,7 @@ export function soundsOf({ steps }: RigResult, timeline: readonly TimelinePart[]
 
 const sameTrack = (a: HeardSound) => (b: HeardSound) => a.label === b.label && a.who === b.who;
 
-/** One reason for the whole pair, named after the track that is furthest off. */
+/** One reason for the whole pair, named after the track that is furthest off. All uneven tracks decide which side is longer. */
 export function unevenPauses(sides: PairRecord['sides'] | null): PairRecord['voidBecause'] {
   const other = sides?.b.result?.sound ?? [];
   const uneven = (sides?.a.result?.sound ?? []).flatMap((a) => {
@@ -47,11 +47,13 @@ export function unevenPauses(sides: PairRecord['sides'] | null): PairRecord['voi
   const worst = uneven.sort((x, y) => y.over - x.over)[0];
   if (!worst) return [];
   const { a, b, allowed } = worst;
+  const sum = uneven.reduce((all, one) => all + one.b.pausedMs - one.a.pausedMs, 0);
   const more = uneven.length > 1 ? `, and ${uneven.length - 1} more tracks` : '';
   return [{
     side: 'both',
     kind: 'rig',
     reason: `the sound devices paused unevenly: ${a.label}, ${a.who}, ${Math.round(a.pausedMs)} and ${Math.round(b.pausedMs)} ms, ${allowed} ms apart is allowed${more}`,
+    ...(sum === 0 ? {} : { longer: sum > 0 ? 'b' : 'a' }),
   }];
 }
 

@@ -32,7 +32,13 @@ export interface PairRecord {
   before: Load;
   after: Load;
   /** Why the pair does not count; empty when it does. */
-  voidBecause: { side: SideName | 'both'; kind: ReasonKind; reason: string }[];
+  voidBecause: {
+    side: SideName | 'both';
+    kind: ReasonKind;
+    reason: string;
+    /** With uneven pauses: whose browsers paused for longer. */
+    longer?: SideName;
+  }[];
 }
 
 export interface Session {
