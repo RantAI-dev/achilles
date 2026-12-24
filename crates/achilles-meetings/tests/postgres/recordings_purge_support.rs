@@ -451,7 +451,7 @@ pub async fn reclaim_jobs_of(pool: &PgPool, blob_id: Uuid) -> i64 {
 }
 
 /// Keeps the log lines of this crate that are written on the test's thread, one string each:
-/// every field as `name=value`.
+/// the level, then every field as `name=value`.
 #[derive(Clone, Default)]
 pub struct LogLines(Arc<Mutex<Vec<String>>>);
 
@@ -501,7 +501,7 @@ impl tracing::Subscriber for LogLines {
                 self.0.push_str(&format!("{}={value:?} ", field.name()));
             }
         }
-        let mut fields = Fields(String::new());
+        let mut fields = Fields(format!("{} ", event.metadata().level()));
         event.record(&mut fields);
         self.0.lock().unwrap().push(fields.0);
     }
