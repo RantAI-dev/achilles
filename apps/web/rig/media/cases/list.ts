@@ -2,6 +2,7 @@ import { data } from './suite/data.ts';
 import { deleteRoom } from './suite/deleteRoom.ts';
 import { five } from './suite/five.ts';
 import { fullReconnect } from './suite/fullReconnect.ts';
+import { h264 } from './suite/h264.ts';
 import { join } from './suite/join.ts';
 import { kick } from './suite/kick.ts';
 import { layers } from './suite/layers.ts';
@@ -25,5 +26,5 @@ import type { Case } from './types.ts';
 export const CASES: readonly Case[] = [
   join, oneToOne, five, twoRooms, mute, kick, deleteRoom, data, shortCut, resumeAfterCut, resumeAsked,
   fullReconnect, sameName, sameMoment, screenShare, speakers,
-  quality, resumePublish, layers, recording, tcpOnly, udpDies, nine,
+  quality, resumePublish, layers, recording, tcpOnly, udpDies, nine, h264,
 ];
