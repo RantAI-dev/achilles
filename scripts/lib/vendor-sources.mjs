@@ -24,6 +24,7 @@ const required = {
 };
 const optional = {
   features: [list, "a list of Cargo features"],
+  optimise: [(v) => typeof v === "boolean", "true or false"],
   reason: [text, "one line of text"],
 };
 
@@ -56,7 +57,7 @@ for (const name of names) {
   if (toml.tests === false && !("reason" in toml)) {
     faults.push(`${file}: tests are off without a reason`);
   }
-  for (const field of ["tests", "reason", "features", "left_out", "added"]) {
+  for (const field of ["tests", "optimise", "reason", "features", "left_out", "added"]) {
     for (const value of [toml[field] ?? []].flat()) records.push(`${copy}\t${field}\t${value}`);
   }
 }

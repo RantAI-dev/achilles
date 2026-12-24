@@ -15,4 +15,5 @@ added = []
 # openssl, which builds C, so here they pass empty. Upstream's integration tests are left out: they
 # need recorded traffic and more crates.
 tests = true
+optimise = false
 security = "https://github.com/algesten/str0m/security/advisories"
