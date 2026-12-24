@@ -23,7 +23,7 @@ pub(crate) struct Styles<'a> {
     /// The format of a cell without one: what it has is no style of its own.
     plain: Option<&'a Font>,
     of_format: HashMap<i32, Option<String>>,
-    /// The formats the file defines, by their id: found once, as every number may ask.
+    /// The formats the file defines, by their id: looked up by number.
     formats: HashMap<i32, NumberFormat>,
     ids: HashMap<String, String>,
     pub(crate) table: std::collections::BTreeMap<String, Style>,
@@ -87,6 +87,11 @@ impl<'a> Styles<'a> {
         Some(Cow::Owned(NumberFormat::of(&built_in)))
     }
 
+    /// The id of the plain style, by which a cell undoes the style of its row or column.
+    pub(crate) fn plain_id(&mut self) -> Result<String, OfficeError> {
+        self.add(Style::default())
+    }
+
     /// Whether a number with the cell format `format` is a day.
     pub(crate) fn is_dated(&self, format: i32) -> bool {
         self.number_format(format).is_some_and(|one| one.dated)
@@ -104,23 +109,25 @@ impl<'a> Styles<'a> {
         let style =
             at(&self.book.styles.cell_xfs, format).map(|xf| self.style(xf, format, dropped));
         let id = match style {
-            Some(style) if style != Style::default() => {
-                // A style has floats, so its text is what tells two apart.
-                let key = format!("{style:?}");
-                if let Some(id) = self.ids.get(&key) {
-                    Some(id.clone())
-                } else {
-                    within(self.ids.len() + 1, MAX_STYLES)?;
-                    let number = u32::try_from(self.ids.len() + 1).unwrap_or(u32::MAX);
-                    let id = format!("t{}", base36(number));
-                    self.ids.insert(key, id.clone());
-                    self.table.insert(id.clone(), style);
-                    Some(id)
-                }
-            }
+            Some(style) if style != Style::default() => Some(self.add(style)?),
             _ => None,
         };
         self.of_format.insert(format, id.clone());
+        Ok(id)
+    }
+
+    /// The id of `style` in the table, which holds each once.
+    fn add(&mut self, style: Style) -> Result<String, OfficeError> {
+        // A style has floats, so its text is what tells two apart.
+        let key = format!("{style:?}");
+        if let Some(id) = self.ids.get(&key) {
+            return Ok(id.clone());
+        }
+        within(self.ids.len() + 1, MAX_STYLES)?;
+        let number = u32::try_from(self.ids.len() + 1).unwrap_or(u32::MAX);
+        let id = format!("t{}", base36(number));
+        self.ids.insert(key, id.clone());
+        self.table.insert(id.clone(), style);
         Ok(id)
     }
 
@@ -233,7 +240,16 @@ pub(crate) fn is_date(code: &str) -> bool {
                 chars.find(|c| *c == '"');
             }
             '[' => {
-                chars.find(|c| *c == ']');
+                let inside: String = chars.by_ref().take_while(|c| *c != ']').collect();
+                // Hours, minutes or seconds in brackets count past a day: a length of time.
+                let inside = inside.to_ascii_lowercase();
+                let units = ['h', 'm', 's'];
+                if units
+                    .iter()
+                    .any(|unit| !inside.is_empty() && inside.chars().all(|c| c == *unit))
+                {
+                    return false;
+                }
             }
             '\\' | '_' | '*' => {
                 chars.next();
@@ -256,6 +272,10 @@ mod tests {
         }
         for code in [
             "h:mm",
+            "[h]:mm",
+            "[mm]:ss",
+            "[h]",
+            "[MM]",
             "[h]:mm:ss",
             "mm:ss",
             "0.00",

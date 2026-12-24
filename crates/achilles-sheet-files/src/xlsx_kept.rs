@@ -1,5 +1,6 @@
-//! The formulas of a sheet as the file has them, kept beside what the importer gets: a document
-//! stores their text.
+//! What of a sheet is read here and kept beside what the importer gets: the text of its formulas,
+//! which the document stores, and its merged areas, which the importer never sees as it empties
+//! the cells under them.
 
 use std::collections::HashMap;
 
@@ -7,7 +8,7 @@ use achilles_office::OfficeError;
 use quick_xml::escape::escape;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 
-use crate::xlsx_sheet::area;
+use crate::xlsx_sheet::{area, position};
 use crate::xlsx_xml::{attributes, text_of};
 
 /// A 1-based row and column.
@@ -25,6 +26,18 @@ pub(crate) struct SheetKept {
     pub(crate) formulas: HashMap<Place, Formula>,
     /// The cell each shared formula is written for, and its text.
     pub(crate) shared: HashMap<u32, (Place, String)>,
+    /// The first and last cell of each merged area.
+    pub(crate) merges: Vec<(Place, Place)>,
+}
+
+/// The first and last cell of a `ref`, top left first.
+pub(crate) fn corners(reference: &str) -> Option<(Place, Place)> {
+    let (first, last) = reference.split_once(':').unwrap_or((reference, reference));
+    let (first, last) = (position(first)?, position(last)?);
+    Some((
+        (first.0.min(last.0), first.1.min(last.1)),
+        (first.0.max(last.0), first.1.max(last.1)),
+    ))
 }
 
 #[derive(Clone, Copy, PartialEq)]

@@ -141,7 +141,9 @@ fn an_error_the_importer_has_no_name_for_keeps_its_text() {
     let rows = r##"<row r="1"><c r="A1" t="e"><v>#FIELD!</v></c><c r="B1" t="e"><v>#DIV/0!</v></c></row>"##;
     let out = Package::rows(rows).import().unwrap();
     assert_eq!(cell(out.first(), "A1"), Some(&text("#FIELD!")));
-    assert_eq!(cell(out.first(), "B1"), Some(&text("#DIV/0!")));
+    let formula = "=#DIV/0!".to_owned();
+    let known = CellContent::Formula { formula };
+    assert_eq!(cell(out.first(), "B1"), Some(&known));
 }
 
 #[test]

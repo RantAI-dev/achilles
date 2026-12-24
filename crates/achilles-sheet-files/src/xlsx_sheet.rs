@@ -13,7 +13,7 @@ use quick_xml::events::{BytesEnd, BytesStart, Event};
 use crate::left_out::LeftOut;
 use crate::new_sheet::within;
 use crate::xlsx_dates::serial;
-use crate::xlsx_kept::{Element as F, Formula, Place, SheetKept, Type, escaped};
+use crate::xlsx_kept::{Element as F, Formula, Place, SheetKept, Type, corners, escaped};
 use crate::xlsx_lookups::Lookups;
 use crate::xlsx_parts::{PHONETIC, holds, too_big};
 use crate::xlsx_xml::{
@@ -167,6 +167,7 @@ impl Sheets {
                 "mergeCell" => {
                     let reference = attributes(start)?.remove("ref").unwrap_or_default();
                     let cells = area(&reference).ok_or(OfficeError::Invalid)?;
+                    let corners = corners(&reference).ok_or(OfficeError::Invalid)?;
                     self.merges += 1;
                     within(self.merges, MAX_MERGES)?;
                     merged += cells;
@@ -175,6 +176,10 @@ impl Sheets {
                     if merged > MAX_MERGED_CELLS || self.merged > 4 * MAX_MERGED_CELLS {
                         return Err(OfficeError::PayloadTooLarge);
                     }
+                    if corners.0 != corners.1 {
+                        self.kept.merges.push(corners);
+                    }
+                    return Ok(Visit::Drop);
                 }
                 "c" => {
                     return Ok(Visit::Replace(self.cell(
