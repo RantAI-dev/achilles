@@ -131,13 +131,20 @@ export function useMeetingSession(
     return cleanupSession();
   }, [cleanupSession]);
 
+  // In development React also runs the effects below again right after the mount, when the call dock has already
+  // asked to join. A call has no answer to forget, and `isStale` ends a join whose page is gone.
+  const leavePage = useCallback(
+    () => (visitRef.current?.isCall ? cleanupSession() : finishVisit()),
+    [cleanupSession, finishVisit]
+  );
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      void finishVisit();
+      void leavePage();
     };
-  }, [finishVisit]);
+  }, [leavePage]);
 
   const resetConsentAndSessionRefs = useCallback(() => {
     autoJoiningRef.current = false;
@@ -151,8 +158,8 @@ export function useMeetingSession(
     setErrorMessage(null);
     setRefused(null);
     setPhase('idle');
-    void finishVisit();
-  }, [meeting?.id, sessionEpoch, finishVisit, resetConsentAndSessionRefs]);
+    void leavePage();
+  }, [meeting?.id, sessionEpoch, leavePage, resetConsentAndSessionRefs]);
 
   const handleMeetingEnded = useCallback(
     async (targetMeetingId: string, beforeExpiresAt: string | null, requestEpoch: number) => {
