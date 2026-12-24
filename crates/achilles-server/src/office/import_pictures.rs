@@ -149,7 +149,7 @@ impl OfficeImports {
                 let slot = Arc::clone(hold);
                 tokio::task::spawn_blocking(move || {
                     let _slot = slot;
-                    importer.picture(&source, &picture.part)
+                    importer.picture(&source, &picture.part, MAX_PICTURE_BYTES)
                 })
                 .await
                 .map_err(internal)??

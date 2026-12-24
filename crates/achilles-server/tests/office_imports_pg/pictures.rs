@@ -266,6 +266,7 @@ async fn an_imported_picture_outlives_the_reservation() {
     let (world, deck) = World::with_deck(LIMIT).await;
     deck.show([png(10, 10, 100)]);
     let (_, pictures) = imported(&world, &deck).await;
+    assert_eq!(*deck.asked.lock().unwrap(), [10 * MIB]);
 
     sqlx::query("UPDATE workspace_upload_reservations SET expires_at = now() - interval '1 hour'")
         .execute(&world.pool)
@@ -424,14 +425,8 @@ async fn a_right_lost_while_pictures_are_stored_leaves_no_asset_and_no_picture()
     world.finish().await;
 }
 
-#[tokio::test]
-async fn an_id_the_importer_did_not_make_is_refused_and_left_alone() {
-    let (world, deck) = World::with_deck(LIMIT).await;
-    let budi = world.member("budi.santoso@sinar-abadi.test").await;
-    let theirs = world.upload(&budi, "Team.png", &png(3, 3, 100)).await;
-    let own = world
-        .upload(&world.owner, "Mine.png", &png(3, 3, 100))
-        .await;
+/// A ready blob of a person of another organization.
+async fn foreign_blob(world: &World) -> Uuid {
     let outsider = world.outsider().await;
     let foreign = Uuid::now_v7();
     sqlx::query(
@@ -447,6 +442,18 @@ async fn an_id_the_importer_did_not_make_is_refused_and_left_alone() {
     .execute(&world.pool)
     .await
     .unwrap();
+    foreign
+}
+
+#[tokio::test]
+async fn an_id_the_importer_did_not_make_is_refused_and_left_alone() {
+    let (world, deck) = World::with_deck(LIMIT).await;
+    let budi = world.member("budi.santoso@sinar-abadi.test").await;
+    let theirs = world.upload(&budi, "Team.png", &png(3, 3, 100)).await;
+    let own = world
+        .upload(&world.owner, "Mine.png", &png(3, 3, 100))
+        .await;
+    let foreign = foreign_blob(&world).await;
 
     for named in [theirs, own, foreign] {
         deck.show_named(vec![(None, png(1, 1, 100)), (Some(named), png(2, 2, 100))]);
@@ -511,6 +518,7 @@ async fn the_registration_judges_each_picture_itself() {
         .execute(&world.pool)
         .await
         .unwrap();
+    let foreign = foreign_blob(&world).await;
 
     let workspace = world.workspace();
     let person = WorkspaceCaller {
@@ -531,6 +539,7 @@ async fn the_registration_judges_each_picture_itself() {
         (AssetKind::Slide, unsniffed, false),
         (AssetKind::Slide, unready, false),
         (AssetKind::Slide, unreserved, false),
+        (AssetKind::Slide, foreign, false),
         (AssetKind::Slide, Uuid::now_v7(), false),
     ] {
         let mut tx = world.pool.begin().await.unwrap();
@@ -753,27 +762,53 @@ async fn two_servers_that_settle_one_import_register_once() {
     world.finish().await;
 }
 
+/// A server whose settlement gets no answer to its commit, after the commit reached the
+/// database or after it was rolled back.
+fn losing_the_answer(world: &World, deck: &Arc<Deck>, committed: bool) -> Arc<OfficeImports> {
+    let server = deck_service(
+        world.pool.clone(),
+        world.child.clone(),
+        world.store.clone(),
+        deck,
+        LIMIT,
+    );
+    let server = Arc::into_inner(server)
+        .unwrap()
+        .with_commit_seam_for_test(Arc::new(move |tx| {
+            Box::pin(async move {
+                if committed {
+                    tx.commit().await?;
+                } else {
+                    tx.rollback().await?;
+                }
+                Err(sqlx::Error::Io(std::io::Error::other("commit answer lost")))
+            })
+        }));
+    Arc::new(server)
+}
+
+#[tokio::test]
+async fn a_settlement_that_was_rolled_back_gives_the_pictures_back() {
+    let (world, deck) = World::with_deck(LIMIT).await;
+    deck.show([png(1, 1, 100)]);
+    queue(&world, &world.owner, None).await;
+    let lost = losing_the_answer(&world, &deck, false)
+        .run_next()
+        .await
+        .unwrap();
+    assert!(lost.is_err(), "{lost:?}");
+    assert_given_back(&world, &deck.last_named()).await;
+    assert_eq!(world.assets().await, 0);
+    world.finish().await;
+}
+
 #[tokio::test]
 async fn a_lost_answer_of_the_commit_keeps_the_picture() {
     let (world, deck) = World::with_deck(LIMIT).await;
     deck.show([png(1, 1, 100)]);
     queue(&world, &world.owner, None).await;
-    let server = deck_service(
-        world.pool.clone(),
-        world.child.clone(),
-        world.store.clone(),
-        &deck,
-        LIMIT,
-    );
-    let server = Arc::into_inner(server)
-        .unwrap()
-        .with_commit_seam_for_test(Arc::new(|tx| {
-            Box::pin(async move {
-                tx.commit().await?;
-                Err(sqlx::Error::Io(std::io::Error::other("commit answer lost")))
-            })
-        }));
-    let lost = Arc::new(server).run_next().await.unwrap();
+    let server = losing_the_answer(&world, &deck, true);
+    let lost = server.run_next().await.unwrap();
     assert!(lost.is_err(), "{lost:?}");
     let picture = deck.last_named()[0];
     eventually("the guard ran", async || {
