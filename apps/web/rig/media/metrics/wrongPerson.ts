@@ -1,5 +1,5 @@
 /** A track that carries another person than it says. */
-import { SYMBOL_MS } from '../signal/melody';
+import { SYMBOL_MS, symbolAt } from '../signal/melody';
 import type { PersonNo, RigEvent } from '../types';
 import { melodyStartOf } from './clock';
 import type { Span } from './gaps';
@@ -88,8 +88,9 @@ function inARow(
   const runs: { t: number; length: number }[] = [];
   for (const [slot, { count, t }] of [...hits].sort((a, b) => a[0] - b[0])) {
     if (count < enough) continue;
-    if (slot === previous + 1) runs[runs.length - 1]!.length++;
-    else runs.push({ t, length: 1 });
+    if (slot !== previous + 1) runs.push({ t, length: 1 });
+    // Equal tones in a row count as one: a tone that the browser held to fill a hole sounds just like them.
+    else if (symbolAt(person, slot) !== symbolAt(person, previous)) runs[runs.length - 1]!.length++;
     previous = slot;
   }
   const longest = runs.reduce<(typeof runs)[0] | null>((most, run) => (run.length > (most?.length ?? 0) ? run : most), null);

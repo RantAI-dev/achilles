@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { SYMBOL_MS, symbolAt } from '../../signal/melody';
 import type { RigEvent } from '../../types';
 import { melodiesOfOthers, picturesOfOthers, wrongMelody, wrongPictures } from '../wrongPerson';
 import { audio, picture, sender, T0, tones, video } from './run';
@@ -54,6 +55,17 @@ describe('wrong person', () => {
       expect(found[0]!.saw).toBe(9);
       expect(Math.abs(found[0]!.t - (T0 + 2000))).toBeLessThanOrEqual(80);
     }
+  });
+
+  test('counts equal tones in a row once, because a held tone sounds like them', () => {
+    // Five tones of person 9 of which exactly two neighbours are equal.
+    const equal = (slot: number) => symbolAt(9, slot) === symbolAt(9, slot - 1);
+    let first = 60;
+    while ([1, 2, 3, 4].filter((i) => equal(first + i)).length !== 1 || equal(first) || equal(first + 5)) first++;
+    // `tones` sounds 180 ms late.
+    const at = -900 + 180 + first * SYMBOL_MS;
+    const five = [...senders, tones(0, at), tones(at, at + 5 * SYMBOL_MS, { who: () => 9, melodyAt: -900 }), tones(at + 5 * SYMBOL_MS, 7000)];
+    expect(melodiesOfOthers(five, audio)!.map((one) => [one.saw, one.length, one.confirmed])).toEqual([[9, 4, false]]);
   });
 
   test('hears no other person in silence or in the right sound', () => {

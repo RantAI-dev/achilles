@@ -97,7 +97,8 @@ prove that a viewer got the track of somebody else. One such case on the candida
 and also in a void one, puts `FAIL` into the first line, and the command ends with an exit code other
 than 0. On the reference's side the first line says it too, and the session is no pass, because then
 the rig or the reference is in doubt. Shorter readings are listed with their time and change nothing:
-one bad reading of a picture in 256 passes for a good one, and three tones can fit by chance.
+one bad reading of a picture in 256 passes for a good one, and three tones can fit by chance. Equal tones
+in a row count as one, because a tone that the browser held to fill a hole sounds like them.
 
 Below it: every single value, void pairs with side and reason, failed runs and wrong persons, load
 and memory and the CPU of the browsers and of the server per pair, and the versions and hashes of
