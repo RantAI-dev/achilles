@@ -83,9 +83,9 @@ impl ExportServices {
     /// slot frees up, both with `Retry-After`.
     pub async fn begin_export(&self, user_id: Uuid) -> Result<Arc<ExportTurn>, ApiError> {
         if !self.running.people().insert(user_id) {
-            return Err(
-                ApiError::new(ErrorCode::RateLimited).with_retry_after(OWN_EXPORT_RETRY_SECONDS)
-            );
+            return Err(ApiError::new(ErrorCode::RateLimited)
+                .with_message("Wait for your other export to finish.")
+                .with_retry_after(OWN_EXPORT_RETRY_SECONDS));
         }
         let mark = Mark {
             running: self.running.clone(),

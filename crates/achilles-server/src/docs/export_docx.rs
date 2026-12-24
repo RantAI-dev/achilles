@@ -118,8 +118,8 @@ fn input_picture(picture: ExportPicture) -> InputPicture {
 }
 
 /// The access check comes first, so nothing is loaded for a caller without the Doc. The export
-/// then has its person's turn and one job slot until the file is stored. The pictures are judged against this Doc only, and
-/// [`store_export`] judges the caller again before and after the store.
+/// then has its person's turn and one job slot until the file is stored. The pictures are judged
+/// against this Doc only, and [`store_export`] judges the caller again before and after the store.
 async fn export(
     state: &CrdtState,
     session: &Session,
