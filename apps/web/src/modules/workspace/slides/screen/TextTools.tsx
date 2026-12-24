@@ -10,15 +10,14 @@ import { linkAddress } from '../../docs/linkAddress';
 import { shortcutText } from '../../docs/toolbarActions';
 import { ToolbarButton, ToolbarTip } from '../../docs/ToolbarButton';
 import type { TextRules } from '../model/deckModel';
-import { SCHEME_NAMES } from '../model/styleValues';
 import { cssColor } from '../stage/css';
 import type { TextEditorHandle } from '../text/TextEditor';
+import { ColorMenu } from './ColorMenu';
 import { Pick } from './Pick';
 
 const SIZES = [8, 9, 10, 11, 12, 14, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72, 96];
 const FONTS = ['Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia', 'Times New Roman', 'Verdana'];
 const SPACINGS = [100_000, 115_000, 150_000, 200_000];
-const COLOR_NAMES = ['Dark 1', 'Light 1', 'Dark 2', 'Light 2', 'Accent 1', 'Accent 2', 'Accent 3', 'Accent 4', 'Accent 5', 'Accent 6', 'Link', 'Followed link'];
 const TOGGLES = [
   ['bold', 'Bold', Bold, 'Mod+B'],
   ['italic', 'Italic', Italic, 'Mod+I'],
@@ -66,10 +65,12 @@ export function TextTools({ handle, rules }: { handle: TextEditorHandle; rules: 
         onPick={(size) => commands()?.setSize(Number(size) * 100)}
       />
       <Pick label="Font" shown={state.font ?? '-'} value={state.font ?? ''} options={fonts} onPick={(font) => commands()?.setFont(font)} />
-      <Colors
+      <ColorMenu
+        label="Text colour"
+        icon={Baseline}
         current={state.color && cssColor(state.color)}
-        theme={SCHEME_NAMES.map((c, at) => ({ c, name: COLOR_NAMES[at], css: cssColor(rules.run({}, { color: { value: { c } } }).color) }))}
-        onPick={(c) => commands()?.setColor({ c })}
+        css={(value) => cssColor(rules.run({}, { color: { value } }).color)}
+        onPick={(value) => commands()?.setColor(value)}
       />
       <LinkTool current={state.link && 'href' in state.link ? state.link.href : null} linked={state.link !== null} handle={handle} />
       {ALIGNS.map(([align, label, icon]) => (
@@ -88,53 +89,6 @@ export function TextTools({ handle, rules }: { handle: TextEditorHandle; rules: 
       <Press label="Increase level" icon={IndentIncrease} onClick={() => commands()?.moveLevel(1)} />
       <Press label="Clear formatting" icon={RemoveFormatting} onClick={() => commands()?.clearFormatting()} />
     </>
-  );
-}
-
-interface ColorsProps {
-  current: string | null;
-  theme: readonly { c: string; name: string; css: string }[];
-  onPick: (c: string) => void;
-}
-
-function Colors({ current, theme, onPick }: ColorsProps) {
-  return (
-    <PopoverRoot>
-      <ToolbarTip label="Text colour">
-        <PopoverTrigger render={<ToolbarButton label="Text colour" icon={Baseline} style={{ boxShadow: current ? `inset 0 -3px 0 ${current}` : undefined }} />} />
-      </ToolbarTip>
-      <PopoverContent side="bottom" align="start" aria-label="Text colour">
-        <div className="flex w-40 flex-col gap-2">
-          <div className="grid grid-cols-6 gap-1">
-            {theme.map(({ c, name, css }) => (
-              <button
-                key={c}
-                type="button"
-                aria-label={name}
-                title={name}
-                className="size-5 rounded-sm border border-border focus-visible:ring-2 focus-visible:ring-ring"
-                style={{ background: css }}
-                onClick={() => onPick(c)}
-              />
-            ))}
-          </div>
-          <label className="flex items-center justify-between gap-2 text-xs">
-            Another colour
-            <input
-              type="color"
-              defaultValue={current?.startsWith('#') ? current : undefined}
-              // The browser's own `change` comes once, when a colour is settled on. React's `onChange`
-              // comes all through a drag in the picker.
-              ref={(node) => {
-                const pick = () => onPick(node!.value);
-                node?.addEventListener('change', pick);
-                return () => node?.removeEventListener('change', pick);
-              }}
-            />
-          </label>
-        </div>
-      </PopoverContent>
-    </PopoverRoot>
   );
 }
 
