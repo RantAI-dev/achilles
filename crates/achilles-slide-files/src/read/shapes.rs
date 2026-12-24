@@ -291,7 +291,9 @@ impl<'x> Walk<'_, '_, '_, 'x> {
     /// give it one.
     fn keys(&mut self, kind: &str, object: &Object<'_>, xfrm: Option<&Xml>) -> Option<Keys> {
         let mut keys = vec![("kind", text(kind))];
-        if let Some((role, index)) = object.placeholder {
+        // A deck has no placeholder lines.
+        let placeholder = object.placeholder.filter(|_| kind != "line");
+        if let Some((role, index)) = placeholder {
             keys.push(("ph", list(vec![text(role), num(index)])));
         }
         match frame(xfrm) {
@@ -321,7 +323,7 @@ impl<'x> Walk<'_, '_, '_, 'x> {
                     keys.push(("flip", text(flip)));
                 }
             }
-            None if object.placeholder.is_some() => {}
+            None if placeholder.is_some() => {}
             None => {
                 self.reader.dropped.add(OTHER);
                 return None;
