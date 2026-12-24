@@ -7,7 +7,7 @@ import type { ActiveRecordingResponse, WithActiveRecording } from '../../../api/
 import { createLiveKitAdapter } from '../../../api/media/livekitSession';
 import { meetingKeys } from '../../../api/queries/meetingKeys';
 import type { useMeetingSession } from '../state/useMeetingSession';
-import { createHarness, makeActiveRec, makeMeeting, MEETING_ID, wsRec, type ConsentCall } from './recordingConsentHarness';
+import { besideCall, createHarness, makeActiveRec, makeMeeting, MEETING_ID, wsRec, type ConsentCall } from './recordingConsentHarness';
 
 export const realLivekitClient = { ...(await import('livekit-client')) };
 const { ConnectionState, RoomEvent } = realLivekitClient;
@@ -145,6 +145,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
   const queryKey = meetingKeys.detail(0, MEETING_ID);
   const fetchDetail = () => h.qc.fetchQuery({ queryKey, queryFn: async () => server, staleTime: 0 });
   await during(() => h.openSocket());
+  if (besideCall.on) await h.joinOther();
   await during(fetchDetail);
   // The page reads the meeting through a query observer, so new data and the fetch stamp arrive in one batch.
   const observer = new QueryObserver<Detail>(h.qc, { queryKey, queryFn: async () => server, enabled: false });

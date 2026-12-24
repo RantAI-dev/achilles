@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it as test } from 'bun:test';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { tick } from '../../../api/__tests__/fakeSocket';
@@ -7,13 +7,14 @@ import { RecordingConsentDialog } from '../RecordingConsentDialog';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { buildConsentPrompt } from '../state/recordingConsentFlow';
 import { resetRecordingConsent } from '../state/recordingState';
-import { createHarness, makeActiveRec, makeMeeting, type ConsentCall } from './recordingConsentHarness';
+import { alsoBesideCall, createHarness, makeActiveRec, makeMeeting, type ConsentCall } from './recordingConsentHarness';
 
 const WITHDRAW = 'Withdraw consent';
 const FAILED = /Could not withdraw your consent\. Please try again\./;
 const TURNED_OFF = /Your microphone, camera and screen share were turned off\./;
 const NOT_STORED = 'Your answer could not be stored, so you are not being recorded.';
 
+const it = alsoBesideCall(test);
 const reset = () => {
   resetRecordingConsent();
   resetRecordingConsentSend();
