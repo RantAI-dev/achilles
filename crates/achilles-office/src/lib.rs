@@ -17,7 +17,9 @@ pub mod xml;
 pub use archive::{CountingReader, SafeEntry, SafeZipArchive, extract_safe_entries};
 pub use error::OfficeError;
 pub use format::{MAX_ZIP_ENTRIES, OfficeFormat, ZipLimits};
-pub use importer::{ImportContext, OfficeImporter, OfficeImporters, PreparedDocument};
+pub use importer::{
+    ImportContext, ImportPicture, OfficeImporter, OfficeImporters, PreparedDocument,
+};
 pub use jobs::{
     ClaimedImport, NewImport, OfficeImportHandler, OfficeImportJob, OfficeImportJobError,
     OfficeImportJobResponse, OfficeImportJobStatus, OfficeImportJobView, OfficeImportService,

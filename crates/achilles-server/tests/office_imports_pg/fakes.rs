@@ -1,6 +1,6 @@
 //! The stand-ins a test drives: an in-memory object store, a child and an importer.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -8,11 +8,13 @@ use std::time::Duration;
 use achilles_blobs::{BoxFuture, ObjectStore, StoreError, VerifiedObject};
 use achilles_core::asset_kind::AssetKind;
 use achilles_office::{
-    ChildLimits, Dropped, ImportContext, ImportPayload, OfficeError, OfficeFormat, OfficeImporter,
-    OfficePermit, PreparedDocument,
+    ChildLimits, Dropped, ImportContext, ImportPayload, ImportPicture, OfficeError, OfficeFormat,
+    OfficeImporter, OfficePermit, PreparedDocument,
 };
 use achilles_server::office::ImportChild;
+use bytes::Bytes;
 use tokio::sync::Semaphore;
+use uuid::Uuid;
 
 /// Object keys and their bytes.
 #[derive(Clone, Default)]
@@ -20,6 +22,48 @@ pub struct MemStore {
     pub objects: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     /// How many of the next reads fail.
     pub failing_reads: Arc<AtomicUsize>,
+    pub puts: Arc<Puts>,
+}
+
+/// What the writes of the store do, counted from 1.
+pub struct Puts {
+    pub started: AtomicUsize,
+    failing: Mutex<HashSet<usize>>,
+    held: Mutex<Option<usize>>,
+    /// Gets a permit when the held write starts.
+    pub entered: Semaphore,
+    released: Semaphore,
+}
+
+impl Default for Puts {
+    fn default() -> Self {
+        Self {
+            started: AtomicUsize::new(0),
+            failing: Mutex::default(),
+            held: Mutex::new(None),
+            entered: Semaphore::new(0),
+            released: Semaphore::new(0),
+        }
+    }
+}
+
+impl Puts {
+    pub fn fail(&self, nth: usize) {
+        self.failing.lock().unwrap().insert(nth);
+    }
+
+    /// The `nth` write waits for [`Self::release`].
+    pub fn hold(&self, nth: usize) {
+        *self.held.lock().unwrap() = Some(nth);
+    }
+
+    pub fn release(&self) {
+        self.released.add_permits(1);
+    }
+
+    pub async fn started_holding(&self) {
+        bounded(&self.entered, "no write was held").await;
+    }
 }
 
 impl ObjectStore for MemStore {
@@ -57,6 +101,29 @@ impl ObjectStore for MemStore {
             let objects = self.objects.lock().unwrap();
             let bytes = objects.get(key).ok_or(StoreError::Missing)?;
             Ok(bytes.iter().copied().take(max).collect())
+        })
+    }
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        bytes: Bytes,
+        _content_type: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            let nth = self.puts.started.fetch_add(1, Ordering::SeqCst) + 1;
+            let held = *self.puts.held.lock().unwrap() == Some(nth);
+            if held {
+                self.puts.entered.add_permits(1);
+                bounded(&self.puts.released, "a held write was never released").await;
+            }
+            if self.puts.failing.lock().unwrap().contains(&nth) {
+                return Err(StoreError::Upstream("the store is down".to_owned()));
+            }
+            self.objects
+                .lock()
+                .unwrap()
+                .insert(key.to_owned(), bytes.to_vec());
+            Ok(())
         })
     }
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
@@ -195,6 +262,7 @@ impl OfficeImporter for StubImporter {
             Ok(PreparedDocument {
                 update: answer.payload,
                 dropped: answer.dropped,
+                pictures: Vec::new(),
             })
         })
     }
@@ -205,5 +273,94 @@ impl OfficeImporter for StubImporter {
             heap_bytes: 1 << 28,
             output_bytes: 1 << 24,
         }
+    }
+}
+
+/// The bytes of one picture, and its id when the test forces one.
+type Part = (Option<Uuid>, Arc<Vec<u8>>);
+
+/// What the pictures format names on its next run.
+#[derive(Default)]
+pub struct Deck {
+    parts: Mutex<Vec<Part>>,
+    /// The ids each prepare named.
+    pub named: Mutex<Vec<Vec<Uuid>>>,
+}
+
+impl Deck {
+    /// Pictures under fresh ids.
+    pub fn show(&self, pictures: impl IntoIterator<Item = Vec<u8>>) {
+        let parts = pictures.into_iter().map(|bytes| (None, Arc::new(bytes)));
+        *self.parts.lock().unwrap() = parts.collect();
+    }
+
+    /// Pictures of which some name an id of the test's choosing.
+    pub fn show_named(&self, parts: Vec<(Option<Uuid>, Vec<u8>)>) {
+        let parts = parts.into_iter().map(|(id, bytes)| (id, Arc::new(bytes)));
+        *self.parts.lock().unwrap() = parts.collect();
+    }
+
+    pub fn last_named(&self) -> Vec<Uuid> {
+        self.named.lock().unwrap().last().cloned().unwrap()
+    }
+}
+
+/// A slide format that shows the pictures of its [`Deck`].
+pub struct DeckImporter(pub Arc<Deck>);
+
+impl OfficeImporter for DeckImporter {
+    fn asset_kind(&self) -> AssetKind {
+        AssetKind::Slide
+    }
+
+    fn task(&self) -> &'static str {
+        "deck"
+    }
+
+    fn limits(&self) -> ChildLimits {
+        ChildLimits {
+            wall: Duration::from_secs(60),
+            heap_bytes: 1 << 28,
+            output_bytes: 1 << 24,
+        }
+    }
+
+    fn prepare<'a>(
+        &'a self,
+        _context: ImportContext,
+        answer: ImportPayload,
+        _source: &'a [u8],
+    ) -> achilles_db::BoxFuture<'a, Result<PreparedDocument, OfficeError>> {
+        Box::pin(async move {
+            let pictures: Vec<ImportPicture> = self
+                .0
+                .parts
+                .lock()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .map(|(at, (id, _))| ImportPicture {
+                    blob_id: id.unwrap_or_else(Uuid::now_v7),
+                    part: at.to_string(),
+                    width: 1,
+                    height: 1,
+                })
+                .collect();
+            let ids = pictures.iter().map(|picture| picture.blob_id).collect();
+            self.0.named.lock().unwrap().push(ids);
+            Ok(PreparedDocument {
+                update: answer.payload,
+                dropped: answer.dropped,
+                pictures,
+            })
+        })
+    }
+
+    fn picture(&self, _source: &[u8], part: &str) -> Result<Vec<u8>, OfficeError> {
+        let at: usize = part
+            .parse()
+            .map_err(|_| OfficeError::Internal("an unknown part".to_owned()))?;
+        let parts = self.0.parts.lock().unwrap();
+        Ok(parts[at].1.as_ref().clone())
     }
 }

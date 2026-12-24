@@ -45,7 +45,7 @@ use tokio::sync::Notify;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use super::fakes::{FakeChild, MemStore, StubImporter};
+use super::fakes::{Deck, DeckImporter, FakeChild, MemStore, StubImporter};
 use super::pg;
 
 const WEB_ORIGIN: &str = "http://web.allowed.test";
@@ -143,6 +143,17 @@ pub struct World {
 
 impl World {
     pub async fn new() -> Self {
+        Self::build(LIMIT, None).await
+    }
+
+    /// A world whose server also imports the pictures format of `deck` (as `pptx`), with a
+    /// storage quota of `limit` bytes.
+    pub async fn with_deck(limit: u64) -> (Self, Arc<Deck>) {
+        let deck = Arc::new(Deck::default());
+        (Self::build(limit, Some(deck.clone())).await, deck)
+    }
+
+    async fn build(limit: u64, deck: Option<Arc<Deck>>) -> Self {
         let db = pg::TestDb::new().await;
         let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
         let options: PgConnectOptions = url.parse().unwrap();
@@ -178,7 +189,10 @@ impl World {
             .unwrap();
         let store = MemStore::default();
         let child = Arc::new(FakeChild::default());
-        let imports = import_service(pool.clone(), child.clone(), store.clone(), 2);
+        let imports = match &deck {
+            Some(deck) => deck_service(pool.clone(), child.clone(), store.clone(), deck, limit),
+            None => import_service(pool.clone(), child.clone(), store.clone(), 2),
+        };
         let app = router(pool.clone(), auth.clone(), store.clone(), imports.clone());
         Self {
             org_id: session.me.organization.id,
@@ -422,6 +436,11 @@ impl World {
         panic!("the job never became {status}");
     }
 
+    /// The Workspace service, as boot builds it.
+    pub fn workspace(&self) -> WorkspaceService {
+        workspace_service(self.pool.clone(), LIMIT)
+    }
+
     /// The service of a server that can import nothing.
     pub fn without_formats(&self) -> Arc<OfficeImports> {
         service_with(
@@ -510,8 +529,35 @@ pub async fn send(
     )
 }
 
-fn guard() -> Arc<PgBlobQuotaGuard> {
-    Arc::new(PgBlobQuotaGuard::new(LIMIT, quota_contributors()))
+pub fn guard() -> Arc<PgBlobQuotaGuard> {
+    guard_of(LIMIT)
+}
+
+fn guard_of(limit: u64) -> Arc<PgBlobQuotaGuard> {
+    Arc::new(PgBlobQuotaGuard::new(limit, quota_contributors()))
+}
+
+fn workspace_service(pool: PgPool, limit: u64) -> WorkspaceService {
+    let perm = Arc::new(PgPermissionService::new(pool.clone()));
+    let hooks = workspace_hooks(limit, &quota_contributors()).unwrap();
+    WorkspaceService::new(pool, perm, hooks)
+}
+
+fn blob_service(pool: PgPool, store: MemStore, limit: u64) -> BlobService {
+    let perm = Arc::new(PgPermissionService::new(pool.clone()));
+    let config = S3Config {
+        endpoint: "http://s3.internal:8333".to_owned(),
+        public_endpoint: "https://blobs.example.test".to_owned(),
+        bucket: "achilles-test".to_owned(),
+        region: "us-east-1".to_owned(),
+        access_key_id: "test-key".to_owned(),
+        secret_access_key: "test-secret".to_owned(),
+        timeout: Duration::from_secs(30),
+        upload_ttl: Duration::from_secs(900),
+        download_ttl: Duration::from_secs(300),
+        max_size_bytes: 26_214_400,
+    };
+    BlobService::new(pool, perm, Arc::new(store), config).with_quota_guard(guard_of(limit))
 }
 
 /// A service with `jobs` slots, as boot builds it.
@@ -528,6 +574,21 @@ pub fn import_service(
     service_with(pool, child, store, jobs, importers)
 }
 
+/// [`import_service`] with the pictures format beside the stub.
+pub fn deck_service(
+    pool: PgPool,
+    child: Arc<FakeChild>,
+    store: MemStore,
+    deck: &Arc<Deck>,
+    limit: u64,
+) -> Arc<OfficeImports> {
+    let stub: Arc<dyn OfficeImporter> = Arc::new(StubImporter(child.clone()));
+    let importers = OfficeImporters::new()
+        .with(OfficeFormat::Xlsx, stub)
+        .with(OfficeFormat::Pptx, Arc::new(DeckImporter(deck.clone())));
+    service_of(pool, child, store, 2, importers, limit)
+}
+
 pub fn service_with(
     pool: PgPool,
     child: Arc<dyn ImportChild>,
@@ -535,22 +596,31 @@ pub fn service_with(
     jobs: usize,
     importers: OfficeImporters,
 ) -> Arc<OfficeImports> {
-    let perm = Arc::new(PgPermissionService::new(pool.clone()));
-    let workspace = WorkspaceService::new(
-        pool.clone(),
-        perm,
-        workspace_hooks(LIMIT, &quota_contributors()).unwrap(),
-    );
+    service_of(pool, child, store, jobs, importers, LIMIT)
+}
+
+fn service_of(
+    pool: PgPool,
+    child: Arc<dyn ImportChild>,
+    store: MemStore,
+    jobs: usize,
+    importers: OfficeImporters,
+    limit: u64,
+) -> Arc<OfficeImports> {
     Arc::new(OfficeImports::new(OfficeImportsParts {
         pool: pool.clone(),
-        quota_guard: guard(),
+        quota_guard: guard_of(limit),
+        blobs: Arc::new(blob_service(pool.clone(), store.clone(), limit)),
         semaphore: Arc::new(OfficeSemaphore::new(jobs)),
         importers,
         child,
         store: Arc::new(store),
-        workspace,
+        workspace: workspace_service(pool.clone(), limit),
         crdt: Arc::new(CrdtStore::new(pool)),
-        document_limits: HashMap::from([(AssetKind::Sheet, 16_777_216)]),
+        document_limits: HashMap::from([
+            (AssetKind::Sheet, 16_777_216),
+            (AssetKind::Slide, 16_777_216),
+        ]),
     }))
 }
 
@@ -573,24 +643,7 @@ fn router(
     let org = OrgState::new(auth.clone(), pool.clone(), Arc::clone(&perm))
         .with_workspace_hooks(workspace_hooks(LIMIT, &quota_contributors()).unwrap())
         .with_office_imports(Some(imports));
-    let blobs = BlobService::new(
-        pool.clone(),
-        Arc::clone(&perm),
-        Arc::new(store),
-        S3Config {
-            endpoint: "http://s3.internal:8333".to_owned(),
-            public_endpoint: "https://blobs.example.test".to_owned(),
-            bucket: "achilles-test".to_owned(),
-            region: "us-east-1".to_owned(),
-            access_key_id: "test-key".to_owned(),
-            secret_access_key: "test-secret".to_owned(),
-            timeout: Duration::from_secs(30),
-            upload_ttl: Duration::from_secs(900),
-            download_ttl: Duration::from_secs(300),
-            max_size_bytes: 26_214_400,
-        },
-    )
-    .with_quota_guard(guard());
+    let blobs = blob_service(pool.clone(), store, LIMIT);
     let tickets = Arc::new(TicketStore::new(
         Arc::new(SystemClock),
         TicketSettings::default(),

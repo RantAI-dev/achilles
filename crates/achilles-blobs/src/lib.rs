@@ -54,7 +54,7 @@ pub use reclaim::{
     schedule_blob_reclaims,
 };
 pub use service::{
-    Blob, BlobDownload, BlobService, BlobStatus, Caller, CreatedBlob, DownloadOptions,
+    Blob, BlobDownload, BlobService, BlobStatus, Caller, CommitSeam, CreatedBlob, DownloadOptions,
     DownloadTarget, EXPORT_DOWNLOAD_TTL, ExportObject, MAX_SERVER_OBJECT_BYTES,
     MultipartExpiryReport, MultipartState, MultipartUpload, NewBlob, NewMultipartUpload,
     NewServerObject, OwnedBlob, PartUrl, PartUrls, RasterImage, SERVER_OBJECT_FRAME_IDLE_TIMEOUT,

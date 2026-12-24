@@ -24,6 +24,9 @@ mod csv;
 #[path = "office_imports_pg/jobs.rs"]
 mod jobs;
 
+#[path = "office_imports_pg/pictures.rs"]
+mod pictures;
+
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use support::{CSV, LIMIT, World, XLSX, error_code, id_of, send};

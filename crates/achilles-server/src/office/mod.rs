@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use achilles_blobs::{BlobQuotaGuard, ObjectStore};
+use achilles_blobs::{BlobQuotaGuard, BlobService, CommitSeam, ObjectStore};
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::CrdtStore;
 use achilles_office::jobs::ClaimedImport;
@@ -64,6 +64,8 @@ const LEASE: Duration = Duration::from_secs(180);
 pub struct OfficeImportsParts {
     pub pool: PgPool,
     pub quota_guard: Arc<dyn BlobQuotaGuard>,
+    /// Where the pictures of an imported file are stored.
+    pub blobs: Arc<BlobService>,
     pub semaphore: Arc<OfficeSemaphore>,
     pub importers: OfficeImporters,
     pub child: Arc<dyn ImportChild>,
@@ -105,6 +107,14 @@ impl OfficeImports {
             wake: Notify::new(),
             outbox_wake: None,
         }
+    }
+
+    /// Lets a test lose the answer of a settlement's commit. Production never sets it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_commit_seam_for_test(mut self, seam: CommitSeam) -> Self {
+        self.service = self.service.with_commit_seam_for_test(seam);
+        self
     }
 
     /// Wakes the outbox dispatcher after an import made its asset.
