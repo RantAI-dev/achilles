@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use crate::HostLimits;
+
 /// The limits of the signalling connections. A message over a limit closes its connection, with
 /// a reason the client can log.
 #[derive(Debug, Clone)]
@@ -34,6 +36,12 @@ pub struct ShellLimits {
     pub metadata: usize,
     /// Bytes of a participant's attributes, keys and values together. As for the metadata.
     pub attributes: usize,
+    /// The longest time for which a token may let somebody join, with the tolerance for clocks
+    /// that differ.
+    ///
+    /// As long as the engine remembers its decisions ([`HostLimits::decisions_kept`]), so each
+    /// token that is still good can be compared with them.
+    pub token_life: Duration,
     /// Bytes of one request to the server API.
     ///
     /// The largest one changes somebody's metadata and attributes, or sends data. Written as JSON
@@ -100,6 +108,7 @@ impl Default for ShellLimits {
             name: 256,
             metadata: 4 << 10,
             attributes: 4 << 10,
+            token_life: HostLimits::default().decisions_kept,
             api_request: 64 << 10,
             send_data: 16 << 10,
             messages_per_second: 50,
