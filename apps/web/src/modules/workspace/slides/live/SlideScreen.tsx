@@ -38,6 +38,8 @@ const OpenDeck: React.FC<{ session: DocSession; me: SlideEditorProps['me']; titl
     act();
     toSlide();
   };
+  // After a closing dialog has given the focus back to where it was.
+  const laterToSlide = () => void setTimeout(toSlide);
   const unsaved = snapshot.recovery?.blocks ?? [];
   return (
     <ScreenFrame
@@ -67,8 +69,7 @@ const OpenDeck: React.FC<{ session: DocSession; me: SlideEditorProps['me']; titl
         getText={() => blocksToText(unsaved)}
         onDone={() => {
           session.dismissRecovery();
-          // After the closing dialog has given the focus back to where it was.
-          setTimeout(toSlide);
+          laterToSlide();
         }}
       >
         {unsaved.map((block, index) => (
@@ -79,7 +80,7 @@ const OpenDeck: React.FC<{ session: DocSession; me: SlideEditorProps['me']; titl
       </LiveRecoveryDialog>
       <div ref={body} className="flex min-h-0 flex-1 flex-col">
         <div className="min-h-0 flex-1">
-          <SlideEditor session={session} me={me} title={title} imageUrl={imageUrl} />
+          <SlideEditor session={session} me={me} title={title} imageUrl={imageUrl} onLostClosed={laterToSlide} />
         </div>
       </div>
     </ScreenFrame>

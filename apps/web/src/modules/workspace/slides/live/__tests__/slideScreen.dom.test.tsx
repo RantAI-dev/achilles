@@ -162,6 +162,41 @@ describe('the screen of a shared deck', () => {
     expect(kept.join()).toContain('Half a sentence');
   }, 20000);
 
+  for (const [name, leave] of [
+    ['Close', async () => userEvent.click(within(screen.getByRole('dialog', { name: 'Your text' })).getAllByRole('button', { name: 'Close' }).at(-1)!)],
+    ['Escape', async () => userEvent.keyboard('{Escape}')],
+    [
+      'Copy and Close',
+      async () => {
+        const dialog = within(screen.getByRole('dialog', { name: 'Your text' }));
+        await userEvent.click(dialog.getByRole('button', { name: 'Copy' }));
+        await userEvent.click(dialog.getAllByRole('button', { name: 'Close' }).at(-1)!);
+      },
+    ],
+  ] as const) {
+    it(`gives the focus to the open slide after ${name} of the words of a text that went away`, async () => {
+      takeClipboard();
+      let box = '';
+      const doc = await opened({
+        fill: (model) => (slidesOf(2)(model), void (box = model.actions.addText('s1', [952_500, 2_857_500, 3_810_000, 571_500]) as string)),
+      });
+      const bea = await other(doc.h);
+      await settle(doc);
+      const button = root()!.querySelector<HTMLButtonElement>(`button[data-id="${box}"]`)!;
+      await act(async () => void fireEvent.click(button));
+      await act(async () => void fireEvent.keyDown(button, { key: 'Enter' }));
+      const clipboardData = { getData: (type: string) => (type === 'text/plain' ? 'Half a sentence' : ''), types: ['text/plain'], files: [], items: [] };
+      await act(async () => void fireEvent.paste(root()!.querySelector('[data-text-layer] .ProseMirror')!, { clipboardData }));
+      await bea.does((model) => void model.actions.remove('s1', [box]));
+      await settle(doc);
+      expect(own()).toBe('Half a sentence');
+      await leave();
+      await settle(doc);
+      expect(screen.queryByRole('dialog') === null).toBe(true);
+      await waitFor(() => expect(onSlide()).toBe(true));
+    }, 20000);
+  }
+
   it('is only looked at and presented on a phone, with its status', async () => {
     window.matchMedia = ((query: string) => ({ matches: query === PHONE_QUERY, addEventListener() {}, removeEventListener() {} })) as unknown as typeof matchMedia;
     await opened();
