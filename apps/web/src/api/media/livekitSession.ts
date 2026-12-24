@@ -235,7 +235,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         }
         isRecording = Boolean(room.isRecording);
         const consentedOnReconnect = options.isRecordingConsented
-          ? options.isRecordingConsented(isRecording)
+          ? options.isRecordingConsented(isRecording, true)
           : !options.suppressAutoPublishIfRecording;
         if (isRecording && !consentedOnReconnect) {
           void (async () => {

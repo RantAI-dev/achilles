@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import type { MeetingDetail } from '../../../api/clients/meetings';
 import { advanceLivekitRun, createLivekitRunTracker, isRoomRecordingConsented, type LivekitConsentToken } from '../state/recordingConsentRunTracker';
 import { getTerminalRecordingSeq, nextRecordingClockSeq, resetRecordingConsent } from '../state/recordingState';
-import { makeMeeting, MEETING_ID } from './recordingConsentHarness';
+
+const MEETING_ID = 'meeting-1';
+const AT = '2026-12-14T10:00:00.000Z';
+const meeting: MeetingDetail = {
+  id: MEETING_ID, kind: 'instant', status: 'live', title: 'Weekly Sync', hostId: 'host-1',
+  calendarEventId: null, conversationId: null, isChatEnabled: true, isLobbyEnabled: false,
+  isLocked: false, startedAt: AT, endedAt: null, endReason: null, createdAt: AT, updatedAt: AT, participants: [],
+};
 
 describe('an agreement without a recording id and a cut in the connection', () => {
   beforeEach(() => { resetRecordingConsent(); });
@@ -13,7 +21,7 @@ describe('an agreement without a recording id and a cut in the connection', () =
     const answered = { atMs: Date.now(), seq: nextRecordingClockSeq(), fromFetchStart: true };
     const allowed = (livekitToken?: LivekitConsentToken) =>
       isRoomRecordingConsented({
-        meeting: makeMeeting(), meetingId: MEETING_ID, epoch: 0, roomIsRecording: true, detailFetched: answered, livekitToken, tracker,
+        meeting, meetingId: MEETING_ID, epoch: 0, roomIsRecording: true, detailFetched: answered, livekitToken, tracker,
       });
     return { tracker, allowed };
   };
