@@ -59,12 +59,16 @@ const PAIRS_INSIDE = 4 / 5;
 
 /**
  * One person and step on two servers. Null: the server gave no value ("never", no sound, no join),
- * which counts as the worst. Undefined: the instrument gave none, so the pair is left out.
+ * which counts as the worst. Undefined: the instrument gave none, so the pair is left out. So is one
+ * with null on both sides: two servers that never came back were not equally fast.
  */
 export interface Pair {
   reference: number | null | undefined;
   candidate: number | null | undefined;
 }
+
+/** Neither server gave a value, so the pair can not tell them apart. */
+export const neverOnBoth = ({ reference, candidate }: Pair): boolean => reference === null && candidate === null;
 
 export interface Verdict {
   outcome: 'not-worse' | 'worse' | 'can-not-tell';
@@ -86,7 +90,7 @@ function differences(metric: Metric, pairs: readonly Pair[], windowMs: number): 
     if (v === null) return worstValue(metric, windowMs);
     return isLipSync(metric) ? Math.abs(v) : v;
   };
-  return pairs.flatMap(({ reference, candidate }) =>
+  return pairs.filter((pair) => !neverOnBoth(pair)).flatMap(({ reference, candidate }) =>
     reference === undefined || candidate === undefined ? [] : [value(candidate) - value(reference)],
   );
 }
