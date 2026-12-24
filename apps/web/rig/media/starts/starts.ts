@@ -78,9 +78,12 @@ async function session(stack: Stack) {
 async function squeeze(stack: Stack) {
   await stack.tell(SHARER, 'publish', { source: 'screen_share', person: numberFor(SHARER), size: 'screen' });
   const end = await stack.begin(CONTROL.shape);
-  say(`${CONTROL.shape} on ${VIEWER}'s link, to see whether the log speaks`);
-  await stack.pause(CONTROL.ms);
-  await end();
+  try {
+    say(`${CONTROL.shape} on ${VIEWER}'s link, to see whether the log speaks`);
+    await stack.pause(CONTROL.ms);
+  } finally {
+    await end();
+  }
 }
 
 const failed = await withStack(

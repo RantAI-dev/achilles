@@ -47,6 +47,21 @@ describe('the congestion of one start', () => {
     });
   });
 
+  test('counts a change at the command as the state the start began in', () => {
+    expect(congestion(changes, 'ana', at('03:01:05.500'), at('03:01:10.500'))).toEqual({
+      began: 'DEFICIENT', turnedAfterMs: null, deficientMs: 5000, stayed: true,
+    });
+  });
+
+  test('still counts a change at the very end', () => {
+    expect(congestion(changes, 'ana', at('03:01:00.000'), at('03:01:05.500'))).toEqual({
+      began: 'STABLE', turnedAfterMs: 5500, deficientMs: 0, stayed: true,
+    });
+    expect(congestion(changes, 'ana', at('03:01:25.000'), at('03:01:45.750'))).toEqual({
+      began: 'DEFICIENT', turnedAfterMs: null, deficientMs: 20_750, stayed: false,
+    });
+  });
+
   test('takes the state before the first change from that change, and only the own participant', () => {
     expect(congestion(changes, 'ana', at('03:00:50.000'), at('03:01:00.000'))).toEqual({
       began: 'STABLE', turnedAfterMs: null, deficientMs: 0, stayed: false,
