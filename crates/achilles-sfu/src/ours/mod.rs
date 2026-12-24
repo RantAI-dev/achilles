@@ -2,6 +2,7 @@
 
 pub mod padding_filter;
 mod temporal_dropper;
+pub mod wallclock;
 
 pub use padding_filter::PaddingFilter;
 pub use temporal_dropper::{DropperCounters, DropperError, TemporalDropper, TranslationParams};
