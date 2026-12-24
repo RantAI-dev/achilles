@@ -5,7 +5,7 @@ import {
   triggerRecordingDownload,
   type MeetingRecordingResponse,
 } from '../../api/clients/meetingRecordings';
-import { formatUserFacingError } from '../../api/errors';
+import { formatUserFacingError, isApiError } from '../../api/errors';
 import { useDeleteRecording, useMeetingRecordings } from '../../api/queries/useMeetingRecordings';
 import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { Button } from '../../components/ui/button';
@@ -116,6 +116,7 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [remoteDeletedNotice, setRemoteDeletedNotice] = useState(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const deleteTriggerRef = useRef<HTMLElement | null>(null);
   const activeMeetingIdRef = useRef<string | null>(meetingId);
   activeMeetingIdRef.current = meetingId;
   // Bumps when the server confirms a recording delete over the live socket, so the effect below
@@ -125,6 +126,7 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
   const playing = playingEntry && playingEntry.meetingId === meetingId ? playingEntry.recording : null;
   const recordings = query.data?.pages.flatMap((page) => page.data) ?? [];
   const deleting = deleteMutation.isPending;
+  const isPendingDeletable = recordings.some((r) => r.id === pendingDelete?.id && r.isDeletable);
   const locallyDeletedRef = useRef<Set<string>>(new Set());
   // Tracks a playing recording closed silently while this viewer had a local delete in flight,
   // so if that local delete fails after a remote delete frame landed, the viewer still gets notice.
@@ -174,6 +176,12 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
       activeMeetingIdRef.current = null;
     };
   }, [meetingId]);
+
+  // The confirmation belongs to a row that offers Delete. Once it does not, nothing may be sent.
+  // A request already on its way is left to its own outcome.
+  useEffect(() => {
+    if (pendingDelete && !isPendingDeletable && !deleting) setPendingDelete(null);
+  }, [pendingDelete, isPendingDeletable, deleting]);
 
   const handlePlay = (recording: MeetingRecordingResponse) => {
     setRemoteDeletedNotice(false);
@@ -232,6 +240,11 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
         return;
       }
       if (activeMeetingIdRef.current !== targetMeetingId) return;
+      // 409: the recording can no longer be deleted, so the list on screen is out of date.
+      if (isApiError(err) && err.status === 409) {
+        setPendingDelete((current) => (current?.id === target.id ? null : current));
+        void query.refetch();
+      }
       showToast?.(
         'Delete failed',
         formatUserFacingError(err, 'Could not delete the recording. Please try again.'),
@@ -323,7 +336,10 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
                         variant="ghost"
                         size="sm"
                         className="text-destructive hover:text-destructive"
-                        onClick={() => setPendingDelete(recording)}
+                        onClick={(event) => {
+                          deleteTriggerRef.current = event.currentTarget;
+                          setPendingDelete(recording);
+                        }}
                       >
                         Delete
                       </Button>
@@ -358,6 +374,7 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
         <DialogContent
           title="Delete recording?"
           description="This permanently deletes the recording for everyone in the meeting."
+          finalFocus={() => (deleteTriggerRef.current?.isConnected ? true : findFocusFallbackTarget())}
         >
           <div className={cn('flex justify-end gap-2 px-5 py-4')}>
             <Button
