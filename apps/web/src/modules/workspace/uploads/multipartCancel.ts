@@ -9,29 +9,41 @@ import { cancelItem } from './uploadCancel';
 import { setStatus, type InternalItem } from './uploadQueueTypes';
 import { isBusyAnswer, isLostConnection, pause } from './uploadWaits';
 
+export function discardUpload(
+  host: MultipartHost,
+  blobId: string,
+  item?: InternalItem
+): Promise<'gone' | 'attached'> {
+  const running = askUntilGone(host, blobId, item);
+  host.discards.add(running);
+  void running.finally(() => host.discards.delete(running));
+  return running;
+}
+
 /**
  * Asks until the server holds nothing of this upload. A DELETE answers 409 while the file is
  * checked, so it waits and deletes the ready blob. Answers `attached` when the file got into the
  * Drive instead.
  */
-export async function discardUpload(
+async function askUntilGone(
   host: MultipartHost,
   blobId: string,
   item?: InternalItem
 ): Promise<'gone' | 'attached'> {
   const { transport } = host.deps;
+  const { cutOff } = host;
   for (;;) {
     // Nothing is asked once the queue has ended: it could go out as the next person.
     if (host.lifetime.aborted) return 'gone';
     try {
       try {
-        await abortMultipartUpload(transport, blobId);
+        await abortMultipartUpload(transport, blobId, cutOff);
       } catch (err) {
         if (!isApiError(err, 'conflict')) throw err;
         if (host.lifetime.aborted) return 'gone';
-        const { upload } = await getMultipartUpload(transport, blobId);
+        const { upload } = await getMultipartUpload(transport, blobId, cutOff);
         if (upload.state === 'completing' || upload.state === 'verifying') throw new StillChecked();
-        if (upload.state === 'ready' && !host.lifetime.aborted) await cancelBlob(transport, blobId);
+        if (upload.state === 'ready' && !host.lifetime.aborted) await cancelBlob(transport, blobId, cutOff);
       }
       host.deps.onBlobCancelled?.();
       return 'gone';

@@ -40,7 +40,12 @@ afterEach(() => {
 function signedIn() {
   const events: string[] = [];
   const demo = demoUploads();
-  const hooks: { remove?: (req: TransportRequest) => Promise<void>; logout?: () => void } = {};
+  const hooks: {
+    remove?: (req: TransportRequest) => Promise<void>;
+    logout?: () => void;
+    /** How the logout request ends; at once and well when unset. */
+    answer?: () => Promise<void>;
+  } = {};
   demo.hooks.before = async (req) => {
     if (req.method !== 'DELETE') return;
     events.push(`DELETE ${req.path.replace(/[^/]+$/, ':id')}`);
@@ -60,6 +65,7 @@ function signedIn() {
         request: async () => {
           hooks.logout?.();
           events.push('logout');
+          await hooks.answer?.();
         },
       },
     },
@@ -335,6 +341,77 @@ describe('signing out with a large upload', () => {
       if (before) Object.defineProperty(navigator, 'locks', before);
       else delete (navigator as { locks?: unknown }).locks;
     }
+  });
+
+  it('waits for the DELETE of a cancel just before it, and gives that up at the limit', async () => {
+    const page = await sending();
+    let signal: AbortSignal | undefined;
+    page.hooks.remove = (req) => {
+      signal = req.signal;
+      return new Promise<void>(() => {});
+    };
+    let abortedAtLogout: boolean | undefined;
+    page.hooks.logout = () => (abortedAtLogout = signal?.aborted);
+    jest.useFakeTimers();
+
+    page.queue.cancel(page.queue.getSnapshot()[0].id);
+    void page.signOut();
+    await settle();
+    jest.advanceTimersByTime(1999);
+    await settle();
+    expect(page.events).toEqual([ABORT]);
+    expect(signal?.aborted).toBe(false);
+
+    jest.advanceTimersByTime(1);
+    await settle();
+    expect(abortedAtLogout).toBe(true);
+    expect(page.events.slice(0, 2)).toEqual([ABORT, 'logout']);
+  });
+
+  it('logs out as soon as the DELETE of a cancel just before it is answered', async () => {
+    const page = await sending();
+    let answer = () => {};
+    page.hooks.remove = () => new Promise<void>((resolve) => (answer = resolve));
+    jest.useFakeTimers();
+
+    page.queue.cancel(page.queue.getSnapshot()[0].id);
+    void page.signOut();
+    await settle();
+    jest.advanceTimersByTime(500);
+    await settle();
+    expect(page.events).toEqual([ABORT]);
+
+    answer();
+    await settle();
+    expect(page.events).toEqual([ABORT, 'logout', 'left']);
+  });
+
+  const refused = () => Promise.reject(new ApiError({ status: 500, code: 'internal', message: 'no' }));
+
+  for (const fails of [false, true]) {
+    const outcome = fails ? 'refused' : 'answered';
+    it(`two presses send one logout, ${outcome}, and end together`, async () => {
+      const page = await sending();
+      page.hooks.remove = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
+      if (fails) page.hooks.answer = refused;
+      /** Whether the page had been left when each press ended. */
+      const ended: boolean[] = [];
+      const press = () => page.signOut().then(() => void ended.push(page.events.includes('left')));
+      await Promise.all([press(), press()]);
+      await idle();
+
+      expect(page.events).toEqual([ABORT, 'logout', 'left']);
+      expect(ended).toEqual([true, true]);
+    });
+  }
+
+  it('sends a new logout when pressed again after a sign-out whose logout failed', async () => {
+    const page = signedIn();
+    page.hooks.answer = refused;
+    await page.signOut();
+    await page.signOut();
+
+    expect(page.events).toEqual(['logout', 'left', 'logout', 'left']);
   });
 
   it('goes on when the DELETE fails', async () => {
