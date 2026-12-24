@@ -4,6 +4,8 @@ import type { Flip, Limited, Refused } from '../model/actions';
 import type { DeckModel } from '../model/deckModel';
 import type { EditCommand } from '../edit/keys';
 import type { Placements } from '../edit/transform';
+import { arranging } from './looks/arranging';
+import type { LooksGround } from './looks/ground';
 import { isRefused, REFUSALS } from './messages';
 import { moveTarget, type Strip } from './strip';
 import type { Tool } from './insert';
@@ -21,6 +23,7 @@ export interface Ground {
   /** Said to a screen reader only. */
   announce: (words: string) => void;
   replay: (way: 'undo' | 'redo') => void;
+  looks: LooksGround;
 }
 
 /** How far a copy of boxes lands from them, in EMU. */
@@ -89,7 +92,8 @@ export function createCommands(ground: Ground) {
       } else if (command === 'remove') {
         done(actions.remove(page.id, selection));
         announce(selection.length === 1 ? 'Object removed' : `${selection.length} objects removed`);
-      }
+      } else if (command === 'group' || command === 'ungroup') arranging(ground.looks)[command]();
+      else if (command !== 'selectAll') arranging(ground.looks).order(command);
     },
   };
 }
