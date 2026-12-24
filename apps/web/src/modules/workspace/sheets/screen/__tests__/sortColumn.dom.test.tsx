@@ -64,6 +64,13 @@ describe('the menu of a column header', () => {
     expect(column(view, 2, 1, 3)).toEqual(['', 9, '']);
   });
 
+  test('leaves a hidden row where it is', async () => {
+    const view = await mount(people((model, sheet) => model.actions.hideRows(sheet, 3, 3)));
+    await fromMenu(view, colHeader(2), Z_TO_A);
+    expect(column(view, 1, 1, 6)).toEqual(['Name', 'Sari', 'budi', 'Ana', '', '']);
+    expect(column(view, 2, 1, 6)).toEqual(['Count', 3, 10, 1, '', '']);
+  });
+
   test('is one step to undo', async () => {
     const view = await mount(people());
     await fromMenu(view, colHeader(1), A_TO_Z);

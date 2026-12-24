@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { sortOrder, type SortValue } from '../sortOrder';
+import { leaving, sortOrder, type SortValue } from '../sortOrder';
 
 const error = (name: string) => ({ error: name });
 
@@ -66,5 +66,11 @@ describe('the order of a sort', () => {
   test('no rows and no keys leave nothing to move', () => {
     expect(sortOrder([{ values: [], descending: false }], 'en-US')).toEqual([]);
     expect(sortOrder([], 'en-US')).toEqual([]);
+  });
+
+  test('rows that take no part keep their places, and the others close up around them', () => {
+    const stays = (row: number) => row === 1 || row === 4;
+    expect(leaving([4, 3, 2, 1, 0], stays)).toEqual([3, 1, 2, 0, 4]);
+    expect(leaving([1, 0], () => true)).toEqual([0, 1]);
   });
 });
