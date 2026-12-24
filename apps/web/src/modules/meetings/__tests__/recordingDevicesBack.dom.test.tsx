@@ -105,7 +105,7 @@ describe('devices that come back by themselves', () => {
 describe('the place of the line', () => {
   it('is on the page before the line is, so that a screen reader hears of the change', () => {
     const controls = (devicesBack: { mic: boolean; camera: boolean } | null) => ({
-      canWithdraw: false, isWithdrawing: false, withdrawFailure: null, notStored: false, isStoring: false,
+      canWithdraw: false, isWithdrawing: false, withdrawFailure: null, stayLine: null, isStoring: false,
       afterWithdrawal: false, roomCheck: null, devicesBack, withdraw: () => {}, retryStay: () => {},
     }) as RecordingConsentControlsState;
     const view = render(<RecordingConsentControls controls={controls(null)} />);

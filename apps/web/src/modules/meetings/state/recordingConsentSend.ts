@@ -22,6 +22,8 @@ export type WithdrawFailure = 'unsupported' | 'failed';
 export interface ConnectionConsent {
   /** The last Stay ended without a stored row, and none has been stored since. */
   notStored: boolean;
+  /** A Stay went out and no answer came back, so the server can have stored it all the same. */
+  mayBeStored: boolean;
   isStoring: boolean;
   isWithdrawing: boolean;
   withdrawFailure: WithdrawFailure | null;
@@ -39,6 +41,8 @@ interface Entry extends ConnectionConsent {
   /** Raised to drop the delivery under way. */
   job: number;
   timer: ReturnType<typeof setTimeout> | null;
+  /** The Stay as it was when the person withdrew; it stands when the recorder cannot apply the withdrawal. */
+  beforeWithdrawal: Pick<Entry, 'status' | 'notStored' | 'mayBeStored'> | null;
 }
 
 const MAX_STAY_REVISION = 1_000_000;
@@ -73,8 +77,8 @@ function entryOf(recordingId: string, connectionId: string): Entry {
   let entry = entries.get(key);
   if (!entry) {
     entry = {
-      revision: 0, status: 'idle', failedEpoch: 0, job: 0, timer: null,
-      notStored: false, isStoring: false, isWithdrawing: false, withdrawFailure: null, isStopped: false,
+      revision: 0, status: 'idle', failedEpoch: 0, job: 0, timer: null, beforeWithdrawal: null,
+      notStored: false, mayBeStored: false, isStoring: false, isWithdrawing: false, withdrawFailure: null, isStopped: false,
     };
     entries.set(key, entry);
   }
@@ -85,6 +89,7 @@ export function getConnectionConsent(recordingId: string, connectionId: string):
   const entry = entries.get(keyOf(recordingId, connectionId));
   return {
     notStored: entry?.notStored ?? false,
+    mayBeStored: entry?.mayBeStored ?? false,
     isStoring: entry?.isStoring ?? false,
     isWithdrawing: entry?.isWithdrawing ?? false,
     withdrawFailure: entry?.withdrawFailure ?? null,
@@ -113,6 +118,9 @@ function settle(target: ConsentTarget, entry: Entry, status: 'stored' | 'refused
   notify();
 }
 
+/** The server has read the request and turned it down. Any other error leaves open what became of it. */
+const isTurnedDown = (err: unknown): boolean => isApiError(err) && err.status >= 400 && err.status < 500;
+
 const isRefusal = (err: unknown): boolean => isApiError(err) && (err.status === 404 || err.status === 409);
 
 const wait = (entry: Entry, ms: number): Promise<void> =>
@@ -129,6 +137,8 @@ async function put(target: ConsentTarget, entry: Entry, decision: RecordingConse
     connectionId: target.connectionId, decision, revision,
   });
   entry.revision = Math.max(entry.revision, answer.revision);
+  // The answer is the row as it is stored now.
+  entry.mayBeStored = false;
   return answer;
 }
 
@@ -149,6 +159,7 @@ async function deliverStay(target: ConsentTarget, entry: Entry): Promise<void> {
       failures = 0;
       revision = entry.revision + 1;
     } catch (err) {
+      if (!isTurnedDown(err)) entry.mayBeStored = true;
       if (entry.job !== job) return;
       if (isRefusal(err)) return settle(target, entry, 'refused');
       if (left(target)) return release(entry);
@@ -265,14 +276,16 @@ async function deliverWithdraw(
 
 /**
  * Done only when the server answers `withdraw`: the recorder leaves the person out and the notice asks
- * again. A recorder that can not apply it changes nothing. Any other failure turns the devices off.
+ * again. A recorder that cannot apply it leaves the Stay before it standing. Any other failure turns the devices off.
  */
 export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () => Promise<void>): Promise<'done' | WithdrawFailure | null> {
   const { meetingId, recordingId, connectionId } = target;
   const entry = entryOf(recordingId, connectionId);
   if (entry.isWithdrawing) return null;
-  const before = entry.status === 'sending' ? 'idle' : entry.status;
-  const alreadyStopped = blocked.get(recordingId)?.failed === true;
+  if (!entry.isStopped) {
+    const { notStored, mayBeStored } = entry;
+    entry.beforeWithdrawal = { status: entry.status === 'sending' ? 'idle' : entry.status, notStored, mayBeStored };
+  }
   cancel(entry);
   entry.status = 'idle';
   entry.isWithdrawing = true;
@@ -295,8 +308,9 @@ export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () =
     forgetRecordingConsent(recordingId);
   } else {
     entry.withdrawFailure = outcome;
-    if (outcome === 'unsupported' && !alreadyStopped) {
-      entry.status = before;
+    if (outcome === 'unsupported') {
+      Object.assign(entry, entry.beforeWithdrawal);
+      entry.isStopped = false;
       blocked.delete(recordingId);
     } else {
       entry.isStopped = true;

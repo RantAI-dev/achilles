@@ -15,6 +15,17 @@ const ROOM_CHECK_TEXT: Record<RoomCheckLine, string> = {
   share_stopped: 'Your screen share was stopped and will need to be started again.',
 };
 
+const STAY_TEXT: Record<NonNullable<RecordingConsentControlsState['stayLine']>, string> = {
+  not_stored: 'Your answer could not be stored, so you are not being recorded.',
+  not_confirmed: 'We could not confirm that your answer was stored. You may be in the recording.',
+};
+
+const WITHDRAW_FAILURE_TEXT: Record<NonNullable<RecordingConsentControlsState['withdrawFailure']>, string> = {
+  failed:
+    'Could not withdraw your consent. Please try again. Your microphone, camera and screen share were turned off.',
+  unsupported: 'Could not withdraw your consent. Leave the meeting if you no longer want to be recorded.',
+};
+
 function devicesBackText({ mic, camera }: DevicesBack): string {
   if (mic && camera) return 'Your microphone and camera are on again.';
   return mic ? 'Your microphone is on again.' : 'Your camera is on again.';
@@ -62,9 +73,9 @@ const ConsentButtons: React.FC<{ controls: RecordingConsentControlsState }> = ({
 /** Under the stage: why a device is off or on again, and the consent controls while the recorder enforces consent. */
 export const RecordingConsentControls: React.FC<{ controls?: RecordingConsentControlsState }> = ({ controls }) => {
   if (!controls) return null;
-  const { canWithdraw, canStay, withdrawFailure, notStored, isStoring, roomCheck, devicesBack, retryStay } = controls;
+  const { canWithdraw, canStay, withdrawFailure, stayLine, isStoring, roomCheck, devicesBack, retryStay } = controls;
   const line = [devicesBack && devicesBackText(devicesBack), roomCheck && ROOM_CHECK_TEXT[roomCheck]].filter(Boolean).join(' ');
-  const isEmpty = !canWithdraw && !canStay && !notStored && !withdrawFailure && !line;
+  const isEmpty = !canWithdraw && !canStay && !stayLine && !withdrawFailure && !line;
 
   return (
     <div className={cn(!isEmpty && 'flex shrink-0 flex-col gap-2 border-t border-border bg-card px-3 py-2 text-xs')}>
@@ -76,10 +87,10 @@ export const RecordingConsentControls: React.FC<{ controls?: RecordingConsentCon
           </p>
         )}
       </div>
-      {notStored && (
+      {stayLine && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p role="alert" className="text-foreground">
-            Your answer could not be stored, so you are not being recorded.
+            {STAY_TEXT[stayLine]}
           </p>
           {!canStay && (
             <Button type="button" variant="outline" size="sm" disabled={isStoring} onClick={retryStay}>
@@ -90,8 +101,7 @@ export const RecordingConsentControls: React.FC<{ controls?: RecordingConsentCon
       )}
       {withdrawFailure && (
         <p role="alert" className="text-destructive">
-          Could not withdraw your consent. Please try again.
-          {withdrawFailure === 'failed' && ' Your microphone, camera and screen share were turned off.'}
+          {WITHDRAW_FAILURE_TEXT[withdrawFailure]}
         </p>
       )}
       {(canWithdraw || canStay) && (
