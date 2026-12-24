@@ -286,6 +286,13 @@ export function createDeckReader(doc: Y.Doc, options: { textOrigin: unknown }): 
       return entry.notes;
     },
     body,
+    theme(id) {
+      const raw = find(id);
+      if (!raw) return null;
+      const chain = order().chain(raw);
+      const { palette, fonts } = themeOf(chain);
+      return chain.master && { master: chain.master.id, name: chain.master.name, palette, fonts };
+    },
     textRules(place) {
       if (!body(place)) return null;
       const page = find(place.page) as RawPage;
