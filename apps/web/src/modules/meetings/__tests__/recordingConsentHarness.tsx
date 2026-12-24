@@ -179,6 +179,10 @@ interface HarnessOptions {
   onConnect?: (opts: MediaConnectOptions) => void | Promise<void>;
   initialMediaRecording?: boolean | (() => boolean);
   onUnexpectedEnd?: (msg: string) => void;
+  /** Replaces the fake media session, for tests that run the real adapter. */
+  adapter?: MediaSessionAdapter;
+  /** Sees every render of the session state, for tests that drive the session itself. */
+  onState?: (state: ReturnType<typeof useMeetingSession>) => void;
 }
 
 export function createHarness(opts: HarnessOptions) {
@@ -233,7 +237,7 @@ export function createHarness(opts: HarnessOptions) {
     },
   };
 
-  const mediaAdapter: MediaSessionAdapter = {
+  const mediaAdapter: MediaSessionAdapter = opts.adapter ?? {
     async connect(connectOpts) {
       connectCalls.push(connectOpts);
       if (opts.onConnect) await opts.onConnect(connectOpts);
@@ -268,6 +272,7 @@ export function createHarness(opts: HarnessOptions) {
     onUnexpectedEnd?: (msg: string) => void;
   }) {
     const sess = useMeetingSession(meeting, userId);
+    opts.onState?.(sess);
     const rec = useMeetingRecording({
       meeting,
       snapshot: sess.snapshot,
