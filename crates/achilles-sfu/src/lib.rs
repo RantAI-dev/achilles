@@ -23,5 +23,6 @@ pub mod pacer;
 pub mod packet;
 pub mod rtpmunger;
 pub mod streamtracker;
+pub mod streamtrackermanager;
 pub mod utils;
 pub mod videolayerselector;
