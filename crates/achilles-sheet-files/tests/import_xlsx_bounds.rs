@@ -175,8 +175,10 @@ fn the_chart_of_a_chart_sheet_is_counted() {
             "xl/charts/chart1.xml",
             "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
         )
+        .names(r#"<definedName name="Gone" localSheetId="1">Sheet1!$A$1</definedName>"#)
         .import()
         .unwrap();
     assert_eq!(out.workbook.sheets.len(), 1);
     assert_eq!(out.dropped("charts"), 1);
+    assert_eq!(out.dropped("definedNames"), 1);
 }

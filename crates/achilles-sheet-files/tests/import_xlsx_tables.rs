@@ -84,3 +84,23 @@ fn a_shared_formula_with_a_table_keeps_the_value_of_each_row() {
     }
     assert_eq!(out.dropped("formulas"), 2);
 }
+
+#[test]
+fn a_name_of_the_row_of_a_table_is_left_out_and_the_cell_keeps_its_value() {
+    let rows = format!(
+        concat!(
+            r#"<row r="1">{}</row>"#,
+            r#"<row r="5"><c r="A5"><v>50</v></c><c r="B5"><f>Cur</f><v>50</v></c></row>"#,
+        ),
+        inline("A1", "Amount")
+    );
+    let out = import(
+        &rows,
+        "Amount",
+        5,
+        r#"<definedName name="Cur">Table1[@Amount]</definedName>"#,
+    );
+    assert_eq!(cell(out.first(), "B5"), Some(&number(50.0)));
+    assert_eq!(out.dropped("formulas"), 1);
+    assert_eq!(out.dropped("definedNames"), 1);
+}
