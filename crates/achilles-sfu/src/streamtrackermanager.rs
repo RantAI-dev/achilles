@@ -43,6 +43,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::bitrates::Bitrates;
 use crate::buffer::{
     DEFAULT_MAX_LAYER_SPATIAL, DEFAULT_MAX_LAYER_TEMPORAL, INVALID_LAYER, INVALID_LAYER_SPATIAL,
     INVALID_LAYER_TEMPORAL, VideoLayer,
@@ -65,10 +66,6 @@ const TEMPORAL: [i32; TEMPORAL_LAYERS] = [0, 1, 2, 3];
 
 /// The bitrate reporter's ticker (`:653`), in nanoseconds.
 const BITRATE_REPORTER_INTERVAL: i64 = 1_000_000_000;
-
-// receiver_base.go:87
-/// Bits per second by spatial and temporal layer. A layer that is not there has 0.
-pub type Bitrates = [[i64; TEMPORAL_LAYERS]; SPATIAL_LAYERS];
 
 // streamtrackermanager.go:63-68
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
