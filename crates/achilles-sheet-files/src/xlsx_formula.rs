@@ -197,6 +197,7 @@ impl<'a> Converter<'a> {
         let mut bound = Bound::default();
         bound.collect(&tree);
         let more = self.says_more_than_a_document(&tree, &bound, cell)
+            || matches!(cell, Some((sheet, _)) if self.binds_a_defined_name(&bound, sheet))
             || matches!(cell, Some((sheet, false)) if self.takes_one_value(&tree, &bound, sheet));
         (!more).then_some(tree)
     }
@@ -238,6 +239,16 @@ impl<'a> Converter<'a> {
                 .any(|child| self.says_more_than_a_document(child, bound, cell))
     }
 
+    /// Whether `LET` or `LAMBDA` binds a word that is a defined name the sheet sees. The engine
+    /// takes the word for the name even there.
+    fn binds_a_defined_name(&self, bound: &Bound, sheet: usize) -> bool {
+        bound.0.iter().any(|name| {
+            [Some(sheet), None]
+                .iter()
+                .any(|tab| self.values.contains_key(&(*tab, name.clone())))
+        })
+    }
+
     /// What a cell of the sheet `sheet` gets of the name, looked up as the engine does.
     fn found(&self, sheet: usize, name: String) -> Use {
         let mut key = (Some(sheet), name);
@@ -255,6 +266,10 @@ impl<'a> Converter<'a> {
     fn takes_one_value(&self, tree: &Node, bound: &Bound, sheet: usize) -> bool {
         if !self.names_a_range(tree, bound, sheet) {
             return false;
+        }
+        // The engine puts no `@` inside `LET` or `LAMBDA`.
+        if has_a_scope(tree) {
+            return true;
         }
         let mut probe = tree.clone();
         self.put_ranges(&mut probe, bound, sheet);
@@ -323,8 +338,7 @@ struct Bound(HashSet<String>);
 impl Bound {
     fn collect(&mut self, node: &Node) {
         match node {
-            // The engine does not name its functions outside itself.
-            Node::FunctionKind { kind, args } if format!("{kind:?}") == "Let" => {
+            Node::FunctionKind { kind, args } if is_let(kind) => {
                 // The last one is what is calculated, and binds nothing.
                 let pairs = args.len().saturating_sub(1);
                 for arg in args.iter().take(pairs).step_by(2) {
@@ -347,6 +361,17 @@ impl Bound {
             .into_iter()
             .for_each(|child| self.collect(child));
     }
+}
+
+// The engine does not name its functions outside itself.
+fn is_let(kind: &impl std::fmt::Debug) -> bool {
+    format!("{kind:?}") == "Let"
+}
+
+fn has_a_scope(node: &Node) -> bool {
+    matches!(node, Node::LambdaDefKind { .. })
+        || matches!(node, Node::FunctionKind { kind, .. } if is_let(kind))
+        || children(node).into_iter().any(has_a_scope)
 }
 
 /// Takes out of `theirs` each `@` that `own` does not have there.

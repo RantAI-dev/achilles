@@ -339,9 +339,10 @@ colour and defined names. What a document does not hold is left out and counted 
   cannot hold becomes its cached value, counted per cell under `formulas`: a data table, a link to
   another file, a range over several sheets, a union or an intersection of ranges, a function nobody
   defines, a name that is not one cell or range with its rows and columns fixed, a table named
-  without a column, a table in a formula that several cells share, one whose `@` cannot be written
-  with proof, and every formula of a sheet with `!` in its name. The cells such an array formula
-  filled keep their values.
+  without a column, a table in a formula that several cells share (in the cells after the first), a
+  `LET` or `LAMBDA` name that is also a defined name, one whose `@` cannot be written with proof,
+  and every formula of a sheet with `!` in its name. The cells such an array formula filled keep
+  their values.
 - **Values.** A value that is none of its cell's type, such as a number too large for a double, is
   text, and so is an error value the reader has no name for. An error value is the formula that
   gives it.

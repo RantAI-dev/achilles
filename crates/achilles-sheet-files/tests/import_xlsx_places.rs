@@ -30,6 +30,17 @@ fn a_row_stands_in_the_data_of_the_sheet() {
 }
 
 #[test]
+fn a_second_data_of_a_sheet_is_read_and_gives_no_row_twice() {
+    let first = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#;
+    let next = r#"<sheetData><row r="2"><c r="A2"><v>2</v></c></row></sheetData>"#;
+    let both = format!("{first}{next}");
+    let out = Package::new(&[("Sheet1", &both)]).import().unwrap();
+    assert_eq!(cell(out.first(), "A2"), Some(&number(2.0)));
+    let twice = format!("{first}{first}");
+    assert_eq!(refused(&twice), Some(OfficeError::Invalid));
+}
+
+#[test]
 fn a_formula_inside_a_formula_or_a_text_fills_nothing() {
     for body in [
         concat!(
