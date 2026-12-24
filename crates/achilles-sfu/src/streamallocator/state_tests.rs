@@ -131,7 +131,8 @@ fn overdue_pings_are_one_ping_and_the_grid_stays() {
         let mut bench = Bench::new(false);
         bench.engine.now = now;
         bench.run();
-        assert_eq!(bench.handled, [(PING_LONG, Event::PeriodicPing)], "{now}");
+        // the handler reads the clock when it runs (:772-773)
+        assert_eq!(bench.handled, [(now, Event::PeriodicPing)], "{now}");
         assert_eq!(bench.alloc.next_wake_up(), Some(next), "{now}");
     }
 }
