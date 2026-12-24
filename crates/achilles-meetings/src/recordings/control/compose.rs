@@ -19,11 +19,21 @@ use crate::recordings::transitions::{
 };
 use crate::recordings::types::recording_output_key;
 
+/// The lock a compose claim holds until its transaction ends. Only a claim makes a compose
+/// run, so while one claim holds this, what it reads about a running compose stays true until
+/// it has written.
+const CLAIM_LOCK_KEY: &str = "meeting_recording_compose_claim";
+
 /// One statement takes the job. A run whose worker let its lease run out comes first, because
 /// no other compose can run beside it. Among the jobs that wait and are due, the one with the
 /// fewest runs comes first, then the one that waited longest: a job that keeps failing does not
-/// stand in front of one that never ran. While a compose runs, a waiting job is not tried. No
-/// run starts after the time in which the log is kept.
+/// stand in front of one that never ran. No run starts after the time in which the log is kept.
+///
+/// A claim never waits for a second job row while it holds one, because a delete of a meeting
+/// takes the job rows of its recordings in an order of its own. So a row that somebody else
+/// holds is passed over, and a waiting job is tried only when no compose runs at all, lease or
+/// not: the database then has nothing to compare the new run with. A run that was lost and is
+/// held by somebody else leaves this claim with nothing, and the next one looks again.
 const CLAIM_SQL: &str = "\
     UPDATE meeting_recording_jobs j \
     SET fence = j.fence + 1, \
@@ -46,7 +56,6 @@ const CLAIM_SQL: &str = "\
                         SELECT 1 FROM meeting_recording_jobs r \
                         WHERE r.kind = 'compose' \
                           AND r.status = 'running' \
-                          AND r.lease_until >= clock_timestamp() \
                     ) \
                 ) \
             ) \
@@ -144,6 +153,10 @@ impl RecorderControl {
         conn: &mut PgConnection,
         owner: &str,
     ) -> Result<Claimed, ControlError> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(CLAIM_LOCK_KEY)
+            .execute(&mut *conn)
+            .await?;
         let claimed: Result<Option<(Uuid, Uuid, i64, i64)>, sqlx::Error> =
             sqlx::query_as(CLAIM_SQL)
                 .bind(owner)
@@ -152,7 +165,8 @@ impl RecorderControl {
                 .await;
         let claimed = match claimed {
             Ok(claimed) => claimed,
-            // Another worker's claim got in first. The database keeps the second run out.
+            // A compose that this claim could not see runs after all. The database keeps the
+            // second run out.
             Err(err) if is_one_running_compose(&err) => return Ok(Claimed::Nothing),
             Err(err) => return Err(err.into()),
         };
