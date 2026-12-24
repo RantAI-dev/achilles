@@ -228,6 +228,6 @@ fn the_selector_decides_as_livekit_does() {
         ],
         build,
         call,
-        dump,
+        |selector| dump(selector),
     );
 }

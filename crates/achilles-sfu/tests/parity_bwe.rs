@@ -28,9 +28,8 @@ use common::bwe::{
     trend_state,
 };
 use common::cluster::{cluster, cluster_value, signal};
-use common::replay::unknown;
 use common::values::{flag, int, keys, time, uint};
-use common::{float, go_float, run_part};
+use common::{float, go_float, run_part, unknown};
 use serde_json::{Value, json};
 
 fn signal_name(signal: ProbeSignal) -> &'static str {

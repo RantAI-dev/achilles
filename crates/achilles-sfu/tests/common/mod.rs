@@ -14,8 +14,8 @@ pub mod bwe;
 pub mod cluster;
 pub mod forwarder;
 pub mod prober;
-pub mod replay;
 pub mod values;
+pub mod woken;
 
 use std::path::{Path, PathBuf};
 
@@ -162,6 +162,14 @@ pub fn float(value: &Value) -> f64 {
         .unwrap_or_else(|e| panic!("{text} is no float: {e}"))
 }
 
+pub fn unknown(step: &Step<'_>) -> ! {
+    panic!(
+        "unknown step {} with {} inputs",
+        step.name,
+        step.inputs.len()
+    )
+}
+
 /// Runs every case of a part and panics at the first difference.
 /// The panic comes after the last case; the report before it names the first difference of each one
 /// that has one.
@@ -176,7 +184,7 @@ pub fn run_part<T>(
     files: &[(&str, usize)],
     new: impl Fn(&Value) -> T,
     call: impl Fn(&mut T, &Step<'_>) -> Vec<Value>,
-    dump: impl Fn(&T) -> Value,
+    dump: impl Fn(&mut T) -> Value,
 ) {
     use std::fmt::Write as _;
 
@@ -320,14 +328,14 @@ fn replay<T>(
     case: &Value,
     new: &impl Fn(&Value) -> T,
     call: &impl Fn(&mut T, &Step<'_>) -> Vec<Value>,
-    dump: &impl Fn(&T) -> Value,
+    dump: &impl Fn(&mut T) -> Value,
 ) -> Result<(), String> {
     let id = &case["id"];
-    keys(case, &["id", "init", "steps", "state", "final"]);
+    values::keys(case, &["id", "init", "steps", "state", "final"]);
     let steps = steps(case);
     // A dump at a step the replay never reaches, or one that is not there, would go uncompared.
     // A part without inner state has neither a dump nor a final state.
-    let dumped: Vec<Option<u64>> = list(&case["state"])
+    let dumped: Vec<Option<u64>> = values::list(&case["state"])
         .iter()
         .map(|entry| entry[0].as_u64())
         .collect();
@@ -345,37 +353,28 @@ fn replay<T>(
     for step in &steps {
         let go = Value::from(step.outputs.to_vec());
         // After `invalid` (Go panicked) the port must not have changed.
-        let before = (step.outputs.first() == Some(&json!("invalid"))).then(|| dump(&object));
+        let before = (step.outputs.first() == Some(&json!("invalid"))).then(|| dump(&mut object));
         let rust = guarded(|| Value::from(call(&mut object, step)))
             .map_err(|e| mismatch(case, step, "replay", &go, &json!(e)))?;
         compare(case, step, "output", &go, &rust)?;
         if let Some(before) = before {
-            compare(case, step, "state after invalid", &before, &dump(&object))?;
+            compare(
+                case,
+                step,
+                "state after invalid",
+                &before,
+                &dump(&mut object),
+            )?;
         }
         if let Some(go) = state_after(case, step.number) {
-            let rust = guarded(|| dump(&object))
+            let rust = guarded(|| dump(&mut object))
                 .map_err(|e| mismatch(case, step, "state", go, &json!(e)))?;
             compare(case, step, "state", go, &rust)?;
         }
     }
     let last = steps.last().ok_or_else(|| format!("{id}: no steps"))?;
     let go = &case["final"];
-    let rust = guarded(|| dump(&object))
+    let rust = guarded(|| dump(&mut object))
         .map_err(|e| mismatch(case, last, "final state", go, &json!(e)))?;
     compare(case, last, "final state", go, &rust)
-}
-
-/// An object with exactly these keys.
-fn keys(value: &Value, expected: &[&str]) {
-    let object = value.as_object().expect("an object");
-    assert!(
-        object.len() == expected.len() && expected.iter().all(|key| object.contains_key(*key)),
-        "unknown keys in {value}"
-    );
-}
-
-fn list(value: &Value) -> &[Value] {
-    value
-        .as_array()
-        .unwrap_or_else(|| panic!("{value} is no list"))
 }
