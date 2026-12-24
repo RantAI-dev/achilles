@@ -2,13 +2,16 @@
 
 mod access;
 mod decide;
+mod decide_rust;
 pub(crate) mod events;
 pub(crate) mod finish;
+mod hash_give_up;
 mod hash_worker;
 mod library;
 mod log_crypto;
 mod ownership;
 mod reconcile;
+mod reconcile_rust;
 mod service;
 mod start_retry;
 mod store;
@@ -49,7 +52,10 @@ pub mod for_test {
         HashWorkerTimings, drain_orphan_recording_keys_with, hash_once_with_timings,
         run_recording_hash_worker_with_timings,
     };
-    pub use super::reconcile::{ReconcileTimings, run_recording_reconcile_with_timings};
+    pub use super::reconcile::{
+        ReconcileTimings, reconcile_once_with_memory, run_recording_reconcile_with_timings,
+    };
+    pub use super::reconcile_rust::ReconcileMemory;
     pub use super::transitions::{
         LockedRecording, NewRecording, ProcessingInput, ReasonRule, RecordingRow, StartBackend,
     };
@@ -142,8 +148,7 @@ pub mod for_test {
         super::transitions::processing_to_composing(
             conn,
             recording_id,
-            claimed_attempt,
-            claimed_lease_until_us,
+            Some((claimed_attempt, claimed_lease_until_us)),
             retry_delay,
         )
         .await

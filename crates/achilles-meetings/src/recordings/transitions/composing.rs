@@ -20,6 +20,8 @@ use crate::recordings::types::{RecorderBackend, RecordingEndReason, is_recording
 
 /// What the compose job says after the hash worker rejected its file.
 const OUTPUT_REJECTED: &str = "output_rejected";
+/// What the compose job says when its deadline ended the recording.
+const DEADLINE_PASSED: &str = "deadline_passed";
 
 /// The recorder a new recording starts with, and what a `rust` start stores with the row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +192,51 @@ pub(crate) async fn end_capture(
     }
 }
 
+/// Ends a capture for a worker that is not waited for any longer: `end_capture`, and the capture
+/// job one fence higher. The worker names the old number, so its later calls find nothing.
+pub(crate) async fn close_capture(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+    reason: RecordingEndReason,
+    rule: ReasonRule,
+) -> Result<bool, MeetingError> {
+    if !end_capture(conn, recording_id, reason, rule).await? {
+        return Ok(false);
+    }
+    raise_fence(conn, recording_id, "capture").await?;
+    Ok(true)
+}
+
+/// Gives up on a `composing` recording whose compose deadline has passed, and locks out the
+/// worker of a run that is still going.
+pub(crate) async fn close_overdue_compose(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+) -> Result<bool, MeetingError> {
+    if !composing_to_failed(conn, recording_id, DEADLINE_PASSED).await? {
+        return Ok(false);
+    }
+    raise_fence(conn, recording_id, "compose").await?;
+    Ok(true)
+}
+
+async fn raise_fence(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+    kind: &str,
+) -> Result<(), MeetingError> {
+    sqlx::query(
+        "UPDATE meeting_recording_jobs \
+         SET fence = fence + 1, updated_at = now() \
+         WHERE recording_id = $1 AND kind = $2",
+    )
+    .bind(recording_id)
+    .bind(kind)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// Takes the file of a compose run: the row holds that run's key and waits for the hash worker
 /// with a fresh count of attempts, and the compose job is `done`. A key that is not a run key of
 /// this recording, or a size of zero, is an error and writes nothing.
@@ -252,15 +299,15 @@ pub(crate) async fn composing_to_processing(
     Ok(true)
 }
 
-/// Hands a file the hash worker rejected back to the composer. Fenced on the hash worker's claim
-/// as `fail_claimed_processing` is, and only before the compose deadline: at the deadline and
-/// after it the row may only fail. The compose job waits `retry_delay`, keeps its count of
+/// Hands a file the hash worker rejected back to the composer. Fenced on the hash worker's
+/// `claim`, the attempt and its lease in microseconds, as `fail_claimed_processing` is. `None` is
+/// for a row whose last attempt never came back. Only before the compose deadline: at the deadline
+/// and after it the row may only fail. The compose job waits `retry_delay`, keeps its count of
 /// attempts and remembers its first failure.
 pub(crate) async fn processing_to_composing(
     conn: &mut PgConnection,
     recording_id: Uuid,
-    claimed_attempt: i32,
-    claimed_lease_until_us: i64,
+    claim: Option<(i32, i64)>,
     retry_delay: Duration,
 ) -> Result<bool, MeetingError> {
     let res = sqlx::query(
@@ -272,16 +319,21 @@ pub(crate) async fn processing_to_composing(
          WHERE r.id = $1 \
            AND r.recorder_backend = 'rust' \
            AND r.status = 'processing' \
-           AND r.processing_attempts = $2 \
-           AND (extract(epoch FROM r.processing_lease_until) * 1000000)::bigint = $3 \
+           AND ( \
+               $2::integer IS NULL \
+               OR ( \
+                   r.processing_attempts = $2 \
+                   AND (extract(epoch FROM r.processing_lease_until) * 1000000)::bigint = $3 \
+               ) \
+           ) \
            AND EXISTS ( \
                SELECT 1 FROM meeting_recording_jobs j \
                WHERE j.recording_id = r.id AND j.kind = 'compose' AND now() < j.deadline_at \
            )",
     )
     .bind(recording_id)
-    .bind(claimed_attempt)
-    .bind(claimed_lease_until_us)
+    .bind(claim.map(|(attempt, _)| attempt))
+    .bind(claim.map(|(_, lease_until_us)| lease_until_us))
     .execute(&mut *conn)
     .await?;
     if res.rows_affected() == 0 {
