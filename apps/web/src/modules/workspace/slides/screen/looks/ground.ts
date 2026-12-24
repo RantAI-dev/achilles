@@ -1,6 +1,5 @@
 /* What the tools for the look of a deck work on. */
 import type { Page, SlideElement } from '../../deck';
-import type { Refused } from '../../model/actions';
 import { resolveColor } from '../../model/color';
 import type { DeckModel } from '../../model/deckModel';
 import type { ColorValue } from '../../model/styleValues';
@@ -35,9 +34,10 @@ export function cssOn({ model, page }: Pick<LooksGround, 'model' | 'page'>): (va
   return (value) => (palette ? cssColor(resolveColor(value, palette)) : 'transparent');
 }
 
-/** Runs a write of the deck, and says why it was refused. */
-export function written(say: LooksGround['say'], result: unknown): boolean {
-  if (!isRefused(result)) return true;
-  say(REFUSALS[(result as Refused).refused]);
-  return false;
+/** Runs a write of the deck: says why it was refused, or else `done`, or that nothing changed. */
+export function written({ model, say, announce }: LooksGround, write: () => unknown, done?: string): void {
+  const before = model.writes;
+  const result = write();
+  if (isRefused(result)) say(REFUSALS[result.refused]);
+  else if (done) announce(model.writes === before ? 'No change' : done);
 }

@@ -151,6 +151,19 @@ describe('the text of a box', () => {
     expect(textOf(view)[0]).toMatchObject({ style: { color: { hex: '#112233' } } });
   });
 
+  it('keeps the chosen words after a text colour, so that the next key types there', async () => {
+    const view = await mount(room(withBox));
+    await openBox(view);
+    await put(view, field(view), 'Plan');
+    await act(async () => void fireEvent.keyDown(field(view), { key: 'a', ctrlKey: true }));
+    await button(view, 'Text colour');
+    await button(view, 'Accent 2');
+    expect(document.querySelector('[role="dialog"]') === null).toBe(true);
+    expect(document.activeElement === field(view)).toBe(true);
+    await put(view, document.activeElement!, 'Done');
+    expect(words(view)).toBe('Done');
+  });
+
   it('takes back and repeats typing with Ctrl+Z and Ctrl+Shift+Z inside the text', async () => {
     const view = await mount(room(withBox));
     await openBox(view);

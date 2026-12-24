@@ -8,20 +8,21 @@ import { chosenOf, common, cssOn, written, type LooksGround } from './ground';
 const strokeOf = (box: SlideElement): Stroke | null => (box.kind === 'table' ? null : box.stroke);
 
 export function styling(ground: LooksGround) {
-  const { model, page, selection, say, may } = ground;
+  const { model, page, selection, may } = ground;
   const chosen = chosenOf(ground);
   const filled = chosen.flatMap((box) => (box.kind === 'text' || box.kind === 'shape' ? [box.fill] : []));
   const lines = chosen.flatMap((box) => (box.kind === 'line' ? [box] : []));
   const strokes = chosen.flatMap((box) => strokeOf(box) ?? []);
+  const paints = common(filled.map((fill) => JSON.stringify(fill)));
   const solid = <T>(read: (stroke: Extract<Stroke, { type: 'solid' }>) => T) => common(strokes.map((stroke) => (stroke.type === 'solid' ? read(stroke) : null)));
 
   const run = (write: (on: string) => unknown) => {
-    if (page && may() && selection.length > 0) written(say, write(page.id));
+    if (page && may() && selection.length > 0) written(ground, () => write(page.id));
   };
   return {
     can: { fill: filled.length > 0, line: strokes.length > 0, none: strokes.length > lines.length, ends: lines.length > 0 },
     css: cssOn(ground),
-    fill: common(filled.map((fill) => (fill.type === 'solid' ? cssColor(fill.color) : fill.type))),
+    fill: { value: paints.mixed ? null : (filled[0] ?? null), mixed: paints.mixed },
     color: solid((stroke) => cssColor(stroke.color)),
     width: solid((stroke) => stroke.width),
     dash: solid((stroke) => stroke.dash),

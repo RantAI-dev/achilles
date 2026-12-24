@@ -45,12 +45,15 @@ describe('the look of the chosen slides', () => {
     const [first, second, third] = backgrounds(view);
     expect([first === second, third]).toStrictEqual([true, '#ffffff']);
     expect(first).not.toBe('#ffffff');
+    // The menu closes after each choice.
+    await press(view, 'Background');
     await press(view, 'Reset to theme');
     expect(backgrounds(view)).toStrictEqual(['#ffffff', '#ffffff', '#ffffff']);
+    await press(view, 'Background');
     await press(view, 'Accent 2');
+    await press(view, 'Background');
     await press(view, 'Use for all slides');
     expect(backgrounds(view)).toStrictEqual(['#c2410c', '#c2410c', '#c2410c']);
-    await act(async () => void fireEvent.keyDown(document.querySelector('[role="dialog"]')!, { key: 'Escape' }));
     await press(view, 'Undo');
     expect(backgrounds(view)).toStrictEqual(['#c2410c', '#c2410c', '#ffffff']);
     await act(async () => void fireEvent.click(view.options()[2]));

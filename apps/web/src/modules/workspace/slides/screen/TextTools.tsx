@@ -14,6 +14,7 @@ import { cssColor } from '../stage/css';
 import type { TextEditorHandle } from '../text/TextEditor';
 import { ColorMenu } from './ColorMenu';
 import { Pick } from './Pick';
+import { useBack } from './table/useBack';
 
 const SIZES = [8, 9, 10, 11, 12, 14, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72, 96];
 const FONTS = ['Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia', 'Times New Roman', 'Verdana'];
@@ -42,6 +43,11 @@ function Press({ label, icon, keys, pressed, onClick }: { label: string; icon: L
 export function TextTools({ handle, rules }: { handle: TextEditorHandle; rules: TextRules }) {
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   useEffect(() => handle.subscribe(redraw), [handle]);
+  // Focused by the editor itself, which puts its selection back.
+  const back = useBack(() => {
+    handle.focus();
+    return document.activeElement as HTMLElement | null;
+  });
   const state = handle.state();
   if (!state) return null;
   const commands = () => handle.commands;
@@ -71,6 +77,7 @@ export function TextTools({ handle, rules }: { handle: TextEditorHandle; rules: 
         current={state.color && cssColor(state.color)}
         css={(value) => cssColor(rules.run({}, { color: { value } }).color)}
         onPick={(value) => commands()?.setColor(value)}
+        back={back}
       />
       <LinkTool current={state.link && 'href' in state.link ? state.link.href : null} linked={state.link !== null} handle={handle} />
       {ALIGNS.map(([align, label, icon]) => (

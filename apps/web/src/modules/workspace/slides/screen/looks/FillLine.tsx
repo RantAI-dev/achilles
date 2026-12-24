@@ -2,6 +2,7 @@
 import { PaintBucket, PenLine } from 'lucide-react';
 import type { LineEnd } from '../../deck';
 import type { Dash } from '../../model/styleValues';
+import { cssColor } from '../../stage/css';
 import { ColorMenu } from '../ColorMenu';
 import { Pick } from '../Pick';
 import { styling } from './styling';
@@ -30,10 +31,10 @@ export function FillLine({ ground }: { ground: LooksGround }) {
         <ColorMenu
           label="Fill colour"
           icon={PaintBucket}
-          current={fill.value?.startsWith('#') || fill.value?.startsWith('rgb') ? fill.value : null}
+          current={fill.value?.type === 'solid' ? cssColor(fill.value.color) : null}
           mixed={fill.mixed}
           css={style.css}
-          extra={[{ name: 'No fill', pressed: fill.value === 'none', onPick: () => style.setFill(null) }]}
+          extra={[{ name: 'No fill', pressed: fill.value?.type === 'none', onPick: () => style.setFill(null) }]}
           onPick={style.setFill}
         />
       )}

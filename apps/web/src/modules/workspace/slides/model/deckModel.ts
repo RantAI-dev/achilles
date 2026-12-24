@@ -63,6 +63,8 @@ export interface DeckReading {
 
 export interface DeckModel extends DeckReading {
   readonly actions: DeckActions;
+  /** How many of the actions have written something: one that had nothing to do is not counted. */
+  readonly writes: number;
   readonly history: DeckHistory;
   /** The screen calls it when nothing waits to be sent any more, and after the first sync. The room that is left under each limit is counted then. */
   noteSynced(): void;

@@ -108,8 +108,17 @@ describe('the arrange menu', () => {
     expect(shapes(view, ids).map((box) => box.frame[1] / PX)).toStrictEqual([300, 300, 300]);
     await act(async () => void fireEvent.click(view.getByRole('button', { name: 'Undo' })));
     await view.settle();
+    // As they step now they are even already: the last one goes down to the edge first. A click on a
+    // chosen box keeps the others with it, so the choice is cleared before each new one.
+    const clear = () => act(async () => void fireEvent.keyDown(view.app(), { key: 'Escape' }));
+    await clear();
+    await choose(view, ids[2]!);
+    await arrange(view, 'Align bottom');
+    await clear();
+    await choose(view, ids[0]!, ids[1]!, ids[2]!);
     await arrange(view, 'Space evenly down');
     expect(view.find('[data-announce]').textContent).toBe('Spaced evenly');
+    expect(shapes(view, ids).map((box) => box.frame[1] / PX)).toStrictEqual([100, 360, 620]);
   });
 
   it('turns off what the chosen boxes cannot do, and groups and ungroups them', async () => {

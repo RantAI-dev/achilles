@@ -63,6 +63,7 @@ export function createDeckModel(doc: Y.Doc, options: { textOrigin: unknown; rand
   const history = createHistory(doc, textOrigin, limits.replayed);
   const view = (): View => ({ doc: source(), read: reader, random });
 
+  let writes = 0;
   const submit: Submit = (plan, none) => {
     let planned;
     try {
@@ -84,6 +85,7 @@ export function createDeckModel(doc: Y.Doc, options: { textOrigin: unknown; rand
     }
     avoidSeedClient(doc);
     limits.spend(apply(doc, history, planned.writes), adds);
+    writes += 1;
     return planned.result;
   };
 
@@ -111,6 +113,9 @@ export function createDeckModel(doc: Y.Doc, options: { textOrigin: unknown; rand
       return () => void listeners.delete(run);
     },
     actions: createActions(submit),
+    get writes() {
+      return writes;
+    },
     history,
     noteSynced: limits.noteSynced,
     destroy() {

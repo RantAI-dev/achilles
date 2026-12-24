@@ -15,12 +15,16 @@ describe('the colour menu', () => {
     const picked: unknown[] = [];
     render(<ColorMenu label="Fill colour" icon={Baseline} current={null} css={() => '#000000'} onPick={(value) => picked.push(value)} />);
     await press('Fill colour');
-    await press('Accent 2');
-    await press('Accent 1, lighter 60%');
-    await press('Dark 1, darker 25%');
-    await press('Followed link');
+    for (const name of ['Accent 2', 'Accent 1, lighter 60%', 'Dark 1, darker 25%', 'Followed link']) {
+      await press(name);
+      // It closed after that choice.
+      expect(screen.queryByRole('dialog') === null).toBe(true);
+      await press('Fill colour');
+    }
     const own = document.querySelector<HTMLInputElement>('input[type="color"]')!;
     await act(async () => void fireEvent.change(own, { target: { value: '#112233' } }));
+    // The browser's own picker may still be up.
+    expect(screen.queryByRole('dialog') === null).toBe(false);
     expect(picked).toStrictEqual([
       { c: 'accent2' },
       { c: 'accent1', mod: 40_000, off: 60_000 },
