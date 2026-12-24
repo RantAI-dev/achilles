@@ -217,18 +217,19 @@ async fn a_full_server_says_so_and_still_answers_health_checks() {
     assert_eq!(server.get("/healthz").await.status, 200);
     server.stats_until("the spare place is free", settled).await;
 
-    // One in the spare place, and the next is closed without a word.
-    let spare = TcpStream::connect(server.address).await.unwrap();
+    // One in the spare place, and the next gets it.
+    let mut spare = TcpStream::connect(server.address).await.unwrap();
     server
         .stats_until("the spare place is taken", |stats| stats.connections == 3)
         .await;
-    let mut over = TcpStream::connect(server.address).await.unwrap();
+    assert_eq!(server.get("/healthz").await.status, 200);
     let mut rest = Vec::new();
-    let _ = over.read_to_end(&mut rest).await;
+    let _ = spare.read_to_end(&mut rest).await;
     assert!(rest.is_empty());
-    assert_eq!(server.serving.stats().refused, 1);
+    server.stats_until("the spare place is free", settled).await;
+    assert_eq!(server.serving.stats().refused, 0);
 
-    drop((second, spare));
+    drop(second);
     server
         .stats_until("there is a place again", |stats| stats.connections == 1)
         .await;

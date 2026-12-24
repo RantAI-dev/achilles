@@ -3,12 +3,19 @@
 //! A client that comes directly is counted by its address when it is accepted. Behind a proxy we
 //! trust, every connection comes from the proxy, and the address is known only once the request
 //! has been read: [`Place::claim`] counts it then.
+//!
+//! **When every place is taken,** a new connection gets the place of the oldest one that nothing
+//! depends on. A place is safe from that once its connection has joined, or carries a call of the
+//! server API that its token allows ([`Place::keep`]). So a host gets through to a full server, and
+//! nobody loses a meeting for it. A connection that lost its place ends at once
+//! ([`Place::displaced`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, Ipv6Addr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use achilles_core::ip_cidr::IpCidr;
+use tokio::sync::watch;
 
 use super::limits::ShellLimits;
 
@@ -28,10 +35,39 @@ impl From<IpAddr> for Block {
     }
 }
 
+/// One place that is taken.
+struct Held {
+    /// The address it counts for, once that is known.
+    block: Option<Block>,
+    /// Nothing is ever sent. The connection sees that this is dropped, and ends.
+    _open: watch::Sender<()>,
+}
+
 #[derive(Default)]
 struct Counts {
-    total: usize,
+    /// By a number of its own, which is higher for a later connection.
+    places: HashMap<u64, Held>,
+    /// The places whose connections may still be displaced.
+    loose: BTreeSet<u64>,
     by_block: HashMap<Block, usize>,
+    last: u64,
+}
+
+impl Counts {
+    /// Takes a connection out of every count. Does nothing for one that is out already.
+    fn remove(&mut self, number: u64) {
+        self.loose.remove(&number);
+        let held = self.places.remove(&number);
+        let Some(block) = held.and_then(|held| held.block) else {
+            return;
+        };
+        match self.by_block.get_mut(&block) {
+            Some(open) if *open > 1 => *open -= 1,
+            _ => {
+                self.by_block.remove(&block);
+            }
+        }
+    }
 }
 
 pub(crate) struct Doors {
@@ -60,44 +96,60 @@ impl Doors {
         })
     }
 
-    /// The counts are plain numbers, right after every step, so a panic elsewhere spoils nothing.
+    /// Nothing in here can panic half way, so a panic elsewhere spoils nothing.
     fn counts(&self) -> MutexGuard<'_, Counts> {
         self.counts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn open(&self) -> usize {
-        self.counts().total
+        self.counts().places.len()
+    }
+
+    /// The connections that never make way.
+    #[cfg(test)]
+    pub(crate) fn kept(&self) -> usize {
+        let counts = self.counts();
+        counts.places.len() - counts.loose.len()
     }
 
     fn trusts(&self, ip: IpAddr) -> bool {
         self.trusted.iter().any(|network| network.contains(ip))
     }
 
-    /// A place for a connection that was just accepted from `peer`.
+    /// A place for a connection that was just accepted from `peer`. An address at its limit
+    /// displaces nobody.
     pub(crate) fn enter(self: &Arc<Self>, peer: IpAddr) -> Result<Place, Full> {
         let block = (!self.trusts(peer)).then(|| Block::from(peer));
         let mut counts = self.counts();
-        if counts.total >= self.connections.saturating_add(self.spare) {
-            return Err(Full::Server);
+        if let Some(block) = block {
+            self.has_room(&counts, block)?;
+        }
+        if counts.places.len() >= self.connections.saturating_add(self.spare) {
+            let oldest = counts.loose.pop_first().ok_or(Full::Server)?;
+            counts.remove(oldest);
         }
         if let Some(block) = block {
-            self.count(&mut counts, block)?;
+            *counts.by_block.entry(block).or_default() += 1;
         }
-        counts.total += 1;
+        counts.last += 1;
+        let number = counts.last;
+        let (open, gone) = watch::channel(());
+        counts.places.insert(number, Held { block, _open: open });
+        counts.loose.insert(number);
         drop(counts);
         Ok(Place {
             doors: self.clone(),
             peer,
-            block: Mutex::new(block),
+            number,
+            gone,
         })
     }
 
-    fn count(&self, counts: &mut Counts, block: Block) -> Result<(), Full> {
+    fn has_room(&self, counts: &Counts, block: Block) -> Result<(), Full> {
         let open = counts.by_block.get(&block).copied().unwrap_or(0);
         if open >= self.per_address {
             return Err(Full::Address);
         }
-        counts.by_block.insert(block, open + 1);
         Ok(())
     }
 
@@ -120,52 +172,58 @@ impl Doors {
     }
 }
 
-/// The place of one connection. Dropping it gives the place back.
+/// The place of one connection. Dropping it gives the place back, if nobody else has it by then.
 pub(crate) struct Place {
     doors: Arc<Doors>,
     peer: IpAddr,
-    block: Mutex<Option<Block>>,
+    number: u64,
+    /// Closed when somebody else gets the place.
+    gone: watch::Receiver<()>,
 }
 
 impl Place {
     /// Counts the client behind a trusted proxy, and says whether there is a place for it.
     pub(crate) fn claim(&self, forwarded: &str) -> Result<(), Full> {
         let mut counts = self.doors.counts();
-        if counts.total > self.doors.connections {
+        if counts.places.len() > self.doors.connections {
             return Err(Full::Server);
         }
-        let mut block = self.block.lock().unwrap_or_else(PoisonError::into_inner);
-        if block.is_none() {
+        let held = counts.places.get(&self.number).ok_or(Full::Server)?;
+        if held.block.is_none() {
             let client = Block::from(self.doors.client(self.peer, forwarded));
-            self.doors.count(&mut counts, client)?;
-            *block = Some(client);
+            self.doors.has_room(&counts, client)?;
+            *counts.by_block.entry(client).or_default() += 1;
+            if let Some(held) = counts.places.get_mut(&self.number) {
+                held.block = Some(client);
+            }
         }
         Ok(())
+    }
+
+    /// From now on something depends on the connection, and nobody gets its place until it has
+    /// ended. `false` when somebody has it already: then nothing may be done for the connection.
+    pub(crate) fn keep(&self) -> bool {
+        let mut counts = self.doors.counts();
+        counts.loose.remove(&self.number);
+        counts.places.contains_key(&self.number)
+    }
+
+    /// Ends when somebody else gets the place.
+    pub(crate) fn displaced(&self) -> impl Future<Output = ()> + Send + use<> {
+        let mut gone = self.gone.clone();
+        async move { while gone.changed().await.is_ok() {} }
     }
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
-        let block = self
-            .block
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        let mut counts = self.doors.counts();
-        counts.total = counts.total.saturating_sub(1);
-        let Some(block) = block else { return };
-        match counts.by_block.get_mut(&block) {
-            Some(open) if *open > 1 => *open -= 1,
-            _ => {
-                counts.by_block.remove(&block);
-            }
-        }
+        self.doors.counts().remove(self.number);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "tests")]
 
     use super::*;
 
@@ -218,9 +276,86 @@ mod tests {
             .map(|peer| doors.enter(ip(peer)).unwrap())
             .into();
         assert!(places.iter().all(|place| place.claim("").is_ok()));
+        assert!(places.iter().all(Place::keep));
         let spare = doors.enter(ip("192.0.2.4")).unwrap();
         assert_eq!(spare.claim(""), Err(Full::Server));
+        assert!(spare.keep());
         assert_eq!(doors.enter(ip("192.0.2.5")).err(), Some(Full::Server));
+        assert_eq!(doors.open(), 4);
+    }
+
+    fn is_displaced(place: &Place) -> bool {
+        place.gone.has_changed().is_err()
+    }
+
+    #[test]
+    fn the_oldest_connection_nothing_depends_on_makes_way() {
+        let doors = doors();
+        let enter = |peer: &str| doors.enter(ip(peer)).unwrap();
+        let first = enter("192.0.2.1");
+        let second = enter("192.0.2.2");
+        let third = enter("192.0.2.3");
+        let fourth = enter("192.0.2.4");
+        assert!(first.keep());
+        let fifth = enter("192.0.2.5");
+        let places = [&first, &second, &third, &fourth, &fifth];
+        assert_eq!(
+            places.map(is_displaced),
+            [false, true, false, false, false],
+            "the first is older, and it is kept"
+        );
+        assert_eq!(doors.open(), 4, "never more than there are");
+        let sixth = enter("192.0.2.6");
+        assert!(is_displaced(&third) && !is_displaced(&fourth));
+        assert_eq!(doors.open(), 4);
+        // One that ended by itself leaves its place, and nobody has to make way for the next.
+        drop(fifth);
+        let _seventh = enter("192.0.2.7");
+        assert!(![&first, &fourth, &sixth].into_iter().any(is_displaced));
+        assert_eq!(doors.open(), 4);
+    }
+
+    /// Each of them could happen while the other does, and the first one counts.
+    #[test]
+    fn a_place_is_kept_or_displaced_and_never_both() {
+        let doors = doors();
+        let places: Vec<_> = (1..=4)
+            .map(|last| doors.enter(ip(&format!("192.0.2.{last}"))).unwrap())
+            .collect();
+        let _new = doors.enter(ip("192.0.2.5")).unwrap();
+        assert!(is_displaced(&places[0]) && !places[0].keep());
+        assert_eq!(places[0].claim(""), Err(Full::Server));
+        assert!(places[1..].iter().all(|place| place.keep() && place.keep()));
+        let _newer = doors.enter(ip("192.0.2.6")).unwrap();
+        assert!(!places[1..].iter().any(is_displaced));
+        assert_eq!(doors.enter(ip("192.0.2.7")).err(), None, "the fifth went");
+    }
+
+    #[test]
+    fn a_displaced_connection_is_counted_out_once() {
+        let doors = doors();
+        let first = doors.enter(ip("192.0.2.1")).unwrap();
+        let _second = doors.enter(ip("192.0.2.1")).unwrap();
+        let _others = ["192.0.2.2", "192.0.2.3"].map(|peer| doors.enter(ip(peer)).unwrap());
+        let _new = doors.enter(ip("192.0.2.4")).unwrap();
+        assert!(is_displaced(&first));
+        let count = |peer: &str| {
+            let block = Block::from(ip(peer));
+            doors.counts().by_block.get(&block).copied()
+        };
+        assert_eq!((count("192.0.2.1"), doors.open()), (Some(1), 4));
+        drop(first);
+        assert_eq!((count("192.0.2.1"), doors.open()), (Some(1), 4));
+    }
+
+    #[test]
+    fn an_address_at_its_limit_displaces_nobody() {
+        let doors = doors();
+        let peers = ["192.0.2.2", "192.0.2.1", "192.0.2.1", "192.0.2.3"];
+        let places = peers.map(|peer| doors.enter(ip(peer)).unwrap());
+        assert_eq!(doors.enter(ip("192.0.2.1")).err(), Some(Full::Address));
+        assert!(!places.iter().any(is_displaced));
+        assert_eq!(doors.open(), 4);
     }
 
     #[test]

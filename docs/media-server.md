@@ -78,7 +78,7 @@ An error is `{"code": ..., "msg": ...}`, as Twirp writes it:
 | `503` `unavailable` | The engine is busy, or the server is going away. `Retry-After` says when to come back. Asking again is safe, but data from `SendData` can then arrive twice. |
 
 A call does not need one of the places for clients, so a host can remove somebody from a full
-server. A connection carries one call.
+server. A connection carries one call. See "Places" for a server on which every place is taken.
 
 After `DeleteRoom` no token from before opens a room of that name again, also when `CreateRoom` opens
 it anew. A token the API server signs later does.
@@ -158,6 +158,15 @@ On `SIGTERM` the server tells every client to come back with a new connection, c
 connections with 1001 and refuses new ones with `503`. It waits five seconds for clients to go and
 as long again for the engine to end, which closes every room. Then the webhooks that still wait get
 five seconds more, and the last `participant_left` and `room_finished` are among them. So give the
+### Places
+
+The server accepts 32 connections more than there are places for clients. They are for short
+answers: that the server is full, health checks and calls of the server API. When those are taken as
+well, a new connection gets the place of the oldest one that has not joined and carries no call of
+the server API with a good token, and that one is closed. Somebody who has joined, and a call
+under way, never lose their place. When there is nobody else, the new connection is closed. A join is
+refused with `503` in any case until one of the 1,024 places is free.
+
 process at least 20 seconds. Docker gives 10 unless it is told otherwise.
 
 The time of the engine is one limit for all rooms together. While there is time it ends them one
