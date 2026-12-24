@@ -14,13 +14,17 @@ interface Item {
   frame: Frame;
   /** False for a frame decoded only so that a later one has what it builds on. */
   own: boolean;
+  /** A mark in this frame may be there. */
+  may: boolean;
 }
+
+export type MayShow = (log: Opened, frame: Frame) => boolean;
 
 /**
  * One chain per track of one worker. An upload without a row may repeat counted frames, so it gets
  * chains of its own, each led by the counted frames before it.
  */
-function chains(logs: Opened[], results: Map<string, ObjectResult>): Item[][] {
+function chains(logs: Opened[], results: Map<string, ObjectResult>, mayShow: MayShow): Item[][] {
   const counted = new Map<string, { seq: number; item: Item }[]>();
   const out: Item[][] = [];
   const keyOf = (o: Opened, track: number): string => `${o.name.recording}/${o.name.fence}/${track}`;
@@ -28,7 +32,7 @@ function chains(logs: Opened[], results: Map<string, ObjectResult>): Item[][] {
     if (!o.counted) continue;
     for (const frame of o.log.frames) {
       const chain = counted.get(keyOf(o, frame.track)) ?? [];
-      chain.push({ seq: o.name.seq, item: { object: results.get(o.object)!, frame, own: true } });
+      chain.push({ seq: o.name.seq, item: { object: results.get(o.object)!, frame, own: true, may: mayShow(o, frame) } });
       counted.set(keyOf(o, frame.track), chain);
     }
   }
@@ -36,7 +40,7 @@ function chains(logs: Opened[], results: Map<string, ObjectResult>): Item[][] {
   for (const o of logs.filter((l) => !l.counted)) {
     for (const n of new Set(o.log.frames.map((f) => f.track))) {
       const before = (counted.get(keyOf(o, n)) ?? []).filter((c) => c.seq < o.name.seq).map((c) => ({ ...c.item, own: false }));
-      out.push([...before, ...o.log.frames.filter((f) => f.track === n).map((frame) => ({ object: results.get(o.object)!, frame, own: true }))]);
+      out.push([...before, ...o.log.frames.filter((f) => f.track === n).map((frame) => ({ object: results.get(o.object)!, frame, own: true, may: mayShow(o, frame) }))]);
     }
   }
   return out;
@@ -87,7 +91,7 @@ async function videoChain(chain: Item[], decoder: Decoder, findings: Findings): 
       decoded[from + i] = true;
       if (!item.own) continue;
       item.object.pictures++;
-      if (marked) findings.hit(item.object.name, 'magenta', `picture at offset ${item.frame.offset}`, { us: item.frame.us });
+      if (marked) findings.hit(item.object.name, 'magenta', `picture at offset ${item.frame.offset}`, { us: item.frame.us, may: item.may });
     }
     // An error that cost no frame is one all the same.
     if (got.seen.size === frames.length) for (const why of got.errors) findings.problem(chain[from]!.object.name, why);
@@ -118,13 +122,19 @@ async function soundChain(chain: Item[], decoder: Decoder, findings: Findings): 
       const item = ends[at]?.item;
       if (item?.own) marked.add(item);
     }
-    for (const item of marked) findings.hit(item.object.name, 'tone', `packet at offset ${item.frame.offset}`, { us: item.frame.us });
+    for (const item of marked) findings.hit(item.object.name, 'tone', `packet at offset ${item.frame.offset}`, { us: item.frame.us, may: item.may });
   }
   judgeFailed(chain, decoded, findings);
 }
 
 /** Decodes every frame. A track that is named but gave nothing is a problem of its own. */
-export async function scanTracks(logs: Opened[], results: Map<string, ObjectResult>, decoder: Decoder, findings: Findings): Promise<void> {
+export async function scanTracks(
+  logs: Opened[],
+  results: Map<string, ObjectResult>,
+  decoder: Decoder,
+  findings: Findings,
+  mayShow: MayShow,
+): Promise<void> {
   const named = new Map<string, string>();
   const framed = new Set<string>();
   for (const { object, name, log } of logs) {
@@ -135,7 +145,7 @@ export async function scanTracks(logs: Opened[], results: Map<string, ObjectResu
   for (const [key, object] of named) {
     if (!framed.has(key)) findings.problem(object, `track ${key.slice(key.lastIndexOf('/') + 1)} is empty`);
   }
-  for (const chain of chains(logs, results)) {
+  for (const chain of chains(logs, results, mayShow)) {
     if (chain[0]!.frame.kind === 'video') await videoChain(chain, decoder, findings);
     else await soundChain(chain, decoder, findings);
   }

@@ -1,5 +1,5 @@
 /** Rules that need more than one record set: 13 to 15 across objects, and 16 against allowed times. */
-import type { Log } from './mlog';
+import type { Frame, Log } from './mlog';
 import type { LogName, Row } from './open';
 import type { Finding } from './refusal';
 
@@ -51,16 +51,41 @@ export interface Interval {
   fromUs: number;
   /** Null while open. */
   toUs: number | null;
+  /** This person sends the marks of picture and sound, so they may be there inside this time. */
+  marked?: boolean;
 }
 
-/** Rule 16. Two clocks are compared, so each border has the margin the object states. */
-export function checkAllowed({ object, log }: Opened, intervals: Interval[]): Finding[] {
+/** What an upload without a row may still hold after its person left: it is removed for that. */
+const UNCOUNTED_TAIL_US = 3_000_000;
+
+/**
+ * Whether a mark in this frame is one that may be there. No clock margin here: the writer keeps the
+ * times of a counted object inside the interval.
+ */
+export function mayShowMark({ row }: Opened, { who, us }: Frame, intervals: Interval[], shiftUs: number): boolean {
+  const tail = row ? 0 : UNCOUNTED_TAIL_US;
+  return intervals.some(
+    (i) =>
+      i.marked === true &&
+      i.identity === who.id &&
+      i.connectionId === who.conn &&
+      us >= i.fromUs - shiftUs &&
+      us < (i.toUs ?? Infinity) + shiftUs + tail,
+  );
+}
+
+/**
+ * Rule 16, for objects with a row. Two clocks are compared, so each border has the margin the object
+ * states, and more when a test shifts the clock of the writer on purpose.
+ */
+export function checkAllowed({ object, log }: Opened, intervals: Interval[], shiftUs = 0): Finding[] {
+  const margin = log.errUs + shiftUs;
   const found: Finding[] = [];
   for (const { us, offset, who, closing } of log.mentions) {
     const outside = who.some(({ id, conn }) =>
       !intervals.some((i) => {
-        if (i.identity !== id || i.connectionId !== conn || us < i.fromUs - log.errUs) return false;
-        const to = i.toUs === null ? Infinity : i.toUs + log.errUs;
+        if (i.identity !== id || i.connectionId !== conn || us < i.fromUs - margin) return false;
+        const to = i.toUs === null ? Infinity : i.toUs + margin;
         return closing ? us <= to : us < to;
       }));
     if (outside) found.push({ object, offset, rule: 16, why: 'a record of a person outside their allowed time' });
