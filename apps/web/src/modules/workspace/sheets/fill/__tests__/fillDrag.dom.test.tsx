@@ -215,6 +215,52 @@ describe('a double click on the handle', () => {
   });
 });
 
+describe('one date', () => {
+  // The serial of 2026-12-30.
+  const DAY = 46386;
+  const dated = () =>
+    open(
+      both(column(1, 1, 2, 3), (model, sheet) => {
+        model.actions.setCells(sheet, [[1, 2, DAY]]);
+        model.actions.setStyle(sheet, { top: 1, left: 2, bottom: 1, right: 2 }, { numFmt: 'm/d/yyyy' });
+      }),
+    );
+
+  test('goes on by a day when dragged', async () => {
+    const view = await dated();
+    view.click(1, 2);
+    await drag(view, [1, 2], [3, 2]);
+    expect(columnOf(view, 2, 1, 3)).toEqual([DAY, DAY + 1, DAY + 2]);
+  });
+
+  test('is copied with Ctrl', async () => {
+    const view = await dated();
+    view.click(1, 2);
+    await drag(view, [1, 2], [3, 2], { ctrlKey: true });
+    expect(columnOf(view, 2, 1, 3)).toEqual([DAY, DAY, DAY]);
+  });
+
+  test('goes on by a day on a double click of the handle', async () => {
+    const view = await dated();
+    view.click(1, 2);
+    press(view, 1, 2);
+    release(view, corner(1, 2));
+    press(view, 1, 2);
+    release(view, corner(1, 2));
+    fireEvent.doubleClick(surface(view), corner(1, 2));
+    await view.settle();
+    expect(columnOf(view, 2, 1, 4)).toEqual([DAY, DAY + 1, DAY + 2, null]);
+  });
+
+  test('is copied by Ctrl+D', async () => {
+    const view = await dated();
+    select(view, 1, 2, 3, 2);
+    view.key('d', { ctrlKey: true });
+    await view.settle();
+    expect(columnOf(view, 2, 1, 3)).toEqual([DAY, DAY, DAY]);
+  });
+});
+
 /** True when the browser would still act on the key. */
 const toBrowser = (view: Mounted, key: string, init: KeyboardEventInit = { ctrlKey: true }) =>
   fireEvent.keyDown(view.input(), { key, ...init });
