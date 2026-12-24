@@ -56,14 +56,14 @@ pub enum VideoLayerSelector {
 impl VideoLayerSelector {
     // videolayerselector.go:58, getBase
     #[must_use]
-    pub fn base(&self) -> &Base {
+    pub fn get_base(&self) -> &Base {
         match self {
             Self::Simulcast(simulcast) => simulcast,
             Self::Null(null) => null,
         }
     }
 
-    pub fn base_mut(&mut self) -> &mut Base {
+    pub fn get_base_mut(&mut self) -> &mut Base {
         match self {
             Self::Simulcast(simulcast) => simulcast,
             Self::Null(null) => null,
@@ -79,78 +79,79 @@ impl VideoLayerSelector {
     }
 
     pub fn set_temporal_layer_selector(&mut self, tls: Option<BoxedTemporalLayerSelector>) {
-        self.base_mut().set_temporal_layer_selector(tls);
+        self.get_base_mut().set_temporal_layer_selector(tls);
     }
 
     pub fn set_enable_start_at_desired_quality(&mut self, enable: bool) {
-        self.base_mut().set_enable_start_at_desired_quality(enable);
+        self.get_base_mut()
+            .set_enable_start_at_desired_quality(enable);
     }
 
     pub fn set_max(&mut self, max_layer: VideoLayer) {
-        self.base_mut().set_max(max_layer);
+        self.get_base_mut().set_max(max_layer);
     }
 
     pub fn set_max_spatial(&mut self, layer: i32) {
-        self.base_mut().set_max_spatial(layer);
+        self.get_base_mut().set_max_spatial(layer);
     }
 
     pub fn set_max_temporal(&mut self, layer: i32) {
-        self.base_mut().set_max_temporal(layer);
+        self.get_base_mut().set_max_temporal(layer);
     }
 
     #[must_use]
     pub fn get_max(&self) -> VideoLayer {
-        self.base().get_max()
+        self.get_base().get_max()
     }
 
     pub fn set_target(&mut self, target_layer: VideoLayer) {
-        self.base_mut().set_target(target_layer);
+        self.get_base_mut().set_target(target_layer);
     }
 
     #[must_use]
     pub fn get_target(&self) -> VideoLayer {
-        self.base().get_target()
+        self.get_base().get_target()
     }
 
     pub fn set_request_spatial(&mut self, layer: i32) {
-        self.base_mut().set_request_spatial(layer);
+        self.get_base_mut().set_request_spatial(layer);
     }
 
     #[must_use]
     pub fn get_request_spatial(&self) -> i32 {
-        self.base().get_request_spatial()
+        self.get_base().get_request_spatial()
     }
 
     /// Returns whether the current layer is the requested one, and the requested layer.
     #[must_use]
     pub fn check_sync(&self) -> (bool, i32) {
-        self.base().check_sync()
+        self.get_base().check_sync()
     }
 
     pub fn set_max_seen(&mut self, max_seen_layer: VideoLayer) {
-        self.base_mut().set_max_seen(max_seen_layer);
+        self.get_base_mut().set_max_seen(max_seen_layer);
     }
 
     pub fn set_max_seen_spatial(&mut self, layer: i32) {
-        self.base_mut().set_max_seen_spatial(layer);
+        self.get_base_mut().set_max_seen_spatial(layer);
     }
 
     pub fn set_max_seen_temporal(&mut self, layer: i32) {
-        self.base_mut().set_max_seen_temporal(layer);
+        self.get_base_mut().set_max_seen_temporal(layer);
     }
 
     #[must_use]
     pub fn get_max_seen(&self) -> VideoLayer {
-        self.base().get_max_seen()
+        self.get_base().get_max_seen()
     }
 
     pub fn set_current(&mut self, current_layer: VideoLayer) {
-        self.base_mut().set_current(current_layer);
+        self.get_base_mut().set_current(current_layer);
     }
 
     #[must_use]
     pub fn get_current(&self) -> VideoLayer {
-        self.base().get_current()
+        self.get_base().get_current()
     }
 
     pub fn select(&mut self, ext_pkt: &PacketInfo<'_>, layer: i32) -> VideoLayerSelectorResult {
@@ -161,16 +162,16 @@ impl VideoLayerSelector {
     }
 
     pub fn select_temporal(&mut self, ext_pkt: &PacketInfo<'_>) -> i32 {
-        self.base_mut().select_temporal(ext_pkt)
+        self.get_base_mut().select_temporal(ext_pkt)
     }
 
     pub fn rollback(&mut self) {
-        self.base_mut().rollback();
+        self.get_base_mut().rollback();
     }
 
     #[doc(hidden)]
     #[must_use]
     pub fn debug_state(&self) -> BaseDebugState {
-        self.base().debug_state()
+        self.get_base().debug_state()
     }
 }
