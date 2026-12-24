@@ -25,6 +25,7 @@ const result: RunResult = {
   shaped: 'ana',
   versions: { server: '1.14.1', browser: 'Chrome/154.0.0.0', client: '2.25.0' },
   failed: null,
+  serverStarted: true,
   validity: { valid: true, reasons: [] },
   steps: [{
     mark: { step: 'rate400', start: 0, end: 40_000, shaped: { up: counters, down: counters } },

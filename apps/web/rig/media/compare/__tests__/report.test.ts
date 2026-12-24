@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { compareServers } from '../compare';
 import { identityOf } from '../identity';
-import type { RunOne, ServerUse } from '../oneRun';
+import type { RunOne, RunResult, ServerUse } from '../oneRun';
 import { parseOptions } from '../options';
 import type { Row } from '../rows';
 import { machine, recipe, result, use, value } from './made';
@@ -32,7 +32,7 @@ async function session(args: string[], run: RunOne = slower, m = machine()) {
   const read = (name: string) => readFileSync(join(out, name), 'utf8');
   // The report as it is on disk when the signal arrives: a real process ends soon after.
   let atStop = '';
-  await compareServers({
+  const code = await compareServers({
     options,
     recipes,
     identities: { reference: identityOf(recipes.reference, id), candidate: identityOf(recipes.candidate, id) },
@@ -52,7 +52,7 @@ async function session(args: string[], run: RunOne = slower, m = machine()) {
   const values = JSON.parse(read('values.json')) as { rows: Row[]; pairs: unknown[] };
   const files = readdirSync(out);
   rmSync(out, { recursive: true });
-  return { report, values, files, atStop };
+  return { report, values, files, atStop, code };
 }
 
 const lineOf = (report: string, start: string) => report.split('\n').find((line) => line.startsWith(start));
@@ -138,6 +138,34 @@ describe('the report of a whole session', () => {
     expect(full).toContain('Finished: 7 of 7 pairs run, 7 count.');
     expect(await top({ throttledShare: 0.051 })).toContain('The candidate was at the limit of its CPU');
     expect((await top({ throttledShare: 0.05, busiest: { label: RATE, share: 0.89 } })).includes('at the limit')).toBe(false);
+  });
+
+  test('says first that a server did not start in any try, and that this is no pass', async () => {
+    const dead = (names: string[], more: Partial<RunResult>, alive = 'none'): RunOne => async ({ recipe: server, out }) =>
+      names.includes(server.name) && basename(dirname(out)) !== alive
+        ? result([value(RATE, 'frozenMs', null)], { serverStarted: false, ...more })
+        : result([value(RATE, 'frozenMs', 1000)]);
+    // It never answered, which voids the pair, or it stopped by itself, which does not.
+    const silent: Partial<RunResult> = { valid: false, reasons: [{ kind: 'rig', text: 'the start of the server took longer than 20 s' }] };
+    const never = await session([], dead(['other'], silent));
+    expect(never.report.split('\n')[0]!.startsWith('# The candidate other did not start in any of 7 tries. This is not a pass. Chrome only')).toBe(true);
+    expect(never.code).toBe(1);
+    const quick = (await session(['--quick'], dead(['other'], silent))).report;
+    expect(quick.split('## Result')[1]).toContain('The candidate other did not start in any of 3 tries. This is not a pass.');
+    expect(quick.includes('No pair counts yet')).toBe(false);
+
+    const stopped = await session([], dead(['other'], {}));
+    expect(stopped.report.split('\n')[0]).toContain('did not start in any of 5 tries');
+    expect(stopped.code).toBe(1);
+
+    // Neither gave anything, so both are equally bad, and that must not read as a pass.
+    const both = await session([], dead(['livekit', 'other'], {}));
+    expect(both.report.split('\n')[0]).toContain('The reference livekit did not start in any of 9 tries.');
+    expect(both.report.split('\n')[2]).toBe('1 rows not worse, 0 worse, 0 open. This is not a pass.');
+
+    const once = await session([], dead(['other'], {}, 'main-3'));
+    expect(once.report.split('\n')[0]).toBe('# Chrome only (Chrome 154), 640x360, 3 people');
+    expect(once.code).toBe(0);
   });
 
   test('has the CPU of both servers next to that of the browsers', async () => {

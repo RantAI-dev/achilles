@@ -13,7 +13,8 @@ servers two, for a session with more people. At least one core stays with the br
 
 A recipe says how to start your server; `../recipes/README.md` has the fields. `../recipes/livekit.json`
 is the reference. Put the commit or hash of your build in `name`, and try the recipe with
-`stack/smoke.ts` first: a server that does not start gives a table full of "never".
+`stack/smoke.ts` first. When a server does not start in any try, the first line of the report says so.
+That is not a pass, whatever the table shows.
 
 ## 2. Run quick mode
 

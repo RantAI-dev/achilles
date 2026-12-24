@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { validity } from '../metrics/validity.ts';
 import { SIZES } from '../page/sizes.ts';
 import { splitCores } from '../stack/cores.ts';
-import { withStack, type CpuUse, type Stack } from '../stack/stack.ts';
+import { ServerDidNotStart, withStack, type CpuUse, type Stack } from '../stack/stack.ts';
 import type { RigEvent, StepMark } from '../types.ts';
 import { browsersFor, PEOPLE, SHAPED, watchedCameras } from './cast.ts';
 import { readEvents } from './events.ts';
@@ -71,6 +71,7 @@ export async function runOnce(options: RunOptions): Promise<RunResult> {
   // Kept apart from the browsers: a throttled server is a result and voids nothing.
   let serverCpu: TimedCpuUse | null = null;
   let began = false;
+  let serverStarted = true;
 
   async function walk(stack: Stack) {
     began = true;
@@ -102,7 +103,10 @@ export async function runOnce(options: RunOptions): Promise<RunResult> {
   const failed = await withStack(
     { recipe, out, cores, serverCores, shaped: SHAPED, scripts: SCRIPTS, browsers: browsersFor(browser, PEOPLE) },
     walk,
-  ).then(() => null, (error: Error) => error.message);
+  ).then(() => null, (error: Error) => {
+    serverStarted = !(error instanceof ServerDidNotStart);
+    return error.message;
+  });
 
   const events = readEvents(out);
   const marks = walked.map(({ mark }) => mark);
@@ -125,6 +129,7 @@ export async function runOnce(options: RunOptions): Promise<RunResult> {
     shaped: SHAPED,
     versions: { server, ...pageFacts(events) },
     failed,
+    serverStarted,
     validity: { valid: reasons.length === 0, reasons },
     steps: walked.map((step, i) => ({ ...step, watched: cameras.map((of) => of[i]!) })),
     loopback,

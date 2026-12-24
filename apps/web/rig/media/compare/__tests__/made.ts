@@ -41,6 +41,7 @@ export function result(values: Measured[] = [], more: Partial<RunResult> = {}): 
     intrusions: [],
     versions: { server: null, browser: 'Chrome 154', client: null },
     failed: null,
+    serverStarted: true,
     loopbackMs: 40,
     ...more,
   };

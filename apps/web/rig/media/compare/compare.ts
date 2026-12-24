@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ServerRecipe } from '../types.ts';
+import { exitCode } from './exitCode.ts';
 import type { Identity } from './identity.ts';
 import type { RunOne } from './oneRun.ts';
 import type { Options } from './options.ts';
@@ -27,7 +28,8 @@ function write(path: string, text: string) {
   renameSync(`${path}.part`, path);
 }
 
-export async function compareServers({ options, recipes, identities, out, run, machine, onStop }: Setup) {
+/** Answers with the exit code of the session. */
+export async function compareServers({ options, recipes, identities, out, run, machine, onStop }: Setup): Promise<number> {
   if (existsSync(join(out, 'report.md'))) throw new Error(`${out} already holds a report`);
   mkdirSync(out, { recursive: true });
   const timeline = timelineOf(options.steps);
@@ -61,5 +63,5 @@ export async function compareServers({ options, recipes, identities, out, run, m
   );
   finished = pairs;
   save(machine.stopped() ? 'interrupted' : 'finished');
-  return pairs;
+  return exitCode(meta, pairs, machine.stopped());
 }
