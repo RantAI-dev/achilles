@@ -90,7 +90,7 @@ export function noteJoinAnswer(epoch: number, meetingId: string, joined: object,
   noteJoin(epoch, meetingId, askedSeq, (joined as { activeRecording?: unknown }).activeRecording === null);
   if (active) {
     recordActive(epoch, meetingId, active);
-    noteNamed(epoch, meetingId, active.id, askedSeq);
+    noteNamed(epoch, meetingId, active, askedSeq);
   }
   return active;
 }
@@ -108,7 +108,7 @@ function storeAnswer(
   queryClient.setQueryData(queryKey, fresh);
   noteReconnectHold(epoch, meetingId, fresh);
   const active = getActiveRecording(fresh);
-  markDetailFetchSucceeded(epoch, meetingId, asked, active?.id ?? null);
+  markDetailFetchSucceeded(epoch, meetingId, asked, active);
   // The answer confirms what the live socket said, so that is as new as the answer.
   if (active && getMonotonicRecording(epoch, meetingId)?.id === active.id) recordActive(epoch, meetingId, active);
   return { meeting: fresh, stamp: { ...asked, fromFetchStart: true } };
