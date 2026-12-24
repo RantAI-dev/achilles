@@ -28,6 +28,8 @@ export interface PictureEvent extends Watch {
   height: number;
   /** Pictures the browser has shown in this element so far. A step of 2 is one it did not tell the page about. */
   presented?: number;
+  /** On a shared screen: what is left of its patch of fine stripes, 0 to 1. */
+  contrast?: number;
 }
 
 /** What the viewer heard, one entry per `hop` ms from `t` on: a melody symbol, or -1 for none. */

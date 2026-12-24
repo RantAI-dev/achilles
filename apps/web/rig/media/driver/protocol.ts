@@ -6,8 +6,11 @@ import type { RigEvent, Source } from '../types.ts';
  * one WebSocket per person.
  */
 
-/** `small` is 640x360 at 15 pictures a second with two layers, `product` 1280x720 with the layers of our client. */
-export type PictureSize = 'small' | 'product';
+/**
+ * `small` is 640x360 at 15 pictures a second with two layers, `product` 1280x720 with the layers of our
+ * client, `screen` a page of text in 1920x1080 at 15, for a shared screen.
+ */
+export type PictureSize = 'small' | 'product' | 'screen';
 
 /** What a page knows of one person in its room. The sid changes with every new connection. */
 export interface PersonView {

@@ -5,6 +5,7 @@ import type { PersonNo, Source } from '../types.ts';
 import { nextBeat } from './beat.ts';
 import { hueOf, MARKER_COLOR } from './colors.ts';
 import type { Emit } from './emit.ts';
+import { screenPage } from './screenPage.ts';
 import { SIZES } from './sizes.ts';
 
 const SHAPES = 40;
@@ -29,6 +30,7 @@ export function startPainting(
   const pen = canvas.getContext('2d', { alpha: false }) as CanvasRenderingContext2D;
   let count = 0;
   let restUntil = 0;
+  const text = given.size === 'screen' ? screenPage(pen, width, height) : null;
 
   function shapes() {
     const unit = width / 640;
@@ -49,7 +51,8 @@ export function startPainting(
       pen.fillStyle = MARKER_COLOR;
       pen.fillRect(0, 0, width, height);
     } else {
-      shapes();
+      if (text) text(stamp);
+      else shapes();
       for (const rect of stripRects(encodeStrip(stamp, number), width, height)) {
         pen.fillStyle = rect.color;
         pen.fillRect(rect.x, rect.y, rect.width, rect.height);
@@ -61,6 +64,8 @@ export function startPainting(
   paint();
   // Without a number: a rate given here drops pictures that a timer of the same rate paints.
   const track = canvas.captureStream().getVideoTracks()[0] as MediaStreamTrack;
+  // A captured screen is encoded as one by the browser itself. A canvas has to say that it is one.
+  if (text) track.contentHint = 'detail';
   const period = 1000 / fps;
   let due = performance.now();
   let timer = 0;

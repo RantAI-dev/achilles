@@ -22,7 +22,7 @@ type Needs<K extends keyof Commands> = Commands[K]['needs'];
 function publishOptions({ source, size = 'small', codec = 'vp8', dtx = false }: Needs<'publish'>): TrackPublishOptions {
   if (source === 'screen_share_audio') return { audioPreset: AudioPresets.musicStereo, dtx: false, red: false };
   if (source === 'microphone') return { dtx };
-  if (size === 'product') return { videoCodec: codec };
+  if (size !== 'small') return { videoCodec: codec };
   return {
     videoCodec: codec,
     videoEncoding: { maxBitrate: 500_000, maxFramerate: 15 },

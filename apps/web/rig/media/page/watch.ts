@@ -1,7 +1,7 @@
 import type { Source } from '../types.ts';
 import type { Emit } from './emit.ts';
 import { pictureHole } from './hide.ts';
-import { readPicture } from './readPicture.ts';
+import { readContrast, readPicture } from './readPicture.ts';
 
 export interface Eye {
   /** Known fault: keeps pictures from the instrument for this long. */
@@ -26,6 +26,7 @@ export function watchVideo(video: HTMLVideoElement, viewer: string, from: string
       k: 'picture', t, viewer, from, source, width, height, presented: presentedFrames,
       stamp: reading?.stamp ?? null,
       saw: reading?.person ?? null,
+      ...(source === 'screen_share' ? { contrast: readContrast(video, width, height) } : {}),
     });
   };
   video.requestVideoFrameCallback(onPicture);
