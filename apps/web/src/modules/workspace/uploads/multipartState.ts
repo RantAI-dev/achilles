@@ -35,8 +35,12 @@ export interface MultipartHost {
   items: Map<string, InternalItem>;
   retries: ThumbnailRetryGate;
   clock: UploadClock;
-  /** Ended only by what a page reload does: cleanup of a dropped queue stops with it. */
+  /** Ends with the queue, at a sign-out, a switch or a reload: nothing new is asked after it. */
   lifetime: AbortSignal;
+  /** The cancels still asking the server, which a sign-out waits for. */
+  discards: Set<Promise<unknown>>;
+  /** Ends their requests at a sign-out's limit: answered later, they would be the next person's. */
+  cutOff: AbortSignal;
   limits(): UploadLimits;
   emit(): void;
   pump(): void;
