@@ -6,6 +6,7 @@ use achilles_sheet_codec::limits::{
     MAX_ARRAY_CELLS, MAX_MERGED_CELLS, MAX_MERGES, MAX_REF_COL, MAX_REF_ROW,
     MAX_WORKBOOK_ARRAY_CELLS,
 };
+use ironcalc::base::expressions::token::get_error_by_english_name;
 use ironcalc::base::expressions::utils::number_to_column;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 
@@ -374,6 +375,8 @@ impl Sheets {
                 }
                 written(Some("s"), trimmed.to_owned())
             }
+            // The importer makes `#ERROR!` of one it has no name for.
+            "e" if get_error_by_english_name(&value).is_none() => text(value),
             "e" => written(Some("e"), value),
             "str" => written(Some("str"), value),
             "inlineStr" => written(Some("inlineStr"), value),
