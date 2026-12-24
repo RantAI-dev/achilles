@@ -54,6 +54,18 @@ describe('a notice that leaves the page in use', () => {
     expect([calls.stay, calls.leave]).toEqual([1, 0]);
   });
 
+  it('lets a press through to the page beside it, and takes the presses on itself', async () => {
+    const { show } = openPage();
+    const passesThrough = () => {
+      const notice = screen.getByRole('alertdialog');
+      return [notice.parentElement!, notice].map((el) => ['pointer-events-none', 'pointer-events-auto'].filter((name) => el.classList.contains(name)));
+    };
+    await show(promptWith(true));
+    expect(passesThrough()).toEqual([['pointer-events-none'], ['pointer-events-auto']]);
+    await show(promptWith(false));
+    expect(passesThrough()[0]).toEqual([]);
+  });
+
   it('leaves the focus with a person who is typing, as it opens, changes and closes', async () => {
     const { calls, show, user } = openPage();
     await user.click(field());
