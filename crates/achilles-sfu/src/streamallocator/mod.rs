@@ -30,15 +30,23 @@
 //!   The stop flag stays: it keeps the pings, the queue and a second `stop` still
 
 mod allocate;
+#[cfg(test)]
+mod allocation_tests;
 mod engine;
 mod event;
 mod handlers;
+#[cfg(test)]
+mod probe_tests;
+#[cfg(test)]
+mod state_tests;
 #[allow(
     clippy::module_inception,
     reason = "one module per Go file, and the Go file has the name of its folder"
 )]
 mod streamallocator;
 mod streamstateupdate;
+#[cfg(test)]
+mod test_support;
 mod track;
 
 pub use engine::{EngineAccess, LayerSnapshot, ProbeWrite, PublisherId, TrackId, TrackKey};
