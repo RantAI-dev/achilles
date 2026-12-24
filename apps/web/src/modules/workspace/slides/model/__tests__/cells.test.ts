@@ -3,8 +3,9 @@ import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import type { TableBox } from '../../deck';
 import type { CellArea } from '../actions';
-import { elementOf } from './docOf';
-import { modelOf, seededDoc, TEXT_ORIGIN, type Shared } from './modelOf';
+import { readBody } from '../text';
+import { bodyOf, elementOf, paragraphOf, type ParagraphData } from './docOf';
+import { copyOf, modelOf, seededDoc, TEXT_ORIGIN, type Shared } from './modelOf';
 
 const FRAME = [0, 0, 900, 900] as const;
 const solid = (c: string) => ({ type: 'solid' as const, color: { c } });
@@ -42,6 +43,34 @@ function crafted(cells: Record<string, Record<string, unknown>>): Y.Doc {
   return doc;
 }
 const ONLY: CellArea = { from: ['r', 'c'], to: ['r', 'c'] };
+
+const bodyIn = (cell: Y.Map<unknown>) => cell.get('body') as Y.XmlFragment;
+/** Gives a cell these paragraphs, as typing or another program would. */
+function write(cell: Y.Map<unknown>, ...data: (string | ParagraphData)[]): void {
+  const body = bodyIn(cell);
+  body.doc!.transact(() => {
+    body.delete(0, body.length);
+    body.insert(0, data.map((one) => paragraphOf(typeof one === 'string' ? { content: one ? [one] : [] } : one)));
+  }, TEXT_ORIGIN);
+}
+/** The text of each paragraph of a cell. */
+const lines = (cell: Y.Map<unknown>) =>
+  readBody(bodyIn(cell)).map(({ items }) => items.map((item) => ('el' in item ? `<${item.el}>` : item.text)).join(''));
+/** All that each cell holds: paragraphs with their attributes, texts with their marks, and `spanTo`. */
+const held = (cells: Y.Map<Shared>) =>
+  [...cells].map(([key, cell]) => [
+    key,
+    cell.get('spanTo'),
+    bodyIn(cell as Y.Map<unknown>).toArray().map((paragraph) => {
+      const element = paragraph as Y.XmlElement;
+      return [element.getAttributes(), element.toArray().map((child) => (child instanceof Y.XmlText ? child.toDelta() : (child as Y.XmlElement).nodeName))];
+    }),
+  ]);
+/** A paragraph with all a paragraph can carry. */
+const RICH: ParagraphData = {
+  attrs: { list: 'number', level: 1 as unknown as string, start: 3 as unknown as string, align: 'right' },
+  content: [['bold', { bold: {} }], ['link', { link: { href: 'https://example.com/a' } }], { el: 'hardBreak' }, 'slide ', { el: 'slideNumber' }],
+};
 
 describe('the format of cells', () => {
   test('every crossing of the area takes it, from either corner to the other, in one step', () => {
@@ -122,17 +151,13 @@ describe('the format of cells', () => {
 });
 
 describe('merges', () => {
-  test('the first cell of the area spans to the last, and what the others hold stays', () => {
-    const { model, doc, actions, history, table, merges } = onSlide();
+  test('the first cell of the area spans to the last', () => {
+    const { model, actions, history, table, merges } = onSlide();
     const { id, area, at } = table();
-    const covered = at(1, 1).get('body') as Y.XmlFragment;
-    doc.transact(() => (covered.get(0) as Y.XmlElement).insert(0, [new Y.XmlText('kept')]), TEXT_ORIGIN);
-    history.cut();
     actions.merge('s1', id, area(1, 1, 0, 0));
     expect(merges(id)).toEqual(['00:2x2']);
     expect(at(0, 0).get('spanTo')).toEqual(area(1, 1).from);
     expect((model.page('s1')!.elements.at(-1) as TableBox).cells).toHaveLength(6);
-    expect(covered.toString()).toContain('kept');
     history.undo();
     expect(merges(id)).toEqual([]);
   });
@@ -205,6 +230,155 @@ describe('merges', () => {
     const { actions, cells, merges } = onSlide(doc);
     actions.merge('s1', 't', { from: ['r', 'c'], to: ['r', 'd'] });
     expect([cells('t').size, merges('t')]).toEqual([1, ['00:1x2']]);
+  });
+});
+
+describe('the texts of merged cells', () => {
+  test('are joined in the first one by row, then column, and undo and redo bring every cell back', () => {
+    const { actions, history, cells, table, merges } = onSlide();
+    const { id, area, at } = table();
+    write(at(0, 0), 'one');
+    write(at(0, 1), 'two', '', 'three');
+    write(at(1, 0), 'four');
+    write(at(1, 1), RICH);
+    const rich = readBody(bodyIn(at(1, 1)));
+    history.cut();
+    const before = held(cells(id));
+    actions.merge('s1', id, area(1, 1, 0, 0));
+    expect(lines(at(0, 0))).toEqual(['one', 'two', '', 'three', 'four', 'boldlink<hardBreak>slide <slideNumber>']);
+    expect(readBody(bodyIn(at(0, 0))).at(-1)).toEqual(rich[0]);
+    for (const [r, c] of [[0, 1], [1, 0], [1, 1]]) expect([bodyIn(at(r, c)).length, lines(at(r, c))]).toEqual([1, ['']]);
+    const after = held(cells(id));
+    history.undo();
+    expect([merges(id), held(cells(id))]).toEqual([[], before]);
+    history.redo();
+    expect(held(cells(id))).toEqual(after);
+    actions.unmerge('s1', id, area(0, 0));
+    expect([lines(at(0, 0)).length, lines(at(1, 1))]).toEqual([6, ['']]);
+  });
+
+  test('an empty first cell gives no empty line at the top, and empty bodies are left out', () => {
+    const { actions, history, cells, table } = onSlide();
+    const { id, area, at } = table();
+    write(at(0, 0), { attrs: { align: 'center', spaceBefore: 5 as unknown as string } });
+    write(at(1, 0), { attrs: { list: 'bullet' }, content: ['first'] }, 'second');
+    write(at(1, 1), { content: [{ el: 'hardBreak' }] });
+    history.cut();
+    const before = held(cells(id));
+    actions.merge('s1', id, area(0, 0, 1, 1));
+    expect(lines(at(0, 0))).toEqual(['first', 'second', '<hardBreak>']);
+    expect((bodyIn(at(0, 0)).get(0) as Y.XmlElement).getAttributes()).toEqual({ list: 'bullet' });
+    history.undo();
+    expect(held(cells(id))).toEqual(before);
+  });
+
+  test('of several cells at a crossing follow their keys, and a missing first cell is made', () => {
+    const lines2 = (name: string) => ({ [`${name}0`]: { pos: 'V', size: 10 }, [`${name}1`]: { pos: 'W', size: 10 } });
+    const doc = seededDoc();
+    const elements = doc.getMap<Shared>('pages').get('s1')!.get('elements') as Y.Map<Shared>;
+    const cells = { 'r0:c1:b': {}, 'r0:c1:a': {}, 'r1:c1:a': {} };
+    elements.set('t', elementOf({ kind: 'table', pos: 'z', frame: [...FRAME], rows: lines2('r'), cols: lines2('c'), cells }) as Shared);
+    const stored = elements.get('t')!.get('cells') as Y.Map<Shared>;
+    for (const [key, cell] of stored) (cell as Y.Map<unknown>).set('body', bodyOf([{ content: [key] }]));
+    const made = onSlide(doc);
+    made.actions.merge('s1', 't', { from: ['r0', 'c0'], to: ['r1', 'c1'] });
+    const first = [...made.cells('t')].find(([key]) => key.startsWith('r0:c0:'))![1];
+    expect(lines(first)).toEqual(['r0:c1:a', 'r0:c1:b', 'r1:c1:a']);
+    expect(first.get('spanTo')).toEqual(['r1', 'c1']);
+
+    const other = copyOf(doc);
+    const bare = (other.getMap<Shared>('pages').get('s1')!.get('elements') as Y.Map<Shared>).get('t')!.get('cells') as Y.Map<Shared>;
+    for (const key of [...bare.keys()]) bare.delete(key);
+    bare.set('r0:c0:a', new Y.Map() as Shared);
+    bare.set('r0:c1:a', new Y.Map(Object.entries({ body: bodyOf([{ content: ['stays'] }]) })) as Shared);
+    // A cell that another program left without a body can be given none, so the texts stay.
+    const again = onSlide(other);
+    again.actions.merge('s1', 't', { from: ['r0', 'c0'], to: ['r0', 'c1'] });
+    expect([again.cells('t').get('r0:c0:a')!.has('body'), lines(again.cells('t').get('r0:c1:a')!)]).toEqual([false, ['stays']]);
+    expect(again.merges('t')).toEqual(['00:1x2']);
+  });
+
+  test('hidden under an earlier merge come along', () => {
+    const { actions, table } = onSlide();
+    const { id, area, at } = table();
+    actions.merge('s1', id, area(1, 0, 1, 1));
+    write(at(1, 1), 'hidden');
+    write(at(2, 2), 'seen');
+    actions.merge('s1', id, area(0, 0, 2, 2));
+    expect([lines(at(0, 0)), lines(at(1, 1)), lines(at(2, 2))]).toEqual([['hidden', 'seen'], [''], ['']]);
+  });
+
+  test('where the covered cells hold none, nothing but the merge is written', () => {
+    const { actions, history, sent, cells, table } = onSlide();
+    const { id, area, at } = table();
+    write(at(0, 0), 'alone');
+    write(at(0, 1), { attrs: { align: 'right' } });
+    history.cut();
+    const written = sent.length;
+    const before = held(cells(id)).slice(1);
+    actions.merge('s1', id, area(0, 0, 1, 1));
+    expect([sent.length - written, held(cells(id)).slice(1), lines(at(0, 0))]).toEqual([1, before, ['alone']]);
+  });
+
+  test('a join over the limit of paragraphs or of units refuses the whole merge', () => {
+    const { actions, history, sent, table, merges } = onSlide();
+    const { id, area, at } = table();
+    write(at(0, 0), ...Array<string>(600).fill('a'));
+    write(at(0, 1), ...Array<string>(401).fill('b'));
+    write(at(1, 0), 'x'.repeat(20_000));
+    write(at(1, 1), 'y'.repeat(12_768));
+    history.cut();
+    const state = () => [sent.length, history.manager.undoStack.length];
+    const before = state();
+    expect(actions.merge('s1', id, area(0, 0, 0, 1))).toEqual({ refused: 'text' });
+    expect(actions.merge('s1', id, area(1, 0, 1, 1))).toEqual({ refused: 'text' });
+    expect([state(), merges(id)]).toEqual([before, []]);
+    write(at(0, 1), ...Array<string>(400).fill('b'));
+    write(at(1, 1), 'y'.repeat(12_767));
+    expect(actions.merge('s1', id, area(0, 0, 0, 1))).toBeUndefined();
+    expect(actions.merge('s1', id, area(1, 0, 1, 1))).toBeUndefined();
+    expect([lines(at(0, 0)).length, lines(at(1, 0)).length]).toEqual([1000, 2]);
+  });
+
+  test('many go in several transactions of at most 500 places, and are one step', () => {
+    const { doc, actions, history, cells, table } = onSlide();
+    const { id, area, at } = table();
+    write(at(0, 0), 'top');
+    write(at(0, 1), ...Array<string>(450).fill('b'));
+    write(at(1, 0), ...Array<string>(450).fill('c'));
+    history.cut();
+    const before = held(cells(id));
+    let [seen, most] = [1, 0];
+    doc.on('afterTransaction', () => {
+      most = Math.max(most, Math.abs(bodyIn(at(0, 0)).length - seen));
+      seen = bodyIn(at(0, 0)).length;
+    });
+    actions.merge('s1', id, area(0, 0, 1, 1));
+    expect([seen, most <= 500]).toEqual([901, true]);
+    history.undo();
+    expect([most <= 500, held(cells(id))]).toEqual([true, before]);
+  });
+
+  test('what another types at the same time survives in the first paragraph and is lost in a further one', () => {
+    const one = onSlide();
+    const { id, area, at } = one.table();
+    write(at(0, 1), 'near', 'far');
+    const two = onSlide(copyOf(one.doc));
+    const theirs = [...two.cells(id)].find(([key]) => key.startsWith(area(0, 1).from.join(':')))![1];
+    const first = [...two.cells(id)].find(([key]) => key.startsWith(area(0, 0).from.join(':')))![1];
+    one.actions.merge('s1', id, area(0, 0, 0, 1));
+    two.doc.transact(() => {
+      const [near, far] = bodyIn(theirs).toArray() as Y.XmlElement[];
+      (near.get(0) as Y.XmlText).insert(4, ' typed');
+      (far.get(0) as Y.XmlText).insert(3, ' gone');
+      (bodyIn(first).get(0) as Y.XmlElement).insert(0, [new Y.XmlText('seen')]);
+    }, TEXT_ORIGIN);
+    Y.applyUpdate(one.doc, Y.encodeStateAsUpdate(two.doc, Y.encodeStateVector(one.doc)), 'remote');
+    Y.applyUpdate(two.doc, Y.encodeStateAsUpdate(one.doc, Y.encodeStateVector(two.doc)), 'remote');
+    expect(held(two.cells(id))).toEqual(held(one.cells(id)));
+    expect([lines(at(0, 1)), bodyIn(at(0, 1)).length]).toEqual([[' typed'], 1]);
+    const joined = lines(at(0, 0));
+    expect([joined.length, joined[0].includes('seen'), joined[0].includes('near'), joined[1]]).toEqual([2, true, true, 'far']);
   });
 });
 

@@ -29,7 +29,8 @@ export function ordered(value: unknown): Ordered[] {
 
 export const kindOf = (map: Y.Map<unknown>): Kind | null => oneOf(map.get('kind'), ['text', 'shape', 'line', 'image', 'table']);
 
-function copyBody(value: unknown): RawParagraph[] {
+/** The paragraphs of a stored body with only what the rules read. */
+export function copyBody(value: unknown): RawParagraph[] {
   const body = fragment(value);
   const paragraphs = readBody(body).map(({ attrs, items }) => ({
     attrs: keep(Object.entries(attrs), ATTRIBUTE_RULES),

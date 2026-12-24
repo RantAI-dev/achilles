@@ -23,9 +23,8 @@ export const EMPTY: RawParagraph = { attrs: {}, items: [] };
 /** 48 random bits, long enough that the seed and the import never meet it. */
 export const newId = (): string => randomUuid().replace(/-/g, '').slice(-12);
 
-export function paragraphOf({ attrs, items }: RawParagraph): Y.XmlElement {
-  const paragraph = new Y.XmlElement('paragraph');
-  for (const [key, value] of Object.entries(attrs)) paragraph.setAttribute(key, value as string);
+/** What a paragraph holds, as the new elements and texts for it. */
+export function inlineOf(items: RawParagraph['items']): (Y.XmlElement | Y.XmlText)[] {
   const children: (Y.XmlElement | Y.XmlText)[] = [];
   let text: Y.XmlText | null = null;
   let length = 0;
@@ -43,11 +42,17 @@ export function paragraphOf({ attrs, items }: RawParagraph): Y.XmlElement {
     text.insert(length, item.text, { ...item.marks } as Record<string, object>);
     length += item.text.length;
   }
-  paragraph.insert(0, children);
+  return children;
+}
+
+export function paragraphOf({ attrs, items }: RawParagraph): Y.XmlElement {
+  const paragraph = new Y.XmlElement('paragraph');
+  for (const [key, value] of Object.entries(attrs)) paragraph.setAttribute(key, value as string);
+  paragraph.insert(0, inlineOf(items));
   return paragraph;
 }
 
-const blocksOf = ({ attrs, items }: RawParagraph): number =>
+export const blocksOf = ({ attrs, items }: RawParagraph): number =>
   1 + Object.keys(attrs).length + items.reduce((sum, item) => sum + ('el' in item ? 1 : 1 + 2 * Object.keys(item.marks).length), 0);
 
 export class Build {

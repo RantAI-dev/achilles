@@ -11,8 +11,8 @@ export interface Write {
   /** The separate places it changes, when more than one (W11). */
   places?: number;
   /**
-   * The keys it sets, each kept by the document. Not said for new structure, which `Build` counts,
-   * and for what only takes away.
+   * The keys it sets, or the blocks of a paragraph it adds to a body, each kept by the document. Not
+   * said for new structure, which `Build` counts, and for what only takes away.
    */
   sets?: number;
   run: () => void;

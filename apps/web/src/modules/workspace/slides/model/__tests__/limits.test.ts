@@ -153,6 +153,17 @@ describe('what an action changes, not only what it makes', () => {
     expect(state()).toEqual(before);
   });
 
+  test('and a merge that copies more text than there is room for', () => {
+    const { doc, actions, fill, state, id, whole, rows } = withTable();
+    const cells = doc.getMap<Y.Map<Y.Map<Y.Map<Y.XmlFragment>>>>('pages').get('s1')!.get('elements')!.get(id)!.get('cells') as unknown as Y.Map<Y.Map<Y.XmlFragment>>;
+    const second = [...cells].find(([key]) => key.startsWith(`${rows[1]}:${whole.from[1]}:`))![1].get('body')!;
+    doc.transact(() => (second.get(0) as Y.XmlElement).insert(0, [new Y.XmlText('x'.repeat(2000))]), 'text');
+    fill(1500);
+    const before = state();
+    expect(actions.merge('s1', id, { from: whole.from, to: [rows[1], whole.from[1]] })).toEqual({ refused: 'bytes' });
+    expect(state()).toEqual(before);
+  });
+
   test('and so are many boxes moved at once', () => {
     const { actions, fill, state } = started();
     const ids = Array.from({ length: 40 }, () => actions.addShape('s1', 'rect', [0, 0, 10, 10]) as string);

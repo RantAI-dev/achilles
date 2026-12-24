@@ -4,6 +4,7 @@ import { patch } from './boxActions';
 import { Build, newId } from './build';
 import * as rule from './keyValues';
 import { CELL_RULES } from './keys';
+import { joinTexts } from './mergeTexts';
 import { crossings, gridOf, liveOf, type Stored } from './tableActions';
 import { places } from './tables';
 import { same } from './values';
@@ -119,8 +120,14 @@ export function planMerge(view: View, page: string, table: string, area: CellAre
   // Two merges must not overlap: the new one takes the place of each it touches.
   const writes = touched.filter((other) => other.r1 !== rect.r1 || other.c1 !== rect.c1).flatMap((other) => unmerged(other.cells));
   const end = [found.rows[rect.r2].id, found.cols[rect.c2].id];
-  const first = found.target(rect.r1, rect.c1).map;
-  return found.plan(undefined, [...writes, setting(() => first.set('spanTo', end), end)]);
+  const [lowest, ...beside] = found.here(rect.r1, rect.c1);
+  const first = found.target(rect.r1, rect.c1);
+  // By row, then column, then key.
+  const covered = found.rows.slice(rect.r1, rect.r2 + 1).flatMap((_, r) =>
+    found.cols.slice(rect.c1, rect.c2 + 1).flatMap((_, c) => (r || c ? found.here(rect.r1 + r, rect.c1 + c) : [])),
+  );
+  const texts = joinTexts(first, !lowest, beside, covered);
+  return found.plan(undefined, [...writes, setting(() => first.map.set('spanTo', end), end), ...texts]);
 }
 
 export function planUnmerge(view: View, page: string, table: string, area: CellArea): Planned<undefined> {
