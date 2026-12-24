@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::arithmetic_side_effects, reason = "tests")]
 
 use super::source_switch::SwitchError;
-use super::test_packets::{NOW, SECOND, key_frame, ntp, report};
+use super::test_packets::{NOW, SECOND, clock_from, key_frame, ntp, report};
 use super::{Forwarder, ForwarderConfig, Kind, Mime, TranslationParams, VideoLayerMode};
 use crate::bitrates::Bitrates;
 use crate::buffer::VideoLayer;
@@ -211,9 +211,7 @@ fn forwarder_restart_keeps_timestamp_continuity() {
     assert!(track.f.dummy_start_ts_offset.cast_signed() < 0);
 
     // the downtrack has been sending: rtpStats is initialized on the first forwarded packet
-    track
-        .clock
-        .on_first_packet(NOW, NOW, tp.rtp.ext_timestamp, 90_000);
+    track.clock = clock_from(NOW, tp.rtp.ext_timestamp);
 
     // upstream receiver restart: new stream, new timestamp base for every layer
     track.restart(VideoLayerMode::OneSpatialLayerPerStream);
@@ -254,9 +252,7 @@ fn forwarder_skip_reference_ts_restart_no_offset() {
     let first_ts = tp.rtp.ext_timestamp;
 
     // the last packet went out 5 s ago
-    track
-        .clock
-        .on_first_packet(NOW - 5 * SECOND, NOW - 5 * SECOND, first_ts, 90_000);
+    track.clock = clock_from(NOW - 5 * SECOND, first_ts);
 
     // upstream restart, new SSRC: the 5 s gap shows up once, at the restart
     track.restart(VideoLayerMode::OneSpatialLayerPerStreamIncompleteRtcpSr);
