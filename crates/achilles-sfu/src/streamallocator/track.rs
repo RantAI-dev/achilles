@@ -45,7 +45,10 @@ pub(super) enum TrackError {
 impl From<ForwardError> for TrackError {
     fn from(error: ForwardError) -> Self {
         match error {
-            ForwardError::Invalid => Self::Invalid,
+            ForwardError::Invalid
+            // Only the packet calls answer with these two, and the allocator makes none of them.
+            | ForwardError::RtpMunger(_)
+            | ForwardError::CodecMunger(_) => Self::Invalid,
         }
     }
 }
