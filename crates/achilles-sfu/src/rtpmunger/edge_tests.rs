@@ -297,6 +297,52 @@ fn the_range_map_keeps_100_closed_ranges() {
 }
 
 #[test]
+fn a_drop_takes_back_the_timestamp_and_the_marker() {
+    let mut r = started_at(100);
+    r.update_and_get_sn_ts(&pkt(101, 4000, 8), true).unwrap();
+    r.update_and_get_sn_ts(&pkt(102, 7000, 8), false).unwrap();
+    r.packet_dropped(&media(102));
+    // rtpmunger.go:164-168
+    assert_eq!(r.get_ext_last_timestamp(), 4000);
+    assert!(r.is_on_frame_boundary());
+}
+
+#[test]
+fn a_late_packet_takes_the_timestamp_offset_of_now() {
+    let mut r = started_at(100);
+    // rtpmunger.go:135-141: offsets of 500 - 100 - 1 and 9000 - 1000 - 3000
+    r.update_sn_ts_offsets(&pkt(500, 9000, 8), 1, 3000);
+    r.update_and_get_sn_ts(&pkt(500, 9000, 8), false).unwrap();
+    r.update_and_get_sn_ts(&pkt(502, 9600, 8), false).unwrap();
+    let late = r.update_and_get_sn_ts(&pkt(501, 9300, 8), false).unwrap();
+    // rtpmunger.go:240-244
+    assert_eq!(out_of(late), (SequenceNumberOrdering::OutOfOrder, 102));
+    assert_eq!(late.ext_timestamp, 4300);
+    assert_eq!(r.get_ext_last_timestamp(), 4600);
+}
+
+#[test]
+fn media_after_padding_follows_the_padding() {
+    let mut r = started_at(100);
+    r.update_and_get_sn_ts(&media(101), true).unwrap();
+    r.update_and_get_padding_sn_ts(3, 90_000, 30, false, 1000)
+        .unwrap();
+    r.update_and_get_padding_sn_ts(2, 90_000, 30, false, 10_000)
+        .unwrap();
+    // rtpmunger.go:326-327: the second run lowers the open range again, rangemap.go:97-100
+    assert_eq!(r.sn_offset, 0_u64.wrapping_sub(5));
+    let tp = r.update_and_get_sn_ts(&pkt(102, 5000, 8), false).unwrap();
+    assert_eq!(out_of(tp), (SequenceNumberOrdering::Contiguous, 107));
+    // rtpmunger.go:335, the padding moved the last timestamp 15000 on
+    assert_eq!(tp.ext_timestamp, 20_000);
+    // a packet from before the padding keeps the offset it had
+    assert_eq!(
+        out_of(forward(&mut r, 101)),
+        (SequenceNumberOrdering::OutOfOrder, 101)
+    );
+}
+
+#[test]
 fn padding_only_packets_in_and_out_of_order() {
     let mut r = started_at(100);
     // after a gap it is forwarded, rtpmunger.go:173
