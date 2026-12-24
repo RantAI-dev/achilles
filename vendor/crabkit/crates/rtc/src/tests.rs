@@ -55,6 +55,10 @@ fn engine_with(limit: crabkit_config::LimitConfig) -> Engine {
 }
 
 fn join(e: &mut Engine, room: &str, identity: &str) -> crate::session::Joined {
+    join_with(e, room, identity, false)
+}
+
+fn join_with(e: &mut Engine, room: &str, identity: &str, single_pc: bool) -> crate::session::Joined {
     let grants = ClaimGrants {
         identity: identity.into(),
         video: Some(VideoGrant { room_join: true, room: room.into(), ..Default::default() }),
@@ -73,7 +77,7 @@ fn join(e: &mut Engine, room: &str, identity: &str) -> crate::session::Joined {
         metadata: None,
         attributes: None,
         room_config: None,
-        single_pc: false,
+        single_pc,
         add_track_requests: Vec::new(),
         publisher_offer: None,
         ice_servers: Vec::new(),
@@ -132,6 +136,57 @@ fn updates(q: &crate::SignalQueue) -> Vec<(String, i32)> {
         .flatten()
         .map(|i| (i.identity, i.state))
         .collect()
+}
+
+// ------------------------------------------------- single-PC media sections
+
+/// A recv-only m-line that carried a downtrack is not handed to the next track.
+/// The m-line keeps receiving, so the browser raises no `track` event for the new
+/// msid and the client never attaches it: the person who rejoined stays unseen.
+#[test]
+fn single_pc_does_not_reuse_a_released_media_section() {
+    use crate::fanout::{DownMeta, Relay, TrackRef};
+    let mut e = engine();
+    let a = join_with(&mut e, "r", "a", true);
+    let b = join(&mut e, "r", "b");
+    let now = Instant::now();
+    let sub = e.sub_id(a.pid);
+    let wanted = |q: &crate::SignalQueue| -> Vec<(u32, u32)> {
+        q.take_all()
+            .into_iter()
+            .filter_map(|m| match m.into_message().message {
+                Some(Resp::MediaSectionsRequirement(r)) => Some((r.num_audios, r.num_videos)),
+                _ => None,
+            })
+            .collect()
+    };
+    let down = |e: &mut Engine, n: u32| {
+        let track = TrackRef { home: e.shard, key: fake_track(e, b.pid, MediaKind::Audio) };
+        let meta = DownMeta {
+            track_sid: format!("TR_{n}"),
+            publisher_sid: b.sid.clone(),
+            kind: MediaKind::Audio,
+            codecs: vec![Codec::Opus],
+            layer_rates: Vec::new(),
+            available: Vec::new(),
+            adaptive_stream: false,
+            encrypted: false,
+        };
+        e.on_relay(Relay::AddDown { sub, track, meta: Box::new(meta) }, now);
+        e.process(now);
+        track
+    };
+    let first = down(&mut e, 1);
+    assert_eq!(wanted(&a.signal), vec![(1, 0)]);
+    let old = (Mid::from("5"), MediaKind::Audio);
+    assert_eq!(e.bind_free_mids(sub, vec![old], now).len(), 1);
+    // the publisher leaves and comes back: its new track needs an m-line of its own
+    e.on_relay(Relay::RemoveDown { sub, track: first }, now);
+    down(&mut e, 2);
+    assert_eq!(wanted(&a.signal), vec![(1, 0)]);
+    assert!(e.bind_free_mids(sub, vec![old], now).is_empty());
+    let bound = e.bind_free_mids(sub, vec![old, (Mid::from("6"), MediaKind::Audio)], now);
+    assert_eq!(bound.iter().map(|(mid, _, track)| (mid.as_str(), track.as_str())).collect::<Vec<_>>(), vec![("6", "TR_2")]);
 }
 
 // ------------------------------------------------------------ relay lanes
