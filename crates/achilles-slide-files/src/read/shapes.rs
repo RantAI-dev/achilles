@@ -361,7 +361,7 @@ impl<'x> Walk<'_, '_, '_, 'x> {
         let properties = node.child("spPr");
         let geometry = properties.and_then(|p| p.child("prstGeom"));
         let preset = geometry.and_then(|g| g.attr("prst"));
-        let custom = properties.is_some_and(|p| p.child("custGeom").is_some());
+        let free_form = properties.is_some_and(|p| p.child("custGeom").is_some());
         let tx_body = node.child("txBody");
         let line = preset.and_then(line_name);
         let line = line.or((&*node.name == "cxnSp").then_some("straight"));
@@ -372,6 +372,10 @@ impl<'x> Walk<'_, '_, '_, 'x> {
             let mut runs = body.all("p").flat_map(|paragraph| &paragraph.kids);
             runs.any(|run| run.child("t").is_some_and(|t| !t.text.is_empty()))
         });
+        // A line of a deck holds no words, so a shape with a line's outline and words is read as
+        // a free form is: a text box without the outline.
+        let custom = free_form || (worded && line.is_some() && &*node.name == "sp");
+        let line = line.filter(|_| !custom);
         if custom {
             self.reader.dropped.add(CUSTOM_SHAPES);
             if !worded {
