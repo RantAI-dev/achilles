@@ -19,6 +19,11 @@ export const MARK = 1;
 export const BROKEN = 0xee;
 /** A packet or picture at which the made-up decoder is stopped. */
 export const STOPPED = 0xdd;
+/** A keyframe that decodes but is not whole. */
+export const CUT = 0xcc;
+/** `LEANS` shows the mark only when the keyframe before it is a `BASE`, which alone shows none. */
+export const BASE = 2;
+export const LEANS = 3;
 export const CITA = '019b5000-0000-7000-8000-0000000000cc';
 export const cita = { id: CITA, conn: 'PA_cita', name: 'Cita Lestari' };
 export const FORBID = [cita.name, cita.id, cita.conn];
@@ -37,10 +42,16 @@ function drawn(marked: boolean): Picture {
 }
 
 export const fake: Decoder = {
+  lacks: async () => null,
+  async keyframes(all) {
+    return { refused: all.flatMap((data, at) => (data[10] === CUT ? [{ at, why: 'cut short' }] : [])), complete: true };
+  },
   async video(frames, _width, _height, look) {
+    const base = (i: number): number | undefined => frames.slice(0, i + 1).filter((data) => (data[0]! & 1) === 0).pop()?.[10];
+    const marked = (i: number): boolean => frames[i]![10] === MARK || (frames[i]![10] === LEANS && base(i) === BASE);
     const stop = frames.findIndex((data) => data[10] === STOPPED);
     const good = frames.flatMap((data, i) =>
-      data[10] === BROKEN || (stop >= 0 && i >= stop) ? [] : [[i, look(drawn(data[10] === MARK))] as const]);
+      data[10] === BROKEN || (stop >= 0 && i >= stop) ? [] : [[i, look(drawn(marked(i)))] as const]);
     return { seen: new Map(good), errors: good.length === frames.length ? [] : ['invalid data'], broken: stop < 0 ? null : 'stopped' };
   },
   async sound(packets) {
@@ -91,6 +102,8 @@ export interface Given {
   also?: Record<string, NonNullable<RecordingKey['rows']>>;
   allowed?: Interval[];
   clockShiftMs?: number;
+  allowLoss?: boolean;
+  decoder?: Partial<Decoder>;
   expect?: Range[];
   key?: Partial<RecordingKey>;
   /** Changes to the sealed bytes after the row was taken from them. */
@@ -135,9 +148,10 @@ export async function run(objects: Stored[], given: Given = {}): Promise<Outcome
         keys: new Map([[RECORDING, key], ...also]),
         allowed: given.allowed ? new Map([[RECORDING, given.allowed]]) : undefined,
         clockShiftMs: given.clockShiftMs,
+        allowLoss: given.allowLoss,
         expect: given.expect ?? [],
       },
-      fake,
+      { ...fake, ...given.decoder },
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

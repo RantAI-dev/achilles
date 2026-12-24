@@ -1,5 +1,6 @@
 /** What the scan needs of a decoder. `media.ts` is the real one; unit tests make pictures up. */
 import type { Picture } from './find';
+import type { Refused } from './keyframes';
 import type { Packet } from './packets';
 
 /** Sample rate of all decoded sound. */
@@ -35,6 +36,10 @@ export interface FileMedia {
 }
 
 export interface Decoder {
+  /** Why this decoder can not tell a cut keyframe from a whole one, or null when it can. */
+  lacks(): Promise<string | null>;
+  /** The keyframes that are not whole; not `complete` when it stopped before the last. */
+  keyframes(keyframes: Uint8Array[]): Promise<{ refused: Refused[]; complete: boolean }>;
   video<T>(frames: Uint8Array[], width: number, height: number, look: (picture: Picture) => T): Promise<Video<T>>;
   sound(packets: Uint8Array[]): Promise<Sound>;
   file(path: string, format: 'mp4' | 'webm', marked: (picture: Picture) => boolean): Promise<FileMedia>;

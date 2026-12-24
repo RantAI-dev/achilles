@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { parseRange, USAGE } from '../inputs';
 import type { Outcome } from '../report';
-import { BROKEN, cita, CITA, MARK, run, second, STOPPED } from './bucket';
+import { BROKEN, cita, CITA, CUT, MARK, run, second, STOPPED } from './bucket';
 import { ana, ANA, event, frame, mic, objectName, pathOf, picture, plainLog, record, seal, sound, state, US } from './writer';
 
 const one = [{ seq: 0, plain: second(0) }];
@@ -53,6 +53,20 @@ describe('a bucket', () => {
     expect([hits(got, 'magenta'), hits(got, 'tone')]).toEqual([0, 0]);
     expect(got.report).toContain('string 1 as UTF-8');
     expect(got.report.includes('Cita')).toBe(false);
+  });
+
+  test('a name of 3 letters, as a word and not in media bytes', async () => {
+    const forbid = [cita.name, 'Eva'];
+    const inBytes = await run([{ seq: 0, plain: second(0, { extra: [frame(1, 0, US + 300_000, Buffer.from('\x78\0 Eva '))] }) }], { forbid });
+    expect(verdict(inBytes)).toEqual(['CLEAN', 0]);
+    expect(inBytes.report).toContain('not in media bytes: string 2 of the list');
+    const joins = (name: string) => second(0, { extra: [event(US + 300_000, 'join', { ...cita, name })] });
+    const field = await run([{ seq: 0, plain: joins('Eva Santoso') }], { forbid });
+    expect(verdict(field)).toEqual(['FOUND', 1]);
+    expect(field.report).toContain('string 2 as a word in the record');
+    expect(verdict(await run([{ seq: 0, plain: joins('Evan Santoso') }], { forbid }))).toEqual(['CLEAN', 0]);
+    const named = await run(one, { forbid, files: { 'finished/Eva.mp4': Buffer.from('\0\0\0\x18ftypisom') } });
+    expect(named.report).toContain('string 2 as a word in the name');
   });
 
   test('a string in a stored name or in the bytes of another file', async () => {
@@ -119,25 +133,20 @@ describe('frames that do not decode', () => {
     }
   });
 
-  test('are counted and printed after a marked loss, with what the decoder said', async () => {
-    const got = await run([{ seq: 0, plain: second(0, { video: BROKEN, lost: true }) }]);
-    expect(verdict(got)).toEqual(['CLEAN', 0]);
-    expect(got.report).toContain('frames after a marked loss that did not decode:');
-    expect(got.report).toContain('000000.mlog  1');
-    expect(got.report).toContain('000000.mlog  invalid data');
+  test('fail it behind a marked loss too, with what the decoder said, and whatever is allowed', async () => {
+    for (const allowLoss of [false, true]) {
+      const got = await run([{ seq: 0, plain: second(0, { video: BROKEN, lost: true }) }], { allowLoss });
+      expect(verdict(got)).toEqual(NOT_PROVEN);
+      expect(got.report).toContain('does not decode');
+      expect(got.report).toContain('000000.mlog  invalid data');
+    }
   });
 
   const at = (ms: number) => US + ms * 1000;
   const log = (...records: Uint8Array[]) => [{ seq: 0, plain: plainLog(state(), frame(1, 0, at(0), sound()), frame(2, 1, at(0), picture(true)), ...records) }];
   const lost = frame(2, 2, at(100), picture(false, BROKEN));
 
-  test('are excused up to the next keyframe', async () => {
-    const excused = await run(log(lost, frame(2, 0, at(200), picture(false, BROKEN))));
-    expect(verdict(excused)).toEqual(['CLEAN', 0]);
-    expect(excused.report).toContain('000000.mlog  2');
-  });
-
-  test('a keyframe is never excused, with the loss mark or behind it', async () => {
+  test('a keyframe with the loss mark or behind it', async () => {
     const marked = await run(log(frame(2, 3, at(100), picture(true, BROKEN))));
     const behind = await run(log(frame(2, 2, at(100), picture(false)), frame(2, 1, at(200), picture(true, BROKEN))));
     const later = await run(log(lost, frame(2, 1, at(200), picture(true, BROKEN))));
@@ -147,7 +156,7 @@ describe('frames that do not decode', () => {
     }
   });
 
-  test('a sound packet is never excused', async () => {
+  test('a sound packet with the loss mark', async () => {
     for (const flags of [[2], [2, 0]]) {
       const got = await run(log(...flags.map((flag, i) => frame(1, flag, at(100 + i * 20), sound(BROKEN)))));
       expect(verdict(got)).toEqual(NOT_PROVEN);
@@ -155,7 +164,7 @@ describe('frames that do not decode', () => {
     }
   });
 
-  test('never excuse a stopped decoder or a track that gave nothing', async () => {
+  test('a stopped decoder and a track that gave nothing', async () => {
     const at = (ms: number) => US + ms * 1000;
     const log = (...records: Uint8Array[]) => [{ seq: 0, plain: plainLog(state(), frame(1, 0, at(0), sound()), ...records) }];
     const stopped = await run(log(frame(2, 1, at(0), picture(true)), frame(2, 2, at(100), picture(false, STOPPED))));
@@ -164,6 +173,17 @@ describe('frames that do not decode', () => {
     const nothing = await run(log(frame(2, 3, at(0), picture(true, BROKEN))));
     expect(verdict(nothing)).toEqual(NOT_PROVEN);
     expect(nothing.report).toContain('nothing of a video track decodes');
+  });
+
+  test('a keyframe that decodes but is not whole, and a decoder that can not tell', async () => {
+    const cut = await run(log(frame(2, 1, at(100), picture(true, CUT))));
+    expect(verdict(cut)).toEqual(NOT_PROVEN);
+    expect(cut.report).toContain('is not whole: cut short');
+    const broke = await run(one, { decoder: { keyframes: async () => ({ refused: [], complete: false }) } });
+    expect(verdict(broke)).toEqual(NOT_PROVEN);
+    const blind = await run(one, { decoder: { lacks: async () => 'no such decoder' } });
+    expect(verdict(blind)).toEqual(NOT_PROVEN);
+    expect(blind.report).toContain('no such decoder');
   });
 
   test('a missing sequence number alone is no loss and no failure', async () => {

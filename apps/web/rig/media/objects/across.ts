@@ -15,34 +15,62 @@ export interface Opened {
 export const inOrder = (a: Opened, b: Opened): number =>
   a.name.recording.localeCompare(b.name.recording) || a.name.fence - b.name.fence || a.name.seq - b.name.seq;
 
+interface Used {
+  person: string;
+  source: string;
+  untracked: boolean;
+}
+
+/** What is known in front of an object, by worker and track number. */
+interface Before {
+  tracks: Map<string, Used>;
+  /** Tracks with a picture. */
+  pictured: Set<string>;
+}
+
+/** The rules 13 and 14 for one object, whose own records are added to `before`. */
+function follow({ object, name, log }: Opened, { tracks, pictured }: Before): Finding[] {
+  const found: Finding[] = [];
+  const keyOf = (n: number): string => `${name.recording}/${name.fence}/${n}`;
+  for (const step of log.tracks) {
+    const track = tracks.get(keyOf(step.n));
+    if (step.what === 'untrack') {
+      if (track) track.untracked = true;
+    } else if (!track) {
+      tracks.set(keyOf(step.n), { person: step.person, source: step.source, untracked: false });
+    } else if (track.untracked || track.person !== step.person || track.source !== step.source) {
+      found.push({ object, offset: step.offset, rule: 13, why: `track number ${step.n} is used again` });
+    }
+  }
+  for (const frame of log.frames) {
+    if (frame.kind !== 'video' || pictured.has(keyOf(frame.track))) continue;
+    pictured.add(keyOf(frame.track));
+    if (!frame.keyframe) found.push({ object, offset: frame.offset, rule: 14, why: `first picture of track ${frame.track} is no keyframe` });
+  }
+  return found;
+}
+
 /**
- * Rules 13, 14 and 15. An upload without a row is judged behind the counted objects in front of it,
- * and what it declares or shows counts for nothing after it.
+ * Rules 13, 14 and 15. A counted object is judged behind the counted ones in front of it, as a
+ * composer reads them. An upload without a row counts for none of those. Its own pictures may also
+ * build on another upload without a row, but what that one ended says nothing: this one may be the
+ * same upload tried again.
  */
 export function checkAcross(objects: Opened[]): Finding[] {
   const found: Finding[] = [];
-  const tracks = new Map<string, { person: string; source: string; untracked: boolean; pictured: boolean }>();
-  for (const { object, name, row, counted, log } of [...objects].sort(inOrder)) {
+  const counted: Before = { tracks: new Map(), pictured: new Set() };
+  const anywhere = new Set<string>();
+  for (const opened of [...objects].sort(inOrder)) {
+    const { object, row, log } = opened;
     if (row && (row.firstUs !== log.firstUs || row.lastUs !== log.lastUs)) {
       found.push({ object, offset: 0, rule: 15, why: 'first_us or last_us of the row differ from the records' });
     }
-    const known = counted ? tracks : new Map([...tracks].map(([key, track]) => [key, { ...track }]));
-    const fence = `${name.recording}/${name.fence}`;
-    for (const step of log.tracks) {
-      const track = known.get(`${fence}/${step.n}`);
-      if (step.what === 'untrack') {
-        if (track) track.untracked = true;
-      } else if (!track) {
-        known.set(`${fence}/${step.n}`, { person: step.person, source: step.source, untracked: false, pictured: false });
-      } else if (track.untracked || track.person !== step.person || track.source !== step.source) {
-        found.push({ object, offset: step.offset, rule: 13, why: `track number ${step.n} is used again` });
-      }
-    }
-    for (const frame of log.frames) {
-      const track = known.get(`${fence}/${frame.track}`)!;
-      if (frame.kind !== 'video' || track.pictured) continue;
-      track.pictured = true;
-      if (!frame.keyframe) found.push({ object, offset: frame.offset, rule: 14, why: `first picture of track ${frame.track} is no keyframe` });
+    if (opened.counted) {
+      found.push(...follow(opened, counted));
+      for (const key of counted.pictured) anywhere.add(key);
+    } else {
+      const tracks = new Map([...counted.tracks].map(([key, track]) => [key, { ...track }]));
+      found.push(...follow(opened, { tracks, pictured: anywhere }));
     }
   }
   return found;

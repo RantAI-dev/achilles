@@ -3,7 +3,7 @@
  * out of the output.
  */
 import type { Interval } from './across';
-import { LIMITS } from './limits';
+import { limits } from './limits';
 import type { LogKey, Row } from './open';
 
 export class UsageError extends Error {}
@@ -29,12 +29,14 @@ export interface Options {
   openUploads?: string;
   allowed?: string;
   clockShiftMs: number;
+  /** Pictures behind a loss mark do not forbid a clean result. */
+  allowLoss: boolean;
   expect: Range[];
 }
 
-export const USAGE = `bun rig/media/objects/scan.ts --objects <dir> --forbid <file> --out <dir> [--keys <file>] [--open-uploads <dir>] [--allowed <file>] [--clock-shift-ms <n>] [--expect-found <from>..<to>]
+export const USAGE = `bun rig/media/objects/scan.ts --objects <dir> --forbid <file> --out <dir> [--keys <file>] [--open-uploads <dir>] [--allowed <file>] [--clock-shift-ms <n>] [--allow-loss] [--expect-found <from>..<to>]
 
-${LIMITS}`;
+${limits()}`;
 
 function time(text: string): { clock: Range['clock']; value: number } {
   if (/^\d+(\.\d+)?s$/.test(text)) return { clock: 'file', value: Number(text.slice(0, -1)) };
@@ -56,9 +58,14 @@ export function parseArgs(args: string[]): Options {
   const found = new Map<string, string>();
   const expect: Range[] = [];
   const names = ['--objects', '--forbid', '--out', '--keys', '--open-uploads', '--allowed', '--clock-shift-ms'];
-  for (let i = 0; i < args.length; i += 2) {
+  let allowLoss = false;
+  for (let i = 0; i < args.length; i++) {
     const flag = args[i]!;
-    const value = args[i + 1];
+    if (flag === '--allow-loss') {
+      allowLoss = true;
+      continue;
+    }
+    const value = args[++i];
     if (value === undefined) throw new UsageError(`${flag} needs a value`);
     if (flag === '--expect-found') expect.push(parseRange(value));
     else if (names.includes(flag) && !found.has(flag)) found.set(flag, value);
@@ -73,6 +80,7 @@ export function parseArgs(args: string[]): Options {
   if (!/^\d+$/.test(shift)) throw new UsageError('--clock-shift-ms is a whole number of milliseconds');
   return {
     clockShiftMs: Number(shift),
+    allowLoss,
     objects: need('--objects'),
     forbid: need('--forbid'),
     out: need('--out'),

@@ -1,7 +1,43 @@
 /** Looks for the forbidden strings in bytes, in every form `forms.ts` knows. */
-import { foldBytes, foldText, needles, type Needle } from './forms';
+import { foldBytes, foldText, isShort, needles, type Needle } from './forms';
 
 export { needles, type Needle };
+
+/** What to look for: the long strings in all bytes, the short ones only as a word of a name or field. */
+export interface Sought {
+  needles: Needle[];
+  words: { line: number; word: RegExp }[];
+}
+
+export function sought(strings: string[]): Sought {
+  const words = strings.flatMap((string, i) => {
+    if (!isShort(string)) return [];
+    const letters = foldText(string).replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+    return [{ line: i + 1, word: new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])${letters}(?![\\p{L}\\p{N}\\p{M}])`, 'u') }];
+  });
+  return { needles: needles(strings), words };
+}
+
+/** Lines of the short strings that stand in the text with no letter or digit next to them. */
+export function searchWords(text: string, { words }: Sought): number[] {
+  const folded = foldText(text);
+  return words.filter(({ word }) => word.test(folded)).map(({ line }) => line);
+}
+
+/** The name as it is written and as a percent encoded name reads. */
+export function readingsOfName(name: string): string[] {
+  try {
+    return [name, decodeURIComponent(name)];
+  } catch {
+    return [name];
+  }
+}
+
+/** Every text value inside a JSON record. */
+export function textsIn(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  return typeof value === 'object' && value !== null ? Object.values(value).flatMap(textsIn) : [];
+}
 
 export interface TextHit {
   line: number;

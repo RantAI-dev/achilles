@@ -26,6 +26,7 @@ export interface Frame {
   kind: Kind;
   keyframe: boolean;
   lostBefore: boolean;
+  rtp: number;
   us: number;
   data: Uint8Array;
   offset: number;
@@ -175,7 +176,7 @@ export function parseLog(plain: Uint8Array): Log {
     }
     const us = time(Number(payload.readBigUInt64LE(7)), offset);
     mention(us, offset, [track.person]);
-    log.frames.push({ track: n, kind: track.kind, keyframe, lostBefore: (flags & 2) === 2, us, data: new Uint8Array(data), offset, who: who(track.person) });
+    log.frames.push({ track: n, kind: track.kind, keyframe, lostBefore: (flags & 2) === 2, rtp: payload.readUInt32LE(3), us, data: new Uint8Array(data), offset, who: who(track.person) });
   };
 
   const report = (payload: Buffer, offset: number): void => {

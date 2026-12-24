@@ -105,8 +105,15 @@ function idForms(id: string): Form[] {
   ];
 }
 
+/** A string of fewer letters stands somewhere in any larger run of media bytes by chance. */
+const LETTERS = 4;
+
+export const isShort = (string: string): boolean => [...string.normalize('NFC')].length < LETTERS;
+
+/** The strings that are long enough to be sought in any bytes. */
 export function needles(strings: string[]): Needle[] {
   return strings.flatMap((string, i) => {
+    if (isShort(string)) return [];
     const line = i + 1;
     const all = variants(string);
     const forms = [...all.flatMap(textForms), ...(UUID.test(string) ? idForms(string) : [])];

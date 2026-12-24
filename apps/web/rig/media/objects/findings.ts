@@ -33,20 +33,20 @@ export class Findings {
   readonly hits: Hit[] = [];
   /** Each of these alone forbids a clean result. */
   readonly problems: Problem[] = [];
-  /** Frames after a marked loss that did not decode, per object. */
-  readonly excused = new Map<string, number>();
-  /** Everything the decoder of the logs said, once per object, also about excused frames. */
-  readonly decoderErrors = new Set<string>();
-
-  decoderError(object: string, why: string): void {
-    this.decoderErrors.add(`${object}  ${why}`);
-  }
+  private readonly said = new Set<string>();
+  /** Pictures from a loss mark to the next keyframe, per object. Searched, but they prove nothing. */
+  readonly behindLoss = new Map<string, number>();
+  /** Lines of the list that are too short for a search of raw bytes. */
+  short: number[] = [];
 
   hit(object: string, what: Hit['what'], detail: string, at: { us?: number; second?: number; may?: boolean } = {}): void {
     this.hits.push({ object, what, detail, us: at.us ?? null, second: at.second ?? null, may: at.may ?? false });
   }
 
   problem(object: string, why: string): void {
+    // A track that is decoded in two orders says the same thing twice.
+    if (this.said.has(`${object}  ${why}`)) return;
+    this.said.add(`${object}  ${why}`);
     this.problems.push({ object, why });
   }
 }

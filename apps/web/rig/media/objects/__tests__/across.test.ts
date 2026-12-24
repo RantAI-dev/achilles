@@ -20,7 +20,7 @@ describe('rules across objects', () => {
     expect(rules(opened(0, untracked), opened(1, [state()], { name: objectName(0, 2) }))).toEqual([]);
   });
 
-  test('rules 13 and 14: without a row, judged behind the counted objects and changing nothing', () => {
+  test('rules 13 and 14: without a row, judged behind the counted objects and changing nothing for them', () => {
     const inter = [state(), frame(2, 0, US, picture(false))];
     const key = [state(), frame(2, 1, US, picture(true))];
     const loose = { counted: false };
@@ -31,7 +31,11 @@ describe('rules across objects', () => {
     expect(rules(opened(0, inter, loose), opened(1, key))).toEqual([14]);
     expect(rules(opened(0, untracked, loose), opened(1, [state()]))).toEqual([]);
     expect(rules(opened(0, key, loose), opened(1, inter))).toEqual([14]);
-    expect(rules(opened(1, inter, loose), opened(0, key, loose))).toEqual([14]);
+    // A picture may build on one of another upload without a row, but only in front of it.
+    expect(rules(opened(1, inter, loose), opened(0, key, loose))).toEqual([]);
+    expect(rules(opened(0, inter, loose), opened(1, key, loose))).toEqual([14]);
+    // An upload that was tried again ends the same track again.
+    expect(rules(opened(0, untracked, loose), opened(1, untracked, loose), opened(2, untracked))).toEqual([]);
   });
 
   test('rule 14: the first picture of a track is a keyframe', () => {

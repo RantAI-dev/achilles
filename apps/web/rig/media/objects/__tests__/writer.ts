@@ -31,10 +31,11 @@ export function stateOf(over: Record<string, unknown> = {}) {
 export const state = (over: Record<string, unknown> = {}): Buffer => record(1, json(stateOf(over)));
 export const event = (us: number, e: string, fields: Record<string, unknown> = {}): Buffer => record(2, json({ us, e, ...fields }));
 
-export function frame(n: number, flags: number, us: number, data: Uint8Array): Buffer {
+export function frame(n: number, flags: number, us: number, data: Uint8Array, rtp = 0): Buffer {
   const head = Buffer.alloc(15);
   head.writeUInt16LE(n, 0);
   head[2] = flags;
+  head.writeUInt32LE(rtp, 3);
   head.writeBigUInt64LE(BigInt(us), 7);
   return record(3, Buffer.concat([head, data]));
 }
