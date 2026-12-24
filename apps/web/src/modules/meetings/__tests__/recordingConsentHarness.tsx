@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useState, useSyncExternalStore } from 'react';
 import { act, render } from '@testing-library/react';
 import { createFakeBrowserWs, tick } from '../../../api/__tests__/fakeSocket';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -26,6 +27,19 @@ import { useMeetingSession } from '../state/useMeetingSession';
 export const USER_ID = 'user-1';
 export const HOST_ID = 'host-1';
 export const MEETING_ID = 'meeting-1';
+export const OTHER_ID = 'meeting-other';
+
+/** While on, every page also holds a call that is live from the start, as beside the call dock. */
+export const besideCall = { on: false };
+
+/** Runs each test a second time beside such a call. */
+export const alsoBesideCall = (it: (name: string, run: () => void | Promise<void>) => void): typeof it => (name, run) => {
+  it(name, run);
+  it(`${name}, beside a call`, async () => {
+    besideCall.on = true;
+    try { await run(); } finally { besideCall.on = false; }
+  });
+};
 export const T1 = '2026-12-14T10:00:00.000Z';
 export const T2 = '2026-12-14T10:01:00.000Z';
 
@@ -212,8 +226,19 @@ export function createHarness(opts: HarnessOptions) {
   const fakeWs = createFakeBrowserWs();
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
+  // A second session on the same page, as the call dock holds one.
+  let other: { kind: 'call' | 'instant'; state: ReturnType<typeof useMeetingSession> | null } | null = null;
+  const otherListeners = new Set<() => void>();
+  const showOther = (kind: 'call' | 'instant' | null) => act(async () => {
+    other = kind && { kind, state: null };
+    for (const listener of [...otherListeners]) listener();
+  });
+
   const transport: Transport = {
     async request<T>(req: TransportRequest): Promise<T> {
+      if (req.method === 'POST' && req.path === `/v1/meetings/${OTHER_ID}/join`) {
+        return { serverUrl: 'wss://livekit.local', token: 'tok-other', identity: 'user-1-id', activeRecording: null } as T;
+      }
       if (req.method === 'POST' && req.path === `/v1/meetings/${MEETING_ID}/join`) {
         joinCalls += 1;
         if (opts.onJoin) {
@@ -266,7 +291,7 @@ export function createHarness(opts: HarnessOptions) {
     },
   };
 
-  const mediaAdapter: MediaSessionAdapter = opts.adapter ?? {
+  const meetingAdapter: MediaSessionAdapter = opts.adapter ?? {
     async connect(connectOpts) {
       connectCalls.push(connectOpts);
       if (opts.onConnect) await opts.onConnect(connectOpts);
@@ -275,6 +300,11 @@ export function createHarness(opts: HarnessOptions) {
       sessions.push(sess);
       return sess;
     },
+  };
+
+  const mediaAdapter: MediaSessionAdapter = {
+    connect: async (connectOpts) =>
+      connectOpts.meetingId === OTHER_ID ? new FakeMediaSession(connectOpts, false, 'PA_other') : meetingAdapter.connect(connectOpts),
   };
 
   const runtime: RuntimeHandle = {
@@ -288,6 +318,18 @@ export function createHarness(opts: HarnessOptions) {
     resetDemo: () => {},
     mediaAdapter: () => mediaAdapter,
   };
+
+  function OtherSession({ kind }: { kind: 'call' | 'instant' }) {
+    const [meeting] = useState(() => makeMeeting({ id: OTHER_ID, kind }));
+    const state = useMeetingSession(meeting, userId);
+    if (other) other.state = state;
+    return null;
+  }
+
+  function Other() {
+    const shown = useSyncExternalStore((l) => { otherListeners.add(l); return () => otherListeners.delete(l); }, () => other);
+    return shown && <OtherSession kind={shown.kind} />;
+  }
 
   function Probe({
     meeting,
@@ -349,11 +391,13 @@ export function createHarness(opts: HarnessOptions) {
   const userId = opts.currentUserId ?? USER_ID;
   const isHost = opts.isHost ?? false;
 
+  if (besideCall.on) other = { kind: 'call', state: null };
   const socketPromise = fakeWs.connectAndOpen();
   const view = render(
     <QueryClientProvider client={qc}>
       <RuntimeProvider runtime={runtime}>
         <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+          <Other />
           <Probe
             meeting={currentMeeting}
             userId={userId}
@@ -367,6 +411,11 @@ export function createHarness(opts: HarnessOptions) {
 
   return {
     qc,
+    /** The second session of the page: shown, or taken off the page with null. */
+    showOther,
+    other: () => other?.state ?? null,
+    joinOther: () => act(async () => { await other!.state!.join({ micOn: true, cameraOn: false }); }),
+    leaveOther: () => act(async () => { await other!.state!.leave(); }),
     getJoinCalls: () => joinCalls,
     getConnectCalls: () => connectCalls,
     getConsentCalls: () => consentCalls,
@@ -379,6 +428,7 @@ export function createHarness(opts: HarnessOptions) {
         <QueryClientProvider client={qc}>
           <RuntimeProvider runtime={runtime}>
             <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+              <Other />
               <Probe
                 meeting={currentMeeting}
                 userId={userId}
