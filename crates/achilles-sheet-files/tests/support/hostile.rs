@@ -137,11 +137,43 @@ pub fn a_relationship_out_of_the_package() -> Vec<u8> {
         .zip()
 }
 
+/// Text that does not compress, so a large part stays within the expansion ratio.
+pub fn padding(bytes: usize) -> String {
+    let mut state = 0x2545_F491_4F6C_DD1D_u64;
+    let next = |_| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        char::from(b'!' + (state % 90) as u8)
+    };
+    (0..bytes).map(next).collect()
+}
+
+pub fn past_the_event_limit() -> Vec<u8> {
+    let parts = "<x/>".repeat(1_000_000);
+    Package::rows(r#"<row r="1"><c r="A1" t="s"><v>0</v></c></row>"#)
+        .strings(&[&format!("<t>a</t>{parts}")])
+        .set("docProps/pad.bin", padding(200_000))
+        .zip()
+}
+
+pub fn past_the_element_limit() -> Vec<u8> {
+    let elements = "<x/>".repeat(3_000_000);
+    one()
+        .replace(
+            "xl/styles.xml",
+            "</styleSheet>",
+            &format!("<extLst>{elements}</extLst></styleSheet>"),
+        )
+        .set("docProps/pad.bin", padding(400_000))
+        .zip()
+}
+
 /// A file and the refusal it gets, `None` for one that is read.
 pub type Hostile = (fn() -> Vec<u8>, Option<OfficeError>);
 
 /// Every file the reader has to survive.
-pub const EVERY: [Hostile; 14] = [
+pub const EVERY: [Hostile; 16] = [
     (too_many_entries, Some(OfficeError::PayloadTooLarge)),
     (a_high_expansion_ratio, Some(OfficeError::PayloadTooLarge)),
     (nested_elements, Some(OfficeError::Invalid)),
@@ -168,4 +200,6 @@ pub const EVERY: [Hostile; 14] = [
         a_relationship_out_of_the_package,
         Some(OfficeError::Invalid),
     ),
+    (past_the_event_limit, Some(OfficeError::PayloadTooLarge)),
+    (past_the_element_limit, Some(OfficeError::PayloadTooLarge)),
 ];
