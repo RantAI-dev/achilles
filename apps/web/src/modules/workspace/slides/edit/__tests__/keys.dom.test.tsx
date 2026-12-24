@@ -81,6 +81,19 @@ describe('the key table', () => {
     expect(commandFor(press('a', { keyCode: 229 }), false)).toBeNull();
   });
 
+  it('opens a text for a dead key or an input method, which composes into it', () => {
+    const typed = { type: 'edit' as const, typed: true };
+    expect(commandFor(press('Dead'), false)).toEqual(typed);
+    expect(commandFor(press('Dead', shift), true)).toEqual(typed);
+    expect(commandFor(press('Process', { keyCode: 229 }), false)).toEqual(typed);
+    // AltGr says Ctrl and Alt where it is read, and writes a character.
+    expect(commandFor(press('Dead', { ...ctrl, ...alt, getModifierState: (name: string) => name === 'AltGraph' }), false)).toEqual(typed);
+    for (const held of [ctrl, alt, { metaKey: true }]) {
+      expect(commandFor(press('Dead', held), false)).toBeNull();
+      expect(commandFor(press('Process', { ...held, keyCode: 229 }), false)).toBeNull();
+    }
+  });
+
   it('takes nothing from a text field', () => {
     const { container } = render(
       <>
