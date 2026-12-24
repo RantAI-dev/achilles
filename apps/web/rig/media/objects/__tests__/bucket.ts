@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Interval } from '../across';
-import { RATE, type Decoder } from '../decoder';
+import { RATE, type Decoder, type FileMedia } from '../decoder';
 import type { Picture } from '../find';
 import type { Range, RecordingKey } from '../inputs';
 import { parseLog } from '../mlog';
@@ -53,7 +53,13 @@ export const fake: Decoder = {
     return { channels: [samples], packets: good, errors: good.length === packets.length ? [] : ['invalid data'], broken: null };
   },
   async file(path) {
-    return { marked: [], pictures: path.endsWith('hollow.mp4') ? 0 : 1, sounds: [], empty: [], errors: [] };
+    const sounds: FileMedia['sounds'] = [];
+    // A tone that the counted samples put at 0 s and the packets at 30 s.
+    if (path.endsWith('timed.mp4')) {
+      const samples = Float32Array.from({ length: RATE / 2 }, (_, i) => 0.4 * Math.sin((2 * Math.PI * 1000 * i) / RATE));
+      sounds.push({ samples, secondOf: (sample) => 30 + sample / RATE });
+    }
+    return { marked: [], pictures: path.endsWith('hollow.mp4') ? 0 : 1, sounds, empty: [], errors: [], packets: null };
   },
 };
 

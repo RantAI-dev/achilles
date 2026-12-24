@@ -84,6 +84,14 @@ describe('a bucket', () => {
     expect(hollow.report).toContain('without picture and sound');
   });
 
+  test('a finished file: its boxes are walked and its sound is timed by the packets', async () => {
+    const got = await run(one, { files: { 'finished/timed.mp4': Buffer.from('\0\0\0\x08ftypxx') } });
+    expect(got.report).toContain('timed.mp4  sound at 30.00 s');
+    expect(got.report).toContain('timed.mp4  2 bytes after the last box');
+    const webm = await run(one, { files: { 'finished/a.webm': Buffer.from('1a45dfa3800000', 'hex') } });
+    expect(webm.report).toContain('a.webm  2 bytes after the segment or cut short');
+  });
+
   test('a track that is named and gave nothing', async () => {
     const got = await run([{ seq: 0, plain: plainLog(state({ tracks: [mic(1, ANA)] }), event(US + 1, 'untrack', { n: 1 })) }]);
     expect(verdict(got)).toEqual(NOT_PROVEN);

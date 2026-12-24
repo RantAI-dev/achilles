@@ -1,5 +1,6 @@
 /** What the scan needs of a decoder. `media.ts` is the real one; unit tests make pictures up. */
 import type { Picture } from './find';
+import type { Packet } from './packets';
 
 /** Sample rate of all decoded sound. */
 export const RATE = 16_000;
@@ -24,11 +25,13 @@ export interface FileMedia {
   /** Seconds of each picture that holds the mark, and how many pictures were decoded. */
   marked: number[];
   pictures: number;
-  /** Sound of every audio stream and channel, with the second it starts at. */
-  sounds: { start: number; samples: Float32Array }[];
+  /** Sound of every audio stream and channel, and the second of the file each sample lies at. */
+  sounds: { samples: Float32Array; secondOf: (sample: number) => number }[];
   /** Streams that exist but gave nothing. */
   empty: string[];
   errors: string[];
+  /** Every packet the file's own index names, or null when they were not read. */
+  packets: Packet[] | null;
 }
 
 export interface Decoder {
