@@ -75,17 +75,37 @@ describe('a new comment', () => {
     press();
     expect(composer() === null).toBe(false);
     await userEvent.click(within(composer()!).getByRole('button', { name: 'Cancel' }));
-    // A commenter's socket stays when the role is lowered, so the new role arrives with the next join.
-    act(() => {
-      doc.h.room.setRole(ALEX_ID, 'viewer');
-      doc.h.room.drop();
-    });
-    await doc.advance(60_000);
+    // A commenter's socket stays when the role is lowered, and is told the new one.
+    act(() => doc.h.room.setRole(ALEX_ID, 'viewer'));
+    await doc.settle();
     expect(panel() === null).toBe(true);
     selectWords('booked');
     press();
     expect(composer() === null).toBe(true);
     expect(bubble() === null).toBe(true);
+  }, 20000);
+
+  it('comes to a viewer who is raised to commenter while reading', async () => {
+    const doc = await openCommented({ before: (h) => h.room.setRole(ALEX_ID, 'viewer') });
+    selectWords('booked');
+    expect(bubble() === null).toBe(true);
+    act(() => doc.h.room.setRole(ALEX_ID, 'commenter'));
+    await doc.settle();
+    expect(await screen.findByRole('button', { name: 'Comment on the selection' })).toBeTruthy();
+  }, 20000);
+
+  it('stays as typed, with the keys in it, when a commenter becomes an editor', async () => {
+    const doc = await openCommented({ before: (h) => h.room.setRole(ALEX_ID, 'commenter') });
+    selectWords('booked');
+    press();
+    await userEvent.type(field('Comment'), 'Which hall');
+    const box = field('Comment');
+    act(() => doc.h.room.setRole(ALEX_ID, 'editor'));
+    await doc.settle();
+    expect(textbox().getAttribute('contenteditable')).toBe('true');
+    expect(field('Comment') === box).toBe(true);
+    expect(box.value).toBe('Which hall');
+    expect(document.activeElement === box).toBe(true);
   }, 20000);
 
   it('is off for a selection that holds nothing', async () => {

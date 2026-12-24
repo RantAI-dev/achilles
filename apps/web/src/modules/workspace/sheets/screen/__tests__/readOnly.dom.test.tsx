@@ -71,6 +71,26 @@ describe('reading only', () => {
     });
   }
 
+  test('a viewer raised to editor writes into the cell already selected', async () => {
+    const given = room();
+    given.h.room.setRole('ada', 'viewer');
+    const view = await mount(given);
+    view.click(2, 2);
+    const held = view.input();
+    held.focus();
+    expect(view.queryByRole('button', { name: 'Add sheet' })).toBe(null);
+    await act(() => void view.h.room.setRole('ada', 'editor'));
+    await view.settle();
+    expect(view.queryByRole('button', { name: 'Add sheet' }) === null).toBe(false);
+    expect(view.input() === held).toBe(true);
+    expect(document.activeElement === held).toBe(true);
+    expect(view.nameBox().value).toBe('B2');
+    view.type('Venue');
+    view.key('Enter');
+    await view.settle();
+    expect(view.stored(2, 2)).toBe('Venue');
+  });
+
   test('a phone only reads', async () => {
     const original = window.matchMedia;
     window.matchMedia = ((query: string) => ({
