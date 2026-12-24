@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use achilles_core::asset_kind::AssetKind;
 use achilles_core::workspace_hooks::{AssetPurgeHook, NoopLegalHoldGuard};
@@ -676,6 +676,49 @@ async fn an_open_purge_of_a_document_with_the_same_images_is_not_waited_for() {
     doc.db.finish().await;
 }
 
+/// How long the rounds below may go on until a pass has deleted something.
+const AT_MOST: Duration = Duration::from_secs(60);
+
+/// What the passes of the race below came to, for the message when none of them deletes anything.
+/// The times count from its start.
+#[derive(Debug, Default)]
+struct Passes {
+    rounds: u32,
+    first: Duration,
+    last: Duration,
+    skipped: u32,
+    empty: u32,
+    deleted: u64,
+    failed: u64,
+    /// The first five that were not skipped, with their start and end.
+    reports: Vec<(Duration, Duration, ThinningReport)>,
+}
+
+impl Passes {
+    fn begin(&mut self, now: Duration) {
+        if self.rounds == 0 {
+            self.first = now;
+        }
+        self.rounds += 1;
+        self.last = now;
+    }
+
+    fn end(&mut self, began: Duration, now: Duration, outcome: ThinningOutcome) {
+        let (ThinningOutcome::Finished(report) | ThinningOutcome::LimitReached { report, .. }) =
+            outcome
+        else {
+            self.skipped += 1;
+            return;
+        };
+        self.empty += u32::from(report.deleted == 0);
+        self.deleted += report.deleted;
+        self.failed += report.failed;
+        if self.reports.len() < 5 {
+            self.reports.push((began, now, report));
+        }
+    }
+}
+
 /// Everything at once on two documents that share images: nothing fails, no edit is lost, and what a
 /// person named or restored is there.
 #[tokio::test]
@@ -711,21 +754,19 @@ async fn passes_edits_names_restores_and_a_purge_at_once() {
         }
     });
     let (stop, stopped) = watch::channel(false);
+    let started = Instant::now();
+    let seen = Arc::new(Mutex::new(Passes::default()));
     let mut passes = Vec::new();
     for _ in 0..2 {
-        let (pool, stopped) = (pool.clone(), stopped.clone());
+        let (pool, stopped, seen) = (pool.clone(), stopped.clone(), seen.clone());
         passes.push(tokio::spawn(async move {
-            let (mut deleted, mut failed) = (0, 0);
             while !*stopped.borrow() {
                 tokio::time::sleep(Duration::from_millis(1)).await;
-                if let ThinningOutcome::Finished(report) =
-                    thin_with(&pool, &NoopLegalHoldGuard).await
-                {
-                    deleted += report.deleted;
-                    failed += report.failed;
-                }
+                let began = started.elapsed();
+                seen.lock().unwrap().begin(began);
+                let outcome = thin_with(&pool, &NoopLegalHoldGuard).await;
+                seen.lock().unwrap().end(began, started.elapsed(), outcome);
             }
-            (deleted, failed)
         }));
     }
     let purging = tokio::spawn({
@@ -738,11 +779,19 @@ async fn passes_edits_names_restores_and_a_purge_at_once() {
 
     let mut named = Vec::new();
     let mut generation = 1;
-    for round in 0..12_u32 {
+    let mut round = 0_u32;
+    // A pass on a slow machine can look before there is anything to delete and end after the twelfth
+    // round, so the rounds go on until one has deleted something beside them.
+    while round < 12 || seen.lock().unwrap().deleted == 0 {
+        assert!(
+            round < 12 || started.elapsed() < AT_MOST,
+            "no pass deleted anything in {round} rounds and {AT_MOST:?}: {:?}",
+            seen.lock().unwrap()
+        );
         let store = patient(compaction_support::store(&pool));
         append(&store, org, doc.asset, generation, &[writer.text("x")]).await;
         store.checkpoint(doc.asset).await.unwrap();
-        if round % 3 == 0 {
+        if round.is_multiple_of(3) {
             let version = store
                 .name_live_state(&doc.scope(), &format!("Round {round}"), &Allow::default())
                 .await
@@ -760,17 +809,19 @@ async fn passes_edits_names_restores_and_a_purge_at_once() {
             // As a client does after a 4409: what comes next does not build on edits that are gone.
             writer = Writer::default();
         }
+        round += 1;
     }
     stop.send(true).unwrap();
-    let mut deleted = 0;
     for pass in passes {
-        let (gone, failed) = join(pass).await;
-        assert_eq!(failed, 0);
-        deleted += gone;
+        join(pass).await;
     }
     join(purging).await;
     aging.abort();
-    assert!(deleted > 0, "no pass deleted anything");
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.failed, 0, "{seen:?}");
+        assert!(seen.deleted > 0, "no pass deleted anything: {seen:?}");
+    }
     let still = left(&pool, doc.asset).await;
     assert!(named.iter().all(|id| still.contains(id)));
     assert!(left(&pool, other).await.is_empty());

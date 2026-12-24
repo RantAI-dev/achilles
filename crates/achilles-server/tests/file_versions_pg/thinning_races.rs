@@ -449,6 +449,64 @@ async fn point(conn: &mut PgConnection, file: DriveFile, version: Uuid) {
         .unwrap();
 }
 
+/// How long the actors below may go on until a pass has deleted something.
+const AT_MOST: Duration = Duration::from_secs(60);
+
+/// What the passes of the race below came to, for the message when none of them deletes anything.
+/// The times count from its start.
+#[derive(Debug, Default)]
+struct Passes {
+    rounds: u32,
+    first: Duration,
+    last: Duration,
+    skipped: u32,
+    empty: u32,
+    deleted: u64,
+    failed: u64,
+    /// The first five that were not skipped, with their start and end.
+    reports: Vec<(Duration, Duration, FileVersionThinningReport)>,
+}
+
+impl Passes {
+    fn begin(&mut self, now: Duration) {
+        if self.rounds == 0 {
+            self.first = now;
+        }
+        self.rounds += 1;
+        self.last = now;
+    }
+
+    fn end(&mut self, began: Duration, now: Duration, outcome: FileVersionThinningOutcome) {
+        let (FileVersionThinningOutcome::Finished(report)
+        | FileVersionThinningOutcome::LimitReached { report, .. }) = outcome
+        else {
+            self.skipped += 1;
+            return;
+        };
+        self.empty += u32::from(report.deleted == 0);
+        self.deleted += report.deleted;
+        self.failed += report.failed;
+        if self.reports.len() < 5 {
+            self.reports.push((began, now, report));
+        }
+    }
+}
+
+/// Each file as (in Trash, versions a pass would delete now), for the same message.
+async fn expired(pool: &PgPool) -> Vec<(bool, i64)> {
+    sqlx::query_as(
+        "SELECT a.trashed_at IS NOT NULL, count(v.id) FROM workspace_assets a \
+         LEFT JOIN workspace_file_versions v ON v.asset_id = a.id AND NOT v.is_pinned \
+             AND v.id IS DISTINCT FROM a.current_file_version_id \
+             AND v.superseded_at <= now() - interval '30 days' \
+             AND (v.unpinned_at IS NULL OR v.unpinned_at <= now() - interval '24 hours') \
+         WHERE a.kind = 'file' GROUP BY a.id ORDER BY 1",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn passes_pointer_moves_pins_trash_and_purges_at_once() {
     let db = TestDb::new().await;
@@ -471,35 +529,42 @@ async fn passes_pointer_moves_pins_trash_and_purges_at_once() {
         settle(&pool, file.org).await;
     }
     let kept = Arc::new(Kept::default());
-    let end = Instant::now() + Duration::from_secs(5);
+    let start = Instant::now();
+    let seen = Arc::new(Mutex::new(Passes::default()));
+    // A pass leaves files in Trash alone, and on a slow machine the only pass of the five seconds can
+    // come when most files are there. So all go on until one has deleted something beside the others.
+    let going = {
+        let seen = seen.clone();
+        move || {
+            let least = start.elapsed() < Duration::from_secs(5);
+            least || (seen.lock().unwrap().deleted == 0 && start.elapsed() < AT_MOST)
+        }
+    };
 
     let mut passes = Vec::new();
     for _ in 0..2 {
-        let pool = pool.clone();
+        let (pool, seen, going) = (pool.clone(), seen.clone(), going.clone());
         passes.push(tokio::spawn(async move {
-            let (mut deleted, mut failed) = (0, 0);
-            while Instant::now() < end {
-                if let FileVersionThinningOutcome::Finished(done) =
-                    thin_with(&pool, &NoopLegalHoldGuard).await
-                {
-                    deleted += done.deleted;
-                    failed += done.failed;
-                }
+            while going() {
+                let began = start.elapsed();
+                seen.lock().unwrap().begin(began);
+                let outcome = thin_with(&pool, &NoopLegalHoldGuard).await;
+                seen.lock().unwrap().end(began, start.elapsed(), outcome);
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
-            (deleted, failed)
         }));
     }
     let mut actors = Vec::new();
     let acts = [Act::Move, Act::Upload, Act::Age, Act::Pin, Act::Trash];
     for (which, one) in (1..).zip(acts) {
         let (pool, files, kept) = (pool.clone(), files.clone(), kept.clone());
+        let going = going.clone();
         actors.push(tokio::spawn(async move {
             let mut random = Random(seed.wrapping_mul(which) | 1);
-            while Instant::now() < end {
+            while going() {
                 let file = files[random.below(files.len())];
                 act(&pool, file, one, &mut random, &kept).await;
-                // Trash stays rare enough that most files are there to thin.
+                // Slower than the rest, so that a pass finds some files outside Trash.
                 let pause = if matches!(one, Act::Trash) { 40 } else { 2 };
                 tokio::time::sleep(Duration::from_millis(pause)).await;
             }
@@ -539,13 +604,18 @@ async fn passes_pointer_moves_pins_trash_and_purges_at_once() {
     for actor in actors {
         join(actor).await;
     }
-    let mut deleted = 0;
     for pass in passes {
-        let (gone, failed) = join(pass).await;
-        assert_eq!(failed, 0, "seed {seed}");
-        deleted += gone;
+        join(pass).await;
     }
-    assert!(deleted > 0, "no pass deleted anything, seed {seed}");
+    let files_now = expired(&pool).await;
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.failed, 0, "seed {seed}: {seen:?}");
+        assert!(
+            seen.deleted > 0,
+            "no pass deleted anything, seed {seed}: {seen:?}, files (in Trash, expired) {files_now:?}"
+        );
+    }
     let still: HashSet<Uuid> = sqlx::query_scalar("SELECT id FROM workspace_file_versions")
         .fetch_all(&pool)
         .await
