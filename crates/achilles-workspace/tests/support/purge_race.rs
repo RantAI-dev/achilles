@@ -90,19 +90,32 @@ impl ObjectStore for MemStore {
     }
 }
 
-/// A pool of its own on the test database, its backends named `application_name`.
+/// More connections than any race here has sides, and each side holds one at a time.
+const POOL_SIZE: u32 = 8;
+
+/// A pool of its own on the test database, its backends named `application_name`. Every
+/// connection is open on return, because opening one counts against the acquire limit: on a
+/// busy machine the sides of a race that opened theirs at once ran into it.
 pub async fn server_pool(db: &TestDb, application_name: &str) -> PgPool {
     let url = std::env::var("TEST_DATABASE_URL").unwrap();
     let options = PgConnectOptions::from_str(&url)
         .unwrap()
         .database(db.db_name())
         .application_name(application_name);
-    PgPoolOptions::new()
-        .max_connections(10)
+    let pool = PgPoolOptions::new()
+        .max_connections(POOL_SIZE)
         .acquire_timeout(Duration::from_secs(3))
         .connect_with(options)
         .await
-        .unwrap()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let mut open = Vec::new();
+    for _ in 0..POOL_SIZE {
+        open.push(pool.acquire().await.unwrap());
+    }
+    drop(open);
+    eprintln!("{POOL_SIZE} connections open in {:?}", started.elapsed());
+    pool
 }
 
 pub async fn org(pool: &PgPool) -> Uuid {
