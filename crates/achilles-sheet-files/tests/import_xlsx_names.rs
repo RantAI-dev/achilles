@@ -54,6 +54,13 @@ fn a_formula_with_a_name_that_gives_nothing_keeps_the_value_of_the_file() {
         ("There+1", 1.0),
         ("Lost+1", 108.0),
         ("Left+1", 101.0),
+        ("_xlfn.LET(_xlpm.TaxRate,2,_xlpm.TaxRate*3)", 6.0),
+        ("_xlfn.LET(_xlpm.One,2,_xlpm.One*3)", 6.0),
+        ("_xlfn.LAMBDA(_xlpm.TaxRate,_xlpm.TaxRate)(3)+TaxRate", 3.21),
+        (
+            "_xlfn.LAMBDA(_xlpm.One,_xlpm.One(1))(_xlfn.LAMBDA(_xlpm.y,_xlpm.y))",
+            1.0,
+        ),
     ] {
         let out = import(formula, value);
         assert_eq!(cell(out.first(), "B3"), Some(&number(value)), "{formula}");
@@ -81,7 +88,8 @@ fn a_name_of_a_table_column_stays_where_a_range_is_taken() {
         concat!(
             r#"<row r="1">{}{}</row>"#,
             r#"<row r="2"><c r="A2"><v>20</v></c><c r="B2"><v>2</v></c>"#,
-            r#"<c r="C2"><f>SUM(Prices)</f><v>50</v></c></row>"#,
+            r#"<c r="C2"><f>SUM(Prices)</f><v>50</v></c>"#,
+            r#"<c r="D2"><f>_xlfn.LAMBDA(_xlpm.p,B2*_xlpm.p)(Prices)</f><v>40</v></c></row>"#,
             r#"<row r="3"><c r="A3"><v>30</v></c><c r="B3"><v>3</v></c>"#,
             r#"<c r="C3"><f>SUMPRODUCT(Prices,Counts)</f><v>130</v></c></row>"#,
         ),
@@ -115,7 +123,8 @@ fn a_name_of_a_table_column_stays_where_a_range_is_taken() {
         );
         assert_eq!(out.value(0, at), Value::Number(value), "{at}");
     }
-    assert_eq!(out.dropped("formulas"), 0);
+    assert_eq!(cell(out.first(), "D2"), Some(&number(40.0)));
+    assert_eq!(out.dropped("formulas"), 1);
 }
 
 #[test]
