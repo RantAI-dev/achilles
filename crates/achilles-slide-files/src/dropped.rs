@@ -34,7 +34,7 @@ pub const TABLES: &str = "tables";
 /// A table style other than the one that draws nothing.
 pub const TABLE_STYLES: &str = "tableStyles";
 pub const TEXT_COLUMNS: &str = "textColumns";
-/// Capitals, superscript, subscript and highlighted text.
+/// Capitals, superscript, subscript and highlighted text, and the format of a slide number.
 pub const TEXT_EFFECTS: &str = "textEffects";
 pub const TRANSITIONS: &str = "transitions";
 pub const VERTICAL_TEXT: &str = "verticalText";

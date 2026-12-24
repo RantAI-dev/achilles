@@ -60,6 +60,7 @@ pub(crate) fn body(
             match &*piece.name {
                 "br" => paragraph.pieces.push(Piece::Break),
                 "fld" if piece.attr("type") == Some("slidenum") => {
+                    unmarked(reader, piece.child("rPr"));
                     paragraph.pieces.push(Piece::SlideNumber);
                 }
                 // Another field, such as a date, stays as the text it shows.
@@ -92,6 +93,19 @@ pub(crate) fn body(
         body.push(Paragraph::default());
     }
     Ok(body)
+}
+
+/// A slide number of a deck holds no marks, so what its `a:rPr` sets goes away.
+fn unmarked(reader: &mut Reader<'_>, run: Option<&Xml>) {
+    let Some(run) = run else {
+        return;
+    };
+    if styled_beyond_marks(run) || !text_style(run).is_empty() {
+        reader.dropped.add(TEXT_EFFECTS);
+    }
+    if run.child("hlinkClick").is_some() {
+        reader.dropped.add(ACTIONS);
+    }
 }
 
 /// A line feed inside a run is a break of the line, as `a:br` is. Runs that look the same are

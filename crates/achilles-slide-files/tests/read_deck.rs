@@ -176,6 +176,24 @@ fn paragraphs_lists_and_levels_are_read() {
     assert_eq!(body.len(), 2);
 }
 
+/// A slide number of a deck holds no marks.
+#[test]
+fn what_a_slide_number_sets_is_counted() {
+    let number = |properties: &str| {
+        format!(r#"<a:p><a:fld id="{{1}}" type="slidenum">{properties}<a:t>9</a:t></a:fld></a:p>"#)
+    };
+    let paragraphs = [
+        number(r#"<a:rPr lang="en-US"/>"#),
+        number(r#"<a:rPr b="1" sz="1400"/>"#),
+        number(r#"<a:rPr cap="all"/>"#),
+        number(r#"<a:rPr><a:hlinkClick r:id="rId2"/></a:rPr>"#),
+    ];
+    let source = one_slide(&boxed(&xfrm([0, 0, 1, 1]), &words(&paragraphs.concat())));
+    let (read, _) = read(&source);
+
+    assert_eq!(dropped(&read), [("actions", 1), ("textEffects", 2)]);
+}
+
 #[test]
 fn adjust_values_take_the_order_of_the_deck() {
     let guides = |shape_name: &str, guides: &[(&str, i64)]| {
