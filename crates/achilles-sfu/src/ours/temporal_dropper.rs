@@ -4,13 +4,16 @@
 //! It follows `getTranslationParamsVideo`, `getTranslationParamsCommon`, `processSourceSwitch` and
 //! `translateCodecHeader` of `pkg/sfu/forwarder.go`, and `Select` and `SelectTemporal` of
 //! `pkg/sfu/videolayerselector`, at LiveKit v1.14.1 (`8a74bad9`, Apache-2.0). A file and a line in
-//! a comment below are of that commit, under `pkg/sfu/`.
+//! a comment below are of that commit, under `pkg/sfu/`. In front of the three stands
+//! [`PaddingFilter`], which does what the receive buffer there does with padding.
 //!
 //! Left out, because one source with one spatial layer never gets there: spatial layers, a change
-//! of source, sender reports, mute, padding, the dependency descriptor and the downgrade pause.
+//! of source, sender reports, mute, padding the server sends on its own, the dependency descriptor
+//! and the downgrade pause.
 
 use std::fmt;
 
+use super::PaddingFilter;
 use crate::codecmunger::{self, CodecMungerError, MAX_HEADER_SIZE};
 use crate::packet::PacketInfo;
 use crate::rtpmunger::{self, RtpMunger, SequenceNumberOrdering, TranslationParamsRtp};
@@ -72,6 +75,7 @@ impl std::error::Error for DropperError {}
 /// Forwards one VP8 stream without the temporal layers above a target.
 #[derive(Debug, Clone)]
 pub struct TemporalDropper {
+    padding_filter: PaddingFilter,
     rtp_munger: RtpMunger,
     codec_munger: codecmunger::Vp8,
     temporal_selector: temporallayerselector::Vp8,
@@ -92,6 +96,7 @@ impl TemporalDropper {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            padding_filter: PaddingFilter::new(),
             rtp_munger: RtpMunger::new(),
             codec_munger: codecmunger::Vp8::new(),
             temporal_selector: temporallayerselector::Vp8::new(),
@@ -133,6 +138,22 @@ impl TemporalDropper {
     /// One call per received packet of the stream, in arrival order.
     pub fn on_packet(&mut self, pkt: &PacketInfo<'_>) -> Result<TranslationParams, DropperError> {
         let mut tp = TranslationParams::default();
+
+        // buffer_base.go:933-1020, before the forwarder sees the packet. Nothing here says whether
+        // a packet is a second copy, so none counts as one.
+        let Some(ext_sequence_number) = self.padding_filter.filter(
+            pkt.ext_sequence_number,
+            pkt.payload.is_empty(),
+            pkt.is_out_of_order,
+            false,
+        ) else {
+            tp.should_drop = true;
+            return Ok(tp);
+        };
+        let pkt = &PacketInfo {
+            ext_sequence_number,
+            ..pkt.clone()
+        };
 
         // videolayerselector/simulcast.go:96 and 158-159: without a key frame no layer is selected,
         // and the packet is not relevant, so forwarder.go:2314-2329 drops it without counting it.
@@ -190,8 +211,8 @@ impl TemporalDropper {
             Err(error) => return Err(DropperError::RtpMunger(error)),
         }
 
-        // forwarder.go:2220-2224: a packet without payload that is late or follows a gap is
-        // forwarded as it is, and the layer does not move
+        // forwarder.go:2220-2224: a packet without payload that the munger answers is forwarded as
+        // it is, and the layer does not move
         if pkt.payload.is_empty() {
             return Ok(());
         }
