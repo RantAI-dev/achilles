@@ -62,6 +62,7 @@ impl Server {
         engine: HostConfig,
         change: impl FnOnce(&mut ShellConfig),
     ) -> Self {
+        let decisions_kept = engine.limits.decisions_kept;
         let Started {
             handle,
             events,
@@ -75,6 +76,7 @@ impl Server {
         config.clock = clock;
         // Most clients here do not answer a close, and nothing is lost when one is cut off.
         config.limits.linger = Duration::from_millis(200);
+        config.limits.token_life = decisions_kept;
         change(&mut config);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         Self {

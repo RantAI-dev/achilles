@@ -4,11 +4,11 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use achilles_media_token::{Grants, Key, Validity, VideoGrant};
+use achilles_media_token::{Grants, Key, LEEWAY_SECS, Validity, VideoGrant};
 use base64ct::{Base64UrlUnpadded, Encoding};
 use crabkit_proto as pb;
 
-use super::{Server, change_rights, grants, join_request, key, read_token, v0, v1};
+use super::{Server, change_rights, creates, grants, join_request, key, read_token, v0, v1};
 use crate::tests::ROOM;
 
 /// Both forms of the join and of the check, with their answers. The client makes the address of the
@@ -103,6 +103,48 @@ async fn every_token_that_lets_nobody_in_is_refused_with_the_same_status() {
     assert_eq!((stats.engine.participants, stats.engine.rooms), (0, 0));
     // The same clients, with a token that is good.
     server.join("rina").await;
+    server.finish().await;
+}
+
+/// Its whole life counts, also when little of it is left.
+#[tokio::test]
+async fn a_token_is_good_for_no_longer_than_decisions_are_remembered() {
+    let server = Server::start(|_| {}).await;
+    let kept = crate::HostLimits::default().decisions_kept.as_secs();
+    let longest = i64::try_from(kept).unwrap() - LEEWAY_SECS;
+    let hours = 60 * 60;
+    let token = |start: i64, life: i64| {
+        let validity = Validity {
+            not_before: server.now() + start,
+            expires_at: server.now() + start + life,
+        };
+        key().sign(grants("rina"), validity).unwrap()
+    };
+    for (start, life) in [
+        (0, longest + 1),
+        (30 - longest, longest + 1),
+        (0, 24 * hours),
+    ] {
+        is_refused(&server, "a token for too long", &token(start, life)).await;
+    }
+    // What the libraries of LiveKit give a token when nobody says otherwise is six hours.
+    for (start, life) in [(0, longest), (-3 * hours, 6 * hours)] {
+        let path = v0(&token(start, life)).replace("/rtc?", "/rtc/validate?");
+        assert_eq!(server.get(&path).await.status, 200);
+    }
+    // It is about people in rooms. A call of the server API names nobody who could be removed.
+    let validity = Validity {
+        not_before: server.now(),
+        expires_at: server.now() + 24 * hours,
+    };
+    let grants = Grants {
+        video: Some(creates()),
+        ..Default::default()
+    };
+    let bearer = format!("Bearer {}", key().sign(grants, validity).unwrap());
+    let room = r#"{"name":"standup"}"#;
+    let call = server.post("CreateRoom", Some(&bearer), "application/json", room);
+    assert_eq!(call.await.status, 200);
     server.finish().await;
 }
 
