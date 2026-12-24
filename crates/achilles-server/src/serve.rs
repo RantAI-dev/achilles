@@ -368,6 +368,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     };
     let org = org
         .with_thread_notifier(Arc::new(crdt_boot.state.clone()))
+        .with_asked_rechecks(crdt_boot.asked_rechecks.clone())
         .with_office_imports(office_imports.clone());
     let mut job_registry = JobRegistry::new();
     if config.env == AppEnv::Test {

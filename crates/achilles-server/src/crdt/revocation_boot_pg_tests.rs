@@ -30,6 +30,7 @@ async fn a_member_live_at_boot_is_closed_by_the_boot_recheck() {
     let tailer = tokio::spawn(run_revocation_tailer(
         pool.clone(),
         Arc::clone(&manager),
+        AskedRechecks::default(),
         shutdown_rx,
     ));
     let (code, last) = boot_expect_close(&mut member, 15).await;
@@ -74,6 +75,7 @@ async fn boot_close_after_flaky_check(flaky: FlakyOnce) {
     let tailer = tokio::spawn(run_revocation_tailer(
         pool.clone(),
         Arc::clone(&manager),
+        AskedRechecks::default(),
         shutdown_rx,
     ));
     let (code, last) = boot_expect_close(&mut member, 15).await;

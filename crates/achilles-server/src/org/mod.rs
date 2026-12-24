@@ -20,6 +20,7 @@ use achilles_auth::{
 };
 use achilles_blobs::BlobService;
 use achilles_calendar::EventService;
+use achilles_collab::manager::RecheckScope;
 use achilles_contacts::Caller;
 use achilles_contacts::external::ExternalContactService;
 use achilles_contacts::teams::TeamService;
@@ -37,15 +38,18 @@ use achilles_docs::comments::{
 };
 use achilles_perm::PermissionService;
 use achilles_realtime::gateway::Gateway;
+use achilles_workspace::assets::{AssetGrant, GrantSubjectType};
 use achilles_workspace::{PgTeamSpaceProvisioner, WorkspaceHooks, WorkspaceService};
 use axum::Router;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::Notify;
+use uuid::Uuid;
 
 use crate::auth::{AuthState, Session};
 use crate::body_limit::MAX_BODY_BYTES;
+use crate::crdt::revocation::AskedRechecks;
 use crate::office::OfficeImports;
 
 /// Everything the org endpoints need. The services in `achilles-contacts` are built per request
@@ -78,6 +82,8 @@ pub struct OrgState {
     thread_notifier: Arc<dyn ThreadChangeNotifier>,
     /// The Office import service; `None` answers its routes with 503.
     office_imports: Option<Arc<OfficeImports>>,
+    /// The revocation tailer's list, once boot binds it.
+    asked_rechecks: AskedRechecks,
 }
 
 impl OrgState {
@@ -102,6 +108,7 @@ impl OrgState {
             complete_tasks: crate::CompleteTasks::default(),
             thread_notifier: Arc::new(NoopThreadChangeNotifier),
             office_imports: None,
+            asked_rechecks: AskedRechecks::default(),
         }
     }
 
@@ -230,6 +237,28 @@ impl OrgState {
 
     pub(crate) fn office_imports(&self) -> Option<Arc<OfficeImports>> {
         self.office_imports.clone()
+    }
+
+    /// Attaches the list the revocation tailer takes asked rechecks from.
+    #[must_use]
+    pub(crate) fn with_asked_rechecks(mut self, asked: AskedRechecks) -> Self {
+        self.asked_rechecks = asked;
+        self
+    }
+
+    /// Asks for the open document sockets a changed grant covers to be checked again. A hint in
+    /// this process: the request answers the same without it.
+    pub(crate) fn recheck_document(&self, asset_id: Uuid, grant: &AssetGrant) {
+        let subject = &grant.subject;
+        self.asked_rechecks.ask(match subject.subject_type {
+            GrantSubjectType::User | GrantSubjectType::Guest => RecheckScope::AssetUser {
+                asset_id,
+                user_id: subject.id,
+            },
+            GrantSubjectType::Group | GrantSubjectType::Conversation => {
+                RecheckScope::Asset { asset_id }
+            }
+        });
     }
 
     /// The shared outbox wake, for services built outside this module.
