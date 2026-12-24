@@ -41,7 +41,8 @@ interface Entry extends ConnectionConsent {
   failedEpoch: number;
   /** Raised to drop the delivery under way. */
   job: number;
-  timer: ReturnType<typeof setTimeout> | null;
+  /** Set while the delivery waits for its next try: ends that wait. */
+  endWait: (() => void) | null;
   /** The Stay as it was when the person withdrew; it stands when the recorder cannot apply the withdrawal. */
   beforeWithdrawal: Pick<Entry, 'status' | 'notStored' | 'mayBeStored'> | null;
 }
@@ -78,7 +79,7 @@ function entryOf(recordingId: string, connectionId: string): Entry {
   let entry = entries.get(key);
   if (!entry) {
     entry = {
-      revision: 0, status: 'idle', failedEpoch: 0, job: 0, timer: null, beforeWithdrawal: null,
+      revision: 0, status: 'idle', failedEpoch: 0, job: 0, endWait: null, beforeWithdrawal: null,
       notStored: false, mayBeStored: false, isStoring: false, isWithdrawing: false, withdrawFailure: null, isStopped: false,
     };
     entries.set(key, entry);
@@ -106,8 +107,7 @@ export const hasOpenWithdrawal = (recordingId: string): boolean => blocked.has(r
 
 function cancel(entry: Entry): void {
   entry.job += 1;
-  if (entry.timer !== null) clearTimeout(entry.timer);
-  entry.timer = null;
+  entry.endWait?.();
   entry.isStoring = false;
 }
 
@@ -124,12 +124,16 @@ const isTurnedDown = (err: unknown): boolean => isApiError(err) && err.status >=
 
 const isRefusal = (err: unknown): boolean => isApiError(err) && (err.status === 404 || err.status === 409);
 
+/** Also ends when the delivery is dropped, so the caller has to look at the job after it. */
 const wait = (entry: Entry, ms: number): Promise<void> =>
   new Promise((resolve) => {
-    entry.timer = setTimeout(() => {
-      entry.timer = null;
+    const end = () => {
+      clearTimeout(timer);
+      entry.endWait = null;
       resolve();
-    }, ms);
+    };
+    const timer = setTimeout(end, ms);
+    entry.endWait = end;
   });
 
 async function put(target: ConsentTarget, entry: Entry, decision: RecordingConsentDecision, revision: number) {
@@ -204,7 +208,7 @@ export function syncConsent(meetingId: string, target: ConsentTarget | null, rec
   current.set(meetingId, { key, epoch: reconnectEpoch });
   if (before !== null && before !== key) {
     const previous = entries.get(before);
-    if (previous?.status === 'sending' && previous.timer !== null) release(previous);
+    if (previous?.status === 'sending' && previous.endWait !== null) release(previous);
   }
   if (!target || !mayStay(target.recordingId)) return;
   const entry = entryOf(target.recordingId, target.connectionId);
@@ -252,7 +256,8 @@ async function deliverWithdraw(
   target: ConsentTarget,
   entry: Entry,
   turnOffTracks: () => Promise<void>
-): Promise<'done' | WithdrawFailure> {
+): Promise<'done' | WithdrawFailure | null> {
+  const job = entry.job;
   let revision = entry.revision + 1;
   let failures = 0;
   let resends = 0;
@@ -272,6 +277,7 @@ async function deliverWithdraw(
       failures += 1;
       if (failures > RETRY_WAITS_MS.length) return 'failed';
       await wait(entry, RETRY_WAITS_MS[failures - 1]!);
+      if (entry.job !== job) return null;
     }
   }
 }
@@ -299,7 +305,7 @@ export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () =
 
   const outcome = await deliverWithdraw(target, entry, turnOffTracks);
   // A reset drops the entry: the answer then belongs to nobody.
-  if (entries.get(keyOf(recordingId, connectionId)) !== entry) return null;
+  if (outcome === null || entries.get(keyOf(recordingId, connectionId)) !== entry) return null;
   if (outcome === 'failed') await turnOffTracks();
   entry.isWithdrawing = false;
   if (outcome === 'done') {
