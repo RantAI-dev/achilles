@@ -11,6 +11,8 @@ left_out = [
   "docs/slide.txt", "examples", "logo", "ssl-gen.sh", "ssl-req.conf", "tests",
 ]
 added = []
-tests = false
-reason = "its default features and test tools build C, which our patches change"
+# The unit and doc tests run. The bodies of 8 doc examples are only compiled with the feature
+# openssl, which builds C, so here they pass empty. Upstream's integration tests are left out: they
+# need recorded traffic and more crates.
+tests = true
 security = "https://github.com/algesten/str0m/security/advisories"
