@@ -276,6 +276,7 @@ describe('the menu of a filtered column', () => {
     await openMenu(view, 1);
     await press(view, 'Sort Z to A');
     expect(menu() === null).toBe(true);
+    // Eka and Budi, both filtered out, move with the rest.
     expect(column(view, 1, 1, 6)).toEqual(['Name', 'Eka', 'Dewi', 'Citra', 'Budi', 'Ana']);
     expect(rowsShown(view)).toEqual([1, 3, 4, 6, 7, 8]);
     await focused(view);
