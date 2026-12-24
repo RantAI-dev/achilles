@@ -298,8 +298,15 @@ impl World {
 
     /// A ready upload of `who` with its reservation, as a finished upload leaves it.
     pub async fn upload(&self, who: &Person, filename: &str, bytes: &[u8]) -> Uuid {
+        let blob = Uuid::now_v7();
+        self.upload_under(blob, who, filename, bytes).await;
+        blob
+    }
+
+    /// [`Self::upload`] with an id of the test's choosing.
+    pub async fn upload_under(&self, blob: Uuid, who: &Person, filename: &str, bytes: &[u8]) {
         let size = i64::try_from(bytes.len()).unwrap();
-        let blob = self.blob_row(who, filename, size).await;
+        self.row_under(blob, who, filename, size).await;
         self.store
             .objects
             .lock()
@@ -311,12 +318,16 @@ impl World {
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        blob
     }
 
     /// The row alone, without an object or a reservation.
     pub async fn blob_row(&self, who: &Person, filename: &str, size: i64) -> Uuid {
         let blob = Uuid::now_v7();
+        self.row_under(blob, who, filename, size).await;
+        blob
+    }
+
+    async fn row_under(&self, blob: Uuid, who: &Person, filename: &str, size: i64) {
         sqlx::query(
             "INSERT INTO blobs (id, org_id, sha256, size, content_type, filename, uploaded_by, \
              status, storage_key, uploaded_at, expires_at) \
@@ -333,7 +344,6 @@ impl World {
         .execute(&self.pool)
         .await
         .unwrap();
-        blob
     }
 
     /// Lets the wait of a job that was queued again pass.
