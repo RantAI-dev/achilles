@@ -140,6 +140,27 @@ describe('taking consent back', () => {
     h.stop();
   });
 
+  it('offers to stay beside the withdrawal that failed, also with the keyboard', async () => {
+    const h = await connected(true, (call) =>
+      call.decision === 'withdraw' ? refuse(409, 'conflict')() : answer(call)
+    );
+    await click(WITHDRAW);
+    await waitFor(() => expect(shown(TURNED_OFF)).toBe(true));
+    const stay = screen.getByRole('button', { name: 'Stay in the recording' });
+    expect(stay.parentElement!.contains(screen.getByRole('button', { name: WITHDRAW }))).toBe(true);
+    const user = userEvent.setup();
+    screen.getByRole('button', { name: WITHDRAW }).focus();
+    await user.tab({ shift: true });
+    expect(document.activeElement === stay).toBe(true);
+    await user.tab();
+    await user.tab({ shift: true });
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(devices()).toEqual(['true', 'true', 'false']));
+    expect(sent(h)).toEqual(['PA_1:stay:1', 'PA_1:withdraw:2', 'PA_1:stay:3']);
+    expect(shown(FAILED)).toBe(false);
+    h.stop();
+  });
+
   it('turns the devices off when the withdrawal is refused for another reason', async () => {
     const h = await connected(true, (call) =>
       call.decision === 'withdraw' ? refuse(409, 'conflict')() : answer(call)
