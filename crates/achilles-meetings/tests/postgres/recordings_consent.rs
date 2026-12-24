@@ -19,7 +19,7 @@ use crate::recordings_composing_support::{
 };
 use crate::recordings_consent_support::{
     admitted, answer, assert_err_code, connection_event, counters, host, prompt, recording_service,
-    reported_connection, stay, stored_answers, withdraw,
+    reported_connection, stay, stay_on_every_allowed_connection, stored_answers, withdraw,
 };
 use crate::recordings_support::{
     RecordingFixture, add_roster_with_all_states, create_recording_in_status, setup_live_meeting,
@@ -243,32 +243,67 @@ async fn a_connection_has_twenty_answers_and_a_person_fifty_connections() {
 }
 
 #[tokio::test]
-async fn a_withdrawal_on_a_connection_above_the_limit_is_refused() {
+async fn a_withdrawal_on_a_connection_above_the_limit_is_answered() {
     let db = TestDb::new().await;
     let fix = setup_live_meeting(&db.pool, false).await;
     let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
     let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
-    for n in 1..=50 {
-        answer(&db.pool, &fix, &ana, rec, stay(&format!("PA_{n}"), 1))
+    stay_on_every_allowed_connection(&db.pool, &fix, &ana, rec).await;
+
+    let out = answer(&db.pool, &fix, &ana, rec, withdraw("PA_51", 7))
+        .await
+        .unwrap();
+    assert_eq!(
+        (out.connection_id.as_str(), out.decision, out.revision),
+        ("PA_51", ConsentDecision::Withdraw, 7)
+    );
+
+    // On a connection that stayed, a withdrawal ends the Stay.
+    answer(&db.pool, &fix, &ana, rec, withdraw("PA_50", 2))
+        .await
+        .unwrap();
+    assert_eq!(
+        stored_answers(&db.pool, rec).await.last(),
+        Some(&prompt(&ana, "PA_50", 2, "withdraw"))
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_withdrawal_on_a_connection_above_the_limit_stores_nothing() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
+    stay_on_every_allowed_connection(&db.pool, &fix, &ana, rec).await;
+    let rows = stored_answers(&db.pool, rec).await;
+    let seqs = counters(&db.pool, rec).await;
+    assert_eq!(rows.len(), 50);
+
+    for revision in 1..=2 {
+        answer(&db.pool, &fix, &ana, rec, withdraw("PA_51", revision))
             .await
             .unwrap();
     }
-    let seqs = counters(&db.pool, rec).await;
+    assert_eq!(stored_answers(&db.pool, rec).await, rows);
+    assert_eq!(counters(&db.pool, rec).await, seqs);
+    db.finish().await;
+}
 
-    // No Stay on that connection is there to end.
+#[tokio::test]
+async fn a_stay_on_a_connection_above_the_limit_is_refused() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
+    stay_on_every_allowed_connection(&db.pool, &fix, &ana, rec).await;
+
     assert_err_code(
-        answer(&db.pool, &fix, &ana, rec, withdraw("PA_51", 1)).await,
+        answer(&db.pool, &fix, &ana, rec, stay("PA_51", 1)).await,
         ErrorCode::Conflict,
         409,
     );
     assert_eq!(stored_answers(&db.pool, rec).await.len(), 50);
-    assert_eq!(counters(&db.pool, rec).await, seqs);
-
-    // A connection that stayed still gets out.
-    let out = answer(&db.pool, &fix, &ana, rec, withdraw("PA_50", 2))
-        .await
-        .unwrap();
-    assert_eq!(out.decision, ConsentDecision::Withdraw);
     db.finish().await;
 }
 

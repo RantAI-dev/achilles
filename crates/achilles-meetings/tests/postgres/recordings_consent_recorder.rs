@@ -21,7 +21,7 @@ use crate::recordings_composing_support::{
 };
 use crate::recordings_consent_support::{
     Person, admitted, answer, assert_err_code, counters, host, interval, intervals_of, prompt,
-    recording_service, stay, stored_answers, view_of, withdraw,
+    recording_service, stay, stay_on_every_allowed_connection, stored_answers, view_of, withdraw,
 };
 use crate::recordings_control_support::{control, meta, waiting_recording};
 use crate::recordings_support::setup_live_meeting;
@@ -504,6 +504,41 @@ async fn an_object_filtered_before_a_withdrawal_needs_the_new_view() {
         rows_of(&db.pool, "meeting_recording_log_objects", rec).await,
         2
     );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_withdrawal_above_the_limit_leaves_the_recorders_view_as_it_was() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let ctl = control(&db.pool);
+    let rec = waiting_recording(&db.pool, &fix).await;
+    ctl.claim_capture("worker-a").await.unwrap().unwrap();
+    stay_on_every_allowed_connection(&db.pool, &fix, &ana, rec).await;
+
+    let rows = stored_answers(&db.pool, rec).await;
+    let before = ctl.consents(rec, 1).await.unwrap();
+    assert_eq!(before.intervals.len(), 50);
+
+    answer(&db.pool, &fix, &ana, rec, withdraw("PA_51", 1))
+        .await
+        .unwrap();
+    let after = ctl.consents(rec, 1).await.unwrap();
+    assert!(after.intervals.iter().all(|i| i.connection_id != "PA_51"));
+
+    // The Stays on the other connections hold as before.
+    assert_eq!(after.intervals, before.intervals);
+    assert_eq!(after.consent_seq, before.consent_seq);
+    assert_eq!(stored_answers(&db.pool, rec).await, rows);
+    for n in 1..=50 {
+        let repeated = stay(&format!("PA_{n}"), 1);
+        let newest = answer(&db.pool, &fix, &ana, rec, repeated).await.unwrap();
+        assert_eq!(
+            (newest.decision, newest.revision),
+            (ConsentDecision::Stay, 1)
+        );
+    }
     db.finish().await;
 }
 

@@ -105,6 +105,20 @@ pub async fn answer(
         .await
 }
 
+/// Stores a Stay of `person` on `PA_1` to `PA_50`, as many connections as one person may use.
+pub async fn stay_on_every_allowed_connection(
+    pool: &PgPool,
+    fix: &RecordingFixture,
+    person: &Person,
+    recording_id: Uuid,
+) {
+    for n in 1..=50 {
+        answer(pool, fix, person, recording_id, stay(&format!("PA_{n}"), 1))
+            .await
+            .unwrap();
+    }
+}
+
 pub fn assert_err_code<T: std::fmt::Debug>(
     result: Result<T, MeetingError>,
     expected: ErrorCode,
