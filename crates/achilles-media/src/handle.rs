@@ -1,0 +1,308 @@
+//! The handle that code on any tokio runtime uses to talk to the engine thread.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use crabkit_proto as pb;
+use crabkit_rtc::JoinParams;
+use tokio::sync::{Notify, mpsc, oneshot};
+
+use crate::command::{Command, HostError, HostStats, Reply};
+use crate::session::{Session, SessionId};
+
+/// Asks the engine thread to stop, past any commands that wait.
+#[derive(Default)]
+pub(crate) struct Stop {
+    asked: AtomicBool,
+    notify: Notify,
+}
+
+impl Stop {
+    fn ask(&self) {
+        self.asked.store(true, Ordering::Release);
+        self.notify.notify_one();
+    }
+
+    pub(crate) fn asked(&self) -> bool {
+        self.asked.load(Ordering::Acquire)
+    }
+
+    /// Ends when a stop has been asked for.
+    pub(crate) async fn wait(&self) {
+        while !self.asked() {
+            self.notify.notified().await;
+        }
+    }
+}
+
+/// Talks to the engine thread. Clone it freely: when the last clone is dropped, the engine
+/// shuts down as [`EngineHandle::shutdown`] does.
+#[derive(Clone)]
+pub struct EngineHandle {
+    commands: mpsc::Sender<Command>,
+    stop: Arc<Stop>,
+    wait: Duration,
+}
+
+// The shell shares one handle between all its request handlers.
+const _: fn() = || {
+    fn shared<T: Clone + Send + Sync + 'static>() {}
+    shared::<EngineHandle>();
+};
+
+impl EngineHandle {
+    pub(crate) fn new(commands: mpsc::Sender<Command>, stop: Arc<Stop>, wait: Duration) -> Self {
+        Self {
+            commands,
+            stop,
+            wait,
+        }
+    }
+
+    /// Sends a command and waits for its answer, for at most the configured time in total. Past
+    /// it the caller gets `Busy`, whether the command waited for a place or for the engine, and
+    /// the engine passes the command over when it reaches it. Dropping the returned future is
+    /// safe at any point and has the same effect: the engine does not wait for the caller.
+    async fn call<T>(&self, command: impl FnOnce(Reply<T>) -> Command) -> Result<T, HostError> {
+        let (reply, answer) = oneshot::channel();
+        let asked = async {
+            if self.commands.send(command(reply)).await.is_err() {
+                return Err(HostError::Stopped);
+            }
+            answer.await.unwrap_or(Err(HostError::Stopped))
+        };
+        tokio::time::timeout(self.wait, asked)
+            .await
+            .unwrap_or(Err(HostError::Busy))
+    }
+
+    /// Joins a participant, or resumes one when `params.reconnect` is set. If the caller goes
+    /// away before it has the session, the engine treats that as a closed connection.
+    pub async fn join(&self, params: JoinParams) -> Result<Session, HostError> {
+        let params = Box::new(params);
+        self.call(|reply| Command::Join { params, reply }).await
+    }
+
+    /// One message from the participant's signalling connection.
+    pub async fn signal(
+        &self,
+        session: SessionId,
+        request: pb::SignalRequest,
+    ) -> Result<(), HostError> {
+        let request = Box::new(request);
+        self.call(|reply| Command::Signal {
+            session,
+            request,
+            reply,
+        })
+        .await
+    }
+
+    /// The participant's signalling connection closed. Dropping the session's receiver does the
+    /// same. The engine keeps the participant for a resume when its media is up.
+    pub async fn signal_closed(&self, session: SessionId) -> Result<(), HostError> {
+        self.call(|reply| Command::SignalClosed { session, reply })
+            .await
+    }
+
+    /// The rooms with these names, or all rooms for an empty list.
+    pub async fn list_rooms(&self, names: Vec<String>) -> Result<Vec<pb::Room>, HostError> {
+        self.call(|reply| Command::ListRooms { names, reply }).await
+    }
+
+    /// Creates the room, or changes the settings of an existing one.
+    pub async fn create_room(&self, request: pb::CreateRoomRequest) -> Result<pb::Room, HostError> {
+        let request = Box::new(request);
+        self.call(|reply| Command::CreateRoom { request, reply })
+            .await
+    }
+
+    pub async fn delete_room(&self, room: String) -> Result<(), HostError> {
+        self.call(|reply| Command::DeleteRoom { room, reply }).await
+    }
+
+    pub async fn list_participants(
+        &self,
+        room: String,
+    ) -> Result<Vec<pb::ParticipantInfo>, HostError> {
+        self.call(|reply| Command::ListParticipants { room, reply })
+            .await
+    }
+
+    pub async fn get_participant(
+        &self,
+        room: String,
+        identity: String,
+    ) -> Result<pb::ParticipantInfo, HostError> {
+        self.call(|reply| Command::GetParticipant {
+            room,
+            identity,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn remove_participant(
+        &self,
+        room: String,
+        identity: String,
+    ) -> Result<(), HostError> {
+        self.call(|reply| Command::RemoveParticipant {
+            room,
+            identity,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn update_participant(
+        &self,
+        request: pb::UpdateParticipantRequest,
+    ) -> Result<pb::ParticipantInfo, HostError> {
+        let request = Box::new(request);
+        self.call(|reply| Command::UpdateParticipant { request, reply })
+            .await
+    }
+
+    pub async fn mute_published_track(
+        &self,
+        room: String,
+        identity: String,
+        track_sid: String,
+        muted: bool,
+    ) -> Result<pb::TrackInfo, HostError> {
+        self.call(|reply| Command::MutePublishedTrack {
+            room,
+            identity,
+            track_sid,
+            muted,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn send_data(&self, request: pb::SendDataRequest) -> Result<(), HostError> {
+        let request = Box::new(request);
+        self.call(|reply| Command::SendData { request, reply })
+            .await
+    }
+
+    /// What the engine thread holds right now.
+    pub async fn stats(&self) -> Result<HostStats, HostError> {
+        self.call(|reply| Command::Stats { reply }).await
+    }
+
+    /// Closes every room with the reason "server shutdown", hands over the last messages and
+    /// events for at most the configured time, and ends the engine thread. Returns when the
+    /// thread no longer takes commands. Commands that still waited are answered `Stopped`.
+    pub async fn shutdown(&self) {
+        self.stop.ask();
+        self.commands.closed().await;
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn fault(&self, fault: crate::fault::Fault) -> Result<(), HostError> {
+        self.call(|reply| Command::Fault { fault, reply }).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        reason = "tests"
+    )]
+
+    use super::*;
+
+    fn handle(waiting: usize) -> (EngineHandle, mpsc::Receiver<Command>) {
+        let (tx, rx) = mpsc::channel(waiting);
+        (
+            EngineHandle::new(tx, Arc::default(), Duration::from_secs(2)),
+            rx,
+        )
+    }
+
+    /// Nobody takes commands here, as when the engine is busy with something else.
+    #[tokio::test(start_paused = true)]
+    async fn a_full_queue_answers_busy_after_the_fixed_wait() {
+        let (handle, _commands) = handle(2);
+        let waiting: Vec<_> = (0..2)
+            .map(|_| {
+                let handle = handle.clone();
+                tokio::spawn(async move { handle.stats().await.map(|_| ()) })
+            })
+            .collect();
+        tokio::task::yield_now().await;
+
+        let started = tokio::time::Instant::now();
+        let third = handle.list_rooms(Vec::new()).await;
+        assert!(matches!(third, Err(HostError::Busy)), "{third:?}");
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_secs(2), "{waited:?}");
+        assert!(waited < Duration::from_millis(2100), "{waited:?}");
+        for task in waiting {
+            assert!(
+                matches!(task.await.unwrap(), Err(HostError::Busy)),
+                "a place is no answer"
+            );
+        }
+    }
+
+    /// The engine sees that the caller gave up, and can pass the command over.
+    #[tokio::test(start_paused = true)]
+    async fn a_command_without_an_answer_in_time_is_marked_as_given_up() {
+        let (handle, mut commands) = handle(2);
+        let answer = handle.delete_room("weekly-sync".into()).await;
+        assert!(matches!(answer, Err(HostError::Busy)), "{answer:?}");
+        let command = commands.recv().await.expect("the command had its place");
+        assert!(command.given_up());
+
+        let call = tokio::spawn(async move { handle.delete_room("weekly-sync".into()).await });
+        let command = commands.recv().await.expect("the second command");
+        assert!(!command.given_up(), "its caller still waits");
+        drop(call);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_place_that_frees_in_time_is_taken() {
+        let (handle, mut commands) = handle(1);
+        let first = tokio::spawn({
+            let handle = handle.clone();
+            async move { handle.stats().await.map(|_| ()) }
+        });
+        tokio::task::yield_now().await;
+        let second = tokio::spawn({
+            let handle = handle.clone();
+            async move { handle.delete_room("weekly-sync".into()).await }
+        });
+        tokio::time::sleep(Duration::from_millis(1900)).await;
+        let Some(Command::Stats { reply }) = commands.recv().await else {
+            panic!("the first command")
+        };
+        reply.send(Ok(HostStats::default())).unwrap();
+        let Some(Command::DeleteRoom { room, reply }) = commands.recv().await else {
+            panic!("the second")
+        };
+        assert_eq!(room, "weekly-sync");
+        reply.send(Ok(())).unwrap();
+        assert!(first.await.unwrap().is_ok());
+        assert!(second.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_stopped_engine_answers_stopped() {
+        let (handle, commands) = handle(1);
+        drop(commands);
+        assert!(matches!(handle.stats().await, Err(HostError::Stopped)));
+
+        // A command that was taken and then thrown away at shutdown.
+        let (handle, mut commands) = self::handle(1);
+        let call = tokio::spawn(async move { handle.stats().await.map(|_| ()) });
+        drop(commands.recv().await);
+        assert!(matches!(call.await.unwrap(), Err(HostError::Stopped)));
+    }
+}
