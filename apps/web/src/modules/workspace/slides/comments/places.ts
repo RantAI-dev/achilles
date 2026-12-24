@@ -101,3 +101,48 @@ export function placeOfComposer(page: Page, anchor: SlideAnchor, scale: number):
   const widest = px(page.size[0]) * scale - FORM_WIDTH;
   return { left: Math.max(0, Math.min(px(x) * scale, widest)), top: px(y + h) * scale + 8 };
 }
+
+/** One mark: the open threads of a slide, or of one object on it. */
+export interface Spot {
+  pageId: string;
+  elementId: string | null;
+  /** The first of them in the panel. */
+  threadId: string;
+  count: number;
+  where: string;
+}
+
+/** Threads whose place is gone have no mark. */
+export function spotsOf<Thread extends Anchored & { id: string }>(
+  threads: readonly Thread[],
+  slides: readonly { id: string }[],
+  pageOf: (id: string) => Page | null,
+): Spot[] {
+  const spots = new Map<string, Spot>();
+  for (const { thread, where, gone } of inDeckOrder(threads, slides, pageOf)) {
+    if (gone !== null) continue;
+    const { pageId } = thread.anchor;
+    const elementId = thread.anchor.elementId ?? null;
+    const key = `${pageId}/${elementId ?? ''}`;
+    const spot = spots.get(key) ?? { pageId, elementId, threadId: thread.id, count: 0, where };
+    spots.set(key, { ...spot, count: spot.count + 1 });
+  }
+  return [...spots.values()];
+}
+
+export const commentCount = (count: number) => `${count} ${count === 1 ? 'comment' : 'comments'}`;
+
+export interface SlideCount {
+  count: number;
+  threadId: string;
+}
+
+/** What the film strip shows: of each slide, how many and the first of them. */
+export function countsOf(spots: readonly Spot[]): ReadonlyMap<string, SlideCount> {
+  const counts = new Map<string, SlideCount>();
+  for (const { pageId, count, threadId } of spots) {
+    const held = counts.get(pageId);
+    counts.set(pageId, held ? { ...held, count: held.count + count } : { count, threadId });
+  }
+  return counts;
+}

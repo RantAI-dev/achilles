@@ -9,7 +9,8 @@ import type { DocSession } from '../../../../lib/docSync/types';
 import { useMediaQuery } from '../../../../lib/useMediaQuery';
 import { CommentsSide } from '../comments/CommentsSide';
 import { Composer } from '../comments/Composer';
-import { anchorFor, placeOfComposer, whereName } from '../comments/places';
+import { Marks } from '../comments/Marks';
+import { anchorFor, countsOf, placeOfComposer, spotsOf, whereName } from '../comments/places';
 import { useGoToPlace } from '../comments/useGoToPlace';
 import { useDeckComments } from '../comments/useDeckComments';
 import type { Placements } from '../edit/transform';
@@ -258,6 +259,11 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
   const boxText = text && !('notes' in text.place) ? textProps(text) : null;
   const notesText = text && 'notes' in text.place ? textProps(text) : null;
   const at = order.indexOf(strip.open ?? '');
+  const spots = comments.allowed ? spotsOf(comments.open.threads, slides, model.page) : [];
+  const openThread = (threadId: string) => {
+    comments.store.getState().select(threadId, 'text');
+    setPanelOpen(true);
+  };
   const strips = (
     <FilmStrip
       model={model}
@@ -268,6 +274,8 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
       width={phone ? 96 : narrow ? 72 : 160}
       imageUrl={imageUrl}
       marks={marks}
+      comments={countsOf(spots)}
+      onComments={openThread}
       commands={commands}
       onPress={pressSlide}
     />
@@ -310,21 +318,22 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
             onPage={(id) => pressSlide(id)}
             // A phone only looks: a comment made there goes on the slide.
             choosing={comments.allowed && !phone}
-            floating={
-              comments.allowed && composing
-                ? (scale) => (
-                    <Composer
-                      assetId={session.assetId}
-                      store={comments.store}
-                      anchor={composing}
-                      where={whereName(model.page(composing.pageId) ?? page, composing.elementId)}
-                      phone={phone}
-                      style={placeOfComposer(page, composing, scale)}
-                      back={toStage}
-                    />
-                  )
-                : undefined
-            }
+            floating={(scale) => (
+              <>
+                <Marks page={page} scale={scale} spots={spots} onOpen={openThread} />
+                {comments.allowed && composing && (
+                  <Composer
+                    assetId={session.assetId}
+                    store={comments.store}
+                    anchor={composing}
+                    where={whereName(model.page(composing.pageId) ?? page, composing.elementId)}
+                    phone={phone}
+                    style={placeOfComposer(page, composing, scale)}
+                    back={toStage}
+                  />
+                )}
+              </>
+            )}
             overlay={{
               selection,
               onSelect: select,

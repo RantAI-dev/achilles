@@ -6,6 +6,7 @@ import { MenuContent, MenuItem, MenuSeparator } from '../../../../components/ui/
 import { toneClass, type CalendarTone } from '../../../../lib/calendarTone';
 import { cn } from '../../../../lib/cn';
 import { useNearViewport } from '../../../../lib/useNearViewport';
+import { commentCount, type SlideCount } from '../comments/places';
 import type { DeckModel, SlideEntry } from '../model/deckModel';
 import type { ImageUrl } from '../stage/pictures';
 import { Thumbnail } from '../stage/Thumbnail';
@@ -30,6 +31,9 @@ interface Props {
   width: number;
   imageUrl: ImageUrl;
   marks: ReadonlyMap<string, readonly Mark[]>;
+  /** The open threads of each slide. */
+  comments: ReadonlyMap<string, SlideCount>;
+  onComments: (threadId: string) => void;
   commands: Commands;
   onPress: (id: string, mods: { shift?: boolean; toggle?: boolean }) => void;
 }
@@ -54,9 +58,10 @@ interface ItemProps {
   width: number;
   imageUrl: ImageUrl;
   marks: readonly Mark[] | undefined;
+  comments: number | undefined;
 }
 
-const Item = memo(function Item({ model, slide, number, chosen, open, draggable, drop, width, imageUrl, marks }: ItemProps) {
+const Item = memo(function Item({ model, slide, number, chosen, open, draggable, drop, width, imageUrl, marks, comments }: ItemProps) {
   const { ref, near } = useNearViewport<HTMLLIElement>('240px');
   // Only what is near is read: the deck makes a page when it is first asked for.
   const page = useSyncExternalStore(model.subscribe, () => (near ? model.page(slide.id) : null));
@@ -70,7 +75,7 @@ const Item = memo(function Item({ model, slide, number, chosen, open, draggable,
       data-drop={drop ?? undefined}
       aria-selected={chosen}
       aria-current={open || undefined}
-      aria-label={[`Slide ${number}`, slide.name, slide.hidden && 'hidden', names && `open for ${names}`].filter(Boolean).join(', ')}
+      aria-label={[`Slide ${number}`, slide.name, slide.hidden && 'hidden', names && `open for ${names}`, comments && commentCount(comments)].filter(Boolean).join(', ')}
       tabIndex={open ? 0 : -1}
       draggable={draggable}
       className={cn(
@@ -90,6 +95,18 @@ const Item = memo(function Item({ model, slide, number, chosen, open, draggable,
       >
         {page && <Thumbnail page={page} width={width} imageUrl={imageUrl} />}
       </span>
+      {comments && (
+        // Not a stop of the Tab key: the list is one, and the panel has every thread.
+        <button
+          type="button"
+          tabIndex={-1}
+          data-comments=""
+          aria-label={`${commentCount(comments)} on slide ${number}`}
+          className="absolute top-1 right-1 flex h-4.5 min-w-4.5 cursor-pointer items-center justify-center rounded-full bg-primary px-1 text-xs font-semibold text-primary-foreground"
+        >
+          {comments}
+        </button>
+      )}
       {marks && (
         <span className="absolute right-1 bottom-1 flex gap-0.5">
           {marks.map((mark) => (
@@ -101,7 +118,7 @@ const Item = memo(function Item({ model, slide, number, chosen, open, draggable,
   );
 });
 
-export function FilmStrip({ model, slides, strip, editable, row, width, imageUrl, marks, commands, onPress }: Props) {
+export function FilmStrip({ model, slides, strip, editable, row, width, imageUrl, marks, comments, onComments, commands, onPress }: Props) {
   const list = useRef<HTMLUListElement>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
   const option = (id: string | null) => [...(list.current?.querySelectorAll<HTMLElement>('[data-slide]') ?? [])].find((item) => item.dataset.slide === id);
@@ -164,6 +181,8 @@ export function FilmStrip({ model, slides, strip, editable, row, width, imageUrl
               if (!id) return;
               onPress(id, { shift: event.shiftKey, toggle: event.ctrlKey || event.metaKey });
               option(id)?.focus();
+              const counted = (event.target as Element).closest('[data-comments]') && comments.get(id);
+              if (counted) onComments(counted.threadId);
             }}
             onContextMenu={(event) => {
               const id = idAt(event.target);
@@ -199,6 +218,7 @@ export function FilmStrip({ model, slides, strip, editable, row, width, imageUrl
             width={width}
             imageUrl={imageUrl}
             marks={marks.get(slide.id)}
+            comments={comments.get(slide.id)?.count}
           />
         ))}
       </ContextMenu.Trigger>
