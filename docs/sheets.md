@@ -386,5 +386,5 @@ spreadsheet program that opens the file reads it as a formula.
 | `404` | No view access, or the asset is missing, foreign, trashed or no Sheet |
 | `413` | The CSV is over 50 MiB, or the sheet takes too much time or memory to calculate |
 | `415` | The body is not JSON |
-| `429` | You have another export running. One runs at a time for each person, over all formats. Wait for `Retry-After` |
+| `429` | You have another export running, as one runs at a time for each person over all formats. Or you reached the limit of exports for each person in a time window. Wait for `Retry-After` |
 | `503` | The server is busy or has no object storage. Wait for `Retry-After` |
