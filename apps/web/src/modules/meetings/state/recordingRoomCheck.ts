@@ -20,13 +20,15 @@ export interface RoomCheck {
   awaitingAnswer: boolean;
   /** The connection is back and the question is out. */
   isAsking: boolean;
-  /** No device is published until the answer, because the room says it is recording. */
+  /** No device is published until the answer. */
   isHolding: boolean;
   /** The room said so before the cut too, so its flag alone is no news. */
   roomWasRecording: boolean;
   /** The person asked for a device while the connection was cut. */
   refusedDevice: boolean;
   isRetrying: boolean;
+  /** Set while a question has failed and the next one waits for its turn: sends that one now. */
+  askNow: (() => void) | null;
   /** Raised by each cut and by leaving: answers and restores for an older one are dropped. */
   question: number;
   retryTimer: ReturnType<typeof setTimeout> | null;
@@ -51,7 +53,7 @@ const SHARE_STOPPED_MS = 10_000;
 export function createRoomCheck(): RoomCheck {
   return {
     awaitingAnswer: false, isAsking: false, isHolding: false, roomWasRecording: false, refusedDevice: false,
-    isRetrying: false, question: 0, retryTimer: null, lastLocal: null, isChangingDevices: false,
+    isRetrying: false, askNow: null, question: 0, retryTimer: null, lastLocal: null, isChangingDevices: false,
     shareStoppedTimer: null, replacedRecordingId: null, renewal: null, failedAtMs: null, answers: null, version: 0, listeners: new Set(),
   };
 }
@@ -85,7 +87,7 @@ export function resetRoomCheck(check: RoomCheck): void {
   clearShareStopped(check);
   Object.assign(check, {
     awaitingAnswer: false, isAsking: false, isHolding: false, roomWasRecording: false, refusedDevice: false,
-    isRetrying: false, retryTimer: null, lastLocal: null, isChangingDevices: false, replacedRecordingId: null,
+    isRetrying: false, askNow: null, retryTimer: null, lastLocal: null, isChangingDevices: false, replacedRecordingId: null,
     renewal: null, failedAtMs: null,
   } satisfies Partial<RoomCheck>);
   notifyRoomCheck(check);
@@ -97,8 +99,9 @@ export function startRoomCheck(check: RoomCheck, roomWasRecording: boolean): voi
   check.roomWasRecording = roomWasRecording;
 }
 
-export function holdsDevices(check: RoomCheck, roomIsRecording: boolean): boolean {
-  return check.awaitingAnswer && (check.isHolding || roomIsRecording);
+/** The connection is back, and the devices stay off until the answer. */
+export function waitsForAnswer(check: RoomCheck): boolean {
+  return check.isHolding && check.isAsking;
 }
 
 export function roomCheckLine(check: RoomCheck, answeredAtMs: number | null): RoomCheckLine | null {

@@ -229,10 +229,10 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         [room.localParticipant, ...room.remoteParticipants.values()].forEach(feedLastQuality);
         if (handRaisedByIdentity.has(options.identity)) sendRaisedHand(room.localParticipant);
         isRecording = Boolean(room.isRecording);
-        const consentedOnReconnect = options.isRecordingConsented
+        const mayPublish = options.isRecordingConsented
           ? options.isRecordingConsented(isRecording, true)
-          : !options.suppressAutoPublishIfRecording;
-        if (isRecording && !consentedOnReconnect) {
+          : !(isRecording && options.suppressAutoPublishIfRecording);
+        if (!mayPublish) {
           void (async () => {
             await disableLocalMediaTracks();
             reconnectEpoch += 1;

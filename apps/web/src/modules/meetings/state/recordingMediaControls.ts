@@ -1,6 +1,6 @@
 import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import { resolveReconnectMediaBase, type SessionConsentState } from './recordingConsentFlow';
-import { clearShareStopped, holdsDevices, notifyRoomCheck } from './recordingRoomCheck';
+import { clearShareStopped, notifyRoomCheck } from './recordingRoomCheck';
 
 /** The media session the page's buttons use: it remembers what the person wants on, for after a cut or a notice. */
 export function wrapSessionMediaControls(
@@ -28,10 +28,11 @@ export function wrapSessionMediaControls(
     const click = ++latest[track];
     if (!on) recordIntent(track, false);
     const check = consent.roomCheck;
-    if (on && isSessionActive() && holdsDevices(check, Boolean(rawSession.getSnapshot().isRecording))) {
+    if (on && isSessionActive() && check.isHolding) {
       // It comes on with the answer. A share needs a new click, because the browser asks for one.
       if (track !== 'screenShare') recordIntent(track, true);
       check.refusedDevice = true;
+      check.askNow?.();
       notifyRoomCheck(check);
       return;
     }

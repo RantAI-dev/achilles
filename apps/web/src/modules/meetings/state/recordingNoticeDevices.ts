@@ -1,5 +1,5 @@
-// What the recording notice does with the devices: the page keeps them off exactly where the recorder does not
-// itself leave out a person who has not chosen Stay.
+// What the recording notice does with the devices: they stay as they are when the recorder leaves a person out until
+// Stay, and the page turns them off until Stay otherwise.
 import type { MediaSession } from '../../../api/media/mediaSession';
 import { disableLocalSessionTracks } from './consentSessionTracks';
 import type { RecordingConsentPrompt, SessionConsentState } from './recordingConsentFlow';
