@@ -20,6 +20,7 @@ import {
   type MeetingRecordingChangedFrame,
   type MeetingRecordingDeletedFrame,
 } from './recordingFrame';
+import { noteReconnectHold } from './recordingReconnectHold';
 import {
   frameToMonotonicEntry,
   isRecordingUpdateAtLeastAsNew,
@@ -92,6 +93,7 @@ export function MeetingRosterSync(): null {
           if (!patchingRecordingDetail) markDetailSetData(epoch, meetingId);
         } else {
           const fetched = event.query.state.data as WithActiveRecording<MeetingDetail> | undefined;
+          noteReconnectHold(epoch, meetingId, fetched);
           markDetailFetchSucceeded(epoch, meetingId, undefined, Boolean(getActiveRecording(fetched)));
         }
       }

@@ -198,18 +198,20 @@ describe('after a reconnect in a room that is recording', () => {
 });
 
 describe('after a reconnect in a room that is not recording', () => {
-  it('leaves the devices and the page as they were', async () => {
+  it('holds the devices until the answer, and then brings back what was on', async () => {
     const page = await openPage(null, false);
     await page.join();
     await page.turn('share', true);
     const answer = page.holdAnswers();
     await page.cut();
     await page.back({ recording: false, newConnection: true });
-    expect([page.liveAtReport(), page.live(), page.notice(), page.line()]).toEqual(['mic camera share', 'mic camera share', 'none', '']);
+    expect([page.liveAtReport(), page.live(), page.notice()]).toEqual(['nothing', 'nothing', 'none']);
+    expect(page.line()).toMatch(/Checking whether this meeting is being recorded/);
     await page.turn('camera', false);
     await page.turn('camera', true);
     await answer();
-    expect([page.live(), page.notice(), page.line()]).toEqual(['mic camera share', 'none', '']);
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+    expect(page.line()).toMatch(/screen share was stopped/);
     page.stop();
   });
 
@@ -221,7 +223,7 @@ describe('after a reconnect in a room that is not recording', () => {
     const answer = page.holdAnswers();
     await page.cut();
     await page.back({ recording: false });
-    expect(page.live()).toBe('mic camera');
+    expect(page.live()).toBe('nothing');
     await page.flag(true);
     expect([page.live(), page.notice()]).toEqual(['nothing', 'none']);
     await answer();

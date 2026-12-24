@@ -2,7 +2,7 @@
 import type { MediaSession } from '../../../api/media/mediaSession';
 import { resolveReconnectMediaBase, type RecordingConsentPrompt, type SessionConsentState } from './recordingConsentFlow';
 import { turnDevicesOff } from './recordingNoticeDevices';
-import { bringDevicesBack } from './recordingRoomAnswer';
+import { bringDevicesBack, keepWanted } from './recordingRoomAnswer';
 
 /**
  * Moves the page to `next`. The devices go off as a notice opens that keeps them off. They come back when it closes
@@ -25,20 +25,17 @@ export function followLiveNotice(params: {
     }
     return;
   }
+  if (next.leftOutUntilStay) {
+    setPrompt(next);
+    if (!before || before.leftOutUntilStay) return;
+    keepWanted(consent, session);
+    if (!consent.roomCheck.isHolding) void bringDevicesBack(session, consent, isSessionActive);
+    return;
+  }
   const { participants, mutedByHost } = session.getSnapshot();
   const base = resolveReconnectMediaBase(
     consent.preReconnectMedia, consent.pendingConnectRestore, participants.find((p) => p.isLocal)
   );
-  if (next.leftOutUntilStay) {
-    setPrompt(next);
-    if (!before || before.leftOutUntilStay) return;
-    // Stay no longer gives the devices back, so what it would have turned on comes on now.
-    consent.preReconnectMedia = base;
-    consent.pendingConnectRestore = null;
-    consent.pendingReconnectRestore = null;
-    if (!consent.roomCheck.isHolding) void bringDevicesBack(session, consent, isSessionActive);
-    return;
-  }
   consent.preReconnectMedia = base;
   turnDevicesOff(session, consent);
   setPrompt({
