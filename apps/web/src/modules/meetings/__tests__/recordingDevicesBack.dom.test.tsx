@@ -1,12 +1,13 @@
 // Devices that the page turns on again by itself: only what the person still wants, and always with a line that says so.
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { RecordingConsentControls } from '../RecordingConsentControls';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
 import type { RecordingConsentControlsState } from '../state/useRecordingConsentSend';
+import { createHarness, makeMeeting } from './recordingConsentHarness';
 import {
-  clock, enforced, fakeLivekitClient, openPage, realLivekitClient, REC_1, type Page, type ServerSays,
+  clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, settle, type Page, type ServerSays,
 } from './recordingRoomHarness';
 
 mock.module('livekit-client', fakeLivekitClient);
@@ -75,6 +76,45 @@ describe('devices that come back by themselves', () => {
       });
     }
   }
+
+  it('leave the camera off that the person switches off while the microphone is on its way', async () => {
+    for (const [, open] of places) {
+      const { page, bring } = await open();
+      let micIsOn = () => {};
+      FakeRoom.micOn = new Promise<void>((resolve) => { micIsOn = resolve; });
+      await bring();
+      expect(page.live()).toBe('nothing');
+      await page.turn('camera', false);
+      micIsOn();
+      await settle();
+      expect([page.live(), page.line()]).toEqual(['mic', MIC]);
+      page.stop();
+      cleanup();
+      reset();
+    }
+  });
+
+  it('leave a device off that went off by itself while the page waited for the answer', async () => {
+    let answer = () => {};
+    const waits = new Promise<void>((resolve) => { answer = resolve; });
+    const meeting = makeMeeting();
+    const h = createHarness({
+      meeting, connectionId: 'PA_1', onGetMeeting: async () => { await waits; return meeting; },
+    });
+    const opening = h.openSocket();
+    await settle();
+    await opening;
+    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+    await settle();
+    const session = h.getLastSession()!;
+    await act(async () => { session.emitPatch({ reconnectEpoch: 1 }); });
+    // The browser ends the microphone, not a button of the page.
+    await act(async () => { session.emitPatch({}, { micOn: false }); });
+    answer();
+    await settle();
+    expect([session.micCalls, session.getSnapshot().participants[0]!.cameraOn]).toEqual([[], true]);
+    h.stop();
+  });
 
   it('say nothing when the person had none on', async () => {
     const { page, bring } = await places[0]![1]();
