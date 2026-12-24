@@ -23,6 +23,7 @@ const METRICS: Record<Metric, string> = {
   frozenMs: 'frozen time, ms',
   filledPercent: 'filled-in sound, %',
   goneMs: 'sound gone, ms',
+  stretchedMs: 'stretched sound, ms',
   backToTopMs: 'back to top layer, ms',
   backToPictureMs: 'back to picture, ms',
   backToSoundMs: 'back to sound, ms',

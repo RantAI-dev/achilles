@@ -1,8 +1,9 @@
 /** What a viewer heard of one audio track. */
 import type { RigEvent, StatsEvent, StepMark } from '../types';
 import { melodyStartOf, settledStep } from './clock';
-import { gapsWithin, longest, type Span, sum } from './gaps';
+import { covered, longest, longGaps, type Span, sum } from './gaps';
 import { heardSpans, toneGrid } from './melodyTrack';
+import { type StretchedTone, stretchedTones } from './stretched';
 import { inboundOf, personOf, type Recovery, tonesOf, type Watched } from './watch';
 
 const GAP_MS = 120;
@@ -42,43 +43,67 @@ export function filledIn(events: readonly RigEvent[], watch: Watched, step: Step
   return { percent: (Math.max(0, filled) * 100) / total };
 }
 
+interface Melody {
+  /** Where one delay explains what was heard. */
+  spans: Span[];
+  /** What was heard in the gaps between them, slower or faster than it was sent. */
+  stretched: StretchedTone[];
+}
+
 /** Finding the sound of a whole run takes a while, and every step asks for it. */
-const found = new WeakMap<readonly RigEvent[], Map<string, Span[] | null>>();
+const found = new WeakMap<readonly RigEvent[], Map<string, Melody | null>>();
 
 /** Null when the sender never started a melody, so there is nothing to compare with. */
-function spansOf(events: readonly RigEvent[], watch: Watched): Span[] | null {
+function melodyOf(events: readonly RigEvent[], watch: Watched): Melody | null {
   const key = `${watch.viewer} ${watch.from} ${watch.source}`;
   let known = found.get(events);
   if (!known) found.set(events, (known = new Map()));
-  let spans = known.get(key);
-  if (spans === undefined) known.set(key, (spans = findSpans(events, watch)));
-  return spans;
+  let melody = known.get(key);
+  if (melody === undefined) known.set(key, (melody = findMelody(events, watch)));
+  return melody;
 }
 
-function findSpans(events: readonly RigEvent[], watch: Watched): Span[] | null {
+function findMelody(events: readonly RigEvent[], watch: Watched): Melody | null {
   const person = personOf(events, watch);
   if (person === undefined) return null;
   const grid = toneGrid(tonesOf(events, watch));
-  return grid ? heardSpans(grid, person, melodyStartOf(events)) : [];
+  if (!grid) return { spans: [], stretched: [] };
+  const startOf = melodyStartOf(events);
+  const spans = heardSpans(grid, person, startOf);
+  return { spans, stretched: stretchedTones(grid, person, startOf, spans, GAP_MS) };
 }
 
-export function soundGone(
-  events: readonly RigEvent[],
-  watch: Watched,
-  step: StepMark,
-): { goneMs: number; longestGapMs: number } | null {
-  const spans = spansOf(events, watch);
+export interface SoundGone {
+  /** The gaps of 120 ms or more, without what was heard in them slower or faster. */
+  goneMs: number;
+  longestGapMs: number;
+  /** How far the tones heard in those gaps were from their length, summed without sign. */
+  stretchedMs: number;
+}
+
+export function soundGone(events: readonly RigEvent[], watch: Watched, step: StepMark): SoundGone | null {
+  const melody = melodyOf(events, watch);
   const settled = settledStep(events, watch.from, step);
-  if (!spans || !settled) return null;
-  const parts = gapsWithin(spans, settled.start, settled.end, (ms) => ms >= GAP_MS);
-  return { goneMs: sum(parts), longestGapMs: longest(parts) };
+  if (!melody || !settled) return null;
+  const { spans, stretched } = melody;
+  const { start, end } = settled;
+  // A gap stays one by its whole length: what is left of it is gone, however short.
+  const gaps = longGaps(spans, start, end, (ms) => ms >= GAP_MS);
+  const left = gaps.map((gap) => {
+    const [from, to] = [Math.max(gap.from, start), Math.min(gap.to, end)];
+    return to - from - covered(stretched, from, to);
+  });
+  const inGaps = stretched.filter(
+    (tone) => tone.from >= start && tone.from < end && gaps.some((gap) => tone.to > gap.from && tone.from < gap.to),
+  );
+  return { goneMs: sum(left), longestGapMs: longest(left), stretchedMs: sum(inGaps.map(({ offMs }) => offMs)) };
 }
 
 /** `after` is the clean step that follows the fault: its start is when the network is clean. */
 export function backToSound(events: readonly RigEvent[], watch: Watched, after: StepMark): Recovery | null {
-  const spans = spansOf(events, watch);
-  if (!spans) return null;
-  const first = spans.find((s) => s.to > after.start && s.from < after.end);
+  const melody = melodyOf(events, watch);
+  if (!melody) return null;
+  const first = melody.spans.find((s) => s.to > after.start && s.from < after.end);
   return first
     ? { ms: Math.max(0, first.from - after.start), never: false }
     : { ms: after.end - after.start, never: true };

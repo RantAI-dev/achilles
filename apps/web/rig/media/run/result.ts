@@ -1,5 +1,5 @@
 /** What goes into one run and what comes out of it, as data. */
-import type { FilledIn } from '../metrics/sound.ts';
+import type { FilledIn, SoundGone } from '../metrics/sound.ts';
 import type { LipSync } from '../metrics/lipsync.ts';
 import type { PictureMetrics } from '../metrics/pictures.ts';
 import type { Validity } from '../metrics/validity.ts';
@@ -52,7 +52,7 @@ export interface WatchedStep {
   /** Growth of `totalFreezesDuration`, the second source next to `picture.frozenMs`. Null without rows. */
   browserFrozenMs: number | null;
   /** Null when the sender's melody is unknown. */
-  sound: { goneMs: number; longestGapMs: number } | null;
+  sound: SoundGone | null;
   filledIn: FilledIn;
   /** As measured. The offset of the loopback is not subtracted. */
   lipSync: LipSync;
