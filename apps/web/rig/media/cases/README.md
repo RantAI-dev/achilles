@@ -35,4 +35,17 @@ that after about 16 s, Firefox took up to 29 s.
 
 `--from <file>` runs the cases of a file outside this folder. `kit.ts` says what such a file exports.
 
-A case that needs another stack, for example a server without UDP, belongs in a group of its own.
+## A stack of its own
+
+A case with `setup` is not put in one stack with the others, only with those that name the same setup.
+A setup says who shares a browser, or which other recipe of the same server is needed. That recipe lies
+next to the one that was given: for `my-server.json` the case `h264-publisher` takes
+`my-server.vp8-only.json`, the same server with a room that allows only VP8 and Opus. Without that file
+the case is `NOT TESTED`.
+
+- `tcp-only` and `udp-dies` drop the UDP packets between ana and the server and leave TCP alone.
+- `nine-and-a-screen` needs a machine with little else to do. The rules by which the comparison throws a
+  run away decide whether it counts: a page that stood still, pictures that were not painted, or a browser
+  that was held back give `NOT TESTED`, also when everybody saw everybody.
+- `h264-publisher` offers H.264 and nothing else, also when the room says that it does not want it, because
+  the client library would change to VP8 by itself. A browser without H.264 gives `NOT TESTED`.
