@@ -153,7 +153,8 @@ export async function press(name: string | RegExp): Promise<void> {
   await screen.findByRole('button', { name });
   // Asked again each time: a redraw can replace the button while it is disabled.
   await waitFor(() => {
-    if ((screen.getByRole('button', { name }) as HTMLButtonElement).disabled) throw new Error(`${String(name)} is disabled`);
+    const button = screen.getByRole('button', { name }) as HTMLButtonElement;
+    if (button.disabled || button.getAttribute('aria-disabled') === 'true') throw new Error(`${String(name)} is disabled`);
   });
   await click(screen.getByRole('button', { name }));
 }
