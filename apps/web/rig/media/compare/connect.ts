@@ -13,8 +13,8 @@ type Value = number | null | undefined;
 function lipValue(sync: LipSync | null | undefined): Value {
   if (!sync) return undefined;
   if (sync.result === 'ok') return sync.medianMs;
-  // A clock that jumped, or a window that did not fit, says nothing about the server.
-  return sync.result === 'no-data' || sync.result === 'never' ? null : undefined;
+  // A clock that jumped, or a step that is too short for the window, says nothing about the server.
+  return sync.result === 'clock' || sync.result === 'short' ? undefined : null;
 }
 
 /** Null when the viewer's sound device paused too often to say anything. */
