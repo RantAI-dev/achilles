@@ -8,7 +8,8 @@ Each file holds inputs, outputs and inner states recorded from LiveKit server v1
 
 JSON Lines, one file per part and profile: `<part>/<profile>.jsonl`. Parts: `vp8desc`, `vp8temporal`, `vp8munger`,
 `rangemap`, `rtpmunger`, `trenddetector`, `nacktracker`, `channelobserver`, `remotebwe`, `videolayerselector`, `proberegulator`,
-`probecontroller`, `probeobserver`, `prober`, `streamtracker`, `trackermanager`, `keyframelimit`, `forwarderalloc`.
+`probecontroller`, `probeobserver`, `prober`, `streamtracker`, `trackermanager`, `keyframelimit`, `forwarderalloc`,
+`streamallocator`.
 
 Line 1 is the header:
 
@@ -57,20 +58,23 @@ Values:
   `keyFrameRequester` in `downtrack.go` is a goroutine with a timer. See their parts. None of them draws a random number.
 - `forwarder.go`, the methods that part `forwarderalloc` calls: no goroutine and no random number. They read the clock in one place, for the option
   in its profile `grace`.
-- They iterate over no Go map. The ordered map (`github.com/elliotchance/orderedmap/v3`) keeps a linked list, and the dump walks that list.
+- `streamallocator.go` keeps its tracks in a Go map, sorts them with an unstable sort, and starts goroutines for its pings and its prober. The recorder
+  gives them one order, see part `streamallocator`.
+- The others iterate over no Go map. The ordered map (`github.com/elliotchance/orderedmap/v3`) keeps a linked list, and the dump walks that list.
 
 ## Time
 
 The parts `trenddetector`, `nacktracker`, `channelobserver`, `remotebwe`, `proberegulator`, `probecontroller` and `probeobserver` depend on the time
 between two calls, and so do `prober`, `streamtracker`, `trackermanager`, `keyframelimit` and
-`forwarderalloc`, which have a step `advance_to` for time. `init.now` is the time
+`forwarderalloc`, which have a step `advance_to` for time. `streamallocator` has it too. `init.now` is the time
 at which the object is made. In the first seven the first input of every step is the time of that call. It never goes back. The code sees exactly that time, so a
 limit can be met to the nanosecond.
 
 Go reads the clock itself, with `time.Now`, `time.Since`, `mono.Now` and `mono.UnixNano`. The recorder runs each case in a bubble of Go's own package
 `testing/synctest`, where the clock stands still and moves only while every goroutine sleeps, by the length of that sleep and in no real time.
 Before each step the recorder sleeps until the time of the step and then checks that `time.Since` and `mono.Now` both show it.
-**No line of LiveKit's source is changed for this**, and none is changed anywhere else: the recorder only adds test files.
+**No line of LiveKit's source is changed for this**: the recorder only adds test files. The one part that runs on an edited copy is `streamallocator`, and
+its section lists every edit.
 
 A case may start at 0 or at any later time. Nothing in a dump but the times themselves may depend on it.
 
@@ -308,7 +312,7 @@ Go: `pkg/sfu/bwe/remotebwe/remote_bwe.go` and `bwe/bwe.go`. `init` is `{"now":�
 `calls` is the array of the calls of `OnCongestionStateChange` this step caused, each `[from, to, estimatedAvailableChannelCapacity]`. A state is `none`,
 `early_warning` or `congested`. This code never gives `early_warning`. A call from `congested` to `congested` tells a new capacity.
 
-Steps for probing, only in the profiles `probe_…`. A cluster is written as in the next section.
+Steps for probing, only in the profiles `probe_…` and `nack_burst_…`. A cluster is written as in the next section.
 
 | Step | Calls | Inputs | Outputs |
 |---|---|---|---|
@@ -320,6 +324,11 @@ Steps for probing, only in the profiles `probe_…`. A cluster is written as in 
 | `probe_cluster_finalize` | `ProbeClusterFinalize()` | now | calls, always none; signal `inconclusive`, `congesting` or `not_congesting`; capacity; whether there is a result |
 
 These profiles have `"probe":true` in `init`. It changes only the dump, which then has `probe_controller` too, as in part `probecontroller`.
+
+In the profiles `nack_burst_…` the estimate stays the same while repeated NACKs begin, and end or go on. Their driver makes the calls of the stream
+allocator at the times it makes them: a ping every 100 ms while the subscriber gets less than the wanted rate, probes, `reset` when it gets all of it again.
+Pings with the same answers as the ping before are left out, so `can_probe` is there when its answer changes. A list of nine rates stands in for the layers
+of a video. A cluster is complete when its time is over.
 
 The profile `recorded` was recorded from a browser in a test room, not generated. A case is what one subscriber's browser sent, one estimate per
 second. Time 0 is the first second of the subscriber, and an estimate comes some seconds later: the silence is only time that passes. The log gives the
@@ -538,6 +547,8 @@ Steps that only read and have no list of calls: `get_layered_bitrate` (the avail
 ## Part `keyframelimit`
 
 Go: two places, driven one at a time. `init` is `{"now":…,"object":"requester" or "throttle","layer":…}`.
+The times of a case are offsets, in nanoseconds, on a clock that starts at the beginning of the year 2000. So the time 0 of a case is not the time 0 of Go,
+which the throttle reads as "never asked".
 
 **The requester** is `keyFrameRequester` (`downtrack.go:986`) of a subscribed track. The recorder runs it on a `DownTrack` that has only the fields the method reads:
 the forwarder, the statistics with the round trip time, the flag that packets can be sent, and a receiver that writes down the requests. No transport is needed.
@@ -609,9 +620,121 @@ Written forms:
 | `pause` | available layers, bitrates | allocation |
 | `maybe_expire_acquire_grace`, `needs_periodic_sync_check` | none | boolean |
 
-`vls` in the dump is the layer selector, with the names of the part `videolayerselector`. `provisional` is `null` before the first prepare.
+`vls` in the dump is the layer selector, with the names of the part `videolayerselector` except `tls`, which is not in this dump. `provisional` is `null` before the first prepare.
 `acquire_deadline` is `null` when no deadline is set. The methods divide with `f32` in one place, the value of a transition (`forwarder.go:1411`).
 
 ```json
 {"id":"forwarderalloc/capacity/000000","init":{"now":662208060399255,"kind":"video","codec":"vp8","enable_start_at_desired_quality":false},"steps":[["set_max_published_layer",2,"=>",true],["set_max_temporal_layer_seen",3,"=>",true],["set_max_spatial_layer",2,"=>",true,[2,3]],["set_max_spatial_layer",1,"=>",true,[1,3]],["provisional_allocate_prepare",[0,1,2],[[74000,111000,148000,185000],[74000,111000,148000,185000],[801600,1202400,1603200,2004000]],"=>"],["provisional_allocate",0,[0,0],false,false,"=>",true,74000],["provisional_allocate",0,[0,1],false,false,"=>",false,0],["provisional_allocate",0,[0,2],false,false,"=>",false,0]],"state":[],"final":{"muted":false,"pub_muted":false,"resume_behind_threshold":"0","acquire_deadline":null,"enable_start_at_desired_quality":false,"provisional":{"muted":false,"pub_muted":false,"max_seen_layer":[2,3],"available_layers":[0,1,2],"bitrates":[[74000,111000,148000,185000],[74000,111000,148000,185000],[801600,1202400,1603200,2004000]],"max_layer":[1,3],"current_layer":[1,0],"allocated_layer":[0,0]},"last_allocation":["none",true,74000,0,185000,[[74000,111000,148000,185000],[74000,111000,148000,185000],[801600,1202400,1603200,2004000]],[0,0],0,[1,3],"1.75"],"vls":{"selector":"simulcast","max_layer":[1,3],"max_seen_layer":[2,3],"target_layer":[0,0],"previous_target_layer":[0,0],"request_spatial":0,"current_layer":[1,0],"previous_layer":[-1,-1],"enable_start_at_desired_quality":false}}}
+```
+
+## Part `streamallocator`
+
+An allocation is written as in part `forwarderalloc`.
+
+Go: `streamallocator.go`, `track.go`, `streamstateupdate.go`, with the real `RemoteBWE` (default config), the real `Prober`, the real `ProbeObserver` and one real
+`Forwarder` per track (VP8, built as in part `forwarderalloc`). Fakes: the down track (it holds the forwarder, a table of layers and rates, the NACK totals), the
+pacer around the observer, the round trip time. The bodies of the fake down track are those of `downtrack.go:1791-1885`.
+
+The copy of the Go code differs from LiveKit in the edits of this list and in nothing else. A script makes them and stops when a place
+is not there exactly as often as expected.
+
+| Edit | Lines in Go | Why no decision changes |
+|---|---|---|
+| `sort.Stable` for `sort.Sort`, and `shadowVideoTracksLocked` keeps the tracks in the order of adding. An id that is added again keeps its place | `streamallocator.go:1401`, `:1416`, `:1431`, `:1436-1441` | Go takes the order from a map and an unstable sort, so each order recorded is one Go can give |
+| `oraclePing(…)` for `go s.ping(…)`, and `OracleProberRun(p)` for `go p.run()`. The recorder runs both, in the order below | `streamallocator.go:289`, `:914`, `:916`, `ccutils/prober.go:273` | The recorder posts the same event and calls the same `getFrontCluster`, `Process` and `popFrontCluster` at the same times. Only the order at one instant is fixed |
+| `oracleDownTrack` for `*sfu.DownTrack` in the two files | `streamallocator.go:321`, `:346`, `:360`, `:390`, `:473`, `:504` to `:548` (7), `:580`, `:600`, `:611`, `track.go:26`, `:44`, `:108` | An interface with the methods the two files call. A type name decides nothing |
+| `postEvent` tells the recorder: one line where an event is posted, two at the start of the function that handles it | `streamallocator.go:644-645` | The three lines only write down the event |
+
+**Order.** A wake-up at time `now` repeats this until nothing is due: take the earlier of the next ping and the next prober run that is not after `now`, the ping when both are
+due at the same instant, run it, drain the queue. The prober also runs once right after a handler that added a cluster, before the next event.
+After a ping its next time is the first point of its 15 s or 100 ms grid after `now`, so several overdue pings are one. After a prober run it is `now` + 10 ms.
+A change of state starts a new grid at `now`. After an entry call the queue is drained at once.
+
+**Steps.** A track is `[id, instance]`, for example `["t0",1]`. `init` is `{"now":…,"enabled":…,"allow_pause":…,"min_channel_capacity":…,"disable_estimation_unmanaged_tracks":…}`.
+
+Steps that only set up what the allocator will find. They have no outputs unless named:
+
+| Step | Inputs |
+|---|---|
+| `new_track` | track. It has a forwarder and no layers yet |
+| `set_layers` | track, available layers, rates |
+| `set_nack_stats` | track, total packets, total repeated NACKs |
+| `set_rtt` | seconds as a float, or `null` for none |
+| `set_probe_write` | track, share in percent, packet size: how the down track answers a probe. The answers are in the calls, so a port only plays them back |
+| `forwarder` | track, a step name of part `forwarderalloc`, its inputs. The outputs are those of that step. LiveKit's down track calls the allocator when they say "changed"; here that call is a step of its own |
+
+Entry calls. The outputs are the answer if there is one, then `calls`, what the entry call did itself, then `events`, what the drain after it handled:
+
+| Step | Inputs | Answer |
+|---|---|---|
+| `start`, `stop` | none | |
+| `add_track` | track, `camera` or `screen_share`, priority, is multi layered, publisher id | the active cluster id |
+| `remove_track` | track | |
+| `set_track_priority` | track, priority | |
+| `set_allow_pause` | boolean | |
+| `set_channel_capacity` | bits per second | |
+| `on_remb` | bits per second | |
+| `on_available_layers_changed`, `on_bitrate_availability_changed`, `on_max_published_spatial_changed`, `on_max_published_temporal_changed`, `on_subscription_changed`, `on_resume` | track | |
+| `on_subscribed_layer_changed` | track, layer | |
+| `is_subscribe_mutable` | track | boolean |
+| `send_packets` | track, number, size, is RTX. Media that leaves through the pacer. It can complete a cluster, which is the entry call `on_pacer_probe_observer_cluster_complete` | the id of the completed cluster or `null` |
+| `advance_to` | the new time. Wakes up at every due instant on the way | |
+| `wake_late` | the new time. The time jumps there and there is one wake-up | |
+| `hold` | none. The entry calls after it only fill the queue, as several calls before one `process` do. No time passes. No outputs | |
+| `release` | none. The queue is drained | |
+| `state` | none. Only the output below | the full dump |
+
+**An event** is written as
+`{"at":…,"event":name,"in":value,"calls":[…],"after":[state, committed capacity, active cluster id, goal reached, congesting, next ping, ping interval, tracks, queue]}`
+
+| `event` | `in` |
+|---|---|
+| `allocate_track`, `resume` | track id |
+| `allocate_all_tracks`, `adjust_state` | `null` |
+| `estimate`, `set_channel_capacity`, `send_probe` | number |
+| `periodic_ping` | how many pings this stands for. Pings one after another without a call, a new event or a change of `after` other than the next ping are one record, with the time and the `after` of the last |
+| `probe_cluster_switch` | cluster |
+| `pacer_probe_observer_cluster_complete` | cluster id |
+| `set_allow_pause` | boolean |
+| `congestion_state_change` | `[from, to, capacity]` |
+
+`after` is taken when the handler is done and, if it added a cluster, the prober has run. `state` is `stable` or `deficient`,
+`tracks` has `[track id, stream state, is dirty]` for each track in order, `queue` the names of the events that wait.
+
+`calls`, in the order they are made:
+
+| Call | Values |
+|---|---|
+| `on_allocation` | track id, allocation, whether the key frame requester is woken |
+| `write_probe_packets` | track id, bytes wanted, bytes sent, the id of the cluster it completed or `null` |
+| `set_probe_cluster_id` | track id, cluster id |
+| `swap_probe_cluster_id` | track id, from, to |
+| `start_probe_cluster` | cluster |
+| `end_probe_cluster` | cluster id, the cluster it answers |
+| `nack_stats` | track id, total packets, total repeated NACKs |
+| `rtt` | seconds or `null` |
+| `time_since_last_sent_packet` | nanoseconds |
+| `stream_state_change` | list of `[publisher id, track id, "active" or "paused"]` |
+
+A case in which a forwarder panics is not recorded, and no generator aims at one.
+
+Reads of layers and of the forwarder are not recorded, because their number depends on the sort and on arguments of log lines.
+
+**The full dump.** After every 16th step, at the end, and in the step `state`:
+
+- `state`, `enabled`, `allow_pause`, `committed_channel_capacity`, `overridden_channel_capacity`, `is_allocate_all_pending`, `active_probe_cluster_id`,
+  `active_probe_goal_reached`, `active_probe_congesting`, `last_rtt_time`, `queue`, `ping` (`{"next":…,"interval":…}`, `null` before `start` and after `stop`),
+- `tracks`, in their order: `track`, `publisher`, `source`, `is_multi_layered`, `priority`, `is_managed`, `max_layer`, `total_packets`, `total_repeated_nacks`, `is_dirty`,
+  `stream_state` (`inactive`, `active`, `paused`), `probe_cluster_id` (of the down track), `forwarder` (`current_layer`, `target_layer`, `max_layer`, `request_spatial`,
+  `is_deficient`, `pause_reason`),
+- `bwe`: the dump of part `remotebwe` with `probe_controller`,
+- `prober`: the dump of part `prober`, and `next_run`, `null` when none is due,
+- `pacer`: `cluster` (what the observer holds), `is_in_probe`, `last_sent_at` (`null` before the first packet).
+
+Not in the dump: the SSRC the allocator tracks for REMB. All fake tracks have the same one.
+
+The final dump is that of the whole case.
+
+```json
+{"id":"streamallocator/join/000000","init":{"now":0,"enabled":true,"allow_pause":false,"min_channel_capacity":0,"disable_estimation_unmanaged_tracks":false},"steps":[["start","=>",[],[]],["new_track",["t0",1],"=>"],["set_rtt","0.059","=>"],["forwarder",["t0",1],"set_max_spatial_layer",2,"=>",true,[2,3]],["forwarder",["t0",1],"set_max_temporal_layer",3,"=>",false,[2,3]],["add_track",["t0",1],"camera",0,true,"p0","=>",0,[],[{"at":0,"event":"allocate_track","in":"t0","calls":[["on_allocation","t0",["feed_dry",false,0,0,0,[[0,0,0,0],[0,0,0,0],[0,0,0,0]],[-1,-1],-1,[2,3],"0"],true]],"after":["stable",0,0,false,false,15000000000,15000000000,[["t0","inactive",false]],[]]}]],["advance_to",300000000,"=>",[],[]],["set_layers",["t0",1],[0],[[0,0,0,0],[0,0,0,0],[0,0,0,0]],"=>"],["on_available_layers_changed",["t0",1],"=>",[],[{"at":300000000,"event":"allocate_track","in":"t0","calls":[["on_allocation","t0",["feed_dry",false,0,0,0,[[0,0,0,0],[0,0,0,0],[0,0,0,0]],[-1,-1],-1,[2,3],"0"],true]],"after":["stable",0,0,false,false,15000000000,15000000000,[["t0","inactive",false]],[]]}]]],"state":[],"final":{"state":"stable","enabled":true,"allow_pause":false,"committed_channel_capacity":0,"overridden_channel_capacity":0,"is_allocate_all_pending":false,"active_probe_cluster_id":0,"active_probe_goal_reached":false,"active_probe_congesting":false,"last_rtt_time":-30000000000,"queue":[],"ping":{"next":15000000000,"interval":15000000000},"tracks":[{"track":["t0",1],"publisher":"p0","source":"camera","is_multi_layered":true,"priority":1,"is_managed":true,"max_layer":[1,3],"total_packets":469,"total_repeated_nacks":0,"is_dirty":false,"stream_state":"active","probe_cluster_id":0,"forwarder":{"current_layer":[2,3],"target_layer":[2,3],"max_layer":[2,3],"request_spatial":2,"is_deficient":false,"pause_reason":"none"}}],"bwe":{"last_received_estimate":6302510,"last_expected_bandwidth_usage":2064000,"committed_channel_capacity":100000000,"congestion_state":"none","congestion_state_switched_at":0,"rtt":"0.07","channel_observer":{"estimate_trend":{"start_time":0,"num_samples":4,"samples":[[6302510,3993065322]],"lowest_value":6302510,"highest_value":6302510,"direction":"inconclusive"},"nack_tracker":{"window_start_time":null,"packets":0,"repeated_nacks":0}},"probe_controller":{"state":"none","state_switched_at":0,"pci":null,"rtt":"0.07","probe_regulator":{"probe_interval":3000000000,"probe_duration":200000000,"next_probe_earliest_at":0}}},"prober":{"cluster_id":0,"clusters":[],"active_cluster":null,"next_run":null},"pacer":{"cluster":null,"is_in_probe":false,"last_sent_at":4000000000}}}
 ```
