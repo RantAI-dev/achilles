@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
+import type * as Y from 'yjs';
 import { Button } from '../../../../components/ui/button';
 import type { DocSession } from '../../../../lib/docSync/types';
 import { useMediaQuery } from '../../../../lib/useMediaQuery';
@@ -42,8 +43,8 @@ interface Props {
   memory: RefObject<Strip>;
   zoom: Zoom;
   onZoom: (zoom: Zoom) => void;
-  /** What a person had typed into a text that went away. */
-  onLostText: (words: string) => void;
+  /** What a person had typed into a text that went away, and where. */
+  onLostText: (lost: { words: string; place: BodyPlace; doc: Y.Doc }) => void;
 }
 
 interface Open {
@@ -166,7 +167,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
     onRefused: (why) => say(REFUSALS[why]),
     onLost: (words) => {
       setText(null);
-      if (words !== null) onLostText(words);
+      if (words !== null) onLostText({ words, place, doc });
     },
     onClose: () => {
       setText(null);
