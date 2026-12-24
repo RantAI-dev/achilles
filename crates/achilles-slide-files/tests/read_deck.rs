@@ -478,3 +478,33 @@ fn a_solid_theme_background_takes_the_colour_of_its_reference() {
     assert_eq!(slide(&deck, 1).page.bg.value, Fill::Solid(own));
     assert!(dropped(&read).is_empty());
 }
+
+#[test]
+fn a_line_with_words_is_a_text_box() {
+    let line = |preset: &str, height| {
+        let outline = r#"<a:ln><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln>"#;
+        let place = xfrm([0, 0, 9, height]);
+        format!(r#"{place}<a:prstGeom prst="{preset}"/>{outline}"#)
+    };
+    let said = words(&format!("<a:p>{}</a:p>", run("", "said")));
+    let shapes = [
+        shape("", &line("line", 9), &said),
+        shape("", &line("straightConnector1", 0), &said),
+        shape(r#"<p:ph idx="1"/>"#, &line("bentConnector3", 9), &said),
+        shape("", &line("line", 0), &words("<a:p/>")),
+    ];
+    let (read, deck) = read(&one_slide(&shapes.concat()));
+
+    let elements = &slide(&deck, 0).page.elements;
+    for element in &elements[..3] {
+        let Content::Text(body) = &element.content else {
+            panic!("a text box, not {:?}", element.content);
+        };
+        assert_eq!(body[0].runs[0].content, RunContent::Text("said".to_owned()));
+        assert_eq!(element.stroke.from, Source::Default);
+    }
+    assert_eq!(elements[1].frame.value, [0, 0, 9, 0]);
+    assert_eq!(elements[2].placeholder, Some(("object", 1)));
+    assert!(matches!(elements[3].content, Content::Line { .. }));
+    assert_eq!(dropped(&read), [("customShapes", 3)]);
+}
