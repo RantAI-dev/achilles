@@ -98,6 +98,8 @@ export interface Mounted extends RenderResult, Room {
 export interface MountOptions {
   clipboard?: SheetClipboard;
   userId?: string;
+  /** The server knows filters. */
+  filters?: boolean;
 }
 
 export async function mount(given: Room = room(), options: MountOptions = {}): Promise<Mounted> {
@@ -111,6 +113,7 @@ export async function mount(given: Room = room(), options: MountOptions = {}): P
       startCalc={given.calc.start}
       today={() => ({ year: 2026, month: 12, day: 23 })}
       clipboard={options.clipboard}
+      filters={options.filters}
     />,
   );
   const get = <T extends Element>(selector: string): T => {

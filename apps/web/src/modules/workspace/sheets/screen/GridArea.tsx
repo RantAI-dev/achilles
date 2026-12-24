@@ -1,6 +1,7 @@
 /** The grid of the open sheet with what belongs on top of it: reasons, the menu and the resize dialog. */
 import { useRef, type ClipboardEvent } from 'react';
 import { useFill } from '../fill/useFill';
+import { gridFilter } from '../filter/gridFilter';
 import { SheetGrid } from '../grid/SheetGrid';
 import type { GridAxisName, GridMenu } from '../grid/types';
 import { CutOutline } from '../paste/CutOutline';
@@ -104,6 +105,7 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
         onRedo={controller.redo}
         onShortcut={(name) => !readOnly && toggleStyle(controller, name)}
         fill={fill}
+        filter={gridFilter(controller)}
       />
       {marked && <CutOutline controller={controller} area={marked} within={within} />}
       {problem !== null && <Callout text={problem} at={editing.position() ?? selection.active} grid={controller.grid} />}

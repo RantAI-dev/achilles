@@ -1,6 +1,7 @@
 /** The keys of the toolbar, read before the grid reads them. */
 import type { KeyboardEvent } from 'react';
 import { toolbarFormats } from '../../calc/numberFormats';
+import { filterKey } from '../../filter/toggle';
 import { toggleStyle } from '../cellCommands';
 import { ofComposition } from '../cellContent';
 import type { Controller } from '../controller';
@@ -44,7 +45,7 @@ export function formatKeys(controller: Controller, event: KeyboardEvent): void {
   if (!(target instanceof Node) || !root.contains(target) || target instanceof HTMLInputElement || ofComposition(event)) return;
   const toBar = event.altKey && event.key === 'F10';
   const stop = toBar ? root.querySelector<HTMLElement>('[role="toolbar"] button[tabindex="0"]') : null;
-  const act = stop ? () => stop.focus() : shortcut(event);
+  const act = stop ? () => stop.focus() : (shortcut(event) ?? filterKey(controller, event));
   if (!act) return;
   event.preventDefault();
   // The grid reads some of these as typing.

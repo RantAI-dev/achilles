@@ -14,6 +14,8 @@ export interface SheetEditorProps {
   /** For tests; the default starts the calculation worker. */
   startCalc?: () => CalcPort;
   today?: () => { year: number; month: number; day: number };
+  /** The server knows filters; an older one refuses their key. Without it none is added or changed. */
+  filters?: boolean;
   /** Without it, copy, cut and paste do nothing. */
   clipboard?: SheetClipboard;
   /** For the one who shows the editor, to write the open edit before taking it away. */

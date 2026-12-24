@@ -41,7 +41,11 @@ const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> =
   const grid = useRef<HTMLDivElement>(null);
   const leave = useRef<SheetLeave>(null);
   const [epoch] = useState(personEpoch);
-  const exportable = useAccess().route('sheets.export') === 'api';
+  const access = useAccess();
+  const exportable = access.route('sheets.export') === 'api';
+  // A sheet on the server's socket may hold a filter only when that server announces them: an older one
+  // refuses the key and closes the connection. The demo's answer beside it does not count.
+  const filters = access.route('workspace') === 'api' ? access.route('sheets.filter') === 'api' : access.canAccess('sheets.filter');
   const csv = useCsvDownload(session, leave);
   const toGrid = () => grid.current?.querySelector<HTMLElement>('[data-grid-scroller] textarea')?.focus({ preventScroll: true });
   // The button that was pressed goes away with its notice.
@@ -81,6 +85,7 @@ const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> =
           me={me}
           text={text}
           clipboard={clipboard}
+          filters={filters}
           leave={leave}
           onLost={(lost) => keepLostText(lost, epoch)}
         />

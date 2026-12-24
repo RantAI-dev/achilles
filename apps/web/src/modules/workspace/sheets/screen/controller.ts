@@ -52,6 +52,8 @@ export class Controller {
   /** A large action that is still being written. */
   progress: { done: number; total: number } | null = null;
   phone = false;
+  /** The server knows filters. */
+  filtering = false;
   /** Sizes columns or rows to their content; set by the grid, which measures. */
   fit: (axis: GridAxisName, from: number, to: number) => void = () => {};
   /** What the screen should do once it has rendered. */
@@ -93,6 +95,11 @@ export class Controller {
 
   get readOnly(): boolean {
     return !this.workbook || !this.mayWrite(this.workbook.doc);
+  }
+
+  /** Whether this person may add, change and take away filters. */
+  get canFilter(): boolean {
+    return this.filtering && !this.readOnly;
   }
 
   attach(workbook: Workbook): void {

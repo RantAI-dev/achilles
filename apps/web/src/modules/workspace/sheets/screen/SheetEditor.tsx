@@ -31,7 +31,7 @@ export function SheetEditor(props: SheetEditorProps) {
   return <OpenSheet key={props.session.assetId} {...props} />;
 }
 
-function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, clipboard, leave, onLost }: SheetEditorProps) {
+function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, clipboard, filters, leave, onLost }: SheetEditorProps) {
   const [controller] = useState(() => new Controller(session, text, today));
   controller.text = text;
   controller.today = today;
@@ -39,6 +39,7 @@ function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, cl
   const status = useSyncExternalStore(text.subscribe, text.getSnapshot);
   const phone = useIsPhone();
   controller.phone = phone;
+  controller.filtering = !!filters;
   useSyncExternalStore(controller.signal.subscribe, controller.signal.version);
   // Before the model, so that leaving writes while the workbook is still there.
   useLeaving(controller, leave, onLost);

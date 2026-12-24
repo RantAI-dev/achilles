@@ -4,6 +4,7 @@ import { useLayoutEffect } from 'react';
 import { shortcutText } from '../../../docs/toolbarActions';
 import { ToolbarButton, ToolbarTip } from '../../../docs/ToolbarButton';
 import { useToolbarFocus } from '../../../docs/useToolbarFocus';
+import { FilterToggle } from '../../filter/FilterToggle';
 import type { Controller } from '../controller';
 import { UndoButtons } from '../UndoButtons';
 import { AlignControls } from './AlignControls';
@@ -71,6 +72,12 @@ export function FormatToolbar({ controller }: { controller: Controller }) {
       <ToolbarTip label="Clear formatting" shortcut={shortcutText('Mod+\\')}>
         <ToolbarButton label="Clear formatting" icon={RemoveFormatting} onClick={() => clearFormatting(controller)} />
       </ToolbarTip>
+      {controller.canFilter && (
+        <>
+          <Divide />
+          <FilterToggle controller={controller} />
+        </>
+      )}
     </div>
   );
 }
