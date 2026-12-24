@@ -14,7 +14,7 @@ fn encoder(bits_per_second: u32) -> AudioEncoder {
 }
 
 /// How much louder the sound is than its difference to `other`, in decibels.
-fn distance(sound: &[f32], other: &[f32]) -> f64 {
+pub fn distance(sound: &[f32], other: &[f32]) -> f64 {
     let difference = sound
         .iter()
         .zip(other)
@@ -197,8 +197,8 @@ fn a_hole_has_a_length_in_steps_of_the_format() {
     }
 }
 
-#[test]
-fn a_hole_is_filled_from_the_copy_in_the_next_packet() {
+/// 20 ms packets of speech, each with a spare copy of the one before it.
+fn speech_with_copies() -> Vec<Vec<u8>> {
     // Our own encoder sends no copies, so this one is the codec itself.
     let pcm = voice(960 * 20);
     let mut encoder = OpusEncoder::new(48_000, 2, Application::Voip).unwrap();
@@ -213,6 +213,26 @@ fn a_hole_is_filled_from_the_copy_in_the_next_packet() {
         let bytes = encoder.encode(input, 960, &mut buffer).unwrap();
         packets.push(buffer[..bytes].to_vec());
     }
+    packets
+}
+
+/// A track and the codec itself, both after these packets.
+fn both_after(packets: &[Vec<u8>]) -> (OpusTrackDecoder, OpusDecoder) {
+    let (mut track, mut codec) = (
+        OpusTrackDecoder::new().unwrap(),
+        OpusDecoder::new(48_000, 2).unwrap(),
+    );
+    let (mut sound, mut raw) = (Vec::new(), vec![0.0; 5760 * 2]);
+    for packet in packets {
+        track.decode(packet, &mut sound).unwrap();
+        codec.decode(packet, 5760, &mut raw).unwrap();
+    }
+    (track, codec)
+}
+
+#[test]
+fn a_hole_is_filled_from_the_copy_in_the_next_packet() {
+    let packets = speech_with_copies();
     let lost = 12;
     let filled = |fill: &dyn Fn(&mut OpusTrackDecoder, &mut Vec<f32>)| {
         let (mut track, mut sound) = (OpusTrackDecoder::new().unwrap(), Vec::new());
@@ -230,6 +250,14 @@ fn a_hole_is_filled_from_the_copy_in_the_next_packet() {
     let concealed = filled(&|t, out| assert_eq!(t.conceal(960, out), Ok(960)));
     let gain = distance(&real, &copy) - distance(&real, &concealed);
     assert!(gain > 3.0, "{gain} dB");
+    // A hole longer than the copy: what lies before the copy is concealed.
+    for samples in [1920, 2880] {
+        let (mut track, mut codec) = both_after(&packets[..lost]);
+        let (mut sound, mut raw) = (Vec::new(), vec![0.0; samples * 2]);
+        assert_eq!(codec.decode_fec(next, samples, &mut raw).unwrap(), samples);
+        assert_eq!(track.recover(next, samples, &mut sound), Ok(samples));
+        assert_eq!(sound, raw);
+    }
     // Nothing there to take a copy from.
     let broken = [next[0] | 1, 1, 2, 3, 4, 5];
     for next in [
@@ -241,6 +269,41 @@ fn a_hole_is_filled_from_the_copy_in_the_next_packet() {
     ] {
         let sound = filled(&|t, out| assert_eq!(t.recover(next, 960, out), Ok(960)));
         assert_eq!(sound, concealed);
+    }
+}
+
+#[test]
+fn a_hole_the_codec_can_not_conceal_is_filled_with_silence() {
+    let packets = speech_with_copies();
+    let (next, lost) = (&packets[13], 12);
+    // The codec can not conceal 15 ms of speech, as the whole hole or after 20 ms of it.
+    for samples in [720, 1680] {
+        let (mut track, mut codec) = both_after(&packets[..lost]);
+        let mut raw = vec![0.0; samples * 2];
+        assert!(codec.decode_fec(next, samples, &mut raw).is_err());
+        let mut sound = Vec::new();
+        assert_eq!(track.recover(next, samples, &mut sound), Ok(samples));
+        assert_eq!(sound, vec![0.0; samples * 2]);
+        assert_eq!(track.conceal(samples, &mut sound), Ok(samples));
+        assert_eq!(sound.len(), samples * 4);
+        assert_eq!(track.decode(next, &mut sound), Ok(960));
+    }
+}
+
+#[test]
+fn a_hole_has_its_full_length_when_the_next_packet_is_noise() {
+    let packets = speech_with_copies();
+    let (mut track, _) = both_after(&packets[..12]);
+    let (mut random, mut sound) = (Random(11), Vec::new());
+    for _ in 0..500 {
+        // A header of the speech layer alone, in any of its bandwidths and lengths.
+        let mut next = vec![(random.below(12) << 3 | 4) as u8];
+        next.extend((0..2 + random.below(80)).map(|_| random.next() as u8));
+        for samples in [960, 1920] {
+            sound.clear();
+            assert_eq!(track.recover(&next, samples, &mut sound), Ok(samples));
+            assert_eq!(sound.len(), samples * 2);
+        }
     }
 }
 

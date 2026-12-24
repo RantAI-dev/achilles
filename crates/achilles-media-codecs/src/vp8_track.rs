@@ -44,10 +44,13 @@ pub struct Vp8TrackDecoder {
 
 impl Vp8TrackDecoder {
     pub fn new(limits: VideoLimits) -> Self {
-        let mut decoder = Decoder::new();
-        decoder.set_max_pixels(limits.max_pixels.into());
+        let decoder = Contained::made(|| {
+            let mut decoder = Decoder::new();
+            decoder.set_max_pixels(limits.max_pixels.into());
+            decoder
+        });
         Self {
-            decoder: Contained::new(decoder),
+            decoder,
             limits,
             needs_keyframe: true,
             picture: OwnPicture::default(),
@@ -145,6 +148,17 @@ mod tests {
             track.decode(&keyframe(64, 48)),
             Ok(Decoded::Shown(_))
         ));
+    }
+
+    #[test]
+    fn a_panic_while_the_decoder_is_made_ends_the_track() {
+        forced::panic_after(0);
+        let mut track = Vp8TrackDecoder::new(VideoLimits::default());
+        assert!(track.decoder.get().is_none());
+        assert_eq!(
+            track.decode(&keyframe(64, 48)).unwrap_err(),
+            TrackError::Ended
+        );
     }
 
     #[test]

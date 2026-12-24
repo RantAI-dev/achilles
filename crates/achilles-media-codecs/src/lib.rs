@@ -5,9 +5,17 @@
 //! It has no thread, clock, file, environment variable or log line, and the same input gives the
 //! same bytes on one machine.
 //!
-//! A panic is caught, so the program must be built to unwind. A loop without end, a full stack and
-//! memory that runs out can not be caught: the caller gives each job a time and a memory limit.
+//! A panic is caught, so the program must be built to unwind, and another build fails. The panic
+//! hook of the program still runs, and the default one writes the place and the text of the panic to
+//! stderr. That text is from the source of the codec, with nothing but numbers of a packet at most.
+//! A loop without end, a full stack and memory that runs out can not be caught: the caller gives
+//! each job a time and a memory limit.
 #![forbid(unsafe_code)]
+
+#[cfg(not(panic = "unwind"))]
+compile_error!(
+    "build with unwinding: a panic in a codec could not be caught and would end the program"
+);
 
 mod guard;
 mod opus_track;
