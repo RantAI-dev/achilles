@@ -102,7 +102,7 @@ describe('the report of a whole session', () => {
     const three = ['main-1', 'main-1-again1', 'main-1-again2'];
     const { report, values } = await session(['--pairs', '7'], shortFor(three, 'b'));
     expect(report.split('\n')[2]).toBe(
-      '0 rows not worse, 1 worse, 1 open. This is not a pass. The session can not be told: in 3 tries only the browsers of the candidate had too little CPU or paused their sound for longer, in 0 only those of the reference.',
+      '0 rows not worse, 1 worse, 1 open. This is not a pass. The session can not be told: in 3 tries only the browsers of the candidate had too little CPU, in 0 only those of the reference. In 0 more the sound of the candidate\'s side paused for longer, in 0 that of the reference\'s side.',
     );
     expect(lineOf(report, `| ${RATE} | ana sees ben | sound gone`)).toContain('| can not be told |');
     expect(lineOf(report, `| ${RATE} | ana sees ben | frozen`)).toContain('| worse |');
@@ -126,14 +126,14 @@ describe('the report of a whole session', () => {
       });
     };
     const first = (report: string) => report.split('\n')[2];
-    const doubt = '0 rows not worse, 1 worse, 1 open. This is not a pass. The session can not be told: in 3 tries only the browsers of the candidate had too little CPU or paused their sound for longer, in 0 only those of the reference.';
+    const doubt = (cpu: number, pauses: number) => `0 rows not worse, 1 worse, 1 open. This is not a pass. The session can not be told: in ${cpu} tries only the browsers of the candidate had too little CPU, in 0 only those of the reference. In ${pauses} more the sound of the candidate's side paused for longer, in 0 that of the reference's side.`;
     const { report } = await session(['--pairs', '7'], lost('b', 'pause', 'pause', 'pause'));
-    expect(first(report)).toBe(doubt);
+    expect(first(report)).toBe(doubt(0, 3));
     expect(lineOf(report, `| ${RATE} | ana sees ben | sound gone`)).toContain('| can not be told |');
     expect(lineOf(report, `| ${RATE} | ana sees ben | frozen`)).toContain('| worse |');
     expect(report).toContain("For uneven pauses: 3, longer on the reference's side: 0, on the candidate's: 3.");
     expect(report).toContain('| P1, try 2 | both | longer: candidate | the sound devices paused unevenly');
-    expect(first((await session(['--pairs', '7'], lost('b', 'load', 'pause', 'load'))).report)).toBe(doubt);
+    expect(first((await session(['--pairs', '7'], lost('b', 'load', 'pause', 'load'))).report)).toBe(doubt(2, 1));
 
     for (const run of [lost('b', 'pause', 'pause'), lost('a', 'pause', 'pause', 'pause')]) {
       expect(first((await session(['--pairs', '7'], run)).report)).toBe('1 rows not worse, 1 worse, 0 open. This is not a pass.');
