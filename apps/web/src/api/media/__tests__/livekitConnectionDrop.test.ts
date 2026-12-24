@@ -182,6 +182,7 @@ mock.module('livekit-client', () => ({
   DisconnectReason,
   ConnectionState,
   ParticipantKind,
+  VideoQuality: { LOW: 0, HIGH: 2 },
   AudioPresets: { musicStereo: MUSIC_STEREO },
 }));
 
@@ -433,6 +434,119 @@ describe('createLiveKitAdapter connection drop', () => {
     expect(
       session.getSnapshot().participants.filter((p) => p.userId === 'user-jordan')
     ).toHaveLength(0);
+    await session.leave();
+  });
+});
+
+describe('createLiveKitAdapter quality marks when the link returns', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  function remoteWithCamera(identity: string) {
+    const asked: Array<number | string> = [];
+    let quality: number | undefined;
+    const camera = {
+      source: Track.Source.Camera,
+      get videoQuality() {
+        return quality;
+      },
+      setVideoQuality(value: number) {
+        quality = value;
+        asked.push(value);
+      },
+      setVideoDimensions({ width, height }: { width: number; height: number }) {
+        quality = undefined;
+        asked.push(`${width}x${height}`);
+      },
+    };
+    const trackPublications = new Map([['TR_camera', camera]]);
+    return { remote: Object.assign(new FakeParticipant(identity), { trackPublications }), asked };
+  }
+
+  async function connectOnPoorLink() {
+    jest.useFakeTimers();
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const { remote, asked } = remoteWithCamera('jordan-lee');
+    room.remoteParticipants.set(remote.identity, remote);
+    Object.assign(room.localParticipant, { connectionQuality: 'poor' });
+    room.emit(RoomEvent.ConnectionQualityChanged, 'poor', room.localParticipant);
+    jest.advanceTimersByTime(3000);
+    await flushPoll();
+    expect(asked).toEqual([0]);
+    const ownMark = () => session.getSnapshot().participants.find((p) => p.isLocal)?.connectionQuality;
+    const poll = async (state: string) => {
+      room.engine.pcManager.publisher.connectionState = state;
+      jest.advanceTimersByTime(1000);
+      await flushPoll();
+    };
+    const leave = async () => {
+      jest.useRealTimers();
+      await session.leave();
+    };
+    return { session, room, asked, ownMark, poll, leave };
+  }
+
+  async function hold() {
+    jest.advanceTimersByTime(3000);
+    await flushPoll();
+  }
+
+  it('marks a still poor link again when the monitor sees it return after a reconnect', async () => {
+    const { room, asked, ownMark, poll, leave } = await connectOnPoorLink();
+    await poll('disconnected');
+    expect(ownMark()).toBe('lost');
+
+    room.emit(RoomEvent.Reconnecting);
+    room.emit(RoomEvent.Reconnected);
+    await poll('connected');
+    await hold();
+
+    expect(ownMark()).toBe('poor');
+    expect(asked.at(-1)).toBe(0);
+    await leave();
+  });
+
+  it('marks a still poor link again when it drops and returns with no reconnect', async () => {
+    const { asked, ownMark, poll, leave } = await connectOnPoorLink();
+    await poll('disconnected');
+    await poll('connected');
+    await hold();
+
+    expect(ownMark()).toBe('poor');
+    expect(asked.at(-1)).toBe(0);
+    await leave();
+  });
+
+  it('asks for low new camera publications after a full reconnect on a still poor link', async () => {
+    const { room, leave } = await connectOnPoorLink();
+    room.emit(RoomEvent.Reconnecting);
+    const { remote, asked } = remoteWithCamera('jordan-lee');
+    room.remoteParticipants.set(remote.identity, remote);
+    room.emit(RoomEvent.TrackSubscribed);
+    room.emit(RoomEvent.Reconnected);
+    await hold();
+
+    expect(asked).toEqual([0, '1920x1080', 0]);
+    await leave();
+  });
+
+  it('does not bring back your own lost mark after a reconnect, only that of others', async () => {
+    jest.useFakeTimers();
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const { remote, asked } = remoteWithCamera('jordan-lee');
+    Object.assign(remote, { connectionQuality: 'lost' });
+    room.remoteParticipants.set(remote.identity, remote);
+    Object.assign(room.localParticipant, { connectionQuality: 'lost' });
+
+    room.emit(RoomEvent.Reconnected);
+
+    const marks = session.getSnapshot().participants.map((p) => p.connectionQuality);
+    expect(marks).toEqual([undefined, 'lost']);
+    expect(asked).toEqual([]);
+    jest.useRealTimers();
     await session.leave();
   });
 });

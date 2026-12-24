@@ -13,6 +13,7 @@ import {
   rebindTrackBinding,
   resolveUserId,
   shouldHoldDisconnectedParticipant,
+  type AnyParticipant,
   type TrackBinding,
 } from './livekitHelpers';
 import {
@@ -201,12 +202,20 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         qualityTracker.observe(room.localParticipant.identity, 'lost');
       };
 
+      // The client reports quality only on a change, so a dropped mark is rebuilt from its last value.
+      // Not your own `lost`: your link is up by now, and a change away from it arrives as an event.
+      const feedLastQuality = (p: AnyParticipant): void => {
+        if (p === room.localParticipant && p.connectionQuality === 'lost') return;
+        qualityTracker.observeParticipant(p.connectionQuality, p, lk.ParticipantKind?.EGRESS);
+      };
+
       const linkMonitor = createLocalLinkMonitor({
         transports: () => liveKitTransports(room),
         onDown: () => markLocalLost(),
         onUp: () => {
           localLinkDown = false;
           qualityTracker.clear(room.localParticipant.identity);
+          feedLastQuality(room.localParticipant);
         },
       });
 
@@ -214,10 +223,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         sawReconnecting = false;
         localLinkDown = false;
         qualityTracker.clearAll();
-        // The client reports quality only on a change, so a link that is still poor sends nothing new.
-        for (const p of [room.localParticipant, ...room.remoteParticipants.values()]) {
-          qualityTracker.observeParticipant(p.connectionQuality, p, lk.ParticipantKind?.EGRESS);
-        }
+        [room.localParticipant, ...room.remoteParticipants.values()].forEach(feedLastQuality);
         if (handRaisedByIdentity.has(options.identity)) {
           const payload = encoder.encode(JSON.stringify({ raised: true }));
           void room.localParticipant
