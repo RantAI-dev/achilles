@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button } from '../../components/ui/button';
-import type { RoomCheckLine } from './state/recordingRoomCheck';
+import { cn } from '../../lib/cn';
+import type { DevicesBack, RoomCheckLine } from './state/recordingRoomCheck';
 import type { RecordingConsentControlsState } from './state/useRecordingConsentSend';
 
 const ROOM_CHECK_TEXT: Record<RoomCheckLine, string> = {
@@ -12,19 +13,28 @@ const ROOM_CHECK_TEXT: Record<RoomCheckLine, string> = {
   share_stopped: 'Your screen share was stopped and will need to be started again.',
 };
 
-/** Under the stage: why a device is off, and the consent controls while the recorder enforces consent. */
+function devicesBackText({ mic, camera }: DevicesBack): string {
+  if (mic && camera) return 'Your microphone and camera are on again.';
+  return mic ? 'Your microphone is on again.' : 'Your camera is on again.';
+}
+
+/** Under the stage: why a device is off or on again, and the consent controls while the recorder enforces consent. */
 export const RecordingConsentControls: React.FC<{ controls?: RecordingConsentControlsState }> = ({ controls }) => {
   if (!controls) return null;
-  const { canWithdraw, isWithdrawing, withdrawFailure, notStored, isStoring, roomCheck, withdraw, retryStay } = controls;
-  if (!canWithdraw && !notStored && !withdrawFailure && !roomCheck) return null;
+  const { canWithdraw, isWithdrawing, withdrawFailure, notStored, isStoring, roomCheck, devicesBack, withdraw, retryStay } = controls;
+  const line = [devicesBack && devicesBackText(devicesBack), roomCheck && ROOM_CHECK_TEXT[roomCheck]].filter(Boolean).join(' ');
+  const isEmpty = !canWithdraw && !notStored && !withdrawFailure && !line;
 
   return (
-    <div className="flex shrink-0 flex-col gap-2 border-t border-border bg-card px-3 py-2 text-xs">
-      {roomCheck && (
-        <p role="status" data-testid="recording-check" className="text-foreground">
-          {ROOM_CHECK_TEXT[roomCheck]}
-        </p>
-      )}
+    <div className={cn(!isEmpty && 'flex shrink-0 flex-col gap-2 border-t border-border bg-card px-3 py-2 text-xs')}>
+      {/* Always on the page: a screen reader announces a change inside a region that it knows already. */}
+      <div aria-live="polite" className={cn(!line && 'sr-only')}>
+        {line && (
+          <p data-testid="recording-check" className="text-foreground">
+            {line}
+          </p>
+        )}
+      </div>
       {notStored && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p role="alert" className="text-foreground">
