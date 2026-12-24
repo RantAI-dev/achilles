@@ -4941,7 +4941,7 @@ export interface components {
          * @enum {string}
          */
         RecordingConsentDecision: "stay" | "withdraw";
-        /** @description The newest stored answer of one connection. */
+        /** @description The answer that holds for one connection. */
         RecordingConsentResponse: {
             connectionId: string;
             decidedAt: string;
@@ -15291,7 +15291,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The newest stored answer of that connection */
+            /** @description The answer that holds for that connection */
             200: {
                 headers: {
                     [name: string]: unknown;
