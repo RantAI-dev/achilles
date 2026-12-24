@@ -187,7 +187,8 @@ pub struct MeetingRecording {
     pub is_deletable: bool,
     /// Whether a compose run of the recording failed once, so the file takes longer than usual.
     pub is_delayed: bool,
-    /// When the file is expected. Not worked out yet, so always `None`.
+    /// When the file of a recording that is being put together is expected. `None` for every other
+    /// recording, and while no compose worker is heard from.
     pub expected_ready_at: Option<String>,
     /// Whether the recorder had to leave somebody out of the file.
     pub has_missing_people: bool,
