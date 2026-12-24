@@ -53,6 +53,7 @@ jobs:
       rust: ${{ steps.plan.outputs.rust }}
       contract: ${{ steps.plan.outputs.contract }}
       wasm: ${{ steps.plan.outputs.wasm }}
+      vendor: ${{ steps.plan.outputs.vendor }}
       reuse: ${{ steps.plan.outputs.reuse }}
     steps:
       # A manual run on another branch would turn this check green on that branch's head without the
@@ -129,6 +130,7 @@ jobs:
             echo "rust=$(has rust)"
             echo "contract=$(has contract)"
             echo "wasm=$(has wasm)"
+            echo "vendor=$(has vendor)"
             echo "reuse=$REUSE"
           } >> "$GITHUB_OUTPUT"
 
@@ -323,7 +325,7 @@ jobs:
           docker logs --tail 100 achilles-pg || true
           docker logs --tail 50 seaweedfs || true
 
-  # The deploy and wasm parts and the repository checks. The job runs whenever the plan succeeded, and
+  # The deploy, wasm and vendor parts and the repository checks. The job runs whenever the plan succeeded, and
   # its run step reads the parts from the plan, so no per-part output can skip one.
   deploy-wasm-repo:
     needs: plan
@@ -342,13 +344,25 @@ jobs:
         with:
           bun-version: "1.5.0"
       - name: Setup Rust
-        if: needs.plan.outputs.wasm == 'true'
+        if: needs.plan.outputs.wasm == 'true' || needs.plan.outputs.vendor == 'true'
         run: rustup toolchain install --no-self-update && rustup show active-toolchain
-      - name: Cache Rust dependencies for wasm
-        if: needs.plan.outputs.wasm == 'true'
+      - name: List the copied workspaces
+        id: copies
+        if: needs.plan.outputs.wasm == 'true' || needs.plan.outputs.vendor == 'true'
+        run: |
+          set -euo pipefail
+          # A description that cannot be read is reported by the parts below, not here.
+          workspaces="$(scripts/vendor-test.sh --workspaces)" || workspaces=""
+          { echo "workspaces<<END"; echo "$workspaces"; echo "END"; } >> "$GITHUB_OUTPUT"
+      # One cache for wasm and the copies in vendor/. With two, each would delete the downloaded
+      # crates of the other before it saves.
+      - name: Cache Rust dependencies for wasm and vendor
+        if: needs.plan.outputs.wasm == 'true' || needs.plan.outputs.vendor == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: "wasm -> target"
+          workspaces: |
+            wasm -> target
+            ${{ steps.copies.outputs.workspaces }}
           shared-key: wasm
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Cache wasm-bindgen CLI
@@ -357,6 +371,14 @@ jobs:
         with:
           path: ~/.cache/achilles-wasm-bindgen
           key: wasm-bindgen-${{ hashFiles('wasm/Cargo.lock') }}
+      # The official VP8 and Opus streams (scripts/media-vectors.sh), so that their servers are asked
+      # only when the hash list changes.
+      - name: Cache the media test streams
+        if: needs.plan.outputs.vendor == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/achilles-media-vectors
+          key: media-vectors-${{ hashFiles('scripts/media-vectors.sha256') }}
       - name: Check the plan
         env:
           MODE: ${{ needs.plan.outputs.mode }}
@@ -365,7 +387,7 @@ jobs:
           set -uo pipefail
           now="$(scripts/check.sh --plan ${MODE:+"$MODE"})"
           [ "$now" = "$PLANNED" ] || { echo "The parts changed after setup: planned $PLANNED, now $now."; git status --short; exit 1; }
-      - name: Run the planned deploy, wasm and repository parts
+      - name: Run the planned deploy, wasm, vendor and repository parts
         env:
           MODE: ${{ needs.plan.outputs.mode }}
           PLANNED: ${{ needs.plan.outputs.parts }}
@@ -374,7 +396,7 @@ jobs:
           jq -e 'type == "array"' <<<"$PLANNED" >/dev/null || { echo "The planned parts are not a JSON list: $PLANNED"; exit 1; }
           # A part that fails does not stop the ones after it, and the job fails if any did.
           fail=0
-          for part in deploy wasm repo; do
+          for part in deploy wasm vendor repo; do
             jq -e --arg p "$part" 'index($p) != null' <<<"$PLANNED" >/dev/null || continue
             CHECK_LOG_DIR="$RUNNER_TEMP/check-logs" scripts/check.sh ${MODE:+"$MODE"} --part "$part" || fail=1
           done

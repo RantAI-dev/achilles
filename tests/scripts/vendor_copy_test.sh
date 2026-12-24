@@ -76,9 +76,13 @@ patch_copy 0002-float.patch
 out="$(run "$base")"; rc=$?
 check "upstream plus patches passes" 0 "$rc"
 check "upstream plus patches is counted" "vendor: ok (1 copies, 3 files, 2 patches)" "$out"
-# A pre-commit hook runs the check with the hook's git variables set.
-out="$(cd "$base" && GIT_DIR="$base/.git" GIT_INDEX_FILE="$base/.git/index" bash "$script" 2>&1)"; rc=$?
-check "it passes under a hook's git variables" 0 "$rc"
+# A hook sets the git variables of the repository, and a user's git config may rewrite line ends.
+# Neither may reach the patches, which come off in another folder.
+printf '[core]\n\tautocrlf = true\n' >"$work/gitconfig"
+out="$(cd "$base" && GIT_DIR="$base/.git" GIT_WORK_TREE="$base" GIT_INDEX_FILE="$base/.git/index" bash "$script" 2>&1)"; rc=$?
+check "it passes under a hook's git variables" "0 " "$rc $(grep -v '^vendor: ok' <<<"$out")"
+out="$(cd "$base" && GIT_CONFIG_GLOBAL="$work/gitconfig" bash "$script" 2>&1)"; rc=$?
+check "it passes under a git config that changes line ends" "0 " "$rc $(grep -v '^vendor: ok' <<<"$out")"
 
 i=0
 fails() { # fails <name> <text the output must hold> <shell code, run in a copy of the good repository>
