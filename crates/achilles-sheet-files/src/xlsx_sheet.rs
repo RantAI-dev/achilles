@@ -155,6 +155,12 @@ impl Sheets {
                 }
             }
             match name.as_str() {
+                // A row stands in the data of the sheet and nowhere else.
+                "row"
+                    if !(path.len() == 2 && path.get(1).is_some_and(|one| one == "sheetData")) =>
+                {
+                    return Err(OfficeError::Invalid);
+                }
                 "row" | "col" => {
                     let attributes = attributes(start)?;
                     let grouped = attributes.get("outlineLevel").is_some_and(|l| l != "0");
