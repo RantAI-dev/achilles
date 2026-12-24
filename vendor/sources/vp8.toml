@@ -7,5 +7,8 @@ left_out = [
   "crates/vp8-encoder/examples",
 ]
 added = []
+# The feature "conformance" is off. Its test reads the official streams from a folder the copy does not
+# have. crates/achilles-media-codecs/tests/official_vectors.rs runs the same streams, and the vendor
+# part starts it.
 tests = true
 security = "https://github.com/AlakazamLabs/vp8/security/advisories"
