@@ -15,9 +15,7 @@ use super::fresh::Changes;
 use super::webhook::{Deliverer, Ledger, Picture};
 use crate::{ApiError, EngineHandle, EventReceiver, HostError, HostEvent};
 
-/// How often the engine is asked for its rooms after it lost events, and the pause in between.
-/// It has no time for longer than that only when it has stopped working.
-const LOOKS: usize = 10;
+/// The pause before the engine is asked for its rooms again when it had no time to answer.
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 pub(super) struct Reports {
@@ -77,8 +75,6 @@ impl Reports {
                 looking = self.look();
             } else if let Some(picture) = seen {
                 self.tell_missing(ledger.compare(picture, (self.clock)()));
-            } else {
-                tracing::error!("the API server may not know which rooms are open");
             }
         }
         // Before a shutdown the engine closes every room. If it had no time to say so for one of
@@ -126,19 +122,19 @@ impl Reports {
     }
 
     /// Asks the engine what is there, beside the reading of its reports: it may have paused its
-    /// commands until they are read.
+    /// commands until they are read. There is no picture when the engine has ended, and then every
+    /// room is over anyway.
     fn look(&self) -> JoinSet<Option<Picture>> {
         let engine = self.engine.clone();
         let mut looking = JoinSet::new();
         looking.spawn(async move {
-            for _ in 0..LOOKS {
+            loop {
                 match picture(&engine).await {
                     Ok(picture) => return Some(picture),
                     Err(HostError::Stopped) => return None,
                     Err(_) => tokio::time::sleep(LOOK_AGAIN).await,
                 }
             }
-            None
         });
         looking
     }
