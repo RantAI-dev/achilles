@@ -27,6 +27,10 @@ test('one strip that can not be read is a broken picture, whenever it came', () 
   expect(unbroken([camera!])(seen([picture(500, null), picture(1100, 1)]))[0]!).toContain('1 pictures of ana at ben');
 });
 
+test('no picture at all is not taken for one without a fault', () => {
+  expect(unbroken([camera!])(seen([]))).toEqual(['no picture of ana came to ben']);
+});
+
 describe('the way media goes', () => {
   const way = (local: string, remote: string, connection = 'publisher', t = 1000) => state(t, 'ana', 'session', { connection, pair: { local, remote } });
   const tcp = way('prflx tcp active port 39014', 'host tcp passive port 7881');

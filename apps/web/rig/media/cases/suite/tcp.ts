@@ -1,19 +1,17 @@
 /** Media over TCP, for people whose network lets no UDP through. */
 import type { StepMark } from '../../types.ts';
+import { blocked } from '../blocked.ts';
 import { eachOther } from '../cast.ts';
 import { arrives, mixedUp, notTold } from '../checks.ts';
 import { goesOver, timed } from '../media.ts';
-import { NotTested, type Case, type Setup } from '../types.ts';
+import type { Case, Setup } from '../types.ts';
 
 const PEOPLE = ['ana', 'ben'] as const;
 const SETUP: Setup = { why: 'the server is reached without UDP' };
 const OVER_TCP = 'ana goes over TCP, on both ends';
 const BLOCK = 'no UDP gets through between ana and the server';
 
-const checkBlocked = ({ shaped }: StepMark) => {
-  if (!shaped || shaped.up.bypassedPackets + shaped.down.bypassedPackets > 0) throw new NotTested('packets of ana went around the filter');
-  if (shaped.up.droppedPackets === 0) throw new NotTested('ana did not try UDP at all');
-};
+const NO_UDP = 'ana did not try UDP at all';
 
 export const tcpOnly: Case = {
   name: 'tcp-only',
@@ -31,7 +29,7 @@ export const tcpOnly: Case = {
     await stays('nobody is taken for somebody else', 'ana', 10_000, mixedUp(eachOther(PEOPLE)));
     await step('the call goes on', () => Promise.resolve());
     await until('both still see and hear each other', 'ana', 5000, arrives(eachOther(PEOPLE)));
-    if (end) checkBlocked(await end());
+    if (end) blocked(await end(), NO_UDP);
   },
 };
 
@@ -65,6 +63,6 @@ export const udpDies: Case = {
     await stays('ana kept her place', 'ana', 1000, notTold('ana', ['reconnecting', 'disconnected']));
     await step('the call goes on', () => Promise.resolve());
     await until('both still see and hear each other', 'ana', 5000, arrives(eachOther(PEOPLE)));
-    if (end) checkBlocked(await end());
+    if (end) blocked(await end(), NO_UDP);
   },
 };

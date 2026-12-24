@@ -1,5 +1,5 @@
 import { eachOther, NUMBERS, type Name } from '../cast.ts';
-import { arrives, mixedUp } from '../checks.ts';
+import { arrives, mixedUp, told } from '../checks.ts';
 import type { Case, Look } from '../types.ts';
 
 const SECOND = 'cleo and dan join another room';
@@ -36,6 +36,10 @@ export const twoRooms: Case = {
       await tell('cleo', 'sendData', { text: 'from cleo' });
     });
     await stays(APART, 'ana', 5000, strangers);
+    await until('each message comes to the other one in its room', 'ben', 5000, (seen) => [
+      ...told('ben', 'data', { from: 'ana', text: 'from ana' })(seen),
+      ...told('dan', 'data', { from: 'cleo', text: 'from cleo' })(seen),
+    ]);
     const tracks = ROOMS.flatMap((people) => eachOther(people));
     await until('each room sees and hears itself', 'ana', 5000, arrives(tracks));
     await until('no sound of one room is in the other', 'ana', 5000, mixedUp(tracks));

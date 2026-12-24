@@ -75,11 +75,19 @@ export const leaks = (tracks: readonly Expected[]): Look => (seen) =>
     return late.length > 0 ? [`${named(track)}: ${late.length} pictures still came, the last one painted ${seconds(late.at(-1)!.at - end)} after it`] : [];
   });
 
-/** Tracks that carry another person than they say. */
+/** Whether anything readable ever came in this track. */
+const came = (events: readonly RigEvent[], track: Expected): boolean =>
+  isPicture(track.source)
+    ? picturesOf(events, track).some(({ saw }) => saw !== null)
+    : tonesOf(events, track).some(({ symbols }) => symbols.some((symbol) => symbol >= 0));
+
+/** Tracks that carry another person than they say. One that carried nothing at all is no proof, and is told too. */
 export const mixedUp = (tracks: readonly Expected[]): Look => ({ events }) =>
   tracks.flatMap((track) => {
+    if (!came(events, track)) return [`${named(track)} carried nothing`];
     const found = isPicture(track.source) ? wrongPictures(events, track) : wrongMelody(events, track);
-    return (found ?? []).map(({ saw }) => `${named(track)} carried ${saw} instead of ${track.number}`);
+    if (!found) return [`${named(track)}: ${track.from} never began a melody, so nobody knows the right number`];
+    return found.map(({ saw }) => `${named(track)} carried ${saw} instead of ${track.number}`);
   });
 
 /** Every track has come exactly once since the last step began. */
