@@ -19,6 +19,8 @@ pub(super) const PLENTY: i64 = 100_000_000;
 /// Only the lowest layer sends.
 const LOWEST_ONLY: Bitrates = [[100, 0, 0, 0], [0; 4], [0; 4]];
 
+type Mute = fn(&mut Forwarder, bool) -> bool;
+
 fn every_layer() -> impl Iterator<Item = VideoLayer> {
     (0..3).flat_map(|s| (0..4).map(move |t| layer(s, t)))
 }
@@ -309,7 +311,7 @@ fn a_reset_forgets_only_the_allocated_layer() {
 
 #[test]
 fn a_mute_gives_everything_back_in_every_call() {
-    let mutes: [(fn(&mut Forwarder, bool) -> bool, VideoPauseReason); 2] = [
+    let mutes: [(Mute, VideoPauseReason); 2] = [
         (|f, muted| f.mute(muted, true), VideoPauseReason::Muted),
         (Forwarder::pub_mute, VideoPauseReason::PubMuted),
     ];
