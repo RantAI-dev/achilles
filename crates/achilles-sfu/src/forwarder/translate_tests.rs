@@ -480,3 +480,26 @@ fn forwarder_simulcast_temporal_layer_after_switch() {
     let (_, available) = f.get_next_higher_transition(&bitrates, false).unwrap();
     assert!(available);
 }
+
+#[test]
+fn a_deficient_track_disallows_resends_by_layer() {
+    // forwarder.go:1855-1864
+    let mut f = vp8();
+    f.vls.set_current(layer(1, 0));
+    f.vls.set_target(layer(0, 0));
+    assert_eq!(f.rtx_disallowed_layers(), [false; 3]);
+
+    // the target is below the current layer: every layer
+    f.last_allocation.is_deficient = true;
+    assert_eq!(f.rtx_disallowed_layers(), [true; 3]);
+
+    // the target is above it, or the same: the layers above the current one
+    f.vls.set_target(layer(2, 0));
+    assert_eq!(f.rtx_disallowed_layers(), [false, false, true]);
+    f.vls.set_target(layer(1, 0));
+    assert_eq!(f.rtx_disallowed_layers(), [false, false, true]);
+
+    // nothing is forwarded: every layer is above -1
+    f.vls.set_current(layer(-1, -1));
+    assert_eq!(f.rtx_disallowed_layers(), [true; 3]);
+}
