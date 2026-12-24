@@ -90,6 +90,12 @@ mod recordings_hash_support;
 mod recordings_library;
 #[path = "postgres/recordings_orphan_ownership.rs"]
 mod recordings_orphan_ownership;
+#[path = "postgres/recordings_purge.rs"]
+mod recordings_purge;
+#[path = "postgres/recordings_purge_net.rs"]
+mod recordings_purge_net;
+#[path = "postgres/recordings_purge_support.rs"]
+mod recordings_purge_support;
 #[path = "postgres/recordings_races.rs"]
 mod recordings_races;
 #[path = "postgres/recordings_reconcile.rs"]

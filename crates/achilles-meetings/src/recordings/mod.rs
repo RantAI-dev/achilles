@@ -11,6 +11,7 @@ mod hash_worker;
 mod library;
 mod log_crypto;
 mod ownership;
+mod purge;
 mod reconcile;
 mod reconcile_rust;
 mod service;
@@ -34,6 +35,10 @@ pub use log_crypto::{
     MAX_LOG_OBJECTS_PER_RECORDING, OpenError, SealError, open_log_object, seal_log_object,
 };
 pub use ownership::recording_owned_keys;
+pub use purge::{
+    OpenUpload, OpenUploadsPage, PurgeObjectPage, PurgeReport, RecordingPurgeDeps,
+    RecordingPurgeStore, SecondNetReport, purge_once, purge_second_net_once, run_recording_purge,
+};
 pub use reconcile::{
     ReconcileReport, RecordingReconcileDeps, reconcile_once, run_recording_reconcile,
 };
@@ -57,6 +62,9 @@ pub mod for_test {
     pub use super::hash_worker::{
         HashWorkerTimings, drain_orphan_recording_keys_with, hash_once_with_timings,
         run_recording_hash_worker_with_timings,
+    };
+    pub use super::purge::{
+        PurgeTimings, purge_once_with, purge_second_net_once_with, run_recording_purge_with_timings,
     };
     pub use super::reconcile::{
         ReconcileTimings, reconcile_once_with_memory, run_recording_reconcile_with_timings,
