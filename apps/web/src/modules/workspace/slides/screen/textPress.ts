@@ -1,5 +1,5 @@
-// What a press does to an open text: it stays for a press that belongs to it, also in the box but
-// beside the letters, where the caret then goes to the nearest place.
+// What a press does to an open text: it stays for a press that belongs to it, also in its box or in
+// the notes but beside the letters, where the caret then goes to the nearest place.
 import type { Page, SlideElement } from '../deck';
 import { pagePoint, toFrame } from '../edit/geometry';
 import { px } from '../stage/units';
@@ -33,8 +33,12 @@ export function textStays(event: PointerEvent, screen: Element, page: Page | nul
   const inText = !!target.closest?.('[data-text-layer]');
   const slide = screen.querySelector('[data-page]');
   const inBox = !!box && !!page && !!slide?.contains(target) && (inText || inFrame(box, page, slide, event));
-  if (!inBox) return inText;
-  const field = slide!.querySelector<HTMLElement>('[data-text-layer] [contenteditable="true"]');
+  const pane = target.closest?.('[data-notes]');
+  const notes = pane?.querySelector<HTMLElement>('[contenteditable="true"]');
+  if (!inBox && !notes) return inText;
+  // The scrollbar of the notes.
+  if (pane === target && pane.clientWidth > 0 && event.offsetX >= pane.clientWidth) return true;
+  const field = notes ?? slide!.querySelector<HTMLElement>('[data-text-layer] [contenteditable="true"]');
   if (field && !field.contains(target) && event.button === 0) {
     // Or the browser takes the focus from the text.
     event.preventDefault();
