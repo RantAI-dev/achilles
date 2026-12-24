@@ -1830,6 +1830,28 @@ FAKEDOCKER3
   assert_eq "$(cat "$dir/work/backup_ok" 2>/dev/null)" "true" "successful restore writes backup_ok=true"
 }
 
+case_backup_check_leaves_log_key_rows_out() {
+  local dir="$TMPDIR_TEST/backup-keys" fakebin="$TMPDIR_TEST/backup-keys-bin" dumps
+  mkdir -p "$dir" "$fakebin"
+  cat >"$fakebin/docker" <<FAKEDOCKER4
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$dir/argv"
+FAKEDOCKER4
+  chmod +x "$fakebin/docker"
+  # shellcheck disable=SC2034 # WORKDIR/PREFIX/IMG_POSTGRES are read by the eval-defined function
+  (
+    export PATH="$fakebin:$PATH"
+    WORKDIR="$dir"; PREFIX="testprefix"; IMG_POSTGRES="img:pg"
+    eval "$(sed -n '/^run_backup_check() {/,/^}/p' "$LIB_DIR/measure_recording_stack.sh")"
+    run_backup_check
+  ) >/dev/null 2>&1 || fail "the backup check must pass with a docker that answers every call"
+  dumps="$(grep -E '(^| )pg_dump ' "$dir/argv" || true)"
+  [ -n "$dumps" ] || fail "no pg_dump call was recorded"
+  if grep -qvE -- ' --exclude-table-data=public\.meeting_recording_log_keys( |$)' <<<"$dumps"; then
+    fail "a pg_dump without the exclusion of the recording log keys: $dumps"
+  fi
+}
+
 case_prefix_collision() {
   local fakebin="$TMPDIR_TEST/collide-bin" out="" rc=0
   mkdir -p "$fakebin"
@@ -2205,6 +2227,7 @@ run_case "B5 strict criteria" case_b5_strict_criteria
 run_case "wait-egress status gate" case_wait_egress_status
 run_case "stream stats file" case_stream_stats_file
 run_case "backup early false" case_backup_check_early_false
+run_case "backup leaves the log key rows out" case_backup_check_leaves_log_key_rows_out
 run_case "prefix collision" case_prefix_collision
 run_case "collect loadtest exit codes" case_collect_loadtest
 run_case "wait for room participants" case_wait_for_room
