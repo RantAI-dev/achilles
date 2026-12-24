@@ -22,6 +22,8 @@ export interface RunOptions {
   out: string;
   /** Cores for the whole stack, as docker writes them: `0-3`. */
   cores?: string;
+  /** How many of them belong to the server alone, one when absent. */
+  serverCores?: number;
   /** `small` when absent. */
   size?: PictureSize;
   /** Lip sync offset of this browser from an earlier run. When absent it is measured before the join, which takes 25 s. */

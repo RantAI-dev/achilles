@@ -35,8 +35,11 @@ Keep the recipe and its files in a folder of your own, for example `~/.cache/my-
 - Signalling has to listen on port 7880, on all addresses, and answer any HTTP request on `/` once
   the server is ready. That is how the rig knows it can start the browsers.
 - Put the commit or hash in `name`. It is printed with every result.
-- The container has no capabilities, no new privileges, no internet, two CPUs and `memory` without
-  swap. A server that needs more does not start, and its log says why.
+- The container has no capabilities, no new privileges, no internet, and `memory` without swap. A
+  server that needs more does not start, and its log says why.
+- In a comparison the server has one core for itself. So it has in a run with `--cores 0-3`: the last
+  of those cores is the server's, and everything else uses the others. Without `--cores` nothing is
+  pinned, and the server may use two CPUs.
 
 ## Try it
 

@@ -41,6 +41,8 @@ export interface Session {
   browser: BrowserKind;
   timeline: readonly TimelinePart[];
   slots: readonly Slot[];
+  /** Cores that each server has for itself. */
+  serverCores: number;
   out: string;
 }
 
@@ -65,7 +67,7 @@ function barrier() {
 }
 
 async function runPair(session: Session, slot: Slot, attempt: number, run: RunOne, machine: Machine): Promise<PairRecord> {
-  const { reference, candidate, browser, timeline } = session;
+  const { reference, candidate, browser, timeline, serverCores } = session;
   const recipes = { a: reference, b: slot.kind === 'noise' ? reference : candidate };
   const folder = join(session.out, `${slot.kind}-${slot.no}${attempt > 1 ? `-again${attempt - 1}` : ''}`);
   const together = barrier();
@@ -74,7 +76,7 @@ async function runPair(session: Session, slot: Slot, attempt: number, run: RunOn
     const record = { server: recipes[name].name, cores: slot.cores[name] };
     try {
       const result = await run({
-        recipe: recipes[name], browser, timeline, cores: record.cores, out: join(folder, name), ready: together.arrive,
+        recipe: recipes[name], browser, timeline, cores: record.cores, serverCores, out: join(folder, name), ready: together.arrive,
       });
       return { ...record, result };
     } catch (error) {

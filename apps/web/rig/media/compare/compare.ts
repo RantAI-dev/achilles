@@ -50,7 +50,7 @@ export async function compareServers({ options, recipes, identities, out, run, m
   save('running');
   onStop?.(() => save('interrupted'));
   const pairs = await runSession(
-    { ...recipes, browser: options.browser, timeline, slots, out },
+    { ...recipes, browser: options.browser, timeline, slots, serverCores: options.serverCores, out },
     run,
     machine,
     (done) => {

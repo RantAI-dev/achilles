@@ -1,6 +1,7 @@
 /** The command line of `pairs.ts`. */
 import { parseArgs } from 'node:util';
 import type { BrowserKind } from '../types.ts';
+import { CORES_PER_SIDE } from './schedule.ts';
 import { type FaultStep, fitSteps, parseSteps, STEP_ORDER } from './timeline.ts';
 
 export interface Options {
@@ -12,6 +13,8 @@ export interface Options {
   dropped: FaultStep[];
   pairs: number;
   noisePairs: number;
+  /** Cores that each server has for itself. */
+  serverCores: number;
   quick: boolean;
   out?: string;
 }
@@ -33,6 +36,7 @@ export function parseOptions(args: string[]): Options {
       pairs: { type: 'string' },
       'noise-pairs': { type: 'string' },
       minutes: { type: 'string' },
+      'server-cores': { type: 'string', default: '1' },
       quick: { type: 'boolean', default: false },
       out: { type: 'string' },
     },
@@ -45,6 +49,8 @@ export function parseOptions(args: string[]): Options {
   }
   const pairs = quick ? 1 : count('pairs', values.pairs ?? '5', 1);
   const noisePairs = quick ? 0 : count('noise-pairs', values['noise-pairs'] ?? '2', 0);
+  const serverCores = count('server-cores', values['server-cores'], 1);
+  if (serverCores >= CORES_PER_SIDE) throw new Error(`--server-cores is at most ${CORES_PER_SIDE - 1}: a side has ${CORES_PER_SIDE} cores, and the browsers need one`);
   const wanted = values.steps === undefined ? [...STEP_ORDER] : parseSteps(values.steps);
   let steps = wanted;
   let dropped: FaultStep[] = [];
@@ -53,5 +59,5 @@ export function parseOptions(args: string[]): Options {
     if (!(minutes > 0)) throw new Error('--minutes is a number above 0');
     ({ kept: steps, dropped } = fitSteps(wanted, pairs + noisePairs, minutes));
   }
-  return { reference, candidate, browser, steps, dropped, pairs, noisePairs, quick, out: values.out };
+  return { reference, candidate, browser, steps, dropped, pairs, noisePairs, serverCores, quick, out: values.out };
 }

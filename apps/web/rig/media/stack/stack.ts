@@ -6,6 +6,7 @@ import type { BrowserKind, ServerRecipe, StepMark, StepName } from '../types.ts'
 import { PORT, type CommandName, type Commands } from '../driver/protocol.ts';
 import { redact } from '../driver/redact.ts';
 import { browserContainer } from './browser.ts';
+import { splitCores, type Split } from './cores.ts';
 import { dockerFor, type ContainerSpec } from './docker.ts';
 import { openDriverLink } from './driverLink.ts';
 import { keepUntilDown } from './lifetime.ts';
@@ -27,8 +28,10 @@ export interface StackOptions {
   browsers: { kind: BrowserKind; people: string[] }[];
   /** The person whose network is shaped. */
   shaped?: string;
-  /** Cores for the whole stack, as docker writes them: `0-3`. */
+  /** Cores for the whole stack, as docker writes them: `0-3`. Without them nothing is pinned. */
   cores?: string;
+  /** How many of `cores`, from the last one on, belong to the server alone. One when absent. */
+  serverCores?: number;
 }
 
 export interface CpuUse {
@@ -66,7 +69,7 @@ export function cpuStatPath(procCgroup: string): string | null {
   return group ? `/sys/fs/cgroup${group}/cpu.stat` : null;
 }
 
-function check({ browsers, shaped, cores }: StackOptions) {
+function check({ browsers, shaped, cores, serverCores }: StackOptions): Split {
   const people = browsers.flatMap((browser) => browser.people);
   if (new Set(people).size !== people.length) throw new Error('two people have the same name');
   for (const name of people) if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`not a name for a person: ${name}`);
@@ -74,7 +77,7 @@ function check({ browsers, shaped, cores }: StackOptions) {
   if (shaped !== undefined && !browsers.some(({ people: [only, ...more] }) => only === shaped && more.length === 0)) {
     throw new Error(`${shaped} needs a browser alone to be shaped`);
   }
-  if (cores !== undefined && !/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(cores)) throw new Error(`not a set of cores: ${cores}`);
+  return splitCores(cores, serverCores);
 }
 
 async function bundle(scripts: Record<string, string>, outdir: string) {
@@ -84,7 +87,7 @@ async function bundle(scripts: Record<string, string>, outdir: string) {
   }
 }
 
-function serverContainer(recipe: ServerRecipe, ip: string, config: string, cores?: string): ContainerSpec {
+export function serverContainer(recipe: ServerRecipe, ip: string, config: string, split: Split): ContainerSpec {
   const mounts = [{ from: config, to: '/rig-config.yaml' }];
   if (recipe.binary) mounts.push({ from: recipe.binary, to: '/server' });
   return {
@@ -93,9 +96,9 @@ function serverContainer(recipe: ServerRecipe, ip: string, config: string, cores
     command: recipe.command.map((word) => word.replaceAll('{config}', '/rig-config.yaml')),
     net: { ip },
     memory: recipe.memory,
-    cpus: 2,
+    cpus: split.serverCpus,
     pids: 512,
-    cores,
+    cores: split.server,
     mounts,
     env: recipe.env,
     seccomp: recipe.seccomp,
@@ -109,8 +112,8 @@ function serverContainer(recipe: ServerRecipe, ip: string, config: string, cores
  * down afterwards: when `work` is done, when it or the start fails, and on Ctrl-C.
  */
 export async function withStack<T>(options: StackOptions, work: (stack: Stack) => Promise<T>): Promise<T> {
-  check(options);
-  const { recipe, browsers, cores } = options;
+  const split = check(options);
+  const { recipe, browsers } = options;
   const run = `mrig-${randomBytes(4).toString('hex')}`;
   const docker = dockerFor(run);
   const keys: ServerKeys = { key: 'rig', secret: randomBytes(24).toString('hex') };
@@ -140,7 +143,7 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
     }
   };
   const info: Record<string, unknown> = {
-    run, recipe: recipe.name, image: recipe.image, browsers, shaped: options.shaped, cores,
+    run, recipe: recipe.name, image: recipe.image, browsers, shaped: options.shaped, cores: options.cores, split,
     started: new Date().toISOString(), loadAtStart: loadavg(),
   };
 
@@ -174,7 +177,7 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
     const prefix = await docker.network();
     const ip = { server: `${prefix}.10`, driver: `${prefix}.11`, person: (index: number) => `${prefix}.${20 + index}` };
     writeFileSync(at('server.yaml'), fillConfig(recipe.config, ip.server, keys));
-    await docker.start(serverContainer(recipe, ip.server, at('server.yaml'), cores));
+    await docker.start(serverContainer(recipe, ip.server, at('server.yaml'), split));
     await docker.start({
       part: 'driver',
       image: 'debian:trixie-slim',
@@ -183,7 +186,7 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
       memory: '512m',
       cpus: 1,
       pids: 64,
-      cores,
+      cores: split.others,
       user: `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`,
       env: { PEOPLE: browsers.flatMap(({ people }) => people).join(','), SERVER: `http://${ip.server}:${SIGNAL_PORT}/` },
       mounts: [
@@ -197,12 +200,12 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
     await link.waitFor('server', 20_000);
     await Promise.all(
       browsers.map(({ kind, people }, index) =>
-        docker.start(browserContainer(kind, { people, ip: ip.person(index), driver: `${ip.driver}:${PORT}`, cores })),
+        docker.start(browserContainer(kind, { people, ip: ip.person(index), driver: `${ip.driver}:${PORT}`, cores: split.others })),
       ),
     );
     const shaped = options.shaped;
     const shaper = shaped
-      ? await startShaper(docker, { part: shaped, ip: ip.person(parts.indexOf(shaped)) }, { part: 'server', ip: ip.server }, cores)
+      ? await startShaper(docker, { part: shaped, ip: ip.person(parts.indexOf(shaped)) }, { part: 'server', ip: ip.server }, split.others)
       : null;
     const pageOf = (who: string) => link.waitFor(`page of ${who}`, 60_000);
     await Promise.all(browsers.flatMap(({ people }) => people).map(pageOf));

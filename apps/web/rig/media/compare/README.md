@@ -4,6 +4,11 @@
 its own network, three people and four of the eight cores. It says per step whether the candidate is
 worse than the reference.
 
+**A server gets one core.** The last of the four belongs to the server alone. The browsers, the page
+server and the shaping share the other three, so a server that wants more CPU does not take it from
+the browsers. What the table says holds for a server with one core. `--server-cores 2` gives both
+servers two, for a session with more people. At least one core stays with the browsers.
+
 ## 1. Write a recipe
 
 A recipe says how to start your server; `../recipes/README.md` has the fields. `../recipes/livekit.json`

@@ -152,11 +152,11 @@ describe('a run of the rig as numbers', () => {
       return rig([clean, shaped, clean]);
     });
     const request = {
-      recipe: recipe('livekit'), browser: 'chrome' as const, timeline, cores: '4-7', out: '/o', ready: async () => {},
+      recipe: recipe('livekit'), browser: 'chrome' as const, timeline, cores: '4-7', serverCores: 2, out: '/o', ready: async () => {},
     };
     await runs(request);
     await runs(request);
     expect(asked[0]!.steps).toEqual([{ step: 'clean', seconds: 50 }, { step: 'rate400', seconds: 40 }, { step: 'clean', seconds: 70 }]);
-    expect([asked[0]!.cores, asked[0]!.loopback, asked[1]!.loopback?.medianMs]).toEqual(['4-7', undefined, 45]);
+    expect([asked[0]!.cores, asked[0]!.serverCores, asked[0]!.loopback, asked[1]!.loopback?.medianMs]).toEqual(['4-7', 2, undefined, 45]);
   });
 });

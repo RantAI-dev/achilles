@@ -12,6 +12,7 @@ const session = (pairs: number, noisePairs: number): Session => ({
   browser: 'chrome',
   timeline: timelineOf(['rate400']),
   slots: schedule(pairs, noisePairs),
+  serverCores: 1,
   out: '/nowhere',
 });
 
@@ -49,6 +50,15 @@ describe('a pair', () => {
     });
     expect(pair!.voidBecause).toEqual([{ side: 'b', kind: 'rig', reason: 'no such image' }]);
     expect(pair!.sides.a.result?.valid).toBe(true);
+  });
+
+  test('gives both servers the same number of cores for themselves', async () => {
+    const given: string[] = [];
+    await run({ ...session(1, 0), serverCores: 2 }, async ({ cores, serverCores }) => {
+      given.push(`${serverCores} of ${cores}`);
+      return result();
+    });
+    expect(given).toEqual(['2 of 0-3', '2 of 4-7']);
   });
 
   test('gives each server its side, and the reference both sides of a noise pair', async () => {
