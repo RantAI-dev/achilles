@@ -112,6 +112,7 @@ export function judge(findings: Findings, expect: Range[], allowLoss = false): O
       filled &&= missing.length === 0;
     }
   }
-  const sound = filled && all.length === 0 && !hits.some((h) => h.what === 'time');
+  // A forbidden string is one too many here as well: the list of such a run leaves out who may be there.
+  const sound = filled && all.length === 0 && !hits.some((h) => h.what === 'time' || h.what === 'text');
   return sound ? done('FOUND', 0) : done('NOT PROVEN', 2);
 }

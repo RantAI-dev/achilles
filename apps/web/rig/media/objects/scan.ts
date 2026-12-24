@@ -178,7 +178,7 @@ async function main(args: string[]): Promise<number> {
   const input: ScanInput = {
     objects: options.objects,
     openUploads: options.openUploads,
-    forbid: parseForbid(await text(options.forbid)),
+    forbid: parseForbid(await text(options.forbid), options.expect.length > 0),
     keys: options.keys ? parseKeys(await text(options.keys)) : new Map(),
     allowed: options.allowed ? parseAllowed(await text(options.allowed)) : undefined,
     timesNotJudged: options.timesNotJudged,

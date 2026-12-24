@@ -153,6 +153,11 @@ describe('what the scan is given', () => {
     }
   });
 
+  test('the list of strings may be empty only when that is asked for', () => {
+    expect(parseForbid('\n', true)).toEqual([]);
+    expect(refusal(() => parseForbid('ab', true))).toContain('shorter than 3');
+  });
+
   test('ranges and options', () => {
     expect(parseRange('2026-12-24T12:00:00Z..1798113605000000')).toEqual({ clock: 'log', from: 1798113600000000, to: 1798113605000000, text: '2026-12-24T12:00:00Z..1798113605000000' });
     const options = parseArgs(['--objects', 'o', '--forbid', 'f', '--out', 'r', '--clock-shift-ms', '250', '--expect-found', '0s..5s']);

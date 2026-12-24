@@ -210,6 +210,16 @@ describe('a run that has to find the marks', () => {
     expect(got.report).toContain('magenta: in every 5 s');
   });
 
+  test('proves nothing with a forbidden string, and needs none', async () => {
+    const objects = [marked(0), marked(4)];
+    const demanded = (forbid: string[]) => run(objects, { expect: range(0, 5), forbid });
+    expect(verdict(await demanded([]))).toEqual(['FOUND', 0]);
+    const got = await demanded([ana.name]);
+    expect(verdict(got)).toEqual(NOT_PROVEN);
+    expect(got.report).toContain('magenta: in every 5 s');
+    expect(USAGE).toContain('any string that is found makes it NOT PROVEN');
+  });
+
   test('proves nothing with a hole, a missing kind or a problem', async () => {
     const hole = await run([marked(0), marked(8)], { expect: range(0, 9) });
     expect(verdict(hole)).toEqual(NOT_PROVEN);
