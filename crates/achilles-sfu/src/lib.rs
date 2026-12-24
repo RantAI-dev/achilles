@@ -18,6 +18,7 @@ pub mod bwe;
 pub mod ccutils;
 pub mod codec;
 pub mod codecmunger;
+pub mod keyframe_request;
 pub mod ours;
 pub mod pacer;
 pub mod packet;
