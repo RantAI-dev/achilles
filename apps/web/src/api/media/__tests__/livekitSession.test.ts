@@ -1160,4 +1160,17 @@ describe('createLiveKitAdapter camera quality on a weak own link', () => {
     }
     await session.leave();
   });
+
+  it('asks for a low camera that arrives on a poor link, with no new quality report', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(RoomEvent.ConnectionQualityChanged, 'lost', room.localParticipant);
+    const { remote, asked } = remoteWithCamera('jordan-lee');
+    room.remoteParticipants.set(remote.identity, remote);
+
+    room.emit(RoomEvent.TrackSubscribed);
+
+    expect(asked).toEqual([0]);
+    await session.leave();
+  });
 });
