@@ -1,5 +1,6 @@
 import type { Ref } from 'react';
 import type { DocSession } from '../../../../lib/docSync/types';
+import type { LostText } from '../../live/lostText';
 import type { CalcPort } from '../calc/protocol';
 import type { CalcBook, CalcSheet } from '../calc/types';
 import type { Area } from '../model/types';
@@ -30,11 +31,7 @@ export interface SheetLeave {
   writing(): boolean;
 }
 
-export interface LostText {
-  /** What happened, as a notice of the editor would say it. */
-  message: string;
-  text: string;
-}
+export type { LostText };
 
 export interface SheetClipboard {
   copy(event: ClipboardEvent): void;
