@@ -270,3 +270,8 @@ required-features = ["pg-tests"]
 [[test]]
 name = "office_export_store_pg"
 required-features = ["pg-tests"]
+
+# The CSV export of a sheet through the booted router and the real office child.
+[[test]]
+name = "sheet_exports_pg"
+required-features = ["pg-tests"]
