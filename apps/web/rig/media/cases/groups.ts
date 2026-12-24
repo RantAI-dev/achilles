@@ -5,13 +5,13 @@ const STACK_SECONDS = 40;
 /** A run of a group takes at most ten minutes, also on a busy machine. */
 export const LIMIT_SECONDS = 420;
 
-/** Cases in their order, cut so that no group is planned longer than the limit. */
+/** Cases in their order, cut where the stack has to be another one and so that no group is planned longer than the limit. */
 export function groupsOf(cases: readonly Case[], limit = LIMIT_SECONDS): Case[][] {
   const groups: Case[][] = [];
   let left = 0;
   for (const each of cases) {
     if (STACK_SECONDS + each.seconds > limit) throw new Error(`${each.name} alone is longer than a group may be`);
-    if (each.seconds > left) {
+    if (each.seconds > left || each.setup !== groups.at(-1)?.[0]?.setup) {
       groups.push([]);
       left = limit - STACK_SECONDS;
     }

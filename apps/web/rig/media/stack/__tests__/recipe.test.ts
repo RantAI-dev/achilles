@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fillConfig, parseRecipe, readRecipe } from '../recipe.ts';
+import { fillConfig, parseRecipe, readRecipe, variantPath } from '../recipe.ts';
 
 const good = { name: 'one', image: 'server:1', command: ['--config', '{config}'], config: '{ip} {key}: {secret}', memory: '1g' };
 
@@ -46,4 +46,13 @@ describe('a recipe', () => {
     const keys = { key: 'k', secret: 's' };
     expect(fillConfig('{ip} {ip} {key}: {secret}', '10.0.0.1', keys)).toBe('10.0.0.1 10.0.0.1 k: s');
   });
+});
+
+test('another recipe of the same server lies next to it', () => {
+  expect(variantPath('../x/livekit.json', 'vp8-only')).toBe('../x/livekit.vp8-only.json');
+  const recipes = join(import.meta.dir, '../../recipes');
+  const [all, some] = [join(recipes, 'livekit.json'), variantPath(join(recipes, 'livekit.json'), 'vp8-only')].map(readRecipe);
+  expect(some!.config).toContain('mime: video/vp8');
+  // Nothing but the codecs may differ, or the case tests another server.
+  expect({ ...some, name: all!.name, config: some!.config.replace(/room:\n(  .*\n)+/, '') }).toEqual(all);
 });

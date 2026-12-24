@@ -85,3 +85,14 @@ export function agreement(local: string, remote: string, offeredByUs: boolean): 
     }];
   });
 }
+
+/**
+ * Codecs of the pictures that whoever offers sends. An answer refuses a section with port 0, which in an
+ * offer only says that the section shares the connection of another one.
+ */
+export function pictureCodecs(sdp: string, type: 'offer' | 'answer'): string[] {
+  const [refused, directions] = type === 'offer' ? [null, ['sendonly', 'sendrecv']] : [/^m=video 0 /, ['recvonly', 'sendrecv']];
+  const parts = sdp.split(/^(?=m=)/m).filter((part) => !refused?.test(part));
+  const sending = sectionsOf(parts.join('')).filter(({ kind, direction }) => kind === 'video' && directions.includes(direction));
+  return [...new Set(sending.flatMap(({ codecs }) => [...codecs.values()]))];
+}

@@ -72,6 +72,9 @@ export function readRecipe(path: string): ServerRecipe {
   }
 }
 
+/** The file of another recipe of the same server: `livekit.json` and `livekit.vp8-only.json`. */
+export const variantPath = (path: string, variant: string): string => path.replace(/(\.json)?$/, `.${variant}.json`);
+
 export interface ServerKeys {
   key: string;
   secret: string;

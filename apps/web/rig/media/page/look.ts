@@ -14,6 +14,7 @@ const viewOf = (person: Participant): PersonView => ({
 
 export const lookAt = (room: Room): Commands['look']['gives'] => ({
   state: room.state,
+  recording: room.isRecording,
   me: viewOf(room.localParticipant),
   others: [...room.remoteParticipants.values()].map(viewOf),
 });

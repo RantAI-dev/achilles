@@ -12,6 +12,10 @@ export function brokenResult(fails: string, wasBroken: boolean, failure: Failure
   return { ok: true };
 }
 
+/** A case for which no stack could be made. */
+export const neverRun = (name: string, reason: string): CaseResult =>
+  ({ name, result: 'not-tested', reason, seconds: 0, load: loadavg()[0]!, steps: [], notes: [] });
+
 /** One case in a room of its own, from the first join to the last leave. Rejects only when the stack is gone. */
 export async function runCase(
   which: Case,
@@ -21,7 +25,7 @@ export async function runCase(
   const broken = breakIt ? which.broken : undefined;
   const began = clock.now();
   const log = openLog(given.lines, began, broken?.event);
-  const { stage, steps, notes, inside, wasBroken, failureOf } = openStage({ room: which.name, stack, log, clock, broken });
+  const { stage, steps, notes, inside, free, wasBroken, failureOf } = openStage({ room: which.name, stack, log, clock, broken });
 
   let failure: Failure | undefined;
   let notTested: string | undefined;
@@ -33,6 +37,7 @@ export async function runCase(
   }
   // Rejects when the stack is gone, and then there is nothing to tidy up.
   await stack.pause(0);
+  await free();
   const failed = failure !== undefined || notTested !== undefined;
   await Promise.all([...inside].map(async (who) => {
     // A page that goes on well just leaves. After a failure nobody knows what it still holds.

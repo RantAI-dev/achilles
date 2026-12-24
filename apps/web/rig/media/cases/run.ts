@@ -8,7 +8,7 @@
  * --list, --out <folder>, --cores 0-3, --from <file> (cases of a file outside this folder, see `kit.ts`). Without a case or a group every group runs, each in a stack of
  * its own. It ends with `suite: PASS` or `suite: FAIL`, and with 0 or 1.
  */
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -18,14 +18,14 @@ import { browserFrom } from '../run/arguments.ts';
 import { readEvents } from '../run/events.ts';
 import { SCRIPTS } from '../run/room.ts';
 import { pageFacts } from '../run/run.ts';
-import { readRecipe } from '../stack/recipe.ts';
+import { readRecipe, variantPath } from '../stack/recipe.ts';
 import { withStack } from '../stack/stack.ts';
 import { browsersFor, SHAPED } from './cast.ts';
 import { choose, groupsOf } from './groups.ts';
 import { KIT, type Elsewhere } from './kit.ts';
 import { CASES } from './list.ts';
 import { caseLine, failureText, suiteLine, type About } from './report.ts';
-import { runCase } from './runCase.ts';
+import { neverRun, runCase } from './runCase.ts';
 import type { Case, CaseResult } from './types.ts';
 
 const { values: given } = parseArgs({
@@ -45,23 +45,32 @@ const { values: given } = parseArgs({
 const known = given.from === undefined ? CASES : ((await import(resolve(given.from))) as { default: Elsewhere }).default(KIT);
 if (given.list) {
   groupsOf(known).forEach((group, i) => {
-    console.log(`group ${i + 1}, about ${group.reduce((all, { seconds }) => all + seconds, 0)} s`);
+    const { setup } = group[0]!;
+    console.log(`group ${i + 1}, about ${group.reduce((all, { seconds }) => all + seconds, 0)} s${setup ? `, a stack of its own: ${setup.why}` : ''}`);
     for (const { name, says, broken } of group) console.log(`  ${name.padEnd(22)} ${says}\n${' '.repeat(25)}broken: ${broken.what}`);
   });
   process.exit(0);
 }
 if (!given.recipe) throw new Error('--recipe <file> is missing');
 const recipePath = given.recipe;
-const recipe = readRecipe(recipePath);
+readRecipe(recipePath);
 const kind = browserFrom(given.browser);
 const parent = resolve(given.out ?? mkdtempSync(join(tmpdir(), 'mrig-cases-')));
 
 async function runGroup(cases: readonly Case[], out: string) {
   const people = new Set(cases.flatMap((each) => [...each.people]));
   const results: CaseResult[] = [];
+  const { recipe: variant, browsers } = cases[0]!.setup ?? {};
+  const path = variant ? variantPath(recipePath, variant) : recipePath;
+  if (!existsSync(path)) {
+    for (const { name } of cases) results.push(neverRun(name, `there is no recipe ${path}`));
+    for (const result of results) console.log(caseLine(result));
+    return { results };
+  }
+  const recipe = readRecipe(path);
   let server: string | null = null;
   const gone = await withStack(
-    { recipe, out, cores: given.cores, scripts: SCRIPTS, browsers: browsersFor(kind, people), shaped: people.has(SHAPED) ? SHAPED : undefined },
+    { recipe, out, cores: given.cores, scripts: SCRIPTS, browsers: browsersFor(kind, people, browsers), shaped: people.has(SHAPED) ? SHAPED : undefined },
     async (stack) => {
       const watched = {
         ...stack,

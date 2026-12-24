@@ -23,6 +23,10 @@ export function madeUpRoom(events: RigEvent[], late = 0) {
     tell: (who: string, name: string) => Promise.resolve(void calls.push(`${who} ${name}`)),
     join: (who: string) => Promise.resolve(void calls.push(`${who} join`)),
     pageOf: () => Promise.resolve(),
+    begin: (step: string) => {
+      calls.push(`begin ${step}`);
+      return Promise.resolve(() => Promise.resolve(void calls.push(`end ${step}`)));
+    },
   } as unknown as Stack;
   const lines = () => {
     const next = events.slice(given).filter((e) => e.t + late <= now);

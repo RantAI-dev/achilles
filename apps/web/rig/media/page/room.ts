@@ -5,6 +5,8 @@ import {
 import type { Commands } from '../driver/protocol.ts';
 import type { Source } from '../types.ts';
 import type { Emit } from './emit.ts';
+import { offerOnlyH264 } from './insist.ts';
+import { loseSignalWhenAsking } from './interrupt.ts';
 import { lookAt } from './look.ts';
 import { reportSession } from './session.ts';
 import type { Sending } from './sending.ts';
@@ -121,11 +123,17 @@ export async function joinRoom(who: string, given: Needs<'join'>, watching: Watc
 
     async publish(needs: Needs<'publish'>): Promise<Commands['publish']['gives']> {
       const start = performance.now();
-      const publication = await room.localParticipant.publishTrack(sending.start(needs), {
-        source: trackSource(needs.source),
-        ...publishOptions(needs),
-      });
-      return { ms: performance.now() - start, trackId: publication.trackSid };
+      if (needs.loseSignal) loseSignalWhenAsking(room, () => state('signalLost', { source: needs.source }));
+      const done = needs.insist ? offerOnlyH264(room, (name, codecs) => state(name, { codecs })) : undefined;
+      try {
+        const publication = await room.localParticipant.publishTrack(sending.start(needs), {
+          source: trackSource(needs.source),
+          ...publishOptions(needs),
+        });
+        return { ms: performance.now() - start, trackId: publication.trackSid };
+      } finally {
+        done?.();
+      }
     },
     async mute({ source, muted }: Needs<'mute'>) {
       await (muted ? own(source).mute() : own(source).unmute());
@@ -146,6 +154,10 @@ export async function joinRoom(who: string, given: Needs<'join'>, watching: Watc
     async sendData({ text, topic, to, reliable = true }: Needs<'sendData'>) {
       const destinationIdentities = to?.length ? to : undefined;
       await room.localParticipant.publishData(new TextEncoder().encode(text), { reliable, topic, destinationIdentities });
+      return null;
+    },
+    async show({ from, source, half }: Needs<'show'>) {
+      watching.show(from, source, half);
       return null;
     },
     look: () => Promise.resolve(lookAt(room)),
