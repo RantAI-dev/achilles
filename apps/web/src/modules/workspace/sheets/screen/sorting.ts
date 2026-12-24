@@ -7,7 +7,7 @@ import type { Area } from '../grid/types';
 import type { SheetView } from '../model/types';
 import type { Controller } from './controller';
 import { REFUSAL_TEXT, STILL_WRITING } from './refusalText';
-import { sortOrder, type SortColumn, type SortValue } from './sortOrder';
+import { leaving, sortOrder, type SortColumn, type SortValue } from './sortOrder';
 
 export const SORT_WAITS = 'Sorting once the formulas are calculated';
 export const SORT_FAILED = 'The formulas could not be calculated, so nothing was sorted';
@@ -110,7 +110,8 @@ export function sortRows(c: Controller, area: Area, keys: readonly SortKey[]): v
     const columns = valuesOf(c, view, rows, present);
     if (columns === 'wait') return null;
     if (columns === 'failed') return () => c.say(SORT_FAILED, 'cell');
-    const order = sortOrder(columns, workbook.model.raw.locale);
+    // A row that nobody sees neither comes into view nor takes the place of one that people see.
+    const order = leaving(sortOrder(columns, workbook.model.raw.locale), (at) => view.rowHidden(top + at));
     return () => c.run(() => workbook.model.actions.sortRows(sheet, rows, order), 'cell');
   };
 

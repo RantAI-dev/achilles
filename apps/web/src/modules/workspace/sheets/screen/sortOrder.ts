@@ -41,3 +41,9 @@ export function sortOrder(columns: readonly SortColumn[], locale: string | undef
     return 0;
   });
 }
+
+/** The order with the rows that take no part left at their places. */
+export function leaving(order: readonly number[], stays: (row: number) => boolean): number[] {
+  const moving = order.filter((row) => !stays(row)).values();
+  return order.map((_, place) => (stays(place) ? place : moving.next().value!));
+}
