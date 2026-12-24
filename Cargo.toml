@@ -74,7 +74,12 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 unicode-normalization = "0.1.26"
 utoipa = { version = "5.5.0", default-features = false, features = ["macros"] }
 uuid = { version = "1.29.3", default-features = false, features = ["v7", "std", "serde"] }
+# Copied code (vendor/README.md), only for achilles-media-codecs: Opus for the tracks and the sound of a recording.
+opus-pure = { path = "vendor/opus-pure", default-features = false }
 webpki-roots = "1.0.12"
+# Copied code (vendor/README.md), only for achilles-media-codecs: VP8 for the tracks and the picture of a recording.
+vp8-decoder = { path = "vendor/vp8/crates/vp8-decoder", default-features = false }
+vp8-encoder = { path = "vendor/vp8/crates/vp8-encoder", default-features = false }
 # Server only (achilles-crdt): the Yjs v1 update codec. The sync and weak features are not used.
 yrs = { version = "0.28.2", default-features = false }
 # Server only (achilles-crdt): zstd snapshots. The bulk API needs no feature beyond the defaults off.
@@ -98,6 +103,16 @@ opt-level = 3
 # and without the assertion the cell shows #VALUE!, as in a release build.
 [profile.dev.package.ironcalc_base]
 debug-assertions = false
+
+# A codec without optimisation takes minutes for tests that take seconds with it.
+[profile.dev.package.opus-pure]
+opt-level = 3
+
+[profile.dev.package.vp8-decoder]
+opt-level = 3
+
+[profile.dev.package.vp8-encoder]
+opt-level = 3
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
