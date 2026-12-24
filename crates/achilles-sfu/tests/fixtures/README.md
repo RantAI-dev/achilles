@@ -8,7 +8,7 @@ Each file holds inputs, outputs and inner states recorded from LiveKit server v1
 
 JSON Lines, one file per part and profile: `<part>/<profile>.jsonl`. Parts: `vp8desc`, `vp8temporal`, `vp8munger`,
 `rangemap`, `rtpmunger`, `trenddetector`, `nacktracker`, `channelobserver`, `remotebwe`, `videolayerselector`, `proberegulator`,
-`probecontroller`, `probeobserver`, `prober`.
+`probecontroller`, `probeobserver`, `prober`, `streamtracker`, `trackermanager`, `keyframelimit`, `forwarderalloc`.
 
 Line 1 is the header:
 
@@ -40,7 +40,7 @@ Values:
 - An ordered map of Go is an array of `[key, value]` pairs in its order, oldest first.
 - A function that can fail has as first output the name of the error, or `null` when it worked. After an error name only the
   outputs this file lists for that error follow.
-- `"invalid"` as the error means the Go code panicked on this input. No committed case has it. It exists for replay, and the port
+- `"invalid"` as the error means the Go code panicked on this input. Only `forwarderalloc/invalid.jsonl` has it. The port
   returns its error `Invalid` there and changes nothing.
 
 ## Rules the recorder keeps
@@ -53,13 +53,18 @@ Values:
 - `ccutils/trenddetector.go` and `bwe/remotebwe/{remote_bwe,channel_observer,nack_tracker}.go` start no goroutine and draw no random number. They
   read the clock, see the next section. The same holds for `ccutils/probe_regulator.go`, `bwe/remotebwe/probe_controller.go` and `pacer/probe_observer.go`.
 - `ccutils/prober.go` starts one goroutine, which wakes up by a ticker. See part `prober`.
+- `streamtracker/streamtracker.go` starts a goroutine with two tickers for each layer that sends, `streamtrackermanager.go` one with one ticker, and
+  `keyFrameRequester` in `downtrack.go` is a goroutine with a timer. See their parts. None of them draws a random number.
+- `forwarder.go`, the methods that part `forwarderalloc` calls: no goroutine and no random number. They read the clock in one place, for the option
+  in its profile `grace`.
 - They iterate over no Go map. The ordered map (`github.com/elliotchance/orderedmap/v3`) keeps a linked list, and the dump walks that list.
 
 ## Time
 
 The parts `trenddetector`, `nacktracker`, `channelobserver`, `remotebwe`, `proberegulator`, `probecontroller` and `probeobserver` depend on the time
-between two calls, and so does `prober`, which has a step for time of its own. There `init.now` is the time
-at which the object is made, and the first input of every step is the time of that call. It never goes back. The code sees exactly that time, so a
+between two calls, and so do `prober`, `streamtracker`, `trackermanager`, `keyframelimit` and
+`forwarderalloc`, which have a step `advance_to` for time. `init.now` is the time
+at which the object is made. In the first seven the first input of every step is the time of that call. It never goes back. The code sees exactly that time, so a
 limit can be met to the nanosecond.
 
 Go reads the clock itself, with `time.Now`, `time.Since`, `mono.Now` and `mono.UnixNano`. The recorder runs each case in a bubble of Go's own package
@@ -86,6 +91,13 @@ Those of production:
 - Probing: `DefaultProbeControllerConfig` and in it `DefaultProbeRegulatorConfig`. The profile `configs` of `proberegulator` has others.
 - Video layer selector: `NewNull(logger)`, `SetMaxTemporal(3)`, `SetEnableStartAtDesiredQuality(…)`, `NewSimulcastFromOther(…)`,
   `SetTemporalLayerSelector(NewVP8(logger))`, in this order (`forwarder.go:315` to 322, 427, 433).
+
+- Stream tracker: `DefaultStreamTrackerManagerConfig`, the packet tracker. A camera checks its status every 500 ms and measures the bitrate every
+  second. Its lowest layer needs 1 packet in a check and 4 checks in a row to count as active again, the layers above it 5 and 20. A shared screen
+  checks every 2 s, needs 1 packet once, and measures every 4 s.
+- Key frame limit: `DefaultPLIThrottleConfig`.
+- Forwarder: the flags of `NewDownTrack` (`downtrack.go:440`): `skipReferenceTS` and `disableOpportunisticAllocation` are `false`. LiveKit's own tests
+  set both to `true`. `enableStartAtDesiredQuality` is an option of the server that nothing in it switches on, so it is `false` except in the profile `grace`.
 
 The examples below are recorded cases. Those of `vp8desc` are complete, the others show the first steps only,
 with the dump at the end of the whole case.
@@ -453,4 +465,153 @@ Dump: `cluster_id` (the last number given), `clusters`, oldest first, `active_cl
 
 ```json
 {"id":"prober/all_sent/000000","init":{"now":91175040931670},"steps":[["is_running","=>",[],false],["get_active_cluster_id","=>",[],0],["add_cluster","uniform",{"available_bandwidth_bps":1918256,"expected_usage_bps":1883722,"desired_bps":2863257,"duration":206000000,"desired_bytes":0},"=>",[[91175040931670,"probe_cluster_switch",{"id":1,"created_at":91175040931670,"goal":{"available_bandwidth_bps":1918256,"expected_usage_bps":1883722,"desired_bps":2863257,"duration":206000000,"desired_bytes":73729},"result":{"start_time":null,"end_time":null,"packets_probe":0,"bytes_probe":0,"packets_non_probe_primary":0,"bytes_non_probe_primary":0,"packets_non_probe_rtx":0,"bytes_non_probe_rtx":0,"is_completed":false}}],[91175040931670,"send_probe",1100]],{"id":1,"created_at":91175040931670,"goal":{"available_bandwidth_bps":1918256,"expected_usage_bps":1883722,"desired_bps":2863257,"duration":206000000,"desired_bytes":73729},"result":{"start_time":null,"end_time":null,"packets_probe":0,"bytes_probe":0,"packets_non_probe_primary":0,"bytes_non_probe_primary":0,"packets_non_probe_rtx":0,"bytes_non_probe_rtx":0,"is_completed":false}}],["probes_sent",1100,"=>",[]],["is_running","=>",[],true],["get_active_cluster_id","=>",[],1],["advance_to",91175050826933,"=>",[]],["advance_to",91175060826933,"=>",[]],["advance_to",91175070826933,"=>",[[91175060931670,"send_probe",3106]]]],"state":[],"final":{"cluster_id":1,"clusters":[],"active_cluster":null}}
+```
+
+## Part `streamtracker`
+
+Go: `pkg/sfu/streamtracker/streamtracker.go`, `streamtracker_packet.go`, `interfaces.go`. One tracker watches one layer. `init` is
+`{"now":…,"samples_required":…,"cycles_required":…,"cycle_duration":…,"bitrate_report_interval":…}`.
+
+The first packet starts two tickers, one that checks the status and one that measures the bitrate. Both begin at the time of that packet. The first
+output of each step in the table is the list of calls the tracker made in it, `[]` for none. A call is `[time, name, …]`:
+
+- `[time, "status_changed", "active" or "stopped"]`,
+- `[time, "bitrate_available"]`, when the bitrate of a temporal layer starts or ends.
+
+**The order of two calls at the same instant.** The two tickers often meet, and Go then takes one at random. They do not touch each other's fields, so
+only the order of the calls would differ. The recorder writes the status first and then the bitrate, and the port does it in this order.
+
+| Step | Calls | Inputs | Outputs after the calls |
+|---|---|---|---|
+| `advance_to` | nothing, time passes | the new time | none |
+| `observe` | `Observe(temporalLayer, pktSize, payloadSize, hasMarker, ts, nil)` | the first five | none |
+| `set_paused` | `SetPaused(paused)` | boolean | none |
+| `reset`, `stop` | `Reset()`, `Stop()` | none | none |
+
+Two steps only read and have no list of calls: `status` gives `"active"` or `"stopped"`, and `bitrate_temporal_cumulative` gives
+`BitrateTemporalCumulative()`, four numbers.
+
+A tick at the time of an `advance_to` belongs to that step. A packet in the next step at the same time comes after the tick.
+
+The dump holds the fields of the tracker and of `StreamTrackerPacket` in one object, and `bitrate_temporal_cumulative`. `generation` counts the resets,
+pauses and the stop. A goroutine of an older generation ends at its next tick and does nothing more. `invalid_temporal_layer` counts the warning for a temporal layer above 3.
+A pause keeps the bytes and the bitrates, and the end of the pause clears them.
+
+```json
+{"id":"streamtracker/start_stop/000000","init":{"now":500103442587602,"samples_required":1,"cycles_required":4,"cycle_duration":500000000,"bitrate_report_interval":1000000000},"steps":[["bitrate_temporal_cumulative","=>",[0,0,0,0]],["status","=>","stopped"],["advance_to",500103723587602,"=>",[]],["observe",0,67,40,true,436800953,"=>",[[500103723587602,"status_changed","active"]]],["advance_to",500103890254268,"=>",[]],["observe",2,1183,1154,true,436803953,"=>",[]],["advance_to",500104223587602,"=>",[]],["observe",1,720,691,true,436806953,"=>",[]],["advance_to",500104723587602,"=>",[[500104723587602,"bitrate_available"]]],["observe",2,933,910,true,436809953,"=>",[]],["advance_to",500104890254268,"=>",[]],["observe",0,362,322,false,436812953,"=>",[]],["advance_to",500105223587602,"=>",[]],["observe",2,964,944,false,436815953,"=>",[]]],"state":[],"final":{"paused":false,"generation":1,"status":"stopped","last_notified_status":"stopped","last_bitrate_report":500106723587602,"bytes_for_bitrate":[0,0,0,0],"bitrate":[0,0,7360,0],"is_stopped":true,"count_since_last":0,"initialized":true,"cycle_count":0,"bitrate_temporal_cumulative":[0,0,0,0],"invalid_temporal_layer":0}}
+```
+
+## Part `trackermanager`
+
+Go: `pkg/sfu/streamtrackermanager.go` without the dependency descriptor, with the real trackers of the part before. It is built as a receiver builds it,
+from a `TrackInfo` for VP8 with one stream per layer, and started. Nothing of LiveKit is replaced: the recorder is the listener, and the logger writes nothing.
+`init` is `{"now":…,"source":"camera" or "screen_share","track":{"layers":[…],"muted":…}}`. `track` is what the manager reads of a `TrackInfo`:
+the spatial layers it lists, and whether the track is muted.
+
+The first output of a step that can cause calls is their list, as in the part before. The names: `available_layers_changed`,
+`bitrate_available` (Go: `OnBitrateAvailabilityChanged`), `max_published_layer_changed` with the layer, `max_temporal_layer_seen_changed` with the layer,
+`max_available_layer_changed` with the layer, `bitrate_report` with the available layers and the bitrates.
+
+| Step | Calls | Inputs | Outputs after the calls |
+|---|---|---|---|
+| `advance_to` | nothing, time passes | the new time | none |
+| `add_tracker` | `AddTracker(layer)` | layer | whether there is a tracker |
+| `observe` | `Observe` of the tracker of that layer | layer, temporal layer, packet size, payload size, number of packets. It is called that many times at the same instant | none |
+| `remove_tracker` | `RemoveTracker(layer)` | layer | none |
+| `remove_all_trackers` | `RemoveAllTrackers()` | none | none |
+| `update_track_info` | `UpdateTrackInfo(ti)` | `track` as in `init` | none |
+| `set_max_expected_spatial_layer` | `SetMaxExpectedSpatialLayer(layer)` | layer | the value before |
+| `close` | `Close()` | none | none |
+
+Steps that only read and have no list of calls: `get_layered_bitrate` (the available layers, the bitrates), `distance_to_desired`,
+`get_max_published_layer`, `get_max_temporal_layer_seen`. Bitrates are three lists, one per spatial layer, of four numbers, one per temporal layer.
+
+- The manager measures every second from the time it was started. **No two ticks of different layers, or of a layer and the manager, meet in a case.** Go would
+  take them in a random order, and here the order can change the outcome. The recorder refuses an input that would let them meet. The two tickers of one layer do meet, with the order of the part before.
+- Layers outside 0 to 2 occur only in `add_tracker`. In the other calls Go would panic and keep its lock, and the receiver never sends them.
+- In the dump `trackers` has the dump of each tracker, or `null`.
+
+```json
+{"id":"trackermanager/start/000000","init":{"now":1023466704513587,"source":"camera","track":{"layers":[0,1,2],"muted":false}},"steps":[["get_layered_bitrate","=>",[],[[0,0,0,0],[0,0,0,0],[0,0,0,0]]],["distance_to_desired","=>","0"],["get_max_published_layer","=>",-1],["get_max_temporal_layer_seen","=>",-1],["advance_to",1023467354513587,"=>",[]],["add_tracker",0,"=>",[[1023467354513587,"max_published_layer_changed",0]],true],["observe",0,0,220,192,6,"=>",[[1023467354513587,"available_layers_changed"],[1023467354513587,"max_available_layer_changed",0]]],["observe",0,2,485,457,7,"=>",[]],["observe",0,1,221,193,7,"=>",[]],["advance_to",1023467404513587,"=>",[]],["advance_to",1023467454513587,"=>",[]],["advance_to",1023467504513587,"=>",[]]],"state":[],"final":{"muted":false,"max_published_layer":2,"max_temporal_layer_seen":2,"trackers":[{"paused":false,"generation":0,"status":"active","last_notified_status":"active","last_bitrate_report":1023470354513587,"bytes_for_bitrate":[0,0,0,0],"bitrate":[59568,87864,107016,0],"is_stopped":false,"count_since_last":0,"initialized":true,"cycle_count":6,"bitrate_temporal_cumulative":[59568,147432,254448,0]},{"paused":false,"generation":0,"status":"active","last_notified_status":"active","last_bitrate_report":1023469904513587,"bytes_for_bitrate":[2253,2284,2592,0],"bitrate":[39720,34976,29136,0],"is_stopped":false,"count_since_last":10,"initialized":true,"cycle_count":4,"bitrate_temporal_cumulative":[39720,74696,103832,0]},{"paused":false,"generation":0,"status":"active","last_notified_status":"active","last_bitrate_report":1023469954513587,"bytes_for_bitrate":[2772,5976,7184,0],"bitrate":[104160,69824,104256,0],"is_stopped":false,"count_since_last":23,"initialized":true,"cycle_count":2,"bitrate_temporal_cumulative":[104160,173984,278240,0]}],"available_layers":[0,1,2],"max_expected_layer":2,"closed":false,"invalid_temporal_layer":0}}
+```
+
+## Part `keyframelimit`
+
+Go: two places, driven one at a time. `init` is `{"now":…,"object":"requester" or "throttle","layer":…}`.
+
+**The requester** is `keyFrameRequester` (`downtrack.go:986`) of a subscribed track. The recorder runs it on a `DownTrack` that has only the fields the method reads:
+the forwarder, the statistics with the round trip time, the flag that packets can be sent, and a receiver that writes down the requests. No transport is needed.
+The first output of each step is the list of requests, `[time, "send_pli", layer, force]`.
+
+| Step | Does | Inputs | Outputs after the requests |
+|---|---|---|---|
+| `advance_to` | time passes | the new time | none |
+| `set_layers` | sets the layer that is forwarded and the one that is asked for | current, request, -1 for none | `CheckSync()`: locked, layer |
+| `set_writable` | whether the track can send | boolean | none |
+| `set_rtt` | the round trip time | milliseconds | none |
+| `post_event` | `postKeyFrameRequestEvent()` | none | none |
+
+The dump has `wakeups`, the number of times the loop ran. An event or the timer wakes it. It asks for a key frame when a layer is wanted, not locked, and the
+track can send. It sets the timer again while a layer is wanted and not locked, to twice the round trip time between 200 and 1000 ms, read at that moment.
+The part of the loop that belongs to the option `enableStartAtDesiredQuality` does not run here. The profile `grace` of `forwarderalloc` has its decisions.
+
+**The throttle** is `SendPLI` of the receive buffer (`buffer/buffer_base.go:716`), set up by `setupBuffer` of the receiver for the layer in `init`, which gives it
+its time (`receiver_base.go:757`). The buffer's own requests after a start (`seedKeyFrame`) are switched off.
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `advance_to` | nothing, time passes | the new time | none |
+| `send_pli` | `SendPLI(force)` | boolean | the number of requests that went out, 0 or 1 |
+| `restart_stream` | `RestartStream(…)` | none | none |
+
+The dump has `throttle` and `last_pli_at`, `null` while no request went out since the start of the stream.
+
+```json
+{"id":"keyframelimit/requester_events/000000","init":{"now":0,"object":"requester","layer":0},"steps":[["set_rtt",150,"=>",[]],["set_layers",-1,2,"=>",[],false,2],["post_event","=>",[]],["advance_to",700000000,"=>",[]],["set_writable",true,"=>",[]],["advance_to",1400000000,"=>",[[900000000,"send_pli",2,false],[1200000000,"send_pli",2,false]]],["post_event","=>",[[1400000000,"send_pli",2,false]]],["advance_to",2000000000,"=>",[[1700000000,"send_pli",2,false],[2000000000,"send_pli",2,false]]]],"state":[],"final":{"wakeups":25}}
+```
+
+## Part `forwarderalloc`
+
+Go: `pkg/sfu/forwarder.go`, the methods that decide which layer a subscriber gets (lines 889 to 1783 and 2524 to 2641, and the setters they depend on). `init` is
+`{"now":…,"kind":"video" or "audio","codec":"vp8", "opus" or null,"enable_start_at_desired_quality":…}`. With a codec, `DetermineCodec` was called once.
+Without one the selector is the null selector. No packet is forwarded, so the state for that stays as it was at the start and is not in the dump.
+
+Written forms:
+
+- a layer: `[spatial, temporal]`, -1 for none,
+- bitrates: three lists, one per spatial layer, of four numbers, one per temporal layer,
+- an allocation: `[pause_reason, is_deficient, bandwidth_requested, bandwidth_delta, bandwidth_needed, bitrates, target_layer, request_layer_spatial, max_layer, distance_to_desired]`,
+  the fields of `VideoAllocation` in their order. Pause reasons: `none`, `muted`, `pub_muted`, `feed_dry`, `bandwidth`,
+- a transition: `[from, to, bandwidth_delta]`.
+
+| Step | Inputs | Outputs |
+|---|---|---|
+| `advance_to` | the new time | none |
+| `set_current` | layer | none. It stands for a packet: the selector sets the current layer when it forwards one |
+| `mute` | muted, `isSubscribeMutable` | changed |
+| `pub_mute` | muted | changed |
+| `set_max_spatial_layer`, `set_max_temporal_layer` | number | changed, the highest layer |
+| `set_max_published_layer`, `set_max_temporal_layer_seen` | number | changed |
+| `check_sync` | none | locked, layer |
+| `resync` | none | none |
+| `is_deficient`, `pause_reason` | none | the value |
+| `bandwidth_requested`, `get_optimal_bandwidth_needed` | bitrates | bits per second |
+| `distance_to_desired` | available layers, bitrates | the distance |
+| `allocate_optimal` | available layers, bitrates, allow overshoot, hold | allocation |
+| `provisional_allocate_prepare` | available layers, bitrates | none |
+| `provisional_allocate_reset` | none | none |
+| `provisional_allocate` | capacity, layer, allow pause, allow overshoot | allocated, the bits per second it takes |
+| `provisional_allocate_get_cooperative_transition` | allow overshoot | transition, available layers, bitrates |
+| `provisional_allocate_get_best_weighted_transition` | none | transition, available layers, bitrates |
+| `provisional_allocate_commit` | none | allocation |
+| `allocate_next_higher` | capacity, available layers, bitrates, allow overshoot | allocation, whether it was raised |
+| `get_next_higher_transition` | bitrates, allow overshoot | transition, whether there is one |
+| `pause` | available layers, bitrates | allocation |
+| `maybe_expire_acquire_grace`, `needs_periodic_sync_check` | none | boolean |
+
+`vls` in the dump is the layer selector, with the names of the part `videolayerselector`. `provisional` is `null` before the first prepare.
+`acquire_deadline` is `null` when no deadline is set. The methods divide with `f32` in one place, the value of a transition (`forwarder.go:1411`).
+
+```json
+{"id":"forwarderalloc/capacity/000000","init":{"now":662208060399255,"kind":"video","codec":"vp8","enable_start_at_desired_quality":false},"steps":[["set_max_published_layer",2,"=>",true],["set_max_temporal_layer_seen",3,"=>",true],["set_max_spatial_layer",2,"=>",true,[2,3]],["set_max_spatial_layer",1,"=>",true,[1,3]],["provisional_allocate_prepare",[0,1,2],[[74000,111000,148000,185000],[74000,111000,148000,185000],[801600,1202400,1603200,2004000]],"=>"],["provisional_allocate",0,[0,0],false,false,"=>",true,74000],["provisional_allocate",0,[0,1],false,false,"=>",false,0],["provisional_allocate",0,[0,2],false,false,"=>",false,0]],"state":[],"final":{"muted":false,"pub_muted":false,"resume_behind_threshold":"0","acquire_deadline":null,"enable_start_at_desired_quality":false,"provisional":{"muted":false,"pub_muted":false,"max_seen_layer":[2,3],"available_layers":[0,1,2],"bitrates":[[74000,111000,148000,185000],[74000,111000,148000,185000],[801600,1202400,1603200,2004000]],"max_layer":[1,3],"current_layer":[1,0],"allocated_layer":[0,0]},"last_allocation":["none",true,74000,0,185000,[[74000,111000,148000,185000],[74000,111000,148000,185000],[801600,1202400,1603200,2004000]],[0,0],0,[1,3],"1.75"],"vls":{"selector":"simulcast","max_layer":[1,3],"max_seen_layer":[2,3],"target_layer":[0,0],"previous_target_layer":[0,0],"request_spatial":0,"current_layer":[1,0],"previous_layer":[-1,-1],"enable_start_at_desired_quality":false}}}
 ```
