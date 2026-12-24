@@ -79,6 +79,14 @@ async function runGroup(cases: readonly Case[], out: string) {
           server ??= joined.server ?? null;
           return joined;
         },
+        wire: {
+          ...stack.wire,
+          join: async (...args: Parameters<typeof stack.wire.join>) => {
+            const joined = await stack.wire.join(...args);
+            server ??= (joined.serverInfo as { version?: string } | undefined)?.version ?? null;
+            return joined;
+          },
+        },
       };
       const clock = { now: () => Date.now(), pause: stack.pause };
       const lines = lineTail(join(out, 'events.ndjson'));

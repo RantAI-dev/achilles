@@ -18,7 +18,7 @@ export const joinAnswer: Case = {
   name: 'join-answer',
   says: 'The answer to a join has all that the client library works with, with the right values.',
   people: ['ana'],
-  seconds: 15,
+  seconds: 10,
   broken: { what: 'nobody is muted', fails: OTHERS, step: MUTES },
   async run({ step, enter, until, asks, tell, wired, host, room }) {
     await step('ana joins and sends', () => enter(['ana']));

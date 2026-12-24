@@ -4,6 +4,7 @@ import type { ServiceGrant } from '../stack/token.ts';
 interface ListedRoom {
   name: string;
   sid: string;
+  /** Both spellings are JSON of the same message, and a server may use either. */
   num_participants?: number;
   numParticipants?: number;
 }

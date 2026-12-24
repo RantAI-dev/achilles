@@ -12,6 +12,7 @@ const NEXT = 'the next negotiation of ana works';
 const ARRIVE_MS = 5000;
 const OTHERS = ['ben', 'cleo'] as const;
 
+const ALL = eachOther(['ana', ...OTHERS]);
 const from = (sources: Parameters<typeof expected>[2]): Expected[] => OTHERS.flatMap((viewer) => expected(viewer, 'ana', sources));
 /** What goes through the server while ana waits. Cleo has no camera in the beginning. */
 const CALL: readonly Expected[] = [
@@ -39,7 +40,7 @@ export const heldNegotiation: Case = {
   name: 'held-negotiation',
   says: 'An offer, an ICE candidate or an answer that comes late stops only the person it is about, and only until it comes.',
   people: ['ana', 'ben', 'cleo'],
-  seconds: 70,
+  seconds: 35,
   broken: {
     what: 'ben paints nothing while the offer of ana waits',
     fails: GO_ON,
@@ -58,19 +59,18 @@ export const heldNegotiation: Case = {
     await stays(GO_ON, 'ben', 1000, goesOn(CALL));
     await until('the camera of ana arrives, and so does that of cleo', 'ana', ARRIVE_MS, arrives([...from(['camera']), ...expected('ana', 'cleo'), ...expected('ben', 'cleo')]));
     await step('ana begins to send her microphone', () => send(stage, 'ana', 'microphone').then(() => {}));
-    await until(NEXT, 'ben', ARRIVE_MS, arrives(eachOther(['ana', ...OTHERS])));
+    await until(NEXT, 'ben', ARRIVE_MS, arrives(ALL));
 
-    const others = eachOther(OTHERS);
     await step('ana comes back, and her ICE candidates wait', async () => {
       await tell('ana', 'leave', {});
       await join('ana', { room }, { holdCandidate: HELD_MS });
       await send(stage, 'ana', 'camera');
       if (!(await waitFor(2 * HELD_MS, (seen) => report(seen, 'ana', 'released', { what: 'candidate' }) !== undefined))) throw new NotTested('ana had no candidate');
     });
-    await stays(GO_ON, 'ben', 1000, goesOn(others));
+    await stays(GO_ON, 'ben', 1000, goesOn(eachOther(OTHERS)));
     await until('the camera of ana arrives again', 'ben', ARRIVE_MS, arrives(from(['camera'])));
     await step('ana begins to send her microphone again', () => send(stage, 'ana', 'microphone').then(() => {}));
-    await until(NEXT, 'ben', ARRIVE_MS, arrives(eachOther(['ana', ...OTHERS])));
+    await until(NEXT, 'ben', ARRIVE_MS, arrives(ALL));
 
     // Only on the older address the server makes offers. The answers have no media behind them.
     let joined = 0;
@@ -83,6 +83,7 @@ export const heldNegotiation: Case = {
     const again = async () => {
       await tell('ana', 'unpublish', { source: 'microphone' });
       track = (await send(stage, 'ana', 'microphone')).trackId;
+      // A server need not give him new tracks by itself, because he has no media.
       await wired.subscribe('dan', [track]);
     };
     const offersIt = (seen: Seen) => {
@@ -93,12 +94,12 @@ export const heldNegotiation: Case = {
       await again();
       await waitFor(HELD_MS, () => false);
     });
-    await stays(GO_ON, 'ben', 1000, goesOn([...others, ...from(['camera'])]));
+    await stays(GO_ON, 'ben', 1000, goesOn(ALL.filter((each) => each.from !== 'ana' || each.source !== 'microphone')));
     await until('the others hear ana', 'ben', ARRIVE_MS, arrives(from(['microphone'])));
     await step('dan answers', () => wired.answers('dan', true).then(() => {}));
     await until('the server offers him the microphone of ana', 'dan', 2000, offersIt);
     await step('ana sends her microphone anew once more', again);
     await until('the next negotiation of dan works', 'dan', 2000, offersIt);
-    await until('everyone sees and hears everyone in the end', 'ben', ARRIVE_MS, arrives(eachOther(['ana', ...OTHERS])));
+    await until('everyone sees and hears everyone in the end', 'ben', ARRIVE_MS, arrives(ALL));
   },
 };
