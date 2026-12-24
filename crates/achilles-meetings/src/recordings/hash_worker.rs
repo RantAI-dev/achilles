@@ -10,17 +10,17 @@ use sqlx::AssertSqlSafe;
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
+use super::hash_give_up::give_up_file;
 use super::ownership::{KeyClaim, OWNS_STORAGE_KEY, key_claim};
 use super::store::{
     MAX_RECORDING_BYTES, NewRecordingBlob, RecordingBlobStore, RecordingStoreError,
     VerifiedRecording,
 };
 use super::transitions::{
-    LockedRecording, ReasonRule, claim_processing_attempt, fail_claimed_processing,
-    give_back_processing_attempt, lock_recording, owns_claimed_attempt, schedule_processing_retry,
-    to_failed, to_ready_claimed,
+    LockedRecording, claim_processing_attempt, give_back_processing_attempt, lock_recording,
+    owns_claimed_attempt, schedule_processing_retry, to_ready_claimed,
 };
-use super::types::{RecordingEndReason, RecordingStatus};
+use super::types::RecordingStatus;
 use crate::error::MeetingError;
 
 const HASH_ADVISORY_LOCK_KEY: &str = "meeting_recordings_hash";
@@ -57,6 +57,9 @@ pub enum HashOutcome {
     Ready,
     /// A recording was moved to `failed` (`Missing`, `Invalid`, or exhausted attempts).
     Failed,
+    /// The file of a `rust` recording was given up for one of the reasons of `Failed` before the
+    /// compose deadline: the recording is `composing` again.
+    ComposeAgain,
     /// A transient error occurred; the recording remains `processing` and was scheduled for retry.
     Retried,
     /// The recording (or its meeting or organization) was deleted; orphan keys were drained.
@@ -173,7 +176,12 @@ pub async fn run_recording_hash_worker_with_timings(
         } else {
             match hash_once_inner(&deps, timings, Some(&mut shutdown)).await {
                 Ok(HashOutcome::Shutdown) => return,
-                Ok(HashOutcome::Ready | HashOutcome::Failed | HashOutcome::Deleted) => true,
+                Ok(
+                    HashOutcome::Ready
+                    | HashOutcome::Failed
+                    | HashOutcome::ComposeAgain
+                    | HashOutcome::Deleted,
+                ) => true,
                 Ok(HashOutcome::Idle) => {
                     orphan_removed >= usize::try_from(ORPHAN_BATCH_LIMIT).unwrap_or(20)
                 }
@@ -570,24 +578,19 @@ async fn claim_recording_for_hash(
     }
 
     if locked.row.processing_attempts >= MAX_PROCESSING_ATTEMPTS {
-        let failed = to_failed(
-            &mut tx,
-            locked.row.id,
-            RecordingEndReason::ProcessingFailed,
-            ReasonRule::Override,
-        )
-        .await?;
+        let given_up = give_up_file(&mut tx, &locked.row, None).await?;
         tx.commit().await?;
-        if failed {
-            wake_outbox(deps);
-            tracing::warn!(
-                recording_id = %locked.row.id,
-                attempts = locked.row.processing_attempts,
-                "recording fifth processing attempt crashed; marked failed"
-            );
-            return Ok(ClaimStep::Done(HashOutcome::Failed));
-        }
-        return Ok(ClaimStep::Done(HashOutcome::Idle));
+        let Some(outcome) = given_up else {
+            return Ok(ClaimStep::Done(HashOutcome::Idle));
+        };
+        wake_outbox(deps);
+        tracing::warn!(
+            recording_id = %locked.row.id,
+            attempts = locked.row.processing_attempts,
+            outcome = ?outcome,
+            "recording fifth processing attempt crashed; gave up on the file"
+        );
+        return Ok(ClaimStep::Done(outcome));
     }
 
     let Some(claimed) = claim_processing_attempt(
@@ -782,8 +785,8 @@ async fn fail_claimed_recording(
     shutdown: Option<&mut watch::Receiver<bool>>,
 ) -> Result<HashOutcome, MeetingError> {
     let mut tx = achilles_db::begin_request(&deps.pool).await?;
-    match lock_claimed_recording(&mut tx, claimed).await? {
-        ClaimedRow::Owned(_) => {}
+    let locked = match lock_claimed_recording(&mut tx, claimed).await? {
+        ClaimedRow::Owned(locked) => locked,
         ClaimedRow::Gone => {
             tx.rollback().await?;
             insert_orphan_key(deps, &claimed.storage_key).await?;
@@ -794,21 +797,25 @@ async fn fail_claimed_recording(
             tx.commit().await?;
             return Ok(HashOutcome::LeaseLost);
         }
-    }
+    };
 
-    let failed = fail_claimed_processing(
-        &mut tx,
-        claimed.recording_id,
-        claimed.claimed_attempt,
-        claimed.claimed_lease_until_us,
-    )
-    .await?;
+    give_up_claimed_file(deps, tx, &locked, claimed).await
+}
+
+async fn give_up_claimed_file(
+    deps: &RecordingHashDeps,
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    locked: &LockedRecording,
+    claimed: &ClaimedRecording,
+) -> Result<HashOutcome, MeetingError> {
+    let claim = (claimed.claimed_attempt, claimed.claimed_lease_until_us);
+    let given_up = give_up_file(&mut tx, &locked.row, Some(claim)).await?;
     tx.commit().await?;
-    if !failed {
+    let Some(outcome) = given_up else {
         return Ok(HashOutcome::LeaseLost);
-    }
+    };
     wake_outbox(deps);
-    Ok(HashOutcome::Failed)
+    Ok(outcome)
 }
 
 async fn retry_or_fail_claimed_recording(
@@ -818,8 +825,8 @@ async fn retry_or_fail_claimed_recording(
     shutdown: Option<&mut watch::Receiver<bool>>,
 ) -> Result<HashOutcome, MeetingError> {
     let mut tx = achilles_db::begin_request(&deps.pool).await?;
-    match lock_claimed_recording(&mut tx, claimed).await? {
-        ClaimedRow::Owned(_) => {}
+    let locked = match lock_claimed_recording(&mut tx, claimed).await? {
+        ClaimedRow::Owned(locked) => locked,
         ClaimedRow::Gone => {
             tx.rollback().await?;
             insert_orphan_key(deps, &claimed.storage_key).await?;
@@ -830,22 +837,10 @@ async fn retry_or_fail_claimed_recording(
             tx.commit().await?;
             return Ok(HashOutcome::LeaseLost);
         }
-    }
+    };
 
     if claimed.claimed_attempt >= MAX_PROCESSING_ATTEMPTS {
-        let failed = fail_claimed_processing(
-            &mut tx,
-            claimed.recording_id,
-            claimed.claimed_attempt,
-            claimed.claimed_lease_until_us,
-        )
-        .await?;
-        tx.commit().await?;
-        if !failed {
-            return Ok(HashOutcome::LeaseLost);
-        }
-        wake_outbox(deps);
-        return Ok(HashOutcome::Failed);
+        return give_up_claimed_file(deps, tx, &locked, claimed).await;
     }
 
     let delay = timings.retry_delay_for_attempt(claimed.claimed_attempt);
