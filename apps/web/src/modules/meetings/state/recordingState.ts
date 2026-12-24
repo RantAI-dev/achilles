@@ -33,6 +33,8 @@ export interface DetailFetchStamp {
   atMs: number;
   seq: number;
   fromFetchStart?: boolean;
+  /** The fetched meeting named an active recording, so the fetch never said that nothing runs. */
+  namesActive?: boolean;
 }
 
 export interface ReconcileActiveRecordingInput {
@@ -349,11 +351,16 @@ export function markDetailFetchStarted(epoch: number, meetingId: string): void {
 }
 
 /** `asked`: when a fetch outside the query cache left; without it the query's own fetch counts. */
-export function markDetailFetchSucceeded(epoch: number, meetingId: string, asked?: DetailFetchStamp): void {
+export function markDetailFetchSucceeded(
+  epoch: number,
+  meetingId: string,
+  asked?: DetailFetchStamp,
+  namesActive = false
+): void {
   const key = trackerKey(epoch, meetingId);
   const started = asked ?? inFlightDetailFetches.get(key);
   if (!asked) inFlightDetailFetches.delete(key);
-  lastDetailFetches.set(key, started ? { ...started, fromFetchStart: true } : { atMs: Date.now(), seq: nextRecordingClockSeq() });
+  lastDetailFetches.set(key, started ? { ...started, fromFetchStart: true, namesActive } : { atMs: Date.now(), seq: nextRecordingClockSeq() });
   // A poll that returns the same detail re-renders nothing, yet its stamp can end a lingering REC.
   notify();
 }
@@ -371,7 +378,7 @@ export function getDetailFetchedStamp(epoch: number, meetingId: string): DetailF
 
 // Seq is the shared clock (receivedSeq, detail-fetch stamps, the LiveKit rise);
 // ms decides only when a seq is missing, mirroring fetchedAfterWs above.
-function isStampAfterRose(
+export function isStampAfterRose(
   stampSeq: number | null | undefined,
   stampAtMs: number | null | undefined,
   roseSeq: number | null | undefined,
