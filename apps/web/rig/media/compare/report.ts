@@ -3,6 +3,7 @@ import { redact } from '../driver/redact.ts';
 import { isRateStep, limitOf, type Metric, type Verdict } from '../metrics/verdict.ts';
 import type { BrowserKind } from '../types.ts';
 import { alarms, neverStarted } from './alarms.ts';
+import { allocatorLines } from './allocatorSteps.ts';
 import { besideLimit } from './besideLimit.ts';
 import type { Identity } from './identity.ts';
 import { inDoubt, lostTries, whyInDoubt, withoutPasses } from './lostTries.ts';
@@ -65,6 +66,7 @@ function table(head: readonly string[], body: readonly (readonly string[])[]): s
 }
 
 const pairName = (kind: PairValue['kind'], no: number) => `${kind === 'main' ? 'P' : 'N'}${no}`;
+const sideName = (kind: PairValue['kind'], side: 'a' | 'b') => SIDES[kind][side];
 const attemptName = ({ slot, attempt }: PairRecord) =>
   pairName(slot.kind, slot.no) + (attempt > 1 ? `, try ${attempt}` : '');
 
@@ -305,6 +307,7 @@ export function reportOf(meta: Meta, pairs: readonly PairRecord[]): { markdown: 
     resultLines(meta, pairs, rows),
     lookLines(rows),
     valueLines(rows),
+    allocatorLines(pairs, meta.timeline, { table, pairName, sideName }),
     pauseLines(pairs, meta.timeline, { table, pairName }),
     faultLines(pairs),
     shortReadingLines(pairs),

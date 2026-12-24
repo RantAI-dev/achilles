@@ -3,6 +3,7 @@ import type { Reason, UncheckedLoss } from '../metrics/validity.ts';
 import type { Metric } from '../metrics/verdict.ts';
 import type { BrowserKind, ServerRecipe } from '../types.ts';
 import type { Stranger } from '../run/result.ts';
+import type { AllocatorStep } from './allocatorSteps.ts';
 import type { HeardSound } from './pausedSound.ts';
 import type { TimelinePart } from './timeline.ts';
 
@@ -62,6 +63,8 @@ export interface RunResult {
   /** People who were seen or heard on a track that is not theirs, also in a run that is void. */
   strangers: Stranger[];
   versions: { server: string | null; browser: string | null; client: string | null };
+  /** What the server's log says about its allocator in the `jitter` steps; empty when it says nothing. */
+  allocator?: AllocatorStep[];
   /** What was taken out of the sound of every track, in every part that was reached. */
   sound?: HeardSound[];
   /** Where too few packets came to check the loss, with the `label` of the timeline part. */

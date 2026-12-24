@@ -133,6 +133,12 @@ runs more often leaves fewer pairs.
 The first step is 50 s of clean network. Its lip sync leaves out the first 10 s, in which the join
 is still settling.
 
+`## Allocator during jitter` says for each run of the pairs that count what the server's log tells about
+its stream allocator for the person on the slow link: the state when the step began, and the seconds in
+`DEFICIENT` during the step. The table is information: it changes no outcome, no limit and not which
+pairs count. An empty field means that nothing is known, and is not zero. LiveKit writes a line only when
+the state changes, so a session without the `rate400` or `rate600` step can have empty fields for it.
+
 ## What the rig can not say
 
 - **Not that two servers are equal.** `not worse` means it is not worse by more than the limit.

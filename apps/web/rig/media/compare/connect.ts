@@ -1,10 +1,13 @@
 /** Turns what one run of the rig gives into the numbers the comparison judges. */
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { LipSync } from '../metrics/lipsync.ts';
 import { uncheckedLoss } from '../metrics/validity.ts';
 import { LIMITS, type Metric } from '../metrics/verdict.ts';
 import type { Loopback, RunResult as RigResult, WatchedStep } from '../run/result.ts';
 import { runOnce } from '../run/run.ts';
 import type { CpuUse } from '../stack/stack.ts';
+import { allocatorSteps } from './allocatorSteps.ts';
 import type { ContainerUse, Measured, RunOne, RunResult, ServerUse } from './oneRun.ts';
 import { soundsOf } from './pausedSound.ts';
 import type { TimelinePart } from './timeline.ts';
@@ -97,7 +100,7 @@ function serverUseOf(result: RigResult, timeline: readonly TimelinePart[]): Serv
   return { ...useOf(result.serverCpu), seconds: result.serverCpu.ms / 1000, share: whole, busiest };
 }
 
-export function resultOf(result: RigResult, timeline: readonly TimelinePart[]): RunResult {
+export function resultOf(result: RigResult, timeline: readonly TimelinePart[], serverLog: string | null = null): RunResult {
   const containers = Object.fromEntries(Object.entries(result.cpu).map(([name, use]) => [name, useOf(use)]));
   return {
     valid: result.validity.valid,
@@ -111,10 +114,17 @@ export function resultOf(result: RigResult, timeline: readonly TimelinePart[]): 
     versions: result.versions,
     failed: result.failed,
     sound: soundsOf(result, timeline),
+    allocator: allocatorSteps(serverLog, result.shaped, result.steps.map(({ mark }) => mark), timeline),
     lossNotChecked: uncheckedLoss(result.steps.map(({ mark }) => mark)).map(({ step, ...loss }) => ({ label: timeline[step]!.label, ...loss })),
     serverStarted: result.serverStarted,
     loopbackMs: result.loopback?.medianMs ?? null,
   };
+}
+
+/** A run that left no log of its server says nothing about it. */
+function serverLogIn(out: string): string | null {
+  const path = join(out, 'logs', 'server.log');
+  return existsSync(path) ? readFileSync(path, 'utf8') : null;
 }
 
 /** The real runs of one session. The first lip sync offset of the browser is used for all later runs. */
@@ -127,6 +137,6 @@ export function rigRuns(say: (line: string) => void, run: typeof runOnce = runOn
       say: (line) => say(`${recipe.name} on ${cores}: ${line}`),
     });
     if (result.loopback && result.loopback.medianMs !== null) loopback ??= result.loopback;
-    return resultOf(result, timeline);
+    return resultOf(result, timeline, serverLogIn(out));
   };
 }
