@@ -8,6 +8,7 @@ import {
   hasWithdrawn,
   observeConnection,
   retryStay as storeStayAgain,
+  stayAfterWithdrawal,
   subscribeConsentSend,
   syncConsent,
   withdrawConsent,
@@ -32,7 +33,10 @@ export interface RecordingConsentControlsState {
   roomCheck: RoomCheckLine | null;
   /** The devices that the page has just turned on again by itself. */
   devicesBack: DevicesBack | null;
+  /** A withdrawal was not stored and the devices are off: the person can stay in the recording after all. */
+  canStay: boolean;
   withdraw: () => void;
+  stay: () => void;
   retryStay: () => void;
 }
 
@@ -93,6 +97,14 @@ export function useRecordingConsentSend(params: {
       if (outcome === 'done' && isSame()) bringBackAfterWithdrawal(clickedOn, consent, isSame);
     });
   }, [target, session, sessionRef, consent]);
+  const stay = useCallback(() => {
+    const clickedOn = sessionRef.current;
+    if (!target || !clickedOn) return;
+    const isSame = () => sessionRef.current === clickedOn;
+    void stayAfterWithdrawal(target).then((isStored) => {
+      if (isStored && isSame()) bringBackAfterWithdrawal(clickedOn, consent, isSame, true);
+    });
+  }, [target, sessionRef, consent]);
   const retryStay = useCallback(() => {
     if (target) storeStayAgain(target);
   }, [target]);
@@ -113,7 +125,9 @@ export function useRecordingConsentSend(params: {
     afterWithdrawal: Boolean(prompt?.recordingId && hasWithdrawn(prompt.recordingId)),
     roomCheck: line,
     devicesBack: !isLineHidden && (line === null || line === 'share_stopped') ? roomCheck.devicesBack : null,
+    canStay: answered && (stored?.isStopped ?? false),
     withdraw,
+    stay,
     retryStay,
   };
 }

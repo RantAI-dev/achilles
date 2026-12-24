@@ -25,6 +25,8 @@ export interface ConnectionConsent {
   isStoring: boolean;
   isWithdrawing: boolean;
   withdrawFailure: WithdrawFailure | null;
+  /** A withdrawal was not stored, so the devices are off until one is, or until a Stay is. */
+  isStopped: boolean;
 }
 
 type Status = 'idle' | 'sending' | 'stored' | 'refused' | 'failed';
@@ -72,7 +74,7 @@ function entryOf(recordingId: string, connectionId: string): Entry {
   if (!entry) {
     entry = {
       revision: 0, status: 'idle', failedEpoch: 0, job: 0, timer: null,
-      notStored: false, isStoring: false, isWithdrawing: false, withdrawFailure: null,
+      notStored: false, isStoring: false, isWithdrawing: false, withdrawFailure: null, isStopped: false,
     };
     entries.set(key, entry);
   }
@@ -86,6 +88,7 @@ export function getConnectionConsent(recordingId: string, connectionId: string):
     isStoring: entry?.isStoring ?? false,
     isWithdrawing: entry?.isWithdrawing ?? false,
     withdrawFailure: entry?.withdrawFailure ?? null,
+    isStopped: entry?.isStopped ?? false,
   };
 }
 
@@ -163,12 +166,12 @@ function release(entry: Entry): void {
   notify();
 }
 
-function startStay(target: ConsentTarget, entry: Entry): void {
+function startStay(target: ConsentTarget, entry: Entry): Promise<void> {
   cancel(entry);
   entry.status = 'sending';
   entry.isStoring = true;
   notify();
-  void deliverStay(target, entry);
+  return deliverStay(target, entry);
 }
 
 function mayStay(recordingId: string): boolean {
@@ -190,7 +193,7 @@ export function syncConsent(target: ConsentTarget | null, reconnectEpoch: number
   if (!target || !mayStay(target.recordingId)) return;
   const entry = entryOf(target.recordingId, target.connectionId);
   if (entry.status === 'idle' || (entry.status === 'failed' && reconnectEpoch > entry.failedEpoch)) {
-    startStay(target, entry);
+    void startStay(target, entry);
   }
 }
 
@@ -200,7 +203,23 @@ export function retryStay(target: ConsentTarget): void {
   if (!mayStay(target.recordingId) || entry.status === 'sending') return;
   if (entry.revision >= MAX_STAY_REVISION) return;
   currentKey = keyOf(target.recordingId, target.connectionId);
-  startStay(target, entry);
+  void startStay(target, entry);
+}
+
+/** The person stays after a withdrawal that was not stored. True when the server has stored that Stay. */
+export async function stayAfterWithdrawal(target: ConsentTarget): Promise<boolean> {
+  const { recordingId, connectionId } = target;
+  const entry = entryOf(recordingId, connectionId);
+  const block = blocked.get(recordingId);
+  if (!entry.isStopped || !block?.failed || entry.status === 'sending') return false;
+  await startStay(target, entry);
+  // A new connection asks in the notice, and a withdrawal pressed since goes first.
+  if (entry.status !== 'stored' || blocked.get(recordingId) !== block) return false;
+  blocked.delete(recordingId);
+  entry.isStopped = false;
+  entry.withdrawFailure = null;
+  notify();
+  return true;
 }
 
 /** The server stored the host's own Stay with the start call. */
@@ -253,6 +272,8 @@ export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () =
   entry.status = 'idle';
   entry.isWithdrawing = true;
   entry.withdrawFailure = null;
+  // What became of a Stay before it no longer matters.
+  if (entry.isStopped) entry.notStored = false;
   blocked.set(recordingId, { connectionId, failed: false });
   notify();
 
@@ -263,6 +284,7 @@ export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () =
   entry.isWithdrawing = false;
   if (outcome === 'done') {
     entry.notStored = false;
+    entry.isStopped = false;
     blocked.delete(recordingId);
     withdrawn.add(recordingId);
     forgetRecordingConsent(recordingId);
@@ -272,6 +294,7 @@ export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () =
       entry.status = before;
       blocked.delete(recordingId);
     } else {
+      entry.isStopped = true;
       blocked.set(recordingId, { connectionId, failed: true });
     }
   }
