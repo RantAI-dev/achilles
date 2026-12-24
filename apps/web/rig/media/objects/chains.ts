@@ -30,7 +30,8 @@ interface Stored {
   item: Item;
 }
 
-const same = (a: Frame, b: Frame): boolean => a.rtp === b.rtp && a.us === b.us && Buffer.compare(a.data, b.data) === 0;
+/** Not its time: after a withdrawal the writer moves times to the edge before it stores a frame again. */
+const same = (a: Frame, b: Frame): boolean => a.rtp === b.rtp && Buffer.compare(a.data, b.data) === 0;
 
 /**
  * All frames in order, without those a further upload repeats. A repeat comes before anything new of
@@ -44,7 +45,7 @@ function withoutRepeats(stored: Stored[]): Link[] {
   for (const { item } of stored) {
     if (item.object !== object) fresh = false;
     object = item.object;
-    const at = earlier.get(item.frame.us) ?? [];
+    const at = earlier.get(item.frame.rtp) ?? [];
     const first = fresh ? undefined : at.find((link) => same(link[0]!.frame, item.frame));
     if (first) {
       first.push(item);
@@ -53,7 +54,8 @@ function withoutRepeats(stored: Stored[]): Link[] {
     fresh = true;
     const link = [item];
     links.push(link);
-    earlier.set(item.frame.us, [...at, link]);
+    at.push(link);
+    earlier.set(item.frame.rtp, at);
   }
   return links;
 }

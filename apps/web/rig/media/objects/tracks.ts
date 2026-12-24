@@ -9,6 +9,7 @@ import { RATE, type Decoder } from './decoder';
 import { findTone, hasMagenta } from './find';
 import type { Findings, ObjectResult } from './findings';
 import { sizeOf } from './keyframes';
+import { checkOrder } from './order';
 
 /** What became of the frames of one chain, for every item that stores one of them. */
 function settle(chain: Link[], decoded: boolean[], findings: Findings): void {
@@ -135,7 +136,9 @@ export async function scanTracks(
     if (!framed.has(key)) findings.problem(object, `track ${key.slice(key.lastIndexOf('/') + 1)} is empty`);
   }
   const items = new Set<Item>();
-  for (const chain of chains(logs, results, mayShow)) {
+  const ordered = chains(logs, results, mayShow);
+  for (const { object, rule, offset, why } of checkOrder(logs, ordered)) findings.problem(object, `rule ${rule} at offset ${offset}: ${why}`);
+  for (const chain of ordered) {
     for (const link of chain) for (const item of link) items.add(item);
     if (chain[0]![0]!.frame.kind === 'video') await videoChain(chain, decoder, findings);
     else await soundChain(chain, decoder, findings);
