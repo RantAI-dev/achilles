@@ -608,7 +608,13 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   the fullscreen container. Shown once per recording and browser tab: on start, before late joiners
   connect microphone and camera (directly or from the lobby), and after a reconnect if missed. The
   client reads recording state from the meeting payload, realtime events, and LiveKit's room recording
-  flag. Start, stop, and delete are audited.
+  flag. Start, stop, and delete are audited. `PUT .../recordings/{recordingId}/consent` with
+  `connectionId`, `decision` (`stay` or `withdraw`) and `revision` stores the caller's own answer for one
+  of their connections and returns the newest stored answer. The client counts `revision` per connection
+  from 1, and a repeated or older revision changes nothing. A start may carry the host's `connectionId`,
+  which stores that the host stays. The server stores the answer, and today's recorder is not changed by
+  it: `withdraw` gets `409 recording_withdrawal_not_supported` there. `consentEnforced` on
+  `activeRecording` and in `meeting.recording_changed` is `false` for this recorder.
 - **API.** Start, stop, list, `GET .../{id}/download?disposition=inline|attachment`, delete, and
   `activeRecording` on meeting and join responses; events `meeting.recording_changed`,
   `meeting.recording_ready` and `meeting.recording_deleted`. The deleted event carries `meetingId` and
