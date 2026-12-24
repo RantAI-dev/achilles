@@ -1,7 +1,7 @@
 /** Puts the numbers, the void reasons and the server's own view next to each start. */
 import { validity } from '../metrics/validity.ts';
 import type { RigEvent } from '../types.ts';
-import { congestion, isLiveKit, stateChanges, type Congestion } from './allocator.ts';
+import { congestion, isLiveKit, stateChanges, type Congestion } from '../metrics/allocator.ts';
 import { joinNumbers, type JoinNumbers } from './joinNumbers.ts';
 import type { Driven, Start } from './records.ts';
 import { shareNumbers, type ShareNumbers } from './shareNumbers.ts';
