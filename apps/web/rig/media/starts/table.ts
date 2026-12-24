@@ -62,8 +62,8 @@ function shareGroup(name: string, starts: readonly JudgedStart[]): string[] {
 function allocatorLines(counted: readonly JudgedStart[], liveKit: boolean): string[] {
   const logged = counted.filter(({ allocator }) => allocator);
   if (logged.length === 0) {
-    const why = liveKit ? " (no state change line at all; LiveKit writes one only when the state changes)" : '';
-    return [`Allocator: not logged${why}`];
+    const why = liveKit ? ', although LiveKit writes one when the state changes: do not count these starts as open' : '';
+    return [`Allocator: not logged, not even on the squeezed link at the end${why}`];
   }
   const open = logged.filter(({ allocator }) => allocator!.began !== 'DEFICIENT');
   const turned = open.filter(({ allocator }) => allocator!.turnedAfterMs !== null);
