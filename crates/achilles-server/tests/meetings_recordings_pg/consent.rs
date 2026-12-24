@@ -371,6 +371,7 @@ async fn an_answer_is_refused_in_the_order_of_the_other_recording_routes() {
         json!({ "connectionId": "PA_1", "decision": "stay", "revision": "1" }),
         json!({ "connectionId": "PA_1", "decision": "stay" }),
         stay("PA_1", 0),
+        stay("PA_1", 1_000_001),
         stay("", 1),
         stay("PA 1", 1),
         stay(&"p".repeat(129), 1),
@@ -460,6 +461,59 @@ async fn a_withdrawal_depends_on_the_recorder_and_a_stay_on_the_status() {
             prompt(w.member_id, "PA_1", 2, "withdraw"),
         ]
     );
+    w.db.finish().await;
+}
+
+#[tokio::test]
+async fn an_overtaken_withdrawal_answers_the_newest_stay_and_stores_nothing() {
+    let w = World::new().await;
+    let rust = w.insert_rust_recording().await;
+    let (status, newest) = w.put(&w.member, rust, &stay("PA_1", 9)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = w.put(&w.member, rust, &withdraw("PA_1", 3)).await;
+    assert_eq!(
+        (status, &body["decision"], &body["revision"]),
+        (StatusCode::OK, &json!("stay"), &json!(9))
+    );
+    assert_eq!(body, newest);
+    assert_eq!(
+        w.answers(rust).await,
+        [prompt(w.member_id, "PA_1", 9, "stay")]
+    );
+
+    // Sent again above the revision of that answer, it is stored.
+    let (status, body) = w.put(&w.member, rust, &withdraw("PA_1", 10)).await;
+    assert_eq!(
+        (status, &body["decision"]),
+        (StatusCode::OK, &json!("withdraw"))
+    );
+    // No Stay can leave a withdrawal without a higher revision.
+    let (status, body) = w.put(&w.member, rust, &withdraw("PA_1", i32::MAX)).await;
+    assert_eq!(
+        (status, &body["revision"]),
+        (StatusCode::OK, &json!(i32::MAX))
+    );
+    w.db.finish().await;
+}
+
+#[tokio::test]
+async fn a_repeated_answer_is_answered_after_the_recording_ended() {
+    let w = World::new().await;
+    let rec = w.start(&json!({})).await;
+    let first = w.put(&w.member, rec, &stay("PA_1", 1)).await;
+    assert_eq!(first.0, StatusCode::OK);
+    let stop = format!("{}/{rec}/stop", w.recordings_path());
+    let (status, _) = send(&w.app, "POST", &stop, &w.host, &json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+
+    assert_eq!(w.put(&w.member, rec, &stay("PA_1", 1)).await, first);
+    assert_error(
+        &w.put(&w.member, rec, &stay("PA_1", 2)).await,
+        StatusCode::CONFLICT,
+        "recording_not_active",
+    );
+    assert_eq!(w.answers(rec).await.len(), 1);
     w.db.finish().await;
 }
 

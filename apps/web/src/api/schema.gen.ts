@@ -4877,7 +4877,8 @@ export interface components {
             decision: components["schemas"]["RecordingConsentDecision"];
             /**
              * Format: int32
-             * @description Counted by the client for each connection, starting at 1.
+             * @description Counted by the client for each connection, starting at 1. A `stay` may use at most
+             *     1000000, so a higher one is always left for a `withdraw`.
              */
             revision: number;
         };
