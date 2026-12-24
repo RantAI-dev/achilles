@@ -4,10 +4,11 @@ import { QueryObserver } from '@tanstack/react-query';
 import { act, screen } from '@testing-library/react';
 import type { MeetingDetail } from '../../../api/clients/meetings';
 import type { ActiveRecordingResponse, WithActiveRecording } from '../../../api/clients/meetingRecordings';
+import { ApiError } from '../../../api/errors';
 import { createLiveKitAdapter } from '../../../api/media/livekitSession';
 import { meetingKeys } from '../../../api/queries/meetingKeys';
 import type { useMeetingSession } from '../state/useMeetingSession';
-import { besideCall, createHarness, makeActiveRec, makeMeeting, MEETING_ID, wsRec, type ConsentCall } from './recordingConsentHarness';
+import { besideCall, createHarness, makeActiveRec, makeMeeting, MEETING_ID, USER_ID, wsRec, type ConsentCall } from './recordingConsentHarness';
 
 export const realLivekitClient = { ...(await import('livekit-client')) };
 const { ConnectionState, RoomEvent } = realLivekitClient;
@@ -52,6 +53,10 @@ export class FakeRoom {
   static micOn: Promise<void> | null = null;
   /** How often a device was turned off since the page opened. */
   static timesOff = 0;
+  /** How often the page connected to the media room since it opened. */
+  static connects = 0;
+  /** What connecting to the media room waits for; a rejection refuses it. */
+  static connecting: Promise<void> | null = null;
   state: string = ConnectionState.Disconnected;
   isRecording = FakeRoom.recordingAtConnect;
   localParticipant = new FakeLocalParticipant(this);
@@ -71,6 +76,8 @@ export class FakeRoom {
     this.emit(RoomEvent.ConnectionStateChanged, state);
   }
   async connect() {
+    FakeRoom.connects += 1;
+    await FakeRoom.connecting;
     this.state = ConnectionState.Connected;
     this.localParticipant.sid = `PA_${++connectionCount}`;
   }
@@ -115,14 +122,22 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
   FakeRoom.cameraOn = null;
   FakeRoom.micOn = null;
   FakeRoom.timesOff = 0;
+  FakeRoom.connects = 0;
+  FakeRoom.connecting = null;
   // Left out unless a test sets it, as by a server that does not send it.
   let hold = holdAtStart;
   const holdField = () => ({ holdDevicesAfterReconnect: hold as boolean });
-  const meetingWith = (says: ServerSays): Detail => ({ ...makeMeeting({ activeRecording: says }), ...holdField() });
+  let admission: MeetingDetail['participants'][number]['admissionState'] = 'admitted';
+  const meetingWith = (says: ServerSays): Detail => {
+    const meeting = makeMeeting({ activeRecording: says });
+    const participants = meeting.participants.map((p) => (p.userId === USER_ID ? { ...p, admissionState: admission } : p));
+    return { ...meeting, participants, ...holdField() };
+  };
   let server = meetingWith(atStart);
   let serverFails = false;
-  let joinFails = false;
+  let joinFails: boolean | string = false;
   let gate: Promise<void> | null = null;
+  let joinGate: Promise<void> | null = null;
   let asked = 0;
   let state!: State;
   const storeAsSent = (call: ConsentCall): unknown => ({ ...call, decidedAt: minute(0) });
@@ -132,7 +147,9 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
     adapter: createLiveKitAdapter(),
     onState: (s) => { state = s; },
     onConsent: (call) => answerConsent(call),
-    onJoin: () => {
+    onJoin: async () => {
+      await joinGate;
+      if (typeof joinFails === 'string') throw new ApiError({ status: 409, code: joinFails, message: 'refused' });
       if (joinFails) throw new Error('offline');
       return {
         serverUrl: 'wss://lk', roomName: 'room', token: 't', identity: 'user-1-id', expiresAt: minute(59),
@@ -179,7 +196,18 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
       return async () => { await act(async () => { drawsLate = false; draw(); await flush(); }); };
     },
     serverFails(fails: boolean) { serverFails = fails; },
-    joinFails(fails: boolean) { joinFails = fails; },
+    /** With a code the server refuses the join; with true it does not answer. */
+    joinFails(fails: boolean | string) { joinFails = fails; },
+    /** What the server says about this person's place in the meeting; the page hears it with the next poll. */
+    admission(next: typeof admission) { admission = next; server = meetingWith(server.activeRecording ?? null); },
+    connects: () => FakeRoom.connects,
+    /** Holds back the join answer, or the connection to the media room, until the returned function is called. */
+    holdJoin(step: 'answer' | 'connection') {
+      let release = () => {};
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      if (step === 'answer') joinGate = held; else FakeRoom.connecting = held;
+      return async () => { joinGate = null; FakeRoom.connecting = null; release(); await settle(); };
+    },
     /** How the server answers a withdrawal from now on; without a function it stores it. */
     withdrawalAnswer(answer?: (call: ConsentCall) => unknown) {
       answerConsent = (call) => (call.decision === 'withdraw' && answer ? answer(call) : storeAsSent(call));
@@ -219,6 +247,10 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
     async stay() {
       await during(() => state.acceptConsent());
       await settle();
+    },
+    /** Stay, without waiting for the join that follows. */
+    async pressStay() {
+      await act(async () => { void state.acceptConsent(); await flush(); });
     },
     async leaveNotice() {
       await act(async () => {
