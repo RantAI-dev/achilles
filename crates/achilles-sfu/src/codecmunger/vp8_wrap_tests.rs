@@ -9,6 +9,7 @@
 )]
 
 use super::*;
+use crate::codec::vp8::Vp8Error;
 
 /// A descriptor with a picture number and nothing else.
 fn picture(picture_id: u16, m: bool) -> Vp8Descriptor {
@@ -347,4 +348,150 @@ fn a_packet_without_a_descriptor_changes_nothing() {
         Err(CodecMungerError::NotVp8)
     );
     assert_eq!(v.debug_state(), before);
+}
+
+#[test]
+fn three_seven_bit_wraps_in_a_row_keep_counting() {
+    // vp8.go:462-492
+    let mut v = started(picture(126, false));
+    let steps: [(u16, &[u8]); 8] = [
+        (126, &[0x90, 0x80, 126]),
+        (127, &[0x90, 0x80, 127]),
+        (0, &[0x90, 0x80, 0x80, 128]),
+        (60, &[0x90, 0x80, 0x80, 188]),
+        (120, &[0x90, 0x80, 0x80, 248]),
+        (0, &[0x90, 0x80, 0x81, 0x00]),
+        (60, &[0x90, 0x80, 0x81, 0x3c]),
+        (120, &[0x90, 0x80, 0x81, 0x78]),
+    ];
+    for (picture_id, expected) in steps {
+        assert_eq!(send(&mut v, picture(picture_id, false)), expected);
+    }
+    // the third wrap, with a gap so the pictures before it are recorded
+    let (_, header) = v
+        .update_and_get(&packet(picture(0, false)), false, true, 3)
+        .unwrap();
+    assert_eq!(header.as_slice(), [0x90, 0x80, 0x81, 0x80]);
+    assert_eq!(v.debug_state().total_wrap, 384);
+    // 127 from before that wrap is 383
+    let (_, header) = late(&mut v, picture(127, false)).unwrap();
+    assert_eq!(header.as_slice(), [0x90, 0x80, 0x81, 0x7f]);
+}
+
+#[test]
+fn three_fifteen_bit_wraps_in_a_row_keep_counting() {
+    // vp8.go:478-492
+    let mut v = started(picture(30_000, true));
+    send(&mut v, picture(30_000, true));
+    for _ in 0..3 {
+        assert_eq!(send(&mut v, picture(8_000, true)), [0x90, 0x80, 0x9f, 0x40]);
+        assert_eq!(
+            send(&mut v, picture(20_000, true)),
+            [0x90, 0x80, 0xce, 0x20]
+        );
+        assert_eq!(
+            send(&mut v, picture(32_000, true)),
+            [0x90, 0x80, 0xfd, 0x00]
+        );
+    }
+    let state = v.debug_state();
+    assert_eq!(
+        (state.total_wrap, state.ext_last_picture_id),
+        (3 * 32_768, 3 * 32_768 + 32_000)
+    );
+}
+
+#[test]
+fn a_step_of_exactly_half_the_range_is_not_a_wrap() {
+    // vp8.go:385-391
+    let mut handler = Vp8PictureIdWrapHandler::default();
+    handler.init(100, false);
+    assert_eq!(handler.unwrap(36, false), 36);
+    handler.init(100, false);
+    assert_eq!(handler.unwrap(35, false), 128 + 35);
+    handler.init(20_000, true);
+    assert_eq!(handler.unwrap(3_616, true), 3_616);
+    handler.init(20_000, true);
+    assert_eq!(handler.unwrap(3_615, true), 32_768 + 3_615);
+}
+
+#[test]
+fn a_number_half_a_wrap_ahead_is_still_new() {
+    // vp8.go:462-465, old only past the maximum plus half the last wrap
+    let mut handler = Vp8PictureIdWrapHandler {
+        max_picture_id: 130,
+        max_m_bit: false,
+        total_wrap: 128,
+        last_wrap: 128,
+    };
+    assert_eq!(handler.unwrap(66, false), 128 + 66);
+    assert_eq!(handler.unwrap(67, false), 67);
+}
+
+#[test]
+fn a_short_form_from_an_empty_long_header_is_written() {
+    // vp8.go:307 gives -1 in Go for this hand-built size, and vp8.go:172 is its only reader
+    let mut v = started(picture(4, true));
+    let mut vp8 = picture(5, true);
+    vp8.header_size = 0;
+    let (n_in, header) = v.update_and_get(&packet(vp8), false, false, 3).unwrap();
+    assert_eq!((n_in, header.as_slice()), (0, &[0x90, 0x80, 5][..]));
+}
+
+#[test]
+fn a_descriptor_longer_than_the_buffer_is_an_error_on_both_paths() {
+    // vp8.go:195-197 and 310-312, after the state has moved
+    let mut v = started(picture(10, false));
+    let mut long = picture(11, false);
+    long.header_size = 9;
+    assert_eq!(
+        v.update_and_get(&packet(long.clone()), false, true, 3),
+        Err(CodecMungerError::Descriptor(Vp8Error::ShortPacket))
+    );
+    assert_eq!(v.debug_state().ext_last_picture_id, 11);
+    assert_eq!(
+        late(&mut v, long),
+        Err(CodecMungerError::Descriptor(Vp8Error::ShortPacket))
+    );
+}
+
+#[test]
+fn a_filtered_packet_without_a_picture_number_moves_no_offset() {
+    // vp8.go:263
+    let mut v = started(picture(10, false));
+    let mut bare = picture(11, false);
+    bare.i = false;
+    bare.tid = 1;
+    assert_eq!(
+        v.update_and_get(&packet(bare), false, false, 0),
+        Err(CodecMungerError::FilteredTemporalLayer)
+    );
+    let state = v.debug_state();
+    assert_eq!(state.picture_id_offset, 0);
+    assert!(state.dropped_picture_ids.is_empty());
+}
+
+#[test]
+fn a_switch_of_a_stream_without_picture_numbers_leaves_them_alone() {
+    // vp8.go:137-140
+    let layer = |tl0_pic_idx| Vp8Descriptor {
+        first_byte: 0x10,
+        l: true,
+        tl0_pic_idx,
+        t: true,
+        header_size: 4,
+        ..Vp8Descriptor::default()
+    };
+    let mut v = started(layer(7));
+    v.update_offsets(&packet(layer(20)));
+    let state = v.debug_state();
+    assert_eq!(
+        (
+            state.max_picture_id,
+            state.picture_id_offset,
+            state.tl0_pic_idx_offset
+        ),
+        (0, 0, 12)
+    );
+    assert_eq!(send(&mut v, layer(20)), [0x90, 0x60, 8, 0]);
 }
