@@ -2,10 +2,13 @@ achilles-sfu
 
 This crate contains a Rust port of parts of LiveKit server
 (https://github.com/livekit/livekit), tag v1.14.1, commit
-8a74bad9688b94282ffb8f511a1f6645738886d1, and of the VP8 payload descriptor code
-of github.com/livekit/mediatransportutil, version
-v0.0.0-20261116220501-6af81419a977. Both are licensed under the Apache License,
-Version 2.0, a copy of which is in LICENSE-APACHE.
+8a74bad9688b94282ffb8f511a1f6645738886d1, of the VP8 payload descriptor code,
+the wrap-around counters and the NTP time of
+github.com/livekit/mediatransportutil, version
+v0.0.0-20261116220501-6af81419a977, and of the RTP time converter of
+github.com/livekit/protocol, version v1.56.1-0.20261215180639-74479d5d92ba. All
+three are licensed under the Apache License, Version 2.0, a copy of which is in
+LICENSE-APACHE.
 
 Changes: the code was translated from Go to Rust. Each ported file keeps its
 original copyright header, names its Go source file and lists what differs.
@@ -49,3 +52,37 @@ furnished to do so, subject to the following conditions:
 The above copyright notice and this permission notice shall be included in all
 copies or substantial portions of the Software.
 ----------------------------------------------------------------------------------------
+
+----------------------------------------------------------------------------------------
+LiveKit mediatransportutil, NOTICE
+----------------------------------------------------------------------------------------
+Copyright 2023 LiveKit, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+----------------------------------------------------------------------------------------
+LiveKit protocol, NOTICE
+----------------------------------------------------------------------------------------
+Copyright 2023 LiveKit, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
