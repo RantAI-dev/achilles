@@ -21,7 +21,7 @@ import { followLiveNotice } from './recordingLiveNotice';
 import { wrapSessionMediaControls } from './recordingMediaControls';
 import { createRoomAnswers, handleConnectedSnapshotConsent, noteJoinAnswer, resumeAfterStay } from './recordingRoomAnswer';
 import {
-  getRecordingStateVersion, getTerminalRecordingSeq, hasRecordingConsent, nextRecordingClockSeq,
+  forgetRecordingConsents, getRecordingStateVersion, getTerminalRecordingSeq, hasRecordingConsent, nextRecordingClockSeq,
   subscribeRecordingState,
 } from './recordingState';
 import { useRecordingConsentSend, type RecordingConsentControlsState } from './useRecordingConsentSend';
@@ -117,6 +117,7 @@ export function useMeetingSession(
       setSnapshot(null);
     }
     if (current) {
+      forgetRecordingConsents();
       try {
         await current.leave();
       } catch {
@@ -358,6 +359,7 @@ export function useMeetingSession(
       };
       joinPrefsRef.current = prefs;
       setErrorMessage(null);
+      forgetRecordingConsents();
 
       const preJoinPrompt = findUnconsentedPreConnectPrompt({
         meeting,
