@@ -58,9 +58,9 @@ describe('the table', () => {
     const text = table(session('listening'));
     expect(text).toContain('> 20 s');
     expect(text).toContain('first sharp    median never, worst never; never sharp 1');
-    expect(text).toContain('Allocator: not logged\n');
+    expect(text).toContain('Allocator: not logged, not even on the squeezed link at the end\n');
     expect(text).toContain('Starts: 1 of 10 driven, 0 void, 1 counted');
-    expect(table(session('starting LiveKit server'))).toContain('LiveKit writes one only when the state changes');
+    expect(table(session('starting LiveKit server'))).toContain('LiveKit writes one when the state changes');
   });
 
   test('counts a start that began congested apart', () => {

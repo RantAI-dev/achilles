@@ -22,11 +22,16 @@ import { driveJoin } from './driveJoin.ts';
 import { driveShare } from './driveShare.ts';
 import { judged } from './judged.ts';
 import type { Start } from './records.ts';
-import { browsersOf, meetAll, SHARER, VIEWER } from './stage.ts';
+import { browsersOf, meetAll, numberFor, SHARER, VIEWER } from './stage.ts';
 import { table, type Session } from './table.ts';
 
 /** The shape is on the link for this long before the first start. */
 const SHAPE_LEAD_MS = 10_000;
+/**
+ * A server may write to its log only when its view of a link changes. This link is far too small for
+ * everything on it, so a log that stays silent here too says nothing about the starts before.
+ */
+const CONTROL = { shape: 'rate400', ms: 25_000 } as const;
 
 const { values: given } = parseArgs({
   options: {
@@ -67,6 +72,15 @@ async function session(stack: Stack) {
     // Also after a failure: the starts that were finished are judged with these counters.
     mark = await end().catch(() => null);
   }
+  if (what === 'share') await squeeze(stack);
+}
+
+async function squeeze(stack: Stack) {
+  await stack.tell(SHARER, 'publish', { source: 'screen_share', person: numberFor(SHARER), size: 'screen' });
+  const end = await stack.begin(CONTROL.shape);
+  say(`${CONTROL.shape} on ${VIEWER}'s link, to see whether the log speaks`);
+  await stack.pause(CONTROL.ms);
+  await end();
 }
 
 const failed = await withStack(
