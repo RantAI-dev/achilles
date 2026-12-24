@@ -180,11 +180,13 @@ export async function turnOffForWithdrawal(session: MediaSession, consent: Sessi
   await consent.turningOff;
 }
 
-/** The withdrawal has its answer after all, so nothing but the recording that runs now can keep a device off. */
-export function bringBackAfterWithdrawal(session: MediaSession, consent: SessionConsentState, isSessionActive: () => boolean): void {
+/** The withdrawal, or a Stay after it, has its answer: only the recording that runs now can still keep a device off. */
+export function bringBackAfterWithdrawal(
+  session: MediaSession, consent: SessionConsentState, isSessionActive: () => boolean, isPress = false
+): void {
   if (!consent.offSinceWithdrawal) return;
   consent.offSinceWithdrawal = false;
-  if (!consent.roomCheck.isHolding && consent.roomCheck.answers?.mayPublish()) void bringDevicesBack(session, consent, isSessionActive);
+  if (!consent.roomCheck.isHolding && consent.roomCheck.answers?.mayPublish()) void bringDevicesBack(session, consent, isSessionActive, isPress);
 }
 
 /** Opens the notice of the answer's recording. The hold ends as it opens, so no device can go on in between. */

@@ -21,7 +21,7 @@ function devicesBackText({ mic, camera }: DevicesBack): string {
 /** Under the stage: why a device is off or on again, and the consent controls while the recorder enforces consent. */
 export const RecordingConsentControls: React.FC<{ controls?: RecordingConsentControlsState }> = ({ controls }) => {
   if (!controls) return null;
-  const { canWithdraw, isWithdrawing, withdrawFailure, notStored, isStoring, roomCheck, devicesBack, withdraw, retryStay } = controls;
+  const { canWithdraw, canStay, isWithdrawing, withdrawFailure, notStored, isStoring, roomCheck, devicesBack, withdraw, stay, retryStay } = controls;
   const line = [devicesBack && devicesBackText(devicesBack), roomCheck && ROOM_CHECK_TEXT[roomCheck]].filter(Boolean).join(' ');
   const isEmpty = !canWithdraw && !notStored && !withdrawFailure && !line;
 
@@ -40,9 +40,11 @@ export const RecordingConsentControls: React.FC<{ controls?: RecordingConsentCon
           <p role="alert" className="text-foreground">
             Your answer could not be stored, so you are not being recorded.
           </p>
-          <Button type="button" variant="outline" size="sm" disabled={isStoring} onClick={retryStay}>
-            Try again
-          </Button>
+          {!canStay && (
+            <Button type="button" variant="outline" size="sm" disabled={isStoring} onClick={retryStay}>
+              Try again
+            </Button>
+          )}
         </div>
       )}
       {withdrawFailure && (
@@ -57,9 +59,16 @@ export const RecordingConsentControls: React.FC<{ controls?: RecordingConsentCon
             What was recorded before you withdraw stays in the recording. The others in the meeting can still hear
             and see you.
           </p>
-          <Button type="button" variant="outline" size="sm" disabled={isWithdrawing} onClick={withdraw}>
-            Withdraw consent
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {canStay && (
+              <Button type="button" variant="outline" size="sm" disabled={isStoring || isWithdrawing} onClick={stay}>
+                Stay in the recording
+              </Button>
+            )}
+            <Button type="button" variant="outline" size="sm" disabled={isWithdrawing} onClick={withdraw}>
+              Withdraw consent
+            </Button>
+          </div>
         </div>
       )}
     </div>
