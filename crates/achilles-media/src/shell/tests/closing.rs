@@ -7,6 +7,7 @@ use pb::signal_request::Message as Req;
 use pb::signal_response::Message as Resp;
 use tokio::io::AsyncWriteExt;
 
+use super::api::failed;
 use super::{Server, ping, socket, v0};
 use crate::tests::{ROOM, stats_until};
 
@@ -100,6 +101,9 @@ async fn at_shutdown_clients_are_told_to_come_back_and_then_closed() {
             "{path}"
         );
     }
+    let path = "/twirp/livekit.RoomService/ListRooms";
+    let call = socket::post(address, path, &[], b"{}").await;
+    failed(&call, 503, "unavailable");
     drop(clients);
     stop.await.unwrap();
     assert!(tokio::net::TcpStream::connect(address).await.is_err());
