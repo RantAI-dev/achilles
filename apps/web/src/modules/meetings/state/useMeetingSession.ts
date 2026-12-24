@@ -3,7 +3,6 @@ import { getMeeting, joinMeeting, type MeetingDetail } from '../../../api/client
 import { formatUserFacingError, isApiError } from '../../../api/errors';
 import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import { meetingKeys, useMeetingQueryClient } from '../../../api/queries/meetingKeys';
-import { getActiveRecording } from '../../../api/clients/meetingRecordings';
 import { useFeatureTransport, useMediaAdapter, useSessionEpoch } from '../../../api/RuntimeProvider';
 import {
   disconnectOutcome,
@@ -20,11 +19,9 @@ import {
 } from './recordingConsentFlow';
 import { followLiveNotice } from './recordingLiveNotice';
 import { wrapSessionMediaControls } from './recordingMediaControls';
-import { noteReconnectHold } from './recordingReconnectHold';
-import { createRoomAnswers, handleConnectedSnapshotConsent, resumeAfterStay } from './recordingRoomAnswer';
+import { createRoomAnswers, handleConnectedSnapshotConsent, noteJoinAnswer, resumeAfterStay } from './recordingRoomAnswer';
 import {
-  getRecordingStateVersion, getTerminalRecordingSeq, hasRecordingConsent,
-  recordRecordingChange, subscribeRecordingState,
+  getRecordingStateVersion, getTerminalRecordingSeq, hasRecordingConsent, nextRecordingClockSeq, subscribeRecordingState,
 } from './recordingState';
 import { useRecordingConsentSend, type RecordingConsentControlsState } from './useRecordingConsentSend';
 
@@ -208,6 +205,7 @@ export function useMeetingSession(
   const connectWithJoin = useCallback(
     async (targetMeetingId: string, opts: { micOn: boolean; cameraOn: boolean }) => {
       const requestEpoch = epochRef.current;
+      const askedSeq = nextRecordingClockSeq();
       const joined = await joinMeeting(transport, targetMeetingId);
       if (epochRef.current === requestEpoch) {
         void queryClient.invalidateQueries({ queryKey: meetingKeys.list(requestEpoch) });
@@ -217,22 +215,7 @@ export function useMeetingSession(
       }
 
       const isCall = meetingRef.current?.kind === 'call';
-      noteReconnectHold(requestEpoch, targetMeetingId, joined);
-      const joinedActive = getActiveRecording(joined);
-      if (joinedActive) {
-        recordRecordingChange(requestEpoch, {
-          meetingId: targetMeetingId,
-          recordingId: joinedActive.id,
-          sessionNumber: joinedActive.sessionNumber,
-          status: joinedActive.status,
-          startedBy: joinedActive.startedBy,
-          startedAt: joinedActive.startedAt,
-          endedAt: null,
-          endReason: null,
-          updatedAt: joinedActive.updatedAt,
-          consentEnforced: joinedActive.consentEnforced,
-        });
-      }
+      const joinedActive = noteJoinAnswer(requestEpoch, targetMeetingId, joined, askedSeq);
       if (!isCall && joinedActive && !joinedActive.consentEnforced && !hasRecordingConsent(joinedActive.id)) {
         setPrompt(
           buildConsentPrompt(joinedActive.id, 'post_join', {
