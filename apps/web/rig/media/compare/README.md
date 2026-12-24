@@ -64,6 +64,8 @@ per step, watched track and number:
 - `outcome`: `not worse` (the median and four of five pairs are inside the limit), `worse` (the median
   is outside the limit and larger than the noise), `not measured` (no pair gave a value on both
   sides), or `can not be told` (everything else).
+  When the session is not a pass, also because it was not finished, the heading of this column says so:
+  `outcome (the session is not a pass)`.
   `not judged` is the lip sync while `rate400` or `rate600` runs, for the streams of the shaped person
   as viewer or as sender. The values are shown, and no limit applies.
 - `lip sync after the slow step`: for those streams, the median of 20 s of the clean step after it,
