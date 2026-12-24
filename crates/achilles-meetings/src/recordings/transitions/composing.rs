@@ -102,6 +102,35 @@ pub(super) async fn insert_start_rows(
     Ok(())
 }
 
+/// Marks that the recorder had to leave people, or their pictures, out of the file. A mark is
+/// only raised, never taken back, and a call that raises none writes nothing. Unlike the other
+/// functions here it changes no status: the caller holds the row `FOR NO KEY UPDATE` or stronger.
+pub(crate) async fn raise_missing_marks(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+    people: bool,
+    pictures: bool,
+) -> Result<bool, MeetingError> {
+    if !people && !pictures {
+        return Ok(false);
+    }
+    let res = sqlx::query(
+        "UPDATE meeting_recordings \
+         SET missing_people = missing_people OR $2, \
+             missing_pictures = missing_pictures OR $3, \
+             updated_at = now() \
+         WHERE id = $1 \
+           AND recorder_backend = 'rust' \
+           AND ((NOT missing_people AND $2) OR (NOT missing_pictures AND $3))",
+    )
+    .bind(recording_id)
+    .bind(people)
+    .bind(pictures)
+    .execute(&mut *conn)
+    .await?;
+    Ok(res.rows_affected() > 0)
+}
+
 /// Ends the capture of a `rust` recording that stored at least one log object: the row becomes
 /// `composing`, the capture job `done`, and a compose job waits with the deadline after which the
 /// log is no longer kept. An earlier end reason stays, and a lost recorder is stored as an

@@ -4,14 +4,22 @@
 //!
 //! Every call names the fence number of its claim and is refused once the job has another one.
 //! Nothing here depends on the memory of one process: a worker in another process, with its own
-//! pool, gets the same answers. The status of a recording is written by the transitions only.
+//! pool, gets the same answers. The status of a recording is written by the transitions only:
+//! a call here locks, checks the fence and calls them.
+//!
+//! Lock order, as everywhere in the crate: organization, meeting, recording, job, then the rest.
+//! A call that may change the recording's status takes `lock_recording` first. A call that only
+//! adds a row to the recording takes the recording row in a weaker mode first. A call that only
+//! touches its job takes the job alone.
 
+mod capture;
+mod compose;
 mod types;
 
 use std::fmt;
 use std::sync::Arc;
 
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 pub use types::{
@@ -19,12 +27,16 @@ pub use types::{
     ConsentView, ControlError, Lease, LimitKind, LogObjectMeta, Missing, StoredLogObject,
 };
 
-use crate::recordings::log_crypto::LogKeyring;
+use crate::error::MeetingError;
+use crate::recordings::log_crypto::{LogKey, LogKeyring};
 use crate::recordings::store::RecordingOutputStore;
+
+const CAPTURE: &str = "capture";
+const COMPOSE: &str = "compose";
+const RUNNING: &str = "running";
 
 /// The control functions of the recorder workers. A grant holds the key of one recording's log:
 /// never log a grant's key, and never the keyring.
-#[expect(dead_code, reason = "the calls that read the fields follow")]
 pub struct RecorderControl {
     pool: PgPool,
     keyring: LogKeyring,
@@ -33,15 +45,12 @@ pub struct RecorderControl {
 
 impl fmt::Debug for RecorderControl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RecorderControl").finish_non_exhaustive()
+        f.debug_struct("RecorderControl")
+            .field("has_output_store", &self.output_store.is_some())
+            .finish_non_exhaustive()
     }
 }
 
-fn not_built() -> ControlError {
-    ControlError::Unavailable("not built yet".to_owned())
-}
-
-#[allow(unused_variables, reason = "the bodies follow in the next commit")]
 impl RecorderControl {
     #[must_use]
     pub fn new(pool: PgPool, keyring: LogKeyring) -> Self {
@@ -52,81 +61,252 @@ impl RecorderControl {
         }
     }
 
-    /// Gives the store in which compose runs put their files. `finish_compose` needs it.
+    /// Gives the store in which compose runs put their files. `finish_compose` asks it for the
+    /// size of the file a run reports, and refuses every file while no store was given.
     #[must_use]
     pub fn with_output_store(mut self, store: Arc<dyn RecordingOutputStore>) -> Self {
         self.output_store = Some(store);
         self
     }
 
-    pub async fn claim_capture(&self, owner: &str) -> Result<Option<CaptureGrant>, ControlError> {
-        Err(not_built())
-    }
-
-    pub async fn renew_capture(
+    /// What the key row of a recording gives this process.
+    async fn read_log_key(
         &self,
+        conn: &mut PgConnection,
         recording_id: Uuid,
-        fence: i64,
-        joined: bool,
-    ) -> Result<Lease, ControlError> {
-        Err(not_built())
+    ) -> Result<KeyState, ControlError> {
+        let row: Option<(Vec<u8>, String)> = sqlx::query_as(
+            "SELECT key_salt, master_key_id FROM meeting_recording_log_keys \
+             WHERE recording_id = $1",
+        )
+        .bind(recording_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let Some((salt, master_key_id)) = row else {
+            return Ok(KeyState::RowMissing);
+        };
+        let Ok(salt) = <[u8; 32]>::try_from(salt) else {
+            return Ok(KeyState::OtherMasterKey);
+        };
+        Ok(
+            match self.keyring.log_key(recording_id, &salt, &master_key_id) {
+                Ok(key) => KeyState::Usable(key),
+                Err(_) => KeyState::OtherMasterKey,
+            },
+        )
     }
+}
 
-    pub async fn consents(
-        &self,
-        recording_id: Uuid,
-        fence: i64,
-    ) -> Result<ConsentView, ControlError> {
-        Err(not_built())
+impl From<sqlx::Error> for ControlError {
+    fn from(err: sqlx::Error) -> Self {
+        // The SQLSTATE says what kind of failure it was. The text of a database error holds no
+        // bound value.
+        let code = err
+            .as_database_error()
+            .and_then(|db_err| db_err.code().map(|code| code.into_owned()));
+        match code {
+            Some(code) => Self::Unavailable(format!("database error {code}: {err}")),
+            None => Self::Unavailable(err.to_string()),
+        }
     }
+}
 
-    pub async fn record_log_object(
-        &self,
-        recording_id: Uuid,
-        fence: i64,
-        meta: LogObjectMeta,
-        consent_seq: i64,
-    ) -> Result<(), ControlError> {
-        Err(not_built())
+impl From<MeetingError> for ControlError {
+    fn from(err: MeetingError) -> Self {
+        Self::Unavailable(err.to_string())
     }
+}
 
-    pub async fn finish_capture(
-        &self,
-        recording_id: Uuid,
-        fence: i64,
-        end: CaptureEnd,
-    ) -> Result<(), ControlError> {
-        Err(not_built())
-    }
+/// What the key row of a recording gives this process.
+enum KeyState {
+    Usable(LogKey),
+    /// The key was deleted: nobody can open the log any more.
+    RowMissing,
+    /// The key was made with a master key this process does not hold.
+    OtherMasterKey,
+}
 
-    pub async fn claim_compose(&self, owner: &str) -> Result<Option<ComposeGrant>, ControlError> {
-        Err(not_built())
-    }
+/// A job row that the call holds `FOR UPDATE`.
+struct HeldJob {
+    status: String,
+    consent_seq: i64,
+    consent_view_seq: i64,
+    has_joined: bool,
+    attempts: i32,
+    is_past_deadline: bool,
+    now_us: i64,
+}
 
-    pub async fn renew_compose(
-        &self,
-        recording_id: Uuid,
-        fence: i64,
-        progress_ms: i64,
-    ) -> Result<Lease, ControlError> {
-        Err(not_built())
+impl HeldJob {
+    /// The job is this worker's only while it runs under the worker's fence.
+    fn running(self) -> Result<Self, ControlError> {
+        if self.status == RUNNING {
+            Ok(self)
+        } else {
+            Err(ControlError::Lost)
+        }
     }
+}
 
-    pub async fn finish_compose(
-        &self,
-        recording_id: Uuid,
-        fence: i64,
-        result: ComposeResult,
-    ) -> Result<(), ControlError> {
-        Err(not_built())
-    }
+/// Locks the job a worker claimed under `fence`. No row means the job has another fence by now,
+/// or its recording is gone: the worker lost it. The caller still has to look at the status,
+/// with [`HeldJob::running`] or, for a repeated end, on its own.
+async fn lock_job(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+    kind: &str,
+    fence: i64,
+) -> Result<HeldJob, ControlError> {
+    let row: Option<(String, i64, i64, bool, i32, bool, i64)> = sqlx::query_as(
+        "SELECT status, consent_seq, consent_view_seq, joined_at IS NOT NULL, attempts, \
+                COALESCE(deadline_at <= clock_timestamp(), false), \
+                (extract(epoch FROM clock_timestamp()) * 1000000)::bigint \
+         FROM meeting_recording_jobs \
+         WHERE recording_id = $1 AND kind = $2 AND fence = $3 \
+         FOR UPDATE",
+    )
+    .bind(recording_id)
+    .bind(kind)
+    .bind(fence)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else {
+        return Err(ControlError::Lost);
+    };
+    Ok(HeldJob {
+        status: row.0,
+        consent_seq: row.1,
+        consent_view_seq: row.2,
+        has_joined: row.3,
+        attempts: row.4,
+        is_past_deadline: row.5,
+        now_us: row.6,
+    })
+}
 
-    pub async fn fail_compose(
-        &self,
-        recording_id: Uuid,
-        fence: i64,
-        code: ComposeFailure,
-    ) -> Result<(), ControlError> {
-        Err(not_built())
+/// Sets the lease of a held job to `seconds` from now.
+async fn extend_lease(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+    kind: &str,
+    seconds: i64,
+) -> Result<(), ControlError> {
+    sqlx::query(
+        "UPDATE meeting_recording_jobs \
+         SET lease_until = clock_timestamp() + ($3 * interval '1 second'), updated_at = now() \
+         WHERE recording_id = $1 AND kind = $2",
+    )
+    .bind(recording_id)
+    .bind(kind)
+    .bind(seconds)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Commits when the call succeeded. Otherwise it rolls back before it answers, so that no lock
+/// of a refused call is still held when the worker calls again.
+async fn settle<T>(
+    tx: Transaction<'_, Postgres>,
+    answer: Result<T, ControlError>,
+) -> Result<T, ControlError> {
+    match answer {
+        Ok(value) => {
+            tx.commit().await?;
+            Ok(value)
+        }
+        Err(err) => {
+            // The answer is the first failure. A rollback that fails too ends with the connection.
+            let _ = tx.rollback().await;
+            Err(err)
+        }
     }
+}
+
+/// A worker names itself with 1 to 128 characters.
+fn check_owner(owner: &str) -> Result<(), ControlError> {
+    if (1..=128).contains(&owner.chars().count()) {
+        Ok(())
+    } else {
+        Err(ControlError::Unavailable(
+            "a worker name has 1 to 128 characters".to_owned(),
+        ))
+    }
+}
+
+/// The prefix of every log object of a recording.
+fn log_prefix(org_id: Uuid, recording_id: Uuid) -> String {
+    format!(
+        "recording-logs/{}/{}/",
+        org_id.hyphenated(),
+        recording_id.hyphenated()
+    )
+}
+
+/// The log objects that count, in reading order. What an object left out is kept on the
+/// recording and not with the object, so a listed object carries no mark.
+async fn read_log_objects(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+) -> Result<Vec<StoredLogObject>, ControlError> {
+    let rows: Vec<(i64, i32, i64, i64, i64, Vec<u8>)> = sqlx::query_as(
+        "SELECT fence, seq, first_us, last_us, bytes, sha256 \
+         FROM meeting_recording_log_objects \
+         WHERE recording_id = $1 \
+         ORDER BY fence, seq",
+    )
+    .bind(recording_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(fence, seq, first_us, last_us, bytes, sha256)| {
+            let meta = LogObjectMeta {
+                seq: u32::try_from(seq).map_err(|_| invalid_row())?,
+                first_us,
+                last_us,
+                bytes: u64::try_from(bytes).map_err(|_| invalid_row())?,
+                sha256: <[u8; 32]>::try_from(sha256).map_err(|_| invalid_row())?,
+                missing: Missing::default(),
+            };
+            Ok(StoredLogObject { fence, meta })
+        })
+        .collect()
+}
+
+fn invalid_row() -> ControlError {
+    ControlError::Unavailable("a log object row is not valid".to_owned())
+}
+
+/// The two consent numbers of a recording. They are counted on its capture job, also once the
+/// capture has ended.
+async fn consent_numbers(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+) -> Result<(i64, i64), ControlError> {
+    let numbers: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT consent_seq, consent_view_seq FROM meeting_recording_jobs \
+         WHERE recording_id = $1 AND kind = 'capture'",
+    )
+    .bind(recording_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(numbers.unwrap_or((0, 0)))
+}
+
+/// Who may be recorded. The one place that reads consents: no consent is stored yet, so the
+/// view names nobody and carries the number that withdrawals will count up.
+async fn read_consent_view(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+) -> Result<ConsentView, ControlError> {
+    let (consent_seq, _) = consent_numbers(conn, recording_id).await?;
+    let server_now_us: i64 =
+        sqlx::query_scalar("SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint")
+            .fetch_one(&mut *conn)
+            .await?;
+    Ok(ConsentView {
+        server_now_us,
+        consent_seq,
+        intervals: Vec::new(),
+    })
 }

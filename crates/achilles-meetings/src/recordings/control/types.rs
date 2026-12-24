@@ -4,6 +4,17 @@ use uuid::Uuid;
 
 use crate::recordings::log_crypto::LogKey;
 
+/// How long a capture claim holds without a renew.
+pub(super) const CAPTURE_LEASE_SECONDS: i64 = 15;
+/// How long a compose claim holds without a renew.
+pub(super) const COMPOSE_LEASE_SECONDS: i64 = 120;
+/// The most stored bytes the raw log of one recording may have (24 GiB).
+pub(super) const MAX_RAW_LOG_BYTES: i64 = 24 * 1024 * 1024 * 1024;
+/// The highest position a log object may have: its name holds six digits.
+pub(super) const MAX_LOG_OBJECT_SEQ: i32 = 999_999;
+/// The largest file a compose run may report (3.5 GiB).
+pub(super) const MAX_COMPOSED_BYTES: u64 = 3_758_096_384;
+
 /// Why a call of [`super::RecorderControl`] did not do what was asked.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ControlError {
@@ -80,7 +91,8 @@ pub struct LogObjectMeta {
     pub missing: Missing,
 }
 
-/// A log object that counts: its row exists. `fence` is the claim that stored it.
+/// A log object that counts: its row exists. `fence` is the claim that stored it. What an
+/// object left out is kept on the recording, so `meta.missing` of a listed object is empty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StoredLogObject {
     pub fence: i64,
