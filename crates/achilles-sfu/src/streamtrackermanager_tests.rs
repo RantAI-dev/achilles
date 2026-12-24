@@ -9,10 +9,10 @@
 use std::collections::BTreeMap;
 
 use super::{
-    Bitrates, Counters, Invalid, ManagerCall, ManagerEvent, StreamTrackerConfig,
-    StreamTrackerManager, StreamTrackerManagerConfig, TrackCodec, TrackInfo, TrackSource,
-    TrackType, VideoLayerMode,
+    Counters, Invalid, ManagerCall, ManagerEvent, StreamTrackerConfig, StreamTrackerManager,
+    StreamTrackerManagerConfig, TrackCodec, TrackInfo, TrackSource, TrackType, VideoLayerMode,
 };
+use crate::bitrates::Bitrates;
 use crate::packet::MonoNanos;
 use crate::streamtracker::{StreamStatus, StreamTrackerPacketConfig};
 
