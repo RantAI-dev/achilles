@@ -181,22 +181,29 @@ impl TemporalDropper {
     /// the caller's.
     ///
     /// `false`: `first` is not the start of a VP8 key frame that arrived in order, and nothing has
-    /// changed. The caller drops it and calls again for the next key frame of the new source.
-    /// Before the first key frame of the stream there is nothing to carry over: the answer is
+    /// changed. The caller drops it, asks the new source for a key frame, asks again until one
+    /// comes, and calls again for that one. Without a key frame the stream stands still.
+    /// [`Self::needs_key_frame`] does not cover this: it is about the start only, and stays false
+    /// here. Before the first key frame of the stream there is nothing to carry over: the answer is
     /// `true` and `on_packet` starts the stream.
     ///
-    /// Difference from LiveKit: a late packet is not a switch point. LiveKit looks at the order only
-    /// when a stream starts or catches up (forwarder.go:1924 and 1944). Here the outgoing stream
-    /// carries the key frame of a new source from its first packet on.
+    /// Two differences from LiveKit:
+    /// - Another source begins at a key frame. LiveKit moves its offsets at the first packet it
+    ///   selects of the new SSRC (forwarder.go:2169-2174) and waits for a key frame only when the
+    ///   layer changes (videolayerselector/simulcast.go:96 and 158), so there a publisher that
+    ///   starts again on the same layer goes on at once. Here it waits, because the receiver's
+    ///   decoder can not use pictures that refer to ones it never got.
+    /// - A late packet is not a switch point. LiveKit looks at the order only when a stream starts
+    ///   or catches up (forwarder.go:1924 and 1944). Here the outgoing stream carries the key frame
+    ///   of a new source from its first packet on.
     #[must_use]
     pub fn switch_source(&mut self, first: &PacketInfo<'_>, ts_advance: u64) -> bool {
         if !self.started {
             self.follow_source(first.ssrc);
             return true;
         }
-        // videolayerselector/simulcast.go:96 and 131: Go changes to another source at a key frame
-        // only. Without a descriptor the codec munger would keep the numbers of the old one. The
-        // order is our difference, see above.
+        // The key frame and the order are our differences, see above. Without a descriptor the codec
+        // munger would keep the numbers of the old source.
         if !first.is_key_frame
             || first.is_out_of_order
             || first.vp8.is_none()
