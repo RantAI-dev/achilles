@@ -12,7 +12,7 @@ function watched(viewer: string, from: string, more: Partial<WatchedStep> = {}):
     from,
     picture: { frozenMs: 700, longestGapMs: 700, picturesPerSecond: 14, unreadableShare: 0 },
     browserFrozenMs: null,
-    sound: { goneMs: 120, longestGapMs: 120, stretchedMs: 30, pausedMs: 0, unsteady: false },
+    sound: { goneMs: 120, longestGapMs: 120, stretchedMs: 30, pausedMs: 0, unsteady: false, sources: 'agrees' },
     filledIn: { percent: 0.5 },
     lipSync: { result: 'ok', seconds: [], medianMs: -20, p95Ms: -20, worstMs: -20, jumpShare: 0 },
     back: null,
@@ -85,11 +85,11 @@ describe('a run of the rig as numbers', () => {
   });
 
   test('says nothing about sound while the sound device paused too often, but what was taken out', () => {
-    const sound = { goneMs: 400, longestGapMs: 200, stretchedMs: 30, pausedMs: 700, unsteady: true };
+    const sound = { goneMs: 400, longestGapMs: 200, stretchedMs: 30, pausedMs: 700, unsteady: true, sources: 'agrees' as const };
     const result = rig([clean, [watched('ana', 'ben', { sound }), watched('ben', 'ana')], clean]);
     expect(['goneMs', 'stretchedMs'].map((metric) => pick(result, 'rate400', metric).value)).toEqual([undefined, undefined]);
     expect(pick(result, 'rate400', 'goneMs', 'ben sees ana').value).toBe(120);
-    expect(resultOf(result, timeline).sound).toContainEqual({ label: 'rate400', step: 'rate400', who: 'ana sees ben', pausedMs: 700 });
+    expect(resultOf(result, timeline).sound).toContainEqual({ label: 'rate400', step: 'rate400', who: 'ana sees ben', pausedMs: 700, sources: 'agrees' });
   });
 
   test('has lip sync after a slow step for the tracks on the slow link only', () => {

@@ -28,7 +28,9 @@ export function faultRows(events: readonly RigEvent[], camera: Watched, marks: F
     const sync = lipSync(events, camera, step);
     return sync.result === 'ok' ? sync.medianMs : null;
   };
-  const gone = (step: StepMark) => soundGone(events, soundOf(camera), step)?.goneMs ?? null;
+  const sound = (step: StepMark) => soundGone(events, soundOf(camera), step);
+  const gone = (step: StepMark) => sound(step)?.goneMs ?? null;
+  const sources = sound(marks.silence)?.sources ?? 'nothing';
   const [before, late] = [median(marks.clean), median(marks.delay)];
   const verdict = (step: StepMark) =>
     validity({ events, steps: [step], senders: [{ who: camera.from, source: camera.source, fps }], throttledShare: {} });
@@ -39,6 +41,14 @@ export function faultRows(events: readonly RigEvent[], camera: Watched, marks: F
     near('nothing wrong, sound gone', 0, gone(marks.clean)),
     near('pictures hidden', 1000, pictureMetrics(events, camera, marks.hide).frozenMs),
     near('sound muted', 300, gone(marks.silence)),
+    {
+      // The page mutes what the browser played in full, as a server would that drops sound unseen.
+      what: 'sound muted, count of the browser',
+      asked: 'disagrees',
+      measured: sources,
+      // Without counters there is nothing to hold it against.
+      right: sources === 'disagrees' || sources === 'no-counters',
+    },
     // A later sound makes the picture early, so the lip sync falls by the delay.
     near('sound late', 100, before === null || late === null ? null : before - late),
     {

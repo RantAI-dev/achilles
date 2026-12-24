@@ -5,7 +5,7 @@ import type { BrowserKind } from '../types.ts';
 import type { Identity } from './identity.ts';
 import type { ContainerUse } from './oneRun.ts';
 import { type PairValue, type Row, rowsOf } from './rows.ts';
-import { pauseLines } from './pausedSound.ts';
+import { pauseLines, sourcesMark } from './pausedSound.ts';
 import type { PairRecord } from './session.ts';
 import type { FaultStep, TimelinePart } from './timeline.ts';
 
@@ -87,7 +87,10 @@ function headLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[
   ];
 }
 
-function resultLines(meta: Meta, rows: readonly Row[]): string[] {
+const nameOf = ({ label, who, metric }: Row, pairs: readonly PairRecord[]): string =>
+  METRICS[metric] + (metric === 'goneMs' ? sourcesMark(pairs, label, who) : '');
+
+function resultLines(meta: Meta, rows: readonly Row[], pairs: readonly PairRecord[]): string[] {
   const head = ['step', 'who', 'metric', 'reference', 'candidate', 'difference', 'limit'];
   if (!meta.quick) head.push('noise', 'outcome');
   const body = rows.map((row) => {
@@ -97,7 +100,7 @@ function resultLines(meta: Meta, rows: readonly Row[]): string[] {
     const line = [
       row.label,
       row.who,
-      METRICS[row.metric],
+      nameOf(row, pairs),
       shown(row.metric, row.referenceMedian),
       shown(row.metric, row.candidateMedian),
       shown(row.metric, row.difference ?? undefined),
@@ -229,7 +232,7 @@ export function reportOf(meta: Meta, pairs: readonly PairRecord[]): { markdown: 
   const rows = rowsOf(pairs, meta.timeline);
   const markdown = [
     headLines(meta, pairs, rows),
-    resultLines(meta, rows),
+    resultLines(meta, rows, pairs),
     lookLines(rows),
     valueLines(rows),
     pauseLines(pairs, meta.timeline, { table, pairName }),
