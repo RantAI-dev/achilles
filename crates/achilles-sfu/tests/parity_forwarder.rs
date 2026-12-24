@@ -12,103 +12,25 @@
 mod common;
 
 use achilles_sfu::codecmunger;
-use achilles_sfu::forwarder::{
-    CodecMungerDebugState, Forwarder, ForwarderConfig, ForwarderDebugState, Kind, Mime, RefInfo,
-    VideoAllocationProvisional, VideoLayerMode,
-};
+use achilles_sfu::forwarder::{CodecMungerDebugState, Forwarder, Mime, RefInfo, VideoLayerMode};
 use achilles_sfu::packet::MonoNanos;
-use achilles_sfu::rtpmunger::{RtpMunger, RtpMungerState};
-use achilles_sfu::videolayerselector::BaseDebugState;
-use common::forwarder::{allocation_value, call, layer_value};
-use common::values::{flag, int};
-use common::{Step, go_float, run_part};
+use achilles_sfu::rtpmunger::RtpMunger;
+use common::forwarder::{Init, PacketHalf, call, dump};
+use common::values::int;
+use common::{Step, run_part};
 use serde_json::{Value, json};
 
-fn keys(value: &Value) -> Vec<&str> {
-    let object = value.as_object().expect("an object");
-    let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
-    keys.sort_unstable();
-    keys
-}
-
-fn provisional_value(provisional: VideoAllocationProvisional) -> Value {
-    let VideoAllocationProvisional {
-        muted,
-        pub_muted,
-        max_seen_layer,
-        available_layers,
-        bitrates,
-        max_layer,
-        current_layer,
-        allocated_layer,
-    } = provisional;
-    json!({
-        "muted": muted,
-        "pub_muted": pub_muted,
-        "max_seen_layer": layer_value(max_seen_layer),
-        "available_layers": available_layers,
-        "bitrates": bitrates,
-        "max_layer": layer_value(max_layer),
-        "current_layer": layer_value(current_layer),
-        "allocated_layer": layer_value(allocated_layer),
-    })
-}
-
-/// Which selector is set. The debug state has no field for it, only the `Debug` form names it.
-fn selector_name(forwarder: &Forwarder) -> &'static str {
-    let text = format!("{forwarder:?}");
-    match (
-        text.contains("vls: Simulcast("),
-        text.contains("vls: Null("),
-    ) {
-        (true, false) => "simulcast",
-        (false, true) => "null",
-        _ => panic!("no selector in {text}"),
-    }
-}
-
-/// The fields of the debug state that no dump has: they belong to the packets, which no case
-/// forwards, or are set when the object is built.
-#[derive(Debug, PartialEq)]
-struct Undumped {
-    mime: Option<Mime>,
-    clock_rate: u32,
-    kind: Kind,
-    skip_reference_ts: bool,
-    disable_opportunistic_allocation: bool,
-    last_ssrc: u32,
-    last_reference_payload_type: i8,
-    last_switch_ext_incoming_ts: u64,
-    reference_layer_spatial: i32,
-    dummy_start_ts_offset: u64,
-    ref_infos: [RefInfo; 3],
-    ref_video_layer_mode: VideoLayerMode,
-    /// `vls.tls`: the dumps of this part have no such key.
-    temporal_layer_selector: Option<&'static str>,
-    started: bool,
-    pre_start_time: Option<MonoNanos>,
-    start_pending: bool,
-    ext_first_ts: u64,
-    packet_temporal: i32,
-    rtp_munger: RtpMungerState,
-    codec_munger: CodecMungerDebugState,
-}
-
-impl Undumped {
+impl PacketHalf {
     // forwarder.go:303-319, NewForwarder, and DetermineCodec for the mime, the clock rate and the
     // temporal layer selector
-    fn at_start(
-        kind: Kind,
-        mime: Option<Mime>,
-        clock_rate: u32,
-        disable_opportunistic_allocation: bool,
-    ) -> Self {
+    fn at_start(init: &Init) -> Self {
+        let mime = init.codec.map(|(mime, _)| mime);
         Self {
             mime,
-            clock_rate,
-            kind,
+            clock_rate: init.codec.map_or(0, |(_, clock_rate)| clock_rate),
+            kind: init.kind,
             skip_reference_ts: false,
-            disable_opportunistic_allocation,
+            disable_opportunistic_allocation: init.disable_opportunistic_allocation,
             last_ssrc: 0,
             last_reference_payload_type: -1,
             last_switch_ext_incoming_ts: 0,
@@ -132,141 +54,23 @@ impl Undumped {
     }
 }
 
-/// The dump with the keys of the case files, and the fields it does not have.
-fn dump(forwarder: &Forwarder) -> (Value, Undumped) {
-    let ForwarderDebugState {
-        mime,
-        clock_rate,
-        kind,
-        skip_reference_ts,
-        disable_opportunistic_allocation,
-        enable_start_at_desired_quality,
-        muted,
-        pub_muted,
-        resume_behind_threshold,
-        acquire_deadline,
-        last_ssrc,
-        last_reference_payload_type,
-        last_switch_ext_incoming_ts,
-        reference_layer_spatial,
-        dummy_start_ts_offset,
-        ref_infos,
-        ref_video_layer_mode,
-        provisional,
-        last_allocation,
-        vls,
-        started,
-        pre_start_time,
-        start_pending,
-        ext_first_ts,
-        packet_temporal,
-        rtp_munger,
-        codec_munger,
-    } = forwarder.debug_state();
-    let BaseDebugState {
-        temporal_layer_selector,
-        max_layer,
-        max_seen_layer,
-        target_layer,
-        previous_target_layer,
-        request_spatial,
-        current_layer,
-        previous_layer,
-        enable_start_at_desired_quality: vls_enable_start_at_desired_quality,
-    } = vls;
-    let dumped = json!({
-        "muted": muted,
-        "pub_muted": pub_muted,
-        "resume_behind_threshold": go_float(resume_behind_threshold),
-        "acquire_deadline": (acquire_deadline != 0).then_some(acquire_deadline),
-        "enable_start_at_desired_quality": enable_start_at_desired_quality,
-        "provisional": provisional.map(provisional_value),
-        "last_allocation": allocation_value(last_allocation),
-        "vls": {
-            "selector": selector_name(forwarder),
-            "max_layer": layer_value(max_layer),
-            "max_seen_layer": layer_value(max_seen_layer),
-            "target_layer": layer_value(target_layer),
-            "previous_target_layer": layer_value(previous_target_layer),
-            "request_spatial": request_spatial,
-            "current_layer": layer_value(current_layer),
-            "previous_layer": layer_value(previous_layer),
-            "enable_start_at_desired_quality": vls_enable_start_at_desired_quality,
-        },
-    });
-    let undumped = Undumped {
-        mime,
-        clock_rate,
-        kind,
-        skip_reference_ts,
-        disable_opportunistic_allocation,
-        last_ssrc,
-        last_reference_payload_type,
-        last_switch_ext_incoming_ts,
-        reference_layer_spatial,
-        dummy_start_ts_offset,
-        ref_infos,
-        ref_video_layer_mode,
-        temporal_layer_selector,
-        started,
-        pre_start_time,
-        start_pending,
-        ext_first_ts,
-        packet_temporal,
-        rtp_munger,
-        codec_munger,
-    };
-    (dumped, undumped)
-}
-
 struct Replay {
     forwarder: Forwarder,
     now: MonoNanos,
-    at_start: Undumped,
+    at_start: PacketHalf,
 }
 
 fn build(init: &Value) -> Replay {
-    // Only a case that has it on names it. LiveKit's down track never turns it on.
-    let disable_opportunistic_allocation = init
-        .get("disable_opportunistic_allocation")
-        .is_some_and(flag);
-    let mut names = vec!["codec", "enable_start_at_desired_quality", "kind", "now"];
-    if disable_opportunistic_allocation {
-        names.insert(1, "disable_opportunistic_allocation");
-    }
-    assert_eq!(keys(init), names, "init has other keys");
-    let kind = match init["kind"].as_str() {
-        Some("video") => Kind::Video,
-        Some("audio") => Kind::Audio,
-        _ => panic!("unknown kind in {init}"),
-    };
+    let init = Init::read(init);
+    let mut forwarder = init.forwarder();
     // no case records the clock rate, and nothing that is replayed reads it
-    let codec = match init["codec"].as_str() {
-        Some("vp8") => Some((Mime::Vp8, 90_000)),
-        Some("opus") => Some((Mime::Opus, 48_000)),
-        None if init["codec"].is_null() => None,
-        _ => panic!("unknown codec in {init}"),
-    };
-    let mut forwarder = Forwarder::new(
-        kind,
-        ForwarderConfig {
-            enable_start_at_desired_quality: flag(&init["enable_start_at_desired_quality"]),
-            disable_opportunistic_allocation,
-            ..ForwarderConfig::default()
-        },
-    );
-    if let Some((mime, clock_rate)) = codec {
+    if let Some((mime, clock_rate)) = init.codec {
         forwarder.determine_codec(mime, clock_rate, VideoLayerMode::Unused);
     }
     Replay {
         forwarder,
-        now: int(&init["now"]),
-        at_start: Undumped::at_start(
-            kind,
-            codec.map(|(mime, _)| mime),
-            codec.map_or(0, |(_, clock_rate)| clock_rate),
-            disable_opportunistic_allocation,
-        ),
+        now: init.now,
+        at_start: PacketHalf::at_start(&init),
     }
 }
 
@@ -289,8 +93,8 @@ fn step(replay: &mut Replay, step: &Step<'_>) -> Vec<Value> {
             step.name
         );
     }
-    let (_, undumped) = dump(&replay.forwarder);
-    assert_eq!(undumped, replay.at_start, "a field no dump has moved");
+    let (_, packets) = dump(&replay.forwarder);
+    assert_eq!(packets, replay.at_start, "a field no dump has moved");
     outputs
 }
 
