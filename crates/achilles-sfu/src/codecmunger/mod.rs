@@ -13,8 +13,8 @@
 // limitations under the License.
 
 // Rust port of pkg/sfu/codecmunger/codecmunger.go at LiveKit v1.14.1 (8a74bad9). Changed:
-// translated to Rust; differences none. Go's interface is an enum here, because NewVP8FromOther
-// asks which munger it got.
+// translated to Rust; differences: `seed_state` takes only the VP8 state, where Go takes any value.
+// Go's interface is an enum here, because NewVP8FromOther asks which munger it got.
 
 //! Port of `pkg/sfu/codecmunger`: rewriting of codec header numbers. Left out: `ddtemporal.go`,
 //! the dependency descriptor.

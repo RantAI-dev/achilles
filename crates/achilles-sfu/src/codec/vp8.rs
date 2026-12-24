@@ -14,7 +14,8 @@
 
 // Rust port of pkg/codec/vp8.go, helpers.go (VPxPictureIdSizeDiff) and keyframe.go (IsVP8KeyFrame)
 // of github.com/livekit/mediatransportutil v0.0.0-20261116220501-6af81419a977, the version LiveKit
-// v1.14.1 (8a74bad9) uses. Changed: translated to Rust; differences none.
+// v1.14.1 (8a74bad9) uses. Changed: translated to Rust; differences D-6 (`marshal_to` errs where Go
+// indexes out of range, which 8 bytes never reach), and no `NilPacket`, as a slice is never nil.
 
 //! The VP8 payload descriptor (RFC 7741 section 4.2).
 
