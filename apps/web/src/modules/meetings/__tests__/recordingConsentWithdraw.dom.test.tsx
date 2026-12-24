@@ -36,7 +36,7 @@ async function connected(
   const h = createHarness({ meeting: meetingWith(consentEnforced), connectionId: 'PA_1', onConsent });
   await h.openSocket();
   await click('Join');
-  await waitFor(() => expect(text('prompt-reason')).toBe('pre_join'));
+  await waitFor(() => expect(text('prompt-reason')).toBe(consentEnforced ? 'live_start' : 'pre_join'));
   await click('Stay');
   await waitFor(() => expect(text('phase')).toBe('connected'));
   await act(async () => { await h.getLastSession()!.setScreenShare(true); });
@@ -64,19 +64,19 @@ describe('taking consent back', () => {
     }
   });
 
-  it('sends the withdrawal, turns the devices off and shows the notice again', async () => {
+  it('sends the withdrawal, leaves the devices as they are and shows the notice again', async () => {
     const h = await connected(true);
     expect(button(WITHDRAW)).toBe(true);
     expect(shown(/what was recorded before you withdraw stays in the recording/i)).toBe(true);
     await click(WITHDRAW);
     await waitFor(() => expect(text('prompt-reason')).toBe('live_start'));
     expect(sent(h)).toEqual(['PA_1:stay:1', 'PA_1:withdraw:2']);
-    expect(devices()).toEqual(['false', 'false', 'false']);
+    expect(devices()).toEqual(['true', 'true', 'true']);
     expect(text('after-withdrawal')).toBe('true');
     expect(button(WITHDRAW)).toBe(false);
     await click('Stay');
     await waitFor(() => expect(sent(h)).toEqual(['PA_1:stay:1', 'PA_1:withdraw:2', 'PA_1:stay:3']));
-    expect(devices()).toEqual(['false', 'false', 'false']);
+    expect(devices()).toEqual(['true', 'true', 'true']);
     h.stop();
   });
 
@@ -112,7 +112,7 @@ describe('taking consent back', () => {
     await click(WITHDRAW);
     await waitFor(() => expect(text('prompt-reason')).toBe('live_start'));
     expect(sent(h)).toEqual(['PA_1:stay:1', 'PA_1:withdraw:2', 'PA_1:withdraw:9']);
-    expect(devices()).toEqual(['false', 'false', 'false']);
+    expect(devices()).toEqual(['true', 'true', 'true']);
     h.stop();
   });
 
