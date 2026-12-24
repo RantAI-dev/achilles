@@ -726,9 +726,10 @@ async fn answers_outlive_the_participant_and_go_with_the_recording() {
     db.finish().await;
 }
 
-/// Two people answer over and over until the recording is gone. Every answer has to be stored, or
-/// refused because the recording ended or is gone. A deadlock would be an internal failure.
-async fn answer_until_gone(
+/// A person answers over and over until the recording is gone or they are. Every answer has to be
+/// stored, or refused because the recording ended or one of the two is gone. A deadlock would be an
+/// internal failure.
+pub(crate) async fn answer_until_gone(
     pool: PgPool,
     person: achilles_meetings::Caller,
     meeting_id: Uuid,
@@ -763,7 +764,7 @@ async fn answer_until_gone(
             }
         }
     }
-    panic!("the recording was never deleted");
+    panic!("neither the recording nor the person was ever gone");
 }
 
 #[tokio::test]
