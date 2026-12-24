@@ -14,8 +14,6 @@ import { REFUSAL_TEXT, STILL_WRITING } from '../screen/refusalText';
 import { copiedContent, cutsArray } from './fillContent';
 import { seriesOf, type SeriesMode } from './series';
 
-export const UNMERGE_FIRST = 'Unmerge the cells first.';
-
 /** What a fill did, and the selection it is said for. */
 export interface Report {
   text: string;
@@ -72,7 +70,7 @@ function write(c: Controller, { rows, cols, direction, to, mode }: Fill, done: (
 
   const source = span(rows, cols);
   const target = span(targetRows, targetCols);
-  if (mergeIndex(view.merges).within(union(source, target)).length) return c.say(UNMERGE_FIRST, 'cell');
+  if (mergeIndex(view.merges).within(union(source, target)).length) return c.say(REFUSAL_TEXT.merged, 'cell');
   if (targetRows.length * targetCols.length > MAX_CELLS) return c.say(REFUSAL_TEXT.cells, 'cell');
   if (cutsArray(model, view, source, target)) return c.say(REFUSAL_TEXT.arrayFormula, 'cell');
 
