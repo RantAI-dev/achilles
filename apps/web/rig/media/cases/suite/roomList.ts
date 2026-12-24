@@ -21,7 +21,7 @@ export const roomList: Case = {
   name: 'room-list',
   says: 'The list has the rooms with people in them and how many, and only who has the right gets it.',
   people: [],
-  seconds: 45,
+  seconds: 40,
   setup: NOBODY,
   broken: { what: 'the only one stays in the second room', fails: EMPTY, step: EMPTIES },
   async run(stage) {

@@ -86,6 +86,14 @@ describe('an offer of the server', () => {
   });
 });
 
+test('who asks for tracks names them and wants them', () => {
+  const { client, sent } = madeUpClient();
+  client.subscribe(['TR_one', 'TR_two']);
+  expect(sent.map(({ case: name }) => name)).toEqual(['subscription']);
+  const { trackSids, subscribe } = sent[0]!.value as { trackSids: string[]; subscribe: boolean };
+  expect([trackSids, subscribe]).toEqual([['TR_one', 'TR_two'], true]);
+});
+
 test('who leaves says goodbye first, and somebody who is out says nothing', () => {
   const inside = madeUpClient();
   inside.client.leave();

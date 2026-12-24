@@ -57,3 +57,18 @@ the case is `NOT TESTED`.
 - `h264-publisher` offers H.264 and nothing else, also when the room says that it does not want it, because
   the client library would change to VP8 by itself. A browser without H.264 gives `NOT TESTED`. A server
   that leaves the offer without an answer fails.
+
+## People without a browser
+
+`wired` lets somebody join who speaks only the signalling (`wire/`). They live in the driver, because nothing
+else is on the closed network, and need no container and no memory of their own.
+
+- Everything the server says to them is an event `signal.<name of the message>`, with the fields of the
+  protocol. `signal.closed` is the end of the connection. Tokens and logins are cut out before that.
+- They answer an offer without media behind it, or hold the answer back with `holdsAnswers`. A server lets
+  somebody go whose media never comes, so a case has only some seconds after an answer.
+- `address` is `ours` for the one our product joins with, on which only the client makes offers. On `older` the
+  server makes them too.
+- A case with `people: []` and `setup: NOBODY` starts no browser. It may run on a busy machine.
+- `goesOn` wants a track to come all the time since the step began, where `arrives` is content when it is there
+  in the end.
