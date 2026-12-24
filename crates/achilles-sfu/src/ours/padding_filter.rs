@@ -18,6 +18,15 @@ pub struct Counters {
     pub sn_adjustment: u64,
 }
 
+impl Counters {
+    pub(super) fn plus(self, other: Self) -> Self {
+        Self {
+            exclude_range: self.exclude_range.saturating_add(other.exclude_range),
+            sn_adjustment: self.sn_adjustment.saturating_add(other.sn_adjustment),
+        }
+    }
+}
+
 #[doc(hidden)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaddingFilterState {
@@ -82,6 +91,11 @@ impl PaddingFilter {
         };
         // buffer_base.go:987
         Some(ext_sequence_number.wrapping_sub(adjustment))
+    }
+
+    #[must_use]
+    pub fn counters(&self) -> Counters {
+        self.counters
     }
 
     #[doc(hidden)]
