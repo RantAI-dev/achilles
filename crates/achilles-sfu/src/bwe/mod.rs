@@ -27,7 +27,11 @@
 //! | `RecordPacketSendAndGetSequenceNumber`, `HandleTWCCFeedback` | left out, only the other estimator uses them |
 //! | `UpdateRTT` | `RemoteBwe::update_rtt` |
 //! | `CongestionState` | `RemoteBwe::congestion_state` |
-//! | `CanProbe`, `ProbeDuration`, `ProbeCluster…` | not ported yet, see `remotebwe` |
+//! | `CanProbe` | `RemoteBwe::can_probe` |
+//! | `ProbeDuration` | `RemoteBwe::probe_duration` |
+//! | `ProbeClusterStarting`, `ProbeClusterDone` | `RemoteBwe::probe_cluster_starting`, `probe_cluster_done` |
+//! | `ProbeClusterIsGoalReached` | `RemoteBwe::probe_cluster_is_goal_reached` |
+//! | `ProbeClusterFinalize` | `RemoteBwe::probe_cluster_finalize`, `None` for Go's `false` |
 //!
 //! `BWEType.String` (`:42-53`) and `CongestionState.String` (`:65-76`) are left out, only log lines
 //! use them.

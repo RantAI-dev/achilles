@@ -2,9 +2,8 @@
 #![allow(clippy::arithmetic_side_effects, reason = "tests")]
 
 use super::channel_observer::DEFAULT_CHANNEL_OBSERVER_CONFIG_NON_PROBE;
-use super::{
-    BweType, CongestionState, CongestionStateChange, RemoteBwe, RemoteBweConfig, go_int64,
-};
+use super::{BweType, CongestionState, CongestionStateChange, RemoteBwe, RemoteBweConfig};
+use crate::ccutils::go_convert::go_int64;
 
 const MS: i64 = 1_000_000;
 const SECOND: i64 = 1_000 * MS;
