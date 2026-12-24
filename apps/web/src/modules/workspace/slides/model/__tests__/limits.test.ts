@@ -119,7 +119,7 @@ describe('the room that was left at the last count', () => {
 });
 
 describe('what an action changes, not only what it makes', () => {
-  /** A deck and a model without the checker, which would copy a full document for each update. */
+  /** A deck and a model without the checker of the other tests. */
   function started() {
     const doc = seededDoc();
     const model = createDeckModel(doc, { textOrigin: 'text' });
