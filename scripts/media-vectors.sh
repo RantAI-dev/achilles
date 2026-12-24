@@ -29,6 +29,10 @@ trap 'rm -rf "$stage"' EXIT
 if ! grep "  $archive\$" "$list" >"$stage/archive.sha256" || ! grep -v "  $archive\$" "$list" >"$stage/files.sha256"; then
   echo "media-vectors: $list cannot be read, or does not list the streams and $archive"; exit 1
 fi
+# A path outside the two folders would be checked there and never downloaded.
+if grep -qvE '^[0-9a-f]{64}  (vp8|opus)/[A-Za-z0-9_][A-Za-z0-9_.-]*$' "$stage/files.sha256"; then
+  echo "media-vectors: $list names a file that is not directly in vp8/ or opus/"; exit 1
+fi
 
 # wrong_files <folder>: the listed files that are missing there or have another hash
 wrong_files() { (cd "$1" && sha256sum -c --quiet "$stage/files.sha256" 2>/dev/null) | sed -n 's/: FAILED.*$//p'; }
@@ -64,7 +68,7 @@ for try in 1 2 3; do
   mapfile -t todo < <(wrong_files "$dir")
 done
 if [ "${#todo[@]}" -gt 0 ]; then
-  printf 'media-vectors: %s\n' "${faults[@]}"
+  [ "${#faults[@]}" -eq 0 ] || printf 'media-vectors: %s\n' "${faults[@]}"
   sort -u "$stage/errors" | head -n 5
   for f in "${todo[@]}"; do rm -f "$dir/$f"; done
   echo "media-vectors: FAIL (${#todo[@]} files are missing in $dir)"

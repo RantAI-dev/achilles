@@ -35,7 +35,7 @@ security = "https://github.com/example/codec/security/advisories"
 | `version` | The version upstream gives that commit |
 | `licence` | The licence of the copied files. The licence and notice files themselves stay in the copy |
 | `left_out` | Files and folders of upstream that we did not copy, `[]` for none |
-| `added` | Files that are ours and not upstream's, `[]` for none. They have no hash, so review reads them |
+| `added` | Files that are ours and not upstream's, `[]` for none. They have no hash, so review reads them. One may stand in for a file in `left_out`, such as a root manifest that names crates we did not copy |
 | `tests` | `true` when `scripts/vendor-test.sh` runs the copy's tests |
 | `features` | Optional. The Cargo features those tests need, `package/feature` when the root has no package |
 | `reason` | One line that says why the tests are off. Required with `tests = false` |

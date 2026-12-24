@@ -78,6 +78,13 @@ check "an archive with another hash: fails, although the streams in it are right
 check "an archive with another hash: names it" 1 "$(grep -c "^media-vectors: $archive has the wrong hash$" <<<"$out")"
 check "an archive with another hash is not unpacked" 0 "$(find "$work/tar" -name '*.bit' | grep -c .)"
 
+cp "$work/media-vectors.sha256" "$work/good.sha256"; echo outside >"$work/outside"
+for path in ../outside vp8/../../outside other/x; do
+  { cat "$work/good.sha256"; (cd "$work" && sha256sum outside | sed "s|outside|$path|"); } >"$work/media-vectors.sha256"
+  out="$(run "$work/v" "$work/server")"; rc=$?
+  check "the hash list names $path: fails" 1 "$rc"
+  check "the hash list names $path: says so" 1 "$(grep -c 'not directly in vp8/ or opus/$' <<<"$out")"
+done
 : >"$work/media-vectors.sha256"
 run "$work/v" "$work/server" >/dev/null; check "an empty hash list fails" 1 "$?"
 
