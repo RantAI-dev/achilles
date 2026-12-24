@@ -23,6 +23,9 @@
 //! [`StreamTracker::process`]. Go ends a goroutine that was made stale only at its next tick, where
 //! it does nothing, so the port forgets the tickers at once. A ticker with an interval of 0 or less
 //! ends the Go process. Here it never ticks.
+//!
+//! Left out: `OnStatusChanged` and `OnBitrateAvailable` (`:87-93`), which set the listener. Its
+//! calls are returned.
 
 use crate::buffer::DEFAULT_MAX_LAYER_TEMPORAL;
 use crate::ccutils::go_convert::{duration_seconds, go_int64};
