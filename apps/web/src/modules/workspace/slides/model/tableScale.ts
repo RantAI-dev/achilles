@@ -8,7 +8,8 @@ const sum = (sizes: readonly number[]) => sizes.reduce((total, size) => total + 
 
 /**
  * The rows or columns of a table made `total` long together, the last one taking what does not
- * divide. The total given back is larger where each needs at least 1. Without any it stays as asked.
+ * divide. The total given back is larger where each needs at least 1, but never past the largest
+ * length: the frame is then not their sum. Without any it stays as asked.
  */
 export function scaleTracks(value: unknown, total: number): { total: number; writes: Write[] } {
   const map = sharedMap(value);
@@ -22,5 +23,5 @@ export function scaleTracks(value: unknown, total: number): { total: number; wri
   const writes = tracks.flatMap(({ id, size }, at) =>
     sizes[at] === size ? [] : [change(() => (map.get(id) as Y.Map<unknown>).set('size', sizes[at]), sizes[at])],
   );
-  return { total: sum(sizes), writes };
+  return { total: Math.min(MAX_LENGTH, sum(sizes)), writes };
 }

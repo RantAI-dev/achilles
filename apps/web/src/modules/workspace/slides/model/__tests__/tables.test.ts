@@ -222,6 +222,18 @@ describe('a table pulled to another size', () => {
     expect([box(id).frame, sizes(id, 'cols'), sizes(id, 'rows')]).toEqual([[0, 0, 3, 600], [1, 1, 1], [300, 300]]);
   });
 
+  test('the frame is never past the largest length, also where the lines need more', () => {
+    const MOST = 51_206_400;
+    const doc = seededDoc();
+    const elements = doc.getMap<Shared>('pages').get('s1')!.get('elements') as Y.Map<Shared>;
+    const lines = Object.fromEntries([MOST, MOST, 1, 1, 1].map((size, at) => [`n${at}`, { pos: `V${at}1`, size }]));
+    elements.set('t', elementOf({ kind: 'table', pos: 'z', frame: [...FRAME], rows: lines, cols: lines, cells: {} }) as Shared);
+    const { actions, map, sizes } = onSlide(doc);
+    actions.place('s1', to('t', [0, 0, MOST, MOST]));
+    expect(map('t').get('frame')).toEqual([0, 0, MOST, MOST]);
+    expect([sizes('t', 'cols').reduce((sum, size) => sum + size, 0), sizes('t', 'rows').length]).toEqual([MOST + 1, 5]);
+  });
+
   test('a move writes the frame alone; a frame that did not fit is scaled from the sum of its lines', () => {
     const doc = seededDoc();
     const elements = doc.getMap<Shared>('pages').get('s1')!.get('elements') as Y.Map<Shared>;
