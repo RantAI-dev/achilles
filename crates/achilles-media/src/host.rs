@@ -12,17 +12,19 @@ use std::io;
 use std::net::SocketAddr;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crabkit_proto as pb;
 use crabkit_rtc::pc::RtcSettings;
-use crabkit_rtc::{Engine, EngineConfig, ServiceEvent, Shard};
+use crabkit_rtc::{Engine, EngineConfig, JoinError, JoinParams, ServiceEvent, Shard};
 use str0m::config::DtlsCert;
 use tokio::sync::mpsc;
 use tokio::task::LocalSet;
 use tokio::time::MissedTickBehavior;
 
-use crate::command::{Command, HostError, HostStats};
+use crate::command::{Command, Current, HostError, HostStats, JoinCheck};
 use crate::config::HostConfig;
+use crate::decisions::{self, Decisions, Standing};
 use crate::events::{self, EventReceiver, EventSink};
 use crate::handle::{EngineHandle, Stop};
 use crate::ice_tcp;
@@ -185,9 +187,18 @@ pub(crate) fn engine_config(config: &HostConfig, cert: DtlsCert) -> EngineConfig
     }
 }
 
+/// Seconds since 1970, the clock tokens are signed with.
+fn unix_secs() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| {
+        i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+    })
+}
+
 struct Host {
     engine: Rc<RefCell<Engine>>,
     sessions: Rc<Sessions>,
+    decisions: Decisions,
     events: EventSink,
     tcp: Rc<ice_tcp::Registry>,
     drain: Duration,
@@ -237,6 +248,7 @@ impl Host {
         Ok(Self {
             sessions: Sessions::new(engine.clone(), &config.limits),
             engine,
+            decisions: Decisions::new(config.limits.decisions_kept, config.limits.decisions),
             events,
             tcp,
             drain: config.limits.shutdown_drain,
@@ -302,14 +314,37 @@ impl Host {
     fn answer(&mut self, command: Command) {
         let now = Instant::now();
         match command {
-            Command::Join { params, reply } => {
-                let joined = self.engine.borrow_mut().join(*params, now);
-                let session = joined
-                    .map(|joined| self.sessions.open(joined))
-                    .map_err(HostError::from);
+            Command::Join {
+                mut params,
+                check,
+                reply,
+            } => {
+                let checked = match &check {
+                    Some(check) => self.check_join(&mut params, check),
+                    None => Ok(()),
+                };
+                let session = checked.and_then(|()| {
+                    let joined = self.engine.borrow_mut().join(*params, now)?;
+                    Ok(self.sessions.open(joined))
+                });
                 // If the caller went away in this very moment, the session is dropped here with
                 // its receiver, and its task tells the engine that the connection closed.
                 let _ = reply.send(session);
+            }
+            Command::MayJoin {
+                room,
+                identity,
+                issued_at,
+                reply,
+            } => {
+                let done = match self.decisions.standing(&room, &identity, issued_at) {
+                    Standing::Withdrawn => Err(HostError::Withdrawn),
+                    Standing::AsSigned | Standing::Rights(_) => Ok(()),
+                };
+                let _ = reply.send(done);
+            }
+            Command::Current { session, reply } => {
+                let _ = reply.send(self.current(session));
             }
             Command::Signal {
                 session,
@@ -338,6 +373,9 @@ impl Host {
                 let _ = reply.send(Ok(room));
             }
             Command::DeleteRoom { room, reply } => {
+                // Also when the engine does not know the room: its people may be on their way
+                // back with a token.
+                self.decisions.room_deleted(&room, unix_secs());
                 let done = self.engine.borrow_mut().delete_room(&room, now);
                 let _ = reply.send(done.map_err(HostError::from));
             }
@@ -358,6 +396,8 @@ impl Host {
                 identity,
                 reply,
             } => {
+                // Also when the person is not there: see above.
+                self.decisions.person_removed(&room, &identity, unix_secs());
                 let done = self
                     .engine
                     .borrow_mut()
@@ -366,6 +406,15 @@ impl Host {
             }
             Command::UpdateParticipant { request, reply } => {
                 let info = self.engine.borrow_mut().update_participant(&request, now);
+                if let (Ok(info), Some(_)) = (&info, &request.permission) {
+                    let rights = info.permission.clone().unwrap_or_default();
+                    self.decisions.rights_changed(
+                        &request.room,
+                        &request.identity,
+                        rights,
+                        unix_secs(),
+                    );
+                }
                 let _ = reply.send(info.map_err(HostError::from));
             }
             Command::MutePublishedTrack {
@@ -391,6 +440,54 @@ impl Host {
             #[cfg(test)]
             Command::Fault { .. } => {}
         }
+    }
+
+    /// Compares a join with what was decided since its token was signed, and a resume with the
+    /// participant that is there now.
+    ///
+    /// A resume goes on with the rights the person has. Another token does not change them: that
+    /// is what [`Command::UpdateParticipant`] is for.
+    fn check_join(&self, params: &mut JoinParams, check: &JoinCheck) -> Result<(), HostError> {
+        let identity = params.grants.identity.clone();
+        match self
+            .decisions
+            .standing(&params.room, &identity, check.issued_at)
+        {
+            Standing::AsSigned => {}
+            Standing::Rights(rights) => decisions::apply(&rights, &mut params.grants),
+            Standing::Withdrawn => return Err(HostError::Withdrawn),
+        }
+        let Some(sid) = check.participant_sid.as_ref().filter(|_| params.reconnect) else {
+            return Ok(());
+        };
+        // A person who is not there gets the same answer from the engine itself.
+        match self
+            .engine
+            .borrow()
+            .get_participant(&params.room, &identity)
+        {
+            Ok(info) if info.sid != *sid => {
+                let leave = crabkit_rtc::leave_request(
+                    params.client.protocol,
+                    pb::DisconnectReason::StateMismatch,
+                    pb::leave_request::Action::Reconnect,
+                );
+                Err(JoinError::StateMismatch(leave).into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn current(&self, session: crate::SessionId) -> Result<Current, HostError> {
+        let pid = self.sessions.participant(session);
+        let engine = self.engine.borrow();
+        // A closed participant has no room any more, and only one with a room has an `info`.
+        let known = pid.and_then(|pid| Some((pid, engine.participant_room(pid)?)));
+        let (pid, room) = known.ok_or(HostError::SessionEnded)?;
+        Ok(Current {
+            room,
+            info: engine.participant_info(pid),
+        })
     }
 
     fn stats(&self) -> HostStats {

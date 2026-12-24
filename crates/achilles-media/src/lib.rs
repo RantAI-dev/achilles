@@ -19,6 +19,7 @@
 mod budget;
 mod command;
 pub mod config;
+mod decisions;
 mod events;
 #[cfg(test)]
 mod fault;
@@ -30,7 +31,7 @@ mod session;
 #[cfg(test)]
 mod tests;
 
-pub use command::{HostError, HostStats};
+pub use command::{Current, HostError, HostStats, JoinCheck};
 pub use config::{HostConfig, HostLimits, IceTcpConfig, Listen};
 pub use events::{EventReceiver, HostEvent};
 pub use handle::EngineHandle;
