@@ -297,6 +297,7 @@ export function createDocSession(options: {
     state.role = frame.role;
     if (frame.role === 'editor' && state.notice?.kind === 'accessLost') state.notice = null;
     joined = true;
+    socketEnd.joinedAs(frame.role);
 
     if (refused) return flows.refuse({ kind: 'accessLost', canRead: true }, 'join');
 

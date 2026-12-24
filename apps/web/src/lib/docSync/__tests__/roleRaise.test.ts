@@ -1,9 +1,9 @@
 // A role that changes while the socket stays: the ROLE frame, and what the session does with it.
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { decodeServerFrame } from '../frames';
 import type { DocSession } from '../types';
 import { append, linesOf } from './support/docs';
-import type { Role } from './support/fakeRoom';
+import { type Role, RoomConnection } from './support/fakeRoom';
 import { Harness, joined } from './support/harness';
 import * as wire from './support/wire';
 
@@ -117,6 +117,35 @@ describe('a raise after a lowering', () => {
     append(docOf(session), 0, ' still mine');
     await h.settle();
     expect(linesOf(h.room.doc)[0]).toBe('Shared plan still mine');
+  });
+
+  /** Three times: lowered, and raised again before the page has joined, so only the next SYNC says editor. */
+  async function threeRaisesBeforeTheRejoin(held: number) {
+    const { h, tab, session } = await joinedAs('editor');
+    const sent = spyOn(RoomConnection.prototype, 'send');
+    for (let round = 0; round < 3; round += 1) {
+      const sockets = tab.sockets.length;
+      h.room.setRole('ada', 'viewer');
+      h.room.setRole('ada', 'editor');
+      await h.settle();
+      expect(tab.sockets.length).toBe(sockets + 1);
+      expect(standing(session)).toEqual(liveEditor);
+      await h.advance(held);
+    }
+    expect(sent.mock.calls.filter(([bytes]) => bytes[0] === wire.TAG.role)).toEqual([]);
+    sent.mockRestore();
+    await lower(h);
+    return session;
+  }
+
+  test('a raise before the rejoin that then holds starts the count of losses again', async () => {
+    const session = await threeRaisesBeforeTheRejoin(5_000);
+    expect(standing(session)).toMatchObject({ phase: 'live', role: 'viewer' });
+  });
+
+  test('a room that says editor and refuses at once still gets a still copy', async () => {
+    const session = await threeRaisesBeforeTheRejoin(0);
+    expect(session.getSnapshot().phase).toBe('readOnly');
   });
 
   test('a lowering right behind it wins, and the text goes to the recovery copy', async () => {
