@@ -20,6 +20,7 @@ import {
 } from './recordingConsentFlow';
 import { followLiveNotice } from './recordingLiveNotice';
 import { wrapSessionMediaControls } from './recordingMediaControls';
+import { noteReconnectHold } from './recordingReconnectHold';
 import { createRoomAnswers, handleConnectedSnapshotConsent, resumeAfterStay } from './recordingRoomAnswer';
 import {
   getRecordingStateVersion, getTerminalRecordingSeq, hasRecordingConsent,
@@ -216,6 +217,7 @@ export function useMeetingSession(
       }
 
       const isCall = meetingRef.current?.kind === 'call';
+      noteReconnectHold(requestEpoch, targetMeetingId, joined);
       const joinedActive = getActiveRecording(joined);
       if (joinedActive) {
         recordRecordingChange(requestEpoch, {
@@ -550,6 +552,7 @@ export function useMeetingSession(
     }
   }, [phase, meeting, currentUserId, connectWithJoin, handleJoinFailure, setPrompt, getDetailFetched]);
 
+  const { roomCheck } = consentRef.current;
   useEffect(() => {
     if (phase !== 'connected' || !meeting || meeting.kind === 'call') return;
     const { nextLivekitToken, nextPrompt } = evaluateConnectedRecording({
@@ -560,7 +563,7 @@ export function useMeetingSession(
       tracker: consentRef.current.runTracker,
       openPrompt: consentRef.current.prompt,
       detailFetched: getDetailFetched(meeting, sessionEpoch),
-      awaitingAnswer: consentRef.current.roomCheck.awaitingAnswer && consentRef.current.roomCheck.roomWasRecording,
+      roomCheck,
     });
     consentRef.current.livekitToken = nextLivekitToken;
     const activeSession = sessionRef.current;
@@ -568,11 +571,11 @@ export function useMeetingSession(
       session: activeSession, consent: consentRef.current, next: nextPrompt, setPrompt,
       isSessionActive: () => mountedRef.current && activeSession !== null && sessionRef.current === activeSession,
     });
-  }, [phase, meeting, snapshot?.isRecording, sessionEpoch, recordingStateVersion, setPrompt, getDetailFetched]);
+  }, [phase, meeting, snapshot?.isRecording, sessionEpoch, recordingStateVersion, roomCheck, roomCheck.isHolding, setPrompt, getDetailFetched]);
 
   const consentControls = useRecordingConsentSend({
     transport, meeting, epoch: sessionEpoch, snapshot, session, sessionRef, prompt: consentPrompt, detailFetched: getDetailFetched,
-    roomCheck: consentRef.current.roomCheck,
+    roomCheck,
   });
 
   return {
