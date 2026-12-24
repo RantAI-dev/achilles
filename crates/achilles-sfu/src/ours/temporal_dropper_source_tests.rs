@@ -233,6 +233,29 @@ fn a_switch_without_a_key_frame_changes_nothing() {
 }
 
 #[test]
+fn a_source_that_starts_again_without_a_key_frame_waits_for_one() {
+    let mut d = on_first_source(2);
+    let a = with_key_idx(pic(5001, 201, 0, 51), 3);
+    assert_eq!(forward(&mut d, a, A), out(5001, 1_603_000, 201, 51, 3));
+
+    // the same layer goes on under another SSRC
+    let before = format!("{d:?}");
+    for i in 0..5_u16 {
+        let b = with_key_idx(pic(40 + u64::from(i), 3000 + i, 0, 9), 17);
+        assert!(!switch(&mut d, b, B, 3000));
+        assert_eq!(format!("{d:?}"), before);
+    }
+    // it is about the start only
+    assert!(!d.needs_key_frame());
+
+    let first = with_key_idx(key(45, 3005, 14), 18);
+    assert!(switch(&mut d, first, B, 18_000));
+    assert_eq!(forward(&mut d, first, B), out(5002, 1_621_000, 202, 52, 4));
+    let b = with_key_idx(pic(46, 3006, 0, 15), 18);
+    assert_eq!(forward(&mut d, b, B), out(5003, 1_624_000, 203, 53, 4));
+}
+
+#[test]
 fn a_new_source_may_use_the_numbers_of_the_one_before() {
     let mut d = on_first_source(2);
     let a = with_key_idx(pic(5001, 201, 0, 51), 3);
