@@ -2,8 +2,9 @@
 //! client asks for.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
-use achilles_media_token::{Grants, Key, Keys, TokenError};
+use achilles_media_token::{Grants, Key, Keys, LEEWAY_SECS, TokenError, Validity};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use crabkit_auth::{ClaimGrants, VideoGrant};
@@ -48,6 +49,7 @@ impl Refusal {
     pub(crate) const NO_ROOM: Self = Self::denied("requested room does not exist");
     const NO_TOKEN: Self = Self::denied("no permissions to access the room");
     const NO_JOIN: Self = Self::denied("permissions denied");
+    const TOO_LONG: Self = Self::denied("invalid token: valid for too long");
 
     const fn later(text: &'static str) -> Self {
         Self {
@@ -130,6 +132,15 @@ pub(crate) struct Arrival {
     pub(crate) key: Key,
 }
 
+/// Whether a token is good for at most `longest`, from its first second to the end of the
+/// tolerance after its last one. Its whole life counts and not what is left of it, so the answer
+/// for a token is always the same.
+fn is_short(validity: Validity, longest: Duration) -> bool {
+    let life = validity.expires_at.saturating_sub(validity.not_before);
+    let life = u64::try_from(life.saturating_add(LEEWAY_SECS)).unwrap_or(u64::MAX);
+    life <= longest.as_secs()
+}
+
 /// The token in an `Authorization` header.
 pub(super) fn bearer(header: &HeaderValue) -> Option<&str> {
     let (scheme, token) = header.to_str().ok()?.split_once(' ')?;
@@ -153,6 +164,9 @@ impl Request<'_> {
     ) -> Result<Arrival, Refusal> {
         let token = self.token().ok_or(Refusal::NO_TOKEN)?;
         let verified = keys.verify(&token, now)?;
+        if !is_short(verified.validity, limits.token_life) {
+            return Err(Refusal::TOO_LONG);
+        }
         // Always there: the token was checked with it.
         let key = keys.get(&verified.issuer).ok_or(Refusal::NO_TOKEN)?.clone();
         let grants = self.allowed(verified.grants, limits)?;
@@ -230,6 +244,7 @@ impl Request<'_> {
         if !video.room_join || video.room.is_empty() || other_room {
             return Err(Refusal::NO_JOIN);
         }
+        // The same token will never do, so the client must not come back with it.
         if grants.identity.is_empty() {
             return Err(Refusal::denied("identity cannot be empty"));
         }
@@ -244,7 +259,6 @@ impl Request<'_> {
             identity: grants.identity,
             name: grants.name,
             kind: grants.kind,
-        // The same token will never do, so the client must not come back with it.
             metadata: grants.metadata,
             attributes: Some(grants.attributes),
             video: Some(VideoGrant {

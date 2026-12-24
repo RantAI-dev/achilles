@@ -45,7 +45,7 @@ The signalling routes answer in plain text, as LiveKit's do. They are not part o
 | Status | When | What the client does |
 |---|---|---|
 | `400` | The request cannot be read, or something in it is over a limit. | Tries again, then gives up. |
-| `401` | The token is missing, wrong, expired or withdrawn, or names another room. | Gives up at once. |
+| `401` | The token is missing, wrong, expired, withdrawn or valid for too long, names another room, or has no usable room or identity. | Gives up at once. |
 | `429` | Too many connections from one address. | Tries again. |
 | `503` | The server is full, busy or going away, or the room is full. | Tries again. |
 
@@ -123,8 +123,14 @@ fresh one right after the join, every 100 seconds, and whenever the engine repor
 rights or details. A fresh token lives for five minutes and says what the engine says about the
 person at that moment, so it never grants more than they have.
 
-The server remembers for six hours who was removed, which rooms were deleted and whose rights were
-changed, and compares each join with it. A removed person needs a new token from the API server.
+The server remembers for six hours and one minute who was removed, which rooms were deleted and
+whose rights were changed, and compares each join with it. A removed person needs a new token from
+the API server. A token that is valid for longer than that lets nobody join. From `nbf` to `exp`
+there may be six hours and 50 seconds, because the server tolerates ten seconds between the clocks.
+Tokens for the server API have no such limit.
+
+The rights of somebody who is in a room change through `UpdateParticipant`. When they come back to
+their session with another token, they keep the rights they have.
 
 ## Limits
 

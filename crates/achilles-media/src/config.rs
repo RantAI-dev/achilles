@@ -116,8 +116,9 @@ pub struct HostLimits {
     /// How long the engine thread remembers that a person was removed, that a room was deleted
     /// or that rights were changed, for tokens that are older than that.
     ///
-    /// Six hours is the life LiveKit's libraries give a token when nobody says otherwise. Ours
-    /// live minutes.
+    /// Six hours is the life LiveKit's libraries give a token when nobody says otherwise, and
+    /// the minute is for clocks that differ. Ours live minutes. The shell takes no token that is
+    /// good for longer than this.
     pub decisions_kept: Duration,
     /// How many of these decisions are remembered. The oldest one is forgotten first.
     ///
@@ -146,7 +147,7 @@ impl Default for HostLimits {
             signal_bytes: 4 << 20,
             events: 4096,
             event_bytes: 16 << 20,
-            decisions_kept: Duration::from_secs(6 * 60 * 60),
+            decisions_kept: Duration::from_secs(6 * 60 * 60 + 60),
             decisions: 16_384,
             shutdown_drain: Duration::from_secs(5),
         }
