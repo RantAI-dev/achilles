@@ -54,6 +54,8 @@ pub mod namespace {
 
 /// The deepest an element may sit.
 pub const MAX_DEPTH: usize = 128;
+/// The most attributes of one part, namespace declarations included.
+pub const MAX_PART_ATTRIBUTES: usize = 2_000_000;
 /// Every name is resolved against all the declarations in scope, so their number bounds the
 /// work per element. Office declares a few dozen.
 const MAX_NAMESPACES_IN_SCOPE: usize = 512;
@@ -136,6 +138,8 @@ pub struct XmlReader<'a> {
     /// The open elements, each with the number of namespaces it declares.
     frames: Vec<(Frame, usize)>,
     declared: usize,
+    /// The attributes of the start tags read so far.
+    attributes: usize,
     /// The event that ended a run of text. Nothing is read past it, so the reader's
     /// namespace scope is still the one it belongs to.
     pending: Option<Event<'a>>,
@@ -154,6 +158,7 @@ impl<'a> XmlReader<'a> {
             understood,
             frames: Vec::new(),
             declared: 0,
+            attributes: 0,
             pending: None,
         })
     }
@@ -235,14 +240,16 @@ impl<'a> XmlReader<'a> {
     }
 
     fn push(&mut self, start: &BytesStart<'_>, frame: Frame) -> Result<(), OfficeError> {
-        let declares = start
-            .attributes()
-            .with_checks(false)
-            .flatten()
-            .filter(|attribute| attribute.key.as_namespace_binding().is_some())
-            .count();
+        let mut declares = 0;
+        for attribute in start.attributes().with_checks(false).flatten() {
+            self.attributes += 1;
+            declares += usize::from(attribute.key.as_namespace_binding().is_some());
+        }
         self.declared += declares;
-        if self.frames.len() >= MAX_DEPTH || self.declared > MAX_NAMESPACES_IN_SCOPE {
+        if self.frames.len() >= MAX_DEPTH
+            || self.declared > MAX_NAMESPACES_IN_SCOPE
+            || self.attributes > MAX_PART_ATTRIBUTES
+        {
             return Err(OfficeError::PayloadTooLarge);
         }
         self.frames.push((frame, declares));
