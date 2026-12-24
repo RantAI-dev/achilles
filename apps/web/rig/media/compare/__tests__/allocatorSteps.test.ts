@@ -48,6 +48,10 @@ describe('the allocator of one run during jitter', () => {
     ).toEqual([step('STABLE', 15_000, true)]);
   });
 
+  test('knows that nothing changed when LiveKit wrote no line', () => {
+    expect(read('2026-01-02T03:00:00.000Z INFO\tstarting LiveKit server')).toEqual([step('STABLE', 0)]);
+  });
+
   test('says nothing, and no zero, without a line in the log, without a log, or for a step not reached', () => {
     expect(read('2026-01-02T03:00:00.000Z listening on 7880')).toEqual([]);
     expect(allocatorSteps(null, 'ana', marks, timeline)).toEqual([]);

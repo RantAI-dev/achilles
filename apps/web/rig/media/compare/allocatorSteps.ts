@@ -2,7 +2,7 @@
  * What each server's log says about its stream allocator while a `jitter` step runs, for the person
  * whose link is shaped. Information only: nothing is judged or voided by it.
  */
-import { congestion, stateChanges } from '../metrics/allocator.ts';
+import { congestion, isLiveKit, stateChanges } from '../metrics/allocator.ts';
 import type { StepMark } from '../types.ts';
 import type { PairKind, SideName } from './schedule.ts';
 import type { PairRecord } from './session.ts';
@@ -20,16 +20,17 @@ export interface AllocatorStep {
 
 const during = (step: string) => step.startsWith('jitter');
 
-/** One entry per `jitter` step that was reached. None without a log, or with one that has no such line. */
+/** One entry per `jitter` step that was reached. None without a log, or with that of a server that does not write such lines. */
 export function allocatorSteps(
   log: string | null,
   shaped: string,
   marks: readonly StepMark[],
   timeline: readonly TimelinePart[],
 ): AllocatorStep[] {
-  const changes = stateChanges(log ?? '');
+  const text = log ?? '';
+  const changes = stateChanges(text);
   return marks.flatMap(({ step, start, end }, i) => {
-    const found = during(step) ? congestion(changes, shaped, start, end) : null;
+    const found = during(step) ? congestion(changes, shaped, start, end, isLiveKit(text)) : null;
     return found ? [{ label: timeline[i]!.label, began: found.began, deficientMs: found.deficientMs, stayed: found.stayed }] : [];
   });
 }
@@ -63,7 +64,7 @@ export function allocatorLines(pairs: readonly PairRecord[], timeline: readonly 
         `## Allocator during ${label}`,
         '',
         "From each server's log, for the person whose link is shaped. It changes no outcome. `+`: still `DEFICIENT` when the step ended.",
-        'An empty field is not zero, nothing is known: the log has no line of the allocator (LiveKit writes one only when the state changes), there is no log, or the run did not reach the step.',
+        'An empty field is not zero, nothing is known: the server writes no line about its allocator, there is no log, or the run did not reach the step.',
         '',
         ...style.table(['pair', 'side', 'state when the step began', 'in DEFICIENT, s'], body),
       ];
