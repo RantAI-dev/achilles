@@ -289,6 +289,8 @@ fn without_a_floor_a_lower_offset_moves_results_back() {
     assert_eq!(get(&mut w, SOUND, 180_900, 2111), 2110 * MS);
     // 80 ms less delay than the offset said
     assert_eq!(get(&mut w, SOUND, 189_900, 2130), 2130 * MS);
+    // only the first report of a stream sets a floor
+    assert!(w.on_sender_report(HIGH, &report(180_000, 2000, 2140)));
     assert_eq!(get(&mut w, HIGH, 183_600, 2150), 2060 * MS);
     assert_eq!(get(&mut w, SOUND, 183_600, 2150), 2060 * MS);
 }
