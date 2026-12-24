@@ -50,7 +50,7 @@ function pageFacts(events: readonly RigEvent[]): { browser: string | null; clien
  * with a result also when a join fails or the server dies, and rejects only when it was called wrongly.
  */
 export async function runOnce(options: RunOptions): Promise<RunResult> {
-  const { recipe, browser, steps, cores, size = 'small', ready, say = () => {} } = options;
+  const { recipe, browser, steps, cores, serverCores, size = 'small', ready, say = () => {} } = options;
   const out = resolve(options.out);
   if (steps.length === 0) throw new Error('a run needs at least one step');
   if (existsSync(join(out, 'run.json'))) throw new Error(`${out} already holds a run`);
@@ -86,7 +86,7 @@ export async function runOnce(options: RunOptions): Promise<RunResult> {
   }
 
   const failed = await withStack(
-    { recipe, out, cores, shaped: SHAPED, scripts: SCRIPTS, browsers: browsersFor(browser, PEOPLE) },
+    { recipe, out, cores, serverCores, shaped: SHAPED, scripts: SCRIPTS, browsers: browsersFor(browser, PEOPLE) },
     walk,
   ).then(() => null, (error: Error) => error.message);
 

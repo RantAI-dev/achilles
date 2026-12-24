@@ -119,9 +119,9 @@ export function resultOf(result: RigResult, timeline: readonly TimelinePart[]): 
 /** The real runs of one session. The first lip sync offset of the browser is used for all later runs. */
 export function rigRuns(say: (line: string) => void, run: typeof runOnce = runOnce): RunOne {
   let loopback: Loopback | undefined;
-  return async ({ recipe, browser, timeline, cores, out, ready }) => {
+  return async ({ recipe, browser, timeline, cores, serverCores, out, ready }) => {
     const result = await run({
-      recipe, browser, out, cores, ready, loopback,
+      recipe, browser, out, cores, serverCores, ready, loopback,
       steps: timeline.map(({ step, seconds }) => ({ step, seconds })),
       say: (line) => say(`${recipe.name} on ${cores}: ${line}`),
     });

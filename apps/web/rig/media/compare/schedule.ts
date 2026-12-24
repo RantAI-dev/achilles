@@ -15,6 +15,7 @@ export interface Slot {
 }
 
 const CORES = ['0-3', '4-7'] as const;
+export const CORES_PER_SIDE = 4;
 
 /** Noise pairs are spread evenly between the main pairs; cores and start order swap with every pair. */
 export function schedule(pairs: number, noisePairs: number): Slot[] {

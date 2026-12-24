@@ -67,6 +67,13 @@ describe('the command line', () => {
     expect([withNoise.steps, withNoise.dropped.length, withNoise.pairs]).toEqual([['rate400'], 6, 5]);
   });
 
+  test('gives each server one core, or more when asked, and leaves one for the browsers', () => {
+    expect(parseOptions(both).serverCores).toBe(1);
+    expect(parseOptions([...both, '--server-cores', '3']).serverCores).toBe(3);
+    expect(() => parseOptions([...both, '--server-cores', '4'])).toThrow('--server-cores is at most 3');
+    expect(() => parseOptions([...both, '--server-cores', '0'])).toThrow('--server-cores');
+  });
+
   test('refuses what it can not run', () => {
     expect(() => parseOptions(['--reference', 'a.json'])).toThrow('--candidate');
     expect(() => parseOptions([...both, '--browser', 'safari'])).toThrow('--browser');

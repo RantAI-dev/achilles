@@ -11,6 +11,8 @@ export interface RunRequest {
   timeline: readonly TimelinePart[];
   /** Cores of the whole stack, as docker writes them. */
   cores: string;
+  /** How many of them belong to the server alone. */
+  serverCores: number;
   /** Folder for everything this run leaves behind. */
   out: string;
   /** Call when everyone has joined: it resolves when both stacks of the pair are there. */
