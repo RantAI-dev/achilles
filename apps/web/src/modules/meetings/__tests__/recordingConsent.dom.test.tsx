@@ -333,7 +333,8 @@ describe('recording consent state machine', () => {
 
   it('reconnect into unconsented recording: disables mic/cam/screen before Stay, restores mic (unless mutedByHost) & cam, keeps screen share off', async () => {
     const user = userEvent.setup();
-    const h = createHarness({ meeting: makeMeeting() });
+    let running = makeActiveRec('rec-reconn-1');
+    const h = createHarness({ meeting: makeMeeting(), onGetMeeting: () => makeMeeting({ activeRecording: running }) });
     await h.openSocket();
 
     await user.click(screen.getByRole('button', { name: 'Join' }));
@@ -376,6 +377,7 @@ describe('recording consent state machine', () => {
     // Now simulate second reconnect into a new recording where host muted the user.
     sess.micCalls.length = 0;
     sess.camCalls.length = 0;
+    running = makeActiveRec('rec-reconn-2', 'recording', '2026-12-14T10:07:00.000Z');
     await h.receiveWs(
       wsRec('ev-rec-reconn-2', 'rec-reconn-2', 'recording', '2026-12-14T10:07:00.000Z', {
         startedAt: '2026-12-14T10:07:00.000Z',
@@ -813,7 +815,10 @@ describe('recording consent state machine', () => {
   it('round-2 #7 & #8: reconnect during connect_race preserves mic/cam on Stay, and unexpected end processing->ready notifies host once', async () => {
     const user = userEvent.setup();
     const T3 = '2026-12-14T10:02:00.000Z';
-    const h7 = createHarness({ meeting: makeMeeting(), initialMediaRecording: true });
+    const h7 = createHarness({
+      meeting: makeMeeting(), initialMediaRecording: true,
+      onGetMeeting: () => makeMeeting({ activeRecording: makeActiveRec('r7') }),
+    });
     await h7.openSocket();
     await user.click(screen.getByRole('button', { name: 'Join' }));
     await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('connect_race'));
