@@ -9,6 +9,7 @@ import {
   type MediaTrackSource,
   type MeetingReaction,
 } from './mediaSession';
+import { answerHandAsk } from './raisedHand';
 import { PRESENCE_TTL_MS, type PresenceHints } from './roomPresence';
 import type { LinkTransport } from './localLinkMonitor';
 
@@ -380,6 +381,11 @@ export function handleRoomDataReceived(params: {
     }
     emit();
     return;
+  }
+  if (topic === MEDIA_TOPICS.hand) {
+    const handUp = handRaisedByIdentity.has(room.localParticipant.identity);
+    const asker = participant?.identity ?? participantIdentity;
+    if (answerHandAsk(room.localParticipant, payload, asker, handUp)) return;
   }
   if (!participant) return;
   const senderIdentity = participant.identity;
