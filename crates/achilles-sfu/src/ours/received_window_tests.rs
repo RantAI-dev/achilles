@@ -58,6 +58,14 @@ fn a_wrap_of_the_u64_is_a_step_of_one() {
 }
 
 #[test]
+fn a_step_of_half_the_range_goes_forward() {
+    // bucket.go:157-160: only more than half the range is a step back
+    let half = 1 << 63;
+    assert_eq!(answers([100, 100 + half, 100]), [New, New, New]);
+    assert_eq!(answers([100, 101 + half, 100]), [New, TooOld, Copy]);
+}
+
+#[test]
 fn the_window_holds_1024_numbers() {
     // 1,023 behind the highest one is the last number inside
     assert_eq!(
