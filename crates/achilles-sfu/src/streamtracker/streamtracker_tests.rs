@@ -103,12 +103,13 @@ fn a_layer_comes_back_after_enough_cycles_in_a_row() {
     packet(&mut t, 0, 0, 100);
     assert_eq!(t.process(CYCLE).len(), 2);
 
-    // two good cycles, one with a single packet, then three good ones
-    for cycle in [1, 2, 4, 5] {
+    // two good cycles, one with a single packet, then two good ones
+    for cycle in 1..6 {
         packet(&mut t, cycle * CYCLE + 1, 0, 100);
-        packet(&mut t, cycle * CYCLE + 2, 0, 100);
+        if cycle != 3 {
+            packet(&mut t, cycle * CYCLE + 2, 0, 100);
+        }
     }
-    packet(&mut t, 3 * CYCLE + 1, 0, 100);
     assert_eq!(t.process(6 * CYCLE), []);
     assert_eq!(t.debug_state().stream_tracker_impl.cycle_count, 2);
 
