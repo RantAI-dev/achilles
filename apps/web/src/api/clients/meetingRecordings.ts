@@ -30,7 +30,6 @@ function recordingPath(meetingId: string, recordingId: string): string {
   return `${recordingsBase(meetingId)}/${encodeURIComponent(recordingId)}`;
 }
 
-/** `connectionId` is the host's own media connection; with it the server stores that the host stays. */
 /**
  * Whether a `processing` recording is still being prepared. Only such a one can be deleted, has an
  * expected time, or takes longer than usual.
@@ -42,6 +41,7 @@ export function isPreparingRecording(recording: MeetingRecordingResponse): boole
   );
 }
 
+/** `connectionId` is the host's own media connection; with it the server stores that the host stays. */
 export function startRecording(
   t: Transport,
   meetingId: string,
