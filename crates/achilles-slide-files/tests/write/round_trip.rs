@@ -11,7 +11,7 @@ use achilles_slide_codec::paint::{Fill, Link};
 use achilles_slide_codec::theme::ColorMap;
 
 use crate::read_support;
-use crate::support::{Package, every_feature, pictures, written};
+use crate::support::{Package, deck, every_feature, pictures, written};
 
 /// What reading back cannot give as it was written: the reason, and the change that makes the deck
 /// as written into the deck as it comes back. The second deck is what came back, for the one thing
@@ -122,6 +122,43 @@ fn write_then_read_gives_the_same_deck() {
         }
         same(&back, &renamed(expected));
     }
+}
+
+/// PowerPoint cannot group a table, so the writer takes such a group apart.
+#[test]
+fn a_group_with_a_table_comes_back_taken_apart() {
+    let parts = serde_json::json!({"pages": {"s": {"type": "slide", "pos": "V", "elements": {
+        "a": {"kind": "table", "pos": "A", "group": "g", "frame": [0, 0, 100, 100],
+            "cols": {"c1": {"pos": "A", "size": 100}}, "rows": {"r1": {"pos": "A", "size": 100}}},
+        "b": {"kind": "shape", "pos": "B", "group": "g", "geom": "rect",
+            "frame": [200, 0, 100, 100]},
+    }}}});
+    let file = written(&deck(&parts));
+    let (read, back) = read_support::read(&file.bytes);
+
+    assert!(read.dropped.is_empty(), "{:?}", read.dropped);
+    let elements = &back.slides[0].page.elements;
+    let kept: Vec<_> = elements
+        .iter()
+        .map(|e| (matches!(e.content, Content::Table(_)), &e.group))
+        .collect();
+    assert_eq!(kept, [(true, &None), (false, &None)]);
+}
+
+/// A .pptx has one `defaultTextStyle`, which the writer fills from the first master and which
+/// PowerPoint, and so the reader, takes over every master's `otherStyle`. The second master
+/// keeps only what the first does not set.
+#[test]
+fn a_second_master_takes_the_text_defaults_of_the_first() {
+    let master = |pos: &str, style: serde_json::Value| serde_json::json!({"type": "master", "pos": pos, "otherStyle": [style], "elements": {}});
+    let parts = serde_json::json!({"pages": {
+        "m1": master("A", serde_json::json!({"size": 1600})),
+        "m2": master("B", serde_json::json!({"size": 1200, "bold": true})),
+    }});
+    let (_, back) = read_support::read(&written(&deck(&parts)).bytes);
+
+    let second = &back.masters[1].other_style[0];
+    assert_eq!((second.size, second.bold), (Some(1_600), Some(true)));
 }
 
 /// Fails with the first lines in which the two differ.

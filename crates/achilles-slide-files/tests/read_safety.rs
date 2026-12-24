@@ -66,37 +66,51 @@ fn a_deck_over_a_limit_is_refused() {
     assert!(too_large(&paragraphs(1_001)));
 }
 
-/// Bytes that do not compress, to keep a test package under the archive's ratio limit.
-fn ballast() -> Vec<u8> {
-    let mut random = Seeded(3);
-    (0..1 << 20).map(|_| random.below(256) as u8).collect()
-}
-
 /// A package of one slide whose comments part is `comments`.
 fn commented(comments: Vec<u8>) -> Vec<u8> {
     let name = "ppt/comments/comment1.xml";
     let mut pptx = Pptx::default();
-    pptx.add(name, comments);
-    pptx.add("ppt/media/ballast.bin", ballast());
+    // Under the type of a picture the part is stored, not deflated, which in a test build is
+    // most of the time, and it stays under the archive's ratio limit.
+    pptx.writer
+        .add_part(name, "image/x-stored", comments)
+        .unwrap();
     pptx.slide_with("", "", "", &[Rel::Part("comments", name)]);
     pptx.build()
 }
 
+// Each side of an edge is a test of its own: a part of this size takes a while to read in a test
+// build, and apart they run side by side.
+fn padded(bytes: usize) -> Vec<u8> {
+    let whole = part("cmLst", "", "").len();
+    commented(part("cmLst", "", &" ".repeat(bytes - whole)))
+}
+
+/// A part with 800,000 attributes and then `more`.
+fn attributed(more: &str) -> Vec<u8> {
+    let names: String = (0..100).map(|n| format!(r#" a{n}="""#)).collect();
+    let full = format!("<p:x{names}/>").repeat(8_000);
+    commented(part("cmLst", "", &(full + more)))
+}
+
+#[test]
+fn an_xml_part_at_its_size_is_read() {
+    assert!(read_pptx(&padded(32 << 20)).is_ok());
+}
+
 #[test]
 fn an_xml_part_over_its_size_is_refused() {
-    let whole = part("cmLst", "", "").len();
-    let of = |bytes: usize| commented(part("cmLst", "", &" ".repeat(bytes - whole)));
-    assert!(read_pptx(&of(32 << 20)).is_ok());
-    assert!(too_large(&of((32 << 20) + 1)));
+    assert!(too_large(&padded((32 << 20) + 1)));
+}
+
+#[test]
+fn an_xml_part_at_its_attributes_is_read() {
+    assert!(read_pptx(&attributed("")).is_ok());
 }
 
 #[test]
 fn an_xml_part_over_its_attributes_is_refused() {
-    let names: String = (0..100).map(|n| format!(r#" a{n}="""#)).collect();
-    let full = format!("<p:x{names}/>").repeat(8_000);
-    assert!(read_pptx(&commented(part("cmLst", "", &full))).is_ok());
-    let over = full + r#"<p:x a=""/>"#;
-    assert!(too_large(&commented(part("cmLst", "", &over))));
+    assert!(too_large(&attributed(r#"<p:x a=""/>"#)));
 }
 
 #[test]
