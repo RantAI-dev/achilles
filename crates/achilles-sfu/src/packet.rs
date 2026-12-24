@@ -30,6 +30,13 @@ impl PacketInfo<'_> {
     /// does for a VP8 packet without a dependency descriptor. LiveKit drops a packet whose
     /// descriptor does not parse. `spatial` is the caller's: LiveKit sets -1 for VP8.
     pub fn with_vp8(mut self) -> Result<Self, Vp8Error> {
+        // buffer_base.go:1324-1339, a padding-only packet is kept and never parsed
+        if self.payload.is_empty() {
+            self.vp8 = None;
+            self.temporal = -1;
+            self.is_key_frame = false;
+            return Ok(self);
+        }
         let vp8 = Vp8Descriptor::parse(self.payload)?;
         self.is_key_frame = vp8.is_key_frame;
         self.temporal = i32::from(vp8.tid);

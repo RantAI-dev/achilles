@@ -133,9 +133,8 @@ fn a_key_frame_needs_the_start_bit_and_a_clear_p_bit() {
     assert!(!is_vp8_key_frame(&[]));
 }
 
-#[test]
-fn the_packet_constructor_fills_the_vp8_fields() {
-    let packet = |payload| crate::packet::PacketInfo {
+fn packet(payload: &[u8]) -> crate::packet::PacketInfo<'_> {
+    crate::packet::PacketInfo {
         ext_sequence_number: 1,
         ext_timestamp: 2,
         ssrc: 3,
@@ -148,7 +147,21 @@ fn the_packet_constructor_fills_the_vp8_fields() {
         vp8: None,
         is_out_of_order: false,
         arrival: 0,
-    };
+    }
+}
+
+#[test]
+fn a_padding_only_packet_is_kept_without_a_descriptor() {
+    // buffer_base.go:1324-1339
+    let filled = packet(&[]).with_vp8().unwrap();
+    assert_eq!(
+        (filled.vp8, filled.temporal, filled.is_key_frame),
+        (None, -1, false)
+    );
+}
+
+#[test]
+fn the_packet_constructor_fills_the_vp8_fields() {
     let filled = packet(&[0x90, 0x20, 0x80, 0x00]).with_vp8().unwrap();
     assert_eq!(
         (filled.temporal, filled.is_key_frame, filled.spatial),
