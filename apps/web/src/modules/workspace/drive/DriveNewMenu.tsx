@@ -8,7 +8,7 @@ import { useAccess } from '../../../api/AccessProvider';
 import { cn } from '../../../lib/cn';
 import type { WorkspaceAssetType } from '../../../types/achilles';
 import { useOpensNewSheets } from '../docs/liveEditor';
-import { creatableKinds } from '../createKinds';
+import { useCreatableKinds } from '../createKinds';
 import { OFFICE_IMPORT_KINDS, type OfficeImportKind } from '../imports/importKinds';
 import { OfficeImportDialog } from '../imports/OfficeImportDialog';
 
@@ -41,7 +41,7 @@ export const DriveNewMenu: React.FC<DriveNewMenuProps> = ({
   const [importing, setImporting] = useState<{ kind: OfficeImportKind; spaceId: string | null } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const showUpload = canUpload && onUploadFiles !== undefined;
-  const kinds = creatableKinds(canAccess);
+  const kinds = useCreatableKinds();
   const showBase = canAccess('workspace.base');
   // An import is an upload. The demo builds none, so it shows the items disabled; a server without
   // the capability (hybrid too, which a signed-in session tells apart from the demo) shows none.
