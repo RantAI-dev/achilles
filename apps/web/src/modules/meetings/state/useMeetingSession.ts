@@ -18,6 +18,7 @@ import {
   resetSessionConsentState, resolveConsentAcceptance, resolveDetailFetchedStamp,
   type RecordingConsentPrompt, type RecordingConsentReason,
 } from './recordingConsentFlow';
+import { followLiveNotice } from './recordingLiveNotice';
 import { wrapSessionMediaControls } from './recordingMediaControls';
 import { handleConnectedSnapshotConsent, mayPublish, resumeAfterStay } from './recordingRoomAnswer';
 import {
@@ -455,7 +456,6 @@ export function useMeetingSession(
       activeIdRef.current === targetMeetingId &&
       epochRef.current === currentEpoch;
 
-    if (prompt.reason !== 'connect_race' && prompt.reason !== 'reconnect') return;
     const restored = await resumeAfterStay({
       reason: prompt.reason, session: activeSession, consent: consentRef.current, isSessionActive: isSameActiveSession,
     });
@@ -474,7 +474,9 @@ export function useMeetingSession(
       return;
     }
     if (sessionRef.current) {
-      await disableLocalSessionTracks(sessionRef.current);
+      // The devices may still be on their way off since a live notice opened, whatever the snapshot says.
+      const all = prompt.reason === 'live_start' ? { mic: true, camera: true, screenShare: true } : undefined;
+      await disableLocalSessionTracks(sessionRef.current, all);
     }
     await leave();
   }, [leave, setPrompt]);
@@ -564,9 +566,11 @@ export function useMeetingSession(
       awaitingAnswer: consentRef.current.roomCheck.awaitingAnswer && consentRef.current.roomCheck.roomWasRecording,
     });
     consentRef.current.livekitToken = nextLivekitToken;
-    if (nextPrompt !== consentRef.current.prompt) {
-      setPrompt(nextPrompt);
-    }
+    const activeSession = sessionRef.current;
+    followLiveNotice({
+      session: activeSession, consent: consentRef.current, next: nextPrompt, setPrompt,
+      isSessionActive: () => mountedRef.current && activeSession !== null && sessionRef.current === activeSession,
+    });
   }, [phase, meeting, snapshot?.isRecording, sessionEpoch, recordingStateVersion, setPrompt, getDetailFetched]);
 
   const consentControls = useRecordingConsentSend({

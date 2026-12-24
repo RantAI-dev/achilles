@@ -161,6 +161,16 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean) {
       await during(() => state.acceptConsent());
       await settle();
     },
+    async leaveNotice() {
+      await act(async () => {
+        const leaving = state.declineConsent();
+        await flush();
+        // The media session waits a moment for its goodbye to go out.
+        clock.advance(1000);
+        await flush();
+        await leaving;
+      });
+    },
     async flag(up: boolean) {
       await act(async () => { room().isRecording = up; room().emit(RoomEvent.RecordingStatusChanged, up); await flush(); });
     },
