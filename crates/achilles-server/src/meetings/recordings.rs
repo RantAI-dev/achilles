@@ -40,7 +40,8 @@ impl From<DomainStatus> for RecordingStatus {
             DomainStatus::Starting => Self::Starting,
             DomainStatus::Recording => Self::Recording,
             DomainStatus::Stopping => Self::Stopping,
-            DomainStatus::Processing => Self::Processing,
+            // A client sees one wait between the end of a recording and its file.
+            DomainStatus::Composing | DomainStatus::Processing => Self::Processing,
             DomainStatus::Ready => Self::Ready,
             DomainStatus::Failed => Self::Failed,
         }
@@ -63,6 +64,7 @@ impl From<DomainStatus> for ActiveRecordingStatus {
             DomainStatus::Stopping => Self::Stopping,
             // Active-recording SQL filter only yields starting|recording|stopping.
             DomainStatus::Starting
+            | DomainStatus::Composing
             | DomainStatus::Processing
             | DomainStatus::Ready
             | DomainStatus::Failed => Self::Starting,
@@ -148,6 +150,17 @@ pub(crate) struct MeetingRecordingResponse {
     #[schema(required = true)]
     pub size_bytes: Option<i64>,
     pub content_type: String,
+    /// Whether the host may delete the recording now.
+    pub is_deletable: bool,
+    /// Whether making the file failed once, so it takes longer than usual.
+    pub is_delayed: bool,
+    /// When the file is expected, if that is known.
+    #[schema(required = true)]
+    pub expected_ready_at: Option<String>,
+    /// Whether the recorder had to leave somebody out of the file.
+    pub has_missing_people: bool,
+    /// Whether the recorder had to leave somebody's picture out of the file.
+    pub has_missing_pictures: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -166,6 +179,11 @@ impl From<MeetingRecording> for MeetingRecordingResponse {
             duration_seconds: r.duration_seconds,
             size_bytes: r.size_bytes,
             content_type: r.content_type,
+            is_deletable: r.is_deletable,
+            is_delayed: r.is_delayed,
+            expected_ready_at: r.expected_ready_at,
+            has_missing_people: r.has_missing_people,
+            has_missing_pictures: r.has_missing_pictures,
             created_at: r.created_at,
             updated_at: r.updated_at,
         }
