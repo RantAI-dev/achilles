@@ -285,6 +285,23 @@ describe('MeetingsStore markConnected and onHostAction', () => {
     expect(detail.participants.find((p) => p.userId === invitee.userId)?.participantId).toBe(join.identity);
   });
 
+  it('says on the detail and the join, not on the list, that devices are held after a reconnect', async () => {
+    const store = new DemoStore();
+    const demoFetch = createDemoFetchWithStore(store, { browserSession: true });
+    const [meeting] = [...store.meetings.meetings.values()];
+    demoFetch.setActingUser(meeting.participants.find((p) => p.role !== 'host')!.userId);
+    const read = async (path: string, method = 'GET') => {
+      const res = await demoFetch(path, { method });
+      expect(res.status).toBe(200);
+      return (await res.json()) as Record<string, unknown>;
+    };
+    expect((await read(`/v1/meetings/${meeting.id}`)).holdDevicesAfterReconnect).toBe(true);
+    expect((await read(`/v1/meetings/${meeting.id}/join`, 'POST')).holdDevicesAfterReconnect).toBe(true);
+    const rows = (await read('/v1/meetings')).data as Record<string, unknown>[];
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.some((row) => 'holdDevicesAfterReconnect' in row)).toBe(false);
+  });
+
   it('rejects a malformed participant id with 400 before any permission check, as the server does', async () => {
     const store = new DemoStore();
     const demoFetch = createDemoFetchWithStore(store, { browserSession: true });

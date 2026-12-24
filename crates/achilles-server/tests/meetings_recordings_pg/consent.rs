@@ -7,6 +7,8 @@ struct World {
     db: TestDb,
     app: Router,
     app_no_media: Router,
+    /// The same server with recording switched off in its configuration.
+    app_recording_off: Router,
     org_id: Uuid,
     host_id: Uuid,
     member_id: Uuid,
@@ -78,6 +80,14 @@ impl World {
             true,
             quota,
         );
+        let app_recording_off = build_app(
+            db.pool.clone(),
+            Arc::clone(&auth_svc),
+            true,
+            true,
+            false,
+            quota,
+        );
         let meeting = json!({
             "kind": "scheduled",
             "title": "Budget review",
@@ -95,6 +105,7 @@ impl World {
             db,
             app,
             app_no_media,
+            app_recording_off,
             org_id,
             host_id,
             member_id,
@@ -173,6 +184,18 @@ impl World {
         .fetch_all(&self.db.pool)
         .await
         .unwrap()
+    }
+
+    /// `holdDevicesAfterReconnect` on the detail and on a join, as `app` answers them.
+    async fn hold_in_answers(&self, app: &Router) -> [Value; 2] {
+        let detail_path = format!("/v1/meetings/{}", self.meeting_id);
+        let join_path = format!("{detail_path}/join");
+        let cookie = Some(self.member.as_str());
+        let (status, _, detail) = req(app, "GET", &detail_path, cookie, None, None, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, joined) = send(app, "POST", &join_path, &self.member, &json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        [detail, joined].map(|m| m["holdDevicesAfterReconnect"].clone())
     }
 
     /// `consentEnforced` on the detail, the list and a join.
@@ -622,5 +645,75 @@ async fn consent_enforced_is_in_every_answer_with_an_active_recording() {
         w.enforced_in_answers().await,
         [json!(true), json!(true), json!(true)]
     );
+    w.db.finish().await;
+}
+
+#[tokio::test]
+async fn devices_are_held_after_a_reconnect_where_recording_is_switched_on() {
+    let w = World::new().await;
+    assert_eq!(w.hold_in_answers(&w.app).await, [json!(true), json!(true)]);
+    w.start(&json!({})).await;
+    assert_eq!(w.hold_in_answers(&w.app).await, [json!(true), json!(true)]);
+    w.db.finish().await;
+}
+
+#[tokio::test]
+async fn devices_are_held_after_a_reconnect_while_a_recording_is_active() {
+    let w = World::new().await;
+    let rec = w.start(&json!({})).await;
+    for (status, held) in [
+        ("starting", true),
+        ("recording", true),
+        ("stopping", true),
+        ("processing", false),
+    ] {
+        sqlx::query(
+            "UPDATE meeting_recordings \
+             SET status = $2, \
+                 end_reason = CASE WHEN $2 IN ('stopping', 'processing') THEN 'host_stopped' END, \
+                 ended_at = CASE WHEN $2 = 'processing' THEN now() END \
+             WHERE id = $1",
+        )
+        .bind(rec)
+        .bind(status)
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            w.hold_in_answers(&w.app_recording_off).await,
+            [json!(held), json!(held)],
+            "{status}"
+        );
+    }
+    w.db.finish().await;
+}
+
+#[tokio::test]
+async fn devices_are_not_held_after_a_reconnect_where_nothing_can_be_recorded() {
+    let w = World::new().await;
+    assert_eq!(
+        w.hold_in_answers(&w.app_recording_off).await,
+        [json!(false), json!(false)]
+    );
+    w.db.finish().await;
+}
+
+#[tokio::test]
+async fn the_meeting_list_does_not_say_whether_devices_are_held() {
+    let w = World::new().await;
+    let (status, _, list) = req(
+        &w.app,
+        "GET",
+        "/v1/meetings",
+        Some(&w.member),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = list["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].get("holdDevicesAfterReconnect").is_none());
     w.db.finish().await;
 }

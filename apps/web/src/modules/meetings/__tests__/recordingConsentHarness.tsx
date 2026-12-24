@@ -39,6 +39,7 @@ export function makeMeeting(overrides: Partial<WithActiveRecording<MeetingDetail
       { userId: USER_ID, role: 'participant', admissionState: 'admitted', isConnected: false, participantId: 'participant-user-1' },
     ],
     activeRecording: null,
+    holdDevicesAfterReconnect: true,
     ...overrides,
   };
 }
