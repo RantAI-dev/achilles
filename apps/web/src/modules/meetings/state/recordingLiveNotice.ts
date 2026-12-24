@@ -1,10 +1,13 @@
 // The notice for a recording that starts, or is replaced by another one, while the person is in the meeting.
 import type { MediaSession } from '../../../api/media/mediaSession';
-import { disableLocalSessionTracks } from './consentSessionTracks';
 import { resolveReconnectMediaBase, type RecordingConsentPrompt, type SessionConsentState } from './recordingConsentFlow';
+import { turnDevicesOff } from './recordingNoticeDevices';
 import { bringDevicesBack } from './recordingRoomAnswer';
 
-/** Moves the page to `next`: the devices go off as the notice opens, and come back when it closes by itself. */
+/**
+ * Moves the page to `next`. The devices go off as a notice opens that keeps them off. They come back when it closes
+ * by itself, and when the page learns that the recorder leaves the person out.
+ */
 export function followLiveNotice(params: {
   session: MediaSession | null;
   consent: SessionConsentState;
@@ -26,8 +29,18 @@ export function followLiveNotice(params: {
   const base = resolveReconnectMediaBase(
     consent.preReconnectMedia, consent.pendingConnectRestore, participants.find((p) => p.isLocal)
   );
+  if (next.leftOutUntilStay) {
+    setPrompt(next);
+    if (!before || before.leftOutUntilStay) return;
+    // Stay no longer gives the devices back, so what it would have turned on comes on now.
+    consent.preReconnectMedia = base;
+    consent.pendingConnectRestore = null;
+    consent.pendingReconnectRestore = null;
+    if (!consent.roomCheck.isHolding) void bringDevicesBack(session, consent, isSessionActive);
+    return;
+  }
   consent.preReconnectMedia = base;
-  void disableLocalSessionTracks(session);
+  turnDevicesOff(session, consent);
   setPrompt({
     ...next,
     willEnableMic: base.micOn && !mutedByHost,
