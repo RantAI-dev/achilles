@@ -85,7 +85,7 @@ web_fast() { (cd apps/web && bun run sync-docs && bun run typecheck); }
 # openapi.json is written by achilles-server; tests/openapi_export.rs fails when it is stale. The
 # fixtures and reactionSet.ts are files outside crates/ that Rust code reads; tests/scripts/
 # rust_reads_test.sh fails when a crate starts reading another one that this list does not name.
-rust_paths='^crates/|^vendor/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^apps/web/src/api/openapi\.json$|^apps/web/src/lib/__tests__/fixtures/|^apps/web/src/demo/fixtures/|^apps/web/src/modules/chat/reactionSet\.ts$|^docs/slides\.md$'
+rust_paths='^crates/|^vendor/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^apps/web/src/api/openapi\.json$|^apps/web/src/lib/__tests__/fixtures/|^apps/web/src/demo/fixtures/|^apps/web/src/modules/chat/reactionSet\.ts$|^docs/slides\.md$|^deploy/staging/bin/(lib|object-backup)\.sh$'
 rust_full() {
   [ -f Cargo.toml ] || { echo "check: rust skipped (no root Cargo.toml workspace)"; return 0; }
   # Compiling runs under nice, so it yields the CPU to the other parts beside it; it once starved
