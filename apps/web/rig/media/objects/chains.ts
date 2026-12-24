@@ -30,7 +30,7 @@ interface Stored {
   item: Item;
 }
 
-const same = (a: Frame, b: Frame): boolean => a.rtp === b.rtp && a.us === b.us && Buffer.from(a.data).equals(b.data);
+const same = (a: Frame, b: Frame): boolean => a.rtp === b.rtp && a.us === b.us && Buffer.compare(a.data, b.data) === 0;
 
 /**
  * All frames in order, without those a further upload repeats. A repeat comes before anything new of
@@ -45,7 +45,7 @@ function withoutRepeats(stored: Stored[]): Link[] {
     if (item.object !== object) fresh = false;
     object = item.object;
     const at = earlier.get(item.frame.us) ?? [];
-    const first = fresh ? undefined : at.find((link) => link[0]!.object !== object && same(link[0]!.frame, item.frame));
+    const first = fresh ? undefined : at.find((link) => same(link[0]!.frame, item.frame));
     if (first) {
       first.push(item);
       continue;
@@ -62,8 +62,8 @@ function withoutRepeats(stored: Stored[]): Link[] {
  * At most two chains per track of one worker, whatever the number of objects without a row: one of
  * the counted objects alone, as a composer reads them, and one of all objects in the order of their
  * names. So no frame is decoded more than twice. A chain for every choice of objects without a row
- * would double with each of them, and the writer never makes such an order: it numbers its uploads
- * as it goes and only repeats what it could not have counted.
+ * would double with each of them, and none of them is an order the writer can have meant: the names
+ * follow the order in which it made the objects.
  */
 export function chains(logs: Opened[], results: Map<string, ObjectResult>, mayShow: MayShow): Link[][] {
   const tracks = new Map<string, Stored[]>();

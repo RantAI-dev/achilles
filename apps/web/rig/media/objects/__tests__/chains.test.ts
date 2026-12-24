@@ -54,6 +54,8 @@ describe('pictures behind an object without a row', () => {
     expect(verdict(got)).toEqual(['FOUND', 1]);
     expect(hits(got).length).toBe(2);
     expect(got.report).toContain('5 pictures and 2 sound');
+    const uploads = await run([first, stored(1, false, next(100, MARK)), stored(2, false, next(100, MARK))]);
+    expect(hits(uploads).map((l) => l.includes('000001.mlog'))).toEqual([true, false]);
   });
 });
 
