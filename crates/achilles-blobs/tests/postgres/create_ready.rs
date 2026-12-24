@@ -2,6 +2,11 @@
 //! another state is a conflict, a row that appears mid-write wins, and a declared type the bytes
 //! do not announce is refused before anything is stored.
 
+use achilles_blobs::{
+    BlobCleanupConfig, BlobCleanupDeps, NoQuota, OrphanDrainReport, drain_orphan_keys,
+};
+use tokio::sync::Notify;
+
 use super::*;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01";
@@ -204,4 +209,130 @@ async fn a_nil_id_is_refused_before_any_object_is_written() {
     );
     assert_eq!(blob_rows(&f, Uuid::nil()).await, 0, "no row is written");
     f.finish().await;
+}
+
+/// A service whose commit answer is lost. With `land` the commit reaches the database when the
+/// second notify fires, without it the transaction is rolled back at once.
+fn lost_answer_service(f: &Fixture, land: Option<Arc<Notify>>) -> BlobService {
+    let store: Arc<dyn ObjectStore> = f.store.clone();
+    let landed = Arc::new(Notify::new());
+    let done = landed.clone();
+    BlobService::new(
+        f.db.pool.clone(),
+        f.perm.clone(),
+        store,
+        S3Config {
+            endpoint: "http://s3.internal:8333".to_owned(),
+            public_endpoint: "https://blobs.example.test".to_owned(),
+            bucket: "achilles-test".to_owned(),
+            region: "us-east-1".to_owned(),
+            access_key_id: "test-key".to_owned(),
+            secret_access_key: "test-secret".to_owned(),
+            timeout: Duration::from_secs(30),
+            upload_ttl: Duration::from_secs(900),
+            download_ttl: Duration::from_secs(300),
+            max_size_bytes: 26_214_400,
+        },
+    )
+    .with_commit_seam_for_test(Arc::new(move |tx| {
+        let (land, done) = (land.clone(), done.clone());
+        Box::pin(async move {
+            match land {
+                Some(land) => {
+                    tokio::spawn(async move {
+                        land.notified().await;
+                        tx.commit().await.unwrap();
+                        done.notify_one();
+                    });
+                }
+                None => drop(tx),
+            }
+            Err(sqlx::Error::Io(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "commit response lost",
+            )))
+        })
+    }))
+}
+
+async fn drain(f: &Fixture) -> OrphanDrainReport {
+    let deps = BlobCleanupDeps {
+        pool: f.db.pool.clone(),
+        store: f.store.clone(),
+        quota_guard: Arc::new(NoQuota),
+    };
+    drain_orphan_keys(&deps, BlobCleanupConfig::DEFAULT)
+        .await
+        .unwrap()
+}
+
+async fn make_orphan_keys_due(f: &Fixture) {
+    sqlx::query("UPDATE blob_orphan_keys SET next_attempt_at = now() - interval '1 second'")
+        .execute(&f.db.pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_lost_answer_of_the_commit_keeps_the_stored_object() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+    let id = Uuid::now_v7();
+    let land = Arc::new(Notify::new());
+    let service = lost_answer_service(&f, Some(land.clone()));
+
+    let lost = service
+        .create_ready(
+            &me,
+            id,
+            "a.png",
+            "image/png",
+            bytes::Bytes::from_static(PNG),
+        )
+        .await;
+    assert!(matches!(lost, Err(BlobError::Internal(_))), "{lost:?}");
+    assert_eq!(f.store.keys().len(), 1, "the row may still land");
+
+    // The row is not visible yet, so a drain that ran now must not take the key.
+    assert_eq!(drain(&f).await.claimed, 0);
+    land.notify_one();
+    for _ in 0..500 {
+        if blob_rows(&f, id).await == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(blob_rows(&f, id).await, 1);
+
+    make_orphan_keys_due(&f).await;
+    let report = drain(&f).await;
+    assert_eq!((report.dropped_named, report.deleted), (1, 0), "{report:?}");
+    assert_eq!(f.store.keys().len(), 1);
+}
+
+#[tokio::test]
+async fn an_object_whose_row_was_rolled_back_is_deleted_by_the_drain() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+    let service = lost_answer_service(&f, None);
+
+    let lost = service
+        .create_ready(
+            &me,
+            Uuid::now_v7(),
+            "a.png",
+            "image/png",
+            bytes::Bytes::from_static(PNG),
+        )
+        .await;
+    assert!(lost.is_err(), "{lost:?}");
+    assert_eq!(f.store.keys().len(), 1);
+
+    make_orphan_keys_due(&f).await;
+    assert_eq!(drain(&f).await.deleted, 1);
+    assert!(f.store.keys().is_empty());
 }
