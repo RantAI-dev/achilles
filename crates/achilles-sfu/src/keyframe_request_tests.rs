@@ -210,8 +210,9 @@ fn each_quality_has_its_own_interval() {
     let config = PliThrottleConfig::default();
     for (layer, ms) in [(-1, 1_000), (0, 500), (1, 1_000), (2, 1_000), (3, 1_000)] {
         assert_eq!(config.duration_for_layer(layer), ms * MS, "layer {layer}");
+        let state = PliThrottle::for_layer(&config, layer).debug_state();
         assert_eq!(
-            PliThrottle::for_layer(&config, layer).debug_state(),
+            (state.pli_throttle, state.last_pli_at),
             (ms * MS, 0),
             "layer {layer}"
         );
@@ -221,9 +222,16 @@ fn each_quality_has_its_own_interval() {
         mid_quality: 0,
         high_quality: -1,
     };
-    assert_eq!(PliThrottle::for_layer(&unset, 1).debug_state().0, 500 * MS);
-    assert_eq!(PliThrottle::for_layer(&unset, 2).debug_state().0, -1);
-    assert_eq!(PliThrottle::new().debug_state(), (500 * MS, 0));
+    assert_eq!(
+        PliThrottle::for_layer(&unset, 1).debug_state().pli_throttle,
+        500 * MS
+    );
+    assert_eq!(
+        PliThrottle::for_layer(&unset, 2).debug_state().pli_throttle,
+        -1
+    );
+    assert_eq!(PliThrottle::new().debug_state().pli_throttle, 500 * MS);
+    assert_eq!(PliThrottle::new().debug_state().last_pli_at, 0);
 }
 
 #[test]
