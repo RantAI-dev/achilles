@@ -7,7 +7,8 @@ use super::test_packets::{
     NOW, OTHER_SSRC, SECOND, SSRC, descriptor, dropped, key_frame, ntp, packet, report, with_vp8,
 };
 use super::{
-    ForwardError, Forwarder, ForwarderConfig, Kind, Mime, TranslationParams, VideoLayerMode,
+    CodecMungerDebugState, ForwardError, Forwarder, ForwarderConfig, Kind, Mime, TranslationParams,
+    VideoLayerMode,
 };
 use crate::buffer::{INVALID_LAYER, VideoLayer};
 use crate::codec::vp8::Vp8Descriptor;
@@ -348,6 +349,18 @@ fn first_packet_after_a_dummy_start(clock: &SendClock) -> (Forwarder, Translatio
     assert!(tp.is_starting && tp.is_resuming);
     assert_eq!(f.reference_layer_spatial, 1);
     assert!(!f.start_pending);
+    // forwarder.go:1949 and 2164: the packet is the last one and the next one at once, so each number
+    // of its descriptor goes up by one (codecmunger/vp8.go:106-154)
+    let counted = Vp8Descriptor {
+        picture_id: 13468,
+        tl0_pic_idx: 234,
+        key_idx: 24,
+        ..descriptor()
+    };
+    assert_eq!(
+        (tp.codec_bytes, tp.codec_bytes_len),
+        counted.marshal().unwrap()
+    );
     (f, tp)
 }
 
@@ -531,6 +544,20 @@ fn a_vp8_packet_without_a_descriptor_is_an_error_and_uses_its_number() {
     );
     let tp = send(&mut f, &key_frame(SSRC, 1002, LOW_TS + 2 * FRAME), 0);
     assert_eq!(numbers(tp), (1002, LOW_TS + 2 * FRAME));
+}
+
+#[test]
+fn a_codec_determined_again_keeps_the_last_picture() {
+    // forwarder.go:432 and codecmunger/vp8.go:64-85: the last numbers go over, the offsets do not
+    let mut f = on_low_layer(LOW_TS);
+    let picture = |f: &Forwarder| match f.debug_state().codec_munger {
+        CodecMungerDebugState::Vp8(vp8) => (vp8.picture_id_used, vp8.ext_last_picture_id),
+        CodecMungerDebugState::Null(_) => (false, -1),
+    };
+    assert_eq!(picture(&f), (true, 13467));
+    f.determine_codec(Mime::Vp8, 90_000, VideoLayerMode::OneSpatialLayerPerStream);
+    assert_eq!(picture(&f), (true, 13467));
+    assert_eq!(picture(&waiting()), (false, 0));
 }
 
 #[test]
