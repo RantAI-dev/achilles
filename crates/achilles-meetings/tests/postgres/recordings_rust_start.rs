@@ -1,12 +1,13 @@
 //! PostgreSQL tests for a start and a stop with the `rust` recorder chosen.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use achilles_auth::OrgRole;
 use achilles_core::config::RecordingConfig;
 use achilles_meetings::{
-    EgressPlane, LogKeyring, MAX_WAITING_COMPOSE_SECONDS, MeetingError, RecordingService,
-    RecordingStatus, RecordingWakes,
+    EgressPlane, LogKeyring, MAX_WAITING_COMPOSE_SECONDS, MeetingError, RecordingEndReason,
+    RecordingService, RecordingStatus, RecordingWakes,
 };
 use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
@@ -58,12 +59,37 @@ async fn rows(pool: &PgPool, table: &str) -> i64 {
         .unwrap()
 }
 
+async fn status_of(pool: &PgPool, id: Uuid) -> String {
+    sqlx::query_scalar("SELECT status FROM meeting_recordings WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn age(pool: &PgPool, id: Uuid) {
+    sqlx::query(
+        "UPDATE meeting_recordings SET started_at = now() - interval '2 minutes' WHERE id = $1",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 async fn audit_actions(pool: &PgPool, recording_id: Uuid) -> Vec<String> {
     sqlx::query_scalar("SELECT action FROM audit_logs WHERE object_id = $1 ORDER BY created_at, id")
         .bind(recording_id)
         .fetch_all(pool)
         .await
         .unwrap()
+}
+
+/// Whether the comparing task was woken since the last look.
+async fn woken(wakes: &RecordingWakes) -> bool {
+    tokio::time::timeout(Duration::from_millis(50), wakes.reconcile.notified())
+        .await
+        .is_ok()
 }
 
 fn host_of(fix: &RecordingFixture) -> achilles_meetings::Caller {
@@ -203,4 +229,74 @@ async fn a_full_queue_refuses_a_rust_start_and_no_egress_start() {
         .start(&host_of(&fix), fix.meeting_id)
         .await
         .unwrap();
+}
+
+/// The setting goes back to `egress` while a `rust` recording runs, or the server has no plane.
+#[tokio::test]
+async fn a_rust_recording_is_stopped_whatever_the_setting_says() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let wakes = RecordingWakes::new(None);
+    let fake = FakeEgressPlane::new();
+
+    for plane in [Some(&fake), None] {
+        let started = rust_service(&db.pool, plane, &wakes)
+            .start(&host_of(&fix), fix.meeting_id)
+            .await
+            .unwrap();
+        woken(&wakes).await;
+
+        let stopped = egress_service(&db.pool, plane, &wakes)
+            .stop(&host_of(&fix), fix.meeting_id, started.id)
+            .await
+            .unwrap();
+
+        assert_eq!(stopped.status, RecordingStatus::Stopping);
+        assert_eq!(stopped.end_reason, Some(RecordingEndReason::HostStopped));
+        assert_eq!(fake.calls(), Vec::<EgressCall>::new());
+        assert!(woken(&wakes).await, "the comparing task is not woken");
+        assert_eq!(
+            audit_actions(&db.pool, started.id).await,
+            ["meeting.recording_started", "meeting.recording_stopped"]
+        );
+        sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
+            .bind(started.id)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_egress_recording_is_stopped_through_its_plane_whatever_the_setting_says() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let wakes = RecordingWakes::new(None);
+    let fake = FakeEgressPlane::new();
+    let started = egress_service(&db.pool, Some(&fake), &wakes)
+        .start(&host_of(&fix), fix.meeting_id)
+        .await
+        .unwrap();
+    fake.take_calls();
+
+    // Without a plane nothing can stop it, so nothing is written either.
+    let refused = rust_service(&db.pool, None, &wakes)
+        .stop(&host_of(&fix), fix.meeting_id, started.id)
+        .await;
+    assert!(
+        matches!(refused, Err(MeetingError::Unavailable)),
+        "{refused:?}"
+    );
+    assert_eq!(status_of(&db.pool, started.id).await, "recording");
+
+    let stopped = rust_service(&db.pool, Some(&fake), &wakes)
+        .stop(&host_of(&fix), fix.meeting_id, started.id)
+        .await
+        .unwrap();
+    assert_eq!(stopped.status, RecordingStatus::Stopping);
+    assert!(
+        matches!(fake.calls().as_slice(), [EgressCall::Stop { .. }]),
+        "{:?}",
+        fake.calls()
+    );
 }

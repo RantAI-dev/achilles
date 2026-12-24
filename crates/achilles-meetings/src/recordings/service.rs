@@ -20,7 +20,7 @@ use super::transitions::{
     insert_starting, lock_recording, lock_recording_for_meeting, to_failed, to_recording,
     to_stopping,
 };
-use super::types::{MeetingRecording, RecordingEndReason, RecordingStatus};
+use super::types::{MeetingRecording, RecorderBackend, RecordingEndReason, RecordingStatus};
 use crate::caller::Caller;
 use crate::egress::{EgressJob, EgressPlane, EgressStatus};
 use crate::error::MeetingError;
@@ -366,12 +366,6 @@ impl RecordingService {
         meeting_id: Uuid,
         recording_id: Uuid,
     ) -> Result<MeetingRecording, MeetingError> {
-        let egress = self
-            .egress
-            .as_ref()
-            .ok_or(MeetingError::Unavailable)?
-            .clone();
-
         require_participant(self.perm.as_ref(), caller, meeting_id).await?;
         let host_check = require_host(self.perm.as_ref(), caller, meeting_id).await;
 
@@ -435,6 +429,14 @@ impl RecordingService {
             return Err(MeetingError::NotFound);
         };
         host_check?;
+        // The row's recorder decides, not the setting. Only a recording of Go Egress needs a
+        // plane: a `rust` recorder reads the stop from the database.
+        let egress = match row.recorder_backend {
+            RecorderBackend::Egress => Some(Arc::clone(
+                self.egress.as_ref().ok_or(MeetingError::Unavailable)?,
+            )),
+            RecorderBackend::Rust => None,
+        };
 
         let (final_row, transitioned) = match row.status {
             RecordingStatus::Starting | RecordingStatus::Recording => {
@@ -478,10 +480,11 @@ impl RecordingService {
             self.wakes.wake_outbox();
         }
 
-        if let Some(ref egress_id) = final_row.egress_id {
-            stop_egress_logged(&egress, egress_id, Some(&self.wakes)).await;
-        } else {
-            self.wakes.wake_reconcile();
+        match (&egress, &final_row.egress_id) {
+            (Some(egress), Some(egress_id)) => {
+                stop_egress_logged(egress, egress_id, Some(&self.wakes)).await;
+            }
+            _ => self.wakes.wake_reconcile(),
         }
 
         Ok(final_row.to_meeting_recording())
