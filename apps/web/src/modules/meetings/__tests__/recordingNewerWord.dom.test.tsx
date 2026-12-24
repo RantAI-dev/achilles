@@ -234,6 +234,22 @@ describe('a room that starts recording after the recording was named', () => {
 });
 
 describe('the answer after a reconnect', () => {
+  it('opens the notice for its own recording while the page still draws the meeting from before', async () => {
+    const page = await openPage(REC_1, true);
+    await page.join();
+    await page.stay();
+    page.serverSays(REC_2);
+    const drawn = page.drawsLate();
+    await cutAndBack(page, 'resume', false);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
+    await drawn();
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
+    await page.stay();
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+    expect(page.rows().at(-1)).toContain('rec-2');
+    page.stop();
+  });
+
   for (const up of FLAGS) {
     it(`replaces the open notice, and one Stay is enough (${flagName(up)})`, async () => {
       const page = await noticeOpen();
