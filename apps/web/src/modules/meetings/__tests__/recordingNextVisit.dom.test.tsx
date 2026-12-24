@@ -1,11 +1,11 @@
 // A Stay holds for one visit to the meeting: the next join asks again.
-import { afterAll, afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it as test, jest, mock } from 'bun:test';
 import { cleanup } from '@testing-library/react';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import {
   beginHostRecordingStart, completeHostRecordingStart, hasRecordingConsent, resetRecordingConsent,
 } from '../state/recordingState';
-import { MEETING_ID } from './recordingConsentHarness';
+import { alsoBesideCall, MEETING_ID } from './recordingConsentHarness';
 import {
   clock, enforced, fakeLivekitClient, openPage, realLivekitClient, REC_1, type Page, type ServerSays,
 } from './recordingRoomHarness';
@@ -13,6 +13,7 @@ import {
 mock.module('livekit-client', fakeLivekitClient);
 afterAll(() => { mock.module('livekit-client', () => realLivekitClient); });
 
+const it = alsoBesideCall(test);
 const reset = () => { resetRecordingConsent(); resetRecordingConsentSend(); };
 beforeEach(() => { jest.useFakeTimers(); clock.advance = (ms) => { jest.advanceTimersByTime(ms); }; reset(); });
 afterEach(() => { cleanup(); reset(); jest.useRealTimers(); });

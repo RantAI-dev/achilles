@@ -431,7 +431,7 @@ describe('recordingState monotonicity, consent, and reconciliation', () => {
     cancelHostRecordingStart('m-2');
     expect(isHostRecordingStartPending('m-2')).toBe(false);
 
-    markRecordingConsented('rec-extra');
+    markRecordingConsented('rec-extra', 'm-1');
     expect(hasRecordingConsent('rec-extra')).toBe(true);
     resetAllStores();
     expect(hasRecordingConsent('rec-own')).toBe(false);
