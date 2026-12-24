@@ -90,6 +90,19 @@ describe('after a reconnect in a room that is recording', () => {
     });
   }
 
+  it('holds the devices until the answer when the page saw only the reconnect', async () => {
+    const page = await agreedToRec1();
+    page.serverSays(REC_2);
+    const answer = page.holdAnswers();
+    await page.back({ recording: true, newConnection: true });
+    expect([page.liveAtReport(), page.live(), page.notice()]).toEqual(['nothing', 'nothing', 'none']);
+    await answer();
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
+    await page.stay();
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+    page.stop();
+  });
+
   it('brings the devices back when the answer names no recording', async () => {
     const page = await agreedToRec1();
     page.serverSays(null);
