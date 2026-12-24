@@ -56,7 +56,7 @@ fn a_formula_past_the_greatest_depth_keeps_its_value() {
 fn a_defined_name_nested_without_end_is_left_out() {
     let out = read(&a_defined_name_nested_without_end());
     assert!(out.workbook.names.is_empty());
-    assert_eq!(out.dropped("formulas"), 1);
+    assert_eq!(out.dropped("definedNames"), 1);
 }
 
 #[test]

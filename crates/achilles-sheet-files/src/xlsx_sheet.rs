@@ -3,15 +3,17 @@
 
 use achilles_office::OfficeError;
 use achilles_sheet_codec::limits::{
-    MAX_ARRAY_CELLS, MAX_MERGED_CELLS, MAX_MERGES, MAX_REF_COL, MAX_REF_ROW,
-    MAX_WORKBOOK_ARRAY_CELLS,
+    MAX_ARRAY_CELLS, MAX_CELLS, MAX_DOCUMENT_BYTES, MAX_MERGED_CELLS, MAX_MERGES, MAX_REF_COL,
+    MAX_REF_ROW, MAX_WORKBOOK_ARRAY_CELLS,
 };
 use ironcalc::base::expressions::token::get_error_by_english_name;
 use ironcalc::base::expressions::utils::number_to_column;
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::events::{BytesEnd, BytesStart, Event};
 
 use crate::left_out::LeftOut;
 use crate::new_sheet::within;
+use crate::xlsx_dates::serial;
+use crate::xlsx_kept::{Element as F, Formula, Place, SheetKept, Type, escaped};
 use crate::xlsx_lookups::Lookups;
 use crate::xlsx_parts::{PHONETIC, holds, too_big};
 use crate::xlsx_xml::{
@@ -20,40 +22,18 @@ use crate::xlsx_xml::{
 
 /// The most `<c>` elements of a workbook, the styled empty ones included.
 const MAX_CELL_ELEMENTS: usize = 2_000_000;
-/// The days from 1899-12-30 to 1904-01-01.
-pub(crate) const DAYS_1904: f64 = 1_462.0;
-
 /// What a cell is written with.
-enum Value<'e, 'a> {
-    None,
-    /// The `<is>` of the file.
-    Inline(&'e [Event<'a>]),
-    Written {
-        /// The type of the cell, `None` for a number.
-        kind: Option<&'static str>,
-        text: String,
-    },
+struct Value {
+    /// The type of the cell, `None` for a number.
+    kind: Option<&'static str>,
+    text: String,
 }
 
-impl Value<'_, '_> {
-    fn kind(&self) -> Option<&'static str> {
-        match self {
-            Self::None => None,
-            Self::Inline(_) => Some("inlineStr"),
-            Self::Written { kind, .. } => *kind,
-        }
-    }
-}
-
-fn empty<'e, 'a>(formula: bool) -> Value<'e, 'a> {
-    if formula {
-        Value::Written {
-            kind: Some("str"),
-            text: String::new(),
-        }
-    } else {
-        Value::None
-    }
+fn empty(formula: bool) -> Option<Value> {
+    formula.then(|| Value {
+        kind: Some("str"),
+        text: String::new(),
+    })
 }
 
 /// Whether a double keeps the number: not one that is too large, or so small that it loses its
@@ -82,7 +62,7 @@ pub(crate) fn position(reference: &str) -> Option<(u32, u32)> {
 }
 
 /// The cells a `ref` covers.
-fn area(reference: &str) -> Option<u64> {
+pub(crate) fn area(reference: &str) -> Option<u64> {
     let (first, last) = reference.split_once(':').unwrap_or((reference, reference));
     let (first, last) = (position(first)?, position(last)?);
     let side = |a: u32, b: u32| u64::from(a.abs_diff(b)) + 1;
@@ -103,7 +83,12 @@ pub(crate) struct Sheets {
     pub(crate) lookups: Lookups,
     /// Whether the sheet is one whose formulas the importer cannot read.
     barred: bool,
+    /// What is read of the sheet and kept.
+    kept: SheetKept,
     cells: usize,
+    /// The cells with a formula, and the bytes of the texts of those formulas.
+    formulas: usize,
+    pub(crate) formula_bytes: usize,
     merges: usize,
     merged: u64,
     arrayed: u64,
@@ -119,20 +104,23 @@ impl Sheets {
             given: Vec::new(),
             lookups,
             barred: false,
+            kept: SheetKept::default(),
             cells: 0,
+            formulas: 0,
+            formula_bytes: 0,
             merges: 0,
             merged: 0,
             arrayed: 0,
         }
     }
 
-    /// The part of the sheet `name` with only what a sheet document holds.
+    /// The part of the sheet `name` with only what a sheet document holds, and what of it is kept.
     pub(crate) fn clean(
         &mut self,
         name: &str,
         xml: &[u8],
         dropped: &mut LeftOut,
-    ) -> Result<Vec<u8>, OfficeError> {
+    ) -> Result<(Vec<u8>, SheetKept), OfficeError> {
         let mut merged = 0;
         (self.row, self.col) = (0, 0);
         self.given = vec![0; MAX_REF_ROW as usize / 64 + 1];
@@ -199,7 +187,7 @@ impl Sheets {
             }
             Ok(Visit::Keep)
         })?;
-        Ok(out)
+        Ok((out, std::mem::take(&mut self.kept)))
     }
 
     /// Takes up the next row: the one it names, else the one its first cell names, else the one
@@ -314,18 +302,16 @@ impl Sheets {
         if inline.as_deref().is_some_and(|inline| holds(inline, b"r")) {
             dropped.add("richText", 1);
         }
-        let mut formula = subtree_of(events, "f");
-        if let Some(f) = formula
-            && (self.barred || self.must_strip(f)?)
-        {
-            dropped.add("formulas", 1);
-            formula = None;
-        }
+        let inline = inline.map(|inline| text_of(&inline, "t")).transpose()?;
+        let formula = match subtree_of(events, "f") {
+            Some(f) => self.formula((self.row, self.col), F::read(f)?, dropped)?,
+            None => None,
+        };
         let value = subtree_of(events, "v")
             .map(|v| text_of(v, "v"))
             .transpose()?;
 
-        let value = self.value(&kind, value, inline.as_deref(), formula.is_some())?;
+        let value = self.value(&kind, value, inline, formula.is_some())?;
         let mut tag = BytesStart::new("c");
         tag.push_attribute(("r", reference.as_str()));
         // `cm` marks an array that spills, `vm` which error a value is.
@@ -334,57 +320,82 @@ impl Sheets {
                 tag.push_attribute((key, kept.as_str()));
             }
         }
-        if let Some(kind) = value.kind() {
+        if let Some(kind) = value.as_ref().and_then(|value| value.kind) {
             tag.push_attribute(("t", kind));
         }
         let mut out = vec![Event::Start(tag)];
-        out.extend(formula.into_iter().flatten().cloned());
-        match value {
-            Value::None => {}
-            Value::Inline(inline) => out.extend_from_slice(inline),
-            Value::Written { kind, text } => {
-                let names: &[&str] = if kind == Some("inlineStr") {
-                    &["is", "t"]
-                } else {
-                    &["v"]
-                };
-                out.extend(names.iter().map(|n| Event::Start(BytesStart::new(*n))));
-                out.push(Event::Text(BytesText::new(&text).into_owned()));
-                out.extend(names.iter().rev().map(|n| Event::End(BytesEnd::new(*n))));
-            }
+        out.extend(formula.iter().flat_map(F::write));
+        if let Some(Value { kind, text }) = value {
+            let names: &[&str] = if kind == Some("inlineStr") {
+                &["is", "t"]
+            } else {
+                &["v"]
+            };
+            out.extend(names.iter().map(|n| Event::Start(BytesStart::new(*n))));
+            out.push(Event::Text(escaped(&text)));
+            out.extend(names.iter().rev().map(|n| Event::End(BytesEnd::new(*n))));
         }
         out.push(Event::End(BytesEnd::new("c")));
         Ok(out)
     }
 
+    /// The `<f>` the importer is to read for the cell at `place`, `None` for a formula a document
+    /// does not hold, which is counted. The text of one it does is kept.
+    fn formula(
+        &mut self,
+        place: Place,
+        element: F,
+        dropped: &mut LeftOut,
+    ) -> Result<Option<F>, OfficeError> {
+        if element.is_mark() {
+            return Ok(Some(element));
+        }
+        self.formula_bytes += element.text.len();
+        within(self.formula_bytes, MAX_DOCUMENT_BYTES)?;
+        if self.barred || self.must_strip(&element)? {
+            dropped.add("formulas", 1);
+            return Ok(None);
+        }
+        self.formulas += 1;
+        within(self.formulas, MAX_CELLS)?;
+        let formula = match element.shared {
+            Some(number) => {
+                // The first cell is the one with the `ref`.
+                if element.range.is_some() {
+                    let first = (place, element.text.clone());
+                    self.kept.shared.insert(number, first);
+                }
+                Formula::Shared(number)
+            }
+            None => Formula::Own(element.text.clone()),
+        };
+        self.kept.formulas.insert(place, formula);
+        Ok(Some(element))
+    }
+
     /// What a cell of the type `kind` holds. A value that is none of its type stays as text.
-    fn value<'e, 'a>(
+    fn value(
         &self,
         kind: &str,
         value: Option<String>,
-        inline: Option<&'e [Event<'a>]>,
+        inline: Option<String>,
         formula: bool,
-    ) -> Result<Value<'e, 'a>, OfficeError> {
-        let written = |kind, text| Value::Written { kind, text };
+    ) -> Result<Option<Value>, OfficeError> {
+        let written = |kind, text| Some(Value { kind, text });
         // The cached text of a formula is a `str`, any other literal an inline string.
         let text = |text| written(Some(if formula { "str" } else { "inlineStr" }), text);
         // The formula is what counts: what its cell claims to hold is no reason to refuse.
         if formula && matches!(kind, "s" | "inlineStr") {
-            let cached = inline.map(|inline| text_of(inline, "t")).transpose()?;
-            return Ok(written(Some("str"), cached.unwrap_or_default()));
+            return Ok(written(Some("str"), inline.unwrap_or_default()));
         }
         if kind == "inlineStr"
             && let Some(inline) = inline
         {
-            return Ok(Value::Inline(inline));
+            return Ok(written(Some("inlineStr"), inline));
         }
         let Some(value) = value else {
             // Without `<v></v>` a formula has an error for its cached value.
-            return Ok(if formula {
-                written(Some("str"), String::new())
-            } else {
-                Value::None
-            });
+            return Ok(empty(formula));
         };
         let trimmed = value.trim();
         Ok(match kind {
@@ -419,90 +430,22 @@ impl Sheets {
         })
     }
 
-    fn must_strip(&mut self, formula: &[Event<'_>]) -> Result<bool, OfficeError> {
-        let Some(Event::Start(start) | Event::Empty(start)) = formula.first() else {
-            return Err(OfficeError::Invalid);
-        };
-        let mut attributes = attributes(start)?;
-        match attributes.remove("t").as_deref() {
-            Some("dataTable") => return Ok(true),
+    fn must_strip(&mut self, formula: &F) -> Result<bool, OfficeError> {
+        match formula.of {
+            Type::Table => return Ok(true),
             // The importer makes a cell for every one the array covers.
-            Some("array") => {
-                let cells = attributes.get("ref").and_then(|r| area(r));
+            Type::Array => {
+                let cells = formula.range.as_deref().and_then(area);
                 let cells = cells.ok_or(OfficeError::Invalid)?;
                 if cells > MAX_ARRAY_CELLS || self.arrayed + cells > MAX_WORKBOOK_ARRAY_CELLS {
                     return Ok(true);
                 }
                 self.arrayed += cells;
             }
-            _ => {}
+            Type::Normal | Type::Shared => {}
         }
-        let text = text_of(formula, "f")?;
-        Ok(too_big(&text) || !self.lookups.importer(&text))
+        Ok(too_big(&formula.text) || !self.lookups.importer(&formula.text))
     }
-}
-
-/// The serial number of an ISO date, time or both, in the calendar of the workbook, `None` for
-/// what is none. A time with an offset is none: a sheet has no time zone.
-fn serial(value: &str, date1904: bool) -> Option<f64> {
-    let value = value.strip_suffix('Z').unwrap_or(value);
-    let (date, time) = match value.split_once('T') {
-        Some((date, time)) => (Some(date), Some(time)),
-        None if value.contains(':') => (None, Some(value)),
-        None => (Some(value), None),
-    };
-    let digits = |text: &str| {
-        let plain = text.bytes().all(|b| b.is_ascii_digit());
-        plain.then(|| text.parse::<i64>().ok()).flatten()
-    };
-    let mut serial = 0.0;
-    if let Some(date) = date {
-        let mut parts = date.splitn(3, '-').map(digits);
-        let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
-        if !(1899..=9_999).contains(&year) || !(1..=12).contains(&month) || day < 1 {
-            return None;
-        }
-        let days = days_from_1899(year, month, day);
-        let (after_year, after) = if month == 12 {
-            (year + 1, 1)
-        } else {
-            (year, month + 1)
-        };
-        // Neither the 31st of February nor a day before the first one a sheet counts.
-        if days >= days_from_1899(after_year, after, 1) || days < 0 {
-            return None;
-        }
-        serial = days as f64;
-        if date1904 {
-            serial -= DAYS_1904;
-        }
-    }
-    if let Some(time) = time {
-        let mut parts = time.split(':');
-        let (hour, minute) = (digits(parts.next()?)?, digits(parts.next()?)?);
-        let second = match parts.next() {
-            Some(text) if text.bytes().all(|b| b.is_ascii_digit() || b == b'.') => {
-                text.parse::<f64>().ok()?
-            }
-            Some(_) => return None,
-            None => 0.0,
-        };
-        if parts.next().is_some() || hour > 23 || minute > 59 || second >= 60.0 {
-            return None;
-        }
-        // Added up first: one division keeps 08:30 the same number a date format gives.
-        serial += ((hour * 3_600 + minute * 60) as f64 + second) / 86_400.0;
-    }
-    Some(serial)
-}
-
-/// Days since 1899-12-30, the day 0 of a sheet, by the civil calendar.
-fn days_from_1899(year: i64, month: i64, day: i64) -> i64 {
-    // Counted from March, so the leap day is the last of its year.
-    let year = if month <= 2 { year - 1 } else { year };
-    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let days = year * 365 + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400);
-    days + of_year - 693_899
 }
 
 /// Counts what one element of a dropped section held, by the feature it is.

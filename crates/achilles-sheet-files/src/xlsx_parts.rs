@@ -1,17 +1,17 @@
 //! The rules of the XML parts of a workbook beside its sheets.
 
-use std::collections::HashMap;
-
 use achilles_office::OfficeError;
 use achilles_sheet_codec::limits::{
     MAX_FORMULA_DEPTH, MAX_FORMULA_UTF16, MAX_NAME_LEN, MAX_NAMES, MAX_ORDER,
 };
 use quick_xml::Reader;
-use quick_xml::events::{BytesStart, Event};
+use quick_xml::events::{BytesEnd, BytesStart, Event};
 
 use crate::left_out::LeftOut;
 use crate::new_sheet::within;
+use crate::xlsx_kept::escaped;
 use crate::xlsx_lookups::Lookups;
+use crate::xlsx_tokens::plain_range;
 use crate::xlsx_xml::{Visit, attributes, invalid, local, rewrite, text_of, without};
 
 /// What says how a text sounds, which is no part of the text.
@@ -36,20 +36,29 @@ pub(crate) fn count(xml: &[u8], name: &str) -> Result<u64, OfficeError> {
 
 /// What the workbook part says of the other parts.
 pub(crate) struct Book {
-    /// The part without the names the reader must not parse.
+    /// The part as the importer is to read it.
     pub(crate) xml: Vec<u8>,
     /// Whether dates count from 1904.
     pub(crate) date1904: bool,
-    /// The name of each tab, by the relationship it names.
-    pub(crate) tabs: HashMap<String, String>,
-    /// The defined names that stay.
+    /// The relationship each tab names and its name, in the order of the tabs.
+    pub(crate) tabs: Vec<(String, String)>,
+    /// The defined names that stay, as the file has them.
+    pub(crate) names: Vec<Name>,
+    /// What the formulas may look up.
     pub(crate) lookups: Lookups,
+}
+
+pub(crate) struct Name {
+    pub(crate) name: String,
+    /// The tab it is for, `None` for one of the whole workbook.
+    pub(crate) tab: Option<usize>,
+    pub(crate) text: String,
 }
 
 pub(crate) fn workbook(xml: &[u8], dropped: &mut LeftOut) -> Result<Book, OfficeError> {
     let mut date1904 = false;
-    let mut names = 0;
-    let mut tabs = HashMap::new();
+    let mut names = Vec::new();
+    let mut tabs: Vec<(String, String)> = Vec::new();
     let mut lookups = Lookups::default();
     let out = rewrite(xml, false, |_, start, element| {
         Ok(match local(start).as_str() {
@@ -67,31 +76,38 @@ pub(crate) fn workbook(xml: &[u8], dropped: &mut LeftOut) -> Result<Book, Office
                 if name.chars().count() > MAX_NAME_LEN {
                     return Err(OfficeError::PayloadTooLarge);
                 }
-                // The importer reads a part once for each tab that names it.
-                if tabs.insert(relationship_of(start)?, name).is_some() {
+                // A tab names its part once.
+                let relationship = relationship_of(start)?;
+                if tabs.iter().any(|(one, _)| *one == relationship) {
                     return Err(OfficeError::Invalid);
                 }
+                tabs.push((relationship, name));
                 within(tabs.len(), MAX_ORDER)?;
                 Visit::Keep
             }
             "definedName" => {
-                let name = attributes(start)?.remove("name").unwrap_or_default();
+                let mut attributes = attributes(start)?;
+                let name = attributes.remove("name").unwrap_or_default();
                 if let Some(built_in) = name.strip_prefix("_xlnm.") {
                     // A filter is counted where its range is.
                     dropped.add("pageSetup", u64::from(built_in.starts_with("Print_")));
-                    Visit::Drop
-                } else if name.chars().count() > MAX_NAME_LEN
-                    || too_big(&text_of(element.events()?, "definedName")?)
-                {
-                    dropped.add("formulas", 1);
-                    Visit::Drop
-                } else {
-                    names += 1;
-                    within(names, MAX_NAMES)?;
-                    lookups.name(&name);
-                    // Its events are read by now, so it is written from them.
-                    Visit::Replace(element.events()?.to_vec())
+                    return Ok(Visit::Drop);
                 }
+                let text = text_of(element.events()?, "definedName")?;
+                let tab = match attributes.remove("localSheetId") {
+                    None => Some(None),
+                    Some(at) => at.parse().ok().filter(|at| *at < tabs.len()).map(Some),
+                };
+                let tab = tab.filter(|_| name.chars().count() <= MAX_NAME_LEN && !too_big(&text));
+                let Some(tab) = tab else {
+                    dropped.add("definedNames", 1);
+                    return Ok(Visit::Drop);
+                };
+                within(names.len() + 1, MAX_NAMES)?;
+                lookups.name(&name);
+                let written = defined_name(start, &name, tab, &text);
+                names.push(Name { name, tab, text });
+                Visit::Replace(written)
             }
             _ => Visit::Keep,
         })
@@ -100,8 +116,31 @@ pub(crate) fn workbook(xml: &[u8], dropped: &mut LeftOut) -> Result<Book, Office
         xml: out,
         date1904,
         tabs,
+        names,
         lookups,
     })
+}
+
+/// The `<definedName>` the importer is to read. It takes a range for one only without `$`, and
+/// decides by it what a formula takes of the name.
+fn defined_name(
+    start: &BytesStart<'_>,
+    name: &str,
+    tab: Option<usize>,
+    text: &str,
+) -> Vec<Event<'static>> {
+    let element = String::from_utf8_lossy(start.name().as_ref()).into_owned();
+    let mut tag = BytesStart::new(element.clone());
+    tag.push_attribute(("name", name));
+    if let Some(tab) = tab {
+        tag.push_attribute(("localSheetId", tab.to_string().as_str()));
+    }
+    let text = plain_range(text).unwrap_or_else(|| text.to_owned());
+    vec![
+        Event::Start(tag),
+        Event::Text(escaped(&text)),
+        Event::End(BytesEnd::new(element)),
+    ]
 }
 
 /// The relationship a `<sheet>` names.

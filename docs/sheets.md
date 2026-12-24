@@ -335,14 +335,18 @@ colour and defined names. What a document does not hold is left out and counted 
   cell or with XML the guard refuses fails with `invalid_request`. So do XML nested past its depth,
   a cell or row outside a sheet, a row given twice, a cell outside its row and a tab that leads to
   no part.
-- **Values.** A formula is read, not calculated. One a document cannot hold becomes its cached
-  value, as does every formula of a sheet with `!` in its name. A value that is none of its cell's
-  type, such as a number too large for a double, is text, and so is an error value the reader has
-  no name for.
+- **Formulas.** A document stores a formula as the file has it, and nothing is calculated. One it
+  cannot hold becomes its cached value, counted per cell under `formulas`: a data table, a link to
+  another file, a range over several sheets, a union or an intersection of ranges, a function nobody
+  defines, a table named without a column, and every formula of a sheet with `!` in its name. The
+  cells such an array formula filled keep their values.
+- **Values.** A value that is none of its cell's type, such as a number too large for a double, is
+  text, and so is an error value the reader has no name for.
 - **Looks.** A pattern fill keeps only its background colour, one without a pattern type has no
   colour, a font size is rounded to a whole point, and raised or lowered text becomes plain.
-- **Names.** A sheet name a document refuses is changed and kept unique. If every sheet would be
-  hidden, the first is shown.
+- **Names.** A defined name keeps the text of the file. One a document cannot hold, such as a name
+  of two areas, is left out and counted under `definedNames`. A sheet name a document refuses is
+  changed and kept unique. If every sheet would be hidden, the first is shown.
 - **Limits.** As for `csv`, and at most 2,000 entries in the file, 200 MiB decompressed, 100
   times the file's size and 2,000,000 cells, those with nothing but a format included. A sheet or
   table name has at most 255 characters, over which the job fails with `payload_too_large`. The

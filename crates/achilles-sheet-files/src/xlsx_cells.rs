@@ -1,35 +1,34 @@
 //! What the importer read, as a new workbook. Formulas are stored the way a client would store
 //! the text a person typed.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use achilles_office::OfficeError;
-use achilles_sheet_calc::Stabilizer;
+use achilles_sheet_calc::{Stabilizer, readable_formula};
 use achilles_sheet_codec::limits::{
-    MAX_CELL_STYLES, MAX_FROZEN, MAX_MERGES, MAX_PROPS, MAX_SHEET_COLS, MAX_SHEET_NAME_UTF16,
+    MAX_CELL_STYLES, MAX_DOCUMENT_BYTES, MAX_FROZEN, MAX_MERGES, MAX_PROPS, MAX_SHEET_COLS,
+    MAX_SHEET_NAME_UTF16,
 };
 use achilles_sheet_codec::raw::{RawCell, RawSheet, RawWorkbook};
 use achilles_sheet_codec::{Props, SheetState, Workbook as Structure, rules};
-use ironcalc::base::expressions::lexer::LexerMode;
-use ironcalc::base::expressions::parser::Parser;
-use ironcalc::base::expressions::parser::stringify::to_english_string;
 use ironcalc::base::expressions::types::CellReferenceRC;
-use ironcalc::base::language::get_default_language;
-use ironcalc::base::locale::get_default_locale;
 use ironcalc::base::types::{
-    ArrayKind, Cell, FormulaValue, SheetState as XlsxState, Workbook, Worksheet,
+    ArrayKind, Cell, FormulaValue, SheetState as XlsxState, SpillValue, Workbook, Worksheet,
 };
 
 use crate::left_out::LeftOut;
 use crate::new_sheet::{Budget, col_id, key, literal, push_sheet, row_id, sheet_of, within};
+use crate::xlsx_dates::DAYS_1904;
+use crate::xlsx_formula::{Converter, Written};
+use crate::xlsx_kept::{Formula, Place, SheetKept};
 use crate::xlsx_lookups::Lookups;
-use crate::xlsx_sheet::DAYS_1904;
+use crate::xlsx_package::Prepared;
+use crate::xlsx_parts::Name;
 use crate::xlsx_style::Styles;
 
 pub(crate) fn workbook(
     book: &Workbook,
-    date1904: bool,
-    lookups: Lookups,
+    prepared: Prepared,
     dropped: &mut LeftOut,
 ) -> Result<RawWorkbook, OfficeError> {
     let mut budget = Budget::default();
@@ -39,26 +38,18 @@ pub(crate) fn workbook(
         sheets.push(sheet_of(rows, cols, &mut budget)?);
     }
     let structure = structure(book, &sheets);
-    let names: Vec<String> = book.worksheets.iter().map(|s| s.name.clone()).collect();
-    // Without the defined names: a name is printed as it stands, known or not, and looking one up
-    // goes through them all.
-    let mut parser = Parser::new(
-        names,
-        Vec::new(),
-        book.tables.clone(),
-        get_default_locale(),
-        get_default_language(),
-    );
-    parser.set_lexer_mode(LexerMode::R1C1);
+    let sheet_names: Vec<String> = book.worksheets.iter().map(|s| s.name.clone()).collect();
+    let defined = prepared.names.iter().map(|one| one.name.to_lowercase());
     let mut reader = Reader {
         stabilizer: Stabilizer::new(&structure),
-        parser,
+        converter: Converter::new(sheet_names, &book.tables, defined.collect()),
         styles: Styles::new(book),
-        date1904,
+        date1904: prepared.date1904,
         book,
         budget,
         dropped,
-        lookups,
+        lookups: prepared.lookups,
+        formula_bytes: prepared.formula_bytes,
         merges: 0,
         props: 0,
         cell_styles: 0,
@@ -71,8 +62,10 @@ pub(crate) fn workbook(
         .worksheets
         .iter()
         .all(|s| s.state != XlsxState::Visible);
+    let none_kept = SheetKept::default();
     for (index, (source, mut sheet)) in book.worksheets.iter().zip(sheets).enumerate() {
-        reader.cells(index, source, &mut sheet)?;
+        let kept = prepared.kept.get(index).unwrap_or(&none_kept);
+        reader.cells(index, source, kept, &mut sheet)?;
         reader.layout(source, &mut sheet)?;
         if none_shown && index == 0 {
             sheet.state = SheetState::Visible;
@@ -80,7 +73,7 @@ pub(crate) fn workbook(
         sheet.name = Some(taken.claim(&source.name));
         push_sheet(&mut workbook, sheet);
     }
-    reader.names(&mut workbook)?;
+    reader.names(&prepared.names, &mut workbook)?;
     workbook.styles = reader.styles.table;
     Ok(workbook)
 }
@@ -120,13 +113,15 @@ fn structure(book: &Workbook, sheets: &[RawSheet]) -> Structure {
 
 struct Reader<'a, 's> {
     stabilizer: Stabilizer<'s>,
-    parser: Parser<'a>,
+    converter: Converter<'a>,
     styles: Styles<'a>,
     date1904: bool,
     book: &'a Workbook,
     budget: Budget,
     dropped: &'a mut LeftOut,
     lookups: Lookups,
+    /// The bytes of formula text read so far.
+    formula_bytes: usize,
     merges: usize,
     props: usize,
     cell_styles: usize,
@@ -137,9 +132,13 @@ impl Reader<'_, '_> {
         &mut self,
         index: usize,
         source: &Worksheet,
+        kept: &SheetKept,
         sheet: &mut RawSheet,
     ) -> Result<(), OfficeError> {
         let (rows, cols) = (sheet.rows.len(), sheet.cols.len());
+        // The cells whose formula fills others, and those filled, by the cell that fills them.
+        let mut arrays = HashSet::new();
+        let mut filled = Vec::new();
         for (row, col, cell) in source.sheet_data.cells() {
             let (Ok(row), Ok(col)) = (u32::try_from(row), u32::try_from(col)) else {
                 return Err(OfficeError::Invalid);
@@ -158,7 +157,31 @@ impl Reader<'_, '_> {
                 row: i32::try_from(row).map_err(|_| OfficeError::Invalid)?,
                 column: i32::try_from(col).map_err(|_| OfficeError::Invalid)?,
             };
-            if let Some(content) = self.content(index, source, &at, cell.as_ref())? {
+            if let Cell::SpillCell { a, v, s } = cell.as_ref() {
+                filled.push(((row, col), *a, v.clone(), *s));
+                continue;
+            }
+            let formula = self.formula(index, source, kept, (row, col), &at, cell.as_ref())?;
+            if formula.is_some() && matches!(cell.as_ref(), Cell::ArrayFormula { .. }) {
+                arrays.insert((at.row, at.column));
+            }
+            if let Some(content) = self.content(&at, formula, cell.as_ref())? {
+                self.budget.cell(&content)?;
+                sheet.cells.push((key(row, col), content));
+            }
+        }
+        // What a formula fills is calculated again. Without the formula, the values stay.
+        for ((row, col), anchor, value, format) in filled {
+            if arrays.contains(&anchor) {
+                continue;
+            }
+            let content = match value {
+                SpillValue::Boolean(flag) => Some(RawCell::Bool(flag)),
+                SpillValue::Number(number) => Some(self.number(number, format)?),
+                SpillValue::Text(text) => text_cell(&text)?,
+                SpillValue::Error(error) => Some(RawCell::Text(error.to_string())),
+            };
+            if let Some(content) = content {
                 self.budget.cell(&content)?;
                 sheet.cells.push((key(row, col), content));
             }
@@ -166,15 +189,14 @@ impl Reader<'_, '_> {
         Ok(())
     }
 
+    /// What the cell `at` holds: `formula`, the stored form of its own, or else its value.
     fn content(
         &mut self,
-        index: usize,
-        source: &Worksheet,
         at: &CellReferenceRC,
+        formula: Option<String>,
         cell: &Cell,
     ) -> Result<Option<RawCell>, OfficeError> {
         Ok(match cell {
-            // What an array formula fills is calculated again from its anchor.
             Cell::EmptyCell { .. } | Cell::SpillCell { .. } => None,
             Cell::BooleanCell { v, .. } => Some(RawCell::Bool(*v)),
             Cell::NumberCell { v, s } => Some(self.number(*v, *s)?),
@@ -186,13 +208,11 @@ impl Reader<'_, '_> {
                     .ok_or(OfficeError::Invalid)?;
                 text_cell(text)?
             }
-            Cell::CellFormula { f, s, v } => match self.formula(index, source, *f, at) {
+            Cell::CellFormula { s, v, .. } => match formula {
                 Some(formula) => Some(RawCell::Text(formula)),
                 None => self.cached(v, *s)?,
             },
-            Cell::ArrayFormula {
-                f, s, r, kind, v, ..
-            } => match self.formula(index, source, *f, at) {
+            Cell::ArrayFormula { s, r, kind, v, .. } => match formula {
                 Some(formula) if *kind == ArrayKind::Cse => {
                     let row = u32::try_from(at.row.saturating_add(r.1 - 1));
                     let col = u32::try_from(at.column.saturating_add(r.0 - 1));
@@ -218,29 +238,77 @@ impl Reader<'_, '_> {
         Ok(RawCell::Number(value))
     }
 
-    /// The stored form of the formula of a cell, `None` for one a document does not hold, which
-    /// is counted.
+    /// The stored form of the formula of the cell at `place`, `None` for a cell without one and
+    /// for one a document does not hold, which is counted.
     fn formula(
         &mut self,
         index: usize,
         source: &Worksheet,
-        formula: i32,
+        kept: &SheetKept,
+        place: Place,
         at: &CellReferenceRC,
-    ) -> Option<String> {
-        let relative = usize::try_from(formula)
-            .ok()
-            .and_then(|f| source.shared_formulas.get(f));
-        // A shared formula is parsed again for every cell that has it.
-        let asked = relative.filter(|f| !f.is_empty() && self.lookups.reader(f));
-        let stored = asked.and_then(|relative| {
-            let node = self.parser.parse(relative, at);
-            let typed = format!("={}", to_english_string(&node, at));
-            self.stabilizer.to_stable(&typed, index).ok()
-        });
+        cell: &Cell,
+    ) -> Result<Option<String>, OfficeError> {
+        let Some(formula) = kept.formulas.get(&place) else {
+            return Ok(None);
+        };
+        let stored = match cell {
+            Cell::CellFormula { f, .. } | Cell::ArrayFormula { f, .. } => {
+                let imported = usize::try_from(*f)
+                    .ok()
+                    .and_then(|f| source.shared_formulas.get(f));
+                match imported {
+                    Some(imported) => self.stored(index, kept, formula, place, at, imported)?,
+                    None => None,
+                }
+            }
+            _ => None,
+        };
         if stored.is_none() {
             self.dropped.add("formulas", 1);
         }
-        stored
+        Ok(stored)
+    }
+
+    fn stored(
+        &mut self,
+        index: usize,
+        kept: &SheetKept,
+        formula: &Formula,
+        place: Place,
+        at: &CellReferenceRC,
+        imported: &str,
+    ) -> Result<Option<String>, OfficeError> {
+        let (first, text, shared) = match formula {
+            Formula::Own(text) => (place, text, None),
+            Formula::Shared(number) => {
+                let Some((first, text)) = kept.shared.get(number) else {
+                    return Ok(None);
+                };
+                // The text counts for each cell that shares it.
+                if *first != place {
+                    self.formula_bytes += text.len();
+                    within(self.formula_bytes, MAX_DOCUMENT_BYTES)?;
+                }
+                (*first, text, Some((index, *number)))
+            }
+        };
+        if !self.lookups.reader(text) {
+            return Ok(None);
+        }
+        let anchor = CellReferenceRC {
+            sheet: at.sheet.clone(),
+            row: i32::try_from(first.0).map_err(|_| OfficeError::Invalid)?,
+            column: i32::try_from(first.1).map_err(|_| OfficeError::Invalid)?,
+        };
+        let written = Written {
+            text,
+            anchor: &anchor,
+            shared,
+        };
+        let stabilizer = &self.stabilizer;
+        let store = |typed: &str| store(stabilizer, typed, index);
+        Ok(self.converter.cell(&written, at, imported, store))
     }
 
     /// The value the file holds for a formula.
@@ -338,39 +406,34 @@ impl Reader<'_, '_> {
         Ok(())
     }
 
-    fn names(&mut self, workbook: &mut RawWorkbook) -> Result<(), OfficeError> {
-        let ids: HashMap<u32, usize> = self
-            .book
-            .worksheets
-            .iter()
-            .enumerate()
-            .map(|(index, sheet)| (sheet.sheet_id, index))
-            .collect();
-        for name in &self.book.defined_names {
-            let (scope, index) = match name.sheet_id {
-                // The name of a chart sheet goes with it.
-                Some(id) => match ids.get(&id) {
-                    Some(index) => (workbook.order.get(*index), *index),
-                    None => continue,
-                },
-                None => (None, workbook.order.len()),
-            };
+    fn names(&mut self, names: &[Name], workbook: &mut RawWorkbook) -> Result<(), OfficeError> {
+        for name in names {
+            let index = name.tab.unwrap_or(workbook.order.len());
+            let scope = name.tab.and_then(|tab| workbook.order.get(tab));
             let key = scope.map_or_else(
                 || name.name.clone(),
                 |sheet| format!("{sheet}/{}", name.name),
             );
             let named = rules::name_key(&key).is_ok() && rules::defined_name(&name.name).is_ok();
-            let typed = format!("={}", name.formula);
-            match self.stabilizer.to_stable(&typed, index) {
-                Ok(formula) if named => {
+            let stabilizer = &self.stabilizer;
+            let store = |typed: &str| store(stabilizer, typed, index);
+            match self.converter.name(&name.text, store) {
+                Some(formula) if named => {
                     self.budget.text(key.len() + formula.len())?;
                     workbook.names.insert(key, formula);
                 }
-                _ => self.dropped.add("formulas", 1),
+                _ => self.dropped.add("definedNames", 1),
             }
         }
         Ok(())
     }
+}
+
+/// The stored form of a typed formula on the sheet at `index`, `None` for one the engine would not
+/// read back.
+fn store(stabilizer: &Stabilizer<'_>, typed: &str, index: usize) -> Option<String> {
+    let stored = readable_formula(typed).then(|| stabilizer.to_stable(typed, index).ok());
+    stored.flatten()
 }
 
 /// An empty text is no content. No cell holds NUL, which a file can spell `_x0000_`.
