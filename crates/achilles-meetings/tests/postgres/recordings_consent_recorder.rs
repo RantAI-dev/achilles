@@ -8,7 +8,9 @@ use achilles_auth::OrgRole;
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use achilles_meetings::recordings_for_test::lock_recording;
-use achilles_meetings::{ConsentInput, MeetingError, RecordingEndReason, RecordingStatus};
+use achilles_meetings::{
+    ConsentDecision, ConsentInput, MeetingError, RecordingEndReason, RecordingStatus,
+};
 use sqlx::PgPool;
 use tokio::sync::Barrier;
 use uuid::Uuid;
@@ -64,6 +66,24 @@ async fn store_at(
     .execute(pool)
     .await
     .unwrap();
+}
+
+/// Writes twenty answers of one connection by SQL, revisions 1 to 20. All are a Stay but the
+/// newest, which is `newest`.
+async fn twenty_answers(
+    pool: &PgPool,
+    recording_id: Uuid,
+    who: &Person,
+    connection: &str,
+    newest: ConsentDecision,
+) {
+    for revision in 1..=20 {
+        let mut input = stay(connection, revision);
+        if revision == 20 {
+            input.decision = newest;
+        }
+        store_at(pool, recording_id, who, input, i64::from(revision)).await;
+    }
 }
 
 #[tokio::test]
@@ -154,6 +174,187 @@ async fn a_withdrawal_is_taken_until_the_capture_job_ends() {
     );
     assert_eq!(counters(&db.pool, rec).await, Some((2, 2)));
     assert_eq!(counters(&db.pool, rec2).await, Some((0, 0)));
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_full_connection_still_takes_the_withdrawal_that_ends_its_stay() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
+    twenty_answers(&db.pool, rec, &ana, "PA_a", ConsentDecision::Stay).await;
+    assert_eq!(view_of(&db.pool, rec).await.intervals[19].to_us, None);
+
+    assert_err_code(
+        answer(&db.pool, &fix, &ana, rec, stay("PA_a", 21)).await,
+        ErrorCode::Conflict,
+        409,
+    );
+    assert_eq!(counters(&db.pool, rec).await, Some((0, 0)));
+
+    let out = answer(&db.pool, &fix, &ana, rec, withdraw("PA_a", 21))
+        .await
+        .unwrap();
+    assert_eq!(
+        (out.decision, out.revision),
+        (ConsentDecision::Withdraw, 21)
+    );
+    assert_eq!(counters(&db.pool, rec).await, Some((1, 1)));
+    let view = view_of(&db.pool, rec).await;
+    assert_eq!((view.consent_seq, view.intervals.len()), (1, 20));
+    assert!(view.intervals.iter().all(|i| i.to_us.is_some()));
+
+    // Nothing more is stored for that connection.
+    for more in [stay("PA_a", 22), withdraw("PA_a", 22)] {
+        assert_err_code(
+            answer(&db.pool, &fix, &ana, rec, more).await,
+            ErrorCode::Conflict,
+            409,
+        );
+    }
+    assert_eq!(
+        answer(&db.pool, &fix, &ana, rec, withdraw("PA_a", 21))
+            .await
+            .unwrap(),
+        out
+    );
+    assert_eq!(stored_answers(&db.pool, rec).await.len(), 21);
+    assert_eq!(counters(&db.pool, rec).await, Some((1, 1)));
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_full_connection_that_withdrew_stays_as_it_is() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
+    twenty_answers(&db.pool, rec, &ana, "PA_a", ConsentDecision::Withdraw).await;
+
+    assert_err_code(
+        answer(&db.pool, &fix, &ana, rec, stay("PA_a", 21)).await,
+        ErrorCode::Conflict,
+        409,
+    );
+    for revision in [20, 21] {
+        let newest = answer(&db.pool, &fix, &ana, rec, withdraw("PA_a", revision))
+            .await
+            .unwrap();
+        assert_eq!(
+            (newest.decision, newest.revision),
+            (ConsentDecision::Withdraw, 20)
+        );
+    }
+    assert_eq!(stored_answers(&db.pool, rec).await.len(), 20);
+    assert_eq!(counters(&db.pool, rec).await, Some((0, 0)));
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn two_withdrawals_at_once_store_one_row_above_the_limit() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
+
+    for round in 1..=30_i64 {
+        let connection = format!("PA_{round}");
+        twenty_answers(&db.pool, rec, &ana, &connection, ConsentDecision::Stay).await;
+        let start = Arc::new(Barrier::new(2));
+        let mut at_once = tokio::task::JoinSet::new();
+        for revision in [21, 22] {
+            let svc = recording_service(&db.pool);
+            let (who, meeting_id) = (ana.caller.clone(), fix.meeting_id);
+            let (input, start) = (withdraw(&connection, revision), Arc::clone(&start));
+            at_once.spawn(async move {
+                start.wait().await;
+                svc.store_consent(&who, meeting_id, rec, &input).await
+            });
+        }
+        // The second one finds a withdrawal: it answers that row or is above the limit.
+        let mut answered = 0;
+        while let Some(result) = at_once.join_next().await {
+            match result.unwrap() {
+                Ok(newest) => {
+                    assert_eq!(newest.decision, ConsentDecision::Withdraw);
+                    answered += 1;
+                }
+                Err(err) => {
+                    let api = ApiError::from(err);
+                    assert_eq!(api.code(), ErrorCode::Conflict, "{:?}", api.cause());
+                }
+            }
+        }
+        assert!(answered > 0);
+        let rows = stored_answers(&db.pool, rec)
+            .await
+            .into_iter()
+            .filter(|row| row.1 == connection)
+            .count();
+        assert_eq!(rows, 21);
+        assert_eq!(counters(&db.pool, rec).await, Some((round, round)));
+    }
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_withdrawal_may_use_a_revision_that_a_stay_may_not() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
+
+    answer(&db.pool, &fix, &ana, rec, stay("PA_a", 1_000_000))
+        .await
+        .unwrap();
+    assert_err_code(
+        answer(&db.pool, &fix, &ana, rec, stay("PA_a", 1_000_001)).await,
+        ErrorCode::InvalidRequest,
+        400,
+    );
+    for revision in [1_000_001, i32::MAX] {
+        let stored = answer(&db.pool, &fix, &ana, rec, withdraw("PA_a", revision))
+            .await
+            .unwrap();
+        assert_eq!(
+            (stored.decision, stored.revision),
+            (ConsentDecision::Withdraw, revision)
+        );
+    }
+    assert_eq!(stored_answers(&db.pool, rec).await.len(), 3);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_repeat_is_still_answered_after_the_capture_job_ended() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
+    let stayed = answer(&db.pool, &fix, &ana, rec, stay("PA_a", 1))
+        .await
+        .unwrap();
+    let left = answer(&db.pool, &fix, &ana, rec, withdraw("PA_b", 1))
+        .await
+        .unwrap();
+    run_capture_job(&db.pool, rec).await;
+    add_log_object(&db.pool, rec, 1, 0).await;
+    assert!(run_to_composing(&db.pool, rec, RecordingEndReason::HostStopped, None).await);
+
+    for (repeat, first) in [(stay("PA_a", 1), stayed), (withdraw("PA_b", 1), left)] {
+        assert_eq!(
+            answer(&db.pool, &fix, &ana, rec, repeat).await.unwrap(),
+            first
+        );
+    }
+    for new in [stay("PA_a", 2), withdraw("PA_a", 2)] {
+        assert_err_code(
+            answer(&db.pool, &fix, &ana, rec, new).await,
+            ErrorCode::RecordingNotActive,
+            409,
+        );
+    }
     db.finish().await;
 }
 

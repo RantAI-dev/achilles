@@ -22,6 +22,8 @@ use crate::types::{AdmissionState, MeetingKind, ParticipantRole};
 
 const MAX_CONNECTION_ID_CHARS: usize = 128;
 const MAX_REVISIONS_PER_CONNECTION: i64 = 20;
+/// The column holds more, so a withdrawal always finds a revision above the newest Stay.
+const MAX_STAY_REVISION: i32 = 1_000_000;
 const MAX_CONNECTIONS_PER_PERSON: i64 = 50;
 /// The host's own answer at the start is the first one of that connection.
 const HOST_START_REVISION: i32 = 1;
@@ -143,6 +145,13 @@ fn check_input(input: &ConsentInput) -> Result<(), MeetingError> {
             message: "Must be 1 or more.".to_owned(),
         });
     }
+    if input.decision == ConsentDecision::Stay && input.revision > MAX_STAY_REVISION {
+        errors.push(FieldError {
+            field: "/revision".to_owned(),
+            code: "out_of_range".to_owned(),
+            message: format!("Must be {MAX_STAY_REVISION} or less for a stay."),
+        });
+    }
     if errors.is_empty() {
         Ok(())
     } else {
@@ -223,7 +232,10 @@ impl RecordingService {
         if !is_accepted {
             return Err(MeetingError::RecordingNotActive);
         }
-        check_limits(&mut tx, &key).await?;
+        let newest = newest.as_ref();
+        if let Some(unchanged) = check_limits(&mut tx, &key, input.decision, newest).await? {
+            return Ok(unchanged);
+        }
 
         let stored = append_consent(
             &mut tx,
@@ -361,10 +373,16 @@ async fn newest_consent(
     row.as_ref().map(parse_consent_row).transpose()
 }
 
+/// Refuses an answer above a limit. The way out stays open: a full connection whose `newest`
+/// answer is a Stay takes one withdrawal more. A full connection that has withdrawn already
+/// needs no other row, so a withdrawal gets `newest` back. Precondition: caller holds the lock
+/// that makes the answers of this connection wait for each other, and read `newest` under it.
 async fn check_limits(
     conn: &mut PgConnection,
     key: &ConnectionKey<'_>,
-) -> Result<(), MeetingError> {
+    decision: ConsentDecision,
+    newest: Option<&RecordingConsent>,
+) -> Result<Option<RecordingConsent>, MeetingError> {
     let (revisions, other_connections): (i64, i64) = sqlx::query_as(
         "SELECT count(*) FILTER (WHERE connection_id = $3), \
                 count(DISTINCT connection_id) FILTER (WHERE connection_id <> $3) \
@@ -377,16 +395,22 @@ async fn check_limits(
     .fetch_one(&mut *conn)
     .await?;
     if revisions >= MAX_REVISIONS_PER_CONNECTION {
-        return Err(MeetingError::Conflict(
-            "This connection has answered too often for this recording.",
-        ));
+        return match (decision, newest) {
+            (ConsentDecision::Withdraw, Some(n)) if n.decision == ConsentDecision::Stay => Ok(None),
+            (ConsentDecision::Withdraw, Some(n)) if revisions == MAX_REVISIONS_PER_CONNECTION => {
+                Ok(Some(n.clone()))
+            }
+            _ => Err(MeetingError::Conflict(
+                "This connection has answered too often for this recording.",
+            )),
+        };
     }
     if other_connections >= MAX_CONNECTIONS_PER_PERSON {
         return Err(MeetingError::Conflict(
             "You have answered from too many connections for this recording.",
         ));
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Appends one answer and moves the counters of the capture job, if the recording has one.
