@@ -4,7 +4,7 @@
  */
 import type { Packet } from './packets';
 
-/** The most a box may take when nothing in it says how much it needs, and all free space. */
+/** The most a box may take when nothing in it says how much it needs. Free space may be of any size, but all zero. */
 const SMALL = 4096;
 const HOLDS_BOXES = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl', 'edts', 'dinf', 'mvex', 'moof', 'traf', 'mfra']);
 const PLAIN = new Set([
@@ -54,7 +54,7 @@ function walk(bytes: Buffer, from: number, to: number, depth: number, seen: Seen
     const type = bytes.toString('latin1', at + 4, at + 8);
     const payload = bytes.subarray(at + head, at + size);
     if (FREE.has(type)) {
-      if (size > SMALL || payload.some((b) => b !== 0)) seen.problems.push(`free space at offset ${at} is not small and zero`);
+      if (payload.some((b) => b !== 0)) seen.problems.push(`free space at offset ${at} is not all zero`);
     } else {
       const known = HOLDS_BOXES.has(type) || PLAIN.has(type) || Object.hasOwn(TABLES, type) || type === 'mdat';
       if (!known || (depth === 0 && !AT_THE_TOP.has(type)) || (depth > 0 && type === 'mdat') || depth > 8) {
