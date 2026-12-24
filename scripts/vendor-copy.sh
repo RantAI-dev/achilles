@@ -52,12 +52,9 @@ write_list() {
   cp "$work/list" "$out" && echo "vendor: wrote $out ($(wc -l <"$out") files)"
 }
 
-take_off() ( # take_off <folder> <patch>: a hook's GIT_DIR or a user's git config must not change the result
-  # shellcheck disable=SC2046 # one name per word is the point
-  unset $(git rev-parse --local-env-vars)
-  GIT_CEILING_DIRECTORIES="$work" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
-    git -C "$1" apply -R --whitespace=nowarn "$root/$2" 2>&1
-)
+take_off() { # take_off <folder> <patch>: a user's git config, such as autocrlf, must not change the bytes
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$1" apply -R --whitespace=nowarn "$root/$2" 2>&1
+}
 
 files_seen=0 patches_seen=0
 check_copy() {

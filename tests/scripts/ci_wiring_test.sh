@@ -58,5 +58,19 @@ for var in PLAN REPO HEAD_SHA HEAD_BRANCH PR_NUMBER RUN_ID; do
   expect_has "reuse verdict passes $var" "$reuse_seg" "$var:"
 done
 
+# The job deploy-wasm-repo reads its parts from the plan, so a planned part that its loop does not
+# name would be skipped while the job ends green. The verdict cannot see that.
+loop="$(grep -E '^ +for part in .*; do$' "$yml")"
+for part in deploy wasm vendor repo; do
+  expect_has "deploy-wasm-repo runs the $part part" "$loop" " $part"
+done
+# shellcheck disable=SC2016 # the text of the workflow, not an expansion
+expect_has "the plan names the vendor part for its setup steps" "$(cat "$yml")" \
+  'vendor: ${{ steps.plan.outputs.vendor }}'
+# shellcheck disable=SC2016 # as above
+expect_has "the plan step writes the vendor output" "$(cat "$yml")" 'echo "vendor=$(has vendor)"'
+rust_seg="$(sed -n '/^  deploy-wasm-repo:/,/^  ci-required:/p' "$yml" | sed -n '/- name: Setup Rust/,/run:/p')"
+expect_has "Rust is set up when only vendor is planned" "$rust_seg" "needs.plan.outputs.vendor == 'true'"
+
 echo "ci_wiring_test: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]
