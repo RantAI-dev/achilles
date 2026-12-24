@@ -1,0 +1,45 @@
+# Rooms, participants and media forwarding of crabkit. Only the five crates the engine needs.
+upstream = "https://github.com/sockudo/crabkit"
+commit = "b75b7f75fc0e9545e86650e63beb3f358ce9f959"
+version = "0.1.0"
+licence = "Apache-2.0"
+# The .proto files are left out because the generated Rust types are checked in upstream. Their
+# licence and the commit they come from stay. The root manifest and its lock file are ours, because
+# upstream's name the crates that are left out.
+left_out = [
+  ".cargo", ".dockerignore", ".github", ".gitignore", "CHANGELOG.md", "Cargo.lock", "Cargo.toml",
+  "Dockerfile", "README.md", "assets", "bench", "demo", "deploy", "e2e", "website", "xtask",
+  "crates/http", "crates/io", "crates/protojson", "crates/psrpc", "crates/redis", "crates/rt",
+  "crates/server", "crates/service", "crates/turn", "crates/webhook",
+  "crates/proto/protos/agent",
+  "crates/proto/protos/cloud_replay.proto",
+  "crates/proto/protos/infra",
+  "crates/proto/protos/livekit_agent.proto",
+  "crates/proto/protos/livekit_agent_dispatch.proto",
+  "crates/proto/protos/livekit_agent_simulation.proto",
+  "crates/proto/protos/livekit_agent_worker.proto",
+  "crates/proto/protos/livekit_agentdb.proto",
+  "crates/proto/protos/livekit_analytics.proto",
+  "crates/proto/protos/livekit_cloud_agent.proto",
+  "crates/proto/protos/livekit_connector.proto",
+  "crates/proto/protos/livekit_connector_twilio.proto",
+  "crates/proto/protos/livekit_connector_whatsapp.proto",
+  "crates/proto/protos/livekit_egress.proto",
+  "crates/proto/protos/livekit_ingress.proto",
+  "crates/proto/protos/livekit_internal.proto",
+  "crates/proto/protos/livekit_metrics.proto",
+  "crates/proto/protos/livekit_models.proto",
+  "crates/proto/protos/livekit_phone_number.proto",
+  "crates/proto/protos/livekit_room.proto",
+  "crates/proto/protos/livekit_rtc.proto",
+  "crates/proto/protos/livekit_sip.proto",
+  "crates/proto/protos/livekit_token_source.proto",
+  "crates/proto/protos/livekit_webhook.proto",
+  "crates/proto/protos/logger",
+  "crates/proto/protos/psrpc",
+  "crates/proto/protos/rpc",
+]
+added = ["Cargo.lock", "Cargo.toml"]
+tests = false
+reason = "the next change brings the patches that its tests need"
+security = "https://github.com/sockudo/crabkit/security/advisories"
