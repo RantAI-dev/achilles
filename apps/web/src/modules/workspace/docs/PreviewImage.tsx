@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { getAssetImageDownload } from '../../../api/clients/workspaceFiles';
-import { useWorkspaceQueryClient, workspaceKeys, workspaceReadRetry } from '../../../api/queries/workspaceKeys';
+import { useWorkspaceQueryClient } from '../../../api/queries/workspaceKeys';
 import { useFeatureTransport, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { useNearViewport } from '../../../lib/useNearViewport';
 import { useMediaSrc } from '../drive/FilePreview';
-import { INLINE_URL_GC_MS, INLINE_URL_STALE_MS } from '../drive/useInlineFileUrl';
+import { imageDownloadOptions } from './imageDownload';
 
 const BLOB_PREFIX = '/v1/blobs/';
 
@@ -15,16 +14,7 @@ function useImageDownload(assetId: string, blobId: string, enabled: boolean) {
   const epoch = useSessionEpoch();
   const queryClient = useWorkspaceQueryClient();
   return useQuery(
-    {
-      queryKey: workspaceKeys.fileUrl(epoch, assetId, blobId, null, 'inline', 'image'),
-      queryFn: ({ signal }) => getAssetImageDownload(transport, assetId, blobId, signal),
-      enabled,
-      retry: workspaceReadRetry(queryClient),
-      staleTime: INLINE_URL_STALE_MS,
-      gcTime: INLINE_URL_GC_MS,
-      refetchOnWindowFocus: false,
-      refetchOnReconnect: false,
-    },
+    { ...imageDownloadOptions(queryClient, transport, epoch, assetId, blobId), enabled },
     queryClient,
   );
 }
