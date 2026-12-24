@@ -8,6 +8,7 @@ use achilles_media_token::{Key, KeyError, Keys};
 use tracing::level_filters::LevelFilter;
 
 use super::ShellConfig;
+use super::webhook::WebhookConfig;
 use crate::{HostConfig, IceTcpConfig, Listen};
 
 const API_KEY: &str = "ACHILLES_LIVEKIT_API_KEY";
@@ -18,6 +19,7 @@ const NODE_IP: &str = "ACHILLES_MEDIA_NODE_IP";
 const SIGNAL_PORT: &str = "ACHILLES_MEDIA_SIGNAL_PORT";
 const TCP_PORT: &str = "ACHILLES_MEDIA_TCP_PORT";
 const UDP_PORT: &str = "ACHILLES_MEDIA_UDP_PORT";
+const WEBHOOK_URL: &str = "ACHILLES_MEDIA_WEBHOOK_URL";
 const TRUSTED_PROXIES: &str = "ACHILLES_TRUSTED_PROXIES";
 
 /// The version of LiveKit the clients are told. They choose by it what they ask for: from 1.13.7
@@ -96,6 +98,14 @@ impl Settings {
             ))?,
             None => Vec::new(),
         };
+        // The key the API server signs its calls with also signs what it is told.
+        let webhooks = match read(WEBHOOK_URL) {
+            Some(value) => Some(WebhookConfig::new(&value, key.clone()).ok_or(error(
+                WEBHOOK_URL,
+                "must be an http or https address without a user name or a password",
+            ))?),
+            None => None,
+        };
         let listen = |port: u16| Listen {
             bind: SocketAddr::new(host, port),
             advertised: SocketAddr::new(node, port),
@@ -103,6 +113,7 @@ impl Settings {
 
         let mut shell = ShellConfig::new(Keys::from(key));
         shell.trusted_proxies = trusted_proxies;
+        shell.webhooks = webhooks;
         let mut config = HostConfig {
             node_id: "ND_achilles".into(),
             server_version: PROTOCOL_OF.into(),
@@ -195,6 +206,7 @@ mod tests {
         assert_eq!(settings.signal, "0.0.0.0:7880".parse().unwrap());
         assert_eq!(settings.log_level, LevelFilter::INFO);
         assert!(settings.shell.trusted_proxies.is_empty() && !settings.shell.simulate);
+        assert!(settings.shell.webhooks.is_none());
         let listen = |port: u16| Listen {
             bind: SocketAddr::from(([0, 0, 0, 0], port)),
             advertised: SocketAddr::from(([192, 0, 2, 10], port)),
@@ -210,6 +222,7 @@ mod tests {
             (UDP_PORT, "17882"),
             (LOG_LEVEL, "warn"),
             (TRUSTED_PROXIES, "10.203.71.10, 192.0.2.0/24"),
+            (WEBHOOK_URL, "http://api:8080/internal/webhooks/livekit"),
         ])
         .unwrap();
         assert_eq!(settings.signal, "127.0.0.1:17880".parse().unwrap());
@@ -217,6 +230,7 @@ mod tests {
         let ports = |listen: &[Listen]| listen.iter().map(|l| l.bind.port()).collect::<Vec<_>>();
         assert_eq!(ports(&settings.host.ice_tcp.listen), [17881]);
         assert_eq!(ports(&settings.host.udp), [17882]);
+        assert!(settings.shell.webhooks.is_some());
         let trusted = &settings.shell.trusted_proxies;
         assert_eq!(trusted.len(), 2);
         assert!(
@@ -243,18 +257,23 @@ mod tests {
             (LOG_LEVEL, "INFO"),
             (TRUSTED_PROXIES, "10.0.0.0/33"),
             (TRUSTED_PROXIES, "10.0.0.1,,10.0.0.2"),
+            (WEBHOOK_URL, "api:8080/internal/webhooks/livekit"),
+            (WEBHOOK_URL, "/internal/webhooks/livekit"),
         ] {
             assert_eq!(refused(&[(variable, value)]).variable, variable, "{value}");
         }
     }
 
     #[test]
-    fn a_refusal_does_not_show_the_key() {
+    fn a_refusal_does_not_show_a_secret() {
         let secret = "short-secret";
         let refusal = refused(&[(API_SECRET, secret)]);
         assert!(!format!("{refusal} {refusal:?}").contains(secret));
         let id = "design key";
         let refusal = refused(&[(API_KEY, id)]);
         assert!(!format!("{refusal} {refusal:?}").contains(id));
+        let refusal = refused(&[(WEBHOOK_URL, "http://maya:geheim@api.example.com/")]);
+        assert_eq!(refusal.variable, WEBHOOK_URL);
+        assert!(!format!("{refusal} {refusal:?}").contains("geheim"));
     }
 }

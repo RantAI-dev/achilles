@@ -57,8 +57,9 @@ fn run(settings: Settings) -> Result<(), Box<dyn Error>> {
         }
         tracing::info!("the media server is going away");
         // The clients first, while the engine can still say what it has to say to them.
-        serving.stop().await;
+        let outgoing = serving.stop().await;
         handle.shutdown().await;
+        outgoing.finish().await;
         Ok::<_, std::io::Error>(())
     })?;
     // The engine thread has taken its last command and ends by itself.
