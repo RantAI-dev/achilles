@@ -30,6 +30,7 @@ import { Toolbar } from './Toolbar';
 import { useDeckVersion, type Deck } from './useDeck';
 import type { Send } from './usePresence';
 import { useStrip } from './useStrip';
+import { useKeepFocus } from './useKeepFocus';
 
 interface Props {
   deck: Deck;
@@ -71,6 +72,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
   const [printing, setPrinting] = useState(false);
   const narrow = useMediaQuery('(width < 64rem)');
   const root = useRef<HTMLDivElement>(null);
+  useKeepFocus(root);
   const opener = useRef<HTMLElement | null>(null);
   const seen = useRef<string | null>(null);
   // A text of a slide that is not open is closed.

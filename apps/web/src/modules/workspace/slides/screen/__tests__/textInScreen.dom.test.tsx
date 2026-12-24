@@ -193,6 +193,26 @@ describe('the text of a box', () => {
     expect(field(view) === null).toBe(false);
   });
 
+  it('keeps the keys on the screen when an undone step takes the box whose text is open', async () => {
+    const view = await mount(room(withBox));
+    await act(async () => void fireEvent.click(view.box(boxId)));
+    await act(async () => void view.key('d', { ctrlKey: true }, view.box(boxId)));
+    await view.settle();
+    const boxesShown = () => [...view.container.querySelectorAll<HTMLElement>('[role="application"] button[data-id]')];
+    const before = boxesShown().length;
+    const copy = boxesShown().at(-1)!;
+    await act(async () => void fireEvent.click(copy));
+    await act(async () => void view.key('Enter', {}, copy));
+    await view.settle();
+    await act(async () => field(view).focus());
+    await act(async () => void view.key('z', { ctrlKey: true }, field(view)));
+    await view.settle();
+    expect([boxesShown().length, view.container.contains(document.activeElement)]).toStrictEqual([before - 1, true]);
+    await act(async () => void view.key('y', { ctrlKey: true }));
+    await view.settle();
+    expect(boxesShown()).toHaveLength(before);
+  });
+
   it.each([
     ['box', (model: DeckModel) => void model.actions.remove('s1', [boxId])],
     ['slide', (model: DeckModel) => void model.actions.deleteSlides(['s1'])],
