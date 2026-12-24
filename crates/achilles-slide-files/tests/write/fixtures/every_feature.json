@@ -84,7 +84,7 @@
       "elements": {
         "t": {"kind": "text", "pos": "A", "ph": ["title", 0], "body": [{"name": "paragraph", "attrs": {}, "content": [{"text": "Plan for the fourth quarter", "marks": {}}]}]},
         "tb": {
-          "kind": "table", "pos": "B", "name": "Plan table", "headerRow": true, "frame": [838200, 2000000, 9000000, 1800000],
+          "kind": "table", "pos": "B", "name": "Plan table", "headerRow": true, "fill": {"type": "solid", "color": {"c": "bg1"}}, "frame": [838200, 2000000, 9000000, 1800000],
           "cols": {"c1": {"pos": "A", "size": 3000000}, "c2": {"pos": "B", "size": 3000000}, "c3": {"pos": "C", "size": 3000000}},
           "rows": {"r1": {"pos": "A", "size": 600000}, "r2": {"pos": "B", "size": 600000}, "r3": {"pos": "C", "size": 600000}},
           "cells": {

@@ -53,6 +53,10 @@ fn of_element<'a>(element: &'a Element, named: &mut BTreeSet<&'a str>) {
             named.extend(filled(&element.fill));
         }
         Content::Table(table) if !table.rows.is_empty() && !table.cols.is_empty() => {
+            // The writer writes the fill of a whole table also when it is inherited.
+            if let Fill::Image { image, .. } = &element.fill.value {
+                named.insert(image);
+            }
             named.extend(
                 table
                     .cells
@@ -64,7 +68,8 @@ fn of_element<'a>(element: &'a Element, named: &mut BTreeSet<&'a str>) {
     }
 }
 
-/// The picture of a fill that the page or element set itself; an inherited one stays where it is.
+/// The picture of a fill that the page, element or cell set itself; an inherited one stays where
+/// it is.
 fn filled(fill: &Sourced<Fill>) -> Option<&str> {
     match &fill.value {
         Fill::Image { image, .. } if fill.from == Source::Own => Some(image),

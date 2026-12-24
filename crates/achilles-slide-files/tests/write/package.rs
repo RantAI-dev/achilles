@@ -173,7 +173,7 @@ fn order(parent: &str) -> Option<Vec<&'static str>> {
         ],
         "a:rPr" | "a:defRPr" => vec!["a:ln", FILL, "a:latin", "a:hlinkClick"],
         "a:tbl" => vec!["a:tblPr", "a:tblGrid", "a:tr"],
-        "a:tblPr" => vec!["a:tableStyleId"],
+        "a:tblPr" => vec![FILL, "a:tableStyleId"],
         "a:tc" => vec!["a:txBody", "a:tcPr"],
         "a:tcPr" => vec!["a:lnL", "a:lnR", "a:lnT", "a:lnB", FILL],
         _ => return None,

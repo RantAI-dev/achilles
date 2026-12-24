@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use achilles_office::OfficeError;
 use achilles_office::ooxml::xml_out::XmlWriter;
-use achilles_slide_codec::deck::{CellLook, Element, Merge, Table};
+use achilles_slide_codec::deck::{CellLook, Element, Merge, Source, Table};
 
 use super::object::{anchor, own, properties};
 use super::paint::{line, transform};
@@ -46,6 +46,7 @@ impl PageRefs<'_, '_> {
                 }
             }
         }
+        let [_, _, width, height] = element.frame.value;
         writer.element("p:graphicFrame", &[], |writer| {
             writer.element("p:nvGraphicFramePr", &[], |writer| {
                 properties(self, writer, element, "Table")?;
@@ -63,8 +64,14 @@ impl PageRefs<'_, '_> {
                         let header = table.header_row.then_some(1);
                         let header = Attributes::new().maybe("firstRow", header);
                         header.element(writer, "a:tblPr", |writer| {
+                            // Without its placeholder nothing in the file can hand the fill
+                            // down, so it is written as it reads.
+                            if element.fill.from != Source::Default {
+                                self.fill(writer, &element.fill.value, [width, height])?;
+                            }
                             writer.text_element("a:tableStyleId", &[], NO_STYLE);
-                        });
+                            Ok::<_, OfficeError>(())
+                        })?;
                         writer.element("a:tblGrid", &[], |writer| {
                             for col in &table.cols {
                                 let width = Attributes::new().with("w", col.size);
