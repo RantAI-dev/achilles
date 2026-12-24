@@ -16,12 +16,13 @@ interface Screen {
 
 export function useGoToPlace({ model, page, pressSlide, select, close }: Screen) {
   const [wanted, setWanted] = useState<{ page: string; element: string | null } | null>(null);
-  // Selected once its slide is the open one: the selection belongs to the slide that is shown.
+  // Selected once its slide is the open one: the selection belongs to the slide that is shown. When
+  // another is by then, the slide went or the person chose one, and the wish is over.
   useLayoutEffect(() => {
-    if (!wanted || page?.id !== wanted.page) return;
-    select(wanted.element === null ? [] : [wanted.element]);
+    if (!wanted) return;
+    if (page?.id === wanted.page) select(wanted.element === null ? [] : [wanted.element]);
     setWanted(null);
-  }, [wanted, page?.id, select]);
+  }, [wanted]);
 
   return ({ anchor }: Pick<SlideThreadResponse, 'anchor'>) => {
     const element = anchor.elementId ?? null;

@@ -3,17 +3,18 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { flushSync } from 'react-dom';
 import { ChevronLeft, ChevronRight, MessageSquarePlus, PanelRight, Play } from 'lucide-react';
 import type * as Y from 'yjs';
-import { useStore } from 'zustand';
 import { Button } from '../../../../components/ui/button';
 import type { DocSession } from '../../../../lib/docSync/types';
 import { useMediaQuery } from '../../../../lib/useMediaQuery';
 import { CommentsSide } from '../comments/CommentsSide';
 import { Composer } from '../comments/Composer';
 import { Marks } from '../comments/Marks';
-import { anchorFor, countsOf, placeOfComposer, spotsOf, whereName } from '../comments/places';
+import { anchorFor, draftAt, placeOfComposer, type SlideAnchor } from '../comments/places';
+import { useComposing } from '../comments/useComposing';
 import { useGoToPlace } from '../comments/useGoToPlace';
 import { useOpenAtRequest } from '../comments/useOpenAtRequest';
 import { useDeckComments } from '../comments/useDeckComments';
+import { useSpots } from '../comments/useOrdered';
 import type { Placements } from '../edit/transform';
 import { useSelection } from '../edit/selection';
 import type { Point } from '../edit/geometry';
@@ -63,7 +64,7 @@ interface Open {
 const FIELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
 
 export function DeckScreen({ deck, session, people, send, title, imageUrl, editable, phone, memory, zoom, onZoom, onLostText }: Props) {
-  useDeckVersion(deck);
+  const version = useDeckVersion(deck);
   const { model, doc } = deck;
   const [line, say] = useLine();
   const [heard, announce] = useLine();
@@ -80,7 +81,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
   const narrow = useMediaQuery('(width < 64rem)');
   const comments = useDeckComments(session);
   const [panelOpen, setPanelOpen] = useState(false);
-  const composing = useStore(comments.store, (state) => state.composer);
+  const composing = useComposing(comments.store, model, page);
   const root = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const seen = useRef<string | null>(null);
@@ -248,7 +249,10 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
     let act: (() => void) | null = null;
     if (key === 'F5' && !event.altKey) act = () => present(mod && event.shiftKey ? (strip.open ?? undefined) : order[0]);
     else if (mod && key === 'p' && !event.altKey) act = print;
-    else if (comments.allowed && (event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey && event.code === 'KeyM') act = startComment;
+    else if (comments.allowed && (event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey && event.code === 'KeyM') {
+      // Not from a comment being typed, and not where AltGr types a letter by the same keys.
+      if (!event.getModifierState('AltGraph') && !(event.target as Element).closest('input, textarea')) act = startComment;
+    }
     else if (mod && (key === 'z' || key === 'y') && !event.altKey && !event.defaultPrevented && !(event.target as Element).closest(FIELD)) {
       act = () => replay(key === 'y' || event.shiftKey ? 'redo' : 'undo');
     }
@@ -260,7 +264,13 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
   const boxText = text && !('notes' in text.place) ? textProps(text) : null;
   const notesText = text && 'notes' in text.place ? textProps(text) : null;
   const at = order.indexOf(strip.open ?? '');
-  const spots = comments.allowed ? spotsOf(comments.open.threads, slides, model.page) : [];
+  const { spots, counts } = useSpots(comments.allowed ? comments.open.threads : [], slides, model.page, version);
+  /** To the place of a comment not yet sent, with its form. */
+  const resume = (anchor: SlideAnchor) => {
+    setPanelOpen(false);
+    goTo({ anchor });
+    comments.store.getState().compose({ ...anchor });
+  };
   const openThread = (threadId: string) => {
     comments.store.getState().select(threadId, 'text');
     setPanelOpen(true);
@@ -275,7 +285,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
       width={phone ? 96 : narrow ? 72 : 160}
       imageUrl={imageUrl}
       marks={marks}
-      comments={countsOf(spots)}
+      comments={counts}
       onComments={openThread}
       commands={commands}
       onPress={pressSlide}
@@ -322,14 +332,16 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
             floating={(scale) => (
               <>
                 <Marks page={page} scale={scale} spots={spots} onOpen={openThread} />
-                {comments.allowed && composing && (
+                {comments.allowed && composing.form && (
                   <Composer
+                    key={draftAt(composing.form)}
                     assetId={session.assetId}
                     store={comments.store}
-                    anchor={composing}
-                    where={order.includes(composing.pageId) ? whereName(model.page(composing.pageId)!, composing.elementId) : 'Removed slide'}
+                    anchor={composing.form}
+                    where={composing.where}
+                    lost={composing.lost}
                     phone={phone}
-                    style={placeOfComposer(page, composing, scale)}
+                    style={placeOfComposer(page, composing.form, scale)}
                     back={toStage}
                   />
                 )}
@@ -396,10 +408,13 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
           comments={comments}
           model={model}
           onChoose={goTo}
+          version={version}
+          onScreen={composing.form && draftAt(composing.form)}
+          onResume={resume}
           wide={!narrow && !phone}
           open={panelOpen}
           onOpenChange={setPanelOpen}
-          back={stage}
+          back={() => root.current?.querySelector<HTMLElement>('[role="dialog"] textarea[aria-label="Comment"]') ?? stage()}
         />
       )}
       <p role="status" className={line ? 'absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-md bg-tip px-3 py-2 text-sm text-tip-foreground shadow-lg' : 'sr-only'}>

@@ -1,5 +1,5 @@
 // The deck on the Drive with comments: threads put there by the demo server, and what the screen shows.
-import { act, fireEvent, screen as page, within } from '@testing-library/react';
+import { act, createEvent, fireEvent, screen as page, within } from '@testing-library/react';
 import * as Y from 'yjs';
 import { demoRuntime } from '../../../../../api/demoRuntime';
 import { ALEX_ID, JORDAN_ID, resetDemo } from '../../../drive/__tests__/demoDriveHarness';
@@ -108,8 +108,11 @@ export function press(x: number, y: number, from: Element = stage()) {
 export const ON_BOX = [200, 150] as const;
 export const BESIDE_BOX = [900, 600] as const;
 
-export function shortcut(target: Element = root()!.querySelector('[role="listbox"]')!) {
-  act(() => void fireEvent.keyDown(target, { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true }));
+export function shortcut(target: Element = root()!.querySelector('[role="listbox"]')!, { altGraph = false } = {}) {
+  const event = createEvent.keyDown(target, { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true });
+  // happy-dom answers `AltGraph` with the Alt key, which no browser does.
+  Object.defineProperty(event, 'getModifierState', { value: (name: string) => name === 'AltGraph' && altGraph });
+  act(() => void fireEvent(target, event));
 }
 
 export async function send(doc: Screen, words: string) {

@@ -1,6 +1,7 @@
 // Where a comment of a deck is: on a slide, or on one object of it, and what it is called there.
 import type { Page, Paragraph, SlideElement } from '../deck';
 import { bounds } from '../edit/geometry';
+import { NEW_DRAFT } from '../../docs/comments/commentsStore';
 import { isControl, MAX_QUOTE_CODE_POINTS } from '../../docs/comments/quote';
 import { kindName } from '../stage/labels';
 import { px } from '../stage/units';
@@ -49,6 +50,15 @@ export function whereName(page: Page, elementId: string | null): string {
   const element = ownOf(page).find((each) => each.id === elementId);
   return `${element ? kindName(element) : 'Object'} on slide ${page.number}`;
 }
+
+/** The draft of a new comment at this place. */
+export const draftAt = ({ pageId, elementId }: Pick<SlideAnchor, 'pageId' | 'elementId'>) => `${NEW_DRAFT}:${pageId}/${elementId ?? ''}`;
+
+/** Whether the slide, or the object on it, is gone; `page` is `null` for a slide that is. */
+export const lostAt = (page: Page | null, elementId: string | null) =>
+  !page || (elementId !== null && !ownOf(page).some((element) => element.id === elementId));
+
+export const nameAt = (page: Page | null, elementId: string | null) => (page ? whereName(page, elementId) : 'Removed slide');
 
 interface Anchored {
   anchor: { pageId: string; elementId?: string | null };

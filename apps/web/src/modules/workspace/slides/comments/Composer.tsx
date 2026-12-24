@@ -7,8 +7,8 @@ import { useSlideCommentWrites } from '../../../../api/queries/useDocCommentWrit
 import { SheetDialog, SheetDialogContent } from '../../../../components/ui/sheet-dialog';
 import { mentionIds, namedIn, sendDraft } from '../../docs/comments/actions';
 import { CommentForm } from '../../docs/comments/CommentForm';
-import { NEW_DRAFT, type Named } from '../../docs/comments/commentsStore';
-import type { SlideAnchor } from './places';
+import type { Named } from '../../docs/comments/commentsStore';
+import { draftAt, type SlideAnchor } from './places';
 import type { SlideCommentsStore } from './slideThreads';
 
 interface Props {
@@ -17,6 +17,8 @@ interface Props {
   anchor: SlideAnchor;
   /** "Slide 3", "Text box on slide 3". */
   where: string;
+  /** The slide or the object is gone: the words can only be copied or given up. */
+  lost: boolean;
   phone: boolean;
   /** Where the card stands in the page's own pixels. */
   style: CSSProperties;
@@ -24,13 +26,21 @@ interface Props {
   back: () => void;
 }
 
-export function Composer({ assetId, store, anchor, where, phone, style, back }: Props) {
+/** Forms that have had the focus: one that is only seen again leaves the focus where it is. */
+const focused = new WeakSet<SlideAnchor>();
+
+export function Composer({ assetId, store, anchor, where, lost, phone, style, back }: Props) {
+  const draft = draftAt(anchor);
   const cache = slideThreadHooks.useCommentCache(assetId);
   const writes = useSlideCommentWrites(assetId);
   const card = useRef<HTMLDivElement>(null);
-  const empty = useStore(store, (state) => !state.drafts[NEW_DRAFT]?.text);
+  const empty = useStore(store, (state) => !state.drafts[draft]?.text);
   // Asked for again, the form takes the focus again.
-  useLayoutEffect(() => card.current?.querySelector('textarea')?.focus(), [anchor]);
+  useLayoutEffect(() => {
+    if (focused.has(anchor)) return;
+    focused.add(anchor);
+    card.current?.querySelector('textarea')?.focus();
+  }, [anchor]);
 
   const close = () => {
     store.getState().compose(null);
@@ -46,12 +56,14 @@ export function Composer({ assetId, store, anchor, where, phone, style, back }: 
     void sendDraft({
       store,
       cache,
-      draft: NEW_DRAFT,
+      draft,
       request,
       run: (key) => writes.createThread(request, key),
       done: (thread) => {
         cache.upsert(thread);
         const state = store.getState();
+        // The person may have gone on to another place while it was on its way.
+        if (!state.composer || draftAt(state.composer) !== draft) return;
         state.compose(null);
         state.setTab('open');
         state.select(thread.id, 'rail');
@@ -66,16 +78,19 @@ export function Composer({ assetId, store, anchor, where, phone, style, back }: 
         {where}
       </p>
       {anchor.quotedText && <p className="line-clamp-3 border-l-2 border-primary/50 pl-2 text-xs text-muted-foreground">{anchor.quotedText}</p>}
+      {lost && <p className="text-xs text-muted-foreground">It can no longer be sent. Copy your words or cancel.</p>}
       <CommentForm
         assetId={assetId}
         family="slides"
         store={store}
-        draft={NEW_DRAFT}
+        draft={draft}
+        keep={{ anchor }}
+        disabled={lost}
         label="Comment"
         submitLabel="Comment"
         onSubmit={send}
         onCancel={() => {
-          store.getState().discard(NEW_DRAFT);
+          store.getState().discard(draft);
           close();
         }}
       />

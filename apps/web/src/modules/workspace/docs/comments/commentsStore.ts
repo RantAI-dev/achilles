@@ -23,6 +23,8 @@ export interface Draft<Thread = CommentThreadResponse> {
   error: string | null;
   /** For a reply: the thread as it was, to show it should it be deleted meanwhile. */
   thread?: Thread;
+  /** For a new comment at a place: what it was written for. */
+  anchor?: unknown;
 }
 
 export const NO_DRAFT: Draft<never> = { text: '', mentions: [], sent: null, sending: false, error: null };

@@ -8,19 +8,26 @@ import { StatusTabs } from '../../docs/comments/StatusTabs';
 import { Card } from '../../docs/comments/ThreadCard';
 import { deletedWithReply } from '../../docs/comments/useCommentThreads';
 import type { DeckReading } from '../model/deckModel';
-import { inDeckOrder } from './places';
+import type { SlideAnchor } from './places';
 import { SLIDE_CARDS } from './slideThreads';
+import { Unsent } from './Unsent';
 import type { DeckComments } from './useDeckComments';
+import { useOrdered } from './useOrdered';
 
 export interface PanelProps {
   assetId: string;
   comments: DeckComments;
   model: DeckReading;
+  /** Counts the changes of the deck. */
+  version: number;
+  /** The draft whose form is on screen. */
+  onScreen: string | null;
+  onResume: (anchor: SlideAnchor) => void;
   /** A card was chosen: the screen goes to its place. */
   onChoose: (thread: SlideThreadResponse) => void;
 }
 
-export function CommentsPanel({ assetId, comments, model, onChoose }: PanelProps) {
+export function CommentsPanel({ assetId, comments, model, version, onScreen, onResume, onChoose }: PanelProps) {
   const { store, open } = comments;
   const state = useStore(store);
   const { tab, selected, notice, gone, setTab, select } = state;
@@ -37,6 +44,7 @@ export function CommentsPanel({ assetId, comments, model, onChoose }: PanelProps
   );
   const rows = [...new Map([...own, ...more].map((thread) => [thread.id, thread])).values()];
   const listId = useId();
+  const ordered = useOrdered(rows, model.slides(), model.page, version);
 
   return (
     <section aria-label="Comments" className="flex flex-col gap-3 p-3">
@@ -49,6 +57,7 @@ export function CommentsPanel({ assetId, comments, model, onChoose }: PanelProps
           {notice}
         </p>
       )}
+      <Unsent store={store} model={model} onScreen={onScreen} onResume={onResume} />
       {query.isError && (
         <p className="text-xs text-destructive">
           Comments could not be loaded.{' '}
@@ -62,7 +71,7 @@ export function CommentsPanel({ assetId, comments, model, onChoose }: PanelProps
         <p className="text-xs text-muted-foreground">{tab === 'open' ? 'No comments yet.' : 'No resolved comments.'}</p>
       )}
       <ul id={listId} className="flex flex-col gap-3">
-        {inDeckOrder(rows, model.slides(), model.page).map(({ thread, where, gone: lost }) => (
+        {ordered.map(({ thread, where, gone: lost }) => (
           <li key={thread.id}>
             <Card
               of={SLIDE_CARDS}

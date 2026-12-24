@@ -112,11 +112,13 @@ describe('typed words', () => {
     shortcut();
     type(field(), 'Half a comment');
     await click(root()!.querySelectorAll('[role="option"]')[1]);
-    expect(composer()!.querySelector('[data-where]')!.textContent).toBe('Slide 1');
+    // Away on another slide, and back with its own.
+    expect(composer() === null).toBe(true);
     await act(async () => void doc.h.room.restore(doc.h.room.snapshot()));
     await act(() => doc.h.advance(5_000));
     await settle(doc);
-    expect(field().value).toBe('Half a comment');
+    await click(root()!.querySelectorAll('[role="option"]')[0]);
+    expect([composer()!.querySelector('[data-where]')!.textContent, field().value]).toStrictEqual(['Slide 1', 'Half a comment']);
     await press('Side panel');
     expect(reply().value).toBe('Half a reply');
     expect((await stored())[0].replyCount).toBe(0);
