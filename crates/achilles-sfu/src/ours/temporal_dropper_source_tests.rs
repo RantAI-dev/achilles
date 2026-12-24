@@ -233,6 +233,52 @@ fn a_switch_without_a_key_frame_changes_nothing() {
 }
 
 #[test]
+fn a_new_source_may_use_the_numbers_of_the_one_before() {
+    let mut d = on_first_source(2);
+    let a = with_key_idx(pic(5001, 201, 0, 51), 3);
+    assert_eq!(forward(&mut d, a, A), out(5001, 1_603_000, 201, 51, 3));
+
+    let first = with_key_idx(key(5000, 3000, 9), 17);
+    assert!(switch(&mut d, first, B, 3000));
+    assert_eq!(forward(&mut d, first, B), out(5002, 1_606_000, 202, 52, 4));
+    let b = with_key_idx(pic(5001, 3001, 0, 10), 17);
+    assert_eq!(forward(&mut d, b, B), out(5003, 1_609_000, 203, 53, 4));
+    // and a copy is one of the new source
+    assert_eq!(forward(&mut d, b.late(), B), None);
+
+    // before the start too, with and without the call
+    for call in [true, false] {
+        let mut d = TemporalDropper::new();
+        assert_eq!(forward(&mut d, pic(40, 201, 0, 51), A), None);
+        assert!(!call || switch(&mut d, second_key(), B, 3000));
+        assert_eq!(
+            forward(&mut d, second_key(), B),
+            out(40, B.ts_base + 9_000_000, 3000, 9, 17)
+        );
+    }
+}
+
+#[test]
+fn a_refused_switch_leaves_the_window_of_received_numbers() {
+    let mut d = on_first_source(2);
+    // 5001 is missing
+    let a = with_key_idx(pic(5002, 202, 0, 52), 3);
+    assert_eq!(forward(&mut d, a, A), out(5002, 1_606_000, 202, 52, 3));
+    let late = with_key_idx(pic(5001, 201, 0, 51), 3).late();
+    assert_eq!(forward(&mut d, late, A), out(5001, 1_603_000, 201, 51, 3));
+
+    let before = format!("{d:?}");
+    assert!(!switch(&mut d, pic(9000, 3001, 0, 10), B, 3000));
+    assert_eq!(forward(&mut d, late, A), None);
+    assert_eq!(format!("{d:?}"), before);
+
+    // 5003 was asked about, not received
+    assert!(!switch(&mut d, pic(5003, 3001, 0, 10), A, 3000));
+    let a = with_key_idx(pic(5003, 203, 0, 53), 3);
+    assert_eq!(forward(&mut d, a, A), out(5003, 1_609_000, 203, 53, 3));
+}
+
+#[test]
 fn a_switch_before_the_start_leaves_the_start_to_the_first_key_frame() {
     let mut d = TemporalDropper::new();
     assert_eq!(padding(&mut d, pic(7000, 200, 0, 50)), dropped());
