@@ -32,6 +32,19 @@ describe('a part of the outline', () => {
     expect([key('a', 'stroke'), key('b', 'stroke')]).toStrictEqual([RED, undefined]);
   });
 
+  test('keeps an outline taken from the layout as the layout has it, theme colour and all', () => {
+    const start = seededDoc();
+    const pages = start.getMap<Shared>('pages');
+    const elements = (page: string) => [...(pages.get(page)!.get('elements') as Y.Map<Shared>)];
+    const [id, box] = elements('s1').find(([, map]) => map.get('ph'))!;
+    const color = { c: 'accent1', tint: 50_000, alpha: 40_000 };
+    const [, above] = elements(pages.get('s1')!.get('parent') as string).find(([, map]) => String(map.get('ph')) === String(box.get('ph')))!;
+    above.set('stroke', { type: 'solid', color, width: 25_400, dash: 'dot' });
+    const made = modelOf(start);
+    made.actions.setLine('s1', [id], { width: 38_100 });
+    expect(made.elementsOf('s1').get(id)!.get('stroke')).toStrictEqual({ type: 'solid', color, width: 38_100, dash: 'dot' });
+  });
+
   test('takes a colour or a dash, a solid dash being none, and the outline away', () => {
     const { actions, key, sent } = opened({ a: { kind: 'shape', geom: 'rect', stroke: RED } });
     actions.setLine('s1', ['a'], { color: { c: '#112233' }, dash: 'solid' });
