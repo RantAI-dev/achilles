@@ -22,6 +22,7 @@ import {
   enter,
   forEveryDoor,
   refused,
+  ROLE,
   signedIn,
   type SyncDoc,
   type SyncDoor,
@@ -30,6 +31,9 @@ import {
 } from "./doc-sync-doors.ts";
 
 setDefaultTimeout(30_000);
+
+/** The role byte of the next ROLE frame. */
+const toldRole = async (socket: { next(tag: number): Promise<{ body: Uint8Array }> }) => [...(await socket.next(ROLE)).body];
 
 const joinAs = async (door: SyncDoor, doc: SyncDoc, role: GrantRole) => {
   const who = await door.member(doc, role);
@@ -74,6 +78,7 @@ forEveryDoor(({ door: open }) => {
     const member = await joinAs(door, doc, "commenter");
     await door.setRole(member.who, doc, "viewer");
     await afterARecheck(door, doc);
+    expect(await toldRole(member.socket)).toEqual([0]);
     member.socket.awareness({ cursor: "title" });
     expect(await nextAwareness(writer.socket)).toMatchObject({ userId: member.who.userId, role: "viewer" });
     const thread = await door.thread(doc);
@@ -81,49 +86,49 @@ forEveryDoor(({ door: open }) => {
     expect(JSON.parse(fromUtf8(hint.body))).toEqual({ threadId: thread.id, change: "created" });
     await write(writer, "Still readable");
     await member.socket.next(TAG.UPDATE);
-    expect(tags(member.socket)).toEqual([TAG.SYNC, TAG.UPDATE]);
+    expect(tags(member.socket)).toEqual([TAG.SYNC, ROLE, TAG.UPDATE]);
   });
 
-  // A raise removes no permission, so no recheck runs for it: the open socket keeps the old role
-  // until the periodic revalidation, and the person is an editor from the next join.
-  test("a viewer raised to editor stays connected, and may write after joining again", async () => {
+  // A raise removes no permission, so no `permission.revoked` row asks for a recheck: the grant
+  // request asks for one itself, and the open socket takes the new role.
+  test("a viewer raised to editor stays connected, is told, and may write on the same socket", async () => {
     const door = open();
     const doc = await door.doc();
     const writer = await enter(door, doc.owner, doc);
     const member = await joinAs(door, doc, "viewer");
     await door.setRole(member.who, doc, "editor");
-    await afterARecheck(door, doc);
+    expect(await toldRole(member.socket)).toEqual([2]);
     await write(writer, "Draft is ready");
     await member.socket.next(TAG.UPDATE);
-    expect(tags(member.socket)).toEqual([TAG.SYNC, TAG.UPDATE]);
-    const again = await enter(door, member.who, doc);
-    expect(again.sync.role).toBe("editor");
-    await write(again, "Now I can edit");
+    await write(member, "Now I can edit");
+    expect(tags(member.socket)).toEqual([TAG.SYNC, ROLE, TAG.UPDATE, TAG.ACK]);
     expect(xmlOf(docOfState((await door.state(doc)).update))).toContain("Now I can edit");
+    expect((await enter(door, member.who, doc)).sync.role).toBe("editor");
   });
 
-  test("a viewer raised to editor is still a viewer on the socket that was open", async () => {
+  test("a viewer raised to commenter is told, and still may not write", async () => {
     const door = open();
     const doc = await door.doc();
     const member = await joinAs(door, doc, "viewer");
-    await door.setRole(member.who, doc, "editor");
+    await door.setRole(member.who, doc, "commenter");
+    expect(await toldRole(member.socket)).toEqual([1]);
     member.socket.update(member.generation, editOf(member.doc, () => appendParagraph(member.doc, "Too early")));
     await refused(member.socket, 4403, "permission_denied");
     expect(xmlOf(docOfState((await door.state(doc)).update))).toBe("");
   });
 
-  // The raise did not reach the open socket, so lowering the person again takes nothing from it.
-  test("a viewer raised to editor and lowered again stays connected", async () => {
+  // The raise reached the open socket, so lowering the person again takes an editor's place from it.
+  // Without the wait the server may see only the last role.
+  test("a viewer raised to editor and lowered again is closed", async () => {
     const door = open();
     const doc = await door.doc();
     const writer = await enter(door, doc.owner, doc);
     const member = await joinAs(door, doc, "viewer");
     await door.setRole(member.who, doc, "editor");
+    expect(await toldRole(member.socket)).toEqual([2]);
     await door.setRole(member.who, doc, "viewer");
-    await afterARecheck(door, doc);
-    await write(writer, "Still readable");
-    await member.socket.next(TAG.UPDATE);
-    expect(tags(member.socket)).toEqual([TAG.SYNC, TAG.UPDATE]);
+    await refused(member.socket, 4403, "permission_denied");
+    expect((await write(writer, "The others carry on")).seq).toBeGreaterThan(0);
   });
 
   // Item 27.
