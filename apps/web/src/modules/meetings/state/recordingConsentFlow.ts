@@ -283,7 +283,7 @@ export function resolveDetailFetchedStamp<T extends { id: string }>(
   epoch: number,
   meeting: T | undefined,
   propTracker: PropDetailTracker<T>
-): { atMs: number | null; seq: number | null; fromFetchStart?: boolean | null } | null {
+): { atMs: number | null; seq: number | null; fromFetchStart?: boolean | null; namesActive?: boolean } | null {
   if (!meeting) return null;
   const stamped = getDetailFetchedStamp(epoch, meeting.id);
   if (stamped) return stamped;
