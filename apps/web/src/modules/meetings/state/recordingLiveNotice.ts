@@ -20,9 +20,9 @@ export function followLiveNotice(params: {
   if (next === before) return;
   if (!session || next?.reason !== 'live_start') {
     setPrompt(next);
-    if (session && next === null && before?.reason === 'live_start' && !consent.roomCheck.isHolding) {
-      void bringDevicesBack(session, consent, isSessionActive);
-    }
+    if (!session || next !== null) return;
+    keepWanted(consent, session);
+    if (!consent.roomCheck.isHolding) void bringDevicesBack(session, consent, isSessionActive);
     return;
   }
   if (next.leftOutUntilStay) {

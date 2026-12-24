@@ -9,14 +9,16 @@ import {
   bindLivekitConsentIfReady,
   createLivekitRunTracker,
   getRoomRecording,
+  isServerNoneTooOld,
   isUnconsentedRecording,
   type LivekitConsentToken,
   type LivekitRunTracker,
+  type ServerAnswer,
 } from './recordingConsentRunTracker';
 import {
   getDetailFetchedStamp, getEffectiveActiveRecording, getTerminalRecordingSeq, hasRecordingConsent, hasRecordingEnded,
   isHostRecordingStartPending, markRecordingConsented, nextRecordingClockSeq,
-  type DetailFetchStamp,
+  type DetailFetchStamp, type EffectiveActiveRecording,
 } from './recordingState';
 import { disableLocalSessionTracks } from './consentSessionTracks';
 import { fitNoticeToRecorder, leavesOutInRoom, leavesOutUntilStay } from './recordingNoticeDevices';
@@ -240,6 +242,27 @@ export function evaluateReconnectConsent(params: {
   return { prompt: null, restore: null, nextPreReconnect: prevMedia, shouldDisableLocal: null };
 }
 
+/** A notice that keeps the devices off since the page connected, or came back after a cut. */
+const waitsSinceConnection = (prompt: RecordingConsentPrompt): boolean =>
+  prompt.reason === 'reconnect' || prompt.reason === 'connect_race';
+
+/**
+ * Nothing is being recorded any more, as far as such a notice may go by it: the server has said so, or the room has
+ * stopped while no recording had a name. A word that another recording ended is not enough, and the page can draw the
+ * meeting from before the answer that opened the notice.
+ */
+function isSaidToBeOver(
+  prompt: RecordingConsentPrompt,
+  effective: EffectiveActiveRecording,
+  livekitRecording: boolean,
+  detailFetched: ServerAnswer | null | undefined,
+  tracker: LivekitRunTracker
+): boolean {
+  if (effective.isActive) return false;
+  if (prompt.recordingId === null && !livekitRecording && tracker.fellSeq !== null) return true;
+  return Boolean(detailFetched?.fromFetchStart) && !detailFetched?.namesActive && !isServerNoneTooOld(effective, detailFetched, tracker);
+}
+
 export function evaluateConnectedRecording(params: {
   meeting: WithActiveRecording<{ id: string; kind?: string; updatedAt?: string }>;
   epoch: number;
@@ -247,7 +270,7 @@ export function evaluateConnectedRecording(params: {
   livekitToken: LivekitConsentToken | null;
   tracker: LivekitRunTracker;
   openPrompt: RecordingConsentPrompt | null;
-  detailFetched?: { atMs?: number | null; seq?: number | null } | null;
+  detailFetched?: ServerAnswer | null;
   roomCheck?: RoomCheck;
 }): { nextLivekitToken: LivekitConsentToken | null; nextPrompt: RecordingConsentPrompt | null } {
   const { meeting, epoch, livekitRecording, livekitToken, tracker, openPrompt, detailFetched, roomCheck } = params;
@@ -256,12 +279,14 @@ export function evaluateConnectedRecording(params: {
   const leavesOut = leavesOutInRoom(effective, { epoch, meetingId: meeting.id, tracker }) && !(roomCheck && waitsForAnswer(roomCheck));
   const nextLivekitToken = bindLivekitConsentIfReady({ effective, livekitToken, meetingId: meeting.id, epoch, livekitRecording, tracker });
 
-  // A live_start prompt asks about one recording. Once the server reports that recording ended, the prompt closes
+  // A prompt inside the room asks about one recording. Once the server reports that recording ended, the prompt closes
   // even while LiveKit still reports isRecording. LiveKit-only activity right after that is the same recording, so it
   // opens nothing; a different recording opens its own prompt below. The rise stamp makes a terminal state received
   // after LiveKit rose end the LiveKit fallback too, so a prompt with no id closes and nothing reopens it.
   // Known limit, as for REC (recordingState.ts:408-411): a late terminal frame of the previous recording after a new LiveKit rise, before that recording's starting frame, delays the new prompt to the next frame or poll; a hidden tab does not poll.
-  const promptRecordingId = openPrompt?.reason === 'live_start' ? openPrompt.recordingId : null;
+  // While the room still records, a connect_race prompt waits for the server's next word, and Stay moves it to the next recording.
+  const isAboutOne = openPrompt?.reason === 'live_start' || openPrompt?.reason === 'reconnect' || (openPrompt?.reason === 'connect_race' && !livekitRecording);
+  const promptRecordingId = isAboutOne ? openPrompt.recordingId : null;
   const promptRecordingEnded = promptRecordingId !== null && hasRecordingEnded(epoch, meeting.id, promptRecordingId);
   if (promptRecordingEnded && (effective.recordingId === null || effective.recordingId === promptRecordingId)) {
     return { nextLivekitToken, nextPrompt: null };
@@ -270,7 +295,10 @@ export function evaluateConnectedRecording(params: {
 
   // A live_start prompt consents to a running recording; once it ends there is nothing left to consent to.
   if (!effective.isActive) {
-    return { nextLivekitToken, nextPrompt: livePrompt?.reason === 'live_start' ? null : livePrompt };
+    const isOver =
+      livePrompt?.reason === 'live_start' ||
+      (livePrompt !== null && waitsSinceConnection(livePrompt) && isSaidToBeOver(livePrompt, effective, livekitRecording, detailFetched, tracker));
+    return { nextLivekitToken, nextPrompt: isOver ? null : livePrompt };
   }
   if (livePrompt !== null) {
     // A live_start prompt follows the recording that is live now, so Stay consents to that recording.

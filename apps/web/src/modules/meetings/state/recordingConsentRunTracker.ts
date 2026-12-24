@@ -83,7 +83,7 @@ export function getRoomRecording(
 }
 
 /** When the page's meeting was fetched, and whether that fetch named an active recording. */
-interface ServerAnswer {
+export interface ServerAnswer {
   atMs?: number | null;
   seq?: number | null;
   fromFetchStart?: boolean | null;
