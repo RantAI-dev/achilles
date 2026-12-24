@@ -28,9 +28,8 @@ use common::bwe::{
     trend_state,
 };
 use common::cluster::{cluster, cluster_value, signal};
-use common::replay::{run_part, unknown};
 use common::values::{flag, int, keys, time, uint};
-use common::{float, go_float};
+use common::{float, go_float, run_part, unknown};
 use serde_json::{Value, json};
 
 fn signal_name(signal: ProbeSignal) -> &'static str {
@@ -112,6 +111,21 @@ fn calls(change: Option<CongestionStateChange>) -> Vec<Value> {
 fn trenddetector() {
     run_part(
         "trenddetector",
+        &[
+            ("collapse_limit", 2),
+            ("configs", 6),
+            ("falling_fast", 2),
+            ("falling_slow", 2),
+            ("random", 4),
+            ("recovery", 2),
+            ("rising", 2),
+            ("seed", 2),
+            ("steady", 2),
+            ("tau_limit", 3),
+            ("validity_limit", 2),
+            ("values", 2),
+            ("wait_limit", 3),
+        ],
         |init| {
             keys(init, &["now", "config"]);
             TrendDetector::<i64>::new(trend_config(&init["config"]), int(&init["now"]))
@@ -140,6 +154,13 @@ fn trenddetector() {
 fn nacktracker() {
     run_part(
         "nacktracker",
+        &[
+            ("counters", 2),
+            ("no_window", 5),
+            ("random", 4),
+            ("ratio_limit", 2),
+            ("window_limit", 2),
+        ],
         |init| {
             keys(init, &["now", "config"]);
             // Go's constructor reads no clock
@@ -163,6 +184,7 @@ fn nacktracker() {
 fn channelobserver() {
     run_part(
         "channelobserver",
+        &[("both", 2), ("estimate", 2), ("loss", 2), ("random", 4)],
         |init| {
             keys(init, &["now", "config"]);
             let config = &init["config"];
@@ -199,6 +221,14 @@ fn channelobserver() {
 fn probecontroller() {
     run_part(
         "probecontroller",
+        &[
+            ("cycle", 2),
+            ("goal", 1),
+            ("other_cluster", 2),
+            ("random", 4),
+            ("rtt", 1),
+            ("settle_limit", 1),
+        ],
         |init| {
             keys(init, &["now"]);
             ProbeController::new(ProbeControllerConfig::default(), int(&init["now"]))
@@ -244,6 +274,32 @@ fn probecontroller() {
 fn remotebwe() {
     run_part(
         "remotebwe",
+        &[
+            ("expected_usage", 7),
+            ("falling_fast", 3),
+            ("falling_slow", 3),
+            ("gaps", 3),
+            ("nack_burst_continues", 4),
+            ("nack_burst_ends", 4),
+            ("nack_ratio", 2),
+            ("probe_congested", 2),
+            ("probe_edges", 2),
+            ("probe_freeze", 2),
+            ("probe_goal", 2),
+            ("probe_loss", 1),
+            ("probe_random", 4),
+            ("probe_reset", 1),
+            ("probe_short", 2),
+            ("random", 6),
+            ("recorded", 4),
+            ("recovery", 2),
+            ("reset", 2),
+            ("rising", 2),
+            ("steady", 2),
+            ("time_limits", 3),
+            ("transitions", 3),
+            ("values", 2),
+        ],
         |init| {
             let with_probe = init.get("probe").is_some_and(flag);
             if with_probe {
