@@ -13,8 +13,6 @@
 
 mod common;
 
-use std::path::PathBuf;
-
 use achilles_sfu::ccutils::probe_regulator::{
     ProbeRegulator, ProbeRegulatorConfig, ProbeRegulatorState,
 };
@@ -24,33 +22,9 @@ use achilles_sfu::ccutils::prober::{
 use achilles_sfu::pacer::probe_observer::{ProbeObserver, ProbeObserverState};
 use common::cluster::{cluster, cluster_value, goal, id, signal};
 use common::prober::prober_state;
-use common::replay::{self, unknown};
 use common::values::{flag, int, keys, time};
-use common::{Step, float};
+use common::{float, run_part, unknown};
 use serde_json::{Value, json};
-
-fn cases_root() -> PathBuf {
-    std::env::var_os(common::CASES_ENV).map_or_else(common::fixtures_dir, PathBuf::from)
-}
-
-/// As the shared one, but a case root without this part is no failure.
-fn run_part<T>(
-    part: &str,
-    new: impl Fn(&Value) -> T,
-    call: impl Fn(&mut T, &Step<'_>) -> Vec<Value>,
-    dump: impl Fn(&T) -> Value,
-) {
-    let root = cases_root();
-    assert!(root.is_dir(), "no case folder {}", root.display());
-    if !root.join(part).exists() {
-        println!(
-            "parity {part}: skipped, no folder {}",
-            root.join(part).display()
-        );
-        return;
-    }
-    replay::run_part(part, new, call, dump);
-}
 
 fn regulator_config(value: &Value) -> ProbeRegulatorConfig {
     keys(
@@ -78,6 +52,13 @@ fn regulator_config(value: &Value) -> ProbeRegulatorConfig {
 fn proberegulator() {
     run_part(
         "proberegulator",
+        &[
+            ("configs", 5),
+            ("congesting", 1),
+            ("earliest", 3),
+            ("good", 2),
+            ("random", 3),
+        ],
         |init| {
             keys(init, &["now", "config"]);
             ProbeRegulator::new(regulator_config(&init["config"]), int(&init["now"]))
@@ -117,6 +98,13 @@ fn probeobserver() {
 
     run_part(
         "probeobserver",
+        &[
+            ("bytes_last", 2),
+            ("ended", 2),
+            ("other_cluster", 2),
+            ("random", 3),
+            ("time_last", 2),
+        ],
         |init| {
             keys(init, &["now"]);
             // Go's constructor reads no clock
@@ -208,6 +196,16 @@ fn mode(value: &Value) -> ProbeClusterMode {
 fn prober() {
     run_part(
         "prober",
+        &[
+            ("all_sent", 2),
+            ("chirp", 3),
+            ("goals", 24),
+            ("half_sent", 1),
+            ("nothing_sent", 1),
+            ("queued", 2),
+            ("random", 4),
+            ("reset", 3),
+        ],
         |init| {
             keys(init, &["now"]);
             ProberRun {

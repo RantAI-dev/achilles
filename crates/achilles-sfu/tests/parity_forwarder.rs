@@ -11,8 +11,6 @@
 
 mod common;
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
 use achilles_sfu::forwarder::{
     Forwarder, ForwarderConfig, ForwarderDebugState, Kind, Mime, RefInfo,
     VideoAllocationProvisional, VideoLayerMode,
@@ -20,12 +18,9 @@ use achilles_sfu::forwarder::{
 use achilles_sfu::packet::MonoNanos;
 use achilles_sfu::videolayerselector::BaseDebugState;
 use common::forwarder::{allocation_value, call, layer_value};
-use common::replay::{DUMP_EVERY, compare};
-use common::values::{flag, int, list};
-use common::{go_float, state_after};
+use common::values::{flag, int};
+use common::{Step, go_float, run_part};
 use serde_json::{Value, json};
-
-const PART: &str = "forwarderalloc";
 
 fn keys(value: &Value) -> Vec<&str> {
     let object = value.as_object().expect("an object");
@@ -230,116 +225,56 @@ fn build(init: &Value) -> Replay {
     }
 }
 
-/// The first difference of a case, or nothing. `at` is left at the step that was running.
-fn replay_steps(case: &Value, at: &mut usize) -> Result<(), String> {
-    let id = &case["id"];
-    assert_eq!(
-        keys(case),
-        ["final", "id", "init", "state", "steps"],
-        "{id} has other keys"
-    );
-    let steps = common::steps(case);
-    // a dump at a step the replay never reaches would go uncompared
-    let dumped: Vec<Option<u64>> = list(&case["state"])
-        .iter()
-        .map(|entry| entry[0].as_u64())
-        .collect();
-    let expected: Vec<Option<u64>> = (1..=steps.len())
-        .filter(|number| number % DUMP_EVERY == 0)
-        .map(|number| u64::try_from(number).ok())
-        .collect();
-    assert_eq!(dumped, expected, "{id}: the steps with a dump");
-
-    let mut replay = build(&case["init"]);
-    for step in &steps {
-        *at = step.number;
-        // every field, the private ones too, for a call that must change nothing
-        let before = format!("{:?}", replay.forwarder);
-        let rust = Value::from(match (step.name, step.inputs) {
-            ("advance_to", [to]) => {
-                replay.now = int(to);
-                vec![]
-            }
-            (name, inputs) => call(&mut replay.forwarder, name, inputs, replay.now),
-        });
-        compare(
-            case,
-            step,
-            "output",
-            &Value::from(step.outputs.to_vec()),
-            &rust,
-        )?;
-        if rust == json!(["invalid"]) {
-            let after = format!("{:?}", replay.forwarder);
-            if before != after {
-                return Err(format!(
-                    "{id} step {}: {} is invalid but changed the state\n  before: {before}\n  after:  {after}",
-                    step.number, step.name
-                ));
-            }
+/// One step, and what has to hold after it besides the recorded values.
+fn step(replay: &mut Replay, step: &Step<'_>) -> Vec<Value> {
+    // every field, the private ones too, for a call that must change nothing
+    let before = format!("{:?}", replay.forwarder);
+    let outputs = match (step.name, step.inputs) {
+        ("advance_to", [to]) => {
+            replay.now = int(to);
+            vec![]
         }
-        let (state, undumped) = dump(&replay.forwarder);
-        if undumped != replay.at_start {
-            return Err(format!(
-                "{id} step {}: a field no dump has moved\n  expected: {:?}\n  Rust:     {undumped:?}",
-                step.number, replay.at_start
-            ));
-        }
-        if let Some(go) = state_after(case, step.number) {
-            compare(case, step, "state", go, &state)?;
-        }
+        (name, inputs) => call(&mut replay.forwarder, name, inputs, replay.now),
+    };
+    if outputs == [json!("invalid")] {
+        let after = format!("{:?}", replay.forwarder);
+        assert_eq!(
+            before, after,
+            "{} is invalid but changed the state",
+            step.name
+        );
     }
-    let last = steps.last().expect("a case has steps");
-    compare(
-        case,
-        last,
-        "final state",
-        &case["final"],
-        &dump(&replay.forwarder).0,
-    )
-}
-
-/// A panic of the port or of the replay is the failure of one case, not the end of the run.
-fn replay_case(case: &Value) -> Result<(), String> {
-    let mut at = 0;
-    catch_unwind(AssertUnwindSafe(|| replay_steps(case, &mut at))).unwrap_or_else(|cause| {
-        let text = cause
-            .downcast_ref::<&str>()
-            .map(|text| (*text).to_owned())
-            .or_else(|| cause.downcast_ref::<String>().cloned());
-        Err(format!(
-            "{} step {at}: panic: {}",
-            case["id"],
-            text.unwrap_or_default()
-        ))
-    })
+    let (_, undumped) = dump(&replay.forwarder);
+    assert_eq!(undumped, replay.at_start, "a field no dump has moved");
+    outputs
 }
 
 #[test]
 fn the_forwarder_allocates_as_livekit_does() {
-    let (mut passed, mut total) = (0, 0);
-    let mut failures = Vec::new();
-    // fails by itself when the part has no case file
-    for file in common::case_files(PART) {
-        let path = file.path.display();
-        let profile = file.header["profile"].as_str().expect("a profile");
-        assert_eq!(file.header["part"], PART, "{path}");
-        assert_eq!(file.header["cases"], file.cases.len(), "{path}");
-        let failed: Vec<String> = file
-            .cases
-            .iter()
-            .filter_map(|case| replay_case(case).err())
-            .collect();
-        let right = file.cases.len() - failed.len();
-        println!(
-            "parity {PART}/{profile}: {right} of {} cases",
-            file.cases.len()
-        );
-        passed += right;
-        total += file.cases.len();
-        failures.extend(failed);
-    }
-    println!("parity {PART}: {passed} of {total} cases");
-    assert!(total > 0, "no cases");
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    run_part(
+        "forwarderalloc",
+        &[
+            ("available_gaps", 1),
+            ("capacity", 1),
+            ("grace", 3),
+            ("holes", 1),
+            ("invalid", 1),
+            ("max_between", 1),
+            ("mute", 2),
+            ("next_higher", 1),
+            ("no_codec", 1),
+            ("optimal", 2),
+            ("optimal_current", 1),
+            ("opus", 1),
+            ("overshoot", 1),
+            ("pause", 2),
+            ("random", 1),
+            ("setters", 1),
+            ("single_layer", 1),
+            ("transitions", 2),
+        ],
+        build,
+        step,
+        |replay| dump(&replay.forwarder).0,
+    );
 }
