@@ -6,6 +6,7 @@ mod control;
 mod decide;
 mod decide_rust;
 pub(crate) mod events;
+mod expected_ready;
 pub(crate) mod finish;
 mod hash_give_up;
 mod hash_worker;
