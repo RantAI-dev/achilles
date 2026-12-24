@@ -3,13 +3,13 @@
  * it may hold: no mark in picture or sound, none of the forbidden strings.
  *
  *   bun rig/media/objects/scan.ts --objects <dir> --forbid <file> --out <dir> [--keys <file>]
- *     [--open-uploads <dir>] [--allowed <file>] [--expect-found <from>..<to>]
+ *     [--open-uploads <dir>] [--allowed <file>] [--clock-shift-ms <n>] [--expect-found <from>..<to>]
  *
  * Ends with 0 for CLEAN, 1 for FOUND, 2 for NOT PROVEN or a wrong call.
  */
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { checkAcross, checkAllowed, type Interval, type Opened } from './across';
+import { checkAcross, checkAllowed, mayShowMark, type Interval, type Opened } from './across';
 import { RATE, type Decoder } from './decoder';
 import { findTone, hasMagenta } from './find';
 import { Findings, type ObjectResult } from './findings';
@@ -27,6 +27,8 @@ export interface ScanInput {
   keys: Map<string, RecordingKey>;
   openUploads?: string;
   allowed?: Map<string, Interval[]>;
+  /** How far a test shifted the clock of the writer. */
+  clockShiftMs?: number;
   expect: Range[];
 }
 
@@ -116,15 +118,21 @@ export async function scan(input: ScanInput, decoder: Decoder): Promise<Outcome>
   }
 
   for (const { object, rule, offset, why } of checkAcross(logs)) findings.problem(object, `rule ${rule} at offset ${offset}: ${why}`);
+  const shiftUs = (input.clockShiftMs ?? 0) * 1000;
+  const intervalsOf = (opened: Opened): Interval[] => input.allowed?.get(opened.name.recording) ?? [];
   if (input.allowed) {
     for (const opened of logs) {
-      for (const { object, rule, offset, why } of checkAllowed(opened, input.allowed.get(opened.name.recording) ?? [])) {
-        findings.hit(object, 'time', `rule ${rule} at offset ${offset}: ${why}`);
+      if (opened.row) {
+        for (const { object, rule, offset, why } of checkAllowed(opened, intervalsOf(opened), shiftUs)) {
+          findings.hit(object, 'time', `rule ${rule} at offset ${offset}: ${why}`);
+        }
+      } else if (input.keys.get(opened.name.recording)?.rows === null) {
+        findings.problem(opened.object, 'allowed times are given but no rows: rule 16 can not be judged');
       }
     }
   }
 
-  await scanTracks(logs, results, decoder, findings);
+  await scanTracks(logs, results, decoder, findings, (opened, frame) => mayShowMark(opened, frame, intervalsOf(opened), shiftUs));
   for (const { object, log } of logs) {
     const result = results.get(object)!;
     result.checked.push(`${result.pictures} of ${log.frames.filter((f) => f.kind === 'video').length} pictures`);
@@ -142,6 +150,7 @@ async function main(args: string[]): Promise<number> {
     forbid: parseForbid(await text(options.forbid)),
     keys: options.keys ? parseKeys(await text(options.keys)) : new Map(),
     allowed: options.allowed ? parseAllowed(await text(options.allowed)) : undefined,
+    clockShiftMs: options.clockShiftMs,
     expect: options.expect,
   };
   const outcome = await scan(input, ffmpeg);

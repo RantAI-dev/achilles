@@ -27,11 +27,12 @@ export interface Options {
   keys?: string;
   openUploads?: string;
   allowed?: string;
+  clockShiftMs: number;
   expect: Range[];
 }
 
 export const USAGE =
-  'bun rig/media/objects/scan.ts --objects <dir> --forbid <file> --out <dir> [--keys <file>] [--open-uploads <dir>] [--allowed <file>] [--expect-found <from>..<to>]';
+  'bun rig/media/objects/scan.ts --objects <dir> --forbid <file> --out <dir> [--keys <file>] [--open-uploads <dir>] [--allowed <file>] [--clock-shift-ms <n>] [--expect-found <from>..<to>]';
 
 function time(text: string): { clock: Range['clock']; value: number } {
   if (/^\d+(\.\d+)?s$/.test(text)) return { clock: 'file', value: Number(text.slice(0, -1)) };
@@ -52,7 +53,7 @@ export function parseRange(text: string): Range {
 export function parseArgs(args: string[]): Options {
   const found = new Map<string, string>();
   const expect: Range[] = [];
-  const names = ['--objects', '--forbid', '--out', '--keys', '--open-uploads', '--allowed'];
+  const names = ['--objects', '--forbid', '--out', '--keys', '--open-uploads', '--allowed', '--clock-shift-ms'];
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i]!;
     const value = args[i + 1];
@@ -66,7 +67,10 @@ export function parseArgs(args: string[]): Options {
     if (value === undefined) throw new UsageError(`${flag} is missing`);
     return value;
   };
+  const shift = found.get('--clock-shift-ms') ?? '0';
+  if (!/^\d+$/.test(shift)) throw new UsageError('--clock-shift-ms is a whole number of milliseconds');
   return {
+    clockShiftMs: Number(shift),
     objects: need('--objects'),
     forbid: need('--forbid'),
     out: need('--out'),
@@ -127,7 +131,7 @@ export function parseKeys(text: string): Map<string, RecordingKey> {
   );
 }
 
-/** `{ "<recording id>": [{ "identity", "connectionId", "fromUs", "toUs": null }] }` */
+/** `{ "<recording id>": [{ "identity", "connectionId", "fromUs", "toUs": null, "marked"?: true }] }` */
 export function parseAllowed(text: string): Map<string, Interval[]> {
   const all = record(json(text, 'the file of allowed times'), 'the file of allowed times is not an object');
   return new Map(
@@ -136,7 +140,8 @@ export function parseAllowed(text: string): Map<string, Interval[]> {
       const intervals = list.map((value) => {
         const i = record(value, 'an allowed time is not an object');
         const good = typeof i.identity === 'string' && typeof i.connectionId === 'string' && Number.isSafeInteger(i.fromUs);
-        if (!good || (i.toUs !== null && !Number.isSafeInteger(i.toUs))) throw new UsageError('an allowed time needs identity, connectionId, fromUs and toUs');
+        const open = i.toUs === null || Number.isSafeInteger(i.toUs);
+        if (!good || !open || (i.marked !== undefined && typeof i.marked !== 'boolean')) throw new UsageError('an allowed time needs identity, connectionId, fromUs and toUs');
         return i as unknown as Interval;
       });
       return [id.toLowerCase(), intervals];

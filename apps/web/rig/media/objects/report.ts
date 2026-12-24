@@ -34,6 +34,24 @@ function when(hit: Hit): string {
   return hit.second !== null ? ` at ${hit.second.toFixed(2)} s` : '';
 }
 
+const GROUPS: [string, ObjectResult['row']][] = [
+  ['logs with a database row', 'row'],
+  ['logs without a database row', 'no row'],
+  ['logs, rows not given', 'rows not given'],
+  ['other objects', ''],
+];
+
+function listHits(out: string[], hits: Hit[]): void {
+  for (const may of [false, true]) {
+    for (const what of ['magenta', 'tone', 'text', 'time'] as const) {
+      const of = hits.filter((h) => h.what === what && h.may === may);
+      const label = may ? `${what} where it may be` : what;
+      for (const h of of.slice(0, LISTED)) out.push(`  ${label}  ${h.object}  ${h.detail}${when(h)}`);
+      if (of.length > LISTED) out.push(`  ${label}  and ${of.length - LISTED} more`);
+    }
+  }
+}
+
 const line = (o: ObjectResult): string =>
   `${o.name}  ${o.size} B  ${o.kind}${o.row ? `, ${o.row}` : ''}  checked: ${o.checked.join(', ') || 'nothing'}`;
 
@@ -50,11 +68,14 @@ export function judge(findings: Findings, expect: Range[]): Outcome {
   if (objects.length === 0) all.push({ object: '-', why: 'nothing was scanned' });
   else if (pictures + sounds === 0) all.push({ object: '-', why: 'no picture and no sound was decoded' });
 
-  if (hits.length > 0) out.push('', `${hits.length} hits:`);
-  for (const what of ['magenta', 'tone', 'text', 'time'] as const) {
-    const of = hits.filter((h) => h.what === what);
-    for (const h of of.slice(0, LISTED)) out.push(`  ${what}  ${h.object}  ${h.detail}${when(h)}`);
-    if (of.length > LISTED) out.push(`  ${what}  and ${of.length - LISTED} more`);
+  const rowOf = new Map(objects.map((o) => [o.name, o.row]));
+  const against = hits.filter((h) => !h.may);
+  for (const [title, row] of GROUPS) {
+    const of = hits.filter((h) => (rowOf.get(h.object) ?? '') === row);
+    const count = objects.filter((o) => o.row === row).length;
+    if (count === 0) continue;
+    out.push('', `${title}: ${count}, hits against: ${of.filter((h) => !h.may).length}`);
+    listHits(out, of);
   }
   if (excused.size > 0) {
     out.push('', 'frames after a marked loss that did not decode:');
@@ -64,7 +85,7 @@ export function judge(findings: Findings, expect: Range[]): Outcome {
 
   const done = (verdict: Verdict, exit: Outcome['exit']): Outcome => ({ verdict, exit, report: `${[...out, '', verdict].join('\n')}\n` });
   if (expect.length === 0) {
-    if (hits.length > 0) return done('FOUND', 1);
+    if (against.length > 0) return done('FOUND', 1);
     return all.length > 0 ? done('NOT PROVEN', 2) : done('CLEAN', 0);
   }
 

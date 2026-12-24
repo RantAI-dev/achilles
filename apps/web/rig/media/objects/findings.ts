@@ -19,6 +19,8 @@ export interface Hit {
   us: number | null;
   second: number | null;
   detail: string;
+  /** A mark of a person who may send it at that time: it counts as found, not against the bucket. */
+  may: boolean;
 }
 
 export interface Problem {
@@ -34,8 +36,8 @@ export class Findings {
   /** Frames after a marked loss that did not decode, per object. */
   readonly excused = new Map<string, number>();
 
-  hit(object: string, what: Hit['what'], detail: string, at: { us?: number; second?: number } = {}): void {
-    this.hits.push({ object, what, detail, us: at.us ?? null, second: at.second ?? null });
+  hit(object: string, what: Hit['what'], detail: string, at: { us?: number; second?: number; may?: boolean } = {}): void {
+    this.hits.push({ object, what, detail, us: at.us ?? null, second: at.second ?? null, may: at.may ?? false });
   }
 
   problem(object: string, why: string): void {

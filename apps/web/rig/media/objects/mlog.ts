@@ -16,6 +16,11 @@ const MAX_FRAME: Record<Kind, number> = { video: 4 * 1024 * 1024, audio: 1500 };
 const EARLIEST_US = 1_767_225_600_000_000;
 const MAX_SPAN_US = 5 * 3600 * 1_000_000;
 
+export interface Who {
+  id: string;
+  conn: string;
+}
+
 export interface Frame {
   track: number;
   kind: Kind;
@@ -24,11 +29,8 @@ export interface Frame {
   us: number;
   data: Uint8Array;
   offset: number;
-}
-
-export interface Who {
-  id: string;
-  conn: string;
+  /** The person of the track and their connection at this place. */
+  who: Who;
 }
 
 /** A record that names people, for the judgement against allowed times. */
@@ -173,7 +175,7 @@ export function parseLog(plain: Uint8Array): Log {
     }
     const us = time(Number(payload.readBigUInt64LE(7)), offset);
     mention(us, offset, [track.person]);
-    log.frames.push({ track: n, kind: track.kind, keyframe, lostBefore: (flags & 2) === 2, us, data: new Uint8Array(data), offset });
+    log.frames.push({ track: n, kind: track.kind, keyframe, lostBefore: (flags & 2) === 2, us, data: new Uint8Array(data), offset, who: who(track.person) });
   };
 
   const report = (payload: Buffer, offset: number): void => {
