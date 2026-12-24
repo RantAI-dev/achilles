@@ -27,12 +27,12 @@ use crate::recordings_support::{
 use crate::support::{caller, insert_member, insert_org};
 
 #[derive(Default, Clone)]
-struct TestFanout {
+pub(crate) struct TestFanout {
     events: Arc<Mutex<Vec<(Uuid, Uuid, RealtimeEvent)>>>,
 }
 
 impl TestFanout {
-    fn take(&self) -> Vec<(Uuid, Uuid, RealtimeEvent)> {
+    pub(crate) fn take(&self) -> Vec<(Uuid, Uuid, RealtimeEvent)> {
         std::mem::take(&mut *self.events.lock().unwrap())
     }
 }

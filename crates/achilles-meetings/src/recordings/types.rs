@@ -225,6 +225,8 @@ pub(crate) fn recording_storage_key(org_id: Uuid, recording_id: Uuid) -> String 
 /// The key one compose run of a `rust` recording uploads its file to: the recording's key with
 /// the fence number of the run, ten digits, before `.mp4`. Each run has its own key, so a run that
 /// was replaced can not write over the file of the run that replaced it.
+/// The key ends in `.mp4` also for a WebM file: the database asks for that ending, and nobody
+/// sees the key as a name.
 #[must_use]
 pub fn recording_output_key(org_id: Uuid, recording_id: Uuid, fence: i64) -> String {
     format!(
@@ -274,7 +276,10 @@ pub(crate) fn parse_meeting_recording_row(row: &PgRow) -> Result<MeetingRecordin
         end_reason,
         duration_seconds: row.try_get("duration_seconds")?,
         size_bytes: row.try_get("size_bytes")?,
-        content_type: RECORDING_CONTENT_TYPE.to_owned(),
+        // Only a finished file has a blob that knows its type.
+        content_type: row
+            .try_get::<Option<String>, _>("content_type")?
+            .unwrap_or_else(|| RECORDING_CONTENT_TYPE.to_owned()),
         is_deletable: status.is_deletable(),
         is_delayed: row.try_get("is_delayed")?,
         expected_ready_at: None,

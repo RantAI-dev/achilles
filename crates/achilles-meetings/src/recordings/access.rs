@@ -23,6 +23,7 @@ const READABLE_SELECT: &str = "\
            to_char(r.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
            to_char(r.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
            r.end_reason, r.duration_seconds, r.size_bytes, r.blob_id, \
+           (SELECT b.content_type FROM blobs b WHERE b.id = r.blob_id) AS content_type, \
            r.missing_people, r.missing_pictures, \
            to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
            to_char(r.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \

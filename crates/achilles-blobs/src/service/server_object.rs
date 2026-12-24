@@ -54,10 +54,7 @@ impl BlobService {
         expected_content_type: &str,
         max_bytes: u64,
     ) -> Result<VerifiedServerObject, BlobError> {
-        let mut errors = Vec::new();
-        if let Err(err) = validate_storage_key(storage_key) {
-            errors.push(err);
-        }
+        let mut errors = server_object_request_errors(storage_key, max_bytes);
         let expected_type = match validation::validate_content_type(expected_content_type) {
             Ok(ct) => Some(ct),
             Err(err) => {
@@ -65,18 +62,54 @@ impl BlobService {
                 None
             }
         };
-        if max_bytes == 0 || max_bytes > MAX_SERVER_OBJECT_BYTES {
-            errors.push(validation::field_error(
-                "/maxBytes",
-                "out_of_range",
-                "Must be between 1 and 4294967296 bytes.",
-            ));
-        }
         if !errors.is_empty() {
             return Err(BlobError::Invalid(errors));
         }
         let expected_type = expected_type.unwrap_or_default();
 
+        let (verified, size_bytes) = self.stream_server_object(storage_key, max_bytes).await?;
+        if sniff::detect(&verified.prefix) != Some(expected_type.as_str()) {
+            return Err(content_mismatch());
+        }
+        Ok(VerifiedServerObject {
+            size_bytes,
+            sha256: verified.sha256,
+            content_type: expected_type.clone(),
+            detected_type: expected_type,
+        })
+    }
+
+    /// [`Self::verify_server_object`] for an object that may be one of several types: the answer
+    /// names the one its first bytes announce. A sound-only file is not taken for a video one.
+    pub async fn verify_server_object_of(
+        &self,
+        storage_key: &str,
+        allowed_content_types: &[&str],
+        max_bytes: u64,
+    ) -> Result<VerifiedServerObject, BlobError> {
+        let errors = server_object_request_errors(storage_key, max_bytes);
+        if !errors.is_empty() {
+            return Err(BlobError::Invalid(errors));
+        }
+
+        let (verified, size_bytes) = self.stream_server_object(storage_key, max_bytes).await?;
+        let found = sniff::detect_upload(&verified.prefix)
+            .filter(|found| allowed_content_types.contains(found))
+            .ok_or_else(content_mismatch)?;
+        Ok(VerifiedServerObject {
+            size_bytes,
+            sha256: verified.sha256,
+            content_type: found.to_owned(),
+            detected_type: found.to_owned(),
+        })
+    }
+
+    /// Reads the whole object once and refuses an empty one and one over `max_bytes`.
+    async fn stream_server_object(
+        &self,
+        storage_key: &str,
+        max_bytes: u64,
+    ) -> Result<(VerifiedObject, i64), BlobError> {
         let verified = match tokio::time::timeout(
             self.server_object_timeout,
             self.store.read_verified_stream(
@@ -106,21 +139,8 @@ impl BlobService {
         if verified.length > max_bytes {
             return Err(BlobError::TooLarge);
         }
-        if sniff::detect(&verified.prefix) != Some(expected_type.as_str()) {
-            return Err(BlobError::Invalid(vec![validation::field_error(
-                "/contentType",
-                "invalid_format",
-                "Must match the file contents.",
-            )]));
-        }
-
         let size_bytes = i64::try_from(verified.length).map_err(|_| BlobError::TooLarge)?;
-        Ok(VerifiedServerObject {
-            size_bytes,
-            sha256: verified.sha256,
-            content_type: expected_type.clone(),
-            detected_type: expected_type,
-        })
+        Ok((verified, size_bytes))
     }
 
     /// Inserts a pre-verified `ready` server object row into `blobs` inside `conn`, writing zero
@@ -397,6 +417,30 @@ impl BlobService {
         )
         .await
     }
+}
+
+/// What is wrong with a request to verify a server object, before it is read.
+fn server_object_request_errors(storage_key: &str, max_bytes: u64) -> Vec<FieldError> {
+    let mut errors = Vec::new();
+    if let Err(err) = validate_storage_key(storage_key) {
+        errors.push(err);
+    }
+    if max_bytes == 0 || max_bytes > MAX_SERVER_OBJECT_BYTES {
+        errors.push(validation::field_error(
+            "/maxBytes",
+            "out_of_range",
+            "Must be between 1 and 4294967296 bytes.",
+        ));
+    }
+    errors
+}
+
+fn content_mismatch() -> BlobError {
+    BlobError::Invalid(vec![validation::field_error(
+        "/contentType",
+        "invalid_format",
+        "Must match the file contents.",
+    )])
 }
 
 fn validate_storage_key(raw: &str) -> Result<(), FieldError> {

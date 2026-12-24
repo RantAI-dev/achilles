@@ -73,6 +73,7 @@ impl FakeRecordingBlobStore {
         VerifiedRecording {
             size_bytes: 8192,
             sha256: [0xAB; 32],
+            file_type: achilles_meetings::RecordingFileType::Mp4,
         }
     }
 
@@ -219,7 +220,7 @@ impl RecordingBlobStore for FakeRecordingBlobStore {
                 sqlx::query(
                     "INSERT INTO blobs \
                          (id, org_id, sha256, size, content_type, filename, status, storage_key, expires_at, uploaded_at) \
-                     VALUES ($1, $2, $3, $4, 'video/mp4', $5, 'ready', $6, now() + interval '1 day', now())",
+                     VALUES ($1, $2, $3, $4, $7, $5, 'ready', $6, now() + interval '1 day', now())",
                 )
                 .bind(blob_id)
                 .bind(blob.org_id)
@@ -227,6 +228,7 @@ impl RecordingBlobStore for FakeRecordingBlobStore {
                 .bind(blob.verified.size_bytes)
                 .bind(blob.filename)
                 .bind(blob.storage_key)
+                .bind(blob.verified.file_type.content_type())
                 .execute(&mut *conn)
                 .await
                 .map_err(|err| RecordingStoreError::Unavailable(err.to_string()))?;

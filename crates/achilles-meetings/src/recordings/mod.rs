@@ -53,8 +53,8 @@ pub use start_limits::{
     MAX_STORED_LOG_BYTES, MAX_WAITING_COMPOSE_SECONDS, check_rust_start_limits,
 };
 pub use store::{
-    MAX_RECORDING_BYTES, NewRecordingBlob, RecordingBlobStore, RecordingOutputStore,
-    RecordingStoreError, VerifiedRecording,
+    MAX_RECORDING_BYTES, NewRecordingBlob, RecordingBlobStore, RecordingFileType,
+    RecordingOutputStore, RecordingStoreError, VerifiedRecording,
 };
 pub(crate) use transitions::stop_active_recording_in_tx;
 pub(crate) use types::RecorderBackend;
