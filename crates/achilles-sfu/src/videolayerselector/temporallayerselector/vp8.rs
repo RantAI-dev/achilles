@@ -61,6 +61,10 @@ impl TemporalLayerSelector for Vp8 {
         }
         (this, next)
     }
+
+    fn debug_name(&self) -> &'static str {
+        "vp8"
+    }
 }
 
 #[cfg(test)]

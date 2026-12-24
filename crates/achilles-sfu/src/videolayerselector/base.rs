@@ -46,7 +46,8 @@ pub struct Base {
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BaseDebugState {
-    pub has_temporal_layer_selector: bool,
+    /// Which one is set, by the name the recorded cases use.
+    pub temporal_layer_selector: Option<&'static str>,
     pub max_layer: VideoLayer,
     pub max_seen_layer: VideoLayer,
     pub target_layer: VideoLayer,
@@ -210,7 +211,7 @@ impl Base {
     #[must_use]
     pub fn debug_state(&self) -> BaseDebugState {
         BaseDebugState {
-            has_temporal_layer_selector: self.tls.is_some(),
+            temporal_layer_selector: self.tls.as_ref().map(|tls| tls.debug_name()),
             max_layer: self.max_layer,
             max_seen_layer: self.max_seen_layer,
             target_layer: self.target_layer,

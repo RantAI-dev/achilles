@@ -89,7 +89,7 @@ fn resumed() -> VideoLayerSelectorResult {
 fn a_new_selector_knows_no_layer() {
     // base.go:44-55
     let initial = BaseDebugState {
-        has_temporal_layer_selector: false,
+        temporal_layer_selector: None,
         max_layer: INVALID_LAYER,
         max_seen_layer: INVALID_LAYER,
         target_layer: INVALID_LAYER,
@@ -364,7 +364,7 @@ fn without_a_temporal_selector_the_temporal_layer_stays() {
 fn a_temporal_selector_moves_the_temporal_layer() {
     let mut s = simulcast(layer(1, 0), layer(1, 2));
     s.set_temporal_layer_selector(Some(Box::new(Vp8::new())));
-    assert!(s.debug_state().has_temporal_layer_selector);
+    assert_eq!(s.debug_state().temporal_layer_selector, Some("vp8"));
     // base.go:160-177 with vp8.go:53-56, a sync frame raises one layer
     assert_eq!(s.select_temporal(&sync(1, false)), 1);
     assert_eq!(s.get_current(), layer(1, 1));
@@ -379,7 +379,7 @@ fn a_temporal_selector_moves_the_temporal_layer() {
     s.set_temporal_layer_selector(None);
     s.set_target(layer(1, 2));
     assert_eq!(s.select_temporal(&sync(1, false)), 0);
-    assert!(!s.debug_state().has_temporal_layer_selector);
+    assert_eq!(s.debug_state().temporal_layer_selector, None);
 }
 
 #[test]
