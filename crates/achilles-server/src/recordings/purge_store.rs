@@ -223,7 +223,7 @@ mod tests {
             upload_id: "u1".to_owned(),
         };
         let uploads = store.list_multipart_uploads("p/", None).await.unwrap();
-        assert_eq!(uploads.uploads, [first.clone()]);
+        assert_eq!(uploads.uploads, std::slice::from_ref(&first));
         assert_eq!(uploads.next, Some(first.clone()));
         store
             .list_multipart_uploads("p/", Some(&first))
