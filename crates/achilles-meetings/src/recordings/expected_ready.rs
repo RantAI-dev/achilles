@@ -176,8 +176,10 @@ mod tests {
         let jobs = || vec![job(1, false, 0, NOW, 10 * MINUTE)];
         assert_eq!(wait_minutes(jobs(), true, 9), None);
         assert_eq!(wait_minutes(jobs(), false, 1), None);
-        let mut fresh = jobs();
-        fresh[0].just_queued = true;
-        assert_eq!(wait_minutes(fresh, false, 1), Some(10));
+        let fresh = Job {
+            just_queued: true,
+            ..job(1, false, 0, NOW, 10 * MINUTE)
+        };
+        assert_eq!(wait_minutes(vec![fresh], false, 1), Some(10));
     }
 }

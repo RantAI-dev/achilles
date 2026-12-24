@@ -749,14 +749,18 @@ fn last_argument_is_egress(tokens: &[Token], open: usize) -> (usize, bool) {
     (end + 1, is_egress)
 }
 
+/// The file of the start handler, the one place that may choose a recorder.
+const START_FILE: &str = "achilles-meetings/src/recordings/service.rs";
+
 /// Finds starts that could name another recorder than `egress`: a call of `insert_starting`
-/// whose last argument is not `StartBackend::Egress` as written, and any use of the wrapper that
-/// starts a `rust` recording. `file` is the path relative to `crates/`. Inline test modules are
+/// whose last argument is not `StartBackend::Egress` as written, save one such call in
+/// [`START_FILE`], and any use of the wrapper that starts a `rust` recording. `file` is the path relative to `crates/`. Inline test modules are
 /// skipped, and so is the `for_test` module of [`FOR_TEST_FILE`].
 fn scan_start_backend(src: &str, file: &str) -> Vec<Violation> {
     let (norm, lines) = normalize_with_lines(src);
     let tokens = tokenize(&norm, &lines);
     let mut violations = Vec::new();
+    let mut may_choose = file == START_FILE;
     let mut i = 0;
 
     while i < tokens.len() {
@@ -785,7 +789,7 @@ fn scan_start_backend(src: &str, file: &str) -> Vec<Violation> {
             && (i == 0 || word_at(&tokens, i - 1).map(|(w, _)| w) != Some("fn"))
         {
             let (after, is_egress) = last_argument_is_egress(&tokens, i + 1);
-            if !is_egress {
+            if !is_egress && !std::mem::take(&mut may_choose) {
                 violations.push(Violation {
                     line: ln,
                     reason: "calls insert_starting without `StartBackend::Egress` as its last \
@@ -804,7 +808,7 @@ fn scan_start_backend(src: &str, file: &str) -> Vec<Violation> {
 
 #[test]
 fn scan_rejects_a_start_that_does_not_name_the_egress_recorder() {
-    const OTHER_FILE: &str = "achilles-meetings/src/recordings/service.rs";
+    const OTHER_FILE: &str = "achilles-server/src/meetings/recordings.rs";
     for forbidden in [
         "insert_starting(&mut tx, &new, StartBackend::Rust { key_salt: &salt, master_key_id: id }).await",
         "insert_starting(&mut tx, &new, backend).await",
@@ -844,10 +848,26 @@ fn scan_rejects_a_start_that_does_not_name_the_egress_recorder() {
                     insert_starting(conn, new, StartBackend::Rust { key_salt, master_key_id }) } }";
     assert!(scan_start_backend(wrappers, FOR_TEST_FILE).is_empty());
     assert_eq!(scan_start_backend(wrappers, OTHER_FILE).len(), 2);
+
+    // The start handler chooses in one call. A second one, or the wrapper, fails there too.
+    let chosen = "insert_starting(&mut tx, &new, backend).await;";
+    assert!(scan_start_backend(chosen, START_FILE).is_empty());
+    let named = "insert_starting(&mut tx, &new, StartBackend::Egress).await;";
+    assert!(scan_start_backend(&format!("{named} {chosen} {named}"), START_FILE).is_empty());
+    for twice in [
+        format!("{chosen} {chosen}"),
+        format!("{chosen} {named} insert_starting(&mut tx, &new, StartBackend::Rust {{ .. }});"),
+        format!("{chosen} insert_starting_rust(&mut tx, &new, &salt, id).await;"),
+    ] {
+        assert_eq!(scan_start_backend(&twice, START_FILE).len(), 1, "{twice}");
+    }
 }
 
+/// Which recorder the start handler chooses is shown by behaviour: without a keyring it starts
+/// `egress` (`an_egress_recording_never_meets_composing_or_the_tables_of_a_rust_recording`), with
+/// one it starts `rust` (`a_rust_start_answers_starting_and_calls_no_plane`).
 #[test]
-fn every_start_outside_tests_names_the_egress_recorder() -> Result<(), Box<dyn Error>> {
+fn only_the_start_handler_may_choose_another_recorder_than_egress() -> Result<(), Box<dyn Error>> {
     let crates_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .ok_or("crates dir missing")?;
@@ -880,7 +900,7 @@ fn every_start_outside_tests_names_the_egress_recorder() -> Result<(), Box<dyn E
     assert!(calls > 0, "no call of insert_starting was scanned");
     assert!(
         all_violations.is_empty(),
-        "a start that could name another recorder than `egress`:\n{}",
+        "a start outside the start handler that could name another recorder than `egress`:\n{}",
         all_violations.join("\n")
     );
     Ok(())

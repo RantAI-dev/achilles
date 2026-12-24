@@ -1613,6 +1613,11 @@ async fn recording_routes_enforce_guard_orders_flags_dispositions_and_active_rec
             .find(|item| item["id"] == composing_id.to_string())
             .cloned()
     };
+    let database_ms = "SELECT trunc(extract(epoch FROM clock_timestamp()) * 1000)::bigint";
+    let asked_ms: i64 = sqlx::query_scalar(database_ms)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     let (st, _, list) = req(
         &app_on,
         "GET",
@@ -1623,12 +1628,24 @@ async fn recording_routes_enforce_guard_orders_flags_dispositions_and_active_rec
         None,
     )
     .await;
+    let answered_ms: i64 = sqlx::query_scalar(database_ms)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     assert_eq!(st, StatusCode::OK);
     let item = composing_in_list(&list).expect("the composing recording is listed");
     assert_eq!(item["status"], "processing");
     assert_eq!(item["isDeletable"], true);
     assert_eq!(item["isDelayed"], false);
-    assert_eq!(item["expectedReadyAt"], Value::Null);
+    // 12 seconds of recording and nothing ahead: one step of 5 minutes.
+    let from_ms: i64 = sqlx::query_scalar(
+        "SELECT round(extract(epoch FROM $1::timestamptz) * 1000)::bigint - 300000",
+    )
+    .bind(item["expectedReadyAt"].as_str().unwrap())
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert!((asked_ms..=answered_ms).contains(&from_ms), "{item}");
     assert_eq!(item["durationSeconds"], 12);
     // A new row misses nothing.
     assert_eq!(item["hasMissingPeople"], false);
