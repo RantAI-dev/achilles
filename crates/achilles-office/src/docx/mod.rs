@@ -2,6 +2,7 @@
 
 mod bound;
 mod export;
+mod read;
 mod write;
 
 use std::collections::BTreeMap;
@@ -15,6 +16,7 @@ pub use bound::xml_bound;
 pub use export::{
     EXPORT_DOCX, EXPORT_DOCX_LIMITS, InputPicture, MAX_DOCX_BYTES, export_docx, export_input,
 };
+pub use read::{Imported, read_docx};
 
 /// The picture formats a document part may hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
