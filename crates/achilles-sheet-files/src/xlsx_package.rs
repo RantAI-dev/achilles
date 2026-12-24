@@ -4,7 +4,7 @@
 //! each checked, and what could make the importer allocate, loop or recurse without bound is taken
 //! out of them or refused.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use achilles_office::ooxml::package_read::PackageReader;
 use achilles_office::ooxml::part_name::PartName;
@@ -15,6 +15,7 @@ use quick_xml::escape::escape;
 
 use crate::left_out::LeftOut;
 use crate::new_sheet::within;
+use crate::xlsx_lookups::Lookups;
 use crate::xlsx_parts;
 use crate::xlsx_sheet::Sheets;
 use crate::xlsx_xml::bounded;
@@ -36,6 +37,8 @@ pub(crate) struct Prepared {
     pub(crate) package: Vec<u8>,
     /// Whether dates count from 1904.
     pub(crate) date1904: bool,
+    /// What the formulas may look up, and what the importer's parsing asked of it.
+    pub(crate) lookups: Lookups,
 }
 
 /// The package as it came, read one part at a time.
@@ -169,10 +172,11 @@ pub(crate) fn prepare(data: &[u8], dropped: &mut LeftOut) -> Result<Prepared, Of
     source.count_parts(dropped)?;
     let mut out = Writing::default();
 
-    let (workbook, date1904) = xlsx_parts::workbook(&source.read(&main)?, dropped)?;
-    out.package.add(WORKBOOK, &workbook)?;
+    let mut book = xlsx_parts::workbook(&source.read(&main)?, dropped)?;
+    out.package.add(WORKBOOK, &book.xml)?;
 
     let mut tabs = Vec::new();
+    let mut passed = Vec::new();
     let mut listed = Vec::new();
     let (mut styles, mut strings, mut theme) = (None, None, None);
     for relationship in source.links.relationships(Some(&main))? {
@@ -185,12 +189,7 @@ pub(crate) fn prepare(data: &[u8], dropped: &mut LeftOut) -> Result<Prepared, Of
         } else if relationship.is_kind("theme") {
             theme = Some(part_of(&relationship)?);
         } else if relationship.is_kind("chartsheet") || relationship.is_kind("dialogsheet") {
-            // A tab the importer passes over still has to be among the relationships.
-            listed.push(line(
-                relationship.id(),
-                "chartsheet",
-                "xl/chartsheets/none.xml",
-            ));
+            passed.push(relationship.id().to_owned());
         }
     }
 
@@ -205,33 +204,50 @@ pub(crate) fn prepare(data: &[u8], dropped: &mut LeftOut) -> Result<Prepared, Of
     };
 
     within(tabs.len(), MAX_ORDER)?;
-    let mut sheets = Sheets::new(date1904, strings);
-    let mut taken = std::collections::BTreeSet::new();
-    for (number, (id, part)) in (1..).zip(tabs) {
-        // Two tabs on one part would have it read once for each.
-        if !taken.insert(part.clone()) {
-            return Err(OfficeError::Invalid);
-        }
-        let name = format!("xl/worksheets/sheet{number}.xml");
-        let clean = sheets.clean(&source.read(&part)?, dropped)?;
-        out.package.add(&name, &clean)?;
-        listed.push(line(&id, "worksheet", &name));
-        out.tables_of(
-            &mut source,
-            &part,
-            &format!("xl/worksheets/_rels/sheet{number}.xml.rels"),
-            dropped,
-        )?;
-    }
-    if taken.is_empty() {
+    // A tab the importer finds no relationship for makes it panic.
+    let related =
+        |id: &str| tabs.iter().any(|(one, _)| one == id) || passed.iter().any(|one| one == id);
+    if tabs.is_empty() || !book.tabs.keys().all(|id| related(id)) {
         return Err(OfficeError::Invalid);
+    }
+    listed.extend(passed.iter().map(|id| {
+        // A tab the importer passes over still has to be among the relationships.
+        line(id, "chartsheet", "xl/chartsheets/none.xml")
+    }));
+    // Two tabs on one part would have it read once for each.
+    let mut taken = BTreeSet::new();
+    if !tabs.iter().all(|(_, part)| taken.insert(part)) {
+        return Err(OfficeError::Invalid);
+    }
+    // Every table is known before the first formula is judged.
+    let mut tables = Vec::with_capacity(tabs.len());
+    for (_, part) in &tabs {
+        tables.push(tables_of(&mut source, part, &mut book.lookups)?);
+    }
+    let mut sheets = Sheets::new(book.date1904, strings, book.lookups);
+    for (number, ((id, part), tables)) in (1..).zip(tabs.iter().zip(tables)) {
+        let name = format!("xl/worksheets/sheet{number}.xml");
+        let title = book.tabs.get(id).map_or("", String::as_str);
+        let clean = sheets.clean(title, &source.read(part)?, dropped)?;
+        out.package.add(&name, &clean)?;
+        listed.push(line(id, "worksheet", &name));
+        count_beside(&mut source, part, dropped)?;
+        out.add_tables(
+            &tables,
+            &format!("xl/worksheets/_rels/sheet{number}.xml.rels"),
+        )?;
     }
 
     if let Some(part) = theme {
         let theme = source.read(&part)?;
         bounded(&theme)?;
         out.package.add(THEME, &theme)?;
-        listed.push(line("theme", "theme", THEME));
+        // An Id no tab has: the importer would take the theme in its place.
+        let mut id = "theme".to_owned();
+        while book.tabs.contains_key(&id) {
+            id.push('_');
+        }
+        listed.push(line(&id, "theme", THEME));
     }
     out.package.add(WORKBOOK_RELS, &relationships(&listed))?;
     let styles = match styles {
@@ -243,7 +259,8 @@ pub(crate) fn prepare(data: &[u8], dropped: &mut LeftOut) -> Result<Prepared, Of
         .add(STYLES, &xlsx_parts::styles(&styles, dropped)?)?;
     Ok(Prepared {
         package: out.package.finish()?,
-        date1904,
+        date1904: book.date1904,
+        lookups: sheets.lookups,
     })
 }
 
@@ -253,35 +270,65 @@ struct Writing {
     tables: u32,
 }
 
-impl Writing {
-    /// Of what a sheet names, the importer gets its tables: formulas may refer to them. Comments
-    /// and shapes are counted here and left out.
-    fn tables_of(
-        &mut self,
-        source: &mut Source<'_>,
-        sheet: &PartName,
-        rels: &str,
-        dropped: &mut LeftOut,
-    ) -> Result<(), OfficeError> {
-        let mut listed = Vec::new();
-        for relationship in source.links.relationships(Some(sheet))? {
-            if relationship.is_kind("comments") {
-                let comments = source.read(&part_of(&relationship)?)?;
-                dropped.add("comments", xlsx_parts::count(&comments, "comment")?);
-            } else if relationship.is_kind("drawing") {
-                let drawing = part_of(&relationship)?;
-                if source.entries.contains_key(&drawing) {
-                    let shapes = xlsx_parts::count(&source.read(&drawing)?, "sp")?;
-                    dropped.add("shapes", shapes);
-                }
-            } else if relationship.is_kind("table") {
-                let table = source.read(&part_of(&relationship)?)?;
-                bounded(&table)?;
-                self.tables += 1;
-                let name = format!("xl/tables/table{}.xml", self.tables);
-                self.package.add(&name, &table)?;
-                listed.push(line(relationship.id(), "table", &name));
+/// A table of one sheet: the relationship that names it, and its part.
+struct Table {
+    id: String,
+    xml: Vec<u8>,
+}
+
+/// The tables of a sheet, whose names and columns formulas may look up.
+fn tables_of(
+    source: &mut Source<'_>,
+    sheet: &PartName,
+    lookups: &mut Lookups,
+) -> Result<Vec<Table>, OfficeError> {
+    let mut tables = Vec::new();
+    for relationship in source.links.relationships(Some(sheet))? {
+        if !relationship.is_kind("table") {
+            continue;
+        }
+        let xml = source.read(&part_of(&relationship)?)?;
+        bounded(&xml)?;
+        let (name, columns) = xlsx_parts::table(&xml)?;
+        lookups.table(&name, columns);
+        tables.push(Table {
+            id: relationship.id().to_owned(),
+            xml,
+        });
+    }
+    Ok(tables)
+}
+
+/// Of what a sheet names beside its tables, comments and shapes are counted and left out.
+fn count_beside(
+    source: &mut Source<'_>,
+    sheet: &PartName,
+    dropped: &mut LeftOut,
+) -> Result<(), OfficeError> {
+    for relationship in source.links.relationships(Some(sheet))? {
+        if relationship.is_kind("comments") {
+            let comments = source.read(&part_of(&relationship)?)?;
+            dropped.add("comments", xlsx_parts::count(&comments, "comment")?);
+        } else if relationship.is_kind("drawing") {
+            let drawing = part_of(&relationship)?;
+            if source.entries.contains_key(&drawing) {
+                let shapes = xlsx_parts::count(&source.read(&drawing)?, "sp")?;
+                dropped.add("shapes", shapes);
             }
+        }
+    }
+    Ok(())
+}
+
+impl Writing {
+    /// The importer gets the tables: formulas may refer to them.
+    fn add_tables(&mut self, tables: &[Table], rels: &str) -> Result<(), OfficeError> {
+        let mut listed = Vec::new();
+        for table in tables {
+            self.tables += 1;
+            let name = format!("xl/tables/table{}.xml", self.tables);
+            self.package.add(&name, &table.xml)?;
+            listed.push(line(&table.id, "table", &name));
         }
         if !listed.is_empty() {
             self.package.add(rels, &relationships(&listed))?;

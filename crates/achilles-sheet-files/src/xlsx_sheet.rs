@@ -12,6 +12,7 @@ use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 
 use crate::left_out::LeftOut;
 use crate::new_sheet::within;
+use crate::xlsx_lookups::Lookups;
 use crate::xlsx_parts::{PHONETIC, holds, too_big};
 use crate::xlsx_xml::{
     Element, Visit, attributes, invalid, local, rewrite, subtree_of, text_of, without,
@@ -65,7 +66,7 @@ fn kept_number(text: &str) -> bool {
 }
 
 /// The 1-based row and column of `A1`, within a sheet.
-fn position(reference: &str) -> Option<(u32, u32)> {
+pub(crate) fn position(reference: &str) -> Option<(u32, u32)> {
     let digits = reference.find(|c: char| c.is_ascii_digit())?;
     let (letters, row) = reference.split_at_checked(digits)?;
     let letters = letters.strip_prefix('$').unwrap_or(letters);
@@ -96,6 +97,12 @@ pub(crate) struct Sheets {
     /// The row being read and the column of the cell before, for those that name no place.
     row: u32,
     col: u32,
+    /// The rows the sheet has given, a bit each.
+    given: Vec<u64>,
+    /// What the formulas may look up, and what they asked of it.
+    pub(crate) lookups: Lookups,
+    /// Whether the sheet is one whose formulas the importer cannot read.
+    barred: bool,
     cells: usize,
     merges: usize,
     merged: u64,
@@ -103,12 +110,15 @@ pub(crate) struct Sheets {
 }
 
 impl Sheets {
-    pub(crate) fn new(date1904: bool, strings: usize) -> Self {
+    pub(crate) fn new(date1904: bool, strings: usize, lookups: Lookups) -> Self {
         Self {
             date1904,
             strings,
             row: 0,
             col: 0,
+            given: Vec::new(),
+            lookups,
+            barred: false,
             cells: 0,
             merges: 0,
             merged: 0,
@@ -116,14 +126,18 @@ impl Sheets {
         }
     }
 
-    /// The part with only what a sheet document holds.
+    /// The part of the sheet `name` with only what a sheet document holds.
     pub(crate) fn clean(
         &mut self,
+        name: &str,
         xml: &[u8],
         dropped: &mut LeftOut,
     ) -> Result<Vec<u8>, OfficeError> {
         let mut merged = 0;
         (self.row, self.col) = (0, 0);
+        self.given = vec![0; MAX_REF_ROW as usize / 64 + 1];
+        // The importer splits `name!A1` at its first `!`.
+        self.barred = name.contains('!');
         let out = rewrite(xml, true, |path, start, element| {
             // A file can hold millions of cells with nothing but a format, so one goes through as
             // it is, before anything is allocated for it.
@@ -200,6 +214,7 @@ impl Sheets {
         self.col = 0;
         if let Some(named) = named {
             self.row = row_of(named).ok_or(OfficeError::Invalid)?;
+            self.take_row()?;
             return Ok(Visit::Keep);
         }
         let first = match element.first_inside("c")? {
@@ -210,12 +225,31 @@ impl Sheets {
             Some(at) => position(&at).ok_or(OfficeError::Invalid)?.0,
             None => self.row + 1,
         };
-        if self.row > MAX_REF_ROW {
-            return Err(OfficeError::Invalid);
-        }
+        self.take_row()?;
         let mut tag = start.clone();
         tag.push_attribute(("r", self.row.to_string().as_str()));
         Ok(Visit::Reopen(tag))
+    }
+
+    /// The importer keeps only the last of a row given twice.
+    fn take_row(&mut self) -> Result<(), OfficeError> {
+        let (word, bit) = (self.row as usize / 64, 1_u64 << (self.row % 64));
+        match self.given.get_mut(word) {
+            Some(rows) if self.row <= MAX_REF_ROW && *rows & bit == 0 => {
+                *rows |= bit;
+                Ok(())
+            }
+            _ => Err(OfficeError::Invalid),
+        }
+    }
+
+    /// The column of a cell that names its place, which is in the row it stands in.
+    fn take_place(&mut self, (row, col): (u32, u32)) -> Result<(), OfficeError> {
+        if row != self.row {
+            return Err(OfficeError::Invalid);
+        }
+        self.col = col;
+        Ok(())
     }
 
     /// The place of a cell that names none: after the one before it.
@@ -247,10 +281,11 @@ impl Sheets {
         };
         // One that is no place goes the long way, which refuses it.
         let place = std::str::from_utf8(&named).ok().and_then(position);
-        Ok(place.map(|(_, col)| {
-            self.col = col;
-            Visit::Keep
-        }))
+        let Some(place) = place else {
+            return Ok(None);
+        };
+        self.take_place(place)?;
+        Ok(Some(Visit::Keep))
     }
 
     fn count_cell(&mut self) -> Result<(), OfficeError> {
@@ -269,7 +304,7 @@ impl Sheets {
         let mut cell = attributes(start)?;
         let reference = match cell.remove("r") {
             Some(named) => {
-                self.col = position(&named).ok_or(OfficeError::Invalid)?.1;
+                self.take_place(position(&named).ok_or(OfficeError::Invalid)?)?;
                 named
             }
             None => self.next_place()?,
@@ -281,7 +316,7 @@ impl Sheets {
         }
         let mut formula = subtree_of(events, "f");
         if let Some(f) = formula
-            && self.must_strip(f)?
+            && (self.barred || self.must_strip(f)?)
         {
             dropped.add("formulas", 1);
             formula = None;
@@ -402,7 +437,8 @@ impl Sheets {
             }
             _ => {}
         }
-        Ok(too_big(&text_of(formula, "f")?))
+        let text = text_of(formula, "f")?;
+        Ok(too_big(&text) || !self.lookups.importer(&text))
     }
 }
 
@@ -509,9 +545,9 @@ mod tests {
     fn the_most_cell_elements_of_a_workbook() {
         for cell in [r#"<c r="A1"/>"#, "<c/>", r#"<c r="A1"><v>1</v></c>"#] {
             let xml = format!(r#"<a><sheetData><row r="1">{cell}</row></sheetData></a>"#);
-            let mut sheets = Sheets::new(false, 0);
+            let mut sheets = Sheets::new(false, 0, Lookups::default());
             sheets.cells = MAX_CELL_ELEMENTS - 1;
-            let mut clean = || sheets.clean(xml.as_bytes(), &mut LeftOut::default());
+            let mut clean = || sheets.clean("Sheet1", xml.as_bytes(), &mut LeftOut::default());
             assert!(clean().is_ok(), "{cell}");
             assert_eq!(clean().err(), Some(OfficeError::PayloadTooLarge), "{cell}");
         }

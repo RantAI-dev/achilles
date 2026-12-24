@@ -77,7 +77,7 @@ fn the_element_limit_of_a_part() {
         "Sheet1",
         &format!("<sheetViews>{many}</sheetViews><sheetData/>"),
     )]);
-    let rows = Package::rows(&r#"<row r="1"/>"#.repeat(2_000_001));
+    let rows = Package::rows(&format!(r#"<row r="1">{many}</row>"#));
     all_refused([
         strings,
         styles,
