@@ -205,20 +205,20 @@ async fn a_full_connection_still_takes_the_withdrawal_that_ends_its_stay() {
     assert_eq!((view.consent_seq, view.intervals.len()), (1, 20));
     assert!(view.intervals.iter().all(|i| i.to_us.is_some()));
 
-    // Nothing more is stored for that connection.
-    for more in [stay("PA_a", 22), withdraw("PA_a", 22)] {
-        assert_err_code(
-            answer(&db.pool, &fix, &ana, rec, more).await,
-            ErrorCode::Conflict,
-            409,
+    // Nothing more is stored for that connection, and withdrawing again is not an error.
+    assert_err_code(
+        answer(&db.pool, &fix, &ana, rec, stay("PA_a", 22)).await,
+        ErrorCode::Conflict,
+        409,
+    );
+    for revision in [21, 22] {
+        assert_eq!(
+            answer(&db.pool, &fix, &ana, rec, withdraw("PA_a", revision))
+                .await
+                .unwrap(),
+            out
         );
     }
-    assert_eq!(
-        answer(&db.pool, &fix, &ana, rec, withdraw("PA_a", 21))
-            .await
-            .unwrap(),
-        out
-    );
     assert_eq!(stored_answers(&db.pool, rec).await.len(), 21);
     assert_eq!(counters(&db.pool, rec).await, Some((1, 1)));
     db.finish().await;
@@ -272,21 +272,11 @@ async fn two_withdrawals_at_once_store_one_row_above_the_limit() {
                 svc.store_consent(&who, meeting_id, rec, &input).await
             });
         }
-        // The second one finds a withdrawal: it answers that row or is above the limit.
-        let mut answered = 0;
-        while let Some(result) = at_once.join_next().await {
-            match result.unwrap() {
-                Ok(newest) => {
-                    assert_eq!(newest.decision, ConsentDecision::Withdraw);
-                    answered += 1;
-                }
-                Err(err) => {
-                    let api = ApiError::from(err);
-                    assert_eq!(api.code(), ErrorCode::Conflict, "{:?}", api.cause());
-                }
-            }
-        }
-        assert!(answered > 0);
+        // The second one finds the withdrawal of the first and answers that row.
+        let first = at_once.join_next().await.unwrap().unwrap().unwrap();
+        let second = at_once.join_next().await.unwrap().unwrap().unwrap();
+        assert_eq!(first.decision, ConsentDecision::Withdraw);
+        assert_eq!(first, second);
         let rows = stored_answers(&db.pool, rec)
             .await
             .into_iter()
