@@ -51,8 +51,9 @@ pub mod for_test {
     };
     pub use super::reconcile::{ReconcileTimings, run_recording_reconcile_with_timings};
     pub use super::transitions::{
-        LockedRecording, NewRecording, ProcessingInput, ReasonRule, RecordingRow,
+        LockedRecording, NewRecording, ProcessingInput, ReasonRule, RecordingRow, StartBackend,
     };
+    pub use super::types::{RecorderBackend, recording_output_key};
 
     pub async fn resolve_recording(
         conn: &mut PgConnection,
@@ -79,7 +80,99 @@ pub mod for_test {
         conn: &mut PgConnection,
         new: &NewRecording,
     ) -> Result<bool, MeetingError> {
-        super::transitions::insert_starting(conn, new).await
+        super::transitions::insert_starting(conn, new, StartBackend::Egress).await
+    }
+
+    /// Starts a `rust` recording. Nothing outside the tests starts one yet.
+    pub async fn insert_starting_rust(
+        conn: &mut PgConnection,
+        new: &NewRecording,
+        key_salt: &[u8; 32],
+        master_key_id: &str,
+    ) -> Result<bool, MeetingError> {
+        let backend = StartBackend::Rust {
+            key_salt,
+            master_key_id,
+        };
+        super::transitions::insert_starting(conn, new, backend).await
+    }
+
+    pub async fn to_composing(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+        reason: super::RecordingEndReason,
+        duration_seconds: Option<i64>,
+    ) -> Result<bool, MeetingError> {
+        super::transitions::to_composing(conn, recording_id, reason, duration_seconds).await
+    }
+
+    pub async fn end_capture(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+        reason: super::RecordingEndReason,
+        rule: ReasonRule,
+    ) -> Result<bool, MeetingError> {
+        super::transitions::end_capture(conn, recording_id, reason, rule).await
+    }
+
+    pub async fn composing_to_processing(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+        output_key: &str,
+        size_bytes: i64,
+        duration_seconds: Option<i64>,
+    ) -> Result<bool, MeetingError> {
+        super::transitions::composing_to_processing(
+            conn,
+            recording_id,
+            output_key,
+            size_bytes,
+            duration_seconds,
+        )
+        .await
+    }
+
+    pub async fn processing_to_composing(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+        claimed_attempt: i32,
+        claimed_lease_until_us: i64,
+        retry_delay: std::time::Duration,
+    ) -> Result<bool, MeetingError> {
+        super::transitions::processing_to_composing(
+            conn,
+            recording_id,
+            claimed_attempt,
+            claimed_lease_until_us,
+            retry_delay,
+        )
+        .await
+    }
+
+    pub async fn composing_to_failed(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+        last_error: &str,
+    ) -> Result<bool, MeetingError> {
+        super::transitions::composing_to_failed(conn, recording_id, last_error).await
+    }
+
+    /// Claims the next hash attempt as the hash worker does. Returns the attempt number and the
+    /// lease, in microseconds, that the claim is fenced on.
+    pub async fn claim_processing_attempt(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+        expected_attempt: i32,
+        lease_duration: std::time::Duration,
+    ) -> Result<Option<(i32, i64)>, MeetingError> {
+        let claimed = super::transitions::claim_processing_attempt(
+            conn,
+            recording_id,
+            expected_attempt,
+            lease_duration,
+        )
+        .await?;
+        Ok(claimed.map(|claim| (claim.attempt, claim.lease_until_us)))
     }
 
     pub async fn bind_egress_id(

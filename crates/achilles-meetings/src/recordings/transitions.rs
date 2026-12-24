@@ -1,4 +1,7 @@
-//! Single writer for `meeting_recordings.status` and lifecycle transitions.
+//! Single writer for `meeting_recordings.status` and lifecycle transitions. The transitions that
+//! only a `rust` recording takes are in the `composing` module.
+
+mod composing;
 
 use std::time::Duration;
 
@@ -9,10 +12,16 @@ use uuid::Uuid;
 
 use super::events::{emit_recording_changed, emit_recording_ready};
 use super::types::{
-    MeetingRecording, RECORDING_CONTENT_TYPE, RecordingEndReason, RecordingStatus,
+    MeetingRecording, RECORDING_CONTENT_TYPE, RecorderBackend, RecordingEndReason, RecordingStatus,
     recording_storage_key,
 };
 use crate::error::MeetingError;
+
+pub use composing::StartBackend;
+pub(crate) use composing::{
+    composing_to_failed, composing_to_processing, end_capture, processing_to_composing,
+    to_composing,
+};
 
 /// Every lifecycle column of a `meeting_recordings` row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +31,11 @@ pub struct RecordingRow {
     pub meeting_id: Uuid,
     pub session_number: i32,
     pub status: RecordingStatus,
+    /// Which recorder makes this recording. A `rust` row has no `egress_id` and no Egress job.
+    pub recorder_backend: RecorderBackend,
+    /// Whether the recorder had to leave people, or their pictures, out of the file.
+    pub missing_people: bool,
+    pub missing_pictures: bool,
     pub livekit_room_name: String,
     pub storage_key: String,
     pub egress_id: Option<String>,
@@ -69,6 +83,13 @@ impl RecordingRow {
             duration_seconds: self.duration_seconds,
             size_bytes: self.size_bytes,
             content_type: RECORDING_CONTENT_TYPE.to_owned(),
+            is_deletable: self.status.is_deletable(),
+            // Only the list reads the compose job. A row that a start or a stop answers with has
+            // no compose job that failed.
+            is_delayed: false,
+            expected_ready_at: None,
+            has_missing_people: self.missing_people,
+            has_missing_pictures: self.missing_pictures,
             created_at: format_epoch_ms(self.created_at_ms),
             updated_at: format_epoch_ms(self.updated_at_ms),
         }
@@ -119,8 +140,9 @@ pub enum ReasonRule {
 }
 
 const RECORDING_ROW_COLS: &str = "\
-    id, org_id, meeting_id, session_number, status, livekit_room_name, storage_key, egress_id, \
-    started_by, \
+    id, org_id, meeting_id, session_number, status, recorder_backend, missing_people, \
+    missing_pictures, livekit_room_name, \
+    storage_key, egress_id, started_by, \
     trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_at_ms, \
     trunc(extract(epoch FROM stop_requested_at) * 1000)::bigint AS stop_requested_at_ms, \
     trunc(extract(epoch FROM start_retry_started_at) * 1000)::bigint AS start_retry_started_at_ms, \
@@ -135,12 +157,18 @@ const RECORDING_ROW_COLS: &str = "\
 
 fn parse_recording_row(row: &PgRow) -> Result<RecordingRow, MeetingError> {
     let status_str: String = row.try_get("status")?;
+    let backend_str: String = row.try_get("recorder_backend")?;
     let end_reason_str: Option<String> = row.try_get("end_reason")?;
 
     let status = RecordingStatus::parse(&status_str).ok_or_else(|| MeetingError::Internal {
         cause: format!("unknown recording status: {status_str}"),
         retry: achilles_core::error::RetryClass::Refused,
     })?;
+    let recorder_backend =
+        RecorderBackend::parse(&backend_str).ok_or_else(|| MeetingError::Internal {
+            cause: format!("unknown recorder backend: {backend_str}"),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
     let end_reason = end_reason_str
         .map(|s| {
             RecordingEndReason::parse(&s).ok_or_else(|| MeetingError::Internal {
@@ -156,6 +184,9 @@ fn parse_recording_row(row: &PgRow) -> Result<RecordingRow, MeetingError> {
         meeting_id: row.try_get("meeting_id")?,
         session_number: row.try_get("session_number")?,
         status,
+        recorder_backend,
+        missing_people: row.try_get("missing_people")?,
+        missing_pictures: row.try_get("missing_pictures")?,
         livekit_room_name: row.try_get("livekit_room_name")?,
         storage_key: row.try_get("storage_key")?,
         egress_id: row.try_get("egress_id")?,
@@ -315,16 +346,21 @@ pub(crate) async fn lock_active_recording_of_meeting(
 }
 
 /// Precondition: caller holds `organizations` FOR KEY SHARE and the `meetings` row `FOR UPDATE`.
+/// A `rust` start writes the key row and the queued capture job in the same transaction, so a
+/// recorder finds its work as soon as the row can be seen.
 pub(crate) async fn insert_starting(
     conn: &mut PgConnection,
     new: &NewRecording,
+    backend: StartBackend<'_>,
 ) -> Result<bool, MeetingError> {
+    composing::check_start_backend(backend)?;
     let storage_key = recording_storage_key(new.org_id, new.id);
     let res = sqlx::query(
         "INSERT INTO meeting_recordings ( \
-             id, org_id, meeting_id, session_number, status, livekit_room_name, storage_key, started_by \
+             id, org_id, meeting_id, session_number, status, livekit_room_name, storage_key, \
+             started_by, recorder_backend \
          ) \
-         VALUES ($1, $2, $3, $4, 'starting', $5, $6, $7) \
+         VALUES ($1, $2, $3, $4, 'starting', $5, $6, $7, $8) \
          ON CONFLICT ((1)) WHERE status IN ('starting', 'recording', 'stopping') DO NOTHING",
     )
     .bind(new.id)
@@ -334,6 +370,7 @@ pub(crate) async fn insert_starting(
     .bind(&new.livekit_room_name)
     .bind(&storage_key)
     .bind(new.started_by)
+    .bind(backend.recorder().as_str())
     .execute(&mut *conn)
     .await?;
 
@@ -341,6 +378,7 @@ pub(crate) async fn insert_starting(
         return Ok(false);
     }
 
+    composing::insert_start_rows(conn, new, backend).await?;
     emit_recording_changed(conn, new.id).await?;
     Ok(true)
 }
@@ -554,7 +592,8 @@ pub(crate) async fn to_stopping(
     Ok(true)
 }
 
-/// Precondition: caller holds the `meeting_recordings` row `FOR UPDATE`.
+/// Precondition: caller holds the `meeting_recordings` row `FOR UPDATE`. Only an `egress` row takes
+/// a finished file this way. The file of a `rust` row comes from `composing_to_processing`.
 pub(crate) async fn to_processing(
     conn: &mut PgConnection,
     recording_id: Uuid,
@@ -593,6 +632,7 @@ pub(crate) async fn to_processing(
              processing_next_at = now(), \
              updated_at = now() \
          WHERE id = $1 \
+           AND recorder_backend = 'egress' \
            AND ( \
                status IN ('starting', 'recording', 'stopping') \
                OR (status = 'failed' AND blob_id IS NULL AND end_reason IS DISTINCT FROM 'processing_failed' \
@@ -614,7 +654,9 @@ pub(crate) async fn to_processing(
     Ok(true)
 }
 
-/// Precondition: caller holds the `meeting_recordings` row `FOR UPDATE`.
+/// Precondition: caller holds the `meeting_recordings` row `FOR UPDATE`. An active `rust` row that
+/// has a log object is refused: its capture ends through `end_capture`, which puts the captured
+/// part together. A `rust` row that fails loses its key and its log in the same transaction.
 pub(crate) async fn to_failed(
     conn: &mut PgConnection,
     recording_id: Uuid,
@@ -634,7 +676,7 @@ async fn to_failed_inner(
     let allow_override = matches!(rule, ReasonRule::Override);
     let claimed_attempt = claim_fence.map(|(attempt, _)| attempt);
     let claimed_lease_until_us = claim_fence.map(|(_, lease_us)| lease_us);
-    let res = sqlx::query(
+    let failed: Option<(Uuid, String)> = sqlx::query_as(
         "UPDATE meeting_recordings \
          SET status = 'failed', \
              ended_at = COALESCE(ended_at, now()), \
@@ -658,18 +700,29 @@ async fn to_failed_inner(
                    AND processing_attempts = $4 \
                    AND (extract(epoch FROM processing_lease_until) * 1000000)::bigint = $5 \
                ) \
-           )",
+           ) \
+           AND ( \
+               recorder_backend = 'egress' \
+               OR status = 'processing' \
+               OR NOT EXISTS ( \
+                   SELECT 1 FROM meeting_recording_log_objects o WHERE o.recording_id = $1 \
+               ) \
+           ) \
+         RETURNING org_id, recorder_backend",
     )
     .bind(recording_id)
     .bind(reason.as_str())
     .bind(allow_override)
     .bind(claimed_attempt)
     .bind(claimed_lease_until_us)
-    .execute(&mut *conn)
+    .fetch_optional(&mut *conn)
     .await?;
 
-    if res.rows_affected() == 0 {
+    let Some((org_id, backend)) = failed else {
         return Ok(false);
+    };
+    if backend == RecorderBackend::Rust.as_str() {
+        composing::settle_ended_recording(conn, recording_id, org_id, None).await?;
     }
 
     emit_recording_changed(conn, recording_id).await?;
@@ -730,7 +783,7 @@ async fn to_ready_inner(
             retry: achilles_core::error::RetryClass::Refused,
         });
     }
-    let updated: Option<(Uuid, Uuid)> = sqlx::query_as(
+    let updated: Option<(Uuid, Uuid, String)> = sqlx::query_as(
         "UPDATE meeting_recordings \
          SET status = 'ready', \
              blob_id = $2, \
@@ -748,7 +801,7 @@ async fn to_ready_inner(
                    AND (extract(epoch FROM processing_lease_until) * 1000000)::bigint = $5 \
                ) \
            ) \
-         RETURNING org_id, meeting_id",
+         RETURNING org_id, meeting_id, recorder_backend",
     )
     .bind(recording_id)
     .bind(blob_id)
@@ -758,9 +811,13 @@ async fn to_ready_inner(
     .fetch_optional(&mut *conn)
     .await?;
 
-    let Some((org_id, meeting_id)) = updated else {
+    let Some((org_id, meeting_id, backend)) = updated else {
         return Ok(false);
     };
+    // The file is ready, so the log it was made from is no longer needed.
+    if backend == RecorderBackend::Rust.as_str() {
+        composing::settle_ended_recording(conn, recording_id, org_id, None).await?;
+    }
 
     emit_recording_changed(conn, recording_id).await?;
     emit_recording_ready(conn, org_id, meeting_id, recording_id).await?;
