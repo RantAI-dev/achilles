@@ -194,6 +194,66 @@ describe('rows and columns', () => {
   });
 });
 
+describe('the look of a new row or column', () => {
+  const solid = (c: string) => ({ type: 'solid' as const, color: { c } });
+  /** The stored cell at a crossing, without the type of its body. */
+  const cellOf = (cells: Y.Map<Shared>, row: string, col: string) => {
+    const [, map] = [...cells].find(([key]) => key.startsWith(`${row}:${col}:`))!;
+    const { body, ...held } = Object.fromEntries(map) as Record<string, unknown>;
+    return { held, text: (body as Y.XmlFragment).toString() };
+  };
+
+  test('is that of the line whose size it takes, without its text or merge', () => {
+    const { doc, actions, history, ids, stored, table } = onSlide();
+    const id = table(2, 2);
+    const [first, second] = ids(id, 'rows');
+    const [a, b] = ids(id, 'cols');
+    const at = (row: string, col: string) => ({ from: [row, col], to: [row, col] }) as const;
+    actions.formatCells('s1', id, at(first, a), { fill: solid('accent1'), vAlign: 'bottom', inset: [1, 2, 3, 4], borderTop: null });
+    actions.formatCells('s1', id, at(second, a), { fill: solid('accent2') });
+    actions.merge('s1', id, { from: [first, a], to: [first, b] });
+    const body = [...stored(id, 'cells')].find(([key]) => key.startsWith(`${first}:${a}:`))![1].get('body') as unknown as Y.XmlFragment;
+    doc.transact(() => (body.get(0) as Y.XmlElement).insert(0, [new Y.XmlText('words')]), TEXT_ORIGIN);
+    history.cut();
+
+    const [row] = actions.insertRows('s1', id, second, 1) as string[];
+    const old = cellOf(stored(id, 'cells'), first, a).held;
+    const made = cellOf(stored(id, 'cells'), row, a);
+    expect(made.held).toEqual({ fill: solid('accent1'), vAlign: 'bottom', inset: [1, 2, 3, 4], borderRight: old.borderRight, borderBottom: old.borderBottom, borderLeft: old.borderLeft });
+    expect([old.spanTo === undefined, made.text]).toEqual([false, '<paragraph></paragraph>']);
+    expect(Object.keys(cellOf(stored(id, 'cells'), row, b).held).sort()).toEqual(['borderBottom', 'borderLeft', 'borderRight', 'borderTop']);
+
+    // To the end: the last one. First: the one after.
+    const [end] = actions.insertRows('s1', id, null, 1) as string[];
+    expect(cellOf(stored(id, 'cells'), end, a).held.fill).toEqual(solid('accent2'));
+    const [head] = actions.insertRows('s1', id, first, 1) as string[];
+    expect(cellOf(stored(id, 'cells'), head, a).held.fill).toEqual(solid('accent1'));
+    const [col] = actions.insertCols('s1', id, b, 1) as string[];
+    expect([cellOf(stored(id, 'cells'), first, col).held.fill, cellOf(stored(id, 'cells'), second, col).held.fill]).toEqual([solid('accent1'), solid('accent2')]);
+  });
+
+  test('takes each key from the lowest cell of the crossing that has it', () => {
+    const doc = seededDoc();
+    const elements = doc.getMap<Shared>('pages').get('s1')!.get('elements') as Y.Map<Shared>;
+    const track = { pos: 'V', size: 10 };
+    const cells = { 'r:c:b': { fill: solid('accent2'), vAlign: 'top' }, 'r:c:a': { fill: solid('accent3'), vAlign: 'centre' } };
+    elements.set('t', elementOf({ kind: 'table', pos: 'z', frame: [...FRAME], rows: { r: track }, cols: { c: track }, cells }) as Shared);
+    const { actions, stored } = onSlide(doc);
+    const [row] = actions.insertRows('s1', 't', null, 1) as string[];
+    expect(cellOf(stored('t', 'cells'), row, 'c').held).toEqual({ fill: solid('accent3'), vAlign: 'top' });
+  });
+
+  test('a new row inside a merge stays covered', () => {
+    const { actions, box, ids, table } = onSlide();
+    const id = table(3, 2);
+    const rows = ids(id, 'rows');
+    const [a] = ids(id, 'cols');
+    actions.merge('s1', id, { from: [rows[0], a], to: [rows[2], a] });
+    actions.insertRows('s1', id, rows[1], 1);
+    expect(box(id).cells.filter((cell) => cell.col === 0).map((cell) => [cell.row, cell.rowSpan])).toEqual([[0, 4]]);
+  });
+});
+
 describe('the limits of a table', () => {
   test('half of the rows that were left at the last count, given back by deleting and by undo', () => {
     const { model, actions, history, ids, table } = onSlide();

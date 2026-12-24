@@ -93,9 +93,9 @@ export class Build {
     return this.thing(into, id, values).made;
   }
 
-  /** An empty cell. */
-  cell(cells: Y.Map<unknown>, key: string): Y.Map<unknown> {
-    return this.thing(cells, key, {}, [['body', [EMPTY]]]).made;
+  /** A cell without text. */
+  cell(cells: Y.Map<unknown>, key: string, values: Values = {}): Y.Map<unknown> {
+    return this.thing(cells, key, values, [['body', [EMPTY]]]).made;
   }
 
   box(elements: Y.Map<unknown>, id: string, { values, body, table }: BoxSpec): Y.Map<unknown> {
