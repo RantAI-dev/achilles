@@ -6,6 +6,5 @@ version = "0.7.0"
 licence = "MIT OR Apache-2.0"
 left_out = []
 added = []
-tests = false
-reason = "it still builds a C library for the certificate, which our first patch removes"
+tests = true
 security = "https://github.com/algesten/str0m/security/advisories"
