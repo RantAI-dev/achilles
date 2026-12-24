@@ -441,3 +441,169 @@ async fn the_log_line_of_a_run_says_how_many_recordings_it_held_back() {
 
     db.finish().await;
 }
+
+/// Puts old logs of 20 unknown recordings into the store, which fill ten pages. Their
+/// organizations come last in every listing.
+fn seed_unknown_at_the_end(store: &FakePurgeStore) -> Vec<Uuid> {
+    let recordings: Vec<Uuid> = (0..20).map(|_| Uuid::now_v7()).collect();
+    for (n, rec) in (0_u128..).zip(&recordings) {
+        store.put_at(
+            &log_key(Uuid::from_u128(u128::MAX - n), *rec, 1, 0),
+            long_ago(),
+        );
+    }
+    recordings
+}
+
+#[tokio::test]
+async fn a_run_over_its_time_limit_stops_listing_and_arms_only_what_the_database_knows() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let store = FakePurgeStore::new();
+    let deps = purge_deps(&db.pool, &store);
+
+    // Both are on the first page of the logs.
+    let unknown = Uuid::now_v7();
+    store.put_at(&log_key(Uuid::from_u128(1), unknown, 1, 0), long_ago());
+    let ended = ended_without_row(&db.pool, &fix).await;
+    store.put(&log_key(fix.org_id, ended, 1, 0));
+    seed_unknown_at_the_end(&store);
+
+    // Eleven pages of logs take at least 1.6 seconds.
+    store.delay_lists(Duration::from_millis(150));
+    let timings = PurgeTimings {
+        second_net_limit: Duration::from_millis(400),
+        ..PurgeTimings::DEFAULT
+    };
+    let report = purge_second_net_once_with(&deps, timings).await.unwrap();
+
+    assert!(report.out_of_time);
+    assert_eq!((report.armed, report.failed_calls), (1, 0));
+    assert!(report.held_back >= 1);
+    assert_eq!(report.held_back, report.found - 1);
+    assert!(purge_of(&db.pool, ended).await.is_some());
+    assert_eq!(purge_of(&db.pool, unknown).await, None);
+    // The listing ended before its last page, and no other one began.
+    let calls = store.calls();
+    assert!(calls.len() < 11, "{calls:?}");
+    assert!(
+        calls
+            .iter()
+            .all(|call| matches!(call, StoreCall::List { .. })),
+        "{calls:?}"
+    );
+
+    // The lock is free, and the pass works on the new row.
+    store.delay_lists(Duration::ZERO);
+    let report = pass(&deps).await;
+    assert_eq!((report.rows, report.deleted), (1, 1));
+
+    // A run with enough time arms the others.
+    let report = purge_second_net_once(&deps).await.unwrap();
+    assert_eq!(
+        (report.out_of_time, report.armed, report.held_back),
+        (false, 21, 0)
+    );
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_time_limit_that_passes_during_a_transaction_counts_from_the_next_recording_on() {
+    let db = TestDb::new().await;
+    let store = FakePurgeStore::new();
+    let deps = purge_deps(&db.pool, &store);
+    let org = Uuid::now_v7();
+    let [first, second] = [1, 2].map(Uuid::from_u128);
+    for rec in [first, second] {
+        store.put_at(&log_key(org, rec, 1, 0), long_ago());
+    }
+
+    // The transaction of the first recording waits for this lock until the limit has passed.
+    let mut blocker = db.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE meeting_recording_purges IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let limit = Duration::from_secs(2);
+    let timings = PurgeTimings {
+        second_net_limit: limit,
+        ..PurgeTimings::DEFAULT
+    };
+    let running =
+        tokio::spawn(async move { purge_second_net_once_with(&deps, timings).await.unwrap() });
+    tokio::time::sleep(limit + Duration::from_millis(500)).await;
+    blocker.commit().await.unwrap();
+    let report = running.await.unwrap();
+
+    assert_eq!(
+        (
+            report.found,
+            report.armed,
+            report.held_back,
+            report.out_of_time
+        ),
+        (2, 1, 1, true)
+    );
+    assert!(purge_of(&db.pool, first).await.is_some());
+    assert_eq!(purge_of(&db.pool, second).await, None);
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn after_a_run_over_its_time_limit_the_passes_go_on_and_the_next_run_comes_after_the_retry() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let store = FakePurgeStore::new();
+    let deps = purge_deps(&db.pool, &store);
+
+    // A deleted recording with a row, which only the passes work on.
+    let rec = composing_recording(&db.pool, &fix).await;
+    seed_leftovers(&store, fix.org_id, rec);
+    sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
+        .bind(rec)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let unknown = seed_unknown_at_the_end(&store);
+
+    store.delay_lists(Duration::from_millis(60));
+    let timings = PurgeTimings {
+        poll_interval: Duration::from_millis(20),
+        second_net_retry: Duration::from_millis(50),
+        second_net_limit: Duration::from_millis(200),
+        ..PurgeTimings::DEFAULT
+    };
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let running = tokio::spawn(run_recording_purge_with_timings(deps, timings, shutdown_rx));
+
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !left_of(&store, fix.org_id, rec).is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the passes remove the leftovers");
+    for rec in &unknown {
+        assert_eq!(purge_of(&db.pool, *rec).await, None, "no row for {rec}");
+    }
+
+    // A later run gets through all listings, long before the daily interval is over.
+    store.delay_lists(Duration::ZERO);
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !store.left_under("").is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a later run arms the unknown recordings");
+
+    shutdown_tx.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), running)
+        .await
+        .expect("the loop stops on shutdown")
+        .unwrap();
+
+    db.finish().await;
+}
