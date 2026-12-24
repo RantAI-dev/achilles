@@ -42,11 +42,11 @@ export function advanceLivekitRun(
   const isRec = Boolean(snapshot.isRecording);
   const recEpoch = snapshot.reconnectEpoch ?? 0;
   const reconnectBumped = recEpoch > tracker.prevReconnectEpoch;
-  if (isRec && (!tracker.prevRecording || reconnectBumped)) tracker.runId += 1;
-  // The media session asks about publishing again before it reports the reconnect, and what the server said
-  // before the cut proves nothing about a recording that started during it.
+  // What the server said before a cut proves nothing about a recording that started during it, and an
+  // agreement without a recording id ends with the run it was given for.
   const reconnecting = snapshot.connection === 'reconnecting';
   const cut = reconnecting && !tracker.prevReconnecting;
+  if (isRec && (!tracker.prevRecording || cut || reconnectBumped)) tracker.runId += 1;
   tracker.prevReconnecting = reconnecting;
   // The rise is stamped on the shared clock, so a server terminal state received after it can end the run.
   // A fall clears the stamp: with LiveKit not recording there is no current rise to compare against.

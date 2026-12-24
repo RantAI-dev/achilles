@@ -15,6 +15,7 @@ import {
   type ConnectionConsent,
   type ConsentTarget,
 } from './recordingConsentSend';
+import { roomCheckLine, subscribeRoomCheck, type RoomCheck, type RoomCheckLine } from './recordingRoomCheck';
 import type { RecordingConsentPrompt, resolveDetailFetchedStamp } from './recordingConsentFlow';
 import { getEffectiveActiveRecording, hasRecordingConsent } from './recordingState';
 
@@ -27,6 +28,8 @@ export interface RecordingConsentControlsState {
   isStoring: boolean;
   /** The open notice is about a recording this page withdrew from. */
   afterWithdrawal: boolean;
+  /** Why a device is off while no notice says so. */
+  roomCheck: RoomCheckLine | null;
   withdraw: () => void;
   retryStay: () => void;
 }
@@ -40,9 +43,14 @@ export function useRecordingConsentSend(params: {
   detailFetched: (meeting: MeetingDetail | undefined, epoch: number) => ReturnType<typeof resolveDetailFetchedStamp>;
   session: MediaSession | null;
   sessionRef: RefObject<MediaSession | null>;
+  roomCheck: RoomCheck;
 }): RecordingConsentControlsState {
-  const { transport, meeting, epoch, snapshot, prompt, session, sessionRef } = params;
+  const { transport, meeting, epoch, snapshot, prompt, session, sessionRef, roomCheck } = params;
   useSyncExternalStore(subscribeConsentSend, getConsentSendVersion);
+  useSyncExternalStore(
+    useCallback((listener: () => void) => subscribeRoomCheck(roomCheck, listener), [roomCheck]),
+    () => roomCheck.version
+  );
 
   // Only a recording the server names can be answered; the media room's flag alone has no id.
   const effective =
@@ -50,7 +58,9 @@ export function useRecordingConsentSend(params: {
       ? getEffectiveActiveRecording(meeting, epoch, false, null, params.detailFetched(meeting, epoch))
       : null;
   const open = effective?.status === 'starting' || effective?.status === 'recording';
-  const recordingId = open ? (effective?.recordingId ?? null) : null;
+  // After a cut only the server's own answer says which recording an earlier Stay may be sent for.
+  const isKnown = !roomCheck.awaitingAnswer && effective?.recordingId !== roomCheck.replacedRecordingId;
+  const recordingId = open && isKnown ? (effective?.recordingId ?? null) : null;
   const connectionId = snapshot?.connectionId ?? null;
   const target: ConsentTarget | null =
     meeting && recordingId && connectionId && !prompt && snapshot?.connection === 'connected'
@@ -91,6 +101,7 @@ export function useRecordingConsentSend(params: {
     notStored: answered && (stored?.notStored ?? false),
     isStoring: stored?.isStoring ?? false,
     afterWithdrawal: Boolean(prompt?.recordingId && hasWithdrawn(prompt.recordingId)),
+    roomCheck: prompt || !snapshot ? null : roomCheckLine(roomCheck),
     withdraw,
     retryStay,
   };
