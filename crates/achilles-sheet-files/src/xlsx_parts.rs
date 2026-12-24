@@ -53,6 +53,8 @@ pub(crate) struct Book {
     pub(crate) names: Vec<Name>,
     /// What the formulas may look up.
     pub(crate) lookups: Lookups,
+    /// The tab and the name of each one left out here.
+    pub(crate) hidden: Vec<(Option<usize>, String)>,
 }
 
 pub(crate) struct Name {
@@ -65,6 +67,7 @@ pub(crate) struct Name {
 pub(crate) fn workbook(xml: &[u8], dropped: &mut LeftOut) -> Result<Book, OfficeError> {
     let mut date1904 = false;
     let mut names = Vec::new();
+    let mut hidden = Vec::new();
     let mut tabs: Vec<(String, String)> = Vec::new();
     let mut lookups = Lookups::default();
     let mut namespaces = Namespaces::default();
@@ -108,11 +111,16 @@ pub(crate) fn workbook(xml: &[u8], dropped: &mut LeftOut) -> Result<Book, Office
                     None => Some(None),
                     Some(at) => at.parse().ok().filter(|at| *at < tabs.len()).map(Some),
                 };
-                let tab = tab.filter(|_| name.chars().count() <= MAX_NAME_LEN && !too_big(&text));
                 let Some(tab) = tab else {
                     dropped.add("definedNames", 1);
                     return Ok(Visit::Drop);
                 };
+                if name.chars().count() > MAX_NAME_LEN || too_big(&text) {
+                    dropped.add("definedNames", 1);
+                    hidden.push((tab, name));
+                    within(hidden.len(), MAX_NAMES)?;
+                    return Ok(Visit::Drop);
+                }
                 within(names.len() + 1, MAX_NAMES)?;
                 lookups.name(&name);
                 let written = defined_name(start, &name, tab, &text);
@@ -128,6 +136,7 @@ pub(crate) fn workbook(xml: &[u8], dropped: &mut LeftOut) -> Result<Book, Office
         tabs,
         names,
         lookups,
+        hidden,
     })
 }
 

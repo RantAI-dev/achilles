@@ -13,7 +13,8 @@ use ironcalc::base::locale::get_default_locale;
 use ironcalc::base::types::Table;
 
 use crate::xlsx_tokens::{
-    balanced, has_at, has_brackets, has_operator_mark, moved, without_prefixes,
+    balanced, fixed_reference, has_at, has_brackets, has_operator_mark, has_this_row, moved,
+    plain_range, without_prefixes,
 };
 
 /// A sheet no file has: from it, a table is printed with the name of its sheet.
@@ -24,8 +25,21 @@ pub(crate) struct Written<'a> {
     pub(crate) text: &'a str,
     /// The cell the text is written for: that of the first cell, where cells share it.
     pub(crate) anchor: &'a CellReferenceRC,
-    /// Which shared formula it is, by sheet and number.
-    pub(crate) shared: Option<(usize, u32)>,
+    /// The sheet of the cell, by its place among the sheets.
+    pub(crate) sheet: usize,
+    /// The number of a shared formula.
+    pub(crate) shared: Option<u32>,
+    /// Whether it gives more than one value without an `@`, as an array formula does.
+    pub(crate) array: bool,
+}
+
+/// Which cells get a value from a defined name.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Use {
+    Every,
+    /// A range the importer does not know for one, so it puts no `@` before it.
+    Arrays,
+    None,
 }
 
 pub(crate) struct Converter<'a> {
@@ -35,6 +49,8 @@ pub(crate) struct Converter<'a> {
     imported: Parser<'a>,
     /// The defined names, in lower case.
     names: HashSet<String>,
+    /// What the cells get of each name, by the sheet it is for.
+    values: HashMap<(Option<usize>, String), Use>,
     /// The tree of each shared formula.
     trees: HashMap<(usize, u32), Option<Node>>,
 }
@@ -62,8 +78,18 @@ impl<'a> Converter<'a> {
             typed: parser(),
             imported,
             names,
+            values: HashMap::new(),
             trees: HashMap::new(),
         }
+    }
+
+    /// Takes down what the cells get of the name `name` for the sheet `tab`, or for the workbook.
+    /// A name defined twice gives nothing.
+    pub(crate) fn define(&mut self, tab: Option<usize>, name: &str, gives: Use) {
+        self.values
+            .entry((tab, name.to_lowercase()))
+            .and_modify(|one| *one = Use::None)
+            .or_insert(gives);
     }
 
     /// The stored form of the formula of the cell `at`, `None` for one a document does not hold.
@@ -77,23 +103,25 @@ impl<'a> Converter<'a> {
         store: impl Fn(&str) -> Option<String>,
     ) -> Option<String> {
         let text = without_prefixes(written.text);
-        let tree = match written.shared {
+        let asks = Some((written.sheet, written.array));
+        let tree = match written.shared.map(|number| (written.sheet, number)) {
             Some(shared) => match self.trees.get(&shared) {
                 Some(tree) => tree.clone(),
                 None => {
-                    let tree = self.tree(&text, written.anchor);
+                    let tree = self.tree(&text, written.anchor, asks);
                     self.trees.insert(shared, tree.clone());
                     tree
                 }
             },
-            None => self.tree(&text, written.anchor),
+            None => self.tree(&text, written.anchor, asks),
         }?;
         let here = if (at.row, at.column) == (written.anchor.row, written.anchor.column) {
             Some(text.clone())
         } else {
             let rows = i64::from(at.row) - i64::from(written.anchor.row);
             let cols = i64::from(at.column) - i64::from(written.anchor.column);
-            moved(&text, rows, cols).filter(|here| self.tree(here, at).as_ref() == Some(&tree))
+            moved(&text, rows, cols)
+                .filter(|here| self.tree(here, at, asks).as_ref() == Some(&tree))
         };
         if !has_at(imported)
             && let Some(stored) = here.and_then(|here| file_text(&here, &store))
@@ -101,30 +129,59 @@ impl<'a> Converter<'a> {
             return Some(stored);
         }
         let theirs = self.imported.parse(imported, at);
-        self.printed(theirs, &tree, at, store)
+        store(&self.printed(theirs, &tree, at)?)
     }
 
-    /// The same for a defined name, which the importer does not read.
+    /// The stored form of a defined name, which the importer does not read, and what the cells get
+    /// of it. `scoped` is whether it is for one sheet.
     pub(crate) fn name(
         &mut self,
         text: &str,
+        scoped: bool,
         store: impl Fn(&str) -> Option<String>,
-    ) -> Option<String> {
+    ) -> Option<(String, Use)> {
+        // Another row for each cell that uses the name, and a name is stored for no cell.
+        if has_this_row(text) {
+            return None;
+        }
         let at = CellReferenceRC {
             sheet: NOWHERE.to_owned(),
             row: 1,
             column: 1,
         };
         let text = without_prefixes(text);
-        let tree = self.tree(&text, &at)?;
-        if let Some(stored) = file_text(&text, &store) {
-            return Some(stored);
-        }
-        self.printed(tree.clone(), &tree, &at, store)
+        let tree = self.tree(&text, &at, None)?;
+        let (typed, stored) = match file_text(&text, &store) {
+            Some(stored) => (format!("={text}"), stored),
+            None => {
+                let typed = self.printed(tree.clone(), &tree, &at)?;
+                let stored = store(&typed)?;
+                (typed, stored)
+            }
+        };
+        let reference = typed.strip_prefix('=').and_then(fixed_reference);
+        // The engine reads a name of the whole workbook only with a sheet.
+        let gives = match reference {
+            Some((range, sheet)) if sheet || scoped => {
+                if range && plain_range(&text).is_none() {
+                    Use::Arrays
+                } else {
+                    Use::Every
+                }
+            }
+            _ => Use::None,
+        };
+        Some((stored, gives))
     }
 
-    /// The tree of the whole of `text`, `None` when it says something a document cannot.
-    fn tree(&mut self, text: &str, at: &CellReferenceRC) -> Option<Node> {
+    /// The tree of the whole of `text`, `None` when it says something a document cannot. `cell` is
+    /// the sheet and the kind of the cell it is for, `None` for a name.
+    fn tree(
+        &mut self,
+        text: &str,
+        at: &CellReferenceRC,
+        cell: Option<(usize, bool)>,
+    ) -> Option<Node> {
         if !balanced(text) {
             return None;
         }
@@ -133,46 +190,66 @@ impl<'a> Converter<'a> {
         let tree = self.typed.parse(&format!("({text})"), at);
         let mut bound = Bound::default();
         bound.collect(&tree);
-        let more = self.says_more_than_a_document(&tree, &bound);
+        let more = self.says_more_than_a_document(&tree, &bound, cell);
         (!more).then_some(tree)
     }
 
-    fn says_more_than_a_document(&self, node: &Node, bound: &Bound) -> bool {
-        match node {
+    fn says_more_than_a_document(
+        &self,
+        node: &Node,
+        bound: &Bound,
+        cell: Option<(usize, bool)>,
+    ) -> bool {
+        let unknown = |name: &str, in_a_name: bool| {
+            let name = name.to_lowercase();
+            !bound.0.contains(&name)
+                && match cell {
+                    Some((sheet, array)) => !self.gives(sheet, name, array),
+                    None => !in_a_name,
+                }
+        };
+        let found = match node {
             Node::ParseErrorKind { .. }
             | Node::WrongReferenceKind { .. }
             | Node::WrongRangeKind { .. }
             | Node::TableNameKind(_) => true,
-            Node::NamedFunctionKind { name, .. }
-                if !bound.0.contains(&name.to_lowercase())
-                    && !self.names.contains(&name.to_lowercase()) =>
-            {
-                true
+            // A name may stand for another one: it keeps its text.
+            Node::NamedVariableKind { name, .. } => unknown(name, true),
+            Node::NamedFunctionKind { name, .. } => {
+                unknown(name, self.names.contains(&name.to_lowercase()))
             }
-            _ => children(node)
+            _ => false,
+        };
+        found
+            || children(node)
                 .into_iter()
-                .any(|child| self.says_more_than_a_document(child, bound)),
+                .any(|child| self.says_more_than_a_document(child, bound, cell))
+    }
+
+    /// Whether the name shows a value in a cell of the sheet `sheet`, looked up as the engine does.
+    fn gives(&self, sheet: usize, name: String, array: bool) -> bool {
+        let mut key = (Some(sheet), name);
+        let own = self.values.get(&key).copied();
+        let found = own.or_else(|| {
+            key.0 = None;
+            self.values.get(&key).copied()
+        });
+        match found {
+            Some(Use::Every) => true,
+            Some(Use::Arrays) => array,
+            Some(Use::None) | None => false,
         }
     }
 
     /// What the importer's reading `theirs` prints as, if that is proven to say what `tree` says.
-    fn printed(
-        &mut self,
-        theirs: Node,
-        tree: &Node,
-        at: &CellReferenceRC,
-        store: impl Fn(&str) -> Option<String>,
-    ) -> Option<String> {
+    fn printed(&mut self, theirs: Node, tree: &Node, at: &CellReferenceRC) -> Option<String> {
         let mut bare = theirs.clone();
         take_added(&mut bare, tree);
         if bare != *tree {
             return None;
         }
         let printed = to_english_string(&theirs, at);
-        if self.typed.parse(&printed, at) != theirs {
-            return None;
-        }
-        store(&format!("={printed}"))
+        (self.typed.parse(&printed, at) == theirs).then(|| format!("={printed}"))
     }
 }
 
@@ -191,7 +268,9 @@ impl Bound {
         match node {
             // The engine does not name its functions outside itself.
             Node::FunctionKind { kind, args } if format!("{kind:?}") == "Let" => {
-                for arg in args.iter().step_by(2) {
+                // The last one is what is calculated, and binds nothing.
+                let pairs = args.len().saturating_sub(1);
+                for arg in args.iter().take(pairs).step_by(2) {
                     if let Node::NamedVariableKind { name, .. } = arg {
                         self.0.insert(name.to_lowercase());
                     }
@@ -299,7 +378,10 @@ mod tests {
     fn converter() -> Converter<'static> {
         let sheets = vec!["Sheet1".to_owned(), "Other".to_owned()];
         let names = HashSet::from(["rate".to_owned(), "double".to_owned()]);
-        Converter::new(sheets, &HashMap::new(), names)
+        let mut converter = Converter::new(sheets, &HashMap::new(), names);
+        converter.define(None, "Rate", Use::Every);
+        converter.define(None, "Double", Use::None);
+        converter
     }
 
     /// What the importer makes of the text of a plain cell.
@@ -316,7 +398,9 @@ mod tests {
         let written = Written {
             text,
             anchor: &anchor,
+            sheet: 0,
             shared: None,
+            array: false,
         };
         converter().cell(&written, &cell, &theirs, |typed| Some(typed.to_owned()))
     }
@@ -337,7 +421,11 @@ mod tests {
                 "_xlfn.LET(_xlpm.f,_xlfn.LAMBDA(_xlpm.x,_xlpm.x),_xlpm.f(1))",
                 "=LET(f,LAMBDA(x,x),f(1))",
             ),
-            ("Double(A1)+1", "=Double(A1)+1"),
+            (
+                "_xlfn.LAMBDA(_xlpm.g,_xlpm.g(1))(_xlfn.LAMBDA(_xlop.x,_xlpm.x))",
+                "=LAMBDA(g,g(1))(LAMBDA(x,x))",
+            ),
+            ("Rate*2", "=Rate*2"),
         ] {
             assert_eq!(
                 typed(text, (1, 3), (1, 3)).as_deref(),
@@ -371,6 +459,10 @@ mod tests {
             "Other!Rate*2",
             "BDP(A1)",
             "Rate(1)+nobody(2)",
+            "Double(A1)+1",
+            "Sheet1:Other!A1",
+            "_xlfn.LET(x,1,Double)",
+            "_xleta.SUM",
             "",
         ] {
             assert_eq!(typed(text, (1, 3), (1, 3)), None, "{text}");
