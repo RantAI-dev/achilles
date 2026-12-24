@@ -578,3 +578,76 @@ fn macros_are_found_however_their_part_is_spelled() {
 
     assert_eq!(dropped(&read), [("macros", 1)]);
 }
+
+#[test]
+fn a_gif_and_a_jpeg_give_their_sides() {
+    let gif = [&b"GIF89a"[..], &[0x2c, 0x01, 0xc8, 0x00]].concat();
+    // An application segment, then the frame header: 8 bits, 30 high, 40 wide.
+    let jpeg = [
+        0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 11, 8, 0, 30, 0, 40, 1, 1, 0x11, 0,
+    ];
+    let targets = ["ppt/media/image1.gif", "ppt/media/image2.jpg"];
+    let mut pptx = Pptx::default();
+    pptx.add(targets[0], gif);
+    pptx.add(targets[1], jpeg.to_vec());
+    let rels = targets.map(|target| Rel::Part("image", target));
+    pptx.slide_with("", &(picture("rId2") + &picture("rId3")), "", &rels);
+    let (read, _) = read(&pptx.build());
+
+    let sides: Vec<_> = read.pictures.iter().map(|p| (p.width, p.height)).collect();
+    assert_eq!(sides, [(300, 200), (40, 30)]);
+}
+
+#[test]
+fn a_flipped_group_mirrors_a_turned_object() {
+    let group = r#"<a:xfrm flipH="1"><a:off x="1000" y="2000"/><a:ext cx="4000" cy="2000"/><a:chOff x="500" y="500"/><a:chExt cx="2000" cy="500"/></a:xfrm>"#;
+    let child =
+        r#"<a:xfrm rot="5400000"><a:off x="500" y="500"/><a:ext cx="200" cy="100"/></a:xfrm>"#;
+    let shapes = format!(
+        "<p:grpSp><p:nvGrpSpPr/><p:grpSpPr>{group}</p:grpSpPr>{}</p:grpSp>",
+        shape("", child, "")
+    );
+    let (_, deck) = read(&one_slide(&shapes));
+
+    let placed = element(slide(&deck, 0), 0);
+    assert_eq!(placed.frame.value, [4_400, 2_100, 800, 200]);
+    assert_eq!(
+        (placed.rot.value, placed.flip.value),
+        (16_200_000, Some("h"))
+    );
+}
+
+#[test]
+fn a_slide_keeps_its_colour_map() {
+    let rest = r#"<p:clrMapOvr><a:overrideClrMapping bg1="dk1" tx1="lt1"/></p:clrMapOvr>"#;
+    let mut pptx = Pptx::default();
+    pptx.slide_with("", "", rest, &[]);
+    let (_, deck) = read(&pptx.build());
+
+    assert_eq!(
+        slide(&deck, 0).page.color_map,
+        [("bg1", "dk1"), ("tx1", "lt1")]
+    );
+}
+
+#[test]
+fn a_line_reference_gives_the_width_of_its_style() {
+    let styled = r#"<p:style><a:lnRef idx="2"><a:schemeClr val="accent3"/></a:lnRef></p:style>"#;
+    let own = format!(r#"{}<a:ln w="100"/>"#, xfrm([0, 0, 9, 9]));
+    let shapes = shape("", &xfrm([0, 0, 9, 9]), styled) + &shape("", &own, styled);
+    let mut pptx = Pptx::default();
+    pptx.formats = r#"<a:lnStyleLst><a:ln w="6350"/><a:ln w="12700"/></a:lnStyleLst>"#.to_owned();
+    pptx.slide(&shapes);
+    let (_, deck) = read(&pptx.build());
+
+    let widths: Vec<_> = slide(&deck, 0)
+        .page
+        .elements
+        .iter()
+        .map(|element| match &element.stroke.value {
+            Line::Solid { width, .. } => *width,
+            other => panic!("a line style, not {other:?}"),
+        })
+        .collect();
+    assert_eq!(widths, [12_700, 100]);
+}

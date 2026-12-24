@@ -99,6 +99,30 @@ fn an_xml_part_over_its_attributes_is_refused() {
     assert!(too_large(&commented(part("cmLst", "", &over))));
 }
 
+#[test]
+fn masters_and_layouts_over_a_limit_are_refused() {
+    let masters = |count: usize| {
+        let mut pptx = Pptx::default();
+        for _ in 1..count {
+            pptx.add_master(0, "");
+        }
+        pptx.slide("");
+        pptx.build()
+    };
+    assert_eq!(read(&masters(20)).1.masters.len(), 20);
+    assert!(too_large(&masters(21)));
+
+    // The first master has one layout of its own.
+    let layouts = |more: usize| {
+        let mut pptx = Pptx::default();
+        pptx.add_master(more, "");
+        pptx.slide("");
+        pptx.build()
+    };
+    assert_eq!(read(&layouts(199)).1.layouts.len(), 200);
+    assert!(too_large(&layouts(200)));
+}
+
 /// Slides whose one body is `runs` letters, each a run of its own with the properties given for
 /// its place.
 fn runs(slides: usize, runs: usize, properties: fn(usize) -> &'static str) -> Vec<u8> {
