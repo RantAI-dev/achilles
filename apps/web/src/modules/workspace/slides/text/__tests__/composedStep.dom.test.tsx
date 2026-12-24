@@ -4,16 +4,22 @@ import { afterEach, beforeAll, describe, expect, setSystemTime, test } from 'bun
 import * as Y from 'yjs';
 import { createHistory } from '../../model/history';
 import { TEXT_ORIGIN } from '../textSteps';
-import { benchOf, bodyIn, compose, ctrl, deckOf, end, fromOther, open, openDom, textNode, type, wait, words } from './bench';
+import { benchOf, bodyIn, compose, ctrl, deckOf, end, fromOther, open, openDom, select, textNode, type, wait, words } from './bench';
 
 beforeAll(openDom);
 afterEach(() => void setSystemTime());
 
 const WORD = ['に', 'にほ', 'にほん', '日本'];
+const later = (ms: number) => void setSystemTime(Date.now() + ms);
 /** Longer than typing holds together. */
-const pause = () => void setSystemTime(Date.now() + 700);
+const pause = () => later(700);
+
+/** Each a composition of its own, as a Korean input method makes them. */
+const SYLLABLES = [['ㅎ', '하', '한'], ['ㄱ', '그', '글']];
 
 function opened() {
+  // The clock stands still but for `pause`.
+  setSystemTime(new Date());
   const bench = benchOf(deckOf([{ content: ['ab'] }, { content: ['cd'] }]));
   bench.undo.destroy();
   const history = createHistory(bench.doc, TEXT_ORIGIN);
@@ -21,13 +27,16 @@ function opened() {
   const { editor } = text;
   editor.view.focus();
   end(editor, 0);
-  const line = () => words(bodyIn(bench.doc))[0];
+  const line = (at = 0) => words(bodyIn(bench.doc))[at];
   const slow = (steps = WORD, between: (step: number) => void = () => {}) => {
     const held = line();
     return compose(editor, textNode(editor.view.dom, held), held.length, steps, (step) => {
       between(step);
       pause();
     });
+  };
+  const quick = async (at = 0, of = SYLLABLES, between = () => {}) => {
+    for (const steps of of) await compose(editor, textNode(editor.view.dom, line(at)), line(at).length, steps, between);
   };
   const send = (name: string, data = '') => editor.view.dom.dispatchEvent(new CompositionEvent(name, { bubbles: true, data }));
   /** The line after each press of undo, until nothing is left. */
@@ -48,7 +57,7 @@ function opened() {
     history.undo();
     history.undo();
   };
-  return { doc: bench.doc, history, line, slow, send, back, typesAsBefore, ...text };
+  return { doc: bench.doc, history, line, slow, quick, send, back, typesAsBefore, ...text };
 }
 
 describe('a slow composition', () => {
@@ -83,9 +92,10 @@ describe('a slow composition', () => {
     expect(back()).toEqual(['ab']);
   });
 
-  test('and the next one right after it are two steps', async () => {
+  test('and the next one after a pause are two steps', async () => {
     const { slow, back, typesAsBefore } = opened();
     await slow();
+    pause();
     await slow(['ご', '語']);
     typesAsBefore();
     expect(back()).toEqual(['ab日本', 'ab']);
@@ -139,6 +149,108 @@ describe('a slow composition', () => {
     await wait(60);
     expect(line()).toBe('abx');
     typesAsBefore();
+  });
+});
+
+describe('compositions that follow each other quickly', () => {
+  test('are one step, which leaves the text before them whole', async () => {
+    const { editor, line, quick, back, typesAsBefore } = opened();
+    type(editor, 'x');
+    await quick();
+    expect(line()).toBe('abx한글');
+    ctrl(editor, 'z');
+    expect(line()).toBe('abx');
+    ctrl(editor, 'z', true);
+    expect(line()).toBe('abx한글');
+    typesAsBefore();
+    expect(back()).toEqual(['abx', 'ab']);
+  });
+
+  test('are measured from the end of one to the start of the next, however slow each is', async () => {
+    const { quick, back } = opened();
+    const { quick: pausing, back: backThere } = opened();
+    // The clock of a step moves before the end of the composition, as while a candidate is chosen.
+    await quick(0, SYLLABLES, pause);
+    expect(back()).toEqual(['ab']);
+    await pausing(0, [SYLLABLES[0]], pause);
+    later(500);
+    await pausing(0, [SYLLABLES[1]], pause);
+    expect(backThere()).toEqual(['ab한', 'ab']);
+  });
+
+  test('are two steps with a pause between them', async () => {
+    const { quick, back } = opened();
+    await quick(0, [SYLLABLES[0]]);
+    pause();
+    await quick(0, [SYLLABLES[1]]);
+    expect(back()).toEqual(['ab한', 'ab']);
+  });
+
+  test('are parted by a letter typed between them', async () => {
+    const { editor, quick, back } = opened();
+    await quick(0, [SYLLABLES[0]]);
+    type(editor, 'x');
+    await quick(0, [SYLLABLES[1]]);
+    expect(back()).toEqual(['ab한x', 'ab']);
+  });
+
+  test('are parted by a space that the same key types which ended the first', async () => {
+    const { editor, line, send, quick, back } = opened();
+    const node = textNode(editor.view.dom, 'ab');
+    send('compositionstart');
+    node.appendData('한');
+    document.getSelection()!.collapse(node, 3);
+    await wait(60);
+    send('compositionend', '한');
+    type(editor, ' ');
+    await quick(0, [SYLLABLES[1]]);
+    expect(line()).toBe('ab한 글');
+    expect(back()).toEqual(['ab한 ', 'ab']);
+  });
+
+  test('are not parted by what the browser changed last and nobody has read yet', async () => {
+    const { editor, line, send, quick, back } = opened();
+    const node = textNode(editor.view.dom, 'ab');
+    send('compositionstart');
+    node.appendData('하');
+    document.getSelection()!.collapse(node, 3);
+    await wait(60);
+    node.replaceData(2, 1, '한');
+    send('compositionend', '한');
+    await wait(60);
+    await quick(0, [SYLLABLES[1]]);
+    expect(line()).toBe('ab한글');
+    expect(back()).toEqual(['ab']);
+  });
+
+  test('are not parted by another person', async () => {
+    const { doc, quick, back } = opened();
+    await quick(0, [SYLLABLES[0]]);
+    fromOther(doc, (theirs) => ((bodyIn(theirs).get(1) as Y.XmlElement).get(0) as Y.XmlText).insert(0, '!'));
+    await quick(0, [SYLLABLES[1]]);
+    expect(back()).toEqual(['ab']);
+  });
+
+  test('are parted by an undo between them', async () => {
+    const { history, line, quick, back } = opened();
+    await quick(0, [SYLLABLES[0]]);
+    history.undo();
+    await quick(0, [SYLLABLES[1]]);
+    expect(line()).toBe('ab글');
+    expect(back()).toEqual(['ab']);
+  });
+
+  test('are one step in two places too, as quick typing is', async () => {
+    const typed = opened();
+    type(typed.editor, 'x');
+    select(typed.editor, 1, 2);
+    type(typed.editor, 'y');
+    expect([typed.line(), typed.line(1), typed.back()]).toEqual(['abx', 'cdy', ['ab']]);
+    const composed = opened();
+    await composed.quick(0, [SYLLABLES[0]]);
+    select(composed.editor, 1, 2);
+    await composed.quick(1, [SYLLABLES[1]]);
+    expect([composed.line(), composed.line(1), composed.back()]).toEqual(['ab한', 'cd글', ['ab']]);
   });
 });
 
