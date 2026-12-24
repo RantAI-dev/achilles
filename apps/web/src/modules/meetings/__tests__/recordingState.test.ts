@@ -42,6 +42,7 @@ import {
   recordRecordingChange,
   subscribeRecordingState,
   resetRecordingConsent,
+  toActiveRecordingResponse,
 } from '../state/recordingState';
 
 describe('meetingRecordings client', () => {
@@ -242,6 +243,38 @@ describe('recordingState monotonicity, consent, and reconciliation', () => {
 
   afterEach(() => {
     resetRecordingConsent();
+  });
+
+  it('keeps consentEnforced of a recording when a later update does not say', () => {
+    const frame = (updatedAt: string, more: Record<string, unknown> = {}) =>
+      parseMeetingRecordingChangedFrame({
+        type: 'event',
+        event: {
+          type: 'meeting.recording_changed',
+          data: {
+            meetingId: 'm-1',
+            recordingId: 'rec-1',
+            sessionNumber: 1,
+            status: 'recording',
+            startedBy: 'u-1',
+            startedAt: '2026-12-14T10:00:00.000Z',
+            endedAt: null,
+            endReason: null,
+            updatedAt,
+            ...more,
+          },
+        },
+      })!;
+    const enforced = () => toActiveRecordingResponse(getMonotonicRecording(0, 'm-1')!)?.consentEnforced;
+
+    recordRecordingChange(0, frame('2026-12-14T10:00:01.000Z'));
+    expect(enforced()).toBe(false);
+    recordRecordingChange(0, frame('2026-12-14T10:00:02.000Z', { consentEnforced: true }));
+    expect(enforced()).toBe(true);
+    recordRecordingChange(0, frame('2026-12-14T10:00:03.000Z'));
+    expect(enforced()).toBe(true);
+    recordRecordingChange(0, frame('2026-12-14T10:00:04.000Z', { consentEnforced: false }));
+    expect(enforced()).toBe(false);
   });
 
   it('orders updates monotonically and never lets an older or terminal event hide a newer active recording', () => {

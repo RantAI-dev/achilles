@@ -2033,6 +2033,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/meetings/{id}/recordings/{recordingId}/consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Stores the caller's own answer to a recording for one of their connections. */
+        put: operations["put_recording_consent"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/meetings/{id}/recordings/{recordingId}/download": {
         parameters: {
             query?: never;
@@ -3195,6 +3212,8 @@ export interface components {
         };
         /** @description Active recording summary embedded on meeting and join responses. */
         ActiveRecordingResponse: {
+            /** @description Whether the recorder supports taking consent back during the recording. */
+            consentEnforced: boolean;
             id: string;
             /** Format: int32 */
             sessionNumber: number;
@@ -4851,6 +4870,17 @@ export interface components {
             instanceStart?: string | null;
             startAt: string;
         };
+        /** @description Request body for `PUT /v1/meetings/{id}/recordings/{recordingId}/consent`. */
+        PutRecordingConsentRequest: {
+            /** @description The media session id of the caller's connection. */
+            connectionId: string;
+            decision: components["schemas"]["RecordingConsentDecision"];
+            /**
+             * Format: int32
+             * @description Counted by the client for each connection, starting at 1.
+             */
+            revision: number;
+        };
         /**
          * @description Whether a quoted message's attachments are all images (W2-17).
          * @enum {string}
@@ -4900,6 +4930,19 @@ export interface components {
         };
         ReadyChecks: {
             postgres: string;
+        };
+        /**
+         * @description A person's answer to being recorded.
+         * @enum {string}
+         */
+        RecordingConsentDecision: "stay" | "withdraw";
+        /** @description The newest stored answer of one connection. */
+        RecordingConsentResponse: {
+            connectionId: string;
+            decidedAt: string;
+            decision: components["schemas"]["RecordingConsentDecision"];
+            /** Format: int32 */
+            revision: number;
         };
         /**
          * @description Reason a meeting recording stopped or failed.
@@ -5246,6 +5289,14 @@ export interface components {
             /** Format: int64 */
             sizeBytes: number;
             spaceId?: string | null;
+        };
+        /** @description Request body for `POST /v1/meetings/{id}/recordings`. */
+        StartRecordingRequest: {
+            /**
+             * @description The media session id of the host's own connection. With it, the start stores that the
+             *     host stays.
+             */
+            connectionId?: string | null;
         };
         /** @description Payload of a `system` message. */
         SystemInfo: {
@@ -15049,7 +15100,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": null | components["schemas"]["JoinMeetingRequest"];
+                "application/json": null | components["schemas"]["StartRecordingRequest"];
             };
         };
         responses: {
@@ -15205,6 +15256,91 @@ export interface operations {
                 };
             };
             /** @description Media plane not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    put_recording_consent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Meeting id */
+                id: string;
+                /** @description Recording id */
+                recordingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutRecordingConsentRequest"];
+            };
+        };
+        responses: {
+            /** @description The newest stored answer of that connection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingConsentResponse"];
+                };
+            };
+            /** @description Malformed id or invalid body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Meeting or recording not found, or the caller is not admitted */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Call conflict, recording not active, withdrawal not supported, or too many answers */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured or server busy */
             503: {
                 headers: {
                     /** @description Seconds to wait before retrying */

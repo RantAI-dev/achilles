@@ -43,7 +43,7 @@ export function makeMeeting(overrides: Partial<WithActiveRecording<MeetingDetail
 }
 
 export function makeActiveRec(id = 'rec-1', status: ActiveRecordingResponse['status'] = 'recording', updatedAt = T2): ActiveRecordingResponse {
-  return { id, sessionNumber: 1, status, startedBy: HOST_ID, startedAt: T2, updatedAt };
+  return { id, sessionNumber: 1, status, startedBy: HOST_ID, startedAt: T2, updatedAt, consentEnforced: false };
 }
 
 export function wsRec(
@@ -75,6 +75,7 @@ export function wsRec(
         endedAt: opts.endedAt ?? null,
         endReason: opts.endReason ?? null,
         updatedAt,
+        consentEnforced: false,
       },
     },
   };

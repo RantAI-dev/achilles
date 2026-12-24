@@ -50,6 +50,9 @@ mod db_guard;
 
 use db_guard::{DbGuard, finish_all};
 
+#[path = "meetings_recordings_pg/consent.rs"]
+mod consent;
+
 const BIN: &str = env!("CARGO_BIN_EXE_achilles-server");
 const WEB_ORIGIN: &str = "http://web.allowed.test";
 
