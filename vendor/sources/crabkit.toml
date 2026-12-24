@@ -40,6 +40,5 @@ left_out = [
   "crates/proto/protos/rpc",
 ]
 added = ["Cargo.lock", "Cargo.toml"]
-tests = false
-reason = "the next change brings the patches that its tests need"
+tests = true
 security = "https://github.com/sockudo/crabkit/security/advisories"
