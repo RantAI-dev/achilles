@@ -81,6 +81,8 @@ export interface Given {
   /** Whether the key file holds rows at all. */
   rows?: boolean;
   forbid?: string[];
+  /** Further recordings of the key file, each with its rows. */
+  also?: Record<string, NonNullable<RecordingKey['rows']>>;
   allowed?: Interval[];
   clockShiftMs?: number;
   expect?: Range[];
@@ -118,12 +120,13 @@ export async function run(objects: Stored[], given: Given = {}): Promise<Outcome
     for (const [name, bytes] of Object.entries(given.files ?? {})) put('objects', name, bytes);
     for (const [name, bytes] of Object.entries(given.openUploads ?? {})) put('open', name, bytes);
     const key = { ...KEY, rows: given.rows === false ? null : rows, ...given.key };
+    const also = Object.entries(given.also ?? {}).map(([id, of]) => [id, { ...KEY, rows: of }] as const);
     return await scan(
       {
         objects: join(root, 'objects'),
         openUploads: given.openUploads ? join(root, 'open') : undefined,
         forbid: given.forbid ?? FORBID,
-        keys: new Map([[RECORDING, key]]),
+        keys: new Map([[RECORDING, key], ...also]),
         allowed: given.allowed ? new Map([[RECORDING, given.allowed]]) : undefined,
         clockShiftMs: given.clockShiftMs,
         expect: given.expect ?? [],

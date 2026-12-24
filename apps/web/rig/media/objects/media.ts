@@ -38,7 +38,7 @@ const brokeOff = ({ code }: Ran): string | null => (code === 0 || code === 69 ? 
 
 function errorsOf({ code, log }: Ran): string[] {
   const lines = log.split('\n').filter((line) => /\[(error|fatal|panic)\]/.test(line));
-  const clean = [...new Set(lines.map((line) => line.replace(/\[[^\]]* @ 0x[0-9a-f]+\] /g, '').trim()))].slice(0, 5);
+  const clean = [...new Set(lines.map((line) => line.replace(/\[[^\]]* @ 0x[0-9a-f]+\] /g, '').trim()))];
   if (code !== 0 && clean.length === 0) clean.push(`ffmpeg ended with ${code}`);
   return clean;
 }

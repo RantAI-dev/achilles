@@ -35,6 +35,12 @@ export class Findings {
   readonly problems: Problem[] = [];
   /** Frames after a marked loss that did not decode, per object. */
   readonly excused = new Map<string, number>();
+  /** Everything the decoder of the logs said, once per object, also about excused frames. */
+  readonly decoderErrors = new Set<string>();
+
+  decoderError(object: string, why: string): void {
+    this.decoderErrors.add(`${object}  ${why}`);
+  }
 
   hit(object: string, what: Hit['what'], detail: string, at: { us?: number; second?: number; may?: boolean } = {}): void {
     this.hits.push({ object, what, detail, us: at.us ?? null, second: at.second ?? null, may: at.may ?? false });

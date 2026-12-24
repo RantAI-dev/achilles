@@ -113,6 +113,11 @@ export async function scan(input: ScanInput, decoder: Decoder): Promise<Outcome>
   }
 
   for (const [recording, { rows }] of input.keys) {
+    // Without both, "nothing found" would say nothing about this recording.
+    if (rows === null) findings.problem(recording, 'no rows given for this recording: what is counted can not be told');
+    if (![...stored].some((place) => place.startsWith(`${recording}/`))) {
+      findings.problem(recording, 'no object of this recording in the download');
+    }
     for (const { fence, seq } of rows ?? []) {
       if (!stored.has(`${recording}/${fence}/${seq}`)) findings.problem(recording, `the counted object ${fence}-${seq} is not in the download`);
     }
@@ -123,11 +128,11 @@ export async function scan(input: ScanInput, decoder: Decoder): Promise<Outcome>
   const intervalsOf = (opened: Opened): Interval[] => input.allowed?.get(opened.name.recording) ?? [];
   if (input.allowed) {
     for (const opened of logs) {
-      if (opened.row) {
-        for (const { object, rule, offset, why } of checkAllowed(opened, intervalsOf(opened), shiftUs)) {
-          findings.hit(object, 'time', `rule ${rule} at offset ${offset}: ${why}`);
-        }
-      } else if (input.keys.get(opened.name.recording)?.rows === null) {
+      for (const { object, rule, offset, why } of checkAllowed(opened, intervalsOf(opened), shiftUs)) {
+        findings.hit(object, 'time', `rule ${rule} at offset ${offset}: ${why}`);
+      }
+      // What lies outside even the looser end is sure; the rest is not.
+      if (input.keys.get(opened.name.recording)?.rows === null) {
         findings.problem(opened.object, 'allowed times are given but no rows: rule 16 can not be judged');
       }
     }
