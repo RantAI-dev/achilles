@@ -2,6 +2,8 @@
 //! working snapshot, the head at seq zero and the `asset.content_updated` row, as the copy of a
 //! duplicate gets them.
 
+use std::collections::BTreeSet;
+
 use achilles_core::asset_kind::AssetKind;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -9,6 +11,7 @@ use uuid::Uuid;
 use crate::INITIAL_GENERATION;
 use crate::codec;
 use crate::compact::merge::{compress, encode, replay};
+use crate::compact::pins;
 use crate::compact::steps::{ContentUpdated, insert_content_updated, insert_snapshot};
 use crate::duplicate::insert_head;
 use crate::error::CrdtError;
@@ -44,6 +47,13 @@ impl CrdtStore {
 
     /// Writes `seed` as the content of an asset that the caller's transaction has just created.
     /// The caller holds the organization `FOR KEY SHARE`, and wakes the outbox after its commit.
+    ///
+    /// `pictures` are the ready blobs the content shows. The snapshot pins them, which releases
+    /// their upload reservations.
+    ///
+    /// # Errors
+    ///
+    /// [`CrdtError::BlobUnavailable`] when one of `pictures` is not there to be pinned.
     pub async fn insert_seed(
         &self,
         conn: &mut PgConnection,
@@ -53,7 +63,6 @@ impl CrdtStore {
         seed: &SeedSnapshot,
         pictures: &[Uuid],
     ) -> Result<(), CrdtError> {
-        let _ = pictures;
         let snapshot = SnapshotMeta {
             id: Uuid::now_v7(),
             org_id,
@@ -74,7 +83,17 @@ impl CrdtStore {
             &seed.stored,
         )
         .await?;
+        // The head is new in this transaction, so writing it after a storage row the caller holds
+        // makes nobody wait.
         insert_head(conn, org_id, asset_id, 0, (0, 0), Some(snapshot.id)).await?;
+        let shown: BTreeSet<Uuid> = pictures.iter().copied().collect();
+        let ready = pins::classify(conn, org_id, &shown).await?.ready;
+        let releaser = self.releaser.as_ref();
+        let pinned =
+            pins::release_and_pin(conn, releaser, org_id, asset_id, snapshot.id, &ready).await?;
+        if pinned.len() != shown.len() {
+            return Err(CrdtError::BlobUnavailable);
+        }
         insert_content_updated(
             conn,
             &ContentUpdated {

@@ -11,7 +11,7 @@ use achilles_crdt::{CrdtError, SeedSnapshot};
 use achilles_db::BoxFuture;
 use achilles_office::{
     ImportContext, ImportPayload, OfficeError, OfficeFormat, OfficeImportHandler, OfficeImportJob,
-    OfficePermit, PreparedImport,
+    OfficeImportJobView, OfficePermit, PreparedImport,
 };
 use achilles_workspace::hooks::AssetCreateRefusal;
 use achilles_workspace::{WorkspaceCaller, WorkspaceError};
@@ -19,12 +19,13 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::OfficeImports;
+use super::import_pictures::Pictures;
 
 /// The longest the source may take to arrive from object storage.
 const SOURCE_READ_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// What a caller is told to wait when object storage did not give the source.
-const SOURCE_RETRY_SECS: u64 = 5;
+/// What a caller is told to wait when object storage did not give the source or take a picture.
+pub(super) const STORAGE_RETRY_SECS: u64 = 5;
 
 /// One run of one job.
 pub(super) struct ImportRun {
@@ -32,12 +33,21 @@ pub(super) struct ImportRun {
     hold: Arc<OfficePermit>,
     /// The person as `lock_target` found them, for `commit`.
     person: Mutex<Option<WorkspaceCaller>>,
+    /// The pictures of the run that reached `commit`, kept until the settlement is known.
+    settling: Mutex<Option<Settling>>,
+}
+
+struct Settling {
+    pictures: Pictures,
+    /// The asset `commit` made with them.
+    asset: Option<Uuid>,
 }
 
 /// What `prepare` hands to `commit`.
 struct Ready {
     kind: AssetKind,
     seed: SeedSnapshot,
+    pictures: Pictures,
 }
 
 impl ImportRun {
@@ -46,6 +56,23 @@ impl ImportRun {
             imports,
             hold,
             person: Mutex::new(None),
+            settling: Mutex::new(None),
+        }
+    }
+
+    /// Keeps the pictures when the job's asset is the one this run made with them. Any other
+    /// end gives them back, as does an outcome nobody knows: what a pin holds stays.
+    pub(super) fn settled(&self, outcome: &Result<OfficeImportJobView, OfficeError>) {
+        let settling = self
+            .settling
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let (Some(settling), Ok(view)) = (settling, outcome)
+            && settling.asset.is_some()
+            && view.result_asset_id == settling.asset
+        {
+            settling.pictures.keep();
         }
     }
 
@@ -124,8 +151,17 @@ impl ImportRun {
             .await
             .map_err(|error| OfficeError::Internal(error.to_string()))?
             .map_err(crdt_error)?;
+        // Last, so nothing is stored for a document that cannot be made.
+        let pictures = self
+            .imports
+            .store_pictures(job, importer, &source, &self.hold, document.pictures)
+            .await?;
         Ok(PreparedImport::with_dropped(
-            Ready { kind, seed },
+            Ready {
+                kind,
+                seed,
+                pictures,
+            },
             document.dropped,
         ))
     }
@@ -135,7 +171,7 @@ impl ImportRun {
 fn source_unread(job: &OfficeImportJob, cause: &str) -> OfficeError {
     tracing::warn!(job_id = %job.id, cause, "reading the import source failed");
     OfficeError::Overloaded {
-        retry_after_secs: SOURCE_RETRY_SECS,
+        retry_after_secs: STORAGE_RETRY_SECS,
     }
 }
 
@@ -184,10 +220,20 @@ impl OfficeImportHandler for ImportRun {
                 .unwrap_or_else(PoisonError::into_inner)
                 .take()
                 .ok_or_else(|| OfficeError::Internal("the target was not locked".to_owned()))?;
-            let ready = prepared
+            let Ready {
+                kind,
+                seed,
+                pictures,
+            } = *prepared
                 .into_inner()
                 .downcast::<Ready>()
                 .map_err(|_| OfficeError::Internal("another handler prepared this".to_owned()))?;
+            let images = pictures.images().to_vec();
+            let blob_ids: Vec<Uuid> = images.iter().map(|&(id, _)| id).collect();
+            *self.settling.lock().unwrap_or_else(PoisonError::into_inner) = Some(Settling {
+                pictures,
+                asset: None,
+            });
             // Only a job queued before the column existed has none.
             let title = match job.title.as_str() {
                 "" => "Untitled".to_owned(),
@@ -196,14 +242,27 @@ impl OfficeImportHandler for ImportRun {
             let asset = self
                 .imports
                 .workspace
-                .create_imported_asset(tx, &person, ready.kind, title, job.target_space_id)
+                .create_imported_asset(tx, &person, kind, title, job.target_space_id)
+                .await
+                .map_err(workspace_error)?;
+            self.imports
+                .workspace
+                .register_imported_images(tx, &person, &asset, &images)
                 .await
                 .map_err(workspace_error)?;
             self.imports
                 .crdt
-                .insert_seed(tx, job.org_id, asset.id, ready.kind, &ready.seed, &[])
+                .insert_seed(tx, job.org_id, asset.id, kind, &seed, &blob_ids)
                 .await
                 .map_err(crdt_error)?;
+            if let Some(settling) = self
+                .settling
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_mut()
+            {
+                settling.asset = Some(asset.id);
+            }
             Ok(asset.id)
         })
     }

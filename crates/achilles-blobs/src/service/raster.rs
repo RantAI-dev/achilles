@@ -24,7 +24,10 @@ pub fn is_raster_type(content_type: &str) -> bool {
     )
 }
 
-fn raster_of(head: &[u8]) -> Option<RasterImage> {
+/// The raster image `head`, the first bytes of an object, says it is; `None` when it is not one,
+/// or its header is unreadable or names too large a picture.
+#[must_use]
+pub fn raster_image_of(head: &[u8]) -> Option<RasterImage> {
     let content_type = sniff::detect_file(head).filter(|found| is_raster_type(found))?;
     let (width, height) = image_dims::image_dimensions(head)?;
     let side = 1..=image_dims::EMBEDDED_IMAGE_MAX_PX;
@@ -63,7 +66,7 @@ impl BlobService {
             .ok_or_else(|| BlobError::Internal("ready blob missing storage_key".to_owned()))?;
         let read = self.store.read_head(&key, RASTER_HEAD_BYTES);
         match tokio::time::timeout(self.config.timeout, read).await {
-            Ok(Ok(head)) => Ok(raster_of(&head)),
+            Ok(Ok(head)) => Ok(raster_image_of(&head)),
             Ok(Err(StoreError::Missing)) => Err(BlobError::NotFound),
             Ok(Err(StoreError::Upstream(cause))) => Err(BlobError::Upstream(cause)),
             Ok(Err(StoreError::Timeout)) | Err(_) => Err(BlobError::Timeout),
