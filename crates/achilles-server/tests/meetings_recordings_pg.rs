@@ -16,7 +16,8 @@ use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
 use achilles_core::config::{RecordingConfig, S3Config, WebConfig};
 use achilles_meetings::calls::{CallMediaKind, CallService, StartCallInput, register_call_card};
 use achilles_meetings::livekit::{NoopEgressPlane, NoopMediaPlane};
-use achilles_meetings::{Caller, EgressPlane, MediaPlane, RecordingWakes};
+use achilles_meetings::recordings_for_test::{NewRecording, insert_starting_rust, to_composing};
+use achilles_meetings::{Caller, EgressPlane, MediaPlane, RecordingEndReason, RecordingWakes};
 use achilles_notify::{
     NotificationEvent, NotificationPublisher, NotificationRegistry, NotificationSource,
 };
@@ -1543,6 +1544,191 @@ async fn recording_routes_enforce_guard_orders_flags_dispositions_and_active_rec
         .0,
         StatusCode::CONFLICT
     );
+
+    // 8. A recording whose file is still being put together reads as `processing` and may be
+    // deleted by its host. Its change event says the same.
+    let (session_number, room_name): (i32, String) =
+        sqlx::query_as("SELECT session_number, livekit_room_name FROM meetings WHERE id = $1")
+            .bind(meeting_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    let composing_id = Uuid::now_v7();
+    let mut tx = db.pool.begin().await.unwrap();
+    assert!(
+        insert_starting_rust(
+            &mut tx,
+            &NewRecording {
+                id: composing_id,
+                org_id,
+                meeting_id,
+                session_number,
+                livekit_room_name: room_name,
+                started_by: Some(host_id),
+            },
+            &[5_u8; 32],
+            "0a1b2c3d",
+        )
+        .await
+        .unwrap()
+    );
+    sqlx::query(
+        "INSERT INTO meeting_recording_log_objects \
+             (recording_id, org_id, fence, seq, first_us, last_us, bytes, sha256) \
+         VALUES ($1, $2, 1, 0, 1000, 2000, 4096, $3)",
+    )
+    .bind(composing_id)
+    .bind(org_id)
+    .bind(vec![9_u8; 32])
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    assert!(
+        to_composing(
+            &mut tx,
+            composing_id,
+            RecordingEndReason::HostStopped,
+            Some(12)
+        )
+        .await
+        .unwrap()
+    );
+    tx.commit().await.unwrap();
+    let raw_status: String =
+        sqlx::query_scalar("SELECT status FROM meeting_recordings WHERE id = $1")
+            .bind(composing_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(raw_status, "composing");
+
+    let composing_in_list = |list: &Value| {
+        list["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == composing_id.to_string())
+            .cloned()
+    };
+    let (st, _, list) = req(
+        &app_on,
+        "GET",
+        &start_path,
+        Some(&host_cookie),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let item = composing_in_list(&list).expect("the composing recording is listed");
+    assert_eq!(item["status"], "processing");
+    assert_eq!(item["isDeletable"], true);
+    assert_eq!(item["isDelayed"], false);
+    assert_eq!(item["expectedReadyAt"], Value::Null);
+    assert_eq!(item["durationSeconds"], 12);
+    // A new row misses nothing.
+    assert_eq!(item["hasMissingPeople"], false);
+    assert_eq!(item["hasMissingPictures"], false);
+    // What a recorder left out is read from the row, each of the two on its own.
+    for (people, pictures) in [(true, false), (false, true)] {
+        sqlx::query(
+            "UPDATE meeting_recordings SET missing_people = $2, missing_pictures = $3 \
+             WHERE id = $1",
+        )
+        .bind(composing_id)
+        .bind(people)
+        .bind(pictures)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        let (_, _, list) = req(
+            &app_on,
+            "GET",
+            &start_path,
+            Some(&host_cookie),
+            None,
+            None,
+            None,
+        )
+        .await;
+        let item = composing_in_list(&list).unwrap();
+        assert_eq!(item["hasMissingPeople"], people);
+        assert_eq!(item["hasMissingPictures"], pictures);
+    }
+
+    let changed: Value = sqlx::query_scalar(
+        "SELECT payload FROM outbox_events \
+         WHERE event_type = 'meeting.recording_changed' AND payload->>'recordingId' = $1 \
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(composing_id.to_string())
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(changed["status"], "processing");
+    assert_eq!(changed["isDeletable"], true);
+
+    // Once a run failed, the list says that the file takes longer.
+    sqlx::query(
+        "UPDATE meeting_recording_jobs SET first_failed_at = now() \
+         WHERE recording_id = $1 AND kind = 'compose'",
+    )
+    .bind(composing_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let (_, _, list) = req(
+        &app_on,
+        "GET",
+        &start_path,
+        Some(&member_cookie),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(composing_in_list(&list).unwrap()["isDelayed"], true);
+
+    assert_eq!(
+        req(
+            &app_on,
+            "DELETE",
+            &format!("/v1/meetings/{meeting_id}/recordings/{composing_id}"),
+            Some(&member_cookie),
+            Some(WEB_ORIGIN),
+            None,
+            None
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        req(
+            &app_on,
+            "DELETE",
+            &format!("/v1/meetings/{meeting_id}/recordings/{composing_id}"),
+            Some(&host_cookie),
+            Some(WEB_ORIGIN),
+            None,
+            None
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let (_, _, list) = req(
+        &app_on,
+        "GET",
+        &start_path,
+        Some(&host_cookie),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(composing_in_list(&list), None);
 
     db.finish().await;
 }
