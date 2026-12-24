@@ -37,7 +37,14 @@ export const RestoreQuestion: React.FC<RestoreQuestionProps> = ({
       <Button variant="ghost" size="sm" data-focus="cancelRestore" onClick={onCancel}>
         Cancel
       </Button>
-      <Button size="sm" disabled={pending} onClick={onConfirm}>
+      {/* Never `disabled`: a disabled button drops the focus it holds. No `pointer-events-none`
+          either, or a click would fall through and take that focus. */}
+      <Button
+        size="sm"
+        aria-disabled={pending}
+        className="aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-primary aria-disabled:active:scale-100"
+        onClick={() => void (pending || onConfirm())}
+      >
         {confirmLabel}
       </Button>
     </div>
