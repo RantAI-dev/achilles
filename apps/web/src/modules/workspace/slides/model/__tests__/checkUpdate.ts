@@ -248,9 +248,8 @@ const structs = (doc: Y.Doc) => [...doc.store.clients.values()].reduce((sum, lis
 
 /**
  * The limits of the whole document that the update takes it past, or further past. Size and blocks
- * are those of a document without what was deleted, as the server holds it; `after` keeps that, so
- * one is only built where it can pass a limit. `size` and `added` are those of `before` and the
- * update in bytes.
+ * are those of a document without what was deleted, as the server holds it. `size` and `added` are
+ * those of `before` and of the update in bytes.
  */
 function overfull(before: Y.Doc, after: Y.Doc, old: Walk, now: Walk, size: number, added: number): string[] {
   const [had, held] = [stored(before, old), stored(after, now)];
