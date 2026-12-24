@@ -263,7 +263,8 @@ async fn one_address_does_not_take_every_place() {
 async fn a_busy_engine_is_a_reason_to_come_back() {
     use crate::fault::Fault;
     let mut engine = quiet_config();
-    engine.limits.command_wait = Duration::from_millis(200);
+    // Longer than a loaded machine needs for the first join.
+    engine.limits.command_wait = Duration::from_secs(1);
     let server = Server::with_engine(engine, |_| {}).await;
     let (mut client, _) = server.join("rina").await;
     client.fresh_token().await;
@@ -272,7 +273,7 @@ async fn a_busy_engine_is_a_reason_to_come_back() {
     // The call itself is given up as well, and the engine does nothing from now on.
     let _ = server
         .engine
-        .fault(Fault::Stall(Duration::from_secs(3)))
+        .fault(Fault::Stall(Duration::from_secs(4)))
         .await;
     client.send(ping()).await;
     let (answer, ready, closed) =
