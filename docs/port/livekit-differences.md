@@ -9,7 +9,7 @@ again. Paths in "Where" are relative to `crates/achilles-sfu/src/`, Go paths to 
 | D-1 | allocator | Sound is not counted | See D-13, which replaced this row | | plan, 24 December 2026 |
 | D-2 | `streamallocator/streamallocator.rs` (`add_track`), `streamallocator/allocate.rs` (the three sorted track lists) | Tracks come out of a Go map in random order and `sort.Sort` is not stable (`streamallocator/streamallocator.go:1401`, `:1436`) | Tracks are kept in the order they were added; every sort is stable, ties stay in that order | A result that changes from run to run cannot be tested | plan, 24 December 2026 |
 | D-3 | estimate and probing | | Withdrawn on 24 December 2026: the estimate from REMB and the probing are ported (`bwe/`, `ccutils/`, `pacer/`) | | plan, 24 December 2026 |
-| D-4 | `streamtracker/streamtracker.rs` (`bitrate_report`, `next_tick`) | The report runs on a ticker, the time between two reports is never 0. A ticker interval of 0 or less ends the process | A report made 0 or less after the one before it is skipped. A ticker set up with an interval of 0 or less never ticks | A caller could pass the same time twice | plan, 24 December 2026 |
+| D-4 | `streamtracker/streamtracker.rs` (`bitrate_report`, `next_tick`) | The report runs on a ticker, the time between two reports is never 0, and Go's ticker takes no interval of 0 or less | A report made 0 or less after the one before it is skipped. A ticker set up with an interval of 0 or less never ticks | A caller could pass the same time twice | plan, 24 December 2026 |
 | D-5 | `streamtracker/streamtracker.rs` (`wake_up_until`), `streamtrackermanager.rs` (`process`) | Two ticks at the same instant: Go picks one at random (`streamtracker/streamtracker.go:270`) | Status first, then bitrate. In the manager the trackers go first, by layer, then the reporter | The two ticks of a tracker touch different fields; the recorded cases use the same order | plan, 24 December 2026 |
 | D-6 | `forwarder/types.rs` (`ForwardError`), `forwarder/distance.rs`, `forwarder/provisional.rs`, `streamallocator/streamallocator.rs` (`Counters::check`), `streamtrackermanager.rs` (`Invalid`), `rtpmunger/mod.rs` (`Error::Invalid`) | An index out of range panics, and so does a provisional call before the first prepare | The error `Invalid` and nothing changes. A padding count too large to serve is `Invalid` too. `get_tracker` answers `None` and counts. The allocator skips the track and counts it; when the one track it is allocating fails, the pass ends there | A malformed packet or a layer number that no table has must not end the process | plan, 24 December 2026 |
 | D-7 | all modules, for example `Counters` in `rtpmunger/mod.rs`, `pacer/probe_observer.rs` and `streamtrackermanager.rs` | Logs | Counters for the warnings and errors, nothing else is logged | No logging dependency in the crate | plan, 24 December 2026 |
@@ -25,13 +25,14 @@ Behaviour of the Go code is ported as it is, also where a reader may expect some
 recorded cases hold. Such places carry a comment with the Go line in the code. Changes to them come after
 cutover, each in its own pull request.
 
-## Stated in the code, without a number
+## Smaller differences
 
-The code describes these differences where they are and gives them no number.
+The code describes these where they are. They follow from D-8 (no goroutine in the crate) or change no result
+for the inputs the product has.
 
-| Where | Go | Rust |
-|---|---|---|
-| `ccutils/prober.rs` (`Prober`) | A cluster added within 10 ms after the last one went away starts a second goroutine next to the first, and both send for it | One runner: the new cluster takes the place of the old wake-up |
-| `streamtrackermanager.rs` (`start`) | A second start starts a second reporter | A second start changes nothing |
-| `streamtrackermanager.rs` | `OnMaxPublishedLayerChanged` runs on a goroutine of its own (`streamtrackermanager.go:323`) | The call comes where the layer is added |
-| `streamtrackermanager.rs` | Mime types are normalised before they are compared | Compared without regard to ASCII case, which gives the same for the types Go knows |
+| # | Where | Go | Rust | Why | Agreed by, date |
+|---|---|---|---|---|---|
+| D-15 | `ccutils/prober.rs` (`Prober`) | The prober's goroutine ends when no cluster is left and is started again for the next cluster | One runner: a new cluster takes the place of the old wake-up | No goroutine in the crate; the recorded cases add clusters only where both give the same | plan, 24 December 2026 |
+| D-16 | `streamtrackermanager.rs` (`start`) | Every start starts a reporter | A second start changes nothing | One reporter per manager is what a caller means | plan, 24 December 2026 |
+| D-17 | `streamtrackermanager.rs` | `OnMaxPublishedLayerChanged` runs on a goroutine of its own (`streamtrackermanager.go:323`) | The call comes where the layer is added | No goroutine in the crate | plan, 24 December 2026 |
+| D-18 | `streamtrackermanager.rs` | Mime types are normalised before they are compared | Compared without regard to ASCII case, which gives the same for the types Go knows | No table of mime types in the crate | plan, 24 December 2026 |
