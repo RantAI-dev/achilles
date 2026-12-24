@@ -1,0 +1,53 @@
+diff --git a/crates/rtc/src/media.rs b/crates/rtc/src/media.rs
+index fead47d..bcc1f4b 100644
+--- a/crates/rtc/src/media.rs
++++ b/crates/rtc/src/media.rs
+@@ -298,6 +298,16 @@ impl Engine {
+     pub(crate) fn on_media_changed(&mut self, pc_id: PcId, mid: Mid, dir: Direction, now: Instant) {
+         let receives = matches!(dir, Direction::RecvOnly | Direction::SendRecv);
+         let Some(p) = self.parts.get_mut(&pc_id.pid()) else { return };
++        if !receives {
++            // "Stop sharing" and unpublish send no signal message: the m-line that no longer
++            // sends is the only notice. Without this the others keep a frozen picture.
++            let first = |t: &crate::state::PublishedTrack| t.mids.first().is_some_and(|(m, _)| *m == mid);
++            let ended = p.published.iter().copied().find(|k| self.tracks.get(k).is_some_and(first));
++            if let Some(key) = ended {
++                self.unpublish_track(key, true);
++            }
++            return;
++        }
+         let published = p.published.iter().any(|k| self.tracks.get(k).is_some_and(|t| t.mids.iter().any(|(m, _)| *m == mid)));
+         if receives && !published && !p.unbound_mids().contains(&mid) {
+             let kind = self.pcs.get(&pc_id).and_then(|pc| pc.rtc.media(mid)).map(|m| m.kind());
+diff --git a/crates/rtc/src/tests.rs b/crates/rtc/src/tests.rs
+index cff3637..5a05f70 100644
+--- a/crates/rtc/src/tests.rs
++++ b/crates/rtc/src/tests.rs
+@@ -996,6 +996,27 @@ fn publish_red_offer(disable_red: bool) -> (Engine, Vec<String>, TrackKey) {
+     (e, pts, key)
+ }
+ 
++/// The browser ends a publication ("Stop sharing") by setting its m-line inactive in
++/// the next offer. No signal message follows, so the direction change ends the track.
++#[test]
++fn a_published_track_ends_when_its_media_section_stops_sending() {
++    use str0m::media::Direction;
++    let (mut e, _, key) = publish_red_offer(false);
++    let (pid, pc) = e
++        .parts
++        .iter()
++        .find(|(_, p)| p.published.contains(&key))
++        .map(|(pid, p)| (*pid, p.publisher))
++        .expect("publisher");
++    let now = Instant::now();
++    e.on_media_changed(pc, Mid::from("0"), Direction::RecvOnly, now);
++    e.on_media_changed(pc, Mid::from("1"), Direction::Inactive, now);
++    assert!(e.tracks.contains_key(&key), "the track stays while its own m-line sends");
++    e.on_media_changed(pc, Mid::from("0"), Direction::Inactive, now);
++    assert!(!e.tracks.contains_key(&key), "the track ends with its m-line");
++    assert!(e.parts[&pid].published.is_empty());
++}
++
+ /// RED rides its own payload type: str0m folds it onto Opus (it never shows in
+ /// `remote_pts`), so crabkit must still learn that 63 is RED. Otherwise RED
+ /// packets are taken for Opus and reach subscribers as undecodable "Opus".
