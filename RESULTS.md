@@ -44,3 +44,59 @@ Red, a second copy let through in `src/ours/temporal_dropper.rs`: 9 unit tests f
 - `copies::after_a_jump_past_the_window_an_old_number_is_dropped`
 - `copies::the_last_number_inside_the_window_goes_out`
 - `source::a_refused_switch_leaves_the_window_of_received_numbers`
+
+## Head 3: origin/fix/sfu-one-harness-build (9a792b477)
+
+- clippy: pass
+- debug: 479 unit tests, 23 integration tests, 0 failed
+- release: 479 unit tests, 23 integration tests, 0 failed
+
+```
+parity streamallocator: 28 of 28 cases
+parity nacktracker: 15 of 15 cases
+parity probecontroller: 11 of 11 cases
+parity channelobserver: 10 of 10 cases
+parity trenddetector: 34 of 34 cases
+parity remotebwe: 68 of 68 cases
+parity forwarderalloc: 24 of 24 cases
+parity proberegulator: 14 of 14 cases
+parity probeobserver: 11 of 11 cases
+parity prober: 40 of 40 cases
+parity rangemap: 22 of 22 cases
+parity rtpmunger: 47 of 47 cases
+parity videolayerselector: 57 of 57 cases
+parity keyframelimit: 11 of 11 cases
+parity streamtracker: 16 of 16 cases
+parity trackermanager: 6 of 6 cases
+parity vp8desc: 81 of 81 cases
+parity vp8temporal: 31 of 31 cases
+parity vp8munger: 55 of 55 cases
+```
+
+## Head 4: origin/fix/sfu-stack-check-build (3e0218103)
+
+- clippy: pass
+- debug: 584 unit tests, 23 integration tests, 0 failed
+- release: 584 unit tests, 23 integration tests, 0 failed
+
+```
+parity streamallocator: 28 of 28 cases
+parity nacktracker: 15 of 15 cases
+parity probecontroller: 11 of 11 cases
+parity channelobserver: 10 of 10 cases
+parity trenddetector: 34 of 34 cases
+parity remotebwe: 68 of 68 cases
+parity forwarderalloc: 24 of 24 cases
+parity proberegulator: 14 of 14 cases
+parity probeobserver: 11 of 11 cases
+parity prober: 40 of 40 cases
+parity rangemap: 22 of 22 cases
+parity rtpmunger: 47 of 47 cases
+parity videolayerselector: 57 of 57 cases
+parity keyframelimit: 11 of 11 cases
+parity streamtracker: 16 of 16 cases
+parity trackermanager: 6 of 6 cases
+parity vp8desc: 81 of 81 cases
+parity vp8temporal: 31 of 31 cases
+parity vp8munger: 55 of 55 cases
+```
