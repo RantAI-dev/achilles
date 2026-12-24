@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Rust port of pkg/sfu/streamtrackermanager.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-5, D-6, D-7, the time is an argument, the caller drives the manager instead of goroutines, the listener's calls are returned, no lock (see below).
+// Rust port of pkg/sfu/streamtrackermanager.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-5, D-6, D-7, D-16, D-17, D-18, the time is an argument, the caller drives the manager instead of goroutines, the listener's calls are returned, no lock (see below).
 
 //! The trackers of one published track, turned into the layers that are available and the bitrate
 //! of each.

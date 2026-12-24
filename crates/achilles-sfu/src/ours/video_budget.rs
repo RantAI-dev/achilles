@@ -1,5 +1,5 @@
 //! Our code, not a port. LiveKit's allocator shares the whole estimate between the video tracks and
-//! does not count sound at all.
+//! does not count sound at all (listed difference D-13).
 
 /// What a REMB leaves for video, in bits per second: its bitrate less a constant reserve for every
 /// subscribed sound track, never below 0. The engine calls it before
