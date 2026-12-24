@@ -112,7 +112,10 @@ export function FilmStrip({ model, slides, strip, editable, row, width, imageUrl
     const at = document.activeElement;
     if (held && (at === document.body || at === null || (list.current?.contains(at) && at !== option(strip.open)))) option(strip.open)?.focus();
   });
-  useEffect(() => option(strip.open)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }), [strip.open]);
+  useEffect(() => {
+    // Not returned: newer browsers answer with a promise, which React would call as the clean-up.
+    void option(strip.open)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [strip.open]);
 
   const idAt = (target: EventTarget) => (target as Element).closest<HTMLElement>('[data-slide]')?.dataset.slide;
 

@@ -28,6 +28,20 @@ describe('choosing slides', () => {
     view.key('Home');
     expect([view.open(), view.chosen()]).toStrictEqual([1, [1]]);
   });
+
+  it('goes to another slide where scrolling there answers with a promise', async () => {
+    const real = HTMLElement.prototype.scrollIntoView;
+    // Newer browsers do, and an effect that hands the answer to React takes the editor down.
+    HTMLElement.prototype.scrollIntoView = (() => Promise.resolve()) as unknown as typeof real;
+    try {
+      const view = await mount(four());
+      fireEvent.click(view.options()[1]);
+      fireEvent.click(view.options()[2]);
+      expect(view.open()).toBe(3);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = real;
+    }
+  });
 });
 
 describe('what is done with slides', () => {
