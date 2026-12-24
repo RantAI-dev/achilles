@@ -4,8 +4,9 @@
 //! It follows `getTranslationParamsVideo`, `getTranslationParamsCommon`, `processSourceSwitch` and
 //! `translateCodecHeader` of `pkg/sfu/forwarder.go`, and `Select` and `SelectTemporal` of
 //! `pkg/sfu/videolayerselector`, at LiveKit v1.14.1 (`8a74bad9`, Apache-2.0). A file and a line in
-//! a comment below are of that commit, under `pkg/sfu/`. In front of the three stands
-//! [`PaddingFilter`], which does what the receive buffer there does with padding.
+//! a comment below are of that commit, under `pkg/sfu/`. In front of the three stand two types that
+//! do what the receive buffer there does before the forwarder sees a packet: [`ReceivedWindow`] drops
+//! second copies and packets that are too old, and [`PaddingFilter`] takes padding out.
 //!
 //! The caller picks the source and says when it changes, see [`TemporalDropper::switch_source`].
 //! A packet of another source is dropped and counted.
@@ -16,7 +17,7 @@
 
 use std::fmt;
 
-use super::PaddingFilter;
+use super::{PaddingFilter, Received, ReceivedWindow};
 use crate::codecmunger::{self, CodecMungerError, MAX_HEADER_SIZE};
 use crate::packet::PacketInfo;
 use crate::rtpmunger::{self, RtpMunger, SequenceNumberOrdering, TranslationParamsRtp};
@@ -87,6 +88,7 @@ pub struct DropperCounters {
 /// Forwards one VP8 stream without the temporal layers above a target.
 #[derive(Debug, Clone)]
 pub struct TemporalDropper {
+    received: ReceivedWindow,
     padding_filter: PaddingFilter,
     rtp_munger: RtpMunger,
     codec_munger: codecmunger::Vp8,
@@ -94,7 +96,7 @@ pub struct TemporalDropper {
     current_temporal: i32,
     target_temporal: i32,
     started: bool,
-    /// The SSRC the padding filter belongs to. After the start no other one is taken.
+    /// The SSRC the window and the padding filter belong to. After the start no other one is taken.
     active_ssrc: Option<u32>,
     counters: DropperCounters,
 }
@@ -111,6 +113,7 @@ impl TemporalDropper {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            received: ReceivedWindow::new(),
             padding_filter: PaddingFilter::new(),
             rtp_munger: RtpMunger::new(),
             codec_munger: codecmunger::Vp8::new(),
@@ -207,10 +210,10 @@ impl TemporalDropper {
             ts_advance
         };
 
-        // One filter per incoming stream. A new one hands a packet with a payload on as it came,
-        // so `first` is what the two mungers below have to see.
-        self.padding_filter = PaddingFilter::new();
-        self.active_ssrc = Some(first.ssrc);
+        // A new filter hands a packet with a payload on as it came, so `first` is what the two
+        // mungers below have to see. The new window does not know `first`: `on_packet` has yet to
+        // take it.
+        self.begin_source(first.ssrc);
         // simulcast.go:127, the layer of the key frame, as at the start
         self.current_temporal = first.temporal;
         // forwarder.go:2163-2164
@@ -222,6 +225,9 @@ impl TemporalDropper {
     // forwarder.go:2252-2385, getTranslationParamsVideo
     /// One call per received packet of the current source, in arrival order. After the start a
     /// packet of another source is dropped, see [`Self::counters`].
+    ///
+    /// A second copy of a packet is dropped, and so is a packet 1,024 or more numbers behind the
+    /// highest one of its source, see [`Received::TooOld`]. Neither changes anything.
     pub fn on_packet(&mut self, pkt: &PacketInfo<'_>) -> Result<TranslationParams, DropperError> {
         let mut tp = TranslationParams::default();
 
@@ -235,8 +241,14 @@ impl TemporalDropper {
             return Ok(tp);
         }
 
-        // buffer_base.go:933-1020, before the forwarder sees the packet. Nothing here says whether
-        // a packet is a second copy, so none counts as one.
+        // buffer_base.go:989-1021. LiveKit asks after the padding filter, with the number the filter
+        // gave the packet. Here the filter must not count a copy, so the number is the received one.
+        if self.received.receive(pkt.ext_sequence_number) != Received::New {
+            tp.should_drop = true;
+            return Ok(tp);
+        }
+
+        // buffer_base.go:933-987. No second copy gets here.
         let Some(ext_sequence_number) = self.padding_filter.filter(
             pkt.ext_sequence_number,
             pkt.payload.is_empty(),
@@ -276,12 +288,18 @@ impl TemporalDropper {
         Ok(tp)
     }
 
-    /// Before the start only: one padding filter per incoming stream.
+    /// Before the start only.
     fn follow_source(&mut self, ssrc: u32) {
         if self.active_ssrc != Some(ssrc) {
-            self.padding_filter = PaddingFilter::new();
-            self.active_ssrc = Some(ssrc);
+            self.begin_source(ssrc);
         }
+    }
+
+    /// One window and one padding filter per incoming stream.
+    fn begin_source(&mut self, ssrc: u32) {
+        self.received = ReceivedWindow::new();
+        self.padding_filter = PaddingFilter::new();
+        self.active_ssrc = Some(ssrc);
     }
 
     // forwarder.go:1928-1942, processSourceSwitch for the first packet

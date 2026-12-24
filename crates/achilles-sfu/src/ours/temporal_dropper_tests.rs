@@ -7,6 +7,8 @@ use super::*;
 use crate::codec::vp8::Vp8Descriptor;
 use SequenceNumberOrdering::{Contiguous, Gap, OutOfOrder};
 
+#[path = "temporal_dropper_copy_tests.rs"]
+mod copies;
 #[path = "temporal_dropper_source_tests.rs"]
 mod source;
 
@@ -122,6 +124,10 @@ fn sent(sn: u64, pid: u16, tl0: u8) -> Out {
 /// Sends the packet through, rebuilds the outgoing payload as the caller does and reads it back.
 fn send(d: &mut TemporalDropper, packet: In) -> Out {
     let tp = params(d, packet);
+    outcome(&tp, packet)
+}
+
+fn outcome(tp: &TranslationParams, packet: In) -> Out {
     if tp.should_drop {
         assert_eq!((tp.incoming_header_size, tp.codec_header().len()), (0, 0));
         return if tp.pad_dropped_slot {
@@ -475,7 +481,7 @@ fn a_late_packet_of_a_forwarded_layer_gets_its_old_number() {
     let late = pic(102, 202, 0, 51).late();
     let tp = params(&mut d, late);
     assert_eq!(tp.rtp.sn_ordering, OutOfOrder);
-    assert_eq!(send(&mut d, late), sent(101, 201, 51));
+    assert_eq!(outcome(&tp, late), sent(101, 201, 51));
     assert_eq!(tp.rtp.wire_sequence_number, 101);
 
     // and the stream goes on where it was
@@ -511,7 +517,7 @@ fn a_late_packet_of_a_dropped_picture_is_padded() {
             wire_sequence_number: 101,
         }
     );
-    assert_eq!(send(&mut d, end.late()), Out::Padded { sn: 101 });
+    assert_eq!(outcome(&tp, end.late()), Out::Padded { sn: 101 });
 }
 
 #[test]
@@ -519,9 +525,8 @@ fn a_second_copy_is_dropped() {
     let mut d = started(0);
     assert_eq!(send(&mut d, pic(101, 201, 2, 50)), Out::Dropped);
     assert_eq!(send(&mut d, pic(102, 202, 0, 51)), sent(101, 201, 51));
-    // rtpmunger.go:258-261, the same number again
+    // the same number again, once as the newest one and once as the slot closed before it
     assert_eq!(send(&mut d, pic(102, 202, 0, 51)), Out::Dropped);
-    // rtpmunger.go:210-215, the slot of 101 was closed, so there is none to pad
     assert_eq!(send(&mut d, pic(101, 201, 2, 50).late()), Out::Dropped);
     assert_eq!(send(&mut d, pic(103, 203, 0, 52)), sent(102, 202, 52));
 }
@@ -875,6 +880,8 @@ fn numbers_at_the_limits_do_not_panic() {
             for (i, sn) in [start].into_iter().chain(numbers).enumerate() {
                 for payload in [payload.as_slice(), &[]] {
                     for vp8 in [Some(descriptor.clone()), None] {
+                        // each number comes four times, and the window would let one of them through
+                        d.received = ReceivedWindow::new();
                         d.set_target_temporal(i32::try_from(i % 3).unwrap());
                         let pkt = PacketInfo {
                             ext_sequence_number: sn,
