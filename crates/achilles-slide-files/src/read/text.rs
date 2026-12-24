@@ -329,7 +329,8 @@ pub(crate) fn levels(
         }
     }
     let set = levels.iter().rposition(|keys| !keys.is_empty())?;
-    // A missing level takes the last one before it, so one empty level ends what is set.
+    // In a file a level style holds for its level alone, while a deck repeats the last one given
+    // for the levels below it. So one empty level follows the last that is set.
     levels.truncate(set + 2);
     Some(list(levels.into_iter().map(map).collect()))
 }
