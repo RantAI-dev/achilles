@@ -1,6 +1,7 @@
 // The actions on the deck as a whole: backgrounds, the theme of a master and the size of a page.
 import type * as Y from 'yjs';
-import type { Planned, View } from './actions';
+import type { NewPicture, Planned, View } from './actions';
+import { imageOf } from './boxActions';
 import * as rule from './keyValues';
 import type { ColorScheme, Fonts } from './keyValues';
 import { cleanName } from './slideActions';
@@ -31,6 +32,15 @@ export function planSetTheme(view: View, master: string, { name, colors, fonts }
   if (!map || !rule.colorScheme(colors) || !rule.fonts(fonts)) return null;
   const named = name === undefined ? [] : put(map, 'name', (name && cleanName(name)) || null);
   return { result: undefined, writes: [...named, ...put(map, 'colors', colors), ...put(map, 'fonts', fonts)] };
+}
+
+export function planSetBackgroundPicture(view: View, ids: readonly string[], picture: NewPicture): Planned<undefined> {
+  const found = imageOf(view, picture);
+  if (!found) return null;
+  // Cut to the shape of the page and not stretched to it, so that a photo keeps its proportions.
+  const planned = planSetBackground(view, ids, { type: 'image', image: found.image, mode: 'cover' });
+  if (!planned || 'refused' in planned || planned.writes.length === 0) return planned;
+  return { result: undefined, writes: [...found.first, ...planned.writes], adds: { images: found.first.length } };
 }
 
 /** Some entries of a theme value, which is one plain value: what is left out is taken from what is there. */

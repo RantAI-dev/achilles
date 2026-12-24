@@ -90,7 +90,8 @@ export function planAddLine(view: View, page: string, geom: string, frame: Frame
   return addBox(view, page, frame, { kind: 'line', geom, stroke, ...(flip ? { flip } : {}) });
 }
 
-export function planAddImage(view: View, page: string, { src, width, height }: NewPicture, frame: Frame): Planned<string | null> {
+/** The id of a picture among `images`, and the write that makes its entry where none is. */
+export function imageOf(view: View, { src, width, height }: NewPicture): { image: string; first: Write[] } | null {
   const entry = [src, width, height];
   if (!imageEntry(entry)) return null;
   // One picture used twice has one entry.
@@ -98,7 +99,12 @@ export function planAddImage(view: View, page: string, { src, width, height }: N
   const stored = [...images].find(([, value]) => same(value, entry))?.[0];
   const image = stored ?? newId();
   const first: Write[] = stored ? [] : [{ tracked: false, bytes: sizeOf(entry), run: () => void images.set(image, entry) }];
-  return addBox(view, page, frame, { kind: 'image', image }, undefined, first, first.length);
+  return { image, first };
+}
+
+export function planAddImage(view: View, page: string, picture: NewPicture, frame: Frame): Planned<string | null> {
+  const found = imageOf(view, picture);
+  return found && addBox(view, page, frame, { kind: 'image', image: found.image }, undefined, found.first, found.first.length);
 }
 
 export function planDuplicate(view: View, page: string, ids: readonly string[], by: readonly [number, number]): Planned<string[]> {
