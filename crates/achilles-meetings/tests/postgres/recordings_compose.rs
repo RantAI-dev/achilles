@@ -8,7 +8,7 @@ use std::time::Duration;
 use achilles_meetings::recordings_for_test::recording_output_key;
 use achilles_meetings::{
     ComposeFailure, ComposeResult, ControlError, LimitKind, RecorderControl, RecordingEndReason,
-    RecordingStatus, RecordingStoreError, StoredLogObject,
+    RecordingStatus, RecordingStoreError, RecordingWakes, StoredLogObject,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -22,6 +22,7 @@ use crate::recordings_control_support::{
     FakeOutputStore, compose_wait_seconds, control, exec, expire_lease, keyring, lease_seconds,
     make_compose_due, scalar, second_pool, waiting_compose,
 };
+use crate::recordings_hash_support::assert_wake_received;
 use crate::recordings_support::{recording_status_and_reason, setup_live_meeting};
 
 const CHANGED: &str = "meeting.recording_changed";
@@ -320,6 +321,39 @@ async fn a_finished_compose_hands_its_file_to_the_hash_worker() {
         Err(ControlError::Lost)
     );
     assert_eq!(status_of(&db.pool, id).await, RecordingStatus::Processing);
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_finished_compose_wakes_the_hash_worker_of_its_process() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let store = FakeOutputStore::new();
+    let wakes = RecordingWakes::new(None);
+    let ctl = control(&db.pool)
+        .with_output_store(store.clone())
+        .with_wakes(wakes.clone());
+    let id = waiting_compose(&db.pool, &fix, 1).await;
+    let grant = ctl.claim_compose("composer-a").await.unwrap().unwrap();
+
+    // A file that is not taken wakes nobody.
+    assert!(matches!(
+        ctl.finish_compose(id, 1, result(4096)).await,
+        Err(ControlError::Unavailable(_))
+    ));
+    assert_eq!(
+        ctl.finish_compose(id, 0, result(4096)).await,
+        Err(ControlError::Lost)
+    );
+    assert_wake_received(&wakes.hash, false, "a file that was not taken").await;
+
+    store.put(&grant.output_key, 4096);
+    ctl.finish_compose(id, 1, result(4096)).await.unwrap();
+    assert_eq!(status_of(&db.pool, id).await, RecordingStatus::Processing);
+    assert_wake_received(&wakes.hash, true, "a file that was taken").await;
+    // Only the hash worker has something to do.
+    assert_wake_received(&wakes.reconcile, false, "the comparing pass").await;
 
     db.finish().await;
 }
