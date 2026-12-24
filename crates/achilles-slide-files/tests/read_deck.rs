@@ -10,7 +10,7 @@ mod read_support;
 
 use achilles_slide_codec::color::{Color, ColorBase};
 use achilles_slide_codec::deck::{Content, RunContent, Source};
-use achilles_slide_codec::paint::{Fill, Link};
+use achilles_slide_codec::paint::{Fill, Line, Link};
 use read_support::*;
 
 fn theme(name: &'static str) -> Color {
@@ -430,4 +430,25 @@ fn a_theme_background_that_is_no_colour_is_counted() {
 
     assert_eq!(slide(&deck, 1).page.bg.value, Fill::Solid(theme("bg2")));
     assert_eq!(dropped(&read), [("gradients", 1), ("images", 2)]);
+}
+
+#[test]
+fn a_slide_without_a_layout_takes_the_first_there_is() {
+    let mut pptx = Pptx::default();
+    pptx.bare_master = true;
+    let widths = r#"<a:lnStyleLst><a:ln w="25400"/></a:lnStyleLst>"#;
+    pptx.add_master(200, widths);
+    let styled = r#"<p:style><a:lnRef idx="1"><a:schemeClr val="accent3"/></a:lnRef></p:style>"#;
+    // The layout this slide names is in no master's list.
+    pptx.slide(&shape("", &xfrm([0, 0, 9, 9]), styled));
+    let (_, deck) = read(&pptx.build());
+
+    assert_eq!(deck.layouts.len(), 200);
+    let slide = slide(&deck, 0);
+    assert_eq!(slide.layout, Some(0));
+    // The width is that of the theme of the layout's own master.
+    let Line::Solid { color, width, .. } = &element(slide, 0).stroke.value else {
+        panic!("a line style");
+    };
+    assert_eq!((color, *width), (&theme("accent3"), 25_400));
 }
