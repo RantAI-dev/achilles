@@ -1,5 +1,6 @@
 //! The cell formats of a workbook as the style table of a sheet document.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use achilles_office::OfficeError;
@@ -22,14 +23,46 @@ pub(crate) struct Styles<'a> {
     /// The format of a cell without one: what it has is no style of its own.
     plain: Option<&'a Font>,
     of_format: HashMap<i32, Option<String>>,
+    /// The formats the file defines, by their id: found once, as every number may ask.
+    formats: HashMap<i32, NumberFormat>,
     ids: HashMap<String, String>,
     pub(crate) table: std::collections::BTreeMap<String, Style>,
+}
+
+/// What a number format is to a cell that has it.
+#[derive(Clone)]
+struct NumberFormat {
+    /// The code, `None` for the general one and for one longer than a style holds.
+    code: Option<String>,
+    too_long: bool,
+    /// Whether it shows a day.
+    dated: bool,
+}
+
+impl NumberFormat {
+    fn of(code: &str) -> Self {
+        let shown = !code.is_empty() && !code.eq_ignore_ascii_case("general");
+        let too_long = shown && code.chars().count() > MAX_NUM_FMT_LEN;
+        Self {
+            code: (shown && !too_long).then(|| code.to_owned()),
+            too_long,
+            dated: shown && is_date(code),
+        }
+    }
 }
 
 impl<'a> Styles<'a> {
     pub(crate) fn new(book: &'a Workbook) -> Self {
         let plain = book.styles.cell_xfs.first();
+        let mut formats = HashMap::new();
+        for defined in &book.styles.num_fmts {
+            // As in the file, the first of an id counts.
+            formats
+                .entry(defined.num_fmt_id)
+                .or_insert_with(|| NumberFormat::of(&defined.format_code));
+        }
         Self {
+            formats,
             book,
             plain: plain.and_then(|xf| at(&book.styles.fonts, xf.font_id)),
             of_format: HashMap::new(),
@@ -38,19 +71,25 @@ impl<'a> Styles<'a> {
         }
     }
 
-    /// The number format code of the cell format `format`, `None` for the general one.
-    pub(crate) fn number_format(&self, format: i32) -> Option<String> {
-        let xf = at(&self.book.styles.cell_xfs, format)?;
-        let id = xf.num_fmt_id;
-        let defined = self.book.styles.num_fmts.iter().any(|n| n.num_fmt_id == id);
-        let code = match id {
+    /// The number format of the cell format `format`, `None` for a number that names none.
+    fn number_format(&self, format: i32) -> Option<Cow<'_, NumberFormat>> {
+        let id = at(&self.book.styles.cell_xfs, format)?.num_fmt_id;
+        if let Some(defined) = self.formats.get(&id) {
+            return Some(Cow::Borrowed(defined));
+        }
+        let built_in = match id {
             // The built-in date formats of the East Asian locales, which have no code on file.
-            32 | 33 if !defined => "h:mm".to_owned(),
-            27..=36 | 50..=58 if !defined => "yyyy-mm-dd".to_owned(),
-            0.. => get_num_fmt(id, &self.book.styles.num_fmts),
+            32 | 33 => "h:mm".to_owned(),
+            27..=36 | 50..=58 => "yyyy-mm-dd".to_owned(),
+            0.. => get_num_fmt(id, &[]),
             _ => return None,
         };
-        (!code.is_empty() && !code.eq_ignore_ascii_case("general")).then_some(code)
+        Some(Cow::Owned(NumberFormat::of(&built_in)))
+    }
+
+    /// Whether a number with the cell format `format` is a day.
+    pub(crate) fn is_dated(&self, format: i32) -> bool {
+        self.number_format(format).is_some_and(|one| one.dated)
     }
 
     /// The id of the style of the cell format `format`, `None` when it is the plain one.
@@ -87,12 +126,9 @@ impl<'a> Styles<'a> {
 
     fn style(&self, xf: &CellXfs, format: i32, dropped: &mut LeftOut) -> Style {
         let mut style = Style::default();
-        if let Some(code) = self.number_format(format) {
-            if code.chars().count() <= MAX_NUM_FMT_LEN {
-                style.num_fmt = Some(code);
-            } else {
-                dropped.add("styles", 1);
-            }
+        if let Some(found) = self.number_format(format) {
+            style.num_fmt.clone_from(&found.code);
+            dropped.add("styles", u64::from(found.too_long));
         }
         if let Some(font) = at(&self.book.styles.fonts, xf.font_id) {
             self.font(&mut style, font);

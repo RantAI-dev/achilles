@@ -169,11 +169,57 @@ pub fn past_the_element_limit() -> Vec<u8> {
         .zip()
 }
 
+/// Many names, and many formulas that each look many of them up.
+pub fn names_looked_up_by_many_formulas() -> Vec<u8> {
+    let tail = "x".repeat(245);
+    let names: String = (0..2_000)
+        .map(|n| format!(r#"<definedName name="n{n:04}{tail}">1</definedName>"#))
+        .collect();
+    let formula = vec![format!("n1999{tail}"); 30].join("+");
+    let rows: String = (1..=60)
+        .map(|row| format!(r#"<row r="{row}"><c r="A{row}"><f>{formula}</f><v>7</v></c></row>"#))
+        .collect();
+    Package::rows(&rows)
+        .names(&names)
+        .set("docProps/pad.bin", padding(100_000))
+        .zip()
+}
+
+/// A workbook counting from 1904 asks for the format of every number.
+pub fn many_number_formats_of_a_workbook_from_1904() -> Vec<u8> {
+    let formats: String = (0..100_000)
+        .map(|n| {
+            format!(
+                r#"<numFmt numFmtId="{}" formatCode="yyyy-mm-dd"/>"#,
+                200 + n
+            )
+        })
+        .collect();
+    let rows: String = (1..=100_000)
+        .map(|row| format!(r#"<row r="{row}"><c r="A{row}" s="5"><v>1</v></c></row>"#))
+        .collect();
+    let used = r#"<xf borderId="1"/><xf numFmtId="100199"/></cellXfs>"#;
+    Package::rows(&rows)
+        .replace(
+            WORKBOOK,
+            "<sheets>",
+            r#"<workbookPr date1904="1"/><sheets>"#,
+        )
+        .replace(
+            "xl/styles.xml",
+            "<fonts>",
+            &format!("<numFmts>{formats}</numFmts><fonts>"),
+        )
+        .replace("xl/styles.xml", r#"<xf borderId="1"/></cellXfs>"#, used)
+        .set("docProps/pad.bin", padding(200_000))
+        .zip()
+}
+
 /// A file and the refusal it gets, `None` for one that is read.
 pub type Hostile = (fn() -> Vec<u8>, Option<OfficeError>);
 
 /// Every file the reader has to survive.
-pub const EVERY: [Hostile; 16] = [
+pub const EVERY: [Hostile; 18] = [
     (too_many_entries, Some(OfficeError::PayloadTooLarge)),
     (a_high_expansion_ratio, Some(OfficeError::PayloadTooLarge)),
     (nested_elements, Some(OfficeError::Invalid)),
@@ -202,4 +248,6 @@ pub const EVERY: [Hostile; 16] = [
     ),
     (past_the_event_limit, Some(OfficeError::PayloadTooLarge)),
     (past_the_element_limit, Some(OfficeError::PayloadTooLarge)),
+    (names_looked_up_by_many_formulas, None),
+    (many_number_formats_of_a_workbook_from_1904, None),
 ];
