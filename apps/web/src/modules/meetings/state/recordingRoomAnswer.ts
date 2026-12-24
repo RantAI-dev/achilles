@@ -7,7 +7,7 @@ import { getMeeting, type MeetingDetail } from '../../../api/clients/meetings';
 import type { Transport } from '../../../api/http';
 import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import { meetingKeys } from '../../../api/queries/meetingKeys';
-import { disableLocalSessionTracks, restoreSessionTracks } from './consentSessionTracks';
+import { restoreSessionTracks } from './consentSessionTracks';
 import { leavesOutInRoom, turnDevicesOff } from './recordingNoticeDevices';
 import {
   buildConsentPrompt, evaluateReconnectConsent, resolveReconnectMediaBase,
@@ -192,16 +192,15 @@ export function bringBackAfterWithdrawal(
   if (!consent.roomCheck.isHolding && consent.roomCheck.answers?.mayPublish()) void bringDevicesBack(session, consent, isSessionActive, isPress);
 }
 
-/** Opens the notice of the answer's recording. The hold ends as it opens, so no device can go on in between. */
-async function askThePerson(params: RoomSnapshotParams, recordingId: string | null, isStillValid: () => boolean): Promise<void> {
+/** Opens the notice of the answer's recording. The hold ends in the same step, so no device can go on in between. */
+function askThePerson(params: RoomSnapshotParams, recordingId: string | null): void {
   const { session, epoch, meeting, consent, setPrompt } = params;
   const check = consent.roomCheck;
-  const local = session.getSnapshot().participants.find((p) => p.isLocal);
+  const { participants, mutedByHost, isRecording } = session.getSnapshot();
+  const base = resolveReconnectMediaBase(consent.preReconnectMedia, consent.pendingConnectRestore, participants.find((p) => p.isLocal));
+  // The media session has turned them off already, unless it failed to.
   check.isChangingDevices = true;
-  await disableLocalSessionTracks(session);
-  if (!isStillValid()) return;
-  const base = resolveReconnectMediaBase(consent.preReconnectMedia, consent.pendingConnectRestore, local);
-  const { mutedByHost, isRecording } = session.getSnapshot();
+  turnDevicesOff(session, consent);
   const willEnableMic = base.micOn && !mutedByHost;
   const willEnableCamera = base.cameraOn;
   // Without the room's flag it is a notice like any other in the meeting, which closes when the recording ends.
@@ -221,13 +220,9 @@ async function askThePerson(params: RoomSnapshotParams, recordingId: string | nu
   endHold(check);
   check.isChangingDevices = false;
   notifyRoomCheck(check);
-  const after = localFlags(session.getSnapshot());
-  if (after && (after.micOn || after.cameraOn || after.screenSharing)) {
-    void disableLocalSessionTracks(session, { mic: after.micOn, camera: after.cameraOn, screenShare: after.screenSharing });
-  }
 }
 
-function settle(params: RoomSnapshotParams, answer: Awaited<ReturnType<typeof askForMeeting>>, before: string | null, isStillValid: () => boolean): void {
+function settle(params: RoomSnapshotParams, answer: Awaited<ReturnType<typeof askForMeeting>>, before: string | null): void {
   const { queryClient, transport, session, epoch, consent, isSessionActive } = params;
   const check = consent.roomCheck;
   const { meeting, stamp } = storeAnswer({ queryClient, transport, epoch, meetingId: params.meeting.id }, answer);
@@ -242,7 +237,7 @@ function settle(params: RoomSnapshotParams, answer: Awaited<ReturnType<typeof as
   if (isUnagreed) {
     // The page may draw before it has read the answer, and must then find this recording and not the one before it.
     if (!roomIsRecording && effective.activeRecording) recordActive(epoch, meeting.id, effective.activeRecording);
-    void askThePerson(params, effective.recordingId, isStillValid);
+    askThePerson(params, effective.recordingId);
     return;
   }
   // A notice that waits for Stay has nothing left to ask when the recording is over.
@@ -263,7 +258,7 @@ function askAfterReconnect(params: RoomSnapshotParams, before: string | null): v
   const ask = (failures: number): void => {
     askForMeeting({ ...params, meetingId: params.meeting.id }).then(
       (answer) => {
-        if (isStillValid()) settle(params, answer, before, isStillValid);
+        if (isStillValid()) settle(params, answer, before);
       },
       () => {
         if (!isStillValid()) return;
