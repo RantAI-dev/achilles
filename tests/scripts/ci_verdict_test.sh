@@ -50,12 +50,14 @@ expect "a part no job runs fails it" 1 success '["repo","web","lint"]' \
 expect "wasm selects the deploy job, which must pass" 1 success '["repo","wasm"]' \
   deploy-wasm-repo=failure
 expect "wasm passes with its job green" 0 success '["repo","wasm"]' deploy-wasm-repo=success
+expect "vendor passes with the job green that runs it" 0 success '["repo","vendor"]' deploy-wasm-repo=success
+expect "a failed vendor part fails it" 1 success '["repo","vendor"]' deploy-wasm-repo=failure
 expect "an unknown job name fails it" 1 success '["repo"]' deploy-wasm-repo=success lint=success
 expect "a planned value that is not a list fails it" 1 success 'web' web=success
 expect "an empty plan fails it" 1 success '[]' web=success
 expect "every job green with the repo part alone passes" 0 success '["repo"]' "${all_green[@]}"
-expect "the full six-part plan passes when every job succeeded" 0 success \
-  '["repo","web","rust","contract","deploy","wasm"]' "${all_green[@]}"
+expect "the full plan passes when every job succeeded" 0 success \
+  '["repo","web","rust","contract","deploy","wasm","vendor"]' "${all_green[@]}"
 # Each case below would pass if one rule were loosened: its mapping, the plan result, or repo.
 expect "a plan without repo fails it" 1 success '["web"]' web=success deploy-wasm-repo=skipped
 expect "a cancelled plan fails it, even when every job passed" 1 cancelled '["repo","web"]' \

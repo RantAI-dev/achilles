@@ -286,7 +286,7 @@ make_fixture() { # make_fixture <dir>: a git repo whose every repo step passes
   git -C "$fix" config user.name "Repo Checks Test"
   git -C "$fix" config user.email "repo-checks@example.invalid"
   git -C "$fix" config commit.gpgsign false
-  for p in scripts/file-size.sh scripts/error-codes.sh scripts/ratchet.sh tests/hooks/commit_msg_test.sh "${script_list[@]}"; do
+  for p in scripts/file-size.sh scripts/error-codes.sh scripts/vendor-copy.sh scripts/ratchet.sh tests/hooks/commit_msg_test.sh "${script_list[@]}"; do
     stub_file "$fix/$p"
   done
   printf 'dummy_metric\techo 0\n' >"$fix/.agents/ratchet.tsv"
@@ -314,14 +314,14 @@ any_failure() { if grep -qE '^FAILURES: .' <<<"$repo_out"; then echo 1; else ech
 fix="$work/p2-ok"; copy_fixture "$fix"
 run_repo "$fix" changed
 check "all stubs present: no step failed" 0 "$(any_failure)"
-check "all stubs present: steps ran in order" "size errors hooks scripts rules ratchet migrations target" "$repo_ran"
+check "all stubs present: steps ran in order" "size errors copies hooks scripts rules ratchet migrations target" "$repo_ran"
 
 run_repo "$fix" staged
 check "staged mode: no step failed" 0 "$(any_failure)"
 # Only ratchet and migrations are skipped; every other step still runs.
-check "staged mode: every step but ratchet, migrations and the merge lane test runs" "size errors hooks scripts rules target" "$repo_ran"
+check "staged mode: every step but ratchet, migrations and the merge lane test runs" "size errors copies hooks scripts rules target" "$repo_ran"
 
-stub_paths=(scripts/file-size.sh scripts/error-codes.sh scripts/ratchet.sh tests/hooks/commit_msg_test.sh "${script_list[@]}")
+stub_paths=(scripts/file-size.sh scripts/error-codes.sh scripts/vendor-copy.sh scripts/ratchet.sh tests/hooks/commit_msg_test.sh "${script_list[@]}")
 all_paths=("${stub_paths[@]}" .agents/error-codes.tsv .agents/ratchet.tsv .agents/risky-paths .agents/protected-paths)
 i=0
 for p in "${all_paths[@]}"; do
@@ -331,7 +331,7 @@ for p in "${all_paths[@]}"; do
   check "deleted $p: the output names it" 1 "$(named "$repo_out" "$p")"
 done
 
-for p in scripts/file-size.sh scripts/error-codes.sh scripts/ratchet.sh; do
+for p in scripts/file-size.sh scripts/error-codes.sh scripts/vendor-copy.sh scripts/ratchet.sh; do
   i=$((i + 1)); fix="$work/p2-x-$i"; copy_fixture "$fix"; chmod -x "$fix/$p"
   run_repo "$fix" changed
   check "non-executable $p: a step failed" 1 "$(any_failure)"
@@ -379,15 +379,15 @@ make_barrier_fixture() { # make_barrier_fixture <fixture> <marker count>
 }
 # Parallel proof: every stub creates its marker, then waits for all the others. Run one after
 # another, the first stub never sees them and fails after its 10 s poll; side by side they pass.
-# The barrier wants 12 markers in changed mode and 10 in staged mode, where fewer stubs run
+# The barrier wants 16 markers in changed mode and 14 in staged mode, where fewer stubs run
 # (ratchet and the merge lane test are skipped there, and migrations is a function).
 barrier_dir="$work/barrier-changed"
-make_barrier_fixture "$work/p2-barrier-changed" 12
+make_barrier_fixture "$work/p2-barrier-changed" 16
 run_repo "$work/p2-barrier-changed" changed
 check "parallel steps (changed): no step failed" 0 "$(any_failure)"
 
 barrier_dir="$work/barrier-staged"
-make_barrier_fixture "$work/p2-barrier-staged" 10
+make_barrier_fixture "$work/p2-barrier-staged" 14
 run_repo "$work/p2-barrier-staged" staged
 check "parallel steps (staged): no step failed" 0 "$(any_failure)"
 barrier_dir=""

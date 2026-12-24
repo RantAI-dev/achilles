@@ -16,7 +16,7 @@ job_for_part() {
     web) echo web ;;
     rust) echo rust ;;
     contract) echo contract ;;
-    deploy|wasm|repo) echo deploy-wasm-repo ;;
+    deploy|wasm|vendor|repo) echo deploy-wasm-repo ;;
     *) return 1 ;;
   esac
 }

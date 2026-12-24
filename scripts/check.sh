@@ -85,7 +85,7 @@ web_fast() { (cd apps/web && bun run sync-docs && bun run typecheck); }
 # openapi.json is written by achilles-server; tests/openapi_export.rs fails when it is stale. The
 # fixtures and reactionSet.ts are files outside crates/ that Rust code reads; tests/scripts/
 # rust_reads_test.sh fails when a crate starts reading another one that this list does not name.
-rust_paths='^crates/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^apps/web/src/api/openapi\.json$|^apps/web/src/lib/__tests__/fixtures/|^apps/web/src/demo/fixtures/|^apps/web/src/modules/chat/reactionSet\.ts$|^docs/slides\.md$'
+rust_paths='^crates/|^vendor/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^apps/web/src/api/openapi\.json$|^apps/web/src/lib/__tests__/fixtures/|^apps/web/src/demo/fixtures/|^apps/web/src/modules/chat/reactionSet\.ts$|^docs/slides\.md$'
 rust_full() {
   [ -f Cargo.toml ] || { echo "check: rust skipped (no root Cargo.toml workspace)"; return 0; }
   # Compiling runs under nice, so it yields the CPU to the other parts beside it; it once starved
@@ -136,6 +136,12 @@ wasm_full() {
 }
 wasm_fast() { cargo fmt --manifest-path wasm/Cargo.toml --all --check; }
 
+# The tests of the copied crates in vendor/, each in its own workspace. That a copy is upstream plus
+# our patches is checked for every change, by scripts/vendor-copy.sh in the repository checks.
+vendor_paths='^vendor/|^crates/achilles-media-codecs/|^scripts/(vendor-test|media-vectors)'
+vendor_full() { nice -n 10 scripts/vendor-test.sh; }
+vendor_fast() { echo "check: vendor skipped (staged mode)"; }
+
 # deploy/ holds the staging stack, its shell tests and the local S3 setup. Its tests run against fake
 # docker, git and curl, so they need no daemon. Compose files are only parsed, with placeholder values
 # for the variables that stop `docker compose config` (the staging stack names them with :?).
@@ -172,7 +178,7 @@ deploy_full() {
 }
 deploy_fast() { echo "check: deploy skipped (staged mode)"; }
 
-PARTS=(web rust contract deploy wasm)
+PARTS=(web rust contract deploy wasm vendor)
 
 # A changed file here can affect every part, so --changed runs all of them.
 ALL_PATHS='^scripts/|^\.github/|^\.agents/|^\.githooks/|^\.env\.example$|(^|/)Dockerfile|^compose|^migrations/'
@@ -267,7 +273,7 @@ trap 'kill $(jobs -p) 2>/dev/null; exit 130' INT TERM
 # checkout rebuilds the crates that read CARGO_MANIFEST_DIR (scripts/lib/target-dir.sh). Two gates
 # in one target directory overwrite each other's achilles-server binary while tests run it.
 gate_lock=""
-if [ "$mode" != staged ] && [ -f Cargo.toml ] && [[ " ${selected[*]} " =~ \ (rust|contract|wasm)\  ]]; then
+if [ "$mode" != staged ] && [ -f Cargo.toml ] && [[ " ${selected[*]} " =~ \ (rust|contract|wasm|vendor)\  ]]; then
   # shellcheck source=scripts/lib/target-dir.sh
   . scripts/lib/target-dir.sh
   target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
@@ -482,6 +488,8 @@ run_repo_checks() {
   echo errors >>"$work/repo.ran"
   if [ -f .agents/error-codes.tsv ]; then repo_step errors scripts/error-codes.sh
   else repo_step errors repo_fail "check: .agents/error-codes.tsv is missing"; fi
+  # Copied code: every copy in vendor/ is upstream's files plus our patches.
+  echo copies >>"$work/repo.ran"; repo_step copies scripts/vendor-copy.sh
   # The commit-msg hook: its own cases, so a rule change cannot silently stop rejecting what it should.
   echo hooks >>"$work/repo.ran"; repo_step hooks bash tests/hooks/commit_msg_test.sh
   # The contract runner's file checks, the size check's own cases and the rust and web parts'
@@ -494,6 +502,9 @@ run_repo_checks() {
   repo_step script-web_reads bash tests/scripts/web_reads_test.sh
   repo_step script-rust_reads bash tests/scripts/rust_reads_test.sh
   repo_step script-repo_checks bash tests/scripts/repo_checks_test.sh
+  repo_step script-vendor_copy bash tests/scripts/vendor_copy_test.sh
+  repo_step script-vendor_test bash tests/scripts/vendor_test_test.sh
+  repo_step script-media_vectors bash tests/scripts/media_vectors_test.sh
   # The merge lane: who must approve a change, judged in temporary repositories (about 7 seconds).
   # Skipped in staged mode: alone it breaks the 15 second pre-commit budget.
   if [ "$mode" != staged ]; then
@@ -516,7 +527,7 @@ run_repo_checks() {
   for p in "${pids[@]}"; do wait "$p"; done
   # The scripts step: the logs in order, and it passes only when every one exited 0. The merge
   # lane test is not in the list in staged mode, where it did not run either.
-  local -a script_tests=(contract_files file_size web_select web_reads rust_reads repo_checks)
+  local -a script_tests=(contract_files file_size web_select web_reads rust_reads repo_checks vendor_copy vendor_test media_vectors)
   [ "$mode" != staged ] && script_tests+=(merge_lane)
   rc=0; : >"$work/repo-scripts.log"
   for t in "${script_tests[@]}"; do
