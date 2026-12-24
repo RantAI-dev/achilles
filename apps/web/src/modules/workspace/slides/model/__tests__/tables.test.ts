@@ -194,6 +194,61 @@ describe('rows and columns', () => {
   });
 });
 
+describe('a table pulled to another size', () => {
+  const to = (id: string, frame: readonly [number, number, number, number]) => new Map([[id, { frame, rot: 0, flip: null }]]);
+
+  test('keeps the share of each live row and column, and their sum is the frame, in one step', () => {
+    const { actions, history, box, ids, sizes, map, table } = onSlide();
+    const id = table(3, 3);
+    const [a, b, c] = ids(id, 'cols');
+    actions.sizeCol('s1', id, a, 100);
+    actions.sizeCol('s1', id, b, 200);
+    actions.sizeCol('s1', id, c, 600);
+    actions.deleteRows('s1', id, [ids(id, 'rows')[1]]);
+    history.cut();
+    const hidden = () => [...(map(id).get('rows') as Y.Map<Shared>).values()].filter((row) => row.get('deleted') === true).map((row) => row.get('size'));
+    actions.place('s1', to(id, [5, 6, 1000, 100]));
+    expect([box(id).frame, sizes(id, 'cols'), sizes(id, 'rows'), hidden()]).toEqual([[5, 6, 1000, 100], [111, 222, 667], [50, 50], [200]]);
+    history.undo();
+    expect([box(id).frame, sizes(id, 'cols'), sizes(id, 'rows')]).toEqual([[100, 200, 900, 400], [100, 200, 600], [200, 200]]);
+    history.redo();
+    expect(sizes(id, 'cols')).toEqual([111, 222, 667]);
+  });
+
+  test('none goes under one, and the frame then holds their sum', () => {
+    const { actions, box, sizes, table } = onSlide();
+    const id = table(2, 3);
+    actions.place('s1', to(id, [0, 0, 2, 600]));
+    expect([box(id).frame, sizes(id, 'cols'), sizes(id, 'rows')]).toEqual([[0, 0, 3, 600], [1, 1, 1], [300, 300]]);
+  });
+
+  test('a move writes the frame alone; a frame that did not fit is scaled from the sum of its lines', () => {
+    const doc = seededDoc();
+    const elements = doc.getMap<Shared>('pages').get('s1')!.get('elements') as Y.Map<Shared>;
+    const rows = { r: { pos: 'V', size: 10 } };
+    const cols = { c: { pos: 'V', size: 10 }, d: { pos: 'W', size: 30 } };
+    elements.set('t', elementOf({ kind: 'table', pos: 'z', frame: [...FRAME], rows, cols, cells: {} }) as Shared);
+    const { actions, box, sizes } = onSlide(doc);
+    actions.place('s1', to('t', [0, 0, 900, 600]));
+    expect([box('t').frame, sizes('t', 'cols'), sizes('t', 'rows')]).toEqual([[0, 0, 900, 600], [10, 30], [10]]);
+    actions.place('s1', to('t', [0, 0, 100, 600]));
+    expect([box('t').frame, sizes('t', 'cols'), sizes('t', 'rows')]).toEqual([[0, 0, 100, 600], [25, 75], [10]]);
+  });
+
+  test('also one that had its place from its layout', () => {
+    const doc = seededDoc();
+    const elements = doc.getMap<Shared>('pages').get('s1')!.get('elements') as Y.Map<Shared>;
+    const track = { pos: 'V', size: 10 };
+    elements.set('t', elementOf({ kind: 'table', ph: ['object', 1], pos: 'z', rows: { r: track }, cols: { c: track }, cells: {} }) as Shared);
+    const { actions, box, sizes } = onSlide(doc);
+    const [x, y, w, h] = box('t').frame;
+    actions.place('s1', to('t', [x + 1, y, w, h]));
+    expect([sizes('t', 'cols'), sizes('t', 'rows')]).toEqual([[10], [10]]);
+    actions.place('s1', to('t', [x, y, w * 2, h]));
+    expect([sizes('t', 'cols'), sizes('t', 'rows')]).toEqual([[w * 2], [10]]);
+  });
+});
+
 describe('the look of a new row or column', () => {
   const solid = (c: string) => ({ type: 'solid' as const, color: { c } });
   /** The stored cell at a crossing, without the type of its body. */

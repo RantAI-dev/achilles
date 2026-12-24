@@ -10,6 +10,7 @@ import { roomAt } from './order';
 import { sharedMap } from './raw';
 import { LINE_NAMES, SHAPE_NAMES } from './shapes';
 import { cleanName } from './slideActions';
+import { scaleTracks } from './tableScale';
 import { MAX_LENGTH } from './styleValues';
 import { same } from './values';
 import { change, sizeOf, type Write } from './writer';
@@ -154,11 +155,23 @@ export function planPlace(view: View, page: string, changes: ReadonlyMap<string,
     const seen = shown.get(id);
     // A placeholder that was not moved keeps taking its place from its layout (W7).
     if (!frameRule(map.get('frame')) && seen && same(seen.frame, frame) && seen.rot === rot && flipOf(seen) === flip) return [];
-    const keys: [string, unknown][] = same(map.get('frame'), frame) ? [] : [['frame', frame]];
+    // A table that only moves writes its frame alone.
+    const now = frameRule(map.get('frame')) ?? seen?.frame;
+    const next: [number, number, number, number] = [...frame];
+    const sized: Write[] = [];
+    if (!turns && now) {
+      for (const [at, lines] of [[2, 'cols'], [3, 'rows']] as const) {
+        if (next[at] === now[at]) continue;
+        const scaled = scaleTracks(map.get(lines), next[at]);
+        sized.push(...scaled.writes);
+        next[at] = scaled.total;
+      }
+    }
+    const keys: [string, unknown][] = same(map.get('frame'), next) ? [] : [['frame', next]];
     for (const [key, value] of [['rot', rot || undefined], ['flip', flip ?? undefined]] as const) {
       if (turns && map.get(key) !== value) keys.push([key, value]);
     }
-    return patch(map, keys);
+    return [...sized, ...patch(map, keys)];
   });
   return { result: undefined, writes };
 }
