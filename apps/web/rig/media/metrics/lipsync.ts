@@ -35,10 +35,11 @@ export type LipSync =
       jumpShare: number;
     }
   /**
-   * `clock` is the instrument's failure and `short` that the window did not fit into its step.
+   * `clock` is the instrument's failure and `short` that the step is shorter than the window.
+   * `late` means that the window no longer fits, because the top layer came back so late.
    * `no-data` means picture or sound arrived in too few seconds, `never` that the top layer never came back.
    */
-  | { result: 'clock' | 'no-data' | 'short' | 'never'; jumpShare: number | null };
+  | { result: 'clock' | 'no-data' | 'short' | 'late' | 'never'; jumpShare: number | null };
 
 /** `video` names the camera or screen; its sound is taken from the same sender. */
 export function lipSync(events: readonly RigEvent[], video: Watched, step: StepMark): LipSync {
@@ -106,7 +107,8 @@ export function lipSyncAfterJoin(events: readonly RigEvent[], video: Watched, st
 /** `after` is the clean step after a slow one, `toTop` when the picture was on its top layer again. */
 export function lipSyncBack(events: readonly RigEvent[], video: Watched, after: StepMark, toTop: Recovery): LipSync {
   if (toTop.never) return { result: 'never', jumpShare: null };
+  if (after.end - after.start < LIP_BACK_WINDOW_MS) return { result: 'short', jumpShare: null };
   const start = after.start + toTop.ms;
   const end = start + LIP_BACK_WINDOW_MS;
-  return end <= after.end ? lipSync(events, video, { ...after, start, end }) : { result: 'short', jumpShare: null };
+  return end <= after.end ? lipSync(events, video, { ...after, start, end }) : { result: 'late', jumpShare: null };
 }

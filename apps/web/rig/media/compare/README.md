@@ -53,7 +53,8 @@ per step, watched track and number:
   as viewer or as sender. The values are shown, and no limit applies.
 - `lip sync after the slow step`: for those streams, the median of 20 s of the clean step after it,
   from when the picture is back on its top layer. `never` means the picture did not get back there, or
-  no picture or sound came in the window. `not measured` means fewer than 20 s of the step were left.
+  so late that fewer than 20 s of the step were left, or that pictures or sound came in less than half
+  of the window.
 
 - `stretched sound`: how far the tones were from their 60 ms where the browser played them slower or
   faster than they were sent, because packets came late or in a bunch. Such tones are heard, so they are

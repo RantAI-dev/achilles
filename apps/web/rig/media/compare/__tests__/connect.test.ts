@@ -93,7 +93,7 @@ describe('a run of the rig as numbers', () => {
   });
 
   test('has lip sync after a slow step for the tracks on the slow link only', () => {
-    const came = (result: 'ok' | 'never' | 'short') => ({
+    const came = (result: 'ok' | 'never' | 'short' | 'late') => ({
       toTop: { ms: 1, never: false },
       toPicture: { ms: 1, never: false },
       toSound: null,
@@ -106,11 +106,12 @@ describe('a run of the rig as numbers', () => {
       watched('ben', 'ana', { back: came('never') }),
       watched('ana', 'cleo', { back: came('short') }),
       watched('ben', 'cleo', { back: came('ok') }),
+      watched('cleo', 'ana', { back: came('late') }),
     ];
     const values = measuredOf(rig([three, three], { people: ['ana', 'ben', 'cleo'] }), timeline);
     const after = values.filter((v) => v.metric === 'lipSyncBackMs');
     expect(after.map((v) => v.label)).toEqual(['rate400', 'rate400', 'rate400', 'rate400']);
-    // Cleo sees Ana has no row at all, which the server is to blame for.
+    // The window did not fit: for Cleo because the server was late, for Ana because the step is short.
     expect(after.map((v) => [v.who, v.value])).toEqual([
       ['ana sees ben', 70], ['ana sees cleo', undefined], ['ben sees ana', null], ['cleo sees ana', null],
     ]);

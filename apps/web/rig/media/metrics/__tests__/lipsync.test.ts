@@ -84,10 +84,12 @@ describe('lip sync after a slow step', () => {
     expect(Math.abs(sync.medianMs - 200)).toBeLessThanOrEqual(10);
   });
 
-  test('tells a picture that never came back from a step that was too short', () => {
-    const of = (ms: number, never: boolean) => lipSyncBack(events, video, after, { ms, never }).result;
+  test('tells a picture that came back too late, or never, from a step that was too short', () => {
+    const of = (ms: number, never: boolean, within = after) => lipSyncBack(events, video, within, { ms, never }).result;
     expect(of(26_000, true)).toBe('never');
-    expect(of(6001, false)).toBe('short');
+    expect(of(6001, false)).toBe('late');
+    expect(of(0, false, step(0, 19_999))).toBe('short');
+    expect(of(0, false, step(0, 20_000))).toBe('ok');
     expect(of(6000, false)).toBe('ok');
   });
 });
