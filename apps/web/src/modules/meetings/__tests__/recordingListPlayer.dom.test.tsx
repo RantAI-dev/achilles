@@ -921,6 +921,59 @@ describe('a remote delete closes the open player', () => {
   }, 20000);
 });
 
+describe('a recording_ready frame without the newer fields', () => {
+  it('asks for the list again and changes no row, while a broken frame is dropped', async () => {
+    const fakeWs = createFakeBrowserWs();
+    const row = makeRecording({ id: 'rec-old', status: 'processing', durationSeconds: null, sizeBytes: null });
+    const server = createFakeServer([row], 10);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <RuntimeProvider runtime={createFakeRuntime(server, fakeWs.ws)}>
+          <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+            <StageBox>
+              <MeetingRosterSync />
+              <MeetingRecordingsPanel meetingId={MEETING_ID} isHost viewerZone="UTC" showToast={() => {}} />
+            </StageBox>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+    const socket = await fakeWs.connectAndOpen();
+    expect(await screen.findByText('Processing...')).toBeTruthy();
+
+    const { isDeletable, isDelayed, expectedReadyAt, hasMissingPeople, hasMissingPictures, ...older } =
+      makeRecording({ id: 'rec-old' });
+    const receive = async (recording: object) => {
+      await act(async () => {
+        socket.receive({
+          type: 'event',
+          event: {
+            id: `ev-ready-${Math.random()}`,
+            type: 'meeting.recording_ready',
+            occurredAt: T1,
+            tenantId: 'org-1',
+            data: { meetingId: MEETING_ID, recording },
+          },
+        });
+        await tick();
+      });
+    };
+    // Every refetch from here on is held, so only a frame itself could change the row.
+    server.heldListGate = new Promise<void>(() => {});
+    const listCallsBefore = server.listCalls;
+
+    await receive({ ...older, status: 'bogus' });
+    expect(server.listCalls).toBe(listCallsBefore);
+
+    await receive(older);
+    await waitFor(() => expect(server.listCalls).toBe(listCallsBefore + 1));
+    expect(screen.getByText('Processing...')).toBeTruthy();
+    expectAbsent(screen.queryByRole('button', { name: 'Play' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Delete' }));
+  }, 20000);
+});
+
 describe('delete follows isDeletable, not the status', () => {
   const processing = { status: 'processing', durationSeconds: null, sizeBytes: null } as const;
 
