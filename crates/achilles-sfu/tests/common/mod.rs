@@ -14,7 +14,9 @@ pub mod bwe;
 pub mod cluster;
 pub mod forwarder;
 pub mod prober;
+pub mod rtp;
 pub mod values;
+pub mod vp8;
 pub mod woken;
 
 use std::path::{Path, PathBuf};
@@ -269,7 +271,7 @@ pub fn run_part<T>(
 }
 
 /// Every field that differs, by its path, so a field one side does not have is named.
-fn differences(go: &Value, rust: &Value, at: &str, found: &mut Vec<String>) {
+pub fn differences(go: &Value, rust: &Value, at: &str, found: &mut Vec<String>) {
     match (go, rust) {
         (Value::Object(go), Value::Object(rust)) => {
             for (key, value) in go {
