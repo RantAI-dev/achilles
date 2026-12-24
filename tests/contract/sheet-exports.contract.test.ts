@@ -63,6 +63,12 @@ describeContract("sheet-exports", (target) => {
       ["r2:c2", 1200],
       ["r3:c1", "Total"],
       ["r3:c2", "=`r2,c2`*2"],
+      // Past the 11 digits a cell shows: the file holds up to 15.
+      ["r4:c1", "Account"],
+      ["r4:c2", 812345678901],
+      // Written plain, a third has 16 digits with the zero in front, one more than the import reads.
+      ["r5:c1", "Share"],
+      ["r5:c2", "=1/3"],
     ]);
     const viewer = await person(target(), "member", owner.orgId);
     await grant(target(), owner, assetId, viewer, "viewer");
@@ -78,7 +84,9 @@ describeContract("sheet-exports", (target) => {
     const file = await target().external(body.url);
     expect(file.status).toBe(200);
     expect(file.headers.get("content-disposition") ?? "").toStartWith("attachment");
-    expect(await file.text()).toBe("Item,Cost\r\nRent,1200\r\nTotal,2400");
+    expect(await file.text()).toBe(
+      "Item,Cost\r\nRent,1200\r\nTotal,2400\r\nAccount,812345678901\r\nShare,3.33333333333333E-1",
+    );
     expect(await target().fixtures.auditActions(owner.orgId)).toContain("workspace.export_created");
   });
 
