@@ -25,6 +25,7 @@ achilles-core = { workspace = true, features = ["axum", "openapi"] }
 achilles-crdt.workspace = true
 achilles-docs.workspace = true
 achilles-db.workspace = true
+achilles-doc-codec.workspace = true
 achilles-meetings.workspace = true
 achilles-message.workspace = true
 achilles-notify.workspace = true
@@ -61,6 +62,8 @@ hmac.workspace = true
 http-body-util.workspace = true
 pulldown-cmark.workspace = true
 tower.workspace = true
+# The Word export tests unpack the written file.
+zip.workspace = true
 
 [[test]]
 name = "postgres"
@@ -227,6 +230,11 @@ required-features = ["pg-tests"]
 
 [[test]]
 name = "doc_markdown_export_pg"
+required-features = ["pg-tests"]
+
+# The Word export of a Doc: access, the pictures that may leave, limits, through the real child.
+[[test]]
+name = "doc_docx_export_pg"
 required-features = ["pg-tests"]
 
 # A sheet through the store boot wires: compaction and the kept version, with the real handler.

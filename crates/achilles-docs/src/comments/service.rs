@@ -121,6 +121,33 @@ impl DocsCommentsService {
         Ok((tx, info.role))
     }
 
+    /// The comments of `asset_id`, replies included, for a file that leaves them out. None for
+    /// a caller who cannot read them, so the number says nothing to a viewer.
+    pub async fn count_readable(
+        &self,
+        caller: &WorkspaceCaller,
+        asset_id: Uuid,
+    ) -> Result<u64, CommentsError> {
+        let mut tx = match self
+            .begin_read(caller, asset_id, AssetRole::Commenter)
+            .await
+        {
+            Ok((tx, _)) => tx,
+            Err(CommentsError::PermissionDenied) => return Ok(0),
+            Err(err) => return Err(err),
+        };
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM doc_comments WHERE org_id = $1 AND asset_id = $2",
+        )
+        .bind(caller.org_id)
+        .bind(asset_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(CommentsError::Database)?;
+        tx.commit().await.map_err(CommentsError::Database)?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
     /// Lists anchored comment threads on `asset_id` (newest first).
     pub async fn list_threads(
         &self,
