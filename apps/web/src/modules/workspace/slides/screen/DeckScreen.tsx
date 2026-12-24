@@ -125,7 +125,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
       body: model.body,
       textRules: model.textRules,
       subscribe: model.subscribe,
-      history: { undo: () => latest.current.replay('undo'), redo: () => latest.current.replay('redo'), cut: () => model.history.cut() },
+      history: { undo: () => latest.current.replay('undo'), redo: () => latest.current.replay('redo'), cut: () => model.history.cut(), manager: model.history.manager },
       actions: {
         place: (on, changes) => writes() && model.actions.place(on, changes),
         format: (on, ids, change) => writes() && model.actions.format(on, ids, change),

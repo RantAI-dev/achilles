@@ -2,7 +2,7 @@
 // boxes, and an open text.
 import type { Editor } from '@tiptap/core';
 import * as Y from 'yjs';
-export { openDom, pasteText, type, unchanged, written as snapshot } from '../../../docs/editor/__tests__/helpers';
+export { compose, openDom, pasteText, textNode, type, unchanged, wait, written as snapshot } from '../../../docs/editor/__tests__/helpers';
 import type { BodyPlace } from '../../model/deckModel';
 import { createDeckReader } from '../../model/reader';
 import { layout, master, slide, text } from '../../model/__tests__/cases';
@@ -45,7 +45,7 @@ export function benchOf(data: DocData | Y.Doc): Bench {
   const calls: unknown[][] = [];
   const model: TextModel = {
     page: reader.page, body: reader.body, textRules: reader.textRules, subscribe: reader.subscribe,
-    history: { undo: () => undo.undo(), redo: () => undo.redo(), cut: () => undo.stopCapturing() },
+    history: { undo: () => undo.undo(), redo: () => undo.redo(), cut: () => undo.stopCapturing(), manager: undo },
     actions: {
       place(page, changes: ReadonlyMap<string, Placed>) {
         calls.push(['place', page, [...changes]]);

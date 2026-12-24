@@ -1,42 +1,11 @@
 // A text that is being composed: what arrives meanwhile breaks and doubles nothing.
 import '@testing-library/react';
-import type { Editor } from '@tiptap/core';
 import { beforeAll, describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import { MAX_UNITS } from '../bodyLimits';
-import { benchOf, bodyIn, deckOf, end, fromOther, open, openDom, press, select, stored, type, words } from './bench';
+import { benchOf, bodyIn, compose, deckOf, end, fromOther, open, openDom, press, select, stored, textNode, type, wait, words } from './bench';
 
 beforeAll(openDom);
-
-const wait = (time = 0) => new Promise((done) => setTimeout(done, time));
-
-/** The browser's own part of a composition: it writes into the text node of the caret. */
-async function compose(editor: Editor, node: Text, at: number, steps: readonly string[], between: (step: number) => void) {
-  const { dom } = editor.view;
-  let held = 0;
-  dom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }));
-  for (const [i, value] of steps.entries()) {
-    dom.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: value }));
-    node.replaceData(at, held, value);
-    held = value.length;
-    document.getSelection()!.collapse(node, at + held);
-    dom.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: value }));
-    await wait(60);
-    expect(editor.view.composing).toBe(true);
-    between(i);
-    await wait();
-    // The browser drops a composition whose node is taken away.
-    expect(dom.contains(node)).toBe(true);
-  }
-  dom.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: steps.at(-1) }));
-  await wait(60);
-}
-
-const textNode = (root: Node, value: string): Text => {
-  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let node = walk.nextNode(); node; node = walk.nextNode()) if (node.nodeValue === value) return node as Text;
-  throw new Error(`no text node "${value}"`);
-};
 
 const opened = (content = 'ab') => {
   const bench = benchOf(deckOf([{ content: [content] }, { content: ['cd'] }]));

@@ -90,3 +90,33 @@ export function pasteText(editor: Editor, value: string, html?: string): void {
   if (html) clipboardData.setData('text/html', html);
   editor.view.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
 }
+
+export const wait = (time = 0) => new Promise((done) => setTimeout(done, time));
+
+/** The browser's own part of a composition: it writes into the text node of the caret. */
+export async function compose(editor: Editor, node: Text, at: number, steps: readonly string[], between: (step: number) => void = () => {}) {
+  const { dom } = editor.view;
+  let held = 0;
+  dom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }));
+  for (const [i, value] of steps.entries()) {
+    dom.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: value }));
+    node.replaceData(at, held, value);
+    held = value.length;
+    document.getSelection()!.collapse(node, at + held);
+    dom.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: value }));
+    await wait(60);
+    if (!editor.view.composing) throw new Error(`the composition ended at "${value}"`);
+    between(i);
+    await wait();
+    // The browser drops a composition whose node is taken away.
+    if (!dom.contains(node)) throw new Error(`the node of "${value}" was taken away`);
+  }
+  dom.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: steps.at(-1) }));
+  await wait(60);
+}
+
+export const textNode = (root: Node, value: string): Text => {
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) if (node.nodeValue === value) return node as Text;
+  throw new Error(`no text node "${value}"`);
+};

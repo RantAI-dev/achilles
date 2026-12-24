@@ -6,6 +6,7 @@ import type * as Y from 'yjs';
 import { cursorState, sameCursor, type CaretCursor } from '../../docs/carets/cursorState';
 import { cursorAt } from '../../docs/carets/positions';
 import { cleanDocument } from '../../docs/editor/cleanDocument';
+import { composedStep } from '../../docs/editor/composedStep';
 import { fromBinding, OwnChanges } from '../../docs/editor/ownChanges';
 import { plainPasteProps } from '../../docs/editor/plainPaste';
 import type { BodyPlace } from '../model/deckModel';
@@ -155,7 +156,7 @@ export function openText(options: OpenTextOptions): OpenText {
   });
   const shows = Extension.create({
     name: 'slideTextLook',
-    addProseMirrorPlugins: () => [lookPlugin(first), peersPlugin(), composedText(), linkEnd(), ownPaste(), plainPasteProps()],
+    addProseMirrorPlugins: () => [lookPlugin(first), peersPlugin(), composedText(), composedStep(() => model.history.manager), linkEnd(), ownPaste(), plainPasteProps()],
   });
 
   const editor = new Editor({

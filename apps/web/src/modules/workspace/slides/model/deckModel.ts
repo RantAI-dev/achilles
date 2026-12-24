@@ -29,7 +29,7 @@ export interface DeckHistory {
   /** Ends the current step, so that what follows is its own. */
   cut(): void;
   subscribe(run: () => void): () => void;
-  /** For listening to its steps only: undo and redo go through the calls above, which take a whole action. */
+  /** For listening to its steps and holding one open: undo and redo go through the calls above, which take a whole action. */
   readonly manager: Y.UndoManager;
 }
 
