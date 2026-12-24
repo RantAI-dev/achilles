@@ -28,7 +28,7 @@ pub struct ClaimGrants {
     /// `RoomConfiguration` in protojson form. Kept raw: it is only decoded when a
     /// room is auto-created from a join, which keeps protojson out of the hot path.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub room_config: Option<sonic_rs::OwnedLazyValue>,
+    pub room_config: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub room_preset: String,
     #[serde(skip_serializing_if = "String::is_empty")]

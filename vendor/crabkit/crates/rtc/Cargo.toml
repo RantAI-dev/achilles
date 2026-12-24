@@ -14,13 +14,12 @@ str0m.workspace = true
 compio = { workspace = true, features = ["net", "runtime", "time"] }
 socket2.workspace = true
 libc.workspace = true
-rustc-hash.workspace = true
 fastrand.workspace = true
 bytes.workspace = true
-sonic-rs.workspace = true
+serde_json.workspace = true
 serde.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 futures-util.workspace = true
-crossfire.workspace = true
+tokio.workspace = true
 prost.workspace = true
