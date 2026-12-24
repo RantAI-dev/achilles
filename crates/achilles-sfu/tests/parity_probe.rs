@@ -16,166 +16,16 @@ mod common;
 use achilles_sfu::ccutils::probe_regulator::{
     ProbeRegulator, ProbeRegulatorConfig, ProbeRegulatorState,
 };
-use achilles_sfu::ccutils::probe_signal::ProbeSignal;
 use achilles_sfu::ccutils::prober::{
-    PROBE_CLUSTER_INFO_INVALID, ProbeClusterGoal, ProbeClusterId, ProbeClusterInfo,
-    ProbeClusterMode, ProbeClusterResult, Prober, ProberCall, ProberEvent, ProberState,
+    ProbeClusterId, ProbeClusterMode, Prober, ProberCall, ProberEvent,
 };
-use achilles_sfu::ccutils::prober_cluster::{Bucket, ClusterState};
 use achilles_sfu::pacer::probe_observer::{ProbeObserver, ProbeObserverState};
-use common::{Step, float, run_part};
+use common::cluster::{cluster, cluster_value, goal, id, signal};
+use common::prober::prober_state;
+use common::replay::unknown;
+use common::values::{flag, int, keys, time};
+use common::{float, run_part};
 use serde_json::{Value, json};
-
-fn int(value: &Value) -> i64 {
-    value
-        .as_i64()
-        .unwrap_or_else(|| panic!("a signed number that fits: {value}"))
-}
-
-fn flag(value: &Value) -> bool {
-    value.as_bool().expect("a boolean")
-}
-
-/// A time, or `null` for one that is not set.
-fn time(value: &Value) -> Option<i64> {
-    (!value.is_null()).then(|| int(value))
-}
-
-/// An object with exactly these keys.
-fn keys(value: &Value, expected: &[&str]) {
-    let object = value.as_object().expect("an object");
-    assert!(
-        object.len() == expected.len() && expected.iter().all(|key| object.contains_key(*key)),
-        "unknown keys in {value}"
-    );
-}
-
-fn unknown(step: &Step<'_>) -> ! {
-    panic!(
-        "unknown step {} with {} inputs",
-        step.name,
-        step.inputs.len()
-    )
-}
-
-fn id(value: &Value) -> ProbeClusterId {
-    let number = value.as_u64().and_then(|n| u32::try_from(n).ok());
-    ProbeClusterId(number.unwrap_or_else(|| panic!("the number of a cluster: {value}")))
-}
-
-fn goal(value: &Value) -> ProbeClusterGoal {
-    keys(
-        value,
-        &[
-            "available_bandwidth_bps",
-            "expected_usage_bps",
-            "desired_bps",
-            "duration",
-            "desired_bytes",
-        ],
-    );
-    ProbeClusterGoal {
-        available_bandwidth_bps: int(&value["available_bandwidth_bps"]),
-        expected_usage_bps: int(&value["expected_usage_bps"]),
-        desired_bps: int(&value["desired_bps"]),
-        duration: int(&value["duration"]),
-        desired_bytes: int(&value["desired_bytes"]),
-    }
-}
-
-fn result(value: &Value) -> ProbeClusterResult {
-    keys(
-        value,
-        &[
-            "start_time",
-            "end_time",
-            "packets_probe",
-            "bytes_probe",
-            "packets_non_probe_primary",
-            "bytes_non_probe_primary",
-            "packets_non_probe_rtx",
-            "bytes_non_probe_rtx",
-            "is_completed",
-        ],
-    );
-    ProbeClusterResult {
-        start_time: time(&value["start_time"]),
-        end_time: time(&value["end_time"]),
-        packets_probe: int(&value["packets_probe"]),
-        bytes_probe: int(&value["bytes_probe"]),
-        packets_non_probe_primary: int(&value["packets_non_probe_primary"]),
-        bytes_non_probe_primary: int(&value["bytes_non_probe_primary"]),
-        packets_non_probe_rtx: int(&value["packets_non_probe_rtx"]),
-        bytes_non_probe_rtx: int(&value["bytes_non_probe_rtx"]),
-        is_completed: flag(&value["is_completed"]),
-    }
-}
-
-/// A probe cluster, `null` for the empty one.
-fn cluster(value: &Value) -> ProbeClusterInfo {
-    if value.is_null() {
-        return PROBE_CLUSTER_INFO_INVALID;
-    }
-    keys(value, &["id", "created_at", "goal", "result"]);
-    ProbeClusterInfo {
-        id: id(&value["id"]),
-        created_at: time(&value["created_at"]),
-        goal: goal(&value["goal"]),
-        result: result(&value["result"]),
-    }
-}
-
-fn cluster_value(info: ProbeClusterInfo) -> Value {
-    if info == PROBE_CLUSTER_INFO_INVALID {
-        return Value::Null;
-    }
-    let ProbeClusterInfo {
-        id,
-        created_at,
-        goal,
-        result,
-    } = info;
-    let ProbeClusterGoal {
-        available_bandwidth_bps,
-        expected_usage_bps,
-        desired_bps,
-        duration,
-        desired_bytes,
-    } = goal;
-    let ProbeClusterResult {
-        start_time,
-        end_time,
-        packets_probe,
-        bytes_probe,
-        packets_non_probe_primary,
-        bytes_non_probe_primary,
-        packets_non_probe_rtx,
-        bytes_non_probe_rtx,
-        is_completed,
-    } = result;
-    json!({
-        "id": id.0,
-        "created_at": created_at,
-        "goal": {
-            "available_bandwidth_bps": available_bandwidth_bps,
-            "expected_usage_bps": expected_usage_bps,
-            "desired_bps": desired_bps,
-            "duration": duration,
-            "desired_bytes": desired_bytes,
-        },
-        "result": {
-            "start_time": start_time,
-            "end_time": end_time,
-            "packets_probe": packets_probe,
-            "bytes_probe": bytes_probe,
-            "packets_non_probe_primary": packets_non_probe_primary,
-            "bytes_non_probe_primary": bytes_non_probe_primary,
-            "packets_non_probe_rtx": packets_non_probe_rtx,
-            "bytes_non_probe_rtx": bytes_non_probe_rtx,
-            "is_completed": is_completed,
-        },
-    })
-}
 
 fn regulator_config(value: &Value) -> ProbeRegulatorConfig {
     keys(
@@ -196,15 +46,6 @@ fn regulator_config(value: &Value) -> ProbeRegulatorConfig {
         min_duration: int(&value["min_duration"]),
         max_duration: int(&value["max_duration"]),
         duration_increase_factor: float(&value["duration_increase_factor"]),
-    }
-}
-
-fn signal(value: &Value) -> ProbeSignal {
-    match value.as_str() {
-        Some("inconclusive") => ProbeSignal::Inconclusive,
-        Some("congesting") => ProbeSignal::Congesting,
-        Some("not_congesting") => ProbeSignal::NotCongesting,
-        _ => panic!("unknown signal {value}"),
     }
 }
 
@@ -350,57 +191,6 @@ fn mode(value: &Value) -> ProbeClusterMode {
         Some("linear_chirp") => ProbeClusterMode::LinearChirp,
         _ => panic!("unknown mode {value}"),
     }
-}
-
-fn prober_state(state: ProberState) -> Value {
-    let ProberState {
-        cluster_id,
-        clusters,
-        active_cluster,
-    } = state;
-    let clusters: Vec<Value> = clusters.into_iter().map(cluster_state).collect();
-    json!({
-        "cluster_id": cluster_id,
-        "clusters": clusters,
-        "active_cluster": active_cluster.map(|id| id.0),
-    })
-}
-
-fn cluster_state(state: ClusterState) -> Value {
-    let ClusterState {
-        info,
-        mode,
-        base_sleep_duration,
-        num_buckets,
-        bucket_idx,
-        bucket,
-        last_bucket,
-        probe_bytes_sent,
-        start_time,
-        is_complete,
-    } = state;
-    let mode = match mode {
-        ProbeClusterMode::Uniform => "uniform",
-        ProbeClusterMode::LinearChirp => "linear_chirp",
-    };
-    let pair = |bucket: Bucket| {
-        json!([
-            bucket.expected_elapsed_duration,
-            bucket.expected_probe_bytes_sent
-        ])
-    };
-    json!({
-        "info": cluster_value(info),
-        "mode": mode,
-        "base_sleep_duration": base_sleep_duration,
-        "num_buckets": num_buckets,
-        "bucket_idx": bucket_idx,
-        "bucket": pair(bucket),
-        "last_bucket": pair(last_bucket),
-        "probe_bytes_sent": probe_bytes_sent,
-        "start_time": start_time,
-        "is_complete": is_complete,
-    })
 }
 
 #[test]
