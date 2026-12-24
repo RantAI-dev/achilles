@@ -381,6 +381,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-sfu"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "achilles-sheet-calc"
 version = "0.1.0"
 dependencies = [
