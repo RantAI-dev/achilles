@@ -1,7 +1,7 @@
 import { describe, goodbye, pings, read, subscribeTo, type Told } from './messages.ts';
 import { CLOSED, SIGNAL, UNREADABLE } from './protocol.ts';
 import { madeUpAnswer, type Ends } from './sdp.ts';
-import { withoutSecrets } from './secrets.ts';
+import { cutText, withoutSecrets } from './secrets.ts';
 
 /** The connection to the server and the time, so that a test needs neither. */
 export interface Line {
@@ -77,7 +77,7 @@ export function openClient(line: Line, tell: Tell, ends: Ends, holdsAnswers = fa
       open = false;
       stopPings();
       refused(new Error(`the server closed the connection with ${code} before it answered`));
-      tell(CLOSED, { code, reason });
+      tell(CLOSED, { code, reason: cutText(reason) });
     },
     answers(on: boolean) {
       holds = !on;
