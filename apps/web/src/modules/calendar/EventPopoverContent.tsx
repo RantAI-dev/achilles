@@ -17,7 +17,7 @@ import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { COLOR_BAR, toneClass } from '../../lib/calendarTone';
-import { calendarLayerItems } from './calendarLayers';
+import { eventCalendarLabel } from './calendarLayers';
 import { EventPeopleRow, PopoverIconButton, PopoverRow } from './EventPopoverParts';
 import { EventRsvpBar } from './EventRsvpBar';
 import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
@@ -107,6 +107,7 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
   const viewerZone = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const { canAccess } = useAccess();
   const [scopeOpen, setScopeOpen] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const callerId = useActingCaller().id;
   const isOrganizer = ev.organizerId === callerId;
   const myAttendee = ev.attendees.find((a) => a.userId === callerId);
@@ -178,7 +179,7 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
       <div className="-mr-2 -mt-2 flex items-center gap-0.5">
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
           <span aria-hidden className={`h-2.5 w-2.5 shrink-0 rounded-[3px] ${COLOR_BAR[ev.color]}`} />
-          <span className="truncate">{calendarLayerItems(currentUser, teams).find((l) => l.id === ev.layer)?.label}</span>
+          <span className="truncate">{eventCalendarLabel(ev, currentUser, teams)}</span>
         </span>
         {/* First in the DOM, so the popover opens with focus on Close, not on Edit and its tooltip. */}
         <Tooltip content="Close">
@@ -200,11 +201,16 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
             >
               <Pencil className="h-4 w-4" />
             </PopoverIconButton>
+            {(confirmCancel || cancelMutation.isPending) && (
+              <button type="button" autoFocus disabled={cancelMutation.isPending} onBlur={() => setConfirmCancel(false)} onClick={() => void handleCancel()} className={`h-7 shrink-0 rounded-full px-2.5 text-xs font-medium ${toneClass('red')} bg-[var(--ce-bg)] text-[var(--ce-text)] cursor-pointer transition-transform duration-150 active:scale-[0.96] disabled:opacity-60`}>
+                {cancelMutation.isPending ? 'Cancelling…' : 'Confirm cancel'}
+              </button>
+            )}
             <PopoverIconButton
-              label={cancelMutation.isPending ? 'Cancelling…' : 'Cancel Event'}
+              label="Cancel Event"
               danger
-              disabled={cancelMutation.isPending}
-              onClick={() => void handleCancel()}
+              hidden={confirmCancel || cancelMutation.isPending}
+              onClick={() => (recurrenceOn && isSeriesOccurrence(ev) ? void handleCancel() : setConfirmCancel(true))}
             >
               <Trash2 className="h-4 w-4" />
             </PopoverIconButton>
@@ -213,7 +219,7 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
       </div>
 
       <h3
-        className={`mt-1 text-lg font-semibold leading-snug tracking-[-0.01em] ${cancelled ? 'text-muted-foreground line-through decoration-muted-foreground' : 'text-foreground'}`}
+        className={`mt-1 break-words text-lg font-semibold leading-snug tracking-[-0.01em] ${cancelled ? 'text-muted-foreground line-through decoration-muted-foreground' : 'text-foreground'}`}
       >
         {ev.title}
       </h3>
