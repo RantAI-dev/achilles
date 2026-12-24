@@ -11,6 +11,7 @@ import { meetingKeys, useMeetingQueryClient } from '../../../api/queries/meeting
 import { useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { noopWs } from '../../../api/ws';
 import { asRecord } from '../../../lib/frameRecord';
+import { patchRecordingDeletable } from './recordingDeletable';
 import {
   parseMeetingRecordingChangedFrame,
   parseMeetingRecordingDeletedFrame,
@@ -181,6 +182,8 @@ export function MeetingRosterSync(): null {
         }
       }
 
+      // Outside `accepted`: that orders the meeting's active recording, not each listed row.
+      patchRecordingDeletable(queryClient, recordingsKey, frame);
       void queryClient.invalidateQueries({ queryKey: recordingsKey });
       void queryClient.invalidateQueries({ queryKey: detailKey });
     };

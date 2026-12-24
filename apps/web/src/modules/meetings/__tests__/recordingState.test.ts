@@ -160,6 +160,11 @@ describe('recordingFrame parsers', () => {
             durationSeconds: 240,
             sizeBytes: 123456,
             contentType: 'video/mp4',
+            isDeletable: true,
+            isDelayed: true,
+            expectedReadyAt: '2026-12-14T10:06:00.000Z',
+            hasMissingPeople: true,
+            hasMissingPictures: true,
             createdAt: '2026-12-14T10:00:00.000Z',
             updatedAt: '2026-12-14T10:05:00.000Z',
           },
@@ -168,6 +173,13 @@ describe('recordingFrame parsers', () => {
     });
     expect(ready?.meetingId).toBe('m-1');
     expect(ready?.recording.durationSeconds).toBe(240);
+    expect(ready?.recording).toMatchObject({
+      isDeletable: true,
+      isDelayed: true,
+      expectedReadyAt: '2026-12-14T10:06:00.000Z',
+      hasMissingPeople: true,
+      hasMissingPictures: true,
+    });
     expect(parseMeetingRecordingReadyFrame({ type: 'ready' })).toBeNull();
   });
 });

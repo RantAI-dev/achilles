@@ -18,6 +18,7 @@ import {
 } from '../http';
 import { canReadMeetingSession, syncRunningSession } from '../meetingSessions';
 import {
+  isRecordingDeletable,
   publishMeetingRecordingChanged,
   publishMeetingRecordingDeleted,
   publishMeetingRecordingReady,
@@ -459,14 +460,7 @@ export function handleDeleteRecording(ctx: RequestContext): Response {
   const recording = ctx.store.meetings.findRecording(meeting.id, recordingId);
   if (!recording) return errorResponse('not_found', ctx.requestId);
   if (participant.role !== 'host') return errorResponse('permission_denied', ctx.requestId);
-  if (
-    recording.status === 'starting' ||
-    recording.status === 'recording' ||
-    recording.status === 'stopping' ||
-    recording.status === 'processing'
-  ) {
-    return errorResponse('conflict', ctx.requestId);
-  }
+  if (!isRecordingDeletable(recording.status)) return errorResponse('conflict', ctx.requestId);
   ctx.store.meetings.removeRecording(meeting.id, recordingId);
   publishMeetingRecordingDeleted(ctx.store, meeting, recording);
   if (recording.blobId) {

@@ -280,7 +280,7 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
               recording.status === 'failed'
                 ? (formatUnexpectedRecordingEnd('failed', recording.endReason) ?? 'Recording failed.')
                 : null;
-            const showDelete = isHost && (recording.status === 'ready' || recording.status === 'failed');
+            const showDelete = isHost && recording.isDeletable;
             return (
               <li
                 key={recording.id}
