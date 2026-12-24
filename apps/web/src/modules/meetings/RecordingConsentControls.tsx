@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useLayoutEffect, useRef } from 'react';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/cn';
 import type { DevicesBack, RoomCheckLine } from './state/recordingRoomCheck';
@@ -22,15 +22,36 @@ function devicesBackText({ mic, camera }: DevicesBack): string {
 
 const ConsentButtons: React.FC<{ controls: RecordingConsentControlsState }> = ({ controls }) => {
   const { canWithdraw, canStay, isWithdrawing, isStoring, withdraw, stay } = controls;
+  const withdrawRef = useRef<HTMLButtonElement | null>(null);
+  const leftWithFocus = useRef(false);
+  const stayRef = useCallback((button: HTMLButtonElement | null) => () => {
+    leftWithFocus.current = button !== null && button.ownerDocument.activeElement === button;
+  }, []);
+  // The Stay button goes away once its answer is stored. A person who still has the focus there keeps a place to go on.
+  useLayoutEffect(() => {
+    if (leftWithFocus.current) withdrawRef.current?.focus();
+    leftWithFocus.current = false;
+  }, [canStay]);
+
   return (
     <div className="flex flex-wrap gap-2">
       {canStay && (
-        <Button type="button" variant="outline" size="sm" disabled={isStoring || isWithdrawing} onClick={stay}>
+        <Button
+          ref={stayRef}
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={isWithdrawing}
+          // Not `disabled`, which would take the focus away from the person who has just pressed it.
+          aria-disabled={isStoring || undefined}
+          className="aria-disabled:cursor-default aria-disabled:opacity-50"
+          onClick={isStoring ? undefined : stay}
+        >
           Stay in the recording
         </Button>
       )}
       {canWithdraw && (
-        <Button type="button" variant="outline" size="sm" disabled={isWithdrawing} onClick={withdraw}>
+        <Button ref={withdrawRef} type="button" variant="outline" size="sm" disabled={isWithdrawing} onClick={withdraw}>
           Withdraw consent
         </Button>
       )}
