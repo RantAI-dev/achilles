@@ -28,6 +28,8 @@ export const REFUSAL_TEXT: Record<Refusal, string> = {
 
 export const NO_LONGER_EDITABLE = 'You can no longer edit';
 export const STILL_WRITING = 'Wait for the last change to finish';
+// Why something typed was not saved. Not "was reloaded": the copy shown may join again as it is.
+export const LOADED_AGAIN = 'the document had to be loaded again';
 export const REST_NOT_WRITTEN = 'The document changed, so the rest of the change was not written';
 
 /** The step is lost, and older ones can still be undone. */
