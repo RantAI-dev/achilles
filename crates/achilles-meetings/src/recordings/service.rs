@@ -13,8 +13,8 @@ use uuid::Uuid;
 
 use super::finish::valid_egress_id;
 use super::transitions::{
-    NewRecording, ReasonRule, bind_egress_id, fetch_recording_row, insert_starting, lock_recording,
-    lock_recording_for_meeting, to_failed, to_recording, to_stopping,
+    NewRecording, ReasonRule, StartBackend, bind_egress_id, fetch_recording_row, insert_starting,
+    lock_recording, lock_recording_for_meeting, to_failed, to_recording, to_stopping,
 };
 use super::types::{MeetingRecording, RecordingEndReason, RecordingStatus, recording_storage_key};
 use crate::caller::Caller;
@@ -217,6 +217,7 @@ impl RecordingService {
                 livekit_room_name: room_name.clone(),
                 started_by: Some(caller.user_id),
             },
+            StartBackend::Egress,
         )
         .await?;
         if !inserted {
@@ -376,7 +377,10 @@ impl RecordingService {
                 (updated, changed)
             }
             RecordingStatus::Stopping => (row, false),
-            RecordingStatus::Processing | RecordingStatus::Ready | RecordingStatus::Failed => {
+            RecordingStatus::Composing
+            | RecordingStatus::Processing
+            | RecordingStatus::Ready
+            | RecordingStatus::Failed => {
                 return Err(MeetingError::RecordingNotActive);
             }
         };
@@ -498,7 +502,8 @@ async fn finish_start_after_tx1(
                         stop_after_commit = true;
                     }
                     RecordingStatus::Recording => {}
-                    RecordingStatus::Processing
+                    RecordingStatus::Composing
+                    | RecordingStatus::Processing
                     | RecordingStatus::Ready
                     | RecordingStatus::Failed => {
                         if !job.status.is_terminal() {
@@ -572,6 +577,7 @@ async fn finish_start_after_tx1(
                 }
                 RecordingStatus::Stopping => false,
                 RecordingStatus::Recording
+                | RecordingStatus::Composing
                 | RecordingStatus::Processing
                 | RecordingStatus::Ready => {
                     tx.commit().await?;

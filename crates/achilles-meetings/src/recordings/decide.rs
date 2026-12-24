@@ -380,9 +380,10 @@ pub(crate) fn decide(
                     }
                 }
             }
-            RecordingStatus::Processing | RecordingStatus::Ready | RecordingStatus::Failed => {
-                Action::noop()
-            }
+            RecordingStatus::Composing
+            | RecordingStatus::Processing
+            | RecordingStatus::Ready
+            | RecordingStatus::Failed => Action::noop(),
         };
     }
 
@@ -501,9 +502,10 @@ pub(crate) fn decide(
                 }
             }
         }
-        RecordingStatus::Processing | RecordingStatus::Ready | RecordingStatus::Failed => {
-            Action::noop()
-        }
+        RecordingStatus::Composing
+        | RecordingStatus::Processing
+        | RecordingStatus::Ready
+        | RecordingStatus::Failed => Action::noop(),
     }
 }
 
@@ -514,6 +516,7 @@ mod tests {
 
     use super::*;
     use crate::egress::EgressFile;
+    use crate::recordings::types::RecorderBackend;
 
     const ORG_ID: Uuid = Uuid::from_u128(1);
     const MEETING_ID: Uuid = Uuid::from_u128(2);
@@ -527,7 +530,7 @@ mod tests {
     fn base_row(status: RecordingStatus) -> RecordingRow {
         let (stop_requested_at_ms, end_reason) = match status {
             RecordingStatus::Stopping => (Some(BASE_MS), Some(RecordingEndReason::HostStopped)),
-            RecordingStatus::Processing | RecordingStatus::Ready => {
+            RecordingStatus::Composing | RecordingStatus::Processing | RecordingStatus::Ready => {
                 (Some(BASE_MS), Some(RecordingEndReason::HostStopped))
             }
             RecordingStatus::Failed => (Some(BASE_MS), Some(RecordingEndReason::EgressLost)),
@@ -539,6 +542,13 @@ mod tests {
             meeting_id: MEETING_ID,
             session_number: 1,
             status,
+            recorder_backend: if status == RecordingStatus::Composing {
+                RecorderBackend::Rust
+            } else {
+                RecorderBackend::Egress
+            },
+            missing_people: false,
+            missing_pictures: false,
             livekit_room_name: "m_room".to_owned(),
             storage_key: storage_key(),
             egress_id: Some("EG_row".to_owned()),
@@ -550,7 +560,10 @@ mod tests {
             recorder_left_at_ms: None,
             ended_at_ms: matches!(
                 status,
-                RecordingStatus::Processing | RecordingStatus::Ready | RecordingStatus::Failed
+                RecordingStatus::Composing
+                    | RecordingStatus::Processing
+                    | RecordingStatus::Ready
+                    | RecordingStatus::Failed
             )
             .then_some(BASE_MS + 1_000),
             end_reason,
@@ -587,6 +600,31 @@ mod tests {
                 size_bytes: 2048,
                 duration_ms: Some(12_000),
             }),
+        }
+    }
+
+    #[test]
+    fn a_composing_row_is_left_alone_whatever_the_room_reports() {
+        let row = base_row(RecordingStatus::Composing);
+        for room_jobs in [
+            None,
+            Some(Vec::new()),
+            Some(vec![complete_job("EG_row", Some(storage_key()))]),
+            Some(vec![job(
+                "EG_row",
+                EgressStatus::Active,
+                Some(storage_key()),
+            )]),
+        ] {
+            for (meeting_is_live, has_recorder) in [(true, Some(true)), (false, Some(false))] {
+                let obs = Observation {
+                    // Long past every limit an active row has.
+                    observed_at_ms: BASE_MS + 24 * 60 * 60 * 1_000,
+                    room_jobs: room_jobs.clone(),
+                    has_recorder,
+                };
+                assert_eq!(decide(&row, meeting_is_live, &obs), Action::noop());
+            }
         }
     }
 

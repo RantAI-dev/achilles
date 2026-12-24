@@ -551,7 +551,8 @@ async fn run_stray_sweep(
         }
         let is_stray = match status_by_id.get(&rec_id) {
             None => true,
-            Some(Some(status)) => !status.is_active(),
+            // A composing recording has no Egress job: a job that names it is left alone.
+            Some(Some(status)) => !status.is_active() && *status != RecordingStatus::Composing,
             Some(None) => false,
         };
         if !is_stray {
