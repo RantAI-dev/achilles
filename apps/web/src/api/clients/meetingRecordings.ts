@@ -8,6 +8,9 @@ export type ActiveRecordingResponse = components['schemas']['ActiveRecordingResp
 export type DownloadRecordingResponse = components['schemas']['DownloadRecordingResponse'];
 export type MeetingRecordingPageResponse = components['schemas']['MeetingRecordingPageResponse'];
 export type MeetingRecordingResponse = components['schemas']['MeetingRecordingResponse'];
+export type PutRecordingConsentRequest = components['schemas']['PutRecordingConsentRequest'];
+export type RecordingConsentDecision = components['schemas']['RecordingConsentDecision'];
+export type RecordingConsentResponse = components['schemas']['RecordingConsentResponse'];
 export type RecordingEndReason = components['schemas']['RecordingEndReason'];
 export type RecordingStatus = components['schemas']['RecordingStatus'];
 export type RecordingDisposition = 'inline' | 'attachment';
@@ -27,11 +30,29 @@ function recordingPath(meetingId: string, recordingId: string): string {
   return `${recordingsBase(meetingId)}/${encodeURIComponent(recordingId)}`;
 }
 
-export function startRecording(t: Transport, meetingId: string): Promise<MeetingRecordingResponse> {
+/** `connectionId` is the host's own media connection; with it the server stores that the host stays. */
+export function startRecording(
+  t: Transport,
+  meetingId: string,
+  connectionId?: string
+): Promise<MeetingRecordingResponse> {
   return t.request<MeetingRecordingResponse>({
     method: 'POST',
     path: recordingsBase(meetingId),
-    body: {},
+    body: connectionId ? { connectionId } : {},
+  });
+}
+
+export function putRecordingConsent(
+  t: Transport,
+  meetingId: string,
+  recordingId: string,
+  body: PutRecordingConsentRequest
+): Promise<RecordingConsentResponse> {
+  return t.request<RecordingConsentResponse>({
+    method: 'PUT',
+    path: `${recordingPath(meetingId, recordingId)}/consent`,
+    body,
   });
 }
 

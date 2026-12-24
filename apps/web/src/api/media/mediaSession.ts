@@ -59,6 +59,8 @@ export interface MediaSessionSnapshot {
   isRecording?: boolean;
   /** Monotonic counter incremented after a LiveKit reconnect, so consent checks run again. */
   reconnectEpoch?: number;
+  /** The media server's id of this connection: kept on a resume, new after a full reconnect or a rejoin. */
+  connectionId?: string;
 }
 
 /** The device kinds the control bar can switch. */
