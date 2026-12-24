@@ -161,6 +161,37 @@ describe('a sort by formulas', () => {
     await fromMenu(view, colHeader(1), A_TO_Z);
     view.key('PageDown', { ctrlKey: true });
     await view.settle();
+    expect(said(view)).toBe('Nothing was sorted: another sheet was opened');
+    await calc.answer();
+    await view.settle(180);
+    expect(column(view, 1, 1, 3)).toEqual([5, '=`r2,c2`', 7]);
+  });
+
+  test('is given up, and says so, when another deletes the sheet meanwhile', async () => {
+    const { given, calc } = computed();
+    const view = await mount(given);
+    const grace = await other(view);
+    calc.wait();
+    await grace((model) => {
+      model.actions.setCells(model.raw.order[0], [[2, 2, 1]]);
+      model.actions.addSheet('Two');
+    });
+    await fromMenu(view, colHeader(1), A_TO_Z);
+    await grace((model) => void model.actions.deleteSheet(model.raw.order[0]));
+    expect(said(view)).toBe('That sheet is not there any more');
+  });
+
+  test('is given up when the right to edit goes, and waits no longer', async () => {
+    const { given, calc } = computed();
+    const view = await mount(given);
+    const grace = await other(view);
+    calc.wait();
+    await grace((model) => void model.actions.setCells(model.raw.order[0], [[2, 2, 1]]));
+    await fromMenu(view, colHeader(1), A_TO_Z);
+    await waitFor(() => expect(said(view)).toBe('Sorting once the formulas are calculated'));
+    await act(() => void view.h.room.setRole('ada', 'viewer'));
+    await view.settle();
+    expect(said(view)).toBe('');
     await calc.answer();
     await view.settle(180);
     expect(column(view, 1, 1, 3)).toEqual([5, '=`r2,c2`', 7]);
@@ -178,6 +209,27 @@ describe('a sort by formulas', () => {
     await view.settle(180);
     expect(column(view, 1, 2, 3)).toEqual(['=`r2,c2`', 7]);
     expect(said(view)).toBe('Nothing was sorted: a cell was being edited');
+  });
+
+  test('by another column goes on past an array formula while nothing can calculate', async () => {
+    const calc = slowCalc();
+    calc.broken = true;
+    const given = room((model) => {
+      model.actions.setCells(model.raw.order[0], [
+        [1, 1, 5],
+        [2, 1, 3],
+        [3, 1, 7],
+        // Over the third and fourth column of its row.
+        [2, 3, { f: '=1', to: 'r2:c4' }],
+      ]);
+    });
+    const view = await mount({ ...given, calc });
+    await fromMenu(view, colHeader(4), A_TO_Z);
+    expect(said(view)).toBe('The formulas could not be calculated, so nothing was sorted');
+    expect(column(view, 1, 1, 3)).toEqual([5, 3, 7]);
+
+    await fromMenu(view, colHeader(1), A_TO_Z);
+    expect(column(view, 1, 1, 3)).toEqual([3, 5, 7]);
   });
 
   test('is refused with a reason while nothing can calculate', async () => {

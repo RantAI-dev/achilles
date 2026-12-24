@@ -42,6 +42,14 @@ describe('a right that goes away while a cell is open', () => {
     return doc;
   };
 
+  // What a waiting sort, among others, leaves to the screen to say.
+  it('says that the sheet is now view only', async () => {
+    const doc = await opened();
+    act(() => doc.h.room.setRole(ALEX_ID, 'viewer'));
+    await settle(doc, 180);
+    expect(status()).toBe('View only');
+  }, 20000);
+
   it('gives the typed text back when the person may only read', async () => {
     const doc = await half();
     act(() => doc.h.room.setRole(ALEX_ID, 'viewer'));

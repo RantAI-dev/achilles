@@ -234,6 +234,19 @@ describe('the dialog', () => {
     await waitFor(() => expect(document.activeElement).toBe(view.input()));
   });
 
+  test('says that there is nothing to sort when only the header is left', async () => {
+    const view = await mount(towns());
+    const grace = await other(view);
+    select(view, [5, 2]);
+    const inside = within(await openDialog(view));
+    await userEvent.click(inside.getByRole('checkbox', { name: 'Data has header row' }));
+    await grace((model) => void model.actions.deleteRows(model.raw.order[0], 2, 5));
+    await userEvent.click(inside.getByRole('button', { name: 'Sort' }));
+    await view.settle(180);
+    expect(said(view)).toBe('There is nothing to sort');
+    expect(view.stored(1, 1)).toBe('Town');
+  });
+
   test('says at the cell that merged cells are to be unmerged first', async () => {
     const view = await mount(towns());
     const grace = await other(view);

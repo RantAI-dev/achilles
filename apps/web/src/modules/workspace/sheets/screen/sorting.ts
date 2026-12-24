@@ -12,6 +12,8 @@ import { sortOrder, type SortColumn, type SortValue } from './sortOrder';
 export const SORT_WAITS = 'Sorting once the formulas are calculated';
 export const SORT_FAILED = 'The formulas could not be calculated, so nothing was sorted';
 export const SORT_EDITING = 'Nothing was sorted: a cell was being edited';
+export const SORT_LEFT = 'Nothing was sorted: another sheet was opened';
+export const NOTHING_TO_SORT = 'There is nothing to sort';
 /** A calculation shorter than this is not worth a word. */
 const MOMENT_MS = 500;
 
@@ -39,11 +41,15 @@ function valuesOf(c: Controller, view: SheetView, rows: Area, keys: readonly Sor
   const locale = model.raw.locale;
   let calculated = false;
   let old = false;
-  // An array formula writes into cells that hold nothing of their own.
+  // An array formula writes into cells that hold nothing of their own, to the right of its cell.
   for (const [key, stored] of model.raw.sheets.get(view.id)!.cells) {
     if (typeof stored !== 'object') continue;
-    const row = view.rowOf(key.slice(0, key.indexOf(':')));
-    calculated ||= row !== null && row >= rows.top && row <= rows.bottom;
+    const [rowId, colId] = key.split(':');
+    const row = view.rowOf(rowId);
+    const from = view.colOf(colId);
+    if (row === null || row < rows.top || row > rows.bottom || from === null) continue;
+    const to = view.colReach(stored.to.slice(stored.to.indexOf(':') + 1))?.through ?? from;
+    calculated ||= keys.some(({ col }) => col >= from && col <= to);
   }
   const columns = keys.map(({ col, descending }): SortColumn => {
     const values: SortValue[] = [];
@@ -79,7 +85,8 @@ export function sortRows(c: Controller, area: Area, keys: readonly SortKey[]): v
   const workbook = c.workbook!;
   const view = c.view();
   const sheet = view.id;
-  if (area.bottom <= area.top || keys.length === 0) return;
+  if (keys.length === 0) return;
+  if (area.bottom <= area.top) return c.say(NOTHING_TO_SORT, 'cell');
   const ids = {
     top: view.rowAt(area.top)!,
     bottom: view.rowAt(area.bottom)!,
@@ -121,7 +128,13 @@ export function sortRows(c: Controller, area: Area, keys: readonly SortKey[]): v
   const again = () => {
     // A stop takes effect at once, also for the listeners still to be told.
     if (offs.length === 0) return;
-    if (c.workbook !== workbook || c.sheetId !== sheet || c.readOnly) return stop();
+    // A lost right and a reload have the screen's own words.
+    if (c.workbook !== workbook || c.readOnly) return stop();
+    if (c.sheetId !== sheet) {
+      stop();
+      // Deleted or hidden by another, the person opened nothing.
+      return c.say(c.tabs.some((tab) => tab.id === sheet) ? SORT_LEFT : REFUSAL_TEXT.sheet, 'cell');
+    }
     if (c.editing.edit) {
       stop();
       return c.say(SORT_EDITING, 'cell');
