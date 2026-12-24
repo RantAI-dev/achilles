@@ -21,6 +21,7 @@ describe('quick create slots', () => {
     const entries = [busy('a', '09:00', '09:20'), busy('b', '09:30', '10:00')];
     expect(nextFreeStart(entries as never, at('09:00'), HOUR / 2, at('23:59'))).toBe(at('10:00'));
     expect(nextFreeStart([busy('a', '09:00', '09:20')] as never, at('09:00'), HOUR / 4, at('23:59'))).toBe(at('09:30'));
+    expect(nextFreeStart([busy('a', '09:00', '09:40')] as never, at('09:00'), HOUR / 4, at('23:59'))).toBe(at('09:45'));
     expect(nextFreeStart([busy('a', '09:00', '23:30')] as never, at('09:00'), HOUR, at('23:59'))).toBeNull();
   });
 
