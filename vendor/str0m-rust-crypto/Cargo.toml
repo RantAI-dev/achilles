@@ -41,10 +41,7 @@ version = "0.10"
 
 [dependencies.dimpl]
 version = "0.9.0"
-features = [
-    "rust-crypto",
-    "rcgen",
-]
+features = ["rust-crypto"]
 default-features = false
 
 [dependencies.hmac]
@@ -52,7 +49,12 @@ version = "0.13"
 
 [dependencies.p256]
 version = "0.14"
-features = ["ecdh"]
+features = [
+    "ecdh",
+    "ecdsa",
+    "getrandom",
+    "pkcs8",
+]
 
 [dependencies.sha1]
 version = "0.11"
@@ -67,3 +69,7 @@ default-features = false
 
 [dependencies.time]
 version = "0.3.47"
+
+[dev-dependencies.x509-cert]
+version = "0.3"
+default-features = false
