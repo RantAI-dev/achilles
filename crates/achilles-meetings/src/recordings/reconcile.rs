@@ -1,5 +1,6 @@
 //! Background comparing task (`reconcile`): polls active recordings, reconciles them
-//! against LiveKit Egress without holding row locks during RPCs, and sweeps stray jobs.
+//! against LiveKit Egress without holding row locks during RPCs, and sweeps stray jobs. A `rust`
+//! recording has no Egress job: `reconcile_rust` looks after it.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
@@ -12,6 +13,7 @@ use uuid::Uuid;
 
 use super::decide::{Observation, RecorderLeftAction, StatusAction, decide};
 use super::finish::{apply_job, parse_recording_key, valid_egress_id};
+use super::reconcile_rust::{ReconcileMemory, overdue_composing, reconcile_rust_row};
 use super::service::{RecordingWakes, classify_start_result};
 use super::start_retry::{StartRetry, finish_start_retry};
 use super::transitions::{
@@ -40,9 +42,10 @@ pub struct RecordingReconcileDeps {
 pub struct ReconcileReport {
     /// True if another server held the advisory lock so this pass skipped.
     pub skipped: bool,
-    /// Number of active rows inspected in this pass.
+    /// Number of rows inspected in this pass: the active ones, and `composing` ones past their
+    /// deadline.
     pub active_checked: usize,
-    /// Number of active rows whose row state or metadata changed.
+    /// Number of those rows whose row state or metadata changed.
     pub active_updated: usize,
     /// Number of per-row or LiveKit errors logged while continuing the pass.
     pub active_errors: usize,
@@ -107,6 +110,7 @@ pub async fn run_recording_reconcile_with_timings(
     mut shutdown: watch::Receiver<bool>,
 ) {
     let mut last_sweep_at: Option<tokio::time::Instant> = None;
+    let mut memory = ReconcileMemory::default();
 
     loop {
         if *shutdown.borrow() {
@@ -116,7 +120,7 @@ pub async fn run_recording_reconcile_with_timings(
         let sweep_due = deps.enabled
             && last_sweep_at.is_none_or(|t| t.elapsed() >= timings.stray_sweep_interval);
 
-        match reconcile_inner(&deps, sweep_due, Some(&mut shutdown)).await {
+        match reconcile_inner(&deps, sweep_due, &mut memory, Some(&mut shutdown)).await {
             Ok(PassOutcome::Shutdown) => return,
             Ok(PassOutcome::Done(report)) => {
                 if report.stray_sweep_ran {
@@ -143,11 +147,21 @@ pub async fn run_recording_reconcile_with_timings(
     }
 }
 
-/// Runs one comparing pass (including the stray sweep when `deps.enabled` is `true`).
+/// Runs one comparing pass (including the stray sweep when `deps.enabled` is `true`). It stands
+/// alone: what only two passes in a row may decide stays undecided.
 pub async fn reconcile_once(
     deps: &RecordingReconcileDeps,
 ) -> Result<ReconcileReport, MeetingError> {
-    match reconcile_inner(deps, deps.enabled, None).await? {
+    reconcile_once_with_memory(deps, &mut ReconcileMemory::default()).await
+}
+
+/// Same as [`reconcile_once`], as one of several passes that share `memory`.
+#[doc(hidden)]
+pub async fn reconcile_once_with_memory(
+    deps: &RecordingReconcileDeps,
+    memory: &mut ReconcileMemory,
+) -> Result<ReconcileReport, MeetingError> {
+    match reconcile_inner(deps, deps.enabled, memory, None).await? {
         PassOutcome::Done(report) => Ok(report),
         PassOutcome::Shutdown => Ok(ReconcileReport::default()),
     }
@@ -156,8 +170,12 @@ pub async fn reconcile_once(
 async fn reconcile_inner(
     deps: &RecordingReconcileDeps,
     sweep_due: bool,
+    memory: &mut ReconcileMemory,
     shutdown: Option<&mut watch::Receiver<bool>>,
 ) -> Result<PassOutcome, MeetingError> {
+    // Taken out first: a pass that fails, or skips because another server runs one, leaves the
+    // memory empty, so only two passes in a row can confirm each other.
+    let seen_before = std::mem::take(memory);
     let mut guard_tx = achilles_db::begin_request(&deps.pool).await?;
     let got_lock: bool =
         sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
@@ -172,7 +190,7 @@ async fn reconcile_inner(
         }));
     }
 
-    let outcome = run_locked_pass(deps, sweep_due, shutdown).await;
+    let outcome = run_locked_pass(deps, sweep_due, &seen_before, memory, shutdown).await;
     // Also after a shutdown or an error: a dropped transaction rolls back later, in the background,
     // and until then the next pass, here or on another server, would find the lock held.
     guard_tx.commit().await?;
@@ -183,10 +201,12 @@ async fn reconcile_inner(
 async fn run_locked_pass(
     deps: &RecordingReconcileDeps,
     sweep_due: bool,
+    seen_before: &ReconcileMemory,
+    memory: &mut ReconcileMemory,
     mut shutdown: Option<&mut watch::Receiver<bool>>,
 ) -> Result<PassOutcome, MeetingError> {
     let active_rows = sqlx::query(
-        "SELECT id, livekit_room_name, \
+        "SELECT id, livekit_room_name, recorder_backend = 'rust' AS is_rust, \
                 trunc(extract(epoch FROM now()) * 1000)::bigint AS observed_at_ms \
          FROM meeting_recordings \
          WHERE status IN ('starting', 'recording', 'stopping') \
@@ -196,7 +216,12 @@ async fn run_locked_pass(
     .await?;
 
     let mut candidates = Vec::with_capacity(active_rows.len());
+    let mut rust_rows = overdue_composing(&deps.pool).await?;
     for row in active_rows {
+        if row.try_get("is_rust")? {
+            rust_rows.push(row.try_get("id")?);
+            continue;
+        }
         candidates.push(ActiveCandidate {
             id: row.try_get("id")?,
             room_name: row.try_get("livekit_room_name")?,
@@ -311,6 +336,14 @@ async fn run_locked_pass(
                 report.active_errors += 1;
             }
         }
+    }
+
+    for recording_id in rust_rows {
+        if is_shutdown(shutdown.as_deref()) {
+            return Ok(PassOutcome::Shutdown);
+        }
+        report.active_checked += 1;
+        reconcile_rust_row(deps, recording_id, seen_before, memory, &mut report).await;
     }
 
     if sweep_due {

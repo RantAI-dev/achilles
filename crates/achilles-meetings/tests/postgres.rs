@@ -88,6 +88,10 @@ mod recordings_races;
 mod recordings_reconcile;
 #[path = "postgres/recordings_reconcile_ops.rs"]
 mod recordings_reconcile_ops;
+#[path = "postgres/recordings_rust_hash.rs"]
+mod recordings_rust_hash;
+#[path = "postgres/recordings_rust_reconcile.rs"]
+mod recordings_rust_reconcile;
 #[path = "postgres/recordings_start_retry.rs"]
 mod recordings_start_retry;
 #[path = "postgres/recordings_state.rs"]
