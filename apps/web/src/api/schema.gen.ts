@@ -4393,7 +4393,17 @@ export interface components {
             durationSeconds: number | null;
             endReason: null | components["schemas"]["RecordingEndReason"];
             endedAt: string | null;
+            /** @description When the file is expected, if that is known. */
+            expectedReadyAt: string | null;
+            /** @description Whether the recorder had to leave somebody out of the file. */
+            hasMissingPeople: boolean;
+            /** @description Whether the recorder had to leave somebody's picture out of the file. */
+            hasMissingPictures: boolean;
             id: string;
+            /** @description Whether making the file failed once, so it takes longer than usual. */
+            isDelayed: boolean;
+            /** @description Whether the host may delete the recording now. */
+            isDeletable: boolean;
             meetingId: string;
             /** Format: int32 */
             sessionNumber: number;

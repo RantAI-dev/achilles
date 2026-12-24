@@ -920,3 +920,88 @@ describe('a remote delete closes the open player', () => {
     expect(await screen.findByText('No recordings yet.')).toBeTruthy();
   }, 20000);
 });
+
+describe('delete follows isDeletable, not the status', () => {
+  const processing = { status: 'processing', durationSeconds: null, sizeBytes: null } as const;
+
+  function deleteButtons(row: HTMLElement) {
+    return within(row).queryAllByRole('button', { name: 'Delete' });
+  }
+
+  it('offers Delete on a processing row only when it says so, and hides it on a ready row that does not', async () => {
+    const server = createFakeServer(
+      [
+        makeRecording({ id: 'rec-yes', ...processing, isDeletable: true, createdAt: '2026-12-14T17:00:00.000Z' }),
+        makeRecording({ id: 'rec-no', ...processing, isDeletable: false, createdAt: '2026-12-13T17:00:00.000Z' }),
+        makeRecording({ id: 'rec-held', isDeletable: false }),
+      ],
+      10
+    );
+    const view = renderWithProviders({ server, isHost: true }).view;
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(3));
+    const [yes, no, held] = [...view.container.querySelectorAll('li')];
+    expect(deleteButtons(yes)).toHaveLength(1);
+    expect(deleteButtons(no)).toHaveLength(0);
+    expect(deleteButtons(held)).toHaveLength(0);
+    expect(within(held).getByRole('button', { name: 'Play' })).toBeTruthy();
+  }, 15000);
+
+  it('flips Delete on a live recording_changed frame while the refetch is still held, ignoring an older frame', async () => {
+    const fakeWs = createFakeBrowserWs();
+    const server = createFakeServer([makeRecording({ id: 'rec-live', ...processing, isDeletable: false })], 10);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <RuntimeProvider runtime={createFakeRuntime(server, fakeWs.ws)}>
+          <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+            <StageBox>
+              <MeetingRosterSync />
+              <MeetingRecordingsPanel meetingId={MEETING_ID} isHost viewerZone="UTC" showToast={() => {}} />
+            </StageBox>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+    const socket = await fakeWs.connectAndOpen();
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(1));
+    const row = view.container.querySelector('li')!;
+    expect(deleteButtons(row)).toHaveLength(0);
+
+    // Every refetch from here on is held, so only the frame itself can change the row.
+    server.heldListGate = new Promise<void>(() => {});
+    const send = async (isDeletable: boolean, updatedAt: string) => {
+      await act(async () => {
+        socket.receive({
+          type: 'event',
+          event: {
+            id: `ev-${updatedAt}`,
+            type: 'meeting.recording_changed',
+            occurredAt: updatedAt,
+            tenantId: 'org-1',
+            data: {
+              meetingId: MEETING_ID,
+              recordingId: 'rec-live',
+              sessionNumber: 1,
+              status: 'processing',
+              isDeletable,
+              startedBy: ALEX_ID,
+              startedAt: T1,
+              endedAt: T1,
+              endReason: 'host_stopped',
+              updatedAt,
+            },
+          },
+        });
+        await tick();
+      });
+    };
+
+    await send(true, '2026-12-14T15:01:00.000Z');
+    await waitFor(() => expect(deleteButtons(row)).toHaveLength(1));
+    await send(false, '2026-12-14T15:02:00.000Z');
+    await waitFor(() => expect(deleteButtons(row)).toHaveLength(0));
+    await send(true, '2026-12-14T15:01:00.000Z');
+    expect(deleteButtons(row)).toHaveLength(0);
+    expect(within(row).getByText('Processing...')).toBeTruthy();
+  }, 15000);
+});

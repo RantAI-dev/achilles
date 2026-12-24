@@ -15,6 +15,7 @@ export const MEETING_ID = 'meeting-1';
 export const T1 = '2026-12-14T10:00:00.000Z';
 
 export function makeRecording(overrides: Partial<MeetingRecordingResponse> = {}): MeetingRecordingResponse {
+  const status = overrides.status ?? 'ready';
   return {
     id: 'rec-1',
     meetingId: MEETING_ID,
@@ -27,6 +28,11 @@ export function makeRecording(overrides: Partial<MeetingRecordingResponse> = {})
     durationSeconds: 2524,
     sizeBytes: 398_458_880,
     contentType: 'video/mp4',
+    isDeletable: status === 'ready' || status === 'failed',
+    isDelayed: false,
+    expectedReadyAt: null,
+    hasMissingPeople: false,
+    hasMissingPictures: false,
     createdAt: '2026-12-14T15:00:00.000Z',
     updatedAt: '2026-12-14T15:00:00.000Z',
     ...overrides,
