@@ -1,0 +1,16 @@
+# The archive published on crates.io, sha256 83d8ae460e1e5b327b60abc80ac8ef9c97f0ed8148d92df4c6e1294d9b8a58e0.
+upstream = "https://github.com/algesten/str0m"
+commit = "6b996d994df0f333c943e77fba2cc35ee484cabe"
+version = "0.26.0"
+licence = "MIT OR Apache-2.0"
+# docs/chrome-sdp.json stays because a unit test reads it.
+left_out = [
+  ".cargo", ".github", ".gitignore", ".taplo.toml", ".vscode", "CHANGELOG.md", "README.tpl", "cert.pem",
+  "docs/BWE.md", "docs/RELEASE.md", "docs/SDP.md", "docs/bwe-dataflow.dot", "docs/bwe-dataflow.svg",
+  "docs/chrome-types.txt", "docs/dtls.md", "docs/ice.md", "docs/net.md", "docs/packet.md", "docs/rtp.md",
+  "docs/slide.txt", "examples", "logo", "ssl-gen.sh", "ssl-req.conf", "tests",
+]
+added = []
+tests = false
+reason = "its default features and test tools build C, which our patches change"
+security = "https://github.com/algesten/str0m/security/advisories"
