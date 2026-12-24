@@ -141,9 +141,12 @@ describe('taking consent back', () => {
   });
 
   it('offers to stay beside the withdrawal that failed, also with the keyboard', async () => {
-    const h = await connected(true, (call) =>
-      call.decision === 'withdraw' ? refuse(409, 'conflict')() : answer(call)
-    );
+    let store = () => {};
+    const stored = new Promise<void>((resolve) => { store = resolve; });
+    const h = await connected(true, async (call, n) => {
+      if (n === 3) await stored;
+      return call.decision === 'withdraw' ? refuse(409, 'conflict')() : answer(call);
+    });
     await click(WITHDRAW);
     await waitFor(() => expect(shown(TURNED_OFF)).toBe(true));
     const stay = screen.getByRole('button', { name: 'Stay in the recording' });
@@ -155,9 +158,34 @@ describe('taking consent back', () => {
     await user.tab();
     await user.tab({ shift: true });
     await user.keyboard('{Enter}');
+    await waitFor(() => expect(stay.getAttribute('aria-disabled')).toBe('true'));
+    // A button that is disabled for real loses the focus in a browser.
+    expect([stay.hasAttribute('disabled'), document.activeElement === stay]).toEqual([false, true]);
+    await user.keyboard('{Enter}');
+    store();
     await waitFor(() => expect(devices()).toEqual(['true', 'true', 'false']));
     expect(sent(h)).toEqual(['PA_1:stay:1', 'PA_1:withdraw:2', 'PA_1:stay:3']);
     expect(shown(FAILED)).toBe(false);
+    expect(document.activeElement === screen.getByRole('button', { name: WITHDRAW })).toBe(true);
+    h.stop();
+  });
+
+  it('leaves the focus where the person has moved it while the stay is stored', async () => {
+    let store = () => {};
+    const stored = new Promise<void>((resolve) => { store = resolve; });
+    const h = await connected(true, async (call, n) => {
+      if (n === 3) await stored;
+      return call.decision === 'withdraw' ? refuse(409, 'conflict')() : answer(call);
+    });
+    await click(WITHDRAW);
+    await waitFor(() => expect(shown(TURNED_OFF)).toBe(true));
+    await click('Stay in the recording');
+    const elsewhere = document.body.appendChild(document.createElement('input'));
+    elsewhere.focus();
+    store();
+    await waitFor(() => expect(button('Stay in the recording')).toBe(false));
+    expect(document.activeElement === elsewhere).toBe(true);
+    elsewhere.remove();
     h.stop();
   });
 
