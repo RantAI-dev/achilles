@@ -244,7 +244,7 @@ impl Pages {
         keys.extend(background(reader, &part, &xml)?.map(|bg| ("bg", bg)));
         for name in ["titleStyle", "bodyStyle", "otherStyle"] {
             let style = xml.path(&["txStyles", name]);
-            keys.extend(body_text::levels(style, None).map(|levels| (name, levels)));
+            keys.extend(body_text::levels(reader, style, None).map(|levels| (name, levels)));
         }
         let elements = shapes::elements(reader, &part, xml.path(&["cSld", "spTree"]))?;
         let page = Page {

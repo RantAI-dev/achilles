@@ -447,7 +447,9 @@ impl<'x> Walk<'_, '_, '_, 'x> {
             keys.extend(body_text::box_keys(self.reader, tx_body));
             let style = tx_body.and_then(|body| body.child("lstStyle"));
             let color = styled.font.filter(|_| object.placeholder.is_none());
-            keys.extend(body_text::levels(style, color).map(|levels| ("levels", levels)));
+            keys.extend(
+                body_text::levels(self.reader, style, color).map(|levels| ("levels", levels)),
+            );
             Some(body_text::body(self.reader, self.part, tx_body)?)
         } else {
             None

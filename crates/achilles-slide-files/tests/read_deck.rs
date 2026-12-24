@@ -508,3 +508,21 @@ fn a_line_with_words_is_a_text_box() {
     assert!(matches!(elements[3].content, Content::Line { .. }));
     assert_eq!(dropped(&read), [("customShapes", 3)]);
 }
+
+#[test]
+fn text_effects_a_deck_has_no_mark_for_are_counted() {
+    let highlighted = r#"<a:r><a:rPr><a:highlight><a:srgbClr val="FFFF00"/></a:highlight></a:rPr><a:t>d</a:t></a:r>"#;
+    let paragraph = format!(
+        "<a:p>{}{}{}{highlighted}{}</a:p>",
+        run(r#"cap="all""#, "a"),
+        run(r#"baseline="30000""#, "b"),
+        run(r#"baseline="-25000""#, "c"),
+        run(r#"cap="none" baseline="0""#, "e"),
+    );
+    let levels = r#"<a:lstStyle><a:lvl1pPr><a:defRPr cap="small"/></a:lvl1pPr><a:lvl2pPr><a:defRPr baseline="30000"/></a:lvl2pPr></a:lstStyle>"#;
+    let body = format!("<p:txBody><a:bodyPr/>{levels}{paragraph}</p:txBody>");
+    let (read, _) = read(&one_slide(&boxed(&xfrm([0, 0, 1, 1]), &body)));
+
+    // Four runs, and one for the list of level styles.
+    assert_eq!(dropped(&read), [("textEffects", 5)]);
+}

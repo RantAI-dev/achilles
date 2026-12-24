@@ -14,7 +14,7 @@ use yrs::Any;
 
 use super::color::color;
 use super::deck::{Body, Keys, Paragraph, Piece, list, map, num, text};
-use super::dropped::{ACTIONS, EQUATIONS, TEXT_COLUMNS, VERTICAL_TEXT};
+use super::dropped::{ACTIONS, EQUATIONS, TEXT_COLUMNS, TEXT_EFFECTS, VERTICAL_TEXT};
 use super::xml::Xml;
 use super::{Part, Reader};
 
@@ -110,6 +110,9 @@ fn marks(reader: &mut Reader<'_>, part: &Part<'_>, run: Option<&Xml>) -> Keys {
             vec![("off", Any::Bool(true))]
         })
     };
+    if styled_beyond_marks(run) {
+        reader.dropped.add(TEXT_EFFECTS);
+    }
     let mut marks = Vec::new();
     for (name, value) in text_style(run) {
         marks.push(match (name, value) {
@@ -121,6 +124,15 @@ fn marks(reader: &mut Reader<'_>, part: &Part<'_>, run: Option<&Xml>) -> Keys {
         marks.push(("link", link));
     }
     marks
+}
+
+/// Whether an `a:rPr` or `a:defRPr` sets capitals, superscript, subscript or a highlight, which
+/// a deck has no mark for.
+fn styled_beyond_marks(run: &Xml) -> bool {
+    let baseline = run.attr("baseline").and_then(|v| Percent::parse(v).ok());
+    run.attr("cap").is_some_and(|cap| cap != "none")
+        || baseline.is_some_and(|baseline| baseline.get() != 0)
+        || run.child("highlight").is_some()
 }
 
 /// The text properties of an `a:rPr` or `a:defRPr`, as a level style holds them.
@@ -273,10 +285,24 @@ fn attributes(properties: Option<&Xml>) -> Keys {
 
 /// The level styles of a `lstStyle`, or of one of the text styles of a master. `color` is what
 /// the style of the shape gives a level that names none.
-pub(crate) fn levels(style: Option<&Xml>, color: Option<Any>) -> Option<Any> {
-    let mut levels: Vec<Keys> = (1..=MAX_LEVEL_STYLES)
-        .map(|level| {
-            let node = style.and_then(|style| style.child(&format!("lvl{level}pPr")));
+pub(crate) fn levels(
+    reader: &mut Reader<'_>,
+    style: Option<&Xml>,
+    color: Option<Any>,
+) -> Option<Any> {
+    let nodes: Vec<Option<&Xml>> = (1..=MAX_LEVEL_STYLES)
+        .map(|level| style.and_then(|style| style.child(&format!("lvl{level}pPr"))))
+        .collect();
+    let mut defaults = nodes
+        .iter()
+        .flatten()
+        .filter_map(|node| node.child("defRPr"));
+    if defaults.any(styled_beyond_marks) {
+        reader.dropped.add(TEXT_EFFECTS);
+    }
+    let mut levels: Vec<Keys> = nodes
+        .into_iter()
+        .map(|node| {
             let mut keys = node.map(shared).unwrap_or_default();
             keys.extend(
                 node.and_then(|n| n.child("defRPr"))
