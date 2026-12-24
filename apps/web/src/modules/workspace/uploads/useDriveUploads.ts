@@ -67,6 +67,7 @@ export class DriveUploadQueue {
   /** Large uploads outlive the Drive screen, and so do their thumbnail retries. */
   private readonly largeRetries = new ThumbnailRetryGate();
   private readonly lifetime = new AbortController();
+  private readonly cutOff = new AbortController();
   private readonly cancelHost: CancelHost;
   private readonly runHost: RunHost;
   private readonly multipartHost: MultipartHost;
@@ -84,6 +85,8 @@ export class DriveUploadQueue {
       retries: this.largeRetries,
       clock: deps.clock ?? systemUploadClock,
       lifetime: this.lifetime.signal,
+      discards: new Set(),
+      cutOff: this.cutOff.signal,
       limits: () => this.limits(),
     };
   }
@@ -292,9 +295,12 @@ export class DriveUploadQueue {
 
   /** Before a sign-out, while the server still takes the caller's DELETE. Ends the queue's requests. */
   stopForSignOut(signal: AbortSignal): Promise<unknown> | null {
+    signal.addEventListener('abort', () => this.cutOff.abort());
     const sent = stopLargeUploads(this.multipartHost, signal);
     this.lifetime.abort();
-    return sent;
+    // A cancel made a moment ago may still be asking: its DELETE gets the same chance as ours.
+    const { discards } = this.multipartHost;
+    return discards.size > 0 ? Promise.allSettled([sent, ...discards]) : sent;
   }
 
   /** Cancels every queued and running item (a session switch ends the queue). */
