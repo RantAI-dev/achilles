@@ -24,7 +24,7 @@ const good = Buffer.concat([ftyp, box('free'), media, moov()]);
 
 /** Three samples of 10 bytes that fill the media data. */
 const start = ftyp.length + 8 + 8;
-const samples: Packet[] = [0, 1, 2].map((i) => ({ stream: 0, pts: i, duration: 1, size: 10, pos: start + 10 * i }));
+const samples: Packet[] = [0, 1, 2].map((i) => ({ stream: 0, pts: i, duration: 1, size: 10, pos: start + 10 * i, key: true }));
 const seen = (bytes: Uint8Array, packets: Packet[] | null = samples): string => mp4Problems(bytes, packets).join('; ');
 const after = (...more: Uint8Array[]): string => seen(Buffer.concat([good, ...more]));
 

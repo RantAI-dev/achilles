@@ -5,7 +5,7 @@
 import type { FileMedia } from './decoder';
 import { RATE } from './decoder';
 import type { Picture } from './find';
-import { clockOf, parsePackets, pictureLoss, seconds, soundFrames, soundLoss, type Packet } from './packets';
+import { clockOf, parsePackets, pictureLoss, seconds, soundFrames, soundLoss, startLoss, type Packet } from './packets';
 import { BASE, errorsOf, LIMIT_MS, PICTURE_OUT, pictures, run, soundOut, split } from './tool';
 
 /** A file that runs longer needs more memory for its sound than the scan may take. */
@@ -36,7 +36,7 @@ export async function file(path: string, format: 'mp4' | 'webm', marked: (pictur
   const listed = await probe([...input, '-show_entries', 'stream=index,codec_type,channels,width,height', '-of', 'json'], path);
   found.errors.push(...listed.errors);
   const streams = (JSON.parse(listed.text || '{}') as { streams?: Stream[] }).streams ?? [];
-  const stored = await probe([...input, '-show_entries', 'packet=stream_index,pts_time,duration_time,size,pos', '-of', 'compact=p=0'], path);
+  const stored = await probe([...input, '-show_entries', 'packet=stream_index,pts_time,duration_time,size,pos,flags', '-of', 'compact=p=0'], path);
   found.errors.push(...stored.errors);
   const packets = parsePackets(stored.text);
   found.packets = packets;
@@ -62,11 +62,16 @@ export async function file(path: string, format: 'mp4' | 'webm', marked: (pictur
         width = Math.max(width, Number(w));
         height = Math.max(height, Number(h));
       }
+      if (width === 0 || height === 0) {
+        found.errors.push(...sizes.errors, `stream ${map} names no picture size: its pictures can not be read`);
+        continue;
+      }
       const marks: boolean[] = [];
       const args = [...BASE, ...ALL, ...input, '-i', path, '-map', `0:${map}`, '-vf', `scale=${width}:${height},showinfo`, ...PICTURE_OUT];
       const ran = await run('ffmpeg', args, null, pictures(width, height, (p) => marks.push(marked(p))), limit);
       const times = [...ran.log.matchAll(/Parsed_showinfo[^\n]*? n: *\d+ [^\n]*?pts_time: *(-?[\d.]+)/g)].map((m) => Number(m[1]));
-      found.errors.push(...sizes.errors, ...errorsOf(ran), ...pictureLoss(`stream ${map}`, of(stream).length, marks.length));
+      found.errors.push(...sizes.errors, ...errorsOf(ran));
+      found.errors.push(...startLoss(`stream ${map}`, of(stream)), ...pictureLoss(`stream ${map}`, of(stream).length, marks.length));
       if (times.length !== marks.length) found.errors.push('pictures and their times do not match');
       found.marked.push(...marks.flatMap((mark, i) => (mark ? [times[i] ?? 0] : [])));
       found.pictures += marks.length;
