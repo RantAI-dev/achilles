@@ -11,7 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Rust port of pkg/sfu/utils/rangemap.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-7.
+// Rust port of pkg/sfu/utils/rangemap.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust;
+// differences: one type parameter is both key and value.
 
 //! A table of values per range of extended numbers. The RTP munger keeps in it how far behind the
 //! incoming sequence number the outgoing one is, for every stretch between two dropped packets.
