@@ -73,5 +73,7 @@ a void start.
   screen.
 - The 80% comes from a control run with Chrome watching. Look at the contrast a Firefox control prints
   before comparing its sharp times.
+- The first share of a call is slower than the later ones, on a clean link too: the sender's own
+  estimate of its upload is still climbing, and it sends the large layer late.
 - A difference of a few hundred milliseconds between two runs on a busy machine is noise: the load stands
   next to every start.
