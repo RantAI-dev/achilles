@@ -79,6 +79,12 @@ describe('a run of the rig as numbers', () => {
     expect(pick(cut, 'clean', 'lipSyncMs', 'ben sees ana').value).toBe(null);
   });
 
+  test('says never for sound that nobody sent in a failed run, and nothing in one that went well', () => {
+    const mute = [[watched('ana', 'ben')], [watched('ana', 'ben', { sound: null })]];
+    expect(pick(rig(mute, { failed: 'the server stopped' }), 'rate400', 'goneMs').value).toBe(null);
+    expect(pick(rig(mute), 'rate400', 'goneMs').value).toBe(undefined);
+  });
+
   test('says nothing for a window that did not fit', () => {
     const short = watched('ana', 'ben', { lipSync: { result: 'short', jumpShare: null } });
     expect(pick(rig([[short]]), 'clean', 'lipSyncMs').value).toBe(undefined);

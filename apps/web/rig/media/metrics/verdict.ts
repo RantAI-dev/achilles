@@ -106,14 +106,17 @@ export function judge(
   if (metric === 'frozenMs' && isRateStep(step)) {
     limit *= windowMs / RATE_WINDOW_MS;
   }
-  const values = differences(metric, pairs, windowMs);
+  const all = differences(metric, pairs, windowMs);
+  // NaN is a fault of the instrument. The pair is left out, and the row can no longer pass.
+  const values = all.filter((d) => !Number.isNaN(d));
+  const broken = values.length < all.length;
   const control = differences(metric, noisePairs, windowMs).map(Math.abs);
-  const noise = control.length ? Math.max(...control) : null;
+  const noise = control.length && !control.some(Number.isNaN) ? Math.max(...control) : null;
   const middle = median(values) ?? null;
   const result = { limit, differences: values, median: middle, noise };
   if (middle === null || values.length < PAIRS) return { outcome: 'can-not-tell', ...result };
   const inside = values.filter((d) => d <= limit).length;
-  if (middle <= limit && inside >= Math.ceil(values.length * PAIRS_INSIDE)) {
+  if (!broken && middle <= limit && inside >= Math.ceil(values.length * PAIRS_INSIDE)) {
     return { outcome: 'not-worse', ...result };
   }
   const worse = middle > limit && noise !== null && middle > noise;
