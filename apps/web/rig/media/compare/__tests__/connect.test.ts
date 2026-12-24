@@ -34,6 +34,7 @@ function rig(steps: WatchedStep[][], more: Partial<RunResult> = {}): RunResult {
     versions: { server: '1', browser: 'Chrome', client: null },
     failed: null,
     serverStarted: true,
+    strangers: [],
     validity: { valid: true, reasons: [] },
     steps: steps.map((w, i) => ({ mark: { step: timeline[i]!.step, start: 0, end: 1 }, load: 1, freeMemoryMb: 1, serverCpu: null, watched: w })),
     loopback: { browser: 'chrome', medianMs: 45, worstMs: 60, load: 1 },
@@ -127,9 +128,9 @@ describe('a run of the rig as numbers', () => {
   });
 
   test('keeps validity, throttling and wrong persons', () => {
-    const wrong = watched('ana', 'ben', { wrongPictures: [{ t: 1, saw: 2 }] });
+    const stranger = { t: 1, saw: 2, length: 3, confirmed: true, viewer: 'ana', from: 'ben', what: 'picture' as const };
     const made = resultOf(
-      rig([[wrong], shaped, clean], { validity: { valid: false, reasons: [{ kind: 'load', text: 'ana: stalled 300 ms' }] } }),
+      rig([clean, shaped, clean], { strangers: [stranger], validity: { valid: false, reasons: [{ kind: 'load', text: 'ana: stalled 300 ms' }] } }),
       timeline,
     );
     expect([made.valid, made.reasons, made.people, made.size, made.loopbackMs]).toEqual([
@@ -137,7 +138,7 @@ describe('a run of the rig as numbers', () => {
     ]);
     expect(made.containers).toEqual({ ana: { cpuSeconds: 30, throttledShare: 0.02 } });
     expect(made.server).toBeNull();
-    expect(made.intrusions).toEqual(['clean: ana sees ben, picture of another person, 1 times']);
+    expect(made.strangers).toEqual([stranger]);
   });
 
   test('says what the server used of its part, over the run and in its busiest part', () => {

@@ -2,6 +2,7 @@
 import type { Meta } from './report.ts';
 import { type Role, sidesOf } from './serverLoad.ts';
 import type { PairRecord } from './session.ts';
+import { strangersAt } from './strangers.ts';
 
 const ROLES: readonly Role[] = ['reference', 'candidate'];
 
@@ -19,4 +20,16 @@ export function neverStarted(meta: Meta, pairs: readonly PairRecord[]): string[]
   });
 }
 
-export const alarms = (meta: Meta, pairs: readonly PairRecord[]): string[] => neverStarted(meta, pairs);
+/** One confirmed picture or sound is enough: no number of good runs makes up for it. */
+function wrongPeople(pairs: readonly PairRecord[]): string[] {
+  const confirmed = (role: Role) => strangersAt(pairs, role).filter((one) => one.confirmed).length;
+  const [candidate, reference] = [confirmed('candidate'), confirmed('reference')];
+  return [
+    ...(candidate ? [`FAIL: the picture or the sound of a wrong person on the candidate's side, ${candidate} times.`] : []),
+    ...(reference
+      ? [`The picture or the sound of a wrong person on the reference's side, ${reference} times: the instrument or the reference is in doubt. This is not a pass.`]
+      : []),
+  ];
+}
+
+export const alarms = (meta: Meta, pairs: readonly PairRecord[]): string[] => [...wrongPeople(pairs), ...neverStarted(meta, pairs)];

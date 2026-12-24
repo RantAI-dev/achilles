@@ -9,7 +9,7 @@ import type { RigEvent, StepMark } from '../types.ts';
 import { browsersFor, PEOPLE, SHAPED, watchedCameras } from './cast.ts';
 import { readEvents } from './events.ts';
 import { measureLoopback } from './loopback.ts';
-import { measure } from './measure.ts';
+import { measure, strangersOn } from './measure.ts';
 import type { Loopback, RunOptions, RunResult, TimedCpuUse } from './result.ts';
 import { meet, SCRIPTS } from './room.ts';
 import { table } from './table.ts';
@@ -110,6 +110,7 @@ export async function runOnce(options: RunOptions): Promise<RunResult> {
 
   const events = readEvents(out);
   const marks = walked.map(({ mark }) => mark);
+  const strangers = watchedCameras(PEOPLE).flatMap((camera) => strangersOn(events, camera)).sort((a, b) => a.t - b.t);
   const cameras = watchedCameras(PEOPLE).map((camera) => measure(events, camera, marks, size));
   const judged = validity({
     events,
@@ -132,6 +133,7 @@ export async function runOnce(options: RunOptions): Promise<RunResult> {
     serverStarted,
     validity: { valid: reasons.length === 0, reasons },
     steps: walked.map((step, i) => ({ ...step, watched: cameras.map((of) => of[i]!) })),
+    strangers,
     loopback,
     cpu,
     serverCpu,

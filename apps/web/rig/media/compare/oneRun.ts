@@ -2,6 +2,7 @@
 import type { Reason } from '../metrics/validity.ts';
 import type { Metric } from '../metrics/verdict.ts';
 import type { BrowserKind, ServerRecipe } from '../types.ts';
+import type { Stranger } from '../run/result.ts';
 import type { HeardSound } from './pausedSound.ts';
 import type { TimelinePart } from './timeline.ts';
 
@@ -58,8 +59,8 @@ export interface RunResult {
   containers: Record<string, ContainerUse>;
   /** The server container; null or absent when not read. */
   server?: ServerUse | null;
-  /** A person who was seen or heard on a track that is not theirs. */
-  intrusions: string[];
+  /** People who were seen or heard on a track that is not theirs, also in a run that is void. */
+  strangers: Stranger[];
   versions: { server: string | null; browser: string | null; client: string | null };
   /** What was taken out of the sound of every track, in every part that was reached. */
   sound?: HeardSound[];

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { pictures, sender, step, T0, tones, video } from '../../metrics/__tests__/run';
+import { picture, pictures, sender, step, T0, tones, video } from '../../metrics/__tests__/run';
 import type { RigEvent, StepMark } from '../../types';
-import { browserFrozen, measure } from '../measure';
+import { browserFrozen, measure, strangersOn } from '../measure';
 
 const row = (at: number, frozen?: number): RigEvent => ({
   k: 'stats', t: T0 + at, who: 'bob', from: 'ann', source: 'camera', dir: 'in', totalFreezesDuration: frozen,
@@ -25,6 +25,16 @@ test('what came back is looked for in the clean step after a fault, and only the
   // A size asked for a video that is switched off does not count.
   expect([before!.askedHeight, during!.askedHeight, after!.askedHeight]).toEqual([360, 180, null]);
   expect(measure(events, video, [step(0, 3000), cut], 'small')[1]!.back).toBeNull();
+});
+
+test('another person is found in the whole run, also before the first step', () => {
+  const wrong = [0, 50, 100].map((at) => picture(at, at, { saw: 9 }));
+  const events = [...sender(-4000, 5000), ...wrong, picture(150, 150, { saw: 7 }), ...pictures(200, 4500), tones(0, 4500)];
+  expect(strangersOn(events, video)).toEqual([
+    { t: T0, saw: 9, length: 3, confirmed: true, viewer: 'bob', from: 'ann', what: 'picture' },
+    { t: T0 + 150, saw: 7, length: 1, confirmed: false, viewer: 'bob', from: 'ann', what: 'picture' },
+  ]);
+  expect(measure(events, video, [step(1000, 4000)], 'small')[0]!.wrongPictures).toEqual([]);
 });
 
 test('lip sync after the step is looked for after a slow step only', () => {

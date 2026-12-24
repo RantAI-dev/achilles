@@ -12,6 +12,7 @@ import { pauseLines, sourcesMark } from './pausedSound.ts';
 import type { PairRecord } from './session.ts';
 import { CORES_PER_SIDE } from './schedule.ts';
 import { serverLoadLines } from './serverLoad.ts';
+import { strangersAt, strangerText } from './strangers.ts';
 import type { FaultStep, TimelinePart } from './timeline.ts';
 
 export interface Meta {
@@ -197,13 +198,33 @@ function faultLines(pairs: readonly PairRecord[]): string[] {
   const happened = pairs.flatMap((pair) =>
     (['a', 'b'] as const).flatMap((name) => {
       const { result, server } = pair.sides[name];
-      const texts = [...(result?.failed ? [`ended early: ${result.failed}`] : []), ...(result?.intrusions ?? [])];
+      const wrong = (result?.strangers ?? []).filter((one) => one.confirmed).map(strangerText);
+      const texts = [...(result?.failed ? [`ended early: ${result.failed}`] : []), ...wrong];
       return texts.map((text) => [attemptName(pair), SIDES[pair.slot.kind][name], server, text]);
     }),
   );
   lines.push('', '## Failures and wrong persons', '');
   lines.push(...(happened.length ? table(['pair', 'side', 'server', 'what'], happened) : ['None seen.']));
   return lines;
+}
+
+/** Too short to prove anything, and listed so that a pattern can be seen. */
+function shortReadingLines(pairs: readonly PairRecord[]): string[] {
+  const count = (role: 'reference' | 'candidate') => strangersAt(pairs, role).filter((one) => !one.confirmed).length;
+  const body = pairs.flatMap((pair) =>
+    (['a', 'b'] as const).flatMap((name) =>
+      (pair.sides[name].result?.strangers ?? [])
+        .filter((one) => !one.confirmed)
+        .map((one) => [attemptName(pair), SIDES[pair.slot.kind][name], strangerText(one)]),
+    ),
+  );
+  return [
+    '## Short readings of another person',
+    '',
+    'One or two pictures, or three or four tones, in a row. Chance makes some of them, and they decide nothing.',
+    `On the reference's side: ${count('reference')}. On the candidate's: ${count('candidate')}.`,
+    ...(body.length ? ['', ...table(['pair', 'side', 'what'], body)] : []),
+  ];
 }
 
 function machineLines(pairs: readonly PairRecord[]): string[] {
@@ -257,6 +278,7 @@ export function reportOf(meta: Meta, pairs: readonly PairRecord[]): { markdown: 
     valueLines(rows),
     pauseLines(pairs, meta.timeline, { table, pairName }),
     faultLines(pairs),
+    shortReadingLines(pairs),
     machineLines(pairs),
     serverLines(meta, pairs),
   ]
