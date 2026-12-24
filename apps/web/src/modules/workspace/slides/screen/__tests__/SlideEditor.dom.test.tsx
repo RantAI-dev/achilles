@@ -124,6 +124,27 @@ describe('the screen', () => {
     expect(document.activeElement === button).toBe(true);
   });
 
+  // With a key there is no button to go back to, and an open text or the slide the focus was on is gone.
+  for (const [name, from] of [
+    ['the speaker notes', async (view: Awaited<ReturnType<typeof mount>>) => {
+      await act(async () => void fireEvent.click(view.getByRole('button', { name: 'Edit speaker notes' })));
+      return view.find('[data-notes] .ProseMirror');
+    }],
+    ['the slide', async (view: Awaited<ReturnType<typeof mount>>) => view.app()],
+    ['the list of slides', async (view: Awaited<ReturnType<typeof mount>>) => view.options()[0]],
+  ] as const) {
+    it(`keeps the focus on the screen after a show started by key in ${name}`, async () => {
+      const view = await mount(room(slidesOf(3)));
+      const field = await from(view);
+      await act(async () => field.focus());
+      await act(async () => void fireEvent.keyDown(field, { key: 'F5' }));
+      await act(async () => void fireEvent.keyDown(window, { key: 'ArrowRight' }));
+      await act(async () => void fireEvent.keyDown(window, { key: 'Escape' }));
+      await view.settle();
+      expect(view.container.contains(document.activeElement)).toBe(true);
+    });
+  }
+
   it('zooms the slide, and copies a box that is dragged with Ctrl', async () => {
     const view = await mount(room((model) => void model.actions.addShape('s1', 'rect', [952_500, 952_500, 1_905_000, 952_500])));
     await act(async () => void fireEvent.click(view.getByRole('button', { name: /^Zoom/ })));
