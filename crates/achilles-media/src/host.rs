@@ -1,0 +1,465 @@
+//! The engine thread: one `std::thread` with a current-thread tokio runtime and a `LocalSet`.
+//!
+//! The engine is `Rc<RefCell<..>>` and never leaves this thread. Everything that touches it runs
+//! here: its own receive and timer loops, the ICE over TCP connections, one task per signalling
+//! session, and the loop below that answers commands. No borrow of the engine is held over an
+//! `.await`: every function that borrows it is synchronous.
+
+use std::cell::RefCell;
+use std::io;
+use std::net::SocketAddr;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crabkit_proto as pb;
+use crabkit_rtc::pc::RtcSettings;
+use crabkit_rtc::{Engine, EngineConfig, ServiceEvent, Shard};
+use str0m::config::DtlsCert;
+use tokio::sync::mpsc;
+use tokio::task::LocalSet;
+use tokio::time::MissedTickBehavior;
+
+use crate::budget;
+use crate::command::{Command, HostError, HostStats};
+use crate::config::HostConfig;
+use crate::events::{EventReceiver, EventSink, HostEvent};
+use crate::handle::{EngineHandle, Stop};
+use crate::ice_tcp;
+use crate::panic_exit;
+use crate::session::Sessions;
+
+/// How often events of the engine are handed on when no command does it. The engine makes
+/// events on its own too, when a packet arrives or a timer runs out, and has no way to say so.
+/// 50 ms is far below what a person notices in a list of participants.
+const EVENT_TICK: Duration = Duration::from_millis(50);
+
+/// The engine pauses a video layer nobody watches after this long (LiveKit's default).
+const DYNACAST_PAUSE_DELAY: Duration = Duration::from_secs(5);
+
+/// Why the engine thread could not start.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error("cannot start the engine thread")]
+    Thread(#[source] io::Error),
+    #[error("cannot open the UDP media sockets")]
+    Udp(#[source] io::Error),
+    #[error("cannot listen for ICE over TCP on {addr}")]
+    Tcp {
+        addr: SocketAddr,
+        #[source]
+        source: io::Error,
+    },
+    #[error("cannot make the DTLS certificate")]
+    Certificate,
+}
+
+/// A running engine.
+pub struct Started {
+    pub handle: EngineHandle,
+    /// Drop it if nobody reads events: then none are kept, and commands never pause for them.
+    pub events: EventReceiver,
+    pub thread: EngineThread,
+}
+
+/// The engine thread, to see or wait for its end.
+pub struct EngineThread(std::thread::JoinHandle<()>);
+
+impl EngineThread {
+    pub fn is_finished(&self) -> bool {
+        self.0.is_finished()
+    }
+
+    /// Blocks until the thread has ended.
+    pub fn join(self) {
+        // A panic on that thread ends the process before anybody could join it.
+        let _ = self.0.join();
+    }
+}
+
+/// Starts the engine thread and returns when its sockets are open. Blocks for that long.
+///
+/// The first call installs a panic hook for the whole process, in front of the one that is
+/// there. A panic on an engine thread then logs its place and ends the process with
+/// [`PANIC_EXIT_CODE`](crate::PANIC_EXIT_CODE).
+pub fn start(config: HostConfig) -> Result<Started, StartError> {
+    let limits = config.limits.clone();
+    let (commands_tx, commands_rx) = mpsc::channel(limits.commands.max(1));
+    let (events_tx, events_rx) = budget::channel(limits.events, limits.event_bytes);
+    let stop = Arc::new(Stop::default());
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+    let thread = std::thread::Builder::new()
+        .name("media-engine".into())
+        .spawn({
+            let stop = stop.clone();
+            move || engine_thread(config, commands_rx, events_tx, stop, &ready_tx)
+        })
+        .map_err(StartError::Thread)?;
+    match ready_rx.recv() {
+        Ok(Ok(())) => Ok(Started {
+            handle: EngineHandle::new(commands_tx, stop, limits.command_wait),
+            events: EventReceiver::new(events_rx),
+            thread: EngineThread(thread),
+        }),
+        Ok(Err(error)) => Err(error),
+        Err(_) => Err(StartError::Thread(io::Error::other(
+            "the engine thread ended while it started",
+        ))),
+    }
+}
+
+fn engine_thread(
+    config: HostConfig,
+    commands: mpsc::Receiver<Command>,
+    events: budget::Sender<HostEvent>,
+    stop: Arc<Stop>,
+    ready: &std::sync::mpsc::SyncSender<Result<(), StartError>>,
+) {
+    panic_exit::watch_this_thread();
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            let _ = ready.send(Err(StartError::Thread(error)));
+            return;
+        }
+    };
+    let local = LocalSet::new();
+    local.block_on(&runtime, async {
+        match Host::open(config, events) {
+            Ok(host) => {
+                let _ = ready.send(Ok(()));
+                host.run(commands, &stop).await;
+            }
+            Err(error) => {
+                let _ = ready.send(Err(error));
+            }
+        }
+    });
+    // The loops of the engine and the open connections never end by themselves. Dropping the set
+    // ends them, and each connection takes itself from the engine as it goes.
+    drop(local);
+    drop(runtime);
+}
+
+pub(crate) fn certificate() -> Result<DtlsCert, StartError> {
+    let provider = str0m::crypto::from_feature_flags();
+    provider
+        .dtls_provider
+        .generate_certificate()
+        .ok_or(StartError::Certificate)
+}
+
+/// The engine's settings for `config`.
+pub(crate) fn engine_config(config: &HostConfig, cert: DtlsCert) -> EngineConfig {
+    EngineConfig {
+        node_id: config.node_id.clone(),
+        region: config.region.clone(),
+        server_version: config.server_version.clone(),
+        rtc: RtcSettings {
+            cert,
+            candidates: config.udp.iter().map(|l| l.advertised).collect(),
+            tcp_candidates: config.ice_tcp.listen.iter().map(|l| l.advertised).collect(),
+            enabled_codecs: config
+                .room
+                .enabled_codecs
+                .iter()
+                .map(|codec| codec.mime.clone())
+                .collect(),
+            ice_lite: true,
+        },
+        room: config.room.clone(),
+        limit: config.limit.clone(),
+        audio: Default::default(),
+        ice_servers: config.ice_servers.clone(),
+        // Off until a ticket needs them: the shell offers no way to reach either.
+        enable_data_tracks: false,
+        enable_participant_data_blob: false,
+        dynacast_pause_delay: DYNACAST_PAUSE_DELAY,
+        // One engine: there is no second one to spread subscribers to.
+        fanout_threshold: usize::MAX,
+        participant_store: false,
+        allow_pause: false,
+    }
+}
+
+struct Host {
+    engine: Rc<RefCell<Engine>>,
+    sessions: Rc<Sessions>,
+    events: EventSink,
+    tcp: Rc<ice_tcp::Registry>,
+    drain: Duration,
+    /// The list the engine's events are swapped into, kept for its memory.
+    taken: Vec<ServiceEvent>,
+    #[cfg(test)]
+    faults: Faults,
+}
+
+#[cfg(test)]
+struct Faults {
+    /// Where the first UDP media socket listens.
+    udp: Option<SocketAddr>,
+    /// A test left the engine borrowed: this loop must not touch it any more.
+    engine_left_borrowed: bool,
+}
+
+impl Host {
+    /// Opens the sockets and builds the engine. Runs inside the `LocalSet` of the engine thread.
+    fn open(config: HostConfig, events: budget::Sender<HostEvent>) -> Result<Self, StartError> {
+        // The TCP ports first: the engine names them in every candidate list from its first join.
+        let mut listeners = Vec::with_capacity(config.ice_tcp.listen.len());
+        for listen in &config.ice_tcp.listen {
+            let tcp = |source| StartError::Tcp {
+                addr: listen.bind,
+                source,
+            };
+            let listener = ice_tcp::bind(listen.bind)
+                .and_then(tokio::net::TcpListener::from_std)
+                .map_err(tcp)?;
+            listeners.push((listener, listen.advertised));
+        }
+        let cert = certificate()?;
+        let udp: Vec<(SocketAddr, SocketAddr)> =
+            config.udp.iter().map(|l| (l.bind, l.advertised)).collect();
+        let engine_config = engine_config(&config, cert);
+        let (shard, sockets) = Shard::new(Rc::new(engine_config), &udp).map_err(StartError::Udp)?;
+        shard.spawn(sockets).map_err(StartError::Udp)?;
+        let engine = shard.engine;
+
+        let tcp = ice_tcp::Registry::new(engine.clone(), &config.ice_tcp);
+        for (listener, advertised) in listeners {
+            tokio::task::spawn_local(ice_tcp::listen(listener, advertised, tcp.clone()));
+        }
+        Ok(Self {
+            sessions: Sessions::new(engine.clone(), &config.limits),
+            engine,
+            events: EventSink::new(events),
+            tcp,
+            drain: config.limits.shutdown_drain,
+            taken: Vec::new(),
+            #[cfg(test)]
+            faults: Faults {
+                udp: config.udp.first().map(|l| l.bind),
+                engine_left_borrowed: false,
+            },
+        })
+    }
+
+    /// Answers commands until a stop is asked for or the last handle is gone, then shuts down.
+    async fn run(mut self, mut commands: mpsc::Receiver<Command>, stop: &Stop) {
+        let mut tick = tokio::time::interval(EVENT_TICK);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            self.pass_events();
+            // See `events.rs` for why commands wait while the shell is behind with events.
+            let paused = self.events.pauses_commands();
+            tokio::select! {
+                biased;
+                () = stop.wait() => break,
+                () = self.events.freed(), if paused => {}
+                _ = tick.tick() => {
+                    // Nothing reads the queue during a pause, so its end is looked for here.
+                    if paused && commands.is_closed() {
+                        break;
+                    }
+                }
+                command = commands.recv(), if !paused => match command {
+                    // Its caller was told `Busy` or went away. Running it now would surprise.
+                    Some(command) if command.given_up() => {}
+                    #[cfg(test)]
+                    Some(Command::Fault { fault, reply }) => self.plant(fault, reply).await,
+                    Some(command) => self.answer(command),
+                    None => break,
+                },
+            }
+        }
+        self.shut_down().await;
+    }
+
+    /// Hands the events the engine has collected to the shell.
+    fn pass_events(&mut self) {
+        #[cfg(test)]
+        if self.faults.engine_left_borrowed {
+            return;
+        }
+        std::mem::swap(&mut self.engine.borrow_mut().events, &mut self.taken);
+        self.events.take(self.taken.drain(..));
+    }
+
+    /// Runs one command. Synchronous, so no borrow of the engine outlives it, and an answer is
+    /// given without waiting: a caller that went away does not read it, and nothing else happens.
+    fn answer(&mut self, command: Command) {
+        let now = Instant::now();
+        match command {
+            Command::Join { params, reply } => {
+                let joined = self.engine.borrow_mut().join(*params, now);
+                let session = joined
+                    .map(|joined| self.sessions.open(joined))
+                    .map_err(HostError::from);
+                // If the caller went away in this very moment, the session is dropped here with
+                // its receiver, and its task tells the engine that the connection closed.
+                let _ = reply.send(session);
+            }
+            Command::Signal {
+                session,
+                request,
+                reply,
+            } => {
+                let done = match self.sessions.participant(session) {
+                    Some(pid) => {
+                        self.engine.borrow_mut().on_signal(pid, *request, now);
+                        Ok(())
+                    }
+                    None => Err(HostError::SessionEnded),
+                };
+                let _ = reply.send(done);
+            }
+            Command::SignalClosed { session, reply } => {
+                self.sessions.detach(session);
+                let _ = reply.send(Ok(()));
+            }
+            Command::ListRooms { names, reply } => {
+                let rooms = self.engine.borrow().list_rooms(&names);
+                let _ = reply.send(Ok(rooms));
+            }
+            Command::CreateRoom { request, reply } => {
+                let room = self.engine.borrow_mut().create_room(&request, now);
+                let _ = reply.send(Ok(room));
+            }
+            Command::DeleteRoom { room, reply } => {
+                let done = self.engine.borrow_mut().delete_room(&room, now);
+                let _ = reply.send(done.map_err(HostError::from));
+            }
+            Command::ListParticipants { room, reply } => {
+                let list = self.engine.borrow().list_participants(&room);
+                let _ = reply.send(list.map_err(HostError::from));
+            }
+            Command::GetParticipant {
+                room,
+                identity,
+                reply,
+            } => {
+                let info = self.engine.borrow().get_participant(&room, &identity);
+                let _ = reply.send(info.map_err(HostError::from));
+            }
+            Command::RemoveParticipant {
+                room,
+                identity,
+                reply,
+            } => {
+                let done = self
+                    .engine
+                    .borrow_mut()
+                    .remove_participant(&room, &identity, now);
+                let _ = reply.send(done.map_err(HostError::from));
+            }
+            Command::UpdateParticipant { request, reply } => {
+                let info = self.engine.borrow_mut().update_participant(&request, now);
+                let _ = reply.send(info.map_err(HostError::from));
+            }
+            Command::MutePublishedTrack {
+                room,
+                identity,
+                track_sid,
+                muted,
+                reply,
+            } => {
+                let track = self
+                    .engine
+                    .borrow_mut()
+                    .mute_published_track(&room, &identity, &track_sid, muted, now);
+                let _ = reply.send(track.map_err(HostError::from));
+            }
+            Command::SendData { request, reply } => {
+                let done = self.engine.borrow_mut().send_data(&request, now);
+                let _ = reply.send(done.map_err(HostError::from));
+            }
+            Command::Stats { reply } => {
+                let _ = reply.send(Ok(self.stats()));
+            }
+            #[cfg(test)]
+            Command::Fault { .. } => {}
+        }
+    }
+
+    fn stats(&self) -> HostStats {
+        let (tcp_opened, tcp_closed, tcp_refused) = self.tcp.counts();
+        HostStats {
+            engine: self.engine.borrow().stats(),
+            sessions: self.sessions.open_count(),
+            signal_tasks: self.sessions.task_count(),
+            tcp_connections: self.tcp.open_count(),
+            tcp_opened,
+            tcp_closed,
+            tcp_refused,
+            events_lost: self.events.lost_total(),
+        }
+    }
+
+    /// Closes every room with the reason "server shutdown" and gives the shell at most the
+    /// configured time to take what that makes. The time is one limit for all rooms together.
+    async fn shut_down(&mut self) {
+        #[cfg(test)]
+        if self.faults.engine_left_borrowed {
+            return;
+        }
+        let deadline = tokio::time::Instant::now() + self.drain;
+        let rooms = self.engine.borrow().room_names();
+        for room in rooms {
+            self.close_room(&room);
+            self.pass_events();
+            // One room at a time, so that the events of the next one still fit. Past the
+            // deadline the rest closes without a wait, and what does not fit is counted as lost.
+            while self.events.pauses_commands() {
+                if tokio::time::timeout_at(deadline, self.events.freed())
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+                self.pass_events();
+            }
+        }
+        // Each session task hands the last messages of its queue to its channel and ends. The
+        // shell can still read them when this thread is gone.
+        let sessions = self.sessions.clone();
+        let handed_over = async move {
+            while sessions.task_count() > 0 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let _ = tokio::time::timeout_at(deadline, handed_over).await;
+        self.pass_events();
+    }
+
+    fn close_room(&self, room: &str) {
+        let mut engine = self.engine.borrow_mut();
+        engine.close_room(room, pb::DisconnectReason::ServerShutdown);
+        engine.process(Instant::now());
+    }
+
+    #[cfg(test)]
+    async fn plant(&mut self, fault: crate::fault::Fault, reply: crate::command::Reply<()>) {
+        use crate::fault::Fault;
+        match fault {
+            Fault::Command => crate::fault::trip(),
+            Fault::SessionTask(session) => self.sessions.break_task(session),
+            Fault::Stall(time) => std::thread::sleep(time),
+            Fault::ReceiveLoop => {
+                // Whatever the driver woke together with this task runs first, the timers of
+                // the engine among them. After this line nothing else runs until the datagram is
+                // in the socket, and the driver wakes for sockets before it wakes for timers.
+                tokio::task::yield_now().await;
+                std::mem::forget(self.engine.borrow_mut());
+                self.faults.engine_left_borrowed = true;
+                if let Some(udp) = self.faults.udp {
+                    let from = std::net::UdpSocket::bind("127.0.0.1:0");
+                    let _ = from.and_then(|socket| socket.send_to(&[0; 4], udp));
+                }
+            }
+        }
+        let _ = reply.send(Ok(()));
+    }
+}
