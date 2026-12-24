@@ -1,7 +1,8 @@
 // What the screen of a shared deck says and offers, over the real session and the fake room.
 import { afterEach, describe, expect, it } from 'bun:test';
-import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
 import { toast } from 'sonner';
 import { ApiError } from '../../../../../api/errors';
 import { RuntimeProvider } from '../../../../../api/RuntimeProvider';
@@ -11,8 +12,10 @@ import { AchillesProvider } from '../../../../../store/AchillesContext';
 import { ALEX_ID, openWorkspaceAsset, resetDemo } from '../../../drive/__tests__/demoDriveHarness';
 import { screenSetup, type Screen } from '../../../docs/__tests__/screenHarness';
 import { useOwnRestore } from '../../../docs/docSessions';
+import type { Picture } from '../../deck';
 import { unsavedSlideText } from '../../model/touched';
 import { other, served, slidesOf } from '../../screen/__tests__/support';
+import { useDeckPictures } from '../useDeckPictures';
 import { DECK_ID, opened, root, settle } from './slideHarness';
 
 const { matchMedia } = window;
@@ -210,6 +213,24 @@ describe('the pictures of a deck', () => {
     await waitFor(() => expect(drawn()).toBeGreaterThan(0));
     expect(asked).toHaveLength(before + 1);
   }, 20000);
+});
+
+describe('a picture that is there at the first render', () => {
+  it('loads under strict mode, which runs the effects of a screen twice', async () => {
+    const { runtime } = screenSetup({ script: async () => ({ url: 'https://files.example/first.png', contentType: 'image/png', expiresAt: new Date(Date.now() + 300_000).toISOString() }) });
+    const Probe = () => {
+      const source = useDeckPictures(DECK_ID, true)({ src: '/v1/blobs/11111111-2222-4333-8444-555555555555' } as Picture);
+      return <p>{typeof source === 'string' ? source : source.url}</p>;
+    };
+    render(
+      <StrictMode>
+        <RuntimeProvider runtime={runtime}>
+          <Probe />
+        </RuntimeProvider>
+      </StrictMode>,
+    );
+    await screen.findByText('https://files.example/first.png');
+  });
 });
 
 describe('a restore from this deck\'s own history', () => {

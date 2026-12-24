@@ -46,13 +46,19 @@ export function useDeckPictures(assetId: string, connected: boolean): ImageUrl {
     [assetId, pictures],
   );
 
-  useEffect(
-    () => () => {
-      for (const held of pictures.values()) held.release?.();
-      pictures.clear();
-    },
-    [pictures],
-  );
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      // Strict mode runs this and the effect again at once: what is on its way stays awaited.
+      queueMicrotask(() => {
+        if (!gone.current) return;
+        for (const held of pictures.values()) held.release?.();
+        pictures.clear();
+      });
+    };
+  }, [pictures]);
 
   useEffect(() => {
     if (!connected) return;
