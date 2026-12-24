@@ -1,0 +1,11 @@
+# The archive published on crates.io, sha256 298554811ee24adbfee0bf8628c2e220989543c83c55c3869437dc1f3a43e340.
+# It holds no licence file. The text of the same repository is vendor/str0m/LICENSE-MIT.txt.
+upstream = "https://github.com/algesten/str0m/tree/main/crypto/rust-crypto"
+commit = "5f2183ce7c67117cd1960dfeb11bed11fc188b66"
+version = "0.7.0"
+licence = "MIT OR Apache-2.0"
+left_out = []
+added = []
+tests = false
+reason = "it still builds a C library for the certificate, which our first patch removes"
+security = "https://github.com/algesten/str0m/security/advisories"
