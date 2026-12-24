@@ -2,14 +2,13 @@
 // one asks again when the signed address has expired. The address is only ever on the element.
 import { useQuery } from '@tanstack/react-query';
 import React, { useRef, useState } from 'react';
-import { getAssetImageDownload } from '../../../../api/clients/workspaceFiles';
-import { useWorkspaceQueryClient, workspaceKeys, workspaceReadRetry } from '../../../../api/queries/workspaceKeys';
+import { useWorkspaceQueryClient } from '../../../../api/queries/workspaceKeys';
 import { useFeatureTransport, useSessionEpoch } from '../../../../api/RuntimeProvider';
 import { cn } from '../../../../lib/cn';
 import { useNearViewport } from '../../../../lib/useNearViewport';
 import { useMediaSrc } from '../../drive/FilePreview';
-import { INLINE_URL_GC_MS, INLINE_URL_STALE_MS } from '../../drive/useInlineFileUrl';
 import { BLOB_PREFIX } from '../editor/attributeRules';
+import { imageDownloadOptions } from '../imageDownload';
 
 export interface DocImageViewProps {
   assetId: string;
@@ -26,16 +25,7 @@ function useImageSource(assetId: string, blobId: string, enabled: boolean) {
   const epoch = useSessionEpoch();
   const queryClient = useWorkspaceQueryClient();
   const download = useQuery(
-    {
-      queryKey: workspaceKeys.fileUrl(epoch, assetId, blobId, null, 'inline', 'image'),
-      queryFn: ({ signal }) => getAssetImageDownload(transport, assetId, blobId, signal),
-      enabled,
-      retry: workspaceReadRetry(queryClient),
-      staleTime: INLINE_URL_STALE_MS,
-      gcTime: INLINE_URL_GC_MS,
-      refetchOnWindowFocus: false,
-      refetchOnReconnect: false,
-    },
+    { ...imageDownloadOptions(queryClient, transport, epoch, assetId, blobId), enabled },
     queryClient,
   );
   // The blob whose address already was asked again, and the one that will not load.
