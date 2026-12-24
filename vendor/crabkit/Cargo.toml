@@ -24,19 +24,15 @@ serde = { version = "1", default-features = false, features = ["std", "derive"] 
 sonic-rs = "0.5"
 bytes = "1"
 thiserror = "2"
-aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
-base64 = "0.23"
 compio = { version = "0.19.2", default-features = false, features = ["io-uring", "macros"] }
 crossfire = "3.1"
-str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
+str0m = { path = "../str0m", default-features = false, features = ["rust-crypto"] }
 socket2 = { version = "0.6.5", features = ["all"] }
 libc = "0.2"
 rustc-hash = "2.1"
 fastrand = "2.5"
 futures-util = { version = "0.3", default-features = false, features = ["std", "async-await-macro"] }
 tracing = { version = "0.1.44", features = ["release_max_level_info"] }
-serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
-toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
 
 [profile.dev]
 debug = "line-tables-only"
@@ -45,3 +41,7 @@ split-debuginfo = "unpacked"
 [profile.dev.package."*"]
 opt-level = 1
 debug = false
+
+# str0m takes this crate from the registry otherwise, where it builds a C library.
+[patch.crates-io]
+str0m-rust-crypto = { path = "../str0m-rust-crypto" }
