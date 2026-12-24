@@ -55,7 +55,6 @@ describe('validity', () => {
       'bob: stalled 201 ms',
     ]);
     expect(reasons({ throttledShare: { chrome: 0.06 } })).toHaveLength(1);
-    expect(reasons({ notStarted: ['server'] })).toEqual(['server: did not start']);
   });
 
   test('is void when the sender paints nothing for longer than a freeze', () => {

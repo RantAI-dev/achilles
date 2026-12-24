@@ -1,6 +1,7 @@
 /** Is the second server worse than the reference? The limits are fixed before the first run. */
 import { DELAY_MAX_MS } from '../signal/melody';
 import type { StepName } from '../types';
+import { median } from './median';
 
 export type Metric =
   | 'frozenMs'
@@ -108,19 +109,13 @@ export function judge(
   const values = differences(metric, pairs, windowMs);
   const control = differences(metric, noisePairs, windowMs).map(Math.abs);
   const noise = control.length ? Math.max(...control) : null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const half = sorted.length >> 1;
-  const median = !sorted.length
-    ? null
-    : sorted.length % 2
-      ? sorted[half]!
-      : (sorted[half - 1]! + sorted[half]!) / 2;
-  const result = { limit, differences: values, median, noise };
-  if (median === null || values.length < PAIRS) return { outcome: 'can-not-tell', ...result };
+  const middle = median(values) ?? null;
+  const result = { limit, differences: values, median: middle, noise };
+  if (middle === null || values.length < PAIRS) return { outcome: 'can-not-tell', ...result };
   const inside = values.filter((d) => d <= limit).length;
-  if (median <= limit && inside >= Math.ceil(values.length * PAIRS_INSIDE)) {
+  if (middle <= limit && inside >= Math.ceil(values.length * PAIRS_INSIDE)) {
     return { outcome: 'not-worse', ...result };
   }
-  const worse = median > limit && noise !== null && median > noise;
+  const worse = middle > limit && noise !== null && middle > noise;
   return { outcome: worse ? 'worse' : 'can-not-tell', ...result };
 }

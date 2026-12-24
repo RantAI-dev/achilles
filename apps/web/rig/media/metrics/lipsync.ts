@@ -2,6 +2,7 @@
 import { unwrapStamp } from '../signal/strip';
 import type { RigEvent, StepMark } from '../types';
 import { audioClock, melodyStartOf, settling } from './clock';
+import { median } from './median';
 import { alignPart, toneGrid } from './melodyTrack';
 import { newPictures } from './pictures';
 import { personOf, type Recovery, soundOf, tonesOf, type Watched } from './watch';
@@ -36,11 +37,6 @@ export type LipSync =
    * `no-data` means picture or sound never arrived, `never` that the top layer never came back.
    */
   | { result: 'clock' | 'no-data' | 'short' | 'never'; jumpShare: number | null };
-
-const median = (sorted: readonly number[]): number => {
-  const half = sorted.length >> 1;
-  return sorted.length % 2 ? sorted[half]! : (sorted[half - 1]! + sorted[half]!) / 2;
-};
 
 /** `video` names the camera or screen; its sound is taken from the same sender. */
 export function lipSync(events: readonly RigEvent[], video: Watched, step: StepMark): LipSync {
@@ -83,7 +79,7 @@ export function lipSync(events: readonly RigEvent[], video: Watched, step: StepM
   return {
     result: 'ok',
     seconds,
-    medianMs: median([...values].sort((a, b) => a - b)),
+    medianMs: median(values)!,
     p95Ms: far[Math.ceil(0.95 * far.length) - 1]!,
     worstMs: far[far.length - 1]!,
     jumpShare,
