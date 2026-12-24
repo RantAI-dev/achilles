@@ -34,6 +34,15 @@ describe('the numbers of one join', () => {
     expect(ben!.pictureMs).toBe(2500);
   });
 
+  test('take a stretched tone for the first sound, and count it as a gap until the melody is there', () => {
+    const blip: RigEvent = { ...heard('ben', 600, 700, () => true), symbols: [-1, 4, 4, -1, -1, -1, -1, -1, -1, -1] };
+    const stretched: RigEvent = { ...heard('ben', 1000, 2000, () => true), symbols: Array<number>(100).fill(4) };
+    const early = joinNumbers([...events, blip, stretched], start(0, 21_000)).heard[0]!;
+    expect(early.soundMs).toBe(1000);
+    // A held tone agrees with the melody for a symbol now and then, which cuts the gap into pieces.
+    expect(early.windows[0]!.longestGapMs!).toBeGreaterThan(400);
+  });
+
   test('give filled-in sound and the longest gap for 0 to 5, 5 to 10 and 10 to 20 s after the first sound', () => {
     const [first, second, third] = ben!.windows;
     // What was filled in before the first row of the new receiver counts too.
