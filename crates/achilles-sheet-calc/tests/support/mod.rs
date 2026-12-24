@@ -196,6 +196,7 @@ fn sheet(json: &Value) -> Sheet {
                 right: number(&area["right"]),
             })
             .collect(),
+        filter: None,
     }
 }
 
