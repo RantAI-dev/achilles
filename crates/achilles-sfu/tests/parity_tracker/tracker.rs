@@ -6,8 +6,9 @@ use achilles_sfu::streamtracker::{
 };
 use serde_json::{Value, json};
 
-use crate::common::Step;
-use crate::runner::{flag, int, keys, number, unknown, woken_events};
+use crate::common::values::{flag, int, keys, number};
+use crate::common::woken::woken_events;
+use crate::common::{Step, unknown};
 
 pub fn status_name(status: StreamStatus) -> &'static str {
     match status {
@@ -170,7 +171,7 @@ impl Run {
         vec![self.heard()]
     }
 
-    pub fn dump(&self) -> Value {
+    pub fn dump(&mut self) -> Value {
         let mut value = tracker_value(&self.tracker, self.config, self.report_interval);
         let Counters {
             invalid_temporal_layer,

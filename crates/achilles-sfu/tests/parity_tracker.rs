@@ -16,12 +16,8 @@ mod common;
 mod keyframe;
 #[path = "parity_tracker/manager.rs"]
 mod manager;
-#[path = "parity_tracker/runner.rs"]
-mod runner;
 #[path = "parity_tracker/tracker.rs"]
 mod tracker;
-
-use std::cell::RefCell;
 
 use common::run_part;
 
@@ -61,10 +57,9 @@ fn trackermanager() {
             ("start", 1),
             ("track_info", 1),
         ],
-        // the manager hands out a tracker by `&mut` only, and its dump asks for each of them
-        |init| RefCell::new(manager::Run::new(init)),
-        |run, step| run.get_mut().call(step),
-        |run| run.borrow_mut().dump(),
+        manager::Run::new,
+        manager::Run::call,
+        manager::Run::dump,
     );
 }
 
