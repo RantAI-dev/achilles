@@ -13,7 +13,7 @@
 // limitations under the License.
 
 // Rust port of pkg/sfu/codecmunger/vp8.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to
-// Rust; differences none.
+// Rust; differences: `seed_state` takes only the VP8 state, where Go also takes its codec wrapper.
 
 use super::ordered_map::OrderedMap;
 use super::{CodecHeader, CodecMunger, CodecMungerError, MAX_HEADER_SIZE, Vp8MungerState};
