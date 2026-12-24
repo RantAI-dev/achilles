@@ -199,8 +199,9 @@ enum Armed {
 }
 
 /// Writes the purge row of a recording that is missing, `ready` or `failed` and has none. One
-/// that is missing gets it only with `may_arm_unknown`. A recording that is still being captured or put together keeps its objects, and one that is
-/// stored under another organization than its own is left alone.
+/// that is missing gets it only with `may_arm_unknown`. A recording that is still being captured
+/// or put together keeps its objects, and one that is stored under another organization than its
+/// own is left alone.
 async fn arm_if_unwatched(
     pool: &PgPool,
     org_id: Uuid,
