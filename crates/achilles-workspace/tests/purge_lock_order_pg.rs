@@ -709,7 +709,7 @@ async fn unscripted_purges_writes_and_reclaims_never_deadlock() {
         }
         let doomed = world.doomed(&shared, true).await;
         let other = world.document("Budget").await;
-        let version = if rounds % 2 == 0 {
+        let version = if rounds.is_multiple_of(2) {
             None
         } else {
             Some(finished(world.name_version(other)).await.unwrap())
