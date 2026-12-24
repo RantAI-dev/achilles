@@ -31,7 +31,8 @@ export function stateOf(over: Record<string, unknown> = {}) {
 export const state = (over: Record<string, unknown> = {}): Buffer => record(1, json(stateOf(over)));
 export const event = (us: number, e: string, fields: Record<string, unknown> = {}): Buffer => record(2, json({ us, e, ...fields }));
 
-export function frame(n: number, flags: number, us: number, data: Uint8Array, rtp = 0): Buffer {
+/** The rtp goes with the time unless the test says otherwise. */
+export function frame(n: number, flags: number, us: number, data: Uint8Array, rtp = Math.round((us - US) * 0.09) >>> 0): Buffer {
   const head = Buffer.alloc(15);
   head.writeUInt16LE(n, 0);
   head[2] = flags;

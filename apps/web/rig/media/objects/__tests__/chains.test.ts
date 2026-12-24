@@ -77,9 +77,11 @@ describe('the order pictures are decoded in', () => {
     expect(drawn([false, key(0)], [false, key(0), next(1)], [false, key(0), next(1)])).toEqual(['0x3 1x2']);
   });
 
-  test('a repeat has the same track, rtp, time and bytes, and lies in front of what is new', () => {
+  test('a repeat has the same track, rtp and bytes, and lies in front of what is new', () => {
     expect(drawn([true, key(0), next(1)], [false, next(1, MARK)])).toEqual(['0 1', '0 1 1']);
-    expect(drawn([true, key(0), next(1)], [false, frame(2, 0, at(1), picture(false), 90)])).toEqual(['0 1', '0 1 1']);
+    expect(drawn([true, key(0), next(1)], [false, frame(2, 0, at(1), picture(false), 91)])).toEqual(['0 1', '0 1 1']);
+    // The writer moves a time to the edge of a withdrawal before it stores the frame again.
+    expect(drawn([true, key(0), next(3)], [false, frame(2, 0, at(2), picture(false), 270)])).toEqual(['0 3', '0 3x2']);
     // Behind another keyframe the same bytes give another picture.
     expect(drawn([true, key(0), next(1)], [false, key(2), next(1)])).toEqual(['0 1', '0 1 2 1']);
     expect(drawn([true, key(0), next(0), next(0)], [false, key(5)])).toEqual(['0 0 0', '0 0 0 5']);
