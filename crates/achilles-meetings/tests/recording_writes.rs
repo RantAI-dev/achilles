@@ -1,9 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! Verifies that `meeting_recordings.status` and `meeting_recordings.ended_at` are only
-//! written in `achilles-meetings/src/recordings/transitions.rs`, and that server objects
-//! are registered only from the allowed files (see
-//! `egress_keys_register_only_by_the_recording_hash_worker`).
+//! written in `achilles-meetings/src/recordings/transitions.rs` and its `composing` module, that
+//! server objects are registered only from the allowed files (see
+//! `egress_keys_register_only_by_the_recording_hash_worker`), and that every start names the
+//! `egress` recorder (see `every_start_outside_tests_names_the_egress_recorder`).
 
 use std::error::Error;
 use std::fs;
@@ -460,11 +461,14 @@ fn crates_only_write_recording_status_and_ended_at_in_transitions() -> Result<()
     rs_files.sort();
     assert!(!rs_files.is_empty());
 
-    let owner = crates_dir.join("achilles-meetings/src/recordings/transitions.rs");
+    let owners = [
+        crates_dir.join("achilles-meetings/src/recordings/transitions.rs"),
+        crates_dir.join("achilles-meetings/src/recordings/transitions/composing.rs"),
+    ];
     let mut all_violations = Vec::new();
     for path in rs_files {
         let src = fs::read_to_string(&path)?;
-        for v in scan_text(&src, path == owner) {
+        for v in scan_text(&src, owners.contains(&path)) {
             all_violations.push(format!("{}:{}: {}", path.display(), v.line, v.reason));
         }
     }
@@ -558,6 +562,30 @@ fn cfg_test_mod_open_brace(tokens: &[Token], idx: usize) -> Option<usize> {
     }
 }
 
+/// The index of the `}` that closes the block opened by the `{` at `open`, braces balanced. A
+/// brace inside a string does not count.
+fn block_end(tokens: &[Token], open: usize) -> usize {
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut j = open;
+    while let Some(tok) = tokens.get(j) {
+        match tok {
+            Token::Delim('"') => in_string = !in_string,
+            _ if in_string => {}
+            Token::Delim('{') => depth += 1,
+            Token::Delim('}') => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    j
+}
+
 /// `file` is the path relative to `crates/`.
 fn scan_egress_registration(src: &str, file: &str) -> Vec<Violation> {
     let (norm, lines) = normalize_with_lines(src);
@@ -567,26 +595,8 @@ fn scan_egress_registration(src: &str, file: &str) -> Vec<Violation> {
 
     while i < tokens.len() {
         if let Some(open) = cfg_test_mod_open_brace(&tokens, i) {
-            // Skip the whole `#[cfg(test)] mod … { … }` block, braces balanced.
-            let mut depth = 0usize;
-            let mut in_string = false;
-            let mut j = open;
-            while let Some(tok) = tokens.get(j) {
-                match tok {
-                    Token::Delim('"') => in_string = !in_string,
-                    _ if in_string => {}
-                    Token::Delim('{') => depth += 1,
-                    Token::Delim('}') => {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-                j += 1;
-            }
-            i = j + 1;
+            // Skip the whole `#[cfg(test)] mod … { … }` block.
+            i = block_end(&tokens, open) + 1;
             continue;
         }
         if let Some((w, ln)) = word_at(&tokens, i)
@@ -692,6 +702,183 @@ fn egress_keys_register_only_by_the_recording_hash_worker() -> Result<(), Box<dy
         all_violations.is_empty(),
         "forbidden egress registration calls found (a key under `egress/` may be \
          registered only by the recording hash worker):\n{}",
+        all_violations.join("\n")
+    );
+    Ok(())
+}
+
+/// The file whose `for_test` module wraps the transitions for integration tests.
+const FOR_TEST_FILE: &str = "achilles-meetings/src/recordings/mod.rs";
+
+/// The index after the last token of the call whose `(` is at `open`, and whether its last
+/// argument is `StartBackend::Egress`, written out.
+fn last_argument_is_egress(tokens: &[Token], open: usize) -> (usize, bool) {
+    let mut depth = 0usize;
+    let mut last_arg_start = open + 1;
+    let mut end = open;
+    let mut j = open;
+    while let Some(tok) = tokens.get(j) {
+        match tok {
+            Token::Delim('(' | '[' | '{') => depth += 1,
+            Token::Delim(')' | ']' | '}') => {
+                depth -= 1;
+                if depth == 0 {
+                    end = j;
+                    break;
+                }
+            }
+            // A comma before the closing bracket ends the last argument and starts none.
+            Token::Delim(',') if depth == 1 && !is_delim(tokens, j + 1, ')') => {
+                last_arg_start = j + 1;
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    let mut arg_end = end;
+    if arg_end > 0 && is_delim(tokens, arg_end - 1, ',') {
+        arg_end -= 1;
+    }
+    let is_egress = arg_end == last_arg_start + 4
+        && word_at(tokens, last_arg_start).map(|(w, _)| w) == Some("startbackend")
+        && is_delim(tokens, last_arg_start + 1, ':')
+        && is_delim(tokens, last_arg_start + 2, ':')
+        && word_at(tokens, last_arg_start + 3).map(|(w, _)| w) == Some("egress");
+    (end + 1, is_egress)
+}
+
+/// Finds starts that could name another recorder than `egress`: a call of `insert_starting`
+/// whose last argument is not `StartBackend::Egress` as written, and any use of the wrapper that
+/// starts a `rust` recording. `file` is the path relative to `crates/`. Inline test modules are
+/// skipped, and so is the `for_test` module of [`FOR_TEST_FILE`].
+fn scan_start_backend(src: &str, file: &str) -> Vec<Violation> {
+    let (norm, lines) = normalize_with_lines(src);
+    let tokens = tokenize(&norm, &lines);
+    let mut violations = Vec::new();
+    let mut i = 0;
+
+    while i < tokens.len() {
+        if let Some(open) = cfg_test_mod_open_brace(&tokens, i) {
+            i = block_end(&tokens, open) + 1;
+            continue;
+        }
+        if file == FOR_TEST_FILE
+            && word_at(&tokens, i).map(|(w, _)| w) == Some("mod")
+            && word_at(&tokens, i + 1).map(|(w, _)| w) == Some("for_test")
+            && is_delim(&tokens, i + 2, '{')
+        {
+            i = block_end(&tokens, i + 2) + 1;
+            continue;
+        }
+        if let Some(("insert_starting_rust", ln)) = word_at(&tokens, i) {
+            violations.push(Violation {
+                line: ln,
+                reason: "uses insert_starting_rust: nothing outside the tests starts a `rust` \
+                         recording"
+                    .to_owned(),
+            });
+        }
+        if let Some(("insert_starting", ln)) = word_at(&tokens, i)
+            && is_delim(&tokens, i + 1, '(')
+            && (i == 0 || word_at(&tokens, i - 1).map(|(w, _)| w) != Some("fn"))
+        {
+            let (after, is_egress) = last_argument_is_egress(&tokens, i + 1);
+            if !is_egress {
+                violations.push(Violation {
+                    line: ln,
+                    reason: "calls insert_starting without `StartBackend::Egress` as its last \
+                             argument"
+                        .to_owned(),
+                });
+            }
+            i = after;
+            continue;
+        }
+        i += 1;
+    }
+
+    violations
+}
+
+#[test]
+fn scan_rejects_a_start_that_does_not_name_the_egress_recorder() {
+    const OTHER_FILE: &str = "achilles-meetings/src/recordings/service.rs";
+    for forbidden in [
+        "insert_starting(&mut tx, &new, StartBackend::Rust { key_salt: &salt, master_key_id: id }).await",
+        "insert_starting(&mut tx, &new, backend).await",
+        "insert_starting(&mut tx, &new, self.backend()).await",
+        "insert_starting(&mut tx, &new, pick(StartBackend::Egress)).await",
+        "insert_starting(&mut tx, &NewRecording { id, org_id }, if on { rust } else { StartBackend::Egress })",
+        "insert_starting(&mut tx, &new)",
+        "transitions::insert_starting(conn, new, StartBackend :: Rust { key_salt, master_key_id }).await",
+        "insert_starting_rust(&mut tx, &new, &salt, id).await",
+        "for_test::insert_starting_rust(&mut tx, &new, &salt, id).await",
+        "#[cfg(test)] mod tests { fn t() { insert_starting(a, b, StartBackend::Rust { .. }); } } \
+         insert_starting(a, b, c)",
+        "mod for_test { fn f() {} } fn g() { insert_starting(a, b, c); }",
+    ] {
+        assert_eq!(
+            scan_start_backend(forbidden, OTHER_FILE).len(),
+            1,
+            "{forbidden}"
+        );
+    }
+    for allowed in [
+        "insert_starting(&mut tx, &new, StartBackend::Egress).await",
+        "insert_starting(\n    &mut tx,\n    &NewRecording { id, org_id },\n    StartBackend::Egress,\n)\n.await",
+        "super::transitions::insert_starting(conn, new, StartBackend :: Egress).await",
+        "pub(crate) async fn insert_starting(conn: &mut PgConnection, new: &NewRecording, backend: StartBackend<'_>) {}",
+        "#[cfg(test)] mod tests { fn t() { insert_starting(a, b, StartBackend::Rust { .. }); } }",
+        "assert!(inserted, \"expected insert_starting to succeed\");",
+        "// insert_starting(a, b, StartBackend::Rust { .. })",
+    ] {
+        assert!(
+            scan_start_backend(allowed, OTHER_FILE).is_empty(),
+            "{allowed}"
+        );
+    }
+    // Only the wrappers for integration tests may start a `rust` recording, and only in their file.
+    let wrappers = "pub mod for_test { pub async fn insert_starting_rust() { \
+                    insert_starting(conn, new, StartBackend::Rust { key_salt, master_key_id }) } }";
+    assert!(scan_start_backend(wrappers, FOR_TEST_FILE).is_empty());
+    assert_eq!(scan_start_backend(wrappers, OTHER_FILE).len(), 2);
+}
+
+#[test]
+fn every_start_outside_tests_names_the_egress_recorder() -> Result<(), Box<dyn Error>> {
+    let crates_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("crates dir missing")?;
+    let mut rs_files = Vec::new();
+    for entry in fs::read_dir(crates_dir)? {
+        let src_dir = entry?.path().join("src");
+        if src_dir.is_dir() {
+            collect_rs_files(&src_dir, &mut rs_files)?;
+        }
+    }
+    rs_files.sort();
+    assert!(!rs_files.is_empty());
+
+    let mut all_violations = Vec::new();
+    let mut calls = 0usize;
+    for path in rs_files {
+        let rel = path
+            .strip_prefix(crates_dir)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let src = fs::read_to_string(&path)?;
+        calls += src.matches("insert_starting(").count();
+        for v in scan_start_backend(&src, &rel) {
+            all_violations.push(format!("{}:{}: {}", path.display(), v.line, v.reason));
+        }
+    }
+
+    // The start handler calls it, so a scan that sees no call at all reads the wrong files.
+    assert!(calls > 0, "no call of insert_starting was scanned");
+    assert!(
+        all_violations.is_empty(),
+        "a start that could name another recorder than `egress`:\n{}",
         all_violations.join("\n")
     );
     Ok(())
