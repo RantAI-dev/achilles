@@ -66,7 +66,7 @@ fn a_good_probe_makes_the_next_one_longer_up_to_the_limit() {
     ];
     for (i, duration) in durations.into_iter().enumerate() {
         // everything but congestion counts as good
-        let signal = if i % 2 == 0 {
+        let signal = if i.is_multiple_of(2) {
             ProbeSignal::NotCongesting
         } else {
             ProbeSignal::Inconclusive
