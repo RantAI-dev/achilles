@@ -11,11 +11,15 @@ mod import_xlsx;
 mod left_out;
 mod new_sheet;
 mod xlsx_cells;
+mod xlsx_dates;
+mod xlsx_formula;
+mod xlsx_kept;
 mod xlsx_lookups;
 mod xlsx_package;
 mod xlsx_parts;
 mod xlsx_sheet;
 mod xlsx_style;
+mod xlsx_tokens;
 mod xlsx_xml;
 
 pub use export_csv::{EXPORT_CSV, EXPORT_CSV_LIMITS, export_csv};

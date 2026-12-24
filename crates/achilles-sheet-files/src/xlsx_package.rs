@@ -4,7 +4,7 @@
 //! each checked, and what could make the importer allocate, loop or recurse without bound is taken
 //! out of them or refused.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use achilles_office::ooxml::package_read::PackageReader;
 use achilles_office::ooxml::part_name::PartName;
@@ -15,8 +15,9 @@ use quick_xml::escape::escape;
 
 use crate::left_out::LeftOut;
 use crate::new_sheet::within;
+use crate::xlsx_kept::SheetKept;
 use crate::xlsx_lookups::Lookups;
-use crate::xlsx_parts;
+use crate::xlsx_parts::{self, Name};
 use crate::xlsx_sheet::Sheets;
 use crate::xlsx_xml::bounded;
 
@@ -39,6 +40,12 @@ pub(crate) struct Prepared {
     pub(crate) date1904: bool,
     /// What the formulas may look up, and what the importer's parsing asked of it.
     pub(crate) lookups: Lookups,
+    /// What is kept of each sheet, in the order the importer has them.
+    pub(crate) kept: Vec<SheetKept>,
+    /// The bytes of the formula texts of the sheets.
+    pub(crate) formula_bytes: usize,
+    /// The defined names, each with the place of its sheet among those the importer has.
+    pub(crate) names: Vec<Name>,
 }
 
 /// The package as it came, read one part at a time.
@@ -204,17 +211,17 @@ pub(crate) fn prepare(data: &[u8], dropped: &mut LeftOut) -> Result<Prepared, Of
     };
 
     within(tabs.len(), MAX_ORDER)?;
-    // A tab the importer finds no relationship for makes it panic.
+    // The importer needs a relationship for every tab.
     let related =
         |id: &str| tabs.iter().any(|(one, _)| one == id) || passed.iter().any(|one| one == id);
-    if tabs.is_empty() || !book.tabs.keys().all(|id| related(id)) {
+    if tabs.is_empty() || !book.tabs.iter().all(|(id, _)| related(id)) {
         return Err(OfficeError::Invalid);
     }
     listed.extend(passed.iter().map(|id| {
         // A tab the importer passes over still has to be among the relationships.
         line(id, "chartsheet", "xl/chartsheets/none.xml")
     }));
-    // Two tabs on one part would have it read once for each.
+    // A part belongs to one tab.
     let mut taken = BTreeSet::new();
     if !tabs.iter().all(|(_, part)| taken.insert(part)) {
         return Err(OfficeError::Invalid);
@@ -225,10 +232,17 @@ pub(crate) fn prepare(data: &[u8], dropped: &mut LeftOut) -> Result<Prepared, Of
         tables.push(tables_of(&mut source, part, &mut book.lookups)?);
     }
     let mut sheets = Sheets::new(book.date1904, strings, book.lookups);
+    let titles: HashMap<&str, &str> = book
+        .tabs
+        .iter()
+        .map(|(id, title)| (id.as_str(), title.as_str()))
+        .collect();
+    let mut kept = HashMap::new();
     for (number, ((id, part), tables)) in (1..).zip(tabs.iter().zip(tables)) {
         let name = format!("xl/worksheets/sheet{number}.xml");
-        let title = book.tabs.get(id).map_or("", String::as_str);
-        let clean = sheets.clean(title, &source.read(part)?, dropped)?;
+        let title = titles.get(id.as_str()).copied().unwrap_or_default();
+        let (clean, of_sheet) = sheets.clean(title, &source.read(part)?, dropped)?;
+        kept.insert(id.as_str(), of_sheet);
         out.package.add(&name, &clean)?;
         listed.push(line(id, "worksheet", &name));
         count_beside(&mut source, part, dropped)?;
@@ -244,7 +258,7 @@ pub(crate) fn prepare(data: &[u8], dropped: &mut LeftOut) -> Result<Prepared, Of
         out.package.add(THEME, &theme)?;
         // An Id no tab has: the importer would take the theme in its place.
         let mut id = "theme".to_owned();
-        while book.tabs.contains_key(&id) {
+        while titles.contains_key(id.as_str()) {
             id.push('_');
         }
         listed.push(line(&id, "theme", THEME));
@@ -257,10 +271,29 @@ pub(crate) fn prepare(data: &[u8], dropped: &mut LeftOut) -> Result<Prepared, Of
     };
     out.package
         .add(STYLES, &xlsx_parts::styles(&styles, dropped)?)?;
+    // The importer has the sheets in the order of the tabs, those that are worksheets.
+    let mut places = Vec::with_capacity(book.tabs.len());
+    let mut ordered = Vec::with_capacity(kept.len());
+    for (id, _) in &book.tabs {
+        places.push(kept.remove(id.as_str()).map(|of_sheet| {
+            ordered.push(of_sheet);
+            ordered.len() - 1
+        }));
+    }
+    // The name of a chart sheet goes with it.
+    let names = book.names.into_iter().filter_map(|mut name| {
+        if let Some(tab) = name.tab {
+            name.tab = Some(places.get(tab).copied().flatten()?);
+        }
+        Some(name)
+    });
     Ok(Prepared {
         package: out.package.finish()?,
         date1904: book.date1904,
+        names: names.collect(),
         lookups: sheets.lookups,
+        formula_bytes: sheets.formula_bytes,
+        kept: ordered,
     })
 }
 
