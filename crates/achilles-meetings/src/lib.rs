@@ -68,6 +68,11 @@ pub use recordings::{
     recording_owned_keys, run_recording_hash_worker, run_recording_reconcile,
 };
 pub use recordings::{
+    CaptureEnd, CaptureGrant, ComposeFailure, ComposeGrant, ComposeResult, ConsentInterval,
+    ConsentView, ControlError, Lease, LimitKind, LogObjectMeta, Missing, RecorderControl,
+    StoredLogObject,
+};
+pub use recordings::{
     KeyMissing, LogKey, LogKeyConfigError, LogKeyring, MAX_LOG_OBJECT_BYTES,
     MAX_LOG_OBJECTS_PER_RECORDING, OpenError, SealError, open_log_object, seal_log_object,
 };

@@ -1,6 +1,7 @@
 //! Meeting recording domain types, state transitions, outbox events, and session access.
 
 mod access;
+mod control;
 mod decide;
 mod decide_rust;
 pub(crate) mod events;
@@ -19,6 +20,11 @@ mod transitions;
 mod types;
 pub(crate) mod webhook;
 
+pub use control::{
+    CaptureEnd, CaptureGrant, ComposeFailure, ComposeGrant, ComposeResult, ConsentInterval,
+    ConsentView, ControlError, Lease, LimitKind, LogObjectMeta, Missing, RecorderControl,
+    StoredLogObject,
+};
 pub use hash_worker::{
     HashOutcome, RecordingHashDeps, drain_orphan_recording_keys, hash_once,
     run_recording_hash_worker,
