@@ -10,7 +10,7 @@ import { DemoStore } from '../../../../../demo/store';
 import { createDemoFetchWithStore } from '../../../../../demo/transport';
 import { createBrowserDocDeps } from '../../../../../lib/docSync/browserDeps';
 import { createDocSessions, type DocSessions } from '../../../../../lib/docSync/sessions';
-import { mountDrive, openWorkspaceAsset, PersonaSwitcher, switchToUser } from '../../../drive/__tests__/demoDriveHarness';
+import { mountDrive, PersonaSwitcher, type PageSetters } from '../../../drive/__tests__/demoDriveHarness';
 import { SHEET_CHOICE_KEY } from '../../../docs/liveEditor';
 import { BUDGET_ID } from './sheetHarness';
 
@@ -69,9 +69,10 @@ export function server(shows = { choice: SHEET_CHOICE_KEY, assetId: BUDGET_ID })
       loadDocSessions: () => Promise.resolve(sessions),
     };
     localStorage.setItem(shows.choice, 'on');
-    const view = mountDrive(runtime, { extra: <PersonaSwitcher /> });
-    act(() => switchToUser!(userId));
-    act(() => openWorkspaceAsset!(shows.assetId));
+    const page = {} as PageSetters;
+    const view = mountDrive(runtime, { extra: <PersonaSwitcher page={page} /> });
+    act(() => page.switchToUser(userId));
+    act(() => page.openWorkspaceAsset(shows.assetId));
     return view;
   }
 }

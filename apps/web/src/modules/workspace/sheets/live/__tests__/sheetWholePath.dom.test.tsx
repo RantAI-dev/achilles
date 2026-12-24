@@ -1,7 +1,7 @@
 // The whole path on the demo door: the real sync client, the demo's document socket and its store.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { fireEvent, waitFor, within, type RenderResult } from '@testing-library/react';
-import { ALEX_ID, ELENA_ID } from '../../../drive/__tests__/demoDriveHarness';
+import { ALEX_ID, ELENA_ID, Q4_LAUNCH_PROJECT_ID, setProjectScope } from '../../../drive/__tests__/demoDriveHarness';
 import { at } from '../../screen/__tests__/support/mount';
 import { closeAll, server } from './demoDoor';
 import { cellOf, inputOf, saved, screenOf, tabNames, tabsOf } from './demoSheet';
@@ -58,5 +58,15 @@ describe('a shared sheet on the demo door', () => {
     await shows(again, 9, 1, 'Printing');
     expect(cellOf(again, 10, 1)).toBe('');
     expect(tabNames(again)[0]).toBe('Plan');
+  }, 45000);
+
+  it('opens in the tab it was asked for while another tab renders', async () => {
+    const { openTab } = server();
+    const alex = openTab(ALEX_ID);
+    await saved(alex);
+    // Not in `act`, so it is rendered while the next tab opens.
+    setProjectScope!(Q4_LAUNCH_PROJECT_ID);
+    const elena = openTab(ELENA_ID);
+    await saved(elena);
   }, 45000);
 });

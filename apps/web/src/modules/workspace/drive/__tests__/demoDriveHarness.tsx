@@ -36,7 +36,13 @@ export let addBaseRecord: ((tableId: string, title: string, department: string) 
   null;
 export let resetDemoData: (() => void) | null = null;
 
-export function PersonaSwitcher() {
+/** What one mounted page does. With two of them, the shared setters above belong to the last to render. */
+export interface PageSetters {
+  switchToUser(userId: string): void;
+  openWorkspaceAsset(assetId: string): void;
+}
+
+export function PersonaSwitcher({ page }: { page?: PageSetters }) {
   const {
     switchCurrentUser,
     navigateToEntity: navigate,
@@ -53,6 +59,7 @@ export function PersonaSwitcher() {
   setProjectScope = setActiveProjectScope;
   addBaseRecord = addRecord;
   resetDemoData = reset;
+  if (page) Object.assign(page, { switchToUser: switchCurrentUser, openWorkspaceAsset: openAsset });
   return null;
 }
 
