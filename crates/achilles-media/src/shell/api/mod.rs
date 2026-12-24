@@ -265,7 +265,7 @@ impl Shell {
     }
 
     /// The attributes of an update are added to those the person has, so it is the sum that has
-    /// to stay within the limit. The engine checks that only for what a client changes itself.
+    /// to stay within the limit.
     async fn fits_with_what_is_there(
         &self,
         request: &pb::UpdateParticipantRequest,
