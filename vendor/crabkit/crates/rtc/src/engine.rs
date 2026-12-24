@@ -330,6 +330,11 @@ impl Engine {
         }
     }
 
+    /// Whether STUN for the local `ufrag` would reach a connection of this engine.
+    pub fn knows_ufrag(&self, ufrag: &str) -> bool {
+        self.ufrag_map.contains_key(ufrag)
+    }
+
     #[inline]
     pub(crate) fn mark_dirty(&mut self, id: PcId) {
         if self.dirty_set.insert(id) {
