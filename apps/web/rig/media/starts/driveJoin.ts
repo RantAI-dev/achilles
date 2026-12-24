@@ -3,7 +3,8 @@ import { loadavg } from 'node:os';
 import { dockerFor } from '../stack/docker.ts';
 import { parseCounters } from '../stack/shape.ts';
 import type { Stack } from '../stack/stack.ts';
-import type { RigEvent, StepName } from '../types.ts';
+import type { RigEvent, StepName, ToneEvent } from '../types.ts';
+import { firstSoundAt } from './joinNumbers.ts';
 import type { Start } from './records.ts';
 import { follower, joinViewer, numberFor, SHARER, THIRD, throttledDuring, VIEWER } from './stage.ts';
 
@@ -17,13 +18,16 @@ const LAST_EVENTS_MS = 1500;
 
 /** Collects the first sound of both others and answers with the later one, once both are there. */
 function bothHeard(asked: number, heard: Map<string, number>) {
+  const tones = new Map<string, ToneEvent[]>([SHARER, THIRD].map((who) => [who, []]));
   return (events: RigEvent[]) => {
     for (const e of events) {
-      if (e.k !== 'tone' || e.viewer !== VIEWER || e.source !== 'microphone' || heard.has(e.from)) continue;
-      const at = e.symbols.findIndex((symbol, i) => symbol >= 0 && e.t + i * e.hop >= asked);
-      if (at >= 0) heard.set(e.from, e.t + at * e.hop);
+      if (e.k === 'tone' && e.viewer === VIEWER && e.source === 'microphone' && e.t >= asked) tones.get(e.from)?.push(e);
     }
-    return heard.has(SHARER) && heard.has(THIRD) ? Math.max(...heard.values()) : null;
+    for (const [who, own] of tones) {
+      const first = heard.has(who) ? null : firstSoundAt(own, asked);
+      if (first !== null) heard.set(who, first);
+    }
+    return heard.size === tones.size ? Math.max(...heard.values()) : null;
   };
 }
 

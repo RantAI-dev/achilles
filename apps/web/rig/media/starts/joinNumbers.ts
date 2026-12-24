@@ -1,17 +1,33 @@
 /** What the viewer heard and saw of the two others after one join. */
-import { melodyStartOf } from '../metrics/clock.ts';
-import { heardSpans, toneGrid } from '../metrics/melodyTrack.ts';
+import { toneGrid } from '../metrics/melodyTrack.ts';
 import { filledIn, soundGone } from '../metrics/sound.ts';
-import { personOf, picturesOf, tonesOf, type Watched } from '../metrics/watch.ts';
+import { picturesOf, tonesOf, type Watched } from '../metrics/watch.ts';
 import { numberOf } from '../signal/people.ts';
-import type { RigEvent, StatsEvent } from '../types.ts';
+import type { RigEvent, StatsEvent, ToneEvent } from '../types.ts';
 import type { Start } from './records.ts';
 import { numberFor, SHARER, THIRD, VIEWER } from './stage.ts';
 
 /** Stretches after the first sound of a sender, in ms. */
 export const WINDOWS = [[0, 5000], [5000, 10_000], [10_000, 20_000]] as const;
-/** The end of a stay is set from the first sound as it came in live, which may differ by a little. */
+/** The stay ends 20 s after the later first sound, so a window may miss its end by rounding. */
 const SLACK_MS = 500;
+/** A single hop can be taken for a tone by chance, so this many in a row make a sound. */
+const SOUND_HOPS = 3;
+
+/**
+ * When a tone was first heard after `asked`, null when none was. It need not be recognisable as the
+ * melody yet: while a new receiver stretches the sound it is heard, and counts as a gap in the melody.
+ */
+export function firstSoundAt(tones: readonly ToneEvent[], asked: number): number | null {
+  const grid = toneGrid([...tones].sort((a, b) => a.t - b.t));
+  if (!grid) return null;
+  let run = 0;
+  for (let i = Math.max(0, Math.ceil((asked - grid.base) / grid.hop)); i < grid.symbols.length; i++) {
+    run = grid.symbols[i]! >= 0 ? run + 1 : 0;
+    if (run === SOUND_HOPS) return grid.base + (i + 1 - SOUND_HOPS) * grid.hop;
+  }
+  return null;
+}
 
 export interface HeardWindow {
   /** Share of filled-in sound, null when the browser or the stay gave no value. */
@@ -21,7 +37,7 @@ export interface HeardWindow {
 
 export interface Heard {
   from: string;
-  /** From the command to the first sound that is the sender's melody, null when none came. */
+  /** From the command to the first tone on the sender's track, null when none came. */
   soundMs: number | null;
   pictureMs: number | null;
   windows: HeardWindow[];
@@ -46,21 +62,19 @@ function heardOf(events: readonly RigEvent[], from: string, { asked, end }: Star
     concealedSamples: 0, silentConcealedSamples: 0, totalSamplesReceived: 0,
   };
   const own = [zero, ...events];
-  const person = personOf(own, sound);
-  const grid = toneGrid(tonesOf(own, sound));
-  const first = person === undefined || !grid ? undefined : heardSpans(grid, person, melodyStartOf(own))[0];
+  const first = firstSoundAt(tonesOf(own, sound), asked);
   const picture = picturesOf(own, { viewer: VIEWER, from, source: 'camera' }).find(
     ({ saw }) => saw === numberOf(numberFor(from), 'camera'),
   );
   const windows = WINDOWS.map(([a, b]) => {
-    if (!first || first.from + b > end + SLACK_MS) return { filledPercent: null, longestGapMs: null };
-    const step = { step: 'clean', start: first.from + a, end: first.from + b } as const;
+    if (first === null || first + b > end + SLACK_MS) return { filledPercent: null, longestGapMs: null };
+    const step = { step: 'clean', start: first + a, end: first + b } as const;
     return {
       filledPercent: filledIn(own, sound, step).percent,
       longestGapMs: soundGone(own, sound, step)?.longestGapMs ?? null,
     };
   });
-  return { from, soundMs: first ? first.from - asked : null, pictureMs: picture ? picture.t - asked : null, windows };
+  return { from, soundMs: first === null ? null : first - asked, pictureMs: picture ? picture.t - asked : null, windows };
 }
 
 export function joinNumbers(all: readonly RigEvent[], start: Start): JoinNumbers {
