@@ -45,14 +45,28 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
   const container = usePortalContainer();
   const stayRef = useRef<HTMLButtonElement | null>(null);
   const leaveRef = useRef<HTMLButtonElement | null>(null);
-  const isOnLeave = useRef(false);
+  const focused = useRef<'leave' | 'stay' | null>(null);
+  const cameFrom = useRef<Element | null>(null);
   const [pending, setPending] = useState(false);
   const open = prompt !== null;
 
-  // The two forms of the notice are two dialogs: the next one starts where the focus was in the one before.
   useLayoutEffect(() => {
-    if (open) isOnLeave.current = false;
+    if (open) focused.current = null;
   }, [open]);
+
+  // The two forms of the notice are two dialogs: the next one starts where the focus was in the one before.
+  const startFocus = () => {
+    const { activeElement, body } = document;
+    const button = focused.current === 'leave' ? leaveRef.current : stayRef.current;
+    if (!leftOut) {
+      cameFrom.current = focused.current || activeElement === body ? null : activeElement;
+      return button;
+    }
+    // Base UI has given the focus back by now, if the element that had it can still take it.
+    if (focused.current && activeElement !== cameFrom.current) return button;
+    focused.current = null;
+    return false;
+  };
 
   const run = async (action: () => Promise<void> | void) => {
     if (pending || busy) return;
@@ -82,9 +96,9 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
         >
           <BaseDialog.Popup
             role="alertdialog"
-            initialFocus={leftOut ? false : () => (isOnLeave.current ? leaveRef.current : stayRef.current)}
-            onFocus={(event) => { isOnLeave.current = Boolean(leaveRef.current?.contains(event.target)); }}
-            onBlur={() => { isOnLeave.current = false; }}
+            initialFocus={startFocus}
+            onFocus={(event) => { focused.current = leaveRef.current?.contains(event.target) ? 'leave' : 'stay'; }}
+            onBlur={() => { focused.current = null; }}
             className={cn(
               'pointer-events-auto relative w-full max-w-md rounded-lg border border-border bg-popover text-popover-foreground shadow-lg outline-none',
               leftOut && 'flex max-h-[calc(100dvh-14rem)] flex-col'
