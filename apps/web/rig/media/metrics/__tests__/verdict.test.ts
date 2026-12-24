@@ -35,6 +35,30 @@ describe('verdict', () => {
     expect(loss(pairs(0, 1001, 500, -300, 9000)).outcome).toBe('can-not-tell');
   });
 
+  test('asks for four of five also when there are more than five pairs', () => {
+    expect(loss(pairs(0, 0, 0, 0, 0, 9000)).outcome).toBe('not-worse');
+    expect(loss(pairs(0, 0, 0, 0, 9000, 9000)).outcome).toBe('can-not-tell');
+    expect(loss(pairs(0, 0, 0, 0, 0, 0, 0, 0, 9000, 9000)).outcome).toBe('not-worse');
+    expect(loss(pairs(0, 0, 0, 0, 0, 0, 0, 9000, 9000, 9000)).outcome).toBe('can-not-tell');
+  });
+
+  test('is never not worse with a value that is no number', () => {
+    const inside = { reference: 1000, candidate: 1000 };
+    for (const bad of [{ reference: 1000, candidate: Number.NaN }, { reference: Number.NaN, candidate: 1000 }]) {
+      const some = loss([inside, inside, bad, inside, inside, inside]);
+      expect([some.outcome, some.median, some.differences]).toEqual(['can-not-tell', 0, [0, 0, 0, 0, 0]]);
+      expect(loss(Array<Pair>(5).fill(bad))).toEqual({ outcome: 'can-not-tell', limit: 1000, differences: [], median: null, noise: 200 });
+    }
+    // Five pairs that are far off stay worse, but not against a noise that is not known.
+    expect(loss([...pairs(5000, 5000, 5000, 5000, 5000), { reference: 1000, candidate: Number.NaN }]).outcome).toBe('worse');
+    const unknown = loss(pairs(5000, 5000, 5000, 5000, 5000), pairs(100, Number.NaN));
+    expect([unknown.outcome, unknown.noise]).toEqual(['can-not-tell', null]);
+  });
+
+  test('says nothing without pairs', () => {
+    expect(loss([], [])).toEqual({ outcome: 'can-not-tell', limit: 1000, differences: [], median: null, noise: null });
+  });
+
   test('is worse with the median outside the limit and above the noise', () => {
     const bad = pairs(1500, 1600, 1700, 0, 0);
     expect(loss(bad).outcome).toBe('worse');

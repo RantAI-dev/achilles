@@ -70,6 +70,17 @@ describe('pictures', () => {
     });
   });
 
+  test('takes 2 s at the top height that end with the window', () => {
+    const clean = step(1000, 11_000);
+    const back = (from: number, to: number) =>
+      backToTop([...pictures(1000, from, 80, { height: 180 }), ...pictures(from, to)], video, clean, 360);
+    // The last picture is 1950 ms after the first, and the next one would be outside.
+    expect(back(9000, 11_000)).toEqual({ ms: 8000, never: false });
+    expect(back(9050, 11_000)).toEqual({ ms: 10_000, never: true });
+    // Nothing new for longer than a freeze before the end: nobody knows whether it stayed.
+    expect(back(9000, 10_500)).toEqual({ ms: 10_000, never: true });
+  });
+
   test('times the first new picture after a cut, not an old one shown again', () => {
     const events = [picture(0, -80), picture(2100, -80), picture(2700, 2600)];
     expect(backToPicture(events, video, step(2000, 5000))).toEqual({ ms: 700, never: false });
