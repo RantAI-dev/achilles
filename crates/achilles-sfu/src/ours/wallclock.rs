@@ -27,6 +27,12 @@
 //!   base to turn [`MonoNanos`] into the time type of the transport.
 //! - Map a packet of a resend stream back to its source stream before the call, and do not feed
 //!   the reports of resend streams.
+//! - A report that arrives while the RTP clock of its stream stands still is dropped by the next
+//!   packet. The stream stays on arrival time until the report after that.
+//! - When the publisher's clock moves by less than 1 s forward or 5 s back, that is not seen as a
+//!   step: its streams disagree by that amount until each of them has sent a report, and then
+//!   agree again. After a move back all results lag by that amount, and the lag shrinks by at most
+//!   10 ms every 10 s.
 
 use std::collections::BTreeMap;
 
@@ -43,11 +49,14 @@ const MAX_RAISE: i64 = 10_000_000;
 const MAX_STALL: i64 = SECOND;
 /// A packet this much earlier than its capture moment has a wrong report, not a fast path.
 const MIN_MARGIN: i64 = -SECOND;
+/// A packet this much later has a report too old to count ticks from, or a wrong one.
+const MAX_MARGIN: i64 = 10 * SECOND;
 /// A report may lie this far below the offset. Less than above: delay only raises a sample.
 const MAX_SAMPLE_BELOW: i64 = SECOND;
 const MAX_SAMPLE_ABOVE: i64 = 5 * SECOND;
-/// Two refused samples this close together are a step of the publisher's clock.
-const SAME_STEP: u64 = 100_000_000;
+/// Three refused samples within this are a step of the publisher's clock. Streams differ in delay,
+/// so they need not agree better.
+const STEP_SPREAD: i64 = SECOND;
 
 /// What was refused or given up.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -60,7 +69,9 @@ pub struct Counters {
     /// The report placed a capture moment over 1 s after the arrival of its packet, or at a time
     /// that does not fit the clock.
     pub anchors_dropped_by_margin: u64,
-    /// Two reports agreed that the publisher's clock has stepped.
+    /// The packet arrived over 10 s after its capture moment as the report places it.
+    pub anchors_dropped_by_age: u64,
+    /// Three reports in a row agreed that the publisher's clock has stepped.
     pub offset_steps: u64,
     pub packets_of_unknown_ssrc: u64,
 }
@@ -135,7 +146,7 @@ pub struct WallclockState {
     pub offset: Option<i64>,
     pub streams: BTreeMap<u32, StreamState>,
     pub window: Option<Window>,
-    pub refused_sample: Option<i64>,
+    pub refused_samples: Vec<i64>,
     pub counters: Counters,
 }
 
@@ -146,8 +157,8 @@ pub struct PublisherWallclock {
     offset: Option<i64>,
     streams: BTreeMap<u32, StreamState>,
     window: Option<Window>,
-    /// `at - ntp` of a refused report, until the next report confirms or clears it.
-    refused_sample: Option<i64>,
+    /// `at - ntp` of the newest reports refused since the last accepted one.
+    refused_samples: Vec<i64>,
     counters: Counters,
 }
 
@@ -190,7 +201,6 @@ impl PublisherWallclock {
         let Some(stream) = self.streams.get_mut(&ssrc) else {
             return false;
         };
-        let refused_sample = self.refused_sample.take();
         if report.ntp_timestamp == 0 {
             return false;
         }
@@ -203,24 +213,28 @@ impl PublisherWallclock {
         };
 
         let Some(offset) = self.offset else {
-            let early = stream
-                .last
-                .and_then(|last| margin(anchor, stream.clock_rate, sample, last.rtp, last.arrival))
-                .map_or(0, |margin| margin.min(0));
+            let early = match stream.last {
+                Some(last) => {
+                    match margin(anchor, stream.clock_rate, sample, last.rtp, last.arrival) {
+                        Some(margin) if margin >= MIN_MARGIN => margin.min(0),
+                        _ => return false,
+                    }
+                }
+                None => 0,
+            };
             self.offset = Some(sample.saturating_add(early));
             stream.set_anchor(anchor);
             return true;
         };
 
-        if refused_sample.is_some_and(|refused| sample.abs_diff(refused) <= SAME_STEP) {
-            self.step_to(sample);
-        } else {
-            let above = sample.saturating_sub(offset);
-            if !(-MAX_SAMPLE_BELOW..=MAX_SAMPLE_ABOVE).contains(&above) {
-                self.refused_sample = Some(sample);
-                return false;
-            }
+        let above = sample.saturating_sub(offset);
+        if (-MAX_SAMPLE_BELOW..=MAX_SAMPLE_ABOVE).contains(&above) {
+            self.refused_samples.clear();
             self.offset = Some(offset.min(sample));
+        } else if let Some(stepped) = self.step_with(sample) {
+            self.step_to(stepped);
+        } else {
+            return false;
         }
         if let Some(stream) = self.streams.get_mut(&ssrc) {
             stream.set_anchor(anchor);
@@ -228,10 +242,27 @@ impl PublisherWallclock {
         true
     }
 
+    /// The offset after a step, when `sample` is the third refused one in a row that says so. The
+    /// smallest had the shortest way.
+    fn step_with(&mut self, sample: i64) -> Option<i64> {
+        self.refused_samples.push(sample);
+        if self.refused_samples.len() < 3 {
+            return None;
+        }
+        let smallest = self.refused_samples.iter().copied().min()?;
+        let largest = self.refused_samples.iter().copied().max()?;
+        if largest.saturating_sub(smallest) <= STEP_SPREAD {
+            return Some(smallest);
+        }
+        self.refused_samples.remove(0);
+        None
+    }
+
     /// The publisher's clock has stepped, so no report from before places a packet any more.
     fn step_to(&mut self, offset: i64) {
         self.offset = Some(offset);
         self.window = None;
+        self.refused_samples.clear();
         for stream in self.streams.values_mut() {
             stream.drop_anchor();
             if let Some(last) = &mut stream.last {
@@ -260,13 +291,22 @@ impl PublisherWallclock {
         let mut result = arrival;
         if let Some((anchor, offset)) = stream.anchor.zip(self.offset) {
             match margin(anchor, stream.clock_rate, offset, rtp, arrival) {
-                Some(margin) if margin >= MIN_MARGIN => {
-                    let (offset, margin) = follow(&mut self.window, offset, margin, arrival);
-                    self.offset = Some(offset);
-                    result = arrival.saturating_sub(margin);
+                Some(margin) if (MIN_MARGIN..=MAX_MARGIN).contains(&margin) => {
                     if in_order {
+                        let (offset, margin) = follow(&mut self.window, offset, margin, arrival);
+                        self.offset = Some(offset);
+                        result = arrival.saturating_sub(margin);
                         result = stream.apply_floor(result).min(arrival);
+                    } else {
+                        self.offset = Some(offset.saturating_add(margin.min(0)));
+                        result = arrival.saturating_sub(margin.max(0));
                     }
+                }
+                // One late packet says nothing about the report of its stream.
+                _ if !in_order => {}
+                Some(margin) if margin > MAX_MARGIN => {
+                    stream.drop_anchor();
+                    count(&mut self.counters.anchors_dropped_by_age);
                 }
                 _ => {
                     stream.drop_anchor();
@@ -297,7 +337,7 @@ impl PublisherWallclock {
             offset: self.offset,
             streams: self.streams.clone(),
             window: self.window,
-            refused_sample: self.refused_sample,
+            refused_samples: self.refused_samples.clone(),
             counters: self.counters,
         }
     }
