@@ -11,7 +11,7 @@ const realCreateElement = document.createElement.bind(document);
 const savedBlobs: Blob[] = [];
 const clicks: { href: string; download: string }[] = [];
 /** Where each click sends the browser: '' is the page itself. */
-const targets: { target: string; rel: string }[] = [];
+const targets: { target: string; rel: string; referrer: string }[] = [];
 
 function stubDom(): void {
   savedBlobs.length = 0;
@@ -28,7 +28,7 @@ function stubDom(): void {
       const anchor = el as HTMLAnchorElement;
       anchor.click = () => {
         clicks.push({ href: anchor.href, download: anchor.download });
-        targets.push({ target: anchor.target, rel: anchor.rel });
+        targets.push({ target: anchor.target, rel: anchor.rel, referrer: anchor.referrerPolicy });
       };
     }
     return el;
@@ -72,7 +72,7 @@ describe('a link to a store on another origin', () => {
     stubDom();
     await triggerFileDownload(bytesFetch, 'https://store.test/meeting.mp4', 'meeting.mp4');
     expect(clicks).toEqual([{ href: 'https://store.test/meeting.mp4', download: 'meeting.mp4' }]);
-    expect(targets).toEqual([{ target: '_blank', rel: 'noopener noreferrer' }]);
+    expect(targets).toEqual([{ target: '_blank', rel: 'noopener noreferrer', referrer: '' }]);
   });
 
   it('goes into a hidden frame once the press is too old for a new tab', async () => {
@@ -84,9 +84,10 @@ describe('a link to a store on another origin', () => {
     expect(frames).toHaveLength(1);
     expect(frames[0].hidden).toBe(true);
     expect(frames[0].getAttribute('sandbox')).toBe('allow-downloads');
+    expect(frames[0].getAttribute('allow')).toBe("autoplay 'none'");
     expect(targets).toEqual([
-      { target: frames[0].name, rel: '' },
-      { target: frames[0].name, rel: '' },
+      { target: frames[0].name, rel: '', referrer: 'no-referrer' },
+      { target: frames[0].name, rel: '', referrer: 'no-referrer' },
     ]);
   });
 });
