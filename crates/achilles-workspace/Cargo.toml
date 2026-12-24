@@ -106,6 +106,12 @@ name = "purge_compaction_race_pg"
 path = "tests/purge_compaction_race_pg.rs"
 required-features = ["pg-tests"]
 
+# The lock order of a permanent purge against blob reclaims and version writes.
+[[test]]
+name = "purge_lock_order_pg"
+path = "tests/purge_lock_order_pg.rs"
+required-features = ["pg-tests"]
+
 # The Trash flags an asset view offers a Space editor and manager, against the
 # restore and delete-forever calls those people actually make.
 [[test]]
