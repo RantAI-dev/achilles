@@ -230,6 +230,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-media-token"
+version = "0.1.0"
+dependencies = [
+ "base64ct",
+ "hmac",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror",
+]
+
+[[package]]
 name = "achilles-meetings"
 version = "0.1.0"
 dependencies = [
