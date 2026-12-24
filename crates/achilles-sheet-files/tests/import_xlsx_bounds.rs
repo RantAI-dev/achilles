@@ -91,7 +91,7 @@ fn formulas_of_a_sheet_with_a_bang_in_its_name_keep_their_values() {
     assert!(is_formula(&out, "Other", "A1"));
 }
 
-/// The importer would panic on it: the file is refused before the importer sees it.
+/// The file is refused before the importer sees it.
 #[test]
 fn a_tab_that_leads_nowhere_is_refused() {
     static PANICKED: AtomicBool = AtomicBool::new(false);
