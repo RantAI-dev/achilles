@@ -1,0 +1,84 @@
+/** The verdict and the text of a scan. */
+import type { Findings, Hit, ObjectResult } from './findings';
+import type { Range } from './inputs';
+
+export type Verdict = 'CLEAN' | 'FOUND' | 'NOT PROVEN';
+
+export interface Outcome {
+  verdict: Verdict;
+  /** 0, 1 or 2 for the three verdicts; with expected ranges, 0 only when both marks fill them. */
+  exit: 0 | 1 | 2;
+  report: string;
+}
+
+const WINDOW_S = 5;
+const LISTED = 40;
+
+/** Stretches longer than 5 s of the range without the mark, and the whole range when it has none. */
+export function gaps(range: Range, hits: Hit[], what: 'magenta' | 'tone'): [number, number][] {
+  const window = range.clock === 'log' ? WINDOW_S * 1_000_000 : WINDOW_S;
+  const times = hits
+    .filter((h) => h.what === what)
+    .map((h) => (range.clock === 'log' ? h.us : h.second))
+    .filter((t): t is number => t !== null && t >= range.from && t <= range.to)
+    .sort((a, b) => a - b);
+  if (times.length === 0) return [[range.from, range.to]];
+  const edges = [range.from, ...times, range.to];
+  return edges.slice(1).flatMap((t, i): [number, number][] => (t - edges[i]! > window ? [[edges[i]!, t]] : []));
+}
+
+const clock = (t: number, range: Range): string => (range.clock === 'log' ? new Date(t / 1000).toISOString() : `${t.toFixed(2)} s`);
+
+function when(hit: Hit): string {
+  if (hit.us !== null) return ` at ${new Date(hit.us / 1000).toISOString()}`;
+  return hit.second !== null ? ` at ${hit.second.toFixed(2)} s` : '';
+}
+
+const line = (o: ObjectResult): string =>
+  `${o.name}  ${o.size} B  ${o.kind}${o.row ? `, ${o.row}` : ''}  checked: ${o.checked.join(', ') || 'nothing'}`;
+
+export function judge(findings: Findings, expect: Range[]): Outcome {
+  const { objects, hits, problems, excused } = findings;
+  const out: string[] = objects.map(line);
+  const pictures = objects.reduce((sum, o) => sum + o.pictures, 0);
+  const sounds = objects.reduce((sum, o) => sum + o.sounds, 0);
+  const without = objects.filter((o) => o.row === 'no row').length;
+  out.push('', `${objects.length} objects (${without} without a row), ${pictures} pictures and ${sounds} sound packets or streams decoded`);
+  if (objects.some((o) => o.row === 'rows not given')) out.push('no rows given: rules 1 and 15 not checked');
+
+  const all = [...problems];
+  if (objects.length === 0) all.push({ object: '-', why: 'nothing was scanned' });
+  else if (pictures + sounds === 0) all.push({ object: '-', why: 'no picture and no sound was decoded' });
+
+  if (hits.length > 0) out.push('', `${hits.length} hits:`);
+  for (const what of ['magenta', 'tone', 'text', 'time'] as const) {
+    const of = hits.filter((h) => h.what === what);
+    for (const h of of.slice(0, LISTED)) out.push(`  ${what}  ${h.object}  ${h.detail}${when(h)}`);
+    if (of.length > LISTED) out.push(`  ${what}  and ${of.length - LISTED} more`);
+  }
+  if (excused.size > 0) {
+    out.push('', 'frames after a marked loss that did not decode:');
+    for (const [object, count] of excused) out.push(`  ${object}  ${count}`);
+  }
+  if (all.length > 0) out.push('', `${all.length} problems:`, ...all.slice(0, 200).map((p) => `  ${p.object}  ${p.why}`));
+
+  const done = (verdict: Verdict, exit: Outcome['exit']): Outcome => ({ verdict, exit, report: `${[...out, '', verdict].join('\n')}\n` });
+  if (expect.length === 0) {
+    if (hits.length > 0) return done('FOUND', 1);
+    return all.length > 0 ? done('NOT PROVEN', 2) : done('CLEAN', 0);
+  }
+
+  // A run that has to find the marks: nothing found is the failure, and part of them proves nothing.
+  if (hits.length === 0 && all.length === 0) return done('CLEAN', 1);
+  let filled = true;
+  for (const range of expect) {
+    for (const what of ['magenta', 'tone'] as const) {
+      const missing = gaps(range, hits, what);
+      if (missing.length === 0) out.push('', `${what}: in every ${WINDOW_S} s of ${range.text}`);
+      for (const [from, to] of missing) out.push('', `${what}: missing from ${clock(from, range)} to ${clock(to, range)}`);
+      filled &&= missing.length === 0;
+    }
+  }
+  const sound = filled && all.length === 0 && !hits.some((h) => h.what === 'time');
+  return sound ? done('FOUND', 0) : done('NOT PROVEN', 2);
+}
