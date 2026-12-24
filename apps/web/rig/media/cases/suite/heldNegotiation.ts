@@ -1,8 +1,8 @@
 import { eachOther, expected, NUMBERS, type Expected } from '../cast.ts';
 import { arrives, report } from '../checks.ts';
 import { goesOn } from '../goesOn.ts';
-import { offeredTracks } from '../signals.ts';
-import { NotTested, type Case, type Seen, type Stage } from '../types.ts';
+import { aroundAnswer } from '../signals.ts';
+import { NotTested, type Case, type Look, type Stage } from '../types.ts';
 
 /** Much longer than the gap a busy machine makes, and shorter than a client waits before it gives up. */
 const HELD_MS = 5000;
@@ -10,6 +10,7 @@ const OFFER = 'ana begins to send her camera and her offer waits, and cleo begin
 const GO_ON = 'the others see and hear each other all the time';
 const NEXT = 'the next negotiation of ana works';
 const ARRIVE_MS = 5000;
+const ANSWER_MS = 2000;
 const OTHERS = ['ben', 'cleo'] as const;
 
 const ALL = eachOther(['ana', ...OTHERS]);
@@ -34,7 +35,23 @@ async function whileOfferWaits(stage: Stage) {
   await held;
 }
 
-const newest = ({ events }: Pick<Seen, 'events'>) => offeredTracks(events, 'dan').at(-1);
+/** The server may replace an offer that has no answer yet. Then the last one is answered at once, and nothing was held. */
+async function heldAnswerGoes({ wired, waitFor }: Stage) {
+  await wired.answers('dan', true);
+  let offers = 0;
+  await waitFor(ANSWER_MS, ({ events }) => {
+    const { before, answered } = aroundAnswer(events, 'dan');
+    offers = before.length;
+    return answered !== undefined;
+  });
+  if (offers > 1) throw new NotTested('the server made dan another offer while his answer was held');
+}
+
+const answersTheOpenOne: Look = ({ events }) => {
+  const { before, answered } = aroundAnswer(events, 'dan');
+  const open = before.at(-1)?.id;
+  return answered !== undefined && answered === open ? [] : [`he answered ${answered ?? 'none'}, and ${open ?? 'none'} was open`];
+};
 
 export const heldNegotiation: Case = {
   name: 'held-negotiation',
@@ -74,7 +91,7 @@ export const heldNegotiation: Case = {
 
     // Only on the older address the server makes offers. The answers have no media behind them.
     await step('dan joins without a browser and does not answer the server', () => wired.join('dan', { address: 'older', holdsAnswers: true }).then(() => {}));
-    await until('the server made him an offer', 'dan', 2000, (seen) => (newest(seen) ? [] : ['it made none']));
+    await until('the server made him an offer', 'dan', 2000, ({ events }) => (aroundAnswer(events, 'dan').before.length > 0 ? [] : ['it made none']));
     let track = '';
     const again = async () => {
       await tell('ana', 'unpublish', { source: 'microphone' });
@@ -82,9 +99,10 @@ export const heldNegotiation: Case = {
       // A server need not give him new tracks by itself, because he has no media.
       await wired.subscribe('dan', [track]);
     };
-    const offersIt = (seen: Seen) => {
-      const offer = newest(seen);
-      return offer?.tracks.includes(track) ? [] : [`the last offer to dan has ${offer?.tracks.join(', ') || 'no track'}, and not ${track}`];
+    /** Only an offer that comes after his answer shows that the server took it. */
+    const offersIt: Look = ({ events }) => {
+      const offer = aroundAnswer(events, 'dan').after.at(-1);
+      return offer?.tracks.includes(track) ? [] : [`the last offer since dan answered has ${offer?.tracks.join(', ') || 'no track'}, and not ${track}`];
     };
     await step('ana sends her microphone anew, and dan still does not answer', async () => {
       await again();
@@ -92,7 +110,8 @@ export const heldNegotiation: Case = {
     });
     await stays(GO_ON, 'ben', 1000, goesOn(ALL.filter((each) => each.from !== 'ana' || each.source !== 'microphone')));
     await until('the others hear ana', 'ben', ARRIVE_MS, arrives(from(['microphone'])));
-    await step('dan answers', () => wired.answers('dan', true).then(() => {}));
+    await step('dan answers', () => heldAnswerGoes(stage));
+    await until('his answer is for the offer that was open', 'dan', ANSWER_MS, answersTheOpenOne);
     await until('the server offers him the microphone of ana', 'dan', 2000, offersIt);
     await step('ana sends her microphone anew once more', again);
     await until('the next negotiation of dan works', 'dan', 2000, offersIt);

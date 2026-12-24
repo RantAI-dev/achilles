@@ -46,6 +46,23 @@ describe('join-answer', () => {
   });
 });
 
+describe('held-negotiation', () => {
+  test('says nothing about a server that did not wait for the answer', async () => {
+    expect(await failed(heldNegotiation, { offersAgain: true })).toEqual(['not-tested', 'the server made dan another offer while his answer was held', undefined]);
+  });
+
+  test('finds a server that takes no late answer', async () => {
+    const [result, check, came] = await failed(heldNegotiation, { ignoresAnswers: true });
+    expect([result, check]).toEqual(['fail', 'the server offers him the microphone of ana']);
+    expect(came!).toContain('has no track');
+  });
+
+  test('finds an answer that belongs to no open offer', async () => {
+    const wrong = change((e) => e.name === 'signal.answered', ({ id }) => ({ id: id + 1 }));
+    expect((await failed(heldNegotiation, wrong)).slice(0, 2)).toEqual(['fail', 'his answer is for the offer that was open']);
+  });
+});
+
 describe('token-refused', () => {
   test('finds one door that opens', async () => {
     for (const address of ['ours', 'older']) {

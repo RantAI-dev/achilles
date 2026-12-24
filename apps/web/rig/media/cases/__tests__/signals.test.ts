@@ -3,7 +3,7 @@ import { symbolAt } from '../../signal/melody.ts';
 import type { RigEvent } from '../../types.ts';
 import { expected } from '../cast.ts';
 import { goesOn } from '../goesOn.ts';
-import { newsOf, offeredTracks, reachable, sentAway, unreadable } from '../signals.ts';
+import { aroundAnswer, newsOf, reachable, sentAway, unreadable } from '../signals.ts';
 import type { Seen } from '../types.ts';
 import { picture, state } from './made.ts';
 
@@ -53,9 +53,13 @@ test('a candidate that is none is named, and stops nobody who looks for others',
   expect(unreadable([good, trickle('{"candidate":""}')])).toEqual([]);
 });
 
-test('an offer is told with its number and its tracks', () => {
-  const offer = (id: number, midToTrackId?: object) => state(1, 'dan', 'signal.offer', { id, midToTrackId });
-  expect(offeredTracks([offer(2), offer(3, { 1: 'TR_a' })], 'dan')).toEqual([{ id: 2, tracks: [] }, { id: 3, tracks: ['TR_a'] }]);
+test('an offer is before or after the first answer by its place, also in the same moment', () => {
+  const offer = (id: number, midToTrackId?: object, who = 'dan') => state(1, who, 'signal.offer', { id, midToTrackId });
+  const answered = (id: number) => state(1, 'dan', 'signal.answered', { id });
+  const two = { id: 2, tracks: [] };
+  expect(aroundAnswer([offer(2), offer(9, {}, 'eli')], 'dan')).toEqual({ before: [two], after: [] });
+  expect(aroundAnswer([offer(2), answered(2), offer(3, { 1: 'TR_a' }), answered(3), offer(4)], 'dan'))
+    .toEqual({ before: [two], answered: 2, after: [{ id: 3, tracks: ['TR_a'] }, { id: 4, tracks: [] }] });
 });
 
 describe('a track goes on', () => {
