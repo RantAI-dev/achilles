@@ -9,6 +9,7 @@ import {
   bindConsentedRecordingToRun,
   bindLivekitConsentIfReady,
   createLivekitRunTracker,
+  getRoomRecording,
   isUnconsentedRecording,
   type LivekitConsentToken,
   type LivekitRunTracker,
@@ -234,10 +235,9 @@ export function evaluateConnectedRecording(params: {
   tracker: LivekitRunTracker;
   openPrompt: RecordingConsentPrompt | null;
   detailFetched?: { atMs?: number | null; seq?: number | null } | null;
-  livekitRose?: { atMs?: number | null; seq?: number | null } | null;
 }): { nextLivekitToken: LivekitConsentToken | null; nextPrompt: RecordingConsentPrompt | null } {
-  const { meeting, epoch, livekitRecording, livekitToken, tracker, openPrompt, detailFetched, livekitRose } = params;
-  const effective = getEffectiveActiveRecording(meeting, epoch, livekitRecording, null, detailFetched, livekitRose);
+  const { meeting, epoch, livekitRecording, livekitToken, tracker, openPrompt, detailFetched } = params;
+  const effective = getRoomRecording(meeting, epoch, livekitRecording, detailFetched, tracker);
   const nextLivekitToken = bindLivekitConsentIfReady({ effective, livekitToken, meetingId: meeting.id, epoch, livekitRecording, tracker });
 
   // A live_start prompt asks about one recording. Once the server reports that recording ended, the prompt closes

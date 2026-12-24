@@ -22,36 +22,55 @@ export interface LivekitRunTracker {
   runId: number;
   prevRecording: boolean;
   prevReconnectEpoch: number;
+  prevReconnecting: boolean;
   boundByRun: Map<number, string>;
-  // Stamp of the LiveKit rise (isRecording false to true) that started the current run.
+  // Stamp of the LiveKit rise (isRecording false to true) or of the last cut in the connection, whichever is later.
+  // Only a server answer newer than it can say that nothing is being recorded.
   roseSeq: number | null;
   roseAtMs: number | null;
 }
 
 export function createLivekitRunTracker(): LivekitRunTracker {
-  return { runId: 0, prevRecording: false, prevReconnectEpoch: 0, boundByRun: new Map(), roseSeq: null, roseAtMs: null };
+  return { runId: 0, prevRecording: false, prevReconnectEpoch: 0, prevReconnecting: false, boundByRun: new Map(), roseSeq: null, roseAtMs: null };
 }
 
 export function advanceLivekitRun(
   tracker: LivekitRunTracker,
-  snapshot: Pick<MediaSessionSnapshot, 'isRecording' | 'reconnectEpoch'>
+  snapshot: Pick<MediaSessionSnapshot, 'isRecording' | 'reconnectEpoch'> & Partial<Pick<MediaSessionSnapshot, 'connection'>>
 ): number {
   const isRec = Boolean(snapshot.isRecording);
   const recEpoch = snapshot.reconnectEpoch ?? 0;
   const reconnectBumped = recEpoch > tracker.prevReconnectEpoch;
   if (isRec && (!tracker.prevRecording || reconnectBumped)) tracker.runId += 1;
+  // The media session asks about publishing again before it reports the reconnect, and what the server said
+  // before the cut proves nothing about a recording that started during it.
+  const reconnecting = snapshot.connection === 'reconnecting';
+  const cut = reconnecting && !tracker.prevReconnecting;
+  tracker.prevReconnecting = reconnecting;
   // The rise is stamped on the shared clock, so a server terminal state received after it can end the run.
   // A fall clears the stamp: with LiveKit not recording there is no current rise to compare against.
   if (!isRec) {
     tracker.roseAtMs = null;
     tracker.roseSeq = null;
-  } else if (!tracker.prevRecording) {
+  } else if (!tracker.prevRecording || cut) {
     tracker.roseAtMs = Date.now();
     tracker.roseSeq = nextRecordingClockSeq();
   }
   tracker.prevRecording = isRec;
   tracker.prevReconnectEpoch = recEpoch;
   return tracker.runId;
+}
+
+/** What is being recorded, asked the same way by the page's notice and by the check before a track is published. */
+export function getRoomRecording(
+  meeting: WithActiveRecording<{ id: string; kind?: string; updatedAt?: string }> | null | undefined,
+  epoch: number,
+  roomIsRecording: boolean,
+  detailFetched: { atMs?: number | null; seq?: number | null } | null | undefined,
+  tracker: LivekitRunTracker | undefined
+): EffectiveActiveRecording {
+  const rose = tracker ? { atMs: tracker.roseAtMs, seq: tracker.roseSeq } : null;
+  return getEffectiveActiveRecording(meeting, epoch, roomIsRecording, null, detailFetched, rose);
 }
 
 export function bindConsentedRecordingToRun(
@@ -134,7 +153,7 @@ export function isRoomRecordingConsented(params: {
   const { meeting, meetingId, epoch, roomIsRecording, detailFetched, livekitToken, tracker } = params;
   if (meeting?.kind === 'call') return true;
   if (isHostRecordingStartPending(meetingId)) return true;
-  const effective = getEffectiveActiveRecording(meeting, epoch, Boolean(roomIsRecording), null, detailFetched);
+  const effective = getRoomRecording(meeting, epoch, Boolean(roomIsRecording), detailFetched, tracker);
   if (!effective.isActive) return true;
   if (effective.recordingId) return hasRecordingConsent(effective.recordingId);
   const runId = tracker?.runId ?? 0;
