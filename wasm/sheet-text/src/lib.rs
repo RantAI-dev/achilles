@@ -1,5 +1,6 @@
 //! The text of formulas for the web: the stored form, the A1 form, and a typed formula that
-//! follows its cells. No engine is linked. An error crosses as a fixed code and nothing else.
+//! follows its cells; and which cells pass the condition of a filter. No engine is linked. An error
+//! crosses as a fixed code and nothing else.
 
 use std::collections::BTreeMap;
 
@@ -10,6 +11,8 @@ use achilles_sheet_input::{Book, Sheet};
 use serde::Deserialize;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
+
+mod filter;
 
 const INVALID: &str = "invalid_request";
 
@@ -92,6 +95,13 @@ impl SheetTexts {
     #[must_use]
     pub fn to_a1(&self, stored: &str, sheet: &str) -> String {
         to_a1(stored, &self.0.resolver(), index(&self.0, sheet))
+    }
+
+    /// `1` or `0` for each of `cells`, `[text, number | null][]`: whether it passes the
+    /// `FilterCondition`.
+    #[wasm_bindgen(js_name = filterCells)]
+    pub fn filter_cells(&self, condition: &str, cells: &str) -> Result<String, JsError> {
+        filter::passing(condition, cells).ok_or_else(|| JsError::new(INVALID))
     }
 
     /// `{"text", "caret"}` of the typed text moved from the held structure to `next`. Both carets
