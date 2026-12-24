@@ -184,6 +184,20 @@ describe('merges', () => {
     expect(merges(id)).toEqual([]);
   });
 
+  test('one whose end lies before any live line, as only another program writes it, is taken away', () => {
+    const doc = seededDoc();
+    const elements = doc.getMap<Shared>('pages').get('s1')!.get('elements') as Y.Map<Shared>;
+    const lines = (name: string) => ({ [`${name}0`]: { pos: 'U', size: 10, deleted: true }, [`${name}1`]: { pos: 'V', size: 10 }, [`${name}2`]: { pos: 'W', size: 10 } });
+    const cells = { 'r1:c1:a': { spanTo: ['r0', 'c2'] }, 'r2:c1:a': { spanTo: ['r2', 'c0'] }, 'r2:c2:a': { spanTo: ['r1', 'c2'] } };
+    elements.set('t', elementOf({ kind: 'table', pos: 'z', frame: [...FRAME], rows: lines('r'), cols: lines('c'), cells }) as Shared);
+    const { actions, cells: stored } = onSlide(doc);
+    const spans = () => [...stored('t').values()].filter((map) => map.has('spanTo')).length;
+    actions.unmerge('s1', 't', { from: ['r1', 'c1'], to: ['r1', 'c1'] });
+    expect(spans()).toBe(2);
+    actions.unmerge('s1', 't', { from: ['r2', 'c1'], to: ['r2', 'c2'] });
+    expect(spans()).toBe(0);
+  });
+
   test('a missing first cell is made for the merge', () => {
     const doc = crafted({});
     const elements = doc.getMap<Shared>('pages').get('s1')!.get('elements') as Y.Map<Shared>;

@@ -92,14 +92,15 @@ export function planFormatCells(view: View, page: string, table: string, area: C
  */
 function merged(found: Open): (Rect & { cells: Stored[] })[] {
   const ends = { rows: places(found.grid.tracks.rows), cols: places(found.grid.tracks.cols) };
-  return found.rows.flatMap((_, r) =>
-    found.cols.flatMap((__, c) => {
+  return found.rows.flatMap((top, r) =>
+    found.cols.flatMap((left, c) => {
       const cells = found.here(r, c).filter((cell) => cell.map.has('spanTo'));
       if (cells.length === 0) return [];
       const to = cells.map((cell) => rule.spanTo(cell.map.get('spanTo'))).find((span) => span !== null);
       const row = to ? ends.rows.get(to[0]) : undefined;
       const col = to ? ends.cols.get(to[1]) : undefined;
-      const held = row && col && row.at >= r && col.at >= c;
+      // By places among all lines: an end before the start may have no live line before it.
+      const held = row && col && row.at >= ends.rows.get(top.id)!.at && col.at >= ends.cols.get(left.id)!.at;
       return [{ r1: r, c1: c, r2: held ? row.end : r, c2: held ? col.end : c, cells }];
     }),
   );
