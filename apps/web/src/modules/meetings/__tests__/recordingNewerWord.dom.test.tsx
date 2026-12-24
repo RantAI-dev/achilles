@@ -130,6 +130,45 @@ describe('a room that stops and starts recording again', () => {
   }
 });
 
+describe('a word without the value after the room stopped and records again', () => {
+  for (const [name, value] of [['missing', null], ['false', false]] as const) {
+    it(`keeps the devices off until one says true (frame, value ${name})`, async () => {
+      const page = await noticeOpen();
+      await page.flag(false);
+      await page.flag(true);
+      await page.event('rec-1', 'recording', 5, value);
+      expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-1']);
+      expect(saysDevicesAreOff(page)).toBe(true);
+      await page.turn('camera', true);
+      expect(page.live()).toBe('nothing');
+      await page.event('rec-1', 'recording', 6, true);
+      expect([page.live(), page.notice()]).toEqual(['mic camera', 'rec-1']);
+      page.stop();
+    });
+  }
+
+  it('keeps the devices off until one says true (fetch, value missing)', async () => {
+    const page = await noticeOpen();
+    await page.flag(false);
+    await page.flag(true);
+    page.serverSays({ ...REC_1!, consentEnforced: undefined as unknown as boolean });
+    await page.poll();
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-1']);
+    page.serverSays(enforced(REC_1));
+    await page.poll();
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'rec-1']);
+    page.stop();
+  });
+
+  it('changes nothing while the word before it still counts', async () => {
+    const page = await noticeOpen();
+    await page.event('rec-1', 'recording', 5, null);
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'rec-1']);
+    expect(saysDevicesAreOff(page)).toBe(false);
+    page.stop();
+  });
+});
+
 describe('a room that stops recording while the notice is open', () => {
   /** The room has stopped, and the server has not said anything about it yet. */
   async function stopped() {
