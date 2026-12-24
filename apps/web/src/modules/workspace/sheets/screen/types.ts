@@ -31,6 +31,8 @@ export interface SheetLeave {
   sheetId(): string;
   /** True while a large change is still going into the document. */
   writing(): boolean;
+  /** True while a filter leaves rows of the sheet out of view. */
+  hidesRows(sheetId: string): boolean;
 }
 
 export interface LostText {

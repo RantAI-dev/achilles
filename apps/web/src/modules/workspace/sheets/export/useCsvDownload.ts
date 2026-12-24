@@ -31,6 +31,7 @@ export function useCsvDownload(session: DocSession, sheet: RefObject<SheetLeave 
       session,
       write: open.write,
       writing: open.writing,
+      hidden: open.hidesRows(sheetId),
       request: (signal) => exportSheetCsv(transport, session.assetId, sheetId, signal),
       open: (url, filename) => triggerFileDownload(external, url, filename),
       signal: abort.signal,

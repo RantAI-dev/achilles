@@ -9,6 +9,7 @@ const WRITING_POLL_MS = 100;
 
 export const NOT_SAVED = 'Your last changes are not saved yet, so nothing was downloaded. Try again when they are.';
 export const EXPORT_FAILED = 'The CSV file could not be downloaded. Try again.';
+export const HOLDS_HIDDEN = 'The CSV file holds every row, also the rows that the filter hides.';
 
 /** Notices under which queued changes do not go out by themselves. */
 const HELD = new Set(['changeRefused', 'accessLost', 'signedOut', 'connectionRefused', 'cannotSend']);
@@ -19,6 +20,8 @@ export interface CsvDownload {
   write(): boolean;
   /** True while a large change is still going into the document. */
   writing(): boolean;
+  /** The filter of the sheet leaves rows out of view; the server's file has them. */
+  hidden?: boolean;
   request(signal: AbortSignal): Promise<SheetExport>;
   open(url: string, filename: string): void | Promise<void>;
   /** Ends the download: nothing is opened or said after it. */
@@ -91,7 +94,7 @@ async function finish(parts: CsvDownload): Promise<string | null> {
     const url = checked(file.url);
     if (url === null) return EXPORT_FAILED;
     await open(url, file.filename);
-    return null;
+    return parts.hidden ? HOLDS_HIDDEN : null;
   } catch (error) {
     return signal.aborted ? null : failureText(error);
   }

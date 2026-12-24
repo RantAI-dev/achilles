@@ -7,7 +7,7 @@ import { ApiError } from '../../../../../api/errors';
 import type { TransportRequest } from '../../../../../api/http';
 import type { Screen } from '../../../docs/__tests__/screenHarness';
 import { resetDemo } from '../../../drive/__tests__/demoDriveHarness';
-import { NOT_SAVED } from '../../export/csvDownload';
+import { HOLDS_HIDDEN, NOT_SAVED } from '../../export/csvDownload';
 import {
   ALEX_ID,
   BUDGET_ID,
@@ -129,6 +129,25 @@ describe('a download', () => {
     expect((exports.asked[0].body as { sheetId: string }).sheetId).not.toBe('');
     await focused();
     expect(alerts()).toEqual([]);
+  }, 20000);
+
+  it.each([
+    ['says that the file holds the rows the filter hides', ['Rent'], [HOLDS_HIDDEN]],
+    ['says nothing where the filter of the sheet hides no row', [], []],
+  ])('%s', async (_what, hide, said) => {
+    const { doc } = await sheet({
+      fill: (model) => {
+        const [id] = model.raw.order;
+        model.actions.setCells(id, [[1, 1, 'Cost'], [2, 1, 'Rent'], [3, 1, 'Travel']]);
+        model.actions.setFilter(id, { top: 1, left: 1, bottom: 3, right: 1 }, false);
+        if (hide.length) model.actions.setFilterColumn(id, 1, { hide });
+      },
+    });
+    await download();
+    await settle(doc);
+    await waitFor(() => expect(opens.length).toBe(1));
+    await settle(doc);
+    expect(alerts()).toEqual(said.map((text) => expect.stringContaining(text)));
   }, 20000);
 
   it('is one at a time, and says that it is under way', async () => {

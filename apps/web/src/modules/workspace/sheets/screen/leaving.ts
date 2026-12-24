@@ -44,7 +44,12 @@ export function useLeaving(controller: Controller, handle: Ref<SheetLeave> | und
   lost.current = onLost;
   useImperativeHandle(
     handle,
-    () => ({ write: () => writeOpenEdit(controller), sheetId: () => controller.sheetId, writing: () => controller.progress !== null }),
+    () => ({
+      write: () => writeOpenEdit(controller),
+      sheetId: () => controller.sheetId,
+      writing: () => controller.progress !== null,
+      hidesRows: (sheetId) => (controller.filters?.hiddenIds(sheetId).size ?? 0) > 0,
+    }),
     [controller],
   );
   useLayoutEffect(() => {
