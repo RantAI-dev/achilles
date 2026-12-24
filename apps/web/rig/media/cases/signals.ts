@@ -23,6 +23,8 @@ export interface ToldPerson {
 
 export interface JoinAnswer {
   room?: { name: string; sid: string; departureTimeout: number };
+  subscriberPrimary: boolean;
+  iceServers: { urls: string[] }[];
   participant?: ToldPerson;
   otherParticipants: ToldPerson[];
   pingInterval: number;
@@ -33,8 +35,9 @@ export interface JoinAnswer {
 export const signals = ({ events, start }: Seen, who: string, name: string): StateEvent[] =>
   states(events, who, `${SIGNAL}${name}`).filter(({ t }) => t >= start);
 
+/** The first one counts, as in the client library. */
 export const joinAnswerOf = (seen: Seen, who: string): JoinAnswer | undefined =>
-  signals(seen, who, 'join').at(-1)?.detail as JoinAnswer | undefined;
+  signals(seen, who, 'join')[0]?.detail as JoinAnswer | undefined;
 
 /** The news about somebody. Everybody is also told about themselves. */
 export const newsOf = (seen: Seen, who: string, about: string): ToldPerson[] =>

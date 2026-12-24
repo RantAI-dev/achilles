@@ -3,7 +3,7 @@ import { symbolAt } from '../../signal/melody.ts';
 import type { RigEvent } from '../../types.ts';
 import { expected } from '../cast.ts';
 import { goesOn } from '../goesOn.ts';
-import { aroundAnswer, newsOf, reachable, sentAway, unreadable } from '../signals.ts';
+import { aroundAnswer, joinAnswerOf, newsOf, reachable, sentAway, unreadable } from '../signals.ts';
 import type { Seen } from '../types.ts';
 import { picture, state } from './made.ts';
 
@@ -25,6 +25,11 @@ describe('somebody is sent away', () => {
     expect(wrong(leave('PARTICIPANT_REMOVED'), closed(2001))).toBe(1);
     expect(wrong(leave('ROOM_DELETED', 'RESUME'), closed(2001))).toBe(1);
   });
+});
+
+test('the first answer to a join counts, as in the client library', () => {
+  const answer = (t: number, sid: string) => state(t, 'ben', 'signal.join', { room: { sid } });
+  expect(joinAnswerOf(seen([answer(999, 'RM_before'), answer(2000, 'RM_wrong'), answer(2001, 'RM_right')]), 'ben')!.room!.sid).toBe('RM_wrong');
 });
 
 test('news is about the one who is asked for, and from after the step', () => {
