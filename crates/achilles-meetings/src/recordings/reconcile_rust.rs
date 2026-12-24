@@ -1,16 +1,20 @@
 //! The part of the comparing pass that looks after `rust` recordings. It reads and writes
-//! PostgreSQL only and never calls the Egress plane.
+//! PostgreSQL only and never calls the Egress plane, so a server without one runs it alone.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use sqlx::{PgConnection, PgPool, Row};
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use super::decide_rust::{
     CaptureJob, CaptureState, ComposeJob, LapsedLease, RustAction, decide_rust,
 };
-use super::reconcile::{ReconcileReport, RecordingReconcileDeps};
+use super::reconcile::{
+    DEFAULT_POLL_INTERVAL, RECONCILE_ADVISORY_LOCK_KEY, ReconcileReport, wait_for_shutdown,
+};
+use super::service::RecordingWakes;
 use super::transitions::{close_capture, close_overdue_compose, lock_recording, to_stopping};
 use crate::error::MeetingError;
 
@@ -30,6 +34,67 @@ impl ReconcileMemory {
             lapsed.first_seen_ms = lapsed.first_seen_ms.saturating_sub(by_ms);
         }
     }
+}
+
+/// The comparing loop of a server with no Egress plane, until `shutdown` becomes `true`. It looks
+/// after `rust` recordings only: without a plane nothing can be learned about one of Go Egress, so
+/// those rows are left as they are.
+pub async fn run_rust_recording_reconcile(
+    pool: PgPool,
+    wakes: RecordingWakes,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let mut memory = ReconcileMemory::default();
+    while !*shutdown.borrow() {
+        if let Err(err) = rust_reconcile_once(&pool, &wakes, &mut memory).await {
+            tracing::warn!(error = %err, "recording reconcile pass failed");
+        }
+        tokio::select! {
+            biased;
+            () = wait_for_shutdown(&mut shutdown) => return,
+            () = wakes.reconcile.notified() => {}
+            () = tokio::time::sleep(DEFAULT_POLL_INTERVAL) => {}
+        }
+    }
+}
+
+/// One pass over the `rust` recordings that the comparing task looks after. It shares `memory`
+/// with the pass before it and the lock with every other comparing pass.
+#[doc(hidden)]
+pub async fn rust_reconcile_once(
+    pool: &PgPool,
+    wakes: &RecordingWakes,
+    memory: &mut ReconcileMemory,
+) -> Result<ReconcileReport, MeetingError> {
+    let seen_before = std::mem::take(memory);
+    let mut report = ReconcileReport::default();
+    let mut guard_tx = achilles_db::begin_request(pool).await?;
+    let got_lock: bool =
+        sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(RECONCILE_ADVISORY_LOCK_KEY)
+            .fetch_one(&mut *guard_tx)
+            .await?;
+    if got_lock {
+        let mut ids = overdue_composing(pool).await?;
+        ids.extend(
+            sqlx::query_scalar::<_, Uuid>(
+                "SELECT id FROM meeting_recordings \
+                 WHERE recorder_backend = 'rust' \
+                   AND status IN ('starting', 'recording', 'stopping') \
+                 ORDER BY started_at ASC, id ASC",
+            )
+            .fetch_all(pool)
+            .await?,
+        );
+        for id in ids {
+            report.active_checked += 1;
+            reconcile_rust_row(pool, wakes, id, &seen_before, memory, &mut report).await;
+        }
+    } else {
+        report.skipped = true;
+    }
+    guard_tx.commit().await?;
+    Ok(report)
 }
 
 /// The `composing` recordings whose compose deadline has passed. They are not active, so the
@@ -53,21 +118,22 @@ pub(super) async fn overdue_composing(pool: &PgPool) -> Result<Vec<Uuid>, Meetin
 /// remembered. What this pass saw goes into `memory`, but only once it is committed: a row whose
 /// pass fails starts again.
 pub(super) async fn reconcile_rust_row(
-    deps: &RecordingReconcileDeps,
+    pool: &PgPool,
+    wakes: &RecordingWakes,
     recording_id: Uuid,
     seen_before: &ReconcileMemory,
     memory: &mut ReconcileMemory,
     report: &mut ReconcileReport,
 ) {
     let seen = seen_before.lapsed.get(&recording_id).copied();
-    match apply_rust_decision(&deps.pool, recording_id, seen).await {
+    match apply_rust_decision(pool, recording_id, seen).await {
         Ok((updated, remember)) => {
             if let Some(lapsed) = remember {
                 memory.lapsed.insert(recording_id, lapsed);
             }
             if updated {
                 report.active_updated += 1;
-                deps.wakes.wake_outbox();
+                wakes.wake_outbox();
             }
         }
         Err(err) => {
