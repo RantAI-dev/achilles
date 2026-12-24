@@ -51,7 +51,9 @@ impl CrdtStore {
         asset_id: Uuid,
         kind: AssetKind,
         seed: &SeedSnapshot,
+        pictures: &[Uuid],
     ) -> Result<(), CrdtError> {
+        let _ = pictures;
         let snapshot = SnapshotMeta {
             id: Uuid::now_v7(),
             org_id,

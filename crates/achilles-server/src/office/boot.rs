@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use achilles_blobs::{BlobQuotaGuard, ObjectStore};
+use achilles_blobs::{BlobQuotaGuard, BlobService, ObjectStore};
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::CrdtStore;
 use achilles_office::{
@@ -106,6 +106,7 @@ async fn self_tested(registered: &OfficeImporters, child: &dyn ImportChild) -> O
 pub(crate) struct Services {
     pub pool: PgPool,
     pub quota_guard: Arc<dyn BlobQuotaGuard>,
+    pub blobs: Arc<BlobService>,
     pub store: Arc<dyn ObjectStore>,
     /// The job slots of this server, which the exports take from too.
     pub semaphore: Arc<OfficeSemaphore>,
@@ -130,6 +131,7 @@ impl Readers {
         let parts = OfficeImportsParts {
             pool: services.pool,
             quota_guard: services.quota_guard,
+            blobs: services.blobs,
             semaphore: services.semaphore,
             importers: self.importers,
             child: self.child,

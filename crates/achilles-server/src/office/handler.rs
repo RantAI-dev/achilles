@@ -201,7 +201,7 @@ impl OfficeImportHandler for ImportRun {
                 .map_err(workspace_error)?;
             self.imports
                 .crdt
-                .insert_seed(tx, job.org_id, asset.id, ready.kind, &ready.seed)
+                .insert_seed(tx, job.org_id, asset.id, ready.kind, &ready.seed, &[])
                 .await
                 .map_err(crdt_error)?;
             Ok(asset.id)
