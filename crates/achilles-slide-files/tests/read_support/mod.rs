@@ -252,7 +252,7 @@ impl Pptx {
 }
 
 /// A theme part whose `a:fmtScheme` holds `formats`.
-fn theme(formats: &str) -> Vec<u8> {
+pub fn theme(formats: &str) -> Vec<u8> {
     let colors: String = [
         "dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5",
         "accent6", "hlink", "folHlink",
