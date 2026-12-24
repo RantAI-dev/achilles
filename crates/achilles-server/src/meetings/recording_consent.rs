@@ -58,7 +58,8 @@ pub(crate) struct PutRecordingConsentRequest {
     #[schema(min_length = 1, max_length = 128, pattern = "^[A-Za-z0-9_-]+$")]
     pub connection_id: String,
     pub decision: RecordingConsentDecision,
-    /// Counted by the client for each connection, starting at 1.
+    /// Counted by the client for each connection, starting at 1. A `stay` may use at most
+    /// 1000000, so a higher one is always left for a `withdraw`.
     #[schema(minimum = 1)]
     pub revision: i32,
 }
