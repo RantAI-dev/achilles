@@ -48,7 +48,8 @@ Every run prints the median contrast of its full width pictures.
 state changes. So each run ends with a share on a link of 400 kbit/s for 25 s, which has to bring one.
 With that line in the log, `no` means the state did not change. `not logged` means that not even the
 squeezed link brought a line about the viewer, and then nothing is known about the starts.
-Starts that began in `DEFICIENT` are summed up apart.
+Starts that began in `DEFICIENT` are summed up apart. Without any picture all four times of a share read
+as their worst value, also "not sharp", so that a missing picture can not make a median better.
 
 ## join
 
@@ -69,6 +70,9 @@ a void start.
 A server that takes too much of the CPU slows this machine, its worst starts are the ones voided, and the
 medians of the rest look better. So the table says how many of the driven starts were void for load, and
 with more than 2 of 7 of them that the medians are not to be used.
+
+A start whose command failed is counted, and what it never reached, a connection, a sound or a picture, is
+"never", the worst value.
 
 ## What it can not tell
 

@@ -1,4 +1,5 @@
 /** What the viewer saw of one share. */
+import { median } from '../metrics/median.ts';
 import { pictureMetrics } from '../metrics/pictures.ts';
 import { picturesOf, type Watched } from '../metrics/watch.ts';
 import { SIZES } from '../page/sizes.ts';
@@ -32,13 +33,6 @@ export interface ShareNumbers {
   contrast: number | null;
 }
 
-export function median(values: readonly number[]): number | null {
-  const sorted = [...values].sort((a, b) => a - b);
-  const half = sorted.length >> 1;
-  if (sorted.length === 0) return null;
-  return sorted.length % 2 ? sorted[half]! : (sorted[half - 1]! + sorted[half]!) / 2;
-}
-
 export function shareNumbers(events: readonly RigEvent[], { asked, end }: Start): ShareNumbers {
   const pictures = picturesOf(events, SHARE).filter(({ t }) => t >= asked && t <= end);
   const first = pictures[0];
@@ -53,6 +47,6 @@ export function shareNumbers(events: readonly RigEvent[], { asked, end }: Start)
     sharpMs: sharp ? sharp.t - asked : null,
     notSharpMs,
     frozenMs: pictureMetrics(events, SHARE, { step: 'clean', start: first.t, end: until }).frozenMs,
-    contrast: median(watched.filter(({ width }) => width >= FULL_WIDTH).map(({ contrast }) => contrast ?? 0)),
+    contrast: median(watched.filter(({ width }) => width >= FULL_WIDTH).map(({ contrast }) => contrast)) ?? null,
   };
 }

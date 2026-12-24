@@ -61,6 +61,21 @@ describe('the numbers of one join', () => {
     });
   });
 
+  test('count no connection, first sound or first picture that begins after the stay', () => {
+    const late: RigEvent[] = [
+      ...melodies(-6000, 12_000),
+      { k: 'state', t: T0 + 8300, who: 'ana', name: 'connected' },
+      // The piece begins inside the stay, the sound in it after the end.
+      heard('ben', 7000, 9500, (at) => at < 8500),
+      picture(8600, 'ben', 2),
+    ];
+    const after = joinNumbers(late, start(0, 8000));
+    expect([after.connectedMs, after.heard[0]!.soundMs, after.heard[0]!.pictureMs]).toEqual([null, null, null]);
+    const within = joinNumbers(late, start(0, 9000));
+    expect([within.connectedMs, within.heard[0]!.pictureMs]).toEqual([8300, 8600]);
+    expect(Math.abs(within.heard[0]!.soundMs! - 8500)).toBeLessThan(60);
+  });
+
   test('leave out a stretch the stay did not reach', () => {
     const short = joinNumbers(events, start(0, 8000)).heard[0]!;
     expect(short.windows.map(({ longestGapMs }) => longestGapMs === null)).toEqual([false, true, true]);

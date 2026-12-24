@@ -62,9 +62,11 @@ function heardOf(events: readonly RigEvent[], from: string, { asked, end }: Star
     concealedSamples: 0, silentConcealedSamples: 0, totalSamplesReceived: 0,
   };
   const own = [zero, ...events];
-  const first = firstSoundAt(tonesOf(own, sound), asked);
+  // The events go on past the stay, for sound that comes in pieces. What begins there is not of this stay.
+  const found = firstSoundAt(tonesOf(own, sound), asked);
+  const first = found !== null && found <= end ? found : null;
   const picture = picturesOf(own, { viewer: VIEWER, from, source: 'camera' }).find(
-    ({ saw }) => saw === numberOf(numberFor(from), 'camera'),
+    ({ t, saw }) => t <= end && saw === numberOf(numberFor(from), 'camera'),
   );
   const windows = WINDOWS.map(([a, b]) => {
     if (first === null || first + b > end + SLACK_MS) return { filledPercent: null, longestGapMs: null };
@@ -79,7 +81,9 @@ function heardOf(events: readonly RigEvent[], from: string, { asked, end }: Star
 
 export function joinNumbers(all: readonly RigEvent[], start: Start): JoinNumbers {
   const events = during(all, start);
-  const connected = events.find((e) => e.k === 'state' && e.who === VIEWER && e.name === 'connected' && e.t >= start.asked);
+  const connected = events.find(
+    (e) => e.k === 'state' && e.who === VIEWER && e.name === 'connected' && e.t >= start.asked && e.t <= start.end,
+  );
   return {
     connectedMs: connected ? connected.t - start.asked : null,
     heard: [SHARER, THIRD].map((from) => heardOf(events, from, start)),

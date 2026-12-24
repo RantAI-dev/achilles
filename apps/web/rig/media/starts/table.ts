@@ -1,11 +1,12 @@
 /** A session of repeated starts as text: one line per start, then what they come to. */
+import { median } from '../metrics/median.ts';
 import { columns } from '../run/table.ts';
 import { lossShare } from '../stack/shape.ts';
 import type { BrowserKind, TcCounters } from '../types.ts';
 import { WATCH_MS } from './driveShare.ts';
 import { WINDOWS } from './joinNumbers.ts';
 import type { Judged, JudgedStart } from './judged.ts';
-import { median, SHARP_CONTRAST } from './shareNumbers.ts';
+import { SHARP_CONTRAST } from './shareNumbers.ts';
 import { SHARER, THIRD, VIEWER } from './stage.ts';
 
 export interface Session extends Judged {
@@ -28,9 +29,9 @@ const percent = (value: number | null): string => (value === null ? NOTHING : va
 /** Median and worst. Null stands for "never", which is worse than any number. */
 export function spread(values: readonly (number | null)[], show: (value: number) => string): string {
   if (values.length === 0) return NOTHING;
-  const all = values.map((value) => value ?? Infinity);
   const said = (value: number) => (value === Infinity ? 'never' : show(value));
-  return `median ${said(median(all)!)}, worst ${said(Math.max(...all))}`;
+  const worst = Math.max(...values.map((value) => value ?? Infinity));
+  return `median ${said(median(values) ?? Infinity)}, worst ${said(worst)}`;
 }
 const inSeconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const inMs = (ms: number) => `${Math.round(ms)} ms`;

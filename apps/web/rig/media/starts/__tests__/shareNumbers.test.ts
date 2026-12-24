@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { SHARP_CONTRAST, shareNumbers } from '../shareNumbers';
+import { isSharp, SHARP_CONTRAST, shareNumbers } from '../shareNumbers';
 import { screen, start } from './made';
 
 const GOOD = SHARP_CONTRAST + 0.01;
@@ -28,6 +28,17 @@ describe('the numbers of one share', () => {
     const never = [screen(800, 960, 1), screen(900, 1920, BLURRED)];
     expect(shareNumbers(never, start(0, 20_800)).sharpMs).toBeNull();
     expect(shareNumbers(never, start(0, 20_800)).notSharpMs).toBe(20_000);
+  });
+
+  test('take 0.8 of the stripes for sharp, and no less', () => {
+    expect(isSharp(screen(0, 1920, 0.8))).toBe(true);
+    expect(isSharp(screen(0, 1920, 0.79))).toBe(false);
+  });
+
+  test('leave a full width picture without a contrast out of the median contrast', () => {
+    const bare = { ...screen(900, 1920, 0), contrast: undefined };
+    expect(shareNumbers([screen(800, 1920, 0.9), bare], start(0, 20_800)).contrast).toBe(0.9);
+    expect(shareNumbers([bare], start(0, 20_800)).contrast).toBeNull();
   });
 
   test('are all unknown without a picture after the command', () => {
