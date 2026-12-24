@@ -60,6 +60,15 @@ describe('the model sorts the rows of an area', () => {
     expect([column(model, 1, 1, 2), column(model, 2, 1, 2)]).toEqual([['b', 'a'], ['left', 'right']]);
   });
 
+  test('a row without a style that passes a styled row takes nothing of it along', async () => {
+    const { model } = open({}, seededDoc());
+    model.actions.setCells('s1', [[1, 1, 'A'], [2, 1, 'B'], [3, 1, 'C']]);
+    model.actions.setStyle('s1', area(2, 1, 2, 26), { bold: true });
+    await done(model.actions.sortRows('s1', area(1, 1, 3, 1), [1, 2, 0]));
+    expect(column(model, 1, 1, 3)).toEqual(['B', 'C', 'A']);
+    expect([1, 2, 3].map((row) => style(model, row, 1))).toEqual([{ bold: true }, {}, {}]);
+  });
+
   test('styles move as they are shown; row heights and hidden rows stay', async () => {
     const { model } = open({}, seededDoc());
     model.actions.setCells('s1', [[2, 1, 'two'], [3, 1, 'three'], [4, 1, 'four']]);
