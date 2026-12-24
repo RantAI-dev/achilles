@@ -214,6 +214,10 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         sawReconnecting = false;
         localLinkDown = false;
         qualityTracker.clearAll();
+        // The client reports quality only on a change, so a link that is still poor sends nothing new.
+        for (const p of [room.localParticipant, ...room.remoteParticipants.values()]) {
+          qualityTracker.observeParticipant(p.connectionQuality, p, lk.ParticipantKind?.EGRESS);
+        }
         if (handRaisedByIdentity.has(options.identity)) {
           const payload = encoder.encode(JSON.stringify({ raised: true }));
           void room.localParticipant
