@@ -1,7 +1,7 @@
 import { told } from '../checks.ts';
 import type { Case } from '../types.ts';
 
-/** LiveKit tells of somebody who sends nothing in a batch every three seconds. Who sends is told of at once. */
+/** Long enough for a server that collects the less urgent news of a room, as of somebody who sends nothing, before it sends them. */
 const BATCH_MS = 4000;
 const TOLD = 'ana is told that ben came';
 
