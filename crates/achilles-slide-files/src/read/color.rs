@@ -66,6 +66,26 @@ pub(crate) fn color(parent: &Xml, placeholder: Option<&Any>) -> Option<Any> {
     Some(map(keys))
 }
 
+/// The colour of a solid style of a theme that is referred to with the colour `referred`.
+/// `style` was read with an empty `phClr`.
+pub(crate) fn over(style: &Any, referred: Option<Any>) -> Option<Any> {
+    let Any::Map(own) = style else {
+        return referred;
+    };
+    if own.contains_key("c") {
+        return Some(style.clone());
+    }
+    let Any::Map(under) = referred? else {
+        return None;
+    };
+    let mut both = (*under).clone();
+    both.extend(
+        own.iter()
+            .map(|(name, value)| (name.clone(), value.clone())),
+    );
+    Some(Any::from(both))
+}
+
 /// The colours that no document names: preset, HSL and linear RGB ones, as sRGB.
 fn computed(node: &Xml) -> Option<String> {
     let percent = |name| Percent::parse(node.attr(name)?).ok();

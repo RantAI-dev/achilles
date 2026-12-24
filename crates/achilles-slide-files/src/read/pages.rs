@@ -18,7 +18,7 @@ use super::fill;
 use super::package::{Rels, part_xml};
 use super::shapes::{self, held};
 use super::text as body_text;
-use super::theme::Theme;
+use super::theme::{Backdrop, Theme};
 use super::xml::Xml;
 use super::{Part, Reader};
 
@@ -138,7 +138,8 @@ fn start(kind: &str, part: &Xml) -> Keys {
     keys
 }
 
-/// The `bg` of a page. A reference to the backgrounds of the theme reads as its colour.
+/// The `bg` of a page. A reference to a solid background style of the theme reads as the colour
+/// of that style, and one to any other style as its own colour.
 fn background(
     reader: &mut Reader<'_>,
     part: &Part<'_>,
@@ -148,14 +149,16 @@ fn background(
         return Ok(None);
     };
     if let Some(properties) = background.child("bgPr") {
-        return fill::fill(reader, part, properties, None);
+        return fill::fill(reader, part, properties);
     }
     let reference = background.child("bgRef");
     let index = reference.and_then(|node| node.int("idx"));
-    if let Some(feature) = index.and_then(|index| part.theme.background_loss(index)) {
-        reader.dropped.add(feature);
+    let mut color = reference.and_then(|node| super::color::color(node, None));
+    match index.and_then(|index| part.theme.background(index)) {
+        Some(Backdrop::Lost(feature)) => reader.dropped.add(feature),
+        Some(Backdrop::Solid(Some(style))) => color = super::color::over(style, color),
+        _ => {}
     }
-    let color = reference.and_then(|node| super::color::color(node, None));
     Ok(color.map(|color| map(vec![("type", text("solid")), ("color", color)])))
 }
 
