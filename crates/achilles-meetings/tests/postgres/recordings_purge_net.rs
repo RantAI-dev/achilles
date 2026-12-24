@@ -607,3 +607,60 @@ async fn after_a_run_over_its_time_limit_the_passes_go_on_and_the_next_run_comes
 
     db.finish().await;
 }
+
+#[tokio::test]
+async fn a_run_over_its_time_limit_logs_one_warning_with_the_limit_and_its_counts() {
+    let db = TestDb::new().await;
+    let store = FakePurgeStore::new();
+    let deps = purge_deps(&db.pool, &store);
+    let unknown = seed_unknown_at_the_end(&store);
+
+    // Ten pages take at least 3 seconds. The next run would come after the retry of ten minutes.
+    store.delay_lists(Duration::from_millis(300));
+    let timings = PurgeTimings {
+        poll_interval: Duration::from_millis(10),
+        second_net_limit: Duration::from_secs(1),
+        ..PurgeTimings::DEFAULT
+    };
+    let lines = LogLines::default();
+    let guard = lines.keep();
+    let message = "recording purge second net";
+    let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+    let written = async {
+        while lines.with(message).is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // Some more turns, which do not run the second net again.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    tokio::select! {
+        () = run_recording_purge_with_timings(deps, timings, shutdown_rx) => {
+            panic!("the loop runs until shutdown")
+        }
+        written = tokio::time::timeout(Duration::from_secs(20), written) => {
+            written.expect("the run writes its line");
+        }
+    }
+    drop(guard);
+
+    let lines = lines.with(message);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let line = lines.concat();
+    assert!(line.starts_with("WARN "), "{line}");
+    for part in [
+        "recording purge second net was cut by its time limit",
+        "limit_secs=1 ",
+        "found=",
+        "armed=0 ",
+        "held_back=",
+        "failed_calls=0 ",
+    ] {
+        assert!(line.contains(part), "{part} in {line}");
+    }
+    assert!(!line.contains("recording-logs/"), "{line}");
+    for rec in unknown {
+        assert!(!line.contains(&rec.to_string()), "{line}");
+    }
+
+    db.finish().await;
+}
