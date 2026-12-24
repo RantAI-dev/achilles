@@ -94,6 +94,16 @@ of its part (the cores it has for itself), as the median of the runs that count.
 throttled in more than 5% of its periods, or used 90% or more of its part over a step, is named there
 as being at its limit. That is a result about the server, and no run is void because of it.
 
+How a row of lip sync is decided. One server measured twice can differ by more than the limit, so no
+single pair decides:
+
+- The limit is 40 ms and does not move with what a session shows.
+- `not worse`: the median of five pairs and four of the five are inside the limit. Where the noise of the
+  row is above the limit, or not known, all five are.
+- `worse`: the median is above the limit and above the noise.
+- Between the two, above the limit but no further than the reference from itself, it `can not be told`.
+  That is an open row, counted in the second line of the report, and the session is not a pass.
+
 `## Look at this` under the table lists the streams on the slow link whose lip sync during the rate
 step is more than twice as far from zero as with the reference. It is a hint and no verdict.
 

@@ -79,14 +79,14 @@ describe('the report of a whole session', () => {
     const by = (more: number): RunOne => async ({ recipe: server }) =>
       result([value(RATE, 'frozenMs', server.name === 'other' ? 1000 + more : 1000)]);
     const line = async (more: number) => lineOf((await session([], by(more))).report, `| ${RATE} | ana sees ben | frozen`);
-    expect(await line(4000.4)).toContain('| 1000 | 5000 | 4000.4 | 4000 | 0 | worse |');
-    expect(await line(3999.6)).toContain('| 1000 | 5000 | 4000 | 4000 | 0 | not worse |');
+    expect(await line(4000.4)).toContain('| 1000 | 5000 | 4000.4 | 4000 | 4000 to 4000 | 0 | worse |');
+    expect(await line(3999.6)).toContain('| 1000 | 5000 | 4000 | 4000 | 4000 to 4000 | 0 | not worse |');
   });
 
   test('never shows a value that is no number, and never takes it for "never"', async () => {
     const run: RunOne = async () => result([value(RATE, 'frozenMs', Number.NaN)]);
     const { report, values } = await session([], run);
-    expect(lineOf(report, `| ${RATE} | ana sees ben | frozen`)).toContain('| not measured | not measured | not measured | 4000 | none | not measured |');
+    expect(lineOf(report, `| ${RATE} | ana sees ben | frozen`)).toContain('| not measured | not measured | not measured | 4000 | none | none | not measured |');
     expect(report.includes('NaN')).toBe(false);
     expect(values.rows[0]!.values[0]!.reference).toBe(undefined);
   });
@@ -295,9 +295,24 @@ describe('the report of a whole session', () => {
       const run: RunOne = async ({ recipe: { name } }) => result([value(label, 'stretchedMs', name === 'other' ? 100 + more : 100)]);
       return lineOf((await session(['--steps', 'loss10'], run)).report, `| ${label} | ana sees ben | stretched sound, ms |`);
     };
-    expect(await row('loss10', 501)).toContain('| 100 | 601 | 501 | 500 | 0 | worse |');
-    expect(await row('loss10', 500)).toContain('| 100 | 600 | 500 | 500 | 0 | not worse |');
-    expect(await row('clean', 501)).toContain('| 100 | 601 | 501 | none | none | not judged |');
+    expect(await row('loss10', 501)).toContain('| 100 | 601 | 501 | 500 | 501 to 501 | 0 | worse |');
+    expect(await row('loss10', 500)).toContain('| 100 | 600 | 500 | 500 | 500 to 500 | 0 | not worse |');
+    expect(await row('clean', 501)).toContain('| 100 | 601 | 501 | none | none | none | not judged |');
+  });
+
+  test('leaves a row between the limit and the spread of the reference open, and says so at the top', async () => {
+    // The candidate is 50 ms further from zero, and the reference once 60 ms from itself.
+    const run = (again: number): RunOne => async ({ out, recipe: server }) => {
+      const second = basename(dirname(out)).startsWith('noise') && basename(out) === 'b';
+      return result([{ ...value(RATE, 'lipSyncMs', server.name === 'other' ? 60 : second ? again : 10), who: 'ben sees cleo' }]);
+    };
+    const row = `| ${RATE} | ben sees cleo | lip sync, ms |`;
+    const open = (await session([], run(70))).report;
+    expect(lineOf(open, row)).toContain('| 50 | 40 | 50 to 50 | 60 | can not be told |');
+    expect(open.split('\n')[2]).toBe('0 rows not worse, 0 worse, 1 open. This is not a pass.');
+    const told = (await session([], run(15))).report;
+    expect(lineOf(told, row)).toContain('| 50 | 40 | 50 to 50 | 5 | worse |');
+    expect(told.split('\n')[2]).toBe('0 rows not worse, 1 worse, 0 open. This is not a pass.');
   });
 
   test('judges lip sync on a rate step only for streams that stay off the slow link', async () => {
