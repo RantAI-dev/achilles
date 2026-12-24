@@ -163,7 +163,8 @@ function addVersion(ctx: RequestContext, caller: CallerContext, asset: AssetReco
     createdAt: now,
   };
   files.history.push(version);
-  asset.updatedAt = now;
+  // Two changes can share a millisecond here; a new version must still move the file forward.
+  asset.updatedAt = new Date(Math.max(Date.parse(now), Date.parse(asset.updatedAt) + 1)).toISOString();
   const restored = version.restoredFromVersion !== null;
   ctx.store.audit(caller.orgId, `workspace.file_version_${restored ? 'restored' : 'created'}`, 'asset', asset.id, {
     ...auditFacts(ctx, version),

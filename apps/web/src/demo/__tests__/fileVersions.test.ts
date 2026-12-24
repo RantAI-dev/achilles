@@ -123,6 +123,17 @@ describe('the order of refusals', () => {
 });
 
 describe('a new version', () => {
+  test('moves the file forward in time, also twice within one millisecond', async () => {
+    const w = world();
+    const now = Date.now();
+    w.store.nowMs = () => now;
+    const alex = await w.signIn('alex');
+    const file = await newFile(alex, { filename: 'v1.pdf', text: 'one' });
+    const times = [file.updatedAt];
+    for (const text of ['two', 'three']) times.push((await newVersion(alex, file.id, { filename: 'next.pdf', text })).asset.updatedAt);
+    expect(times.map((time) => Date.parse(time) - now)).toEqual([0, 1, 2]);
+  });
+
   test('starts with no-store, becomes current and leaves the file where and whose it was', async () => {
     const w = world();
     const alex = await w.signIn('alex');
