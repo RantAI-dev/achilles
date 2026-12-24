@@ -14,7 +14,7 @@ import { screenSetup, type Screen } from '../../../docs/__tests__/screenHarness'
 import { useOwnRestore } from '../../../docs/docSessions';
 import type { Picture } from '../../deck';
 import { unsavedSlideText } from '../../model/touched';
-import { other, served, slidesOf } from '../../screen/__tests__/support';
+import { other, served, slideIds, slidesOf } from '../../screen/__tests__/support';
 import { useDeckPictures } from '../useDeckPictures';
 import { DECK_ID, opened, root, settle } from './slideHarness';
 
@@ -73,6 +73,27 @@ describe('the screen of a shared deck', () => {
     await doc.advance(5_000);
     await settle(doc);
     expect([notice(), screen.getByRole('toolbar').getAttribute('aria-label')]).toStrictEqual([null, 'Slide editing']);
+  }, 20000);
+
+  it('lets a viewer raised to editor type at once, on the slide they chose', async () => {
+    const doc = await opened({ before: (h) => h.room.setRole(ALEX_ID, 'viewer') });
+    const slides = () => within(screen.getByRole('listbox')).getAllByRole('option');
+    const chosen = () => slides().findIndex((slide) => slide.getAttribute('aria-current') === 'true');
+    const tools = () => screen.getByRole('toolbar').getAttribute('aria-label');
+    await userEvent.click(slides()[1]);
+    await settle(doc);
+    expect([tools(), screen.queryByRole('button', { name: 'Edit speaker notes' }) === null, chosen()]).toStrictEqual(['Slide view', true, 1]);
+    const held = root();
+    const socket = doc.h.room.live()[0];
+
+    act(() => doc.h.room.setRole(ALEX_ID, 'editor'));
+    await settle(doc);
+    expect([tools(), chosen(), root() === held, doc.h.room.live()[0] === socket]).toStrictEqual(['Slide editing', 1, true, true]);
+
+    await typeNotes(doc, 'Budget first');
+    const second = slideIds(doc.h)[1];
+    expect(served(doc.h, (model) => JSON.stringify(model.notes(second)))).toContain('Budget first');
+    expect([status(), notice(), own(), document.querySelector('[data-sonner-toast]') === null]).toStrictEqual(['Saved', null, null, true]);
   }, 20000);
 
   it('says who restored it, and gives the focus to the open slide after a button', async () => {
