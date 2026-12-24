@@ -6,11 +6,12 @@ use super::{Forwarder, SenderReport, TranslationParams};
 use crate::codec::vp8::Vp8Descriptor;
 use crate::packet::PacketInfo;
 use crate::rtpmunger::{SequenceNumberOrdering, TranslationParamsRtp};
-use crate::send_clock::SendClock;
+use crate::send_clock::{SendClock, SentPacket};
 
 pub(super) const SECOND: i64 = 1_000_000_000;
-/// Every test starts here. The value means nothing, only the time since then counts.
-pub(super) const NOW: i64 = 5 * SECOND;
+/// Every test starts here. The value means nothing, only the time since then counts. A test goes back
+/// a few seconds from it, and the send clock takes the time 0 for none.
+pub(super) const NOW: i64 = 50 * SECOND;
 
 pub(super) const SSRC: u32 = 0x1234_5678;
 pub(super) const OTHER_SSRC: u32 = 0x8765_4321;
@@ -132,4 +133,21 @@ pub(super) fn report(ntp_timestamp: u64, rtp_ts: u32) -> Option<SenderReport> {
         at_adjusted: NOW,
         ..SenderReport::default()
     })
+}
+
+/// The clock of a stream whose first packet went out at `now` with this timestamp.
+pub(super) fn clock_from(now: i64, ext_timestamp: u64) -> SendClock {
+    let mut clock = SendClock::new();
+    clock.set_clock_rate(90_000);
+    clock.on_packet(
+        now,
+        &SentPacket {
+            time: now,
+            ext_sequence_number: 1000,
+            ext_timestamp,
+            has_payload: true,
+            is_out_of_order: false,
+        },
+    );
+    clock
 }

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Rust port of pkg/sfu/rtpstats/rtpstats_sender.go:367, 510-549, 635-643, 839-863 and
+// Rust port of pkg/sfu/rtpstats/rtpstats_sender.go:367, 496-643, 839-863 and
 // rtpstats_base.go:33-34, 283-293, 450-492 at LiveKit v1.14.1 (8a74bad9), and of
 // utils/rtputil/rtpconverter.go of github.com/livekit/protocol
 // v1.56.1-0.20261215180639-74479d5d92ba. Changed: translated to Rust; differences D-7, D-8.
@@ -79,15 +79,31 @@ impl RtpConverter {
 pub struct SendClock {
     clock_rate: u32,
     rtp_converter: RtpConverter,
-    /// `startTime`, `firstTime` and `extStartTS`. Go has them as 0 before the first packet.
+    /// `startTime`, `firstTime`, `extStartSN` and `extStartTS`. Go has them as 0 before the first
+    /// packet.
     first: Option<First>,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct First {
     start_time: MonoNanos,
+    /// 0 until a packet in order went out, as in Go. No timestamp is expected before that.
     first_time: MonoNanos,
+    ext_start_sn: u64,
     ext_start_ts: u64,
+}
+
+/// What `RTPStatsSender.Update` is told about a packet and this port reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SentPacket {
+    /// The arrival of a packet that is passed on (`downtrack.go:1229`), the time now for one the
+    /// server makes (`:1314`, `:1419`, `:2034`, `:2919`). 0 counts as no time, as in Go.
+    pub time: MonoNanos,
+    pub ext_sequence_number: u64,
+    pub ext_timestamp: u64,
+    /// `false` for a packet that is padding only.
+    pub has_payload: bool,
+    pub is_out_of_order: bool,
 }
 
 /// The fields of the Go struct this port keeps.
@@ -124,40 +140,41 @@ impl SendClock {
         self.rtp_converter = RtpConverter::new(clock_rate);
     }
 
-    // rtpstats_sender.go:510-549, the part of Update for the first packet
-    /// The first packet with a payload went out at `now`, what Go reads from its clock. `arrival` is
-    /// when it came in, `extPkt.Arrival` (`downtrack.go:1229`), and `ext_start_ts` its outgoing
-    /// timestamp. Padding does not count, and no later packet changes anything here.
-    pub fn on_first_packet(
-        &mut self,
-        now: MonoNanos,
-        arrival: MonoNanos,
-        ext_start_ts: u64,
-        clock_rate: u32,
-    ) {
-        if clock_rate == 0 || self.first.is_some() {
-            return;
-        }
-        self.set_clock_rate(clock_rate);
-        self.first = Some(First {
-            start_time: now,
-            first_time: arrival,
-            ext_start_ts,
-        });
-    }
-
-    // rtpstats_sender.go:635-643, the part of Update that lowers extStartTS
-    /// Any later packet went out with this timestamp. An older one than the first becomes the
-    /// start, the time of the first packet stays.
-    pub fn on_packet(&mut self, ext_timestamp: u64) {
+    // rtpstats_sender.go:496-643, the part of Update these values depend on
+    /// Every packet that goes out, padding too, in the order they are sent. `now` is what Go reads
+    /// from its clock. The clock rate has to be set before.
+    pub fn on_packet(&mut self, now: MonoNanos, packet: &SentPacket) {
         if self.clock_rate == 0 {
             return;
         }
-        if let Some(first) = &mut self.first
-            && ext_timestamp < first.ext_start_ts
-        {
-            first.ext_start_ts = ext_timestamp;
+        if self.first.is_none() && !packet.has_payload {
+            // do not start on a padding only packet
+            return;
         }
+
+        let first = self.first.get_or_insert(First {
+            start_time: now,
+            first_time: 0,
+            ext_start_sn: packet.ext_sequence_number,
+            ext_start_ts: packet.ext_timestamp,
+        });
+        if !packet.is_out_of_order && first.first_time == 0 {
+            // do not set first packet time if packet is out-of-order,
+            // as first packet time is used to calculate expected time stamp,
+            // using an out-of-order packet would skew that.
+            first.first_time = packet.time;
+        }
+
+        // Go asks this only for a packet that is not ahead of the highest one, and none before the
+        // start is.
+        if packet.ext_sequence_number < first.ext_start_sn {
+            if !packet.has_payload {
+                // do not start on a padding only packet
+                return;
+            }
+            first.ext_start_sn = packet.ext_sequence_number;
+        }
+        first.ext_start_ts = first.ext_start_ts.min(packet.ext_timestamp);
     }
 
     // rtpstats_sender.go:839-849 and rtpstats_base.go:450-492, MaybeAdjustFirstPacketTime
@@ -213,7 +230,7 @@ impl SendClock {
         if self.clock_rate == 0 {
             return None;
         }
-        let first = self.first?;
+        let first = self.first.filter(|first| first.first_time != 0)?;
 
         let time_diff = at.wrapping_sub(first.first_time);
         Some(
@@ -229,7 +246,10 @@ impl SendClock {
         SendClockDebugState {
             clock_rate: self.clock_rate,
             start_time: self.first.map(|first| first.start_time),
-            first_time: self.first.map(|first| first.first_time),
+            first_time: self
+                .first
+                .map(|first| first.first_time)
+                .filter(|time| *time != 0),
             ext_start_ts: self.first.map(|first| first.ext_start_ts),
         }
     }
