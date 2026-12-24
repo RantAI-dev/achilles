@@ -1,5 +1,5 @@
 /* The one colour menu of the screen: theme colours with their steps, and a colour of one's own. */
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { PopoverContent, PopoverRoot, PopoverTrigger } from '../../../../components/ui/popover';
 import { cn } from '../../../../lib/cn';
@@ -39,11 +39,13 @@ export interface ColorMenuProps {
   onPick: (value: ColorValue) => void;
   /** What can be chosen instead of a colour. */
   extra?: readonly ColorChoice[];
+  /** What is there now and is no colour, above the choices. */
+  note?: ReactNode;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }
 
-export function ColorMenu({ label, icon, current, mixed, css, onPick, extra, open, onOpenChange }: ColorMenuProps): ReactElement {
+export function ColorMenu({ label, icon, current, mixed, css, onPick, extra, note, open, onOpenChange }: ColorMenuProps): ReactElement {
   const name = mixed ? `${label}: mixed` : label;
   const drawn = mixed ? null : current;
   const swatch = (value: ColorValue, title: string) => {
@@ -69,6 +71,7 @@ export function ColorMenu({ label, icon, current, mixed, css, onPick, extra, ope
       <PopoverContent side="bottom" align="start" aria-label={label}>
         <div className="flex w-59 flex-col gap-2">
           {mixed && <p className="m-0 text-xs text-muted-foreground">Mixed</p>}
+          {note}
           {extra?.map((choice) => (
             <button
               key={choice.name}

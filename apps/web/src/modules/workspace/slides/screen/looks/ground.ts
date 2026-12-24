@@ -1,7 +1,10 @@
 /* What the tools for the look of a deck work on. */
 import type { Page, SlideElement } from '../../deck';
 import type { Refused } from '../../model/actions';
+import { resolveColor } from '../../model/color';
 import type { DeckModel } from '../../model/deckModel';
+import type { ColorValue } from '../../model/styleValues';
+import { cssColor } from '../../stage/css';
 import { isRefused, REFUSALS } from '../messages';
 
 export interface LooksGround {
@@ -19,6 +22,18 @@ export interface LooksGround {
 
 export const chosenOf = ({ page, selection }: Pick<LooksGround, 'page' | 'selection'>): readonly SlideElement[] =>
   page?.elements.filter((element) => element.from === page.type && selection.includes(element.id)) ?? [];
+
+/** What the chosen ones share, or `mixed`. */
+export function common<T>(values: readonly T[]): { value: T | null; mixed: boolean } {
+  const mixed = new Set(values).size > 1;
+  return { value: mixed ? null : (values[0] ?? null), mixed };
+}
+
+/** A colour of the document as this page draws it. */
+export function cssOn({ model, page }: Pick<LooksGround, 'model' | 'page'>): (value: ColorValue) => string {
+  const palette = (page && model.theme(page.id))?.palette;
+  return (value) => (palette ? cssColor(resolveColor(value, palette)) : 'transparent');
+}
 
 /** Runs a write of the deck, and says why it was refused. */
 export function written(say: LooksGround['say'], result: unknown): boolean {

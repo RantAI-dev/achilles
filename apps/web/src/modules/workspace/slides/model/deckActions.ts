@@ -27,6 +27,14 @@ export function planSetBackground(view: View, ids: readonly string[], value: Fil
   return { result: undefined, writes };
 }
 
+/** The slide's own background as it is written, or none where it takes that of its layout. */
+export function planCopyBackground(view: View, from: string, ids: readonly string[]): Planned<undefined> {
+  if (!view.read.page(from)) return null;
+  const value = pageMap(view, from)!.get('bg') ?? null;
+  const writes = [...new Set(ids)].flatMap((id) => (id !== from && view.read.page(id) ? put(pageMap(view, id)!, 'bg', value) : []));
+  return { result: undefined, writes };
+}
+
 export function planSetTheme(view: View, master: string, { name, colors, fonts }: Theme): Planned<undefined> {
   const map = masterMap(view, master);
   if (!map || !rule.colorScheme(colors) || !rule.fonts(fonts)) return null;

@@ -265,7 +265,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
             editable={editable}
             tool={tool}
             text={text && handle ? { handle, place: text.place } : null}
-            looks={<LooksTools ground={looks} />}
+            looks={<LooksTools ground={looks} imageUrl={imageUrl} />}
             zoom={zoom}
             onZoom={onZoom}
             onUndo={() => replay('undo')}
