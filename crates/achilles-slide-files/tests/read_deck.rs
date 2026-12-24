@@ -526,3 +526,18 @@ fn text_effects_a_deck_has_no_mark_for_are_counted() {
     // Four runs, and one for the list of level styles.
     assert_eq!(dropped(&read), [("textEffects", 5)]);
 }
+
+#[test]
+fn a_link_on_a_line_is_counted() {
+    let place = xfrm([0, 0, 9, 9]);
+    let linked = format!(
+        r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="6" name="c"><a:hlinkClick r:id="rId2"/></p:cNvPr></p:nvCxnSpPr><p:spPr>{place}</p:spPr></p:cxnSp>"#
+    );
+    let mut pptx = Pptx::default();
+    let site = [Rel::External("hyperlink", "https://example.com/")];
+    pptx.slide_with("", &linked, "", &site);
+    let (read, deck) = read(&pptx.build());
+
+    assert_eq!(element(slide(&deck, 0), 0).link, None);
+    assert_eq!(dropped(&read), [("actions", 1)]);
+}

@@ -10,8 +10,8 @@ use achilles_slide_codec::shapes::{LINES, SHAPES};
 
 use super::deck::{Element, Keys, list, num, text};
 use super::dropped::{
-    CHARTS, CUSTOM_SHAPES, HIDDEN_OBJECTS, IMAGES, INK, MEDIA, OLE_OBJECTS, OTHER, SMART_ART,
-    TABLES,
+    ACTIONS, CHARTS, CUSTOM_SHAPES, HIDDEN_OBJECTS, IMAGES, INK, MEDIA, OLE_OBJECTS, OTHER,
+    SMART_ART, TABLES,
 };
 use super::fill::{self, Styled};
 use super::text as body_text;
@@ -341,10 +341,14 @@ impl<'x> Walk<'_, '_, '_, 'x> {
             if let Some(alt) = alt.and_then(|a| held(a, MAX_ALT_UTF16, true)) {
                 keys.push(("alt", text(&alt)));
             }
-            let click = named.child("hlinkClick").filter(|_| kind != "line");
-            let link = click.and_then(|c| body_text::link(self.reader, self.part, c));
-            if let Some(link) = link {
-                keys.push(("link", link));
+            match named.child("hlinkClick") {
+                // A line of a deck holds no link.
+                Some(_) if kind == "line" => self.reader.dropped.add(ACTIONS),
+                Some(click) => {
+                    let link = body_text::link(self.reader, self.part, click);
+                    keys.extend(link.map(|link| ("link", link)));
+                }
+                None => {}
             }
         }
         Some(keys)
