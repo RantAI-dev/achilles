@@ -109,7 +109,15 @@ export const VersionPreviewPane: React.FC<VersionPreviewPaneProps> = ({ history,
             />
           ) : (
             <div className="flex justify-end">
-              <Button size="sm" data-focus="restore" disabled={history.restoring || !preview.data} onClick={history.ask}>
+              {/* Not `disabled` while a restore runs: Cancel gives this button the focus. */}
+              <Button
+                size="sm"
+                data-focus="restore"
+                disabled={!preview.data}
+                aria-disabled={history.restoring}
+                className="aria-disabled:opacity-50"
+                onClick={() => void (history.restoring || history.ask())}
+              >
                 Restore this version
               </Button>
             </div>
