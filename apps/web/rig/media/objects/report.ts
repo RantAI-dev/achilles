@@ -1,6 +1,7 @@
 /** The verdict and the text of a scan. */
 import type { Findings, Hit, ObjectResult } from './findings';
 import type { Range } from './inputs';
+import { LIMITS } from './limits';
 
 export type Verdict = 'CLEAN' | 'FOUND' | 'NOT PROVEN';
 
@@ -84,7 +85,7 @@ export function judge(findings: Findings, expect: Range[]): Outcome {
   if (decoderErrors.size > 0) out.push('', 'decoder errors:', ...[...decoderErrors].map((e) => `  ${e}`));
   if (all.length > 0) out.push('', `${all.length} problems:`, ...all.slice(0, 200).map((p) => `  ${p.object}  ${p.why}`));
 
-  const done = (verdict: Verdict, exit: Outcome['exit']): Outcome => ({ verdict, exit, report: `${[...out, '', verdict].join('\n')}\n` });
+  const done = (verdict: Verdict, exit: Outcome['exit']): Outcome => ({ verdict, exit, report: `${[...out, '', LIMITS, '', verdict].join('\n')}\n` });
   if (expect.length === 0) {
     if (against.length > 0) return done('FOUND', 1);
     return all.length > 0 ? done('NOT PROVEN', 2) : done('CLEAN', 0);

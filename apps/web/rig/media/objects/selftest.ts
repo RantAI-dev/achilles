@@ -6,10 +6,11 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { loadavg, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ANA, BEN, cam, frame, KEY, mic, objectName, pathOf, person, plainLog, RECORDING, seal, state, US } from './__tests__/writer';
+import { hiddenPicture, leadingPictures, skippedTone } from './crafted';
 import { burst, composed, FPS, mix, opus, pictures, pulses, rms, voices, vp8, type Patch } from './made';
 
 const SECONDS = 10;
@@ -106,6 +107,26 @@ try {
   expect('steady mark in every window of the logs', steady, 0, 'FOUND', logRange);
   const steadyFiles = files('steady-files', () => true, mix(choir, quiet));
   expect('smallest tile and quietest mix in finished files', steadyFiles, 0, 'FOUND', `0s..${SECONDS}s`);
+
+  /** One made file alone in a folder; the helpers leave their steps next to it, outside. */
+  const lone = (name: string, make: (path: string) => void): { objects: string } => {
+    const objects = join(root, name, 'bucket');
+    const work = join(root, name, 'work');
+    mkdirSync(objects, { recursive: true });
+    mkdirSync(work, { recursive: true });
+    const file = name.endsWith('mp4') ? 'a.mp4' : 'a.webm';
+    make(join(work, file));
+    renameSync(join(work, file), join(objects, file));
+    return { objects };
+  };
+  expect('pictures before the first keyframe', lone('leading-mp4', (p) => leadingPictures(p, voices(3, [1]))), 1, 'FOUND');
+  expect('a picture flagged not to be shown', lone('hidden-webm', hiddenPicture), 2, 'NOT PROVEN');
+  expect('a tone the head says to skip', lone('skipped-webm', skippedTone), 1, 'FOUND');
+  const double = lone('double-mp4', (p) => {
+    const clean = readFileSync(join(cleanFiles.objects, 'finished/a.mp4'));
+    writeFileSync(p, Buffer.concat([clean, readFileSync(join(steadyFiles.objects, 'finished/a.mp4'))]));
+  });
+  expect('a second file behind the first', double, 2, 'NOT PROVEN');
 
   const one = (i: number): boolean => i === 33;
   const short = await bucket('short-logs', only({ pictures: camera(one), packets: opus(burst(SECONDS, 3.3)) }));
