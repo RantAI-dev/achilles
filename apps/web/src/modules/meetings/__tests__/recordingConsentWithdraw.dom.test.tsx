@@ -11,6 +11,7 @@ import { alsoBesideCall, createHarness, makeActiveRec, makeMeeting, type Consent
 
 const WITHDRAW = 'Withdraw consent';
 const FAILED = /Could not withdraw your consent\. Please try again\./;
+const CANNOT_WITHDRAW = 'Could not withdraw your consent. Leave the meeting if you no longer want to be recorded.';
 const TURNED_OFF = /Your microphone, camera and screen share were turned off\./;
 const NOT_STORED = 'Your answer could not be stored, so you are not being recorded.';
 
@@ -102,7 +103,8 @@ describe('taking consent back', () => {
       call.decision === 'withdraw' ? refuse(409, 'recording_withdrawal_not_supported')() : answer(call)
     );
     await click(WITHDRAW);
-    await waitFor(() => expect(shown(FAILED)).toBe(true));
+    await waitFor(() => expect(shown(CANNOT_WITHDRAW)).toBe(true));
+    expect([shown(FAILED), button(WITHDRAW)]).toEqual([false, false]);
     await settle();
     expect(shown(TURNED_OFF)).toBe(false);
     expect(devices()).toEqual(['true', 'true', 'true']);

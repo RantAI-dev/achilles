@@ -24,8 +24,11 @@ export interface RecordingConsentControlsState {
   canWithdraw: boolean;
   isWithdrawing: boolean;
   withdrawFailure: ConnectionConsent['withdrawFailure'];
-  /** Set only while the recorder enforces consent: the person agreed and no row says so. */
-  notStored: boolean;
+  /**
+   * Set only while the recorder enforces consent: the person agreed and no row says so. `not_stored` when the server
+   * has said that, or when no device is on; `not_confirmed` when it can have stored the Stay all the same.
+   */
+  stayLine: 'not_stored' | 'not_confirmed' | null;
   isStoring: boolean;
   /** The open notice is about a recording this page withdrew from. */
   afterWithdrawal: boolean;
@@ -97,7 +100,7 @@ export function useRecordingConsentSend(params: {
     void withdrawConsent(target, async () => {
       if (isSame()) await turnOffForWithdrawal(clickedOn, consent, target.recordingId);
     }).then((outcome) => {
-      if (outcome === 'done' && isSame()) bringBackAfterWithdrawal(clickedOn, consent, isSame);
+      if ((outcome === 'done' || outcome === 'unsupported') && isSame()) bringBackAfterWithdrawal(clickedOn, consent, isSame);
     });
   }, [target, session, sessionRef, consent]);
   const stay = useCallback(() => {
@@ -118,15 +121,24 @@ export function useRecordingConsentSend(params: {
   // The devices are off until an answer, so the way out stays even when the recorder no longer enforces consent.
   const canStay = agreed && (stored?.isStopped ?? false);
 
+  const isUnstored = agreed && (enforced || canStay) && (stored?.notStored ?? false);
+  const isStoring = stored?.isStoring ?? false;
+  const stayLine = (): RecordingConsentControlsState['stayLine'] => {
+    if (!isUnstored) return null;
+    // The devices are held, so nothing of the person is recorded. While a Stay is under way that is about to change.
+    if (canStay) return isStoring ? null : 'not_stored';
+    return isStoring || stored?.mayBeStored ? 'not_confirmed' : 'not_stored';
+  };
+
   const isLineHidden = (prompt && !prompt.leftOutUntilStay) || !snapshot;
   const line = isLineHidden ? null : roomCheckLine(roomCheck, params.detailFetched(meeting, epoch)?.atMs ?? null);
 
   return {
-    canWithdraw: enforced && agreed,
+    canWithdraw: enforced && agreed && stored?.withdrawFailure !== 'unsupported',
     isWithdrawing: stored?.isWithdrawing ?? false,
     withdrawFailure: stored?.withdrawFailure ?? null,
-    notStored: agreed && (enforced || canStay) && (stored?.notStored ?? false),
-    isStoring: stored?.isStoring ?? false,
+    stayLine: stayLine(),
+    isStoring,
     afterWithdrawal: Boolean(prompt?.recordingId && hasWithdrawn(prompt.recordingId)),
     roomCheck: line,
     devicesBack: !isLineHidden && (line === null || line === 'share_stopped') ? roomCheck.devicesBack : null,
