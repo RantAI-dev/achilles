@@ -13,7 +13,7 @@ use achilles_sheets::project;
 use achilles_workspace::{WorkspaceCaller, WorkspaceError};
 use axum::body::Body;
 use axum::extract::{Extension, Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
@@ -192,7 +192,12 @@ pub(crate) async fn create_sheet_export(
 ) -> Response {
     let request_id = request_id.map(|Extension(id)| id);
     match export(&state, &session, request_id, &raw_asset_id, &headers, body).await {
-        Ok(view) => (StatusCode::CREATED, Json(view)).into_response(),
+        Ok(view) => (
+            StatusCode::CREATED,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(view),
+        )
+            .into_response(),
         Err(err) => err.into_response(),
     }
 }
