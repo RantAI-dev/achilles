@@ -192,7 +192,7 @@ export function evaluateReconnectConsent(params: {
 
   const promptReason = openPromptReason ?? null;
   if (
-    (promptReason === 'reconnect' || promptReason === 'connect_race') &&
+    (promptReason === 'reconnect' || promptReason === 'connect_race' || (promptReason === 'live_start' && unconsented)) &&
     local &&
     (local.micOn || local.cameraOn || local.screenSharing || local.screenShareAudioOn)
   ) {

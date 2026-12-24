@@ -222,12 +222,18 @@ export function mayPublish(params: {
 
 /** After Stay on a notice inside the room. Answers with the devices it turned on, or null. */
 export async function resumeAfterStay(params: {
-  reason: 'connect_race' | 'reconnect';
+  reason: 'connect_race' | 'reconnect' | 'live_start';
   session: MediaSession;
   consent: SessionConsentState;
   isSessionActive: () => boolean;
 }): Promise<{ micOn: boolean; cameraOn: boolean } | null> {
   const { reason, session, consent, isSessionActive } = params;
+  if (reason === 'live_start') {
+    // The notice has said already that the share was stopped.
+    if (consent.preReconnectMedia) consent.preReconnectMedia = { ...consent.preReconnectMedia, screenSharing: false };
+    if (!consent.roomCheck.isHolding) await bringDevicesBack(session, consent, isSessionActive);
+    return null;
+  }
   const restore = reason === 'connect_race' ? consent.pendingConnectRestore : consent.pendingReconnectRestore;
   consent.pendingConnectRestore = null;
   if (reason === 'reconnect') consent.pendingReconnectRestore = null;
