@@ -67,6 +67,10 @@ pub use recordings::{
     VerifiedRecording, drain_orphan_recording_keys, hash_once, reconcile_once,
     recording_owned_keys, run_recording_hash_worker, run_recording_reconcile,
 };
+pub use recordings::{
+    KeyMissing, LogKey, LogKeyConfigError, LogKeyring, MAX_LOG_OBJECT_BYTES,
+    MAX_LOG_OBJECTS_PER_RECORDING, OpenError, SealError, open_log_object, seal_log_object,
+};
 pub use service::MeetingService;
 pub use session_access::{ReadableSessions, session_readers_for_test};
 pub use session_repair::{repair_live_sessions_once, run_session_repair};
