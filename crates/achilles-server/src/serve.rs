@@ -191,6 +191,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     // An export needs both too: the readers exist only with storage and a child program.
     if office_readers.is_some() {
         capabilities.push(office::DOCS_EXPORT_CAPABILITY.to_owned());
+        capabilities.push(office::SHEETS_EXPORT_CAPABILITY.to_owned());
     }
     let auth = AuthState::new(
         auth_service,

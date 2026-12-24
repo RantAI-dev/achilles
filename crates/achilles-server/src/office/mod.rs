@@ -1,5 +1,6 @@
 //! Office imports (docs/ARCHITECTURE.md §4.6): the routes under `/v1/office/imports`, the worker
-//! loop that runs the queued jobs, and the one handler that turns a file into an asset.
+//! loop that runs the queued jobs, and the one handler that turns a file into an asset. And the
+//! export of a stored sheet.
 //!
 //! The job rows, their leases and their settlement live in `achilles-office`. A format plugs in
 //! as an `OfficeImporter` in the registry [`OfficeImports`] is built with.
@@ -13,6 +14,7 @@ pub mod exports;
 mod handler;
 pub mod pictures;
 mod routes;
+mod sheet_export;
 mod worker;
 
 use std::collections::HashMap;
@@ -34,14 +36,25 @@ use uuid::Uuid;
 pub use boot::Loop as ImportLoop;
 pub use boot::registered as registered_importers;
 pub use child::ImportChild;
-pub(crate) use routes::{openapi, router};
+pub(crate) use routes::router;
+pub(crate) use sheet_export::router as sheet_export_router;
 pub use worker::run_import_loop;
+
+/// OpenAPI paths and schemas of the Office routes.
+pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
+    let mut doc = routes::openapi();
+    doc.merge(sheet_export::openapi());
+    doc
+}
 
 /// The capability announced when at least one format can be imported.
 pub(crate) const CAPABILITY: &str = "office.import";
 
 /// The capability announced when a Doc can be downloaded as a Word file.
 pub(crate) const DOCS_EXPORT_CAPABILITY: &str = "docs.export";
+
+/// The capability announced when a sheet can be downloaded as a file.
+pub(crate) const SHEETS_EXPORT_CAPABILITY: &str = "sheets.export";
 
 /// A claim lasts longer than the child's wall time and the reading of the source together, so a
 /// live job needs no heartbeat and only a lost one expires.
