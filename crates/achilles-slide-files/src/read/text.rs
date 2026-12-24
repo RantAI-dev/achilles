@@ -2,6 +2,7 @@
 //! sets becomes a key; R5 gives the rest.
 
 use achilles_office::OfficeError;
+use achilles_office::ooxml::address::{Address, address};
 use achilles_office::ooxml::units::Percent;
 use achilles_slide_codec::Value;
 use achilles_slide_codec::limits::ALL_PERMILLE;
@@ -14,7 +15,9 @@ use yrs::Any;
 
 use super::color::color;
 use super::deck::{Body, Keys, Paragraph, Piece, list, map, num, text};
-use super::dropped::{ACTIONS, EQUATIONS, IMAGES, TEXT_COLUMNS, TEXT_EFFECTS, VERTICAL_TEXT};
+use super::dropped::{
+    ACTIONS, EQUATIONS, IMAGES, OTHER, TEXT_COLUMNS, TEXT_EFFECTS, VERTICAL_TEXT,
+};
 use super::xml::Xml;
 use super::{Part, Reader};
 
@@ -212,15 +215,22 @@ pub(crate) fn link(reader: &mut Reader<'_>, part: &Part<'_>, click: &Xml) -> Opt
     }
 }
 
+/// A deck gives the body of a table cell or of notes no level styles, so what one brings is lost.
+pub(crate) fn lose_list_styles(reader: &mut Reader<'_>, tx_body: Option<&Xml>) {
+    let styles = tx_body.and_then(|body| body.child("lstStyle"));
+    if styles.is_some_and(|styles| !styles.kids.is_empty()) {
+        reader.dropped.add(OTHER);
+    }
+}
+
 /// The deck reads a leading `/` or `#` as a place in our application. In a file it is a path beside
 /// the file or on its server, so an address counts only with a scheme.
 fn is_link(url: &str) -> bool {
-    if url.trim_start_matches(|c| c <= ' ').starts_with(['/', '#']) {
-        return false;
-    }
+    // The deck keeps the address as the file spells it, so its own rule judges that spelling too.
     let entry = ("href".to_owned(), Value::Text(url.to_owned()));
     let value = Value::Map([entry].into_iter().collect());
-    achilles_slide_codec::paint::link(&value).is_ok()
+    matches!(address(url), Address::External(_))
+        && achilles_slide_codec::paint::link(&value).is_ok()
 }
 
 /// The attributes of an `a:pPr` that a paragraph and a level style share.

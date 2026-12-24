@@ -50,6 +50,7 @@ pub(crate) fn read(
         }
     }
     reader.dropped.add_all(OTHER, beside);
+    body_text::lose_list_styles(reader, body);
     body_text::body(reader, &part, body)
 }
 

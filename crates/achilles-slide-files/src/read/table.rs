@@ -1,6 +1,8 @@
 //! A table of a graphic frame: its grid, its cells and their merges. A table holds what its cells
 //! say themselves; the styles of a file have no place in a deck.
 
+use std::ops::RangeInclusive;
+
 use achilles_office::OfficeError;
 use achilles_slide_codec::limits::{MAX_LENGTH, MAX_LIVE_COLS, MAX_LIVE_ROWS};
 use yrs::Any;
@@ -21,6 +23,8 @@ struct Context<'a, 'p, 't> {
     part: &'a Part<'t>,
     /// The `grpSpPr` that an `a:grpFill` shows.
     group_fill: Option<&'a Xml>,
+    /// For each column, the first row no merge taken so far covers.
+    merged_to: Vec<usize>,
 }
 
 /// The keys an `a:tbl` gives its element, and its rows, columns and cells. Nothing for one without
@@ -44,6 +48,7 @@ pub(crate) fn read(
         reader,
         part,
         group_fill,
+        merged_to: vec![0; widths.len()],
     };
     let keys = context.table_keys(table.child("tblPr"))?;
     let mut read = Table {
@@ -114,7 +119,10 @@ impl Context<'_, '_, '_> {
         };
         let bottom = last("rowSpan", row, &table.rows);
         let right = last("gridSpan", col, &table.cols);
-        if under == [false; 2] && [bottom, right] != [row, col] {
+        if under == [false; 2]
+            && [bottom, right] != [row, col]
+            && self.take(row, col..=right, bottom)
+        {
             let corner = table.rows.get(bottom).zip(table.cols.get(right));
             let corner = corner.map(|((row, _), (col, _))| list(vec![text(row), text(col)]));
             keys.extend(corner.map(|corner| ("spanTo", corner)));
@@ -123,11 +131,7 @@ impl Context<'_, '_, '_> {
             self.properties(properties, &mut keys)?;
         }
         let tx_body = node.child("txBody");
-        // A table has no level styles: a cell that brings its own loses them.
-        let styles = tx_body.and_then(|body| body.child("lstStyle"));
-        if styles.is_some_and(|styles| !styles.kids.is_empty()) {
-            self.reader.dropped.add(OTHER);
-        }
+        body_text::lose_list_styles(self.reader, tx_body);
         let ids = table.rows.get(row).zip(table.cols.get(col));
         let ((row, _), (col, _)) = ids.ok_or(OfficeError::Invalid)?;
         Ok(Cell {
@@ -135,6 +139,21 @@ impl Context<'_, '_, '_> {
             keys,
             body: body_text::body(self.reader, self.part, tx_body)?,
         })
+    }
+
+    /// Whether a merge starting on `row` is free of every one before it. A deck leaves a later
+    /// one out without a word, so it is counted here. Cells come row by row, so a column that is
+    /// free on `row` is free below it.
+    fn take(&mut self, row: usize, cols: RangeInclusive<usize>, bottom: usize) -> bool {
+        let Some(cols) = self.merged_to.get_mut(cols) else {
+            return false;
+        };
+        if cols.iter().any(|free| *free > row) {
+            self.reader.dropped.add(OTHER);
+            return false;
+        }
+        cols.fill(bottom + 1);
+        true
     }
 
     fn properties(&mut self, properties: &Xml, keys: &mut Keys) -> Result<(), OfficeError> {
