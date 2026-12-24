@@ -8,10 +8,10 @@ import { NotTested, type Case, type Look, type Seen, type Stage } from '../types
 const JOIN = 'everyone joins with camera and microphone, ana shares her screen';
 const ARRIVES = 'everyone sees and hears everyone, and the screen';
 
-const come = async ({ join, tell, room }: Stage, who: Name, places: number, screen: boolean) => {
+const come = async ({ join, tell, room }: Stage, who: Name, places: number, into = room) => {
   const person = NUMBERS[who];
-  await join(who, { room }, { places });
-  await Promise.all((['camera', 'microphone', ...(screen ? ['screen_share' as const] : [])] as const).map((source) => tell(who, 'publish', { source, person })));
+  await join(who, { room: into }, { places });
+  await Promise.all((['camera', 'microphone', ...(who === 'ana' ? ['screen_share' as const] : [])] as const).map((source) => tell(who, 'publish', { source, person })));
 };
 
 /** Nine need a machine with little else to do. The same with fewer shows on any machine that the checks and the break work. */
@@ -22,14 +22,15 @@ export const withScreen = (people: readonly Name[], browsers: readonly (readonly
     people,
     setup: { why: `${browsers.length} browsers for ${people.length} people`, browsers },
     broken: {
-      what: 'ana does not share her screen',
+      // Everyone still paints, so that the rules for a machine that is too slow have nothing to say about it.
+      what: 'the last one joins another room',
       fails: ARRIVES,
       step: JOIN,
-      instead: (stage) => Promise.all(people.map((who) => come(stage, who, people.length, false))).then(() => {}),
+      instead: (stage) => Promise.all(people.map((who) => come(stage, who, people.length, who === people.at(-1) ? `${stage.room}-other` : stage.room))).then(() => {}),
     },
     async run(stage) {
       const { step, until, stays, cpu, note } = stage;
-      await step(JOIN, () => Promise.all(people.map((who) => come(stage, who, people.length, who === 'ana'))).then(() => {}));
+      await step(JOIN, () => Promise.all(people.map((who) => come(stage, who, people.length))).then(() => {}));
       let last: Seen | undefined;
       const watched = (look: Look): Look => (seen) => look((last = seen));
       const before = await cpu();
