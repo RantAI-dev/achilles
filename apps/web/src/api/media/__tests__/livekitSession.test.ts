@@ -260,6 +260,19 @@ describe('createLiveKitAdapter device members', () => {
 });
 
 describe('createLiveKitAdapter', () => {
+  it('puts the id of the current connection in the snapshot, also a new one after a reconnect', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const local = FakeRoom.lastInstance!.localParticipant as FakeLocalParticipant & { sid?: string };
+    expect(session.getSnapshot().connectionId).toBeUndefined();
+    local.sid = 'PA_first';
+    FakeRoom.lastInstance!.emit(RoomEvent.Reconnected);
+    expect(session.getSnapshot().connectionId).toBe('PA_first');
+    local.sid = 'PA_second';
+    FakeRoom.lastInstance!.emit(RoomEvent.Reconnected);
+    expect(session.getSnapshot().connectionId).toBe('PA_second');
+    await session.leave();
+  });
+
   beforeEach(() => {
     FakeRoom.lastInstance = null;
   });
