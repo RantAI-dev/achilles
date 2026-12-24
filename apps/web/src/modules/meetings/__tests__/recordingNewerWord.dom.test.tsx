@@ -115,7 +115,7 @@ describe('a room that stops and starts recording again', () => {
     it(`keeps the devices off until a new ${how} names the recording`, async () => {
       const page = await noticeOpen();
       await page.flag(false);
-      expect(page.live()).toBe('nothing');
+      expect(page.live()).toBe('mic camera');
       await page.flag(true);
       expect(page.live()).toBe('nothing');
       expect(saysDevicesAreOff(page)).toBe(true);
@@ -128,6 +128,56 @@ describe('a room that stops and starts recording again', () => {
       page.stop();
     });
   }
+});
+
+describe('a room that stops recording while the notice is open', () => {
+  /** The room has stopped, and the server has not said anything about it yet. */
+  async function stopped() {
+    const page = await noticeOpen();
+    await page.turn('share', true);
+    const before = FakeRoom.timesOff;
+    await page.flag(false);
+    await page.pass(3_000);
+    return { page, seen: () => [page.live(), page.notice(), page.line(), FakeRoom.timesOff - before] };
+  }
+
+  it('leaves every device on, also a running screen share', async () => {
+    const { page, seen } = await stopped();
+    expect(seen()).toEqual(['mic camera share', 'rec-1', '', 0]);
+    expect(saysDevicesAreOff(page)).toBe(false);
+    page.stop();
+  });
+
+  for (const how of ['frame', 'fetch'] as const) {
+    it(`closes the notice and leaves every device on when a ${how} says that the recording ended`, async () => {
+      const { page, seen } = await stopped();
+      page.serverSays(null);
+      if (how === 'frame') await page.event('rec-1', 'completed', 5, true);
+      else await page.poll();
+      await page.pass(3_000);
+      expect(seen()).toEqual(['mic camera share', 'none', '', 0]);
+      page.stop();
+    });
+  }
+
+  it('leaves every device on in the next recording when a frame names it before the room records', async () => {
+    const { page, seen } = await stopped();
+    await page.event('rec-1', 'completed', 5, true);
+    await page.event('rec-2', 'starting', 20, true);
+    await page.flag(true);
+    expect(seen()).toEqual(['mic camera share', 'rec-2', '', 0]);
+    page.stop();
+  });
+
+  it('turns the devices off when the room records again, and keeps them off when it stops again', async () => {
+    const { page } = await stopped();
+    await page.flag(true);
+    expect(page.live()).toBe('nothing');
+    await page.flag(false);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-1']);
+    expect(saysDevicesAreOff(page)).toBe(true);
+    page.stop();
+  });
 });
 
 describe('a room that starts recording after the recording was named', () => {
