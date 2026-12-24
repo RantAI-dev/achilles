@@ -348,14 +348,12 @@ export function markDetailFetchStarted(epoch: number, meetingId: string): void {
   });
 }
 
-export function markDetailFetchSucceeded(epoch: number, meetingId: string): void {
+/** `asked`: when a fetch outside the query cache left; without it the query's own fetch counts. */
+export function markDetailFetchSucceeded(epoch: number, meetingId: string, asked?: DetailFetchStamp): void {
   const key = trackerKey(epoch, meetingId);
-  const started = inFlightDetailFetches.get(key);
-  inFlightDetailFetches.delete(key);
-  lastDetailFetches.set(
-    key,
-    started ? { ...started, fromFetchStart: true } : { atMs: Date.now(), seq: nextRecordingClockSeq() }
-  );
+  const started = asked ?? inFlightDetailFetches.get(key);
+  if (!asked) inFlightDetailFetches.delete(key);
+  lastDetailFetches.set(key, started ? { ...started, fromFetchStart: true } : { atMs: Date.now(), seq: nextRecordingClockSeq() });
   // A poll that returns the same detail re-renders nothing, yet its stamp can end a lingering REC.
   notify();
 }

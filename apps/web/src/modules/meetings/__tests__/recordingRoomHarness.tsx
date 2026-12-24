@@ -148,7 +148,10 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean) {
       await settle();
     },
     async pass(ms: number) {
-      await act(async () => { clock.advance(ms); await flush(); });
+      // In steps, so a timer set by the answer to an earlier one falls due as well.
+      for (let left = ms; left > 0; left -= 1000) {
+        await act(async () => { clock.advance(Math.min(left, 1000)); await flush(); });
+      }
     },
     async join() {
       await during(() => state.join({ micOn: true, cameraOn: true }));
