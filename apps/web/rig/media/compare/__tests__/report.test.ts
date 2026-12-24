@@ -250,6 +250,28 @@ describe('the report of a whole session', () => {
     expect(head((await session([], broken)).report)).toContain('0 rows not worse, 0 worse, 0 open. This is not a pass.');
   });
 
+  test('says in the table itself whether the session passes', async () => {
+    const heading = (report: string) => lineOf(report, '| step | who | metric | reference | candidate | difference |')!.split(' | ').at(-1);
+    const [short, long] = ['outcome |', 'outcome (the session is not a pass) |'];
+    const same: RunOne = async () => result([value(RATE, 'frozenMs', 1000)]);
+    expect(heading((await session([], same)).report)).toBe(short);
+    // One open row.
+    expect(heading((await session([], async () => result([value(RATE, 'frozenMs', 1000), value(RATE, 'lipSyncMs', undefined)]))).report)).toBe(long);
+    const stranger: Stranger = { t: 0, saw: 9, length: 3, confirmed: true, viewer: 'ana', from: 'ben', what: 'picture' };
+    const wrong = await session([], async ({ recipe: { name } }) => result([value(RATE, 'frozenMs', 1000)], { strangers: name === 'other' ? [stranger] : [] }));
+    expect(heading(wrong.report)).toBe(long);
+    expect(lineOf(wrong.report, `| ${RATE} | ana sees ben | frozen`)).toContain('| not worse |');
+    const m = machine();
+    let calls = 0;
+    const cut = await session(['--pairs', '6'], async (request) => {
+      if (++calls === 15) m.stop();
+      return same(request);
+    }, m);
+    // Five main pairs are there and all rows are fine, but the session is not finished.
+    expect(cut.report).toContain('1 rows not worse, 0 worse, 0 open. This is not a pass.');
+    expect(heading(cut.report)).toBe(long);
+  });
+
   test('judges lip sync on a rate step only for streams that stay off the slow link', async () => {
     const run: RunOne = async ({ recipe: server }) => {
       const late = server.name === 'other' ? 200 : 10;

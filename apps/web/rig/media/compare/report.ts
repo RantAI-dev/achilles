@@ -68,14 +68,18 @@ const pairName = (kind: PairValue['kind'], no: number) => `${kind === 'main' ? '
 const attemptName = ({ slot, attempt }: PairRecord) =>
   pairName(slot.kind, slot.no) + (attempt > 1 ? `, try ${attempt}` : '');
 
+const countOf = (rows: readonly Row[], outcome: Verdict['outcome']) => rows.filter((row) => row.verdict?.outcome === outcome).length;
+
+function passes(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[]): boolean {
+  const judged = rows.filter((row) => row.verdict).length;
+  return alarms(meta, pairs).length === 0 && meta.state === 'finished' && judged > 0 && countOf(rows, 'not-worse') === judged;
+}
+
 /** A row that is not "not worse" must never read as passed, so both other kinds are counted up front. */
 function countLine(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[]): string {
-  const outcomes = rows.flatMap((row) => (row.verdict ? [row.verdict.outcome] : []));
-  const count = (wanted: (typeof outcomes)[number]) => outcomes.filter((o) => o === wanted).length;
-  const [notWorse, worse, open] = [count('not-worse'), count('worse'), count('can-not-tell')];
+  const [notWorse, worse, open] = [countOf(rows, 'not-worse'), countOf(rows, 'worse'), countOf(rows, 'can-not-tell')];
   const lost = lostTries(pairs);
-  const passes = alarms(meta, pairs).length === 0 && meta.state === 'finished' && notWorse > 0 && worse + open === 0;
-  return `${notWorse} rows not worse, ${worse} worse, ${open} open.${passes ? '' : ' This is not a pass.'}${inDoubt(lost) ? whyInDoubt(lost) : ''}`;
+  return `${notWorse} rows not worse, ${worse} worse, ${open} open.${passes(meta, pairs, rows) ? '' : ' This is not a pass.'}${inDoubt(lost) ? whyInDoubt(lost) : ''}`;
 }
 
 function headLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[]): string[] {
@@ -110,7 +114,8 @@ const nameOf = ({ label, who, metric }: Row, pairs: readonly PairRecord[]): stri
 
 function resultLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[]): string[] {
   const head = ['step', 'who', 'metric', 'reference', 'candidate', 'difference', 'limit'];
-  if (!meta.quick) head.push('noise', 'outcome');
+  // Somebody who reads only the table must not take its good rows for a pass.
+  if (!meta.quick) head.push('noise', passes(meta, pairs, rows) ? 'outcome' : 'outcome (the session is not a pass)');
   const body = rows.map((row) => {
     // In a quick run the difference and the limit are shown, and nothing is judged.
     const { verdict } = row;
