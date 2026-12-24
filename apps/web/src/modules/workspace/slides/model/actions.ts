@@ -7,7 +7,7 @@ import {
 import type { Frame, LineEnd } from '../deck';
 import { planGroup, planOrder, planUngroup, type Order } from './arrangeActions';
 import { planAddImage, planAddLine, planAddShape, planAddText, planDuplicate, planFormat, planPlace, planRemove } from './boxActions';
-import { planSetBackground, planSetBackgroundPicture, planSetSize, planSetTheme, planSetThemeColors, planSetThemeFonts, type Theme } from './deckActions';
+import { planCopyBackground, planSetBackground, planSetBackgroundPicture, planSetSize, planSetTheme, planSetThemeColors, planSetThemeFonts, type Theme } from './deckActions';
 import type { ColorScheme, Fonts, Transition } from './keyValues';
 import { planSetLayout } from './layoutActions';
 import { planSetLine } from './lineActions';
@@ -80,6 +80,8 @@ export interface DeckActions {
   ungroup(page: string, ids: readonly string[]): Refused | undefined;
   /** Of slides, layouts and masters; `null` goes back to the one inherited. */
   setBackground(ids: readonly string[], fill: FillValue | null): Refused | undefined;
+  /** The own background of `from`, or its having none, for the others. */
+  copyBackground(from: string, ids: readonly string[]): Refused | undefined;
   /** As `setBackground`, with a picture that covers the page. */
   setBackgroundPicture(ids: readonly string[], picture: NewPicture): Refused | undefined;
   setTheme(master: string, theme: Theme): Refused | undefined;
@@ -135,6 +137,7 @@ export function createActions(submit: Submit): DeckActions {
     group: (page, ids) => submit<string | null>((view) => planGroup(view, page, ids), null),
     ungroup: (page, ids) => submit((view) => planUngroup(view, page, ids), undefined),
     setBackground: (ids, fill) => submit((view) => planSetBackground(view, ids, fill), undefined),
+    copyBackground: (from, ids) => submit((view) => planCopyBackground(view, from, ids), undefined),
     setBackgroundPicture: (ids, picture) => submit((view) => planSetBackgroundPicture(view, ids, picture), undefined),
     setTheme: (master, theme) => submit((view) => planSetTheme(view, master, theme), undefined),
     setThemeColors: (master, colors) => submit((view) => planSetThemeColors(view, master, colors), undefined),

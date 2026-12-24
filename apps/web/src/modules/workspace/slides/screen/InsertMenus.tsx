@@ -5,7 +5,7 @@ import { Button } from '../../../../components/ui/button';
 import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../../../../components/ui/menu';
 import { cn } from '../../../../lib/cn';
 import { TOOLBAR_BUTTON, ToolbarButton, ToolbarTip } from '../../docs/ToolbarButton';
-import type { DeckModel } from '../model/deckModel';
+import type { DeckModel, LayoutEntry } from '../model/deckModel';
 import { LINE_NAMES, SHAPE_NAMES } from '../model/shapes';
 import { lineShape } from '../stage/lines';
 import type { ImageUrl } from '../stage/pictures';
@@ -57,6 +57,17 @@ function Outlines({ label, names, path, onPick }: { label: string; names: readon
   );
 }
 
+/** A layout as it is chosen: its picture and its name. */
+export function LayoutFace({ model, imageUrl, layout }: { model: DeckModel; imageUrl: ImageUrl; layout: LayoutEntry }) {
+  const page = model.page(layout.id);
+  return (
+    <>
+      <span className="block border border-border bg-card">{page && <Thumbnail page={page} width={112} imageUrl={imageUrl} />}</span>
+      <span className="text-xs">{layout.name ?? 'Layout'}</span>
+    </>
+  );
+}
+
 export function InsertMenus({ model, imageUrl, tool, onAddSlide, onPick }: Props) {
   return (
     <>
@@ -67,15 +78,11 @@ export function InsertMenus({ model, imageUrl, tool, onAddSlide, onPick }: Props
         <More label="New slide with a layout" icon={ChevronDown} narrow />
         <MenuContent side="bottom" align="start" aria-label="Layouts" className="max-h-80 overflow-y-auto">
           <div className="grid grid-cols-2 gap-1">
-            {model.layouts().map((layout) => {
-              const page = model.page(layout.id);
-              return (
-                <MenuItem key={layout.id} className="flex-col gap-1 p-1.5" onClick={() => onAddSlide(layout.id)}>
-                  <span className="block border border-border bg-card">{page && <Thumbnail page={page} width={112} imageUrl={imageUrl} />}</span>
-                  <span className="text-xs">{layout.name ?? 'Layout'}</span>
-                </MenuItem>
-              );
-            })}
+            {model.layouts().map((layout) => (
+              <MenuItem key={layout.id} className="flex-col gap-1 p-1.5" onClick={() => onAddSlide(layout.id)}>
+                <LayoutFace model={model} imageUrl={imageUrl} layout={layout} />
+              </MenuItem>
+            ))}
           </div>
         </MenuContent>
       </MenuRoot>

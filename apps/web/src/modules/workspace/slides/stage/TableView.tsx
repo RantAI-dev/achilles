@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import type { Fill, TableBox } from '../deck';
-import { cssColor } from './css';
+import { cssColor, gradientCss } from './css';
 import type { SourceOf } from './pictures';
 import { boxLabel } from './labels';
 import { tableEdges, type Edge } from './tableEdges';
@@ -11,11 +11,7 @@ import { px, ratio, round } from './units';
 function background(fill: Fill, sourceOf: SourceOf): CSSProperties | null {
   if (fill.type === 'none') return null;
   if (fill.type === 'solid') return { backgroundColor: cssColor(fill.color) };
-  if (fill.type === 'gradient') {
-    const stops = fill.stops.map(([place, color]) => `${cssColor(color)} ${round(ratio(place) * 100)}%`);
-    // CSS counts from upwards, the deck from left to right.
-    return { backgroundImage: `linear-gradient(${round(fill.angle / 60_000 + 90)}deg, ${stops.join(', ')})` };
-  }
+  if (fill.type === 'gradient') return { backgroundImage: gradientCss(fill) };
   const source = sourceOf(fill.image);
   if (!fill.image || typeof source === 'string') return { backgroundColor: 'var(--muted)' };
   const tile = `${fill.image.width}px ${fill.image.height}px`;
