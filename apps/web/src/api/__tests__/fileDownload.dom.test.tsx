@@ -70,9 +70,15 @@ describe('a link to a store on another origin', () => {
 
   it('opens outside the page, which an `inline` answer would otherwise replace', async () => {
     stubDom();
+    // The first press is in a browser that does not say how old a press is.
     await triggerFileDownload(bytesFetch, 'https://store.test/meeting.mp4', 'meeting.mp4');
-    expect(clicks).toEqual([{ href: 'https://store.test/meeting.mp4', download: 'meeting.mp4' }]);
-    expect(targets).toEqual([{ target: '_blank', rel: 'noopener noreferrer', referrer: '' }]);
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } });
+    await triggerFileDownload(bytesFetch, 'https://store.test/meeting.mp4', 'meeting.mp4');
+    const click = { href: 'https://store.test/meeting.mp4', download: 'meeting.mp4' };
+    expect(clicks).toEqual([click, click]);
+    const outside = { target: '_blank', rel: 'noopener noreferrer', referrer: '' };
+    expect(targets).toEqual([outside, outside]);
+    expect(document.querySelector('iframe') === null).toBe(true);
   });
 
   it('goes into a hidden frame once the press is too old for a new tab', async () => {
