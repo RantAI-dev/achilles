@@ -1,4 +1,5 @@
 // The contract of the document model. Positions are 1-based live row and column numbers.
+import type { StoredFilter } from './filterRule';
 import type { FilterCondition, SheetFilter } from './filterTypes';
 
 /** The style table's value, docs/sheets.md "Styles". Flags are only ever `true`. */
@@ -60,6 +61,8 @@ export interface RawSheet {
   cells: ReadonlyMap<string, StoredCell>;
   cellStyles: ReadonlyMap<string, string>;
   merges: ReadonlyMap<string, string>;
+  /** Absent also for a stored value that is no filter. */
+  filter?: StoredFilter;
 }
 
 export interface RawWorkbook {
