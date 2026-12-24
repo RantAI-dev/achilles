@@ -22,8 +22,9 @@ use ironcalc::base::types::{
 
 use crate::left_out::LeftOut;
 use crate::new_sheet::{Budget, col_id, key, literal, push_sheet, row_id, sheet_of, within};
+use crate::xlsx_lookups::Lookups;
 use crate::xlsx_sheet::DAYS_1904;
-use crate::xlsx_style::{Styles, is_date};
+use crate::xlsx_style::Styles;
 
 pub(crate) fn workbook(
     book: &Workbook,
@@ -204,11 +205,7 @@ impl Reader<'_, '_> {
 
     /// A number with a date format moves to the calendar that starts in 1899.
     fn number(&mut self, value: f64, format: i32) -> Result<RawCell, OfficeError> {
-        let dated = self.date1904
-            && self
-                .styles
-                .number_format(format)
-                .is_some_and(|code| is_date(&code));
+        let dated = self.date1904 && self.styles.is_dated(format);
         let value = if dated { value + DAYS_1904 } else { value };
         if rules::number(value).is_err() {
             return literal(&value.to_string());
