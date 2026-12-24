@@ -5,7 +5,6 @@ import { NotTested, type Case } from '../types.ts';
 const PEOPLE = ['ana', 'ben'] as const;
 const PUBLISH = 'ana begins to send her camera and loses her signalling before media is agreed on';
 const ONCE = 'the camera of ana came once';
-const camera = expected('ben', 'ana', ['camera']);
 
 /**
  * The break comes when the server has promised the track. One before that ends the publish with an error in
@@ -43,7 +42,8 @@ export const resumePublish: Case = {
         ...(tracks === 2 ? [] : [`the server has ${tracks} tracks of ana, camera and microphone are 2`]),
       ];
     });
-    await until('the camera goes on', 'ben', 12_000, arrives(camera));
-    await until('it is hers', 'ben', 12_000, mixedUp(eachOther(PEOPLE)));
+    await step('the call goes on', () => Promise.resolve());
+    await until('both still see and hear each other', 'ben', 5000, arrives(eachOther(PEOPLE)));
+    await stays('nobody is taken for somebody else', 'ben', 3000, mixedUp(eachOther(PEOPLE)));
   },
 };

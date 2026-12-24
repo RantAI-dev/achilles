@@ -87,6 +87,20 @@ describe('what goes wrong after a check has held once', () => {
   test('the call of the others, some seconds after somebody was removed from it', async () => {
     expect(await play(kick, from(removed, 3000, media))).toMatchObject({ result: 'fail', check: 'the others still see and hear each other' });
   });
+
+  const back = (e: StateEvent) => e.name === 'reconnected' && e.who === 'ana';
+
+  test('a camera that came and then stands still', async () => {
+    expect(await play(resumePublish, from(back, 3000, media))).toMatchObject({ result: 'fail', check: 'both still see and hear each other' });
+  });
+
+  test('pictures of somebody else, late and in either direction', async () => {
+    for (const viewer of ['ana', 'ben']) {
+      const swapped = (e: RigEvent) => (e.k === 'picture' && e.viewer === viewer ? { ...e, saw: 9 } : e);
+      const { result, check } = await play(resumePublish, from(back, 13_500, swapped, 1000));
+      expect([result, check]).toEqual(['fail', 'nobody is taken for somebody else']);
+    }
+  });
 });
 
 test('who was removed and still gets pictures and sound is found', async () => {
