@@ -128,6 +128,7 @@ export function createSheetText(loadOutput: () => Promise<TextOutput> = loadText
     toStable: (text, sheet) =>
       ask<ReturnType<SheetText['toStable']>>((handle) => JSON.parse(handle.toStable(text, sheet)), { error: 'syntax' }),
     toA1: (stored, sheet) => ask((handle) => handle.toA1(stored, sheet), stored),
+    filterCells: () => null,
     retarget: (text, sheet, caret, next) =>
       ask<ReturnType<SheetText['retarget']>>((handle) => JSON.parse(handle.retarget(text, sheet, caret, JSON.stringify(next))), { text, caret }),
   };
