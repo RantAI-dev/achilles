@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use ironcalc::base::expressions::lexer::LexerMode;
+use ironcalc::base::expressions::parser::static_analysis::add_implicit_intersection;
 use ironcalc::base::expressions::parser::stringify::to_english_string;
 use ironcalc::base::expressions::parser::{Node, Parser};
 use ironcalc::base::expressions::types::CellReferenceRC;
@@ -195,7 +196,8 @@ impl<'a> Converter<'a> {
         let tree = self.typed.parse(&format!("({text})"), at);
         let mut bound = Bound::default();
         bound.collect(&tree);
-        let more = self.says_more_than_a_document(&tree, &bound, cell);
+        let more = self.says_more_than_a_document(&tree, &bound, cell)
+            || matches!(cell, Some((sheet, false)) if self.takes_one_value(&tree, &bound, sheet));
         (!more).then_some(tree)
     }
 
@@ -205,23 +207,28 @@ impl<'a> Converter<'a> {
         bound: &Bound,
         cell: Option<(usize, bool)>,
     ) -> bool {
-        let unknown = |name: &str, in_a_name: bool| {
-            let name = name.to_lowercase();
-            !bound.0.contains(&name)
-                && match cell {
-                    Some((sheet, array)) => !self.gives(sheet, name, array),
-                    None => !in_a_name,
-                }
-        };
         let found = match node {
             Node::ParseErrorKind { .. }
             | Node::WrongReferenceKind { .. }
             | Node::WrongRangeKind { .. }
             | Node::TableNameKind(_) => true,
-            // A name may stand for another one: it keeps its text.
-            Node::NamedVariableKind { name, .. } => unknown(name, true),
+            // In a name, a name may stand for another one: it keeps its text.
+            Node::NamedVariableKind { name, .. } => {
+                let name = name.to_lowercase();
+                !bound.0.contains(&name)
+                    && cell.is_some_and(|(sheet, _)| self.found(sheet, name) == Use::None)
+            }
             Node::NamedFunctionKind { name, .. } => {
-                unknown(name, self.names.contains(&name.to_lowercase()))
+                let name = name.to_lowercase();
+                !bound.0.contains(&name)
+                    && match cell {
+                        Some((sheet, array)) => match self.found(sheet, name) {
+                            Use::Every => false,
+                            Use::Arrays => !array,
+                            Use::None => true,
+                        },
+                        None => !self.names.contains(&name),
+                    }
             }
             _ => false,
         };
@@ -231,18 +238,63 @@ impl<'a> Converter<'a> {
                 .any(|child| self.says_more_than_a_document(child, bound, cell))
     }
 
-    /// Whether the name shows a value in a cell of the sheet `sheet`, looked up as the engine does.
-    fn gives(&self, sheet: usize, name: String, array: bool) -> bool {
+    /// What a cell of the sheet `sheet` gets of the name, looked up as the engine does.
+    fn found(&self, sheet: usize, name: String) -> Use {
         let mut key = (Some(sheet), name);
         let own = self.values.get(&key).copied();
         let found = own.or_else(|| {
             key.0 = None;
             self.values.get(&key).copied()
         });
-        match found {
-            Some(Use::Every) => true,
-            Some(Use::Arrays) => array,
-            Some(Use::None) | None => false,
+        found.unwrap_or(Use::None)
+    }
+
+    /// Whether a name the importer does not know for a range stands where one value is taken, so
+    /// that a plain cell would need an `@` the file does not write. Where the engine puts one on an
+    /// argument of a function that takes a range, the formula is its value too, which is the same.
+    fn takes_one_value(&self, tree: &Node, bound: &Bound, sheet: usize) -> bool {
+        if !self.names_a_range(tree, bound, sheet) {
+            return false;
+        }
+        let mut probe = tree.clone();
+        self.put_ranges(&mut probe, bound, sheet);
+        add_implicit_intersection(&mut probe, true);
+        adds_to_range(&probe, tree)
+    }
+
+    fn is_range_name(&self, node: &Node, bound: &Bound, sheet: usize) -> bool {
+        let Node::NamedVariableKind { name, .. } = node else {
+            return false;
+        };
+        let name = name.to_lowercase();
+        !bound.0.contains(&name) && self.found(sheet, name) == Use::Arrays
+    }
+
+    fn names_a_range(&self, node: &Node, bound: &Bound, sheet: usize) -> bool {
+        self.is_range_name(node, bound, sheet)
+            || children(node)
+                .into_iter()
+                .any(|child| self.names_a_range(child, bound, sheet))
+    }
+
+    /// Writes a range for each such name, as the engine asks no name what it stands for.
+    fn put_ranges(&self, node: &mut Node, bound: &Bound, sheet: usize) {
+        if self.is_range_name(node, bound, sheet) {
+            *node = Node::RangeKind {
+                sheet_name: None,
+                sheet_index: 0,
+                absolute_row1: true,
+                absolute_column1: true,
+                row1: 1,
+                column1: 1,
+                absolute_row2: true,
+                absolute_column2: true,
+                row2: 2,
+                column2: 1,
+            };
+        }
+        for child in children_mut(node) {
+            self.put_ranges(child, bound, sheet);
         }
     }
 
@@ -309,6 +361,26 @@ fn take_added(theirs: &mut Node, own: &Node) {
     }
 }
 
+/// Whether `probe` has an `@` around a range where `own` has a name and no `@`.
+fn adds_to_range(probe: &Node, own: &Node) -> bool {
+    match (probe, own) {
+        (
+            Node::ImplicitIntersection { child, .. },
+            Node::ImplicitIntersection { child: own, .. },
+        ) => adds_to_range(child, own),
+        (Node::ImplicitIntersection { child, .. }, own) => {
+            matches!(
+                (child.as_ref(), own),
+                (Node::RangeKind { .. }, Node::NamedVariableKind { .. })
+            ) || adds_to_range(child, own)
+        }
+        _ => children(probe)
+            .into_iter()
+            .zip(children(own))
+            .any(|(probe, own)| adds_to_range(probe, own)),
+    }
+}
+
 fn children(node: &Node) -> Vec<&Node> {
     match node {
         Node::OpRangeKind { left, right }
@@ -370,7 +442,6 @@ fn children_mut(node: &mut Node) -> Vec<&mut Node> {
 mod tests {
     #![allow(clippy::unwrap_used, reason = "tests")]
 
-    use ironcalc::base::expressions::parser::static_analysis::add_implicit_intersection;
     use ironcalc::base::expressions::parser::stringify::to_rc_format;
 
     use super::*;
@@ -430,7 +501,6 @@ mod tests {
                 "_xlfn.LAMBDA(_xlpm.g,_xlpm.g(1))(_xlfn.LAMBDA(_xlop.x,_xlpm.x))",
                 "=LAMBDA(g,g(1))(LAMBDA(x,x))",
             ),
-            ("Rate*2", "=Rate*2"),
         ] {
             assert_eq!(
                 typed(text, (1, 3), (1, 3)).as_deref(),

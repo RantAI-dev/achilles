@@ -11,7 +11,7 @@ mod support;
 
 use achilles_sheet_calc::Value;
 use achilles_sheet_codec::CellContent;
-use support::package::{Package, WORKBOOK, relation, relationships, spreadsheet_type};
+use support::package::{Package, WORKBOOK, inline, relation, relationships, spreadsheet_type};
 use support::{Imported, cell, number};
 
 const NAMES: &str = concat!(
@@ -73,6 +73,49 @@ fn a_formula_with_a_name_of_fixed_cells_stays() {
         assert_eq!(out.value(0, "B3"), Value::Number(value), "{formula}");
         assert_eq!(out.dropped("formulas"), 0, "{formula}");
     }
+}
+
+#[test]
+fn a_name_of_a_table_column_stays_where_a_range_is_taken() {
+    let rows = format!(
+        concat!(
+            r#"<row r="1">{}{}</row>"#,
+            r#"<row r="2"><c r="A2"><v>20</v></c><c r="B2"><v>2</v></c>"#,
+            r#"<c r="C2"><f>SUM(Prices)</f><v>50</v></c></row>"#,
+            r#"<row r="3"><c r="A3"><v>30</v></c><c r="B3"><v>3</v></c>"#,
+            r#"<c r="C3"><f>SUMPRODUCT(Prices,Counts)</f><v>130</v></c></row>"#,
+        ),
+        inline("A1", "Price"),
+        inline("B1", "Count")
+    );
+    let table = concat!(
+        r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" "#,
+        r#"name="Table1" displayName="Table1" ref="A1:B3"><tableColumns count="2">"#,
+        r#"<tableColumn id="1" name="Price"/><tableColumn id="2" name="Count"/>"#,
+        r#"</tableColumns></table>"#,
+    );
+    let out = Package::rows(&rows)
+        .typed("xl/tables/table1.xml", &spreadsheet_type("table"))
+        .set(
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            relationships(&relation("rId1", "table", "../tables/table1.xml")),
+        )
+        .set("xl/tables/table1.xml", table)
+        .names(concat!(
+            r#"<definedName name="Prices">Table1[Price]</definedName>"#,
+            r#"<definedName name="Counts">Table1[Count]</definedName>"#,
+        ))
+        .import()
+        .unwrap();
+    for (at, value) in [("C2", 50.0), ("C3", 130.0)] {
+        let stored = cell(out.first(), at);
+        assert!(
+            matches!(stored, Some(CellContent::Formula { .. })),
+            "{at}: {stored:?}"
+        );
+        assert_eq!(out.value(0, at), Value::Number(value), "{at}");
+    }
+    assert_eq!(out.dropped("formulas"), 0);
 }
 
 #[test]
