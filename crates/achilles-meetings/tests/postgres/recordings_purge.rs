@@ -458,8 +458,7 @@ async fn a_meeting_and_an_organization_deleted_by_sql_leave_nothing_in_the_store
     let deps = purge_deps(&db.pool, &store);
 
     let mut doomed = Vec::new();
-    let mut fixtures = Vec::new();
-    for _ in 0..2 {
+    for whole_organization in [false, true] {
         let fix = setup_live_meeting(&db.pool, false).await;
         // One recording in each state that holds a log or a file, and one that only failed.
         let composing = composing_recording(&db.pool, &fix).await;
@@ -472,19 +471,19 @@ async fn a_meeting_and_an_organization_deleted_by_sql_leave_nothing_in_the_store
             seed_leftovers(&store, fix.org_id, rec);
             doomed.push((fix.org_id, rec));
         }
-        fixtures.push(fix);
+        // Only one recording captures at a time, so the first meeting goes before the second
+        // one starts its own.
+        let (delete, id) = if whole_organization {
+            ("DELETE FROM organizations WHERE id = $1", fix.org_id)
+        } else {
+            ("DELETE FROM meetings WHERE id = $1", fix.meeting_id)
+        };
+        sqlx::query(delete)
+            .bind(id)
+            .execute(&db.pool)
+            .await
+            .unwrap();
     }
-
-    sqlx::query("DELETE FROM meetings WHERE id = $1")
-        .bind(fixtures[0].meeting_id)
-        .execute(&db.pool)
-        .await
-        .unwrap();
-    sqlx::query("DELETE FROM organizations WHERE id = $1")
-        .bind(fixtures[1].org_id)
-        .execute(&db.pool)
-        .await
-        .unwrap();
     for (_, rec) in &doomed {
         assert!(
             purge_of(&db.pool, *rec).await.is_some(),
