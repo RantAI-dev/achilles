@@ -43,6 +43,7 @@ pub const CAPABILITIES: &[&str] = &[
     "slides.comments",
     "docs.versions",
     "drive.versions",
+    "sheets.filter",
 ];
 
 /// Everything the auth endpoints and their middleware need.

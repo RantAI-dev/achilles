@@ -571,6 +571,7 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
     // Meeting recordings, listed exactly when meetings is (the contract server runs Egress enabled).
     'meetings.recording',
     'notifications',
+    'sheets.filter',
     'slides.comments',
     // W4-2w: Spaces, settings and assets, listed as the server lists it.
     'workspace',

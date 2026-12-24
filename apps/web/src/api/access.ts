@@ -27,6 +27,8 @@ export type FeatureKey =
   | 'docs.versions'
   // The version history of a Drive file.
   | 'drive.versions'
+  // The filter of a sheet: an older server refuses its key, so a client writes it only when announced.
+  | 'sheets.filter'
   // Calendar settings, holidays and rooms (W3-2w); the module itself is the `calendar` ModuleId.
   | 'calendar.settings'
   // Host controls for Meetings (W3-6w).

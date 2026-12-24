@@ -65,6 +65,8 @@ export const MIGRATED_MODULES: readonly string[] = [
   'drive.versions',
   // The sheet on the document socket; no capability, only its contract suite.
   'crdt-sheet',
+  // The filter of a sheet, whose value the demo's socket judges like the server.
+  'sheets.filter',
 ];
 
 // Features with web code for the server and no demo handlers. Not in the list above on purpose: a

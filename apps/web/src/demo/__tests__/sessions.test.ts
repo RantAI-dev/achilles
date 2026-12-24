@@ -120,6 +120,7 @@ describe('contract target', () => {
       'meetings.host',
       'meetings.recording',
       'notifications',
+      'sheets.filter',
       'slides.comments',
       'workspace',
     ]);

@@ -478,6 +478,7 @@ async fn capabilities_name_the_backed_modules_and_are_reexported_from_the_crate_
             "slides.comments",
             "docs.versions",
             "drive.versions",
+            "sheets.filter",
         ]
     );
 }
