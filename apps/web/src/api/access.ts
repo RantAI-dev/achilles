@@ -21,6 +21,8 @@ export type FeatureKey =
   | 'contacts.groups'
   // Comment threads and mentions on a document.
   | 'docs.comments'
+  // Comment threads on a slide or an object of a deck.
+  | 'slides.comments'
   // The version history of a document.
   | 'docs.versions'
   // The version history of a Drive file.
