@@ -2,82 +2,42 @@
  * The media of the logs. The frames of one track are decoded as one stream across objects, and each
  * result is counted to the object that holds the frame.
  */
-import { inOrder, type Opened } from './across';
+import type { Opened } from './across';
+import { chains, type Item, type Link, type MayShow } from './chains';
 import { opusSamples } from './containers';
 import { RATE, type Decoder } from './decoder';
 import { findTone, hasMagenta } from './find';
 import type { Findings, ObjectResult } from './findings';
-import type { Frame } from './mlog';
+import { sizeOf } from './keyframes';
 
-interface Item {
-  object: ObjectResult;
-  frame: Frame;
-  /** False for a frame decoded only so that a later one has what it builds on. */
-  own: boolean;
-  /** A mark in this frame may be there. */
-  may: boolean;
-}
-
-export type MayShow = (log: Opened, frame: Frame) => boolean;
-
-/**
- * One chain per track of one worker. An upload without a row may repeat counted frames, so it gets
- * chains of its own, each led by the counted frames before it.
- */
-function chains(logs: Opened[], results: Map<string, ObjectResult>, mayShow: MayShow): Item[][] {
-  const counted = new Map<string, { seq: number; item: Item }[]>();
-  const out: Item[][] = [];
-  const keyOf = (o: Opened, track: number): string => `${o.name.recording}/${o.name.fence}/${track}`;
-  for (const o of [...logs].sort(inOrder)) {
-    if (!o.counted) continue;
-    for (const frame of o.log.frames) {
-      const chain = counted.get(keyOf(o, frame.track)) ?? [];
-      chain.push({ seq: o.name.seq, item: { object: results.get(o.object)!, frame, own: true, may: mayShow(o, frame) } });
-      counted.set(keyOf(o, frame.track), chain);
+/** What became of the frames of one chain, for every item that stores one of them. */
+function settle(chain: Link[], decoded: boolean[], findings: Findings): void {
+  const { object, frame } = chain[chain.length - 1]![0]!;
+  if (!decoded.includes(true)) findings.problem(object.name, `nothing of a ${frame.kind} track decodes`);
+  let behindLoss = false;
+  chain.forEach((link, i) => {
+    const { frame } = link[0]!;
+    // A keyframe needs no earlier picture and a sound packet stands alone.
+    behindLoss = frame.kind === 'video' && !frame.keyframe && (behindLoss || frame.lostBefore);
+    for (const item of link) {
+      if (decoded[i]) item.decoded = true;
+      else item.failed = true;
+      item.behindLoss ||= behindLoss;
     }
-  }
-  for (const chain of counted.values()) out.push(chain.map((c) => c.item));
-  for (const o of logs.filter((l) => !l.counted)) {
-    for (const n of new Set(o.log.frames.map((f) => f.track))) {
-      const before = (counted.get(keyOf(o, n)) ?? []).filter((c) => c.seq < o.name.seq).map((c) => ({ ...c.item, own: false }));
-      out.push([...before, ...o.log.frames.filter((f) => f.track === n).map((frame) => ({ object: results.get(o.object)!, frame, own: true, may: mayShow(o, frame) }))]);
-    }
-  }
-  return out;
-}
-
-/**
- * A frame that does not decode fails the scan. The one excuse is for a picture that builds on
- * earlier ones: with the loss mark, directly after it, or behind such a picture that failed. A
- * keyframe needs no earlier frame and a sound packet stands alone, so neither is ever excused, and
- * neither is a track that gave nothing at all.
- */
-function judgeFailed(chain: Item[], decoded: boolean[], findings: Findings): void {
-  if (!chain.some((item, i) => item.own && decoded[i])) {
-    findings.problem(chain[chain.length - 1]!.object.name, `nothing of a ${chain[0]!.frame.kind} track decodes`);
-  }
-  let excused = false;
-  chain.forEach(({ object, frame, own }, i) => {
-    const builds = frame.kind === 'video' && !frame.keyframe;
-    excused = !decoded[i] && builds && (excused || frame.lostBefore || chain[i - 1]?.frame.lostBefore === true);
-    if (decoded[i] || !own) return;
-    if (excused) findings.excused.set(object.name, (findings.excused.get(object.name) ?? 0) + 1);
-    else findings.problem(object.name, `a ${frame.kind} frame at offset ${frame.offset} does not decode`);
   });
 }
 
-async function videoChain(chain: Item[], decoder: Decoder, findings: Findings): Promise<void> {
+async function videoChain(chain: Link[], decoder: Decoder, findings: Findings): Promise<void> {
   const decoded = chain.map(() => false);
   // A new size starts a new stream. What comes before the first keyframe has no size and no picture.
   const parts: { from: number; to: number; width: number; height: number }[] = [];
-  chain.forEach(({ frame }, i) => {
+  chain.forEach(([item], i) => {
+    const { frame } = item!;
     let last = parts[parts.length - 1];
     if (frame.keyframe) {
-      const view = Buffer.from(frame.data.buffer, frame.data.byteOffset, frame.data.byteLength);
-      const width = view.readUInt16LE(6) & 0x3fff;
-      const height = view.readUInt16LE(8) & 0x3fff;
-      if (!last || last.width !== width || last.height !== height) {
-        last = { from: i, to: i, width, height };
+      const size = sizeOf(frame.data);
+      if (!last || last.width !== size.width || last.height !== size.height) {
+        last = { from: i, to: i, ...size };
         parts.push(last);
       }
     }
@@ -85,56 +45,75 @@ async function videoChain(chain: Item[], decoder: Decoder, findings: Findings): 
   });
   for (const { from, to, width, height } of parts) {
     // Each frame is marked as one to show: a hidden frame holds a picture all the same.
-    const frames = chain.slice(from, to).map(({ frame }) => {
-      const copy = new Uint8Array(frame.data);
+    const frames = chain.slice(from, to).map(([item]) => {
+      const copy = new Uint8Array(item!.frame.data);
       copy[0]! |= 0x10;
       return copy;
     });
     const got = await decoder.video(frames, width, height, hasMagenta);
     for (const [i, marked] of got.seen) {
-      const item = chain[from + i];
-      if (!item) continue;
+      const link = chain[from + i];
+      if (!link) continue;
       decoded[from + i] = true;
-      if (!item.own) continue;
-      item.object.pictures++;
-      if (marked) findings.hit(item.object.name, 'magenta', `picture at offset ${item.frame.offset}`, { us: item.frame.us, may: item.may });
+      if (marked) for (const item of link) item.marked = true;
     }
-    if (got.broken) findings.problem(chain[from]!.object.name, got.broken);
-    for (const why of got.errors) findings.decoderError(chain[from]!.object.name, why);
+    const first = chain[from]![0]!.object.name;
+    if (got.broken) findings.problem(first, got.broken);
     // An error that cost no frame is one all the same.
-    if (got.seen.size === frames.length) for (const why of got.errors) findings.problem(chain[from]!.object.name, why);
+    for (const why of got.errors) findings.problem(first, why);
   }
-  judgeFailed(chain, decoded, findings);
+  settle(chain, decoded, findings);
 }
 
-async function soundChain(chain: Item[], decoder: Decoder, findings: Findings): Promise<void> {
-  const got = await decoder.sound(chain.map((item) => item.frame.data));
+async function soundChain(chain: Link[], decoder: Decoder, findings: Findings): Promise<void> {
+  const got = await decoder.sound(chain.map(([item]) => item!.frame.data));
   const decoded = chain.map(() => false);
   /** For each decoded packet the sample it ends at. */
-  const ends: { end: number; item: Item }[] = [];
+  const ends: { end: number; link: Link }[] = [];
   let end = 0;
   for (const i of got.packets) {
-    const item = chain[i]!;
+    const link = chain[i]!;
     decoded[i] = true;
-    end += (opusSamples(item.frame.data) * RATE) / 48_000;
-    ends.push({ end, item });
-    if (item.own) item.object.sounds++;
+    end += (opusSamples(link[0]!.frame.data) * RATE) / 48_000;
+    ends.push({ end, link });
   }
-  if (got.broken) findings.problem(chain[0]!.object.name, got.broken);
-  for (const why of got.errors) findings.decoderError(chain[0]!.object.name, why);
-  if (got.packets.length === chain.length) for (const why of got.errors) findings.problem(chain[0]!.object.name, why);
+  const first = chain[0]![0]!.object.name;
+  if (got.broken) findings.problem(first, got.broken);
+  for (const why of got.errors) findings.problem(first, why);
   for (const channel of got.channels) {
-    if (channel.length < end - RATE / 50) findings.problem(chain[0]!.object.name, 'less sound came out than the packets hold');
+    if (channel.length < end - RATE / 50) findings.problem(first, 'less sound came out than the packets hold');
     let at = 0;
-    const marked = new Set<Item>();
     for (const sample of findTone(channel, RATE)) {
       while (at < ends.length - 1 && ends[at]!.end <= sample) at++;
-      const item = ends[at]?.item;
-      if (item?.own) marked.add(item);
+      for (const item of ends[at]?.link ?? []) item.marked = true;
     }
-    for (const item of marked) findings.hit(item.object.name, 'tone', `packet at offset ${item.frame.offset}`, { us: item.frame.us, may: item.may });
   }
-  judgeFailed(chain, decoded, findings);
+  settle(chain, decoded, findings);
+}
+
+/** Says once of each stored frame what its chains gave. One chain is enough for a mark or a failure. */
+function report(items: Iterable<Item>, findings: Findings): void {
+  for (const { object, frame, may, decoded, failed, behindLoss, marked } of items) {
+    const picture = frame.kind === 'video';
+    if (decoded && picture) object.pictures++;
+    if (decoded && !picture) object.sounds++;
+    if (failed) findings.problem(object.name, `a ${frame.kind} frame at offset ${frame.offset} does not decode`);
+    if (behindLoss) findings.behindLoss.set(object.name, (findings.behindLoss.get(object.name) ?? 0) + 1);
+    if (marked && picture) findings.hit(object.name, 'magenta', `picture at offset ${frame.offset}`, { us: frame.us, may });
+    if (marked && !picture) findings.hit(object.name, 'tone', `packet at offset ${frame.offset}`, { us: frame.us, may });
+  }
+}
+
+/** A cut keyframe decodes without a word in `videoChain`, so each is also checked for being whole. */
+export async function scanKeyframes(logs: Opened[], decoder: Decoder, findings: Findings): Promise<void> {
+  const all = logs.flatMap(({ object, log }) => log.frames.filter((f) => f.kind === 'video' && f.keyframe).map((frame) => ({ object, frame })));
+  if (all.length === 0) return;
+  const { refused, complete } = await decoder.keyframes(all.map(({ frame }) => frame.data));
+  for (const { at, why } of refused) {
+    const { object, frame } = all[at]!;
+    findings.problem(object, `the keyframe at offset ${frame.offset} is not whole: ${why}`);
+  }
+  if (!complete) findings.problem(all[0]!.object, `after ${refused.length} keyframes that are not whole the rest was not checked`);
 }
 
 /** Decodes every frame. A track that is named but gave nothing is a problem of its own. */
@@ -155,8 +134,11 @@ export async function scanTracks(
   for (const [key, object] of named) {
     if (!framed.has(key)) findings.problem(object, `track ${key.slice(key.lastIndexOf('/') + 1)} is empty`);
   }
+  const items = new Set<Item>();
   for (const chain of chains(logs, results, mayShow)) {
-    if (chain[0]!.frame.kind === 'video') await videoChain(chain, decoder, findings);
+    for (const link of chain) for (const item of link) items.add(item);
+    if (chain[0]![0]!.frame.kind === 'video') await videoChain(chain, decoder, findings);
     else await soundChain(chain, decoder, findings);
   }
+  report(items, findings);
 }

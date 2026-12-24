@@ -3,7 +3,8 @@
  * it may hold: no mark in picture or sound, none of the forbidden strings.
  *
  *   bun rig/media/objects/scan.ts --objects <dir> --forbid <file> --out <dir> [--keys <file>]
- *     [--open-uploads <dir>] [--allowed <file>] [--clock-shift-ms <n>] [--expect-found <from>..<to>]
+ *     [--open-uploads <dir>] [--allowed <file>] [--clock-shift-ms <n>] [--allow-loss]
+ *     [--expect-found <from>..<to>]
  *
  * Ends with 0 for CLEAN, 1 for FOUND, 2 for NOT PROVEN or a wrong call.
  */
@@ -19,8 +20,8 @@ import { ffmpeg } from './media';
 import { mp4Problems } from './mp4Boxes';
 import { parseLogName, SEALED_MAGIC } from './open';
 import { judge, type Outcome } from './report';
-import { needles, searchText, type Needle } from './text';
-import { scanTracks } from './tracks';
+import { readingsOfName, searchText, searchWords, sought } from './text';
+import { scanKeyframes, scanTracks } from './tracks';
 import { webmProblems } from './webmElements';
 
 export interface ScanInput {
@@ -31,6 +32,8 @@ export interface ScanInput {
   allowed?: Map<string, Interval[]>;
   /** How far a test shifted the clock of the writer. */
   clockShiftMs?: number;
+  /** Accepts pictures behind a loss mark, which prove nothing. */
+  allowLoss?: boolean;
   expect: Range[];
 }
 
@@ -78,11 +81,14 @@ async function scanFile(
 
 export async function scan(input: ScanInput, decoder: Decoder): Promise<Outcome> {
   const findings = new Findings();
-  const list: Needle[] = needles(input.forbid);
+  const list = sought(input.forbid);
+  findings.short = list.words.map(({ line }) => line);
   const logs: Opened[] = [];
   const results = new Map<string, ObjectResult>();
   /** Recording, fence and sequence number of every log in the bucket. */
   const stored = new Set<string>();
+  const lacks = await decoder.lacks();
+  if (lacks !== null) findings.problem('-', `a cut keyframe can not be told from a whole one: ${lacks}`);
   const places = [{ dir: input.objects, label: '' }];
   if (input.openUploads) places.push({ dir: input.openUploads, label: 'open-upload:' });
 
@@ -92,7 +98,9 @@ export async function scan(input: ScanInput, decoder: Decoder): Promise<Outcome>
       const result: ObjectResult = { name, size: 0, kind: 'unknown', row: '', checked: [], pictures: 0, sounds: 0 };
       findings.objects.push(result);
       results.set(name, result);
-      for (const hit of searchText(Buffer.from(file.name), list)) findings.hit(name, 'text', `string ${hit.line} in the name`);
+      for (const hit of searchText(Buffer.from(file.name), list.needles)) findings.hit(name, 'text', `string ${hit.line} in the name`);
+      const words = new Set(readingsOfName(file.name).flatMap((reading) => searchWords(reading, list)));
+      for (const line of words) findings.hit(name, 'text', `string ${line} as a word in the name`);
       if (!file.plain) {
         findings.problem(name, 'not a plain file: not read');
         continue;
@@ -101,7 +109,7 @@ export async function scan(input: ScanInput, decoder: Decoder): Promise<Outcome>
       const bytes = await readFile(path);
       result.size = bytes.length;
       result.kind = kindOf(file.name, bytes);
-      for (const hit of searchText(bytes, list)) {
+      for (const hit of searchText(bytes, list.needles)) {
         findings.hit(name, 'text', `string ${hit.line} as ${hit.form} at offset ${hit.offset} of the stored bytes`);
       }
       result.checked.push('stored bytes and name');
@@ -148,13 +156,14 @@ export async function scan(input: ScanInput, decoder: Decoder): Promise<Outcome>
     }
   }
 
+  if (lacks === null) await scanKeyframes(logs, decoder, findings);
   await scanTracks(logs, results, decoder, findings, (opened, frame) => mayShowMark(opened, frame, intervalsOf(opened), shiftUs));
   for (const { object, log } of logs) {
     const result = results.get(object)!;
     result.checked.push(`${result.pictures} of ${log.frames.filter((f) => f.kind === 'video').length} pictures`);
     result.checked.push(`${result.sounds} of ${log.frames.filter((f) => f.kind === 'audio').length} sound packets`);
   }
-  return judge(findings, input.expect);
+  return judge(findings, input.expect, input.allowLoss);
 }
 
 async function main(args: string[]): Promise<number> {
@@ -167,6 +176,7 @@ async function main(args: string[]): Promise<number> {
     keys: options.keys ? parseKeys(await text(options.keys)) : new Map(),
     allowed: options.allowed ? parseAllowed(await text(options.allowed)) : undefined,
     clockShiftMs: options.clockShiftMs,
+    allowLoss: options.allowLoss,
     expect: options.expect,
   };
   const outcome = await scan(input, ffmpeg);

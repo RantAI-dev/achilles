@@ -1,7 +1,7 @@
 /** The verdict and the text of a scan. */
 import type { Findings, Hit, ObjectResult } from './findings';
 import type { Range } from './inputs';
-import { LIMITS } from './limits';
+import { limits } from './limits';
 
 export type Verdict = 'CLEAN' | 'FOUND' | 'NOT PROVEN';
 
@@ -57,8 +57,9 @@ function listHits(out: string[], hits: Hit[]): void {
 const line = (o: ObjectResult): string =>
   `${o.name}  ${o.size} B  ${o.kind}${o.row ? `, ${o.row}` : ''}  checked: ${o.checked.join(', ') || 'nothing'}`;
 
-export function judge(findings: Findings, expect: Range[]): Outcome {
-  const { objects, hits, problems, excused, decoderErrors } = findings;
+/** `allowLoss` takes pictures behind a loss mark for what they are; without it they forbid a clean result. */
+export function judge(findings: Findings, expect: Range[], allowLoss = false): Outcome {
+  const { objects, hits, problems, behindLoss } = findings;
   const out: string[] = objects.map(line);
   const pictures = objects.reduce((sum, o) => sum + o.pictures, 0);
   const sounds = objects.reduce((sum, o) => sum + o.sounds, 0);
@@ -70,6 +71,9 @@ export function judge(findings: Findings, expect: Range[]): Outcome {
   if (objects.length === 0) all.push({ object: '-', why: 'nothing was scanned' });
   else if (pictures + sounds === 0) all.push({ object: '-', why: 'no picture and no sound was decoded' });
 
+  const lost = [...behindLoss.values()].reduce((sum, count) => sum + count, 0);
+  if (lost > 0 && !allowLoss) all.push({ object: '-', why: `${lost} pictures from a loss mark to the next keyframe prove nothing; --allow-loss accepts that` });
+
   const rowOf = new Map(objects.map((o) => [o.name, o.row]));
   const against = hits.filter((h) => !h.may);
   for (const [title, row] of GROUPS) {
@@ -79,15 +83,17 @@ export function judge(findings: Findings, expect: Range[]): Outcome {
     out.push('', `${title}: ${count}, hits against: ${of.filter((h) => !h.may).length}`);
     listHits(out, of);
   }
-  if (excused.size > 0) {
-    out.push('', 'frames after a marked loss that did not decode:');
-    for (const [object, count] of excused) out.push(`  ${object}  ${count}`);
+  if (findings.short.length > 0) {
+    out.push('', `shorter than 4 characters, so sought only as a whole word in object names and JSON fields, not in media bytes: string ${findings.short.join(', ')} of the list`);
   }
-  if (decoderErrors.size > 0) out.push('', 'decoder errors:', ...[...decoderErrors].map((e) => `  ${e}`));
+  if (lost > 0) {
+    out.push('', `${lost} pictures from a loss mark to the next keyframe, searched on a picture that may be the wrong one:`);
+    for (const [object, count] of behindLoss) out.push(`  ${object}  ${count}`);
+  }
   if (all.length > 0) out.push('', `${all.length} problems:`, ...all.slice(0, PROBLEMS).map((p) => `  ${p.object}  ${p.why}`));
   if (all.length > PROBLEMS) out.push(`  and ${all.length - PROBLEMS} more`);
 
-  const done = (verdict: Verdict, exit: Outcome['exit']): Outcome => ({ verdict, exit, report: `${[...out, '', LIMITS, '', verdict].join('\n')}\n` });
+  const done = (verdict: Verdict, exit: Outcome['exit']): Outcome => ({ verdict, exit, report: `${[...out, '', limits(lost), '', verdict].join('\n')}\n` });
   if (expect.length === 0) {
     if (against.length > 0) return done('FOUND', 1);
     return all.length > 0 ? done('NOT PROVEN', 2) : done('CLEAN', 0);

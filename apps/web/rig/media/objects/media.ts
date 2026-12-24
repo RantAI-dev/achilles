@@ -6,6 +6,7 @@ import { ivf, ogg, opusSamples } from './containers';
 import { RATE, type Decoder, type Sound, type Video } from './decoder';
 import type { Picture } from './find';
 import { file } from './finished';
+import { lacksKeyframeCheck, refusedKeyframes } from './keyframes';
 import { BASE, brokeOff, errorsOf, LIMIT_MS, PICTURE_OUT, pictures, run, soundOut, split } from './tool';
 
 const shown = (log: string): number[] =>
@@ -36,4 +37,4 @@ async function sound(packets: Uint8Array[]): Promise<Sound> {
   return { channels: split(chunks, 2), packets: decoded, errors: errorsOf(ran), broken: brokeOff(ran) };
 }
 
-export const ffmpeg: Decoder = { video, sound, file };
+export const ffmpeg: Decoder = { lacks: lacksKeyframeCheck, keyframes: refusedKeyframes, video, sound, file };

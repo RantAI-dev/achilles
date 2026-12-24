@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { opusSamples } from '../containers';
 import { parseAllowed, parseArgs, parseForbid, parseKeys, parseRange, UsageError } from '../inputs';
-import { needles, searchText } from '../text';
+import { needles, readingsOfName, searchText, searchWords, sought, textsIn } from '../text';
 
 const NAME = 'Zoë "Zed" Ng';
 const ID = '019b5000-0000-7000-8000-0000000000cc';
@@ -101,6 +101,24 @@ describe('forbidden strings written in another way', () => {
   });
 });
 
+describe('forbidden strings of fewer than 4 characters', () => {
+  const words = (string: string, text: string): number[] => searchWords(text, sought([PLAIN, string]));
+
+  test('are sought as a whole word, in any case, and never in bytes', () => {
+    expect(needles(['Eva', 'Evan']).every(({ line }) => line === 2)).toBe(true);
+    for (const text of ['Eva', 'eva putri', 'Putri, EVA', 'egress/Putri_Eva.mp4', '"Eva"']) expect([text, words('Eva', text)]).toEqual([text, [2]]);
+    for (const text of ['Evan', 'Medeva', 'Eva2', 'Ev\u00e1', 'Ev a']) expect([text, words('Eva', text)]).toEqual([text, []]);
+    expect(words('Zo\u00eb', 'Zoe\u0308 Ng')).toEqual([2]);
+    expect(words('A+(', 'an A+( here')).toEqual([2]);
+  });
+
+  test('also in an encoded name, and in each field of a record on its own', () => {
+    expect(readingsOfName('Putri%20Eva%20.mp4').flatMap((name) => words('Eva', name))).toEqual([2]);
+    expect(readingsOfName('100%.mp4')).toEqual(['100%.mp4']);
+    expect(textsIn({ us: 5, people: [{ name: '\nEva' }], speakers: ['x'], none: null })).toEqual(['\nEva', 'x']);
+  });
+});
+
 /** The message of the usage error, which must not repeat what a file held. */
 function refusal(run: () => unknown): string {
   try {
@@ -137,7 +155,8 @@ describe('what the scan is given', () => {
   test('ranges and options', () => {
     expect(parseRange('2026-12-24T12:00:00Z..1798113605000000')).toEqual({ clock: 'log', from: 1798113600000000, to: 1798113605000000, text: '2026-12-24T12:00:00Z..1798113605000000' });
     const options = parseArgs(['--objects', 'o', '--forbid', 'f', '--out', 'r', '--clock-shift-ms', '250', '--expect-found', '0s..5s']);
-    expect([options.clockShiftMs, options.expect.length, options.keys]).toEqual([250, 1, undefined]);
+    expect([options.clockShiftMs, options.expect.length, options.keys, options.allowLoss]).toEqual([250, 1, undefined, false]);
+    expect(parseArgs(['--objects', 'o', '--allow-loss', '--forbid', 'f', '--out', 'r']).allowLoss).toBe(true);
   });
 
   test('the length of an Opus packet from its first byte', () => {
