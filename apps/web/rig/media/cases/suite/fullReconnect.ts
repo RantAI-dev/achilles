@@ -3,15 +3,15 @@ import { arrives, onceEach, report } from '../checks.ts';
 import { NotTested, type Case } from '../types.ts';
 
 const PEOPLE = ['ana', 'ben'] as const;
-const CUT = 'nothing of ana gets through for 20 s';
+const CUT = 'nothing of ana gets through until she is gone for ben';
 const NEW = 'ana is there once, under a new sid, for everyone and for the server';
 const CUT_MS = 20_000;
-/** At 20 s it is not sure whether the client gives up its place, so the cut waits for that. */
+/** As long as the server keeps her place she may take it up again, so the cut waits until both sides have given it up. */
 const LONGEST_MS = 40_000;
 
 export const fullReconnect: Case = {
   name: 'full-reconnect',
-  says: 'After a cut of 20 s ana joins again by herself, and nobody has her twice.',
+  says: 'After a cut in which she lost her place ana joins again by herself, and nobody has her twice.',
   people: PEOPLE,
   seconds: 45,
   broken: {
@@ -27,9 +27,10 @@ export const fullReconnect: Case = {
     await step(CUT, async () => {
       const end = await begin('cut');
       const cutFrom = Date.now();
-      const gaveUp = await waitFor(LONGEST_MS, (seen) => seen.by - cutFrom >= CUT_MS && report(seen, 'ana', 'reconnecting') !== undefined);
+      const gaveUp = await waitFor(LONGEST_MS, (seen) =>
+        seen.by - cutFrom >= CUT_MS && report(seen, 'ana', 'reconnecting') !== undefined && report(seen, 'ben', 'participantDisconnected', { person: 'ana' }) !== undefined);
       const mark = await end();
-      if (!gaveUp) throw new NotTested(`the client of ana did not give up its place in ${LONGEST_MS / 1000} s`);
+      if (!gaveUp) throw new NotTested(`ana and the server did not both give up her place in ${LONGEST_MS / 1000} s`);
       return mark;
     });
     await asks(NEW, 'ben', 20_000, async () => {

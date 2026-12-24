@@ -30,8 +30,9 @@ A case is one file in `suite/`, listed in `list.ts`: the people, the steps, and 
 - `note` prints a fact behind the case. The client may resume after a cut of 8 s or not notice it at all.
 - `NotTested` is thrown when the situation did not come about, for example a cut that took too long.
 
-The cut of `full-reconnect` lasts 20 s, and longer until the client has given up its place: Chrome does
-that after about 16 s, Firefox took up to 29 s.
+The cut of `full-reconnect` lasts at least 20 s, and longer until the client of ana says that it connects
+anew and ben is told that she left. A client that comes back earlier may get its old place again, and then
+the case says nothing about a new one.
 
 `--from <file>` runs the cases of a file outside this folder. `kit.ts` says what such a file exports.
 
