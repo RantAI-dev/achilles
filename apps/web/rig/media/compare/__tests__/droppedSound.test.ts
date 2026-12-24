@@ -90,11 +90,11 @@ test('the same session with a server that drops nothing is not worse and has no 
   expect([row[2], row[4], row.at(-1)]).toEqual(['sound gone, ms', '0', 'not worse']);
 });
 
-test('sound that only arrives stretched is heard, and shows in its own row without a verdict', async () => {
+test('sound that only arrives stretched is heard, and reads worse in its own row', async () => {
   const report = await reportFor((tone) => ({ ms: tone % 30 < 15 ? 80 : 40 }));
   expect(cellsOf(report, 'sound gone, ms').at(-1)).toBe('not worse');
   const row = cellsOf(report, 'stretched sound, ms');
-  expect([row[3], row.at(-1)]).toEqual(['0', 'not judged']);
+  expect([row[3], row.at(-1)]).toEqual(['0', 'worse']);
   expect(Number(row[4])).toBeGreaterThan(100);
   expect(row[5]).toBe(row[4]!);
 });

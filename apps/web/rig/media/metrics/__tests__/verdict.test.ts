@@ -13,15 +13,20 @@ describe('verdict', () => {
       frozenMs: 4000,
       filledPercent: 2,
       goneMs: 1000,
+      stretchedMs: 1000,
       backToTopMs: 5000,
       lipSyncMs: 40,
       lipSyncBackMs: 40,
     });
     expect(LIMITS.rate600).toEqual(LIMITS.rate400);
-    expect(LIMITS.loss10).toEqual({ frozenMs: 1000, filledPercent: 1, goneMs: 500, lipSyncMs: 40 });
-    expect(LIMITS.jitter).toEqual({ frozenMs: 2000, filledPercent: 1, goneMs: 500, lipSyncMs: 40 });
+    expect(LIMITS.loss10).toEqual({ frozenMs: 1000, filledPercent: 1, goneMs: 500, stretchedMs: 500, lipSyncMs: 40 });
+    expect(LIMITS.jitter).toEqual({ frozenMs: 2000, filledPercent: 1, goneMs: 500, stretchedMs: 500, lipSyncMs: 40 });
     expect(LIMITS.bunched).toEqual(LIMITS.jitter);
     expect(LIMITS.cut).toEqual({ backToPictureMs: 2000, backToSoundMs: 2000, lipSyncMs: 40 });
+  });
+
+  test('judges stretched sound on every step that limits the sound gone, with the same number', () => {
+    for (const limits of Object.values(LIMITS)) expect(limits.stretchedMs).toBe(limits.goneMs);
   });
 
   test('is not worse with the median and four of five pairs inside', () => {

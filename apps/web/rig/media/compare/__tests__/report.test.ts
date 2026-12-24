@@ -290,6 +290,16 @@ describe('the report of a whole session', () => {
     for (const { report } of [voided, clean]) expect(report.includes('Loss not checked')).toBe(false);
   });
 
+  test('judges stretched sound where the sound gone has a limit, and only shows it elsewhere', async () => {
+    const row = async (label: string, more: number) => {
+      const run: RunOne = async ({ recipe: { name } }) => result([value(label, 'stretchedMs', name === 'other' ? 100 + more : 100)]);
+      return lineOf((await session(['--steps', 'loss10'], run)).report, `| ${label} | ana sees ben | stretched sound, ms |`);
+    };
+    expect(await row('loss10', 501)).toContain('| 100 | 601 | 501 | 500 | 0 | worse |');
+    expect(await row('loss10', 500)).toContain('| 100 | 600 | 500 | 500 | 0 | not worse |');
+    expect(await row('clean', 501)).toContain('| 100 | 601 | 501 | none | none | not judged |');
+  });
+
   test('judges lip sync on a rate step only for streams that stay off the slow link', async () => {
     const run: RunOne = async ({ recipe: server }) => {
       const late = server.name === 'other' ? 200 : 10;
