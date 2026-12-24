@@ -1,0 +1,41 @@
+// What the recording notice does with the devices: the page keeps them off exactly where the recorder does not
+// itself leave out a person who has not chosen Stay.
+import type { MediaSession } from '../../../api/media/mediaSession';
+import { disableLocalSessionTracks } from './consentSessionTracks';
+import type { RecordingConsentPrompt, SessionConsentState } from './recordingConsentFlow';
+import type { EffectiveActiveRecording } from './recordingState';
+
+/** Only a recording that the server names has the value; the room's flag alone does not. */
+export function leavesOutUntilStay(effective: EffectiveActiveRecording): boolean {
+  return effective.recordingId !== null && effective.activeRecording?.consentEnforced === true;
+}
+
+/** The open notice as the recording that runs now wants it. */
+export function fitNoticeToRecorder(
+  prompt: RecordingConsentPrompt,
+  recordingId: string | null,
+  leavesOut: boolean
+): RecordingConsentPrompt {
+  // Before the join there is no device to give back.
+  if (prompt.reason === 'pre_join' || prompt.reason === 'lobby' || prompt.reason === 'post_join') return prompt;
+  if (Boolean(prompt.leftOutUntilStay) === leavesOut) return prompt;
+  if (!leavesOut) return { ...prompt, leftOutUntilStay: false };
+  // From here it is a notice like any other in the meeting: it follows the recording and closes when that ends.
+  return {
+    ...prompt, recordingId, reason: 'live_start', leftOutUntilStay: true,
+    willEnableMic: false, willEnableCamera: false, screenShareStopped: false,
+  };
+}
+
+/** Turns the devices off and remembers that they are on their way off. */
+export function turnDevicesOff(
+  session: MediaSession,
+  consent: SessionConsentState,
+  flags?: Parameters<typeof disableLocalSessionTracks>[1]
+): void {
+  const off = disableLocalSessionTracks(session, flags);
+  const all = Promise.all([consent.turningOff, off]).then(() => {
+    if (consent.turningOff === all) consent.turningOff = null;
+  });
+  consent.turningOff = all;
+}

@@ -101,7 +101,7 @@ export function useRecordingConsentSend(params: {
     notStored: answered && (stored?.notStored ?? false),
     isStoring: stored?.isStoring ?? false,
     afterWithdrawal: Boolean(prompt?.recordingId && hasWithdrawn(prompt.recordingId)),
-    roomCheck: prompt || !snapshot ? null : roomCheckLine(roomCheck, params.detailFetched(meeting, epoch)?.atMs ?? null),
+    roomCheck: (prompt && !prompt.leftOutUntilStay) || !snapshot ? null : roomCheckLine(roomCheck, params.detailFetched(meeting, epoch)?.atMs ?? null),
     withdraw,
     retryStay,
   };

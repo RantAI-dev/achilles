@@ -405,7 +405,10 @@ export function reconcileActiveRecording({
 
   if (detailActive && wsEntry) {
     if (isRecordingUpdateAtLeastAsNew(wsEntry, detailActive)) {
-      mergedActive = toActiveRecordingResponse(wsEntry);
+      // An event can leave the value out that a fetch has for the same recording.
+      const consentEnforced =
+        wsEntry.consentEnforced ?? (wsEntry.id === detailActive.id ? detailActive.consentEnforced : undefined);
+      mergedActive = toActiveRecordingResponse({ ...wsEntry, consentEnforced });
     } else {
       mergedActive = detailActive;
     }
