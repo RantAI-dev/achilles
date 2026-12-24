@@ -59,7 +59,7 @@ function saved({ session, writing, signal, waitMs = SAVE_WAIT_MS }: CsvDownload)
 }
 
 /** The address to open: http(s), or a path of this origin. Null for any other. */
-function checked(url: string): string | null {
+export function checkedDownloadUrl(url: string): string | null {
   // A browser drops tabs and line ends, which can leave `//host`.
   if (/^\/(?![/\\])[^\t\n\r]*$/.test(url)) return url;
   try {
@@ -88,7 +88,7 @@ async function finish(parts: CsvDownload): Promise<string | null> {
   try {
     const file = await request(signal);
     if (signal.aborted) return null;
-    const url = checked(file.url);
+    const url = checkedDownloadUrl(file.url);
     if (url === null) return EXPORT_FAILED;
     await open(url, file.filename);
     return null;
