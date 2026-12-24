@@ -18,7 +18,7 @@ function screenOf(load: LoadScreen): ComponentType<FileScreenProps> {
   return screen;
 }
 
-class LoadBoundary extends Component<{ onRetry: () => void; children: React.ReactNode }, { failed: boolean }> {
+class LoadBoundary extends Component<{ onRetry: () => void; useOld?: () => void; children: React.ReactNode }, { failed: boolean }> {
   state = { failed: false };
 
   static getDerivedStateFromError() {
@@ -26,12 +26,13 @@ class LoadBoundary extends Component<{ onRetry: () => void; children: React.Reac
   }
 
   render() {
-    return this.state.failed ? <EditorLoadFailed onRetry={this.props.onRetry} /> : this.props.children;
+    const { onRetry, useOld, children } = this.props;
+    return this.state.failed ? <EditorLoadFailed onRetry={onRetry} useOld={useOld} /> : children;
   }
 }
 
-/** `loading` is what is said while it loads. */
-export const LazyScreen: React.FC<FileScreenProps & { load: LoadScreen; loading: string }> = ({ load, loading, ...props }) => {
+/** `loading` is what is said while it loads. `useOld` is offered when it cannot be loaded at all. */
+export const LazyScreen: React.FC<FileScreenProps & { load: LoadScreen; loading: string; useOld?: () => void }> = ({ load, loading, useOld, ...props }) => {
   const [attempt, setAttempt] = useState(0);
   const Screen = screenOf(load);
   const retry = () => {
@@ -40,7 +41,7 @@ export const LazyScreen: React.FC<FileScreenProps & { load: LoadScreen; loading:
     setAttempt((n) => n + 1);
   };
   return (
-    <LoadBoundary key={attempt} onRetry={retry}>
+    <LoadBoundary key={attempt} onRetry={retry} useOld={useOld}>
       <Suspense
         fallback={
           <p role="status" className="flex-1 p-8 text-center text-sm text-muted-foreground">
