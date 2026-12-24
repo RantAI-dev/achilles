@@ -5,16 +5,20 @@
 //!   WebSocket. So a client that cannot join reads an HTTP status, and nothing has to be undone.
 //! - `GET /rtc/validate` and `/rtc/v1/validate` run the same checks without joining. A browser
 //!   cannot see the status of a refused WebSocket, so the client asks here for the reason.
+//! - `POST /twirp/livekit.RoomService/<method>` is LiveKit's server API, for the product and not for
+//!   clients (module `api`). A `POST` to any other path is answered there as well.
 //! - `GET /healthz` and `/readyz`, also as `/health` and `/ready`.
 //!
-//! These routes speak LiveKit's protocol, so their errors are plain text, as LiveKit's are.
+//! The routes for clients speak LiveKit's protocol, so their errors are plain text, as LiveKit's are.
 //!
 //! No log line has a name, a token, a session description, a candidate or an address.
 
+mod api;
 mod connection;
 mod doors;
 mod fresh;
 mod health;
+mod json;
 pub mod limits;
 mod message;
 mod pace;
@@ -34,10 +38,10 @@ use achilles_media_token::Keys;
 use axum::Router;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{Message, WebSocketUpgrade, close_code};
-use axum::extract::{ConnectInfo, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
+use axum::extract::{ConnectInfo, Request as HttpRequest, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{any, get};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -190,12 +194,41 @@ fn router(shell: Arc<Shell>) -> Router {
         .route("/rtc/v1", get(open))
         .route("/rtc/validate", get(validate))
         .route("/rtc/v1/validate", get(validate))
+        .route("/twirp/{*method}", any(api::call))
         .route("/healthz", get(health::health))
         .route("/health", get(health::health))
         .route("/readyz", get(health::ready))
         .route("/ready", get(health::ready))
+        .fallback(no_route)
+        .method_not_allowed_fallback(wrong_method)
         .layer(axum::middleware::map_response(one_request))
         .with_state(shell)
+}
+
+/// A path that is not here. Our API server takes every 404 for something that is gone already, so
+/// it gets none for a call that arrived at the wrong address.
+async fn no_route(
+    shell: State<Arc<Shell>>,
+    peer: ConnectInfo<Peer>,
+    call: HttpRequest,
+) -> Response {
+    let path = call.uri().path();
+    if call.method() == Method::POST || path == "/twirp" || path == "/twirp/" {
+        return api::call(shell, peer, call).await;
+    }
+    StatusCode::NOT_FOUND.into_response()
+}
+
+/// A path that is here, with another method.
+async fn wrong_method(
+    shell: State<Arc<Shell>>,
+    peer: ConnectInfo<Peer>,
+    call: HttpRequest,
+) -> Response {
+    if call.method() == Method::POST {
+        return api::call(shell, peer, call).await;
+    }
+    StatusCode::METHOD_NOT_ALLOWED.into_response()
 }
 
 /// One connection carries one request, so its place and its time limit belong to that request.
