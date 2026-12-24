@@ -2,6 +2,7 @@
 import { redact } from '../driver/redact.ts';
 import { isRateStep, limitOf, type Metric, type Verdict } from '../metrics/verdict.ts';
 import type { BrowserKind } from '../types.ts';
+import { besideLimit } from './besideLimit.ts';
 import type { Identity } from './identity.ts';
 import type { ContainerUse } from './oneRun.ts';
 import { type PairValue, type Row, rowsOf } from './rows.ts';
@@ -39,8 +40,14 @@ const SIDES = { main: { a: 'reference', b: 'candidate' }, noise: { a: 'reference
 /** An empty cell could be read as fine, so every missing value has a word. */
 function shown(metric: Metric, value: number | null | undefined): string {
   if (value === null) return 'never';
-  if (value === undefined) return 'not measured';
+  if (value === undefined || Number.isNaN(value)) return 'not measured';
   return metric === 'filledPercent' ? value.toFixed(1) : String(Math.round(value));
+}
+
+/** The difference of a row, so that the reader sees on which side of the limit it lies. */
+function shownDifference({ metric, difference }: Row, limit: number | undefined): string {
+  const text = shown(metric, difference ?? undefined);
+  return typeof difference === 'number' && !Number.isNaN(difference) && limit !== undefined ? besideLimit(text, difference, limit) : text;
 }
 
 const cell = (text: string): string => redact(text).replaceAll(/\s+/g, ' ').replaceAll('|', '\\|');
@@ -103,7 +110,7 @@ function resultLines(meta: Meta, rows: readonly Row[], pairs: readonly PairRecor
       nameOf(row, pairs),
       shown(row.metric, row.referenceMedian),
       shown(row.metric, row.candidateMedian),
-      shown(row.metric, row.difference ?? undefined),
+      shownDifference(row, limit),
       limit === undefined ? 'none' : String(limit),
     ];
     if (!meta.quick) {
@@ -245,5 +252,7 @@ export function reportOf(meta: Meta, pairs: readonly PairRecord[]): { markdown: 
     .join('\n\n');
   // A quick run has no verdict, so none is written anywhere.
   const values = { meta, pairs, rows: meta.quick ? rows.map((row) => ({ ...row, verdict: undefined })) : rows };
-  return { markdown: `${markdown}\n`, values: `${redact(JSON.stringify(values, null, 2))}\n` };
+  // JSON has no NaN and would write null, which means "never" here.
+  const json = JSON.stringify(values, (_, value: unknown) => (Number.isNaN(value) ? undefined : value), 2);
+  return { markdown: `${markdown}\n`, values: `${redact(json)}\n` };
 }

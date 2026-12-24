@@ -74,6 +74,22 @@ describe('the report of a whole session', () => {
     expect(lineOf(report, `| ${RATE} | ana sees ben | filled-in sound, % |`)).toContain('| 1.3 | 1.3 | 0.0 | 2 | 0.0 | not worse |');
   });
 
+  test('shows on which side of its limit a difference lies', async () => {
+    const by = (more: number): RunOne => async ({ recipe: server }) =>
+      result([value(RATE, 'frozenMs', server.name === 'other' ? 1000 + more : 1000)]);
+    const line = async (more: number) => lineOf((await session([], by(more))).report, `| ${RATE} | ana sees ben | frozen`);
+    expect(await line(4000.4)).toContain('| 1000 | 5000 | 4000.4 | 4000 | 0 | worse |');
+    expect(await line(3999.6)).toContain('| 1000 | 5000 | 4000 | 4000 | 0 | not worse |');
+  });
+
+  test('never shows a value that is no number, and never takes it for "never"', async () => {
+    const run: RunOne = async () => result([value(RATE, 'frozenMs', Number.NaN)]);
+    const { report, values } = await session([], run);
+    expect(lineOf(report, `| ${RATE} | ana sees ben | frozen`)).toContain('| not measured | not measured | not measured | 4000 | none | not measured |');
+    expect(report.includes('NaN')).toBe(false);
+    expect(values.rows[0]!.values[0]!.reference).toBe(undefined);
+  });
+
   test('has the CPU of both servers next to that of the browsers', async () => {
     const run: RunOne = async ({ recipe: server }) =>
       result([], { server: server.name === 'other' ? null : { cpuSeconds: 8.2, throttledShare: 0.25 } });
