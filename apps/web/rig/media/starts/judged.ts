@@ -25,7 +25,7 @@ export function judged(driven: Driven, events: readonly RigEvent[], serverLog: s
   const changes = stateChanges(serverLog);
   // Shaping that was not in place voids every start: the counters cover the whole session.
   const shaping = driven.mark
-    ? validity({ events: [], steps: [driven.mark], senders: [], throttledShare: {} }).reasons
+    ? validity({ events: [], steps: [driven.mark], senders: [], throttledShare: {} }).reasons.map(({ text }) => text)
     : driven.shape === 'clean' ? [] : ['the counters of the shaping were not read'];
   return {
     ...driven,

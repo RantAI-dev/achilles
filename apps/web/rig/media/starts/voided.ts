@@ -24,5 +24,5 @@ export function voidReasons(events: readonly RigEvent[], start: Start, what: Wha
     }
   }
   const step = { step: 'clean', start: from, end } as const;
-  return [...reasons, ...validity({ events, steps: [step], senders: painting, throttledShare: throttled }).reasons];
+  return [...reasons, ...validity({ events, steps: [step], senders: painting, throttledShare: throttled }).reasons.map(({ text }) => text)];
 }
