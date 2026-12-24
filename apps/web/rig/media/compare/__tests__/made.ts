@@ -38,7 +38,7 @@ export function result(values: Measured[] = [], more: Partial<RunResult> = {}): 
     people: 3,
     size: '640x360',
     containers: { ana: { cpuSeconds: 30, throttledShare: 0 } },
-    intrusions: [],
+    strangers: [],
     versions: { server: null, browser: 'Chrome 154', client: null },
     failed: null,
     serverStarted: true,

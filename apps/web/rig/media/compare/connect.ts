@@ -81,18 +81,6 @@ export function measuredOf(result: RigResult, timeline: readonly TimelinePart[])
   });
 }
 
-function intrusionsOf(result: RigResult, timeline: readonly TimelinePart[]): string[] {
-  return result.steps.flatMap((step, index) =>
-    step.watched.flatMap((w) =>
-      ([['picture', w.wrongPictures], ['melody', w.wrongMelody]] as const).flatMap(([what, found]) =>
-        found?.length
-          ? [`${timeline[index]?.label}: ${trackName(w.viewer, w.from)}, ${what} of another person, ${found.length} times`]
-          : [],
-      ),
-    ),
-  );
-}
-
 const useOf = ({ periods, throttled, usedMs }: CpuUse): ContainerUse => ({
   cpuSeconds: usedMs / 1000,
   throttledShare: periods ? throttled / periods : 0,
@@ -117,7 +105,7 @@ export function resultOf(result: RigResult, timeline: readonly TimelinePart[]): 
     size: result.size === 'small' ? '640x360' : '1280x720',
     containers,
     server: serverUseOf(result, timeline),
-    intrusions: intrusionsOf(result, timeline),
+    strangers: result.strangers,
     versions: result.versions,
     failed: result.failed,
     sound: soundsOf(result, timeline),

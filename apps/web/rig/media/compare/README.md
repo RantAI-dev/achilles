@@ -88,10 +88,16 @@ step is more than twice as far from zero as with the reference. It is a hint and
 `## Pauses of the sound device` says what was taken out of `sound gone`, per track and pair and summed per
 server. A gap is taken out when the audio clock of the watching browser jumped by more than 5 ms near it and
 the browser filled nothing in. A gap of more than ten times the jump stays gone. Nothing else counts as a
-pause: a gap without a jump is gone. With jumps in
-more than a tenth of the seconds of a step its sound is `not measured`. When the two sides of a pair differ
-in the time taken out by more than half the limit of `sound gone`, on any track, the pair is void and
-neither server is blamed for it.
+pause: a gap without a jump is gone. With jumps in more than a tenth of the seconds of a step its sound is
+`not measured`. When the two sides of a pair differ in the time taken out by more than half the limit of
+`sound gone`, on any track, the pair is void and neither server is blamed for it.
+
+**A wrong person fails the session.** Three pictures in a row, or five tones, of the same other person
+prove that a viewer got the track of somebody else. One such case on the candidate's side, in any try
+and also in a void one, puts `FAIL` into the first line, and the command ends with an exit code other
+than 0. On the reference's side the first line says it too, and the session is no pass, because then
+the rig or the reference is in doubt. Shorter readings are listed with their time and change nothing:
+one bad reading of a picture in 256 passes for a good one, and three tones can fit by chance.
 
 Below it: every single value, void pairs with side and reason, failed runs and wrong persons, load
 and memory and the CPU of the browsers and of the server per pair, and the versions and hashes of

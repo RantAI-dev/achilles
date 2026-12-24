@@ -4,10 +4,10 @@ import { backToPicture, backToTop, pictureMetrics } from '../metrics/pictures.ts
 import { backToSound, filledIn, soundGone } from '../metrics/sound.ts';
 import { isRateStep } from '../metrics/verdict.ts';
 import { inboundOf, soundOf, type Watched } from '../metrics/watch.ts';
-import { wrongMelody, wrongPictures } from '../metrics/wrongPerson.ts';
+import { melodiesOfOthers, picturesOfOthers, wrongMelody, wrongPictures } from '../metrics/wrongPerson.ts';
 import { SIZES } from '../page/sizes.ts';
 import type { RigEvent, StepMark } from '../types.ts';
-import type { WatchedStep } from './result.ts';
+import type { Stranger, WatchedStep } from './result.ts';
 
 /** Growth of the browser's own count of frozen time. A counter that fell belongs to a new receiver. */
 export function browserFrozen(events: readonly RigEvent[], camera: Watched, step: StepMark): number | null {
@@ -29,6 +29,19 @@ function about(events: readonly RigEvent[], camera: Watched): RigEvent[] {
     // The melodies of everybody, with their clocks, are what a wrong person is recognised by.
     return e.k === 'clock' || e.k === 'melody-start';
   });
+}
+
+/**
+ * Every reading of another person on one camera and its sound. Unlike the numbers of a step it covers
+ * the whole run: a wrong person during the join or between two steps is one too.
+ */
+export function strangersOn(all: readonly RigEvent[], camera: Watched): Stranger[] {
+  const events = about(all, camera);
+  const { viewer, from } = camera;
+  return [
+    ...(picturesOfOthers(events, camera) ?? []).map((one) => ({ ...one, viewer, from, what: 'picture' as const })),
+    ...(melodiesOfOthers(events, soundOf(camera)) ?? []).map((one) => ({ ...one, viewer, from, what: 'sound' as const })),
+  ];
 }
 
 /** The numbers of one camera in every step. */

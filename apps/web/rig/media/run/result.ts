@@ -4,7 +4,7 @@ import type { LipSync } from '../metrics/lipsync.ts';
 import type { PictureMetrics } from '../metrics/pictures.ts';
 import type { Validity } from '../metrics/validity.ts';
 import type { Recovery } from '../metrics/watch.ts';
-import type { Intrusion } from '../metrics/wrongPerson.ts';
+import type { Intrusion, Reading } from '../metrics/wrongPerson.ts';
 import type { CpuUse } from '../stack/stack.ts';
 import type { BrowserKind, ServerRecipe, StepMark, StepName } from '../types.ts';
 import type { PictureSize } from '../driver/protocol.ts';
@@ -78,6 +78,13 @@ export interface TimedCpuUse extends CpuUse {
   ms: number;
 }
 
+/** Another person than the track says, on one track of the run. */
+export interface Stranger extends Reading {
+  viewer: string;
+  from: string;
+  what: 'picture' | 'sound';
+}
+
 export interface StepResult {
   mark: StepMark;
   /** Load average over one minute at the end of the step. */
@@ -105,6 +112,8 @@ export interface RunResult {
   validity: Validity;
   /** The steps that were finished. */
   steps: StepResult[];
+  /** Over the whole run, in order of time. */
+  strangers: Stranger[];
   loopback: Loopback | null;
   /** CPU use of each browser from the first step to the end of the last one, by its person. */
   cpu: Record<string, CpuUse>;

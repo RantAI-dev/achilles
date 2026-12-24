@@ -26,6 +26,7 @@ const result: RunResult = {
   versions: { server: '1.14.1', browser: 'Chrome/154.0.0.0', client: '2.25.0' },
   failed: null,
   serverStarted: true,
+  strangers: [],
   validity: { valid: true, reasons: [] },
   steps: [{
     mark: { step: 'rate400', start: 0, end: 40_000, shaped: { up: counters, down: counters } },

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { compareServers } from '../compare';
 import { identityOf } from '../identity';
+import type { Stranger } from '../../run/result';
 import type { RunOne, RunResult, ServerUse } from '../oneRun';
 import { parseOptions } from '../options';
 import type { Row } from '../rows';
@@ -166,6 +167,36 @@ describe('the report of a whole session', () => {
     const once = await session([], dead(['other'], {}, 'main-3'));
     expect(once.report.split('\n')[0]).toBe('# Chrome only (Chrome 154), 640x360, 3 people');
     expect(once.code).toBe(0);
+  });
+
+  test('fails for one confirmed wrong person on the side of the candidate, also in a void try', async () => {
+    const stranger = (more: Partial<Stranger> = {}): Stranger => ({
+      t: Date.UTC(2026, 0, 2, 3, 4, 5, 678), saw: 9, length: 3, confirmed: true, viewer: 'ana', from: 'ben', what: 'picture', ...more,
+    });
+    const at = (place: string, strangers: Stranger[], more: Partial<RunResult> = {}): RunOne => async ({ out }) =>
+      result([value(RATE, 'frozenMs', 1000)], `${basename(dirname(out))}/${basename(out)}` === place ? { strangers, ...more } : {});
+    const voided: Partial<RunResult> = { valid: false, reasons: [{ kind: 'load', text: 'ana: stalled 300 ms' }] };
+
+    for (const [args, first] of [[[], '# FAIL: '], [['--quick'], '# FAIL: ']] as const) {
+      const { report, code } = await session([...args], at('main-1/b', [stranger()], voided));
+      expect(report.split('\n')[0]!.startsWith(`${first}the picture or the sound of a wrong person on the candidate's side, 1 times.`)).toBe(true);
+      expect(report).toContain('| P1 | candidate | other | 2026-01-02T03:04:05.678Z: ana sees ben, but got person 9, pictures in a row: 3 |');
+      expect(code).toBe(1);
+    }
+
+    for (const place of ['main-2/a', 'noise-1/b']) {
+      const doubt = await session([], at(place, [stranger({ what: 'sound', length: 5 })]));
+      expect(doubt.report.split('\n')[0]).toContain("on the reference's side, 1 times: the instrument or the reference is in doubt. This is not a pass.");
+      expect(doubt.report.split('\n')[2]).toBe('1 rows not worse, 0 worse, 0 open. This is not a pass.');
+      expect(doubt.code).toBe(1);
+    }
+
+    const short = await session([], at('main-2/b', [stranger({ length: 2, confirmed: false }), stranger({ what: 'sound', length: 4, confirmed: false })]));
+    expect(short.report.split('\n')[0]).toBe('# Chrome only (Chrome 154), 640x360, 3 people');
+    expect(short.report.split('\n')[2]).toBe('1 rows not worse, 0 worse, 0 open.');
+    expect(short.code).toBe(0);
+    expect(short.report).toContain("On the reference's side: 0. On the candidate's: 2.");
+    expect(short.report).toContain('| P2 | candidate | 2026-01-02T03:04:05.678Z: ana hears ben, but got person 9, tones in a row: 4 |');
   });
 
   test('has the CPU of both servers next to that of the browsers', async () => {

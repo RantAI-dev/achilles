@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { RigEvent } from '../../types';
-import { wrongMelody, wrongPictures } from '../wrongPerson';
+import { melodiesOfOthers, picturesOfOthers, wrongMelody, wrongPictures } from '../wrongPerson';
 import { audio, picture, sender, T0, tones, video } from './run';
 
 /** Person 9 sends too, from a little after person 3 did. */
@@ -11,28 +11,40 @@ const other: RigEvent[] = [
 const senders = [...sender(-3000, 8000), ...other];
 
 describe('wrong person', () => {
-  test('needs three strips of another person in a row', () => {
-    const seen = (...people: (number | null)[]) =>
-      wrongPictures(
-        [...senders, ...people.map((saw, i) => picture(i * 100, saw === null ? null : i * 100, { saw }))],
-        video,
-      );
+  const shown = (people: (number | null)[]): RigEvent[] => [
+    ...senders,
+    ...people.map((saw, i) => picture(i * 100, saw === null ? null : i * 100, { saw })),
+  ];
+
+  test('needs three strips of the same other person in a row, and names that person', () => {
+    const seen = (...people: (number | null)[]) => wrongPictures(shown(people), video);
     expect(seen(3, 9, 9, 3, 9, 9, null, 9)).toEqual([]);
-    expect(seen(3, 9, 12, 9, 3)).toEqual([{ t: T0 + 100, saw: 9 }]);
+    expect(seen(3, 9, 12, 9, 3)).toEqual([]);
+    expect(seen(9, 12, 12, 12)).toEqual([{ t: T0 + 100, saw: 12 }]);
+    expect(seen(3, 9, 9, 9, 9, 12, 12, 12)).toEqual([{ t: T0 + 100, saw: 9 }, { t: T0 + 500, saw: 12 }]);
     expect(wrongPictures([picture(0, 0)], video)).toBeNull();
   });
 
-  const heard = (length: number) =>
-    wrongMelody(
-      [
-        ...senders,
-        // Person 9 sounds as their own sender plays it, 180 ms late.
-        tones(0, 2000, {}),
-        tones(2000, 2000 + length, { who: () => 9, melodyAt: -900 }),
-        tones(2000 + length, 5000, {}),
-      ],
-      audio,
-    )!;
+  test('keeps the shorter readings apart, with their person and length', () => {
+    expect(picturesOfOthers(shown([3, 9, 9, 12, null, 9, 9, 9, 9]), video)).toEqual([
+      { t: T0 + 100, saw: 9, length: 2, confirmed: false },
+      { t: T0 + 300, saw: 12, length: 1, confirmed: false },
+      { t: T0 + 500, saw: 9, length: 4, confirmed: true },
+    ]);
+    for (const [ms, length, confirmed] of [[120, 0, false], [240, 4, false], [360, 6, true]] as const) {
+      const found = melodiesOfOthers(sounding(ms), audio)!;
+      expect(found.map((one) => [one.saw, one.length, one.confirmed])).toEqual(length ? [[9, length, confirmed]] : []);
+    }
+  });
+
+  const sounding = (length: number): RigEvent[] => [
+    ...senders,
+    // Person 9 sounds as their own sender plays it, 180 ms late.
+    tones(0, 2000, {}),
+    tones(2000, 2000 + length, { who: () => 9, melodyAt: -900 }),
+    tones(2000 + length, 5000, {}),
+  ];
+  const heard = (length: number) => wrongMelody(sounding(length), audio)!;
 
   test('needs five symbols of another person in a row', () => {
     expect(heard(240)).toEqual([]);
