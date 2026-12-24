@@ -76,7 +76,7 @@ describe('the handle', () => {
 
   it('is easier to hit than to see, and shows a crosshair', () => {
     const h = setup();
-    expect([h.cursor(...CORNER), h.cursor(246, 70), h.cursor(234, 58)]).toEqual(['crosshair', 'crosshair', 'crosshair']);
+    expect([h.cursor(...CORNER), h.cursor(245, 69), h.cursor(235, 59)]).toEqual(['crosshair', 'crosshair', 'crosshair']);
     expect([h.cursor(252, 64), h.cursor(240, 76), h.cursor(200, 50)]).toEqual(['', '', '']);
   });
 

@@ -28,7 +28,7 @@ export interface Filled {
 type Line = (k: number) => number | string | undefined;
 
 type Item =
-  | { kind: 'number' | 'date'; value: number }
+  | { kind: 'number' | 'date' | 'time'; value: number }
   | { kind: 'text'; prefix: string; digits: string }
   | { kind: 'word'; text: string; lists: WordList[] }
   | { kind: 'other' };
@@ -43,7 +43,7 @@ interface Run {
 function itemOf({ stored, numFmt }: SourceCell, lists: readonly WordList[]): Item {
   if (typeof stored === 'number') {
     const format = kindOf(numFmt);
-    return { kind: format === 'date' || format === 'datetime' ? 'date' : 'number', value: stored };
+    return { kind: format === 'datetime' ? 'date' : format === 'date' || format === 'time' ? format : 'number', value: stored };
   }
   if (typeof stored !== 'string' || stored.startsWith('=')) return { kind: 'other' };
   const text = stored.startsWith("'") ? stored.slice(1) : stored;
@@ -157,10 +157,8 @@ function numberedTexts(items: Extract<Item, { kind: 'text' }>[]): Line | null {
     return step === null ? null : (k) => written(BigInt(wrap(places[0] + step * k, 4) + 1));
   }
   const step = values.length === 1 ? 1n : values[1] - values[0];
-  if (values.every((value, i) => i === 0 || value - values[i - 1] === step)) return (k) => written(values[0] + step * BigInt(k));
-  // Counted from the first, so that numbers a double cannot hold keep their digits.
-  const fit = straight(values.map((value) => Number(value - values[0])));
-  return (k) => written(values[0] + BigInt(Math.round(fit(k))));
+  const even = values.every((value, i) => i === 0 || value - values[i - 1] === step);
+  return even ? (k) => written(values[0] + step * BigInt(k)) : null;
 }
 
 /** As the source cell writes it: all capitals, all small, or as the list has it. */
@@ -185,8 +183,16 @@ function lineOf(run: Run, mode: SeriesMode): Line | null {
   if (first.kind === 'word') return words(run);
   if (first.kind === 'text') return numberedTexts(run.items as Extract<Item, { kind: 'text' }>[]);
   const values = run.items.map((item) => (item as Extract<Item, { value: number }>).value);
-  if (values.length === 1) return mode === 'count' ? (k) => values[0] + k : null;
-  return first.kind === 'date' ? dates(values) : straight(values);
+  // A time counts by the hour.
+  const step = first.kind === 'time' ? 1 / 24 : 1;
+  if (values.length === 1 && mode !== 'count') return null;
+  if (first.kind !== 'date') return values.length === 1 ? (k) => values[0] + step * k : straight(values);
+  const line = values.length === 1 ? (k: number) => values[0] + k : dates(values);
+  return (k) => {
+    const value = line(k);
+    // Past the last date the source is repeated.
+    return typeof value === 'number' && value >= MAX_DATE_SERIAL + 1 ? undefined : value;
+  };
 }
 
 export function seriesOf(cells: readonly SourceCell[], { locale, mode }: { locale?: string; mode: SeriesMode }): (place: number) => Filled {

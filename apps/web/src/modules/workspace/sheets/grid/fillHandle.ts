@@ -6,7 +6,7 @@ import { along, startOf, type View } from './viewport';
 
 /** The side of the square that is drawn, and how far from its middle it is taken. */
 const SIZE = 7;
-const REACH = 7;
+const REACH = 5;
 
 /** The area whose corner carries the handle, or null when there is none. */
 export function handleArea({ fill: filling, readOnly, edit, selection }: SheetGridProps): Area | null {
