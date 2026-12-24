@@ -302,6 +302,9 @@ pub(crate) fn levels(
     let nodes: Vec<Option<&Xml>> = (1..=MAX_LEVEL_STYLES)
         .map(|level| style.and_then(|style| style.child(&format!("lvl{level}pPr"))))
         .collect();
+    if nodes.iter().flatten().any(|node| pictured(node)) {
+        reader.dropped.add(IMAGES);
+    }
     let mut defaults = nodes
         .iter()
         .flatten()
