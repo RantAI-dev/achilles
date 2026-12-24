@@ -598,6 +598,31 @@ describeContract("meetings.recording", (target) => {
     }
   });
 
+  test("delete: answers say whether a recording may be deleted, and one that may not is refused", async () => {
+    const org = await orgWithRoles(target());
+    const host = org.member;
+    const { meeting: m1, roomName: room1 } = await liveMeeting(target(), host, {
+      kind: "scheduled", title: "Kept until finished", participantIds: [],
+    });
+    const flags = (isDeletable: boolean) => ({
+      isDeletable, isDelayed: false, expectedReadyAt: null, hasMissingPeople: false, hasMissingPictures: false,
+    });
+    try {
+      const rec = await json<RecordingRec>(await startRec(target(), host, m1.id, {}), 201);
+      expect(rec).toMatchObject(flags(false));
+      await expectErrorEnvelope(await deleteRec(target(), host, m1.id, rec.id), "conflict");
+      const stopping = await json<RecordingRec>(await stopRec(target(), host, m1.id, rec.id, {}), 200);
+      expect(stopping).toMatchObject(flags(false));
+      await expectErrorEnvelope(await deleteRec(target(), host, m1.id, rec.id), "conflict");
+
+      await finishRecording(target(), { orgId: org.orgId, recordingId: rec.id, roomName: room1 });
+      expect(await waitReady(target(), host, m1.id, rec.id)).toMatchObject(flags(true));
+      expect((await deleteRec(target(), host, m1.id, rec.id)).status).toBe(204);
+    } finally {
+      await cleanupRecording(target(), host, m1.id, room1, org.orgId);
+    }
+  });
+
   test("delete: a failed recording deletes over HTTP with 204 and is gone from the list", async () => {
     const org = await orgWithRoles(target());
     const host = org.member;
