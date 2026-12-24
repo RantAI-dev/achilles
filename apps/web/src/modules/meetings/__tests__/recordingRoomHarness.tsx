@@ -112,6 +112,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
   const meetingWith = (says: ServerSays): Detail => ({ ...makeMeeting({ activeRecording: says }), ...holdField() });
   let server = meetingWith(atStart);
   let serverFails = false;
+  let joinFails = false;
   let gate: Promise<void> | null = null;
   let asked = 0;
   let state!: State;
@@ -122,10 +123,13 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
     adapter: createLiveKitAdapter(),
     onState: (s) => { state = s; },
     onConsent: (call) => answerConsent(call),
-    onJoin: () => ({
-      serverUrl: 'wss://lk', roomName: 'room', token: 't', identity: 'user-1-id', expiresAt: minute(59),
-      activeRecording: server.activeRecording ?? null, ...holdField(),
-    }),
+    onJoin: () => {
+      if (joinFails) throw new Error('offline');
+      return {
+        serverUrl: 'wss://lk', roomName: 'room', token: 't', identity: 'user-1-id', expiresAt: minute(59),
+        activeRecording: server.activeRecording ?? null, ...holdField(),
+      };
+    },
     onGetMeeting: async () => {
       asked += 1;
       const answer = server;
@@ -157,6 +161,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
     /** What the server answers from now on about holding the devices after a reconnect. */
     serverHolds(value: boolean) { hold = value; server = meetingWith(server.activeRecording ?? null); },
     serverFails(fails: boolean) { serverFails = fails; },
+    joinFails(fails: boolean) { joinFails = fails; },
     /** How the server answers a withdrawal from now on; without a function it stores it. */
     withdrawalAnswer(answer?: (call: ConsentCall) => unknown) {
       answerConsent = (call) => (call.decision === 'withdraw' && answer ? answer(call) : storeAsSent(call));
@@ -211,10 +216,11 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
         await leaving;
       });
     },
-    async removed() {
+    /** The media server ends the session; without a reason the media kit gave up reconnecting. */
+    async ended(reason?: 'PARTICIPANT_REMOVED' | 'DUPLICATE_IDENTITY') {
       await act(async () => {
         room().state = ConnectionState.Disconnected;
-        room().emit(RoomEvent.Disconnected, realLivekitClient.DisconnectReason.PARTICIPANT_REMOVED);
+        room().emit(RoomEvent.Disconnected, reason && realLivekitClient.DisconnectReason[reason]);
         await flush();
         clock.advance(1000);
         await flush();

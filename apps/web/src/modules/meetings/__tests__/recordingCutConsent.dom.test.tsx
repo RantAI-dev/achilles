@@ -85,7 +85,7 @@ describe('after a reconnect in a room that is recording', () => {
       expect([page.live(), page.notice()]).toEqual(['mic', 'none']);
       expect(page.line()).toMatch(/screen share was stopped/);
       await page.turn('share', true);
-      expect([page.live(), page.line()]).toEqual(['mic share', '']);
+      expect([page.live(), page.line()]).toEqual(['mic share', 'Your microphone is on again.']);
       page.stop();
     });
   }

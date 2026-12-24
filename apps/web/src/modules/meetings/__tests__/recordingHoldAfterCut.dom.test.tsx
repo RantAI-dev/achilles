@@ -73,7 +73,7 @@ describe('holding the devices after a reconnect', () => {
     await answer();
     expect(page.line()).toMatch(SHARE_STOPPED);
     await page.turn('share', true);
-    expect([page.live(), page.line()]).toEqual(['mic camera share', '']);
+    expect([page.live(), page.line()]).toEqual(['mic camera share', 'Your microphone and camera are on again.']);
     page.stop();
   });
 
