@@ -1,5 +1,7 @@
 //! Code that is ours and not a port of LiveKit.
 
+pub mod padding_filter;
 mod temporal_dropper;
 
+pub use padding_filter::PaddingFilter;
 pub use temporal_dropper::{DropperError, TemporalDropper, TranslationParams};
