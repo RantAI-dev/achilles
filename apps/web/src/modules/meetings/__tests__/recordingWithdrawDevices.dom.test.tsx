@@ -1,9 +1,10 @@
 // What a withdrawal does with the devices, by the server's answer to it.
-import { afterAll, afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it as test, jest, mock } from 'bun:test';
 import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { ApiError } from '../../../api/errors';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
+import { alsoBesideCall } from './recordingConsentHarness';
 import {
   clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, settle, type Page,
 } from './recordingRoomHarness';
@@ -11,6 +12,7 @@ import {
 mock.module('livekit-client', fakeLivekitClient);
 afterAll(() => { mock.module('livekit-client', () => realLivekitClient); });
 
+const it = alsoBesideCall(test);
 const reset = () => { resetRecordingConsent(); resetRecordingConsentSend(); };
 beforeEach(() => { jest.useFakeTimers(); clock.advance = (ms) => { jest.advanceTimersByTime(ms); }; reset(); });
 afterEach(() => { cleanup(); reset(); jest.useRealTimers(); });

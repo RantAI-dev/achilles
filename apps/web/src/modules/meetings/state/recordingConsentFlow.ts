@@ -379,7 +379,7 @@ export function resolveConsentAcceptance(params: {
 
   const consentedId = prompt.recordingId ?? currentEffective?.recordingId ?? null;
   if (consentedId) {
-    markRecordingConsented(consentedId);
+    markRecordingConsented(consentedId, meeting.id);
     if (isRecordingNow) bindConsentedRecordingToRun(tracker, tracker.runId, consentedId);
     return { kind: 'accepted', nextLivekitToken: null };
   }
