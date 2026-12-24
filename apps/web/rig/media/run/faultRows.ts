@@ -1,7 +1,7 @@
 import { lipSync } from '../metrics/lipsync.ts';
 import { pictureMetrics } from '../metrics/pictures.ts';
 import { soundGone } from '../metrics/sound.ts';
-import { validity } from '../metrics/validity.ts';
+import { validity, type Validity } from '../metrics/validity.ts';
 import { soundOf, type Watched } from '../metrics/watch.ts';
 import type { RigEvent, StepMark } from '../types.ts';
 
@@ -34,6 +34,7 @@ export function faultRows(events: readonly RigEvent[], camera: Watched, marks: F
   const [before, late] = [median(marks.clean), median(marks.delay)];
   const verdict = (step: StepMark) =>
     validity({ events, steps: [step], senders: [{ who: camera.from, source: camera.source, fps }], throttledShare: {} });
+  const said = ({ valid, reasons }: Validity) => (valid ? 'valid' : `void: ${reasons.map(({ text }) => text).join(', ')}`);
   const [undisturbed, voided] = [verdict(marks.clean), verdict(marks.rest)];
 
   return [
@@ -54,14 +55,14 @@ export function faultRows(events: readonly RigEvent[], camera: Watched, marks: F
     {
       what: 'nothing wrong, run',
       asked: 'valid',
-      measured: undisturbed.valid ? 'valid' : `void: ${undisturbed.reasons.join(', ')}`,
+      measured: said(undisturbed),
       right: undisturbed.valid,
     },
     {
       what: 'nothing painted for 2000 ms',
       asked: 'void',
-      measured: voided.valid ? 'valid' : `void: ${voided.reasons.join(', ')}`,
-      right: voided.reasons.some((reason) => reason.includes('painted nothing')),
+      measured: said(voided),
+      right: voided.reasons.some(({ text }) => text.includes('painted nothing')),
     },
   ];
 }

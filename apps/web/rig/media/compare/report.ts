@@ -4,6 +4,7 @@ import { isRateStep, limitOf, type Metric, type Verdict } from '../metrics/verdi
 import type { BrowserKind } from '../types.ts';
 import { besideLimit } from './besideLimit.ts';
 import type { Identity } from './identity.ts';
+import { inDoubt, loadedAlone, whyInDoubt, withoutPasses } from './loadedAlone.ts';
 import type { ContainerUse } from './oneRun.ts';
 import { type PairValue, type Row, rowsOf } from './rows.ts';
 import { pauseLines, sourcesMark } from './pausedSound.ts';
@@ -62,12 +63,13 @@ const attemptName = ({ slot, attempt }: PairRecord) =>
   pairName(slot.kind, slot.no) + (attempt > 1 ? `, try ${attempt}` : '');
 
 /** A row that is not "not worse" must never read as passed, so both other kinds are counted up front. */
-function countLine(meta: Meta, rows: readonly Row[]): string {
+function countLine(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[]): string {
   const outcomes = rows.flatMap((row) => (row.verdict ? [row.verdict.outcome] : []));
   const count = (wanted: (typeof outcomes)[number]) => outcomes.filter((o) => o === wanted).length;
   const [notWorse, worse, open] = [count('not-worse'), count('worse'), count('can-not-tell')];
+  const loaded = loadedAlone(pairs);
   const passes = meta.state === 'finished' && notWorse > 0 && worse + open === 0;
-  return `${notWorse} rows not worse, ${worse} worse, ${open} open.${passes ? '' : ' This is not a pass.'}`;
+  return `${notWorse} rows not worse, ${worse} worse, ${open} open.${passes ? '' : ' This is not a pass.'}${inDoubt(loaded) ? whyInDoubt(loaded) : ''}`;
 }
 
 function headLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[]): string[] {
@@ -86,7 +88,7 @@ function headLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[
   return [
     `# ${meta.quick ? 'No verdict, quick run. ' : ''}${what}`,
     '',
-    ...(meta.quick ? [] : [countLine(meta, rows), '']),
+    ...(meta.quick ? [] : [countLine(meta, pairs, rows), '']),
     `Reference ${meta.servers.reference.name}, candidate ${meta.servers.candidate.name}.`,
     `${state}: ${done} of ${meta.planned} pairs run, ${counting} count.`,
     `Steps: ${steps.join(', ')}.${meta.dropped.length ? ` Dropped for time: ${meta.dropped.join(', ')}.` : ''}`,
@@ -236,7 +238,8 @@ function serverLines(meta: Meta, pairs: readonly PairRecord[]): string[] {
 }
 
 export function reportOf(meta: Meta, pairs: readonly PairRecord[]): { markdown: string; values: string } {
-  const rows = rowsOf(pairs, meta.timeline);
+  const judged = rowsOf(pairs, meta.timeline);
+  const rows = inDoubt(loadedAlone(pairs)) ? withoutPasses(judged) : judged;
   const markdown = [
     headLines(meta, pairs, rows),
     resultLines(meta, rows, pairs),

@@ -100,7 +100,7 @@ export async function runOnce(options: RunOptions): Promise<RunResult> {
     throttledShare: Object.fromEntries(Object.entries(cpu).map(([who, use]) => [who, use.throttled / Math.max(1, use.periods)])),
   });
   const reasons = marks.length > 0 ? judged.reasons : [];
-  if (failed !== null && brokeTheRig(failed, began)) reasons.unshift(failed);
+  if (failed !== null && brokeTheRig(failed, began)) reasons.unshift({ kind: 'rig', text: failed });
 
   const result: RunResult = {
     out,

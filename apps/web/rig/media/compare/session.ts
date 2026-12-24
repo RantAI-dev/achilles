@@ -1,5 +1,6 @@
 /** Runs the pairs of a session one after the other, the two stacks of a pair at the same time. */
 import { join } from 'node:path';
+import type { Reason, ReasonKind } from '../metrics/validity.ts';
 import type { BrowserKind, ServerRecipe } from '../types.ts';
 import type { RunOne, RunResult } from './oneRun.ts';
 import { unevenPauses } from './pausedSound.ts';
@@ -31,7 +32,7 @@ export interface PairRecord {
   before: Load;
   after: Load;
   /** Why the pair does not count; empty when it does. */
-  voidBecause: { side: SideName | 'both'; reason: string }[];
+  voidBecause: { side: SideName | 'both'; kind: ReasonKind; reason: string }[];
 }
 
 export interface Session {
@@ -87,8 +88,8 @@ async function runPair(session: Session, slot: Slot, attempt: number, run: RunOn
   const sides = slot.first === 'a' ? { a: one, b: two } : { a: two, b: one };
   const voidBecause: PairRecord['voidBecause'] = (['a', 'b'] as const).flatMap((name) => {
     const { error, result } = sides[name];
-    const reasons = error !== undefined ? [error] : result!.valid ? [] : result!.reasons;
-    return reasons.map((reason) => ({ side: name, reason }));
+    const reasons: Reason[] = error !== undefined ? [{ kind: 'rig', text: error }] : result!.valid ? [] : result!.reasons;
+    return reasons.map(({ kind, text }) => ({ side: name, kind, reason: text }));
   });
   voidBecause.push(...unevenPauses(one.result && two.result ? sides : null));
   return { slot, attempt, sides, before, after: machine.load(), voidBecause };

@@ -1,4 +1,5 @@
 /** What the comparison needs from one run of one stack. The rest of this folder knows only this. */
+import type { Reason } from '../metrics/validity.ts';
 import type { Metric } from '../metrics/verdict.ts';
 import type { BrowserKind, ServerRecipe } from '../types.ts';
 import type { HeardSound } from './pausedSound.ts';
@@ -36,8 +37,8 @@ export interface ContainerUse {
 
 export interface RunResult {
   valid: boolean;
-  /** Why the run does not count; only things the server can not cause. */
-  reasons: string[];
+  /** Why the run does not count. */
+  reasons: Reason[];
   values: Measured[];
   people: number;
   /** Picture size as published, for example `640x360`. */

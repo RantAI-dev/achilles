@@ -1,6 +1,6 @@
 /**
- * Whether a run may be thrown away. Only things the server can not cause count: a join that fails or
- * a layer that never returns is a result.
+ * Whether a run may be thrown away. Only faults of the instrument count: a join that fails or a layer
+ * that never returns is a result.
  */
 import { BURST_BYTES, EXPECTED_LOSS, LINK_RATE, lossShare } from '../stack/shape';
 import { audioClock } from './clock';
@@ -30,9 +30,20 @@ export interface ValidityInput {
   throttledShare: Readonly<Record<string, number>>;
 }
 
+/**
+ * `load`: the browsers of this side had too little CPU, which a server that takes too much of it can
+ * bring about. `rig`: something else of the instrument broke, which no server can.
+ */
+export type ReasonKind = 'load' | 'rig';
+
+export interface Reason {
+  kind: ReasonKind;
+  text: string;
+}
+
 export interface Validity {
   valid: boolean;
-  reasons: string[];
+  reasons: Reason[];
 }
 
 function shapingFaults(step: StepMark): string[] {
@@ -64,7 +75,7 @@ function shapingFaults(step: StepMark): string[] {
 
 export function validity(input: ValidityInput): Validity {
   const { events, steps, senders, throttledShare } = input;
-  const reasons: string[] = [];
+  const load: string[] = [];
   const start = Math.min(...steps.map((s) => s.start));
   const end = Math.max(...steps.map((s) => s.end));
   const inRun = (t: number): boolean => t >= start && t <= end;
@@ -76,10 +87,10 @@ export function validity(input: ValidityInput): Validity {
       .sort((a, b) => a - b);
     const share = painted.length / ((sender.fps * (end - start)) / 1000);
     if (share < MIN_PAINTED) {
-      reasons.push(`${sender.who} ${sender.source}: painted ${(share * 100).toFixed(0)}% of its pictures`);
+      load.push(`${sender.who} ${sender.source}: painted ${(share * 100).toFixed(0)}% of its pictures`);
     }
     const hole = longest(gapsWithin(painted.map((t) => ({ from: t, to: t })), start, end, (ms) => ms > MAX_UNPAINTED_MS));
-    if (hole > 0) reasons.push(`${sender.who} ${sender.source}: painted nothing for ${Math.round(hole)} ms`);
+    if (hole > 0) load.push(`${sender.who} ${sender.source}: painted nothing for ${Math.round(hole)} ms`);
   }
   const encoders = new Map<string, { rows: number; limited: number }>();
   for (const e of events) {
@@ -92,23 +103,24 @@ export function validity(input: ValidityInput): Validity {
     }
     // A stall is logged when it ends, which may be just after the last step.
     if (e.k === 'stall' && e.ms > MAX_STALL_MS && e.t >= start && e.t - e.ms <= end) {
-      reasons.push(`${e.who}: stalled ${e.ms} ms`);
+      load.push(`${e.who}: stalled ${e.ms} ms`);
     }
   }
   for (const who of new Set(events.flatMap((e) => (e.k === 'clock' ? [e.who] : [])))) {
     // The audio thread stalls on its own, and then neither plays nor hears.
     for (const { t, ms } of audioClock(events, who).jumps) {
-      if (Math.abs(ms) > MAX_STALL_MS && inRun(t)) reasons.push(`${who}: the audio clock stepped ${Math.round(ms)} ms`);
+      if (Math.abs(ms) > MAX_STALL_MS && inRun(t)) load.push(`${who}: the audio clock stepped ${Math.round(ms)} ms`);
     }
   }
   for (const [key, { rows, limited }] of encoders) {
     if (limited / rows > MAX_CPU_LIMITED) {
-      reasons.push(`${key}: encoder limited by the processor ${((limited * 100) / rows).toFixed(0)}% of the time`);
+      load.push(`${key}: encoder limited by the processor ${((limited * 100) / rows).toFixed(0)}% of the time`);
     }
   }
   for (const [container, share] of Object.entries(throttledShare)) {
-    if (share > MAX_THROTTLED) reasons.push(`${container}: throttled in ${(share * 100).toFixed(0)}% of periods`);
+    if (share > MAX_THROTTLED) load.push(`${container}: throttled in ${(share * 100).toFixed(0)}% of periods`);
   }
-  reasons.push(...steps.flatMap(shapingFaults));
+  const as = (kind: ReasonKind) => (text: string): Reason => ({ kind, text });
+  const reasons = [...load.map(as('load')), ...steps.flatMap(shapingFaults).map(as('rig'))];
   return { valid: reasons.length === 0, reasons };
 }

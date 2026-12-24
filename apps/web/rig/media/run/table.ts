@@ -72,7 +72,7 @@ export function table(result: RunResult): string {
     `${shaped} is shaped. Who watches comes first, then who is watched.`,
     `Lip sync: plus means the picture is late. Without any server this browser gives ${offset}. It is not subtracted.`,
     ...(result.failed === null ? [] : [`The run ended early: ${result.failed}`]),
-    `${validity.valid ? 'valid' : `VOID: ${validity.reasons.join('; ')}`}`,
+    `${validity.valid ? 'valid' : `VOID: ${validity.reasons.map(({ text }) => text).join('; ')}`}`,
     '',
     ...(rows.length > 0 ? columns([HEADS, ...rows]) : ['no step was finished']),
     '',

@@ -126,11 +126,11 @@ describe('a run of the rig as numbers', () => {
   test('keeps validity, throttling and wrong persons', () => {
     const wrong = watched('ana', 'ben', { wrongPictures: [{ t: 1, saw: 2 }] });
     const made = resultOf(
-      rig([[wrong], shaped, clean], { validity: { valid: false, reasons: ['ana: stalled 300 ms'] } }),
+      rig([[wrong], shaped, clean], { validity: { valid: false, reasons: [{ kind: 'load', text: 'ana: stalled 300 ms' }] } }),
       timeline,
     );
     expect([made.valid, made.reasons, made.people, made.size, made.loopbackMs]).toEqual([
-      false, ['ana: stalled 300 ms'], 2, '640x360', 45,
+      false, [{ kind: 'load', text: 'ana: stalled 300 ms' }], 2, '640x360', 45,
     ]);
     expect(made.containers).toEqual({ ana: { cpuSeconds: 30, throttledShare: 0.02 } });
     expect(made.server).toBeNull();

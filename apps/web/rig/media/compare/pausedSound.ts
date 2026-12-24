@@ -50,6 +50,7 @@ export function unevenPauses(sides: PairRecord['sides'] | null): PairRecord['voi
   const more = uneven.length > 1 ? `, and ${uneven.length - 1} more tracks` : '';
   return [{
     side: 'both',
+    kind: 'rig',
     reason: `the sound devices paused unevenly: ${a.label}, ${a.who}, ${Math.round(a.pausedMs)} and ${Math.round(b.pausedMs)} ms, ${allowed} ms apart is allowed${more}`,
   }];
 }
