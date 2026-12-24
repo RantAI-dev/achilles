@@ -136,4 +136,18 @@ fn a_float_has_the_text_go_writes() {
         let read = common::float(&text.into());
         assert!(read == value || (read.is_nan() && value.is_nan()), "{text}");
     }
+    // and with the floats Go recorded
+    let mut recorded = 0;
+    for file in common::case_files("trenddetector") {
+        for case in &file.cases {
+            for step in common::steps(case) {
+                if step.name == "kendalls_tau" {
+                    let read = common::float(&step.outputs[0]);
+                    assert_eq!(step.outputs[0], common::go_float(read).as_str());
+                    recorded += 1;
+                }
+            }
+        }
+    }
+    assert!(recorded > 0, "no recorded float");
 }
