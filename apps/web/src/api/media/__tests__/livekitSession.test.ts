@@ -1104,20 +1104,31 @@ describe('createLiveKitAdapter screen share sound and connection quality', () =>
 });
 
 describe('createLiveKitAdapter camera quality on a weak own link', () => {
-  it('asks for low remote cameras when the own link is lost, and nothing more on leave', async () => {
-    const session = await createLiveKitAdapter().connect(baseOptions);
-    const room = FakeRoom.lastInstance!;
-    const asked: number[] = [];
+  function remoteWithCamera(identity: string) {
+    const asked: Array<number | string> = [];
+    let quality: number | undefined;
     const camera = {
       source: Track.Source.Camera,
       get videoQuality() {
-        return asked.at(-1);
+        return quality;
       },
-      setVideoQuality: (quality: number) => asked.push(quality),
+      setVideoQuality(value: number) {
+        quality = value;
+        asked.push(value);
+      },
+      setVideoDimensions({ width, height }: { width: number; height: number }) {
+        quality = undefined;
+        asked.push(`${width}x${height}`);
+      },
     };
-    const remote = Object.assign(new FakeParticipant('jordan-lee'), {
-      trackPublications: new Map([['TR_camera', camera]]),
-    });
+    const trackPublications = new Map([['TR_camera', camera]]);
+    return { remote: Object.assign(new FakeParticipant(identity), { trackPublications }), asked };
+  }
+
+  it('asks for low remote cameras when the own link is lost, and nothing more on leave', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const { remote, asked } = remoteWithCamera('jordan-lee');
     room.remoteParticipants.set(remote.identity, remote);
 
     room.emit(RoomEvent.ConnectionQualityChanged, 'lost', room.localParticipant);
@@ -1125,5 +1136,28 @@ describe('createLiveKitAdapter camera quality on a weak own link', () => {
 
     await session.leave();
     expect(asked).toEqual([0]);
+  });
+
+  it('asks for low cameras again when the link is still poor after a reconnect', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const { remote, asked } = remoteWithCamera('jordan-lee');
+    room.remoteParticipants.set(remote.identity, remote);
+    jest.useFakeTimers();
+    try {
+      Object.assign(room.localParticipant, { connectionQuality: 'poor' });
+      room.emit(RoomEvent.ConnectionQualityChanged, 'poor', room.localParticipant);
+      jest.advanceTimersByTime(3000);
+      expect(asked).toEqual([0]);
+
+      // The client's value did not change, so no quality event follows.
+      room.emit(RoomEvent.Reconnected);
+      jest.advanceTimersByTime(3000);
+
+      expect(asked).toEqual([0, '1920x1080', 0]);
+    } finally {
+      jest.useRealTimers();
+    }
+    await session.leave();
   });
 });
