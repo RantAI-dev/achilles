@@ -12,13 +12,17 @@ import type { useMeetingSession } from '../state/useMeetingSession';
 import { createHarness, makeActiveRec, makeMeeting, MEETING_ID, wsRec } from './recordingConsentHarness';
 
 let recordingAtConnect = false;
+let microphoneHold: Promise<void> | null = null;
 
 class LocalParticipant {
   identity = 'user-1-id';
   isMicrophoneEnabled = false;
   isCameraEnabled = false;
   isScreenShareEnabled = false;
-  async setMicrophoneEnabled(on: boolean) { this.isMicrophoneEnabled = on; }
+  async setMicrophoneEnabled(on: boolean) {
+    if (on) await microphoneHold;
+    this.isMicrophoneEnabled = on;
+  }
   async setCameraEnabled(on: boolean) { this.isCameraEnabled = on; }
   async setScreenShareEnabled(on: boolean) { this.isScreenShareEnabled = on; }
   getTrackPublication() { return undefined; }
@@ -271,6 +275,35 @@ describe('a recording ends while the media room still says recording', () => {
     await r.poll();
     await settle();
     await r.answerAnyNotice();
+    expect(await useUpPollUseFallUse(r)).toEqual(USABLE);
+  });
+});
+
+describe('the media room says recording and the server never had one', () => {
+  beforeEach(() => { resetRecordingConsent(); microphoneHold = null; });
+  afterEach(() => { cleanup(); resetRecordingConsent(); microphoneHold = null; });
+
+  it('keeps the devices usable when a poll lands while the microphone is published', async () => {
+    const r = await room('none');
+    await click('Join');
+    await r.connected();
+    let release = () => {};
+    microphoneHold = new Promise((resolve) => { release = resolve; });
+    await click('Stay');
+    await r.poll();
+    await act(async () => { release(); await tick(); });
+    await settle();
+    expect(await useUpPollUseFallUse(r)).toEqual(USABLE);
+  });
+
+  it('keeps the devices usable when the room flag rises just after the connect', async () => {
+    const r = await room('none', false);
+    await click('Join');
+    await r.connected();
+    await r.flagRises();
+    await r.answerAnyNotice();
+    await r.poll();
+    await settle();
     expect(await useUpPollUseFallUse(r)).toEqual(USABLE);
   });
 });
