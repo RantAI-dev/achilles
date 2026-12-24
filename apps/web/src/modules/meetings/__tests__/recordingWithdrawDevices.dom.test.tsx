@@ -279,6 +279,21 @@ describe('the device buttons while a withdrawal has no answer', () => {
     page.stop();
   });
 
+  it('turn nothing on for a press before it, when the browser gives its permission after it', async () => {
+    const page = await agreed();
+    await page.turn('camera', false);
+    let permit = () => {};
+    FakeRoom.cameraOn = new Promise<void>((resolve) => { permit = resolve; });
+    const pressed = page.state().session!.setCamera(true);
+    await settle();
+    await notSent(page);
+    permit();
+    await settle();
+    await pressed;
+    expect([page.live(), page.line()]).toEqual(['nothing', STAY_OFF]);
+    page.stop();
+  });
+
   it('turn nothing on while it is sent again', async () => {
     const page = await agreed();
     page.withdrawalAnswer(unreachable);
