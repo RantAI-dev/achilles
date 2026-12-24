@@ -74,7 +74,7 @@ pub struct Forwarder {
     pub_muted: bool,
     resume_behind_threshold: f64,
 
-    // translation half: forwarder.go:257, 263-265, 267, 285, 289, 292: rtpStats, started,
+    // translation half: forwarder.go:257, 263-265, 267, 281, 290, 292: rtpStats, started,
     // preStartTime, startPending, extFirstTS, rtpMunger, packetTemporal, codecMunger
     acquire_deadline: MonoNanos, // initial-acquisition grace deadline, 0 = inactive
     last_ssrc: u32,
