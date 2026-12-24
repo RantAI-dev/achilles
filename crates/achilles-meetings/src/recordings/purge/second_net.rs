@@ -36,6 +36,8 @@ pub struct SecondNetReport {
     pub held_back: usize,
     /// Listings that failed before their last page.
     pub failed_calls: usize,
+    /// The run reached its overall time limit with work left.
+    pub out_of_time: bool,
 }
 
 /// Runs the second net once, under the purge lock.

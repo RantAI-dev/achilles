@@ -62,6 +62,7 @@ struct State {
     stray_objects: Vec<(String, String)>,
     stray_uploads: Vec<(String, OpenUpload)>,
     gate: Option<(CallKind, Arc<Notify>, Arc<Notify>)>,
+    list_delay: Duration,
 }
 
 /// The time a store gives for something that was written `age` ago.
@@ -112,6 +113,11 @@ impl FakePurgeStore {
         };
         let mut st = self.state.lock().unwrap();
         st.uploads.insert(upload, started_ms);
+    }
+
+    /// Makes every listing call take at least `delay`.
+    pub fn delay_lists(&self, delay: Duration) {
+        self.state.lock().unwrap().list_delay = delay;
     }
 
     /// Makes every listing of `listed_prefix` also return `key`, an object that is stored
@@ -187,12 +193,19 @@ impl FakePurgeStore {
 
     /// Records the call, waits at its gate and takes its scripted failure.
     async fn enter(&self, kind: CallKind, call: StoreCall) -> Result<(), RecordingStoreError> {
-        let gate = {
+        let (gate, delay) = {
             let mut st = self.state.lock().unwrap();
             st.calls.push(call);
             let is_gated = matches!(&st.gate, Some((gated, ..)) if *gated == kind);
-            if is_gated { st.gate.take() } else { None }
+            let delay = match kind {
+                CallKind::List | CallKind::ListUploads => st.list_delay,
+                CallKind::Delete | CallKind::Abort => Duration::ZERO,
+            };
+            (if is_gated { st.gate.take() } else { None }, delay)
         };
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
         if let Some((_, entered, release)) = gate {
             entered.notify_one();
             release.notified().await;
