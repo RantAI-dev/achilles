@@ -6,5 +6,5 @@
     "paths": { "@/*": ["../../src/*"] }
   },
   "include": ["."],
-  "exclude": []
+  "exclude": ["**/*.test.ts"]
 }
