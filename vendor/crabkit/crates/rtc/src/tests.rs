@@ -1036,6 +1036,49 @@ fn publish_red_offer(disable_red: bool) -> (Engine, Vec<String>, TrackKey) {
     (e, pts, key)
 }
 
+/// The browser ends a publication ("Stop sharing") by setting its m-line inactive in
+/// the next offer. No signal message follows, so the direction change ends the track.
+#[test]
+fn a_published_track_ends_when_its_media_section_stops_sending() {
+    use str0m::media::Direction;
+    let (mut e, _, key) = publish_red_offer(false);
+    let (pid, pc) = e
+        .parts
+        .iter()
+        .find(|(_, p)| p.published.contains(&key))
+        .map(|(pid, p)| (*pid, p.publisher))
+        .expect("publisher");
+    let now = Instant::now();
+    e.on_media_changed(pc, Mid::from("0"), Direction::RecvOnly, now);
+    e.on_media_changed(pc, Mid::from("1"), Direction::Inactive, now);
+    assert!(e.tracks.contains_key(&key), "the track stays while its own m-line sends");
+    e.on_media_changed(pc, Mid::from("0"), Direction::Inactive, now);
+    assert!(!e.tracks.contains_key(&key), "the track ends with its m-line");
+    assert!(e.parts[&pid].published.is_empty());
+}
+
+/// A track with a backup codec has an m-line per codec. The browser stops both in one
+/// offer, and the changes may come in either order: the track ends once, with the
+/// m-line of the primary codec.
+#[test]
+fn a_track_with_a_backup_codec_ends_with_its_primary_media_section() {
+    use str0m::media::Direction;
+    let (primary, backup) = (Mid::from("0"), Mid::from("1"));
+    for (order, stays) in [([backup, primary], [true, false]), ([primary, backup], [false, false])] {
+        let mut e = engine();
+        let a = join(&mut e, "r", "a");
+        let key = fake_track(&mut e, a.pid, MediaKind::Video);
+        e.tracks.get_mut(&key).unwrap().mids.push((backup, Codec::H264));
+        let pc = e.parts[&a.pid].publisher;
+        for (mid, stays) in order.into_iter().zip(stays) {
+            e.on_media_changed(pc, mid, Direction::Inactive, Instant::now());
+            assert_eq!(e.tracks.contains_key(&key), stays, "{mid} of {order:?} stopped");
+        }
+        let ended = a.signal.take_all().into_iter().filter(|m| matches!(m.message().message, Some(Resp::TrackUnpublished(_)))).count();
+        assert_eq!(ended, 1, "the publisher is told once: {order:?}");
+    }
+}
+
 /// RED rides its own payload type: str0m folds it onto Opus (it never shows in
 /// `remote_pts`), so crabkit must still learn that 63 is RED. Otherwise RED
 /// packets are taken for Opus and reach subscribers as undecodable "Opus".
