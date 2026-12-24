@@ -157,6 +157,25 @@ describe('room-list', () => {
 });
 
 describe('token-refused', () => {
+  const answers = (about: string, status: number) => change((e) => e.name === 'signal.knocked' && e.detail?.about === about, () => ({ status }));
+
+  test('takes 403 from a token that lacks the right, and from no other', async () => {
+    expect((await failed(tokenRefused, answers('without the right to join', 403)))[0]).toBe('pass');
+    expect((await failed(tokenRefused, answers('without the right to join', 101)))[0]).toBe('fail');
+    for (const about of ['signed with another secret', 'over', 'not valid yet', 'none']) {
+      expect((await failed(tokenRefused, answers(about, 403))).slice(0, 2)).toEqual(['fail', tokenRefused.broken.fails]);
+    }
+  });
+
+  test('finds word of a token that was not good, however late it comes', async () => {
+    const lastKnock = (e: StateEvent) => e.name === 'signal.knocked' && e.detail?.about === 'none' && e.detail.address === 'older' && e.detail.at === 'check';
+    const what = { who: 'ana', name: 'signal.update', detail: { participants: [{ identity: 'eli', sid: 'PA_bad', state: 'ACTIVE' }] } };
+    expect((await failed(tokenRefused, { adds: { after: lastKnock, ms: 1000, what } })).slice(0, 2)).toEqual(['fail', 'ana hears of nobody']);
+    const [result, check, came] = await failed(tokenRefused, { adds: { after: lastKnock, ms: 4500, what } });
+    expect([result, check]).toEqual(['fail', 'ana is told of eli now, and never was of another one']);
+    expect(came!).toContain('she was told of PA_bad');
+  });
+
   test('finds one door that opens', async () => {
     for (const address of ['ours', 'older']) {
       const wrong = change((e) => e.name === 'signal.knocked' && e.detail?.about === 'none' && e.detail.at === 'join' && e.detail.address === address, () => ({ status: 101 }));

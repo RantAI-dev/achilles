@@ -64,7 +64,8 @@ the case is `NOT TESTED`.
 else is on the closed network, and need no container and no memory of their own.
 
 - Everything the server says to them is an event `signal.<name of the message>`, with the fields of the
-  protocol. `signal.closed` is the end of the connection. Tokens and logins are cut out before that.
+  protocol. `signal.closed` is the end of the connection, and `signal.unreadable` stands for something that
+  is no message: no check of a case holds after it. Tokens and logins are cut out before that.
 - They answer an offer without media behind it, or hold the answer back with `holdsAnswers`. A server lets
   somebody go whose media never comes, so a case has only some seconds after an answer.
 - `address` is `ours` for the one our product joins with, on which only the client makes offers. On `older` the
