@@ -554,3 +554,27 @@ fn a_line_style_with_a_gradient_takes_one_colour_and_is_counted() {
     assert_eq!(*color, theme("accent1"));
     assert_eq!(dropped(&read), [("gradients", 1)]);
 }
+
+#[test]
+fn a_picture_bullet_is_counted() {
+    let bullet = r#"<a:buBlip><a:blip r:embed="rId9"/></a:buBlip>"#;
+    let levels = format!(
+        "<a:lstStyle><a:lvl1pPr>{bullet}</a:lvl1pPr><a:lvl2pPr>{bullet}</a:lvl2pPr></a:lstStyle>"
+    );
+    let paragraph = format!("<a:p><a:pPr>{bullet}</a:pPr></a:p>");
+    let body = format!("<p:txBody><a:bodyPr/>{levels}{paragraph}{paragraph}</p:txBody>");
+    let (read, _) = read(&one_slide(&boxed(&xfrm([0, 0, 1, 1]), &body)));
+
+    // Two paragraphs, and one for the list of level styles.
+    assert_eq!(dropped(&read), [("images", 3)]);
+}
+
+#[test]
+fn macros_are_found_however_their_part_is_spelled() {
+    let mut pptx = Pptx::default();
+    pptx.add("ppt/VBAProject.BIN", vec![0]);
+    pptx.slide("");
+    let (read, _) = read(&pptx.build());
+
+    assert_eq!(dropped(&read), [("macros", 1)]);
+}

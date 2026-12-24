@@ -50,9 +50,10 @@ pub(crate) fn read(reader: &mut Reader<'_>) -> Result<([i64; 2], Vec<Page>), Off
     let fonts = presentation.child("embeddedFontLst").into_iter();
     let fonts = fonts.flat_map(|list| list.all("embeddedFont")).count();
     reader.dropped.add_all(EMBEDDED_FONTS, fonts as u64);
-    let macros = package
-        .part_names()
-        .filter(|name| name.as_str().ends_with("vbaProject.bin"));
+    let macros = package.part_names().filter(|name| {
+        let name = name.as_str().to_ascii_lowercase();
+        name.ends_with("vbaproject.bin")
+    });
     reader.dropped.add_all(MACROS, macros.count() as u64);
 
     // The slide ids come first: any text may link to a slide.

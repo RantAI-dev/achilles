@@ -14,7 +14,7 @@ use yrs::Any;
 
 use super::color::color;
 use super::deck::{Body, Keys, Paragraph, Piece, list, map, num, text};
-use super::dropped::{ACTIONS, EQUATIONS, TEXT_COLUMNS, TEXT_EFFECTS, VERTICAL_TEXT};
+use super::dropped::{ACTIONS, EQUATIONS, IMAGES, TEXT_COLUMNS, TEXT_EFFECTS, VERTICAL_TEXT};
 use super::xml::Xml;
 use super::{Part, Reader};
 
@@ -41,8 +41,12 @@ pub(crate) fn body(
     let mut body = Vec::new();
     let mut units = 0_usize;
     for node in paragraphs {
+        let properties = node.child("pPr");
+        if properties.is_some_and(pictured) {
+            reader.dropped.add(IMAGES);
+        }
         let mut paragraph = Paragraph {
-            attrs: attributes(node.child("pPr")),
+            attrs: attributes(properties),
             pieces: Vec::new(),
         };
         for piece in &node.kids {
@@ -232,6 +236,11 @@ fn shared(properties: &Xml) -> Keys {
         }
     }
     keys
+}
+
+/// Whether the bullet is a picture, which a deck has no place for.
+fn pictured(properties: &Xml) -> bool {
+    properties.child("buBlip").is_some()
 }
 
 fn bullet(properties: &Xml, keys: &mut Keys) {
