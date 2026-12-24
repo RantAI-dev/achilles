@@ -2,10 +2,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AssetResponse } from '../../../api/clients/workspace';
 import type { AppRuntime } from '../../../api/runtime';
-import { useRuntime, type RuntimeHandle } from '../../../api/RuntimeProvider';
+import { useWorkspaceQueryClient } from '../../../api/queries/workspaceKeys';
+import { useRuntime, useSessionEpoch, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import type { DocSessions } from '../../../lib/docSync/sessions';
 import type { DocOpenOptions, DocSession, RestoreOutcome } from '../../../lib/docSync/types';
 import { useAchilles } from '../../../store/AchillesContext';
+import { invalidateAssetRead } from '../drive/useAssetRecheck';
 
 // The app hands its whole runtime to the provider; the handle's type names less of it.
 type DocRuntime = RuntimeHandle & Partial<Pick<AppRuntime, 'loadDocSessions'>>;
@@ -16,6 +18,23 @@ export function useLoadDocSessions(): () => Promise<DocSessions> {
     () => runtime.loadDocSessions?.() ?? Promise.reject(new Error('This runtime has no document sessions.')),
     [runtime],
   );
+}
+
+/** The socket hears of a changed right first. The file's header has its rights from its own read. */
+function useRightsReread(session: DocSession | null, assetId: string): void {
+  const queryClient = useWorkspaceQueryClient();
+  const epoch = useSessionEpoch();
+  useEffect(() => {
+    if (!session) return;
+    let known = session.getSnapshot().role;
+    return session.subscribe(() => {
+      // No role between two joins is not a change, so the last known one is kept.
+      const { role } = session.getSnapshot();
+      if (role === null || role === known) return;
+      if (known !== null) void invalidateAssetRead(queryClient, epoch, assetId);
+      known = role;
+    });
+  }, [session, assetId, queryClient, epoch]);
 }
 
 /**
@@ -46,6 +65,7 @@ export function useDocSession(userId: string, assetId: string, title: string, op
   }, [load, userId, assetId, attempt]);
   // One person's session is never drawn for the next one.
   const current = held?.userId === userId ? held : null;
+  useRightsReread(current?.session ?? null, assetId);
   return {
     session: current?.session ?? null,
     failed: current !== null && current.session === null,
