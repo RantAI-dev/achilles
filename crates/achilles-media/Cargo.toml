@@ -38,6 +38,8 @@ tracing-subscriber.workspace = true
 webpki-roots.workspace = true
 
 [dev-dependencies]
+# The clients and the webhook check of our API server, to test against the real ones.
+achilles-meetings.workspace = true
 # test-util: the paused clock for the limits that are measured in time.
 tokio = { workspace = true, features = ["test-util"] }
 
