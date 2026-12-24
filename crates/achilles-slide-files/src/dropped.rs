@@ -3,7 +3,7 @@
 //! reader of Slides.
 
 /// A picture without a file: WebP, not registered or not readable. In a file: one of another kind
-/// or over a limit, or one that is only linked.
+/// or over a limit, one that is only linked, or a picture bullet.
 pub const IMAGES: &str = "images";
 /// A group whose objects do not stand together in drawing order, or that holds a placeholder or
 /// a table.
