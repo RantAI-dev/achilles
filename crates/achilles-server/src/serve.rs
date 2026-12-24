@@ -17,7 +17,8 @@ use achilles_meetings::livekit::{
     LiveKitEgressPlane, LiveKitMediaPlane, NoopEgressPlane, NoopMediaPlane, WebhookVerifier,
 };
 use achilles_meetings::{
-    EgressPlane, MediaError, MediaPlane, MeetingsMembershipHook, RecordingWakes,
+    EgressPlane, LogKeyConfigError, LogKeyring, MediaError, MediaPlane, MeetingsMembershipHook,
+    RecordingWakes,
 };
 use achilles_notify::{NotificationPublisher, NotificationRegistry, RegistryError};
 use achilles_office::OfficeSemaphore;
@@ -57,6 +58,9 @@ pub enum ServerError {
     // The parse happens here, not in achilles-core, so the libpq URL grammar has one parser (sqlx's).
     #[error("configuration error: DATABASE_URL is not a valid PostgreSQL connection URL")]
     InvalidDatabaseUrl,
+    // The decoding happens in achilles-meetings: achilles-core has no base64.
+    #[error("configuration error: {0}")]
+    RecordingLogKey(#[from] LogKeyConfigError),
     #[error("database error: {0}")]
     Db(#[from] DbError),
     #[error("blob storage initialization failed: {0}")]
@@ -89,10 +93,21 @@ pub enum ServerError {
     },
 }
 
+/// The master key of the recording logs, or `None` when `ACHILLES_RECORDING_LOG_KEY` is unset.
+fn recording_log_keyring(config: &Config) -> Result<Option<LogKeyring>, LogKeyConfigError> {
+    config
+        .recording_log_key
+        .as_ref()
+        .map(|text| LogKeyring::from_base64(text.expose_secret()))
+        .transpose()
+}
+
 /// Creates the lazy database pool, the auth and blob services, binds `config.host:config.port`,
 /// and serves until SIGINT or SIGTERM. Never applies migrations: that is the `migrate` subcommand's
 /// deploy step (docs/cutover.md).
 pub async fn run(config: Config) -> Result<(), ServerError> {
+    // Nothing takes the keyring yet. A bad key must stop the start, not the first recording.
+    recording_log_keyring(&config)?;
     // Taken before `config` is partially moved below.
     let gateway_share = gateway_wait(&config);
     let db = Db::connect_lazy(&config.db).map_err(|err| match err {
@@ -873,6 +888,42 @@ mod tests {
                  or a stuck socket starves the room checkpoints"
             );
         }
+    }
+
+    fn config_with_log_key(value: Option<&str>) -> Config {
+        Config::from_lookup(|name| match name {
+            "DATABASE_URL" => Some("postgres://u:p@127.0.0.1:1/db".to_owned()),
+            "ACHILLES_RECORDING_LOG_KEY" => value.map(str::to_owned),
+            _ => None,
+        })
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_bad_recording_log_key_stops_the_start_without_showing_the_value() {
+        // "c2hvcnQ=" is valid base64, but not of 32 bytes.
+        for bad in ["not-a-key-at-all", "c2hvcnQ="] {
+            // A start that ignores the bad key serves on and runs into the time limit.
+            let started = run(config_with_log_key(Some(bad)));
+            let error = tokio::time::timeout(Duration::from_secs(30), started)
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert!(matches!(error, ServerError::RecordingLogKey(_)), "{error}");
+            let message = error.to_string();
+            assert!(message.contains("ACHILLES_RECORDING_LOG_KEY"), "{message}");
+            assert!(!message.contains(bad), "{message}");
+        }
+    }
+
+    #[test]
+    fn the_recording_log_key_is_optional() {
+        let keyring = |value| recording_log_keyring(&config_with_log_key(value)).unwrap();
+        assert!(keyring(None).is_none());
+        assert!(keyring(Some("")).is_none());
+        // 32 zero bytes.
+        let good = format!("{}=", "A".repeat(43));
+        assert!(keyring(Some(&good)).is_some());
     }
 
     #[test]
