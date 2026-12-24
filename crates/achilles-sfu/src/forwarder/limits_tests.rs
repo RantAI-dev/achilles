@@ -7,12 +7,10 @@
     reason = "tests"
 )]
 
-use super::forwarder_tests::{
-    EMPTY, FULL, GAPS, NOW, assert_allocation, layer, opus, vp8, vp8_all_layers,
-};
+use super::forwarder_tests::{EMPTY, FULL, GAPS, NOW, assert_allocation, layer, vp8_all_layers};
 use super::{
-    ForwardError, Forwarder, ForwarderConfig, Kind, Mime, RefInfo, SenderReport,
-    VIDEO_ALLOCATION_DEFAULT, VideoAllocation, VideoLayerMode, VideoPauseReason, VideoTransition,
+    Forwarder, ForwarderConfig, Kind, VIDEO_ALLOCATION_DEFAULT, VideoAllocation, VideoPauseReason,
+    VideoTransition,
 };
 use crate::bitrates::Bitrates;
 use crate::buffer::{DEFAULT_MAX_LAYER, INVALID_LAYER, VideoLayer};
