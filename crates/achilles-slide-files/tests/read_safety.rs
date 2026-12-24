@@ -141,7 +141,6 @@ fn masters_and_layouts_over_a_limit_are_refused() {
 /// its place.
 fn runs(slides: usize, runs: usize, properties: fn(usize) -> &'static str) -> Vec<u8> {
     let letters: Vec<String> = (0..runs).map(|n| run(properties(n), "x")).collect();
-    // Short paragraphs: the document is built far faster than from one long one.
     let paragraphs = letters.chunks(100);
     let text: String = paragraphs
         .map(|runs| format!("<a:p>{}</a:p>", runs.concat()))
