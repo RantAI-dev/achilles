@@ -1,0 +1,99 @@
+/** A CSV download from click to file: the server exports what it has stored, so it must have it all. */
+import { isApiError } from '../../../../api/errors';
+import type { SheetExport } from '../../../../api/clients/sheetExports';
+import type { DocSession, DocSnapshot } from '../../../../lib/docSync/types';
+import { safeHref } from '../../slides/stage/links';
+
+export const SAVE_WAIT_MS = 15_000;
+// The last part of a large change may write nothing, so its end is not heard from the session.
+const WRITING_POLL_MS = 100;
+
+export const NOT_SAVED = 'Your last changes are not saved yet, so nothing was downloaded. Try again when they are.';
+export const EXPORT_FAILED = 'The CSV file could not be downloaded. Try again.';
+
+/** Notices under which queued changes do not go out by themselves. */
+const HELD = new Set(['changeRefused', 'accessLost', 'signedOut', 'connectionRefused', 'cannotSend']);
+
+export interface CsvDownload {
+  session: Pick<DocSession, 'getSnapshot' | 'subscribe'>;
+  /** Writes the open cell. False when it cannot be written. */
+  write(): boolean;
+  /** True while a large change is still going into the document. */
+  writing(): boolean;
+  request(signal: AbortSignal): Promise<SheetExport>;
+  open(url: string, filename: string): void | Promise<void>;
+  /** Ends the download: nothing is opened or said after it. */
+  signal: AbortSignal;
+  waitMs?: number;
+}
+
+function standing({ unsent, recovery, online, notice }: DocSnapshot): 'saved' | 'lost' | 'pending' {
+  // What a recovery holds was taken out of the queue without reaching the server.
+  if (recovery) return 'lost';
+  if (unsent === 0) return 'saved';
+  return !online || (notice && HELD.has(notice.kind)) ? 'lost' : 'pending';
+}
+
+/** False when the changes do not reach the server in time, or the download has ended. */
+function saved({ session, writing, signal, waitMs = SAVE_WAIT_MS }: CsvDownload): Promise<boolean> {
+  return new Promise((resolve) => {
+    const done = (reached: boolean) => {
+      off();
+      clearTimeout(deadline);
+      clearInterval(poll);
+      signal.removeEventListener('abort', ended);
+      resolve(reached);
+    };
+    const check = () => {
+      const now = standing(session.getSnapshot());
+      if (now === 'lost') done(false);
+      else if (now === 'saved' && !writing()) done(true);
+    };
+    const ended = () => done(false);
+    const off = session.subscribe(check);
+    const deadline = setTimeout(ended, waitMs);
+    const poll = setInterval(check, WRITING_POLL_MS);
+    signal.addEventListener('abort', ended);
+    if (signal.aborted) ended();
+    else check();
+  });
+}
+
+function openable(url: string): boolean {
+  const href = safeHref(url);
+  return href !== null && (href.startsWith('/') || /^https?:/.test(href));
+}
+
+/** One sentence that says what to do. The server's own text is never shown. */
+function failureText(error: unknown): string {
+  if (!isApiError(error)) return EXPORT_FAILED;
+  const { status, retryAfterSeconds: seconds } = error;
+  if (status === 400) return 'That sheet is no longer in this file, so open another tab and download that one.';
+  if (status === 404) return 'This sheet is gone or you no longer have access to it, so ask its owner.';
+  if (status === 413) return 'This sheet is too large to download as CSV, so move part of it to another sheet and try again.';
+  if (status !== 429 && status !== 503) return EXPORT_FAILED;
+  const when = seconds ? `in ${seconds} second${seconds === 1 ? '' : 's'}` : 'in a moment';
+  return `The server is busy, so try again ${when}.`;
+}
+
+async function finish(parts: CsvDownload): Promise<string | null> {
+  const { request, open, signal } = parts;
+  if (!(await saved(parts))) return signal.aborted ? null : NOT_SAVED;
+  try {
+    const file = await request(signal);
+    if (signal.aborted) return null;
+    if (!openable(file.url)) return EXPORT_FAILED;
+    await open(file.url, file.filename);
+    return null;
+  } catch (error) {
+    return signal.aborted ? null : failureText(error);
+  }
+}
+
+/**
+ * Writes the open cell at once. False when it cannot be written and nothing was started; else
+ * answers later with the sentence to show, or null when there is nothing to say.
+ */
+export function startCsvDownload(parts: CsvDownload): false | Promise<string | null> {
+  return parts.write() ? finish(parts) : false;
+}
