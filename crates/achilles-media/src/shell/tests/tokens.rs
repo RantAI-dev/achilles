@@ -229,6 +229,9 @@ async fn the_log_names_no_person_token_or_address() {
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
+    // While only one subscriber lives, tracing asks the thread that first reaches a log line whether
+    // anybody wants it, and the thread of another test says no for all. With two it asks both.
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let _guard = tracing::subscriber::set_default(subscriber);
 
     let server = Server::start(|_| {}).await;
