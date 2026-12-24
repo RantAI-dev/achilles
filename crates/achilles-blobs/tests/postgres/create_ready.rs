@@ -122,6 +122,7 @@ async fn a_row_that_appears_during_the_write_wins_and_the_copy_is_deleted() {
         user_id,
         filename: "raced.png",
         bytes: PNG,
+        pending: false,
     });
 
     let blob = f
@@ -352,7 +353,15 @@ fn racing(f: &Fixture, org_id: Uuid, user_id: Uuid, id: Uuid) -> RaceRow {
         user_id,
         filename: "raced.png",
         bytes: PNG,
+        pending: false,
     }
+}
+
+async fn queued_keys(f: &Fixture) -> Vec<String> {
+    sqlx::query_scalar("SELECT storage_key FROM blob_orphan_keys ORDER BY storage_key")
+        .fetch_all(&f.db.pool)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -396,7 +405,73 @@ async fn a_strict_write_is_refused_at_the_insert() {
     assert!(matches!(refused, Err(BlobError::Conflict)), "{refused:?}");
     assert_eq!(f.store.deletes().len(), 1, "its own object is deleted");
     assert!(f.store.keys().is_empty());
+    assert!(queued_keys(&f).await.is_empty(), "the delete succeeded");
     assert_eq!(audit_count(&f, id).await, 0);
     assert_eq!(blob_rows(&f, id).await, 1);
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn a_raced_row_that_is_not_ready_is_a_conflict() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+    let id = Uuid::now_v7();
+    f.store.arm_put_race(RaceRow {
+        pending: true,
+        ..racing(&f, org_id, user_id, id)
+    });
+
+    let bytes = bytes::Bytes::from_static(PNG);
+    let result = f
+        .service
+        .create_ready(&me, id, "mine.png", "image/png", bytes)
+        .await;
+    assert!(matches!(result, Err(BlobError::Conflict)), "{result:?}");
+    assert!(f.store.keys().is_empty());
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn an_object_whose_delete_fails_is_queued() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+    let id = Uuid::now_v7();
+    f.store.arm_put_race(racing(&f, org_id, user_id, id));
+    f.store.state.lock().unwrap().fail_delete = Some(StoreError::Upstream("s3 down".to_owned()));
+
+    let refused = strict(&f.service, &me, id).await;
+    assert!(matches!(refused, Err(BlobError::Conflict)), "{refused:?}");
+    let keys = f.store.keys();
+    assert_eq!(keys.len(), 1, "the object stayed");
+    assert_eq!(queued_keys(&f).await, keys);
+
+    f.store.state.lock().unwrap().fail_delete = None;
+    make_orphan_keys_due(&f).await;
+    assert_eq!(drain(&f).await.deleted, 1);
+    assert!(f.store.keys().is_empty());
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn an_object_whose_write_failed_is_queued() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+    f.store.state.lock().unwrap().fail_put = Some(StoreError::Timeout);
+
+    let failed = strict(&f.service, &me, Uuid::now_v7()).await;
+    assert!(matches!(failed, Err(BlobError::Upstream(_))), "{failed:?}");
+    let keys = f.store.keys();
+    assert_eq!(keys.len(), 1, "the write arrived all the same");
+    assert_eq!(queued_keys(&f).await, keys);
+
+    make_orphan_keys_due(&f).await;
+    assert_eq!(drain(&f).await.deleted, 1);
+    assert!(f.store.keys().is_empty());
     f.finish().await;
 }

@@ -836,10 +836,11 @@ impl BlobService {
         }
     }
 
-    async fn best_effort_delete(&self, key: &str) {
+    /// `false` when the object may still be there.
+    async fn best_effort_delete(&self, key: &str) -> bool {
         let limit = self.config.timeout.min(BEST_EFFORT_DELETE_CAP);
         match tokio::time::timeout(limit, self.store.delete(key)).await {
-            Ok(Ok(())) => {}
+            Ok(Ok(())) => return true,
             Ok(Err(err)) => {
                 tracing::warn!(key, error = %err, "best-effort S3 delete failed");
             }
@@ -847,6 +848,7 @@ impl BlobService {
                 tracing::warn!(key, "best-effort S3 delete timed out");
             }
         }
+        false
     }
 
     async fn commit_through_seam(

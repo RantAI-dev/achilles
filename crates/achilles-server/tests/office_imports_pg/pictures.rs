@@ -1123,3 +1123,30 @@ async fn a_write_refused_after_its_run_ended_gives_nothing_back() {
     assert_left_alone(&world, pictures[1]).await;
     world.finish().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_the_key_of_the_own_write_is_queued() {
+    let (world, deck) = World::with_deck(LIMIT).await;
+    let budi = world.member("budi.santoso@sinar-abadi.test").await;
+    let (job, running, pictures) = second_write_held(&world, &deck).await;
+    occupy(&world, &budi, pictures[1]).await;
+    world.store.failing_deletes.store(true, Ordering::SeqCst);
+    world.store.puts.release();
+    running.await.unwrap();
+
+    assert_eq!(failure(&world, job).await.0, "failed");
+    let queued: Vec<String> = sqlx::query_scalar("SELECT storage_key FROM blob_orphan_keys")
+        .fetch_all(&world.pool)
+        .await
+        .unwrap();
+    let mut objects = objects_of(&world, pictures[1]);
+    objects.retain(|key| *key != format!("blobs/{}", pictures[1]));
+    assert_eq!(queued, objects, "the key of the own object");
+    assert_eq!(queued.len(), 1);
+    world.store.failing_deletes.store(false, Ordering::SeqCst);
+    assert_given_back(&world, &pictures[..1]).await;
+    assert!(world.reserved(pictures[1]).await);
+    assert!(has_row(&world, pictures[1]).await);
+    assert!(objects_of(&world, pictures[1]).contains(&format!("blobs/{}", pictures[1])));
+    world.finish().await;
+}

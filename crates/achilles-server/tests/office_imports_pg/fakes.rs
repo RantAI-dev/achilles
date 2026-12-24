@@ -1,7 +1,7 @@
 //! The stand-ins a test drives: an in-memory object store, a child and an importer.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -23,6 +23,7 @@ pub struct MemStore {
     /// How many of the next reads fail.
     pub failing_reads: Arc<AtomicUsize>,
     pub puts: Arc<Puts>,
+    pub failing_deletes: Arc<AtomicBool>,
 }
 
 /// What the writes of the store do, counted from 1.
@@ -128,6 +129,9 @@ impl ObjectStore for MemStore {
     }
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
+            if self.failing_deletes.load(Ordering::SeqCst) {
+                return Err(StoreError::Upstream("the store is down".to_owned()));
+            }
             self.objects.lock().unwrap().remove(key);
             Ok(())
         })
