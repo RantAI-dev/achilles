@@ -25,6 +25,6 @@ fn convert(file: &[u8]) -> Result<(RawWorkbook, Vec<Dropped>), OfficeError> {
     let book = ironcalc::import::load_from_xlsx_bytes(&prepared.package, "import", "en", "UTC")
         .map_err(|_| OfficeError::Invalid)?;
     drop(prepared.package);
-    let workbook = xlsx_cells::workbook(&book, prepared.date1904, &mut dropped)?;
+    let workbook = xlsx_cells::workbook(&book, prepared.date1904, prepared.lookups, &mut dropped)?;
     Ok((workbook, dropped.into_list()))
 }

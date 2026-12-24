@@ -1,14 +1,17 @@
 //! The rules of the XML parts of a workbook beside its sheets.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use achilles_office::OfficeError;
-use achilles_sheet_codec::limits::{MAX_FORMULA_DEPTH, MAX_FORMULA_UTF16, MAX_NAMES, MAX_ORDER};
+use achilles_sheet_codec::limits::{
+    MAX_FORMULA_DEPTH, MAX_FORMULA_UTF16, MAX_NAME_LEN, MAX_NAMES, MAX_ORDER,
+};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
 use crate::left_out::LeftOut;
 use crate::new_sheet::within;
+use crate::xlsx_lookups::Lookups;
 use crate::xlsx_xml::{Visit, attributes, invalid, local, rewrite, text_of, without};
 
 /// What says how a text sounds, which is no part of the text.
@@ -31,12 +34,23 @@ pub(crate) fn count(xml: &[u8], name: &str) -> Result<u64, OfficeError> {
     }
 }
 
-/// The workbook part without the names the reader must not parse, and whether dates count from
-/// 1904.
-pub(crate) fn workbook(xml: &[u8], dropped: &mut LeftOut) -> Result<(Vec<u8>, bool), OfficeError> {
+/// What the workbook part says of the other parts.
+pub(crate) struct Book {
+    /// The part without the names the reader must not parse.
+    pub(crate) xml: Vec<u8>,
+    /// Whether dates count from 1904.
+    pub(crate) date1904: bool,
+    /// The name of each tab, by the relationship it names.
+    pub(crate) tabs: HashMap<String, String>,
+    /// The defined names that stay.
+    pub(crate) lookups: Lookups,
+}
+
+pub(crate) fn workbook(xml: &[u8], dropped: &mut LeftOut) -> Result<Book, OfficeError> {
     let mut date1904 = false;
     let mut names = 0;
-    let mut tabs = HashSet::new();
+    let mut tabs = HashMap::new();
+    let mut lookups = Lookups::default();
     let out = rewrite(xml, false, |_, start, element| {
         Ok(match local(start).as_str() {
             "workbookPr" => {
@@ -49,13 +63,12 @@ pub(crate) fn workbook(xml: &[u8], dropped: &mut LeftOut) -> Result<(Vec<u8>, bo
                 Visit::Keep
             }
             "sheet" => {
+                let name = attributes(start)?.remove("name").unwrap_or_default();
+                if name.chars().count() > MAX_NAME_LEN {
+                    return Err(OfficeError::PayloadTooLarge);
+                }
                 // The importer reads a part once for each tab that names it.
-                let id = start
-                    .attributes()
-                    .flatten()
-                    .find(|a| a.key.prefix().is_some() && a.key.local_name().as_ref() == b"id")
-                    .map(|a| a.value.into_owned());
-                if !tabs.insert(id) {
+                if tabs.insert(relationship_of(start)?, name).is_some() {
                     return Err(OfficeError::Invalid);
                 }
                 within(tabs.len(), MAX_ORDER)?;
@@ -67,12 +80,15 @@ pub(crate) fn workbook(xml: &[u8], dropped: &mut LeftOut) -> Result<(Vec<u8>, bo
                     // A filter is counted where its range is.
                     dropped.add("pageSetup", u64::from(built_in.starts_with("Print_")));
                     Visit::Drop
-                } else if too_big(&text_of(element.events()?, "definedName")?) {
+                } else if name.chars().count() > MAX_NAME_LEN
+                    || too_big(&text_of(element.events()?, "definedName")?)
+                {
                     dropped.add("formulas", 1);
                     Visit::Drop
                 } else {
                     names += 1;
                     within(names, MAX_NAMES)?;
+                    lookups.name(&name);
                     // Its events are read by now, so it is written from them.
                     Visit::Replace(element.events()?.to_vec())
                 }
@@ -80,7 +96,43 @@ pub(crate) fn workbook(xml: &[u8], dropped: &mut LeftOut) -> Result<(Vec<u8>, bo
             _ => Visit::Keep,
         })
     })?;
-    Ok((out, date1904))
+    Ok(Book {
+        xml: out,
+        date1904,
+        tabs,
+        lookups,
+    })
+}
+
+/// The relationship a `<sheet>` names.
+fn relationship_of(start: &BytesStart<'_>) -> Result<String, OfficeError> {
+    for attribute in start.attributes() {
+        let attribute = attribute.map_err(invalid)?;
+        if attribute.key.prefix().is_some() && attribute.key.local_name().as_ref() == b"id" {
+            return Ok(attribute.unescape_value().map_err(invalid)?.into_owned());
+        }
+    }
+    Err(OfficeError::Invalid)
+}
+
+/// The name of a table and how many columns it has. The name is compared as a defined name is.
+pub(crate) fn table(xml: &[u8]) -> Result<(String, u64), OfficeError> {
+    let mut reader = Reader::from_reader(xml);
+    let mut name = None;
+    loop {
+        match reader.read_event().map_err(invalid)? {
+            Event::Eof => break,
+            Event::Start(start) | Event::Empty(start) if name.is_none() => {
+                name = Some(attributes(&start)?.remove("name").unwrap_or_default());
+            }
+            _ => {}
+        }
+    }
+    let name = name.unwrap_or_default();
+    if name.chars().count() > MAX_NAME_LEN {
+        return Err(OfficeError::PayloadTooLarge);
+    }
+    Ok((name, count(xml, "tableColumn")?))
 }
 
 /// The sections of a style sheet without which the importer gives up on the whole file.

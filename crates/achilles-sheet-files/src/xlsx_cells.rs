@@ -29,6 +29,7 @@ use crate::xlsx_style::Styles;
 pub(crate) fn workbook(
     book: &Workbook,
     date1904: bool,
+    lookups: Lookups,
     dropped: &mut LeftOut,
 ) -> Result<RawWorkbook, OfficeError> {
     let mut budget = Budget::default();
@@ -39,9 +40,11 @@ pub(crate) fn workbook(
     }
     let structure = structure(book, &sheets);
     let names: Vec<String> = book.worksheets.iter().map(|s| s.name.clone()).collect();
+    // Without the defined names: a name is printed as it stands, known or not, and looking one up
+    // goes through them all.
     let mut parser = Parser::new(
         names,
-        book.get_defined_names_with_scope(),
+        Vec::new(),
         book.tables.clone(),
         get_default_locale(),
         get_default_language(),
@@ -55,6 +58,7 @@ pub(crate) fn workbook(
         book,
         budget,
         dropped,
+        lookups,
         merges: 0,
         props: 0,
         cell_styles: 0,
@@ -122,6 +126,7 @@ struct Reader<'a, 's> {
     book: &'a Workbook,
     budget: Budget,
     dropped: &'a mut LeftOut,
+    lookups: Lookups,
     merges: usize,
     props: usize,
     cell_styles: usize,
@@ -225,7 +230,9 @@ impl Reader<'_, '_> {
         let relative = usize::try_from(formula)
             .ok()
             .and_then(|f| source.shared_formulas.get(f));
-        let stored = relative.filter(|f| !f.is_empty()).and_then(|relative| {
+        // A shared formula is parsed again for every cell that has it.
+        let asked = relative.filter(|f| !f.is_empty() && self.lookups.reader(f));
+        let stored = asked.and_then(|relative| {
             let node = self.parser.parse(relative, at);
             let typed = format!("={}", to_english_string(&node, at));
             self.stabilizer.to_stable(&typed, index).ok()

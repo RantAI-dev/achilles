@@ -11,6 +11,7 @@ mod import_xlsx;
 mod left_out;
 mod new_sheet;
 mod xlsx_cells;
+mod xlsx_lookups;
 mod xlsx_package;
 mod xlsx_parts;
 mod xlsx_sheet;
