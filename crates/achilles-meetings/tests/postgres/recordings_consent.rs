@@ -243,6 +243,36 @@ async fn a_connection_has_twenty_answers_and_a_person_fifty_connections() {
 }
 
 #[tokio::test]
+async fn a_withdrawal_on_a_connection_above_the_limit_is_refused() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
+    for n in 1..=50 {
+        answer(&db.pool, &fix, &ana, rec, stay(&format!("PA_{n}"), 1))
+            .await
+            .unwrap();
+    }
+    let seqs = counters(&db.pool, rec).await;
+
+    // No Stay on that connection is there to end.
+    assert_err_code(
+        answer(&db.pool, &fix, &ana, rec, withdraw("PA_51", 1)).await,
+        ErrorCode::Conflict,
+        409,
+    );
+    assert_eq!(stored_answers(&db.pool, rec).await.len(), 50);
+    assert_eq!(counters(&db.pool, rec).await, seqs);
+
+    // A connection that stayed still gets out.
+    let out = answer(&db.pool, &fix, &ana, rec, withdraw("PA_50", 2))
+        .await
+        .unwrap();
+    assert_eq!(out.decision, ConsentDecision::Withdraw);
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn answers_sent_at_once_do_not_pass_the_limit() {
     let db = TestDb::new().await;
     let fix = setup_live_meeting(&db.pool, false).await;

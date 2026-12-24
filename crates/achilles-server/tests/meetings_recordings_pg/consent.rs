@@ -498,6 +498,41 @@ async fn an_overtaken_withdrawal_answers_the_newest_stay_and_stores_nothing() {
 }
 
 #[tokio::test]
+async fn a_repeated_withdrawal_above_the_limit_answers_the_newest_row() {
+    let w = World::new().await;
+    let rust = w.insert_rust_recording().await;
+    for revision in 1..=20 {
+        let (status, _) = w.put(&w.member, rust, &stay("PA_1", revision)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    assert_error(
+        &w.put(&w.member, rust, &stay("PA_1", 21)).await,
+        StatusCode::CONFLICT,
+        "conflict",
+    );
+    let (status, newest) = w.put(&w.member, rust, &withdraw("PA_1", 21)).await;
+    assert_eq!(
+        (status, &newest["decision"], &newest["revision"]),
+        (StatusCode::OK, &json!("withdraw"), &json!(21))
+    );
+    let rows = w.answers(rust).await;
+    assert_eq!(rows.len(), 21);
+
+    // The same withdrawal under a new number stores nothing, and a Stay is refused.
+    assert_eq!(
+        w.put(&w.member, rust, &withdraw("PA_1", 22)).await,
+        (StatusCode::OK, newest)
+    );
+    assert_error(
+        &w.put(&w.member, rust, &stay("PA_1", 22)).await,
+        StatusCode::CONFLICT,
+        "conflict",
+    );
+    assert_eq!(w.answers(rust).await, rows);
+    w.db.finish().await;
+}
+
+#[tokio::test]
 async fn a_repeated_answer_is_answered_after_the_recording_ended() {
     let w = World::new().await;
     let rec = w.start(&json!({})).await;
