@@ -115,7 +115,12 @@ impl<'a> Converter<'a> {
             },
             None => self.tree(&text, written.anchor, asks),
         }?;
-        let here = if (at.row, at.column) == (written.anchor.row, written.anchor.column) {
+        let first = (at.row, at.column) == (written.anchor.row, written.anchor.column);
+        // A table's part is read for the first cell, `[#This Row]` as its row.
+        if !first && written.shared.is_some() && has_brackets(&text) {
+            return None;
+        }
+        let here = if first {
             Some(text.clone())
         } else {
             let rows = i64::from(at.row) - i64::from(written.anchor.row);

@@ -9,6 +9,8 @@
 
 mod support;
 
+use achilles_sheet_calc::Value;
+use achilles_sheet_codec::CellContent;
 use support::package::{Package, inline, relation, relationships, spreadsheet_type};
 use support::{Imported, cell, number};
 
@@ -55,4 +57,30 @@ fn a_name_of_a_table_column_gives_no_more_than_one_value_in_a_plain_cell() {
     assert_eq!(cell(out.first(), "C2"), Some(&number(40.0)));
     assert_eq!(cell(out.first(), "C3"), None);
     assert_eq!(out.dropped("formulas"), 1);
+}
+
+#[test]
+fn a_shared_formula_with_a_table_keeps_the_value_of_each_row() {
+    let formula = "Table1[[#This Row],[Unit]]*2";
+    let rows = format!(
+        concat!(
+            r#"<row r="1">{}</row>"#,
+            r#"<row r="2"><c r="A2"><v>1</v></c>"#,
+            r#"<c r="D2"><f t="shared" ref="D2:D4" si="0">{}</f><v>2</v></c></row>"#,
+            r#"<row r="3"><c r="A3"><v>2</v></c><c r="D3"><f t="shared" si="0"/><v>4</v></c></row>"#,
+            r#"<row r="4"><c r="A4"><v>3</v></c><c r="D4"><f t="shared" si="0"/><v>6</v></c></row>"#,
+        ),
+        inline("A1", "Unit"),
+        formula
+    );
+    let out = import(&rows, "Unit", 4, "");
+    let first = cell(out.first(), "D2");
+    assert!(
+        matches!(first, Some(CellContent::Formula { .. })),
+        "{first:?}"
+    );
+    for (at, value) in [("D2", 2.0), ("D3", 4.0), ("D4", 6.0)] {
+        assert_eq!(out.value(0, at), Value::Number(value), "{at}");
+    }
+    assert_eq!(out.dropped("formulas"), 2);
 }
