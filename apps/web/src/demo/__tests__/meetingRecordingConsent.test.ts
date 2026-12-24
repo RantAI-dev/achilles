@@ -75,6 +75,8 @@ describe('demo recording consent', () => {
     expect(await bad(row(0, 'no spaces'))).toEqual([400, 'invalid_request', '/connectionId:invalid_format', '/revision:out_of_range']);
     expect((await bad(row(1, 'x'.repeat(129)))).slice(0, 2)).toEqual([400, 'invalid_request']);
     expect((await failure(await t.call(t.peer, 'PUT', consentPath(t, 'nope'), row(1)))).slice(0, 2)).toEqual([400, 'invalid_request']);
+    expect(await bad(row(1_000_001))).toEqual([400, 'invalid_request', '/revision:out_of_range']);
+    expect((await t.call(t.peer, 'PUT', path, row(1_000_000))).status).toBe(200);
   });
 
   it('answers 404 to anyone who is not an admitted participant, and for an unknown recording', async () => {
