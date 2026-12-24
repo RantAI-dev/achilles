@@ -344,7 +344,10 @@ spreadsheet program that opens the file reads it as a formula.
 | Status | Why |
 |---|---|
 | `400` | The body is wrong, or the document has no sheet with that id |
+| `401` | No live session |
+| `403` | The request's origin is not allowed, or you were deactivated |
 | `404` | No view access, or the asset is missing, foreign, trashed or no Sheet |
 | `413` | The CSV is over 50 MiB, or the sheet takes too much time or memory to calculate |
+| `415` | The body is not JSON |
 | `429` | You have another export running. One runs at a time for each person, over all formats. Wait for `Retry-After` |
 | `503` | The server is busy or has no object storage. Wait for `Retry-After` |
