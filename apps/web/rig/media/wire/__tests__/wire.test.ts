@@ -1,0 +1,68 @@
+import { describe, expect, test } from 'bun:test';
+import { agreement } from '../../page/sdp.ts';
+import { addressOf } from '../addresses.ts';
+import { statusOf } from '../knock.ts';
+import { JoinRequest, WrappedJoinRequest } from '../messages.ts';
+import { madeUpAnswer, madeUpEnds, madeUpOffer } from '../sdp.ts';
+import { ENDS, madeUpClient, OFFER, said } from './made.ts';
+
+describe('addresses', () => {
+  const server = 'http://10.0.0.1:7880/';
+
+  test('are those of the client library, the one to check a token behind the one to join', () => {
+    const path = (address: 'ours' | 'older', at: 'join' | 'check') => addressOf(server, address, at, 'x').pathname;
+    expect([path('ours', 'join'), path('ours', 'check')]).toEqual(['/rtc/v1', '/rtc/v1/validate']);
+    expect([path('older', 'join'), path('older', 'check')]).toEqual(['/rtc', '/rtc/validate']);
+  });
+
+  test('hold the token, or no word of it', () => {
+    expect(addressOf(server, 'older', 'join', 'x').searchParams.get('access_token')).toBe('x');
+    expect(addressOf(server, 'ours', 'join', null).searchParams.has('access_token')).toBe(false);
+  });
+
+  test('carry the offer that goes with a join', () => {
+    const url = addressOf(server, 'ours', 'join', 'x', { type: 'offer', sdp: 'an offer', id: 1 });
+    const wrapped = WrappedJoinRequest.fromBinary(Buffer.from(url.searchParams.get('join_request')!, 'base64url'));
+    const { publisherOffer, connectionSettings } = JoinRequest.fromBinary(wrapped.joinRequest);
+    expect([publisherOffer!.type, publisherOffer!.sdp, publisherOffer!.id, connectionSettings!.autoSubscribe]).toEqual(['offer', 'an offer', 1, true]);
+  });
+});
+
+test('nothing that lets somebody in is told', () => {
+  const { client, told } = madeUpClient();
+  client.hear(said('refreshToken', 'hush-1'));
+  client.hear(said('roomMoved', { token: 'hush-2' }));
+  client.hear(said('join', { iceServers: [{ urls: ['turn:x'], username: 'u', credential: 'hush-3' }] }));
+  expect(told).toHaveLength(3);
+  expect(JSON.stringify(told).includes('hush')).toBe(false);
+  expect(JSON.stringify(told)).toContain('turn:x');
+});
+
+describe('a made-up answer', () => {
+  const answer = madeUpAnswer(OFFER, ENDS);
+
+  test('takes every section that is offered, and sends in none', () => {
+    expect(agreement(OFFER, answer, true).map(({ mid, kind, direction, answered }) => [mid, kind, direction, answered])).toEqual([['1', 'video', 'sendonly', ['vp8:96']]]);
+    expect(answer.match(/^a=mid:.*$/gm)!.map((line) => line.trim())).toEqual(['a=mid:0', 'a=mid:1', 'a=mid:2']);
+    expect(answer.match(/^a=(recvonly|sendonly|sendrecv|inactive)/gm)!).toEqual(['a=recvonly', 'a=recvonly', 'a=inactive']);
+  });
+
+  test('has ends of its own, and nothing of the tracks and places of the other side', () => {
+    expect(answer.match(/^a=ice-ufrag:ours/gm)!).toHaveLength(3);
+    for (const theirs of ['theirs', 'candidate', 'msid', 'ssrc', '00:11', 'actpass']) expect(answer.includes(theirs)).toBe(false);
+  });
+});
+
+test('a made-up offer asks for a data channel alone', () => {
+  expect(madeUpOffer(ENDS).match(/^m=.*$/gm)!.map((line) => line.trim())).toEqual(['m=application 9 UDP/DTLS/SCTP webrtc-datachannel']);
+  // Shorter ones are refused by the other side.
+  const { user, password, fingerprint } = madeUpEnds();
+  expect(user.length >= 4 && password.length >= 22 && /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(fingerprint)).toBe(true);
+});
+
+test('the status is read from the first line, once it is whole', () => {
+  expect(statusOf('HTTP/1.1 40')).toBeNull();
+  expect(statusOf('HTTP/1.1 401 Unauth')).toBeNull();
+  expect(statusOf('HTTP/1.1 401 Unauthorized\r\n')).toBe(401);
+  expect(statusOf('hello\r\n')).toBeNull();
+});

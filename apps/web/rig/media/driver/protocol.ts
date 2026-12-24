@@ -1,4 +1,5 @@
 import type { RigEvent, Source } from '../types.ts';
+import type { WireCall } from '../wire/protocol.ts';
 
 /**
  * What the host, the driver and the pages say to each other. The host writes `Order` lines, the
@@ -96,7 +97,9 @@ export type Order =
   | { to: 'page'; who: string; call: Call }
   | { to: 'driver'; id: number; do: 'finish' }
   /** A call of the host of a meeting to the server, which only the driver can reach. */
-  | { to: 'server'; id: number; path: string; token: string; body: unknown };
+  | { to: 'server'; id: number; path: string; token: string; body: unknown }
+  /** Something for a person without a browser, who lives in the driver. */
+  | { to: 'wire'; id: number; who: string; call: WireCall };
 
 /** Page to driver. */
 export type PageMessage =

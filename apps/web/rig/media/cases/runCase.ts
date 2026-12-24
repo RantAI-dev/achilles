@@ -38,6 +38,7 @@ export async function runCase(
   // Rejects when the stack is gone, and then there is nothing to tidy up.
   await stack.pause(0);
   await free();
+  await stage.wired.everyoneLeaves();
   const failed = failure !== undefined || notTested !== undefined;
   await Promise.all([...inside].map(async (who) => {
     // A page that goes on well just leaves. After a failure nobody knows what it still holds.

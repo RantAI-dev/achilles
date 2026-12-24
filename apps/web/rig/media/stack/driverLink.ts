@@ -2,6 +2,7 @@ import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ORDERS, REPORTS, type Answer, type Call, type CommandName, type Commands, type HttpAnswer, type Order, type Report } from '../driver/protocol.ts';
 import { lineTail } from '../driver/tail.ts';
+import type { WireCall, WireCommands, WireName } from '../wire/protocol.ts';
 
 /** The host's end of the shared folder: writes orders, reads reports, and knows when the run is over. */
 export function openDriverLink(folder: string) {
@@ -55,6 +56,10 @@ export function openDriverLink(folder: string) {
       const make = (id: number): Order => ({ to: 'page', who, call: { id, do: name, with: needs } as Call });
       if (name === 'reload') up.delete(`page of ${who}`);
       return (await order(make, ms, `"${name}" for ${who}`)) as Commands[K]['gives'];
+    },
+    async wire<K extends WireName>(who: string, name: K, needs: WireCommands[K]['needs']) {
+      const make = (id: number): Order => ({ to: 'wire', id, who, call: { do: name, with: needs } as WireCall });
+      return (await order(make, 8000, `"${name}" for ${who}`)) as WireCommands[K]['gives'];
     },
     async post(path: string, token: string, body: unknown): Promise<HttpAnswer> {
       return (await order((id) => ({ to: 'server', id, path, token, body }), 8000, `the call ${path}`)) as HttpAnswer;
