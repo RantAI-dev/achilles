@@ -38,7 +38,7 @@ pub(super) fn deficient_at(target: VideoLayer) -> Forwarder {
 
 #[test]
 fn every_pause_reason_comes_out_of_pause_and_none_out_of_an_allocation() {
-    // forwarder.go:1732-1745 and 936-951
+    // forwarder.go:1731-1745 and 944-958
     let reason = |change: fn(&mut Forwarder), brs: &Bitrates| {
         let mut f = vp8_all_layers();
         change(&mut f);
@@ -71,7 +71,7 @@ fn every_pause_reason_comes_out_of_pause_and_none_out_of_an_allocation() {
 
 #[test]
 fn a_layer_that_is_not_there_has_bitrate_0_in_provisional_allocate() {
-    // forwarder.go:1165-1168
+    // forwarder.go:1166-1169
     let mut f = vp8_all_layers();
     f.provisional_allocate_prepare(&[0, 1, 2], &LOWEST_ONLY);
     for allow_pause in [false, true] {
@@ -91,7 +91,7 @@ fn a_layer_that_is_not_there_has_bitrate_0_in_provisional_allocate() {
 
 #[test]
 fn a_layer_that_is_not_there_has_bitrate_0_in_allocate_optimal() {
-    // forwarder.go:955-960 and 1101-1107
+    // forwarder.go:955-959 and 1102-1109
     let mut f = vp8_all_layers();
     let expected = VideoAllocation {
         bandwidth_requested: 100,
@@ -165,7 +165,7 @@ fn without_allow_pause_a_video_that_does_not_fit_gets_the_lowest_layer_it_is_off
 
 #[test]
 fn with_allow_pause_a_video_that_does_not_fit_is_paused() {
-    // forwarder.go:1190-1195 and 1500-1502
+    // forwarder.go:1190-1195 and 1498-1502
     let mut f = vp8_all_layers();
     f.provisional_allocate_prepare(&[0, 1, 2], &FULL);
     for wanted in every_layer() {
@@ -183,7 +183,7 @@ fn with_allow_pause_a_video_that_does_not_fit_is_paused() {
 
 #[test]
 fn a_layer_fits_up_to_its_bitrate_exactly() {
-    // forwarder.go:1176
+    // forwarder.go:1177
     for (capacity, fits) in [(11, false), (12, true)] {
         let mut f = vp8_all_layers();
         f.provisional_allocate_prepare(&[], &FULL);
@@ -198,7 +198,7 @@ fn a_bitrate_of_0_at_any_position_is_passed_over() {
         let mut brs = FULL;
         brs[missing.spatial as usize][missing.temporal as usize] = 0;
 
-        // forwarder.go:2529-2537, the next lower layer with the same or a lower temporal layer
+        // forwarder.go:2529-2536, the next lower layer with the same or a lower temporal layer
         let mut f = vp8_all_layers();
         f.vls.set_max(missing);
         let next_lower = match (missing.spatial, missing.temporal) {
@@ -230,7 +230,7 @@ fn a_bitrate_of_0_at_any_position_is_passed_over() {
 
 #[test]
 fn available_layers_with_gaps_decide_the_switch() {
-    // forwarder.go:1016-1067, streaming layer 1 as asked for
+    // forwarder.go:1022-1070, streaming layer 1 as asked for
     let allocate = |max: VideoLayer, available: &[i32], overshoot: bool, hold: bool| {
         let mut f = vp8_all_layers();
         f.vls.set_max(max);
@@ -328,7 +328,7 @@ fn a_mute_gives_everything_back_in_every_call() {
         assert_eq!(f.get_optimal_bandwidth_needed(&FULL), Ok(0));
         assert_eq!(f.distance_to_desired(&[0, 1, 2], &FULL), Ok(0.0));
 
-        // forwarder.go:1213-1221 and 1353-1361
+        // forwarder.go:1222-1229 and 1353-1360
         f.provisional_allocate_prepare(&[0, 1, 2], &FULL);
         let give_back = VideoTransition {
             from: layer(2, 3),
@@ -388,7 +388,7 @@ fn a_mute_gives_everything_back_in_every_call() {
 
 #[test]
 fn a_muted_deficient_track_is_still_raised() {
-    // forwarder.go:1509-1585 asks only whether the last allocation was deficient
+    // forwarder.go:1518-1521 asks only whether the last allocation was deficient
     let mut f = deficient_at(layer(0, 0));
     f.mute(true, true);
     let (alloc, boosted) = f
@@ -402,7 +402,7 @@ fn a_muted_deficient_track_is_still_raised() {
 
 #[test]
 fn a_layer_above_the_maximum_needs_the_overshoot_and_a_selector_that_allows_it() {
-    // forwarder.go:1158-1163 and 1190
+    // forwarder.go:1162, 1177 and 1190
     let allocate = |f: &mut Forwarder, allow_pause: bool, allow_overshoot: bool| {
         f.set_max_spatial_layer(0).unwrap();
         f.provisional_allocate_prepare(&[1], &FULL);
@@ -479,7 +479,7 @@ fn the_next_higher_layer_is_found_from_each_layer() {
 
 #[test]
 fn the_next_higher_layer_above_the_maximum_needs_the_overshoot() {
-    // forwarder.go:1600-1611 and 1690-1700
+    // forwarder.go:1603-1611 and 1692-1700
     let mut f = deficient_at(layer(0, 3));
     f.vls.set_max(layer(0, 3));
     let before = f.last_allocation;
@@ -511,7 +511,7 @@ fn the_next_higher_layer_above_the_maximum_needs_the_overshoot() {
 
 #[test]
 fn a_higher_layer_that_needs_fewer_bits_is_allocated_but_not_offered() {
-    // forwarder.go:1650-1656 passes it over, 1544-1552 does not
+    // forwarder.go:1650 passes it over, 1539 does not
     let brs = [[2, 9, 0, 0], [4, 0, 0, 10], [0; 4]];
     let mut f = deficient_at(layer(0, 1));
     assert_eq!(
@@ -534,7 +534,7 @@ fn a_higher_layer_that_needs_fewer_bits_is_allocated_but_not_offered() {
 
 #[test]
 fn a_cooperative_transition_leaves_a_target_without_bitrate_for_the_current_layer() {
-    // forwarder.go:1243-1269 and 1313-1325
+    // forwarder.go:1251-1262 and 1317-1330
     let mut f = vp8_all_layers();
     f.vls.set_target(layer(1, 1));
     f.vls.set_current(layer(1, 0));
@@ -569,23 +569,23 @@ fn the_best_weighted_transition_at_its_limits() {
         assert_eq!(p.allocated_layer, transition.to);
         (transition.to, transition.bandwidth_delta)
     };
-    // forwarder.go:1376-1386, a dry feed stays at the current layer
+    // forwarder.go:1375-1385, a dry feed stays at the current layer
     let at_1 = layer(1, 1);
     assert_eq!(transition(&EMPTY, at_1, at_1), (at_1, -7));
-    // forwarder.go:1394-1398, nothing lies below the lowest layer
+    // forwarder.go:1393-1397, nothing lies below the lowest layer
     let lowest = layer(0, 0);
     assert_eq!(transition(&FULL, lowest, lowest), (INVALID_LAYER, 0));
     assert_eq!(
         transition(&FULL, INVALID_LAYER, INVALID_LAYER),
         (INVALID_LAYER, 0)
     );
-    // forwarder.go:1400, a lower layer that needs more bits saves none
+    // forwarder.go:1399, a lower layer that needs more bits saves none
     let brs = [[50, 40, 30, 20], [0; 4], [0; 4]];
     assert_eq!(
         transition(&brs, layer(0, 3), layer(0, 3)),
         (INVALID_LAYER, 0)
     );
-    // forwarder.go:1404-1412, 10 more for a spatial step: 90/13 at 0/0, 100/12 at 0/1,
+    // forwarder.go:1401-1411, 10 more for a spatial step: 90/13 at 0/0, 100/12 at 0/1,
     // 40/1 at 1/0
     let brs = [[10, 0, 0, 0], [60, 100, 0, 0], [0; 4]];
     assert_eq!(
@@ -620,7 +620,7 @@ fn the_value_of_a_transition_is_a_32_bit_float() {
 
 #[test]
 fn sums_wrap_as_in_go() {
-    // forwarder.go:1176, capacity plus the 1 bit per second already allocated
+    // forwarder.go:1177, capacity plus the 1 bit per second already allocated
     let mut f = vp8_all_layers();
     f.provisional_allocate_prepare(&[], &FULL);
     let max = i64::MAX;
@@ -637,7 +637,7 @@ fn sums_wrap_as_in_go() {
         Ok((true, 1))
     );
 
-    // forwarder.go:1719, the negation of the lowest i64 is itself
+    // forwarder.go:1714, the negation of the lowest i64 is itself
     let mut f = vp8_all_layers();
     f.last_allocation.bandwidth_requested = i64::MIN;
     let alloc = f.pause(&[], &EMPTY).unwrap();
