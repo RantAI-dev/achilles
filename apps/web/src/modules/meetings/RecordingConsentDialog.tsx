@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/cn';
@@ -44,8 +44,15 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
 }) => {
   const container = usePortalContainer();
   const stayRef = useRef<HTMLButtonElement | null>(null);
+  const leaveRef = useRef<HTMLButtonElement | null>(null);
+  const isOnLeave = useRef(false);
   const [pending, setPending] = useState(false);
   const open = prompt !== null;
+
+  // The two forms of the notice are two dialogs: the next one starts where the focus was in the one before.
+  useLayoutEffect(() => {
+    if (open) isOnLeave.current = false;
+  }, [open]);
 
   const run = async (action: () => Promise<void> | void) => {
     if (pending || busy) return;
@@ -75,7 +82,9 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
         >
           <BaseDialog.Popup
             role="alertdialog"
-            initialFocus={leftOut ? false : stayRef}
+            initialFocus={leftOut ? false : () => (isOnLeave.current ? leaveRef.current : stayRef.current)}
+            onFocus={(event) => { isOnLeave.current = Boolean(leaveRef.current?.contains(event.target)); }}
+            onBlur={() => { isOnLeave.current = false; }}
             className={cn(
               'pointer-events-auto relative w-full max-w-md rounded-lg border border-border bg-popover text-popover-foreground shadow-lg outline-none',
               leftOut && 'flex max-h-[calc(100dvh-14rem)] flex-col'
@@ -105,6 +114,7 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
             </div>
             <div className="flex shrink-0 justify-end gap-2 border-t border-border px-5 py-4">
               <Button
+                ref={leaveRef}
                 type="button"
                 variant="outline"
                 size="sm"
