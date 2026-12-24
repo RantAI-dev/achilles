@@ -15,6 +15,9 @@ interface Listed {
   tracks?: { sid: string; type?: string | number; source?: string | number; muted?: boolean }[];
 }
 
+/** What somebody gets whose good token lacks a right. The client library takes either for "not allowed". */
+export const NOT_ALLOWED: readonly number[] = [401, 403];
+
 /** What the server of our product asks LiveKit for, with the same calls and grants. */
 export function hostOf(service: Stack['service'], room: string) {
   const admin = { roomAdmin: true, room } as const;
@@ -30,8 +33,8 @@ export function hostOf(service: Stack['service'], room: string) {
     (await call<{ rooms?: ListedRoom[] }>('ListRooms', {}, { roomList: true })).rooms ?? [];
   return {
     people,
-    /** The status of a question, asked with a right of our choice. */
-    statusOf: async (method: string, body: object, grant: ServiceGrant) => (await service(method, body, grant)).status,
+    /** A question with a right of our choice. A refusal is an answer too. */
+    ask: (method: string, body: object, grant: ServiceGrant) => service(method, body, grant),
     rooms: async (): Promise<string[]> => (await rooms()).map(({ name }) => name),
     /** Every room with its number of people. Absent in the answer of the server means none. */
     roomSizes: async (): Promise<{ name: string; sid: string; people: number }[]> =>
