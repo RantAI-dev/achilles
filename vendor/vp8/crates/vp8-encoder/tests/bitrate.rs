@@ -116,23 +116,33 @@ fn report(what: &str, w: u32, h: u32, layers: TemporalLayers, rate: u32, m: &Mea
 /// and rate, with and without temporal layers.
 #[test]
 fn camera_content_hits_the_target() {
+    let run = |cam: &Camera, w: u32, h: u32, layers: TemporalLayers, rate: u32| {
+        let cfg = EncoderConfig::new(w, h, FPS as u32, rate).with_temporal_layers(layers);
+        let m = measure(cfg, |t| cam.frame(t));
+        let off = report("camera", w, h, layers, rate, &m);
+        (off.abs() > TOLERANCE).then(|| {
+            format!(
+                "{w}x{h} {layers:?} at {} kbit/s: {:.0} kbit/s ({:+.1}%)",
+                rate / 1000,
+                m.kbps,
+                off * 100.0
+            )
+        })
+    };
     let mut failures = Vec::new();
     for (w, h) in [(640u32, 360u32), (1280, 720)] {
         let cam = Camera::new(w as usize, h as usize, FRAMES);
         for layers in [TemporalLayers::L1T1, TemporalLayers::L1T3] {
-            for rate in [300_000u32, 600_000, 1_200_000, 2_500_000] {
-                let cfg = EncoderConfig::new(w, h, FPS as u32, rate).with_temporal_layers(layers);
-                let m = measure(cfg, |t| cam.frame(t));
-                let off = report("camera", w, h, layers, rate, &m);
-                if off.abs() > TOLERANCE {
-                    failures.push(format!(
-                        "{w}x{h} {layers:?} at {} kbit/s: {:.0} kbit/s ({:+.1}%)",
-                        rate / 1000,
-                        m.kbps,
-                        off * 100.0
-                    ));
-                }
-            }
+            // One thread for each rate: one after the other, the 16 runs take almost 5 minutes.
+            std::thread::scope(|s| {
+                let runs = [300_000u32, 600_000, 1_200_000, 2_500_000].map(|rate| {
+                    s.spawn({
+                        let (run, cam) = (&run, &cam);
+                        move || run(cam, w, h, layers, rate)
+                    })
+                });
+                failures.extend(runs.into_iter().filter_map(|r| r.join().expect("run")));
+            });
         }
     }
     assert!(
