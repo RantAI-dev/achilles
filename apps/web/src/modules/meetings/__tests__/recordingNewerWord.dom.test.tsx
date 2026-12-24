@@ -6,7 +6,7 @@ import { RecordingConsentDialog } from '../RecordingConsentDialog';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent, subscribeRecordingState } from '../state/recordingState';
 import {
-  clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, REC_2, settle, type Page,
+  clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, REC_2, settle, type Page, type ServerSays,
 } from './recordingRoomHarness';
 
 mock.module('livekit-client', fakeLivekitClient);
@@ -249,6 +249,28 @@ describe('the answer after a reconnect', () => {
     expect(page.rows().at(-1)).toContain('rec-2');
     page.stop();
   });
+
+  const others: [string, ServerSays, string][] = [
+    ['another recording that leaves the person out until Stay', enforced(REC_2), 'rec-2'],
+    ['no recording', null, 'none'],
+  ];
+  for (const [name, says, notice] of others) {
+    it(`sends no Stay for the recording before the cut while the page still draws it: ${name}`, async () => {
+      const page = await openPage(enforced(REC_1), true);
+      await page.join();
+      await page.stay();
+      const before = page.rows();
+      expect(before).toHaveLength(1);
+      page.serverSays(says);
+      const drawn = page.drawsLate();
+      await page.cut('restart');
+      await page.back({ recording: says !== null, newConnection: true });
+      expect(page.rows()).toEqual(before);
+      await drawn();
+      expect([page.rows(), page.notice()]).toEqual([before, notice]);
+      page.stop();
+    });
+  }
 
   for (const up of FLAGS) {
     it(`replaces the open notice, and one Stay is enough (${flagName(up)})`, async () => {
