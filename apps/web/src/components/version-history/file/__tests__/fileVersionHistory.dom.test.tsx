@@ -29,6 +29,7 @@ const originalMatchMedia = window.matchMedia;
 const realAnchorClick = HTMLAnchorElement.prototype.click;
 /** The filenames handed to the browser. A real click would move the page of the next test file. */
 let saved: string[] = [];
+let targets: string[] = [];
 const noMotion = document.createElement('style');
 noMotion.textContent = '[role="dialog"], [data-vaul-overlay] { animation-name: none !important; }';
 
@@ -36,8 +37,10 @@ beforeEach(() => {
   document.head.appendChild(noMotion);
   setViewport('wide');
   saved = [];
+  targets = [];
   HTMLAnchorElement.prototype.click = function recordClick(this: HTMLAnchorElement) {
     saved.push(this.download);
+    targets.push(this.target);
   };
 });
 afterEach(() => {
@@ -139,6 +142,18 @@ describe('the preview', () => {
     await waitFor(() => expect(saved).toEqual(['plan.pdf']));
     expect(seen.requests.find((req) => is(req, 'GET', DOWNLOAD))!.path).toContain(`/${first.id}/download`);
     expect(screen.queryByRole('alert') === null).toBe(true);
+  });
+
+  it('leaves the page where it is when the store would show the version', async () => {
+    const w = await threeVersions();
+    await openPanel(w.alex, w.file.id, async (req, pass) => {
+      const answer = await pass();
+      return is(req, 'GET', DOWNLOAD) ? { ...(answer as object), url: 'https://store.test/plan.pdf' } : answer;
+    });
+    await chooseRow(1);
+    await press('Download');
+    await waitFor(() => expect(saved).toEqual(['plan.pdf']));
+    expect(targets).toEqual(['_blank']);
   });
 });
 

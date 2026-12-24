@@ -14,11 +14,14 @@ const DOC = 'Q4 Product Launch Plan';
 const SERVER = { capabilities: ['workspace', 'docs.export'], migrated: ['workspace'] };
 
 let clicked: string[] = [];
+let targets: string[] = [];
 let click: { mockRestore: () => void };
 beforeEach(() => {
   clicked = [];
+  targets = [];
   click = spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
     clicked.push(`${this.href} as ${this.download}`);
+    targets.push(this.target);
   });
 });
 
@@ -126,6 +129,7 @@ describe('Download as Word', () => {
     expect(await screen.findByText(`“${DOC}” was downloaded as a Word file.`)).toBeTruthy();
     expect(screen.getByText('Nothing was left out.')).toBeTruthy();
     expect(clicked).toEqual([`https://files.example.com/signed as ${DOC}.docx`]);
+    expect(targets).toEqual(['_blank']);
   });
 
   it('names what was left out', async () => {

@@ -390,6 +390,8 @@ describe('recording player dialog', () => {
       await waitFor(() => expect(capture.clicked).toHaveLength(1));
       expect(capture.clicked[0].href).toContain('rec-pdl-');
       expect(capture.clicked[0].download).toBe('meeting-recording-rec-pdl.mp4');
+      // Never the page that holds the meeting, even when the store would show the file.
+      expect(capture.clicked[0].target).toBe('_blank');
       expect(server.downloadCalls.some((c) => c.disposition === 'attachment')).toBe(true);
     } finally {
       capture.restore();
@@ -498,6 +500,7 @@ describe('recording download and host delete', () => {
       await waitFor(() => expect(capture.clicked).toHaveLength(1));
       expect(server.downloadCalls).toEqual([{ recordingId: 'rec-dl', disposition: 'attachment' }]);
       expect(capture.clicked[0].download).toBe('meeting-recording-rec-dl.mp4');
+      expect(capture.clicked[0].target).toBe('_blank');
       expect(capture.clicked[0].href).toContain('rec-dl-1.mp4');
     } finally {
       capture.restore();

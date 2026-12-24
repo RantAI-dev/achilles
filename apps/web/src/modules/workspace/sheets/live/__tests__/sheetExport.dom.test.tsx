@@ -33,15 +33,18 @@ const SERVER = ['workspace', 'docs.versions'];
 
 /** What the page was asked to open. */
 const opens: { href: string; download: string }[] = [];
+const targets: string[] = [];
 let clicks: { mockRestore(): void };
 beforeAll(() => {
   clicks = spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
     opens.push({ href: this.href, download: this.download });
+    targets.push(this.target);
   });
 });
 afterAll(() => clicks.mockRestore());
 afterEach(() => {
   opens.length = 0;
+  targets.length = 0;
   resetDemo();
 });
 
@@ -124,6 +127,7 @@ describe('a download', () => {
     act(() => doc.h.room.releaseAcks());
     await settle(doc);
     await waitFor(() => expect(opens).toEqual([{ href: URL_GIVEN, download: 'Budget - Sheet1.csv' }]));
+    expect(targets).toEqual(['_blank']);
     expect(storedCell(doc, 2, 2)).toBe('Travel');
     expect(exports.asked.map((req) => [req.method, req.body])).toEqual([['POST', { format: 'csv', sheetId: expect.any(String) }]]);
     expect((exports.asked[0].body as { sheetId: string }).sheetId).not.toBe('');
