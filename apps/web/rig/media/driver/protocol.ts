@@ -44,8 +44,8 @@ export interface Commands {
       codec?: 'vp8' | 'h264';
       /** Offers H.264 and nothing else, whatever the room allows. */
       insist?: boolean;
-      /** The signalling is lost after the server was asked for the track and before it answers. */
-      loseSignal?: boolean;
+      /** The signalling is lost once the server was asked for the track, or once it has promised it. Media is not agreed on then. */
+      loseSignal?: 'asked' | 'promised';
       /** Silence suppression of the microphone. Our product has it on, the rig off, so that every packet counts. */
       dtx?: boolean;
       /** The person of the marker case: plain magenta, and 1000 Hz half a second on and off, no strip and no melody. */
