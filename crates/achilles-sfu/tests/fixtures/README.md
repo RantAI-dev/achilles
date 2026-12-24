@@ -7,7 +7,8 @@ Each file holds inputs, outputs and inner states recorded from LiveKit server v1
 ## Files
 
 JSON Lines, one file per part and profile: `<part>/<profile>.jsonl`. Parts: `vp8desc`, `vp8temporal`, `vp8munger`,
-`rangemap`, `rtpmunger`, `trenddetector`, `nacktracker`, `channelobserver`, `remotebwe`, `videolayerselector`.
+`rangemap`, `rtpmunger`, `trenddetector`, `nacktracker`, `channelobserver`, `remotebwe`, `videolayerselector`, `proberegulator`,
+`probecontroller`, `probeobserver`, `prober`.
 
 Line 1 is the header:
 
@@ -15,7 +16,7 @@ Line 1 is the header:
 {"format":1,"part":"vp8munger","profile":"reorder","livekit":"8a74bad9688b94282ffb8f511a1f6645738886d1","go":"1.26.9","oracle":"<commit of the oracle>","seed":"0000000000000001","cases":2}
 ```
 
-`seed` is 16 hex digits, or `null` in a replay of cases without one. `cases` is the number of lines after the header.
+`seed` is 16 hex digits, or `null` when no generator made the inputs, as in `remotebwe/recorded.jsonl`. `cases` is the number of lines after the header.
 Every other line is one case, a whole scenario on one object:
 
 ```json
@@ -50,16 +51,18 @@ Values:
   were searched for `time.`, `rand.`, `go func`, `sync.` and `chan`: no match. They start no goroutine, read no clock and draw no random number.
   The same holds for `videolayerselector.go`, `base.go`, `simulcast.go`, `null.go` (`pkg/sfu/videolayerselector/`) and `temporallayerselector/null.go`.
 - `ccutils/trenddetector.go` and `bwe/remotebwe/{remote_bwe,channel_observer,nack_tracker}.go` start no goroutine and draw no random number. They
-  read the clock, see the next section.
+  read the clock, see the next section. The same holds for `ccutils/probe_regulator.go`, `bwe/remotebwe/probe_controller.go` and `pacer/probe_observer.go`.
+- `ccutils/prober.go` starts one goroutine, which wakes up by a ticker. See part `prober`.
 - They iterate over no Go map. The ordered map (`github.com/elliotchance/orderedmap/v3`) keeps a linked list, and the dump walks that list.
 
 ## Time
 
-The parts `trenddetector`, `nacktracker`, `channelobserver` and `remotebwe` depend on the time between two calls. There `init.now` is the time
+The parts `trenddetector`, `nacktracker`, `channelobserver`, `remotebwe`, `proberegulator`, `probecontroller` and `probeobserver` depend on the time
+between two calls, and so does `prober`, which has a step for time of its own. There `init.now` is the time
 at which the object is made, and the first input of every step is the time of that call. It never goes back. The code sees exactly that time, so a
 limit can be met to the nanosecond.
 
-Go reads the clock itself, with `time.Now`, `time.Since` and `mono.Now`. The recorder runs each case in a bubble of Go's own package
+Go reads the clock itself, with `time.Now`, `time.Since`, `mono.Now` and `mono.UnixNano`. The recorder runs each case in a bubble of Go's own package
 `testing/synctest`, where the clock stands still and moves only while every goroutine sleeps, by the length of that sleep and in no real time.
 Before each step the recorder sleeps until the time of the step and then checks that `time.Since` and `mono.Now` both show it.
 **No line of LiveKit's source is changed for this**, and none is changed anywhere else: the recorder only adds test files.
@@ -80,6 +83,7 @@ Those of production:
 
 - Estimate from REMB: `DefaultRemoteBWEConfig` with nothing changed, which is what the server takes without a setting of its own
   (`config.go:676`, `transport.go:664`). The parts below it take their two default configs, with and without a probe.
+- Probing: `DefaultProbeControllerConfig` and in it `DefaultProbeRegulatorConfig`. The profile `configs` of `proberegulator` has others.
 - Video layer selector: `NewNull(logger)`, `SetMaxTemporal(3)`, `SetEnableStartAtDesiredQuality(…)`, `NewSimulcastFromOther(…)`,
   `SetTemporalLayerSelector(NewVP8(logger))`, in this order (`forwarder.go:315` to 322, 427, 433).
 
@@ -292,10 +296,27 @@ Go: `pkg/sfu/bwe/remotebwe/remote_bwe.go` and `bwe/bwe.go`. `init` is `{"now":�
 `calls` is the array of the calls of `OnCongestionStateChange` this step caused, each `[from, to, estimatedAvailableChannelCapacity]`. A state is `none`,
 `early_warning` or `congested`. This code never gives `early_warning`. A call from `congested` to `congested` tells a new capacity.
 
-The calls about probe clusters, `CanProbe` and `ProbeDuration` are not recorded, so no case has a probe.
+Steps for probing, only in the profiles `probe_…`. A cluster is written as in the next section.
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `can_probe` | `CanProbe()` | now | boolean |
+| `probe_duration` | `ProbeDuration()` | now | nanoseconds |
+| `probe_cluster_starting` | `ProbeClusterStarting(pci)` | now, cluster | calls, always none |
+| `probe_cluster_done` | `ProbeClusterDone(pci)` | now, cluster | calls, always none |
+| `probe_cluster_is_goal_reached` | `ProbeClusterIsGoalReached()` | now | boolean |
+| `probe_cluster_finalize` | `ProbeClusterFinalize()` | now | calls, always none; signal `inconclusive`, `congesting` or `not_congesting`; capacity; whether there is a result |
+
+These profiles have `"probe":true` in `init`. It changes only the dump, which then has `probe_controller` too, as in part `probecontroller`.
+
+The profile `recorded` was recorded from a browser in a test room, not generated. A case is what one subscriber's browser sent, one estimate per
+second. Time 0 is the first second of the subscriber, and an estimate comes some seconds later: the silence is only time that passes. The log gives the
+estimate and the wanted rate in whole kbit/s, assumed to be 1000 bit/s each, and the cases have them in bit/s, the unit of `HandleREMB`. The wanted rate
+there is that of all media the subscriber gets, sound included, while LiveKit's own caller counts only video in `expectedBandwidthUsage`
+(`streamallocator.go:1279`). Packets and repeated NACKs were not in the log and are 0. The outputs are those of the Go code, as everywhere.
 
 Dump: `last_received_estimate`, `last_expected_bandwidth_usage`, `committed_channel_capacity`, `congestion_state`, `congestion_state_switched_at`,
-`rtt` (a float, the field of `probeController`), `channel_observer` as in part `channelobserver`. The rest of `probeController` is not in it.
+`rtt` (a float, the field of `probeController`), `channel_observer` as in part `channelobserver`, and `probe_controller` where `init` asks for it.
 
 The capacity after losses is `int64(float64(usage) * (1.0 - 0.4*ratio))` and the threshold is `int64(0.95 * float64(usage))`, both cut towards zero.
 The cases were recorded on amd64, where Go does each operation on its own. A port must not fuse the multiplication and the subtraction.
@@ -331,4 +352,105 @@ Dump: `selector` (`null` or `simulcast`), `tls` (`"vp8"`, `"null"` or `null`), `
 
 ```json
 {"id":"videolayerselector/stream/000000","init":{"selector":"null"},"steps":[["set_max_temporal",3,"=>"],["set_enable_start_at_desired_quality",false,"=>"],["from_other","=>"],["set_temporal_layer_selector","vp8","=>"],["set_max",[2,3],"=>"],["set_max_seen",[2,2],"=>"],["set_target",[2,2],"=>"],["set_request_spatial",2,"=>"],["select",false,0,false,0,"=>",false,false,false,false,false],["select",false,0,true,0,"=>",false,false,false,false,true],["select",false,0,true,1,"=>",false,false,false,false,true],["select",true,0,true,2,"=>",true,false,true,true,true],["select_temporal",0,[true,true,false],true,"=>",2],["select",false,2,false,0,"=>",false,false,false,false,false]],"state":[],"final":{"selector":"simulcast","tls":"vp8","max_layer":[1,3],"max_seen_layer":[2,2],"target_layer":[1,1],"previous_target_layer":[1,1],"request_spatial":1,"current_layer":[1,1],"previous_layer":[-1,-1],"enable_start_at_desired_quality":false}}
+```
+
+## A probe cluster
+
+The parts about probing write `ProbeClusterInfo` as an object, as an input and as an output:
+`{"id":…,"created_at":…,"goal":{…},"result":{…}}`. The empty one, `ProbeClusterInfoInvalid`, is `null`.
+
+- `goal`: `available_bandwidth_bps`, `expected_usage_bps`, `desired_bps`, `duration`, `desired_bytes`.
+- `result`: `start_time`, `end_time`, `packets_probe`, `bytes_probe`, `packets_non_probe_primary`, `bytes_non_probe_primary`, `packets_non_probe_rtx`,
+  `bytes_non_probe_rtx`, `is_completed`.
+
+`created_at`, `start_time` and `end_time` are times of the case, or `null` when they are not set. Go keeps the last two as a number with 0 for that.
+
+## Part `proberegulator`
+
+Go: `pkg/sfu/ccutils/probe_regulator.go`. `init` is `{"now":…,"config":{…}}` with `base_interval`, `backoff_factor` (float), `max_interval`, `min_duration`,
+`max_duration`, `duration_increase_factor` (float).
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `can_probe` | `CanProbe()` | now | boolean |
+| `probe_duration` | `ProbeDuration()` | now | nanoseconds |
+| `probe_signal` | `ProbeSignal(probeSignal, baseTime)` | now, `inconclusive`, `congesting` or `not_congesting`, a time or `null` for Go's zero time | none |
+
+Dump: `probe_interval`, `probe_duration`, `next_probe_earliest_at`.
+
+```json
+{"id":"proberegulator/earliest/000000","init":{"now":0,"config":{"base_interval":3000000000,"backoff_factor":"1.5","max_interval":120000000000,"min_duration":200000000,"max_duration":20000000000,"duration_increase_factor":"1.5"}},"steps":[["can_probe",0,"=>",false],["probe_duration",0,"=>",200000000],["can_probe",1,"=>",true],["probe_duration",1,"=>",200000000],["probe_signal",1,"not_congesting",null,"=>"],["can_probe",3000000000,"=>",false],["can_probe",3000000001,"=>",false],["can_probe",3000000002,"=>",true]],"state":[],"final":{"probe_interval":10125000000,"probe_duration":200000000,"next_probe_earliest_at":-161374999993}}
+```
+
+## Part `probecontroller`
+
+Go: `pkg/sfu/bwe/remotebwe/probe_controller.go`. `init` is `{"now":…}`: `newProbeController` with the default config.
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `update_rtt` | `UpdateRTT(rtt)` | now, seconds as a float | none |
+| `get_rtt` | `GetRTT()` | now | float |
+| `can_probe`, `is_in_probe` | `CanProbe()`, `IsInProbe()` | now | boolean |
+| `probe_duration` | `ProbeDuration()` | now | nanoseconds |
+| `probe_cluster_starting`, `probe_cluster_done` | the method of that name | now, cluster | none |
+| `probe_cluster_is_goal_reached` | `ProbeClusterIsGoalReached(estimate)` | now, estimate | boolean |
+| `maybe_finalize_probe` | `MaybeFinalizeProbe()` | now | cluster, whether there is a result |
+| `probe_signal` | `ProbeSignal(probeSignal, baseTime)` | as in part `proberegulator` | none |
+
+Dump: `state` (`none`, `probing` or `hangover`), `state_switched_at`, `pci` (a cluster), `rtt` (float), `probe_regulator` as in part `proberegulator`.
+
+```json
+{"id":"probecontroller/settle_limit/000000","init":{"now":2000000},"steps":[["update_rtt",2000000,"0.07","=>"],["probe_duration",2000000,"=>",200000000],["probe_cluster_starting",2000000,{"id":1,"created_at":1525709,"goal":{"available_bandwidth_bps":2973973,"expected_usage_bps":2925031,"desired_bps":4182794,"duration":200000000,"desired_bytes":104570},"result":{"start_time":null,"end_time":null,"packets_probe":0,"bytes_probe":0,"packets_non_probe_primary":0,"bytes_non_probe_primary":0,"packets_non_probe_rtx":0,"bytes_non_probe_rtx":0,"is_completed":false}},"=>"],["probe_cluster_done",363015861,{"id":1,"created_at":1525709,"goal":{"available_bandwidth_bps":2973973,"expected_usage_bps":2925031,"desired_bps":4182794,"duration":200000000,"desired_bytes":104570},"result":{"start_time":2000000,"end_time":363015861,"packets_probe":21,"bytes_probe":5775,"packets_non_probe_primary":71,"bytes_non_probe_primary":54102,"packets_non_probe_rtx":2,"bytes_non_probe_rtx":818,"is_completed":true}},"=>"],["maybe_finalize_probe",713015860,"=>",null,false],["is_in_probe",713015860,"=>",true]],"state":[],"final":{"state":"none","state_switched_at":7677945204,"pci":{"id":5,"created_at":2437390416,"goal":{"available_bandwidth_bps":1089272,"expected_usage_bps":1047991,"desired_bps":1477667,"duration":200000000,"desired_bytes":36942},"result":{"start_time":2437571595,"end_time":2677945204,"packets_probe":34,"bytes_probe":9350,"packets_non_probe_primary":75,"bytes_non_probe_primary":53025,"packets_non_probe_rtx":3,"bytes_non_probe_rtx":2334,"is_completed":false}},"rtt":"4.6062625","probe_regulator":{"probe_interval":3000000000,"probe_duration":200000000,"next_probe_earliest_at":2000000}}}
+```
+
+## Part `probeobserver`
+
+Go: `pkg/sfu/pacer/probe_observer.go`. `init` is `{"now":…}`: `NewProbeObserver(logger)`, then `SetPacerProbeObserverListener`.
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `start_probe_cluster` | `StartProbeCluster(pci)` | now, cluster | calls |
+| `end_probe_cluster` | `EndProbeCluster(probeClusterId)` | now, id | calls, cluster |
+| `record_packet` | `RecordPacket(size, isRTX, probeClusterId, isProbe)` | now, `size`, `isRTX`, `probeClusterId`, `isProbe` | calls |
+
+`calls` is the array of the ids given to `OnPacerProbeObserverClusterComplete` in this step.
+
+Dump: `is_in_probe`, `pci` (a cluster).
+
+```json
+{"id":"probeobserver/time_last/000000","init":{"now":1},"steps":[["start_probe_cluster",1,{"id":1,"created_at":1,"goal":{"available_bandwidth_bps":380907,"expected_usage_bps":373637,"desired_bps":573637,"duration":284000000,"desired_bytes":20365},"result":{"start_time":null,"end_time":null,"packets_probe":0,"bytes_probe":0,"packets_non_probe_primary":0,"bytes_non_probe_primary":0,"packets_non_probe_rtx":0,"bytes_non_probe_rtx":0,"is_completed":false}},"=>",[]],["record_packet",1,20365,false,1,false,"=>",[]],["record_packet",284000000,100,false,1,false,"=>",[]],["record_packet",284000002,0,false,1,true,"=>",[1]],["end_probe_cluster",284000002,1,"=>",[],{"id":1,"created_at":1,"goal":{"available_bandwidth_bps":380907,"expected_usage_bps":373637,"desired_bps":573637,"duration":284000000,"desired_bytes":20365},"result":{"start_time":1,"end_time":284000002,"packets_probe":1,"bytes_probe":0,"packets_non_probe_primary":2,"bytes_non_probe_primary":20465,"packets_non_probe_rtx":0,"bytes_non_probe_rtx":0,"is_completed":true}}]],"state":[],"final":{"is_in_probe":false,"pci":{"id":4,"created_at":3906000007,"goal":{"available_bandwidth_bps":383026,"expected_usage_bps":300744,"desired_bps":500744,"duration":0,"desired_bytes":1},"result":{"start_time":3906000007,"end_time":3906000007,"packets_probe":0,"bytes_probe":0,"packets_non_probe_primary":1,"bytes_non_probe_primary":1,"packets_non_probe_rtx":0,"bytes_non_probe_rtx":0,"is_completed":true}}}}
+```
+
+## Part `prober`
+
+Go: `pkg/sfu/ccutils/prober.go`. `init` is `{"now":…}`: `NewProber(params)`. In Go the prober runs by itself: the first cluster starts a goroutine that wakes up
+every 10 ms by a ticker until no cluster is left. A port may be driven from outside, and these cases do not say how.
+
+Here only `advance_to` moves the clock. Every other step happens at the time reached before. Every step first gives `calls`, everything the listener heard since
+the step before, up to and including the present instant, each as `[time, "probe_cluster_switch", cluster]` or `[time, "send_probe", bytesToSend]`, in order.
+A wake-up at exactly the time of `advance_to` belongs to that step, so it comes before a call made at that time.
+
+| Step | Calls | Inputs | Outputs after `calls` |
+|---|---|---|---|
+| `advance_to` | nothing, the time passes | the new time | none |
+| `add_cluster` | `AddCluster(mode, pcg)` | `uniform` or `linear_chirp`, goal. Go computes `desired_bytes` | cluster |
+| `probes_sent` | `ProbesSent(bytesSent)` | bytes | none |
+| `cluster_done` | `ClusterDone(info)` | cluster | none |
+| `reset` | `Reset(info)` | cluster | none |
+| `is_running` | `IsRunning()` | none | boolean |
+| `get_active_cluster_id` | `GetActiveClusterId()` | none | id, 0 for none |
+
+The recorder gives the time with `testing/synctest`: it sleeps to the time of the step, and the ticker fires on the way at its exact times. After the sleep and
+after each call `synctest.Wait` lets the goroutine finish what it has to do at that instant. The listener writes `mono.Now()` with each call.
+
+One situation is left out. When the last cluster goes away, by `reset` or `cluster_done`, the goroutine sleeps on until its next wake-up, at most 10 ms, and
+only then ends. A cluster added in that time starts a second goroutine next to the first, and both send for it. The stream allocator waits seconds before the
+next cluster. No case adds a cluster to an empty prober within 11 ms after its last one went away.
+
+Dump: `cluster_id` (the last number given), `clusters`, oldest first, `active_cluster` (an id or `null`). A cluster has `info`, `mode`, `base_sleep_duration`,
+`num_buckets`, `bucket_idx`, `bucket` and `last_bucket` as `[expected_elapsed_duration, expected_probe_bytes_sent]` for the one at `bucket_idx` and the last,
+`probe_bytes_sent`, `start_time`, `is_complete`.
+
+```json
+{"id":"prober/all_sent/000000","init":{"now":91175040931670},"steps":[["is_running","=>",[],false],["get_active_cluster_id","=>",[],0],["add_cluster","uniform",{"available_bandwidth_bps":1918256,"expected_usage_bps":1883722,"desired_bps":2863257,"duration":206000000,"desired_bytes":0},"=>",[[91175040931670,"probe_cluster_switch",{"id":1,"created_at":91175040931670,"goal":{"available_bandwidth_bps":1918256,"expected_usage_bps":1883722,"desired_bps":2863257,"duration":206000000,"desired_bytes":73729},"result":{"start_time":null,"end_time":null,"packets_probe":0,"bytes_probe":0,"packets_non_probe_primary":0,"bytes_non_probe_primary":0,"packets_non_probe_rtx":0,"bytes_non_probe_rtx":0,"is_completed":false}}],[91175040931670,"send_probe",1100]],{"id":1,"created_at":91175040931670,"goal":{"available_bandwidth_bps":1918256,"expected_usage_bps":1883722,"desired_bps":2863257,"duration":206000000,"desired_bytes":73729},"result":{"start_time":null,"end_time":null,"packets_probe":0,"bytes_probe":0,"packets_non_probe_primary":0,"bytes_non_probe_primary":0,"packets_non_probe_rtx":0,"bytes_non_probe_rtx":0,"is_completed":false}}],["probes_sent",1100,"=>",[]],["is_running","=>",[],true],["get_active_cluster_id","=>",[],1],["advance_to",91175050826933,"=>",[]],["advance_to",91175060826933,"=>",[]],["advance_to",91175070826933,"=>",[[91175060931670,"send_probe",3106]]]],"state":[],"final":{"cluster_id":1,"clusters":[],"active_cluster":null}}
 ```
