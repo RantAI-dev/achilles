@@ -13,112 +13,27 @@
 
 mod common;
 
-use std::fmt::Write as _;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
 use achilles_sfu::ccutils::probe_regulator::{
     ProbeRegulator, ProbeRegulatorConfig, ProbeRegulatorState,
 };
-use achilles_sfu::ccutils::probe_signal::ProbeSignal;
 use achilles_sfu::ccutils::prober::{
-    PROBE_CLUSTER_INFO_INVALID, ProbeClusterGoal, ProbeClusterId, ProbeClusterInfo,
-    ProbeClusterMode, ProbeClusterResult, Prober, ProberCall, ProberEvent, ProberState,
+    ProbeClusterId, ProbeClusterMode, Prober, ProberCall, ProberEvent,
 };
-use achilles_sfu::ccutils::prober_cluster::{Bucket, ClusterState};
 use achilles_sfu::pacer::probe_observer::{ProbeObserver, ProbeObserverState};
-use common::{Step, case_files, float, mismatch, state_after, steps};
+use common::cluster::{cluster, cluster_value, goal, id, signal};
+use common::prober::prober_state;
+use common::replay::{self, unknown};
+use common::values::{flag, int, keys, time};
+use common::{Step, float};
 use serde_json::{Value, json};
-
-/// Every field that differs, by its path, so a field one side does not have is named.
-fn differences(go: &Value, rust: &Value, at: &str, found: &mut Vec<String>) {
-    match (go, rust) {
-        (Value::Object(go), Value::Object(rust)) => {
-            for (key, value) in go {
-                let path = format!("{at}.{key}");
-                match rust.get(key) {
-                    Some(other) => differences(value, other, &path, found),
-                    None => found.push(format!("field {path} of the Go dump is missing in Rust")),
-                }
-            }
-            for key in rust.keys().filter(|key| !go.contains_key(*key)) {
-                found.push(format!("field {at}.{key} is not in the Go dump"));
-            }
-        }
-        (Value::Array(go), Value::Array(rust)) if go.len() == rust.len() => {
-            for (index, (value, other)) in go.iter().zip(rust).enumerate() {
-                differences(value, other, &format!("{at}[{index}]"), found);
-            }
-        }
-        _ if go != rust => found.push(format!("{at}: Go {go}, Rust {rust}")),
-        _ => {}
-    }
-}
-
-fn compare(
-    case: &Value,
-    step: &Step<'_>,
-    what: &str,
-    go: &Value,
-    rust: &Value,
-) -> Result<(), String> {
-    if go == rust {
-        return Ok(());
-    }
-    let mut found = Vec::new();
-    differences(go, rust, "", &mut found);
-    Err(format!(
-        "{}\n  {}",
-        mismatch(case, step, what, go, rust),
-        found.join("\n  ")
-    ))
-}
-
-/// A panic of the port or of the replay is the failure of one case, not the end of the run.
-fn guarded<T>(run: impl FnOnce() -> T) -> Result<T, String> {
-    catch_unwind(AssertUnwindSafe(run)).map_err(|cause| {
-        let text = cause
-            .downcast_ref::<&str>()
-            .map(|text| (*text).to_owned())
-            .or_else(|| cause.downcast_ref::<String>().cloned());
-        format!("panic: {}", text.unwrap_or_default())
-    })
-}
-
-/// One case up to its first difference.
-fn replay<T>(
-    case: &Value,
-    new: &impl Fn(&Value) -> T,
-    call: &impl Fn(&mut T, &Step<'_>) -> Vec<Value>,
-    dump: &impl Fn(&T) -> Value,
-) -> Result<(), String> {
-    let id = &case["id"];
-    let mut object =
-        guarded(|| new(&case["init"])).map_err(|e| format!("{id} init {}: {e}", case["init"]))?;
-    let steps = steps(case);
-    let mut dumps = 0;
-    for step in &steps {
-        let go = Value::from(step.outputs.to_vec());
-        let rust = guarded(|| Value::from(call(&mut object, step)))
-            .map_err(|e| mismatch(case, step, "replay", &go, &json!(e)))?;
-        compare(case, step, "output", &go, &rust)?;
-        if let Some(go) = state_after(case, step.number) {
-            dumps += 1;
-            compare(case, step, "state", go, &dump(&object))?;
-        }
-    }
-    let recorded = case["state"].as_array().expect("state is an array").len();
-    if dumps != recorded {
-        return Err(format!("{id}: {dumps} of {recorded} state dumps compared"));
-    }
-    let last = steps.last().ok_or_else(|| format!("{id}: no steps"))?;
-    compare(case, last, "final state", &case["final"], &dump(&object))
-}
 
 fn cases_root() -> PathBuf {
     std::env::var_os(common::CASES_ENV).map_or_else(common::fixtures_dir, PathBuf::from)
 }
 
+/// As the shared one, but a case root without this part is no failure.
 fn run_part<T>(
     part: &str,
     new: impl Fn(&Value) -> T,
@@ -134,190 +49,7 @@ fn run_part<T>(
         );
         return;
     }
-    let (mut passed, mut total) = (0, 0);
-    let mut report = String::new();
-    for file in case_files(part) {
-        let profile = file.path.file_stem().unwrap().to_string_lossy();
-        assert!(
-            file.header["part"] == part && file.header["cases"] == file.cases.len(),
-            "{}: header {} does not fit the file",
-            file.path.display(),
-            file.header
-        );
-        let mut good = 0;
-        let mut failures = String::new();
-        for case in &file.cases {
-            let result = guarded(|| replay(case, &new, &call, &dump))
-                .map_err(|e| format!("{}: {e}", case["id"]))
-                .and_then(|result| result);
-            match result {
-                Ok(()) => good += 1,
-                Err(text) => writeln!(failures, "{text}").unwrap(),
-            }
-        }
-        writeln!(
-            report,
-            "parity {part}/{profile}: {good} of {} cases\n{failures}",
-            file.cases.len()
-        )
-        .unwrap();
-        passed += good;
-        total += file.cases.len();
-    }
-    println!("{report}parity {part}: {passed} of {total} cases");
-    assert!(total > 0, "parity {part}: no cases");
-    assert!(passed == total, "parity {part}: {passed} of {total} cases");
-}
-
-fn int(value: &Value) -> i64 {
-    value
-        .as_i64()
-        .unwrap_or_else(|| panic!("a signed number that fits: {value}"))
-}
-
-fn flag(value: &Value) -> bool {
-    value.as_bool().expect("a boolean")
-}
-
-/// A time, or `null` for one that is not set.
-fn time(value: &Value) -> Option<i64> {
-    (!value.is_null()).then(|| int(value))
-}
-
-/// An object with exactly these keys.
-fn keys(value: &Value, expected: &[&str]) {
-    let object = value.as_object().expect("an object");
-    assert!(
-        object.len() == expected.len() && expected.iter().all(|key| object.contains_key(*key)),
-        "unknown keys in {value}"
-    );
-}
-
-fn unknown(step: &Step<'_>) -> ! {
-    panic!(
-        "unknown step {} with {} inputs",
-        step.name,
-        step.inputs.len()
-    )
-}
-
-fn id(value: &Value) -> ProbeClusterId {
-    let number = value.as_u64().and_then(|n| u32::try_from(n).ok());
-    ProbeClusterId(number.unwrap_or_else(|| panic!("the number of a cluster: {value}")))
-}
-
-fn goal(value: &Value) -> ProbeClusterGoal {
-    keys(
-        value,
-        &[
-            "available_bandwidth_bps",
-            "expected_usage_bps",
-            "desired_bps",
-            "duration",
-            "desired_bytes",
-        ],
-    );
-    ProbeClusterGoal {
-        available_bandwidth_bps: int(&value["available_bandwidth_bps"]),
-        expected_usage_bps: int(&value["expected_usage_bps"]),
-        desired_bps: int(&value["desired_bps"]),
-        duration: int(&value["duration"]),
-        desired_bytes: int(&value["desired_bytes"]),
-    }
-}
-
-fn result(value: &Value) -> ProbeClusterResult {
-    keys(
-        value,
-        &[
-            "start_time",
-            "end_time",
-            "packets_probe",
-            "bytes_probe",
-            "packets_non_probe_primary",
-            "bytes_non_probe_primary",
-            "packets_non_probe_rtx",
-            "bytes_non_probe_rtx",
-            "is_completed",
-        ],
-    );
-    ProbeClusterResult {
-        start_time: time(&value["start_time"]),
-        end_time: time(&value["end_time"]),
-        packets_probe: int(&value["packets_probe"]),
-        bytes_probe: int(&value["bytes_probe"]),
-        packets_non_probe_primary: int(&value["packets_non_probe_primary"]),
-        bytes_non_probe_primary: int(&value["bytes_non_probe_primary"]),
-        packets_non_probe_rtx: int(&value["packets_non_probe_rtx"]),
-        bytes_non_probe_rtx: int(&value["bytes_non_probe_rtx"]),
-        is_completed: flag(&value["is_completed"]),
-    }
-}
-
-/// A probe cluster, `null` for the empty one.
-fn cluster(value: &Value) -> ProbeClusterInfo {
-    if value.is_null() {
-        return PROBE_CLUSTER_INFO_INVALID;
-    }
-    keys(value, &["id", "created_at", "goal", "result"]);
-    ProbeClusterInfo {
-        id: id(&value["id"]),
-        created_at: time(&value["created_at"]),
-        goal: goal(&value["goal"]),
-        result: result(&value["result"]),
-    }
-}
-
-fn cluster_value(info: ProbeClusterInfo) -> Value {
-    if info == PROBE_CLUSTER_INFO_INVALID {
-        return Value::Null;
-    }
-    let ProbeClusterInfo {
-        id,
-        created_at,
-        goal,
-        result,
-    } = info;
-    let ProbeClusterGoal {
-        available_bandwidth_bps,
-        expected_usage_bps,
-        desired_bps,
-        duration,
-        desired_bytes,
-    } = goal;
-    let ProbeClusterResult {
-        start_time,
-        end_time,
-        packets_probe,
-        bytes_probe,
-        packets_non_probe_primary,
-        bytes_non_probe_primary,
-        packets_non_probe_rtx,
-        bytes_non_probe_rtx,
-        is_completed,
-    } = result;
-    json!({
-        "id": id.0,
-        "created_at": created_at,
-        "goal": {
-            "available_bandwidth_bps": available_bandwidth_bps,
-            "expected_usage_bps": expected_usage_bps,
-            "desired_bps": desired_bps,
-            "duration": duration,
-            "desired_bytes": desired_bytes,
-        },
-        "result": {
-            "start_time": start_time,
-            "end_time": end_time,
-            "packets_probe": packets_probe,
-            "bytes_probe": bytes_probe,
-            "packets_non_probe_primary": packets_non_probe_primary,
-            "bytes_non_probe_primary": bytes_non_probe_primary,
-            "packets_non_probe_rtx": packets_non_probe_rtx,
-            "bytes_non_probe_rtx": bytes_non_probe_rtx,
-            "is_completed": is_completed,
-        },
-    })
+    replay::run_part(part, new, call, dump);
 }
 
 fn regulator_config(value: &Value) -> ProbeRegulatorConfig {
@@ -339,15 +71,6 @@ fn regulator_config(value: &Value) -> ProbeRegulatorConfig {
         min_duration: int(&value["min_duration"]),
         max_duration: int(&value["max_duration"]),
         duration_increase_factor: float(&value["duration_increase_factor"]),
-    }
-}
-
-fn signal(value: &Value) -> ProbeSignal {
-    match value.as_str() {
-        Some("inconclusive") => ProbeSignal::Inconclusive,
-        Some("congesting") => ProbeSignal::Congesting,
-        Some("not_congesting") => ProbeSignal::NotCongesting,
-        _ => panic!("unknown signal {value}"),
     }
 }
 
@@ -479,57 +202,6 @@ fn mode(value: &Value) -> ProbeClusterMode {
         Some("linear_chirp") => ProbeClusterMode::LinearChirp,
         _ => panic!("unknown mode {value}"),
     }
-}
-
-fn prober_state(state: ProberState) -> Value {
-    let ProberState {
-        cluster_id,
-        clusters,
-        active_cluster,
-    } = state;
-    let clusters: Vec<Value> = clusters.into_iter().map(cluster_state).collect();
-    json!({
-        "cluster_id": cluster_id,
-        "clusters": clusters,
-        "active_cluster": active_cluster.map(|id| id.0),
-    })
-}
-
-fn cluster_state(state: ClusterState) -> Value {
-    let ClusterState {
-        info,
-        mode,
-        base_sleep_duration,
-        num_buckets,
-        bucket_idx,
-        bucket,
-        last_bucket,
-        probe_bytes_sent,
-        start_time,
-        is_complete,
-    } = state;
-    let mode = match mode {
-        ProbeClusterMode::Uniform => "uniform",
-        ProbeClusterMode::LinearChirp => "linear_chirp",
-    };
-    let pair = |bucket: Bucket| {
-        json!([
-            bucket.expected_elapsed_duration,
-            bucket.expected_probe_bytes_sent
-        ])
-    };
-    json!({
-        "info": cluster_value(info),
-        "mode": mode,
-        "base_sleep_duration": base_sleep_duration,
-        "num_buckets": num_buckets,
-        "bucket_idx": bucket_idx,
-        "bucket": pair(bucket),
-        "last_bucket": pair(last_bucket),
-        "probe_bytes_sent": probe_bytes_sent,
-        "start_time": start_time,
-        "is_complete": is_complete,
-    })
 }
 
 #[test]
