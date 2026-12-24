@@ -63,6 +63,13 @@ describe('the table', () => {
     expect(table(session('starting LiveKit server'))).toContain('LiveKit writes one when the state changes');
   });
 
+  test('does not call the log silent when no start counts', () => {
+    const none = session('');
+    const text = table({ ...none, starts: none.starts.map((one) => ({ ...one, void: ['ben: stalled 300 ms'] })) });
+    expect(text).toContain('Allocator: no start counts');
+    expect(text).not.toContain('not logged, not even');
+  });
+
   test('counts a start that began congested apart', () => {
     const line = `2026-12-24T00:00:00.000Z stream allocator: state change {"participant": "ana", "from": "STABLE", "to": "DEFICIENT"}`;
     const before = { ...session(line.replace('2026-12-24T00:00:00.000Z', new Date(T0 - 5000).toISOString())) };

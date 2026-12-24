@@ -60,6 +60,7 @@ function shareGroup(name: string, starts: readonly JudgedStart[]): string[] {
 }
 
 function allocatorLines(counted: readonly JudgedStart[], liveKit: boolean): string[] {
+  if (counted.length === 0) return ['Allocator: no start counts, so it has nothing to say'];
   const logged = counted.filter(({ allocator }) => allocator);
   if (logged.length === 0) {
     const why = liveKit ? ', although LiveKit writes one when the state changes: do not count these starts as open' : '';
