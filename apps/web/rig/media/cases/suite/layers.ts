@@ -16,6 +16,7 @@ const [camera] = expected('ana', 'ben', ['camera']);
 const name = (height: number) => `ben arrives with ${height} lines`;
 const show = ({ tell }: Stage, height: number) => tell('ana', 'show', { from: 'ben', source: 'camera', half: height === SMALL }).then(() => {});
 
+/** A server that never gives less by itself passes. The comparison finds that one: frozen time and filled-in sound under `rate400`. */
 export const layers: Case = {
   name: 'layer-changes',
   says: 'Each size ana asks for arrives, before and after her link was squeezed to 400 kbit/s, and no picture is broken.',
