@@ -8,7 +8,7 @@ use super::transitions::{
     LockedRecording, ProcessingInput, ReasonRule, bind_egress_id, mark_start_failed, to_failed,
     to_processing, to_recording, to_stopping,
 };
-use super::types::{RecordingEndReason, RecordingStatus};
+use super::types::{RecorderBackend, RecordingEndReason, RecordingStatus};
 use crate::egress::{EgressJob, EgressStatus};
 use crate::error::MeetingError;
 
@@ -72,7 +72,8 @@ pub(crate) fn is_start_failure(row: &RecordingRow, job: &EgressJob) -> bool {
 
 /// Applies one observed [`EgressJob`] (from a webhook or `ListEgress`) to a locked recording row.
 ///
-/// A job that is terminal by status or arrived via `egress_ended` is treated as ended.
+/// A job that is terminal by status or arrived via `egress_ended` is treated as ended. A row
+/// that Egress does not record is left as it is, whatever the job says.
 pub(crate) async fn apply_job(
     conn: &mut PgConnection,
     locked: &LockedRecording,
@@ -80,6 +81,10 @@ pub(crate) async fn apply_job(
     is_ended_event: bool,
 ) -> Result<JobEffect, MeetingError> {
     let mut effect = JobEffect::default();
+    // The transitions below are shared with the other recorder, so they cannot refuse its rows.
+    if locked.row.recorder_backend != RecorderBackend::Egress {
+        return Ok(effect);
+    }
 
     if let Some(egress_id) = valid_egress_id(&job.egress_id) {
         match locked.row.egress_id.as_deref() {
