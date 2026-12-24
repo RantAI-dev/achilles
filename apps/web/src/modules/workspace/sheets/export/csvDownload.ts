@@ -2,7 +2,6 @@
 import { isApiError } from '../../../../api/errors';
 import type { SheetExport } from '../../../../api/clients/sheetExports';
 import type { DocSession, DocSnapshot } from '../../../../lib/docSync/types';
-import { safeHref } from '../../slides/stage/links';
 
 export const SAVE_WAIT_MS = 15_000;
 // The last part of a large change may write nothing, so its end is not heard from the session.
@@ -59,9 +58,15 @@ function saved({ session, writing, signal, waitMs = SAVE_WAIT_MS }: CsvDownload)
   });
 }
 
-function openable(url: string): boolean {
-  const href = safeHref(url);
-  return href !== null && (href.startsWith('/') || /^https?:/.test(href));
+/** The address to open: http(s), or a path of this origin. Null for any other. */
+function checked(url: string): string | null {
+  if (/^\/(?![/\\])/.test(url)) return url;
+  try {
+    const { protocol, href } = new URL(url);
+    return /^https?:$/.test(protocol) ? href : null;
+  } catch {
+    return null;
+  }
 }
 
 /** One sentence that says what to do. The server's own text is never shown. */
@@ -82,8 +87,9 @@ async function finish(parts: CsvDownload): Promise<string | null> {
   try {
     const file = await request(signal);
     if (signal.aborted) return null;
-    if (!openable(file.url)) return EXPORT_FAILED;
-    await open(file.url, file.filename);
+    const url = checked(file.url);
+    if (url === null) return EXPORT_FAILED;
+    await open(url, file.filename);
     return null;
   } catch (error) {
     return signal.aborted ? null : failureText(error);

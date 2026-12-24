@@ -187,6 +187,12 @@ describe('a CSV download', () => {
     expect(f.log).toEqual(['write', 'request']);
   });
 
+  it('opens the address it has checked, not the text it was given', async () => {
+    const f = fake({ answer: () => Promise.resolve({ ...FILE, url: '  https://storage.test/e1  ' }) });
+    expect(await run(f.parts)).toBeNull();
+    expect(f.log).toContain('open https://storage.test/e1 Budget.csv');
+  });
+
   it.each(['http://storage.test/e1', '/v1/files/e1?sig=2'])('opens %s', async (url) => {
     const f = fake({ answer: () => Promise.resolve({ ...FILE, url }) });
     expect(await run(f.parts)).toBeNull();
