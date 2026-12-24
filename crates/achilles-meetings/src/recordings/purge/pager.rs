@@ -42,6 +42,11 @@ impl<'a> ObjectPager<'a> {
         }
     }
 
+    /// Whether the last page was read, so that `next_page` calls the store no more.
+    pub(super) const fn is_done(&self) -> bool {
+        self.done
+    }
+
     /// The objects of the next page, or `None` after the last one.
     pub(super) async fn next_page(&mut self) -> Result<Option<Vec<Listed<String>>>, ListFailed> {
         if self.done {
@@ -109,6 +114,11 @@ impl<'a> UploadPager<'a> {
             pages: 0,
             done: false,
         }
+    }
+
+    /// Whether the last page was read, so that `next_page` calls the store no more.
+    pub(super) const fn is_done(&self) -> bool {
+        self.done
     }
 
     /// The uploads of the next page, or `None` after the last one.
