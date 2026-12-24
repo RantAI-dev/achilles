@@ -88,6 +88,8 @@ mod recordings_hash_orphans;
 mod recordings_hash_support;
 #[path = "postgres/recordings_library.rs"]
 mod recordings_library;
+#[path = "postgres/recordings_log_key_columns.rs"]
+mod recordings_log_key_columns;
 #[path = "postgres/recordings_orphan_ownership.rs"]
 mod recordings_orphan_ownership;
 #[path = "postgres/recordings_purge.rs"]
