@@ -63,7 +63,7 @@ pub struct PurgeTimings {
     pub store_timeout: Duration,
     /// How long after a second net that finished the next one runs.
     pub second_net_interval: Duration,
-    /// How long after a second net that failed the next one runs.
+    /// How long after a second net that failed or ran out of time the next one runs.
     pub second_net_retry: Duration,
     /// How long one run of the second net may take. A call or a transaction that has begun ends
     /// first.
@@ -392,9 +392,10 @@ async fn turn(
                     armed = report.armed,
                     held_back = report.held_back,
                     failed_calls = report.failed_calls,
+                    out_of_time = report.out_of_time,
                     "recording purge second net finished"
                 );
-                let wait = if report.failed_calls == 0 {
+                let wait = if report.listed_everything() {
                     timings.second_net_interval
                 } else {
                     timings.second_net_retry
