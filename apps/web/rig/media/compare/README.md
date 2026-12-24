@@ -137,7 +137,7 @@ is still settling.
 its stream allocator for the person on the slow link: the state when the step began, and the seconds in
 `DEFICIENT` during the step. The table is information: it changes no outcome, no limit and not which
 pairs count. An empty field means that nothing is known, and is not zero. LiveKit writes a line only when
-the state changes, so a session without the `rate400` or `rate600` step can have empty fields for it.
+the state changes, so its log without a line means that the state never changed.
 
 ## What the rig can not say
 
