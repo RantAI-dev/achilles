@@ -19,6 +19,8 @@ use crate::pc::{ChannelKind, RtcSettings};
 use crate::session::JoinParams;
 use crate::state::{Pid, PublishedTrack, TrackKey};
 
+mod assign;
+
 fn config(limit: crabkit_config::LimitConfig) -> Rc<EngineConfig> {
     let provider = str0m::crypto::from_feature_flags();
     let cert = provider.dtls_provider.generate_certificate().expect("cert");
