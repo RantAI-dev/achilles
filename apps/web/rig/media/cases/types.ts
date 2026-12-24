@@ -2,6 +2,7 @@ import type { Source, StepMark, RigEvent } from '../types.ts';
 import type { Stack } from '../stack/stack.ts';
 import type { Name } from './cast.ts';
 import type { Host } from './host.ts';
+import type { Wired } from './wired.ts';
 
 /** What a check may look at. */
 export interface Seen {
@@ -27,6 +28,8 @@ export interface Stage {
   cpu: Stack['cpu'];
   pageOf: Stack['pageOf'];
   host: Host;
+  /** People without a browser. They leave by themselves when the case is over. */
+  wired: Wired;
   /** Something a reader of the result has to know, printed behind the case. */
   note(text: string): void;
   /** Does something. A step that shapes the network answers with its mark, whose end is then what counts. */
@@ -68,6 +71,7 @@ export interface Case {
   name: string;
   /** What has to be true, in one sentence. */
   says: string;
+  /** Who has a browser. A case in which nobody has one starts none. */
   people: readonly Name[];
   /** About how long it takes. The groups are made from it. */
   seconds: number;

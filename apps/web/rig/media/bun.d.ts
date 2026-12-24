@@ -45,7 +45,7 @@ declare namespace Bun {
     entrypoints: string[];
     outdir: string;
     naming?: string;
-    target: 'browser';
+    target: 'browser' | 'bun';
     minify?: boolean;
   }): Promise<{ success: boolean; logs: unknown[] }>;
 }

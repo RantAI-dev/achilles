@@ -20,6 +20,8 @@ export function hostOf(service: Stack['service'], room: string) {
     (await call<{ participants?: Listed[] }>('ListParticipants', { room }, admin)).participants ?? [];
   return {
     people,
+    /** The status of a question, asked with a right of our choice. */
+    statusOf: async (method: string, body: object, grant: ServiceGrant) => (await service(method, body, grant)).status,
     rooms: async (): Promise<string[]> =>
       ((await call<{ rooms?: { name: string }[] }>('ListRooms', {}, { roomList: true })).rooms ?? []).map(({ name }) => name),
     remove: (identity: string) => call<unknown>('RemoveParticipant', { room, identity }, admin),

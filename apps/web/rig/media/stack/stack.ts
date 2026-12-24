@@ -13,6 +13,7 @@ import { keepUntilDown } from './lifetime.ts';
 import { fillConfig, type ServerKeys } from './recipe.ts';
 import { startShaper } from './shaper.ts';
 import { joinToken, serviceToken, type Grants, type ServiceGrant } from './token.ts';
+import { wireOf, type Wire } from './wire.ts';
 
 const RIG = resolve(import.meta.dir, '..');
 /** The signalling port every recipe has to use. */
@@ -24,7 +25,7 @@ export interface StackOptions {
   out: string;
   /** Script of the page and of its worklets: `{ page: '/…/page.ts' }` is served as `/page.js`. */
   scripts: { page: string; [name: string]: string };
-  /** One browser per entry. People of one entry share a browser and can not be shaped. */
+  /** One browser per entry, none at all for people who have only a wire. People of one entry share a browser and can not be shaped. */
   browsers: { kind: BrowserKind; people: string[] }[];
   /** The person whose network is shaped. */
   shaped?: string;
@@ -46,6 +47,8 @@ export interface Stack {
   tell<K extends CommandName>(who: string, name: K, needs: Commands[K]['needs'], ms?: number): Promise<Commands[K]['gives']>;
   /** Tells a page to join, with a token made here. `as` is the identity in the room, the name of the page when absent. */
   join(who: string, grants: Grants, needs?: Partial<Commands['join']['needs']>, as?: string): Promise<Commands['join']['gives']>;
+  /** People without a browser, who live in the driver. */
+  wire: Wire;
   /** One call to the room service of the server, over HTTP and with a token made for it, as our server does it. */
   service(method: string, body: object, grant: ServiceGrant): Promise<HttpAnswer>;
   /** Waits until the page of this person is there again, after `reload`. */
@@ -94,9 +97,9 @@ export function serverFault(error: Error): Error {
     : error;
 }
 
-async function bundle(scripts: Record<string, string>, outdir: string) {
+async function bundle(scripts: Record<string, string>, outdir: string, target: 'browser' | 'bun' = 'browser') {
   for (const [name, path] of Object.entries(scripts)) {
-    const built = await Bun.build({ entrypoints: [resolve(path)], outdir, naming: `${name}.[ext]`, target: 'browser' });
+    const built = await Bun.build({ entrypoints: [resolve(path)], outdir, naming: `${name}.[ext]`, target });
     if (!built.success) throw new Error(`${path} does not build: ${built.logs.join('\n')}`);
   }
 }
@@ -137,7 +140,7 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
   mkdirSync(logs, { recursive: true });
   const temp = mkdtempSync(join(tmpdir(), `${run}-`));
   const at = (name: string) => join(temp, name);
-  for (const folder of ['exchange', 'site']) mkdirSync(at(folder));
+  for (const folder of ['exchange', 'site', 'wire']) mkdirSync(at(folder));
   const link = openDriverLink(at('exchange'));
   const stopWatching = docker.watchDeaths((part) => link.end(`the container ${part} stopped by itself`));
   const parts = browsers.map(({ people }) => people[0] as string);
@@ -189,6 +192,7 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
 
   try {
     await bundle(options.scripts, at('site'));
+    await bundle({ clients: join(RIG, 'wire', 'clients.ts') }, at('wire'), 'bun');
     const prefix = await docker.network();
     const ip = { server: `${prefix}.10`, driver: `${prefix}.11`, person: (index: number) => `${prefix}.${20 + index}` };
     writeFileSync(at('server.yaml'), fillConfig(recipe.config, ip.server, keys));
@@ -210,6 +214,7 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
         { from: process.execPath, to: '/bun' },
         { from: RIG, to: '/rig' },
         { from: at('site'), to: '/site' },
+        { from: at('wire'), to: '/wire' },
         { from: at('exchange'), to: '/exchange', write: true },
         { from: out, to: '/out', write: true },
       ],
@@ -241,6 +246,7 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
         tell: link.tell,
         join: (who, grants, needs, as = who) =>
           link.tell(who, 'join', { url: `ws://${ip.server}:${SIGNAL_PORT}`, token: joinToken(keys, as, grants), ...needs }),
+        wire: wireOf(link, keys, ip.server),
         service: (method, body, grant) => link.post(`/twirp/livekit.RoomService/${method}`, serviceToken(keys, grant), body),
         pageOf,
         begin: (step) => guarded(someShaper().begin(step)),

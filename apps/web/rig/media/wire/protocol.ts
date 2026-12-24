@@ -1,0 +1,41 @@
+/** What a case can have a client without a browser do. The driver holds these clients. */
+
+/**
+ * `ours` is the address our product joins with: one connection, and only the client makes offers. With `older`
+ * the server has a connection of its own to send on, and makes the offers for it.
+ */
+export type Address = 'ours' | 'older';
+
+export interface WireCommands {
+  /** Asks one of the two addresses a client library uses, and tells only the status. */
+  knock: {
+    needs: { address: Address; at: 'join' | 'check'; token: string | null };
+    gives: { status: number };
+  };
+  join: {
+    needs: {
+      address: Address;
+      token: string;
+      /** Offers a data channel with the join, as Chrome does. */
+      offers?: boolean;
+      /** Offers of the server are not answered until `answers` says so. */
+      holdsAnswers?: boolean;
+    };
+    /** The answer to the join, without what is secret in it. */
+    gives: Record<string, unknown>;
+  };
+  /** With `on` an answer that was held back goes out now, and every later one at once. */
+  answers: { needs: { on: boolean }; gives: null };
+  /** Asks for tracks. A server need not give any by itself to somebody without media. */
+  subscribe: { needs: { tracks: string[] }; gives: null };
+  /** Says goodbye and closes. Does nothing for somebody who is out already. */
+  leave: { needs: Record<string, never>; gives: null };
+}
+
+export type WireName = keyof WireCommands;
+export type WireCall = { [K in WireName]: { do: K; with: WireCommands[K]['needs'] } }[WireName];
+
+/** Events of these clients are state events. A message of the server is called `signal.<its name>`. */
+export const SIGNAL = 'signal.';
+/** The server or the client closed the connection. */
+export const CLOSED = `${SIGNAL}closed`;

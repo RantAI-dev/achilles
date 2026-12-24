@@ -4,6 +4,7 @@ import { NUMBERS, type Name } from './cast.ts';
 import { hostOf } from './host.ts';
 import { upTo, type Log } from './log.ts';
 import type { Broken, Failure, Seen, Stage, StepRecord } from './types.ts';
+import { wiredOf } from './wired.ts';
 
 /** What happened in time may be told later: sound comes once a second, and everything in batches. */
 const DELIVERY_MS = 1500;
@@ -80,6 +81,7 @@ export function openStage(given: { room: string; stack: Stack; log: Log; clock: 
     cpu: stack.cpu,
     pageOf: stack.pageOf,
     host: hostOf(stack.service, room),
+    wired: wiredOf(stack, room),
     note: (text) => void notes.push(text),
     join(who, ...more) {
       inside.add(who as Name);
