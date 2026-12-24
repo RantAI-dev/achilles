@@ -613,6 +613,8 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   of their connections and returns the answer that holds for it. The client counts `revision` per connection
   from 1, and a repeated or older revision changes nothing. The limits on answers and connections refuse
   a `stay`, never a `withdraw`: above a limit, one that has no `stay` to end is answered but not stored.
+  A `withdraw` that is answered without being stored has no stored time, so its `decidedAt` is the time of
+  the answer.
   A start may carry the host's `connectionId`, which stores that the host stays. `consentEnforced` on
   `activeRecording` and in `meeting.recording_changed` says whether the recorder of this recording takes
   a `withdraw`. Where it is `false`, `withdraw` gets `409 recording_withdrawal_not_supported`.
