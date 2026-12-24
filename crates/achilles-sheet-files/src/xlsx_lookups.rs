@@ -8,7 +8,7 @@ use crate::xlsx_tokens::{Words, weight, words};
 
 /// The most columns of the tables of a workbook: four tables as wide as a sheet.
 const MAX_TABLE_COLUMNS: u64 = 65_536;
-/// Words times names: twice what 100,000 formulas of two names ask of 500 names.
+/// The most the formulas of a workbook may ask of its names.
 const MAX_LOOKUPS: u64 = 150_000_000;
 
 /// What a lookup can go through, and what the formulas so far asked of it. A long name counts

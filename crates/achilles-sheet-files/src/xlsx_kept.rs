@@ -28,6 +28,8 @@ pub(crate) struct SheetKept {
     pub(crate) shared: HashMap<u32, (Place, String)>,
     /// The numbers given to more than one shared formula.
     pub(crate) repeated: HashSet<u32>,
+    /// The shared string each cell with a formula has for its cached value.
+    pub(crate) strings: HashMap<Place, usize>,
     /// The first and last cell of each merged area.
     pub(crate) merges: Vec<(Place, Place)>,
 }

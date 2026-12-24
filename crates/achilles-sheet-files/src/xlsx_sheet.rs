@@ -79,6 +79,9 @@ pub(crate) struct Sheets {
     col: u32,
     /// The rows the sheet has given, a bit each.
     given: Vec<u64>,
+    /// The columns the row has cells in, one bit each, and the last word with one.
+    given_cols: [u64; MAX_REF_COL as usize / 64 + 1],
+    widest: usize,
     /// What the formulas may look up, and what they asked of it.
     pub(crate) lookups: Lookups,
     /// Whether the sheet is one whose formulas the importer cannot read.
@@ -102,6 +105,8 @@ impl Sheets {
             row: 0,
             col: 0,
             given: Vec::new(),
+            given_cols: [0; MAX_REF_COL as usize / 64 + 1],
+            widest: 0,
             lookups,
             barred: false,
             kept: SheetKept::default(),
@@ -236,6 +241,11 @@ impl Sheets {
         match self.given.get_mut(word) {
             Some(rows) if self.row <= MAX_REF_ROW && *rows & bit == 0 => {
                 *rows |= bit;
+                self.given_cols
+                    .iter_mut()
+                    .take(self.widest + 1)
+                    .for_each(|word| *word = 0);
+                self.widest = 0;
                 Ok(())
             }
             _ => Err(OfficeError::Invalid),
@@ -248,6 +258,18 @@ impl Sheets {
             return Err(OfficeError::Invalid);
         }
         self.col = col;
+        self.take_column()
+    }
+
+    /// A cell stands in its row once.
+    fn take_column(&mut self) -> Result<(), OfficeError> {
+        let (word, bit) = (self.col as usize / 64, 1_u64 << (self.col % 64));
+        let cols = self.given_cols.get_mut(word).ok_or(OfficeError::Invalid)?;
+        if *cols & bit != 0 {
+            return Err(OfficeError::Invalid);
+        }
+        *cols |= bit;
+        self.widest = self.widest.max(word);
         Ok(())
     }
 
@@ -258,6 +280,7 @@ impl Sheets {
         let letters = number_to_column(col).ok_or(OfficeError::Invalid)?;
         let place = format!("{letters}{}", self.row);
         position(&place).ok_or(OfficeError::Invalid)?;
+        self.take_column()?;
         Ok(place)
     }
 
@@ -321,6 +344,15 @@ impl Sheets {
         let value = subtree_of(events, "v")
             .map(|v| text_of(v, "v"))
             .transpose()?;
+        // The importer gets no string for a cell with a formula, which may be left out later.
+        if formula.is_some() && kind == "s" {
+            let string = value
+                .as_deref()
+                .and_then(|at| at.trim().parse::<usize>().ok());
+            if let Some(string) = string.filter(|at| *at < self.strings) {
+                self.kept.strings.insert((self.row, self.col), string);
+            }
+        }
 
         let value = self.value(&kind, value, inline, formula.is_some())?;
         let mut tag = BytesStart::new("c");

@@ -11,8 +11,8 @@ mod support;
 
 use achilles_office::OfficeError;
 use achilles_sheet_calc::Value;
-use support::package::Package;
-use support::{cell, number};
+use support::package::{Package, relation, relationships, spreadsheet_type};
+use support::{cell, number, text};
 
 fn refused(body: &str) -> Option<OfficeError> {
     Package::new(&[("Sheet1", body)]).import().err()
@@ -81,4 +81,79 @@ fn a_number_given_to_two_shared_formulas_keeps_the_first_one() {
     assert_eq!(cell(out.first(), "B3"), Some(&number(8.0)));
     assert_eq!(cell(out.first(), "B4"), Some(&number(9.0)));
     assert_eq!(out.dropped("formulas"), 2);
+}
+
+#[test]
+fn a_cell_stands_in_its_row_once() {
+    for cells in [
+        r#"<c r="A1"/><c r="A1"/>"#,
+        r#"<c r="A1"><v>1</v></c><c r="A1"><v>2</v></c>"#,
+        r#"<c r="B1"><v>1</v></c><c r="A1"><v>2</v></c><c><v>3</v></c>"#,
+    ] {
+        let body = format!(r#"<sheetData><row r="1">{cells}</row></sheetData>"#);
+        assert_eq!(refused(&body), Some(OfficeError::Invalid), "{cells}");
+    }
+    let body = concat!(
+        r#"<sheetData><row r="1"><c r="C1"><v>3</v></c><c r="A1"><v>1</v></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>1</v></c><c r="C2"><v>3</v></c></row></sheetData>"#,
+    );
+    assert_eq!(refused(body), None);
+}
+
+#[test]
+fn a_cell_that_loses_its_formula_keeps_its_shared_string() {
+    let rows = r#"<row r="1"><c r="A1" t="s"><f>BDP(1)</f><v>0</v></c></row>"#;
+    let out = Package::rows(rows)
+        .strings(&["<t>kept</t>"])
+        .import()
+        .unwrap();
+    assert_eq!(cell(out.first(), "A1"), Some(&text("kept")));
+    assert_eq!(out.dropped("formulas"), 1);
+}
+
+#[test]
+fn a_shared_formula_may_start_after_a_cell_that_uses_it() {
+    let rows = concat!(
+        r#"<row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="shared" si="0"/><v>2</v></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>2</v></c>"#,
+        r#"<c r="B2"><f t="shared" ref="B1:B2" si="0">A2*2</f><v>4</v></c></row>"#,
+    );
+    let out = Package::rows(rows).import().unwrap();
+    assert_eq!(out.value(0, "B1"), Value::Number(2.0));
+    assert_eq!(out.value(0, "B2"), Value::Number(4.0));
+    assert_eq!(out.dropped("formulas"), 0);
+}
+
+#[test]
+fn the_marks_of_the_operators_give_the_values_of_the_file() {
+    let rows = concat!(
+        r#"<row r="1"><c r="A1" cm="1"><f t="array" ref="A1:A3">_xlfn.SEQUENCE(3)</f><v>1</v></c>"#,
+        r#"<c r="C1"><f>SUM(_xlfn.ANCHORARRAY(A1))</f><v>6</v></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>2</v></c><c r="B2"><f>_xlfn.SINGLE(A1:A3)</f><v>2</v></c></row>"#,
+        r#"<row r="3"><c r="A3"><v>3</v></c></row>"#,
+    );
+    let out = Package::rows(rows).import().unwrap();
+    assert_eq!(out.value(0, "B2"), Value::Number(2.0));
+    assert_eq!(out.value(0, "C1"), Value::Number(6.0));
+}
+
+#[test]
+fn a_table_holds_no_more_columns_than_a_sheet() {
+    let columns = r#"<tableColumn id="1" name="a"/>"#.repeat(16_385);
+    let table = format!(
+        concat!(
+            r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" "#,
+            r#"name="Table1" displayName="Table1" ref="A1:A2"><tableColumns>{}</tableColumns></table>"#,
+        ),
+        columns
+    );
+    let result = Package::rows("")
+        .typed("xl/tables/table1.xml", &spreadsheet_type("table"))
+        .set(
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            relationships(&relation("rId1", "table", "../tables/table1.xml")),
+        )
+        .set("xl/tables/table1.xml", table)
+        .import();
+    assert_eq!(result.err(), Some(OfficeError::PayloadTooLarge));
 }
