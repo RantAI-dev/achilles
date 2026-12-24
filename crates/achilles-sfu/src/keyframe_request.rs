@@ -213,6 +213,14 @@ pub struct PliThrottle {
     last_pli_at: MonoNanos,
 }
 
+/// What the requests of `BufferBase` hold, for the tests.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PliThrottleState {
+    pub pli_throttle: i64,
+    pub last_pli_at: MonoNanos,
+}
+
 impl Default for PliThrottle {
     fn default() -> Self {
         Self {
@@ -266,8 +274,11 @@ impl PliThrottle {
 
     #[doc(hidden)]
     #[must_use]
-    pub fn debug_state(&self) -> (i64, MonoNanos) {
-        (self.pli_throttle, self.last_pli_at)
+    pub fn debug_state(&self) -> PliThrottleState {
+        PliThrottleState {
+            pli_throttle: self.pli_throttle,
+            last_pli_at: self.last_pli_at,
+        }
     }
 }
 
