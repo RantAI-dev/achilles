@@ -99,15 +99,15 @@ impl Sweep<'_> {
     pub(super) async fn objects(&mut self, prefix: &str, scope: Scope) -> Result<(), MeetingError> {
         let mut pager = ObjectPager::new(self.store, prefix, self.timeout);
         loop {
-            let keys = match pager.next_page().await {
-                Ok(Some(keys)) => keys,
+            let objects = match pager.next_page().await {
+                Ok(Some(objects)) => objects,
                 Ok(None) => return Ok(()),
                 Err(_failed) => {
                     self.work.failed_calls += 1;
                     return Ok(());
                 }
             };
-            for key in keys {
+            for (key, _modified) in objects {
                 if !self.is_under(prefix, &key) {
                     continue;
                 }
@@ -145,7 +145,7 @@ impl Sweep<'_> {
                     return Ok(());
                 }
             };
-            for upload in uploads {
+            for (upload, _started) in uploads {
                 if !self.is_under(prefix, &upload.key) {
                     continue;
                 }

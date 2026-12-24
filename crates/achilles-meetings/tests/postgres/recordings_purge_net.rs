@@ -16,10 +16,10 @@ use crate::recordings_composing_support::{
     composing_recording, purge_of, run_composing_to_failed, rust_recording_in,
 };
 use crate::recordings_purge_support::{
-    CallKind, FakePurgeStore, StoreCall, left_of, log_key, pass, plain_key, purge_deps,
+    CallKind, FakePurgeStore, StoreCall, left_of, log_key, long_ago, pass, plain_key, purge_deps,
     ready_recording, seed_leftovers,
 };
-use crate::recordings_support::setup_live_meeting;
+use crate::recordings_support::{RecordingFixture, setup_live_meeting};
 
 async fn forget_purge_row(pool: &PgPool, recording_id: Uuid) {
     let deleted = sqlx::query("DELETE FROM meeting_recording_purges WHERE recording_id = $1")
@@ -28,6 +28,14 @@ async fn forget_purge_row(pool: &PgPool, recording_id: Uuid) {
         .await
         .unwrap();
     assert_eq!(deleted.rows_affected(), 1);
+}
+
+/// A recording of the database that failed and whose purge row is lost.
+async fn ended_without_row(pool: &PgPool, fix: &RecordingFixture) -> Uuid {
+    let rec = composing_recording(pool, fix).await;
+    assert!(run_composing_to_failed(pool, rec, "deadline_passed").await);
+    forget_purge_row(pool, rec).await;
+    rec
 }
 
 async fn purge_org_of(pool: &PgPool, recording_id: Uuid) -> Option<Uuid> {
@@ -84,10 +92,14 @@ async fn the_second_net_writes_a_row_for_leftovers_of_ended_and_missing_recordin
         gone_plain_upload,
     ] = [(); 4].map(|()| Uuid::now_v7());
     for seq in 0..3 {
-        store.put(&log_key(other_org, gone_log, 1, seq));
+        store.put_at(&log_key(other_org, gone_log, 1, seq), long_ago());
     }
-    store.open_upload(&log_key(org, gone_log_upload, 1, 0), "log");
-    store.open_upload(&recording_output_key(org, gone_run_upload, 4), "run");
+    store.open_upload_at(&log_key(org, gone_log_upload, 1, 0), "log", long_ago());
+    store.open_upload_at(
+        &recording_output_key(org, gone_run_upload, 4),
+        "run",
+        long_ago(),
+    );
     store.open_upload(&plain_key(org, gone_plain_upload), "other-recorder");
     // Names that are no recording's.
     store.put("recording-logs/readme.txt");
@@ -162,8 +174,11 @@ async fn a_second_net_with_a_failed_listing_says_so_and_keeps_what_the_others_fo
     let store = FakePurgeStore::new();
     let deps = purge_deps(&db.pool, &store);
 
-    let org = Uuid::now_v7();
-    let [by_log, by_upload] = [(); 2].map(|()| Uuid::now_v7());
+    // Two recordings that ended and whose purge rows are lost.
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let org = fix.org_id;
+    let by_log = ended_without_row(&db.pool, &fix).await;
+    let by_upload = ended_without_row(&db.pool, &fix).await;
     store.put(&log_key(org, by_log, 1, 0));
     store.open_upload(&recording_output_key(org, by_upload, 1), "run");
 
@@ -196,7 +211,7 @@ async fn the_loop_runs_the_second_net_on_its_first_turn_and_then_works_on_the_du
         .await
         .unwrap();
     let (unknown_org, unknown) = (Uuid::now_v7(), Uuid::now_v7());
-    store.put(&log_key(unknown_org, unknown, 1, 0));
+    store.put_at(&log_key(unknown_org, unknown, 1, 0), long_ago());
 
     let timings = PurgeTimings {
         poll_interval: Duration::from_millis(20),

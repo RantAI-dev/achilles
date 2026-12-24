@@ -36,7 +36,11 @@ impl RecordingPurgeStore for ObjectStoreRecordingPurgeStore {
                 .await
                 .map_err(map_store_error)?;
             Ok(PurgeObjectPage {
-                keys: page.objects.into_iter().map(|object| object.key).collect(),
+                objects: page
+                    .objects
+                    .into_iter()
+                    .map(|object| (object.key, None))
+                    .collect(),
                 next: page.next_continuation_token,
             })
         })
@@ -71,9 +75,12 @@ impl RecordingPurgeStore for ObjectStoreRecordingPurgeStore {
                 uploads: page
                     .uploads
                     .into_iter()
-                    .map(|upload| OpenUpload {
-                        key: upload.key,
-                        upload_id: upload.upload_id,
+                    .map(|upload| {
+                        let upload = OpenUpload {
+                            key: upload.key,
+                            upload_id: upload.upload_id,
+                        };
+                        (upload, None)
                     })
                     .collect(),
                 next: page.next.map(|marker| OpenUpload {
@@ -162,7 +169,7 @@ mod tests {
                 Ok(ListedPage {
                     objects: vec![ListedObject {
                         key: format!("{prefix}a"),
-                        last_modified_ms: 0,
+                        last_modified_ms: 1_700_000_000_123,
                         size: 1,
                     }],
                     next_continuation_token: Some("next".to_owned()),
@@ -195,11 +202,13 @@ mod tests {
                     .unwrap()
                     .push(format!("uploads {prefix} {after:?}"));
                 Ok(UploadsPage {
-                    uploads: vec![UnfinishedUpload {
-                        key: format!("{prefix}b"),
-                        upload_id: "u1".to_owned(),
-                        initiated_ms: None,
-                    }],
+                    uploads: [("b", Some(1_700_000_000_456)), ("c", None)]
+                        .map(|(name, initiated_ms)| UnfinishedUpload {
+                            key: format!("{prefix}{name}"),
+                            upload_id: "u1".to_owned(),
+                            initiated_ms,
+                        })
+                        .to_vec(),
                     next: Some(UploadMarker {
                         key: format!("{prefix}b"),
                         upload_id: "u1".to_owned(),
@@ -215,7 +224,8 @@ mod tests {
         let store = ObjectStoreRecordingPurgeStore::new(inner.clone());
 
         let page = store.list_prefix("p/", Some("token")).await.unwrap();
-        assert_eq!(page.keys, ["p/a"]);
+        let keys: Vec<&str> = page.objects.iter().map(|(key, _)| key.as_str()).collect();
+        assert_eq!(keys, ["p/a"]);
         assert_eq!(page.next.as_deref(), Some("next"));
 
         let first = OpenUpload {
@@ -223,7 +233,12 @@ mod tests {
             upload_id: "u1".to_owned(),
         };
         let uploads = store.list_multipart_uploads("p/", None).await.unwrap();
-        assert_eq!(uploads.uploads, std::slice::from_ref(&first));
+        let second = OpenUpload {
+            key: "p/c".to_owned(),
+            upload_id: "u1".to_owned(),
+        };
+        let listed: Vec<&OpenUpload> = uploads.uploads.iter().map(|(upload, _)| upload).collect();
+        assert_eq!(listed, [&first, &second]);
         assert_eq!(uploads.next, Some(first.clone()));
         store
             .list_multipart_uploads("p/", Some(&first))

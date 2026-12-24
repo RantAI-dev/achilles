@@ -4,11 +4,17 @@
 use crate::media::BoxFuture;
 use crate::recordings::store::RecordingStoreError;
 
-/// One page of object keys under a prefix. `next` continues the listing and is `None` on the last
-/// page.
+/// An entry of a listing, and the time the store itself gives for it in milliseconds since 1970:
+/// when an object was last modified, when an upload was started. `None` when the store sends none.
+/// The time stands beside the entry, so it takes no part in comparing uploads or in continuing
+/// after one.
+pub type Listed<T> = (T, Option<i64>);
+
+/// One page of objects under a prefix, by key. `next` continues the listing and is `None` on the
+/// last page.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PurgeObjectPage {
-    pub keys: Vec<String>,
+    pub objects: Vec<Listed<String>>,
     pub next: Option<String>,
 }
 
@@ -23,7 +29,7 @@ pub struct OpenUpload {
 /// on the last page.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OpenUploadsPage {
-    pub uploads: Vec<OpenUpload>,
+    pub uploads: Vec<Listed<OpenUpload>>,
     pub next: Option<OpenUpload>,
 }
 

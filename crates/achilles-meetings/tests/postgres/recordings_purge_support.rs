@@ -1,8 +1,9 @@
 //! An in-memory object store for the purge tests, which records every call, and helpers for the
 //! purge row of one recording.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use achilles_meetings::recordings_for_test::recording_output_key;
 use achilles_meetings::{
@@ -52,14 +53,26 @@ impl Gate {
 
 #[derive(Default)]
 struct State {
-    objects: BTreeSet<String>,
-    uploads: BTreeSet<OpenUpload>,
+    /// Each object and each open upload with the time a listing gives for it.
+    objects: BTreeMap<String, Option<i64>>,
+    uploads: BTreeMap<OpenUpload, Option<i64>>,
     calls: Vec<StoreCall>,
     failures: HashMap<CallKind, usize>,
     /// Keys a listing of the named prefix returns although they lie outside it.
     stray_objects: Vec<(String, String)>,
     stray_uploads: Vec<(String, OpenUpload)>,
     gate: Option<(CallKind, Arc<Notify>, Arc<Notify>)>,
+}
+
+/// The time a store gives for something that was written `age` ago.
+pub fn ago(age: Duration) -> Option<i64> {
+    let since_1970 = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    Some(i64::try_from((since_1970 - age).as_millis()).unwrap())
+}
+
+/// A time that is old enough for a recording the database does not know.
+pub fn long_ago() -> Option<i64> {
+    ago(Duration::from_secs(97 * 60 * 60))
 }
 
 /// Lists in pages of two, so every test with three objects also walks the pages.
@@ -75,22 +88,37 @@ impl FakePurgeStore {
         Arc::new(Self::default())
     }
 
+    /// Stores an object that was written just now.
     pub fn put(&self, key: &str) {
-        self.state.lock().unwrap().objects.insert(key.to_owned());
+        self.put_at(key, ago(Duration::ZERO));
     }
 
+    /// Stores an object for which the listings give `modified_ms`.
+    pub fn put_at(&self, key: &str, modified_ms: Option<i64>) {
+        let mut st = self.state.lock().unwrap();
+        st.objects.insert(key.to_owned(), modified_ms);
+    }
+
+    /// Opens an upload just now.
     pub fn open_upload(&self, key: &str, upload_id: &str) {
-        self.state.lock().unwrap().uploads.insert(OpenUpload {
+        self.open_upload_at(key, upload_id, ago(Duration::ZERO));
+    }
+
+    /// Opens an upload for which the listings give `started_ms`.
+    pub fn open_upload_at(&self, key: &str, upload_id: &str, started_ms: Option<i64>) {
+        let upload = OpenUpload {
             key: key.to_owned(),
             upload_id: upload_id.to_owned(),
-        });
+        };
+        let mut st = self.state.lock().unwrap();
+        st.uploads.insert(upload, started_ms);
     }
 
     /// Makes every listing of `listed_prefix` also return `key`, an object that is stored
     /// somewhere else.
     pub fn list_stray_object(&self, listed_prefix: &str, key: &str) {
         let mut st = self.state.lock().unwrap();
-        st.objects.insert(key.to_owned());
+        st.objects.insert(key.to_owned(), ago(Duration::ZERO));
         st.stray_objects
             .push((listed_prefix.to_owned(), key.to_owned()));
     }
@@ -103,7 +131,7 @@ impl FakePurgeStore {
             upload_id: upload_id.to_owned(),
         };
         let mut st = self.state.lock().unwrap();
-        st.uploads.insert(upload.clone());
+        st.uploads.insert(upload.clone(), ago(Duration::ZERO));
         st.stray_uploads.push((listed_prefix.to_owned(), upload));
     }
 
@@ -121,24 +149,24 @@ impl FakePurgeStore {
     }
 
     pub fn has_object(&self, key: &str) -> bool {
-        self.state.lock().unwrap().objects.contains(key)
+        self.state.lock().unwrap().objects.contains_key(key)
     }
 
     pub fn has_upload(&self, key: &str) -> bool {
         let st = self.state.lock().unwrap();
-        st.uploads.iter().any(|upload| upload.key == key)
+        st.uploads.keys().any(|upload| upload.key == key)
     }
 
     /// Every object and every open upload whose key begins with `prefix`.
     pub fn left_under(&self, prefix: &str) -> Vec<String> {
         let st = self.state.lock().unwrap();
         st.objects
-            .iter()
+            .keys()
             .filter(|key| key.starts_with(prefix))
             .cloned()
             .chain(
                 st.uploads
-                    .iter()
+                    .keys()
                     .filter(|upload| upload.key.starts_with(prefix))
                     .map(|upload| format!("upload of {}", upload.key)),
             )
@@ -195,22 +223,23 @@ impl RecordingPurgeStore for FakePurgeStore {
             let mut rest = st
                 .objects
                 .iter()
-                .filter(|key| key.starts_with(prefix))
-                .filter(|key| continuation.is_none_or(|after| key.as_str() > after));
-            let mut keys: Vec<String> = rest.by_ref().take(PAGE_SIZE).cloned().collect();
-            let next = match (rest.next(), keys.last()) {
-                (Some(_more), Some(last)) => Some(last.clone()),
+                .filter(|(key, _)| key.starts_with(prefix))
+                .filter(|(key, _)| continuation.is_none_or(|after| key.as_str() > after))
+                .map(|(key, modified_ms)| (key.clone(), *modified_ms));
+            let mut objects: Vec<_> = rest.by_ref().take(PAGE_SIZE).collect();
+            let next = match (rest.next(), objects.last()) {
+                (Some(_more), Some((last, _))) => Some(last.clone()),
                 _ => None,
             };
             if continuation.is_none() {
-                keys.extend(
+                objects.extend(
                     st.stray_objects
                         .iter()
                         .filter(|(listed, _)| listed == prefix)
-                        .map(|(_, key)| key.clone()),
+                        .map(|(_, key)| (key.clone(), None)),
                 );
             }
-            Ok(PurgeObjectPage { keys, next })
+            Ok(PurgeObjectPage { objects, next })
         })
     }
 
@@ -239,11 +268,12 @@ impl RecordingPurgeStore for FakePurgeStore {
             let mut rest = st
                 .uploads
                 .iter()
-                .filter(|upload| upload.key.starts_with(prefix))
-                .filter(|upload| after.is_none_or(|after| *upload > after));
-            let mut uploads: Vec<OpenUpload> = rest.by_ref().take(PAGE_SIZE).cloned().collect();
+                .filter(|(upload, _)| upload.key.starts_with(prefix))
+                .filter(|(upload, _)| after.is_none_or(|after| *upload > after))
+                .map(|(upload, started_ms)| (upload.clone(), *started_ms));
+            let mut uploads: Vec<_> = rest.by_ref().take(PAGE_SIZE).collect();
             let next = match (rest.next(), uploads.last()) {
-                (Some(_more), Some(last)) => Some(last.clone()),
+                (Some(_more), Some((last, _))) => Some(last.clone()),
                 _ => None,
             };
             if after.is_none() {
@@ -251,7 +281,7 @@ impl RecordingPurgeStore for FakePurgeStore {
                     st.stray_uploads
                         .iter()
                         .filter(|(listed, _)| listed == prefix)
-                        .map(|(_, upload)| upload.clone()),
+                        .map(|(_, upload)| (upload.clone(), None)),
                 );
             }
             Ok(OpenUploadsPage { uploads, next })
