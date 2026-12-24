@@ -101,6 +101,7 @@ struct FakeState {
     fail_copy: Option<StoreError>,
     fail_read: Option<StoreError>,
     fail_delete: Option<StoreError>,
+    fail_put: Option<StoreError>,
     copy_delay: Duration,
     copy_barrier: Option<Arc<Barrier>>,
     read_pause: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
@@ -109,7 +110,7 @@ struct FakeState {
     list_calls: usize,
     last_modified_ms: HashMap<String, i64>,
     simulated_lengths: HashMap<String, u64>,
-    /// Inserted as a ready row during the next `put`, so a racing writer's row is in place first.
+    /// Inserted as a row during the next `put`, so a racing writer's row is in place first.
     put_race: Option<RaceRow>,
 }
 
@@ -121,6 +122,8 @@ struct RaceRow {
     user_id: Uuid,
     filename: &'static str,
     bytes: &'static [u8],
+    /// A pending row instead of a ready one.
+    pending: bool,
 }
 
 #[derive(Clone, Default)]
@@ -228,8 +231,10 @@ impl FakeStore {
                     "INSERT INTO blobs \
                      (id, org_id, sha256, size, content_type, filename, uploaded_by, status, \
                       storage_key, detected_type, uploaded_at, expires_at) \
-                     VALUES ($1, $2, $3, $4, 'image/png', $5, $6, 'ready', 'race/key', \
-                      'image/png', now(), now() + interval '1 hour')",
+                     VALUES ($1, $2, $3, $4, 'image/png', $5, $6, \
+                      CASE WHEN $7 THEN 'pending' ELSE 'ready' END, \
+                      CASE WHEN $7 THEN NULL ELSE 'race/key' END, 'image/png', \
+                      CASE WHEN $7 THEN NULL ELSE now() END, now() + interval '1 hour')",
                 )
                 .bind(race.id)
                 .bind(race.org_id)
@@ -237,12 +242,16 @@ impl FakeStore {
                 .bind(i64::try_from(race.bytes.len()).unwrap())
                 .bind(race.filename)
                 .bind(race.user_id)
+                .bind(race.pending)
                 .execute(&race.pool)
                 .await
                 .expect("insert the racing row");
             }
         }
-        Ok(())
+        match self.state.lock().unwrap().fail_put.clone() {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
     }
 }
 
