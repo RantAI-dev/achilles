@@ -103,3 +103,21 @@ fn the_live_handler_takes_the_document() {
         .validate_changes(&doc, &recorder.finish(), &mut *state)
         .unwrap();
 }
+
+#[test]
+fn a_line_takes_no_placeholder() {
+    let line = r#"<a:prstGeom prst="line"/>"#;
+    let ph = r#"<p:ph idx="1"/>"#;
+    let placed = format!("{}{line}", xfrm([0, 0, 9, 9]));
+    // The second has no box of its own, and a line takes none from a layout.
+    let shapes = shape(ph, &placed, "") + &shape(ph, line, "");
+    let (read, deck) = read(&one_slide(&shapes));
+
+    assert!(!is_poisoned(
+        &*SlidesHandler::new().room_state(&document(&read.update))
+    ));
+    let slide = slide(&deck, 0);
+    assert_eq!(slide.page.elements.len(), 1);
+    assert_eq!(element(slide, 0).placeholder, None);
+    assert_eq!(dropped(&read), [("other", 1)]);
+}
