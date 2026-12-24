@@ -13,7 +13,7 @@
 // limitations under the License.
 
 // Rust port of pkg/sfu/forwarder.go:55-58, 67-70 and 1891-2167 at LiveKit v1.14.1 (8a74bad9).
-// Changed: translated to Rust; differences D-7, D-8.
+// Changed: translated to Rust; differences D-6, D-7, D-8.
 
 //! A change of source: which outgoing sequence number and timestamp the first packet of another
 //! stream gets, so the subscriber sees one stream that goes on.
@@ -28,7 +28,7 @@ use crate::utils::ntp_time::NtpTime;
 const LAYER_SWITCH_BEHIND_THRESHOLD_SECONDS: f64 = 0.05; // 50ms
 
 /// Why a packet is no point to switch at. The caller drops the packet and waits for a later one, so
-/// nobody outside the forwarder sees it.
+/// nobody outside the forwarder sees it, except [`Self::NoSuchReferenceLayer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SwitchError {
     // forwarder.go:67-70
@@ -38,9 +38,17 @@ pub(super) enum SwitchError {
     InvalidLayer,
     UnavailableLayerRef,
     UnavailableLayerTarget,
+    /// Not in Go, which keeps the number and uses it as an index in a later call, `:792` (D-6).
+    /// Nothing has changed.
+    NoSuchReferenceLayer,
 }
 
 impl Forwarder {
+    /// Whether `ref_infos` has this layer.
+    pub(super) fn has_ref_info(&self, layer: i32) -> bool {
+        usize::try_from(layer).is_ok_and(|layer| layer < self.ref_infos.len())
+    }
+
     // forwarder.go:1891-1919
     pub(super) fn get_ref_layer_rtp_timestamp(
         &self,
@@ -103,6 +111,10 @@ impl Forwarder {
                 return (starting, Err(SwitchError::SkipStartOnOutOfOrderPacket));
             }
 
+            if !self.has_ref_info(layer) {
+                return (starting, Err(SwitchError::NoSuchReferenceLayer));
+            }
+
             self.started = true;
             self.reference_layer_spatial = layer;
             self.rtp_munger.set_last_sn_ts(ext_pkt);
@@ -112,6 +124,10 @@ impl Forwarder {
         } else if self.reference_layer_spatial == INVALID_LAYER_SPATIAL {
             if ext_pkt.is_out_of_order {
                 return (starting, Err(SwitchError::SkipStartOnOutOfOrderPacket));
+            }
+
+            if !self.has_ref_info(layer) {
+                return (starting, Err(SwitchError::NoSuchReferenceLayer));
             }
 
             self.reference_layer_spatial = layer;

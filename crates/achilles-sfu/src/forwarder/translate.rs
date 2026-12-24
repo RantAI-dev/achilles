@@ -18,6 +18,7 @@
 //! What happens to one received packet: whether it goes to the subscriber, and with which sequence
 //! number, timestamp, marker and codec header.
 
+use super::source_switch::SwitchError;
 use super::{ForwardError, Forwarder, Kind, TranslationParams};
 use crate::buffer::INVALID_LAYER_SPATIAL;
 use crate::codecmunger::CodecMungerError;
@@ -52,10 +53,15 @@ impl Forwarder {
     /// One call per received packet of every layer of the track, in arrival order. `layer` is the
     /// spatial layer the packet belongs to, 0 for audio, and `now` what Go reads from its clock.
     ///
-    /// While muted, by the subscriber or the publisher, every packet is dropped, whatever its
-    /// `layer`, and nothing changes. Otherwise [`ForwardError::Invalid`] for a layer outside 0 to 2,
-    /// where Go panics sooner or later on the index (D-6): nothing has changed. After the other
-    /// errors the caller drops the packet, and its outgoing number stays unused, as
+    /// While muted, by the subscriber or the publisher, and for video also while paused, every
+    /// packet is dropped, whatever its `layer`, and nothing changes.
+    ///
+    /// [`ForwardError::Invalid`] is for a layer outside 0 to 2 (D-6), and nothing has changed then.
+    /// Video: `layer` or the reference layer is one, and the packet would go to the layer selector.
+    /// Audio: `layer` is one, and would become the reference layer; for any other packet it gives
+    /// the answer Go gives.
+    ///
+    /// After the other errors the caller drops the packet, and its outgoing number stays unused, as
     /// `downtrack.go:1080-1087` does.
     pub fn get_translation_params(
         &mut self,
@@ -69,15 +75,6 @@ impl Forwarder {
                 should_drop: true,
                 ..TranslationParams::default()
             });
-        }
-
-        let is_layer =
-            |layer: i32| usize::try_from(layer).is_ok_and(|layer| layer < self.ref_infos.len());
-        let reference_layer = self.reference_layer_spatial;
-        if !is_layer(layer)
-            || (reference_layer != INVALID_LAYER_SPATIAL && !is_layer(reference_layer))
-        {
-            return Err(ForwardError::Invalid);
         }
 
         match self.kind {
@@ -100,6 +97,9 @@ impl Forwarder {
         if self.last_ssrc != ext_pkt.ssrc {
             let switched;
             (starting, switched) = self.process_source_switch(ext_pkt, layer, now, clock);
+            if switched == Err(SwitchError::NoSuchReferenceLayer) {
+                return Err(ForwardError::Invalid);
+            }
             if switched.is_err() {
                 tp.should_drop = true;
                 self.vls.rollback();
@@ -168,6 +168,15 @@ impl Forwarder {
             // stream is paused by streamallocator
             tp.should_drop = true;
             return Ok(tp);
+        }
+
+        // D-6, before the selector, which can already change the current and the target layer
+        // (simulcast.go:132-152)
+        let reference_layer = self.reference_layer_spatial;
+        if !self.has_ref_info(layer)
+            || (reference_layer != INVALID_LAYER_SPATIAL && !self.has_ref_info(reference_layer))
+        {
+            return Err(ForwardError::Invalid);
         }
 
         let result = self.vls.select(ext_pkt, layer);
