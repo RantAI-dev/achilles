@@ -281,7 +281,13 @@ impl Host {
                     Some(command) if command.given_up() => {}
                     #[cfg(test)]
                     Some(Command::Fault { fault, reply }) => self.plant(fault, reply).await,
-                    Some(command) => self.answer(command),
+                    Some(command) => {
+                        self.answer(command);
+                        // On a busy machine the next command is already there. Without a turn in
+                        // between, nobody hands on media and messages, and a person who reads
+                        // is closed as too slow.
+                        tokio::task::yield_now().await;
+                    }
                     None => break,
                 },
             }
