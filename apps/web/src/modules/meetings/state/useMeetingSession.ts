@@ -14,12 +14,12 @@ import {
 import { participantUserIdForIdentity } from './presenceRoster';
 import {
   applyInitialConnectRecordingGate, buildConsentPrompt, createSessionConsentState,
-  disableLocalSessionTracks, evaluateConnectedRecording, findUnconsentedPreConnectPrompt,
-  handleConnectedSnapshotConsent, isRoomRecordingConsented, resetLiveSessionConsent,
-  resetSessionConsentState, resolveConsentAcceptance, resolveDetailFetchedStamp, restoreSessionTracks,
-  wrapSessionMediaControls,
+  disableLocalSessionTracks, evaluateConnectedRecording, findUnconsentedPreConnectPrompt, resetLiveSessionConsent,
+  resetSessionConsentState, resolveConsentAcceptance, resolveDetailFetchedStamp,
   type RecordingConsentPrompt, type RecordingConsentReason,
 } from './recordingConsentFlow';
+import { wrapSessionMediaControls } from './recordingMediaControls';
+import { handleConnectedSnapshotConsent, mayPublish, resumeAfterStay } from './recordingRoomAnswer';
 import {
   getRecordingStateVersion, getTerminalRecordingSeq, hasRecordingConsent,
   recordRecordingChange, subscribeRecordingState,
@@ -267,18 +267,15 @@ export function useMeetingSession(
         cameraOn: opts.cameraOn,
         resolveParticipant: (identity) => participantUserIdForIdentity(meetingRef.current, identity),
         suppressAutoPublishIfRecording: !isCall,
-        isRecordingConsented: (roomIsRecording) =>
-          consentRef.current.prompt?.reason !== 'reconnect' &&
-          consentRef.current.prompt?.reason !== 'connect_race' &&
-          isRoomRecordingConsented({
-            meeting: meetingRef.current,
-            meetingId: targetMeetingId,
-            epoch: epochRef.current,
-            roomIsRecording,
-            detailFetched: getDetailFetched(meetingRef.current, epochRef.current),
-            livekitToken: consentRef.current.livekitToken,
-            tracker: consentRef.current.runTracker,
-          }),
+        isRecordingConsented: (roomIsRecording = false, afterReconnect = false) => {
+          const ep = epochRef.current;
+          // The cache has an answer before the page has rendered it.
+          const newest = queryClient.getQueryData<MeetingDetail>(meetingKeys.detail(ep, targetMeetingId)) ?? meetingRef.current;
+          return mayPublish({
+            consent: consentRef.current, meeting: newest, meetingId: targetMeetingId, epoch: ep,
+            roomIsRecording, afterReconnect, detailFetched: getDetailFetched(newest, ep),
+          });
+        },
       });
       if (!mountedRef.current || activeIdRef.current !== targetMeetingId || epochRef.current !== requestEpoch) {
         await nextSession.leave().catch(() => {});
@@ -313,7 +310,7 @@ export function useMeetingSession(
       );
       setSnapshot(readySnap);
 
-      unsubRef.current = nextSession.subscribe(() => {
+      const followSession = () => {
         if (!mountedRef.current || sessionRef.current !== nextSession) return;
         const nextSnap = nextSession.getSnapshot();
         setSnapshot(nextSnap);
@@ -348,10 +345,13 @@ export function useMeetingSession(
             epochRef.current === subEpoch,
           setPrompt,
         });
-      });
+      };
+      unsubRef.current = nextSession.subscribe(followSession);
 
+      if (racePrompt) setPrompt(racePrompt);
+      // The connection was cut before the page followed it.
+      if (readySnap.reconnectEpoch || readySnap.connection === 'reconnecting') followSession();
       if (racePrompt) {
-        setPrompt(racePrompt);
         setPhase('connected');
         return;
       }
@@ -455,23 +455,12 @@ export function useMeetingSession(
       activeIdRef.current === targetMeetingId &&
       epochRef.current === currentEpoch;
 
-    if (prompt.reason === 'connect_race') {
-      const restore = consentRef.current.pendingConnectRestore;
-      consentRef.current.pendingConnectRestore = null;
-      if (!restore) return;
-      if (!(await restoreSessionTracks(activeSession, restore, isSameActiveSession))) return;
-      const notice = joinNotice(restore, activeSession.getSnapshot().participants);
-      if (notice) setErrorMessage(notice);
-      return;
-    }
-
-    if (prompt.reason === 'reconnect') {
-      consentRef.current.pendingConnectRestore = null;
-      const restore = consentRef.current.pendingReconnectRestore;
-      consentRef.current.pendingReconnectRestore = null;
-      if (!restore) return;
-      await restoreSessionTracks(activeSession, restore, isSameActiveSession);
-    }
+    if (prompt.reason !== 'connect_race' && prompt.reason !== 'reconnect') return;
+    const restored = await resumeAfterStay({
+      reason: prompt.reason, session: activeSession, consent: consentRef.current, isSessionActive: isSameActiveSession,
+    });
+    const notice = restored && prompt.reason === 'connect_race' && joinNotice(restored, activeSession.getSnapshot().participants);
+    if (notice) setErrorMessage(notice);
   }, [connectWithJoin, handleJoinFailure, setPrompt, getDetailFetched]);
 
   const declineConsent = useCallback(async () => {
@@ -572,6 +561,7 @@ export function useMeetingSession(
       tracker: consentRef.current.runTracker,
       openPrompt: consentRef.current.prompt,
       detailFetched: getDetailFetched(meeting, sessionEpoch),
+      awaitingAnswer: consentRef.current.roomCheck.awaitingAnswer && consentRef.current.roomCheck.roomWasRecording,
     });
     consentRef.current.livekitToken = nextLivekitToken;
     if (nextPrompt !== consentRef.current.prompt) {
@@ -581,6 +571,7 @@ export function useMeetingSession(
 
   const consentControls = useRecordingConsentSend({
     transport, meeting, epoch: sessionEpoch, snapshot, session, sessionRef, prompt: consentPrompt, detailFetched: getDetailFetched,
+    roomCheck: consentRef.current.roomCheck,
   });
 
   return {

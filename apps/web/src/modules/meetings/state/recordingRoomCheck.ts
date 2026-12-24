@@ -1,0 +1,103 @@
+// What the page still has to find out about the meeting's recording. From a cut in the connection until
+// the server has answered a question asked after the reconnect, what the page knew before proves nothing.
+import type { LocalMediaFlags } from './recordingConsentFlow';
+
+export type RoomCheckLine = 'checking' | 'retrying' | 'share_stopped';
+
+export interface RoomCheck {
+  /** From the cut until an answer to a question asked after the reconnect. */
+  awaitingAnswer: boolean;
+  /** The connection is back and the question is out. */
+  isAsking: boolean;
+  /** No device is published until the answer, because the room says it is recording. */
+  isHolding: boolean;
+  /** The room said so before the cut too, so its flag alone is no news. */
+  roomWasRecording: boolean;
+  /** The person asked for a device while the connection was cut. */
+  refusedDevice: boolean;
+  isRetrying: boolean;
+  /** Raised by each cut and by leaving: answers and restores for an older one are dropped. */
+  question: number;
+  retryTimer: ReturnType<typeof setTimeout> | null;
+  /** The devices in the last snapshot while holding, to tell the person's own change from the page's. */
+  lastLocal: LocalMediaFlags | null;
+  /** The page itself is turning devices off or on, so a snapshot says nothing about what the person wants. */
+  isChangingDevices: boolean;
+  shareStoppedTimer: ReturnType<typeof setTimeout> | null;
+  /** Active before the cut and not named by the answer. */
+  replacedRecordingId: string | null;
+  version: number;
+  listeners: Set<() => void>;
+}
+
+const SHARE_STOPPED_MS = 10_000;
+
+export function createRoomCheck(): RoomCheck {
+  return {
+    awaitingAnswer: false, isAsking: false, isHolding: false, roomWasRecording: false, refusedDevice: false,
+    isRetrying: false, question: 0, retryTimer: null, lastLocal: null, isChangingDevices: false,
+    shareStoppedTimer: null, replacedRecordingId: null, version: 0, listeners: new Set(),
+  };
+}
+
+export function notifyRoomCheck(check: RoomCheck): void {
+  check.version += 1;
+  for (const listener of [...check.listeners]) listener();
+}
+
+export function subscribeRoomCheck(check: RoomCheck, listener: () => void): () => void {
+  check.listeners.add(listener);
+  return () => { check.listeners.delete(listener); };
+}
+
+export function clearShareStopped(check: RoomCheck): void {
+  if (check.shareStoppedTimer === null) return;
+  clearTimeout(check.shareStoppedTimer);
+  check.shareStoppedTimer = null;
+  notifyRoomCheck(check);
+}
+
+export function noteShareStopped(check: RoomCheck): void {
+  clearShareStopped(check);
+  check.shareStoppedTimer = setTimeout(() => clearShareStopped(check), SHARE_STOPPED_MS);
+  notifyRoomCheck(check);
+}
+
+export function resetRoomCheck(check: RoomCheck): void {
+  check.question += 1;
+  if (check.retryTimer !== null) clearTimeout(check.retryTimer);
+  clearShareStopped(check);
+  Object.assign(check, {
+    awaitingAnswer: false, isAsking: false, isHolding: false, roomWasRecording: false, refusedDevice: false,
+    isRetrying: false, retryTimer: null, lastLocal: null, isChangingDevices: false, replacedRecordingId: null,
+  } satisfies Partial<RoomCheck>);
+  notifyRoomCheck(check);
+}
+
+export function startRoomCheck(check: RoomCheck, roomWasRecording: boolean): void {
+  resetRoomCheck(check);
+  check.awaitingAnswer = true;
+  check.roomWasRecording = roomWasRecording;
+}
+
+export function holdsDevices(check: RoomCheck, roomIsRecording: boolean): boolean {
+  return check.awaitingAnswer && (check.isHolding || roomIsRecording);
+}
+
+export function roomCheckLine(check: RoomCheck): RoomCheckLine | null {
+  if (check.isHolding && (check.isAsking || check.refusedDevice)) return check.isRetrying ? 'retrying' : 'checking';
+  return check.shareStoppedTimer !== null ? 'share_stopped' : null;
+}
+
+/** While holding, only a device that goes off in the page's hands-off time was turned off by the person. */
+export function followHeldDevices(check: RoomCheck, wanted: LocalMediaFlags | null, now: LocalMediaFlags | null): LocalMediaFlags | null {
+  const before = check.lastLocal;
+  if (!before || !now) return wanted;
+  check.lastLocal = now;
+  if (!wanted) return wanted;
+  return {
+    micOn: wanted.micOn && !(before.micOn && !now.micOn),
+    cameraOn: wanted.cameraOn && !(before.cameraOn && !now.cameraOn),
+    screenSharing: wanted.screenSharing && !(before.screenSharing && !now.screenSharing),
+  };
+}

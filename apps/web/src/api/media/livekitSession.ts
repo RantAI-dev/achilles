@@ -230,7 +230,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         if (handRaisedByIdentity.has(options.identity)) sendRaisedHand(room.localParticipant);
         isRecording = Boolean(room.isRecording);
         const consentedOnReconnect = options.isRecordingConsented
-          ? options.isRecordingConsented(isRecording)
+          ? options.isRecordingConsented(isRecording, true)
           : !options.suppressAutoPublishIfRecording;
         if (isRecording && !consentedOnReconnect) {
           void (async () => {

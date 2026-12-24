@@ -201,6 +201,7 @@ interface HarnessOptions {
 
 export function createHarness(opts: HarnessOptions) {
   let joinCalls = 0;
+  let hostStarted: ActiveRecordingResponse | null = null;
   let connectCalls: MediaConnectOptions[] = [];
   let sessions: FakeMediaSession[] = [];
   const consentCalls: ConsentCall[] = [];
@@ -233,6 +234,7 @@ export function createHarness(opts: HarnessOptions) {
         if (opts.onStartRecording) {
           return (await opts.onStartRecording()) as T;
         }
+        hostStarted = makeActiveRec('rec-host-own');
         return {
           id: 'rec-host-own',
           meetingId: MEETING_ID,
@@ -251,7 +253,8 @@ export function createHarness(opts: HarnessOptions) {
       }
       if (req.method === 'GET' && req.path === `/v1/meetings/${MEETING_ID}`) {
         if (opts.onGetMeeting) return (await opts.onGetMeeting()) as T;
-        return currentMeeting as T;
+        // A server that started a recording names it when asked for the meeting.
+        return { ...currentMeeting, activeRecording: currentMeeting.activeRecording ?? hostStarted } as T;
       }
       if (req.method === 'GET' && req.path.startsWith(`/v1/meetings/${MEETING_ID}/recordings`)) {
         return { data: [], nextCursor: null } as T;

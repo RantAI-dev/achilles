@@ -114,8 +114,11 @@ export interface MediaConnectOptions {
   resolveParticipant?: (identity: string) => string | null;
   /** When true and the room has an active unconsented recording, skip auto-enabling mic and camera. */
   suppressAutoPublishIfRecording?: boolean;
-  /** Checked on connect and LiveKit reconnect to determine whether an active recording is consented. */
-  isRecordingConsented?: (roomIsRecording?: boolean) => boolean;
+  /**
+   * Asked before a device is published, and with `afterReconnect` as the connection comes back. On false the
+   * session turns the devices off, and after a reconnect it does so before it raises `reconnectEpoch`.
+   */
+  isRecordingConsented?: (roomIsRecording?: boolean, afterReconnect?: boolean) => boolean;
 }
 
 export interface MediaSessionAdapter {

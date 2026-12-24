@@ -1,0 +1,219 @@
+// The meeting page over the real media adapter and a fake media room, on fake timers. The test file
+// replaces `livekit-client` with `fakeLivekitClient` before the first join, and sets `clock.advance`.
+import { QueryObserver } from '@tanstack/react-query';
+import { act, screen } from '@testing-library/react';
+import type { MeetingDetail } from '../../../api/clients/meetings';
+import type { ActiveRecordingResponse, WithActiveRecording } from '../../../api/clients/meetingRecordings';
+import { createLiveKitAdapter } from '../../../api/media/livekitSession';
+import { meetingKeys } from '../../../api/queries/meetingKeys';
+import type { useMeetingSession } from '../state/useMeetingSession';
+import { createHarness, makeActiveRec, makeMeeting, MEETING_ID, wsRec } from './recordingConsentHarness';
+
+export const realLivekitClient = { ...(await import('livekit-client')) };
+const { ConnectionState, RoomEvent } = realLivekitClient;
+
+export const clock = { advance: (_ms: number): void => {} };
+
+let connectionCount = 0;
+
+class FakeLocalParticipant {
+  identity = 'user-1-id';
+  sid = '';
+  isMicrophoneEnabled = false;
+  isCameraEnabled = false;
+  isScreenShareEnabled = false;
+  constructor(private readonly room: FakeRoom) {}
+  private changed(on: boolean) {
+    this.room.emit(on ? RoomEvent.LocalTrackPublished : RoomEvent.LocalTrackUnpublished);
+  }
+  async setMicrophoneEnabled(on: boolean) { this.isMicrophoneEnabled = on; this.changed(on); }
+  async setCameraEnabled(on: boolean) { this.isCameraEnabled = on; this.changed(on); }
+  async setScreenShareEnabled(on: boolean) { this.isScreenShareEnabled = on; this.changed(on); }
+  getTrackPublication() { return undefined; }
+  async publishData() {}
+}
+
+export class FakeRoom {
+  static last: FakeRoom;
+  static recordingAtConnect = false;
+  state: string = ConnectionState.Disconnected;
+  isRecording = FakeRoom.recordingAtConnect;
+  localParticipant = new FakeLocalParticipant(this);
+  remoteParticipants = new Map();
+  activeSpeakers: unknown[] = [];
+  private handlers = new Map<string, ((...args: unknown[]) => void)[]>();
+  constructor() { FakeRoom.last = this; }
+  on(event: string, fn: (...args: unknown[]) => void) {
+    this.handlers.set(event, [...(this.handlers.get(event) ?? []), fn]);
+    return this;
+  }
+  emit(event: string, ...args: unknown[]) {
+    for (const fn of this.handlers.get(event) ?? []) fn(...args);
+  }
+  to(state: string) {
+    this.state = state;
+    this.emit(RoomEvent.ConnectionStateChanged, state);
+  }
+  async connect() {
+    this.state = ConnectionState.Connected;
+    this.localParticipant.sid = `PA_${++connectionCount}`;
+  }
+  async disconnect() { this.state = ConnectionState.Disconnected; }
+}
+
+export const fakeLivekitClient = () => ({ ...realLivekitClient, Room: FakeRoom });
+
+// Captured before the fake timers: one turn of the event loop, with no time passing.
+const turn = globalThis.setImmediate;
+const flush = async () => {
+  for (let i = 0; i < 12; i += 1) {
+    await new Promise<void>((resolve) => { turn(() => resolve()); });
+    clock.advance(0);
+  }
+};
+export const settle = () => act(flush);
+
+async function during<T>(work: () => Promise<T>): Promise<T> {
+  let result!: T;
+  await act(async () => {
+    const running = work();
+    await flush();
+    result = await running;
+  });
+  return result;
+}
+
+const minute = (n: number) => `2026-12-14T10:${String(n).padStart(2, '0')}:00.000Z`;
+export type ServerSays = ActiveRecordingResponse | null;
+export const REC_1 = makeActiveRec('rec-1');
+export const REC_2: ServerSays = { ...makeActiveRec('rec-2', 'recording', minute(20)), sessionNumber: 2, startedAt: minute(20) };
+
+type State = ReturnType<typeof useMeetingSession>;
+type Detail = WithActiveRecording<MeetingDetail>;
+
+export async function openPage(atStart: ServerSays, roomIsRecording: boolean) {
+  FakeRoom.recordingAtConnect = roomIsRecording;
+  const meetingWith = (says: ServerSays) => makeMeeting({ activeRecording: says });
+  let server = meetingWith(atStart);
+  let serverFails = false;
+  let gate: Promise<void> | null = null;
+  let asked = 0;
+  let state!: State;
+  const h = createHarness({
+    meeting: server,
+    adapter: createLiveKitAdapter(),
+    onState: (s) => { state = s; },
+    onJoin: () => ({
+      serverUrl: 'wss://lk', roomName: 'room', token: 't', identity: 'user-1-id', expiresAt: minute(59),
+      activeRecording: server.activeRecording ?? null,
+    }),
+    onGetMeeting: async () => {
+      asked += 1;
+      const answer = server;
+      const fails = serverFails;
+      await gate;
+      if (fails) throw new Error('offline');
+      return answer;
+    },
+  });
+  const queryKey = meetingKeys.detail(0, MEETING_ID);
+  const fetchDetail = () => h.qc.fetchQuery({ queryKey, queryFn: async () => server, staleTime: 0 });
+  await during(() => h.openSocket());
+  await during(fetchDetail);
+  // The page reads the meeting through a query observer, so new data and the fetch stamp arrive in one batch.
+  const observer = new QueryObserver<Detail>(h.qc, { queryKey, queryFn: async () => server, enabled: false });
+  let shown = observer.getCurrentResult().data;
+  const unsubscribe = observer.subscribe(({ data }) => {
+    if (data && data !== shown) h.rerenderMeeting((shown = data));
+  });
+
+  const room = () => FakeRoom.last;
+  let liveAtReport: string | null = null;
+  const page = {
+    h,
+    state: () => state,
+    /** How often the page asked for the meeting by itself, without the poll. */
+    asked: () => asked,
+    serverSays(says: ServerSays) { server = meetingWith(says); },
+    serverFails(fails: boolean) { serverFails = fails; },
+    /** Holds back the answers the page asks for, until the returned function is called. */
+    holdAnswers() {
+      let release = () => {};
+      gate = new Promise((resolve) => { release = resolve; });
+      return async () => { gate = null; release(); await settle(); };
+    },
+    poll: () => during(fetchDetail),
+    async event(id: string, status: Parameters<typeof wsRec>[2], at: number) {
+      await during(() => h.receiveWs(wsRec(`ev-${id}-${status}`, id, status, minute(at), { startedAt: id === 'rec-2' ? minute(20) : undefined })));
+      await settle();
+    },
+    async pass(ms: number) {
+      // In steps, so a timer set by the answer to an earlier one falls due as well.
+      for (let left = ms; left > 0; left -= 1000) {
+        await act(async () => { clock.advance(Math.min(left, 1000)); await flush(); });
+      }
+    },
+    async join() {
+      await during(() => state.join({ micOn: true, cameraOn: true }));
+      await settle();
+    },
+    async stay() {
+      await during(() => state.acceptConsent());
+      await settle();
+    },
+    async flag(up: boolean) {
+      await act(async () => { room().isRecording = up; room().emit(RoomEvent.RecordingStatusChanged, up); await flush(); });
+    },
+    async cut(how: 'resume' | 'restart' = 'restart') {
+      await act(async () => {
+        room().to(how === 'resume' ? ConnectionState.SignalReconnecting : ConnectionState.Reconnecting);
+        await flush();
+      });
+    },
+    async back(opts: { recording: boolean; newConnection?: boolean }) {
+      const session = state.session!;
+      const epoch = session.getSnapshot().reconnectEpoch ?? 0;
+      liveAtReport = null;
+      const stop = session.subscribe(() => {
+        if (liveAtReport === null && (session.getSnapshot().reconnectEpoch ?? 0) > epoch) liveAtReport = page.live();
+      });
+      await act(async () => {
+        room().isRecording = opts.recording;
+        if (opts.newConnection) room().localParticipant.sid = `PA_${++connectionCount}`;
+        room().to(ConnectionState.Connected);
+        room().emit(RoomEvent.Reconnected);
+        await flush();
+      });
+      stop();
+    },
+    /** What the room carried when the media session reported the last reconnect. */
+    liveAtReport: () => liveAtReport,
+    turn: (device: 'mic' | 'camera' | 'share', on: boolean) =>
+      during(async () => {
+        const s = state.session!;
+        await (device === 'mic' ? s.setMicrophone(on) : device === 'camera' ? s.setCamera(on) : s.setScreenShare(on));
+      }),
+    /** What the media room carries from this page. */
+    live() {
+      const p = room().localParticipant;
+      return [p.isMicrophoneEnabled && 'mic', p.isCameraEnabled && 'camera', p.isScreenShareEnabled && 'share'].filter(Boolean).join(' ') || 'nothing';
+    },
+    notice: () => (state.consentPrompt ? (state.consentPrompt.recordingId ?? 'unnamed') : 'none'),
+    line: () => screen.queryByTestId('recording-check')?.textContent ?? '',
+    rows: () => h.getConsentCalls().map((c) => `${c.path.split('/')[5]} ${c.connectionId} ${c.decision}`),
+    connectionId: () => room().localParticipant.sid,
+    stop() { unsubscribe(); h.stop(); },
+  };
+  return page;
+}
+
+export type Page = Awaited<ReturnType<typeof openPage>>;
+
+/** In the meeting with every device on, having agreed to rec-1 by its id. */
+export async function agreedToRec1(): Promise<Page> {
+  const page = await openPage(REC_1, true);
+  await page.join();
+  await page.stay();
+  await page.turn('share', true);
+  return page;
+}
