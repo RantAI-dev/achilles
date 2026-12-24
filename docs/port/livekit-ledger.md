@@ -43,12 +43,12 @@ difference by its number or in words. A difference in a signature only has no nu
 | `downtrack.go:67-68`, `:969-1032`, `:1612-1615`; `receiver_base.go:54-66`, `:756-769`; `buffer/buffer_base.go:276`, `:508-509`, `:709-747`; `rtpstats/rtpstats_base_lite.go:252-261` | `keyframe_request.rs` | `buffer`, `packet` | `keyframelimit/` (`parity_tracker.rs`) | 11 | parity green | D-7 |
 | `forwarder.go:45-60`, `:73-193`, `:231-244`, `:248-509`, `:603-798`, `:889-905`, `:907-1121`, `:1123-1507`, `:1509-1774`, `:1776-1828`, `:2524-2641` | `forwarder/mod.rs`, `types.rs`, `allocate.rs`, `provisional.rs`, `distance.rs` | `bitrates`, `buffer`, `packet`, `videolayerselector` | `forwarderalloc/` (`parity_forwarder.rs`) | 27 | parity green | D-6, D-7, D-8, D-9 |
 | `streamallocator/streamallocator.go:40-68`, `:83-99`, `:136-149`, `:181-301`, `:321-470`, `:503-577`, `:600-929`, `:931-1318`, `:1320-1382`, `:1384-1472`; `streamallocator/streamstateupdate.go`; `streamallocator/track.go` | `streamallocator/` | `bitrates`, `buffer`, `bwe`, `ccutils`, `forwarder`, `packet`, `streamtrackermanager` | `streamallocator/` (`parity_allocator.rs`) | 35 | parity green | D-2, D-6, D-7, D-12, D-14 |
-| `forwarder.go:55-58`, `:67-70`, `:800-887`, `:1838-2513` | `forwarder/translate.rs`, `source_switch.rs`, `padding.rs`, `sender_report.rs` | `buffer`, `codecmunger`, `packet`, `rtpmunger`, `send_clock`, `utils`, `videolayerselector` | none | 0 | in progress | D-6, D-7, D-8, D-9, D-10, D-11 |
-| `rtpstats/rtpstats_sender.go:367`, `:510-549`, `:635-643`, `:839-863`; `rtpstats/rtpstats_base.go:33-34`, `:283-293`, `:450-492`; `utils/rtputil/rtpconverter.go` of `protocol` | `send_clock.rs` | `forwarder`, `packet` | none | 0 | in progress | D-7, D-8 |
+| `forwarder.go:55-58`, `:67-70`, `:800-887`, `:1838-2513` | `forwarder/translate.rs`, `source_switch.rs`, `padding.rs`, `sender_report.rs` | `buffer`, `codecmunger`, `packet`, `rtpmunger`, `send_clock`, `utils`, `videolayerselector` | `forwarder/` (`parity_packets.rs`) | 12 | parity green | D-6, D-7, D-8, D-9, D-10, D-11 |
+| `rtpstats/rtpstats_sender.go:367`, `:496-643`, `:839-863`; `rtpstats/rtpstats_base.go:33-34`, `:283-293`, `:450-492`; `utils/rtputil/rtpconverter.go` of `protocol` | `send_clock.rs` | `forwarder`, `packet` | through `forwarder/` (`parity_packets.rs`) | 0 | parity green | D-7, D-8 |
 | `pkg/utils/wraparound.go` and `helpers.go:26-44` of `mediatransportutil` | `utils/wraparound.rs`, `ntp_time.rs` | none | none | 0 | in progress | none |
 
 Cases are the lines of the `.jsonl` files in the folder, one case per line, without the header line that opens
-each file: 598 cases in 19 folders.
+each file: 610 cases in 20 folders.
 
 ## Our own code, not a port
 
