@@ -85,6 +85,15 @@ export const READ_AND_CLEAR: string[][] = [
   PRINT_TIME,
 ];
 
+/** Takes away what a failed step left, also when that is nothing, and prints what is there afterwards. */
+export const CLEAR: string[][] = [
+  ['tc', 'qdisc', 'del', 'dev', 'eth0', 'root', '||', 'true'],
+  ['tc', '-j', 'qdisc', 'show', 'dev', 'eth0'],
+];
+
+/** Whether `CLEAR` left none of our queues. The root one has a handle that the system never gives by itself. */
+export const isClear = (json: string): boolean => !(JSON.parse(json) as QueueRow[]).some(({ handle }) => handle === '1:');
+
 /** The time that `PRINT_TIME` wrote as the last line. */
 export function parseTime(out: string): number {
   const line = out.trimEnd().split('\n').at(-1) ?? '';

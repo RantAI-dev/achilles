@@ -1,7 +1,7 @@
 import type { StepMark, StepName } from '../types.ts';
 import { CHROME_IMAGE } from './browser.ts';
 import type { ContainerSpec, Docker } from './docker.ts';
-import { parseCleared, parseTime, PRINT_TIME, READ_AND_CLEAR, shapeCommands, SINGLE_SEGMENTS, type Peer } from './shape.ts';
+import { CLEAR, isClear, parseCleared, parseTime, PRINT_TIME, READ_AND_CLEAR, shapeCommands, SINGLE_SEGMENTS, type Peer } from './shape.ts';
 
 const chain = (commands: string[][]) => ['sh', '-c', commands.map((words) => words.join(' ')).join(' && ')];
 
@@ -46,27 +46,68 @@ export async function startShaper(
   const [personPeer, serverPeer] = await Promise.all([peer(person), peer(server)]);
   let busy: StepName | null = null;
   let cleanSince: number | null = null;
-  const take = (step: StepName) => {
+  /** The step whose rules may still be there, because taking them away failed too. */
+  let left: StepName | null = null;
+
+  /**
+   * The same on both sides, and the first error of the two. The other side is waited for all the same:
+   * what still runs there would take the rules of the next step away.
+   */
+  async function both<T>(work: (part: string, to: Peer) => Promise<T>): Promise<[T, T]> {
+    const sides = [work(person.part, serverPeer), work(server.part, personPeer)] as const;
+    const all = Promise.all(sides);
+    // It is thrown below. Until then nobody listens, and that would end the process.
+    all.catch(() => {});
+    await Promise.allSettled(sides);
+    return all;
+  }
+  const clear = () =>
+    both((part) => inside(part, CLEAR)).then((sides) => sides.every(isClear), () => false);
+
+  async function take(step: StepName) {
     if (busy) throw new Error(`the step ${busy} has not ended`);
     busy = step;
+    if (left === null) return;
+    if (await clear()) {
+      left = null;
+      cleanSince = Date.now();
+      return;
+    }
+    busy = null;
+    throw new Error(`the rules of the step ${left} are still on the network`);
+  }
+  /** Part of a step. When it fails the step is over, and nothing of it may stay. */
+  async function part<T>(step: StepName, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (await clear()) cleanSince = Date.now();
+      else left = step;
+      busy = null;
+      throw error;
+    }
+  }
+  const done = (step: StepName, start: number, [up, down]: readonly ReturnType<typeof parseCleared>[]): StepMark => {
+    busy = null;
+    cleanSince = Math.max(up!.at, down!.at);
+    return { step, start, end: cleanSince, shaped: { up: up!.counters, down: down!.counters } };
   };
 
   return {
     async hold(step, ms) {
-      take(step);
-      const run = async (part: string, to: Peer) => {
-        const out = await inside(part, [...shapeCommands(step, to), PRINT_TIME, ['sleep', String(ms / 1000)], ...READ_AND_CLEAR]);
-        const line = out.indexOf('\n') + 1;
-        return { start: parseTime(out.slice(0, line)), ...parseCleared(out.slice(line)) };
-      };
-      const [up, down] = await Promise.all([run(person.part, serverPeer), run(server.part, personPeer)]);
-      busy = null;
-      cleanSince = Math.max(up.at, down.at);
-      return { step, start: Math.min(up.start, down.start), end: cleanSince, shaped: { up: up.counters, down: down.counters } };
+      await take(step);
+      const sides = await part(step, () =>
+        both(async (at, to) => {
+          const out = await inside(at, [...shapeCommands(step, to), PRINT_TIME, ['sleep', String(ms / 1000)], ...READ_AND_CLEAR]);
+          const line = out.indexOf('\n') + 1;
+          return { start: parseTime(out.slice(0, line)), ...parseCleared(out.slice(line)) };
+        }),
+      );
+      return done(step, Math.min(...sides.map(({ start }) => start)), sides);
     },
 
     async begin(step) {
-      take(step);
+      await take(step);
       if (step === 'clean') {
         const start = cleanSince ?? Date.now();
         return async () => {
@@ -75,17 +116,11 @@ export async function startShaper(
           return { step, start, end: cleanSince };
         };
       }
-      const set = (part: string, to: Peer) => inside(part, [...shapeCommands(step, to), PRINT_TIME]);
+      const set = await part(step, () =>
+        both(async (at, to) => parseTime(await inside(at, [...shapeCommands(step, to), PRINT_TIME]))));
       // From the first direction that is shaped to the last one that is free again.
-      const start = Math.min(...(await Promise.all([set(person.part, serverPeer), set(server.part, personPeer)])).map(parseTime));
-      return async () => {
-        const [up, down] = (
-          await Promise.all([inside(person.part, READ_AND_CLEAR), inside(server.part, READ_AND_CLEAR)])
-        ).map(parseCleared) as [ReturnType<typeof parseCleared>, ReturnType<typeof parseCleared>];
-        busy = null;
-        cleanSince = Math.max(up.at, down.at);
-        return { step, start, end: cleanSince, shaped: { up: up.counters, down: down.counters } };
-      };
+      const start = Math.min(...set);
+      return async () => done(step, start, await part(step, () => both(async (at) => parseCleared(await inside(at, READ_AND_CLEAR)))));
     },
   };
 }
