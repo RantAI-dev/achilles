@@ -174,6 +174,11 @@ export interface DocSession {
   dismissRecovery(): void;
   /** The unsent changes as text while they are still queued, for "Copy unsaved text". */
   unsentCopy(): RecoveryCopy | null;
+  /**
+   * False while a restore runs, and while the copy on screen is old: what `recovery` will hold is not
+   * decided yet. It turns true together with a new snapshot.
+   */
+  settled(): boolean;
   /** Puts the unsent changes in the tab's store now, for a page that goes away. */
   storeUnsent(): void;
   restoreStarted(): void;

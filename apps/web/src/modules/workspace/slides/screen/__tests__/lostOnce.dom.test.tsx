@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { act, fireEvent, within } from '@testing-library/react';
 import { blocksToText } from '../../../docs/blocksToText';
 import { unsavedSlideText } from '../../model/touched';
-import { mount, room } from './support';
+import { mount, room, served } from './support';
 
 type View = Awaited<ReturnType<typeof mount>>;
 
@@ -61,6 +61,51 @@ describe('words typed and not saved', () => {
     await view.settle();
     const { phase, unsent } = view.session.getSnapshot();
     expect([phase === 'live', unsent > 0, blocksToText(view.session.unsentCopy()?.blocks ?? []), own()]).toStrictEqual([false, true, 'Not yet saved', null]);
+  });
+});
+
+// A restore from this person's own history: the screen is read only from the click, before any answer.
+describe('words typed and not saved, and a restore of my own', () => {
+  const step = async (view: View, act_: () => void, ms = 10_000) => {
+    await act(async () => {
+      act_();
+      await view.h.advance(ms);
+    });
+    await view.settle();
+  };
+  const start = async () => {
+    const view = await mount(room(), 'ada', { touched: unsavedSlideText });
+    await typeUnsaved(view, 'Not yet saved');
+    await act(async () => view.session.restoreStarted());
+    await view.settle();
+    expect(own()).toBe(null);
+    return view;
+  };
+  const restored = (view: View) => ({ kind: 'restored', generation: view.session.getSnapshot().generation! + 1 }) as const;
+  const once = (view: View) => expect([held(view), own()]).toStrictEqual(['Not yet saved', null]);
+
+  it('are offered once when the fresh document comes before the answer', async () => {
+    const view = await start();
+    const outcome = restored(view);
+    await step(view, () => view.h.room.restore(view.h.room.snapshot()));
+    await step(view, () => view.session.restoreSettled(outcome), 0);
+    once(view);
+  });
+
+  it('are offered once when the answer comes before the fresh document', async () => {
+    const view = await start();
+    await step(view, () => view.session.restoreSettled(restored(view)), 0);
+    expect(own()).toBe(null);
+    await step(view, () => view.h.room.restore(view.h.room.snapshot()));
+    once(view);
+  });
+
+  it('are not offered when the restore fails, since the document keeps them', async () => {
+    const view = await start();
+    await step(view, () => view.session.restoreSettled({ kind: 'failed' }), 0);
+    expect(own()).toBe(null);
+    await step(view, () => {});
+    expect([view.session.getSnapshot().unsent, served(view.h, (model) => JSON.stringify(model.notes('s1'))).includes('Not yet saved'), held(view), own()]).toStrictEqual([0, true, '', null]);
   });
 });
 

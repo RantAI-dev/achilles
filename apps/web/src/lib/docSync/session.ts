@@ -475,6 +475,7 @@ export function createDocSession(options: {
       const unsent = state.unsent().map((entry) => entry.bytes);
       return state.doc && unsent.length > 0 ? buildUnsentCopy(state.doc, unsent, reader.read) : null;
     },
+    settled: () => !restore.isRunning && !(state.stale && !state.stale.shown),
     restoreStarted() {
       if (destroyed) return;
       restore.start();
