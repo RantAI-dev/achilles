@@ -11,7 +11,9 @@ const ARRIVES = 'everyone sees and hears everyone, and the screen';
 const come = async ({ join, tell, room }: Stage, who: Name, places: number, into = room) => {
   const person = NUMBERS[who];
   await join(who, { room: into }, { places });
-  await Promise.all((['camera', 'microphone', ...(who === 'ana' ? ['screen_share' as const] : [])] as const).map((source) => tell(who, 'publish', { source, person })));
+  await Promise.all((['camera', 'microphone'] as const).map((source) => tell(who, 'publish', { source, person })));
+  // Nobody shares a screen in the moment of joining.
+  if (who === 'ana') await tell(who, 'publish', { source: 'screen_share', person });
 };
 
 /** Nine need a machine with little else to do. The same with fewer shows on any machine that the checks and the break work. */
