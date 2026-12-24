@@ -227,6 +227,7 @@ export function useMeetingSession(
           endedAt: null,
           endReason: null,
           updatedAt: joinedActive.updatedAt,
+          consentEnforced: joinedActive.consentEnforced,
         });
       }
       if (!isCall && joinedActive && !hasRecordingConsent(joinedActive.id)) {

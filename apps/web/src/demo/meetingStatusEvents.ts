@@ -109,6 +109,7 @@ export function publishMeetingRecordingChanged(
     endedAt: recording.endedAt,
     endReason: recording.endReason,
     updatedAt: recording.updatedAt,
+    consentEnforced: false,
   };
   for (const p of meeting.participants) {
     if (p.admissionState === 'rejected') continue;
