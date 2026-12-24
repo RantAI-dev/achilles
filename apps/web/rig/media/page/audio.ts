@@ -3,10 +3,12 @@ import { melodyStartCtx } from '../signal/anchor.ts';
 import { numberOf } from '../signal/people.ts';
 import { WINDOW_MS } from '../signal/melody.ts';
 import type { PersonNo, Source } from '../types.ts';
-import type { ClockMessage, EarMessage, VoiceOptions } from './audioThread.ts';
+import type { ClockMessage, EarMessage, TalkMessage, VoiceOptions } from './audioThread.ts';
 
 export interface Voice {
   track: MediaStreamTrack;
+  /** Off sends silence. The melody goes on underneath, so that it is in its place when it comes back. */
+  talk(on: boolean): void;
   stop(): void;
 }
 
@@ -48,7 +50,14 @@ export async function startAudio(who: string, emit: Emit) {
       const out = new MediaStreamAudioDestinationNode(context, { channelCount: 1 });
       node.connect(out);
       if (!marker) emit({ k: 'melody-start', t: now, who, source, person: number, ctx: startCtx });
-      return { track: out.stream.getAudioTracks()[0] as MediaStreamTrack, stop: () => node.disconnect() };
+      return {
+        track: out.stream.getAudioTracks()[0] as MediaStreamTrack,
+        talk(on) {
+          node.port.postMessage({ on } satisfies TalkMessage);
+          emit({ k: 'state', t: Date.now(), who, name: 'talk', detail: { on, source } });
+        },
+        stop: () => node.disconnect(),
+      };
     },
 
     ear(track: MediaStreamTrack, from: string, source: Source): Ear {

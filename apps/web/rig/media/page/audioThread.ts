@@ -50,10 +50,16 @@ class Clock extends AudioWorkletProcessor {
 /** Null plays the pulse of the marker case. */
 export type VoiceOptions = { number: number; startCtx: number } | null;
 
+export interface TalkMessage {
+  on: boolean;
+}
+
 class Voice extends AudioWorkletProcessor {
   private readonly melody: { number: number; startFrame: number } | null;
+  private on = true;
   constructor({ processorOptions }: { processorOptions: VoiceOptions }) {
     super();
+    this.port.onmessage = ({ data }: MessageEvent<TalkMessage>) => void (this.on = data.on);
     this.melody = processorOptions && {
       number: processorOptions.number,
       startFrame: Math.round(processorOptions.startCtx * sampleRate),
@@ -61,7 +67,7 @@ class Voice extends AudioWorkletProcessor {
   }
   process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
     const out = outputs[0]?.[0];
-    if (!out) return true;
+    if (!out || !this.on) return true;
     for (let i = 0; i < out.length; i++) {
       out[i] = this.melody
         ? melodySample(this.melody.number, currentFrame + i - this.melody.startFrame, sampleRate)

@@ -1,13 +1,15 @@
 import {
-  AudioPresets, Room, RoomEvent, TrackEvent, VideoPreset, type LocalTrackPublication, type RemoteParticipant, type RemoteTrackPublication,
+  AudioPresets, DisconnectReason, Room, RoomEvent, TrackEvent, VideoPreset, type LocalTrackPublication, type RemoteParticipant, type RemoteTrackPublication,
   type TrackPublishOptions,
 } from 'livekit-client';
 import type { Commands } from '../driver/protocol.ts';
 import type { Source } from '../types.ts';
 import type { Emit } from './emit.ts';
+import { lookAt } from './look.ts';
 import { reportSession } from './session.ts';
 import type { Sending } from './sending.ts';
-import { isPicture, sourceOf, trackSource } from './sources.ts';
+import { isPicture } from '../signal/people.ts';
+import { sourceOf, trackSource } from './sources.ts';
 import { mediaRows } from './stats.ts';
 import type { Watching } from './watching.ts';
 
@@ -36,10 +38,12 @@ export async function joinRoom(who: string, given: Needs<'join'>, watching: Watc
 
   for (const event of [
     RoomEvent.Connected, RoomEvent.Reconnecting, RoomEvent.SignalReconnecting, RoomEvent.Reconnected,
-    RoomEvent.Disconnected, RoomEvent.RecordingStatusChanged, RoomEvent.MediaDevicesError,
+    RoomEvent.RecordingStatusChanged, RoomEvent.MediaDevicesError,
   ] as const) {
     room.on(event, (value?: unknown) => state(event, value === undefined ? undefined : { value: String(value) }));
   }
+  room.on(RoomEvent.Disconnected, (reason) =>
+    state(RoomEvent.Disconnected, { reason: reason === undefined ? 'none given' : DisconnectReason[reason] }));
   for (const event of [RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected] as const) {
     room.on(event, (person: RemoteParticipant) => state(event, { person: person.identity, sid: person.sid }));
   }
@@ -142,6 +146,15 @@ export async function joinRoom(who: string, given: Needs<'join'>, watching: Watc
     async sendData({ text, topic, to, reliable = true }: Needs<'sendData'>) {
       const destinationIdentities = to?.length ? to : undefined;
       await room.localParticipant.publishData(new TextEncoder().encode(text), { reliable, topic, destinationIdentities });
+      return null;
+    },
+    look: () => Promise.resolve(lookAt(room)),
+    async talk({ on }: Needs<'talk'>) {
+      sending.talk(on);
+      return null;
+    },
+    async simulate({ scenario }: Needs<'simulate'>) {
+      await room.simulateScenario(scenario);
       return null;
     },
     async leave() {

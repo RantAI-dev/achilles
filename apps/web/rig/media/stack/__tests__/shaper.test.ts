@@ -13,6 +13,8 @@ function sidecars(times: Record<string, number[]>): Docker {
     exec: async (part: string, command: string[]) => {
       const line = command.at(-1)!;
       if (!line.includes('date')) return '';
+      // One command for the whole step: it prints the start, waits, and prints counters and end.
+      if (line.includes('sleep 4 ')) return `${times[part]!.shift()}\n${COUNTERS}\n${times[part]!.shift()}\n`;
       return `${line.includes('qdisc show') ? `${COUNTERS}\n` : ''}${times[part]!.shift()}\n`;
     },
   } as unknown as Docker;
@@ -35,6 +37,18 @@ describe('the times of a step', () => {
     expect(clean.end).toBeGreaterThan(clean.start);
     const again = await (await shaper.begin('clean'))();
     expect(again.start).toBe(clean.end);
+  });
+
+  test('of a given length come from one command on each side, which waits by itself', async () => {
+    const T = 1_700_000_000_000;
+    const docker = sidecars({ 'tc-ana': [T + 40, T + 4040], 'tc-server': [T + 10, T + 4010] });
+    const shaper = await startShaper(docker, ana, server);
+    const holding = shaper.hold('cut', 4000);
+    expect(await shaper.begin('clean').catch((error: Error) => error.message)).toBe('the step cut has not ended');
+    const cut = await holding;
+    expect([cut.start - T, cut.end - T]).toEqual([10, 4040]);
+    expect(cut.shaped?.down.sentPackets).toBe(1);
+    expect((await (await shaper.begin('clean'))()).start - T).toBe(4040);
   });
 
   test('are an error when the sidecar did not say them', () => {

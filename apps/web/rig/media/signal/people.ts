@@ -15,3 +15,5 @@ export function numberOf(person: PersonNo, source: Source): PersonNo {
 
 /** The person a number belongs to, whichever track it came from. */
 export const personBehind = (number: PersonNo): PersonNo => number % SCREEN_OFFSET;
+
+export const isPicture = (source: Source): boolean => source === 'camera' || source === 'screen_share';
