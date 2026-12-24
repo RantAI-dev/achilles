@@ -1,6 +1,6 @@
 //! Port of `pkg/sfu/ccutils`: helpers for congestion control.
 
-mod go_convert;
+pub(crate) mod go_convert;
 pub mod probe_regulator;
 pub mod probe_signal;
 pub mod prober;
