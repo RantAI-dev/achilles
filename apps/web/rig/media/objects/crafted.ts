@@ -64,12 +64,11 @@ export function looseLogs(): Record<'marked' | 'clean' | 'cut' | 'lossy' | 'swap
   const good = vp8(640, 360, pictures(640, 360, 6, full, () => false));
   // The mark comes in with the third picture, so only the first keyframe of this stream shows it truly.
   const late = vp8(1280, 720, pictures(1280, 720, 6, { x: 0, y: 0, width: 1280, height: 720 }, (i) => i >= 2));
-  const third = vp8(640, 360, pictures(640, 360, 6, full, (i) => i === 3));
   return {
     marked: [log(0, 1, good), log(1, 1, late.slice(0, 2), false), log(2, 1, late.slice(2), true)],
     clean: [log(0, 1, good), log(1, 2, good.slice(0, 3), false), log(2, 2, good.slice(3), false)],
     cut: [log(0, 1, [good[0]!.subarray(0, -1), ...good.slice(1)])],
     lossy: [log(0, 1, good, true, 3)],
-    swapped: [log(0, 1, third, true, -1, [0, 1, 2, 4, 3, 5])],
+    swapped: [log(0, 1, good, true, -1, [0, 1, 2, 4, 3, 5])],
   };
 }

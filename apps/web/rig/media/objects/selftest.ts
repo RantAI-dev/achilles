@@ -20,6 +20,9 @@ const marked = person('019b5000-0000-7000-8000-0000000000cc', 'PA_cita', 'Cita L
 const MARKED = '019b5000-0000-7000-8000-0000000000cc';
 const forbid = join(root, 'forbid.txt');
 writeFileSync(forbid, `${marked.name}\n${marked.id}\n${marked.conn}\n`);
+/** For a run that has to find the marks: the person who sends them may be there. */
+const nobody = join(root, 'nobody.txt');
+writeFileSync(nobody, '');
 
 interface Media {
   id: string;
@@ -98,8 +101,8 @@ const cases: Promise<void>[] = [];
 let failed = 0;
 
 /** Starts the scan as soon as a slot is free. */
-function expect(label: string, from: { objects: string } & Partial<Stored>, exit: number, verdict: string, range?: string, ...more: string[]): void {
-  const args = ['--objects', from.objects, '--forbid', forbid, '--out', join(root, 'out', label.replaceAll(' ', '-')), ...more];
+function expect(label: string, from: { objects: string; forbid?: string } & Partial<Stored>, exit: number, verdict: string, range?: string, ...more: string[]): void {
+  const args = ['--objects', from.objects, '--forbid', from.forbid ?? (range ? nobody : forbid), '--out', join(root, 'out', label.replaceAll(' ', '-')), ...more];
   if (from.keys) args.push('--keys', from.keys);
   if (from.allowed) args.push('--allowed', from.allowed);
   if (range) args.push('--expect-found', range);
@@ -139,6 +142,7 @@ try {
   const steady = await bucket('steady-logs', only({ pictures: camera(() => true), packets: opus(pulses(SECONDS, 0.5)) }));
   expect('steady mark in logs', steady, 1, 'FOUND');
   expect('steady mark in every window of the logs', steady, 0, 'FOUND', logRange);
+  expect('steady mark demanded, with a forbidden name', { ...steady, forbid }, 2, 'NOT PROVEN', logRange);
   const steadyFiles = files('steady-files', () => true, mix(choir, quiet));
   expect('smallest tile and quietest mix in finished files', steadyFiles, 0, 'FOUND', `0s..${SECONDS}s`);
 
@@ -168,7 +172,7 @@ try {
   expect('a mark on a keyframe without a row', await store('loose-marked', logs.marked), 1, 'FOUND');
   expect('a new track over two objects without a row', await store('loose-clean', logs.clean), 0, 'CLEAN');
   expect('a keyframe one byte short', await store('cut-key', logs.cut), 2, 'NOT PROVEN');
-  expect('a marked picture stored behind the next one', await store('swapped', logs.swapped), 2, 'NOT PROVEN');
+  expect('a picture stored behind the next one', await store('swapped', logs.swapped), 2, 'NOT PROVEN');
   const lossy = await store('lossy', logs.lossy);
   expect('pictures behind a loss', lossy, 2, 'NOT PROVEN');
   expect('pictures behind a loss, allowed', lossy, 0, 'CLEAN', undefined, '--allow-loss');

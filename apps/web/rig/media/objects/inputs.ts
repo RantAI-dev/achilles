@@ -39,6 +39,8 @@ export interface Options {
 export const USAGE = `bun rig/media/objects/scan.ts --objects <dir> --forbid <file> --out <dir> [--keys <file>] [--open-uploads <dir>] [--allowed <file> | --times-not-judged] [--clock-shift-ms <n>] [--allow-loss] [--expect-found <from>..<to>]
 
 Logs need the allowed times of their people, or --times-not-judged.
+With --expect-found the person with the marks may be there, so their name and ids do not belong in the list of
+forbidden strings of that run: any string that is found makes it NOT PROVEN. Only then may the list be empty.
 
 ${limits()}`;
 
@@ -103,9 +105,9 @@ export function parseArgs(args: string[]): Options {
 }
 
 /** One string per line. */
-export function parseForbid(text: string): string[] {
+export function parseForbid(text: string, mayBeEmpty = false): string[] {
   const list = text.split('\n').map((line) => line.trim()).filter(Boolean);
-  if (list.length === 0) throw new UsageError('the list of forbidden strings is empty');
+  if (list.length === 0 && !mayBeEmpty) throw new UsageError('the list of forbidden strings is empty, which only --expect-found allows');
   if (list.some((s) => s.length < 3)) throw new UsageError('a forbidden string shorter than 3 characters matches by chance');
   return list;
 }
