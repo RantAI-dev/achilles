@@ -96,16 +96,14 @@ const Item = memo(function Item({ model, slide, number, chosen, open, draggable,
         {page && <Thumbnail page={page} width={width} imageUrl={imageUrl} />}
       </span>
       {comments && (
-        // Not a stop of the Tab key: the list is one, and the panel has every thread.
-        <button
-          type="button"
-          tabIndex={-1}
+        // No control: an option may hold none, and its name already says the count.
+        <span
+          aria-hidden="true"
           data-comments=""
-          aria-label={`${commentCount(comments)} on slide ${number}`}
           className="absolute top-1 right-1 flex h-4.5 min-w-4.5 cursor-pointer items-center justify-center rounded-full bg-primary px-1 text-xs font-semibold text-primary-foreground"
         >
           {comments}
-        </button>
+        </span>
       )}
       {marks && (
         <span className="absolute right-1 bottom-1 flex gap-0.5">

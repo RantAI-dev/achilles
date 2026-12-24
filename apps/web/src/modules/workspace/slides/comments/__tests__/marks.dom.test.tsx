@@ -11,7 +11,8 @@ afterEach(() => {
 
 const names = (selector: string) => [...document.querySelectorAll(selector)].map((mark) => mark.getAttribute('aria-label'));
 const marks = () => names('[data-comment-mark]');
-const counts = () => names('[role="option"] [data-comments]');
+const inStrip = () => [...document.querySelectorAll('[role="option"]')].map((option) => option.querySelector('[data-comments]'));
+const counts = () => inStrip().flatMap((count) => (count ? [count.textContent] : []));
 const press = async (name: string) => {
   await act(async () => void fireEvent.click(screen.getByRole('button', { name })));
 };
@@ -25,7 +26,10 @@ describe('the marks of a deck', () => {
     await thread(doc, doc.ids.second, doc.ids.far, 'Over there');
     await thread(doc, 's1', 'eGone', 'No place');
     expect(marks()).toStrictEqual(['1 comment on Slide 1', '2 comments on Text box on slide 1']);
-    expect(counts()).toStrictEqual(['3 comments on slide 1', '1 comment on slide 2']);
+    expect(counts()).toStrictEqual(['3', '1']);
+    // A control inside an option is read badly, so the count is for the eye and the option's name says it.
+    expect(root()!.querySelector('[role="option"] :is(button, a[href], input, select, textarea, [tabindex])') === null).toBe(true);
+    expect(inStrip()[0]!.getAttribute('aria-hidden')).toBe('true');
     expect(root()!.querySelector('[role="option"]')!.getAttribute('aria-label')).toContain('3 comments');
     await act(async () => void fireEvent.click(cards().find((card) => card.textContent!.includes('The slide'))!.querySelector('[aria-label^="Show"]')!));
     await act(async () => void fireEvent.click(cards()[0].querySelector('button:not([aria-label])')!));
@@ -40,7 +44,7 @@ describe('the marks of a deck', () => {
     await press('1 comment on Text box on slide 1');
     expect(cards()[0].getAttribute('aria-current')).toBe('true');
     expect(root()!.querySelector('button[data-id][aria-pressed="true"]') === null).toBe(true);
-    await press('1 comment on slide 2');
+    await act(async () => void fireEvent.click(inStrip()[1]!));
     expect(cards()[1].getAttribute('aria-current')).toBe('true');
     expect(root()!.querySelector('[role="option"][aria-current="true"]')!.getAttribute('aria-label')).toContain('Slide 2');
   }, 20000);
