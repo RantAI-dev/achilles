@@ -33,6 +33,7 @@ impl Exports {
         Arc::new(OfficeImports::new(OfficeImportsParts {
             pool: pool.clone(),
             quota_guard: Arc::new(PgBlobQuotaGuard::new(QUOTA, quota_contributors())),
+            blobs: Arc::clone(&self.services.blobs),
             semaphore: Arc::clone(&self.places),
             importers: registered_importers(),
             child: Arc::new(OfficeWorker::with_program(child)),
