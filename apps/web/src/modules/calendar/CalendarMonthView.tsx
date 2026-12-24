@@ -16,6 +16,7 @@ import {
 import { EventPopoverBody } from './EventPopoverContent';
 import { CancelledEventBadge } from './CancelledEventBadge';
 import { CANCELLED_CHIP_CLASS, isCancelledEvent } from './cancelledEvent';
+import { EVENT_POPOVER_SURFACE } from './eventPopoverSurface';
 
 const WEEKDAYS_MON_FIRST = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 const WEEKDAYS_SUN_FIRST = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
@@ -223,7 +224,7 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                         >
                           <Popover.Popup
                             onClick={(e) => e.stopPropagation()}
-                            className="w-88 rounded-[14px] border border-border bg-popover text-popover-foreground shadow-lg p-4 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+                            className={EVENT_POPOVER_SURFACE}>
                             <EventPopoverBody
                               event={ev}
                               roomById={roomById}

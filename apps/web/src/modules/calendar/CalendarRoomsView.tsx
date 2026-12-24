@@ -23,6 +23,7 @@ import {
 import { useGridScroll, type FocusRequest } from './useGridScroll';
 import { useSlotKeys } from './useSlotKeys';
 import { RoomEventPopoverBody } from './EventPopoverContent';
+import { EVENT_POPOVER_SURFACE } from './eventPopoverSurface';
 
 const BOOKING_ROW_HEIGHT = 68;
 const BOOKING_ROW_GAP = 8;
@@ -497,7 +498,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                                 align="start"
                                 className="z-40"
                               >
-                                <Popover.Popup className="w-88 rounded-[14px] border border-border bg-popover text-popover-foreground shadow-lg p-4 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+                                <Popover.Popup className={EVENT_POPOVER_SURFACE}>
                                   <RoomEventPopoverBody
                                     eventId={booking.eventId}
                                     existingEvent={existingEvent}
