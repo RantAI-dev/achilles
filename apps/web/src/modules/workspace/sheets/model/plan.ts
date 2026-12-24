@@ -26,10 +26,12 @@ export type Step =
   | { kind: 'ids'; sheet: string; list: 'deletedRows' | 'deletedCols'; ids: readonly string[] }
   /** What follows goes into another transaction. */
   | { kind: 'break' }
+  /** Made outside undo right before the next transaction of writes, without one of its own (W2). */
+  | { kind: 'before'; make(): void }
   /**
    * Writes of several keys, in groups that each go into one transaction (W1, `null` clears). The
    * groups of one answer go into one transaction when an empty one takes them all. Else as many as
-   * fit are written and the step is asked again, so that the rest builds on what others wrote
+   * fit, those without writes always, are written and the step is asked again, so that the rest builds on what others wrote
    * meanwhile; no other step comes between. `now` reads an entry as it will be once what is pending
    * is written; a key written again counts once. An answer names a key once.
    */
@@ -289,7 +291,7 @@ function costOf(sheet: SheetMirror, waiting: (kind: EntryKind) => Map<string, un
 /** About how many items the steps insert and delete, to tell a large action from a small one. */
 export function sizeOf(steps: readonly Step[]): number {
   return steps.reduce((sum, step) => {
-    if (step.kind === 'break') return sum;
+    if (step.kind === 'break' || step.kind === 'before') return sum;
     if (step.kind === 'work') return sum + step.items;
     if (step.kind === 'together') return sum + step.size;
     return sum + (step.kind === 'ids' ? step.ids.length : step.writes.length);
@@ -366,6 +368,10 @@ export function* transactions(
       if (stopped) return stopped;
       continue;
     }
+    if (step.kind === 'before') {
+      pending.structure.push(step.make);
+      continue;
+    }
     // Structure goes first, so that an entry step finds the sheet it is made for.
     const early = !pending.tracked && step.kind !== 'work' ? flush() : null;
     if (early) return early;
@@ -405,8 +411,9 @@ export function* transactions(
             pending.items + sum.items + cost.items <= TRANSACTION_ITEMS &&
             pending.bytes + sum.bytes + cost.bytes <= TRANSACTION_BYTES &&
             pending.oldBytes + sum.oldBytes + cost.oldBytes <= TRANSACTION_BYTES;
-          // A group that no transaction takes within its numbers goes alone.
-          if (!within && (!alone || groups.some((one) => one.writes.length > 0))) {
+          // A group that writes nothing always fits. One that no transaction takes within its numbers
+          // goes alone.
+          if (group.writes.length > 0 && !within && (!alone || groups.some((one) => one.writes.length > 0))) {
             over = true;
             break;
           }

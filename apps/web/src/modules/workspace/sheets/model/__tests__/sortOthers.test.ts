@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import type { Area, SheetModel, StoredCell } from '../types';
+import { MAX_STYLES } from '../limits';
 import { done, open, other, seededDoc } from './helpers';
 
 const ROWS = 200;
@@ -215,4 +216,146 @@ describe('what another person does while a sort is written', () => {
     await sort();
     expect(cell(model, ROWS + 1, 1)).toBe('below');
   });
+});
+
+type Input = [row: number, col: number, value: string];
+
+/** An order of `rows` rows: in each run a row gets what the next one has, the last what the first had. */
+const shifted = (rows: number, ...runs: [first: number, last: number][]) =>
+  Array.from({ length: rows }, (_, i) => {
+    const run = runs.find(([first, last]) => i + 1 >= first && i + 1 <= last);
+    return !run ? i : i + 1 === run[1] ? run[0] - 1 : i + 1;
+  });
+
+/** A large sort of `cells`, where `atPause` sees each pause of it. */
+async function paced(cells: Input[], cols: number, order: number[], atPause: (model: SheetModel, doc: Y.Doc) => unknown) {
+  const doc = seededDoc();
+  let sorting = false;
+  let allowed = true;
+  const { model } = open({ editable: () => allowed, pause: async () => void (sorting && (await atPause(model, doc))) }, doc);
+  if (cols > COLS) await done(model.actions.insertCols('s1', COLS + 1, cols - COLS));
+  await done(model.actions.setCells('s1', cells));
+  const sort = async () => {
+    sorting = true;
+    return model.actions.sortRows('s1', { top: 1, left: 1, bottom: order.length, right: cols }, order);
+  };
+  return { model, sort, refuse: () => void (allowed = false) };
+}
+
+const filled = (from: number, to: number, cols: number, value = nameOf): Input[] =>
+  Array.from({ length: (to - from + 1) * cols }, (_, i): Input => {
+    const [row, col] = [from + Math.floor(i / cols), (i % cols) + 1];
+    return [row, col, value(row, col)];
+  });
+
+describe('an exchange too wide for one transaction', () => {
+  test('does not look again at a column it is done with, also one it had nothing to write in', async () => {
+    let seen: (StoredCell | undefined)[] = [];
+    let fired = false;
+    const cells = filled(1, 40, 120, (row, col) => (col === 1 && row <= 2 ? 'same' : nameOf(row, col)));
+    const { model, sort } = await paced(cells, 120, shifted(40, [1, 3], [4, 40]), async (now, doc) => {
+      if (fired) return;
+      fired = true;
+      seen = [cell(now, 1, 2), cell(now, 1, 119)];
+      await other(doc, (theirs) => theirs.actions.setCells('s1', [[1, 1, 'theirs']]));
+    });
+    expect(await sort()).toEqual({ done: true });
+    // The pause came between two parts of the first exchange.
+    expect(seen).toEqual(['2/2', '1/119']);
+    expect([cell(model, 1, 1), cell(model, 2, 1), cell(model, 3, 1)]).toEqual(['theirs', '3/1', 'same']);
+  }, 30_000);
+});
+
+/** Three of these letters are a long text, so that two of them are too much for one transaction. */
+const long = (name: string) => `${name}${'中'.repeat(30_000)}`;
+
+describe('after a pair that is too much for one transaction', () => {
+  /** Rows 1 to 3 change places, two long texts in the first pair; the rows below are a large sort. */
+  async function early(act: (theirs: SheetModel) => unknown) {
+    let fired = false;
+    const cells: Input[] = [[1, 1, long('A')], [2, 1, long('B')], [3, 1, 'C'], ...filled(4, 200, COLS)];
+    const run = await paced(cells, COLS, shifted(200, [1, 3], [4, 200]), async (_model, doc) => {
+      if (fired) return;
+      fired = true;
+      await other(doc, act);
+    });
+    expect(await run.sort()).toEqual({ done: true });
+    return run.model;
+  }
+  const first = (model: SheetModel, col: number) => [1, 2, 3].map((row) => cell(model, row, col)?.toString()[0]);
+
+  test('a row they delete at the pause has taken what they saw in it', async () => {
+    const model = await early((theirs) => theirs.actions.deleteRows('s1', 2, 2));
+    expect(first(model, 1).slice(0, 2)).toEqual(['B', 'C']);
+  }, 30_000);
+
+  test('an edit at the pause of a place that is done stays there', async () => {
+    const model = await early((theirs) => theirs.actions.setCells('s1', [[1, 2, 'theirs']]));
+    expect([cell(model, 1, 2), cell(model, 2, 2), cell(model, 3, 2)]).toEqual(['theirs', undefined, undefined]);
+    expect(first(model, 1)).toEqual(['B', 'C', 'A']);
+  }, 30_000);
+
+  test('a sort that has written its last pair is done, whatever happens to the right then', async () => {
+    const cells: Input[] = [...filled(1, 197, COLS), [198, 1, long('A')], [199, 1, 'B'], [200, 1, long('C')]];
+    const run = await paced(cells, COLS, shifted(200, [1, 197], [198, 200]), (model) => {
+      if (String(cell(model, 200, 1)).startsWith('A')) run.refuse();
+    });
+    expect(await run.sort()).toEqual({ done: true });
+    expect([198, 199, 200].map((row) => String(cell(run.model, row, 1))[0])).toEqual(['B', 'C', 'A']);
+  }, 30_000);
+});
+
+describe('the plain style', () => {
+  test('keeps a row format given during the sort off the rows that follow into that place', async () => {
+    const { model, sort } = await interrupted((theirs) => theirs.actions.setStyle('s1', { top: 150, left: 1, bottom: 150, right: COLS }, { bold: true }));
+    await sort();
+    const bold = Array.from({ length: ROWS }, (_, i) => i + 1).filter((row) => (model.view('s1').styleAt(row, 1) as { bold?: boolean } | undefined)?.bold);
+    expect(bold).toEqual([149]);
+  });
+
+  /** A workbook that takes no other style. */
+  const full = (doc: Y.Doc) => {
+    const table = doc.getMap('styles');
+    doc.transact(() => {
+      for (let i = table.size; i < MAX_STYLES; i += 1) table.set(`x${i}`, { italic: true });
+    });
+  };
+
+  test('is done without where the table is full and no line has a style', async () => {
+    const doc = seededDoc();
+    const { model } = open({}, doc);
+    await done(model.actions.setCells('s1', [[1, 1, 'a'], [2, 1, 'b']]));
+    full(doc);
+    expect(await model.actions.sortRows('s1', { top: 1, left: 1, bottom: 2, right: 1 }, [1, 0])).toEqual({ done: true });
+    expect(doc.getMap('styles').size).toBe(MAX_STYLES);
+  });
+});
+
+describe('a formula whose home row another deletes on its way', () => {
+  test('is there once, as it was written', async () => {
+    const formula = '=`r999,c1`+1';
+    let fired = false;
+    // Rows 996 to 1000 are a cycle of their own; row 996 is the first, so its formula travels.
+    const cells: Input[] = [
+      ...filled(1, 995, 5),
+      ...[996, 997, 998, 999, 1000].flatMap((row): Input[] => [
+        [row, 1, `${row}/${'é'.repeat(30_000)}`],
+        [row, 2, row === 996 ? formula : `=\`r${row},c1\``],
+      ]),
+    ];
+    const order = shifted(1000, [1, 995]);
+    [3, 0, 4, 2, 1].forEach((from, to) => (order[995 + to] = 995 + from));
+    const { model, sort } = await paced(cells, 5, order, async (now, doc) => {
+      if (fired || cell(now, 999, 2) !== formula) return;
+      fired = true;
+      await other(doc, (theirs) => theirs.actions.deleteRows('s1', 996, 996));
+    });
+    expect(await sort()).toEqual({ done: true });
+    expect(fired).toBe(true);
+    const column = (col: number) => Array.from({ length: 999 }, (_, i) => String(cell(model, i + 1, col) ?? ''));
+    expect(column(2).filter((value) => value.includes('+1'))).toEqual([formula]);
+    // What the deleted row showed then is gone; every other row is there once.
+    const rows = column(1).map((value) => Number(value.split('/')[0])).filter((row) => row > 995);
+    expect(rows.sort((a, b) => a - b)).toEqual([996, 997, 998, 1000]);
+  }, 30_000);
 });
