@@ -1,6 +1,8 @@
 //! The calls of a compose worker: it claims the compose job of a recording whose capture
 //! ended, renews its lease while it puts the file together, and reports the file or the failure.
 
+use std::time::Duration;
+
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -12,7 +14,8 @@ use super::{
 };
 use crate::recordings::store::RecordingStoreError;
 use crate::recordings::transitions::{
-    composing_to_failed, composing_to_processing, lock_recording,
+    close_overdue_compose, compose_again_delay, composing_to_failed, composing_to_processing,
+    lock_recording, requeue_compose,
 };
 use crate::recordings::types::recording_output_key;
 
@@ -62,18 +65,17 @@ const ONE_RUNNING_COMPOSE: &str = "uq_meeting_recording_jobs_running_compose";
 enum AfterFailure {
     /// No later run can do better: the recording fails at once.
     GiveUp,
-    /// The same input gives the same file, so there are three more runs, after 1, 5 and 15
-    /// minutes, and then one every 12 hours.
+    /// The same input gives the same file: the job waits as it does after a file that was
+    /// rejected, see `compose_again_delay`.
     Braked,
-    /// Something the run needs was not there. It is asked for after 1, 5, 15 and 60 minutes and
-    /// then every hour. `is_delay`: whether the failure says that this file is late.
+    /// Something the run needs was not there. The job waits the same way, but never longer than
+    /// an hour. `is_delay`: whether the failure says that this file is late.
     Hourly { is_delay: bool },
     /// This process can not do the run, another one may: an hour's wait from the first time on.
     StandBack,
 }
 
-const MINUTE: i64 = 60;
-const HOUR: i64 = 60 * MINUTE;
+const HOUR: Duration = Duration::from_secs(60 * 60);
 
 const fn after_failure(code: ComposeFailure) -> AfterFailure {
     match code {
@@ -90,19 +92,15 @@ const fn after_failure(code: ComposeFailure) -> AfterFailure {
 }
 
 /// How long the job waits after its `runs`th run failed. `None`: it does not run again.
-const fn wait_seconds(after: AfterFailure, runs: i32) -> Option<i64> {
-    let late = match after {
-        AfterFailure::GiveUp => return None,
-        AfterFailure::StandBack => return Some(HOUR),
-        AfterFailure::Braked => 12 * HOUR,
-        AfterFailure::Hourly { .. } => HOUR,
-    };
-    Some(match runs {
-        ..=1 => MINUTE,
-        2 => 5 * MINUTE,
-        3 => 15 * MINUTE,
-        _ => late,
-    })
+const fn wait_after(after: AfterFailure, runs: i32) -> Option<Duration> {
+    let braked = compose_again_delay(runs);
+    match after {
+        AfterFailure::GiveUp => None,
+        AfterFailure::StandBack => Some(HOUR),
+        AfterFailure::Braked => Some(braked),
+        AfterFailure::Hourly { .. } if braked.as_secs() > HOUR.as_secs() => Some(HOUR),
+        AfterFailure::Hourly { .. } => Some(braked),
+    }
 }
 
 impl RecorderControl {
@@ -399,14 +397,17 @@ async fn end_run_in(
         .running()?;
 
     // After the deadline nothing runs again, whatever the code says.
-    let wait = wait_seconds(after, job.attempts).filter(|_| !job.is_past_deadline);
+    let wait = wait_after(after, job.attempts).filter(|_| !job.is_past_deadline);
     let Some(wait) = wait else {
-        let code = if after == AfterFailure::GiveUp {
-            code
+        let is_own_code =
+            after == AfterFailure::GiveUp && code != ComposeFailure::DeadlinePassed.as_str();
+        let is_ended = if is_own_code {
+            composing_to_failed(conn, recording_id, code).await?
         } else {
-            ComposeFailure::DeadlinePassed.as_str()
+            // The deadline ends the recording here as it does when no worker reports it.
+            close_overdue_compose(conn, recording_id).await?
         };
-        return if composing_to_failed(conn, recording_id, code).await? {
+        return if is_ended {
             Ok(())
         } else {
             Err(unavailable(
@@ -415,24 +416,7 @@ async fn end_run_in(
         };
     };
     let is_delay = !matches!(after, AfterFailure::Hourly { is_delay: false });
-    sqlx::query(
-        "UPDATE meeting_recording_jobs \
-         SET status = 'queued', \
-             owner = NULL, \
-             lease_until = NULL, \
-             next_at = now() + ($2 * interval '1 second'), \
-             last_error = $3, \
-             first_failed_at = CASE WHEN $4 THEN COALESCE(first_failed_at, now()) \
-                                    ELSE first_failed_at END, \
-             updated_at = now() \
-         WHERE recording_id = $1 AND kind = 'compose'",
-    )
-    .bind(recording_id)
-    .bind(wait)
-    .bind(code)
-    .bind(is_delay)
-    .execute(&mut *conn)
-    .await?;
+    requeue_compose(conn, recording_id, wait, code, is_delay).await?;
     Ok(())
 }
 
@@ -443,22 +427,19 @@ mod tests {
     #[test]
     fn a_failed_run_waits_by_its_code_and_by_how_often_the_job_ran() {
         let braked = after_failure(ComposeFailure::Internal);
-        let waits: Vec<_> = (1..=5).map(|runs| wait_seconds(braked, runs)).collect();
-        let expected = [60, 300, 900, 43_200, 43_200].map(Some);
-        assert_eq!(waits, expected);
+        for runs in 1..=5 {
+            assert_eq!(wait_after(braked, runs), Some(compose_again_delay(runs)));
+        }
 
         let hourly = after_failure(ComposeFailure::StoreUnavailable);
-        let waits: Vec<_> = (1..=5).map(|runs| wait_seconds(hourly, runs)).collect();
-        assert_eq!(waits, [60, 300, 900, 3600, 3600].map(Some));
+        let waits: Vec<_> = (1..=5).map(|runs| wait_after(hourly, runs)).collect();
+        let expected = [60, 300, 900, 3600, 3600].map(|secs| Some(Duration::from_secs(secs)));
+        assert_eq!(waits, expected);
 
-        assert_eq!(wait_seconds(AfterFailure::StandBack, 1), Some(3600));
-        assert_eq!(
-            wait_seconds(after_failure(ComposeFailure::LogKeyMissing), 1),
-            None
-        );
-        assert_eq!(
-            wait_seconds(after_failure(ComposeFailure::DeadlinePassed), 7),
-            None
-        );
+        assert_eq!(wait_after(AfterFailure::StandBack, 1), Some(HOUR));
+        let key_missing = after_failure(ComposeFailure::LogKeyMissing);
+        assert_eq!(wait_after(key_missing, 1), None);
+        let deadline_passed = after_failure(ComposeFailure::DeadlinePassed);
+        assert_eq!(wait_after(deadline_passed, 7), None);
     }
 }

@@ -369,7 +369,35 @@ pub(crate) async fn processing_to_composing(
         return Ok(false);
     }
 
-    let delay_ms = i64::try_from(retry_delay.as_millis()).unwrap_or(i64::MAX);
+    requeue_compose(conn, recording_id, retry_delay, OUTPUT_REJECTED, true).await?;
+
+    emit_recording_changed(conn, recording_id).await?;
+    Ok(true)
+}
+
+/// How long the next compose run waits after `runs` runs. The same log mostly gives the same file,
+/// and one compose runs at a time, so after three tries the wait is long.
+pub(crate) const fn compose_again_delay(runs: i32) -> Duration {
+    const MINUTE: u64 = 60;
+    Duration::from_secs(match runs {
+        ..=1 => MINUTE,
+        2 => 5 * MINUTE,
+        3 => 15 * MINUTE,
+        _ => 12 * 60 * MINUTE,
+    })
+}
+
+/// Puts the compose job back in the queue after a run that gave no usable file: nobody owns it,
+/// it is due after `delay`, and `last_error` says why. `is_delay` is for a failure that makes the
+/// file late: the job remembers the first one. The caller holds the recording.
+pub(crate) async fn requeue_compose(
+    conn: &mut PgConnection,
+    recording_id: Uuid,
+    delay: Duration,
+    last_error: &str,
+    is_delay: bool,
+) -> Result<(), MeetingError> {
+    let delay_ms = i64::try_from(delay.as_millis()).unwrap_or(i64::MAX);
     sqlx::query(
         "UPDATE meeting_recording_jobs \
          SET status = 'queued', \
@@ -377,18 +405,18 @@ pub(crate) async fn processing_to_composing(
              lease_until = NULL, \
              next_at = now() + ($2 * interval '1 millisecond'), \
              last_error = $3, \
-             first_failed_at = COALESCE(first_failed_at, now()), \
+             first_failed_at = CASE WHEN $4 THEN COALESCE(first_failed_at, now()) \
+                                    ELSE first_failed_at END, \
              updated_at = now() \
          WHERE recording_id = $1 AND kind = 'compose'",
     )
     .bind(recording_id)
     .bind(delay_ms)
-    .bind(OUTPUT_REJECTED)
+    .bind(last_error)
+    .bind(is_delay)
     .execute(&mut *conn)
     .await?;
-
-    emit_recording_changed(conn, recording_id).await?;
-    Ok(true)
+    Ok(())
 }
 
 /// Gives up on a `composing` recording: `failed` with reason `processing_failed`, the compose job
@@ -484,4 +512,20 @@ pub(crate) async fn write_purge_row(
     .execute(&mut *conn)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn three_compose_tries_come_soon_and_the_later_ones_twice_a_day() {
+        for (runs, minutes) in [(0, 1), (1, 1), (2, 5), (3, 15), (4, 720), (90, 720)] {
+            assert_eq!(
+                compose_again_delay(runs),
+                Duration::from_secs(minutes * 60),
+                "{runs}"
+            );
+        }
+    }
 }

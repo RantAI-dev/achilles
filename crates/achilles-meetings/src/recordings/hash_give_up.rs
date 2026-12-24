@@ -1,13 +1,12 @@
 //! What the hash worker does with a recording whose file it gives up on.
 
-use std::time::Duration;
-
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::hash_worker::HashOutcome;
 use super::transitions::{
-    ReasonRule, RecordingRow, fail_claimed_processing, processing_to_composing, to_failed,
+    ReasonRule, RecordingRow, compose_again_delay, fail_claimed_processing,
+    processing_to_composing, to_failed,
 };
 use super::types::{RecorderBackend, RecordingEndReason};
 use crate::error::MeetingError;
@@ -57,32 +56,4 @@ async fn compose_again(
     .await?;
     let delay = compose_again_delay(runs.unwrap_or(0));
     processing_to_composing(conn, recording_id, claim, delay).await
-}
-
-/// How long the next compose run waits after `runs` runs. The same log mostly gives the same file,
-/// and one compose runs at a time, so after three tries the wait is long.
-const fn compose_again_delay(runs: i32) -> Duration {
-    const MINUTE: u64 = 60;
-    Duration::from_secs(match runs {
-        ..=1 => MINUTE,
-        2 => 5 * MINUTE,
-        3 => 15 * MINUTE,
-        _ => 12 * 60 * MINUTE,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn three_compose_tries_come_soon_and_the_later_ones_twice_a_day() {
-        for (runs, minutes) in [(0, 1), (1, 1), (2, 5), (3, 15), (4, 720), (90, 720)] {
-            assert_eq!(
-                compose_again_delay(runs),
-                Duration::from_secs(minutes * 60),
-                "{runs}"
-            );
-        }
-    }
 }
