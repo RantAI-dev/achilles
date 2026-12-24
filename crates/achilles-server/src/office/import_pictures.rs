@@ -5,10 +5,12 @@
 //! reservation until the first snapshot pins it. Giving one back ends the reservation and
 //! schedules `blob.reclaim`, which keeps any blob that something uses. A server that dies gives
 //! nothing back: the reservation ends within the hour and the storage reconciliation takes it.
+//!
+//! Many pictures can take longer than one lease, so each of them first extends the job's claim.
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use achilles_auth::OrgRole;
 use achilles_blobs::{
@@ -130,9 +132,17 @@ impl OfficeImports {
         if ids.len() != named.len() {
             return Err(internal("an importer named one picture id twice"));
         }
+        let started = Instant::now();
         let person = self.uploader(job).await?;
         let mut total = 0;
         for picture in named {
+            if started.elapsed() >= self.picture_phase {
+                tracing::warn!(job_id = %job.id, "storing the pictures of an import took too long");
+                return Err(OfficeError::Overloaded {
+                    retry_after_secs: STORAGE_RETRY_SECS,
+                });
+            }
+            self.keep_claim(job).await?;
             let bytes = {
                 let importer = Arc::clone(importer);
                 let source = Arc::clone(source);
@@ -192,6 +202,22 @@ impl OfficeImports {
             pictures.stored.push((blob_id, size));
         }
         Ok(pictures)
+    }
+
+    /// An error once the job is no longer this run's: nothing more is stored for it, and the
+    /// settlement answers the job as it is then.
+    async fn keep_claim(&self, job: &OfficeImportJob) -> Result<(), OfficeError> {
+        let claim_id = job
+            .claim_id
+            .ok_or_else(|| internal("claimed job has no claim id"))?;
+        if !self
+            .service
+            .extend_claim(job.org_id, job.id, claim_id)
+            .await?
+        {
+            return Err(internal("the claim on the import ended"));
+        }
+        Ok(())
     }
 
     /// The person who started the import, as the blob store records who uploaded.

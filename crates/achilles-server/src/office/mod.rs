@@ -39,8 +39,8 @@ pub use worker::run_import_loop;
 /// The capability announced when at least one format can be imported.
 pub(crate) const CAPABILITY: &str = "office.import";
 
-/// A claim lasts longer than the child's wall time and the reading of the source together, so a
-/// live job needs no heartbeat and only a lost one expires.
+/// A claim lasts longer than the reading of the source, the child and the packing of the document
+/// together. The phase that stores pictures extends it, so only a lost job expires.
 const LEASE: Duration = Duration::from_secs(180);
 
 /// What the import routes and the worker loop share.
