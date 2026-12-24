@@ -3,6 +3,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 
+mod api;
+mod api_limits;
 mod closing;
 mod joining;
 mod limits;
@@ -20,6 +22,7 @@ use crabkit_proto as pb;
 use crabkit_proto::Message as _;
 use pb::signal_request::Message as Req;
 use pb::signal_response::Message as Resp;
+use serde_json::Value;
 use tokio::net::TcpListener;
 
 use self::socket::{Answer, Client, Opened};
@@ -98,6 +101,40 @@ impl Server {
         socket::get(self.address, path, &[]).await
     }
 
+    /// Calls the server API as our API server does, with a token that has `grant`.
+    pub(super) async fn call(&self, method: &str, grant: VideoGrant, body: &Value) -> Answer {
+        let bearer = format!("Bearer {}", self.api_token(grant));
+        self.post(method, Some(&bearer), "application/json", body.to_string())
+            .await
+    }
+
+    /// A call of the server API with every part of it as given.
+    pub(super) async fn post(
+        &self,
+        method: &str,
+        authorization: Option<&str>,
+        form: &str,
+        body: impl AsRef<[u8]>,
+    ) -> Answer {
+        let path = format!("/twirp/livekit.RoomService/{method}");
+        let mut headers = vec![("Content-Type", form)];
+        headers.extend(authorization.map(|value| ("Authorization", value)));
+        socket::post(self.address, &path, &headers, body.as_ref()).await
+    }
+
+    /// A token for the server API as our API server makes it: without a name, for a minute.
+    pub(super) fn api_token(&self, grant: VideoGrant) -> String {
+        let validity = Validity {
+            not_before: self.now(),
+            expires_at: self.now() + 60,
+        };
+        let grants = Grants {
+            video: Some(grant),
+            ..Default::default()
+        };
+        key().sign(grants, validity).unwrap()
+    }
+
     /// Joins, and returns the client with the answer to the join.
     pub(super) async fn join(&self, identity: &str) -> (Client, pb::JoinResponse) {
         let path = v0(&self.token(identity));
@@ -122,6 +159,23 @@ impl Server {
         self.serving.stop().await;
         self.engine.shutdown().await;
         ended(self.thread);
+    }
+}
+
+/// The right to open and close rooms.
+pub(super) fn creates() -> VideoGrant {
+    VideoGrant {
+        room_create: true,
+        ..Default::default()
+    }
+}
+
+/// The right to do everything with the people in `room`.
+pub(super) fn admin(room: &str) -> VideoGrant {
+    VideoGrant {
+        room_admin: true,
+        room: room.into(),
+        ..Default::default()
     }
 }
 

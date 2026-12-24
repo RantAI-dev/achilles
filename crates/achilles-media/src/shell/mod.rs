@@ -5,16 +5,20 @@
 //!   WebSocket. So a client that cannot join reads an HTTP status, and nothing has to be undone.
 //! - `GET /rtc/validate` and `/rtc/v1/validate` run the same checks without joining. A browser
 //!   cannot see the status of a refused WebSocket, so the client asks here for the reason.
+//! - `POST /twirp/livekit.RoomService/<method>` is LiveKit's server API, for the product and not for
+//!   clients (module `api`).
 //! - `GET /healthz` and `/readyz`, also as `/health` and `/ready`.
 //!
-//! These routes speak LiveKit's protocol, so their errors are plain text, as LiveKit's are.
+//! The routes for clients speak LiveKit's protocol, so their errors are plain text, as LiveKit's are.
 //!
 //! No log line has a name, a token, a session description, a candidate or an address.
 
+mod api;
 mod connection;
 mod doors;
 mod fresh;
 mod health;
+mod json;
 pub mod limits;
 mod message;
 mod pace;
@@ -37,7 +41,7 @@ use axum::extract::ws::{Message, WebSocketUpgrade, close_code};
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -190,6 +194,7 @@ fn router(shell: Arc<Shell>) -> Router {
         .route("/rtc/v1", get(open))
         .route("/rtc/validate", get(validate))
         .route("/rtc/v1/validate", get(validate))
+        .route("/twirp/{*method}", post(api::call))
         .route("/healthz", get(health::health))
         .route("/health", get(health::health))
         .route("/readyz", get(health::ready))

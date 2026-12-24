@@ -25,6 +25,13 @@ pub(crate) struct Answer {
     pub(super) status: u16,
     pub(super) head: String,
     pub(super) body: String,
+    pub(super) bytes: Vec<u8>,
+}
+
+impl Answer {
+    pub(super) fn json(&self) -> serde_json::Value {
+        serde_json::from_slice(&self.bytes).unwrap()
+    }
 }
 
 pub(crate) enum Opened {
@@ -91,12 +98,13 @@ async fn refused(head: String, status: u16, mut stream: TcpStream, mut body: Vec
     Answer {
         status,
         head,
-        body: String::from_utf8(body).unwrap(),
+        body: String::from_utf8_lossy(&body).into_owned(),
+        bytes: body,
     }
 }
 
-fn request(path: &str, headers: &[(&str, &str)]) -> String {
-    let mut request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n");
+fn request(method: &str, path: &str, headers: &[(&str, &str)]) -> String {
+    let mut request = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\n");
     for (name, value) in headers {
         request.push_str(&format!("{name}: {value}\r\n"));
     }
@@ -106,8 +114,47 @@ fn request(path: &str, headers: &[(&str, &str)]) -> String {
 /// A plain request.
 pub(super) async fn get(address: SocketAddr, path: &str, headers: &[(&str, &str)]) -> Answer {
     let mut stream = TcpStream::connect(address).await.unwrap();
-    let request = request(path, headers) + "\r\n";
+    let request = request("GET", path, headers) + "\r\n";
     stream.write_all(request.as_bytes()).await.unwrap();
+    let (head, status, stream, buffer) = answer(stream).await;
+    refused(head, status, stream, buffer).await
+}
+
+/// A request with a body.
+pub(super) async fn post(
+    address: SocketAddr,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Answer {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    let length = body.len();
+    let head = request("POST", path, headers) + &format!("Content-Length: {length}\r\n\r\n");
+    stream.write_all(head.as_bytes()).await.unwrap();
+    // The server may answer before it has read everything.
+    let _ = stream.write_all(body).await;
+    let (head, status, stream, buffer) = answer(stream).await;
+    refused(head, status, stream, buffer).await
+}
+
+/// The head of a request that promises a body of `length` bytes, and the first of them. Whoever
+/// calls it has the answer when the server does not wait for the rest.
+pub(super) async fn post_a_part(
+    address: SocketAddr,
+    path: &str,
+    headers: &[(&str, &str)],
+    length: usize,
+    part: &[u8],
+) -> TcpStream {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    let head = request("POST", path, headers) + &format!("Content-Length: {length}\r\n\r\n");
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(part).await.unwrap();
+    stream
+}
+
+/// Reads the answer on a connection that has sent its request.
+pub(super) async fn answered(stream: TcpStream) -> Answer {
     let (head, status, stream, buffer) = answer(stream).await;
     refused(head, status, stream, buffer).await
 }
@@ -130,7 +177,7 @@ impl Client {
     async fn open_on(mut stream: TcpStream, path: &str, headers: &[(&str, &str)]) -> Opened {
         let upgrade = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
                        Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
-        let request = request(path, headers) + upgrade;
+        let request = request("GET", path, headers) + upgrade;
         stream.write_all(request.as_bytes()).await.unwrap();
         let (head, status, stream, buffer) = answer(stream).await;
         if status == 101 {
