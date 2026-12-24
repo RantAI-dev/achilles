@@ -151,6 +151,8 @@ describe('texts that end in a number', () => {
     ['leading zeros stay', ['Item 09'], ['Item 10', 'Item 11'], ['Item 08', 'Item 07']],
     ['also beside one without', ['Item 09', 'Item 10'], ['Item 11'], ['Item 08']],
     ['digits alone', ['007'], ['008', '009'], ['006']],
+    ['64 digits', [`A${'1'.repeat(64)}`], [`A${'1'.repeat(63)}2`], [`A${'1'.repeat(63)}0`]],
+    ['more than 64 digits', [`A${'1'.repeat(65)}`], [`A${'1'.repeat(65)}`], [`A${'1'.repeat(65)}`]],
     ['two give the step', ['Week 1', 'Week 3'], ['Week 5', 'Week 7'], ['Week -1']],
     ['an uneven three repeat', ['n1', 'n2', 'n4'], ['n1', 'n2'], ['n4', 'n2']],
     ['longer than a double holds', ['ID 9007199254740993'], ['ID 9007199254740994'], ['ID 9007199254740992']],

@@ -40,6 +40,15 @@ interface Run {
   lists: WordList[];
 }
 
+/** A longer number at the end of a text is no counter, and the text is repeated. */
+const MAX_DIGITS = 64;
+
+function lastDigits(text: string): string {
+  let from = text.length;
+  while (from > 0 && text[from - 1] >= '0' && text[from - 1] <= '9') from -= 1;
+  return text.slice(from);
+}
+
 function itemOf({ stored, numFmt }: SourceCell, lists: readonly WordList[]): Item {
   if (typeof stored === 'number') {
     const format = kindOf(numFmt);
@@ -47,8 +56,9 @@ function itemOf({ stored, numFmt }: SourceCell, lists: readonly WordList[]): Ite
   }
   if (typeof stored !== 'string' || stored.startsWith('=')) return { kind: 'other' };
   const text = stored.startsWith("'") ? stored.slice(1) : stored;
-  const numbered = /^([\s\S]*?)(\d+)$/.exec(text);
-  if (numbered) return { kind: 'text', prefix: numbered[1], digits: numbered[2] };
+  const digits = lastDigits(text);
+  if (digits.length > MAX_DIGITS) return { kind: 'other' };
+  if (digits) return { kind: 'text', prefix: text.slice(0, -digits.length), digits };
   const found = lists.filter((list) => isWord(list, text));
   return found.length ? { kind: 'word', text, lists: found } : { kind: 'other' };
 }
