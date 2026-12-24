@@ -64,7 +64,7 @@ fn two_tabs_that_name_one_relationship_are_refused() {
 
 #[test]
 fn a_row_without_a_number_takes_that_of_its_own_cell() {
-    let rows = r#"<row><x><c/></x><c r="A5"><v>1</v></c></row>"#;
+    let rows = r#"<row><x><c/></x><c r="B5"><v>1</v></c></row>"#;
     let out = Package::rows(rows).import().unwrap();
-    assert_eq!(cell(out.first(), "A5"), Some(&number(1.0)));
+    assert_eq!(cell(out.first(), "B5"), Some(&number(1.0)));
 }
