@@ -24,6 +24,10 @@ export interface SheetEditorProps {
 export interface SheetLeave {
   /** False when the open edit cannot be written: it stays with its reason, and so should the editor. */
   write(): boolean;
+  /** The id of the sheet whose tab is open; empty before the workbook has loaded. */
+  sheetId(): string;
+  /** True while a large change is still going into the document. */
+  writing(): boolean;
 }
 
 export interface LostText {
