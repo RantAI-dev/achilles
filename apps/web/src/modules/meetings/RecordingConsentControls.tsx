@@ -44,8 +44,8 @@ export const RecordingConsentControls: React.FC<{ controls?: RecordingConsentCon
       {canWithdraw && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-muted-foreground">
-            What was recorded before you withdraw stays in the recording. Withdrawing turns off your microphone,
-            camera and screen share.
+            What was recorded before you withdraw stays in the recording. The others in the meeting can still hear
+            and see you.
           </p>
           <Button type="button" variant="outline" size="sm" disabled={isWithdrawing} onClick={withdraw}>
             Withdraw consent
