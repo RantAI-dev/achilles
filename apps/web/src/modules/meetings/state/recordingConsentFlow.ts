@@ -89,6 +89,8 @@ export interface SessionConsentState {
   turningOff: Promise<void> | null;
   /** The recording whose withdrawal could not be sent, for which the page turned the devices off; its answer or Stay ends that. */
   offSinceWithdrawal: string | null;
+  /** `lastReconnectEpoch` when that withdrawal turned the devices off, to tell whether the connection was cut since. */
+  withdrawnAtReconnect: number;
 }
 
 export function createSessionConsentState(): SessionConsentState {
@@ -104,6 +106,7 @@ export function createSessionConsentState(): SessionConsentState {
     roomCheck: createRoomCheck(),
     turningOff: null,
     offSinceWithdrawal: null,
+    withdrawnAtReconnect: 0,
   };
 }
 

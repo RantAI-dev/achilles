@@ -14,6 +14,8 @@ export interface RoomAnswers {
   mayPublish: (roomIsRecording?: boolean, afterReconnect?: boolean) => boolean;
   /** The devices are off for a withdrawal that has no answer, and that recording still runs. */
   isWithdrawalOpen: () => boolean;
+  /** This recording runs no more, as far as the page knows. */
+  isOver: (recordingId: string) => boolean;
   /** The server's last word that nothing is being recorded is too old to publish on. */
   isTooOld: () => boolean;
   /** Asks the server once and answers whether a device may be published. */
