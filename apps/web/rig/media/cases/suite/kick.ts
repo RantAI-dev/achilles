@@ -3,7 +3,7 @@ import { arrives, leaks, notTold, report } from '../checks.ts';
 import type { Case } from '../types.ts';
 
 const KICK = 'the host removes ana';
-const GONE = 'nothing of ana comes after it, and she does not come back';
+const GONE = 'nothing comes from ana or to her after it, and she does not come back';
 const PEOPLE = ['ana', 'ben', 'cleo'] as const;
 const VIEWERS = ['ben', 'cleo'] as const;
 
@@ -30,9 +30,10 @@ export const kick: Case = {
       ...VIEWERS.flatMap((who) => (report(seen, who, 'participantDisconnected', { person: 'ana' }) ? [] : [`${who} was not told`])),
     ]);
     await stays(GONE, 'ben', 6000, (seen) => [
-      ...leaks(VIEWERS.flatMap((viewer) => expected(viewer, 'ana')))(seen),
+      ...leaks(VIEWERS.flatMap((other) => [...expected(other, 'ana'), ...expected('ana', other)]))(seen),
       ...VIEWERS.flatMap((who) => notTold(who, ['participantConnected'], { person: 'ana' })(seen)),
     ]);
-    await until('the others still see and hear each other', 'ben', 6000, arrives(eachOther(VIEWERS)));
+    await step('the call goes on', () => Promise.resolve());
+    await until('the others still see and hear each other', 'ben', 5000, arrives(eachOther(VIEWERS)));
   },
 };

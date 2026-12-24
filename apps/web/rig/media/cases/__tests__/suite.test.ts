@@ -1,5 +1,6 @@
 /** Whole cases against a made-up server: a good one passes, and one with a fault fails in the check that is meant for it. */
 import { describe, expect, test } from 'bun:test';
+import type { RigEvent, StateEvent } from '../../types.ts';
 import { data } from '../suite/data.ts';
 import { fullReconnect } from '../suite/fullReconnect.ts';
 import { h264 } from '../suite/h264.ts';
@@ -22,6 +23,17 @@ for (const which of PLAYED) {
     expect(await play(which, {}, true)).toMatchObject({ result: 'pass', check: which.broken.fails });
   });
 }
+
+/** Changes what comes from `ms` after an event on. */
+const from = (which: (e: StateEvent) => boolean, ms: number, change: (e: RigEvent) => RigEvent | null, forMs = Infinity): Wrong => {
+  let since = Infinity;
+  return {
+    event(e) {
+      if (e.k === 'state' && which(e)) since = Math.min(since, e.t + ms);
+      return e.t >= since && e.t < since + forMs ? change(e) : e;
+    },
+  };
+};
 
 describe('a server that never does what the case is about', () => {
   test('leaves an offer without an answer', async () => {
@@ -68,4 +80,17 @@ describe('what goes wrong after a check has held once', () => {
     const wrong: Wrong = { adds: { after: (e) => e.name === 'activeSpeakers' && e.who === 'cleo', ms: 1500, what: { detail: { people: ['ana'] } } } };
     expect(await play(speakers, wrong)).toMatchObject({ result: 'fail', check: 'nobody is a speaker' });
   });
+
+  const removed = (e: StateEvent) => e.name === 'disconnected' && e.who === 'ana';
+  const media = (e: RigEvent) => (e.k === 'picture' || e.k === 'tone' ? null : e);
+
+  test('the call of the others, some seconds after somebody was removed from it', async () => {
+    expect(await play(kick, from(removed, 3000, media))).toMatchObject({ result: 'fail', check: 'the others still see and hear each other' });
+  });
+});
+
+test('who was removed and still gets pictures and sound is found', async () => {
+  const { result, check, came } = await play(kick, { removedStillGets: true });
+  expect([result, check]).toEqual(['fail', kick.broken.fails]);
+  expect(came!).toContain("ben's camera at ana");
 });
