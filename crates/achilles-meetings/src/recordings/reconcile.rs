@@ -24,8 +24,8 @@ use super::types::{RecordingEndReason, RecordingStatus};
 use crate::egress::EgressPlane;
 use crate::error::MeetingError;
 
-const RECONCILE_ADVISORY_LOCK_KEY: &str = "meeting_recordings_reconcile";
-const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(10);
+pub(super) const RECONCILE_ADVISORY_LOCK_KEY: &str = "meeting_recordings_reconcile";
+pub(super) const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(10);
 const DEFAULT_STRAY_SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Dependencies required by the recording comparing task.
@@ -344,7 +344,8 @@ async fn run_locked_pass(
             return Ok(PassOutcome::Shutdown);
         }
         report.active_checked += 1;
-        reconcile_rust_row(deps, recording_id, seen_before, memory, &mut report).await;
+        let (pool, wakes) = (&deps.pool, &deps.wakes);
+        reconcile_rust_row(pool, wakes, recording_id, seen_before, memory, &mut report).await;
     }
 
     if sweep_due {
@@ -635,7 +636,7 @@ fn is_shutdown(shutdown: Option<&watch::Receiver<bool>>) -> bool {
     shutdown.is_some_and(|rx| *rx.borrow())
 }
 
-async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
+pub(super) async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
     if *shutdown.borrow() {
         return;
     }

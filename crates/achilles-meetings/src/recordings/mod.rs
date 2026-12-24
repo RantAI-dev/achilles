@@ -46,6 +46,7 @@ pub use purge::{
 pub use reconcile::{
     ReconcileReport, RecordingReconcileDeps, reconcile_once, run_recording_reconcile,
 };
+pub use reconcile_rust::run_rust_recording_reconcile;
 pub use service::{RecordingService, RecordingWakes};
 pub use start_limits::{
     MAX_STORED_LOG_BYTES, MAX_WAITING_COMPOSE_SECONDS, check_rust_start_limits,
@@ -78,7 +79,7 @@ pub mod for_test {
     pub use super::reconcile::{
         ReconcileTimings, reconcile_once_with_memory, run_recording_reconcile_with_timings,
     };
-    pub use super::reconcile_rust::ReconcileMemory;
+    pub use super::reconcile_rust::{ReconcileMemory, rust_reconcile_once};
     pub use super::transitions::{
         LockedRecording, NewRecording, ProcessingInput, ReasonRule, RecordingRow, StartBackend,
     };

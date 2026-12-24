@@ -1,15 +1,18 @@
-//! PostgreSQL tests for a start and a stop with the `rust` recorder chosen.
+//! PostgreSQL tests for a start and a stop with the `rust` recorder chosen, and for the comparing
+//! pass of a server without an Egress plane.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use achilles_auth::OrgRole;
 use achilles_core::config::RecordingConfig;
+use achilles_meetings::recordings_for_test::{ReconcileMemory, rust_reconcile_once};
 use achilles_meetings::{
     EgressPlane, LogKeyring, MAX_WAITING_COMPOSE_SECONDS, MeetingError, RecordingEndReason,
-    RecordingService, RecordingStatus, RecordingWakes,
+    RecordingService, RecordingStatus, RecordingWakes, run_rust_recording_reconcile,
 };
 use sqlx::{AssertSqlSafe, PgPool};
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::pg::TestDb;
@@ -299,4 +302,66 @@ async fn an_egress_recording_is_stopped_through_its_plane_whatever_the_setting_s
         "{:?}",
         fake.calls()
     );
+}
+
+#[tokio::test]
+async fn without_a_plane_the_comparing_pass_looks_after_rust_recordings_only() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let wakes = RecordingWakes::new(None);
+    let fake = FakeEgressPlane::new();
+    let mut memory = ReconcileMemory::default();
+
+    let egress = egress_service(&db.pool, Some(&fake), &wakes)
+        .start(&host_of(&fix), fix.meeting_id)
+        .await
+        .unwrap();
+    age(&db.pool, egress.id).await;
+    sqlx::query("UPDATE meeting_recordings SET status = 'starting' WHERE id = $1")
+        .bind(egress.id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let report = rust_reconcile_once(&db.pool, &wakes, &mut memory)
+        .await
+        .unwrap();
+    assert_eq!(report.active_checked, 0);
+    assert_eq!(status_of(&db.pool, egress.id).await, "starting");
+    sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
+        .bind(egress.id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    // A recorder that never took its job: the loop ends the start.
+    let rust = rust_service(&db.pool, None, &wakes)
+        .start(&host_of(&fix), fix.meeting_id)
+        .await
+        .unwrap();
+    age(&db.pool, rust.id).await;
+    let (shutdown_tx, shutdown) = watch::channel(false);
+    let task = tokio::spawn(run_rust_recording_reconcile(
+        db.pool.clone(),
+        wakes.clone(),
+        shutdown,
+    ));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while status_of(&db.pool, rust.id).await != "failed" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the pass ends the start");
+    let reason: String =
+        sqlx::query_scalar("SELECT end_reason FROM meeting_recordings WHERE id = $1")
+            .bind(rust.id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(reason, RecordingEndReason::StartTimeout.as_str());
+    shutdown_tx.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the loop stops on shutdown")
+        .unwrap();
 }
