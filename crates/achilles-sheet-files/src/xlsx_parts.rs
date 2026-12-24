@@ -170,7 +170,9 @@ struct Namespaces(Vec<(usize, Vec<u8>, String)>);
 impl Namespaces {
     /// Takes up what the element at `depth` declares, and forgets what ended before it.
     fn declare(&mut self, depth: usize, start: &BytesStart<'_>) -> Result<(), OfficeError> {
-        self.0.retain(|(at, _, _)| *at < depth);
+        while self.0.last().is_some_and(|(at, _, _)| *at >= depth) {
+            self.0.pop();
+        }
         for attribute in start.attributes() {
             let attribute = attribute.map_err(invalid)?;
             if let Some(prefix) = attribute.key.as_ref().strip_prefix(b"xmlns:") {

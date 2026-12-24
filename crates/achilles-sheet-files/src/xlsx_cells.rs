@@ -181,7 +181,15 @@ impl Reader<'_, '_> {
             if formula.is_some() && matches!(cell.as_ref(), Cell::ArrayFormula { .. }) {
                 arrays.insert((at.row, at.column));
             }
-            if let Some(content) = self.content(&at, formula, cell.as_ref())? {
+            let string = kept.strings.get(&(row, col));
+            let content = match string.filter(|_| formula.is_none()) {
+                Some(string) => {
+                    let text = self.book.shared_strings.get(*string);
+                    text_cell(text.ok_or(OfficeError::Invalid)?)?
+                }
+                None => self.content(&at, formula, cell.as_ref())?,
+            };
+            if let Some(content) = content {
                 self.budget.cell(&content)?;
                 sheet.cells.push((key(row, col), content));
             }

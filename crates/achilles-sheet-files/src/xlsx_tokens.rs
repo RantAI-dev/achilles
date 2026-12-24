@@ -403,4 +403,12 @@ mod tests {
             assert_eq!(moved(formula, -1, 1), None, "{formula}");
         }
     }
+
+    #[test]
+    fn brackets_of_a_column_name_with_escapes() {
+        for (formula, column) in [("Table1['#Qty]+A1", "['#Qty]"), ("Table1['']+A1", "['']")] {
+            let found: Vec<&str> = tokens(formula).iter().map(|token| token.text).collect();
+            assert_eq!(found, ["Table1", column, "+", "A1"], "{formula}");
+        }
+    }
 }
