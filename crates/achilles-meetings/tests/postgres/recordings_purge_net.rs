@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use achilles_meetings::recordings_for_test::{
-    PurgeTimings, recording_output_key, run_recording_purge_with_timings,
+    PurgeTimings, purge_second_net_once_with, recording_output_key,
+    run_recording_purge_with_timings,
 };
 use achilles_meetings::{RecordingStatus, purge_second_net_once};
 use sqlx::PgPool;
@@ -16,8 +17,8 @@ use crate::recordings_composing_support::{
     composing_recording, purge_of, run_composing_to_failed, rust_recording_in,
 };
 use crate::recordings_purge_support::{
-    CallKind, FakePurgeStore, StoreCall, left_of, log_key, long_ago, pass, plain_key, purge_deps,
-    ready_recording, seed_leftovers,
+    CallKind, FakePurgeStore, LogLines, StoreCall, ago, left_of, log_key, long_ago, pass,
+    plain_key, purge_deps, ready_recording, seed_leftovers,
 };
 use crate::recordings_support::{RecordingFixture, setup_live_meeting};
 
@@ -254,6 +255,189 @@ async fn the_loop_runs_the_second_net_on_its_first_turn_and_then_works_on_the_du
         .filter(|call| matches!(call, StoreCall::ListUploads { prefix } if prefix == "egress/"))
         .count();
     assert_eq!(whole_bucket_listings, 1);
+
+    db.finish().await;
+}
+
+const HOUR: Duration = Duration::from_secs(60 * 60);
+const MINUTE: Duration = Duration::from_secs(60);
+
+#[tokio::test]
+async fn an_unknown_recording_gets_its_row_only_when_all_of_it_is_more_than_96_hours_old() {
+    let db = TestDb::new().await;
+    let store = FakePurgeStore::new();
+    let deps = purge_deps(&db.pool, &store);
+    let org = Uuid::now_v7();
+    let old = ago(96 * HOUR + MINUTE);
+    let young = ago(96 * HOUR - MINUTE);
+
+    // Every recording has two old objects and two old uploads. Of each one but the first, one
+    // more thing is young or comes without a time.
+    let recordings = [(); 7].map(|()| Uuid::now_v7());
+    for rec in recordings {
+        store.put_at(&log_key(org, rec, 1, 0), old);
+        store.put_at(&log_key(org, rec, 1, 1), old);
+        store.open_upload_at(&log_key(org, rec, 1, 2), "log", old);
+        store.open_upload_at(&recording_output_key(org, rec, 1), "run", old);
+    }
+    let [
+        all_old,
+        young_object,
+        young_log_upload,
+        young_run_upload,
+        undated_object,
+        undated_upload,
+        young_elsewhere,
+    ] = recordings;
+    store.put_at(&log_key(org, young_object, 2, 0), young);
+    store.open_upload_at(&log_key(org, young_log_upload, 2, 0), "log", young);
+    store.open_upload_at(
+        &recording_output_key(org, young_run_upload, 2),
+        "run",
+        young,
+    );
+    store.put_at(&log_key(org, undated_object, 2, 0), None);
+    store.open_upload_at(&recording_output_key(org, undated_upload, 2), "run", None);
+    // Its young object lies under another organization.
+    store.put_at(&log_key(Uuid::now_v7(), young_elsewhere, 1, 0), young);
+
+    let report = purge_second_net_once(&deps).await.unwrap();
+    // The last recording counts under each of its two organizations.
+    assert_eq!(
+        (
+            report.found,
+            report.armed,
+            report.held_back,
+            report.failed_calls
+        ),
+        (8, 1, 7, 0)
+    );
+    assert!(purge_of(&db.pool, all_old).await.is_some());
+    for rec in &recordings[1..] {
+        assert_eq!(purge_of(&db.pool, *rec).await, None, "no row for {rec}");
+    }
+
+    // The limit is a setting: with a shorter one the young things are old, the undated never.
+    let timings = PurgeTimings {
+        unknown_min_age: 95 * HOUR,
+        ..PurgeTimings::DEFAULT
+    };
+    let report = purge_second_net_once_with(&deps, timings).await.unwrap();
+    assert_eq!((report.armed, report.held_back), (4, 2));
+    for rec in [undated_object, undated_upload] {
+        assert_eq!(purge_of(&db.pool, rec).await, None, "no row for {rec}");
+    }
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_failed_listing_holds_back_every_unknown_recording_of_the_run() {
+    let db = TestDb::new().await;
+    let store = FakePurgeStore::new();
+    let deps = purge_deps(&db.pool, &store);
+    let org = Uuid::now_v7();
+    let [by_log, by_upload] = [(); 2].map(|()| Uuid::now_v7());
+    store.put_at(&log_key(org, by_log, 1, 0), long_ago());
+    store.open_upload_at(&recording_output_key(org, by_upload, 1), "run", long_ago());
+
+    // The recordings that the listings which worked did find.
+    for (kind, found) in [(CallKind::List, 1), (CallKind::ListUploads, 2)] {
+        store.fail_next(kind, 1);
+        let report = purge_second_net_once(&deps).await.unwrap();
+        assert_eq!(
+            (
+                report.found,
+                report.armed,
+                report.held_back,
+                report.failed_calls
+            ),
+            (found, 0, found, 1),
+            "{kind:?}"
+        );
+        for rec in [by_log, by_upload] {
+            assert_eq!(purge_of(&db.pool, rec).await, None, "{kind:?}");
+        }
+    }
+
+    let report = purge_second_net_once(&deps).await.unwrap();
+    assert_eq!((report.armed, report.held_back), (2, 0));
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn the_age_of_the_objects_does_not_matter_for_a_recording_of_the_database() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let store = FakePurgeStore::new();
+    let deps = purge_deps(&db.pool, &store);
+
+    for modified_ms in [ago(Duration::ZERO), long_ago(), None] {
+        let failed = ended_without_row(&db.pool, &fix).await;
+        let (ready, _) = ready_recording(&db.pool, &fix, 1).await;
+        forget_purge_row(&db.pool, ready).await;
+        let misfiled = ended_without_row(&db.pool, &fix).await;
+        let composing = composing_recording(&db.pool, &fix).await;
+        for rec in [failed, ready, composing] {
+            store.put_at(&log_key(fix.org_id, rec, 1, 0), modified_ms);
+        }
+        store.put_at(&log_key(Uuid::now_v7(), misfiled, 1, 0), modified_ms);
+
+        let report = purge_second_net_once(&deps).await.unwrap();
+        assert_eq!(
+            (report.armed, report.held_back),
+            (2, 0),
+            "time {modified_ms:?}"
+        );
+        for rec in [failed, ready] {
+            assert!(purge_of(&db.pool, rec).await.is_some(), "{modified_ms:?}");
+        }
+        for rec in [misfiled, composing] {
+            assert_eq!(purge_of(&db.pool, rec).await, None, "{modified_ms:?}");
+        }
+    }
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn the_log_line_of_a_run_says_how_many_recordings_it_held_back() {
+    let db = TestDb::new().await;
+    let store = FakePurgeStore::new();
+    let deps = purge_deps(&db.pool, &store);
+    let recordings = [(); 3].map(|()| Uuid::now_v7());
+    for rec in recordings {
+        store.put(&log_key(Uuid::now_v7(), rec, 1, 0));
+    }
+
+    let lines = LogLines::default();
+    let guard = lines.keep();
+    let message = "recording purge second net finished";
+    let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+    let written = async {
+        while lines.with(message).is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        () = run_recording_purge_with_timings(deps, PurgeTimings::DEFAULT, shutdown_rx) => {
+            panic!("the loop runs until shutdown")
+        }
+        written = tokio::time::timeout(Duration::from_secs(20), written) => {
+            written.expect("the run writes its line");
+        }
+    }
+    drop(guard);
+
+    let line = lines.with(message).concat();
+    for field in ["found=3 ", "armed=0 ", "held_back=3 "] {
+        assert!(line.contains(field), "{field} in {line}");
+    }
+    assert!(!line.contains("recording-logs/"), "{line}");
+    for rec in recordings {
+        assert!(!line.contains(&rec.to_string()), "{line}");
+    }
 
     db.finish().await;
 }

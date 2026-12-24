@@ -436,3 +436,64 @@ pub async fn reclaim_jobs_of(pool: &PgPool, blob_id: Uuid) -> i64 {
     .await
     .unwrap()
 }
+
+/// Keeps the log lines of this crate that are written on the test's thread, one string each:
+/// every field as `name=value`.
+#[derive(Clone, Default)]
+pub struct LogLines(Arc<Mutex<Vec<String>>>);
+
+/// Ends the keeping when it is dropped.
+pub struct LogLinesGuard {
+    _default: tracing::subscriber::DefaultGuard,
+    _second: tracing::Dispatch,
+}
+
+impl LogLines {
+    pub fn keep(&self) -> LogLinesGuard {
+        // With only one subscriber, `tracing` asks the thread that first reaches a log line whether
+        // anybody wants it, and that can be the thread of another test.
+        LogLinesGuard {
+            _second: tracing::Dispatch::new(self.clone()),
+            _default: tracing::subscriber::set_default(self.clone()),
+        }
+    }
+
+    pub fn with(&self, message: &str) -> Vec<String> {
+        let lines = self.0.lock().unwrap();
+        lines
+            .iter()
+            .filter(|line| line.contains(message))
+            .cloned()
+            .collect()
+    }
+}
+
+impl tracing::Subscriber for LogLines {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        metadata.target().starts_with("achilles_meetings")
+    }
+
+    fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        struct Fields(String);
+        impl tracing::field::Visit for Fields {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.push_str(&format!("{}={value:?} ", field.name()));
+            }
+        }
+        let mut fields = Fields(String::new());
+        event.record(&mut fields);
+        self.0.lock().unwrap().push(fields.0);
+    }
+
+    fn enter(&self, _span: &tracing::span::Id) {}
+
+    fn exit(&self, _span: &tracing::span::Id) {}
+}
