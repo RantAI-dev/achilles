@@ -14,7 +14,10 @@ export interface SourceCell {
   numFmt?: string;
 }
 
-/** `copy` repeats the source; `series` goes on with it; `count` also counts one number or date up. */
+/**
+ * `copy` repeats the source. `series` goes on with it, one date too. `count` is a drag with Ctrl: it
+ * also counts one number or time up, and copies one date.
+ */
 export type SeriesMode = 'copy' | 'series' | 'count';
 
 export interface Filled {
@@ -195,7 +198,8 @@ function lineOf(run: Run, mode: SeriesMode): Line | null {
   const values = run.items.map((item) => (item as Extract<Item, { value: number }>).value);
   // A time counts by the hour.
   const step = first.kind === 'time' ? 1 / 24 : 1;
-  if (values.length === 1 && mode !== 'count') return null;
+  // As in Excel and Google Sheets, Ctrl turns one value round: a date counts without it.
+  if (values.length === 1 && (mode === 'count') === (first.kind === 'date')) return null;
   if (first.kind !== 'date') return values.length === 1 ? (k) => values[0] + step * k : straight(values);
   const line = values.length === 1 ? (k: number) => values[0] + k : dates(values);
   return (k) => {

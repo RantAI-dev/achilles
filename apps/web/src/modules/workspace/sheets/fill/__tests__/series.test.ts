@@ -42,7 +42,7 @@ describe('one value is repeated', () => {
   ]);
 });
 
-describe('with Ctrl one number or date counts up', () => {
+describe('with Ctrl one number counts up and one date does not', () => {
   table(
     [
       ['a number', [5], [6, 7, 8], [4, 3, 2]],
@@ -54,9 +54,9 @@ describe('with Ctrl one number or date counts up', () => {
     'count',
   );
 
-  test('a date by a day', () => {
-    expect(filled([day(2026, 12, 31)], 2, 'on', 'count').map(text)).toEqual(['2027-1-1', '2027-1-2']);
-    expect(filled([day(2026, 3, 1)], 1, 'back', 'count').map(text)).toEqual(['2026-2-28']);
+  test('one date is copied', () => {
+    expect(filled([day(2026, 12, 31)], 2, 'on', 'count').map(text)).toEqual(['2026-12-31', '2026-12-31']);
+    expect(filled([day(2026, 3, 1)], 1, 'back', 'count').map(text)).toEqual(['2026-3-1']);
   });
 });
 
@@ -116,6 +116,14 @@ describe('dates', () => {
     expect([filled(source, on.length).map(text), filled(source, back.length, 'back').map(text)]).toEqual([on, back]);
   });
 
+  test('one date goes on by a day, also with a time of day', () => {
+    expect(filled([day(2026, 12, 31)], 2).map(text)).toEqual(['2027-1-1', '2027-1-2']);
+    expect(filled([day(2026, 3, 1)], 1, 'back').map(text)).toEqual(['2026-2-28']);
+    const noon = dateToSerial(2026, 3, 1)! + 0.5;
+    expect(filled([{ stored: noon, numFmt: 'm/d/yyyy h:mm' }], 1)).toEqual([noon + 1]);
+    expect(filled([day(2026, 3, 1)], 1, 'on', 'copy').map(text)).toEqual(['2026-3-1']);
+  });
+
   test('uneven days give whole days', () => {
     const [next] = filled([day(2026, 1, 1), day(2026, 1, 2), day(2026, 1, 4)], 1);
     expect(text(next)).toBe('2026-1-5');
@@ -125,7 +133,7 @@ describe('dates', () => {
   test('past the last date the source is repeated', () => {
     const last = dateToSerial(9999, 12, 31)!;
     expect(filled([day(9999, 12, 30), day(9999, 12, 31)], 2)).toEqual([last - 1, last]);
-    expect(seriesOf([day(9999, 12, 31)], { mode: 'count' })(1)).toEqual({ from: 0 });
+    expect(seriesOf([day(9999, 12, 31)], { mode: 'series' })(1)).toEqual({ from: 0 });
   });
 
   test('one time counts by the hour, two go on as a line', () => {
@@ -141,7 +149,7 @@ describe('dates', () => {
   });
 
   test('a date and a number are runs of their own', () => {
-    expect(filled([day(2026, 1, 1), 5], 4)).toEqual([dateToSerial(2026, 1, 1)!, 5, dateToSerial(2026, 1, 1)!, 5]);
+    expect(filled([day(2026, 1, 1), 5], 4)).toEqual([dateToSerial(2026, 1, 2)!, 5, dateToSerial(2026, 1, 3)!, 5]);
   });
 });
 
