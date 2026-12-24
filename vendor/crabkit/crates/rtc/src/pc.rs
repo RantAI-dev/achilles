@@ -252,13 +252,13 @@ impl Pc {
                 // candidates embed the ufrag, which rotates on ICE restart
                 let mut c = c.clone();
                 c.set_ufrag(creds);
-                let v = sonic_rs::json!({
+                let v = serde_json::json!({
                     "candidate": c.to_sdp_string(),
                     "sdpMid": "0",
                     "sdpMLineIndex": 0,
                     "usernameFragment": creds,
                 });
-                sonic_rs::to_string(&v).unwrap_or_default()
+                serde_json::to_string(&v).unwrap_or_default()
             })
             .collect()
     }

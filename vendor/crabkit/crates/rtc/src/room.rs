@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use crabkit_proto as pb;
-use rustc_hash::FxHashMap;
+use std::collections::HashMap as FxHashMap;
 
 use crate::state::Pid;
 
@@ -37,18 +37,18 @@ pub struct Room {
     pub data_cache: std::collections::VecDeque<(Instant, Pid, bytes::Bytes)>,
     pub user_nonces: std::collections::VecDeque<(Instant, bytes::Bytes)>,
     /// the nonces in `user_nonces`, for O(1) dedupe
-    pub nonce_set: rustc_hash::FxHashSet<bytes::Bytes>,
+    pub nonce_set: std::collections::HashSet<bytes::Bytes>,
     pub agent_dispatches: Vec<pb::AgentDispatch>,
     /// agent participant identity → job id
     pub agent_jobs: FxHashMap<String, String>,
     /// identities that have published (publisher agents launch once)
-    pub has_published: rustc_hash::FxHashSet<String>,
+    pub has_published: std::collections::HashSet<String>,
     /// auto egress (room configuration)
     pub participant_egress: Option<pb::AutoParticipantEgress>,
     pub track_egress: Option<pb::AutoTrackEgress>,
-    pub launched_participant_egress: rustc_hash::FxHashSet<String>,
+    pub launched_participant_egress: std::collections::HashSet<String>,
     /// (identity, track sid)
-    pub launched_track_egress: rustc_hash::FxHashSet<(String, String)>,
+    pub launched_track_egress: std::collections::HashSet<(String, String)>,
 }
 
 impl Room {

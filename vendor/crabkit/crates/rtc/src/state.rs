@@ -7,7 +7,7 @@ use crabkit_auth::ClaimGrants;
 use crabkit_proto as pb;
 use crabkit_sfu::audio_level::AudioLevel;
 use crabkit_sfu::Codec;
-use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::{HashMap as FxHashMap, HashSet as FxHashSet};
 use str0m::media::{MediaKind, Mid, Rid};
 use str0m::rtp::Ssrc;
 
