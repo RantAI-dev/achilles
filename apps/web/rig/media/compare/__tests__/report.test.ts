@@ -1,0 +1,183 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { compareServers } from '../compare';
+import { identityOf } from '../identity';
+import type { RunOne } from '../oneRun';
+import { parseOptions } from '../options';
+import type { Row } from '../rows';
+import { machine, recipe, result, value } from './made';
+
+const RATE = 'rate400';
+
+/** A candidate that freezes 9 s longer on the rate step, and never gets back to the top layer. */
+const slower: RunOne = async ({ out, recipe: server }) => {
+  const other = server.name === 'other';
+  const jitter = basename(dirname(out)).startsWith('noise') && basename(out) === 'b' ? 300 : 0;
+  return result([
+    value(RATE, 'frozenMs', (other ? 10_000 : 1000) + jitter),
+    value(RATE, 'filledPercent', 1.25),
+    value(RATE, 'backToTopMs', other ? null : 8000),
+    value(RATE, 'lipSyncMs', undefined),
+  ]);
+};
+
+async function session(args: string[], run: RunOne = slower, m = machine()) {
+  const out = mkdtempSync(join(tmpdir(), 'compare-test-'));
+  const options = parseOptions(['--reference', 'a', '--candidate', 'b', '--steps', RATE, ...args]);
+  const recipes = { reference: recipe('livekit'), candidate: recipe('other') };
+  const id = () => 'sha256:image';
+  let writeNow = () => {};
+  const read = (name: string) => readFileSync(join(out, name), 'utf8');
+  // The report as it is on disk when the signal arrives: a real process ends soon after.
+  let atStop = '';
+  await compareServers({
+    options,
+    recipes,
+    identities: { reference: identityOf(recipes.reference, id), candidate: identityOf(recipes.candidate, id) },
+    out,
+    run: async (request) => {
+      const made = await run(request);
+      if (m.stopped()) {
+        writeNow();
+        atStop ||= read('report.md');
+      }
+      return made;
+    },
+    machine: m,
+    onStop: (write) => (writeNow = write),
+  });
+  const report = read('report.md');
+  const values = JSON.parse(read('values.json')) as { rows: Row[]; pairs: unknown[] };
+  const files = readdirSync(out);
+  rmSync(out, { recursive: true });
+  return { report, values, files, atStop };
+}
+
+const lineOf = (report: string, start: string) => report.split('\n').find((line) => line.startsWith(start));
+
+describe('the report of a whole session', () => {
+  test('says first what was run', async () => {
+    const { report, files } = await session([]);
+    expect(report.split('\n')[0]).toBe('# Chrome only (Chrome 154), 640x360, 3 people');
+    expect(report).toContain('Finished: 7 of 7 pairs run, 7 count.');
+    expect(report).toContain('recipe sha256');
+    expect(files.sort()).toEqual(['report.md', 'values.json']);
+  });
+
+  test('judges each metric with the noise of the reference', async () => {
+    const { report } = await session([]);
+    expect(lineOf(report, `| ${RATE} | ana sees ben | frozen time, ms |`)).toBe(
+      `| ${RATE} | ana sees ben | frozen time, ms | 1000 | 10000 | 9000 | 4000 | 300 | worse |`,
+    );
+    expect(lineOf(report, `| ${RATE} | ana sees ben | filled-in sound, % |`)).toContain('| 1.3 | 1.3 | 0.0 | 2 | 0.0 | not worse |');
+  });
+
+  test('has the CPU of both servers next to that of the browsers', async () => {
+    const run: RunOne = async ({ recipe: server }) =>
+      result([], { server: server.name === 'other' ? null : { cpuSeconds: 8.2, throttledShare: 0.25 } });
+    const { report } = await session(['--quick'], run);
+    expect(lineOf(report, '| pair | cores |')).toContain('| server of the reference | server of the other side |');
+    expect(lineOf(report, '| P1 | 0-3 / 4-7 |')).toContain('| 8 s, 25.0% throttled | not measured |');
+  });
+
+  test('counts the rows in its first lines, and reads an open row as no pass', async () => {
+    const head = (report: string) => report.split('\n').slice(0, 5).join('\n');
+    const { report } = await session([]);
+    expect(head(report)).toContain('1 rows not worse, 2 worse, 1 open. This is not a pass.');
+
+    const same = (lip: number | undefined): RunOne => async () =>
+      result([value(RATE, 'frozenMs', 1000), value(RATE, 'lipSyncMs', lip)]);
+    expect(head((await session([], same(10))).report)).toContain('2 rows not worse, 0 worse, 0 open.\n');
+    const unmeasured = (await session([], same(undefined))).report;
+    expect(head(unmeasured)).toContain('1 rows not worse, 0 worse, 1 open. This is not a pass.');
+    expect(lineOf(unmeasured, `| ${RATE} | ana sees ben | lip sync, ms |`)).toContain('| none | not measured |');
+
+    const broken: RunOne = async () => result([], { valid: false, reasons: ['x'] });
+    expect(head((await session([], broken)).report)).toContain('0 rows not worse, 0 worse, 0 open. This is not a pass.');
+  });
+
+  test('judges lip sync on a rate step only for streams that stay off the slow link', async () => {
+    const run: RunOne = async ({ recipe: server }) => {
+      const late = server.name === 'other' ? 200 : 10;
+      return result([
+        { ...value(RATE, 'lipSyncMs', late), slowLink: true },
+        { ...value(RATE, 'lipSyncMs', late), who: 'ben sees cleo' },
+      ]);
+    };
+    const { report } = await session([], run);
+    expect(lineOf(report, `| ${RATE} | ana sees ben | lip sync, ms |`)).toContain('| 10 | 200 | 190 | none | none | not judged |');
+    expect(lineOf(report, `| ${RATE} | ben sees cleo | lip sync, ms |`)).toContain('| 190 | 40 | 0 | worse |');
+  });
+
+  test('lists for a look the slow streams that are more than twice as far off, also in a quick run', async () => {
+    const run: RunOne = async ({ recipe: server }) => {
+      const other = server.name === 'other';
+      const slow = (who: string, reference: number, candidate: number) => ({
+        ...value(RATE, 'lipSyncMs', other ? candidate : reference),
+        who,
+        slowLink: true,
+      });
+      return result([
+        slow('ana sees ben', -100, -250),
+        slow('ben sees ana', 100, -200),
+        { ...value(RATE, 'lipSyncMs', other ? 500 : 10), who: 'ben sees cleo' },
+      ]);
+    };
+    for (const args of [[], ['--quick']]) {
+      const { report } = await session(args, run);
+      const section = report.split('## Look at this')[1]!.split('\n## ')[0]!;
+      expect(section.split('\n').filter((line) => line.startsWith('- '))).toEqual([
+        '- rate400, ana sees ben: candidate 250 ms from zero, reference 100 ms',
+      ]);
+    }
+    // Without a slow stream there is nothing to list.
+    expect((await session([])).report.includes('## Look at this')).toBe(false);
+  });
+
+  test('prints never and not measured instead of leaving a cell empty', async () => {
+    const { report } = await session([]);
+    expect(lineOf(report, `| ${RATE} | ana sees ben | back to top layer, ms |`)).toContain('| 8000 | never |');
+    expect(lineOf(report, `| ${RATE} | ana sees ben | lip sync, ms |`)).toContain('| not measured | not measured |');
+    expect(report.includes('|  |')).toBe(false);
+  });
+
+  test('lists void pairs with side, server and reason, and leaves them out of the numbers', async () => {
+    const run: RunOne = async (request) =>
+      basename(dirname(request.out)) === 'main-1' && basename(request.out) === 'b'
+        ? result([value(RATE, 'frozenMs', 99_999)], { valid: false, reasons: ['ana: stalled 300 ms | twice'] })
+        : slower(request);
+    const { report, values } = await session([], run);
+    expect(report).toContain('| P1 | candidate | other | ana: stalled 300 ms \\| twice |');
+    expect(report).toContain('Pairs voided by a reference side: 0. By the candidate: 1.');
+    expect(report).toContain('Finished: 7 of 7 pairs run, 7 count.');
+    expect(values.pairs).toHaveLength(8);
+    expect(values.rows.find((r) => r.metric === 'frozenMs')!.values).toHaveLength(7);
+  });
+
+  test('of a quick run has no verdict anywhere', async () => {
+    const { report, values } = await session(['--quick']);
+    expect(report.split('\n')[0]).toBe('# No verdict, quick run. Chrome only (Chrome 154), 640x360, 3 people');
+    expect(lineOf(report, `| ${RATE} | ana sees ben | frozen time, ms |`)).toBe(
+      `| ${RATE} | ana sees ben | frozen time, ms | 1000 | 10000 | 9000 | 4000 |`,
+    );
+    for (const word of ['worse', 'can not be told', 'outcome']) expect(report.includes(word)).toBe(false);
+    expect(values.rows.some((row) => row.verdict !== undefined)).toBe(false);
+  });
+
+  test('of a session that was cut holds the finished pairs', async () => {
+    const m = machine();
+    let calls = 0;
+    const { atStop, values } = await session(
+      [],
+      async (request) => {
+        if (++calls === 5) m.stop();
+        return slower(request);
+      },
+      m,
+    );
+    expect(atStop).toContain('Interrupted: 2 of 7 pairs run, 2 count.');
+    expect(values.pairs).toHaveLength(2);
+  });
+});

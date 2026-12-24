@@ -1,0 +1,123 @@
+/** Turns what one run of the rig gives into the numbers the comparison judges. */
+import type { LipSync } from '../metrics/lipsync.ts';
+import { LIMITS, type Metric } from '../metrics/verdict.ts';
+import type { Loopback, RunResult as RigResult, WatchedStep } from '../run/result.ts';
+import { runOnce } from '../run/run.ts';
+import type { CpuUse } from '../stack/stack.ts';
+import type { ContainerUse, Measured, RunOne, RunResult } from './oneRun.ts';
+import type { TimelinePart } from './timeline.ts';
+
+type Value = number | null | undefined;
+
+function lipValue(sync: LipSync | null | undefined): Value {
+  if (!sync) return undefined;
+  if (sync.result === 'ok') return sync.medianMs;
+  // A clock that jumped, or a window that did not fit, says nothing about the server.
+  return sync.result === 'no-data' || sync.result === 'never' ? null : undefined;
+}
+
+function read(metric: Metric, seen: WatchedStep, failed: boolean): Value {
+  const recovery = (r: { ms: number; never: boolean } | null | undefined): Value =>
+    r ? (r.never ? null : r.ms) : undefined;
+  switch (metric) {
+    case 'frozenMs':
+      return seen.picture.frozenMs;
+    case 'filledPercent':
+      // A browser without the fields says nothing about the server.
+      if (seen.filledIn.percent !== null) return seen.filledIn.percent;
+      return seen.filledIn.reason === 'no-fields' ? undefined : null;
+    case 'goneMs':
+      // No melody to compare with: after a failed run the sender never got to publish.
+      return seen.sound ? seen.sound.goneMs : failed ? null : undefined;
+    case 'lipSyncMs':
+      return lipValue(seen.lipSync);
+    case 'lipSyncBackMs':
+      return lipValue(seen.back?.lipSync);
+    case 'backToTopMs':
+      return recovery(seen.back?.toTop);
+    case 'backToPictureMs':
+      return recovery(seen.back?.toPicture);
+    case 'backToSoundMs':
+      return recovery(seen.back?.toSound);
+  }
+}
+
+const trackName = (viewer: string, from: string) => `${viewer} sees ${from}`;
+
+/**
+ * Every track that should have been watched has a value for every judged metric of every part, so
+ * that what a server did not deliver is "never" and can not drop out of the table.
+ */
+export function measuredOf(result: RigResult, timeline: readonly TimelinePart[]): Measured[] {
+  const tracks = result.people.flatMap((viewer) =>
+    result.people.filter((from) => from !== viewer).map((from) => ({ viewer, from })),
+  );
+  return timeline.flatMap((part, index) => {
+    const step = result.steps[index];
+    if (step && step.mark.step !== part.step) {
+      throw new Error(`step ${index + 1} of the run is ${step.mark.step}, the timeline says ${part.step}`);
+    }
+    return tracks.flatMap(({ viewer, from }) => {
+      const seen = step?.watched.find((w) => w.viewer === viewer && w.from === from);
+      const slowLink = viewer === result.shaped || from === result.shaped;
+      // Only a stream on the slow link has lip sync to come back to.
+      const metrics = (Object.keys(LIMITS[part.step]) as Metric[]).filter((m) => slowLink || m !== 'lipSyncBackMs');
+      return metrics.map((metric): Measured => ({
+        label: part.label,
+        who: trackName(viewer, from),
+        metric,
+        slowLink,
+        // A step the run did not reach, or a track it has no row for, gave nothing.
+        value: seen ? read(metric, seen, result.failed !== null) : null,
+      }));
+    });
+  });
+}
+
+function intrusionsOf(result: RigResult, timeline: readonly TimelinePart[]): string[] {
+  return result.steps.flatMap((step, index) =>
+    step.watched.flatMap((w) =>
+      ([['picture', w.wrongPictures], ['melody', w.wrongMelody]] as const).flatMap(([what, found]) =>
+        found?.length
+          ? [`${timeline[index]?.label}: ${trackName(w.viewer, w.from)}, ${what} of another person, ${found.length} times`]
+          : [],
+      ),
+    ),
+  );
+}
+
+const useOf = ({ periods, throttled, usedMs }: CpuUse): ContainerUse => ({
+  cpuSeconds: usedMs / 1000,
+  throttledShare: periods ? throttled / periods : 0,
+});
+
+export function resultOf(result: RigResult, timeline: readonly TimelinePart[]): RunResult {
+  const containers = Object.fromEntries(Object.entries(result.cpu).map(([name, use]) => [name, useOf(use)]));
+  return {
+    valid: result.validity.valid,
+    reasons: result.validity.reasons,
+    values: measuredOf(result, timeline),
+    people: result.people.length,
+    size: result.size === 'small' ? '640x360' : '1280x720',
+    containers,
+    server: result.serverCpu ? useOf(result.serverCpu) : null,
+    intrusions: intrusionsOf(result, timeline),
+    versions: result.versions,
+    failed: result.failed,
+    loopbackMs: result.loopback?.medianMs ?? null,
+  };
+}
+
+/** The real runs of one session. The first lip sync offset of the browser is used for all later runs. */
+export function rigRuns(say: (line: string) => void, run: typeof runOnce = runOnce): RunOne {
+  let loopback: Loopback | undefined;
+  return async ({ recipe, browser, timeline, cores, out, ready }) => {
+    const result = await run({
+      recipe, browser, out, cores, ready, loopback,
+      steps: timeline.map(({ step, seconds }) => ({ step, seconds })),
+      say: (line) => say(`${recipe.name} on ${cores}: ${line}`),
+    });
+    if (result.loopback && result.loopback.medianMs !== null) loopback ??= result.loopback;
+    return resultOf(result, timeline);
+  };
+}

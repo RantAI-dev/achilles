@@ -1,0 +1,57 @@
+/** What the comparison needs from one run of one stack. The rest of this folder knows only this. */
+import type { Metric } from '../metrics/verdict.ts';
+import type { BrowserKind, ServerRecipe } from '../types.ts';
+import type { TimelinePart } from './timeline.ts';
+
+export interface RunRequest {
+  recipe: ServerRecipe;
+  browser: BrowserKind;
+  timeline: readonly TimelinePart[];
+  /** Cores of the whole stack, as docker writes them. */
+  cores: string;
+  /** Folder for everything this run leaves behind. */
+  out: string;
+  /** Call when everyone has joined: it resolves when both stacks of the pair are there. */
+  ready(): Promise<void>;
+}
+
+/** One number of one watched track in one part of the timeline. */
+export interface Measured {
+  /** `label` of the timeline part. */
+  label: string;
+  /** Who watched whom, and what. */
+  who: string;
+  metric: Metric;
+  /** The viewer or the sender is the shaped person. */
+  slowLink?: boolean;
+  /** Null: the server gave nothing ("never"). Absent: the instrument gave nothing. */
+  value?: number | null;
+}
+
+export interface ContainerUse {
+  cpuSeconds: number;
+  throttledShare: number;
+}
+
+export interface RunResult {
+  valid: boolean;
+  /** Why the run does not count; only things the server can not cause. */
+  reasons: string[];
+  values: Measured[];
+  people: number;
+  /** Picture size as published, for example `640x360`. */
+  size: string;
+  containers: Record<string, ContainerUse>;
+  /** The server container; null or absent when not read. */
+  server?: ContainerUse | null;
+  /** A person who was seen or heard on a track that is not theirs. */
+  intrusions: string[];
+  versions: { server: string | null; browser: string | null; client: string | null };
+  /** What ended the run early. */
+  failed: string | null;
+  /** Lip sync offset of the browser without a server; null when not measured. */
+  loopbackMs: number | null;
+}
+
+/** Rejects only when the run could not be made. What the server did wrong is a value. */
+export type RunOne = (request: RunRequest) => Promise<RunResult>;
