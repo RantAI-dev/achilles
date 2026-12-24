@@ -61,7 +61,8 @@ export function tableGestures(ground: TableGround, tables: Actions) {
   };
 
   const onDoubleClickCapture = (event: MouseEvent) => {
-    const found = under(event);
+    // A line between two cells is neither of them.
+    const found = (event.target as Element).closest('[data-line]') ? null : under(event);
     if (!found || found.table.id !== table?.id || found.cell === typing) return;
     event.stopPropagation();
     tables.openCell(found.table, found.cell, found.point);
@@ -145,6 +146,8 @@ export function tableGestures(ground: TableGround, tables: Actions) {
     const slide = screen.querySelector('[data-page]');
     const target = event.target as Element;
     if (!editable || !page || !typing || !slide?.contains(target) || target.closest('[data-handle]')) return false;
+    // Sizing a row or a column leaves the text where it is.
+    if (target.closest('[data-line]')) return true;
     const found = cellUnder(page, slide, event);
     return !!found && found.table.id === table?.id && found.cell !== typing;
   };

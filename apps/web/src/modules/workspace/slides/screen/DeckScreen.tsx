@@ -108,7 +108,10 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
   };
 
   const closeText = () => flushSync(() => setText(null));
-  const tables = useTables({ model, page, selection, select, text, handle, closeText, openText: (place, at) => openText(place, at), editable, say, announce });
+  const drag = (places: Placements | null) => {
+    if (page) send({ drag: places ? dragOf(page.elements.filter((element) => element.from === page.type), places) : undefined });
+  };
+  const tables = useTables({ model, page, selection, select, text, handle, closeText, openText: (place, at) => openText(place, at), editable, drag, say, announce });
 
   const openText = (to: BodyPlace, at: Open['at']) => {
     if (!editable) return;
@@ -295,7 +298,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
               onSelect: select,
               onEdit: (id: string, point: Point | null) => openText({ page: page.id, element: id }, point ?? 'end'),
               peers: peersOn(people.values(), page),
-              onDrag: (places: Placements | null) => send({ drag: places ? dragOf(page.elements.filter((element) => element.from === page.type), places) : undefined }),
+              onDrag: drag,
               onPlace: commands.place,
               onCommand: commands.box,
             }}

@@ -5,6 +5,7 @@ import { place } from '../../edit/SelectionChrome';
 import { EMU_PER_PX } from '../../stage/units';
 import { gridOf, type Rect } from './area';
 import { drawnHeights } from './drawn';
+import { TableLines } from './TableLines';
 import type { Tables } from './useTables';
 
 /** Read after each render: a row grows with the words typed into it. */
@@ -46,27 +47,32 @@ export function TableLayer({ tables, page, scale }: { tables: Tables; page: Page
 
   return (
     <div ref={layer} className="pointer-events-none absolute inset-0">
-      {table && grid && rect && focus && own && (
+      {table && grid && own && (
         <div
           className="absolute"
           style={place([table.frame[0], table.frame[1], grid.xs[grid.xs.length - 1], grid.ys[grid.ys.length - 1]], table.rot, css)}
         >
-          <div data-area={`${rect.r1} ${rect.c1} ${rect.r2} ${rect.c2}`} className={typing ? 'absolute border-2 border-primary' : 'absolute border-2 border-primary bg-primary/10'} style={boxed(rect)} />
-          {!typing && (
-            <div role="grid" aria-label="Chosen cells">
-              <div role="row">
-                <div
-                  ref={cell}
-                  role="gridcell"
-                  tabIndex={0}
-                  data-cell-focus=""
-                  aria-label={`Table, row ${focus.row + 1}, column ${focus.col + 1}`}
-                  className="absolute outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  style={boxed({ r1: focus.row, c1: focus.col, r2: focus.row + focus.rowSpan - 1, c2: focus.col + focus.colSpan - 1 })}
-                />
-              </div>
-            </div>
+          {rect && focus && (
+            <>
+              <div data-area={`${rect.r1} ${rect.c1} ${rect.r2} ${rect.c2}`} className={typing ? 'absolute border-2 border-primary' : 'absolute border-2 border-primary bg-primary/10'} style={boxed(rect)} />
+              {!typing && (
+                <div role="grid" aria-label="Chosen cells">
+                  <div role="row">
+                    <div
+                      ref={cell}
+                      role="gridcell"
+                      tabIndex={0}
+                      data-cell-focus=""
+                      aria-label={`Table, row ${focus.row + 1}, column ${focus.col + 1}`}
+                      className="absolute outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      style={boxed({ r1: focus.row, c1: focus.col, r2: focus.row + focus.rowSpan - 1, c2: focus.col + focus.colSpan - 1 })}
+                    />
+                  </div>
+                </div>
+              )}
+            </>
           )}
+          <TableLines key={table.id} tables={tables} table={table} grid={grid} scale={scale} />
         </div>
       )}
     </div>

@@ -1,5 +1,6 @@
 // Tables on screen: what is chosen of one, what is done with it, and the keys and presses for that.
 import type { Page, TableBox, TableCell } from '../../deck';
+import type { Placements } from '../../edit/transform';
 import type { Refused } from '../../model/actions';
 import type { BodyPlace, DeckModel } from '../../model/deckModel';
 import type { TextEditorHandle, TextEditorProps } from '../../text/TextEditor';
@@ -21,6 +22,8 @@ export interface TableGround {
   closeText: () => void;
   openText: (place: BodyPlace, at: TextEditorProps['at']) => void;
   editable: boolean;
+  /** Shows the others where a box is being dragged to. */
+  drag: (places: Placements | null) => void;
   /** The line that is seen, for a refusal. */
   say: (words: string) => void;
   /** Said to a screen reader only. */
@@ -79,7 +82,7 @@ export function useTables(ground: TableGround) {
 
   const commands = useTableCommands(ground, choosing, done);
 
-  const tables = { ...choosing, ...commands, textRules: model.textRules, choose, openCell, placeFor, tabbed, empty };
+  const tables = { ...choosing, ...commands, textRules: model.textRules, drag: ground.drag, choose, openCell, placeFor, tabbed, empty };
   return { ...tables, ...tableGestures(ground, tables) };
 }
 

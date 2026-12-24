@@ -99,10 +99,15 @@ export function useTableCommands(ground: TableGround, choosing: Choosing, done: 
     if (parts.length) done(actions.formatParts(page.id, table.id, parts));
   };
 
+  const size = (what: Tracks, track: string, value: number) => {
+    const set = what === 'row' ? actions.sizeRow : actions.sizeCol;
+    if (page && table) done(set(page.id, table.id, track, value));
+  };
+
   const cells = table && rect ? cellsIn(table, rect) : [];
 
   return {
-    insert, remove, removeTable, merge, unmerge, header, format, border, span, pen, setPen,
+    insert, remove, removeTable, merge, unmerge, header, format, border, size, span, pen, setPen,
     canMerge: cells.length > 1,
     canUnmerge: cells.some((cell) => cell.rowSpan > 1 || cell.colSpan > 1),
     /** Whether there are lines between the cells that are meant. */
