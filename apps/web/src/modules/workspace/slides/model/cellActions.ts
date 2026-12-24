@@ -1,13 +1,12 @@
 // The cells of a table: their format, the merges and the cell a person types into (rules W6, R7, R8).
-import * as Y from 'yjs';
 import type { Planned, View } from './actions';
 import { patch } from './boxActions';
 import { Build, newId } from './build';
 import * as rule from './keyValues';
 import { CELL_RULES } from './keys';
-import { gridOf, liveOf, type Grid } from './tableActions';
+import { crossings, gridOf, liveOf, type Stored } from './tableActions';
 import { places } from './tables';
-import { isId, same } from './values';
+import { same } from './values';
 import { change, type Write } from './writer';
 import type { FillValue, LineValue } from './styleValues';
 
@@ -27,20 +26,6 @@ export interface CellFormat {
 }
 
 const KEYS = Object.keys(CELL_RULES) as (keyof CellFormat)[];
-
-interface Stored { key: string; map: Y.Map<unknown> }
-
-/** The stored cells of each crossing, the lowest key first. */
-function crossings(grid: Grid): Map<string, Stored[]> {
-  const out = new Map<string, Stored[]>();
-  for (const [key, map] of [...grid.cells].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    const parts = key.split(':');
-    if (parts.length !== 3 || !parts.every(isId) || !(map instanceof Y.Map)) continue;
-    const at = `${parts[0]}:${parts[1]}`;
-    out.set(at, [...(out.get(at) ?? []), { key, map: map as Y.Map<unknown> }]);
-  }
-  return out;
-}
 
 /** A table, its live rows and columns, and what makes the cells that are missing. */
 function open(view: View, page: string, table: string) {

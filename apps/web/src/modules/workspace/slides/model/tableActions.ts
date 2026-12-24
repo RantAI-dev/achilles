@@ -1,18 +1,18 @@
 // A new table, its rows and columns and its header row. The frame grows and shrinks with them.
-import type * as Y from 'yjs';
+import * as Y from 'yjs';
 import type { Frame } from '../deck';
 import type { Planned, View } from './actions';
 import { elementsOf, frameOf, onTop, shownOn } from './boxActions';
 import { Build, EMPTY, newId, type CellSpec } from './build';
 import { kindOf, ordered } from './copy';
 import { frame as frameRule } from './keyValues';
-import type { Values } from './keys';
+import { CELL_RULES, type Values } from './keys';
 import { LIMIT } from './limits';
 import { roomAt } from './order';
 import { between } from './positions';
 import { readTracks, sharedMap, type Track } from './raw';
 import { MAX_LENGTH } from './styleValues';
-import { same } from './values';
+import { isId, same } from './values';
 import { change, type Write } from './writer';
 
 export type Line = 'rows' | 'cols';
@@ -40,6 +40,30 @@ export function gridOf(view: View, page: string, table: string): Grid | null {
 }
 
 export const liveOf = (tracks: readonly Track[]) => tracks.filter((track) => !track.deleted);
+
+export interface Stored { key: string; map: Y.Map<unknown> }
+
+/** The stored cells of each crossing, the lowest key first. */
+export function crossings(grid: Grid): Map<string, Stored[]> {
+  const out = new Map<string, Stored[]>();
+  for (const [key, map] of [...grid.cells].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const parts = key.split(':');
+    if (parts.length !== 3 || !parts.every(isId) || !(map instanceof Y.Map)) continue;
+    const at = `${parts[0]}:${parts[1]}`;
+    out.set(at, [...(out.get(at) ?? []), { key, map: map as Y.Map<unknown> }]);
+  }
+  return out;
+}
+
+/** How a crossing looks, as a reader takes it (R7): no text and no merge. */
+function formatOf(cells: readonly Stored[]): Values {
+  return Object.fromEntries(
+    Object.entries(CELL_RULES).flatMap(([key, rule]) => {
+      const held = cells.find((cell) => rule(cell.map.get(key)) !== null);
+      return held ? [[key, structuredClone(held.map.get(key))]] : [];
+    }),
+  );
+}
 
 /** A row or column of a table that has none to take a size from, PowerPoint's usual ones. */
 const SIZE: Record<Line, number> = { rows: 370_840, cols: 914_400 };
@@ -95,18 +119,25 @@ export function planInsert(view: View, page: string, table: string, line: Line, 
   const all = ordered(grid.maps[line]);
   const room = roomAt(all, before === null ? all.length : all.findIndex((track) => track.id === before), count, view.random);
   if (!room) return null;
-  const size = (live[index - 1] ?? live[index])?.size ?? SIZE[line];
+  // The new ones are as large as this one, and look like it.
+  const beside = live[index - 1] ?? live[index];
+  const size = beside?.size ?? SIZE[line];
+  const stored = crossings(grid);
   const other = liveOf(grid.tracks[line === 'rows' ? 'cols' : 'rows']);
 
   const build = new Build();
   const ids = room.made.map(newId);
   const made = ids.map((id, at) => build.track(grid.maps[line], id, { pos: room.made[at], size, deleted: true }));
+  const at = (id: string, crossed: string) => (line === 'rows' ? `${id}:${crossed}` : `${crossed}:${id}`);
   // A cell for every crossing with a row or column that is there (W6).
   for (const id of ids) {
-    for (const crossed of other) build.cell(grid.cells, `${line === 'rows' ? `${id}:${crossed.id}` : `${crossed.id}:${id}`}:${newId()}`);
+    for (const crossed of other) {
+      const format = beside ? formatOf(stored.get(at(beside.id, crossed.id)) ?? []) : {};
+      build.cell(grid.cells, `${at(id, crossed.id)}:${newId()}`, format);
+    }
   }
   const cells = count * other.length;
-  const stored = line === 'rows' ? { rows: count, storedRows: count } : { cols: count, storedCols: count };
+  const lines = line === 'rows' ? { rows: count, storedRows: count } : { cols: count, storedCols: count };
   return {
     result: ids,
     writes: [
@@ -115,7 +146,7 @@ export function planInsert(view: View, page: string, table: string, line: Line, 
       ...made.map((track) => change(() => track.delete('deleted'))),
       ...framed(grid, line, sum(live.map((track) => track.size)) + count * size),
     ],
-    adds: { cells, blocks: build.blocks, bytes: build.bytes, tables: new Map([[grid.key, { ...stored, cells }]]) },
+    adds: { cells, blocks: build.blocks, bytes: build.bytes, tables: new Map([[grid.key, { ...lines, cells }]]) },
   };
 }
 
