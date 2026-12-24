@@ -241,7 +241,6 @@ impl Request<'_> {
             identity: grants.identity,
             name: grants.name,
             kind: grants.kind,
-        // The same token will never do, so the client must not come back with it.
             metadata: grants.metadata,
             attributes: Some(grants.attributes),
             video: Some(VideoGrant {
