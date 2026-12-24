@@ -304,7 +304,7 @@ fn parse_disposition(uri: &Uri) -> Result<ContentDisposition, ApiError> {
         (status = 502, description = "LiveKit Egress failed", body = ErrorEnvelope),
         (
             status = 503,
-            description = "Recording unavailable or server busy",
+            description = "Recording unavailable, earlier recordings still being prepared, or server busy",
             body = ErrorEnvelope,
             headers(("Retry-After" = String, description = "Seconds to wait before retrying"))
         ),
@@ -324,7 +324,7 @@ pub(crate) async fn start_recording(
     if state.recording_blobs().is_none() {
         return unavailable_error("object storage is not configured").into_response();
     }
-    if !state.recording_egress_enabled() || !state.has_recording_egress() {
+    if !state.can_start_recordings() {
         return unavailable_error("recording is not enabled").into_response();
     }
     let body = match parse_start_request(&headers, &bytes) {

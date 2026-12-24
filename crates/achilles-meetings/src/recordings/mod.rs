@@ -112,7 +112,7 @@ pub mod for_test {
         super::transitions::insert_starting(conn, new, StartBackend::Egress).await
     }
 
-    /// Starts a `rust` recording. Nothing outside the tests starts one yet.
+    /// Starts a `rust` recording with a key row of the test's choice.
     pub async fn insert_starting_rust(
         conn: &mut PgConnection,
         new: &NewRecording,
