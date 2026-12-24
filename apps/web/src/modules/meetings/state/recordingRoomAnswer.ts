@@ -30,7 +30,7 @@ import {
   type DetailFetchStamp,
 } from './recordingState';
 
-const RETRY_WAITS_MS = [1000, 2000, 5000];
+const QUESTION_RETRY_WAITS_MS = [1000, 2000, 5000];
 
 export interface RoomSnapshotParams {
   transport: Transport;
@@ -266,7 +266,7 @@ function askAfterReconnect(params: RoomSnapshotParams, before: string | null): v
         };
         check.isRetrying = true;
         check.askNow = askNow;
-        check.retryTimer = setTimeout(askNow, RETRY_WAITS_MS[Math.min(failures, RETRY_WAITS_MS.length - 1)]);
+        check.retryTimer = setTimeout(askNow, QUESTION_RETRY_WAITS_MS[Math.min(failures, QUESTION_RETRY_WAITS_MS.length - 1)]);
         notifyRoomCheck(check);
       }
     );
