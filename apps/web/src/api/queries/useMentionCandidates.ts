@@ -1,27 +1,39 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
-import { listMentionCandidates, notifyDocMentions, type MentionScope } from '../clients/docComments';
+import {
+  docComments,
+  notifyDocMentions,
+  slideComments,
+  type CommentFamily,
+  type MentionScope,
+} from '../clients/docComments';
 import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
-import { docCommentKeys } from './docCommentKeys';
+import { commentKeys } from './docCommentKeys';
 import { useWorkspaceQueryClient, workspaceReadRetry } from './workspaceKeys';
 
 /** A longer list is no help to pick from; typing more narrows it. */
 const MAX_LISTED = 50;
+const CLIENTS = { docs: docComments, slides: slideComments };
 
 /**
  * The people who may be named. A page may be short or empty with a next one, so pages are followed until
- * there is none or the list is full. Null `q` asks nothing.
+ * there is none or the list is full. Null `q` asks nothing. A deck takes the `comments` scope only.
  */
-export function useMentionCandidates(assetId: string, scope: MentionScope, q: string | null) {
-  const transport = useFeatureTransport('docs.comments');
+export function useMentionCandidates(
+  assetId: string,
+  scope: MentionScope,
+  q: string | null,
+  family: CommentFamily = 'docs',
+) {
+  const transport = useFeatureTransport(`${family}.comments`);
   const epoch = useSessionEpoch();
   const queryClient = useWorkspaceQueryClient();
   const query = useInfiniteQuery(
     {
-      queryKey: docCommentKeys.candidates(epoch, assetId, scope, q ?? ''),
+      queryKey: commentKeys[family].candidates(epoch, assetId, scope, q ?? ''),
       initialPageParam: null as string | null,
       queryFn: ({ pageParam, signal }) =>
-        listMentionCandidates(transport, assetId, { scope, q: q ?? '', cursor: pageParam }, signal),
+        CLIENTS[family].listMentionCandidates(transport, assetId, { scope, q: q ?? '', cursor: pageParam }, signal),
       getNextPageParam: (last) => last.nextCursor ?? undefined,
       enabled: q !== null,
       retry: workspaceReadRetry(queryClient),
