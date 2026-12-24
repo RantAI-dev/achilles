@@ -1,0 +1,25 @@
+[package]
+name = "achilles-media-codecs"
+description = "VP8 and Opus for recordings: limits on foreign input, a panic that ends one track, and closed groups of pictures."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The official test streams, which scripts/media-vectors.sh downloads. scripts/vendor-test.sh runs them.
+official-vectors = []
+
+[dependencies]
+opus-pure.workspace = true
+vp8-decoder.workspace = true
+vp8-encoder.workspace = true
+
+[[test]]
+name = "official_vectors"
+path = "tests/official_vectors.rs"
+required-features = ["official-vectors"]
+
+[lints]
+workspace = true
