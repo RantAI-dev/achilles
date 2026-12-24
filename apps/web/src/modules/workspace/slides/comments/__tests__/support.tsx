@@ -1,14 +1,14 @@
 // The deck on the Drive with comments: threads put there by the demo server, and what the screen shows.
-import { act } from '@testing-library/react';
+import { act, fireEvent, within } from '@testing-library/react';
 import * as Y from 'yjs';
 import { demoRuntime } from '../../../../../api/demoRuntime';
 import { ALEX_ID, JORDAN_ID, resetDemo } from '../../../drive/__tests__/demoDriveHarness';
 import type { Screen } from '../../../docs/__tests__/screenHarness';
 import type { DeckModel } from '../../model/deckModel';
 import { served, slidesOf } from '../../screen/__tests__/support';
-import { DECK_ID, opened, settle, type SlideScreenOptions } from '../../live/__tests__/slideHarness';
+import { DECK_ID, opened, root, settle, type SlideScreenOptions } from '../../live/__tests__/slideHarness';
 
-export { ALEX_ID, DECK_ID, JORDAN_ID, resetDemo, served, settle };
+export { ALEX_ID, DECK_ID, JORDAN_ID, resetDemo, root, served, settle };
 
 export interface Commented extends Screen {
   /** Each request the app made, as `METHOD path`. */
@@ -77,3 +77,43 @@ export const panel = () => document.querySelector<HTMLElement>('section[aria-lab
 export const cards = () => [...(panel()?.querySelectorAll<HTMLElement>('article') ?? [])];
 /** The first comment of each thread in the panel, in the order shown. */
 export const listed = () => cards().map((card) => card.querySelector('[data-comment-body]')?.textContent);
+
+export interface Stored {
+  id: string;
+  anchor: { pageId: string; elementId?: string | null };
+  quotedText?: string | null;
+  isResolved: boolean;
+  replyCount: number;
+  rootComment: { body: string };
+}
+
+/** The threads of the deck as the server holds them. */
+export const stored = async () => (await asPerson<{ data: Stored[] }>(ALEX_ID, '/comment-threads?status=all', 'GET')).data;
+
+export const stage = () => root()!.querySelector<HTMLElement>('[data-page]')!;
+export const composer = () => document.querySelector<HTMLElement>('[aria-label="New comment"]');
+export const field = () => composer()!.querySelector<HTMLTextAreaElement>('textarea')!;
+
+/** A press on the slide at a point of its CSS pixels; `from` is what is under the pointer. */
+export function press(x: number, y: number, from: Element = stage()) {
+  const at = { clientX: x, clientY: y, button: 0, detail: 1, pointerId: 1, pointerType: 'mouse' };
+  act(() => {
+    fireEvent.pointerDown(from, at);
+    fireEvent.pointerUp(from, at);
+    fireEvent.click(from, at);
+  });
+}
+
+/** Inside the box of the first slide, and beside it. */
+export const ON_BOX = [200, 150] as const;
+export const BESIDE_BOX = [900, 600] as const;
+
+export function shortcut(target: Element = root()!.querySelector('[role="listbox"]')!) {
+  act(() => void fireEvent.keyDown(target, { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true }));
+}
+
+export async function send(doc: Screen, words: string) {
+  act(() => void fireEvent.change(field(), { target: { value: words } }));
+  await act(async () => void fireEvent.click(within(composer()!).getByRole('button', { name: 'Comment' })));
+  await settle(doc);
+}

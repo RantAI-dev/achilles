@@ -1,12 +1,15 @@
 /* One document of a deck on screen: the strip, the slide, the notes, and what is done with them. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MessageSquarePlus, PanelRight, Play } from 'lucide-react';
 import type * as Y from 'yjs';
+import { useStore } from 'zustand';
 import { Button } from '../../../../components/ui/button';
 import type { DocSession } from '../../../../lib/docSync/types';
 import { useMediaQuery } from '../../../../lib/useMediaQuery';
 import { CommentsSide } from '../comments/CommentsSide';
+import { Composer } from '../comments/Composer';
+import { anchorFor, placeOfComposer, whereName } from '../comments/places';
 import { useDeckComments } from '../comments/useDeckComments';
 import type { Placements } from '../edit/transform';
 import { useSelection } from '../edit/selection';
@@ -74,6 +77,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
   const narrow = useMediaQuery('(width < 64rem)');
   const comments = useDeckComments(session);
   const [panelOpen, setPanelOpen] = useState(false);
+  const composing = useStore(comments.store, (state) => state.composer);
   const root = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const seen = useRef<string | null>(null);
@@ -206,6 +210,17 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
     if (showing === null) opener.current?.focus();
   }, [showing]);
 
+  const startComment = () => {
+    if (!page) return;
+    setPanelOpen(false);
+    comments.store.getState().compose(anchorFor(page, selection, boxed));
+  };
+  /** To the open text, else to the boxes of the slide. */
+  const toStage = () => {
+    if (text && handle) return handle.focus();
+    (root.current?.querySelector<HTMLElement>('[role="application"]') ?? root.current)?.focus({ preventScroll: true });
+  };
+
   /** By the button or by its key: an open text is closed first, as before a show. */
   const print = () => {
     setText(null);
@@ -219,6 +234,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
     let act: (() => void) | null = null;
     if (key === 'F5' && !event.altKey) act = () => present(mod && event.shiftKey ? (strip.open ?? undefined) : order[0]);
     else if (mod && key === 'p' && !event.altKey) act = print;
+    else if (comments.allowed && (event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey && event.code === 'KeyM') act = startComment;
     else if (mod && (key === 'z' || key === 'y') && !event.altKey && !event.defaultPrevented && !(event.target as Element).closest(FIELD)) {
       act = () => replay(key === 'y' || event.shiftKey ? 'redo' : 'undo');
     }
@@ -263,6 +279,8 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
             onAddSlide={commands.addSlide}
             onPick={pick}
             onPrint={print}
+            onComment={comments.allowed && page ? startComment : undefined}
+            onPanel={comments.allowed && narrow ? () => setPanelOpen(true) : undefined}
             onPresent={(from, button) => present(from === 'first' ? order[0] : (strip.open ?? undefined), button)}
           />
         )}
@@ -278,6 +296,23 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
             onDraw={(box) => tool && draw(tool, box)}
             onLeaveTool={() => setArmed(null)}
             onPage={(id) => pressSlide(id)}
+            // A phone only looks: a comment made there goes on the slide.
+            choosing={comments.allowed && !phone}
+            floating={
+              comments.allowed && composing
+                ? (scale) => (
+                    <Composer
+                      assetId={session.assetId}
+                      store={comments.store}
+                      anchor={composing}
+                      where={whereName(model.page(composing.pageId) ?? page, composing.elementId)}
+                      phone={phone}
+                      style={placeOfComposer(page, composing, scale)}
+                      back={toStage}
+                    />
+                  )
+                : undefined
+            }
             overlay={{
               selection,
               onSelect: select,
@@ -301,6 +336,16 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
               <Button variant="outline" size="icon" aria-label="Previous slide" disabled={at <= 0} onClick={() => pressSlide(order[at - 1])}>
                 <ChevronLeft aria-hidden="true" className="size-4" />
               </Button>
+              {comments.allowed && (
+                <>
+                  <Button variant="outline" size="icon" aria-label="Comment" disabled={!page} onClick={startComment}>
+                    <MessageSquarePlus aria-hidden="true" className="size-4" />
+                  </Button>
+                  <Button variant="outline" size="icon" aria-label="Side panel" onClick={() => setPanelOpen(true)}>
+                    <PanelRight aria-hidden="true" className="size-4" />
+                  </Button>
+                </>
+              )}
               <Button onClick={(event) => present(strip.open ?? undefined, event.currentTarget)}>
                 <Play aria-hidden="true" className="size-4" />
                 Present

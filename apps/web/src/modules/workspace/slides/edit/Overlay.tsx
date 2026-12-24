@@ -1,5 +1,6 @@
 /* The editing layer above a stage. It is not scaled, so its handles keep their size at every zoom. */
 import { useMemo, useRef, type MouseEvent } from 'react';
+import { cn } from '../../../../lib/cn';
 import type { Page, SlideElement } from '../deck';
 import { boxLabel, pageLabel } from '../stage/labels';
 import { EMU_PER_PX } from '../stage/units';
@@ -18,6 +19,8 @@ export interface OverlayProps {
   scale: number;
   selection: readonly string[];
   editable: boolean;
+  /** Takes no pointer: a reader's presses reach the slide, with its links. */
+  passive?: boolean;
   /** The box whose text is being edited. */
   editing?: string | null;
   peers?: readonly Peer[];
@@ -72,7 +75,7 @@ export function Overlay(props: OverlayProps) {
       role="application"
       aria-label={`Boxes of ${pageLabel(page)}`}
       tabIndex={-1}
-      className="absolute top-0 left-0 outline-none select-none"
+      className={cn('absolute top-0 left-0 outline-none select-none', props.passive && 'pointer-events-none')}
       style={{ width: css(page.size[0]), height: css(page.size[1]), cursor: preview?.copy ? 'copy' : undefined, clipPath: edited && holeAt(edited, css) }}
       onDoubleClick={onDoubleClick}
       onKeyDown={onKeyDown}

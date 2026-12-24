@@ -1,7 +1,9 @@
 // Where a comment of a deck is: on a slide, or on one object of it, and what it is called there.
 import type { Page, Paragraph, SlideElement } from '../deck';
+import { bounds } from '../edit/geometry';
 import { isControl, MAX_QUOTE_CODE_POINTS } from '../../docs/comments/quote';
 import { kindName } from '../stage/labels';
+import { px } from '../stage/units';
 
 export interface SlideAnchor {
   pageId: string;
@@ -86,4 +88,16 @@ export function inDeckOrder<Thread extends Anchored>(
   });
   ranked.sort((a, b) => a.slide - b.slide || a.depth - b.depth || a.thread.createdAt.localeCompare(b.thread.createdAt));
   return ranked.map(({ thread, where, gone }) => ({ thread, where, gone }));
+}
+
+/** The width of the form, as its class sets it. */
+const FORM_WIDTH = 320;
+
+/** Under the object the comment is on, else in the corner of the slide. In the pixels of the page. */
+export function placeOfComposer(page: Page, anchor: SlideAnchor, scale: number): { left: number; top: number } {
+  const element = anchor.pageId === page.id ? ownOf(page).find((each) => each.id === anchor.elementId) : undefined;
+  if (!element) return { left: 8, top: 8 };
+  const [x, y, , h] = bounds(element.frame, element.rot);
+  const widest = px(page.size[0]) * scale - FORM_WIDTH;
+  return { left: Math.max(0, Math.min(px(x) * scale, widest)), top: px(y + h) * scale + 8 };
 }

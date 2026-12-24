@@ -1,5 +1,5 @@
 /* The toolbar over the slide. A reader has only what looks: zoom, print and present. */
-import { Play, Presentation, Printer, Redo2, Undo2 } from 'lucide-react';
+import { MessageSquarePlus, PanelRight, Play, Presentation, Printer, Redo2, Undo2 } from 'lucide-react';
 import { shortcutText } from '../../docs/toolbarActions';
 import { ToolbarButton, ToolbarTip } from '../../docs/ToolbarButton';
 import { useToolbarFocus } from '../../docs/useToolbarFocus';
@@ -27,6 +27,10 @@ interface Props {
   onPick: (tool: Tool, byKey: boolean) => void;
   onPrint: () => void;
   onPresent: (from: 'first' | 'open', button: HTMLElement) => void;
+  /** Absent for who may not comment. */
+  onComment?: () => void;
+  /** Opens the panel where it is not beside the slide. */
+  onPanel?: () => void;
 }
 
 const ZOOMS: Zoom[] = ['fit', 0.5, 0.75, 1, 1.5, 2];
@@ -76,7 +80,17 @@ export function Toolbar(props: Props) {
           )}
         </>
       )}
+      {props.onComment && (
+        <ToolbarTip label="Comment" shortcut={shortcutText('Mod+Alt+M')}>
+          <ToolbarButton label="Comment" icon={MessageSquarePlus} onClick={props.onComment} />
+        </ToolbarTip>
+      )}
       <span className="flex-1" />
+      {props.onPanel && (
+        <ToolbarTip label="Side panel">
+          <ToolbarButton label="Side panel" icon={PanelRight} onClick={props.onPanel} />
+        </ToolbarTip>
+      )}
       <Pick
         label="Zoom"
         shown={zoomName(zoom)}
