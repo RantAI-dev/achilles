@@ -54,8 +54,8 @@ test('a candidate that is none is named, and stops nobody who looks for others',
 });
 
 test('an offer is told with its number and its tracks', () => {
-  const offer = (t: number, id: number, midToTrackId?: object) => state(t, 'dan', 'signal.offer', { id, midToTrackId });
-  expect(offeredTracks([offer(1, 1), offer(5, 2), offer(6, 3, { 1: 'TR_a' })], 'dan', 5)).toEqual([{ id: 2, tracks: [] }, { id: 3, tracks: ['TR_a'] }]);
+  const offer = (id: number, midToTrackId?: object) => state(1, 'dan', 'signal.offer', { id, midToTrackId });
+  expect(offeredTracks([offer(2), offer(3, { 1: 'TR_a' })], 'dan')).toEqual([{ id: 2, tracks: [] }, { id: 3, tracks: ['TR_a'] }]);
 });
 
 describe('a track goes on', () => {

@@ -3,9 +3,12 @@ import { numberOf, isPicture } from '../../signal/people.ts';
 import { symbolAt } from '../../signal/melody.ts';
 import type { Commands } from '../../driver/protocol.ts';
 import type { Stack } from '../../stack/stack.ts';
+import type { Grants } from '../../stack/token.ts';
+import type { Address, WireCommands } from '../../wire/protocol.ts';
 import type { PersonNo, RigEvent, Source, StateEvent, StepMark, TcCounters } from '../../types.ts';
 import { runCase } from '../runCase.ts';
 import type { Case } from '../types.ts';
+import { madeUpSignalling, SERVER, type Track, type Wired, type WrongSignals } from './signalling.ts';
 
 const TICK = 100;
 /** Nobody looks more often than this, because following a melody is what takes the time here. */
@@ -16,7 +19,7 @@ const LATE = 90;
 const GIVES_UP_MS = 15_000;
 
 /** What goes wrong. Without any of it every case has to pass. */
-export interface Wrong {
+export interface Wrong extends WrongSignals {
   /** Changes or drops what the pages tell, as a server with a fault would. */
   event?(event: RigEvent): RigEvent | null;
   /** Something is told that did not happen, `ms` after an event. The same event again when `what` is absent. */
@@ -37,8 +40,14 @@ interface Page {
   /** The room whose media comes. */
   gets: string | null;
   cut: boolean;
-  tracks: Map<Source, { sid: string; number: PersonNo; since: number; silent: boolean }>;
+  /** Paints nothing until then. */
+  rests: number;
+  tracks: Map<Source, Track & { number: PersonNo; since: number; silent: boolean }>;
+  /** Somebody without a browser. */
+  wired?: Wired;
 }
+
+const pageOf = (name: string): Page => ({ name, sid: '', room: null, gets: null, cut: false, rests: 0, tracks: new Map() });
 
 export function madeUpCall(wrong: Wrong = {}) {
   let now = 1000;
@@ -54,6 +63,7 @@ export function madeUpCall(wrong: Wrong = {}) {
   };
   const at = (ms: number, what: () => void) => void later.push({ at: now + ms, what });
   const state = (who: string, name: string, detail?: Record<string, unknown>) => {
+    if (pages.get(who)?.wired && !name.startsWith('signal.')) return;
     const event: StateEvent = { k: 'state', t: now, who, name, detail };
     emit(event);
     if (!adds?.after(event)) return;
@@ -63,6 +73,7 @@ export function madeUpCall(wrong: Wrong = {}) {
   };
   const inside = (room: string | null) => [...pages.values()].filter((page) => room !== null && page.room === room);
   const others = (page: Page) => inside(page.room).filter((each) => each !== page);
+  const signalling = madeUpSignalling({ wrong, inside, state, at });
 
   const symbols = (track: { number: PersonNo; since: number; silent: boolean }) =>
     Array.from({ length: TICK / 10 }, (_, i) => {
@@ -73,11 +84,11 @@ export function madeUpCall(wrong: Wrong = {}) {
   function media() {
     for (const viewer of pages.values()) {
       for (const from of inside(viewer.gets)) {
-        if (from === viewer || viewer.cut || from.cut) continue;
+        if (from === viewer || viewer.cut || from.cut || viewer.wired) continue;
         for (const [source, track] of from.tracks) {
           const about = { t: now, viewer: viewer.name, from: from.name, source };
           if (!isPicture(source)) emit({ k: 'tone', ...about, t: now - TICK, hop: 10, symbols: symbols(track) });
-          else if (now - 50 >= track.since) emit({ k: 'picture', ...about, stamp: (now - 50) % 2 ** 24, saw: track.number, width: 640, height: 360 });
+          else if (now - 50 >= track.since && now >= from.rests) emit({ k: 'picture', ...about, stamp: (now - 50) % 2 ** 24, saw: track.number, width: 640, height: 360 });
           if (now % 1000 === 0) emit({ k: 'stats', t: now, who: viewer.name, from: from.name, source, dir: 'in', codec: isPicture(source) ? 'video/VP8' : 'audio/opus', bytes: 1000 });
         }
       }
@@ -97,17 +108,25 @@ export function madeUpCall(wrong: Wrong = {}) {
 
   const gives = (to: Page, from: Page, source: Source) => state(to.name, 'trackSubscribed', { from: from.name, source });
   function comes(page: Page, room: string) {
+    signalling.opens(room);
     Object.assign(page, { room, gets: room, sid: `PA_${++sids}` });
     for (const other of others(page)) {
       state(other.name, 'participantConnected', { person: page.name });
       for (const source of other.tracks.keys()) gives(page, other, source);
       for (const source of page.tracks.keys()) gives(other, page, source);
     }
+    signalling.news(page);
   }
   function goes(page: Page, reason?: string) {
     for (const other of others(page)) state(other.name, 'participantDisconnected', { person: page.name });
     if (reason) state(page.name, 'disconnected', { reason });
+    if (reason && page.wired) signalling.sentAway(page.name, reason);
+    const { room } = page;
     page.room = null;
+    if (room !== null) {
+      signalling.news(page, 'DISCONNECTED', room);
+      signalling.empties(room);
+    }
     if (!wrong.removedStillGets) page.gets = null;
   }
   const again = (page: Page) => {
@@ -117,9 +136,23 @@ export function madeUpCall(wrong: Wrong = {}) {
     state(page.name, 'reconnected');
   };
   const view = ({ name, sid, tracks }: Page) =>
-    ({ identity: name, sid, tracks: [...tracks].map(([source, track]) => ({ source, sid: track.sid, muted: false })) });
+    ({ identity: name, sid, tracks: [...tracks].map(([source, track]) => ({ source, sid: track.sid, muted: track.muted ?? false })) });
 
-  function publish(page: Page, { source, person, insist, loseSignal }: Commands['publish']['needs']) {
+  /** Something of a page waits. Nobody else lets the time pass while the case waits for it. */
+  async function held(page: Page, what: 'offer', ms: number) {
+    let waits = true;
+    state(page.name, 'held', { what });
+    at(ms, () => {
+      waits = false;
+      state(page.name, 'released', { what });
+    });
+    while (waits) {
+      await new Promise((done) => setImmediate(done));
+      await pass(TICK);
+    }
+  }
+  async function publish(page: Page, { source, person, insist, loseSignal, holdOffer }: Commands['publish']['needs']) {
+    if (holdOffer) await held(page, 'offer', holdOffer);
     if (insist) {
       state(page.name, 'offers', { codecs: ['h264'] });
       if (wrong.noAnswer) return new Promise(() => {});
@@ -130,11 +163,19 @@ export function madeUpCall(wrong: Wrong = {}) {
       state(page.name, 'reconnected');
     }
     const number = numberOf(person, source);
-    page.tracks.set(source, { sid: `TR_${++sids}`, number, since: now, silent: false });
+    const sid = `TR_${++sids}`;
+    page.tracks.set(source, { sid, number, since: now, silent: false });
     if (!isPicture(source)) emit({ k: 'melody-start', t: now, who: page.name, source, person: number, ctx: now / 1000 });
     emit({ k: 'clock', t: now, who: page.name, ctx: now / 1000 });
     for (const other of others(page)) gives(other, page, source);
-    return Promise.resolve({ ms: 0, trackId: '' });
+    signalling.news(page);
+    return { ms: 0, trackId: sid };
+  }
+  function unpublish(page: Page, source: Source) {
+    const track = page.tracks.get(source)!;
+    page.tracks.delete(source);
+    signalling.without(track, page.room);
+    signalling.news(page);
   }
   const speaks = (page: Page, on: boolean) => {
     page.tracks.get('microphone')!.silent = !on;
@@ -148,6 +189,9 @@ export function madeUpCall(wrong: Wrong = {}) {
     const page = pages.get(who)!;
     if (name === 'publish') return publish(page, needs as Commands['publish']['needs']);
     if (name === 'look') return Promise.resolve({ state: 'connected', recording: false, me: view(page), others: others(page).map(view) });
+    if (name === 'leave') goes(page);
+    if (name === 'unpublish') unpublish(page, (needs as Commands['unpublish']['needs']).source);
+    if (name === 'fault') page.rests = now + (needs as Commands['fault']['needs']).ms;
     if (name === 'talk') speaks(page, (needs as Commands['talk']['needs']).on);
     if (name === 'sendData') {
       const { text, topic, to } = needs as Commands['sendData']['needs'];
@@ -192,17 +236,44 @@ export function madeUpCall(wrong: Wrong = {}) {
       await pass(ms);
       return end();
     },
-    join(who: string, { room }: { room: string }) {
-      const page: Page = { name: who, sid: '', room: null, gets: null, cut: false, tracks: new Map() };
+    join(who: string, { room }: { room: string }, { holdCandidate }: Partial<Commands['join']['needs']> = {}) {
+      const page = pageOf(who);
       pages.set(who, page);
       comes(page, room);
+      if (holdCandidate) {
+        state(who, 'held', { what: 'candidate' });
+        at(holdCandidate, () => state(who, 'released', { what: 'candidate' }));
+      }
       return Promise.resolve({ ms: 0, identity: who });
     },
-    service(method: string, body: Record<string, unknown>) {
+    wire: {
+      server: SERVER,
+      join(who: string, { room, canSubscribe = true, canPublish = true, canPublishData = true }: Grants, { address, holdsAnswers = false }: WireCommands['join']['needs']) {
+        const wired: Wired = { address, holds: holdsAnswers, rights: { canSubscribe, canPublish, canPublishData }, open: null, again: false, wants: new Set() };
+        const page = { ...pageOf(who), wired };
+        const there = inside(room);
+        pages.set(who, page);
+        comes(page, room);
+        return Promise.resolve(signalling.joined(page, wired, there));
+      },
+      knock: (who: string, _: Grants, kind: string, address: Address, door: 'join' | 'check') => Promise.resolve(signalling.knocked(who, kind, address, door)),
+      answers: (who: string, on: boolean) => Promise.resolve(signalling.answers(pages.get(who)!, on)),
+      subscribe: (who: string, tracks: string[]) => Promise.resolve(signalling.asksFor(pages.get(who)!, tracks)),
+      leave(who: string) {
+        const page = pages.get(who);
+        if (page?.room) {
+          goes(page);
+          state(who, 'signal.closed', { code: 1000 });
+        }
+        return Promise.resolve(null);
+      },
+    },
+    service(method: string, body: Record<string, unknown>, grant: { roomList?: true }) {
       const room = body.room as string;
+      if (method === 'DeleteRoom') for (const page of inside(room)) goes(page, 'ROOM_DELETED');
       if (method === 'RemoveParticipant') goes(pages.get(body.identity as string)!, 'PARTICIPANT_REMOVED');
       if (method === 'SendData') send(room, Buffer.from(body.data as string, 'base64').toString(), body.topic as string, body.destinationIdentities as string[]);
-      return Promise.resolve({ status: 200, body: { participants: inside(room).map(view) } });
+      return Promise.resolve(signalling.asked(method, body, grant));
     },
   } as unknown as Stack;
   const lines = () => {

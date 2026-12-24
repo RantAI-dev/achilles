@@ -83,6 +83,6 @@ export function reachable(seen: Seen, who: string): { address: string; port: num
 }
 
 /** Tracks for which an offer of the server has a place, by the sid of the track. */
-export const offeredTracks = (events: readonly RigEvent[], who: string, after: number): { id: number; tracks: string[] }[] =>
-  states(events, who, `${SIGNAL}offer`).filter(({ t }) => t >= after)
+export const offeredTracks = (events: readonly RigEvent[], who: string): { id: number; tracks: string[] }[] =>
+  states(events, who, `${SIGNAL}offer`)
     .map(({ detail }) => ({ id: Number(detail?.id), tracks: Object.values((detail?.midToTrackId ?? {}) as Record<string, string>) }));
