@@ -236,7 +236,7 @@ impl Vp8 {
             // int64 walk so an extended picture ID at MaxInt32 cannot wrap the loop.
             let mut first = i64::from(prev_max_picture_id);
             let last = i64::from(ext_picture_id);
-            let threshold = 50_i64;
+            let threshold = i64::try_from(MISSING_PICTURE_IDS_THRESHOLD).unwrap_or(i64::MAX);
             if last.wrapping_sub(first) >= threshold {
                 first = last.wrapping_sub(threshold).wrapping_add(1);
             }
