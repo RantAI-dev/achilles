@@ -1,0 +1,70 @@
+/** What people without a browser were told, taken from the messages themselves. */
+import type { RigEvent, StateEvent } from '../types.ts';
+import { SIGNAL } from '../wire/protocol.ts';
+import { states } from './checks.ts';
+import type { Look, Seen } from './types.ts';
+
+/** A track in a message of the server, by the names the protocol gives. */
+export interface ToldTrack {
+  sid: string;
+  type: string;
+  source: string;
+  muted: boolean;
+  mimeType: string;
+}
+
+export interface ToldPerson {
+  identity: string;
+  sid: string;
+  state: string;
+  tracks: ToldTrack[];
+  permission?: { canSubscribe: boolean; canPublish: boolean; canPublishData: boolean };
+}
+
+export interface JoinAnswer {
+  room?: { name: string; sid: string; departureTimeout: number };
+  participant?: ToldPerson;
+  otherParticipants: ToldPerson[];
+  pingInterval: number;
+  pingTimeout: number;
+}
+
+/** The messages of this name since the last step began. */
+export const signals = ({ events, start }: Seen, who: string, name: string): StateEvent[] =>
+  states(events, who, `${SIGNAL}${name}`).filter(({ t }) => t >= start);
+
+export const joinAnswerOf = (seen: Seen, who: string): JoinAnswer | undefined =>
+  signals(seen, who, 'join').at(-1)?.detail as JoinAnswer | undefined;
+
+/** The news about somebody. Everybody is also told about themselves. */
+export const newsOf = (seen: Seen, who: string, about: string): ToldPerson[] =>
+  signals(seen, who, 'update').flatMap(({ detail }) => detail?.participants as ToldPerson[]).filter(({ identity }) => identity === about);
+
+/** Somebody was told to go for this reason, for good, and then the connection was closed. */
+export const sentAway = (who: string, reason: string): Look => (seen) => {
+  const [leave] = signals(seen, who, 'leave');
+  if (!leave) return [`${who} was not told to go`];
+  const { reason: given, action } = leave.detail as { reason: string; action: string };
+  const closed = signals(seen, who, 'closed').some(({ t }) => t >= leave.t);
+  return [
+    ...(given === reason && action === 'DISCONNECT' ? [] : [`${who} was told ${given}, ${action}`]),
+    ...(closed ? [] : [`the connection of ${who} is still open`]),
+  ];
+};
+
+/** Addresses under which the server says it can be reached, from its messages and descriptions. */
+export function reachable(seen: Seen, who: string): { address: string; port: number }[] {
+  const texts = [
+    ...signals(seen, who, 'trickle').map(({ detail }) => (JSON.parse(String(detail?.candidateInit)) as { candidate: string }).candidate),
+    ...['answer', 'offer'].flatMap((name) => signals(seen, who, name)).flatMap(({ detail }) => String(detail?.sdp).split(/\r?\n/)),
+  ];
+  return texts.flatMap((text) => {
+    const [, address, port] = /candidate:\S+ \d+ \w+ \d+ (\S+) (\d+) typ /.exec(text) ?? [];
+    return address ? [{ address, port: Number(port) }] : [];
+  });
+}
+
+/** Tracks for which an offer of the server has a place, by the sid of the track. */
+export const offeredTracks = (events: readonly RigEvent[], who: string, after: number): { id: number; tracks: string[] }[] =>
+  states(events, who, `${SIGNAL}offer`).filter(({ t }) => t >= after)
+    .map(({ detail }) => ({ id: Number(detail?.id), tracks: Object.values((detail?.midToTrackId ?? {}) as Record<string, string>) }));

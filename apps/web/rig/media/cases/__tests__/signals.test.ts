@@ -1,0 +1,84 @@
+import { describe, expect, test } from 'bun:test';
+import { symbolAt } from '../../signal/melody.ts';
+import type { RigEvent } from '../../types.ts';
+import { expected } from '../cast.ts';
+import { goesOn } from '../goesOn.ts';
+import { newsOf, offeredTracks, reachable, sentAway } from '../signals.ts';
+import type { Seen } from '../types.ts';
+import { picture, state } from './made.ts';
+
+const seen = (events: RigEvent[], start = 1000, by = 30_000): Seen => ({ events, start, end: start, by });
+
+describe('somebody is sent away', () => {
+  const leave = (reason: string, action = 'DISCONNECT') => state(2000, 'ben', 'signal.leave', { reason, action });
+  const closed = (t: number) => state(t, 'ben', 'signal.closed', { code: 1000 });
+  const wrong = (...events: RigEvent[]) => sentAway('ben', 'ROOM_DELETED')(seen(events)).length;
+
+  test('when the reason comes first and the end of the connection after it', () => {
+    expect(wrong(leave('ROOM_DELETED'), closed(2001))).toBe(0);
+    expect(wrong(leave('ROOM_DELETED'))).toBe(1);
+    expect(wrong(closed(1999), leave('ROOM_DELETED'))).toBe(1);
+    expect(wrong(closed(2001))).toBe(1);
+  });
+
+  test('and not with another reason, or when they are asked to come back', () => {
+    expect(wrong(leave('PARTICIPANT_REMOVED'), closed(2001))).toBe(1);
+    expect(wrong(leave('ROOM_DELETED', 'RESUME'), closed(2001))).toBe(1);
+  });
+});
+
+test('news is about the one who is asked for, and from after the step', () => {
+  const news = (t: number, identity: string) => state(t, 'ana', 'signal.update', { participants: [{ identity }, { identity: 'ana' }] });
+  expect(newsOf(seen([news(2000, 'ben')]), 'ana', 'ben')).toHaveLength(1);
+  expect(newsOf(seen([news(999, 'ben'), news(2000, 'cleo')]), 'ana', 'ben')).toEqual([]);
+});
+
+test('the server is reached where a candidate says, in a message of its own or in a description', () => {
+  const line = (address: string) => `candidate:1 1 udp 2130648831 ${address} 7882 typ host`;
+  const events = [
+    state(2000, 'ben', 'signal.trickle', { candidateInit: JSON.stringify({ candidate: line('10.0.0.1') }) }),
+    state(2000, 'ben', 'signal.answer', { sdp: `v=0\r\na=${line('10.0.0.2')}\r\n` }),
+  ];
+  expect(reachable(seen(events), 'ben')).toEqual([{ address: '10.0.0.1', port: 7882 }, { address: '10.0.0.2', port: 7882 }]);
+  expect(reachable(seen([]), 'ben')).toEqual([]);
+});
+
+test('an offer is told with its number and its tracks', () => {
+  const offer = (t: number, id: number, midToTrackId?: object) => state(t, 'dan', 'signal.offer', { id, midToTrackId });
+  expect(offeredTracks([offer(1, 1), offer(5, 2), offer(6, 3, { 1: 'TR_a' })], 'dan', 5)).toEqual([{ id: 2, tracks: [] }, { id: 3, tracks: ['TR_a'] }]);
+});
+
+describe('a track goes on', () => {
+  const every = (from: number, to: number, saw = 1) =>
+    Array.from({ length: (to - from) / 100 }, (_, i) => picture(from + i * 100, saw));
+  const wrong = (events: RigEvent[]) => goesOn(expected('ben', 'ana', ['camera']))(seen(events, 10_000, 20_000)).length;
+
+  test('while no gap since the step is longer than 2 s, what may still be on its way left out', () => {
+    expect(wrong(every(9000, 20_000))).toBe(0);
+    expect(wrong([...every(9000, 13_000), ...every(14_900, 20_000)])).toBe(0);
+    expect(wrong([...every(9000, 13_000), ...every(15_000, 20_000)])).toBe(1);
+    expect(wrong(every(9000, 16_600))).toBe(0);
+    expect(wrong(every(9000, 16_400))).toBe(1);
+  });
+
+  test('only with the right number in it', () => {
+    expect(wrong([...every(9000, 13_000), ...every(13_000, 16_000, 2), ...every(16_000, 20_000)])).toBe(1);
+    expect(wrong([])).toBe(1);
+  });
+
+  test('and a melody in the same way', () => {
+    const DAY = 1_798_099_000_000;
+    const tone = (from: number, ms: number): RigEvent => ({
+      k: 'tone', t: DAY + from, viewer: 'ben', from: 'ana', source: 'microphone', hop: 10,
+      symbols: Array.from({ length: ms / 10 }, (_, i) => symbolAt(1, Math.floor((from + i * 10 + 5 - 90) / 60))),
+    });
+    const heard = (...tones: RigEvent[]) => goesOn(expected('ben', 'ana', ['microphone']))(seen([
+      { k: 'melody-start', t: DAY, who: 'ana', source: 'microphone', person: 1, ctx: DAY / 1000 },
+      { k: 'clock', t: DAY, who: 'ana', ctx: DAY / 1000 },
+      ...tones,
+    ], DAY + 10_000, DAY + 16_000)).length;
+    expect(heard(tone(9000, 7000))).toBe(0);
+    expect(heard(tone(9000, 2000), tone(13_000, 3000))).toBe(0);
+    expect(heard(tone(9000, 2000), tone(13_500, 2500))).toBe(1);
+  });
+});

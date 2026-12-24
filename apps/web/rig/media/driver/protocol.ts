@@ -33,6 +33,8 @@ export interface Commands {
       dynacast?: boolean;
       /** For how many videos the window is divided. 4 when absent, which leaves 640x360 to each. */
       places?: number;
+      /** Holds the first ICE candidate of this page back for so many milliseconds, and those behind it. */
+      holdCandidate?: number;
     };
     gives: { ms: number; server?: string; identity: string };
   };
@@ -47,6 +49,8 @@ export interface Commands {
       insist?: boolean;
       /** The signalling is lost once the server was asked for the track, or once it has promised it. Media is not agreed on then. */
       loseSignal?: 'asked' | 'promised';
+      /** Holds the next offer of this page back for so many milliseconds. */
+      holdOffer?: number;
       /** Silence suppression of the microphone. Our product has it on, the rig off, so that every packet counts. */
       dtx?: boolean;
       /** The person of the marker case: plain magenta, and 1000 Hz half a second on and off, no strip and no melody. */
