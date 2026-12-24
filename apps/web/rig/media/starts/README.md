@@ -66,6 +66,10 @@ sender that did not paint, or a sender that began to paint more than 500 ms afte
 that went around the shaping void all starts. A join or a publish that fails is a result (`FAILED`), not
 a void start.
 
+A server that takes too much of the CPU slows this machine, its worst starts are the ones voided, and the
+medians of the rest look better. So the table says how many of the driven starts were void for load, and
+with more than 2 of 7 of them that the medians are not to be used.
+
 ## What it can not tell
 
 - Stripes of 2 px are not real text. A picture can be called sharp and be hard to read, or the reverse.

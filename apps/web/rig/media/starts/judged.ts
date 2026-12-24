@@ -10,6 +10,7 @@ import { voidReasons } from './voided.ts';
 
 export interface JudgedStart extends Start {
   void: string[];
+  voidForLoad: boolean;
   share?: ShareNumbers;
   join?: JoinNumbers;
   /** Share only. Null when the server's log has no line about it. */
@@ -30,12 +31,16 @@ export function judged(driven: Driven, events: readonly RigEvent[], serverLog: s
   return {
     ...driven,
     liveKit: isLiveKit(serverLog),
-    starts: driven.starts.map((start) => ({
-      ...start,
-      void: [...shaping, ...voidReasons(events, start, driven.what)],
-      ...(driven.what === 'share'
-        ? { share: shareNumbers(events, start), allocator: congestion(changes, VIEWER, start.asked, start.end) }
-        : { join: joinNumbers(events, start) }),
-    })),
+    starts: driven.starts.map((start) => {
+      const own = voidReasons(events, start, driven.what);
+      return {
+        ...start,
+        void: [...shaping, ...own.map(({ text }) => text)],
+        voidForLoad: own.some(({ kind }) => kind === 'load'),
+        ...(driven.what === 'share'
+          ? { share: shareNumbers(events, start), allocator: congestion(changes, VIEWER, start.asked, start.end) }
+          : { join: joinNumbers(events, start) }),
+      };
+    }),
   };
 }
