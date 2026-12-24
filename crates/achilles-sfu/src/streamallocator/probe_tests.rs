@@ -292,6 +292,21 @@ fn a_ping_goes_before_the_prober_at_the_same_instant() {
 }
 
 #[test]
+fn a_late_wake_up_is_one_round_of_the_prober_at_the_time_it_runs() {
+    let (mut bench, start) = probing();
+    bench.engine.track(key(1)).can_write_probes = false;
+    bench.advance(start + 35 * MS);
+    bench.forget();
+    // The rounds at 40, 50, .. 80 ms are missed. Go makes one, which goes on by one bucket: 3 * 418
+    // bytes less the 1100 of the first round, and no fewer than 1100 (prober.go:290-291, :558-569)
+    let late = start + 85 * MS;
+    bench.engine.now = late;
+    bench.run();
+    assert_eq!(bench.handled, [(late, Event::SendProbe(1100))]);
+    assert_eq!(bench.alloc.next_wake_up(), Some(late + 10 * MS));
+}
+
+#[test]
 fn a_ping_that_ends_the_probe_leaves_the_prober_nothing_at_that_instant() {
     let (mut bench, start) = probing();
     bench.engine.track(key(1)).can_write_probes = false;
