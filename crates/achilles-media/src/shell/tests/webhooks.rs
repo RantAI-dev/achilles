@@ -226,7 +226,7 @@ async fn the_api_server_hears_who_comes_and_goes_and_when_a_room_ends() {
 
 #[tokio::test]
 async fn an_event_keeps_its_id_over_all_tries_and_each_try_is_signed_anew() {
-    let refused_twice = |_: &Got, before| {
+    let refused_twice = |_: &Got, before: usize| {
         if before < 2 {
             Reply::Status(503)
         } else {
