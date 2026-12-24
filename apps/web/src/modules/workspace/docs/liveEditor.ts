@@ -7,6 +7,7 @@ import { isRefused } from '../../../api/errors';
 
 export const CHOICE_KEY = 'achilles.docEditor';
 export const SHEET_CHOICE_KEY = 'achilles.sheetEditor';
+export const SLIDE_CHOICE_KEY = 'achilles.slideEditor';
 
 /** One screen a browser may choose: where the choice is kept and the parameter that sets it. */
 function browserChoice(key: string, param: string) {
@@ -48,12 +49,15 @@ function browserChoice(key: string, param: string) {
 
 const docChoice = browserChoice(CHOICE_KEY, 'doc-editor');
 const sheetChoice = browserChoice(SHEET_CHOICE_KEY, 'sheet-editor');
+const slideChoice = browserChoice(SLIDE_CHOICE_KEY, 'slide-editor');
 
 export const isDocEditorOn = docChoice.isOn;
 export const setDocEditorOn = docChoice.set;
 export const takeDocEditorParam = docChoice.takeParam;
 export const isSheetEditorOn = sheetChoice.isOn;
 export const setSheetEditorOn = sheetChoice.set;
+export const isSlideEditorOn = slideChoice.isOn;
+export const setSlideEditorOn = slideChoice.set;
 
 function useOffered(choice: ReturnType<typeof browserChoice>): boolean {
   const on = useSyncExternalStore(choice.subscribe, choice.isOn);
@@ -85,3 +89,6 @@ export const useShowsDocScreen = (asset: AssetResponse | undefined, readError: u
 
 export const useShowsSheetScreen = (asset: AssetResponse | undefined, readError: unknown): boolean =>
   useShows(sheetChoice, 'sheet', asset, readError);
+
+export const useShowsSlideScreen = (asset: AssetResponse | undefined, readError: unknown): boolean =>
+  useShows(slideChoice, 'slide', asset, readError);
