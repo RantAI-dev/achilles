@@ -1,0 +1,79 @@
+// The deck on the Drive with comments: threads put there by the demo server, and what the screen shows.
+import { act } from '@testing-library/react';
+import * as Y from 'yjs';
+import { demoRuntime } from '../../../../../api/demoRuntime';
+import { ALEX_ID, JORDAN_ID, resetDemo } from '../../../drive/__tests__/demoDriveHarness';
+import type { Screen } from '../../../docs/__tests__/screenHarness';
+import type { DeckModel } from '../../model/deckModel';
+import { served, slidesOf } from '../../screen/__tests__/support';
+import { DECK_ID, opened, settle, type SlideScreenOptions } from '../../live/__tests__/slideHarness';
+
+export { ALEX_ID, DECK_ID, JORDAN_ID, resetDemo, served, settle };
+
+export interface Commented extends Screen {
+  /** Each request the app made, as `METHOD path`. */
+  requests: string[];
+  /** A box of the deck's first slide, one of its second, and the two slides. */
+  ids: { first: string; second: string; box: string; far: string };
+}
+
+/** Words put into the first paragraph of a box. */
+export function type(model: DeckModel, page: string, element: string, words: string): void {
+  // The room's copy is changed by hand: the model writes text only through its editor.
+  const body = model.body({ page, element })!.get(0) as unknown as { insert(at: number, content: unknown[]): void };
+  body.insert(0, [new Y.XmlText(words)]);
+}
+
+export async function openCommented(options: SlideScreenOptions = {}): Promise<Commented> {
+  const requests: string[] = [];
+  const ids = { first: 's1', second: '', box: '', far: '' };
+  const screen = await opened({
+    fill: (model) => {
+      slidesOf(2)(model);
+      ids.second = model.slides()[1].id;
+      ids.box = model.actions.addText('s1', [1_000_000, 1_000_000, 3_000_000, 1_000_000]) as string;
+      ids.far = model.actions.addShape(ids.second, 'rect', [1_000_000, 1_000_000, 3_000_000, 1_000_000]) as string;
+      type(model, 's1', ids.box, 'Numbers for the board');
+    },
+    script: (req, pass) => {
+      requests.push(`${req.method} ${req.path}`);
+      return pass();
+    },
+    ...options,
+  });
+  return Object.assign(screen, { requests, ids });
+}
+
+/** A call the demo server gets from somebody, past the app. */
+export async function asPerson<T>(userId: string, path: string, method: string, body?: unknown): Promise<T> {
+  const demo = demoRuntime!.fetch;
+  demo.setActingUser(userId);
+  const response = demo(`/v1/slides/${DECK_ID}${path}`, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  demo.setActingUser(ALEX_ID);
+  const answer = await response;
+  if (!answer.ok) throw new Error(`${method} ${path} answered ${answer.status}: ${await answer.text()}`);
+  return (answer.status === 204 ? undefined : await answer.json()) as T;
+}
+
+/** A thread that `userId` started on a slide or an object, and a hint of it to the client. */
+export async function thread(doc: Screen, pageId: string, elementId: string | null, body: string, userId = JORDAN_ID): Promise<string> {
+  const anchor = elementId === null ? { pageId } : { pageId, elementId };
+  const made = await asPerson<{ id: string }>(userId, '/comment-threads', 'POST', { anchor, body });
+  await hint(doc, made.id);
+  return made.id;
+}
+
+export async function hint(doc: Screen, threadId: string, change: 'created' | 'updated' | 'deleted' = 'created') {
+  act(() => doc.h.room.comment(threadId, change));
+  // Hints that arrive close together are read once, a moment later.
+  await settle(doc, 1100);
+}
+
+export const panel = () => document.querySelector<HTMLElement>('section[aria-label="Comments"]');
+export const cards = () => [...(panel()?.querySelectorAll<HTMLElement>('article') ?? [])];
+/** The first comment of each thread in the panel, in the order shown. */
+export const listed = () => cards().map((card) => card.querySelector('[data-comment-body]')?.textContent);

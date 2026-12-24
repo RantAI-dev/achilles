@@ -6,6 +6,8 @@ import type * as Y from 'yjs';
 import { Button } from '../../../../components/ui/button';
 import type { DocSession } from '../../../../lib/docSync/types';
 import { useMediaQuery } from '../../../../lib/useMediaQuery';
+import { CommentsSide } from '../comments/CommentsSide';
+import { useDeckComments } from '../comments/useDeckComments';
 import type { Placements } from '../edit/transform';
 import { useSelection } from '../edit/selection';
 import type { Point } from '../edit/geometry';
@@ -70,6 +72,8 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
   const [showing, setShowing] = useState<string | null>(null);
   const [printing, setPrinting] = useState(false);
   const narrow = useMediaQuery('(width < 64rem)');
+  const comments = useDeckComments(session);
+  const [panelOpen, setPanelOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const seen = useRef<string | null>(null);
@@ -319,6 +323,18 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
           )
         )}
       </div>
+      {comments.allowed && (
+        <CommentsSide
+          assetId={session.assetId}
+          comments={comments}
+          model={model}
+          onChoose={() => {}}
+          wide={!narrow && !phone}
+          open={panelOpen}
+          onOpenChange={setPanelOpen}
+          back={() => root.current}
+        />
+      )}
       <p role="status" className={line ? 'absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-md bg-tip px-3 py-2 text-sm text-tip-foreground shadow-lg' : 'sr-only'}>
         {line}
       </p>

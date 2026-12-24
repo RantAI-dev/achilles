@@ -40,6 +40,9 @@ export function useChosenThread(
 }
 
 /** Deleted threads that still hold a reply somebody typed. */
-export function deletedWithReply({ drafts, gone }: CommentsState): CommentThreadResponse[] {
+export function deletedWithReply<Thread extends { id: string }>({
+  drafts,
+  gone,
+}: Pick<CommentsState<Thread, unknown>, 'drafts' | 'gone'>): Thread[] {
   return Object.values(drafts).flatMap(({ thread, text }) => (thread && text && gone.has(thread.id) ? [thread] : []));
 }
