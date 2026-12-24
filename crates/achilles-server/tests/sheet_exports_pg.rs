@@ -312,8 +312,14 @@ async fn whoever_may_view_the_sheet_gets_its_csv() {
 
     let readers = [&server.world.owner, &viewer, &commenter, &guest];
     for (done, who) in readers.into_iter().enumerate() {
-        let (status, _, body) = server.export(who, asset).await;
+        let (status, headers, body) = server.export(who, asset).await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
+        // The answer holds a download address.
+        let cache = headers.get(header::CACHE_CONTROL);
+        assert_eq!(
+            cache.and_then(|value| value.to_str().ok()),
+            Some("no-store")
+        );
         assert_eq!(body["format"], "csv", "{body}");
         assert_eq!(body["filename"], "Office budget - January.csv", "{body}");
         assert!(body["url"].as_str().unwrap().contains("X-Amz-Expires=300"));
