@@ -29,6 +29,8 @@ pub use types::{
 
 use crate::error::MeetingError;
 use crate::recordings::log_crypto::{LogKey, LogKeyring};
+// The one function that says where a raw log lives: workers write there, the purge deletes there.
+use crate::recordings::purge::log_prefix;
 use crate::recordings::service::RecordingWakes;
 use crate::recordings::store::RecordingOutputStore;
 
@@ -261,15 +263,6 @@ fn check_owner(owner: &str) -> Result<(), ControlError> {
             "a worker name has 1 to 128 characters".to_owned(),
         ))
     }
-}
-
-/// The prefix of every log object of a recording.
-fn log_prefix(org_id: Uuid, recording_id: Uuid) -> String {
-    format!(
-        "recording-logs/{}/{}/",
-        org_id.hyphenated(),
-        recording_id.hyphenated()
-    )
 }
 
 /// The log objects that count, in reading order. What an object left out is kept on the
