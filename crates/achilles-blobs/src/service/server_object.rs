@@ -5,6 +5,7 @@ use achilles_core::error::FieldError;
 use sqlx::PgConnection;
 
 use super::*;
+use crate::VerifiedObject;
 use crate::orphan_keys::has_orphan_prefix;
 
 /// Maximum object size accepted for server-written objects (4 GiB).
