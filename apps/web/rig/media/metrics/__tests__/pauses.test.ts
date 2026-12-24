@@ -42,6 +42,12 @@ describe('a pause of the sound device', () => {
     }
   });
 
+  test('does not explain a gap of more than ten times the jump', () => {
+    const small = measured([...jump(clean, 4000, 30), ...counters()]);
+    expect([near(small.goneMs), small.pausedMs]).toEqual([true, 0]);
+    expect(near(measured([...jump(clean, 4000, 50), ...counters()]).pausedMs)).toBe(true);
+  });
+
   test('is not proven by a receiver that played less than the time that passed', () => {
     const slow = counters((at) => (at >= 4000 ? { totalSamplesReceived: 480_000 + (at - 400) * 48 } : {}));
     expect(near(measured([...clean, ...slow]).goneMs)).toBe(true);
