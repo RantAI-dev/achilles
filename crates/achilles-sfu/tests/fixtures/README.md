@@ -1,0 +1,456 @@
+# Case files recorded from LiveKit's Go code
+
+Each file holds inputs, outputs and inner states recorded from LiveKit server v1.14.1, commit
+`8a74bad9688b94282ffb8f511a1f6645738886d1`, and from the `mediatransportutil` module it pins
+(`v0.0.0-20261116220501-6af81419a977`). A program wrote them. Nobody typed a case, and nobody edits one.
+
+## Files
+
+JSON Lines, one file per part and profile: `<part>/<profile>.jsonl`. Parts: `vp8desc`, `vp8temporal`, `vp8munger`,
+`rangemap`, `rtpmunger`, `trenddetector`, `nacktracker`, `channelobserver`, `remotebwe`, `videolayerselector`, `proberegulator`,
+`probecontroller`, `probeobserver`, `prober`.
+
+Line 1 is the header:
+
+```json
+{"format":1,"part":"vp8munger","profile":"reorder","livekit":"8a74bad9688b94282ffb8f511a1f6645738886d1","go":"1.26.9","oracle":"<commit of the oracle>","seed":"0000000000000001","cases":2}
+```
+
+`seed` is 16 hex digits, or `null` when no generator made the inputs, as in `remotebwe/recorded.jsonl`. `cases` is the number of lines after the header.
+Every other line is one case, a whole scenario on one object:
+
+```json
+{"id":"<part>/<profile>/000012","init":{},"steps":[["name",<inputs>,"=>",<outputs>]],"state":[[16,{}],[32,{}]],"final":{}}
+```
+
+- `init` says how the object is built, see each part.
+- A step is an array: the step name, the inputs in order, the string `"=>"`, the outputs in order.
+- `state` is the dump of every field of the Go struct after step 16, 32, 48 and so on. Steps count from 1. `final` is the
+  dump after the last step, always present. A part without inner state has `"state":[]` and `"final":{}`.
+
+Values:
+
+- Integers are exact. Unsigned 64-bit fields use the whole range up to 18446744073709551615, so read them as `u64`, never as a float.
+- A floating point number is a string, the text Go prints with `strconv.FormatFloat(f, 'g', -1, 64)`: the shortest decimal that gives
+  the same `f64` again, so parse it and compare the bits. It has an exponent below 1e-4 and from 1e6 on (`"1e-05"`, `"1.5e+06"`).
+  Not a number and the infinities are `"NaN"`, `"+Inf"` and `"-Inf"`. No `f64` stands in a file as a JSON number.
+- Times and durations are whole nanoseconds. A time counts from the time 0 of the case. Go's zero time, a time never set, is `null`.
+- Bytes are lowercase hex in a string. No bytes is `""`. An absent value is `null`.
+- Keys in a dump are the Go field names in snake case.
+- An ordered map of Go is an array of `[key, value]` pairs in its order, oldest first.
+- A function that can fail has as first output the name of the error, or `null` when it worked. After an error name only the
+  outputs this file lists for that error follow.
+- `"invalid"` as the error means the Go code panicked on this input. No committed case has it. It exists for replay, and the port
+  returns its error `Invalid` there and changes nothing.
+
+## Rules the recorder keeps
+
+- The same seed gives the same bytes. Case number n of a profile and a seed is the same whatever the count is.
+- The recorded files `vp8.go`, `codecmunger.go`, `null.go` (`pkg/sfu/codecmunger/`), `rtpmunger.go`, `utils/rangemap.go`,
+  `temporallayerselector/vp8.go` and, in the module, `codec/vp8.go`, `codec/helpers.go` and `IsVP8KeyFrame` of `codec/keyframe.go`
+  were searched for `time.`, `rand.`, `go func`, `sync.` and `chan`: no match. They start no goroutine, read no clock and draw no random number.
+  The same holds for `videolayerselector.go`, `base.go`, `simulcast.go`, `null.go` (`pkg/sfu/videolayerselector/`) and `temporallayerselector/null.go`.
+- `ccutils/trenddetector.go` and `bwe/remotebwe/{remote_bwe,channel_observer,nack_tracker}.go` start no goroutine and draw no random number. They
+  read the clock, see the next section. The same holds for `ccutils/probe_regulator.go`, `bwe/remotebwe/probe_controller.go` and `pacer/probe_observer.go`.
+- `ccutils/prober.go` starts one goroutine, which wakes up by a ticker. See part `prober`.
+- They iterate over no Go map. The ordered map (`github.com/elliotchance/orderedmap/v3`) keeps a linked list, and the dump walks that list.
+
+## Time
+
+The parts `trenddetector`, `nacktracker`, `channelobserver`, `remotebwe`, `proberegulator`, `probecontroller` and `probeobserver` depend on the time
+between two calls, and so does `prober`, which has a step for time of its own. There `init.now` is the time
+at which the object is made, and the first input of every step is the time of that call. It never goes back. The code sees exactly that time, so a
+limit can be met to the nanosecond.
+
+Go reads the clock itself, with `time.Now`, `time.Since`, `mono.Now` and `mono.UnixNano`. The recorder runs each case in a bubble of Go's own package
+`testing/synctest`, where the clock stands still and moves only while every goroutine sleeps, by the length of that sleep and in no real time.
+Before each step the recorder sleeps until the time of the step and then checks that `time.Since` and `mono.Now` both show it.
+**No line of LiveKit's source is changed for this**, and none is changed anywhere else: the recorder only adds test files.
+
+A case may start at 0 or at any later time. Nothing in a dump but the times themselves may depend on it.
+
+## Settings
+
+Those of production:
+
+- Range map: size 100, keys and values `uint64` (`rtpmunger.go:76`).
+- RTP munger: `NewRTPMunger(logger)` (`forwarder.go:314`). It has no other setting.
+- VP8 munger: `NewVP8FromOther(NewNull())`, as `forwarder.go:316` and `:432` build it, and `NewVP8FromOther(<the VP8 munger in use>)` when the codec is determined again.
+- Temporal selector: `NewVP8(logger)` (`forwarder.go:433`). It has no setting.
+- A packet reaches the munger and the selector as the receive buffer hands it over without a dependency descriptor
+  (`buffer/buffer_base.go:1390` to 1420): `ExtPacket.VP8` is the result of `Unmarshal`, `ExtPacket.Temporal` is its `TID`,
+  `ExtPacket.IsKeyFrame` is its `IsKeyFrame`.
+
+- Estimate from REMB: `DefaultRemoteBWEConfig` with nothing changed, which is what the server takes without a setting of its own
+  (`config.go:676`, `transport.go:664`). The parts below it take their two default configs, with and without a probe.
+- Probing: `DefaultProbeControllerConfig` and in it `DefaultProbeRegulatorConfig`. The profile `configs` of `proberegulator` has others.
+- Video layer selector: `NewNull(logger)`, `SetMaxTemporal(3)`, `SetEnableStartAtDesiredQuality(…)`, `NewSimulcastFromOther(…)`,
+  `SetTemporalLayerSelector(NewVP8(logger))`, in this order (`forwarder.go:315` to 322, 427, 433).
+
+The examples below are recorded cases. Those of `vp8desc` are complete, the others show the first steps only,
+with the dump at the end of the whole case.
+
+## Part `vp8desc`
+
+Go: `mediatransportutil/pkg/codec/vp8.go`, `helpers.go:23`, `keyframe.go:148`. No state. `init` is `{}`.
+
+A descriptor is an array of 14 values in the order of the Go struct:
+`[first_byte, s, i, m, picture_id, l, tl0picidx, t, tid, y, k, keyidx, header_size, is_key_frame]`.
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `unmarshal` | `VP8.Unmarshal(payload)` on an empty `VP8` | payload in hex | error, descriptor. After an error nothing follows: Go leaves a half filled struct, and the buffer drops the packet |
+| `marshal_to` | `VP8.MarshalTo(buf)` with 8 zero bytes | descriptor | error, the `n` bytes written. After an error nothing follows |
+| `picture_id_size_diff` | `VPxPictureIdSizeDiff(mBit1, mBit2)` | two booleans | -1, 0 or 1 |
+| `is_key_frame` | `IsVP8KeyFrame(payload)` | payload in hex | boolean, `false` also for a broken descriptor |
+
+Errors: `nil_packet`, `short_packet`, `invalid_packet`. A `null` payload is Go's nil slice and gives `nil_packet`. No generated case
+has it: the receive buffer returns before the descriptor when the payload is empty (`buffer_base.go:1335`), and a Rust slice has no nil.
+`""` gives `short_packet`.
+
+The key frame check of the receive buffer is `ep.IsKeyFrame = vp8Packet.IsKeyFrame` (`buffer_base.go:1395`), the last value of the descriptor.
+`IsVP8KeyFrame` gives the same answer from the bytes.
+
+```json
+{"id":"vp8desc/cut/000000","init":{},"steps":[["unmarshal","","=>","short_packet"],["unmarshal","80","=>","short_packet"],["unmarshal","80f0","=>","short_packet"],["unmarshal","80f0c1","=>","short_packet"],["unmarshal","80f0c1a9","=>","short_packet"],["unmarshal","80f0c1a94e","=>","short_packet"],["unmarshal","80f0c1a94e89","=>","short_packet"],["unmarshal","80f0c1a94e894c","=>",null,[128,false,true,true,16809,true,78,true,2,false,true,9,6,false]],["is_key_frame","80f0c1a94e89","=>",false]],"state":[],"final":{}}
+```
+
+## Part `vp8temporal`
+
+Go: `pkg/sfu/videolayerselector/temporallayerselector/vp8.go`. The selector keeps nothing between calls. `init` is `{}`.
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `select` | `VP8.Select(extPkt, current, target)` | `current`, `target`, `extPkt.Temporal`, `extPkt.VP8` as `[is_key_frame, s, y]` or `null`, `extPkt.Packet.Marker` | `this`, `next` |
+
+The profile `complete` holds every combination of `current` and `target` from -1 to 3, `Temporal` from 0 to 3 and the booleans, one
+case per pair of `current` and `target`. In `layer_sync` the steps of a case follow each other: `current` is the `next` of the step before.
+
+```json
+{"id":"vp8temporal/layer_sync/000000","init":{},"steps":[["select",0,-1,0,[false,true,false],false,"=>",0,0],["select",0,-1,0,[false,false,false],true,"=>",0,-1],["select",-1,-1,2,[false,true,false],false,"=>",-1,-1],["select",-1,-1,2,[false,false,false],true,"=>",-1,-1],["select",-1,-1,1,[false,true,false],false,"=>",-1,-1],["select",-1,-1,1,[false,false,false],true,"=>",-1,-1]],"state":[],"final":{}}
+```
+
+## Part `vp8munger`
+
+Go: `pkg/sfu/codecmunger/vp8.go`, `codecmunger.go`, `null.go`.
+
+`init` is one of:
+
+- `{"munger":"vp8","seed":null}`: `NewVP8FromOther(NewNull(logger), logger)`.
+- `{"munger":"vp8","seed":{…}}`: the same, after `SeedState` on the `Null` munger with this `VP8MungerState`. Keys: `ext_last_picture_id`,
+  `picture_id_used`, `last_tl0_pic_idx`, `tl0_pic_idx_used`, `tid_used`, `last_key_idx`, `key_idx_used`. Only in the profile `seeded`.
+- `{"munger":"null"}`: `NewNull(logger)`, what sound uses. Only in the profile `null`. Its dumps are `{}`.
+
+A packet is its RTP payload in hex, the descriptor and one byte of the picture. Parse it with the descriptor part. `null` is a packet
+without a VP8 descriptor (`extPkt.VP8 == nil`, `Temporal` 0).
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `set_last` | `SetLast(extPkt)` | packet | none |
+| `offsets` | `UpdateOffsets(extPkt)` | packet | none |
+| `get` | `UpdateAndGet(extPkt, snOutOfOrder, snHasGap, maxTemporalLayer)` | packet, `snOutOfOrder`, `snHasGap`, `maxTemporalLayer` | error, incoming header size, the `n` bytes of the new header. After an error nothing follows |
+| `pad` | `UpdateAndGetPadding(newPicture)` | `newPicture` | error, bytes. The null munger gives `null, null` |
+| `from_other` | `NewVP8FromOther(<this munger>)`, the steps after it use the new object | none | none |
+| `cycle` | `UpdateAndGet(packet, false, false, 3)` for each packet of the list, the whole list `count` times | `count`, list of packets | none, the results are not recorded |
+
+`cycle` exists to bring the extended picture number near the `int32` maximum. It is about 200,000 calls.
+
+Errors: `not_vp8`, `out_of_order_vp8_picture_id_cache_miss`, `filtered_temporal_layer`, `short_packet`.
+`ErrFilteredOutOfOrder` (`filtered_out_of_order`) is never returned by these files.
+
+Dump: `picture_id_wrap_handler` with `max_picture_id`, `max_m_bit`, `total_wrap`, `last_wrap`; then `ext_last_picture_id`,
+`picture_id_offset`, `picture_id_used`, `last_tl0_pic_idx`, `tl0_pic_idx_offset`, `tl0_pic_idx_used`, `tid_used`, `last_key_idx`,
+`key_idx_offset`, `key_idx_used`, and the ordered maps `missing_picture_ids`, `dropped_picture_ids`, `exempted_picture_ids`.
+
+```json
+{"id":"vp8munger/steady/000000","init":{"munger":"vp8","seed":null},"steps":[["set_last","90f08171ef1400","=>"],["get","90f08171ef1400",false,false,3,"=>",null,6,"90f08171ef14"],["get","80f08171ef1403",false,false,3,"=>",null,6,"80f08171ef14"],["get","b0f08172ef9401",false,false,3,"=>",null,6,"b0f08172ef94"],["get","90f08173ef5401",false,false,3,"=>",null,6,"90f08173ef54"]],"state":[],"final":{"picture_id_wrap_handler":{"max_picture_id":399,"max_m_bit":true,"total_wrap":0,"last_wrap":0},"ext_last_picture_id":399,"picture_id_offset":0,"picture_id_used":true,"last_tl0_pic_idx":246,"tl0_pic_idx_offset":0,"tl0_pic_idx_used":true,"tid_used":true,"last_key_idx":20,"key_idx_offset":0,"key_idx_used":true,"missing_picture_ids":[],"dropped_picture_ids":[],"exempted_picture_ids":[]}}
+```
+
+## Part `rangemap`
+
+Go: `pkg/sfu/utils/rangemap.go`. `init` is `{"size":100}`: `NewRangeMap[uint64, uint64](size)`.
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `clear` | `ClearAndResetValue(start, val)` | `start`, `val` | none |
+| `dec` | `DecValue(end, dec)` | `end`, `dec` | none |
+| `exclude` | `ExcludeRange(startInclusive, endExclusive)` | both | error |
+| `get` | `GetValue(key)` | `key` | error, value. After an error nothing follows, Go returns 0 |
+
+Errors: `reversed_order`, `key_not_found`, `key_too_old`, `key_excluded`.
+
+Dump: `half_range`, `size`, `ranges` as an array of `[start, end, value]`. The last range is the open one, its `end` is 0.
+
+```json
+{"id":"rangemap/start/000003","init":{"size":100},"steps":[["clear",65536,0,"=>"],["get",65535,"=>","key_too_old"],["get",65536,"=>",null,0],["dec",65536,9,"=>"],["get",65536,"=>",null,0],["exclude",65538,65544,"=>",null],["exclude",65546,65547,"=>",null],["get",65517,"=>","key_too_old"]],"state":[],"final":{"half_range":9223372036854775808,"size":100,"ranges":[[65536,65536,0],[65537,65537,18446744073709551607],[65544,65545,18446744073709551613],[65548,65550,18446744073709551615],[65551,65554,18446744073709551608],[65556,65557,18446744073709551609],[65558,65560,18446744073709551607],[65562,65563,18446744073709551608],[65564,65566,18446744073709551599],[65568,65570,18446744073709551600],[65573,65573,18446744073709551602],[65574,0,18446744073709551596]]}}
+```
+
+## Part `rtpmunger`
+
+Go: `pkg/sfu/rtpmunger.go` without `FilterRTX`. `init` is `{}`.
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `set_last` | `SetLastSnTs(extPkt)` | `ExtSequenceNumber`, `ExtTimestamp` | none |
+| `offsets` | `UpdateSnTsOffsets(extPkt, snAdjust, tsAdjust)` | `ExtSequenceNumber`, `ExtTimestamp`, `snAdjust`, `tsAdjust` | none |
+| `dropped` | `PacketDropped(extPkt)` | `ExtSequenceNumber` | none |
+| `get` | `UpdateAndGetSnTs(extPkt, marker)` | `ExtSequenceNumber`, `ExtTimestamp`, length of the payload, `extPkt.IsKeyFrame`, `marker` | error, `snOrdering`, `extSequenceNumber`, `extTimestamp`. After an error only `snOrdering` follows |
+| `pad` | `UpdateAndGetPaddingSnTs(num, clockRate, frameRate, forceMarker, extRtpTimestamp)` | the five values | error, array of `[extSequenceNumber, extTimestamp]`. After an error nothing follows. `num` 0 gives `null, []` |
+| `boundary` | `IsOnFrameBoundary()` | none | boolean |
+| `seed_state` | `SeedState(state)` | the six values of `RTPMungerState`: last and second last sequence number, last and second last timestamp, last and second last marker | none |
+
+`snOrdering` is `contiguous`, `out_of_order`, `gap` or `duplicate`. Go returns it with an error too, but the forwarder does not read it then
+(`forwarder.go:2209`), so a port that returns a `Result` may leave it out of the comparison.
+
+`seed_state` is only in the profile `seeded`. `GetState`, `GetExtLastTimestamp`, `GetTSOffset` and `DebugInfo` return fields the dump already has.
+
+Errors: `out_of_order_sequence_number_cache_miss`, `padding_only_packet`, `duplicate_packet`, `padding_not_on_frame_boundary`.
+
+Dump: `ext_highest_incoming_sn`, `sn_range_map` (as in part `rangemap`), `ext_last_sn`, `ext_second_last_sn`, `sn_offset`, `ext_last_ts`,
+`ext_second_last_ts`, `ts_offset`, `last_marker`, `second_last_marker`, `ext_rtx_gate_sn`, `is_in_rtx_gate_region`, and `counters`. `counters` is not a Go
+field. It counts the log lines at level warning and error since the object was made:
+
+| Counter | Go message | Line of `rtpmunger.go` |
+|---|---|---|
+| `last_sn_mismatch` | last outgoing sequence number mismatch | 153 |
+| `cannot_roll_back` | cannot roll back on drop | 157 |
+| `exclude_range` | could not exclude range | 161, 248 |
+| `unexpected_ordering` | unexpected packet ordering | 223 |
+| `sn_offset` | could not get sequence number offset | 353 |
+
+```json
+{"id":"rtpmunger/start/000000","init":{},"steps":[["set_last",0,130335193,"=>"],["get",0,130335193,329,true,true,"=>",null,"contiguous",0,130335193],["get",18446744073709551615,130332193,50,false,true,"=>","out_of_order_sequence_number_cache_miss","out_of_order"],["get",1,130336153,707,false,true,"=>",null,"contiguous",1,130336153],["get",2,130337113,350,false,true,"=>",null,"contiguous",2,130337113],["get",3,130338073,175,false,false,"=>",null,"contiguous",3,130338073],["dropped",3,"=>"],["get",4,130338073,954,false,true,"=>",null,"contiguous",3,130338073]],"state":[],"final":{"ext_highest_incoming_sn":12,"sn_range_map":{"half_range":9223372036854775808,"size":100,"ranges":[[0,2,0],[5,6,2],[7,0,18446744073709551615]]},"ext_last_sn":13,"ext_second_last_sn":10,"sn_offset":18446744073709551615,"ext_last_ts":130341913,"ext_second_last_ts":130340953,"ts_offset":0,"last_marker":true,"second_last_marker":false,"ext_rtx_gate_sn":0,"is_in_rtx_gate_region":true,"counters":{"last_sn_mismatch":0,"cannot_roll_back":0,"exclude_range":0,"unexpected_ordering":1,"sn_offset":0}}}
+```
+
+## Part `trenddetector`
+
+Go: `pkg/sfu/ccutils/trenddetector.go`, as `TrendDetector[int64]`. `init` is `{"now":…,"config":{…}}`: `NewTrendDetector(params)` at that time.
+Config: `required_samples`, `required_samples_min`, `downward_trend_threshold` (float), `downward_trend_max_wait`, `collapse_threshold`, `validity_window`.
+Most cases have one of the two configs of `bwe/remotebwe/channel_observer.go:81` to 107. The profile `configs` has others.
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `add_value` | `AddValue(value)` | now, value | none |
+| `seed` | `Seed(value)` | now, value | none |
+| `get_lowest`, `get_highest` | `GetLowest()`, `GetHighest()` | now | value |
+| `get_direction` | `GetDirection()` | now | `inconclusive`, `upward` or `downward` |
+| `has_enough_samples` | `HasEnoughSamples()` | now | boolean |
+| `kendalls_tau` | `kendallsTau()` | now | float |
+
+`seed` is only in the profile `seed`. Nothing in LiveKit calls `Seed` at this commit.
+
+Dump: `start_time`, `num_samples`, `samples` as an array of `[value, at]`, oldest first, `lowest_value`, `highest_value`, `direction`.
+
+```json
+{"id":"trenddetector/steady/000000","init":{"now":1000000000,"config":{"required_samples":12,"required_samples_min":8,"downward_trend_threshold":"-0.6","downward_trend_max_wait":5000000000,"collapse_threshold":500000000,"validity_window":10000000000}},"steps":[["get_direction",1000000000,"=>","inconclusive"],["kendalls_tau",1000000000,"=>","0"],["add_value",1000000000,2457731,"=>"],["get_direction",1000000000,"=>","inconclusive"],["add_value",1209659657,2457731,"=>"],["get_direction",1209659657,"=>","inconclusive"],["add_value",2213077444,2457731,"=>"]],"state":[],"final":{"start_time":1000000000,"num_samples":14,"samples":[[2457731,11532711483]],"lowest_value":2457731,"highest_value":2457731,"direction":"inconclusive"}}
+```
+
+## Part `nacktracker`
+
+Go: `pkg/sfu/bwe/remotebwe/nack_tracker.go`. `init` is `{"now":…,"config":{…}}` with `window_min_duration`, `window_max_duration`, `ratio_threshold` (float).
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `add` | `Add(packets, repeatedNacks)` | now, both as `u32` | none |
+| `get_ratio` | `GetRatio()` | now | float |
+| `is_triggered` | `IsTriggered()` | now | boolean |
+
+Dump: `window_start_time` (`null` without a window), `packets`, `repeated_nacks`. The two counters wrap at 32 bits in Go.
+
+```json
+{"id":"nacktracker/window_limit/000000","init":{"now":1,"config":{"window_min_duration":2000000000,"window_max_duration":3000000000,"ratio_threshold":"0.08"}},"steps":[["add",1,100,0,"=>"],["get_ratio",1,"=>","0"],["is_triggered",1,"=>",false],["add",92504208,24,7,"=>"],["get_ratio",92504208,"=>","0.2916666666666667"],["is_triggered",92504208,"=>",false],["is_triggered",2092504207,"=>",false],["is_triggered",2092504208,"=>",false]],"state":[],"final":{"window_start_time":null,"packets":0,"repeated_nacks":0}}
+```
+
+## Part `channelobserver`
+
+Go: `pkg/sfu/bwe/remotebwe/channel_observer.go`. `init` is `{"now":…,"config":{"estimate":{…},"nack":{…}}}` with the configs of the two parts above.
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `add_estimate` | `AddEstimate(estimate)` | now, estimate | none |
+| `add_nack` | `AddNack(packets, repeatedNacks)` | now, both as `u32` | none |
+| `get_trend` | `GetTrend()` | now | `inconclusive`, `clearing` or `congesting`; the reason `none`, `estimate` or `loss` |
+| `get_lowest_estimate`, `get_highest_estimate` | the methods of that name | now | value |
+| `has_enough_estimate_samples` | `HasEnoughEstimateSamples()` | now | boolean |
+| `get_nack_ratio` | `GetNackRatio()` | now | float |
+
+`SeedEstimate` is not recorded, nothing calls it.
+
+Dump: `estimate_trend` as in part `trenddetector`, `nack_tracker` as in part `nacktracker`.
+
+```json
+{"id":"channelobserver/both/000000","init":{"now":0,"config":{"estimate":{"required_samples":12,"required_samples_min":8,"downward_trend_threshold":"-0.6","downward_trend_max_wait":5000000000,"collapse_threshold":500000000,"validity_window":10000000000},"nack":{"window_min_duration":2000000000,"window_max_duration":3000000000,"ratio_threshold":"0.08"}}},"steps":[["add_estimate",0,383543,"=>"],["add_nack",0,35,8,"=>"],["get_trend",0,"=>","inconclusive","none"],["get_nack_ratio",0,"=>","0.22857142857142856"],["add_estimate",279964960,414949,"=>"],["add_nack",279964960,59,8,"=>"]],"state":[],"final":{"estimate_trend":{"start_time":0,"num_samples":30,"samples":[[606067,7240156628],[590917,7469931450],[533687,8062912737],[504905,8320936740],[445937,8570789928],[419237,8917018833],[393259,9137816790],[384220,9402530534],[358492,9819456710],[330926,10345374946],[311786,10617432937],[274466,11105304774]],"lowest_value":274466,"highest_value":813743,"direction":"downward"},"nack_tracker":{"window_start_time":9819456710,"packets":125,"repeated_nacks":36}}}
+```
+
+## Part `remotebwe`
+
+Go: `pkg/sfu/bwe/remotebwe/remote_bwe.go` and `bwe/bwe.go`. `init` is `{"now":…}`: `NewRemoteBWE` with the default config, then `SetBWEListener`.
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `handle_remb` | `HandleREMB(receivedEstimate, expectedBandwidthUsage, sentPackets, repeatedNacks)` | now, the four values | calls |
+| `update_rtt` | `UpdateRTT(rtt)` | now, seconds as a float | calls, always none |
+| `reset` | `Reset()` | now | calls, always none, also when the state was `congested` |
+| `congestion_state` | `CongestionState()` | now | state |
+
+`calls` is the array of the calls of `OnCongestionStateChange` this step caused, each `[from, to, estimatedAvailableChannelCapacity]`. A state is `none`,
+`early_warning` or `congested`. This code never gives `early_warning`. A call from `congested` to `congested` tells a new capacity.
+
+Steps for probing, only in the profiles `probe_…`. A cluster is written as in the next section.
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `can_probe` | `CanProbe()` | now | boolean |
+| `probe_duration` | `ProbeDuration()` | now | nanoseconds |
+| `probe_cluster_starting` | `ProbeClusterStarting(pci)` | now, cluster | calls, always none |
+| `probe_cluster_done` | `ProbeClusterDone(pci)` | now, cluster | calls, always none |
+| `probe_cluster_is_goal_reached` | `ProbeClusterIsGoalReached()` | now | boolean |
+| `probe_cluster_finalize` | `ProbeClusterFinalize()` | now | calls, always none; signal `inconclusive`, `congesting` or `not_congesting`; capacity; whether there is a result |
+
+These profiles have `"probe":true` in `init`. It changes only the dump, which then has `probe_controller` too, as in part `probecontroller`.
+
+The profile `recorded` was recorded from a browser in a test room, not generated. A case is what one subscriber's browser sent, one estimate per
+second. Time 0 is the first second of the subscriber, and an estimate comes some seconds later: the silence is only time that passes. The log gives the
+estimate and the wanted rate in whole kbit/s, assumed to be 1000 bit/s each, and the cases have them in bit/s, the unit of `HandleREMB`. The wanted rate
+there is that of all media the subscriber gets, sound included, while LiveKit's own caller counts only video in `expectedBandwidthUsage`
+(`streamallocator.go:1279`). Packets and repeated NACKs were not in the log and are 0. The outputs are those of the Go code, as everywhere.
+
+Dump: `last_received_estimate`, `last_expected_bandwidth_usage`, `committed_channel_capacity`, `congestion_state`, `congestion_state_switched_at`,
+`rtt` (a float, the field of `probeController`), `channel_observer` as in part `channelobserver`, and `probe_controller` where `init` asks for it.
+
+The capacity after losses is `int64(float64(usage) * (1.0 - 0.4*ratio))` and the threshold is `int64(0.95 * float64(usage))`, both cut towards zero.
+The cases were recorded on amd64, where Go does each operation on its own. A port must not fuse the multiplication and the subtraction.
+
+```json
+{"id":"remotebwe/expected_usage/000000","init":{"now":433720851607715},"steps":[["handle_remb",433720851607715,2142228,2142228,50,0,"=>",[]],["handle_remb",433721051607715,2141228,2141228,50,0,"=>",[]],["handle_remb",433721251607715,2140228,2140228,50,0,"=>",[]],["handle_remb",433721451607715,2139228,2139228,50,0,"=>",[]]],"state":[],"final":{"last_received_estimate":2127228,"last_expected_bandwidth_usage":2239186,"committed_channel_capacity":2128228,"congestion_state":"congested","congestion_state_switched_at":433723651607715,"rtt":"0.07","channel_observer":{"estimate_trend":{"start_time":433720851607715,"num_samples":16,"samples":[[2138228,433721651607715],[2137228,433721851607715],[2136228,433722051607715],[2135228,433722251607715],[2134228,433722451607715],[2133228,433722651607715],[2132228,433722851607715],[2131228,433723051607715],[2130228,433723251607715],[2129228,433723451607715],[2128228,433723651607715],[2127228,433723851607715]],"lowest_value":2127228,"highest_value":2142228,"direction":"downward"},"nack_tracker":{"window_start_time":null,"packets":0,"repeated_nacks":0}}}}
+```
+
+## Part `videolayerselector`
+
+Go: `videolayerselector.go`, `base.go`, `simulcast.go`, `null.go` of `pkg/sfu/videolayerselector/`. `init` is `{"selector":"null"}` for `NewNull(logger)` or
+`{"selector":"simulcast"}` for `NewSimulcast(logger)`. A layer is `[spatial, temporal]`, -1 is an invalid one.
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `from_other` | `NewSimulcastFromOther(<this selector>)`, the steps after it use the new one | none | none |
+| `set_temporal_layer_selector` | `SetTemporalLayerSelector(tls)` | `"vp8"` for `NewVP8`, `"null"` for `NewNull`, `null` for none | none |
+| `set_enable_start_at_desired_quality` | the method of that name | boolean | none |
+| `set_max`, `set_target`, `set_max_seen`, `set_current` | the method of that name | layer | none |
+| `set_max_spatial`, `set_max_temporal`, `set_max_seen_spatial`, `set_max_seen_temporal`, `set_request_spatial` | the method of that name | number | none |
+| `get_max`, `get_target`, `get_max_seen`, `get_current` | the method of that name | none | layer |
+| `get_request_spatial` | `GetRequestSpatial()` | none | number |
+| `is_overshoot_okay` | `IsOvershootOkay()` | none | boolean |
+| `check_sync` | `CheckSync()` | none | `locked`, `layer` |
+| `select` | `Select(extPkt, layer)` | `extPkt.IsKeyFrame`, `extPkt.Temporal`, `extPkt.Packet.Marker`, `layer` | `IsSelected`, `IsRelevant`, `IsSwitching`, `IsResuming`, `RTPMarker` |
+| `select_temporal` | `SelectTemporal(extPkt)` | `extPkt.Temporal`, `extPkt.VP8` as `[is_key_frame, s, y]` or `null`, `extPkt.Packet.Marker` | the temporal layer of the packet |
+| `rollback` | `Rollback()` | none | none |
+
+The bytes of the dependency descriptor in the result of `Select` are always empty here and not recorded.
+
+Dump: `selector` (`null` or `simulcast`), `tls` (`"vp8"`, `"null"` or `null`), `max_layer`, `max_seen_layer`, `target_layer`, `previous_target_layer`,
+`request_spatial`, `current_layer`, `previous_layer`, `enable_start_at_desired_quality`.
+
+```json
+{"id":"videolayerselector/stream/000000","init":{"selector":"null"},"steps":[["set_max_temporal",3,"=>"],["set_enable_start_at_desired_quality",false,"=>"],["from_other","=>"],["set_temporal_layer_selector","vp8","=>"],["set_max",[2,3],"=>"],["set_max_seen",[2,2],"=>"],["set_target",[2,2],"=>"],["set_request_spatial",2,"=>"],["select",false,0,false,0,"=>",false,false,false,false,false],["select",false,0,true,0,"=>",false,false,false,false,true],["select",false,0,true,1,"=>",false,false,false,false,true],["select",true,0,true,2,"=>",true,false,true,true,true],["select_temporal",0,[true,true,false],true,"=>",2],["select",false,2,false,0,"=>",false,false,false,false,false]],"state":[],"final":{"selector":"simulcast","tls":"vp8","max_layer":[1,3],"max_seen_layer":[2,2],"target_layer":[1,1],"previous_target_layer":[1,1],"request_spatial":1,"current_layer":[1,1],"previous_layer":[-1,-1],"enable_start_at_desired_quality":false}}
+```
+
+## A probe cluster
+
+The parts about probing write `ProbeClusterInfo` as an object, as an input and as an output:
+`{"id":…,"created_at":…,"goal":{…},"result":{…}}`. The empty one, `ProbeClusterInfoInvalid`, is `null`.
+
+- `goal`: `available_bandwidth_bps`, `expected_usage_bps`, `desired_bps`, `duration`, `desired_bytes`.
+- `result`: `start_time`, `end_time`, `packets_probe`, `bytes_probe`, `packets_non_probe_primary`, `bytes_non_probe_primary`, `packets_non_probe_rtx`,
+  `bytes_non_probe_rtx`, `is_completed`.
+
+`created_at`, `start_time` and `end_time` are times of the case, or `null` when they are not set. Go keeps the last two as a number with 0 for that.
+
+## Part `proberegulator`
+
+Go: `pkg/sfu/ccutils/probe_regulator.go`. `init` is `{"now":…,"config":{…}}` with `base_interval`, `backoff_factor` (float), `max_interval`, `min_duration`,
+`max_duration`, `duration_increase_factor` (float).
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `can_probe` | `CanProbe()` | now | boolean |
+| `probe_duration` | `ProbeDuration()` | now | nanoseconds |
+| `probe_signal` | `ProbeSignal(probeSignal, baseTime)` | now, `inconclusive`, `congesting` or `not_congesting`, a time or `null` for Go's zero time | none |
+
+Dump: `probe_interval`, `probe_duration`, `next_probe_earliest_at`.
+
+```json
+{"id":"proberegulator/earliest/000000","init":{"now":0,"config":{"base_interval":3000000000,"backoff_factor":"1.5","max_interval":120000000000,"min_duration":200000000,"max_duration":20000000000,"duration_increase_factor":"1.5"}},"steps":[["can_probe",0,"=>",false],["probe_duration",0,"=>",200000000],["can_probe",1,"=>",true],["probe_duration",1,"=>",200000000],["probe_signal",1,"not_congesting",null,"=>"],["can_probe",3000000000,"=>",false],["can_probe",3000000001,"=>",false],["can_probe",3000000002,"=>",true]],"state":[],"final":{"probe_interval":10125000000,"probe_duration":200000000,"next_probe_earliest_at":-161374999993}}
+```
+
+## Part `probecontroller`
+
+Go: `pkg/sfu/bwe/remotebwe/probe_controller.go`. `init` is `{"now":…}`: `newProbeController` with the default config.
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `update_rtt` | `UpdateRTT(rtt)` | now, seconds as a float | none |
+| `get_rtt` | `GetRTT()` | now | float |
+| `can_probe`, `is_in_probe` | `CanProbe()`, `IsInProbe()` | now | boolean |
+| `probe_duration` | `ProbeDuration()` | now | nanoseconds |
+| `probe_cluster_starting`, `probe_cluster_done` | the method of that name | now, cluster | none |
+| `probe_cluster_is_goal_reached` | `ProbeClusterIsGoalReached(estimate)` | now, estimate | boolean |
+| `maybe_finalize_probe` | `MaybeFinalizeProbe()` | now | cluster, whether there is a result |
+| `probe_signal` | `ProbeSignal(probeSignal, baseTime)` | as in part `proberegulator` | none |
+
+Dump: `state` (`none`, `probing` or `hangover`), `state_switched_at`, `pci` (a cluster), `rtt` (float), `probe_regulator` as in part `proberegulator`.
+
+```json
+{"id":"probecontroller/settle_limit/000000","init":{"now":2000000},"steps":[["update_rtt",2000000,"0.07","=>"],["probe_duration",2000000,"=>",200000000],["probe_cluster_starting",2000000,{"id":1,"created_at":1525709,"goal":{"available_bandwidth_bps":2973973,"expected_usage_bps":2925031,"desired_bps":4182794,"duration":200000000,"desired_bytes":104570},"result":{"start_time":null,"end_time":null,"packets_probe":0,"bytes_probe":0,"packets_non_probe_primary":0,"bytes_non_probe_primary":0,"packets_non_probe_rtx":0,"bytes_non_probe_rtx":0,"is_completed":false}},"=>"],["probe_cluster_done",363015861,{"id":1,"created_at":1525709,"goal":{"available_bandwidth_bps":2973973,"expected_usage_bps":2925031,"desired_bps":4182794,"duration":200000000,"desired_bytes":104570},"result":{"start_time":2000000,"end_time":363015861,"packets_probe":21,"bytes_probe":5775,"packets_non_probe_primary":71,"bytes_non_probe_primary":54102,"packets_non_probe_rtx":2,"bytes_non_probe_rtx":818,"is_completed":true}},"=>"],["maybe_finalize_probe",713015860,"=>",null,false],["is_in_probe",713015860,"=>",true]],"state":[],"final":{"state":"none","state_switched_at":7677945204,"pci":{"id":5,"created_at":2437390416,"goal":{"available_bandwidth_bps":1089272,"expected_usage_bps":1047991,"desired_bps":1477667,"duration":200000000,"desired_bytes":36942},"result":{"start_time":2437571595,"end_time":2677945204,"packets_probe":34,"bytes_probe":9350,"packets_non_probe_primary":75,"bytes_non_probe_primary":53025,"packets_non_probe_rtx":3,"bytes_non_probe_rtx":2334,"is_completed":false}},"rtt":"4.6062625","probe_regulator":{"probe_interval":3000000000,"probe_duration":200000000,"next_probe_earliest_at":2000000}}}
+```
+
+## Part `probeobserver`
+
+Go: `pkg/sfu/pacer/probe_observer.go`. `init` is `{"now":…}`: `NewProbeObserver(logger)`, then `SetPacerProbeObserverListener`.
+
+| Step | Calls | Inputs | Outputs |
+|---|---|---|---|
+| `start_probe_cluster` | `StartProbeCluster(pci)` | now, cluster | calls |
+| `end_probe_cluster` | `EndProbeCluster(probeClusterId)` | now, id | calls, cluster |
+| `record_packet` | `RecordPacket(size, isRTX, probeClusterId, isProbe)` | now, `size`, `isRTX`, `probeClusterId`, `isProbe` | calls |
+
+`calls` is the array of the ids given to `OnPacerProbeObserverClusterComplete` in this step.
+
+Dump: `is_in_probe`, `pci` (a cluster).
+
+```json
+{"id":"probeobserver/time_last/000000","init":{"now":1},"steps":[["start_probe_cluster",1,{"id":1,"created_at":1,"goal":{"available_bandwidth_bps":380907,"expected_usage_bps":373637,"desired_bps":573637,"duration":284000000,"desired_bytes":20365},"result":{"start_time":null,"end_time":null,"packets_probe":0,"bytes_probe":0,"packets_non_probe_primary":0,"bytes_non_probe_primary":0,"packets_non_probe_rtx":0,"bytes_non_probe_rtx":0,"is_completed":false}},"=>",[]],["record_packet",1,20365,false,1,false,"=>",[]],["record_packet",284000000,100,false,1,false,"=>",[]],["record_packet",284000002,0,false,1,true,"=>",[1]],["end_probe_cluster",284000002,1,"=>",[],{"id":1,"created_at":1,"goal":{"available_bandwidth_bps":380907,"expected_usage_bps":373637,"desired_bps":573637,"duration":284000000,"desired_bytes":20365},"result":{"start_time":1,"end_time":284000002,"packets_probe":1,"bytes_probe":0,"packets_non_probe_primary":2,"bytes_non_probe_primary":20465,"packets_non_probe_rtx":0,"bytes_non_probe_rtx":0,"is_completed":true}}]],"state":[],"final":{"is_in_probe":false,"pci":{"id":4,"created_at":3906000007,"goal":{"available_bandwidth_bps":383026,"expected_usage_bps":300744,"desired_bps":500744,"duration":0,"desired_bytes":1},"result":{"start_time":3906000007,"end_time":3906000007,"packets_probe":0,"bytes_probe":0,"packets_non_probe_primary":1,"bytes_non_probe_primary":1,"packets_non_probe_rtx":0,"bytes_non_probe_rtx":0,"is_completed":true}}}}
+```
+
+## Part `prober`
+
+Go: `pkg/sfu/ccutils/prober.go`. `init` is `{"now":…}`: `NewProber(params)`. In Go the prober runs by itself: the first cluster starts a goroutine that wakes up
+every 10 ms by a ticker until no cluster is left. A port may be driven from outside, and these cases do not say how.
+
+Here only `advance_to` moves the clock. Every other step happens at the time reached before. Every step first gives `calls`, everything the listener heard since
+the step before, up to and including the present instant, each as `[time, "probe_cluster_switch", cluster]` or `[time, "send_probe", bytesToSend]`, in order.
+A wake-up at exactly the time of `advance_to` belongs to that step, so it comes before a call made at that time.
+
+| Step | Calls | Inputs | Outputs after `calls` |
+|---|---|---|---|
+| `advance_to` | nothing, the time passes | the new time | none |
+| `add_cluster` | `AddCluster(mode, pcg)` | `uniform` or `linear_chirp`, goal. Go computes `desired_bytes` | cluster |
+| `probes_sent` | `ProbesSent(bytesSent)` | bytes | none |
+| `cluster_done` | `ClusterDone(info)` | cluster | none |
+| `reset` | `Reset(info)` | cluster | none |
+| `is_running` | `IsRunning()` | none | boolean |
+| `get_active_cluster_id` | `GetActiveClusterId()` | none | id, 0 for none |
+
+The recorder gives the time with `testing/synctest`: it sleeps to the time of the step, and the ticker fires on the way at its exact times. After the sleep and
+after each call `synctest.Wait` lets the goroutine finish what it has to do at that instant. The listener writes `mono.Now()` with each call.
+
+One situation is left out. When the last cluster goes away, by `reset` or `cluster_done`, the goroutine sleeps on until its next wake-up, at most 10 ms, and
+only then ends. A cluster added in that time starts a second goroutine next to the first, and both send for it. The stream allocator waits seconds before the
+next cluster. No case adds a cluster to an empty prober within 11 ms after its last one went away.
+
+Dump: `cluster_id` (the last number given), `clusters`, oldest first, `active_cluster` (an id or `null`). A cluster has `info`, `mode`, `base_sleep_duration`,
+`num_buckets`, `bucket_idx`, `bucket` and `last_bucket` as `[expected_elapsed_duration, expected_probe_bytes_sent]` for the one at `bucket_idx` and the last,
+`probe_bytes_sent`, `start_time`, `is_complete`.
+
+```json
+{"id":"prober/all_sent/000000","init":{"now":91175040931670},"steps":[["is_running","=>",[],false],["get_active_cluster_id","=>",[],0],["add_cluster","uniform",{"available_bandwidth_bps":1918256,"expected_usage_bps":1883722,"desired_bps":2863257,"duration":206000000,"desired_bytes":0},"=>",[[91175040931670,"probe_cluster_switch",{"id":1,"created_at":91175040931670,"goal":{"available_bandwidth_bps":1918256,"expected_usage_bps":1883722,"desired_bps":2863257,"duration":206000000,"desired_bytes":73729},"result":{"start_time":null,"end_time":null,"packets_probe":0,"bytes_probe":0,"packets_non_probe_primary":0,"bytes_non_probe_primary":0,"packets_non_probe_rtx":0,"bytes_non_probe_rtx":0,"is_completed":false}}],[91175040931670,"send_probe",1100]],{"id":1,"created_at":91175040931670,"goal":{"available_bandwidth_bps":1918256,"expected_usage_bps":1883722,"desired_bps":2863257,"duration":206000000,"desired_bytes":73729},"result":{"start_time":null,"end_time":null,"packets_probe":0,"bytes_probe":0,"packets_non_probe_primary":0,"bytes_non_probe_primary":0,"packets_non_probe_rtx":0,"bytes_non_probe_rtx":0,"is_completed":false}}],["probes_sent",1100,"=>",[]],["is_running","=>",[],true],["get_active_cluster_id","=>",[],1],["advance_to",91175050826933,"=>",[]],["advance_to",91175060826933,"=>",[]],["advance_to",91175070826933,"=>",[[91175060931670,"send_probe",3106]]]],"state":[],"final":{"cluster_id":1,"clusters":[],"active_cluster":null}}
+```
