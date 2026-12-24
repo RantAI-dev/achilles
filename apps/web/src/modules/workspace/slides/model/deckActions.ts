@@ -7,7 +7,7 @@ import type { ColorScheme, Fonts } from './keyValues';
 import { cleanName } from './slideActions';
 import { fill, type FillValue } from './styleValues';
 import { same } from './values';
-import { change, type Write } from './writer';
+import { change, setting, type Write } from './writer';
 
 /** A whole theme. A name that is left out stays, and `null` takes it away. */
 export interface Theme { name?: string | null; colors: ColorScheme; fonts: Fonts }
@@ -18,7 +18,7 @@ const masterMap = (view: View, id: string) => (view.read.page(id)?.type === 'mas
 /** The write that sets a key, or deletes it for `null`; none when it is so already. */
 function put(map: Y.Map<unknown>, key: string, value: unknown): Write[] {
   if (value === null) return map.has(key) ? [change(() => map.delete(key))] : [];
-  return same(map.get(key), value) ? [] : [change(() => map.set(key, structuredClone(value)), value)];
+  return same(map.get(key), value) ? [] : [setting(() => map.set(key, structuredClone(value)), value)];
 }
 
 export function planSetBackground(view: View, ids: readonly string[], value: FillValue | null): Planned<undefined> {

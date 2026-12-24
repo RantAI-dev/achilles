@@ -231,6 +231,41 @@ function crowded(out: Walk): void {
 
 const parentOf = (path: string) => path.slice(0, path.lastIndexOf('/'));
 
+/** How many things of each counted kind the document stores, deleted ones too. */
+function stored(doc: Y.Doc, { things }: Walk) {
+  const held = { pages: 0, elements: 0, cells: 0, images: doc.getMap('images').size };
+  for (const path of things) {
+    const parent = parentOf(path);
+    if (parent === 'pages') held.pages += 1;
+    else if (parent.endsWith('/elements')) held.elements += 1;
+    else if (parent.endsWith('/cells')) held.cells += 1;
+  }
+  return held;
+}
+
+const MOST = { pages: 2000, elements: 20_000, cells: 40_000, images: 2000, blocks: 300_000, bytes: 16 * 1024 * 1024 } as const;
+const structs = (doc: Y.Doc) => [...doc.store.clients.values()].reduce((sum, list) => sum + list.length, 0);
+
+/**
+ * The limits of the whole document that the update takes it past, or further past. Size and blocks
+ * are those of a document without what was deleted, as the server holds it; `after` keeps that, so
+ * one is only built where it can pass a limit. `size` and `added` are those of `before` and the
+ * update in bytes.
+ */
+function overfull(before: Y.Doc, after: Y.Doc, old: Walk, now: Walk, size: number, added: number): string[] {
+  const [had, held] = [stored(before, old), stored(after, now)];
+  const found: string[] = (['pages', 'elements', 'cells', 'images'] as const)
+    .filter((key) => held[key] > MOST[key] && held[key] > had[key])
+    .map((key) => `totals: more than ${MOST[key]} ${key}`);
+  if (size + added <= MOST.bytes && structs(after) <= MOST.blocks) return found;
+  const lean = new Y.Doc();
+  Y.applyUpdate(lean, Y.encodeStateAsUpdate(after));
+  const grown = Y.encodeStateAsUpdate(lean).length;
+  if (grown > MOST.bytes && grown > size) found.push(`totals: more than ${MOST.bytes} bytes`);
+  if (structs(lean) > MOST.blocks && structs(lean) > structs(before)) found.push(`totals: more than ${MOST.blocks} blocks`);
+  return found;
+}
+
 /** What `update` does to `before` that the contract forbids; `[]` when nothing. */
 export function checkUpdate(before: Y.Doc, update: Uint8Array): string[] {
   const after = new Y.Doc();
@@ -245,6 +280,7 @@ export function checkUpdate(before: Y.Doc, update: Uint8Array): string[] {
   const emptied = (line: string) => line.endsWith(': no paragraph') && old.kept.has(line.slice(0, -': no paragraph'.length));
   const found = [...now.wrong].filter((line) => !old.wrong.has(line) && !emptied(line));
   if (update.length > 512 * 1024) found.push('update: above 512 KiB');
+  found.push(...overfull(before, after, old, now, state.length, update.length));
   for (const [path, item] of old.kept) {
     if (now.kept.get(path) !== item) found.push(`${path}: deleted, replaced or written again`);
   }

@@ -10,6 +10,11 @@ export interface Write {
   bytes: number;
   /** The separate places it changes, when more than one (W11). */
   places?: number;
+  /**
+   * The keys it sets, each kept by the document. Not said for new structure, which `Build` counts,
+   * and for what only takes away.
+   */
+  sets?: number;
   run: () => void;
 }
 
@@ -39,8 +44,25 @@ export interface Plan<T> {
 
 export const sizeOf = (data: unknown): number => 32 + 2 * new TextEncoder().encode(JSON.stringify(data) ?? '').length;
 
-/** A change that undo takes back. */
-export const change = (run: () => void, data: unknown = null): Write => ({ tracked: true, bytes: sizeOf(data), run });
+/** A change that undo takes back and that only takes away: it marks as deleted or deletes keys. */
+export const change = (run: () => void): Write => ({ tracked: true, bytes: sizeOf(null), run });
+
+/** A change that undo takes back and that sets `data`, in as many keys as `sets`. */
+export const setting = (run: () => void, data: unknown, sets = 1): Write => ({ tracked: true, bytes: sizeOf(data), places: sets, sets, run });
+
+/**
+ * What a plan adds under each limit: what it makes and what it sets. What only takes away adds
+ * nothing, so that a deck without room can still be made smaller.
+ */
+export function addsOf({ writes, adds = {} }: Plan<unknown>): Adds {
+  let { blocks = 0, bytes = 0 } = adds;
+  for (const write of writes) {
+    if (!write.sets) continue;
+    blocks += write.sets;
+    bytes += write.bytes;
+  }
+  return { ...adds, blocks, bytes };
+}
 
 const MAKE = { name: 'slides.make' };
 /** Half of what one transaction may be, so that a short guess is still under it. */

@@ -131,6 +131,10 @@ describe('an update that breaks the contract', () => {
       for (let at = 0; at < 10_000; at++) cells.set(`r:c:x${at}`, cellOf({}));
     }],
     ['too much text in a body', /body: too long/, ({ body }) => typed(body, 'x'.repeat(32_768))],
+    ['more pictures than a deck holds', /^totals: more than 2000 images/, ({ doc }) => {
+      for (let at = 0; at < 2000; at++) doc.getMap('images').set(`p${at}`, [BLOB, 1, 1]);
+    }],
+    ['a document that grows past its size', /^totals: more than 16777216 bytes/, ({ doc }) => doc.getMap('settings').set('pad', 'x'.repeat(16 * 1024 * 1024))],
   ];
   for (const [name, expected, change] of bad) {
     test(name, () => expect(said(change).join('\n')).toMatch(new RegExp(expected.source, 'm')));

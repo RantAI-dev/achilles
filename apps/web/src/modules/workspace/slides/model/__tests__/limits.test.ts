@@ -2,7 +2,11 @@
 // deleting; and no transaction too large.
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
+import type { TableBox } from '../../deck';
+import { patch } from '../boxActions';
 import { createDeckModel } from '../createDeckModel';
+import { MAX } from '../limits';
+import { addsOf, sizeOf } from '../writer';
 import { box } from './cases';
 import { elementOf, pageOf } from './docOf';
 import { modelOf, seededDoc, type Shared } from './modelOf';
@@ -111,6 +115,89 @@ describe('the room that was left at the last count', () => {
     expect(actions.addImage('s1', picture(5001), FRAME)).toEqual({ refused: 'images' });
     // A picture that is stored needs no new entry.
     expect(typeof actions.addImage('s1', picture(5000), FRAME)).toBe('string');
+  });
+});
+
+describe('what an action changes, not only what it makes', () => {
+  /** A deck and a model without the checker, which would copy a full document for each update. */
+  function started() {
+    const doc = seededDoc();
+    const model = createDeckModel(doc, { textOrigin: 'text' });
+    let sent = 0;
+    doc.on('update', (_update: Uint8Array, origin: unknown) => void (sent += origin === 'remote' ? 0 : 1));
+    /** All but `left` bytes of the document are taken by what others wrote, and that is counted. */
+    const fill = (left: number) => {
+      const size = MAX.bytes - Y.encodeStateAsUpdate(doc).length - left;
+      doc.transact(() => doc.getMap('pad').set('k', 'x'.repeat(size)), 'remote');
+      model.noteSynced();
+    };
+    const state = () => [sent, model.history.manager.undoStack.length, Y.encodeStateAsUpdate(doc).length];
+    return { doc, model, actions: model.actions, history: model.history, fill, state };
+  }
+
+  function withTable() {
+    const made = started();
+    const id = made.actions.addTable('s1', 20, 20, [0, 0, 1000, 1000]) as string;
+    const table = () => made.model.page('s1')!.elements.find((found) => found.id === id) as TableBox;
+    const [rows, cols] = [table().rows.map((row) => row.id), table().cols.map((col) => col.id)];
+    const whole = { from: [rows[0], cols[0]], to: [rows[19], cols[19]] } as const;
+    made.history.cut();
+    return { ...made, id, table, rows, whole };
+  }
+
+  test('a large area that does not fit is refused: nothing is written and there is no step', () => {
+    const { actions, fill, state, id, whole } = withTable();
+    fill(1500);
+    const before = state();
+    expect(actions.formatCells('s1', id, whole, { fill: { type: 'none' }, vAlign: 'top' })).toEqual({ refused: 'bytes' });
+    expect(state()).toEqual(before);
+  });
+
+  test('and so are many boxes moved at once', () => {
+    const { actions, fill, state } = started();
+    const ids = Array.from({ length: 40 }, () => actions.addShape('s1', 'rect', [0, 0, 10, 10]) as string);
+    fill(1500);
+    const before = state();
+    expect(actions.place('s1', new Map(ids.map((id) => [id, { frame: [5, 5, 20, 20] as const, rot: 0, flip: null }])))).toEqual({ refused: 'bytes' });
+    expect(state()).toEqual(before);
+  });
+
+  test('a deck without room can still be made smaller', () => {
+    const { model, actions, fill, id, table, rows, whole } = withTable();
+    const box = actions.addText('s1', FRAME) as string;
+    const slide = actions.addSlide('s1') as string;
+    actions.formatCells('s1', id, whole, { fill: { type: 'none' } });
+    actions.merge('s1', id, { from: whole.from, to: [rows[1], whole.from[1]] });
+    actions.setHeaderRow('s1', id, true);
+    fill(100);
+    expect(actions.addText('s1', FRAME)).toEqual({ refused: 'bytes' });
+
+    expect(actions.remove('s1', [box])).toBeUndefined();
+    expect(actions.deleteSlides([slide])).toBeUndefined();
+    expect(actions.unmerge('s1', id, whole)).toBeUndefined();
+    expect(actions.setHeaderRow('s1', id, false)).toBeUndefined();
+    expect(actions.formatCells('s1', id, { from: whole.from, to: whole.from }, { fill: null, borderTop: null })).toBeUndefined();
+    expect(actions.deleteRows('s1', id, [rows[19]])).toBeUndefined();
+    expect([model.slides().length, table().rows.length, table().headerRow]).toEqual([1, 19, false]);
+    expect(model.page('s1')!.elements.some((element) => element.id === box)).toBe(false);
+  });
+
+  test('the next count finds the room that others gave back', () => {
+    const { doc, model, actions, fill, id, whole } = withTable();
+    fill(1500);
+    doc.transact(() => doc.getMap('pad').delete('k'), 'remote');
+    const format = () => actions.formatCells('s1', id, whole, { vAlign: 'bottom' });
+    expect(format()).toEqual({ refused: 'bytes' });
+    model.noteSynced();
+    expect(format()).toBeUndefined();
+  });
+
+  test('a key that is set counts as one block, one that is deleted as none', () => {
+    const map = new Y.Doc().getMap<unknown>('m');
+    const writes = [...patch(map, [['a', 1], ['b', undefined]]), ...patch(map, [['c', undefined]])];
+    const { blocks, bytes } = addsOf({ result: undefined, writes, adds: { blocks: 5, bytes: 100 } });
+    expect([blocks, bytes]).toEqual([6, 100 + sizeOf([['a', 1]])]);
+    expect(writes.map((write) => write.places)).toEqual([2, 1]);
   });
 });
 

@@ -5,7 +5,7 @@ import { newId } from './build';
 import type { Ordered } from './copy';
 import { placeBetween } from './positions';
 import { id } from './values';
-import { change } from './writer';
+import { change, setting } from './writer';
 
 export type Order = 'front' | 'back' | 'forward' | 'backward';
 
@@ -63,7 +63,7 @@ export function planOrder(view: View, page: string, ids: readonly string[], how:
     result: undefined,
     writes: all
       .filter((element) => element.pos !== element.map.get('pos'))
-      .map(({ map, pos }) => change(() => map.set('pos', pos), pos)),
+      .map(({ map, pos }) => setting(() => map.set('pos', pos), pos)),
   };
 }
 
@@ -86,7 +86,7 @@ export function planGroup(view: View, page: string, ids: readonly string[]): Pla
   const one = found.groups.size === 1 && members.every((element) => found.groups.has(groupOf(element) ?? ''));
   if (members.length < 2 || one) return null;
   const group = newId();
-  return { result: group, writes: members.map(({ map }) => change(() => map.set('group', group), group)) };
+  return { result: group, writes: members.map(({ map }) => setting(() => map.set('group', group), group)) };
 }
 
 export function planUngroup(view: View, page: string, ids: readonly string[]): Planned<undefined> {
