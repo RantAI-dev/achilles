@@ -16,10 +16,12 @@ import { Findings, type ObjectResult } from './findings';
 import { parseAllowed, parseArgs, parseForbid, parseKeys, USAGE, UsageError, type Range, type RecordingKey } from './inputs';
 import { openLog } from './logs';
 import { ffmpeg } from './media';
+import { mp4Problems } from './mp4Boxes';
 import { parseLogName, SEALED_MAGIC } from './open';
 import { judge, type Outcome } from './report';
 import { needles, searchText, type Needle } from './text';
 import { scanTracks } from './tracks';
+import { webmProblems } from './webmElements';
 
 export interface ScanInput {
   objects: string;
@@ -51,18 +53,26 @@ function kindOf(name: string, bytes: Uint8Array): ObjectResult['kind'] {
   return head.startsWith('\x1aE\xdf\xa3') ? 'webm' : 'unknown';
 }
 
-async function scanFile(result: ObjectResult, path: string, format: 'mp4' | 'webm', decoder: Decoder, findings: Findings): Promise<void> {
+async function scanFile(
+  result: ObjectResult,
+  path: string,
+  bytes: Uint8Array,
+  format: 'mp4' | 'webm',
+  decoder: Decoder,
+  findings: Findings,
+): Promise<void> {
   const media = await decoder.file(path, format, hasMagenta);
   result.pictures = media.pictures;
   result.sounds = media.sounds.filter((s) => s.samples.length > 0).length;
   result.checked.push(`${media.pictures} pictures`, `${result.sounds} sound channels`);
-  for (const why of media.errors) findings.problem(result.name, why);
+  const unseen = format === 'mp4' ? mp4Problems(bytes, media.packets) : webmProblems(bytes, media.packets?.length ?? null);
+  for (const why of [...media.errors, ...unseen]) findings.problem(result.name, why);
   for (const what of media.empty) findings.problem(result.name, `${what} is empty`);
   if (result.pictures + result.sounds === 0) findings.problem(result.name, 'a finished file without picture and sound');
   for (const second of media.marked) findings.hit(result.name, 'magenta', 'picture', { second });
-  for (const { start, samples } of media.sounds) {
-    const tenths = new Set(findTone(samples, RATE).map((at) => Math.floor((at / RATE) * 10)));
-    for (const tenth of tenths) findings.hit(result.name, 'tone', 'sound', { second: start + tenth / 10 });
+  for (const { samples, secondOf } of media.sounds) {
+    const tenths = new Set(findTone(samples, RATE).map((at) => Math.floor(secondOf(at) * 10 + 1e-6)));
+    for (const tenth of tenths) findings.hit(result.name, 'tone', 'sound', { second: tenth / 10 });
   }
 }
 
@@ -107,7 +117,7 @@ export async function scan(input: ScanInput, decoder: Decoder): Promise<Outcome>
       } else if (result.kind === 'unknown') {
         findings.problem(name, 'an object of unknown kind: its picture and sound can not be checked');
       } else {
-        await scanFile(result, path, result.kind, decoder, findings);
+        await scanFile(result, path, bytes, result.kind, decoder, findings);
       }
     }
   }
