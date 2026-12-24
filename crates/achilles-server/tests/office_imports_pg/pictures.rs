@@ -402,12 +402,14 @@ async fn a_right_lost_while_pictures_are_stored_leaves_no_asset_and_no_picture()
     deck.show([png(1, 1, 100), png(2, 2, 100)]);
     let budi = world.member("budi.santoso@sinar-abadi.test").await;
     let space = world.space("Board", "private").await;
-    world.space_role(space, &budi, "editor").await;
+    world.space_role(space, &budi, "member").await;
     let (job, _) = queue(&world, &budi, Some(space)).await;
     world.store.puts.hold(2);
     let running = tokio::spawn(world.imports.clone().run_next());
     world.store.puts.started_holding().await;
-    world.space_role(space, &budi, "viewer").await;
+    let uri = format!("/v1/workspace/spaces/{space}/members/{}", budi.id);
+    let (left, _) = world.request(&world.owner, "DELETE", &uri, None).await;
+    assert!(left.is_success(), "{left}");
     world.store.puts.release();
     running.await.unwrap().unwrap().unwrap();
 
@@ -494,11 +496,13 @@ async fn the_registration_judges_each_picture_itself() {
     let text = uploaded(&world, owner, Some("application/pdf")).await;
     let unsniffed = uploaded(&world, owner, None).await;
     let unready = uploaded(&world, owner, Some("image/png")).await;
-    sqlx::query("UPDATE blobs SET status = 'pending', storage_key = NULL WHERE id = $1")
-        .bind(unready)
-        .execute(&world.pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE blobs SET status = 'pending', storage_key = NULL, uploaded_at = NULL WHERE id = $1",
+    )
+    .bind(unready)
+    .execute(&world.pool)
+    .await
+    .unwrap();
     let unreserved = uploaded(&world, owner, Some("image/png")).await;
     sqlx::query("DELETE FROM workspace_upload_reservations WHERE blob_id = $1")
         .bind(unreserved)

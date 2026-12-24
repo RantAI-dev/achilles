@@ -33,7 +33,7 @@ use achilles_server::{
     ReadinessProbe, WsState, build_app_for_env,
 };
 use achilles_workspace::WorkspaceService;
-use achilles_workspace::storage::PgBlobQuotaGuard;
+use achilles_workspace::storage::{PgBlobQuotaGuard, PgUploadReservationReleaser};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -616,7 +616,9 @@ fn service_of(
         child,
         store: Arc::new(store),
         workspace: workspace_service(pool.clone(), limit),
-        crdt: Arc::new(CrdtStore::new(pool)),
+        crdt: Arc::new(
+            CrdtStore::new(pool).with_reservation_releaser(Arc::new(PgUploadReservationReleaser)),
+        ),
         document_limits: HashMap::from([
             (AssetKind::Sheet, 16_777_216),
             (AssetKind::Slide, 16_777_216),
