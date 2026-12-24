@@ -56,8 +56,8 @@ Ana leaves, waits 5 s, joins, publishes camera and microphone, and stays until 2
 the two first sounds. All times count from the command to join. For ben and for cleo: the first sound
 (a tone of 30 ms on their track), the first picture, and for 0 to 5, 5 to 10 and 10 to 20 s after that
 first sound the share of filled-in sound (concealed minus silent samples) and the longest gap in the
-melody. A new receiver may stretch the first sound so that the melody can not be recognised: that is
-heard, and counts as a gap. `dropped up/down` are the packets the shaped queue dropped during this join.
+melody. Stretched sound is heard and is no part of a gap, as in `../compare/README.md`.
+`dropped up/down` are the packets the shaped queue dropped during this join.
 
 ## Void starts
 
