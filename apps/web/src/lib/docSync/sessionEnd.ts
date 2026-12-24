@@ -3,15 +3,20 @@ import { documentCloseAction } from '../../api/documentClose';
 import { classifyEnd } from './endOfSocket';
 import { LIMITED_LIVE_MIN_DELAY_MS, type LimitState } from './limit';
 import type { RefusalHandlers, SessionCore } from './refusals';
+import type { DocRole } from './types';
 
 /** After this many losses of access within the time, no socket follows the next one. */
 const REJOINS = 3;
 const REJOINS_WITHIN_MS = 60_000;
+/** A join as editor that lasted this long shows that the right was real. */
+const HELD_MS = 5_000;
 
 export function createSocketEndHandlers(core: SessionCore, limit: LimitState, flows: RefusalHandlers, halvePace: () => void) {
   const { deps, state, next, backoff, restore } = core;
   const { queue } = state;
   let accessLostAt: number[] = [];
+  /** When the latest SYNC joined as editor; null when it joined with less. */
+  let editorSince: number | null = null;
 
   function stopCannotSend(): void {
     state.goTo('stopped');
@@ -63,7 +68,10 @@ export function createSocketEndHandlers(core: SessionCore, limit: LimitState, fl
   /** Who may still read joins again with a fresh copy, as anybody who opens it to read. */
   function handleAccessLost(wasJoined: boolean): void {
     const now = deps.clock.now();
-    accessLostAt = [...accessLostAt.filter((at) => now - at < REJOINS_WITHIN_MS), now];
+    // A room that refuses again and again also says editor in each SYNC: only the time tells a raise apart.
+    const held = wasJoined && editorSince !== null && now - editorSince >= HELD_MS;
+    const earlier = held ? [] : accessLostAt.filter((at) => now - at < REJOINS_WITHIN_MS);
+    accessLostAt = [...earlier, now];
     const rejoins = wasJoined && accessLostAt.length <= REJOINS;
     flows.refuse({ kind: 'accessLost', canRead: true }, rejoins ? 'join' : 'readOnly');
   }
@@ -92,5 +100,9 @@ export function createSocketEndHandlers(core: SessionCore, limit: LimitState, fl
     accessLostAt = [];
   };
 
-  return { handleRetryEnd, routeClose, forgetLosses };
+  const joinedAs = (role: DocRole): void => {
+    editorSince = role === 'editor' ? deps.clock.now() : null;
+  };
+
+  return { handleRetryEnd, routeClose, forgetLosses, joinedAs };
 }
