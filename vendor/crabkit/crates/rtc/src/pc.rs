@@ -369,6 +369,11 @@ pub fn offered_recvonly(sdp: &str) -> Vec<(Mid, str0m::media::MediaKind)> {
     out
 }
 
+/// Every m-section of an offer by mid, whatever its direction.
+pub fn offered_mids(sdp: &str) -> std::collections::HashSet<Mid> {
+    sdp.lines().filter_map(|l| l.trim_end().strip_prefix("a=mid:")).map(Mid::from).collect()
+}
+
 /// The audio m-sections of a client offer that send media, as
 /// `(mid, msid track id)` (the track id is the AddTrackRequest's cid).
 pub fn offered_audio_tracks(sdp: &str) -> Vec<(String, String)> {
@@ -498,6 +503,12 @@ mod tests {
         let r = offered_recvonly(sdp);
         assert_eq!(r.len(), 2);
         assert_eq!(&*r[1].0, "2");
+    }
+
+    #[test]
+    fn mids_of_an_offer_whatever_the_direction() {
+        let sdp = "v=0\r\nm=audio 9 X 111\r\na=mid:0\r\na=recvonly\r\nm=video 9 X 96\r\na=mid:1\r\na=inactive\r\nm=video 0 X 96\r\na=mid:2\r\n";
+        assert_eq!(offered_mids(sdp), std::collections::HashSet::from(["0", "1", "2"].map(Mid::from)));
     }
 
     #[test]

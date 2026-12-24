@@ -1,0 +1,240 @@
+diff --git a/crates/rtc/src/fanout.rs b/crates/rtc/src/fanout.rs
+index 02c5e08..d703b1a 100644
+--- a/crates/rtc/src/fanout.rs
++++ b/crates/rtc/src/fanout.rs
+@@ -22,7 +22,7 @@ use crabkit_sfu::Codec;
+ use crabkit_sfu::munger::RtpMunger;
+ use crabkit_sfu::selector::{Decision, LayerSelector};
+ use pb::signal_response::Message as Resp;
+-use std::collections::HashMap as FxHashMap;
++use std::collections::{HashMap as FxHashMap, HashSet as FxHashSet};
+ use str0m::media::{Direction, MediaKind, Mid};
+ use str0m::rtp::{ExtensionValues, RtpWrite, VideoOrientation};
+ use str0m::Candidate;
+@@ -205,6 +205,11 @@ pub struct SubSession {
+     pub downtracks: FxHashMap<TrackRef, DownTrack>,
+     /// single-PC: client recv-only m-lines not yet carrying a downtrack
+     pub free_mids: Vec<(Mid, MediaKind)>,
++    /// single-PC: m-lines whose downtrack ended. They are never handed to another
++    /// track: the m-line keeps receiving, so the browser raises no `track` event
++    /// for the new msid and the client would never attach it. Only m-lines of the
++    /// latest offer are kept.
++    pub retired_mids: FxHashSet<Mid>,
+     pub protocol: i32,
+     pub connected: bool,
+ }
+@@ -366,6 +371,7 @@ impl Engine {
+                 single_pc: false,
+                 downtracks: FxHashMap::default(),
+                 free_mids: Vec::new(),
++                retired_mids: FxHashSet::default(),
+                 protocol,
+                 connected: false,
+             },
+@@ -384,6 +390,7 @@ impl Engine {
+                 single_pc: true,
+                 downtracks: FxHashMap::default(),
+                 free_mids: Vec::new(),
++                retired_mids: FxHashSet::default(),
+                 protocol,
+                 connected: false,
+             },
+@@ -457,7 +464,7 @@ impl Engine {
+         let Some(dt) = s.downtracks.remove(&track) else { return };
+         if let Some(mid) = dt.mid {
+             if s.single_pc {
+-                s.free_mids.push((mid, dt.meta.kind));
++                s.retired_mids.insert(mid);
+             } else if let Some(pc) = self.pcs.get_mut(&s.pc) {
+                 pc.pending_stops.push(mid);
+                 pc.negotiation_needed = true;
+@@ -619,12 +626,21 @@ impl Engine {
+     }
+ 
+     /// Single-PC: attach pending downtracks to free recv-only m-lines of the
+-    /// client's latest offer. Returns `(mid, msid stream, msid track)` for every
+-    /// bound downtrack, for rewriting the answer.
+-    pub(crate) fn bind_free_mids(&mut self, sub: SubId, slots: Vec<(Mid, MediaKind)>, now: Instant) -> Vec<(String, String, String)> {
++    /// client's latest offer. `offered` is every m-line of that offer. Returns
++    /// `(mid, msid stream, msid track)` for every bound downtrack, for rewriting
++    /// the answer.
++    pub(crate) fn bind_free_mids(
++        &mut self,
++        sub: SubId,
++        slots: Vec<(Mid, MediaKind)>,
++        offered: &FxHashSet<Mid>,
++        now: Instant,
++    ) -> Vec<(String, String, String)> {
+         let Some(s) = self.subs.get_mut(&sub) else { return Vec::new() };
++        // not only the free ones: an m-line that is inactive now may receive again later
++        s.retired_mids.retain(|m| offered.contains(m));
+         let used: Vec<Mid> = s.downtracks.values().filter_map(|d| d.mid).collect();
+-        s.free_mids = slots.into_iter().filter(|(m, _)| !used.contains(m)).collect();
++        s.free_mids = slots.into_iter().filter(|(m, _)| !used.contains(m) && !s.retired_mids.contains(m)).collect();
+         let mut tracks: Vec<TrackRef> = s.downtracks.iter().filter(|(_, d)| d.mid.is_none()).map(|(k, _)| *k).collect();
+         tracks.sort();
+         let connected = self.pcs.get(&s.pc).is_some_and(|pc| pc.connected);
+diff --git a/crates/rtc/src/pc.rs b/crates/rtc/src/pc.rs
+index 3191798..71e05f1 100644
+--- a/crates/rtc/src/pc.rs
++++ b/crates/rtc/src/pc.rs
+@@ -369,6 +369,11 @@ pub fn offered_recvonly(sdp: &str) -> Vec<(Mid, str0m::media::MediaKind)> {
+     out
+ }
+ 
++/// Every m-section of an offer by mid, whatever its direction.
++pub fn offered_mids(sdp: &str) -> std::collections::HashSet<Mid> {
++    sdp.lines().filter_map(|l| l.trim_end().strip_prefix("a=mid:")).map(Mid::from).collect()
++}
++
+ /// The audio m-sections of a client offer that send media, as
+ /// `(mid, msid track id)` (the track id is the AddTrackRequest's cid).
+ pub fn offered_audio_tracks(sdp: &str) -> Vec<(String, String)> {
+@@ -500,6 +505,12 @@ mod tests {
+         assert_eq!(&*r[1].0, "2");
+     }
+ 
++    #[test]
++    fn mids_of_an_offer_whatever_the_direction() {
++        let sdp = "v=0\r\nm=audio 9 X 111\r\na=mid:0\r\na=recvonly\r\nm=video 9 X 96\r\na=mid:1\r\na=inactive\r\nm=video 0 X 96\r\na=mid:2\r\n";
++        assert_eq!(offered_mids(sdp), std::collections::HashSet::from(["0", "1", "2"].map(Mid::from)));
++    }
++
+     #[test]
+     fn msid_rewrite() {
+         let sdp = "v=0\r\nm=audio 9 UDP 111\r\na=mid:0\r\na=msid:x y\r\na=ssrc:5 msid:x y\r\nm=video 9 UDP 96\r\na=mid:1\r\na=msid:a b\r\n";
+diff --git a/crates/rtc/src/signal.rs b/crates/rtc/src/signal.rs
+index 6789aa3..49d37db 100644
+--- a/crates/rtc/src/signal.rs
++++ b/crates/rtc/src/signal.rs
+@@ -124,7 +124,7 @@ impl Engine {
+             // free slots = recv-only m-lines of this offer not already carrying a downtrack
+             let slots = crate::pc::offered_recvonly(&sd.sdp);
+             let sub = self.sub_id(pid);
+-            self.bind_free_mids(sub, slots, now)
++            self.bind_free_mids(sub, slots, &crate::pc::offered_mids(&sd.sdp), now)
+         } else {
+             Vec::new()
+         };
+diff --git a/crates/rtc/src/tests.rs b/crates/rtc/src/tests.rs
+index 3e2a0aa..b66a23b 100644
+--- a/crates/rtc/src/tests.rs
++++ b/crates/rtc/src/tests.rs
+@@ -55,6 +55,10 @@ fn engine_with(limit: crabkit_config::LimitConfig) -> Engine {
+ }
+ 
+ fn join(e: &mut Engine, room: &str, identity: &str) -> crate::session::Joined {
++    join_with(e, room, identity, false)
++}
++
++fn join_with(e: &mut Engine, room: &str, identity: &str, single_pc: bool) -> crate::session::Joined {
+     let grants = ClaimGrants {
+         identity: identity.into(),
+         video: Some(VideoGrant { room_join: true, room: room.into(), ..Default::default() }),
+@@ -73,7 +77,7 @@ fn join(e: &mut Engine, room: &str, identity: &str) -> crate::session::Joined {
+         metadata: None,
+         attributes: None,
+         room_config: None,
+-        single_pc: false,
++        single_pc,
+         add_track_requests: Vec::new(),
+         publisher_offer: None,
+         ice_servers: Vec::new(),
+@@ -134,6 +138,97 @@ fn updates(q: &crate::SignalQueue) -> Vec<(String, i32)> {
+         .collect()
+ }
+ 
++// ------------------------------------------------- single-PC media sections
++
++/// Subscribe `sub` to a new audio track `TR_{n}` of `publisher`.
++fn add_down(e: &mut Engine, sub: SubId, publisher: &crate::session::Joined, n: u32, now: Instant) -> TrackRef {
++    let track = TrackRef { home: e.shard, key: fake_track(e, publisher.pid, MediaKind::Audio) };
++    let meta = crate::fanout::DownMeta {
++        track_sid: format!("TR_{n}"),
++        publisher_sid: publisher.sid.clone(),
++        kind: MediaKind::Audio,
++        codecs: vec![Codec::Opus],
++        layer_rates: Vec::new(),
++        available: Vec::new(),
++        adaptive_stream: false,
++        encrypted: false,
++    };
++    e.on_relay(Relay::AddDown { sub, track, meta: Box::new(meta) }, now);
++    e.process(now);
++    track
++}
++
++/// The client offers `sections`, each with whether it receives: what got bound, as
++/// (mid, track sid) pairs.
++fn offer_sections(e: &mut Engine, sub: SubId, sections: &[(Mid, bool)], now: Instant) -> Vec<(String, String)> {
++    let slots = sections.iter().filter(|(_, receives)| *receives).map(|(m, _)| (*m, MediaKind::Audio)).collect();
++    let offered = sections.iter().map(|(m, _)| *m).collect();
++    e.bind_free_mids(sub, slots, &offered, now).into_iter().map(|(mid, _, track)| (mid, track)).collect()
++}
++
++/// A recv-only m-line that carried a downtrack is not handed to the next track.
++/// The m-line keeps receiving, so the browser raises no `track` event for the new
++/// msid and the client never attaches it: the person who rejoined stays unseen.
++#[test]
++fn single_pc_does_not_reuse_a_released_media_section() {
++    let mut e = engine();
++    let a = join_with(&mut e, "r", "a", true);
++    let b = join(&mut e, "r", "b");
++    let now = Instant::now();
++    let sub = e.sub_id(a.pid);
++    let wanted = |q: &crate::SignalQueue| -> Vec<(u32, u32)> {
++        q.take_all()
++            .into_iter()
++            .filter_map(|m| match m.into_message().message {
++                Some(Resp::MediaSectionsRequirement(r)) => Some((r.num_audios, r.num_videos)),
++                _ => None,
++            })
++            .collect()
++    };
++    let first = add_down(&mut e, sub, &b, 1, now);
++    assert_eq!(wanted(&a.signal), vec![(1, 0)]);
++    let old = (Mid::from("5"), true);
++    assert_eq!(offer_sections(&mut e, sub, &[old], now).len(), 1);
++    // the publisher leaves and comes back: its new track needs an m-line of its own
++    e.on_relay(Relay::RemoveDown { sub, track: first }, now);
++    add_down(&mut e, sub, &b, 2, now);
++    assert_eq!(wanted(&a.signal), vec![(1, 0)]);
++    assert!(offer_sections(&mut e, sub, &[old], now).is_empty());
++    let bound = offer_sections(&mut e, sub, &[old, (Mid::from("6"), true)], now);
++    assert_eq!(bound, [("6".to_owned(), "TR_2".to_owned())]);
++}
++
++/// A client may stop an m-line and give its place to a new one, so mids come and go
++/// while others leave and join. A used m-line that is inactive in one offer may
++/// receive again in the next, and is still not free.
++#[test]
++fn single_pc_remembers_only_the_used_media_sections_of_the_last_offer() {
++    const PLACES: usize = 4;
++    let mut e = engine();
++    let a = join_with(&mut e, "r", "a", true);
++    let b = join(&mut e, "r", "b");
++    let now = Instant::now();
++    let sub = e.sub_id(a.pid);
++    let mut sections: Vec<(Mid, bool)> = Vec::new();
++    for n in 0..50 {
++        let track = add_down(&mut e, sub, &b, n, now);
++        for (_, receives) in &mut sections {
++            *receives = n % 2 == 0;
++        }
++        let new = (Mid::from(n.to_string().as_str()), true);
++        if sections.len() < PLACES {
++            sections.push(new);
++        } else {
++            sections[n as usize % PLACES] = new;
++        }
++        let bound = offer_sections(&mut e, sub, &sections, now);
++        assert_eq!(bound, [(n.to_string(), format!("TR_{n}"))], "only the new m-line is free");
++        e.on_relay(Relay::RemoveDown { sub, track }, now);
++        let retired = &e.subs[&sub].retired_mids;
++        assert!(retired.iter().all(|m| sections.iter().any(|(s, _)| s == m)), "{retired:?} of {sections:?}");
++    }
++}
++
+ // ------------------------------------------------------------ relay lanes
+ 
+ #[test]
