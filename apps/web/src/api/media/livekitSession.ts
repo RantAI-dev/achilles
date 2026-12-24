@@ -192,10 +192,18 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       };
 
       const disableLocalMediaTracks = async (): Promise<void> => {
-        await disableLocalMicrophone(true);
-        try { await room.localParticipant.setCameraEnabled(false); } catch { /* ignore */ }
-        await disableLocalScreenShare(lk, room.localParticipant, true);
+        // Together: a device whose publication is still under way can take seconds to go off.
+        await Promise.all([
+          disableLocalMicrophone(true),
+          room.localParticipant.setCameraEnabled(false).catch(() => undefined),
+          disableLocalScreenShare(lk, room.localParticipant, true),
+        ]);
       };
+
+      const mayPublishAfterCut = (): boolean =>
+        options.isRecordingConsented
+          ? options.isRecordingConsented(isRecording, true)
+          : !(isRecording && options.suppressAutoPublishIfRecording);
 
       // A dead link carries no quality update, so your own lost mark comes from your own
       // state: the room reconnecting, or the transport monitor below seeing ICE go silent.
@@ -229,19 +237,12 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         [room.localParticipant, ...room.remoteParticipants.values()].forEach(feedLastQuality);
         if (handRaisedByIdentity.has(options.identity)) sendRaisedHand(room.localParticipant);
         isRecording = Boolean(room.isRecording);
-        const mayPublish = options.isRecordingConsented
-          ? options.isRecordingConsented(isRecording, true)
-          : !(isRecording && options.suppressAutoPublishIfRecording);
-        if (!mayPublish) {
-          void (async () => {
-            await disableLocalMediaTracks();
-            reconnectEpoch += 1;
-            emit();
-          })();
-          return;
-        }
-        reconnectEpoch += 1;
-        emit();
+        const report = (): void => {
+          reconnectEpoch += 1;
+          emit();
+        };
+        if (mayPublishAfterCut()) report();
+        else void disableLocalMediaTracks().then(report);
       };
 
       room.on(lk.RoomEvent.ConnectionStateChanged, (state) => {
@@ -258,7 +259,11 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             if (sawReconnecting && !leaving && !leftByUser) handleReconnected();
           });
         }
+        // In this order: the page notes what was on at the cut before it is asked and before anything goes off.
         emit();
+        // The client publishes the local tracks again before it reports `Reconnected`.
+        const restarts = state === lk.ConnectionState.Reconnecting && !leftByUser;
+        if (restarts && !mayPublishAfterCut()) void disableLocalMediaTracks().then(emit);
       });
 
       room.on(lk.RoomEvent.ConnectionQualityChanged, (quality, participant) => {
