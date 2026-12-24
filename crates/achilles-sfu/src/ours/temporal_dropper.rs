@@ -1,5 +1,5 @@
-//! Our code, not a port. It calls the three ported pieces for one VP8 stream whose source never
-//! changes, the way LiveKit's forwarder does, and goes away when the port of the forwarder lands.
+//! Our code, not a port. It calls the three ported pieces for one outgoing VP8 stream, the way
+//! LiveKit's forwarder does, and goes away when the port of the forwarder lands.
 //!
 //! It follows `getTranslationParamsVideo`, `getTranslationParamsCommon`, `processSourceSwitch` and
 //! `translateCodecHeader` of `pkg/sfu/forwarder.go`, and `Select` and `SelectTemporal` of
@@ -7,9 +7,11 @@
 //! a comment below are of that commit, under `pkg/sfu/`. In front of the three stands
 //! [`PaddingFilter`], which does what the receive buffer there does with padding.
 //!
-//! Left out, because one source with one spatial layer never gets there: spatial layers, a change
-//! of source, sender reports, mute, padding the server sends on its own, the dependency descriptor
-//! and the downgrade pause.
+//! The caller picks the source and says when it changes, see [`TemporalDropper::switch_source`].
+//!
+//! Left out: the choice of a spatial layer, sender reports (the caller works out the timestamp of
+//! a new source), mute, padding the server sends on its own, the dependency descriptor and the
+//! downgrade pause.
 
 use std::fmt;
 
@@ -134,8 +136,49 @@ impl TemporalDropper {
         !self.started
     }
 
+    // forwarder.go:2174 and 2163-2164, the end of processSourceSwitch for a stream that started
+    /// Call for the first packet of a new source, before [`Self::on_packet`] for that same packet.
+    /// The new source has its own sequence numbers and timestamps, the outgoing stream goes on.
+    ///
+    /// `ts_advance` is how far the outgoing timestamp of `first` lies after the last outgoing one,
+    /// LiveKit's `extNextTS - extLastTS`. Pass at least 1. A value that is 0 or negative as an
+    /// `i64` counts as 1, as forwarder.go:2140-2144 keeps `extNextTS` above `extLastTS`.
+    ///
+    /// `false`: `first` is not a VP8 key frame and nothing has changed. The caller drops it, does
+    /// not pass it to [`Self::on_packet`], and calls again for the next key frame of the new source.
+    /// Before the first key frame of the stream there is nothing to carry over: the answer is
+    /// `true` and `on_packet` starts the stream.
+    #[must_use]
+    pub fn switch_source(&mut self, first: &PacketInfo<'_>, ts_advance: u64) -> bool {
+        if !self.started {
+            // it has the numbers of the source before
+            self.padding_filter = PaddingFilter::new();
+            return true;
+        }
+        // videolayerselector/simulcast.go:96 and 131: Go changes to another source at a key frame
+        // only. Without a descriptor the codec munger would keep the numbers of the old one.
+        if !first.is_key_frame || first.vp8.is_none() || first.payload.is_empty() {
+            return false;
+        }
+        let ts_advance = if ts_advance.cast_signed() <= 0 {
+            1
+        } else {
+            ts_advance
+        };
+
+        // One filter per incoming stream. A new one hands a packet with a payload on as it came,
+        // so `first` is what the two mungers below have to see.
+        self.padding_filter = PaddingFilter::new();
+        // simulcast.go:127, the layer of the key frame, as at the start
+        self.current_temporal = first.temporal;
+        // forwarder.go:2163-2164
+        self.rtp_munger.update_sn_ts_offsets(first, 1, ts_advance);
+        self.codec_munger.update_offsets(first);
+        true
+    }
+
     // forwarder.go:2252-2385, getTranslationParamsVideo
-    /// One call per received packet of the stream, in arrival order.
+    /// One call per received packet of the current source, in arrival order.
     pub fn on_packet(&mut self, pkt: &PacketInfo<'_>) -> Result<TranslationParams, DropperError> {
         let mut tp = TranslationParams::default();
 
@@ -165,7 +208,7 @@ impl TemporalDropper {
         // forwarder.go:2334 and simulcast.go:157
         tp.marker = pkt.marker;
 
-        // forwarder.go:2174, once, because the source never changes
+        // forwarder.go:2174 for the first source; a later one comes through `switch_source`
         if !self.started {
             // forwarder.go:1924-1926. The caller at :2175-2189 drops the packet without an error
             // and rolls the selector back, so nothing has changed.
