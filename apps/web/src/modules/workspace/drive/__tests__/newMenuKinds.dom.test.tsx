@@ -186,6 +186,14 @@ describe('the New menus on a server door without hybrid', () => {
     expect(await quickKinds()).toEqual([]);
   }, 30000);
 
+  it('takes the choice in the address on Home too', async () => {
+    window.history.replaceState(null, '', '/?sheet-editor=on');
+    expect(homeKinds(await homeLabels(SERVER_CAPABILITIES))).toEqual(['Spreadsheet']);
+    window.history.replaceState(null, '', '/?sheet-editor=off');
+    expect(homeKinds(await homeLabels(SERVER_CAPABILITIES))).toEqual([]);
+    expect(window.location.search).toBe('');
+  }, 30000);
+
   it('offers neither Forms nor Bases, whatever is chosen', async () => {
     turnAllOn();
     openDrive();
