@@ -32,7 +32,7 @@ BUDGET_STAGED="${CHECK_BUDGET_STAGED:-15}"
 # tests (bodyLimitParity, timeZones, schemaParity, seed), outside every import.
 # tests/scripts/web_reads_test.sh fails when a web test starts reading another file outside apps/web
 # that this list does not name.
-web_paths='^apps/web/|^docs/(REQUIREMENTS|ARCHITECTURE)\.md$|^crates/achilles-server/src/body_limit\.rs$|^crates/achilles-contacts/data/time-zones\.txt$|^crates/achilles-doc-codec/doc-schema\.v1\.json$|^crates/achilles-slides/tests/fixtures/slide-seed\.v1\.bin$'
+web_paths='^apps/web/|^docs/(REQUIREMENTS|ARCHITECTURE)\.md$|^crates/achilles-server/src/body_limit\.rs$|^crates/achilles-contacts/data/time-zones\.txt$|^crates/achilles-doc-codec/doc-schema\.v1\.json$|^crates/achilles-slides/tests/fixtures/slide-seed\.v1\.bin$|^crates/achilles-sheet-codec/tests/fixtures/filter-cases\.json$'
 web_full() { web_early && web_late; }
 web_early() {
   (cd apps/web && bun run sync-docs) && \
