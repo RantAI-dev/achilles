@@ -43,6 +43,8 @@ export type FeatureKey =
   | 'workspace'
   // Import of Office files into Drive; server only, the demo builds none.
   | 'office.import'
+  // CSV download of a sheet; server only, the demo builds none.
+  | 'sheets.export'
   // One file kind's editor (W4-2w). Not in MIGRATED_MODULES and not a server capability yet, so the
   // demo door and a hybrid door show them, and a server door without hybrid hides them.
   | 'workspace.doc'
