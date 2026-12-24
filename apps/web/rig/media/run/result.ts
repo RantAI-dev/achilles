@@ -73,11 +73,18 @@ export interface WatchedStep {
   askedHeight: number | null;
 }
 
+/** CPU use of the server between two moments that are `ms` apart. */
+export interface TimedCpuUse extends CpuUse {
+  ms: number;
+}
+
 export interface StepResult {
   mark: StepMark;
   /** Load average over one minute at the end of the step. */
   load: number;
   freeMemoryMb: number;
+  /** From the end of the step before to the end of this one, null when not read. */
+  serverCpu: TimedCpuUse | null;
   /** The shaped person as the viewer comes first. */
   watched: WatchedStep[];
 }
@@ -100,5 +107,7 @@ export interface RunResult {
   /** CPU use of each browser from the first step to the end of the last one, by its person. */
   cpu: Record<string, CpuUse>;
   /** The same of the server container, null when not read. */
-  serverCpu: CpuUse | null;
+  serverCpu: TimedCpuUse | null;
+  /** CPUs the server could use. */
+  serverCpus: number;
 }

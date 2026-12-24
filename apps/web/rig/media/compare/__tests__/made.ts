@@ -1,6 +1,6 @@
 /** Made-up runs and sessions, so that no test needs a browser or a server. */
 import type { ServerRecipe } from '../../types';
-import type { Measured, RunResult } from '../oneRun';
+import type { Measured, RunResult, ServerUse } from '../oneRun';
 import type { Machine } from '../session';
 
 export const recipe = (name: string): ServerRecipe => ({
@@ -18,6 +18,16 @@ export const value = (label: string, metric: Measured['metric'], v: Measured['va
   who,
   metric,
   value: v,
+});
+
+/** A server that used 10 s of CPU in a run of 2 minutes, on one core. */
+export const use = (more: Partial<ServerUse>): ServerUse => ({
+  cpuSeconds: 10,
+  throttledShare: 0,
+  seconds: 120,
+  share: 10 / 120,
+  busiest: { label: 'rate400', share: 0.1 },
+  ...more,
 });
 
 export function result(values: Measured[] = [], more: Partial<RunResult> = {}): RunResult {

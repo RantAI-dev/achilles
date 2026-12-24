@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { compareServers } from '../compare';
 import { identityOf } from '../identity';
-import type { RunOne } from '../oneRun';
+import type { RunOne, ServerUse } from '../oneRun';
 import { parseOptions } from '../options';
 import type { Row } from '../rows';
-import { machine, recipe, result, value } from './made';
+import { machine, recipe, result, use, value } from './made';
 
 const RATE = 'rate400';
 
@@ -112,9 +112,37 @@ describe('the report of a whole session', () => {
     }
   });
 
+  test('says near the top what each server used, as the median of the runs that count', async () => {
+    const run: RunOne = async ({ recipe: server, out }) => {
+      const first = basename(dirname(out)) === 'main-1';
+      const candidate = use({ cpuSeconds: first ? 45 : 30, share: first ? 0.375 : 0.25, throttledShare: 0.01 });
+      return result([], {
+        server: server.name === 'other' ? candidate : use({}),
+        // This try is thrown away, so its 45 s are not in the median.
+        ...(first ? { valid: false, reasons: [{ kind: 'rig', text: 'x' }] } : {}),
+      });
+    };
+    const top = (await session(['--pairs', '3'], run)).report.split('## Result')[0]!;
+    expect(top).toContain('CPU of the reference: 5.0 s per minute of the run, 8% of its part, 0.0% of its periods throttled (median, runs that count: 7).');
+    expect(top).toContain('CPU of the candidate: 15.0 s per minute of the run, 25% of its part, 1.0% of its periods throttled (median, runs that count: 3).');
+    expect(top).toContain('The part of a server is 1 of the 4 cores of its side, for itself alone.');
+    expect(top.includes('at the limit')).toBe(false);
+  });
+
+  test('names a server at the limit of its CPU, and voids nothing for it', async () => {
+    const other = (more: Partial<ServerUse>): RunOne => async ({ recipe: server }) =>
+      result([], { server: use(server.name === 'other' ? more : {}) });
+    const top = async (more: Partial<ServerUse>) => (await session([], other(more))).report.split('## Result')[0]!;
+    const full = await top({ busiest: { label: RATE, share: 0.9 } });
+    expect(full).toContain('The candidate was at the limit of its CPU in 5 of 5 runs: up to 90% of its part (rate400), up to 0.0% of its periods throttled.');
+    expect(full).toContain('Finished: 7 of 7 pairs run, 7 count.');
+    expect(await top({ throttledShare: 0.051 })).toContain('The candidate was at the limit of its CPU');
+    expect((await top({ throttledShare: 0.05, busiest: { label: RATE, share: 0.89 } })).includes('at the limit')).toBe(false);
+  });
+
   test('has the CPU of both servers next to that of the browsers', async () => {
     const run: RunOne = async ({ recipe: server }) =>
-      result([], { server: server.name === 'other' ? null : { cpuSeconds: 8.2, throttledShare: 0.25 } });
+      result([], { server: server.name === 'other' ? null : use({ cpuSeconds: 8.2, throttledShare: 0.25 }) });
     const { report } = await session(['--quick'], run);
     expect(lineOf(report, '| pair | cores |')).toContain('| server of the reference | server of the other side |');
     expect(lineOf(report, '| P1 | 0-3 / 4-7 |')).toContain('| 8 s, 25.0% throttled | not measured |');

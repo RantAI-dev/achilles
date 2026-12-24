@@ -34,9 +34,11 @@ function rig(steps: WatchedStep[][], more: Partial<RunResult> = {}): RunResult {
     versions: { server: '1', browser: 'Chrome', client: null },
     failed: null,
     validity: { valid: true, reasons: [] },
-    steps: steps.map((w, i) => ({ mark: { step: timeline[i]!.step, start: 0, end: 1 }, load: 1, freeMemoryMb: 1, watched: w })),
+    steps: steps.map((w, i) => ({ mark: { step: timeline[i]!.step, start: 0, end: 1 }, load: 1, freeMemoryMb: 1, serverCpu: null, watched: w })),
     loopback: { browser: 'chrome', medianMs: 45, worstMs: 60, load: 1 },
     cpu: { ana: { periods: 200, throttled: 4, usedMs: 30_000 } },
+    serverCpu: null,
+    serverCpus: 1,
     ...more,
   };
 }
@@ -134,9 +136,16 @@ describe('a run of the rig as numbers', () => {
     ]);
     expect(made.containers).toEqual({ ana: { cpuSeconds: 30, throttledShare: 0.02 } });
     expect(made.server).toBeNull();
-    const served = resultOf(rig([clean], { serverCpu: { periods: 100, throttled: 25, usedMs: 8000 } }), timeline);
-    expect(served.server).toEqual({ cpuSeconds: 8, throttledShare: 0.25 });
     expect(made.intrusions).toEqual(['clean: ana sees ben, picture of another person, 1 times']);
+  });
+
+  test('says what the server used of its part, over the run and in its busiest part', () => {
+    const served = rig([clean, shaped], { serverCpu: { periods: 100, throttled: 25, usedMs: 27_000, ms: 90_000 }, serverCpus: 2 });
+    served.steps[0]!.serverCpu = { periods: 50, throttled: 0, usedMs: 5000, ms: 50_000 };
+    served.steps[1]!.serverCpu = { periods: 50, throttled: 25, usedMs: 22_000, ms: 40_000 };
+    expect(resultOf(served, timeline).server).toEqual({
+      cpuSeconds: 27, throttledShare: 0.25, seconds: 90, share: 0.15, busiest: { label: 'rate400', share: 0.275 },
+    });
   });
 
   test('refuses a run whose steps are not those of the timeline', () => {
