@@ -3,7 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import { act, fireEvent, screen } from '@testing-library/react';
 import type { DeckModel } from '../../model/deckModel';
 import { THEMES } from '../looks/themes';
-import { mount, room, served, slideIds, slidesOf } from './support';
+import { mount, room, served, slideIds, slidesOf, viewOf } from './support';
 
 type View = Awaited<ReturnType<typeof mount>>;
 
@@ -89,6 +89,19 @@ describe('the look of the chosen slides', () => {
     expect(slideIds(view.h)).toHaveLength(3);
     await press(view, 'Layout');
     expect(screen.getByRole('menuitemradio', { name: 'Title only' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('shows the places of each layout in its picture', async () => {
+    const back = viewOf(9);
+    try {
+      const view = await opened();
+      await press(view, 'Layout');
+      const places = (name: string) => screen.getByRole('menuitemradio', { name }).querySelectorAll('[data-prompt]').length;
+      const [none, title, two] = ['Blank', 'Title only', 'Two contents'].map(places);
+      expect([none < title, title < two]).toStrictEqual([true, true]);
+    } finally {
+      back();
+    }
   });
 
   it('takes a theme as one step, the present one marked', async () => {
