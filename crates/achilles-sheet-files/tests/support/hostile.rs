@@ -173,7 +173,7 @@ pub fn past_the_element_limit() -> Vec<u8> {
 pub fn names_looked_up_by_many_formulas() -> Vec<u8> {
     let tail = "x".repeat(245);
     let names: String = (0..2_000)
-        .map(|n| format!(r#"<definedName name="n{n:04}{tail}">1</definedName>"#))
+        .map(|n| format!(r#"<definedName name="n{n:04}{tail}">Sheet1!$B$1</definedName>"#))
         .collect();
     let formula = vec![format!("n1999{tail}"); 30].join("+");
     let rows: String = (1..=60)
