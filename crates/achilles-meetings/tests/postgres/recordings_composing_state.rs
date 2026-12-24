@@ -1198,22 +1198,27 @@ async fn a_composing_recording_is_not_active_and_reads_as_processing() {
 
     // The list gives the status a client knows and says what the client may do with the row.
     let mut conn = db.pool.acquire().await.unwrap();
+    let asked_ms = database_ms(&db.pool).await;
     let listed =
         list_readable_recordings(&mut conn, fix.org_id, fix.host_id, fix.meeting_id, None, 10)
             .await
             .unwrap();
+    let answered_ms = database_ms(&db.pool).await;
     let composing = listed.iter().find(|r| r.recording.id == rec).unwrap();
     assert_eq!(composing.recording.status, RecordingStatus::Composing);
     assert!(composing.recording.is_deletable);
     assert!(!composing.recording.is_delayed);
-    assert_eq!(composing.recording.expected_ready_at, None);
+    // Its recorded time is a few moments, so the wait is one step of 5 minutes.
+    let expected_at = composing.recording.expected_ready_at.clone().unwrap();
+    let from_ms = epoch_ms(&db.pool, &expected_at).await - 5 * 60 * 1000;
+    assert!((asked_ms..=answered_ms).contains(&from_ms), "{expected_at}");
     assert!(!composing.recording.has_missing_people);
     assert!(!composing.recording.has_missing_pictures);
     let as_json = serde_json::to_value(&composing.recording).unwrap();
     assert_eq!(as_json["status"], "processing");
     assert_eq!(as_json["isDeletable"], true);
     assert_eq!(as_json["isDelayed"], false);
-    assert!(as_json["expectedReadyAt"].is_null());
+    assert_eq!(as_json["expectedReadyAt"], expected_at.as_str());
     assert_eq!(as_json["hasMissingPeople"], false);
     assert_eq!(as_json["hasMissingPictures"], false);
     drop(conn);
@@ -1282,4 +1287,19 @@ async fn a_composing_recording_is_not_active_and_reads_as_processing() {
     assert!(!ended.is_delayed);
 
     db.finish().await;
+}
+
+async fn database_ms(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT trunc(extract(epoch FROM clock_timestamp()) * 1000)::bigint")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn epoch_ms(pool: &PgPool, at: &str) -> i64 {
+    sqlx::query_scalar("SELECT round(extract(epoch FROM $1::timestamptz) * 1000)::bigint")
+        .bind(at)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }

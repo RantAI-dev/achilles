@@ -1200,17 +1200,24 @@ async fn stop_guards_in_order_idempotency_flag_off_and_egress_failure() {
         org_quota_bytes: 53_687_091_200,
     };
 
-    // 1. No egress plane -> Unavailable.
+    // 1. No egress plane: the row's recorder is looked at after the access checks, so only the
+    // host learns that the plane is missing.
     let no_egress =
         make_recording_service(db.pool.clone(), None, &cfg_off, RecordingWakes::new(None));
-    assert_err_code(
-        no_egress
-            .stop(&outsider_c, fix.meeting_id, rec_id)
-            .await
-            .unwrap_err(),
-        ErrorCode::Unavailable,
-        503,
-    );
+    for (who, code, status) in [
+        (&host_c, ErrorCode::Unavailable, 503),
+        (&outsider_c, ErrorCode::NotFound, 404),
+        (&member_c, ErrorCode::PermissionDenied, 403),
+    ] {
+        assert_err_code(
+            no_egress
+                .stop(who, fix.meeting_id, rec_id)
+                .await
+                .unwrap_err(),
+            code,
+            status,
+        );
+    }
 
     let wakes_off = RecordingWakes::new(None);
     let svc_off = make_recording_service(
