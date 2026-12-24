@@ -174,6 +174,32 @@ fn padding_that_goes_out_first_sets_the_wire_base() {
 }
 
 #[test]
+fn a_late_packet_below_the_wire_base_keeps_its_low_16_bits() {
+    // Without set_last_sn_ts the range map starts at 0 (rtpmunger.go:76), so it answers for
+    // numbers older than the first one forwarded. forwarder.go never uses a munger that way.
+    let mut r = RtpMunger::new();
+    assert_eq!(forward(&mut r, 65_541).wire_sequence_number, 5);
+    // rtpmunger.go:207-245, the offset is 0
+    let late = forward(&mut r, 65_000);
+    assert_eq!(out_of(late), (SequenceNumberOrdering::OutOfOrder, 65_000));
+    assert_eq!(late.wire_sequence_number, 65_000);
+    // the base stays where it was
+    assert_eq!(forward(&mut r, 65_542).wire_sequence_number, 6);
+}
+
+#[test]
+fn the_wire_number_counts_on_over_the_64_bit_wrap() {
+    let mut r = RtpMunger::new();
+    let start = u64::MAX - 1;
+    r.set_last_sn_ts(&media(start));
+    for i in 0..4 {
+        let tp = forward(&mut r, start.wrapping_add(i));
+        assert_eq!(tp.ext_sequence_number, start.wrapping_add(i));
+        assert_eq!(tp.wire_sequence_number, 65_534 + i);
+    }
+}
+
+#[test]
 fn a_gap_over_the_16_bit_wrap() {
     let mut r = started_at(65_533);
     assert_eq!(

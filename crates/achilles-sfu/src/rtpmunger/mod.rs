@@ -482,10 +482,20 @@ impl RtpMunger {
     /// same number minus the multiple of 65,536 the first outgoing one had. The low 16 bits stay,
     /// and the first one is below 65,536, so the transport starts with a rollover count of zero.
     /// Padding takes its numbers from here, [`SnTs`] has only Go's two.
+    ///
+    /// A number from before that multiple has no rollover count to sit in, so it gets its low 16
+    /// bits alone. The packet is still answered as Go answers it. LiveKit's forwarder resets the
+    /// munger before it forwards, and the range map then refuses such a late packet.
     #[must_use]
     pub fn wire_sequence_number(&self, ext_sequence_number: u64) -> u64 {
         let base = self.wire_base.unwrap_or(ext_sequence_number & !0xFFFF);
-        ext_sequence_number.wrapping_sub(base)
+        let since_base = ext_sequence_number.wrapping_sub(base);
+        // signed, so a number that counted on over the wrap of u64 is still after the base
+        if since_base.cast_signed() < 0 {
+            ext_sequence_number & 0xFFFF
+        } else {
+            since_base
+        }
     }
 
     fn fix_wire_base(&mut self, first_outgoing: u64) {
