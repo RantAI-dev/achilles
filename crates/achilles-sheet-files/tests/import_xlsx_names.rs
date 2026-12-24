@@ -11,7 +11,7 @@ mod support;
 
 use achilles_sheet_calc::Value;
 use achilles_sheet_codec::CellContent;
-use support::package::{Package, WORKBOOK};
+use support::package::{Package, WORKBOOK, relation, relationships, spreadsheet_type};
 use support::{Imported, cell, number};
 
 const NAMES: &str = concat!(
@@ -82,4 +82,56 @@ fn a_name_keeps_its_text_whether_or_not_it_gives_a_value() {
     for kept in ["TaxRate", "Left", "One"] {
         assert!(names.iter().any(|one| one.name == kept), "{kept}");
     }
+}
+
+#[test]
+fn defined_names_stop_at_the_limit_on_looked_up_names() {
+    let mut package = Package::rows("");
+    let mut relations = String::new();
+    for number in 0..20_u8 {
+        let column = char::from(b'A' + number);
+        let name = format!("T{number:02}{}", "x".repeat(250));
+        let table = format!(
+            concat!(
+                r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+                r#"id="{}" name="{name}" displayName="{name}" ref="{column}1:{column}2">"#,
+                r#"<tableColumns count="1"><tableColumn id="1" name="a"/></tableColumns></table>"#,
+            ),
+            u32::from(number) + 1,
+            name = name,
+            column = column
+        );
+        let part = format!("xl/tables/table{number}.xml");
+        let target = format!("../tables/table{number}.xml");
+        relations += &relation(&format!("rId{number}"), "table", &target);
+        package = package
+            .typed(&part, &spreadsheet_type("table"))
+            .set(&part, table);
+    }
+    let text = vec!["x"; 500].join("+");
+    let names: String = (0..2_000)
+        .map(|n| format!(r#"<definedName name="name_{n}">{text}</definedName>"#))
+        .collect();
+    // Padding, so that the test meets this limit and not another one.
+    let mut seed = 1_u32;
+    let padding: String = (0..200_000)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            char::from(b'a' + u8::try_from(seed % 26).unwrap())
+        })
+        .collect();
+    let out = package
+        .set(
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            relationships(&relations),
+        )
+        .set("docProps/pad.bin", padding)
+        .names(&names)
+        .import()
+        .unwrap();
+    let dropped = out.dropped("definedNames");
+    assert!((100..200).contains(&dropped), "{dropped}");
+    assert_eq!(out.workbook.names.len() as u64 + dropped, 2_000);
 }
