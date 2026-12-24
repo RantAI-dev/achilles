@@ -10,7 +10,7 @@ const NOW: i64 = 50 * SECOND;
 
 fn started() -> SendClock {
     let mut clock = SendClock::new();
-    clock.on_first_packet(NOW, 1_000_000, 90_000);
+    clock.on_first_packet(NOW, NOW, 1_000_000, 90_000);
     clock
 }
 
@@ -66,7 +66,7 @@ fn nothing_is_expected_before_the_first_packet() {
     clock.set_clock_rate(90_000);
     assert_eq!(clock.expected_rtp_timestamp(NOW), None);
     // rtpstats_sender.go:506, a stream without a clock rate does not start
-    clock.on_first_packet(NOW, 1, 0);
+    clock.on_first_packet(NOW, NOW, 1, 0);
     assert_eq!(clock.expected_rtp_timestamp(NOW), None);
     assert_eq!(clock.debug_state().clock_rate, 90_000);
 }
@@ -82,10 +82,26 @@ fn the_expected_timestamp_grows_with_the_time() {
 }
 
 #[test]
+fn the_first_packet_counts_from_its_arrival_and_the_start_from_now() {
+    // rtpstats_sender.go:521 and 548
+    let mut clock = SendClock::new();
+    clock.on_first_packet(NOW, NOW - SECOND, 1_000_000, 90_000);
+    assert_eq!(clock.debug_state().start_time, Some(NOW));
+    assert_eq!(clock.debug_state().first_time, Some(NOW - SECOND));
+    assert_eq!(clock.expected_rtp_timestamp(NOW), Some(1_090_000));
+
+    // rtpstats_base.go:456, the two minutes count from the start
+    let at = NOW + 120 * SECOND;
+    let ts = 1_000_000 + 122 * 90_000;
+    clock.maybe_adjust_first_packet_time(at, &report(at, ts), 0);
+    assert_eq!(clock.debug_state().first_time, Some(NOW - 2 * SECOND));
+}
+
+#[test]
 fn only_the_first_packet_sets_the_start() {
     // rtpstats_sender.go:513 and 544
     let mut clock = started();
-    clock.on_first_packet(NOW + SECOND, 5, 48_000);
+    clock.on_first_packet(NOW + SECOND, NOW + SECOND, 5, 48_000);
     assert_eq!(clock.debug_state(), started().debug_state());
 }
 

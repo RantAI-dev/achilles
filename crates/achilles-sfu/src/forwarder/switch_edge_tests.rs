@@ -378,7 +378,7 @@ fn the_first_packet_after_a_dummy_start_follows_the_time_since_then() {
 fn the_first_packet_after_a_dummy_start_follows_the_send_clock() {
     // forwarder.go:2038-2046: the clock counts from 0.5 s before the dummy start
     let mut clock = SendClock::new();
-    clock.on_first_packet(NOW - SECOND / 2, u64::from(START_TS) + 7, 90_000);
+    clock.on_first_packet(NOW, NOW - SECOND / 2, u64::from(START_TS) + 7, 90_000);
     let (f, tp) = first_packet_after_a_dummy_start(&clock);
     let expected = u64::from(START_TS) + 7 + 225_000;
     assert_eq!(numbers(tp), (40_001, expected));
@@ -404,7 +404,7 @@ fn a_dummy_start_counts_once_and_not_after_a_packet() {
 fn streaming() -> (Forwarder, SendClock) {
     let f = on_low_layer(LOW_TS);
     let mut clock = SendClock::new();
-    clock.on_first_packet(NOW, LOW_TS, 90_000);
+    clock.on_first_packet(NOW, NOW, LOW_TS, 90_000);
     (f, clock)
 }
 

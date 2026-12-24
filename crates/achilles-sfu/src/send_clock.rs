@@ -125,17 +125,23 @@ impl SendClock {
     }
 
     // rtpstats_sender.go:510-549, the part of Update for the first packet
-    /// The first packet with a payload went out. `now` is its arrival, as Go passes
-    /// `extPkt.Arrival` (`downtrack.go:1229`), and `ext_start_ts` its outgoing timestamp. Padding
-    /// does not count, and no later packet changes anything here.
-    pub fn on_first_packet(&mut self, now: MonoNanos, ext_start_ts: u64, clock_rate: u32) {
+    /// The first packet with a payload went out at `now`, what Go reads from its clock. `arrival` is
+    /// when it came in, `extPkt.Arrival` (`downtrack.go:1229`), and `ext_start_ts` its outgoing
+    /// timestamp. Padding does not count, and no later packet changes anything here.
+    pub fn on_first_packet(
+        &mut self,
+        now: MonoNanos,
+        arrival: MonoNanos,
+        ext_start_ts: u64,
+        clock_rate: u32,
+    ) {
         if clock_rate == 0 || self.first.is_some() {
             return;
         }
         self.set_clock_rate(clock_rate);
         self.first = Some(First {
             start_time: now,
-            first_time: now,
+            first_time: arrival,
             ext_start_ts,
         });
     }

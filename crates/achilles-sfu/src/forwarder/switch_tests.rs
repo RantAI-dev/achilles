@@ -213,7 +213,7 @@ fn forwarder_restart_keeps_timestamp_continuity() {
     // the downtrack has been sending: rtpStats is initialized on the first forwarded packet
     track
         .clock
-        .on_first_packet(NOW, tp.rtp.ext_timestamp, 90_000);
+        .on_first_packet(NOW, NOW, tp.rtp.ext_timestamp, 90_000);
 
     // upstream receiver restart: new stream, new timestamp base for every layer
     track.restart(VideoLayerMode::OneSpatialLayerPerStream);
@@ -256,7 +256,7 @@ fn forwarder_skip_reference_ts_restart_no_offset() {
     // the last packet went out 5 s ago
     track
         .clock
-        .on_first_packet(NOW - 5 * SECOND, first_ts, 90_000);
+        .on_first_packet(NOW - 5 * SECOND, NOW - 5 * SECOND, first_ts, 90_000);
 
     // upstream restart, new SSRC: the 5 s gap shows up once, at the restart
     track.restart(VideoLayerMode::OneSpatialLayerPerStreamIncompleteRtcpSr);
