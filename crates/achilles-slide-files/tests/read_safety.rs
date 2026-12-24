@@ -66,6 +66,39 @@ fn a_deck_over_a_limit_is_refused() {
     assert!(too_large(&paragraphs(1_001)));
 }
 
+/// Bytes that do not compress, to keep a test package under the archive's ratio limit.
+fn ballast() -> Vec<u8> {
+    let mut random = Seeded(3);
+    (0..1 << 20).map(|_| random.below(256) as u8).collect()
+}
+
+/// A package of one slide whose comments part is `comments`.
+fn commented(comments: Vec<u8>) -> Vec<u8> {
+    let name = "ppt/comments/comment1.xml";
+    let mut pptx = Pptx::default();
+    pptx.add(name, comments);
+    pptx.add("ppt/media/ballast.bin", ballast());
+    pptx.slide_with("", "", "", &[Rel::Part("comments", name)]);
+    pptx.build()
+}
+
+#[test]
+fn an_xml_part_over_its_size_is_refused() {
+    let whole = part("cmLst", "", "").len();
+    let of = |bytes: usize| commented(part("cmLst", "", &" ".repeat(bytes - whole)));
+    assert!(read_pptx(&of(32 << 20)).is_ok());
+    assert!(too_large(&of((32 << 20) + 1)));
+}
+
+#[test]
+fn an_xml_part_over_its_attributes_is_refused() {
+    let names: String = (0..100).map(|n| format!(r#" a{n}="""#)).collect();
+    let full = format!("<p:x{names}/>").repeat(8_000);
+    assert!(read_pptx(&commented(part("cmLst", "", &full))).is_ok());
+    let over = full + r#"<p:x a=""/>"#;
+    assert!(too_large(&commented(part("cmLst", "", &over))));
+}
+
 /// Slides whose one body is `runs` letters, each a run of its own with the properties given for
 /// its place.
 fn runs(slides: usize, runs: usize, properties: fn(usize) -> &'static str) -> Vec<u8> {
