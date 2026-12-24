@@ -1,5 +1,5 @@
 //! Background hash worker: claims due `processing` recordings one at a time, streams and
-//! verifies their MP4 outside any database connection, inserts the blob and transitions to
+//! verifies their file outside any database connection, inserts the blob and transitions to
 //! `ready`, retries transient errors with backoff, and empties `meeting_recording_orphan_keys`.
 
 use std::sync::Arc;
@@ -13,14 +13,14 @@ use uuid::Uuid;
 use super::hash_give_up::give_up_file;
 use super::ownership::{KeyClaim, OWNS_STORAGE_KEY, key_claim};
 use super::store::{
-    MAX_RECORDING_BYTES, NewRecordingBlob, RecordingBlobStore, RecordingStoreError,
-    VerifiedRecording,
+    MAX_RECORDING_BYTES, NewRecordingBlob, RecordingBlobStore, RecordingFileType,
+    RecordingStoreError, VerifiedRecording,
 };
 use super::transitions::{
     LockedRecording, claim_processing_attempt, give_back_processing_attempt, lock_recording,
     owns_claimed_attempt, schedule_processing_retry, to_ready_claimed,
 };
-use super::types::RecordingStatus;
+use super::types::{RecorderBackend, RecordingStatus};
 use crate::error::MeetingError;
 
 const HASH_ADVISORY_LOCK_KEY: &str = "meeting_recordings_hash";
@@ -721,7 +721,14 @@ async fn try_finish_recording(
         }
     };
 
-    let filename = recording_blob_filename(locked.row.started_at_ms);
+    // Go Egress was asked for an MP4, so anything else under its key is not its file.
+    if locked.row.recorder_backend == RecorderBackend::Egress
+        && verified.file_type != RecordingFileType::Mp4
+    {
+        let _ = tx.rollback().await;
+        return FinishResult::Invalid("an egress recording is not an MP4".to_owned());
+    }
+    let filename = recording_blob_filename(locked.row.started_at_ms, verified.file_type);
     let blob_id = match deps
         .store
         .insert_blob(
@@ -906,14 +913,15 @@ fn wake_outbox(deps: &RecordingHashDeps) {
     }
 }
 
-pub(crate) fn recording_blob_filename(started_at_ms: i64) -> String {
+pub(crate) fn recording_blob_filename(started_at_ms: i64, file_type: RecordingFileType) -> String {
     let total_secs = u64::try_from(started_at_ms).unwrap_or(0) / 1000;
     let days = i64::try_from(total_secs / 86_400).unwrap_or(i64::MAX);
     let secs_of_day = total_secs % 86_400;
     let hour = secs_of_day / 3_600;
     let minute = (secs_of_day % 3_600) / 60;
     let (year, month, day) = civil_from_days(days);
-    format!("recording-{year:04}-{month:02}-{day:02}-{hour:02}{minute:02}.mp4")
+    let extension = file_type.extension();
+    format!("recording-{year:04}-{month:02}-{day:02}-{hour:02}{minute:02}.{extension}")
 }
 
 #[cfg(test)]
@@ -925,7 +933,13 @@ mod tests {
         // 2026-11-11T08:30:45.123Z -> 2026-11-11-0830
         let days = achilles_core::time::days_from_civil(2026, 11, 11);
         let ms = (days * 86_400 + 8 * 3_600 + 30 * 60 + 45) * 1000 + 123;
-        assert_eq!(recording_blob_filename(ms), "recording-2026-11-11-0830.mp4");
+        for file_type in RecordingFileType::ALL {
+            let extension = file_type.extension();
+            assert_eq!(
+                recording_blob_filename(ms, file_type),
+                format!("recording-2026-11-11-0830.{extension}")
+            );
+        }
     }
 
     #[test]

@@ -620,6 +620,7 @@ async fn run_wrong_store_answer_fails_at_once(pool: &PgPool, label: &str, case: 
                 VerifyBehavior::Immediate(Ok(VerifiedRecording {
                     size_bytes,
                     sha256: [0xAB; 32],
+                    file_type: achilles_meetings::RecordingFileType::Mp4,
                 })),
             );
         }

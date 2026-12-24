@@ -55,6 +55,7 @@ impl GiveUp {
             Self::EmptyFile => Ok(VerifiedRecording {
                 size_bytes: 0,
                 sha256: [1; 32],
+                file_type: achilles_meetings::RecordingFileType::Mp4,
             }),
             Self::RefusedByInsert => {
                 store.push_insert_result(

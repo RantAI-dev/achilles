@@ -90,6 +90,8 @@ mod recordings_control_locks;
 mod recordings_control_support;
 #[path = "postgres/recordings_expected_ready.rs"]
 mod recordings_expected_ready;
+#[path = "postgres/recordings_file_types.rs"]
+mod recordings_file_types;
 #[path = "postgres/recordings_hash.rs"]
 mod recordings_hash;
 #[path = "postgres/recordings_hash_lease.rs"]

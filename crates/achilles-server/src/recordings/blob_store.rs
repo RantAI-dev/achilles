@@ -4,12 +4,11 @@ use std::sync::Arc;
 
 use achilles_blobs::{BlobError, BlobService, NewServerObject};
 use achilles_meetings::{
-    BoxFuture, NewRecordingBlob, RecordingBlobStore, RecordingStoreError, VerifiedRecording,
+    BoxFuture, NewRecordingBlob, RecordingBlobStore, RecordingFileType, RecordingStoreError,
+    VerifiedRecording,
 };
 use sqlx::PgConnection;
 use uuid::Uuid;
-
-const RECORDING_CONTENT_TYPE: &str = "video/mp4";
 
 /// [`RecordingBlobStore`] backed by [`BlobService`] server-object operations.
 #[derive(Clone, Debug)]
@@ -32,14 +31,22 @@ impl RecordingBlobStore for BlobServiceRecordingStore {
         max_bytes: u64,
     ) -> BoxFuture<'a, Result<VerifiedRecording, RecordingStoreError>> {
         Box::pin(async move {
+            let allowed = RecordingFileType::ALL.map(RecordingFileType::content_type);
             let verified = self
                 .blobs
-                .verify_server_object(storage_key, RECORDING_CONTENT_TYPE, max_bytes)
+                .verify_server_object_of(storage_key, &allowed, max_bytes)
                 .await
                 .map_err(map_blob_error)?;
+            let file_type = RecordingFileType::ALL
+                .into_iter()
+                .find(|kind| kind.content_type() == verified.content_type)
+                .ok_or_else(|| {
+                    RecordingStoreError::Invalid("unknown recording file type".to_owned())
+                })?;
             Ok(VerifiedRecording {
                 size_bytes: verified.size_bytes,
                 sha256: verified.sha256,
+                file_type,
             })
         })
     }
@@ -58,8 +65,8 @@ impl RecordingBlobStore for BlobServiceRecordingStore {
                         org_id: blob.org_id,
                         storage_key: blob.storage_key,
                         filename: blob.filename,
-                        content_type: RECORDING_CONTENT_TYPE,
-                        detected_type: RECORDING_CONTENT_TYPE,
+                        content_type: blob.verified.file_type.content_type(),
+                        detected_type: blob.verified.file_type.content_type(),
                         size_bytes: blob.verified.size_bytes,
                         sha256: blob.verified.sha256,
                     },

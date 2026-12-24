@@ -262,6 +262,7 @@ impl RecordingBlobStore for GatedRecordingStore {
             Ok(VerifiedRecording {
                 size_bytes: 2048,
                 sha256: [7_u8; 32],
+                file_type: achilles_meetings::RecordingFileType::Mp4,
             })
         })
     }
@@ -1291,6 +1292,7 @@ impl RecordingBlobStore for FinishGatedStore {
             Ok(VerifiedRecording {
                 size_bytes: 2048,
                 sha256: [7_u8; 32],
+                file_type: achilles_meetings::RecordingFileType::Mp4,
             })
         })
     }

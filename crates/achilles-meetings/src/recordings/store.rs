@@ -8,11 +8,40 @@ use crate::media::BoxFuture;
 /// Maximum verified recording size accepted by the hash worker (4 GiB).
 pub const MAX_RECORDING_BYTES: u64 = 4_294_967_296;
 
-/// Size and digest returned by [`RecordingBlobStore::verify`].
+/// The two kinds of file a finished recording can be, told by its first bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordingFileType {
+    Mp4,
+    Webm,
+}
+
+impl RecordingFileType {
+    pub const ALL: [Self; 2] = [Self::Mp4, Self::Webm];
+
+    #[must_use]
+    pub const fn content_type(self) -> &'static str {
+        match self {
+            Self::Mp4 => "video/mp4",
+            Self::Webm => "video/webm",
+        }
+    }
+
+    /// The ending of the file name a person gets, without the dot.
+    #[must_use]
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Mp4 => "mp4",
+            Self::Webm => "webm",
+        }
+    }
+}
+
+/// Size, digest and kind returned by [`RecordingBlobStore::verify`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VerifiedRecording {
     pub size_bytes: i64,
     pub sha256: [u8; 32],
+    pub file_type: RecordingFileType,
 }
 
 /// Parameters passed to [`RecordingBlobStore::insert_blob`] inside the finish transaction.
@@ -30,7 +59,7 @@ pub enum RecordingStoreError {
     /// The object does not exist.
     #[error("recording object missing")]
     Missing,
-    /// Empty, too large, or not an MP4.
+    /// Empty, too large, or neither an MP4 nor a WebM video.
     #[error("invalid recording object: {0}")]
     Invalid(String),
     /// Worth another attempt.
@@ -40,7 +69,8 @@ pub enum RecordingStoreError {
 
 /// Storage port used by the recording hash worker outside and inside finish transactions.
 pub trait RecordingBlobStore: Send + Sync {
-    /// Streams the object once: `0 < size <= max_bytes`, first bytes are `video/mp4`, SHA-256.
+    /// Streams the object once: `0 < size <= max_bytes`, first bytes are those of a
+    /// [`RecordingFileType`], SHA-256.
     fn verify<'a>(
         &'a self,
         storage_key: &'a str,

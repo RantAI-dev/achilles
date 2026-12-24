@@ -132,7 +132,8 @@ export function isDemoDownloadUrl(url: string): boolean {
 export async function resolveRecordingPlaybackSrc(
   externalFetch: FetchLike,
   url: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  contentType = 'video/mp4'
 ): Promise<{ src: string; revoke: () => void }> {
   if (!isDemoDownloadUrl(url)) {
     return { src: url, revoke: () => {} };
@@ -146,7 +147,7 @@ export async function resolveRecordingPlaybackSrc(
     });
   }
   const blob = await res.blob();
-  const src = createMediaObjectUrl(blob, 'video/mp4');
+  const src = createMediaObjectUrl(blob, contentType);
   const revoke = holdObjectUrl(src);
   return { src, revoke };
 }
@@ -155,7 +156,8 @@ export async function resolveRecordingPlaybackSrc(
 export async function triggerRecordingDownload(
   externalFetch: FetchLike,
   url: string,
-  filename: string
+  filename: string,
+  contentType = 'video/mp4'
 ): Promise<void> {
-  return triggerTypedFileDownload(externalFetch, url, filename, 'video/mp4');
+  return triggerTypedFileDownload(externalFetch, url, filename, contentType);
 }

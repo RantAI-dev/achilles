@@ -46,8 +46,11 @@ export function formatRecordingDate(iso: string, timeZone: string): string {
   }
 }
 
-export function recordingDownloadFilename(recording: Pick<MeetingRecordingResponse, 'id'>): string {
-  return `meeting-recording-${recording.id}.mp4`;
+export function recordingDownloadFilename(
+  recording: Pick<MeetingRecordingResponse, 'id' | 'contentType'>
+): string {
+  const extension = recording.contentType === 'video/webm' ? 'webm' : 'mp4';
+  return `meeting-recording-${recording.id}.${extension}`;
 }
 
 export interface MeetingRecordingsPanelProps {
@@ -222,7 +225,8 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
       await triggerRecordingDownload(
         runtime.router.external('meetings'),
         res.download.url,
-        recordingDownloadFilename(recording)
+        recordingDownloadFilename(res.recording),
+        res.recording.contentType
       );
     } catch (err) {
       showToast?.(

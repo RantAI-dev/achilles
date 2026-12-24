@@ -62,7 +62,7 @@ pub use queries::{KIND_DELETE_ROOM, KIND_REAP, KIND_REMOVE_PARTICIPANT};
 pub use recordings::for_test as recordings_for_test;
 pub use recordings::{
     ActiveRecording, HashOutcome, MAX_RECORDING_BYTES, MeetingRecording, NewRecordingBlob,
-    ReconcileReport, RecordingBlobStore, RecordingEndReason, RecordingHashDeps,
+    ReconcileReport, RecordingBlobStore, RecordingEndReason, RecordingFileType, RecordingHashDeps,
     RecordingOutputStore, RecordingReconcileDeps, RecordingService, RecordingStatus,
     RecordingStoreError, RecordingWakes, VerifiedRecording, drain_orphan_recording_keys, hash_once,
     reconcile_once, recording_owned_keys, run_recording_hash_worker, run_recording_reconcile,

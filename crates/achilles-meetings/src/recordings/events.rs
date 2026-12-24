@@ -172,6 +172,7 @@ pub(crate) async fn deliver_recording_ready(
                 to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
                 to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
                 end_reason, duration_seconds, size_bytes, \
+                (SELECT b.content_type FROM blobs b WHERE b.id = meeting_recordings.blob_id) AS content_type, \
                 to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
                 false AS is_delayed, missing_people, missing_pictures \
