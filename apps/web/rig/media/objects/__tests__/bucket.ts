@@ -101,6 +101,8 @@ export interface Given {
   /** Further recordings of the key file, each with its rows. */
   also?: Record<string, NonNullable<RecordingKey['rows']>>;
   allowed?: Interval[];
+  /** True unless allowed times are given. */
+  timesNotJudged?: boolean;
   clockShiftMs?: number;
   allowLoss?: boolean;
   decoder?: Partial<Decoder>;
@@ -147,6 +149,7 @@ export async function run(objects: Stored[], given: Given = {}): Promise<Outcome
         forbid: given.forbid ?? FORBID,
         keys: new Map([[RECORDING, key], ...also]),
         allowed: given.allowed ? new Map([[RECORDING, given.allowed]]) : undefined,
+        timesNotJudged: given.timesNotJudged ?? !given.allowed,
         clockShiftMs: given.clockShiftMs,
         allowLoss: given.allowLoss,
         expect: given.expect ?? [],

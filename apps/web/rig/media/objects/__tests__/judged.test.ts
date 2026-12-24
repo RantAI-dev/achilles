@@ -75,6 +75,20 @@ describe('allowed times', () => {
     expect(verdict(await run([{ seq: 0, plain: second(0), row: false }], { allowed: [] }))).toEqual(['FOUND', 1]);
   });
 
+  test('are missing: logs prove nothing, unless the scan is told so and says so', async () => {
+    const missing = await run(one, { timesNotJudged: false });
+    expect(verdict(missing)).toEqual(NOT_PROVEN);
+    expect(missing.report).toContain('no allowed times given');
+    const told = await run(one, { timesNotJudged: true });
+    expect(verdict(told)).toEqual(['CLEAN', 0]);
+    expect(told.report.split('\n').filter((l) => l.startsWith('times not judged')).length).toBe(1);
+    expect((await run(one, { allowed: [inside] })).report).not.toContain('times not judged');
+    // A log that does not open is one too, and a finished file has no such times.
+    const files = { 'finished/a.webm': Buffer.from('1a45dfa380', 'hex') };
+    expect((await run([], { timesNotJudged: false, files: { 'x.mlog': Buffer.from('x') } })).report).toContain('no allowed times given');
+    expect((await run([], { timesNotJudged: false, files })).report).not.toContain('no allowed times given');
+  });
+
   test('without rows they can not be judged', async () => {
     const got = await run(one, { allowed: [inside], rows: false });
     expect(verdict(got)).toEqual(NOT_PROVEN);

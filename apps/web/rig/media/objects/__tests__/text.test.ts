@@ -143,6 +143,7 @@ describe('what the scan is given', () => {
       () => parseArgs(['--objects', 'a', '--out', 'b']),
       () => parseArgs(['--objects']),
       () => parseArgs(['--secret', secret]),
+      () => parseArgs(['--objects', 'o', '--forbid', 'f', '--out', 'r', '--times-not-judged', '--allowed', secret]),
       () => parseRange('5s..2s'),
       () => parseRange('1798113600000000..10s'),
     ]) {
@@ -155,8 +156,9 @@ describe('what the scan is given', () => {
   test('ranges and options', () => {
     expect(parseRange('2026-12-24T12:00:00Z..1798113605000000')).toEqual({ clock: 'log', from: 1798113600000000, to: 1798113605000000, text: '2026-12-24T12:00:00Z..1798113605000000' });
     const options = parseArgs(['--objects', 'o', '--forbid', 'f', '--out', 'r', '--clock-shift-ms', '250', '--expect-found', '0s..5s']);
-    expect([options.clockShiftMs, options.expect.length, options.keys, options.allowLoss]).toEqual([250, 1, undefined, false]);
+    expect([options.clockShiftMs, options.expect.length, options.keys, options.allowLoss, options.timesNotJudged]).toEqual([250, 1, undefined, false, false]);
     expect(parseArgs(['--objects', 'o', '--allow-loss', '--forbid', 'f', '--out', 'r']).allowLoss).toBe(true);
+    expect(parseArgs(['--objects', 'o', '--times-not-judged', '--forbid', 'f', '--out', 'r']).timesNotJudged).toBe(true);
   });
 
   test('the length of an Opus packet from its first byte', () => {

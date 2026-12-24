@@ -28,13 +28,17 @@ export interface Options {
   keys?: string;
   openUploads?: string;
   allowed?: string;
+  /** The scan is told that nobody judges the times, so it says so instead of failing. */
+  timesNotJudged: boolean;
   clockShiftMs: number;
   /** Pictures behind a loss mark do not forbid a clean result. */
   allowLoss: boolean;
   expect: Range[];
 }
 
-export const USAGE = `bun rig/media/objects/scan.ts --objects <dir> --forbid <file> --out <dir> [--keys <file>] [--open-uploads <dir>] [--allowed <file>] [--clock-shift-ms <n>] [--allow-loss] [--expect-found <from>..<to>]
+export const USAGE = `bun rig/media/objects/scan.ts --objects <dir> --forbid <file> --out <dir> [--keys <file>] [--open-uploads <dir>] [--allowed <file> | --times-not-judged] [--clock-shift-ms <n>] [--allow-loss] [--expect-found <from>..<to>]
+
+Logs need the allowed times of their people, or --times-not-judged.
 
 ${limits()}`;
 
@@ -59,10 +63,15 @@ export function parseArgs(args: string[]): Options {
   const expect: Range[] = [];
   const names = ['--objects', '--forbid', '--out', '--keys', '--open-uploads', '--allowed', '--clock-shift-ms'];
   let allowLoss = false;
+  let timesNotJudged = false;
   for (let i = 0; i < args.length; i++) {
     const flag = args[i]!;
     if (flag === '--allow-loss') {
       allowLoss = true;
+      continue;
+    }
+    if (flag === '--times-not-judged') {
+      timesNotJudged = true;
       continue;
     }
     const value = args[++i];
@@ -76,6 +85,7 @@ export function parseArgs(args: string[]): Options {
     if (value === undefined) throw new UsageError(`${flag} is missing`);
     return value;
   };
+  if (timesNotJudged && found.has('--allowed')) throw new UsageError('--allowed and --times-not-judged contradict each other');
   const shift = found.get('--clock-shift-ms') ?? '0';
   if (!/^\d+$/.test(shift)) throw new UsageError('--clock-shift-ms is a whole number of milliseconds');
   return {
@@ -87,6 +97,7 @@ export function parseArgs(args: string[]): Options {
     keys: found.get('--keys'),
     openUploads: found.get('--open-uploads'),
     allowed: found.get('--allowed'),
+    timesNotJudged,
     expect,
   };
 }

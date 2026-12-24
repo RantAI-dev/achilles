@@ -36,8 +36,14 @@ const others: Media[] = [
   { id: BEN, who: person(BEN, 'PA_ben', 'Ben Hartono'), pictures: [], packets: opus(voices(SECONDS, [2])) },
 ];
 
-/** Seals the objects into a bucket and writes the keys, with a row for each that has one. */
-async function store(name: string, logs: { plain: Buffer; row?: boolean; firstUs: number; lastUs: number }[]): Promise<{ objects: string; keys: string }> {
+interface Stored {
+  objects: string;
+  keys: string;
+  allowed: string;
+}
+
+/** Seals the objects into a bucket and writes the keys, with a row for each that has one, and who was allowed. */
+async function store(name: string, logs: { plain: Buffer; row?: boolean; firstUs: number; lastUs: number }[], people = [person(ANA, 'PA_ana', 'Ana Putri')]): Promise<Stored> {
   const objects = join(root, name, 'bucket');
   const rows: object[] = [];
   for (const [seq, { plain, row = true, firstUs, lastUs }] of logs.entries()) {
@@ -50,26 +56,28 @@ async function store(name: string, logs: { plain: Buffer; row?: boolean; firstUs
   const keys = join(root, name, 'keys.json');
   const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
   writeFileSync(keys, JSON.stringify({ recordings: { [RECORDING]: { masterKey: hex(KEY.master), keySalt: hex(KEY.salt), rows } } }));
-  return { objects, keys };
+  const allowed = join(root, name, 'allowed.json');
+  writeFileSync(allowed, JSON.stringify({ [RECORDING]: people.map(({ id, conn }) => ({ identity: id, connectionId: conn, fromUs: US, toUs: null })) }));
+  return { objects, keys, allowed };
 }
 
 /** Objects of 5 s, and the keys with their rows. */
-async function bucket(name: string, people: Media[]): Promise<{ objects: string; keys: string }> {
+async function bucket(name: string, people: Media[]): Promise<Stored> {
   const logs: Parameters<typeof store>[1] = [];
   const tracks = people.flatMap((p, k) => [...(p.pictures.length ? [cam(2 * k + 1, p.id)] : []), mic(2 * k + 2, p.id)]);
   for (let seq = 0; seq * 5 < SECONDS; seq++) {
     const start = US + seq * 5_000_000;
     const frames = people.flatMap((p, k) => [
-      ...p.pictures.map((data, i) => ({ n: 2 * k + 1, us: US + (i * 1_000_000) / FPS, data, flags: (data[0]! & 1) === 0 ? 1 : 0 })),
-      ...p.packets.map((data, i) => ({ n: 2 * k + 2, us: US + i * 20_000, data, flags: 0 })),
+      ...p.pictures.map((data, i) => ({ n: 2 * k + 1, us: US + (i * 1_000_000) / FPS, rtp: (i * 90_000) / FPS, data, flags: (data[0]! & 1) === 0 ? 1 : 0 })),
+      ...p.packets.map((data, i) => ({ n: 2 * k + 2, us: US + i * 20_000, rtp: i * 960, data, flags: 0 })),
     ]).filter((f) => f.us >= start && f.us < start + 5_000_000).sort((a, b) => a.us - b.us);
     const plain = plainLog(
       state({ us: start, people: people.map((p) => p.who), tracks }),
-      ...frames.map((f) => frame(f.n, f.flags, f.us, f.data)),
+      ...frames.map((f) => frame(f.n, f.flags, f.us, f.data, f.rtp)),
     );
     logs.push({ plain, firstUs: start, lastUs: Math.max(start, ...frames.map((f) => f.us)) });
   }
-  return store(name, logs);
+  return store(name, logs, people.map((p) => p.who));
 }
 
 /** One MP4 of 1280x720 and one WebM of 640x360, the mark only in a tile. */
@@ -90,9 +98,10 @@ const cases: Promise<void>[] = [];
 let failed = 0;
 
 /** Starts the scan as soon as a slot is free. */
-function expect(label: string, from: { objects: string; keys?: string }, exit: number, verdict: string, range?: string, ...more: string[]): void {
+function expect(label: string, from: { objects: string } & Partial<Stored>, exit: number, verdict: string, range?: string, ...more: string[]): void {
   const args = ['--objects', from.objects, '--forbid', forbid, '--out', join(root, 'out', label.replaceAll(' ', '-')), ...more];
   if (from.keys) args.push('--keys', from.keys);
+  if (from.allowed) args.push('--allowed', from.allowed);
   if (range) args.push('--expect-found', range);
   const scan = (): Promise<void> => new Promise((resolve) => {
     execFile(process.execPath, [SCAN, ...args], { encoding: 'utf8', timeout: 120_000, maxBuffer: 1 << 26 }, (error, stdout, stderr) => {
@@ -121,6 +130,9 @@ try {
   const cleanLogs = await bucket('clean-logs', others);
   expect('clean logs', cleanLogs, 0, 'CLEAN');
   expect('clean logs where the mark is demanded', cleanLogs, 1, 'CLEAN', logRange);
+  const untimed = { ...cleanLogs, allowed: undefined };
+  expect('clean logs without allowed times', untimed, 2, 'NOT PROVEN');
+  expect('clean logs, times not judged', untimed, 0, 'CLEAN', undefined, '--times-not-judged');
   const cleanFiles = files('clean-files', never, choir);
   expect('clean finished files', cleanFiles, 0, 'CLEAN');
 
@@ -156,6 +168,7 @@ try {
   expect('a mark on a keyframe without a row', await store('loose-marked', logs.marked), 1, 'FOUND');
   expect('a new track over two objects without a row', await store('loose-clean', logs.clean), 0, 'CLEAN');
   expect('a keyframe one byte short', await store('cut-key', logs.cut), 2, 'NOT PROVEN');
+  expect('a marked picture stored behind the next one', await store('swapped', logs.swapped), 2, 'NOT PROVEN');
   const lossy = await store('lossy', logs.lossy);
   expect('pictures behind a loss', lossy, 2, 'NOT PROVEN');
   expect('pictures behind a loss, allowed', lossy, 0, 'CLEAN', undefined, '--allow-loss');

@@ -36,6 +36,8 @@ export class Findings {
   private readonly said = new Set<string>();
   /** Pictures from a loss mark to the next keyframe, per object. Searched, but they prove nothing. */
   readonly behindLoss = new Map<string, number>();
+  /** The caller asked for no judgement of the times of the logs. */
+  timesNotJudged = false;
   /** Lines of the list that are too short for a search of raw bytes. */
   short: number[] = [];
 
