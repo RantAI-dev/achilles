@@ -76,6 +76,11 @@ per step, watched track and number:
   they are no source for this row. They count slow changes that leave no gap in the melody. Near a gap it is
   mostly filled-in sound that holds a tone longer, and the browser counts that as concealed.
 
+The lines under the count say what CPU each server used: seconds per minute of the run and the share
+of its part (the cores it has for itself), as the median of the runs that count. A server that was
+throttled in more than 5% of its periods, or used 90% or more of its part over a step, is named there
+as being at its limit. That is a result about the server, and no run is void because of it.
+
 `## Look at this` under the table lists the streams on the slow link whose lip sync during the rate
 step is more than twice as far from zero as with the reference. It is a hint and no verdict.
 

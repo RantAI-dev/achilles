@@ -133,11 +133,12 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
     return Object.fromEntries(await Promise.all(stats));
   };
   // Read from the host: a server image need not have a shell or `cat`, and nothing starts in it.
+  // It is read between two steps, where asking docker each time would take up to a second.
+  let serverStat: string | null = null;
   const serverCpu = async () => {
     try {
-      const pid = await docker.inspect('server', '{{.State.Pid}}');
-      const file = cpuStatPath(readFileSync(`/proc/${pid}/cgroup`, 'utf8'));
-      return file ? parseCpuStat(readFileSync(file, 'utf8')) : null;
+      serverStat ??= cpuStatPath(readFileSync(`/proc/${await docker.inspect('server', '{{.State.Pid}}')}/cgroup`, 'utf8'));
+      return serverStat ? parseCpuStat(readFileSync(serverStat, 'utf8')) : null;
     } catch {
       return null;
     }

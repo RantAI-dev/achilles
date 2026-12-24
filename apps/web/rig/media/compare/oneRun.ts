@@ -37,6 +37,16 @@ export interface ContainerUse {
   throttledShare: number;
 }
 
+/** What a server made of its part, which is the CPUs it was given. */
+export interface ServerUse extends ContainerUse {
+  /** Length of the run. */
+  seconds: number;
+  /** Share of its part, over the whole run. */
+  share: number;
+  /** The part of the timeline in which it used the largest share. */
+  busiest: { label: string; share: number };
+}
+
 export interface RunResult {
   valid: boolean;
   /** Why the run does not count. */
@@ -47,7 +57,7 @@ export interface RunResult {
   size: string;
   containers: Record<string, ContainerUse>;
   /** The server container; null or absent when not read. */
-  server?: ContainerUse | null;
+  server?: ServerUse | null;
   /** A person who was seen or heard on a track that is not theirs. */
   intrusions: string[];
   versions: { server: string | null; browser: string | null; client: string | null };

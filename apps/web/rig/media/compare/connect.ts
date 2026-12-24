@@ -4,8 +4,8 @@ import { LIMITS, type Metric } from '../metrics/verdict.ts';
 import type { Loopback, RunResult as RigResult, WatchedStep } from '../run/result.ts';
 import { runOnce } from '../run/run.ts';
 import type { CpuUse } from '../stack/stack.ts';
+import type { ContainerUse, Measured, RunOne, RunResult, ServerUse } from './oneRun.ts';
 import { soundsOf } from './pausedSound.ts';
-import type { ContainerUse, Measured, RunOne, RunResult } from './oneRun.ts';
 import type { TimelinePart } from './timeline.ts';
 
 type Value = number | null | undefined;
@@ -98,6 +98,15 @@ const useOf = ({ periods, throttled, usedMs }: CpuUse): ContainerUse => ({
   throttledShare: periods ? throttled / periods : 0,
 });
 
+function serverUseOf(result: RigResult, timeline: readonly TimelinePart[]): ServerUse | null {
+  if (!result.serverCpu) return null;
+  const share = ({ usedMs, ms }: { usedMs: number; ms: number }) => (ms > 0 ? usedMs / (ms * result.serverCpus) : 0);
+  const whole = share(result.serverCpu);
+  const parts = result.steps.flatMap(({ serverCpu }, i) => (serverCpu ? [{ label: timeline[i]!.label, share: share(serverCpu) }] : []));
+  const busiest = parts.reduce((most, part) => (part.share > most.share ? part : most), { label: 'the whole run', share: whole });
+  return { ...useOf(result.serverCpu), seconds: result.serverCpu.ms / 1000, share: whole, busiest };
+}
+
 export function resultOf(result: RigResult, timeline: readonly TimelinePart[]): RunResult {
   const containers = Object.fromEntries(Object.entries(result.cpu).map(([name, use]) => [name, useOf(use)]));
   return {
@@ -107,7 +116,7 @@ export function resultOf(result: RigResult, timeline: readonly TimelinePart[]): 
     people: result.people.length,
     size: result.size === 'small' ? '640x360' : '1280x720',
     containers,
-    server: result.serverCpu ? useOf(result.serverCpu) : null,
+    server: serverUseOf(result, timeline),
     intrusions: intrusionsOf(result, timeline),
     versions: result.versions,
     failed: result.failed,

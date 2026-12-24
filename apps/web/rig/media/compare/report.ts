@@ -9,6 +9,8 @@ import type { ContainerUse } from './oneRun.ts';
 import { type PairValue, type Row, rowsOf } from './rows.ts';
 import { pauseLines, sourcesMark } from './pausedSound.ts';
 import type { PairRecord } from './session.ts';
+import { CORES_PER_SIDE } from './schedule.ts';
+import { serverLoadLines } from './serverLoad.ts';
 import type { FaultStep, TimelinePart } from './timeline.ts';
 
 export interface Meta {
@@ -20,6 +22,8 @@ export interface Meta {
   /** Pairs of the schedule, without the ones run again. */
   planned: number;
   servers: { reference: Identity; candidate: Identity };
+  /** Cores that each server has for itself. */
+  serverCores: number;
 }
 
 const METRICS: Record<Metric, string> = {
@@ -89,6 +93,9 @@ function headLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[
     `# ${meta.quick ? 'No verdict, quick run. ' : ''}${what}`,
     '',
     ...(meta.quick ? [] : [countLine(meta, pairs, rows), '']),
+    ...serverLoadLines(pairs),
+    `The part of a server is ${meta.serverCores} of the ${CORES_PER_SIDE} cores of its side, for itself alone.`,
+    '',
     `Reference ${meta.servers.reference.name}, candidate ${meta.servers.candidate.name}.`,
     `${state}: ${done} of ${meta.planned} pairs run, ${counting} count.`,
     `Steps: ${steps.join(', ')}.${meta.dropped.length ? ` Dropped for time: ${meta.dropped.join(', ')}.` : ''}`,

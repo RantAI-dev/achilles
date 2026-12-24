@@ -40,6 +40,7 @@ export async function compareServers({ options, recipes, identities, out, run, m
     dropped: options.dropped,
     planned: slots.length,
     servers: identities,
+    serverCores: options.serverCores,
   };
   let finished: readonly PairRecord[] = [];
   const save = (state: Meta['state']) => {

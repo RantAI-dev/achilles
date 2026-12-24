@@ -28,11 +28,13 @@ const result: RunResult = {
   validity: { valid: true, reasons: [] },
   steps: [{
     mark: { step: 'rate400', start: 0, end: 40_000, shaped: { up: counters, down: counters } },
-    load: 9.5, freeMemoryMb: 4000,
+    load: 9.5, freeMemoryMb: 4000, serverCpu: null,
     watched: [watched, { ...watched, from: 'cleo', lipSync: { result: 'clock', jumpShare: 0.4 } }],
   }],
   loopback: { browser: 'chrome', medianMs: -31.2, worstMs: -40, load: 8 },
   cpu: { ana: { periods: 400, throttled: 4, usedMs: 20_000 } },
+  serverCpu: null,
+  serverCpus: 1,
 };
 const lineOf = (text: string, start: string) => text.split('\n').find((line) => line.startsWith(start))!.split(/\s\s+/);
 
