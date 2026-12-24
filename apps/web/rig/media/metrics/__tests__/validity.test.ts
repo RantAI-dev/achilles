@@ -41,7 +41,7 @@ const good: ValidityInput = {
   senders: [{ who: 'ann', source: 'camera', fps: 15 }],
   throttledShare: { chrome: 0.05 },
 };
-const reasons = (change: Partial<ValidityInput>) => validity({ ...good, ...change }).reasons;
+const reasons = (change: Partial<ValidityInput>) => validity({ ...good, ...change }).reasons.map(({ text }) => text);
 
 describe('validity', () => {
   test('holds at the edges of every limit', () => {
@@ -56,6 +56,18 @@ describe('validity', () => {
       'bob: stalled 201 ms',
     ]);
     expect(reasons({ throttledShare: { chrome: 0.06 } })).toHaveLength(1);
+  });
+
+  test('tells what too little CPU can cause from what no server can', () => {
+    const kinds = (change: Partial<ValidityInput>) => [...new Set(validity({ ...good, ...change }).reasons.map(({ kind }) => kind))];
+    const clock: RigEvent[] = [1000, 2000].map((at) => ({ k: 'clock', t: T0 + at, who: 'bob', ctx: at === 1000 ? 1 : 1.7 }));
+    expect(kinds({ events: painted(134) })).toEqual(['load']);
+    expect(kinds({ events: painted(150).filter((e) => e.t < T0 + 4000 || e.t >= T0 + 5000) })).toEqual(['load']);
+    expect(kinds({ events: [...painted(150), ...encoder(6)] })).toEqual(['load']);
+    expect(kinds({ events: [...painted(150), { k: 'stall', t: T0 + 100, who: 'bob', ms: 201 }] })).toEqual(['load']);
+    expect(kinds({ events: [...painted(150), ...clock] })).toEqual(['load']);
+    expect(kinds({ throttledShare: { chrome: 0.06 } })).toEqual(['load']);
+    expect(kinds({ steps: [step(0, 5000), shaped('cut', counters(1, 9))] })).toEqual(['rig']);
   });
 
   test('is void when the sender paints nothing for longer than a freeze', () => {

@@ -34,6 +34,13 @@ most twice in a session. These reruns come on top of `--minutes`. A run that is 
 report of the pairs it finished, and no container. Give `timeout` the `-k 60`, so that the containers
 can be removed.
 
+A server that takes too much CPU stalls the browsers of its own side, and then its bad runs are the
+ones that are thrown away. So the report counts the tries of the main pairs in which only the
+candidate's browsers, or only the reference's, had too little CPU: a stall, a throttled browser, an
+encoder limited by the processor, a step of the audio clock, or pictures that were not painted. When
+the candidate has 3 more than the reference, the session can not be told: no row reads `not worse`,
+and `worse` stays `worse`. A session has at most seven such tries, five pairs and two tries again.
+
 ## 3. Read the table
 
 `report.md` and `values.json` are in the `--out` folder. The first line says browser, picture size

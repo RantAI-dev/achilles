@@ -90,6 +90,28 @@ describe('the report of a whole session', () => {
     expect(values.rows[0]!.values[0]!.reference).toBe(undefined);
   });
 
+  test('lets nothing pass when the browsers of the candidate alone were short of CPU three times more often', async () => {
+    // Seven pairs, so that five still count after the ones that are thrown away.
+    const shortFor = (tries: string[], name: string): RunOne => async (request) => {
+      const { recipe: server, out } = request;
+      const short = basename(out) === name && tries.includes(basename(dirname(out)));
+      const worse = value(RATE, 'frozenMs', server.name === 'other' ? 10_000 : 1000);
+      return result([worse, value(RATE, 'goneMs', 100)], short ? { valid: false, reasons: [{ kind: 'load', text: 'ana: stalled 300 ms' }] } : {});
+    };
+    const three = ['main-1', 'main-1-again1', 'main-1-again2'];
+    const { report, values } = await session(['--pairs', '7'], shortFor(three, 'b'));
+    expect(report.split('\n')[2]).toBe(
+      '0 rows not worse, 1 worse, 1 open. This is not a pass. The session can not be told: in 3 tries only the browsers of the candidate had too little CPU, in 0 only those of the reference.',
+    );
+    expect(lineOf(report, `| ${RATE} | ana sees ben | sound gone`)).toContain('| can not be told |');
+    expect(lineOf(report, `| ${RATE} | ana sees ben | frozen`)).toContain('| worse |');
+    expect(values.rows.map((row) => row.verdict!.outcome).sort()).toEqual(['can-not-tell', 'worse']);
+
+    for (const run of [shortFor(three.slice(1), 'b'), shortFor(three, 'a')]) {
+      expect((await session(['--pairs', '7'], run)).report.split('\n')[2]).toBe('1 rows not worse, 1 worse, 0 open. This is not a pass.');
+    }
+  });
+
   test('has the CPU of both servers next to that of the browsers', async () => {
     const run: RunOne = async ({ recipe: server }) =>
       result([], { server: server.name === 'other' ? null : { cpuSeconds: 8.2, throttledShare: 0.25 } });
@@ -110,7 +132,7 @@ describe('the report of a whole session', () => {
     expect(head(unmeasured)).toContain('1 rows not worse, 0 worse, 1 open. This is not a pass.');
     expect(lineOf(unmeasured, `| ${RATE} | ana sees ben | lip sync, ms |`)).toContain('| none | not measured |');
 
-    const broken: RunOne = async () => result([], { valid: false, reasons: ['x'] });
+    const broken: RunOne = async () => result([], { valid: false, reasons: [{ kind: 'load', text: 'x' }] });
     expect(head((await session([], broken)).report)).toContain('0 rows not worse, 0 worse, 0 open. This is not a pass.');
   });
 
@@ -162,7 +184,7 @@ describe('the report of a whole session', () => {
   test('lists void pairs with side, server and reason, and leaves them out of the numbers', async () => {
     const run: RunOne = async (request) =>
       basename(dirname(request.out)) === 'main-1' && basename(request.out) === 'b'
-        ? result([value(RATE, 'frozenMs', 99_999)], { valid: false, reasons: ['ana: stalled 300 ms | twice'] })
+        ? result([value(RATE, 'frozenMs', 99_999)], { valid: false, reasons: [{ kind: 'load', text: 'ana: stalled 300 ms | twice' }] })
         : slower(request);
     const { report, values } = await session([], run);
     expect(report).toContain('| P1 | candidate | other | ana: stalled 300 ms \\| twice |');

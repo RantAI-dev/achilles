@@ -47,7 +47,7 @@ describe('a pair', () => {
       await ready();
       return result();
     });
-    expect(pair!.voidBecause).toEqual([{ side: 'b', reason: 'no such image' }]);
+    expect(pair!.voidBecause).toEqual([{ side: 'b', kind: 'rig', reason: 'no such image' }]);
     expect(pair!.sides.a.result?.valid).toBe(true);
   });
 
@@ -60,18 +60,18 @@ describe('a pair', () => {
 describe('a void pair', () => {
   const bad = (slot: string): RunOne => async ({ out }) =>
     at(out) === `${slot}/b` || at(out).startsWith(`${slot}-again`)
-      ? result([], { valid: false, reasons: ['ana: stalled 300 ms'] })
+      ? result([], { valid: false, reasons: [{ kind: 'load', text: 'ana: stalled 300 ms' }] })
       : result();
 
   test('is run again on the same cores', async () => {
     const pairs = await run(session(2, 0), bad('main-1'));
     expect(names(pairs)).toEqual(['main-1/1', 'main-1/2', 'main-1/3', 'main-2/1']);
     expect(pairs[2]!.sides.a.cores).toBe(pairs[0]!.sides.a.cores);
-    expect(pairs[0]!.voidBecause).toEqual([{ side: 'b', reason: 'ana: stalled 300 ms' }]);
+    expect(pairs[0]!.voidBecause).toEqual([{ side: 'b', kind: 'load', reason: 'ana: stalled 300 ms' }]);
   });
 
   test('is run again at most twice in a session', async () => {
-    const pairs = await run(session(3, 0), async () => result([], { valid: false, reasons: ['x', 'y'] }));
+    const pairs = await run(session(3, 0), async () => result([], { valid: false, reasons: [{ kind: 'load', text: 'x' }, { kind: 'load', text: 'y' }] }));
     expect(names(pairs)).toEqual(['main-1/1', 'main-1/2', 'main-1/3', 'main-2/1', 'main-3/1']);
   });
 });

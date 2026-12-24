@@ -59,7 +59,7 @@ describe('the table', () => {
   });
 
   test('names the reasons of a void run and an early end', () => {
-    const bad = table({ ...result, steps: [], failed: 'ana was gone', validity: { valid: false, reasons: ['one', 'two'] } });
+    const bad = table({ ...result, steps: [], failed: 'ana was gone', validity: { valid: false, reasons: [{ kind: 'rig', text: 'one' }, { kind: 'load', text: 'two' }] } });
     expect(bad).toContain('VOID: one; two');
     expect(bad).toContain('ended early: ana was gone');
     expect(bad).toContain('no step was finished');
