@@ -33,10 +33,12 @@ export interface LivekitRunTracker {
   roseAtMs: number | null;
   /** Stamp of the last time the room stopped recording. */
   fellSeq: number | null;
+  /** The last stop that a new rise followed: only then can an older word be about another recording. */
+  outdatedSeq: number | null;
 }
 
 export function createLivekitRunTracker(): LivekitRunTracker {
-  return { runId: 0, prevRecording: false, prevReconnectEpoch: 0, prevReconnecting: false, boundByRun: new Map(), roseSeq: null, roseAtMs: null, fellSeq: null };
+  return { runId: 0, prevRecording: false, prevReconnectEpoch: 0, prevReconnecting: false, boundByRun: new Map(), roseSeq: null, roseAtMs: null, fellSeq: null, outdatedSeq: null };
 }
 
 export function advanceLivekitRun(
@@ -59,6 +61,7 @@ export function advanceLivekitRun(
     tracker.roseAtMs = null;
     tracker.roseSeq = null;
   } else if (!tracker.prevRecording || cut || reconnectBumped) {
+    if (!tracker.prevRecording) tracker.outdatedSeq = tracker.fellSeq;
     tracker.roseAtMs = Date.now();
     tracker.roseSeq = nextRecordingClockSeq();
   }

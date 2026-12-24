@@ -12,12 +12,12 @@ export function leavesOutUntilStay(effective: EffectiveActiveRecording): boolean
   return effective.recordingId !== null && effective.activeRecording?.consentEnforced === true;
 }
 
-/** The same inside the room, where only a word newer than the join and the room's last stop counts. */
+/** The same inside the room. Once the room records again, only a word newer than its last stop counts. */
 export function leavesOutInRoom(
   effective: EffectiveActiveRecording,
   room: { epoch: number; meetingId: string; tracker: LivekitRunTracker }
 ): boolean {
-  return leavesOutUntilStay(effective) && isNamedSince(room.epoch, room.meetingId, effective.recordingId!, room.tracker.fellSeq);
+  return leavesOutUntilStay(effective) && isNamedSince(room.epoch, room.meetingId, effective.recordingId!, room.tracker.outdatedSeq);
 }
 
 /** The open notice as the recording that runs now wants it. */
