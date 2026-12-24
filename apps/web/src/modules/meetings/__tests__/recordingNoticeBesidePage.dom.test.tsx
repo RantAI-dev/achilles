@@ -109,6 +109,17 @@ describe('a notice that leaves the page in use', () => {
     });
   }
 
+  it('starts on Stay in a notice that keeps the devices off for a person who went from Leave to the chat', async () => {
+    const { show, user } = openPage();
+    await show(promptWith(true));
+    button('Leave').focus();
+    await user.click(field());
+    await user.keyboard('hello');
+    expect([has(field()), field().value]).toEqual([true, 'hello']);
+    await show(promptWith(false));
+    expect(has(button('Stay'))).toBe(true);
+  });
+
   it('starts on Stay in the next notice that keeps the devices off, wherever the focus was in the one before', async () => {
     const { show, user } = openPage();
     await user.click(field());
