@@ -1,55 +1,55 @@
-/** Looks for the forbidden strings in bytes, in every form they could be written in. */
+/** Looks for the forbidden strings in bytes, in every form `forms.ts` knows. */
+import { foldBytes, foldText, needles, type Needle } from './forms';
 
-export interface Needle {
-  /** Line of the list, counted from 1. The string itself is never written out. */
-  line: number;
-  form: string;
-  bytes: Buffer;
-}
+export { needles, type Needle };
 
 export interface TextHit {
   line: number;
   form: string;
+  /** Of the string itself, or of the piece it was read in when only its letters matched. */
   offset: number;
 }
 
-/** ASCII letters in lower case; applied to both sides, so upper case in an id or name hides nothing. */
-function fold(bytes: Uint8Array): Buffer {
-  const out = Buffer.from(bytes);
-  for (let i = 0; i < out.length; i++) if (out[i]! >= 0x41 && out[i]! <= 0x5a) out[i]! += 32;
-  return out;
-}
+const PIECE = 1 << 20;
+/** More than the longest string takes in any reading. */
+const OVERLAP = 8192;
 
-const UUID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
-
-export function needles(strings: string[]): Needle[] {
-  return strings.flatMap((s, i) => {
-    const json = JSON.stringify(s).slice(1, -1);
-    const escaped = json.replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-    const forms: [string, Buffer][] = [
-      ['UTF-8', Buffer.from(s, 'utf8')],
-      ['UTF-16LE', Buffer.from(s, 'utf16le')],
-      ['UTF-16BE', Buffer.from(s, 'utf16le').swap16()],
-      ['JSON', Buffer.from(json, 'utf8')],
-      ['JSON ASCII', Buffer.from(escaped, 'utf8')],
-    ];
-    if (UUID.test(s)) forms.push(['UUID bytes', Buffer.from(s.replaceAll('-', ''), 'hex')]);
-    const seen = new Set<string>();
-    return forms.flatMap(([form, raw]) => {
-      const bytes = fold(raw);
-      const key = bytes.toString('hex');
-      if (seen.has(key)) return [];
-      seen.add(key);
-      return [{ line: i + 1, form, bytes }];
-    });
-  });
+/** The bytes as text in every way it may have been written, at both places a pair of bytes can start. */
+function readings(piece: Buffer): (() => string)[] {
+  const pairs = (from: number): Buffer => piece.subarray(from, from + ((piece.length - from) & ~1));
+  return [
+    () => piece.toString('utf8'),
+    ...[0, 1].flatMap((from) => [() => pairs(from).toString('utf16le'), () => Buffer.from(pairs(from)).swap16().toString('utf16le')]),
+  ];
 }
 
 /** The first place of each string and form. */
 export function searchText(haystack: Uint8Array, list: Needle[]): TextHit[] {
-  const folded = fold(haystack);
-  return list.flatMap(({ line, form, bytes }) => {
-    const offset = folded.indexOf(bytes);
-    return offset < 0 ? [] : [{ line, form, offset }];
-  });
+  const whole = Buffer.from(haystack.buffer, haystack.byteOffset, haystack.byteLength);
+  const folded = foldBytes(whole);
+  const hits = new Map<string, TextHit>();
+  const add = (line: number, form: string, offset: number): void => {
+    if (!hits.has(`${line} ${form}`)) hits.set(`${line} ${form}`, { line, form, offset });
+  };
+  const texts: { line: number; form: string; text: string }[] = [];
+  for (const needle of list) {
+    if ('text' in needle) texts.push(needle);
+    else {
+      const offset = (needle.exact ? whole : folded).indexOf(needle.bytes);
+      if (offset >= 0) add(needle.line, needle.form, offset);
+    }
+  }
+  // Only the strings that no bytes gave away need the slower reading as text.
+  const found = new Set([...hits.values()].map((hit) => hit.line));
+  let open = texts.filter((t) => !found.has(t.line));
+  for (let at = 0; at < whole.length && open.length > 0; at += PIECE) {
+    for (const read of readings(whole.subarray(at, at + PIECE + OVERLAP))) {
+      const text = foldText(read());
+      for (const t of open) if (text.includes(t.text)) add(t.line, t.form, at);
+      const now = new Set([...hits.values()].map((hit) => hit.line));
+      open = open.filter((t) => !now.has(t.line));
+      if (open.length === 0) break;
+    }
+  }
+  return [...hits.values()].sort((a, b) => a.line - b.line);
 }
