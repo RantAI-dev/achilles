@@ -233,6 +233,10 @@ async fn compose_claims_take_a_lost_run_first_and_a_failing_job_last() {
         ctl.renew_compose(failing, 1, 0).await,
         Err(ControlError::Lost)
     );
+    assert_eq!(
+        ctl.fail_compose(failing, 1, ComposeFailure::Internal).await,
+        Err(ControlError::Lost)
+    );
 
     // That run fails. However long the failing job has waited, the job with fewer runs goes
     // before it, so a job that always fails costs a healthy one a single run.

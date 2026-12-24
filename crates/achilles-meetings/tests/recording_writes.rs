@@ -971,8 +971,8 @@ fn only_the_control_module_names_the_calls_of_a_recorder_worker() -> Result<(), 
         let rel = rel.to_string_lossy().replace('\\', "/");
         let src = fs::read_to_string(&path)?;
         if is_control_file(&rel) {
-            let is_defined = |name: &&str| src.contains(&format!("fn {name}("));
-            defined += WORKER_CALLS.iter().filter(is_defined).count();
+            let fns = WORKER_CALLS.iter().map(|name| format!("fn {name}("));
+            defined += fns.filter(|signature| src.contains(signature)).count();
         }
         for v in scan_worker_calls(&src, &rel) {
             all_violations.push(format!("{}:{}: {}", path.display(), v.line, v.reason));
