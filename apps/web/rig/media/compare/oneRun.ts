@@ -65,6 +65,8 @@ export interface RunResult {
   sound?: HeardSound[];
   /** What ended the run early. */
   failed: string | null;
+  /** Whether the server ever answered. */
+  serverStarted: boolean;
   /** Lip sync offset of the browser without a server; null when not measured. */
   loopbackMs: number | null;
 }

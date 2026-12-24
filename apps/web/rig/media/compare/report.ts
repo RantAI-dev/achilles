@@ -2,6 +2,7 @@
 import { redact } from '../driver/redact.ts';
 import { isRateStep, limitOf, type Metric, type Verdict } from '../metrics/verdict.ts';
 import type { BrowserKind } from '../types.ts';
+import { alarms, neverStarted } from './alarms.ts';
 import { besideLimit } from './besideLimit.ts';
 import type { Identity } from './identity.ts';
 import { inDoubt, loadedAlone, whyInDoubt, withoutPasses } from './loadedAlone.ts';
@@ -72,7 +73,7 @@ function countLine(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[
   const count = (wanted: (typeof outcomes)[number]) => outcomes.filter((o) => o === wanted).length;
   const [notWorse, worse, open] = [count('not-worse'), count('worse'), count('can-not-tell')];
   const loaded = loadedAlone(pairs);
-  const passes = meta.state === 'finished' && notWorse > 0 && worse + open === 0;
+  const passes = alarms(meta, pairs).length === 0 && meta.state === 'finished' && notWorse > 0 && worse + open === 0;
   return `${notWorse} rows not worse, ${worse} worse, ${open} open.${passes ? '' : ' This is not a pass.'}${inDoubt(loaded) ? whyInDoubt(loaded) : ''}`;
 }
 
@@ -90,7 +91,7 @@ function headLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[
   const state = { running: 'Unfinished, still running', interrupted: 'Interrupted', finished: 'Finished' }[meta.state];
   const steps = meta.timeline.filter((p) => p.step !== 'clean').map((p) => p.step);
   return [
-    `# ${meta.quick ? 'No verdict, quick run. ' : ''}${what}`,
+    `# ${[...alarms(meta, pairs).map(cell), ...(meta.quick ? ['No verdict, quick run.'] : []), what].join(' ')}`,
     '',
     ...(meta.quick ? [] : [countLine(meta, pairs, rows), '']),
     ...serverLoadLines(pairs),
@@ -106,7 +107,7 @@ function headLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[
 const nameOf = ({ label, who, metric }: Row, pairs: readonly PairRecord[]): string =>
   METRICS[metric] + (metric === 'goneMs' ? sourcesMark(pairs, label, who) : '');
 
-function resultLines(meta: Meta, rows: readonly Row[], pairs: readonly PairRecord[]): string[] {
+function resultLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[]): string[] {
   const head = ['step', 'who', 'metric', 'reference', 'candidate', 'difference', 'limit'];
   if (!meta.quick) head.push('noise', 'outcome');
   const body = rows.map((row) => {
@@ -136,7 +137,9 @@ function resultLines(meta: Meta, rows: readonly Row[], pairs: readonly PairRecor
     'Difference is candidate minus reference, median over the pairs. For lip sync it is the change of the distance from zero; plus in a single value means the picture is late.',
     '',
   );
-  return [...lines, ...(rows.length ? table(head, body) : ['No pair counts yet.'])];
+  const absent = neverStarted(meta, pairs).map(cell);
+  if (rows.length === 0) return [...lines, ...(absent.length ? absent : ['No pair counts yet.'])];
+  return [...lines, ...table(head, body)];
 }
 
 function lookLines(rows: readonly Row[]): string[] {
@@ -249,7 +252,7 @@ export function reportOf(meta: Meta, pairs: readonly PairRecord[]): { markdown: 
   const rows = inDoubt(loadedAlone(pairs)) ? withoutPasses(judged) : judged;
   const markdown = [
     headLines(meta, pairs, rows),
-    resultLines(meta, rows, pairs),
+    resultLines(meta, pairs, rows),
     lookLines(rows),
     valueLines(rows),
     pauseLines(pairs, meta.timeline, { table, pairName }),

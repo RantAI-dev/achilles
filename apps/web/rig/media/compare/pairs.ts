@@ -40,7 +40,7 @@ const total = options.pairs + options.noisePairs;
 console.log(`pairs to run: ${total}, about ${Math.ceil(minutesOf(options.steps, total))} minutes, report in ${out}`);
 if (options.dropped.length) console.log(`dropped for time: ${options.dropped.join(' ')}`);
 
-const pairs = await compareServers({
+const code = await compareServers({
   options,
   recipes,
   identities: { reference: identityOf(recipes.reference), candidate: identityOf(recipes.candidate) },
@@ -53,5 +53,4 @@ const pairs = await compareServers({
   onStop: (write) => (writeNow = write),
 });
 console.log(`${join(out, 'report.md')}`);
-// A session in which no pair counts has measured nothing.
-process.exitCode = stopped ? 130 : pairs.some((pair) => pair.voidBecause.length === 0) ? 0 : 1;
+process.exitCode = code;

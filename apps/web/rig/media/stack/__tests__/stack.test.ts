@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { browserContainer } from '../browser.ts';
 import { runArgs, type ContainerSpec } from '../docker.ts';
-import { cpuStatPath, parseCpuStat, withStack, type StackOptions } from '../stack.ts';
+import { cpuStatPath, parseCpuStat, ServerDidNotStart, serverFault, withStack, type StackOptions } from '../stack.ts';
 import { joinToken } from '../token.ts';
 
 const spec: ContainerSpec = { part: 'ana', image: 'i', command: ['go'], net: { ip: '10.231.0.20' }, memory: '1g', cpus: 2, pids: 64 };
@@ -61,6 +61,15 @@ describe('a stack is refused before anything starts', () => {
     expect(await refused({ out })).toBe(`${out} already holds a run`);
     rmSync(out, { recursive: true });
   });
+});
+
+test('only what the server itself did counts as a server that did not start', () => {
+  const its = (reason: string) => serverFault(new Error(reason)) instanceof ServerDidNotStart;
+  expect(its('the start of the server took longer than 20 s')).toBe(true);
+  expect(its('the container server stopped by itself')).toBe(true);
+  expect(its('docker run failed: no such image')).toBe(true);
+  expect(its('the container driver stopped by itself')).toBe(false);
+  expect(its('interrupted')).toBe(false);
 });
 
 test('the token of a person carries the grants and the right signature', () => {

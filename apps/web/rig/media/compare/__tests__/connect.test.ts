@@ -33,6 +33,7 @@ function rig(steps: WatchedStep[][], more: Partial<RunResult> = {}): RunResult {
     shaped: 'ana',
     versions: { server: '1', browser: 'Chrome', client: null },
     failed: null,
+    serverStarted: true,
     validity: { valid: true, reasons: [] },
     steps: steps.map((w, i) => ({ mark: { step: timeline[i]!.step, start: 0, end: 1 }, load: 1, freeMemoryMb: 1, serverCpu: null, watched: w })),
     loopback: { browser: 'chrome', medianMs: 45, worstMs: 60, load: 1 },
@@ -146,6 +147,11 @@ describe('a run of the rig as numbers', () => {
     expect(resultOf(served, timeline).server).toEqual({
       cpuSeconds: 27, throttledShare: 0.25, seconds: 90, share: 0.15, busiest: { label: 'rate400', share: 0.275 },
     });
+  });
+
+  test('says when the server never answered', () => {
+    expect(resultOf(rig([], { serverStarted: false }), timeline).serverStarted).toBe(false);
+    expect(resultOf(rig([clean]), timeline).serverStarted).toBe(true);
   });
 
   test('refuses a run whose steps are not those of the timeline', () => {

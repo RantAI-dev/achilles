@@ -121,6 +121,7 @@ export function resultOf(result: RigResult, timeline: readonly TimelinePart[]): 
     versions: result.versions,
     failed: result.failed,
     sound: soundsOf(result, timeline),
+    serverStarted: result.serverStarted,
     loopbackMs: result.loopback?.medianMs ?? null,
   };
 }

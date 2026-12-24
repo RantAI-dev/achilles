@@ -100,6 +100,8 @@ export interface RunResult {
   versions: { server: string | null; browser: string | null; client: string | null };
   /** What ended the run early. Whether that voids it is said by `validity`: a join that fails is a result. */
   failed: string | null;
+  /** Whether the server ever answered. */
+  serverStarted: boolean;
   validity: Validity;
   /** The steps that were finished. */
   steps: StepResult[];

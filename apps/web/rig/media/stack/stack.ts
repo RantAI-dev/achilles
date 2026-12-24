@@ -80,6 +80,16 @@ function check({ browsers, shaped, cores, serverCores }: StackOptions): Split {
   return splitCores(cores, serverCores);
 }
 
+/** The server was started and never answered. Later faults are those of a server that did start. */
+export class ServerDidNotStart extends Error {}
+
+/** Tells a server that stopped or stayed silent from a rig that broke while waiting for it. */
+export function serverFault(error: Error): Error {
+  return /^(the container server stopped|the start of the server took|docker run failed)/.test(error.message)
+    ? new ServerDidNotStart(error.message)
+    : error;
+}
+
 async function bundle(scripts: Record<string, string>, outdir: string) {
   for (const [name, path] of Object.entries(scripts)) {
     const built = await Bun.build({ entrypoints: [resolve(path)], outdir, naming: `${name}.[ext]`, target: 'browser' });
@@ -178,7 +188,9 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
     const prefix = await docker.network();
     const ip = { server: `${prefix}.10`, driver: `${prefix}.11`, person: (index: number) => `${prefix}.${20 + index}` };
     writeFileSync(at('server.yaml'), fillConfig(recipe.config, ip.server, keys));
-    await docker.start(serverContainer(recipe, ip.server, at('server.yaml'), split));
+    await docker.start(serverContainer(recipe, ip.server, at('server.yaml'), split)).catch((error: Error) => {
+      throw serverFault(error);
+    });
     await docker.start({
       part: 'driver',
       image: 'debian:trixie-slim',
@@ -198,7 +210,9 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
         { from: out, to: '/out', write: true },
       ],
     });
-    await link.waitFor('server', 20_000);
+    await link.waitFor('server', 20_000).catch((error: Error) => {
+      throw serverFault(error);
+    });
     await Promise.all(
       browsers.map(({ kind, people }, index) =>
         docker.start(browserContainer(kind, { people, ip: ip.person(index), driver: `${ip.driver}:${PORT}`, cores: split.others })),
