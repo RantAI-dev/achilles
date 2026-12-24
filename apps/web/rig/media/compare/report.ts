@@ -112,6 +112,20 @@ function headLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[
 const nameOf = ({ label, who, metric }: Row, pairs: readonly PairRecord[]): string =>
   METRICS[metric] + (metric === 'goneMs' ? sourcesMark(pairs, label, who) : '');
 
+function lossLines(pairs: readonly PairRecord[]): string[] {
+  const lines = pairs
+    .filter((pair) => pair.voidBecause.length === 0)
+    .flatMap(({ slot, sides }) =>
+      (['a', 'b'] as const).flatMap((name) =>
+        (sides[name].result?.lossNotChecked ?? []).map(({ label, direction, packets, lost }) => {
+          const share = lost === null ? '' : `, ${Math.round(lost * 100)}% lost`;
+          return `- Loss not checked, too few packets: ${pairName(slot.kind, slot.no)} ${SIDES[slot.kind][name]}, ${label} ${direction}, ${packets} packets${share}.`;
+        }),
+      ),
+    );
+  return lines.length ? [...lines, ''] : [];
+}
+
 function resultLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[]): string[] {
   const head = ['step', 'who', 'metric', 'reference', 'candidate', 'difference', 'limit'];
   // Somebody who reads only the table must not take its good rows for a pass.
@@ -142,6 +156,7 @@ function resultLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Ro
   lines.push(
     'Difference is candidate minus reference, median over the pairs. For lip sync it is the change of the distance from zero; plus in a single value means the picture is late.',
     '',
+    ...lossLines(pairs),
   );
   const absent = neverStarted(meta, pairs).map(cell);
   if (rows.length === 0) return [...lines, ...(absent.length ? absent : ['No pair counts yet.'])];

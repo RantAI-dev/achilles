@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { RigEvent, StepMark, TcCounters } from '../../types';
 import { BURST_BYTES } from '../../stack/shape';
-import { validity, type ValidityInput } from '../validity';
+import { uncheckedLoss, validity, type ValidityInput } from '../validity';
 import { step, T0 } from './run';
 
 const counters = (sent: number, dropped: number, bypassed = 0): TcCounters => ({
@@ -121,6 +121,19 @@ describe('validity', () => {
     expect(lost(77, 23)).toEqual(['loss10 up: lost 23.0% instead of 10%']);
     // Of 10,000 it is 1.2 points, so the 3 points hold.
     expect(lost(8690, 1310)).toHaveLength(1);
+  });
+
+  test('says where too few packets came to check the loss, and voids nothing for it', () => {
+    const steps = [step(0, 5000), shaped('loss10', counters(6, 4), counters(900, 100)), shaped('jitter', counters(970, 30), counters(0, 0))];
+    expect(reasons({ steps })).toEqual([]);
+    expect(uncheckedLoss(steps)).toEqual([
+      { step: 1, direction: 'up', packets: 10, lost: 0.4 },
+      { step: 2, direction: 'down', packets: 0, lost: null },
+    ]);
+    // Of 144 packets, 4 * sqrt(0.1 * 0.9 / 144) is 10 points.
+    expect(uncheckedLoss([shaped('loss10', counters(130, 14), counters(129, 14))]).map(({ direction }) => direction)).toEqual(['down']);
+    // No loss is set on these, and a step without counters is a fault already.
+    expect(uncheckedLoss([shaped('rate400', counters(5, 5)), shaped('cut', counters(0, 5)), { ...step(0, 1), step: 'loss10' }])).toEqual([]);
   });
 
   test('is void when a slow link let through more than its rate and one burst', () => {

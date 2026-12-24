@@ -272,6 +272,24 @@ describe('the report of a whole session', () => {
     expect(heading(cut.report)).toBe(long);
   });
 
+  test('says above the table where the loss could not be checked, for the pairs that count', async () => {
+    const at = (places: string[], more: Partial<RunResult> = {}): RunOne => async ({ out }) =>
+      result([value(RATE, 'frozenMs', 1000)], places.includes(`${basename(dirname(out))}/${basename(out)}`)
+        ? { lossNotChecked: [{ label: 'loss10', direction: 'up', packets: 10, lost: 0.4 }, { label: 'jitter', direction: 'down', packets: 0, lost: null }], ...more }
+        : {});
+    const said = ({ report }: { report: string }) =>
+      report.split('## Result')[1]!.split('| step |')[0]!.split('\n').filter((line) => line.includes('Loss not checked'));
+    const lines = (name: string) => [
+      `- Loss not checked, too few packets: ${name}, loss10 up, 10 packets, 40% lost.`,
+      `- Loss not checked, too few packets: ${name}, jitter down, 0 packets.`,
+    ];
+    expect(said(await session([], at(['main-2/b', 'noise-1/b'])))).toEqual([...lines('P2 candidate'), ...lines('N1 second reference')]);
+    expect(said(await session(['--quick'], at(['main-1/a'])))).toEqual(lines('P1 reference'));
+    const voided = await session([], at(['main-1/b'], { valid: false, reasons: [{ kind: 'rig', text: 'x' }] }));
+    const clean = await session([], at([]));
+    for (const { report } of [voided, clean]) expect(report.includes('Loss not checked')).toBe(false);
+  });
+
   test('judges lip sync on a rate step only for streams that stay off the slow link', async () => {
     const run: RunOne = async ({ recipe: server }) => {
       const late = server.name === 'other' ? 200 : 10;

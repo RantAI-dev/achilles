@@ -1,5 +1,6 @@
 /** Turns what one run of the rig gives into the numbers the comparison judges. */
 import type { LipSync } from '../metrics/lipsync.ts';
+import { uncheckedLoss } from '../metrics/validity.ts';
 import { LIMITS, type Metric } from '../metrics/verdict.ts';
 import type { Loopback, RunResult as RigResult, WatchedStep } from '../run/result.ts';
 import { runOnce } from '../run/run.ts';
@@ -109,6 +110,7 @@ export function resultOf(result: RigResult, timeline: readonly TimelinePart[]): 
     versions: result.versions,
     failed: result.failed,
     sound: soundsOf(result, timeline),
+    lossNotChecked: uncheckedLoss(result.steps.map(({ mark }) => mark)).map(({ step, ...loss }) => ({ label: timeline[step]!.label, ...loss })),
     serverStarted: result.serverStarted,
     loopbackMs: result.loopback?.medianMs ?? null,
   };

@@ -1,5 +1,5 @@
 /** What the comparison needs from one run of one stack. The rest of this folder knows only this. */
-import type { Reason } from '../metrics/validity.ts';
+import type { Reason, UncheckedLoss } from '../metrics/validity.ts';
 import type { Metric } from '../metrics/verdict.ts';
 import type { BrowserKind, ServerRecipe } from '../types.ts';
 import type { Stranger } from '../run/result.ts';
@@ -64,6 +64,8 @@ export interface RunResult {
   versions: { server: string | null; browser: string | null; client: string | null };
   /** What was taken out of the sound of every track, in every part that was reached. */
   sound?: HeardSound[];
+  /** Where too few packets came to check the loss, with the `label` of the timeline part. */
+  lossNotChecked?: (Omit<UncheckedLoss, 'step'> & { label: string })[];
   /** What ended the run early. */
   failed: string | null;
   /** Whether the server ever answered. */
