@@ -14,7 +14,7 @@ import type { SheetMirror } from '../sheetMirror';
 import { type Grids, positionsOf, shiftFormula } from '../shiftTokens';
 import { canonical, styleId } from '../styles';
 import { mapTokens, scanFormula, type Token } from '../tokens';
-import type { Area, SheetView, StoredCell } from '../types';
+import type { Area, SheetStyle, SheetView, StoredCell } from '../types';
 import { cellRefusal } from '../validate';
 import { validArea } from './format';
 import { arrayAreas, inside } from './move';
@@ -73,8 +73,10 @@ class Places {
     return this.context.book.sheet(this.sheetId) as SheetMirror;
   }
 
-  private known(id: string | undefined) {
-    return id === undefined ? undefined : this.context.book.raw.styles.get(id);
+  private known(id: string | undefined): SheetStyle | undefined {
+    if (id === undefined) return undefined;
+    // In the first transaction the plain style is not in the table yet, and what has it passes on.
+    return this.context.book.raw.styles.get(id) ?? (this.makesPlain && id === this.plain ? {} : undefined);
   }
 
   lineStyle(row: string, col: string): string | undefined {
