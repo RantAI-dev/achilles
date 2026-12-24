@@ -1,0 +1,83 @@
+# Two servers side by side
+
+`pairs.ts` runs a reference server and a candidate at the same moment, on the same steps, each with
+its own network, three people and four of the eight cores. It says per step whether the candidate is
+worse than the reference.
+
+## 1. Write a recipe
+
+A recipe says how to start your server; `../recipes/README.md` has the fields. `../recipes/livekit.json`
+is the reference. Put the commit or hash of your build in `name`, and try the recipe with
+`stack/smoke.ts` first: a server that does not start gives a table full of "never".
+
+## 2. Run quick mode
+
+From `apps/web`, with the first lock. A quick run is one pair of the steps you name, about three
+minutes for `rate400`.
+
+```sh
+flock -o ~/.cache/achilles-heavy.lock timeout -k 60 9m \
+  bun rig/media/compare/pairs.ts --reference rig/media/recipes/livekit.json \
+  --candidate ~/.cache/my-server/recipe.json --browser chrome --steps "rate400" --quick --out <folder>
+```
+
+**A quick run has no verdict.** One pair can not tell a difference from chance. It shows that the
+candidate runs and where to look.
+
+A session with a verdict has five pairs and two pairs of reference against reference (noise):
+leave out `--quick`. All steps take about an hour. `--minutes 30` gives up steps from the end of
+this order until the pairs fit, and says which: `rate400 rate600 jitter loss10 cut bunched tcponly`.
+It never gives up pairs. `--pairs` and `--noise-pairs` change the counts.
+
+A pair in which the instrument failed (a stalled page, wrong shaping) is void and is run again, at
+most twice in a session. These reruns come on top of `--minutes`. A run that is stopped leaves the
+report of the pairs it finished, and no container. Give `timeout` the `-k 60`, so that the containers
+can be removed.
+
+## 3. Read the table
+
+`report.md` and `values.json` are in the `--out` folder. The first line says browser, picture size
+and number of people. The next line counts the rows: not worse, worse, open. An open row `can not be
+told` or was `not measured`, and a session with one is not a pass. In `## Result` there is one row
+per step, watched track and number:
+
+- `reference`, `candidate`: the median over the pairs. `never` means the server did not deliver it at
+  all, `not measured` means the instrument got no value.
+- `difference`: candidate minus reference, median over the pairs.
+- `limit`: how much more the candidate may have. Fixed before the first run, in `../metrics/verdict.ts`.
+- `noise`: the largest difference between two runs of the reference today.
+- `outcome`: `not worse` (the median and four of five pairs are inside the limit), `worse` (the median
+  is outside the limit and larger than the noise), `not measured` (no pair gave a value on both
+  sides), or `can not be told` (everything else).
+  `not judged` is the lip sync while `rate400` or `rate600` runs, for the streams of the shaped person
+  as viewer or as sender. The values are shown, and no limit applies.
+- `lip sync after the slow step`: for those streams, the median of 20 s of the clean step after it,
+  from when the picture is back on its top layer. `never` means the picture did not get back there, or
+  no picture or sound came in the window. `not measured` means fewer than 20 s of the step were left.
+
+`## Look at this` under the table lists the streams on the slow link whose lip sync during the rate
+step is more than twice as far from zero as with the reference. It is a hint and no verdict.
+
+Below it: every single value, void pairs with side and reason, failed runs and wrong persons, load
+and memory and the CPU of the browsers and of the server per pair, and the versions and hashes of
+both servers. Read "void pairs" and "failures" even when the table looks good: a server that breaks
+runs more often leaves fewer pairs.
+
+The first step is 50 s of clean network. Its lip sync leaves out the first 10 s, in which the join
+is still settling.
+
+## What the rig can not say
+
+- **Not that two servers are equal.** `not worse` means it is not worse by more than the limit.
+- **No row is checked against a second source.** `getStats` is recorded, but the gaps in
+  the melody can be longer than the concealed sound the browser reports, also on a clean network and
+  with one server on both sides. Look at both before you believe a `sound gone` value.
+- With fewer than five usable pairs no row is `not worse`, and without noise pairs none is `worse`.
+- **Filled-in sound may be compared only within one browser.** Chrome sends its sound with
+  redundancy and Firefox without, so their numbers do not stand next to each other.
+- It speaks for the browser, picture size and number of people in the first line, and for nothing
+  about large rooms, load over hours, Safari or phones.
+- Lip sync values include what the browser and the instrument add. The first lines give that offset;
+  it is not subtracted. The difference between two servers does not depend on it.
+- Both stacks share one machine. A number without its load average says little, and two sessions on
+  different days should not be compared row by row.
