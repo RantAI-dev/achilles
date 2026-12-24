@@ -150,8 +150,8 @@ impl Engine {
             && let Some(r) = self.rooms.get(&room)
         {
             // one pass over the room, not one per destination sid
-            let sids: rustc_hash::FxHashSet<&str> = u.destination_sids.iter().map(String::as_str).collect();
-            let mut have: rustc_hash::FxHashSet<String> = dest_identities.iter().cloned().collect();
+            let sids: std::collections::HashSet<&str> = u.destination_sids.iter().map(String::as_str).collect();
+            let mut have: std::collections::HashSet<String> = dest_identities.iter().cloned().collect();
             for o in &r.participants {
                 if let Some(op) = self.parts.get(o)
                     && sids.contains(op.sid.as_str())
@@ -177,7 +177,7 @@ impl Engine {
         payload: Bytes,
     ) {
         let Some(r) = self.rooms.get(room) else { return };
-        let wanted: rustc_hash::FxHashSet<&str> = dest.iter().map(String::as_str).collect();
+        let wanted: std::collections::HashSet<&str> = dest.iter().map(String::as_str).collect();
         let targets: Vec<Pid> = r
             .participants
             .iter()
