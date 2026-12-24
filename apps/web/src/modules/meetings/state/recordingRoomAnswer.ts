@@ -234,7 +234,11 @@ export function createRoomAnswers(params: {
     if (now.meeting?.kind === 'call') return true;
     if (consent.prompt?.reason === 'reconnect' || consent.prompt?.reason === 'connect_race') return false;
     // Whatever the page knows at that moment is from before the cut.
-    if (afterReconnect && roomIsRecording) return false;
+    if (afterReconnect && roomIsRecording) {
+      // The media session now turns the devices off, and reports the reconnect after that.
+      check.isChangingDevices = true;
+      return false;
+    }
     if (holdsDevices(check, roomIsRecording)) return false;
     return isRoomRecordingConsented({
       ...now, meetingId, roomIsRecording, livekitToken: consent.livekitToken, tracker: consent.runTracker,
@@ -351,6 +355,7 @@ export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void
   } else if (!check.isHolding && !wasChangingDevices) {
     consent.preReconnectMedia = decision.nextPreReconnect;
   }
+  if (reconnected) check.isChangingDevices = false;
   const turnOff = decision.shouldDisableLocal ?? (risesWhileAsking ? { mic: true, camera: true, screenShare: true } : null);
   check.lastLocal = check.isHolding && !turnOff && (reconnected || check.lastLocal) ? localFlags(snapshot) : null;
   if (turnOff) void disableLocalSessionTracks(session, turnOff);
