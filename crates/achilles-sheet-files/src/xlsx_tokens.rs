@@ -99,7 +99,8 @@ fn tokens(formula: &str) -> Vec<Token<'_>> {
     found
 }
 
-/// Whether nothing closes that was not opened, so a parenthesis around the text holds all of it.
+/// Whether no closer is one too many, so a parenthesis around the text cannot end early. The
+/// parse finds what else is wrong.
 pub(crate) fn balanced(formula: &str) -> bool {
     let mut depth = 0_usize;
     tokens(formula).iter().all(|token| match token.kind {
@@ -146,7 +147,7 @@ pub(crate) fn without_prefixes(formula: &str) -> String {
             if token.kind != Kind::Word || OPERATOR_MARKS.contains(&token.text) {
                 return token.text;
             }
-            let marks = ["_xlfn._xlws.", "_xlfn.", "_xlpm."];
+            let marks = ["_xlfn._xlws.", "_xlfn.", "_xlpm.", "_xlop."];
             let plain = marks.iter().find_map(|mark| token.text.strip_prefix(mark));
             plain.unwrap_or(token.text)
         })
@@ -169,6 +170,41 @@ pub(crate) fn plain_range(formula: &str) -> Option<String> {
                 || end.bytes().all(|b| b.is_ascii_digit()))
     };
     (sheet_alone && part(&first) && part(&last)).then(|| format!("{sheet}!{first}:{last}"))
+}
+
+/// A text that is one cell or one range with every row and column fixed, and nothing else: whether
+/// it is a range, and whether it names its sheet. A column or row range is fixed with its `$`.
+pub(crate) fn fixed_reference(formula: &str) -> Option<(bool, bool)> {
+    let formula = formula.trim();
+    let [one] = &get_tokens(formula)[..] else {
+        return None;
+    };
+    if one.start != 0 || usize::try_from(one.end).ok() != Some(formula.chars().count()) {
+        return None;
+    }
+    match &one.token {
+        TokenType::Reference {
+            sheet,
+            absolute_row: true,
+            absolute_column: true,
+            ..
+        } => Some((false, sheet.is_some())),
+        TokenType::Range { sheet, left, right } => {
+            let fixed = [left, right]
+                .iter()
+                .all(|end| end.absolute_row && end.absolute_column);
+            fixed.then_some((true, sheet.is_some()))
+        }
+        _ => None,
+    }
+}
+
+/// Whether it names the part of a table in the row of the cell, as `Sales[@Amount]` does.
+pub(crate) fn has_this_row(formula: &str) -> bool {
+    tokens(formula).iter().any(|token| {
+        let text = token.text.to_ascii_lowercase();
+        text.starts_with('[') && (text.contains("[@") || text.contains("[#this row]"))
+    })
 }
 
 /// The formula as it reads `rows` down and `cols` right of where it stands: the relative part of

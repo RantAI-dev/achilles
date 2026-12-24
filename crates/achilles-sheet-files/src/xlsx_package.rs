@@ -46,6 +46,8 @@ pub(crate) struct Prepared {
     pub(crate) formula_bytes: usize,
     /// The defined names, each with the place of its sheet among those the importer has.
     pub(crate) names: Vec<Name>,
+    /// The names left out before, by the same places.
+    pub(crate) hidden: Vec<(Option<usize>, String)>,
 }
 
 /// The package as it came, read one part at a time.
@@ -258,7 +260,7 @@ pub(crate) fn prepare(data: &[u8], dropped: &mut LeftOut) -> Result<Prepared, Of
         out.package.add(THEME, &theme)?;
         // An Id no tab has: the importer would take the theme in its place.
         let mut id = "theme".to_owned();
-        while titles.contains_key(id.as_str()) {
+        while titles.contains_key(id.as_str()) || passed.contains(&id) {
             id.push('_');
         }
         listed.push(line(&id, "theme", THEME));
@@ -281,16 +283,28 @@ pub(crate) fn prepare(data: &[u8], dropped: &mut LeftOut) -> Result<Prepared, Of
         }));
     }
     // The name of a chart sheet goes with it.
-    let names = book.names.into_iter().filter_map(|mut name| {
-        if let Some(tab) = name.tab {
-            name.tab = Some(places.get(tab).copied().flatten()?);
+    let place = |tab: Option<usize>| match tab {
+        Some(tab) => places.get(tab).copied().flatten().map(Some),
+        None => Some(None),
+    };
+    let mut names = Vec::with_capacity(book.names.len());
+    for mut name in book.names {
+        match place(name.tab) {
+            Some(tab) => {
+                name.tab = tab;
+                names.push(name);
+            }
+            None => dropped.add("definedNames", 1),
         }
-        Some(name)
-    });
+    }
+    let hidden = book.hidden.into_iter();
+    let hidden = hidden.filter_map(|(tab, name)| Some((place(tab)?, name)));
+    let hidden = hidden.collect();
     Ok(Prepared {
         package: out.package.finish()?,
         date1904: book.date1904,
-        names: names.collect(),
+        names,
+        hidden,
         lookups: sheets.lookups,
         formula_bytes: sheets.formula_bytes,
         kept: ordered,

@@ -13,6 +13,7 @@ use achilles_sheet_codec::raw::{RawCell, RawSheet, RawWorkbook};
 use achilles_sheet_codec::{Props, SheetState, Workbook as Structure, rules};
 use ironcalc::base::expressions::token::Error;
 use ironcalc::base::expressions::types::CellReferenceRC;
+use ironcalc::base::expressions::utils::is_valid_identifier;
 use ironcalc::base::types::{
     ArrayKind, Cell, FormulaValue, SheetState as XlsxState, SpillValue, Workbook, Worksheet,
 };
@@ -20,7 +21,7 @@ use ironcalc::base::types::{
 use crate::left_out::LeftOut;
 use crate::new_sheet::{Budget, col_id, key, literal, push_sheet, row_id, sheet_of, within};
 use crate::xlsx_dates::DAYS_1904;
-use crate::xlsx_formula::{Converter, Written};
+use crate::xlsx_formula::{Converter, Use, Written};
 use crate::xlsx_kept::{Formula, Place, SheetKept};
 use crate::xlsx_lookups::Lookups;
 use crate::xlsx_package::Prepared;
@@ -64,6 +65,8 @@ pub(crate) fn workbook(
         .worksheets
         .iter()
         .all(|s| s.state != XlsxState::Visible);
+    // Before any cell, which is judged by what it gets of each name.
+    let names = reader.convert_names(&prepared.names, &prepared.hidden);
     for (index, (source, mut sheet)) in book.worksheets.iter().zip(sheets).enumerate() {
         let styled = reader.layout(source, &kept(index).merges, &mut sheet)?;
         reader.cells(index, source, kept(index), &styled, &mut sheet)?;
@@ -73,7 +76,7 @@ pub(crate) fn workbook(
         sheet.name = Some(taken.claim(&source.name));
         push_sheet(&mut workbook, sheet);
     }
-    reader.names(&prepared.names, &mut workbook)?;
+    reader.insert_names(&prepared.names, names, &mut workbook)?;
     workbook.styles = reader.styles.table;
     Ok(workbook)
 }
@@ -271,7 +274,10 @@ impl Reader<'_, '_> {
                     .ok()
                     .and_then(|f| source.shared_formulas.get(f));
                 match imported {
-                    Some(imported) => self.stored(index, kept, formula, place, at, imported)?,
+                    Some(imported) => {
+                        let array = matches!(cell, Cell::ArrayFormula { .. });
+                        self.stored(index, kept, formula, place, (at, array), imported)?
+                    }
                     None => None,
                 }
             }
@@ -289,7 +295,7 @@ impl Reader<'_, '_> {
         kept: &SheetKept,
         formula: &Formula,
         place: Place,
-        at: &CellReferenceRC,
+        (at, array): (&CellReferenceRC, bool),
         imported: &str,
     ) -> Result<Option<String>, OfficeError> {
         let (first, text, shared) = match formula {
@@ -303,7 +309,7 @@ impl Reader<'_, '_> {
                     self.formula_bytes += text.len();
                     within(self.formula_bytes, MAX_DOCUMENT_BYTES)?;
                 }
-                (*first, text, Some((index, *number)))
+                (*first, text, Some(*number))
             }
         };
         if !self.lookups.reader(text) {
@@ -317,7 +323,9 @@ impl Reader<'_, '_> {
         let written = Written {
             text,
             anchor: &anchor,
+            sheet: index,
             shared,
+            array,
         };
         let stabilizer = &self.stabilizer;
         let store = |typed: &str| store(stabilizer, typed, index);
@@ -425,23 +433,52 @@ impl Reader<'_, '_> {
         Ok(styled)
     }
 
-    fn names(&mut self, names: &[Name], workbook: &mut RawWorkbook) -> Result<(), OfficeError> {
+    /// The stored form of each defined name, `None` for one left out, and for the cells what
+    /// each gives them. `hidden` are the names the workbook has and none of them reads.
+    fn convert_names(
+        &mut self,
+        names: &[Name],
+        hidden: &[(Option<usize>, String)],
+    ) -> Vec<Option<String>> {
+        for (tab, name) in hidden {
+            self.converter.define(*tab, name, Use::None);
+        }
+        let mut converted = Vec::with_capacity(names.len());
         for name in names {
-            let index = name.tab.unwrap_or(workbook.order.len());
+            let index = name.tab.unwrap_or(self.book.worksheets.len());
+            let stabilizer = &self.stabilizer;
+            let store = |typed: &str| store(stabilizer, typed, index);
+            let found = if rules::defined_name(&name.name).is_ok() {
+                self.converter.name(&name.text, name.tab.is_some(), store)
+            } else {
+                None
+            };
+            let gives = found.as_ref().filter(|_| is_valid_identifier(&name.name));
+            let gives = gives.map_or(Use::None, |(_, gives)| *gives);
+            self.converter.define(name.tab, &name.name, gives);
+            converted.push(found.map(|(stored, _)| stored));
+        }
+        converted
+    }
+
+    fn insert_names(
+        &mut self,
+        names: &[Name],
+        converted: Vec<Option<String>>,
+        workbook: &mut RawWorkbook,
+    ) -> Result<(), OfficeError> {
+        for (name, formula) in names.iter().zip(converted) {
             let scope = name.tab.and_then(|tab| workbook.order.get(tab));
             let key = scope.map_or_else(
                 || name.name.clone(),
                 |sheet| format!("{sheet}/{}", name.name),
             );
-            let named = rules::name_key(&key).is_ok() && rules::defined_name(&name.name).is_ok();
-            let stabilizer = &self.stabilizer;
-            let store = |typed: &str| store(stabilizer, typed, index);
-            match self.converter.name(&name.text, store) {
-                Some(formula) if named => {
+            match formula.filter(|_| rules::name_key(&key).is_ok()) {
+                Some(formula) => {
                     self.budget.text(key.len() + formula.len())?;
                     workbook.names.insert(key, formula);
                 }
-                _ => self.dropped.add("definedNames", 1),
+                None => self.dropped.add("definedNames", 1),
             }
         }
         Ok(())
