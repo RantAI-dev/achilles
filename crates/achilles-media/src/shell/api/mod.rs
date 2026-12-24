@@ -6,8 +6,10 @@
 //! else is looked at.
 //!
 //! **Places.** A call does not ask for a place as a join does ([`super::doors`]). It uses the
-//! connections past the limit, which are there for short answers. So a host can remove somebody
-//! while the server is full of clients. A connection carries one call and closes: our server makes
+//! connections past the limit, which are there for short answers, and when those are taken as
+//! well it gets the place of one that nothing depends on. From the moment its token has passed, no
+//! other connection gets its own. So a host can remove somebody while the server is full of
+//! clients. A connection carries one call and closes: our server makes
 //! a few calls a minute, and connections kept open for the next one would take up the few that are
 //! left when the server is full. Rejected: places that are set aside for the address of the API
 //! server, which needs one more setting that can be wrong on the day it matters.
@@ -39,6 +41,7 @@ use self::error::{Code, Failure};
 use self::read::{FromJson, Malformed};
 use super::Shell;
 use super::connection::Peer;
+use super::doors::Place;
 use super::json::{Style, ToJson};
 use super::limits::ShellLimits;
 use super::message::{Unacceptable, participant};
@@ -139,7 +142,7 @@ pub(super) async fn call(
 ) -> Response {
     let method = Method::of(request.uri().path());
     let method = method.filter(|_| request.method() == http::Method::POST);
-    match shell.call(method, request).await {
+    match shell.call(method, peer.place(), request).await {
         Ok(answer) => {
             tracing::debug!(?method, "API call");
             answer
@@ -154,7 +157,12 @@ pub(super) async fn call(
 }
 
 impl Shell {
-    async fn call(&self, method: Option<Method>, request: Request) -> Result<Response, Failure> {
+    async fn call(
+        &self,
+        method: Option<Method>,
+        place: &Place,
+        request: Request,
+    ) -> Result<Response, Failure> {
         if self.is_stopping() {
             return Err(Failure::STOPPING);
         }
@@ -173,6 +181,9 @@ impl Shell {
         let method = method.ok_or(Failure::UNKNOWN)?;
         if !method.is_granted(&grant) {
             return Err(Failure::DENIED);
+        }
+        if !place.keep() {
+            return Err(Failure::NO_PLACE);
         }
         let form = Form::of(headers).ok_or(Failure::new(
             Code::Malformed,

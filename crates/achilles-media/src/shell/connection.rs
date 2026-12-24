@@ -2,7 +2,8 @@
 //!
 //! axum reads requests without a time limit, and a WebSocket has none either. So the limits are
 //! here, below both: a connection that has not joined in time cannot be read any more, and a
-//! write that makes no progress for too long fails. Either ends whatever waits for it.
+//! write that makes no progress for too long fails. Either ends whatever waits for it. The same
+//! happens to a connection whose place has gone to a newer one ([`super::doors`]).
 
 use std::io;
 use std::net::SocketAddr;
@@ -24,7 +25,7 @@ use super::limits::ShellLimits;
 /// After an error of the listener itself, such as too many open files. The system needs a moment.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(200);
 
-/// Accepts connections as long as there is a place for them.
+/// Accepts connections as long as there is a place for them, or one that can be had.
 pub(crate) struct Door {
     listener: TcpListener,
     doors: Arc<Doors>,
@@ -140,11 +141,14 @@ pub(crate) struct Connection {
     to_join: Pin<Box<Sleep>>,
     /// Runs while a write waits for the client.
     stall: Option<Pin<Box<Sleep>>>,
+    /// Ends when the place goes to somebody else. `None` after that.
+    displaced: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
 }
 
 impl Connection {
     fn new(stream: TcpStream, place: Place, times: Times) -> Self {
         Self {
+            displaced: Some(Box::pin(place.displaced())),
             stream: Some(stream),
             shared: Arc::new(Shared {
                 place,
@@ -160,6 +164,18 @@ impl Connection {
     fn stream(&mut self) -> io::Result<Pin<&mut TcpStream>> {
         let stream = self.stream.as_mut().map(Pin::new);
         stream.ok_or_else(|| io::ErrorKind::NotConnected.into())
+    }
+
+    /// An error once the place has gone to somebody else. Until then whoever waits for this
+    /// connection is woken when that happens.
+    fn has_place(&mut self, cx: &mut Context<'_>) -> io::Result<()> {
+        if let Some(displaced) = &mut self.displaced
+            && displaced.as_mut().poll(cx).is_pending()
+        {
+            return Ok(());
+        }
+        self.displaced = None;
+        Err(io::ErrorKind::ConnectionAborted.into())
     }
 
     /// Passes the result of a write on, and turns waiting for too long into an error.
@@ -189,6 +205,7 @@ impl AsyncRead for Connection {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
+        self.has_place(cx)?;
         if !self.shared.joined.load(Ordering::Acquire) && self.to_join.as_mut().poll(cx).is_ready()
         {
             return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
@@ -203,6 +220,7 @@ impl AsyncWrite for Connection {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
+        self.has_place(cx)?;
         let written = self.stream()?.poll_write(cx, buf);
         self.watched(cx, written)
     }
@@ -212,6 +230,7 @@ impl AsyncWrite for Connection {
         cx: &mut Context<'_>,
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
+        self.has_place(cx)?;
         let written = self.stream()?.poll_write_vectored(cx, bufs);
         self.watched(cx, written)
     }
@@ -223,18 +242,22 @@ impl AsyncWrite for Connection {
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        // While a request waits for the engine this is all that hyper may ask of the connection.
+        self.has_place(cx)?;
         let flushed = self.stream()?.poll_flush(cx);
         self.watched(cx, flushed)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.has_place(cx)?;
         self.stream()?.poll_shutdown(cx)
     }
 }
 
 /// A socket that is closed with unread bytes resets the connection, and the client then loses
 /// the reason it was just sent. So a connection with a reason ends its own half first, and reads
-/// and forgets what the client still sends, for a short time and a bounded number of bytes.
+/// and forgets what the client still sends, for a short time and a bounded number of bytes, or
+/// until somebody else needs the place.
 impl Drop for Connection {
     fn drop(&mut self) {
         if !self.shared.explained.load(Ordering::Acquire) {
@@ -248,7 +271,11 @@ impl Drop for Connection {
         let (shared, times) = (self.shared.clone(), self.times);
         runtime.spawn(async move {
             let until = Instant::now() + times.linger;
-            let _ = tokio::time::timeout_at(until, forget(stream, times.linger_bytes)).await;
+            let displaced = shared.place.displaced();
+            tokio::select! {
+                () = displaced => {}
+                _ = tokio::time::timeout_at(until, forget(stream, times.linger_bytes)) => {}
+            }
             // The place counts until here.
             drop(shared);
         });
@@ -265,5 +292,86 @@ async fn forget(mut stream: TcpStream, mut bytes: usize) {
             return;
         }
         bytes -= read;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+
+    use std::net::IpAddr;
+
+    use super::*;
+
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// A server with one place in all, the connection that has it, and its client.
+    async fn one_place(limits: ShellLimits) -> (Arc<Doors>, Connection, TcpStream) {
+        let limits = ShellLimits {
+            connections: 1,
+            spare_connections: 0,
+            ..limits
+        };
+        let doors = Doors::new(&limits, Vec::new());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut door = Door::new(listener, doors.clone(), &limits);
+        let (client, (connection, _)) = tokio::join!(TcpStream::connect(address), door.accept());
+        (doors, connection, client.unwrap())
+    }
+
+    fn somebody_else() -> IpAddr {
+        IpAddr::from([192, 0, 2, 1])
+    }
+
+    /// The other limits are far away, so only the lost place can be the reason.
+    #[tokio::test]
+    async fn a_connection_that_lost_its_place_ends_whatever_it_waits_for() {
+        for writes in [false, true] {
+            let limits = ShellLimits {
+                accept_to_join: PATIENCE * 10,
+                write_stall: PATIENCE * 10,
+                ..Default::default()
+            };
+            let (doors, mut connection, _client) = one_place(limits).await;
+            let waiting = tokio::spawn(async move {
+                if writes {
+                    // More than the system takes from a server whose client does not read.
+                    connection.write_all(&vec![0; 64 << 20]).await
+                } else {
+                    connection.read_u8().await.map(|_| ())
+                }
+            });
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(!waiting.is_finished());
+            let _place = doors.enter(somebody_else()).unwrap();
+            let ended = tokio::time::timeout(PATIENCE, waiting).await;
+            let error = ended.expect("it ends").unwrap().unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_is_ending_makes_way() {
+        let limits = ShellLimits {
+            linger: PATIENCE * 10,
+            ..Default::default()
+        };
+        let (doors, connection, _client) = one_place(limits).await;
+        let shared = Arc::downgrade(&connection.shared);
+        Peer(connection.shared.clone()).explained();
+        drop(connection);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(shared.upgrade().is_some(), "it still waits for the client");
+        assert_eq!(doors.open(), 1);
+        let _place = doors.enter(somebody_else()).unwrap();
+        let ended = async {
+            while shared.upgrade().is_some() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let ended = tokio::time::timeout(PATIENCE, ended).await;
+        ended.expect("nothing is left of it");
+        assert_eq!(doors.open(), 1);
     }
 }

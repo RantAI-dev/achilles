@@ -365,6 +365,9 @@ async fn open(
     let hearing = shell.changes.listen(&room, &params.grants.identity);
     let joined = shell.engine.join_with_token(params, check).await;
     match joined {
+        // Somebody else got the place while the engine was asked. Dropping the session tells the
+        // engine that the connection has closed.
+        Ok(_) if !peer.place().keep() => Err(Refusal::FULL),
         Ok(session) => {
             tracing::info!(?room, participant = %session.participant_sid, resumed, "joined");
             let talk = Talk {

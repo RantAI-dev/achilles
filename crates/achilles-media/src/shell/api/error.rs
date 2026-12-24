@@ -60,6 +60,9 @@ pub(crate) struct Failure {
 
 impl Failure {
     pub(super) const STOPPING: Self = Self::new(Code::Unavailable, "the server is going away");
+    /// Another connection got the place of this one before its token had passed.
+    pub(super) const NO_PLACE: Self =
+        Self::new(Code::Unavailable, "the server has no room for the call");
     pub(super) const NO_TOKEN: Self = Self::new(Code::Unauthenticated, "invalid token");
     /// LiveKit gives the same answer for a missing right.
     pub(super) const DENIED: Self = Self::new(Code::Unauthenticated, "permissions denied");
