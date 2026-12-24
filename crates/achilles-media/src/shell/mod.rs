@@ -9,6 +9,8 @@
 //!   clients (module `api`).
 //! - `GET /healthz` and `/readyz`, also as `/health` and `/ready`.
 //!
+//! The other way round, it tells the API server what happens in the rooms ([`webhook`]).
+//!
 //! The routes for clients speak LiveKit's protocol, so their errors are plain text, as LiveKit's are.
 //!
 //! No log line has a name, a token, a session description, a candidate or an address.
@@ -22,12 +24,14 @@ mod json;
 pub mod limits;
 mod message;
 mod pace;
+mod reports;
 mod request;
 pub mod settings;
 mod talk;
 #[cfg(test)]
 mod tests;
 mod unpack;
+pub mod webhook;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -50,8 +54,11 @@ use self::connection::{Door, Peer};
 use self::doors::{Doors, Full};
 use self::fresh::Changes;
 use self::limits::ShellLimits;
+pub use self::reports::Outgoing;
+use self::reports::Reports;
 use self::request::{Arrival, Refusal, Request, Version};
 use self::talk::Talk;
+use self::webhook::{Deliverer, WebhookConfig};
 use crate::{EngineHandle, EventReceiver, HostError, JoinError};
 
 /// The clock tokens are checked and signed with, in seconds since 1970.
@@ -72,6 +79,8 @@ pub struct ShellConfig {
     /// How long a fresh token is valid, and how often one is sent.
     pub fresh_lifetime: Duration,
     pub fresh_interval: Duration,
+    /// Where the API server hears what happens in the rooms. `None` tells nobody.
+    pub webhooks: Option<WebhookConfig>,
     /// Lets clients ask for the faults that the test suites of the client libraries use. For
     /// tests only: no setting of the server turns it on.
     pub simulate: bool,
@@ -86,6 +95,7 @@ impl ShellConfig {
             trusted_proxies: Vec::new(),
             fresh_lifetime: fresh::LIFETIME,
             fresh_interval: fresh::INTERVAL,
+            webhooks: None,
             simulate: false,
             clock: Arc::new(|| {
                 let since = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -116,6 +126,10 @@ pub struct ShellStats {
     pub joined: usize,
     /// Connections ever closed at once because there was no place.
     pub refused: u64,
+    /// Events that wait for the API server.
+    pub events_waiting: usize,
+    /// Events the API server never took: dropped at a limit, refused or given up.
+    pub events_lost: u64,
 }
 
 /// A running shell. Dropping it leaves it running: [`Serving::stop`] ends it.
@@ -124,6 +138,8 @@ pub struct Serving {
     doors: Arc<Doors>,
     refused: Arc<AtomicU64>,
     server: JoinHandle<()>,
+    reports: JoinHandle<()>,
+    webhooks: Option<Arc<Deliverer>>,
 }
 
 /// Serves clients on `listener` with the running engine.
@@ -131,18 +147,27 @@ pub fn serve(
     listener: TcpListener,
     engine: EngineHandle,
     events: EventReceiver,
-    config: ShellConfig,
+    mut config: ShellConfig,
 ) -> Serving {
     let doors = Doors::new(&config.limits, config.trusted_proxies.clone());
     let door = Door::new(listener, doors.clone(), &config.limits);
     let refused = door.refused();
+    let clock = config.clock.clone();
+    let webhooks = config.webhooks.take();
+    let webhooks = webhooks.map(|webhooks| webhooks.start(clock.clone()));
     let shell = Arc::new(Shell {
         config,
         engine,
         changes: Arc::default(),
         stopping: watch::Sender::new(false),
     });
-    tokio::spawn(shell.changes.clone().follow(events));
+    let reports = Reports {
+        changes: shell.changes.clone(),
+        engine: shell.engine.clone(),
+        webhooks: webhooks.clone(),
+        clock,
+    };
+    let reports = tokio::spawn(reports.follow(events));
     let app = router(shell.clone()).into_make_service_with_connect_info::<Peer>();
     let server = tokio::spawn(async move {
         // It only ends when it is aborted: the listener retries every error itself.
@@ -153,6 +178,8 @@ pub fn serve(
         doors,
         refused,
         server,
+        reports,
+        webhooks,
     }
 }
 
@@ -162,6 +189,8 @@ impl Serving {
             connections: self.doors.open(),
             joined: self.shell.changes.len(),
             refused: self.refused.load(Ordering::Relaxed),
+            events_waiting: self.webhooks.as_ref().map_or(0, |hooks| hooks.waiting()),
+            events_lost: self.webhooks.as_ref().map_or(0, |hooks| hooks.lost()),
         }
     }
 
@@ -169,7 +198,10 @@ impl Serving {
     /// to listen. Waits for the clients at most the configured time.
     ///
     /// New connections are still accepted meanwhile, to be told that the server is going away.
-    pub async fn stop(self) {
+    ///
+    /// Webhooks still go out. The engine ends its rooms when it shuts down, so what it returns
+    /// is for after that.
+    pub async fn stop(self) -> Outgoing {
         self.shell.stopping.send_replace(true);
         let closed = async {
             while self.doors.open() > 0 {
@@ -185,6 +217,10 @@ impl Serving {
         }
         self.server.abort();
         let _ = self.server.await;
+        Outgoing {
+            reports: self.reports,
+            webhooks: self.webhooks,
+        }
     }
 }
 
