@@ -408,3 +408,130 @@ describe('a formula that goes through several places', () => {
     expectCopies(model, 996, order, formulas);
   });
 });
+
+/** Forty rows of 140 columns, so that every exchange is cut, and some with a text over the budget. */
+const [HIGH, WIDE] = [40, 140];
+/** The same in every row: an exchange has nothing to write there. */
+const SAME = [1, 2, 120];
+/** A formula that reads its own row. */
+const READS = [4, 130];
+
+function heldAt(row: number, col: number): string {
+  if (SAME.includes(col)) return 'same';
+  if (READS.includes(col)) return `=\`r${row},c1\`+${row * 1000 + col}`;
+  return col === 3 && row % 5 === 0 ? `${row}.${col}:${'中'.repeat(30_000)}` : `${row}.${col}`;
+}
+
+/** A value wherever it stands, and the row it was in first; theirs and the same ones have none. */
+const keyOf = (value: StoredCell) => (String(value).startsWith('=') ? `=${String(value).split('+')[1]}` : String(value));
+function tagOf(value: StoredCell | undefined): string | null {
+  if (value === undefined || value === 'same' || String(value).startsWith('their')) return null;
+  const key = keyOf(value);
+  return key.startsWith('=') ? String(Math.floor(Number(key.slice(1)) / 1000)) : key.split('.')[0];
+}
+
+const lineNumbers = numbers(TOP, TOP + HIGH - 1);
+const cellsOf = (model: SheetModel, row: number) => numbers(1, WIDE).map((col) => model.view('s1').cellAt(row, col));
+const tagsOf = (model: SheetModel, row: number) => [...new Set(cellsOf(model, row).map(tagOf).filter((tag) => tag !== null))];
+
+/** At any stop: nothing lost or there twice, no reference lost, and the pair being exchanged at most mixed. */
+function expectSound(model: SheetModel, wanted: readonly string[]) {
+  const found = lineNumbers.flatMap((row) => cellsOf(model, row)).filter((value) => value !== undefined);
+  const keys = found.map(keyOf);
+  expect([strangers(keys, wanted), strangers(wanted, keys)]).toEqual([0, 0]);
+  expect(found.filter((value) => errors(value) > 0)).toEqual([]);
+  expect(lineNumbers.filter((row) => tagsOf(model, row).length > 1).length).toBeLessThanOrEqual(2);
+}
+
+describe('another person edits, deletes and formats between the parts of wide exchanges', () => {
+  test.each([1, 2, 3])('keeps every row whole and every edit with it or where it was typed, round %i', async (seed) => {
+    const random = randomOf(100 + seed);
+    const doc = seededDoc();
+    const wanted: string[] = [];
+    const drop = (value: StoredCell | undefined) => {
+      if (value !== undefined) wanted.splice(wanted.indexOf(keyOf(value)), 1);
+    };
+    /** What they typed: the row it was typed in, and the rows that one showed then. */
+    const typed = new Map<string, { row: string; tags: (string | null)[] }>();
+    /** By the first row of a content: the columns they made bold. */
+    const bold = new Map<string, Set<number>>();
+    let sorting = false;
+    const did = { edited: 0, deleted: 0, formatted: 0 };
+
+    async function act(theirs: SheetModel) {
+      const view = theirs.view('s1');
+      const row = TOP + random(HIGH - did.deleted);
+      const col = 1 + random(WIDE);
+      const found = view.cellAt(row, col);
+      const tags = tagsOf(theirs, row);
+      const action = random(6);
+      // A row of the pair that is cut through shows two: they delete and format whole rows only.
+      const whole = tags.length === 1 ? tags[0] : null;
+      if (action === 0) {
+        if (whole === null || did.deleted === 5) return;
+        did.deleted += 1;
+        cellsOf(theirs, row).forEach(drop);
+        await theirs.actions.deleteRows('s1', row, row);
+      } else if (action < 3) {
+        if (whole === null) return;
+        did.formatted += 1;
+        const [left, right] = action === 1 ? [1, WIDE] : [col, col];
+        bold.set(whole, new Set([...(bold.get(whole) ?? []), ...numbers(left, right)]));
+        await theirs.actions.setStyle('s1', area(row, left, row, right), { bold: true });
+      } else {
+        did.edited += 1;
+        const name = action === 3 ? null : `their${did.edited}`;
+        drop(found);
+        if (name !== null) {
+          wanted.push(name);
+          typed.set(name, { row: view.rowAt(row) as string, tags: [...tags, tagOf(found)] });
+        }
+        await theirs.actions.setCells('s1', [[row, col, name]]);
+      }
+    }
+
+    const { model } = open(
+      {
+        pause: async () => {
+          if (!sorting || random(3) === 0) return;
+          await other(doc, async (theirs) => {
+            for (let i = 1 + random(3); i > 0; i -= 1) await act(theirs);
+          });
+        },
+      },
+      doc,
+    );
+    await done(model.actions.insertCols('s1', 27, WIDE - 26));
+    const cells = lineNumbers.flatMap((row) => numbers(1, WIDE).map((col): Input => [row, col, heldAt(row, col)]));
+    await done(model.actions.setCells('s1', cells));
+    wanted.push(...cells.map(([, , value]) => keyOf(String(value))));
+
+    const copy = new Y.Doc();
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+    const replica = open({}, copy).model;
+    doc.on('update', (update: Uint8Array, origin: unknown) => {
+      Y.applyUpdate(copy, update);
+      if (origin !== 'remote') expectSound(replica, wanted);
+    });
+    sorting = true;
+    await done(model.actions.sortRows('s1', area(TOP, 1, TOP + HIGH - 1, WIDE), shuffled(random, HIGH)));
+
+    expect(Math.min(did.edited, did.deleted, did.formatted)).toBeGreaterThan(0);
+    expectSound(model, wanted);
+    const view = model.view('s1');
+    const tags: string[] = [];
+    for (const row of lineNumbers) {
+      const [tag, more] = tagsOf(model, row);
+      expect(more).toBeUndefined();
+      if (tag === undefined) continue;
+      tags.push(tag);
+      const shownBold = numbers(1, WIDE).filter((col) => (view.styleAt(row, col) as { bold?: boolean } | undefined)?.bold);
+      expect(shownBold).toEqual([...(bold.get(tag) ?? [])].sort((a, b) => a - b));
+      for (const value of cellsOf(model, row)) {
+        const theirs = typed.get(String(value));
+        if (theirs && theirs.row !== view.rowAt(row)) expect(theirs.tags).toContain(tag);
+      }
+    }
+    expect(new Set(tags).size).toBe(tags.length);
+  }, 60_000);
+});
