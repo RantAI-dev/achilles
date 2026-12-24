@@ -363,7 +363,7 @@ mod tests {
 
     #[test]
     fn any_other_recorder_stops_the_start_without_showing_the_value() {
-        for bad in ["Rust", "EGRESS", "go", " rust", "off"] {
+        for bad in ["Rust", "EGRESS", "go", "rust ", "off"] {
             let err = load(&[(VAR_BACKEND, bad)]).unwrap_err();
             assert_eq!(err.variable(), VAR_BACKEND, "input: {bad}");
             assert!(!err.to_string().contains(bad), "input: {bad}");
