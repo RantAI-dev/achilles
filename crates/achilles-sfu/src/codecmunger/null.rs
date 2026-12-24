@@ -13,7 +13,7 @@
 // limitations under the License.
 
 // Rust port of pkg/sfu/codecmunger/null.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to
-// Rust; differences none.
+// Rust; differences: `seed_state` keeps only the VP8 state, where Go keeps any value.
 
 use super::{CodecHeader, CodecMungerError, Vp8MungerState};
 use crate::packet::PacketInfo;
