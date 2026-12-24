@@ -118,17 +118,19 @@ describe('after a reconnect in a room that is recording', () => {
     page.stop();
   });
 
-  it('refuses a device while the connection is cut and gives it with the answer', async () => {
-    const page = await agreedToRec1();
-    await page.turn('camera', false);
-    await page.cut();
-    await page.turn('camera', true);
-    expect(page.live()).toBe('mic share');
-    expect(page.line()).toMatch(/Checking whether this meeting is being recorded/);
-    await page.back({ recording: true });
-    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
-    page.stop();
-  });
+  for (const [how, live] of [['resume', 'mic share'], ['restart', 'nothing']] as const) {
+    it(`refuses a device while the connection is cut by a ${how} and gives it with the answer`, async () => {
+      const page = await agreedToRec1();
+      await page.turn('camera', false);
+      await page.cut(how);
+      await page.turn('camera', true);
+      expect(page.live()).toBe(live);
+      expect(page.line()).toMatch(/Checking whether this meeting is being recorded/);
+      await page.back({ recording: true });
+      expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+      page.stop();
+    });
+  }
 
   it('keeps a device off that the person turned off while the page was finding out', async () => {
     const page = await agreedToRec1();

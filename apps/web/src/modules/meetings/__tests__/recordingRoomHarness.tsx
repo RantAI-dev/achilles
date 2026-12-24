@@ -40,6 +40,9 @@ class FakeLocalParticipant {
   }
   async setScreenShareEnabled(on: boolean) { this.isScreenShareEnabled = on; this.changed(on); }
   getTrackPublication() { return undefined; }
+  live() {
+    return [this.isMicrophoneEnabled && 'mic', this.isCameraEnabled && 'camera', this.isScreenShareEnabled && 'share'].filter(Boolean).join(' ') || 'nothing';
+  }
   async publishData() {}
 }
 
@@ -57,6 +60,8 @@ export class FakeRoom {
   static connects = 0;
   /** What connecting to the media room waits for; a rejection refuses it. */
   static connecting: Promise<void> | null = null;
+  /** What was live each time the media kit published the devices again, at the end of a restart. */
+  static published: string[] = [];
   state: string = ConnectionState.Disconnected;
   isRecording = FakeRoom.recordingAtConnect;
   localParticipant = new FakeLocalParticipant(this);
@@ -116,7 +121,7 @@ export const REC_2: ServerSays = { ...makeActiveRec('rec-2', 'recording', minute
 type State = ReturnType<typeof useMeetingSession>;
 type Detail = WithActiveRecording<MeetingDetail>;
 
-export async function openPage(atStart: ServerSays, roomIsRecording: boolean, holdAtStart?: boolean) {
+export async function openPage(atStart: ServerSays, roomIsRecording: boolean, holdAtStart?: boolean, kind: MeetingDetail['kind'] = 'instant') {
   FakeRoom.recordingAtConnect = roomIsRecording;
   FakeRoom.cameraOff = null;
   FakeRoom.cameraOn = null;
@@ -124,12 +129,13 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
   FakeRoom.timesOff = 0;
   FakeRoom.connects = 0;
   FakeRoom.connecting = null;
+  FakeRoom.published = [];
   // Left out unless a test sets it, as by a server that does not send it.
   let hold = holdAtStart;
   const holdField = () => ({ isDeviceHoldRequired: hold as boolean });
   let admission: MeetingDetail['participants'][number]['admissionState'] = 'admitted';
   const meetingWith = (says: ServerSays): Detail => {
-    const meeting = makeMeeting({ activeRecording: says });
+    const meeting = makeMeeting({ activeRecording: says, kind });
     const participants = meeting.participants.map((p) => (p.userId === USER_ID ? { ...p, admissionState: admission } : p));
     return { ...meeting, participants, ...holdField() };
   };
@@ -348,6 +354,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
       await act(async () => {
         room().isRecording = opts.recording;
         if (opts.newConnection) room().localParticipant.sid = `PA_${++connectionCount}`;
+        if (room().state === ConnectionState.Reconnecting) FakeRoom.published.push(room().localParticipant.live());
         room().to(ConnectionState.Connected);
         room().emit(RoomEvent.Reconnected);
         await flush();
@@ -362,10 +369,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
         await (device === 'mic' ? s.setMicrophone(on) : device === 'camera' ? s.setCamera(on) : s.setScreenShare(on));
       }),
     /** What the media room carries from this page. */
-    live() {
-      const p = room().localParticipant;
-      return [p.isMicrophoneEnabled && 'mic', p.isCameraEnabled && 'camera', p.isScreenShareEnabled && 'share'].filter(Boolean).join(' ') || 'nothing';
-    },
+    live: () => room().localParticipant.live(),
     notice: () => (state.consentPrompt ? (state.consentPrompt.recordingId ?? 'unnamed') : 'none'),
     line: () => screen.queryByTestId('recording-check')?.textContent ?? '',
     /** The same line as a screen reader gets it. */
