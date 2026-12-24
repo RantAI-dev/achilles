@@ -101,6 +101,13 @@ pub struct EventReceiver {
 }
 
 impl EventReceiver {
+    /// For tests that play the engine themselves and lose nothing.
+    #[cfg(test)]
+    pub(crate) fn new(rx: budget::Receiver<HostEvent>) -> Self {
+        let untold = Arc::default();
+        Self { rx, untold }
+    }
+
     /// The next event, or `None` when the engine thread has ended and nothing is left. If events
     /// are missing at the end, the last one is a [`HostEvent::Lost`].
     pub async fn recv(&mut self) -> Option<HostEvent> {

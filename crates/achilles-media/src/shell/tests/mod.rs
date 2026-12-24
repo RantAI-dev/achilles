@@ -10,6 +10,7 @@ mod joining;
 mod limits;
 mod socket;
 mod tokens;
+mod webhooks;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -159,9 +160,10 @@ impl Server {
 
     /// Stops everything and checks that the engine thread ends.
     pub(super) async fn finish(self) {
-        self.serving.stop().await;
+        let outgoing = self.serving.stop().await;
         self.engine.shutdown().await;
         ended(self.thread);
+        outgoing.finish().await;
     }
 }
 

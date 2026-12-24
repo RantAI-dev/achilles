@@ -20,9 +20,14 @@ crabkit-proto.workspace = true
 crabkit-rtc.workspace = true
 flate2.workspace = true
 http-body-util.workspace = true
+# The client the webhooks go out with, the same one that calls LiveKit.
+hyper-rustls.workspace = true
+hyper-util.workspace = true
 percent-encoding.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2_011.workspace = true
 str0m.workspace = true
 thiserror.workspace = true
 # io-util: the split halves and partial writes of an ICE over TCP connection.
@@ -30,6 +35,7 @@ tokio = { workspace = true, features = ["io-util"] }
 tracing.workspace = true
 # The log lines of the binary.
 tracing-subscriber.workspace = true
+webpki-roots.workspace = true
 
 [dev-dependencies]
 # test-util: the paused clock for the limits that are measured in time.
