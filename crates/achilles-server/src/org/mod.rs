@@ -246,21 +246,6 @@ impl OrgState {
         self
     }
 
-    /// Asks for the open document sockets a changed grant covers to be checked again. A hint in
-    /// this process: the request answers the same without it.
-    pub(crate) fn recheck_document(&self, asset_id: Uuid, grant: &AssetGrant) {
-        let subject = &grant.subject;
-        self.asked_rechecks.ask(match subject.subject_type {
-            GrantSubjectType::User | GrantSubjectType::Guest => RecheckScope::AssetUser {
-                asset_id,
-                user_id: subject.id,
-            },
-            GrantSubjectType::Group | GrantSubjectType::Conversation => {
-                RecheckScope::Asset { asset_id }
-            }
-        });
-    }
-
     /// The shared outbox wake, for services built outside this module.
     pub(crate) fn outbox_wake(&self) -> Option<Arc<Notify>> {
         self.outbox_wake.clone()
@@ -290,13 +275,18 @@ impl OrgState {
         }
     }
 
-    /// The workspace service with this state's hooks and outbox wake.
+    /// The workspace service with this state's hooks, outbox wake and document recheck.
     pub(crate) fn workspace_service(&self) -> WorkspaceService {
+        let asked = self.asked_rechecks.clone();
+        // A hint in this process: the request answers the same without it.
         let service = WorkspaceService::new(
             self.pool.clone(),
             Arc::clone(&self.perm),
             self.workspace_hooks.clone(),
-        );
+        )
+        .with_changed_grant_listener(Arc::new(move |asset_id, grant| {
+            asked.ask(recheck_scope(asset_id, grant));
+        }));
         match &self.outbox_wake {
             Some(wake) => service.with_outbox_wake(Arc::clone(wake)),
             None => service,
@@ -406,5 +396,55 @@ impl FromRequestParts<OrgState> for OrgCaller {
         let session = Session::from_request_parts(parts, &state.auth).await?;
         let request_id = parts.extensions.get::<RequestId>().cloned();
         Ok(Self(Caller::from_session(&session.ctx, request_id)))
+    }
+}
+
+/// The open document sockets a grant covers.
+fn recheck_scope(asset_id: Uuid, grant: &AssetGrant) -> RecheckScope {
+    let subject = &grant.subject;
+    match subject.subject_type {
+        GrantSubjectType::User | GrantSubjectType::Guest => RecheckScope::AssetUser {
+            asset_id,
+            user_id: subject.id,
+        },
+        GrantSubjectType::Group | GrantSubjectType::Conversation => {
+            RecheckScope::Asset { asset_id }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use achilles_workspace::assets::{AssetRole, GrantSubjectView};
+
+    use super::*;
+
+    #[test]
+    fn a_person_is_rechecked_alone_and_a_group_or_chat_with_the_whole_document() {
+        let asset_id = Uuid::from_u128(1);
+        let user_id = Uuid::from_u128(2);
+        let scope = |subject_type| {
+            recheck_scope(
+                asset_id,
+                &AssetGrant {
+                    id: Uuid::from_u128(3),
+                    subject: GrantSubjectView {
+                        subject_type,
+                        id: user_id,
+                        display_name: None,
+                        email: None,
+                    },
+                    role: AssetRole::Editor,
+                    granted_by: None,
+                    created_at: String::new(),
+                },
+            )
+        };
+        for one in [GrantSubjectType::User, GrantSubjectType::Guest] {
+            assert_eq!(scope(one), RecheckScope::AssetUser { asset_id, user_id });
+        }
+        for many in [GrantSubjectType::Group, GrantSubjectType::Conversation] {
+            assert_eq!(scope(many), RecheckScope::Asset { asset_id });
+        }
     }
 }

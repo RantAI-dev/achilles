@@ -173,8 +173,9 @@ A raise deletes no permission, so it writes no such row. After a direct grant is
 the process that served the request hands that document to its tailer, which rechecks its sockets
 within about a second. A grant to a person or a guest covers that person's sockets on the document,
 and a grant to a group or a conversation covers every socket on it. It reaches one document per
-request. A role that comes from a folder, a Space, a team, a department or a share link, or a change
-served by another server process, waits for the periodic revalidation, once a minute.
+request. A grant saved with the role it already had asks for nothing. A role that comes from a
+folder, a Space, a team, a department or a share link, or a change served by another server process,
+waits for the periodic revalidation, once a minute.
 
 The same rows also frame the affected people on their gateway socket (`permission.revoked`,
 or `asset.trashed` when a file is trashed, which deletes no tuple), and the web re-reads its

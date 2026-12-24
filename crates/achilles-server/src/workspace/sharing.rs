@@ -247,7 +247,6 @@ pub(crate) async fn create_grant(
         .await
     {
         Ok(GrantWrite { grant, created }) => {
-            state.recheck_document(asset_id, &grant);
             let status = if created {
                 StatusCode::CREATED
             } else {
@@ -306,10 +305,7 @@ pub(crate) async fn update_grant(
         .update_grant(&caller, asset_id, grant_id, role)
         .await
     {
-        Ok(grant) => {
-            state.recheck_document(asset_id, &grant);
-            (StatusCode::OK, Json(AssetGrantResponse::from(grant))).into_response()
-        }
+        Ok(grant) => (StatusCode::OK, Json(AssetGrantResponse::from(grant))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }

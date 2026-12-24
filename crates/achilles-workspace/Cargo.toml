@@ -190,5 +190,11 @@ name = "multipart_verify_pg"
 path = "tests/multipart_verify_pg.rs"
 required-features = ["pg-tests"]
 
+# The listener for direct grants hears only a role that changed, against PostgreSQL.
+[[test]]
+name = "grant_listener_pg"
+path = "tests/grant_listener_pg.rs"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
