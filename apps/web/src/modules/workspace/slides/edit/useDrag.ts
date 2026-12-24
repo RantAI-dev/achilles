@@ -66,7 +66,7 @@ const gripOf = (handle: string): Grip =>
   handle === 'turn' ? { type: 'turn' } : handle === 'start' || handle === 'end' ? { type: 'end', end: handle === 'end' ? 1 : 0 } : { type: 'resize', handle: handle as Handle };
 
 /** A selected box whose frame holds the point, so that a hollow one can be dragged by its middle. */
-function selectedUnder(own: readonly SlideElement[], selection: readonly string[], point: Point): Hit | null {
+export function selectedUnder(own: readonly SlideElement[], selection: readonly string[], point: Point): Hit | null {
   const under = [...own].reverse().find((element) => {
     if (!selection.includes(element.id)) return false;
     const [x, y] = toFrame(point, element.frame, element.rot);

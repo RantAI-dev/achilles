@@ -19,6 +19,7 @@ import type { TextModel } from '../text/textModel';
 import { changedPages } from './changedPages';
 import { createCommands } from './commands';
 import { FilmStrip } from './FilmStrip';
+import { BoxMenu } from './looks/BoxMenu';
 import { LooksTools } from './looks/LooksTools';
 import { middle, type Drawn, type Tool } from './insert';
 import { isRefused, REFUSALS, STEP_FAILED, useLine } from './messages';
@@ -288,6 +289,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
             onDraw={(box) => tool && draw(tool, box)}
             onLeaveTool={() => setArmed(null)}
             onPage={(id) => pressSlide(id)}
+            menu={(layer, scale) => <BoxMenu ground={looks} scale={scale} onSelect={select}>{layer}</BoxMenu>}
             overlay={{
               selection,
               onSelect: select,

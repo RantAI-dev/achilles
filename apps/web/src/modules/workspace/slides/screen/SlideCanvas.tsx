@@ -1,5 +1,5 @@
 /* The open slide: drawn by the stage, with the boxes of the overlay and the open text above it. */
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { Page } from '../deck';
 import { Overlay, type OverlayProps } from '../edit/Overlay';
 import { Peers, type Peer } from '../edit/Peers';
@@ -50,9 +50,11 @@ interface Props {
   onDraw: (box: Drawn) => void;
   onLeaveTool: () => void;
   onPage: (id: string) => void;
+  /** Around the layer of the boxes. */
+  menu: (layer: ReactNode, scale: number) => ReactNode;
 }
 
-export function SlideCanvas({ page, zoom, phone, editable, imageUrl, text, overlay, tool, onDraw, onLeaveTool, onPage }: Props) {
+export function SlideCanvas({ page, zoom, phone, editable, imageUrl, text, overlay, tool, onDraw, onLeaveTool, onPage, menu }: Props) {
   const area = useRef<HTMLDivElement>(null);
   const size = useSize(area);
   const scale = scaleOf(zoom, size, page, phone);
@@ -69,8 +71,10 @@ export function SlideCanvas({ page, zoom, phone, editable, imageUrl, text, overl
         <div data-page="" className="relative shrink-0 shadow-sm" style={{ width: w, height: h }}>
           <Stage page={shown} scale={scale} imageUrl={imageUrl} layer={layer} prompts={editable} links={editable ? undefined : 'live'} onPage={onPage} />
           {editable ? (
-            // Ids are unique only within a page: no focus and no drag may pass to the next one.
-            <Overlay key={page.id} {...overlay} page={shown} scale={scale} editable editing={text && 'element' in text.place ? text.place.element : null} />
+            // Ids are unique only within a page: no focus, drag or menu may pass to the next one.
+            <Fragment key={page.id}>
+              {menu(<Overlay {...overlay} page={shown} scale={scale} editable editing={text && 'element' in text.place ? text.place.element : null} />, scale)}
+            </Fragment>
           ) : (
             <div className="pointer-events-none absolute inset-0">
               <Peers peers={peers} own={page.elements.filter((element) => element.from === page.type)} css={(emu) => (emu / EMU_PER_PX) * scale} />
