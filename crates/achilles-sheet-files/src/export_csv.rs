@@ -157,8 +157,8 @@ impl Write for Capped {
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use achilles_sheet_calc::Value;
-    use achilles_sheet_codec::Style;
     use achilles_sheet_codec::raw::{RawCell, RawSheet, RawWorkbook};
+    use achilles_sheet_codec::{Props, Style};
 
     use super::*;
 
@@ -241,6 +241,58 @@ mod tests {
         assert_eq!(
             exported("en-US", &row),
             "0.00000000000001,1E-15,1.23456789012345E-4,1E+15"
+        );
+    }
+
+    #[test]
+    fn the_general_format_of_a_row_or_a_column_counts_too() {
+        let styled = |id: &str| Props {
+            style: Some(id.to_owned()),
+            ..Props::default()
+        };
+        let number = RawCell::Number(812_345_678_901.0);
+        let mut sheet = RawSheet {
+            rows: vec!["r1".to_owned(), "r2".to_owned()],
+            cols: vec!["c1".to_owned(), "c2".to_owned()],
+            row_props: vec![("r1".to_owned(), styled("general"))],
+            col_props: vec![("c2".to_owned(), styled("money"))],
+            ..RawSheet::default()
+        };
+        for key in ["r1:c1", "r1:c2", "r2:c1", "r2:c2"] {
+            sheet.cells.push((key.to_owned(), number.clone()));
+        }
+        // A style that is gone counts as none.
+        sheet.cell_styles = vec![("r2:c1".to_owned(), "gone".to_owned())];
+        let mut book = RawWorkbook {
+            order: vec!["s1".to_owned()],
+            ..RawWorkbook::default()
+        };
+        for (id, format) in [("general", "General"), ("money", "#,##0.00")] {
+            let style = Style {
+                num_fmt: Some(format.to_owned()),
+                ..Style::default()
+            };
+            book.styles.insert(id.to_owned(), style);
+        }
+        book.sheets.insert("s1".to_owned(), sheet);
+        let csv = csv_of(&book.assemble(), "s1").unwrap();
+        assert_eq!(
+            String::from_utf8(csv).unwrap(),
+            "812345678901,812345678901\r\n812345678901,\"812,345,678,901.00\""
+        );
+    }
+
+    #[test]
+    fn a_formula_result_and_the_smallest_numbers_keep_their_digits() {
+        let row = [
+            (RawCell::Text("=1234567890.123456789".to_owned()), ""),
+            (RawCell::Number(5e-324), ""),
+            // Its 15 digits are below the smallest normal double, which imports as text.
+            (RawCell::Number(f64::MIN_POSITIVE), ""),
+        ];
+        assert_eq!(
+            exported("en-US", &row),
+            "1234567890.12346,5E-324,2.2250738585072E-308"
         );
     }
 
