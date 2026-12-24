@@ -16,7 +16,7 @@ use crate::bwe::remotebwe::{RemoteBwe, RemoteBweConfig};
 
 #[test]
 fn the_defaults_are_those_of_livekit() {
-    // :208-219
+    // :201-212
     let config = StreamAllocatorConfig::default();
     assert_eq!(config.min_channel_capacity, 0);
     assert!(!config.disable_estimation_unmanaged_tracks);
@@ -24,7 +24,7 @@ fn the_defaults_are_those_of_livekit() {
     assert_eq!(config.probe_overage_pct, 120);
     assert_eq!(config.probe_min_bps, 200_000);
     assert_eq!(config.paused_min_wait, 5 * SECOND);
-    // :53-58
+    // :55-58
     assert_eq!(PING_LONG, 15 * SECOND);
     assert_eq!(PING_SHORT, 100 * MS);
 }
@@ -111,7 +111,7 @@ fn the_state_sets_the_interval_of_the_pings() {
     assert_eq!(state.next_ping, Some(stable_at + PING_LONG));
     assert_eq!(state.ping_interval, PING_LONG);
     assert_eq!(state.ping_generation, 3);
-    // the estimate starts again (:912), the capacity of the allocator stays
+    // the estimate starts again (:911), the capacity of the allocator stays
     assert_eq!(
         state.bwe,
         RemoteBwe::new(RemoteBweConfig::default(), stable_at).debug_state()
@@ -171,7 +171,7 @@ fn the_round_trip_time_is_asked_every_second_or_third_long_ping() {
             asked.push(i);
         }
     }
-    // :774, 30 s after the last time are not more than 30 s
+    // :773, 30 s after the last time are not more than 30 s
     assert_eq!(asked, [1, 4]);
     // half of the new one and half of the old one, twice from 0.07
     let expected = 0.5 * 0.21 + 0.5 * (0.5 * 0.21 + 0.5 * 0.07);
@@ -183,7 +183,7 @@ fn a_remb_without_a_video_track_is_dropped_at_the_call() {
     let mut bench = Bench::new(false);
     bench.alloc.on_remb(1);
     bench.add_camera(1);
-    // :416-421
+    // :416-419
     assert_eq!(
         bench.state().events_queue,
         [Event::AllocateTrack(TrackId(1))]
@@ -250,7 +250,7 @@ fn changes_of_a_track_wait_as_one_event() {
         Event::AllocateTrack(TrackId(2)),
     ];
     assert_eq!(bench.state().events_queue, waiting);
-    // :533-535, the layer is taken over although the track is dirty
+    // :533, the layer is taken over although the track is dirty
     bench.alloc.on_subscribed_layer_changed(key(1), layer(0, 1));
     assert_eq!(bench.state().events_queue, waiting);
     assert_eq!(bench.state().video_tracks[0].max_layer, layer(0, 1));
