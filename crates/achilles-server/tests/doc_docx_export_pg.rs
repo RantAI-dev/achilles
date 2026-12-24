@@ -370,6 +370,37 @@ async fn a_picture_that_is_not_this_docs_stays_out_and_is_counted() {
 }
 
 #[tokio::test]
+async fn a_picture_whose_object_is_gone_is_left_out_and_counted() {
+    let world = World::new().await;
+    let server = ExportServer::new(&world, Setup::default());
+    let asset = world.asset(&world.owner, "doc", "Site report").await;
+    let (kept, _) = stored(&world, &server, Some(asset), png("mark-kept", 64)).await;
+    // Registered and ready, and the store holds nothing under its key.
+    let gone = Uuid::now_v7();
+    let gone_key = blob_row(&world, world.org_id, gone, 64, "ready").await;
+    register(&world, asset, gone).await;
+    write(&world, asset, |txn, body| {
+        picture(txn, body, gone);
+        picture(txn, body, kept);
+    })
+    .await;
+
+    let answer = export(&server, &world.owner, asset).await;
+    let parts = parts(&file(&server, &world, &answer));
+
+    assert_eq!(answer.dropped("images"), 1, "{}", answer.body);
+    assert!(server.store.reads().contains(&gone_key));
+    let media: Vec<_> = parts
+        .iter()
+        .filter(|(name, _)| name.starts_with("word/media/"))
+        .collect();
+    assert_eq!(media.len(), 1);
+    assert!(holds(&media[0].1, b"mark-kept"));
+    server.finish().await;
+    world.finish().await;
+}
+
+#[tokio::test]
 async fn comments_are_counted_only_for_who_can_read_them() {
     let world = World::new().await;
     let server = ExportServer::new(&world, Setup::default());
