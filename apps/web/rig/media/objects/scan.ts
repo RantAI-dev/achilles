@@ -58,6 +58,7 @@ async function scanFile(result: ObjectResult, path: string, format: 'mp4' | 'web
   result.checked.push(`${media.pictures} pictures`, `${result.sounds} sound channels`);
   for (const why of media.errors) findings.problem(result.name, why);
   for (const what of media.empty) findings.problem(result.name, `${what} is empty`);
+  if (result.pictures + result.sounds === 0) findings.problem(result.name, 'a finished file without picture and sound');
   for (const second of media.marked) findings.hit(result.name, 'magenta', 'picture', { second });
   for (const { start, samples } of media.sounds) {
     const tenths = new Set(findTone(samples, RATE).map((at) => Math.floor((at / RATE) * 10)));

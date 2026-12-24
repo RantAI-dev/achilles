@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { parseRange } from '../inputs';
 import type { Outcome } from '../report';
-import { BROKEN, cita, CITA, MARK, run, second } from './bucket';
-import { ana, ANA, event, frame, mic, objectName, pathOf, plainLog, record, seal, sound, state, US } from './writer';
+import { BROKEN, cita, CITA, MARK, run, second, STOPPED } from './bucket';
+import { ana, ANA, event, frame, mic, objectName, pathOf, picture, plainLog, record, seal, sound, state, US } from './writer';
 
 const one = [{ seq: 0, plain: second(0) }];
 const verdict = (o: Outcome): [string, number] => [o.verdict, o.exit];
@@ -50,10 +50,10 @@ describe('a bucket', () => {
   });
 
   test('a string in a stored name or in the bytes of another file', async () => {
-    const byName = await run(one, { files: { 'egress/Cita Lestari.mp4': Buffer.from('\0\0\0\x18ftypisom') } });
+    const byName = await run(one, { files: { 'finished/Cita Lestari.mp4': Buffer.from('\0\0\0\x18ftypisom') } });
     expect(byName.report).toContain('in the name');
     const inside = Buffer.from(`\0\0\0\x18ftypisom${Buffer.from(cita.conn, 'utf16le').toString('latin1')}`, 'latin1');
-    expect((await run(one, { files: { 'egress/a.mp4': inside } })).report).toContain('UTF-16LE');
+    expect((await run(one, { files: { 'finished/a.mp4': inside } })).report).toContain('UTF-16LE');
   });
 
   test('wrong key, one flipped byte, another sequence number', async () => {
@@ -80,6 +80,8 @@ describe('a bucket', () => {
     expect(verdict(got)).toEqual(NOT_PROVEN);
     expect(got.report).toContain('open-upload:0001.part');
     expect(verdict(await run(one, { openUploads: {} }))).toEqual(['CLEAN', 0]);
+    const hollow = await run(one, { files: { 'finished/hollow.mp4': Buffer.from('\0\0\0\x18ftypisom') } });
+    expect(hollow.report).toContain('without picture and sound');
   });
 
   test('a track that is named and gave nothing', async () => {
@@ -103,6 +105,31 @@ describe('frames that do not decode', () => {
     expect(verdict(got)).toEqual(['CLEAN', 0]);
     expect(got.report).toContain('frames after a marked loss that did not decode:');
     expect(got.report).toContain('000000.mlog  2');
+  });
+
+  test('are excused up to the next keyframe, for sound only next to the mark', async () => {
+    const at = (ms: number) => US + ms * 1000;
+    const log = (...records: Uint8Array[]) => [{ seq: 0, plain: plainLog(state(), frame(1, 0, at(0), sound()), frame(2, 1, at(0), picture(true)), ...records) }];
+    const lost = frame(2, 2, at(100), picture(false, BROKEN));
+    const next = frame(2, 0, at(200), picture(false, BROKEN));
+    const excused = await run(log(lost, next));
+    expect(verdict(excused)).toEqual(['CLEAN', 0]);
+    expect(excused.report).toContain('000000.mlog  2');
+    expect(verdict(await run(log(lost, next, frame(2, 1, at(300), picture(true, BROKEN)))))).toEqual(NOT_PROVEN);
+    const quiet = (flags: number, ms: number) => frame(1, flags, at(ms), sound(BROKEN));
+    expect(verdict(await run(log(quiet(2, 100), quiet(0, 120))))).toEqual(['CLEAN', 0]);
+    expect(verdict(await run(log(quiet(2, 100), quiet(0, 120), quiet(0, 140))))).toEqual(NOT_PROVEN);
+  });
+
+  test('never excuse a stopped decoder or a track that gave nothing', async () => {
+    const at = (ms: number) => US + ms * 1000;
+    const log = (...records: Uint8Array[]) => [{ seq: 0, plain: plainLog(state(), frame(1, 0, at(0), sound()), ...records) }];
+    const stopped = await run(log(frame(2, 1, at(0), picture(true)), frame(2, 2, at(100), picture(false, STOPPED))));
+    expect(verdict(stopped)).toEqual(NOT_PROVEN);
+    expect(stopped.report).toContain('stopped');
+    const nothing = await run(log(frame(2, 3, at(0), picture(true, BROKEN))));
+    expect(verdict(nothing)).toEqual(NOT_PROVEN);
+    expect(nothing.report).toContain('nothing of a video track decodes');
   });
 
   test('a missing sequence number alone is no loss and no failure', async () => {
@@ -161,9 +188,11 @@ describe('allowed times', () => {
     expect(verdict(got)).toEqual(['CLEAN', 0]);
     expect(hits(got, 'magenta where it may be')).toBe(1);
     expect(verdict(await run(objects, { allowed: [inside] }))).toEqual(['FOUND', 1]);
-    expect(verdict(await run(objects, { allowed: [{ ...marked, connectionId: 'PA_old' }] }))).toEqual(['FOUND', 1]);
+    // Another connection or another person: the mark itself counts, whatever rule 16 says on top.
+    expect(hits(await run(objects, { allowed: [{ ...marked, connectionId: 'PA_old' }] }), 'magenta')).toBe(1);
+    expect(hits(await run(objects, { allowed: [inside, { ...marked, identity: CITA }] }), 'magenta')).toBe(1);
     expect(hits(await run(objects, { allowed: [{ ...marked, toUs: US + 150_000 }] }), 'magenta')).toBe(1);
-    // An upload without a row may hold up to 3 s past the end, and no more.
+    // Without a row an object gets 3 s past the end, and no more.
     const late = (at: number) => [{ seq: 1, plain: second(at, { video: MARK }), row: false }];
     const ends = { allowed: [{ ...marked, toUs: US + 1_000_000 }] };
     expect(verdict(await run(late(3), ends))).toEqual(['CLEAN', 0]);

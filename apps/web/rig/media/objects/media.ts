@@ -33,6 +33,9 @@ function run(program: string, args: string[], input: Uint8Array | null, data: (c
 }
 
 /** Error lines without addresses, each once. */
+/** 69 is how `ffmpeg` ends when many packets did not decode; it has read them all then. */
+const brokeOff = ({ code }: Ran): string | null => (code === 0 || code === 69 ? null : `ffmpeg was stopped or gave up (${code ?? 'killed'})`);
+
 function errorsOf({ code, log }: Ran): string[] {
   const lines = log.split('\n').filter((line) => /\[(error|fatal|panic)\]/.test(line));
   const clean = [...new Set(lines.map((line) => line.replace(/\[[^\]]* @ 0x[0-9a-f]+\] /g, '').trim()))].slice(0, 5);
@@ -76,8 +79,8 @@ async function video<T>(frames: Uint8Array[], width: number, height: number, loo
   const ran = await run('ffmpeg', args, ivf(frames, width, height), pictures(width, height, (p) => results.push(look(p))), LIMIT_MS + frames.length * 20);
   const numbers = shown(ran.log, 'pts');
   const errors = errorsOf(ran);
-  if (numbers.length !== results.length) return { seen: new Map(), errors: [...errors, 'pictures and their numbers do not match'] };
-  return { seen: new Map(results.map((result, i) => [numbers[i]!, result])), errors };
+  if (numbers.length !== results.length) return { seen: new Map(), errors, broken: 'pictures and their numbers do not match' };
+  return { seen: new Map(results.map((result, i) => [numbers[i]!, result])), errors, broken: brokeOff(ran) };
 }
 
 async function sound(packets: Uint8Array[]): Promise<Sound> {
@@ -92,7 +95,7 @@ async function sound(packets: Uint8Array[]): Promise<Sound> {
     if (samples > 0 && at.has(granule)) decoded.push(i);
     granule += samples;
   });
-  return { channels: split(Buffer.concat(chunks), 2), packets: decoded, errors: errorsOf(ran) };
+  return { channels: split(Buffer.concat(chunks), 2), packets: decoded, errors: errorsOf(ran), broken: brokeOff(ran) };
 }
 
 interface Stream {

@@ -55,7 +55,7 @@ export interface Interval {
   marked?: boolean;
 }
 
-/** What an upload without a row may still hold after its person left: it is removed for that. */
+/** How far past the end of a time the scan lets an object without a row go. */
 const UNCOUNTED_TAIL_US = 3_000_000;
 
 /**

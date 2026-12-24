@@ -113,7 +113,8 @@ describe('a plain log', () => {
 
   test('rule 11: people and tracks that do not add up', () => {
     const bad = (bytes: Uint8Array) => rule(state(), bytes);
-    expect(bad(event(US, 'track', cam(1, ANA)))).toBe(11);
+    // Number 1 is live, though this person has no live track of this source.
+    expect(bad(event(US, 'track', { ...cam(1, ANA), source: 'screen_share' }))).toBe(11);
     expect(bad(event(US, 'track', mic(3, BEN)))).toBe(11);
     expect(bad(event(US, 'track', mic(3, ANA)))).toBe(11);
     expect(bad(event(US, 'join', ana))).toBe(11);
