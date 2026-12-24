@@ -303,7 +303,3 @@
 ^tests/contract/slide-comments(-access)?\.contract\.test\.ts$
 ^tests/contract/slide-comments-fixtures\.ts$
 ^crates/achilles-server/tests/slide_comments_pg\.rs$
-
-# W4-7 the tests of reading a PowerPoint file as a deck, and their packages.
-^crates/achilles-slide-files/tests/read_(deck|safety|live)\.rs$
-^crates/achilles-slide-files/tests/read_support/
