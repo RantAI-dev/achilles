@@ -176,7 +176,7 @@ describe('a CSV download', () => {
     ['a deleted sheet', failure(400), 'That sheet is no longer in this file, so open another tab and download that one.'],
     ['no access', failure(404), 'This sheet is gone or you no longer have access to it, so ask its owner.'],
     ['too large', failure(413), 'This sheet is too large to download as CSV, so move part of it to another sheet and try again.'],
-    ['too many requests', failure(429, 30), 'The server is busy, so try again in 30 seconds.'],
+    ['another export of theirs', failure(429, 30), 'Another download of yours is still running, so try again in 30 seconds.'],
     ['a busy server', failure(503, 1), 'The server is busy, so try again in 1 second.'],
     ['a busy server that names no time', failure(503), 'The server is busy, so try again in a moment.'],
     ['anything else', failure(500), EXPORT_FAILED],
