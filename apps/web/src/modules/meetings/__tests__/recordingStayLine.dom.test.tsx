@@ -62,6 +62,21 @@ describe('a Stay without a stored row', () => {
     });
   }
 
+  for (const [name, answer] of [['404', fail(404, 'not_found')], ['409', refused]] as const) {
+    it(`is sent once when the server refuses it (${name}), also after the waits and a reconnect`, async () => {
+      const page = await stayed(answer);
+      expect(page.sent()).toEqual(['stay:1']);
+      await page.pass(30_000);
+      expect(page.sent()).toEqual(['stay:1']);
+      const connection = page.connectionId();
+      await page.cut('resume');
+      await page.back({ recording: true });
+      await page.pass(30_000);
+      expect([page.sent(), page.connectionId() === connection, stayLine()]).toEqual([['stay:1'], true, [NOT_STORED]]);
+      page.stop();
+    });
+  }
+
   it('is not stored when the server keeps answering with a withdrawal', async () => {
     const page = await stayed((call) => row(call, { decision: 'withdraw', revision: call.revision + 1 }));
     expect(page.sent()).toHaveLength(4);
