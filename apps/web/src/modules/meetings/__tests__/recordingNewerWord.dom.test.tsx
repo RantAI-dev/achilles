@@ -152,7 +152,7 @@ describe('a room that stops recording while the notice is open', () => {
     it(`closes the notice and leaves every device on when a ${how} says that the recording ended`, async () => {
       const { page, seen } = await stopped();
       page.serverSays(null);
-      if (how === 'frame') await page.event('rec-1', 'completed', 5, true);
+      if (how === 'frame') await page.event('rec-1', 'processing', 5, true);
       else await page.poll();
       await page.pass(3_000);
       expect(seen()).toEqual(['mic camera share', 'none', '', 0]);
@@ -162,7 +162,7 @@ describe('a room that stops recording while the notice is open', () => {
 
   it('leaves every device on in the next recording when a frame names it before the room records', async () => {
     const { page, seen } = await stopped();
-    await page.event('rec-1', 'completed', 5, true);
+    await page.event('rec-1', 'processing', 5, true);
     await page.event('rec-2', 'starting', 20, true);
     await page.flag(true);
     expect(seen()).toEqual(['mic camera share', 'rec-2', '', 0]);
