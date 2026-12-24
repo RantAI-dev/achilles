@@ -385,7 +385,11 @@ export function handleRoomDataReceived(params: {
   if (topic === MEDIA_TOPICS.hand) {
     const handUp = handRaisedByIdentity.has(room.localParticipant.identity);
     const asker = participant?.identity ?? participantIdentity;
-    if (answerHandAsk(room.localParticipant, payload, asker, handUp)) return;
+    if (answerHandAsk(room.localParticipant, payload, asker, handUp)) {
+      // A page asks right after its own connect, when its hand is down: a hand of its earlier session goes.
+      if (asker && handRaisedByIdentity.delete(asker)) emit();
+      return;
+    }
   }
   if (!participant) return;
   const senderIdentity = participant.identity;
