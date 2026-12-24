@@ -80,7 +80,8 @@ pub struct ConsentInput {
     pub revision: i32,
 }
 
-/// The newest stored answer of one connection.
+/// The answer that holds for one connection: the newest stored one, or a withdrawal that had
+/// nothing to end and is not stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordingConsent {
     pub connection_id: String,
@@ -182,7 +183,8 @@ fn parse_consent_row(row: &PgRow) -> Result<RecordingConsent, MeetingError> {
 
 impl RecordingService {
     /// Stores the caller's answer for one of their connections and returns the newest answer of
-    /// that connection. A revision that is not newer than the stored one changes nothing.
+    /// that connection. A revision that is not newer than the stored one changes nothing, and
+    /// `check_limits` says which withdrawals need no row.
     pub async fn store_consent(
         &self,
         caller: &Caller,
@@ -233,8 +235,8 @@ impl RecordingService {
             return Err(MeetingError::RecordingNotActive);
         }
         let newest = newest.as_ref();
-        if let Some(unchanged) = check_limits(&mut tx, &key, input.decision, newest).await? {
-            return Ok(unchanged);
+        if let Some(unstored) = check_limits(&mut tx, &key, input, newest).await? {
+            return Ok(unstored);
         }
 
         let stored = append_consent(
@@ -375,14 +377,15 @@ async fn newest_consent(
     row.as_ref().map(parse_consent_row).transpose()
 }
 
-/// Refuses an answer above a limit. The way out stays open: a full connection whose `newest`
-/// answer is a Stay takes one withdrawal more. A full connection that has withdrawn already
-/// needs no other row, so a withdrawal gets `newest` back. Precondition: caller holds the lock
-/// that makes the answers of this connection wait for each other, and read `newest` under it.
+/// Refuses a Stay above a limit, never a withdrawal. One that ends a Stay is stored above the
+/// limit too. One without a Stay to end needs no row, so it is answered without storing it:
+/// with `newest` on a full connection that has withdrawn already, and as sent on a connection
+/// that never answered. Precondition: caller holds the lock that makes the answers of this
+/// connection wait for each other, and read `newest` under it.
 async fn check_limits(
     conn: &mut PgConnection,
     key: &ConnectionKey<'_>,
-    decision: ConsentDecision,
+    input: &ConsentInput,
     newest: Option<&RecordingConsent>,
 ) -> Result<Option<RecordingConsent>, MeetingError> {
     let (revisions, other_connections): (i64, i64) = sqlx::query_as(
@@ -398,7 +401,7 @@ async fn check_limits(
     .fetch_one(&mut *conn)
     .await?;
     if revisions >= MAX_REVISIONS_PER_CONNECTION {
-        return match (decision, newest) {
+        return match (input.decision, newest) {
             (ConsentDecision::Withdraw, Some(n)) if n.decision == ConsentDecision::Stay => Ok(None),
             (ConsentDecision::Withdraw, Some(n)) => Ok(Some(n.clone())),
             _ => Err(MeetingError::Conflict(
@@ -407,11 +410,33 @@ async fn check_limits(
         };
     }
     if other_connections >= MAX_CONNECTIONS_PER_PERSON {
-        return Err(MeetingError::Conflict(
-            "You have answered from too many connections for this recording.",
-        ));
+        return match (input.decision, newest) {
+            (ConsentDecision::Withdraw, Some(_)) => Ok(None),
+            (ConsentDecision::Withdraw, None) => unstored_answer(conn, input).await.map(Some),
+            (ConsentDecision::Stay, _) => Err(MeetingError::Conflict(
+                "You have answered from too many connections for this recording.",
+            )),
+        };
     }
     Ok(None)
+}
+
+/// The answer to `input` when no row is written for it, with the time a row would get now.
+async fn unstored_answer(
+    conn: &mut PgConnection,
+    input: &ConsentInput,
+) -> Result<RecordingConsent, MeetingError> {
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {CONSENT_COLS} \
+         FROM (SELECT $1::text AS connection_id, $2::text AS decision, $3::integer AS revision, \
+                      clock_timestamp() AS decided_at) AS answer"
+    )))
+    .bind(&input.connection_id)
+    .bind(input.decision.as_str())
+    .bind(input.revision)
+    .fetch_one(&mut *conn)
+    .await?;
+    parse_consent_row(&row)
 }
 
 /// Appends one answer and moves the counters of the capture job, if the recording has one.
