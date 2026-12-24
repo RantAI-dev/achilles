@@ -14,17 +14,18 @@ means it is not in `src/` yet.
 
 Go paths are relative to `pkg/sfu/` unless they name `mediatransportutil`. New paths are relative to
 `crates/achilles-sfu/src/`, case folders to `tests/fixtures/` and test files to `tests/`. The numbers in the
-last column are those of [the list of differences](livekit-differences.md), as the file headers name them.
+last column are those of [the list of differences](livekit-differences.md), as the file headers name them. A
+difference in a signature only has no number and is written out.
 
 | Module (old path) | New path | Depends on | Case file | Cases | Status | Differences |
 |---|---|---|---|---|---|---|
 | `buffer/videolayer.go` | `buffer/videolayer.rs` | none | through `videolayerselector/` (`parity_selector.rs`) | 0 | parity green | none |
 | `receiver_base.go:87` (`type Bitrates`) | `bitrates.rs` | none | through `forwarderalloc/` and `trackermanager/` (`parity_forwarder.rs`, `parity_tracker.rs`) | 0 | parity green | none |
-| `mediatransportutil` `pkg/codec/vp8.go`, `helpers.go`, `keyframe.go` | `codec/vp8.rs` | none | `vp8desc/` (`parity_vp8.rs`) | 81 | parity green | none |
+| `mediatransportutil` `pkg/codec/vp8.go`, `helpers.go`, `keyframe.go` | `codec/vp8.rs` | none | `vp8desc/` (`parity_vp8.rs`) | 81 | parity green | D-6; no `NilPacket`, as a slice is never nil |
 | `buffer/buffer_base.go:81` (fields of `ExtPacket`), `:1324-1339`, `:1389-1408` | `packet.rs` | `codec` | through `vp8munger/`, `rtpmunger/` and `videolayerselector/` (`parity_vp8.rs`, `parity_rtp.rs`, `parity_selector.rs`) | 0 | parity green | none |
-| `utils/rangemap.go` | `utils/rangemap.rs` | none | `rangemap/` (`parity_rtp.rs`) | 22 | parity green | D-7 |
+| `utils/rangemap.go` | `utils/rangemap.rs` | none | `rangemap/` (`parity_rtp.rs`) | 22 | parity green | One type parameter is both key and value |
 | `rtpmunger.go` | `rtpmunger/mod.rs` | `packet`, `utils::rangemap` | `rtpmunger/` (`parity_rtp.rs`) | 47 | parity green | D-6, D-7, D-11 |
-| `codecmunger/codecmunger.go`, `null.go`, `vp8.go` | `codecmunger/mod.rs`, `null.rs`, `vp8.rs` | `codec`, `packet` | `vp8munger/` (`parity_vp8.rs`) | 55 | parity green | none |
+| `codecmunger/codecmunger.go`, `null.go`, `vp8.go` | `codecmunger/mod.rs`, `null.rs`, `vp8.rs` | `codec`, `packet` | `vp8munger/` (`parity_vp8.rs`) | 55 | parity green | `seed_state` takes only the VP8 state |
 | `videolayerselector/temporallayerselector/temporallayerselector.go`, `vp8.go` | `videolayerselector/temporallayerselector/mod.rs`, `vp8.rs` | `packet` | `vp8temporal/` (`parity_vp8.rs`) | 31 | parity green | none |
 | `videolayerselector/videolayerselector.go`, `base.go`, `simulcast.go`, `null.go` | `videolayerselector/mod.rs`, `base.rs`, `simulcast.rs`, `null.rs` | `buffer`, `packet`, `videolayerselector::temporallayerselector` | `videolayerselector/` (`parity_selector.rs`) | 57 | parity green | D-7, D-9 |
 | `ccutils/probe_signal.go` | `ccutils/probe_signal.rs` | none | through `proberegulator/` (`parity_probe.rs`) | 0 | parity green | D-7 |
@@ -52,7 +53,8 @@ each file: 581 cases in 19 folders.
 | Path | What it is for | Unit test file |
 |---|---|---|
 | `ours/padding_filter.rs` | Takes the padding-only packets of one incoming stream out of its sequence numbers | `ours/padding_filter_tests.rs` |
-| `ours/temporal_dropper.rs` | Calls three ported pieces for one outgoing VP8 stream, until the forwarder is ported in full | `ours/temporal_dropper_tests.rs`, `ours/temporal_dropper_source_tests.rs` |
+| `ours/received_window.rs` | Finds second copies and too old packets of one incoming stream, before anything else counts them | `ours/received_window_tests.rs` |
+| `ours/temporal_dropper.rs` | Calls three ported pieces for one outgoing VP8 stream, until the forwarder is ported in full | `ours/temporal_dropper_tests.rs`, `ours/temporal_dropper_source_tests.rs`, `ours/temporal_dropper_copy_tests.rs` |
 | `ours/video_budget.rs` | Takes a reserve for each sound track off the estimate before the allocator sees it | in the same file |
 | `ccutils/go_convert.rs` | Number conversions that Go and Rust do differently | in the same file |
 | `codecmunger/ordered_map.rs` | A map that keeps entries in the order their key was first set | in the same file |
