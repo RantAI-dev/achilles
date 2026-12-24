@@ -10,8 +10,6 @@ import { chosenRuns, linkAround, pieces, type Toggle } from './marks';
 export interface TextState extends Record<Toggle, boolean | null> {
   /** The text can be changed here. */
   editable: boolean;
-  /** The caret stands before the words of a list item, where Tab indents it. */
-  itemStart: boolean;
   /** The body holds what this editor does not know. It is shown as far as it can be, and stays as it is. */
   unknown: boolean;
   /** Of all the selected text, as the marks and what follows; where it differs, `null`. */
@@ -39,7 +37,6 @@ export function textState(state: EditorState, { editable, unknown }: { editable:
   const links = pieces(state).map(({ node }) => node.marks.find(({ type }) => type.name === 'link')?.attrs ?? null);
   return {
     editable, unknown,
-    itemStart: state.selection.empty && state.selection.$from.parentOffset === 0 && paragraphs.some(({ list }) => list !== 'none'),
     bold: run('bold'), italic: run('italic'), underline: run('underline'), strike: run('strike'),
     size: run('size'), font: run('font'), color: run('color'),
     link: ((links.length > 0 ? all(links) : linkAround(state)?.link.attrs) ?? null) as TextState['link'],

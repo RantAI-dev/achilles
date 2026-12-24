@@ -109,19 +109,36 @@ describe('the cells of a table', () => {
     expect(words(view)).toStrictEqual({ '2,1': 'Last', '3,0': 'New' });
   });
 
-  it('keep Tab for a list only where the caret stands before an item', async () => {
+  it('are left with Tab also from a list item, which is indented from the toolbar', async () => {
+    const view = await mount(deck());
+    await choose(view, 0, 0);
+    await key(view, 'Enter');
+    await act(async () => void fireEvent.click(view.getByRole('button', { name: 'Bulleted list' })));
+    await view.settle();
+    await act(async () => void fireEvent.click(view.getByRole('button', { name: 'Increase level' })));
+    await view.settle();
+    await put(view, 'Plan');
+    await key(view, 'Home');
+    // Before the words of an item too, where the key would indent in a text box.
+    await key(view, 'Tab');
+    await put(view, 'Next');
+    expect([words(view), table(view).cells[0].bodies[0].paragraphs[0].style.level]).toStrictEqual([{ '0,0': 'Plan', '0,1': 'Next' }, 1]);
+    // In the first cell there is none before: the key leaves, and the list keeps its level.
+    await key(view, 'Tab', { shiftKey: true });
+    await act(async () => void fireEvent.keyDown(field(view), { key: 'Tab', shiftKey: true }));
+    await view.settle();
+    expect(table(view).cells[0].bodies[0].paragraphs[0].style.level).toBe(1);
+  });
+
+  it('are left with Tab from an empty list item', async () => {
     const view = await mount(deck());
     await choose(view, 0, 0);
     await key(view, 'Enter');
     await act(async () => void fireEvent.click(view.getByRole('button', { name: 'Bulleted list' })));
     await view.settle();
     await key(view, 'Tab');
-    await put(view, 'Plan');
-    expect(table(view).cells[0].bodies[0].paragraphs[0].style.level).toBe(1);
-    // After the words the same key leaves the cell, though the caret is still in a list.
-    await key(view, 'Tab');
     await put(view, 'Next');
-    expect(words(view)).toStrictEqual({ '0,0': 'Plan', '0,1': 'Next' });
+    expect([words(view), table(view).cells[0].bodies[0].paragraphs[0].style.level]).toStrictEqual([{ '0,1': 'Next' }, 0]);
   });
 
   it('lose their words with Delete, all in one step', async () => {

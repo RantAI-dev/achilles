@@ -100,11 +100,12 @@ export function tableGestures(ground: TableGround, tables: Actions) {
 
   const inText = (event: KeyboardEvent, of: TableBox, cell: TableCell) => {
     if (event.key !== 'Tab' || event.ctrlKey || event.metaKey || event.altKey || event.nativeEvent.isComposing) return;
-    // Before the words of a list item the key indents it.
-    if (ground.handle?.state()?.itemStart) return;
+    // In a cell the key is the table's, also in a list: the editor never indents with it.
+    event.stopPropagation();
     const next = tables.tabbed(of, cell, event.shiftKey ? -1 : 1);
+    // Before the first cell there is none, and the key leaves. In a full table it stays.
+    if (next || !event.shiftKey) event.preventDefault();
     if (!next) return;
-    consume(event);
     tables.openCell(next.table, next.cell);
     announce(`${next.before}row ${next.cell.row + 1}, column ${next.cell.col + 1}`);
   };
