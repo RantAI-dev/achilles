@@ -8,6 +8,9 @@ const KIND: Record<SlideElement['kind'], string> = {
   table: 'Table',
 };
 
+/** What a box is, without its name. */
+export const kindName = (element: SlideElement): string => KIND[element.kind];
+
 export function boxLabel(element: SlideElement): string {
   if (element.alt) return element.alt;
   const kind = KIND[element.kind];

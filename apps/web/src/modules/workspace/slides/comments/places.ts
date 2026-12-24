@@ -1,0 +1,89 @@
+// Where a comment of a deck is: on a slide, or on one object of it, and what it is called there.
+import type { Page, Paragraph, SlideElement } from '../deck';
+import { isControl, MAX_QUOTE_CODE_POINTS } from '../../docs/comments/quote';
+import { kindName } from '../stage/labels';
+
+export interface SlideAnchor {
+  pageId: string;
+  /** Null on the slide itself. */
+  elementId: string | null;
+  quotedText: string | null;
+}
+
+/** The objects a comment can be on: those of the slide itself, from back to front. */
+export const ownOf = (page: Page) => page.elements.filter((element) => element.from === page.type);
+
+const linesOf = (paragraphs: readonly Paragraph[]) =>
+  paragraphs
+    .map((paragraph) => paragraph.runs.map((run) => (run.type === 'text' ? run.text : run.type === 'break' ? '\n' : '')).join(''))
+    .join('\n');
+
+function textOf(element: SlideElement | undefined): string {
+  if (!element) return '';
+  if (element.kind === 'text' || element.kind === 'shape') return linesOf(element.text.paragraphs);
+  if (element.kind !== 'table') return '';
+  return element.cells.flatMap((cell) => cell.bodies.map((body) => linesOf(body.paragraphs))).join('\n');
+}
+
+/** A text as a thread keeps it; null when there is nothing to keep. */
+export function quoted(text: string): string | null {
+  const points = [...text].filter((char) => !isControl(char)).slice(0, MAX_QUOTE_CODE_POINTS);
+  const kept = points.join('');
+  return kept.trim() ? kept : null;
+}
+
+const titleOf = (page: Page) =>
+  textOf(ownOf(page).find((element) => element.placeholder === 'title' || element.placeholder === 'centerTitle'));
+
+/** A new comment goes on the box whose text is open, else on the one selected object, else on the slide. */
+export function anchorFor(page: Page, selection: readonly string[], textBox: string | null): SlideAnchor {
+  const elementId = textBox ?? (selection.length === 1 ? selection[0] : null);
+  const element = ownOf(page).find((each) => each.id === elementId);
+  return { pageId: page.id, elementId, quotedText: quoted(elementId === null ? titleOf(page) : textOf(element)) };
+}
+
+export function whereName(page: Page, elementId: string | null): string {
+  if (elementId === null) return `Slide ${page.number}`;
+  const element = ownOf(page).find((each) => each.id === elementId);
+  return `${element ? kindName(element) : 'Object'} on slide ${page.number}`;
+}
+
+interface Anchored {
+  anchor: { pageId: string; elementId?: string | null };
+  createdAt: string;
+}
+
+export interface Placed<Thread> {
+  thread: Thread;
+  where: string;
+  /** Why it has no place any more, or null when it has one. */
+  gone: string | null;
+}
+
+/** The order of the deck: its slides, on a slide the slide first and then its objects from back to front, then age. */
+export function inDeckOrder<Thread extends Anchored>(
+  threads: readonly Thread[],
+  slides: readonly { id: string }[],
+  pageOf: (id: string) => Page | null,
+): Placed<Thread>[] {
+  const numbers = new Map(slides.map((slide, at) => [slide.id, at]));
+  const ranked = threads.map((thread) => {
+    const { pageId } = thread.anchor;
+    const elementId = thread.anchor.elementId ?? null;
+    const number = numbers.get(pageId);
+    const page = number === undefined ? null : pageOf(pageId);
+    if (!page) return { thread, where: 'Removed slide', gone: 'The slide was removed', slide: Infinity, depth: 0 };
+    const depth = elementId === null ? -1 : ownOf(page).findIndex((element) => element.id === elementId);
+    const lost = elementId !== null && depth < 0;
+    return {
+      thread,
+      where: whereName(page, elementId),
+      gone: lost ? 'The object was removed' : null,
+      // What is gone comes after everything that has a place.
+      slide: lost ? Number.MAX_SAFE_INTEGER : number!,
+      depth,
+    };
+  });
+  ranked.sort((a, b) => a.slide - b.slide || a.depth - b.depth || a.thread.createdAt.localeCompare(b.thread.createdAt));
+  return ranked.map(({ thread, where, gone }) => ({ thread, where, gone }));
+}
