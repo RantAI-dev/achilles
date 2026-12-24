@@ -5,6 +5,7 @@
 #[cfg(test)]
 mod cost_fixtures;
 mod counts;
+mod filter_source;
 mod grammar;
 mod handler;
 mod project;

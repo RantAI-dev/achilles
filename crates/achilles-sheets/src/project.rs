@@ -5,12 +5,14 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
+use achilles_sheet_codec::filter::read_filter;
 use achilles_sheet_codec::limits::MAX_NESTED_BATCH_LEVELS;
 use achilles_sheet_codec::raw::{RawCell, RawSheet, RawWorkbook};
 use achilles_sheet_codec::{Border, Edge, Props, Scalar, SheetState, Style, Workbook, rules};
 use yrs::updates::decoder::Decode;
 use yrs::{Any, Array, ArrayRef, Doc, Map, MapRef, Out, ReadTxn, Transact, Update};
 
+use crate::filter_source::Loaded;
 use crate::schema::{MERGES, NAMES, ORDER, SETTINGS, SHEETS, STYLES};
 
 /// A document that does not follow the sheet schema. It carries no document content.
@@ -114,7 +116,10 @@ fn read_sheet(txn: &impl ReadTxn, sheet: &MapRef) -> Result<RawSheet, ProjectErr
             entry(value, |style| text_of(style).map(str::to_owned))
         })?,
         merges,
-        filter: None,
+        filter: value("filter")?
+            .map(|stored| read_filter(&mut Loaded::new(&stored)))
+            .transpose()
+            .map_err(|_| ProjectError)?,
     })
 }
 
