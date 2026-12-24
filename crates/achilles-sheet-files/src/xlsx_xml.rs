@@ -247,22 +247,29 @@ impl<'a> Element<'_, 'a> {
     }
 }
 
-/// The first element named `name` in `events`, with all it holds.
+/// The first child named `name` of the element whose `events` these are, with all it holds.
 pub(crate) fn subtree_of<'e, 'a>(events: &'e [Event<'a>], name: &str) -> Option<&'e [Event<'a>]> {
     let named = |start: &BytesStart<'_>| start.local_name().as_ref() == name.as_bytes();
-    let at = events.iter().position(|event| match event {
-        Event::Start(start) | Event::Empty(start) => named(start),
-        _ => false,
-    })?;
     let mut depth = 0_u32;
-    for (end, event) in events.iter().enumerate().skip(at) {
+    let mut from = None;
+    for (at, event) in events.iter().enumerate() {
         match event {
-            Event::Start(_) => depth += 1,
-            Event::End(_) => depth -= 1,
+            Event::Empty(start) if depth == 1 && named(start) => return events.get(at..=at),
+            Event::Start(start) => {
+                if depth == 1 && named(start) {
+                    from = Some(at);
+                }
+                depth += 1;
+            }
+            Event::End(_) => {
+                depth = depth.saturating_sub(1);
+                if depth == 1
+                    && let Some(from) = from
+                {
+                    return events.get(from..=at);
+                }
+            }
             _ => {}
-        }
-        if depth == 0 {
-            return events.get(at..=end);
         }
     }
     None
