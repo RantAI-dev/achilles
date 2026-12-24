@@ -15,6 +15,8 @@ const MAX_FRAME: Record<Kind, number> = { video: 4 * 1024 * 1024, audio: 1500 };
 /** 1 January 2026 in microseconds. */
 const EARLIEST_US = 1_767_225_600_000_000;
 const MAX_SPAN_US = 5 * 3600 * 1_000_000;
+/** The allowed times are judged with this margin, so it can not be whatever the writer claims. */
+const MAX_ERR_US = 1_000_000;
 
 export interface Who {
   id: string;
@@ -118,7 +120,9 @@ export function parseLog(plain: Uint8Array): Log {
 
   const state = (record: State, offset: number): void => {
     log.stateUs = time(record.us, offset);
-    log.errUs = record.clock.errUs;
+    const { errUs } = record.clock;
+    if (errUs < 0 || errUs > MAX_ERR_US) throw new Refusal(12, offset, 'a clock error below 0 or above one second');
+    log.errUs = errUs;
     for (const person of record.people) {
       if (live.people.has(person.id)) throw new Refusal(11, offset, 'one person twice in the state record');
       live.people.set(person.id, person.conn);

@@ -91,6 +91,14 @@ describe('allowed times', () => {
     expect(verdict(await run(one, { allowed: [to(US + 150_000)], clockShiftMs: 50 }))).toEqual(['CLEAN', 0]);
   });
 
+  test('can not be switched off by a clock error the object claims', async () => {
+    const clock = (errUs: number) => ({ us: US, clock: { offsetUs: 0, errUs }, tracks: [cam(2, ANA)] });
+    const late = (errUs: number) => [{ seq: 0, plain: plainLog(state(clock(errUs)), frame(2, 1, US + 1_500_000, picture(true))) }];
+    const ends = { allowed: [{ ...inside, toUs: US + 100_000 }] };
+    expect(verdict(await run(late(1_000_000), ends))).toEqual(['FOUND', 1]);
+    await refusedBy(12, run(late(3_600_000_000), ends));
+  });
+
   test('let a mark be there for the one who sends it, inside its time', async () => {
     const marked = { ...inside, marked: true };
     const objects = [{ seq: 0, plain: second(0, { video: MARK }) }];

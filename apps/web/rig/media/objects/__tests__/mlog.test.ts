@@ -133,6 +133,12 @@ describe('a plain log', () => {
     expect(rule(...before, event(US + 4, 'speakers', { speakers: [ANA, BEN] }))).toBe(11);
   });
 
+  test('rule 12: a clock error from 0 to one second', () => {
+    const claimed = (errUs: unknown) => rule(state({ clock: { offsetUs: 0, errUs } }));
+    expect([-1, 0, 1_000_000, 1_000_001, 3_600_000_000].map(claimed)).toEqual([12, 0, 0, 12, 12]);
+    expect(claimed(0.5)).toBe(8);
+  });
+
   test('rule 12: a time before 2026 or more than 5 hours from the state record', () => {
     const late = US + 5 * 3600 * 1_000_000 + 1;
     expect(rule(state({ us: 1_767_225_599_999_999 }))).toBe(12);
