@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { parseRange } from '../inputs';
+import { parseRange, USAGE } from '../inputs';
 import type { Outcome } from '../report';
 import { BROKEN, cita, CITA, MARK, run, second, STOPPED } from './bucket';
 import { ana, ANA, cam, event, frame, mic, objectName, pathOf, picture, plainLog, record, seal, sound, state, US } from './writer';
@@ -25,6 +25,14 @@ describe('a bucket', () => {
     expect(got.report).toContain('000000.mlog  ');
     expect(got.report).toContain('log, row  checked: stored bytes and name, opened, parsed, 2 of 2 pictures, 2 of 2 sound packets');
     expect(got.report).toContain('2 objects (0 without a row), 4 pictures and 4 sound');
+  });
+
+  test('every report and the usage text name what is not covered, the verdict stays last', async () => {
+    for (const got of [await run(one), await run([])]) {
+      expect(got.report).toContain('a name drawn into a finished file is not seen');
+      expect(got.report.trimEnd().split('\n').pop()).toBe(got.verdict);
+    }
+    expect(USAGE).toContain('a name drawn into a finished file is not seen');
   });
 
   test('a mark in one picture only', async () => {

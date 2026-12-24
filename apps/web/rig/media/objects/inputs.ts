@@ -3,6 +3,7 @@
  * out of the output.
  */
 import type { Interval } from './across';
+import { LIMITS } from './limits';
 import type { LogKey, Row } from './open';
 
 export class UsageError extends Error {}
@@ -31,8 +32,9 @@ export interface Options {
   expect: Range[];
 }
 
-export const USAGE =
-  'bun rig/media/objects/scan.ts --objects <dir> --forbid <file> --out <dir> [--keys <file>] [--open-uploads <dir>] [--allowed <file>] [--clock-shift-ms <n>] [--expect-found <from>..<to>]';
+export const USAGE = `bun rig/media/objects/scan.ts --objects <dir> --forbid <file> --out <dir> [--keys <file>] [--open-uploads <dir>] [--allowed <file>] [--clock-shift-ms <n>] [--expect-found <from>..<to>]
+
+${LIMITS}`;
 
 function time(text: string): { clock: Range['clock']; value: number } {
   if (/^\d+(\.\d+)?s$/.test(text)) return { clock: 'file', value: Number(text.slice(0, -1)) };

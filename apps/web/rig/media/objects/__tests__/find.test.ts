@@ -70,7 +70,8 @@ describe('the tone', () => {
     expect(findTone(voices, RATE)).toEqual([]);
   });
 
-  test('pulsed, it is found in every pulse down to 36 dB under three voices, not at all at 42 dB', () => {
+  // These samples met no codec. What is found of a signal that did is weaker: see `limits.ts`.
+  test('pulsed and uncoded, each of the three pulses is found down to 36 dB under, none at 42 dB', () => {
     expect(inEveryPulse(pulsed(30))).toBe(true);
     expect(inEveryPulse(pulsed(36))).toBe(true);
     expect(findTone(pulsed(42), RATE)).toEqual([]);
