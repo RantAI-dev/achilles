@@ -1,9 +1,8 @@
 import { useState } from 'react';
 import { Button } from '../../../../components/ui/button';
 import { cn } from '../../../../lib/cn';
+import { COULD_NOT_COPY } from '../../live/lostText';
 import type { Controller } from './controller';
-
-export const COULD_NOT_COPY = 'Could not copy. Select the text and copy it yourself.';
 
 /** Cut short until it cannot be copied, as then the person has to select all of it. */
 function CopyText({ text }: { text: string }) {

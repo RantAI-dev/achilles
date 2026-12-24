@@ -8,30 +8,21 @@ import { LiveStatusLine } from '../../../../components/live-status/LiveStatusLin
 import type { DocSession } from '../../../../lib/docSync/types';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { useDocSession } from '../../docs/docSessions';
+import { setSheetEditorOn } from '../../docs/liveEditor';
 import { EditorLoadFailed } from '../../docs/LiveDocScreen';
+import { keepLostText, personEpoch } from '../../live/lostText';
+import { ScreenFrame } from '../../live/ScreenFrame';
+import { WhoIsHere } from '../../live/WhoIsHere';
 import { useCsvDownload } from '../export/useCsvDownload';
 import { createSheetClipboard } from '../paste/sheetClipboard';
 import { SheetEditor } from '../screen/SheetEditor';
 import type { SheetEditorProps, SheetLeave } from '../screen/types';
-import { keepLostText, personEpoch } from './lostText';
 import type { SheetScreenProps } from './LiveSheetScreen';
 import { SheetRecovery } from './SheetRecovery';
-import { SheetScreenMenu } from './SheetScreenMenu';
 import { linesText, nameSheetsAs, sheetOpenOptions } from './sheetSessions';
 import { createSheetText } from './sheetText';
-import { WhoIsHere } from './WhoIsHere';
 
-type FrameProps = { bar?: React.ReactNode; menu?: React.ComponentProps<typeof SheetScreenMenu>; children: React.ReactNode };
-
-const Frame: React.FC<FrameProps> = ({ bar, menu, children }) => (
-  <div className="flex min-h-0 flex-1 flex-col" data-sheet-screen="" data-phone-footer="">
-    <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1">
-      <div className="flex min-w-0 flex-1 items-center gap-2">{bar}</div>
-      <SheetScreenMenu {...menu} />
-    </div>
-    {children}
-  </div>
-);
+const useOld = () => setSheetEditorOn(false);
 
 const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> = ({ session, me }) => {
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
@@ -50,11 +41,16 @@ const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> =
     toGrid();
   };
   return (
-    <Frame
+    <ScreenFrame
+      kind="sheet"
       menu={{
+        useOld,
         mayLeave: () => leave.current?.write() ?? true,
         onStayed: toGrid,
-        download: exportable && snapshot.doc ? csv : undefined,
+        entry:
+          exportable && snapshot.doc
+            ? { label: csv.busy ? 'Preparing the CSV file…' : 'Download this sheet as CSV', disabled: csv.busy, pick: csv.start }
+            : undefined,
       }}
       bar={
         <>
@@ -85,7 +81,7 @@ const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> =
           onLost={(lost) => keepLostText(lost, epoch)}
         />
       </div>
-    </Frame>
+    </ScreenFrame>
   );
 };
 
@@ -97,7 +93,7 @@ const SheetScreen: React.FC<SheetScreenProps> = ({ assetId, title }) => {
     return <OpenSheet key={session.assetId} session={session} me={me} />;
   }
   return (
-    <Frame>
+    <ScreenFrame kind="sheet" menu={{ useOld }}>
       {failed ? (
         <EditorLoadFailed onRetry={retry} />
       ) : (
@@ -105,7 +101,7 @@ const SheetScreen: React.FC<SheetScreenProps> = ({ assetId, title }) => {
           Loading sheet…
         </p>
       )}
-    </Frame>
+    </ScreenFrame>
   );
 };
 
