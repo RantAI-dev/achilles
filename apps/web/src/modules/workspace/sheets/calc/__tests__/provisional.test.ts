@@ -26,6 +26,11 @@ describe('a plain number before the engine answers', () => {
   });
 });
 
+test('the largest doubles are no infinity, and minus zero is zero', () => {
+  const shown = (value: number) => provisionalValue(value, undefined).text;
+  expect([Number.MAX_VALUE, -Number.MAX_VALUE, -0].map(shown)).toEqual(['1.7976931349E+308', '-1.7976931349E+308', '0']);
+});
+
 test('the engine reads a number as the page holds it', async () => {
   const numbers = [-925825414446.4999, 954367608278774.1, 0.1, 1.7976931348623157e308, 5e-324];
   const engine = await loadCalcEngine();
