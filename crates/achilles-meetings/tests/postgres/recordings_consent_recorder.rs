@@ -23,6 +23,7 @@ use crate::recordings_consent_support::{
     Person, admitted, answer, assert_err_code, counters, host, interval, intervals_of, prompt,
     recording_service, stay, stored_answers, view_of, withdraw,
 };
+use crate::recordings_control_support::control;
 use crate::recordings_support::setup_live_meeting;
 
 /// Gives the capture job a worker, as its claim will.
@@ -402,6 +403,62 @@ async fn the_view_holds_an_interval_for_each_stay_of_each_connection() {
             .all(|i| i.from_us < view.server_now_us)
     );
     assert!(empty.server_now_us < tab1[0].from_us);
+    db.finish().await;
+}
+
+/// What the call of the worker hands out, as (identity, connection, still open).
+async fn read_by_worker(pool: &PgPool, recording_id: Uuid) -> Vec<(String, String, bool)> {
+    let view = control(pool).consents(recording_id, 1).await.unwrap();
+    assert_eq!(
+        view.consent_seq,
+        view_of(pool, recording_id).await.consent_seq
+    );
+    view.intervals
+        .into_iter()
+        .map(|i| (i.identity, i.connection_id, i.to_us.is_none()))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_worker_of_a_recording_reads_the_stays_of_that_recording_only() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let ben = admitted(&db.pool, &fix, "Ben", OrgRole::Member).await;
+
+    // An earlier recording of the same meeting. Ana stayed in it, on the connection she still has.
+    let earlier = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
+    answer(&db.pool, &fix, &ana, earlier, stay("PA_ana", 1))
+        .await
+        .unwrap();
+    add_log_object(&db.pool, earlier, 1, 0).await;
+    assert!(run_to_composing(&db.pool, earlier, RecordingEndReason::HostStopped, None).await);
+
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
+    run_capture_job(&db.pool, rec).await;
+    assert!(read_by_worker(&db.pool, rec).await.is_empty());
+
+    answer(&db.pool, &fix, &ben, rec, stay("PA_ben", 1))
+        .await
+        .unwrap();
+    assert_eq!(
+        read_by_worker(&db.pool, rec).await,
+        vec![interval(&ben, "PA_ben", true)]
+    );
+    answer(&db.pool, &fix, &ana, rec, stay("PA_ana", 1))
+        .await
+        .unwrap();
+    answer(&db.pool, &fix, &ben, rec, withdraw("PA_ben", 2))
+        .await
+        .unwrap();
+    let mut read = read_by_worker(&db.pool, rec).await;
+    read.sort();
+    let mut want = vec![
+        interval(&ana, "PA_ana", true),
+        interval(&ben, "PA_ben", false),
+    ];
+    want.sort();
+    assert_eq!(read, want);
     db.finish().await;
 }
 
