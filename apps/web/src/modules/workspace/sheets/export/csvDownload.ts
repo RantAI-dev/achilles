@@ -60,7 +60,8 @@ function saved({ session, writing, signal, waitMs = SAVE_WAIT_MS }: CsvDownload)
 
 /** The address to open: http(s), or a path of this origin. Null for any other. */
 function checked(url: string): string | null {
-  if (/^\/(?![/\\])/.test(url)) return url;
+  // A browser drops tabs and line ends, which can leave `//host`.
+  if (/^\/(?![/\\])[^\t\n\r]*$/.test(url)) return url;
   try {
     const { protocol, href } = new URL(url);
     return /^https?:$/.test(protocol) ? href : null;
