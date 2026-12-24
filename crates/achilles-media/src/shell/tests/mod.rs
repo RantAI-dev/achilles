@@ -8,6 +8,7 @@ mod api_limits;
 mod closing;
 mod joining;
 mod limits;
+mod product;
 mod socket;
 mod tokens;
 mod webhooks;
@@ -31,8 +32,11 @@ use super::{Clock, Serving, ShellConfig, ShellStats, serve};
 use crate::tests::{ROOM, ended, quiet_config, started};
 use crate::{EngineHandle, EngineThread, HostConfig, Started};
 
+const API_KEY: &str = "design-key";
+const API_SECRET: &str = "a-test-secret-with-more-than-32-bytes";
+
 pub(super) fn key() -> Key {
-    Key::new("design-key", "a-test-secret-with-more-than-32-bytes").unwrap()
+    Key::new(API_KEY, API_SECRET).unwrap()
 }
 
 /// A running server, with a clock that tests can put forward.
