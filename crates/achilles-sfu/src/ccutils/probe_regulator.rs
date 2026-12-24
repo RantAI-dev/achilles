@@ -15,7 +15,7 @@
 
 //! When the next probe is allowed, and how long it lasts.
 //!
-//! Left out: the `Logger` of `ProbeRegulatorParams` (`:51-54`), which nothing in the file uses. The
+//! Left out: the `Logger` of `ProbeRegulatorParams` (`:50-53`), which nothing in the file uses. The
 //! config is what remains of the params, so it is passed as it is.
 
 use super::go_convert::go_int64;
@@ -54,7 +54,7 @@ impl Default for ProbeRegulatorConfig {
     }
 }
 
-// probe_regulator.go:56-62
+// probe_regulator.go:55-61
 #[derive(Debug, Clone)]
 pub struct ProbeRegulator {
     config: ProbeRegulatorConfig,
@@ -75,7 +75,7 @@ pub struct ProbeRegulatorState {
 }
 
 impl ProbeRegulator {
-    // probe_regulator.go:64-71
+    // probe_regulator.go:63-70
     #[must_use]
     pub fn new(config: ProbeRegulatorConfig, now: MonoNanos) -> Self {
         Self {
@@ -86,20 +86,20 @@ impl ProbeRegulator {
         }
     }
 
-    // probe_regulator.go:73-75
+    // probe_regulator.go:72-74
     /// Not yet at the earliest time itself, only after it.
     #[must_use]
     pub fn can_probe(&self, now: MonoNanos) -> bool {
         now > self.next_probe_earliest_at
     }
 
-    // probe_regulator.go:77-79
+    // probe_regulator.go:76-78
     #[must_use]
     pub fn probe_duration(&self) -> i64 {
         self.probe_duration
     }
 
-    // probe_regulator.go:81-106
+    // probe_regulator.go:80-106
     /// Takes what the last probe said. The wait for the next one counts from `base_time`, or from
     /// `now` without one.
     pub fn probe_signal(
@@ -146,7 +146,7 @@ impl ProbeRegulator {
     }
 }
 
-/// `time.Duration(float64(duration.Milliseconds())*factor) * time.Millisecond` of `:84` and `:96`:
+/// `time.Duration(float64(duration.Milliseconds())*factor) * time.Millisecond` of `:83` and `:95`:
 /// cut to whole milliseconds before the product and again after it.
 fn scaled_milliseconds(duration: i64, factor: f64) -> i64 {
     let milliseconds = duration / 1_000_000;
