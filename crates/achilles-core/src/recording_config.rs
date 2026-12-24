@@ -1,6 +1,7 @@
 //! Meeting recording settings (`ACHILLES_LIVEKIT_EGRESS_ENABLED`,
 //! `ACHILLES_RECORDING_ORG_QUOTA_BYTES`, `ACHILLES_RECORDING_TEMPLATE_URL`,
-//! `ACHILLES_RECORDING_LOG_KEY`), part of [`crate::config::Config`].
+//! `ACHILLES_RECORDING_LOG_KEY`, `ACHILLES_RECORDING_BACKEND`), part of
+//! [`crate::config::Config`].
 
 use std::fmt;
 
@@ -10,6 +11,7 @@ const VAR_EGRESS_ENABLED: &str = "ACHILLES_LIVEKIT_EGRESS_ENABLED";
 const VAR_ORG_QUOTA_BYTES: &str = "ACHILLES_RECORDING_ORG_QUOTA_BYTES";
 const VAR_TEMPLATE_URL: &str = "ACHILLES_RECORDING_TEMPLATE_URL";
 const VAR_LOG_KEY: &str = "ACHILLES_RECORDING_LOG_KEY";
+const VAR_BACKEND: &str = "ACHILLES_RECORDING_BACKEND";
 
 const TEMPLATE_URL_MAX_BYTES: usize = 2048;
 const ORG_QUOTA_BYTES_MIN: u64 = 1;
@@ -21,6 +23,13 @@ const DEFAULT_ORG_QUOTA_BYTES: u64 = 53_687_091_200;
 pub struct RecordingConfig {
     pub egress_enabled: bool,
     pub org_quota_bytes: u64,
+}
+
+/// Which recorder makes a new recording. A recording keeps the one it started with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordingBackend {
+    Egress,
+    Rust,
 }
 
 /// The text of `ACHILLES_RECORDING_LOG_KEY`, a secret: its `Debug` never shows the value.
@@ -99,6 +108,34 @@ pub(crate) fn parse(
         egress_enabled,
         org_quota_bytes,
     })
+}
+
+/// Parses `ACHILLES_RECORDING_BACKEND`, `egress` when unset or empty. `rust` needs the media
+/// plane, S3 and the log key.
+pub(crate) fn parse_backend(
+    non_empty: &impl Fn(&str) -> Option<String>,
+    media: Option<&MediaConfig>,
+    s3: Option<&S3Config>,
+    log_key: Option<&RecordingLogKeyText>,
+) -> Result<RecordingBackend, ConfigError> {
+    match non_empty(VAR_BACKEND).as_deref() {
+        None | Some("egress") => return Ok(RecordingBackend::Egress),
+        Some("rust") => {}
+        Some(_) => return Err(ConfigError::new(VAR_BACKEND, "must be egress or rust")),
+    }
+    if media.is_none() || s3.is_none() {
+        return Err(ConfigError::new(
+            VAR_BACKEND,
+            "rust requires a complete media plane and S3 configuration",
+        ));
+    }
+    if log_key.is_none() {
+        return Err(ConfigError::new(
+            VAR_LOG_KEY,
+            "is required when ACHILLES_RECORDING_BACKEND is rust",
+        ));
+    }
+    Ok(RecordingBackend::Rust)
 }
 
 /// Parses `ACHILLES_RECORDING_TEMPLATE_URL`, the page Egress loads for a recording.
@@ -273,6 +310,63 @@ mod tests {
             let err = load(&[("ACHILLES_RECORDING_ORG_QUOTA_BYTES", bad)]).unwrap_err();
             assert_eq!(err.variable(), VAR_ORG_QUOTA_BYTES, "input: {bad}");
             assert!(!err.to_string().contains(bad));
+        }
+    }
+
+    #[test]
+    fn the_recorder_is_egress_unless_rust_is_named() {
+        for pairs in [
+            &[][..],
+            &[(VAR_BACKEND, "")][..],
+            &[(VAR_BACKEND, "egress")][..],
+        ] {
+            let cfg = load(pairs).unwrap();
+            assert_eq!(cfg.recording_backend, RecordingBackend::Egress, "{pairs:?}");
+        }
+    }
+
+    #[test]
+    fn rust_with_the_media_plane_s3_and_the_log_key_is_accepted() {
+        let mut pairs = LIVEKIT.to_vec();
+        pairs.extend_from_slice(&S3);
+        pairs.push((VAR_BACKEND, "rust"));
+        pairs.push((VAR_LOG_KEY, "a-made-up-value"));
+        let cfg = load(&pairs).unwrap();
+        assert_eq!(cfg.recording_backend, RecordingBackend::Rust);
+        // The switch of Go Egress stays its own.
+        assert!(!cfg.recording.egress_enabled);
+    }
+
+    #[test]
+    fn rust_without_what_it_needs_stops_the_start_and_names_the_variable() {
+        let key = (VAR_LOG_KEY, "a-made-up-value");
+        let backend = (VAR_BACKEND, "rust");
+
+        let mut no_media = S3.to_vec();
+        no_media.extend([backend, key]);
+        let err = load(&no_media).unwrap_err();
+        assert_eq!(err.variable(), VAR_BACKEND);
+        assert!(err.to_string().contains("media"), "{err}");
+
+        let mut no_s3 = LIVEKIT.to_vec();
+        no_s3.extend([backend, key]);
+        let err = load(&no_s3).unwrap_err();
+        assert_eq!(err.variable(), VAR_BACKEND);
+        assert!(err.to_string().contains("S3"), "{err}");
+
+        let mut no_key = LIVEKIT.to_vec();
+        no_key.extend_from_slice(&S3);
+        no_key.extend([backend, (VAR_LOG_KEY, " ")]);
+        let err = load(&no_key).unwrap_err();
+        assert_eq!(err.variable(), VAR_LOG_KEY);
+    }
+
+    #[test]
+    fn any_other_recorder_stops_the_start_without_showing_the_value() {
+        for bad in ["Rust", "EGRESS", "go", " rust", "off"] {
+            let err = load(&[(VAR_BACKEND, bad)]).unwrap_err();
+            assert_eq!(err.variable(), VAR_BACKEND, "input: {bad}");
+            assert!(!err.to_string().contains(bad), "input: {bad}");
         }
     }
 
