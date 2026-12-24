@@ -36,16 +36,16 @@ last column are those of [the list of differences](livekit-differences.md), as t
 | `bwe/remotebwe/nack_tracker.go` | `bwe/remotebwe/nack_tracker.rs` | `packet` | `nacktracker/` (`parity_bwe.rs`) | 15 | parity green | D-7 |
 | `bwe/remotebwe/channel_observer.go` | `bwe/remotebwe/channel_observer.rs` | `bwe::remotebwe::nack_tracker`, `ccutils::trenddetector`, `packet` | `channelobserver/` (`parity_bwe.rs`) | 10 | parity green | D-7 |
 | `bwe/remotebwe/probe_controller.go` | `bwe/remotebwe/probe_controller.rs` | `bwe`, `ccutils`, `packet` | `probecontroller/` (`parity_bwe.rs`) | 11 | parity green | D-7 |
-| `bwe/remotebwe/remote_bwe.go` | `bwe/remotebwe/mod.rs` | `bwe`, `ccutils`, `packet` | `remotebwe/` (`parity_bwe.rs`) | 60 | parity green | D-7 |
+| `bwe/remotebwe/remote_bwe.go` | `bwe/remotebwe/mod.rs` | `bwe`, `ccutils`, `packet` | `remotebwe/` (`parity_bwe.rs`) | 68 | parity green | D-7 |
 | `streamtracker/interfaces.go`, `streamtracker.go`, `streamtracker_packet.go` | `streamtracker/mod.rs`, `streamtracker.rs`, `packet.rs` | `buffer`, `ccutils::go_convert`, `packet` | `streamtracker/` (`parity_tracker.rs`) | 16 | parity green | D-4, D-5, D-7 |
 | `streamtrackermanager.go` | `streamtrackermanager.rs` | `bitrates`, `buffer`, `packet`, `streamtracker` | `trackermanager/` (`parity_tracker.rs`) | 6 | parity green | D-5, D-6, D-7 |
 | `downtrack.go:67-68`, `:969-1032`, `:1612-1615`; `receiver_base.go:54-66`, `:756-769`; `buffer/buffer_base.go:276`, `:508-509`, `:709-747`; `rtpstats/rtpstats_base_lite.go:252-261` | `keyframe_request.rs` | `buffer`, `packet` | `keyframelimit/` (`parity_tracker.rs`) | 11 | parity green | D-7 |
 | `forwarder.go:45-60`, `:73-193`, `:231-244`, `:248-509`, `:603-798`, `:889-905`, `:907-1121`, `:1123-1507`, `:1509-1774`, `:1776-1828`, `:2524-2641` | `forwarder/mod.rs`, `types.rs`, `allocate.rs`, `provisional.rs`, `distance.rs` | `bitrates`, `buffer`, `packet`, `videolayerselector` | `forwarderalloc/` (`parity_forwarder.rs`) | 24 | parity green | D-6, D-7, D-8, D-9 |
-| `streamallocator/streamallocator.go:40-68`, `:83-99`, `:136-149`, `:181-301`, `:321-470`, `:503-577`, `:600-929`, `:931-1318`, `:1320-1382`, `:1384-1472`; `streamallocator/streamstateupdate.go`; `streamallocator/track.go` | `streamallocator/` | `bitrates`, `buffer`, `bwe`, `ccutils`, `forwarder`, `packet`, `streamtrackermanager` | none | 0 | in progress | D-2, D-6, D-7, D-12, D-14 |
+| `streamallocator/streamallocator.go:40-68`, `:83-99`, `:136-149`, `:181-301`, `:321-470`, `:503-577`, `:600-929`, `:931-1318`, `:1320-1382`, `:1384-1472`; `streamallocator/streamstateupdate.go`; `streamallocator/track.go` | `streamallocator/` | `bitrates`, `buffer`, `bwe`, `ccutils`, `forwarder`, `packet`, `streamtrackermanager` | `streamallocator/` (`parity_allocator.rs`) | 28 | parity green | D-2, D-6, D-7, D-12, D-14 |
 | `forwarder.go:1829-2523` (packet rewriting), `rtpstats/rtpstats_sender.go:851-863`, the wrap-around helper of `mediatransportutil` | none yet | `forwarder`, `rtpmunger`, `codecmunger` | none | 0 | todo | none |
 
 Cases are the lines of the `.jsonl` files in the folder, one case per line, without the header line that opens
-each file: 545 cases in 18 folders.
+each file: 581 cases in 19 folders.
 
 ## Our own code, not a port
 
