@@ -497,10 +497,11 @@ Recordings that already exist stay listable, playable, downloadable and deletabl
 `processing` and `ready` count toward the quota.
 
 `ACHILLES_RECORDING_LOG_KEY` is the master key for raw recording logs: the standard base64, with
-padding, of exactly 32 random bytes. The server reads it from its environment. Unset or empty, the
-server starts as usual, and the Rust recorder can not be switched on. With any other value the server
-refuses to start, and the message names the variable and never the value. No recorder uses the key
-yet, and `compose.yaml` does not pass the variable to the `server` container yet, so setting it in
+padding, of exactly 32 random bytes. The server reads it from its environment. Unset, empty or only
+white space, the server starts as usual, and the Rust recorder can not be switched on. A value with
+white space around a key, or any value that is not the base64 of exactly 32 bytes, stops the start,
+and the message names the variable and never the value. No recorder uses the key yet, and
+`compose.yaml` does not pass the variable to the `server` container yet, so setting it in
 `staging.env` has no effect today. The key is a secret: never put it on a command line, in the
 database or in a backup. The daily dump and the dump before a deploy leave out the rows of
 `meeting_recording_log_keys`, the table meant for the per-recording data these keys are derived from,
