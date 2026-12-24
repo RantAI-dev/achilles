@@ -85,6 +85,21 @@ describe('verdict', () => {
     expect(judge('loss10', 'filledPercent', [{ reference: 1, candidate: null }], [], 1).differences).toEqual([99]);
   });
 
+  test('leaves a pair out in which neither server gave a value', () => {
+    const neither: Pair = { reference: null, candidate: null };
+    const never: Pair = { reference: 8000, candidate: null };
+    const top = (values: Pair[], noise = quiet) => judge('rate400', 'backToTopMs', values, noise, 45_000);
+    expect(top(Array<Pair>(5).fill(neither))).toEqual({ outcome: 'can-not-tell', limit: 5000, differences: [], median: null, noise: 200 });
+    expect(top([neither, ...pairs(0, 0, 0, 0)])).toMatchObject({ outcome: 'can-not-tell', differences: [0, 0, 0, 0] });
+    expect(top([neither, ...pairs(0, 0, 0, 0, 0)]).outcome).toBe('not-worse');
+    // One side alone stays the worst value, for the reference too.
+    expect(top([neither, never, never, never, never, never])).toMatchObject({ outcome: 'worse', differences: Array(5).fill(37_000) });
+    expect(top(Array<Pair>(5).fill({ reference: null, candidate: 8000 }))).toMatchObject({ outcome: 'not-worse', median: -37_000 });
+    // Among the pairs of noise it is no sign of a quiet reference either.
+    expect(top(pairs(9000, 9000, 9000, 9000, 9000), [neither])).toMatchObject({ outcome: 'can-not-tell', noise: null });
+    expect(top(pairs(0, 0, 0, 0, 0), [neither, ...pairs(100)]).noise).toBe(100);
+  });
+
   test('judges lip sync by the distance from zero', () => {
     const sync = (reference: number, candidate: number) =>
       judge('clean', 'lipSyncMs', Array(5).fill({ reference, candidate }), [{ reference: 5, candidate: -10 }], 40_000);

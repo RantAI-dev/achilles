@@ -75,6 +75,22 @@ describe('the report of a whole session', () => {
     expect(lineOf(report, `| ${RATE} | ana sees ben | filled-in sound, % |`)).toContain('| 1.3 | 1.3 | 0.0 | 2 | 0.0 to 0.0 | 0.0 | not worse |');
   });
 
+  test('says in how many pairs neither server gave a value, and does not count them', async () => {
+    const never = (pairs: number, args: string[] = []) => session(args, async ({ out }) => {
+      const no = Number(/^main-(\d+)/.exec(basename(dirname(out)))?.[1] ?? Infinity);
+      return result([value(RATE, 'backToTopMs', no <= pairs ? null : 8000)]);
+    });
+    const line = (report: string) => lineOf(report, `| ${RATE} | ana sees ben | back to top`);
+    const all = await never(5);
+    expect(line(all.report)).toBe(
+      `| ${RATE} | ana sees ben | back to top layer, ms (never on both sides in 5 pairs) | never | never | none | 5000 | none | 0 | can not be told |`,
+    );
+    expect(all.report.split('\n')[2]!).toStartWith('0 rows not worse, 0 worse, 1 open. This is not a pass.');
+    expect(line((await never(1)).report)).toContain('(never on both sides in 1 pair) | 8000 | 8000 | 0 | 5000 | 0 to 0 | 0 | can not be told |');
+    expect(line((await never(1, ['--pairs', '6'])).report)).toContain('(never on both sides in 1 pair) | 8000 | 8000 | 0 | 5000 | 0 to 0 | 0 | not worse |');
+    expect((await never(0)).report.includes('on both sides')).toBe(false);
+  });
+
   test('shows on which side of its limit a difference lies', async () => {
     const by = (more: number): RunOne => async ({ recipe: server }) =>
       result([value(RATE, 'frozenMs', server.name === 'other' ? 1000 + more : 1000)]);
@@ -186,10 +202,10 @@ describe('the report of a whole session', () => {
     expect(stopped.report.split('\n')[0]).toContain('did not start in any of 5 tries');
     expect(stopped.code).toBe(1);
 
-    // Neither gave anything, so both are equally bad, and that must not read as a pass.
+    // Neither gave anything, so nothing can be told, and that must not read as a pass.
     const both = await session([], dead(['livekit', 'other'], {}));
     expect(both.report.split('\n')[0]).toContain('The reference livekit did not start in any of 9 tries.');
-    expect(both.report.split('\n')[2]).toBe('1 rows not worse, 0 worse, 0 open. This is not a pass.');
+    expect(both.report.split('\n')[2]).toBe('0 rows not worse, 0 worse, 1 open. This is not a pass.');
 
     const once = await session([], dead(['other'], {}, 'main-3'));
     expect(once.report.split('\n')[0]).toBe('# Chrome only (Chrome 154), 640x360, 3 people');

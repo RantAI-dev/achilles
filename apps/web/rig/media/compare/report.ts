@@ -40,8 +40,8 @@ const METRICS: Record<Metric, string> = {
   lipSyncBackMs: 'lip sync after the slow step, ms',
 };
 const OUTCOMES = { 'not-worse': 'not worse', worse: 'worse', 'can-not-tell': 'can not be told' } as const;
-const outcomeOf = (verdict: Verdict): string =>
-  verdict.differences.length === 0 ? 'not measured' : OUTCOMES[verdict.outcome];
+const outcomeOf = (verdict: Verdict, never: number | undefined): string =>
+  verdict.differences.length === 0 && !never ? 'not measured' : OUTCOMES[verdict.outcome];
 const SIDES = { main: { a: 'reference', b: 'candidate' }, noise: { a: 'reference', b: 'second reference' } } as const;
 
 /** An empty cell could be read as fine, so every missing value has a word. */
@@ -109,8 +109,10 @@ function headLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[
   ];
 }
 
-const nameOf = ({ label, who, metric }: Row, pairs: readonly PairRecord[]): string =>
-  METRICS[metric] + (metric === 'goneMs' ? sourcesMark(pairs, label, who) : '');
+const pairsOf = (count: number) => `${count} ${count === 1 ? 'pair' : 'pairs'}`;
+const nameOf = ({ label, who, metric, neverOnBoth }: Row, pairs: readonly PairRecord[]): string =>
+  METRICS[metric] + (metric === 'goneMs' ? sourcesMark(pairs, label, who) : '') +
+  (neverOnBoth ? ` (never on both sides in ${pairsOf(neverOnBoth)})` : '');
 
 function lossLines(pairs: readonly PairRecord[]): string[] {
   const lines = pairs
@@ -140,7 +142,7 @@ function resultLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Ro
       nameOf(row, pairs),
       shown(row.metric, row.referenceMedian),
       shown(row.metric, row.candidateMedian),
-      shownBeside(row.metric, row.difference, limit),
+      row.neverOnBoth && typeof row.difference !== 'number' ? 'none' : shownBeside(row.metric, row.difference, limit),
       limit === undefined ? 'none' : String(limit),
     ];
     if (!meta.quick) {
@@ -149,7 +151,7 @@ function resultLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Ro
           ? [Math.min(...verdict.differences), Math.max(...verdict.differences)].map((d) => shownBeside(row.metric, d, limit)).join(' to ')
           : 'none',
         verdict && verdict.noise !== null ? shown(row.metric, verdict.noise) : 'none',
-        verdict ? outcomeOf(verdict) : 'not judged',
+        verdict ? outcomeOf(verdict, row.neverOnBoth) : 'not judged',
       );
     }
     return line;

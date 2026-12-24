@@ -1,6 +1,6 @@
 /** One row per part of the timeline, watched track and metric, out of the pairs that count. */
 import { median } from '../metrics/median.ts';
-import { isRateStep, judge, LIMITS, limitOf, type Metric, type Pair, type Verdict } from '../metrics/verdict.ts';
+import { isRateStep, judge, LIMITS, limitOf, neverOnBoth, type Metric, type Pair, type Verdict } from '../metrics/verdict.ts';
 import { DELAY_MAX_MS } from '../signal/melody.ts';
 import type { StepName } from '../types.ts';
 import type { PairRecord } from './session.ts';
@@ -21,6 +21,8 @@ export interface Row {
   metric: Metric;
   slowLink: boolean;
   values: PairValue[];
+  /** Main pairs in which neither server gave a value. Absent when there are none. */
+  neverOnBoth?: number;
   /** Medians over the main pairs; null when most of them were "never", absent when none measured. */
   referenceMedian?: number | null;
   candidateMedian?: number | null;
@@ -80,6 +82,7 @@ export function rowsOf(pairs: readonly PairRecord[], timeline: readonly Timeline
     const main = values.filter((v) => v.kind === 'main');
     const row: Row = {
       label, step: part.step, who, metric, slowLink, values,
+      neverOnBoth: main.filter(({ reference, candidate }) => neverOnBoth({ reference, candidate })).length || undefined,
       referenceMedian: median(main.map((v) => v.reference)),
       candidateMedian: median(main.map((v) => v.candidate)),
     };

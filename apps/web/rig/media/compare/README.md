@@ -58,7 +58,9 @@ told` or was `not measured`, and a session with one is not a pass. In `## Result
 per step, watched track and number:
 
 - `reference`, `candidate`: the median over the pairs. `never` means the server did not deliver it at
-  all, `not measured` means the instrument got no value.
+  all, `not measured` means the instrument got no value. A pair that is `never` on both sides does not
+  count, also among the noise pairs, because it can not tell the two servers apart; the row says how many
+  there were, and with fewer than five others it `can not be told`.
 - `difference`: candidate minus reference, median over the pairs.
 - `range`: the smallest and the largest of these differences.
 - `limit`: how much more the candidate may have. Fixed before the first run, in `../metrics/verdict.ts`.
