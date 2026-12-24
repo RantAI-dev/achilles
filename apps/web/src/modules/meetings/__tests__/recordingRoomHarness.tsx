@@ -166,6 +166,12 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
     withdrawalAnswer(answer?: (call: ConsentCall) => unknown) {
       answerConsent = (call) => (call.decision === 'withdraw' && answer ? answer(call) : storeAsSent(call));
     },
+    /** How the server answers a Stay from now on; without a function it stores it. */
+    stayAnswer(answer?: (call: ConsentCall) => unknown) {
+      answerConsent = (call) => (call.decision === 'stay' && answer ? answer(call) : storeAsSent(call));
+    },
+    /** What the page sent about its consent, with the revision of each. */
+    sent: () => h.getConsentCalls().map((c) => `${c.decision}:${c.revision}`),
     async withdraw() {
       await act(async () => { state.consentControls.withdraw(); await flush(); });
     },

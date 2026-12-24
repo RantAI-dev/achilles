@@ -1,11 +1,11 @@
 // What a withdrawal does with the devices, by the server's answer to it.
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
-import { cleanup } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { ApiError } from '../../../api/errors';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
 import {
-  clock, enforced, fakeLivekitClient, openPage, realLivekitClient, REC_1, type Page,
+  clock, enforced, fakeLivekitClient, openPage, realLivekitClient, REC_1, settle, type Page,
 } from './recordingRoomHarness';
 
 mock.module('livekit-client', fakeLivekitClient);
@@ -117,6 +117,142 @@ describe('a withdrawal that could not be sent', () => {
     await page.event('rec-2', 'recording', 20, false);
     expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
     await page.stay();
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+    page.stop();
+  });
+});
+
+describe('staying after a withdrawal that could not be sent', () => {
+  const STAY = 'Stay in the recording';
+  const WITHDRAW = 'Withdraw consent';
+  const NOT_WITHDRAWN = /Could not withdraw your consent\./;
+  const NOT_STORED = 'Your answer could not be stored, so you are not being recorded.';
+  const shown = (query: string | RegExp) => screen.queryByText(query) !== null;
+  const button = (name: string) => screen.queryByRole<HTMLButtonElement>('button', { name });
+  const press = async (name: string) => { fireEvent.click(button(name)!); await settle(); };
+  const canPress = (name: string) => button(name)?.disabled === false;
+
+  it('is offered only then', async () => {
+    const page = await agreed();
+    expect(button(STAY) === null).toBe(true);
+    await notSent(page);
+    expect([canPress(STAY), canPress(WITHDRAW)]).toEqual([true, true]);
+    page.withdrawalAnswer();
+    await press(WITHDRAW);
+    expect([page.notice(), button(STAY) === null]).toEqual(['rec-1', true]);
+    page.stop();
+  });
+
+  it('is not offered when the recorder cannot apply a withdrawal', async () => {
+    const page = await agreed();
+    page.withdrawalAnswer(() => {
+      throw new ApiError({ status: 409, code: 'recording_withdrawal_not_supported', message: 'refused' });
+    });
+    await press(WITHDRAW);
+    expect([page.live(), shown(NOT_WITHDRAWN), button(STAY) === null]).toEqual(['mic camera share', true, true]);
+    page.stop();
+  });
+
+  it('gives microphone and camera back once the server has stored it', async () => {
+    const page = await agreed();
+    await notSent(page);
+    let store = () => {};
+    const stored = new Promise<void>((resolve) => { store = resolve; });
+    page.stayAnswer(async (call) => { await stored; return { ...call, decidedAt: '2026-12-14T10:00:00.000Z' }; });
+    await press(STAY);
+    expect([page.live(), canPress(STAY)]).toEqual(['nothing', false]);
+    store();
+    await settle();
+    expect(page.sent()).toEqual(['stay:1', 'withdraw:2', 'stay:3']);
+    expect([page.live(), page.notice(), page.line()]).toEqual([
+      'mic camera', 'none', 'Your screen share was stopped and will need to be started again.',
+    ]);
+    expect([shown(NOT_WITHDRAWN), button(STAY) === null, canPress(WITHDRAW)]).toEqual([false, true, true]);
+    page.withdrawalAnswer();
+    await press(WITHDRAW);
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'rec-1']);
+    expect(page.sent().at(-1)).toBe('withdraw:4');
+    page.stop();
+  });
+
+  it('gives back only what the person had on', async () => {
+    const page = await agreed();
+    await page.turn('camera', false);
+    await notSent(page);
+    await press(STAY);
+    expect(page.live()).toBe('mic');
+    page.stop();
+  });
+
+  it('goes above a newer row that the server has', async () => {
+    const page = await agreed();
+    await notSent(page);
+    page.stayAnswer((call) => ({
+      ...call, decidedAt: '2026-12-14T10:00:00.000Z', ...(call.revision < 9 ? { decision: 'withdraw', revision: 8 } : {}),
+    }));
+    await press(STAY);
+    expect(page.sent()).toEqual(['stay:1', 'withdraw:2', 'stay:3', 'stay:9']);
+    expect(page.live()).toBe('mic camera');
+    page.stop();
+  });
+
+  for (const [name, answer] of [['refuses it', refused], ['cannot be reached', unreachable]] as const) {
+    it(`keeps the devices off when the server ${name}, and offers both answers again`, async () => {
+      const page = await agreed();
+      await notSent(page);
+      page.stayAnswer(answer);
+      await press(STAY);
+      await page.pass(6_000);
+      expect([page.live(), shown(NOT_STORED)]).toEqual(['nothing', true]);
+      expect([canPress(STAY), canPress(WITHDRAW), button('Try again') === null]).toEqual([true, true, true]);
+      await page.pass(20_000);
+      expect(page.live()).toBe('nothing');
+      page.stayAnswer();
+      await press(STAY);
+      expect([page.live(), shown(NOT_STORED), shown(NOT_WITHDRAWN)]).toEqual(['mic camera', false, false]);
+      page.stop();
+    });
+  }
+
+  it('can still be withdrawn when it was not stored', async () => {
+    const page = await agreed();
+    await notSent(page);
+    page.stayAnswer(refused);
+    await press(STAY);
+    page.withdrawalAnswer(refused);
+    await press(WITHDRAW);
+    expect([page.live(), shown(NOT_STORED), shown(NOT_WITHDRAWN)]).toEqual(['nothing', false, true]);
+    page.withdrawalAnswer();
+    await press(WITHDRAW);
+    expect([page.live(), page.notice(), shown(NOT_WITHDRAWN)]).toEqual(['mic camera', 'rec-1', false]);
+    page.stop();
+  });
+
+  it('is asked for in the notice when the answer to it comes after a new connection', async () => {
+    const page = await agreed();
+    await notSent(page);
+    let store = () => {};
+    const stored = new Promise<void>((resolve) => { store = resolve; });
+    page.stayAnswer(async (call) => { await stored; return { ...call, decidedAt: '2026-12-14T10:00:00.000Z' }; });
+    await press(STAY);
+    await askedAgain(page);
+    store();
+    await settle();
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-1']);
+    await page.stay();
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+    page.stop();
+  });
+
+  it('waits for the answer after a cut that keeps the connection', async () => {
+    const page = await agreed();
+    await notSent(page);
+    const answer = page.holdAnswers();
+    await page.cut('resume');
+    await page.back({ recording: true });
+    await answer();
+    expect(page.live()).toBe('nothing');
+    await press(STAY);
     expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
     page.stop();
   });
