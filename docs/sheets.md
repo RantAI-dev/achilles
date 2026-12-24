@@ -60,6 +60,7 @@ A sheet Map has these keys and no other. The nine nested types (the id lists, th
 | `cells` | entry list | `rowId:colId` to cell content |
 | `cellStyles` | entry list | `rowId:colId` to a style id |
 | `merges` | Map | `rowId:colId` of the first corner to `rowId:colId` of the last corner |
+| `filter` | Any | the [filter](#filter) of the sheet; a sheet without one has no such key |
 
 ### Cell content
 
@@ -112,6 +113,50 @@ A style is an Any map with any of:
 
 The empty map is the plain style. It is how a cell undoes the style of its row or column.
 
+### Filter
+
+A sheet has at most one filter, and everyone in the document sees the same one. It is one value: a
+client writes the whole of it at each change, so of two people who change it at once one wins. A
+client writes it only when the server announces the capability `sheets.filter`, because an older
+server refuses the key. The value is a map with these keys and no other:
+
+- `top`, a row id: the header row. It always shows.
+- `left` and `right`, column ids: the first and the last column.
+- `bottom`, a row id: the last row. Without it the filter runs to the last row of the sheet, also
+  when rows come later.
+- `cols`, a map from a column id to the condition of that column. It may be empty: the header then
+  shows its filter buttons and no row is hidden.
+
+A condition is a map with `hide` or `show` (never both), `if`, or one of the two and `if`:
+
+- `hide` is a list of the texts whose rows are hidden. A text it does not name shows.
+- `show` is a list of the only texts whose rows show.
+- `if` is a map with `is` and the operands that it takes:
+
+| `is` | Operands | A cell matches when |
+|---|---|---|
+| `empty`, `notEmpty` | none | its text is empty, or is not |
+| `contains`, `notContains`, `startsWith`, `endsWith`, `textIs` | `value`, a text of 1 to 255 UTF-16 units | its text does so, both in lower case |
+| `eq`, `ne`, `gt`, `ge`, `lt`, `le` | `value`, a finite number | its number compares so |
+| `between`, `notBetween` | `value` and `to`, finite numbers | its number lies from the one to the other, both included, or does not |
+| `dateIs`, `dateBefore`, `dateAfter` | `value`, a whole number from 0 to 2,958,465, the serial number of a day | its number falls on that day, before it, or after it |
+
+The text of a cell is the text it shows, with its number format and the locale of the workbook. A cell
+without content, or under a merge, has the empty text. Texts of `hide` and `show` are compared as they
+are, with upper and lower case apart. A cell text longer than 255 UTF-16 units is compared by its
+first 255, and that cut never splits a character. A cell that holds no number matches `ne` and
+`notBetween` and no other operator on a number or a date.
+
+A list has no text twice, and each text is at most 255 UTF-16 units. The lists of one filter hold at
+most 5,000 texts together, of at most 131,072 UTF-16 units together. A client writes the shorter of
+the two lists.
+
+A row between the header and the last row shows when it passes the condition of every column. The
+filter hides rows in the view only. It writes no `hidden` in `rowProps`, and a row hidden there stays
+hidden. A client works the rows out when it opens the sheet, when the filter changes and when a
+person asks for it. An edit alone neither hides nor shows a row, so a row does not vanish under the
+person who types in it.
+
 ## Writing rules
 
 The server does not enforce these. A client that breaks one loses other people's edits or its own
@@ -125,7 +170,7 @@ undo.
   tracked part is the insert of its id in `order`.
 - **W3.** Never delete structure, also when it is empty, because someone offline may be writing to it.
   An empty batch costs about 10 bytes. To delete a sheet, take its id out of `order` and delete the
-  entries of its lists, its ids and its merges in the same tracked action.
+  entries of its lists, its ids, its merges and its filter in the same tracked action.
 - **W4.** No transaction writes more than 512 KiB. Split a larger paste, in row order, and close the
   undo manager's capture after each part. The UI may undo the parts as one step. A client that was
   offline sends its own updates one by one, in order, never one merged difference.
@@ -184,6 +229,10 @@ The server (`achilles_sheets::project`) and every client read the same document 
   another cell with an entry, or when it overlaps a merge or an array already taken. An array whose
   `to` is its own cell counts as one of the 250,000 cells. One that reads as its anchor only for a
   reason above counts none.
+- **R10.** A filter whose header row is not live, or whose `bottom` is before its header row, is
+  dropped. `left` with `right`, and `bottom`, shrink as in R5. When the columns cross, the filter is
+  dropped. A condition of a column that is not live, or that lies outside the columns of the filter,
+  is left out.
 
 The searchable text of a Sheet is, per sheet in tab order, its name, then the literal texts and
 numbers of the grid in row then column order, with a tab between cells of a row and a newline between
@@ -207,6 +256,7 @@ client can always delete its way back under one.
 | Entries of `names` | 2,000 |
 | Rows of one sheet | 200,000 |
 | Columns of one sheet | 16,384 |
+| Texts in the lists of one filter | 5,000 |
 | Items of `order` | 200 |
 | Entries of `sheets` (a sheet once made stays) | 1,000 |
 | Live items of one batch | 8,192 |
