@@ -6,7 +6,8 @@ import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { tick } from '../../../api/__tests__/fakeSocket';
 import { meetingKeys } from '../../../api/queries/meetingKeys';
-import { resetRecordingConsent } from '../state/recordingState';
+import { advanceLivekitRun, createLivekitRunTracker, isRoomRecordingConsented } from '../state/recordingConsentRunTracker';
+import { nextRecordingClockSeq, resetRecordingConsent } from '../state/recordingState';
 import type { useMeetingSession } from '../state/useMeetingSession';
 import { createHarness, makeActiveRec, makeMeeting, MEETING_ID, wsRec } from './recordingConsentHarness';
 
@@ -313,4 +314,19 @@ describe('an active recording the person has not agreed to', () => {
       r.stop();
     });
   }
+
+  it('publishes nothing on a meeting answer from before a cut in the connection', () => {
+    const tracker = createLivekitRunTracker();
+    const follow = (connection: 'connected' | 'reconnecting') =>
+      advanceLivekitRun(tracker, { isRecording: true, reconnectEpoch: 0, connection });
+    follow('connected');
+    const answered = { atMs: Date.now(), seq: nextRecordingClockSeq(), fromFetchStart: true };
+    const allowed = () =>
+      isRoomRecordingConsented({
+        meeting: makeMeeting(), meetingId: MEETING_ID, epoch: 0, roomIsRecording: true, detailFetched: answered, tracker,
+      });
+    expect(allowed()).toBe(true);
+    follow('reconnecting');
+    expect(allowed()).toBe(false);
+  });
 });
