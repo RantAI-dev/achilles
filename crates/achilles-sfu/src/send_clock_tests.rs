@@ -120,6 +120,7 @@ fn a_packet_out_of_order_starts_the_stream_without_a_first_time() {
     clock.on_packet(NOW, &out_of_order(sent(NOW, SN, 1_000_000)));
     assert_eq!(clock.debug_state().start_time, Some(NOW));
     assert_eq!(clock.debug_state().ext_start_ts, Some(1_000_000));
+    assert_eq!(clock.debug_state().first_time, Some(0));
     assert_eq!(clock.expected_rtp_timestamp(NOW), None);
 
     // the next one in order gives the time, padding too

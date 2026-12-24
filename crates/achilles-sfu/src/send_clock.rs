@@ -112,6 +112,7 @@ pub struct SentPacket {
 pub struct SendClockDebugState {
     pub clock_rate: u32,
     pub start_time: Option<MonoNanos>,
+    /// `Some(0)` after a first packet that gave no time, see [`First::first_time`].
     pub first_time: Option<MonoNanos>,
     pub ext_start_ts: Option<u64>,
 }
@@ -246,10 +247,7 @@ impl SendClock {
         SendClockDebugState {
             clock_rate: self.clock_rate,
             start_time: self.first.map(|first| first.start_time),
-            first_time: self
-                .first
-                .map(|first| first.first_time)
-                .filter(|time| *time != 0),
+            first_time: self.first.map(|first| first.first_time),
             ext_start_ts: self.first.map(|first| first.ext_start_ts),
         }
     }
