@@ -29,7 +29,7 @@ class FakeLocalParticipant {
   }
   async setMicrophoneEnabled(on: boolean) { this.isMicrophoneEnabled = on; this.changed(on); }
   async setCameraEnabled(on: boolean) {
-    if (!on) await FakeRoom.cameraOff;
+    await (on ? FakeRoom.cameraOn : FakeRoom.cameraOff);
     this.isCameraEnabled = on;
     this.changed(on);
   }
@@ -43,6 +43,8 @@ export class FakeRoom {
   static recordingAtConnect = false;
   /** Holds back the camera on its way off. */
   static cameraOff: Promise<void> | null = null;
+  /** Holds back the camera on its way on, as while the browser asks for permission. */
+  static cameraOn: Promise<void> | null = null;
   /** How often a device was turned off since the page opened. */
   static timesOff = 0;
   state: string = ConnectionState.Disconnected;
@@ -105,6 +107,7 @@ type Detail = WithActiveRecording<MeetingDetail>;
 export async function openPage(atStart: ServerSays, roomIsRecording: boolean, holdAtStart?: boolean) {
   FakeRoom.recordingAtConnect = roomIsRecording;
   FakeRoom.cameraOff = null;
+  FakeRoom.cameraOn = null;
   FakeRoom.timesOff = 0;
   // Left out unless a test sets it, as by a server that does not send it.
   let hold = holdAtStart;
