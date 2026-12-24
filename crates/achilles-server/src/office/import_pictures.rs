@@ -8,6 +8,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use achilles_auth::OrgRole;
 use achilles_blobs::{
@@ -28,6 +29,10 @@ use super::handler::STORAGE_RETRY_SECS;
 const MAX_PICTURES: usize = 200;
 const MAX_PICTURE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_TOTAL_BYTES: usize = 100 * 1024 * 1024;
+/// The longest one run may spend on the pictures. A picture's reservation lasts an hour from its
+/// store, so all of them, and the settlement after them, must be done well within that: past it
+/// the first pictures are no longer counted or kept.
+pub(super) const PICTURE_PHASE: Duration = Duration::from_secs(600);
 
 /// The pictures one run stored, or began to store. Dropping it gives them back.
 pub(super) struct Pictures {

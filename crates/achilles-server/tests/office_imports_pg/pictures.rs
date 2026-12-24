@@ -2,6 +2,7 @@
 //! back.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use achilles_blobs::{
@@ -11,6 +12,7 @@ use achilles_blobs::{
 use achilles_core::asset_kind::AssetKind;
 use achilles_db::jobs::{JobRegistry, run_due_jobs_for_org};
 use achilles_office::OfficeImportJobView;
+use achilles_server::office::OfficeImports;
 use achilles_workspace::WorkspaceCaller;
 use achilles_workspace::files::images::ImageSize;
 use achilles_workspace::storage::{lock_org_storage, reconcile_org, used_bytes};
@@ -584,11 +586,7 @@ async fn a_picture_over_a_limit_or_no_picture_fails_the_import() {
     for (case, pictures, code) in cases {
         let many = pictures.len() > 200;
         deck.show(pictures);
-        let before = world
-            .store
-            .puts
-            .started
-            .load(std::sync::atomic::Ordering::SeqCst);
+        let before = world.store.puts.started.load(Ordering::SeqCst);
         let (job, _) = queue(&world, &world.owner, None).await;
         run(&world).await;
         assert_eq!(
@@ -597,11 +595,7 @@ async fn a_picture_over_a_limit_or_no_picture_fails_the_import() {
             "{case}"
         );
         assert_eq!(world.assets().await, 0, "{case}");
-        let after = world
-            .store
-            .puts
-            .started
-            .load(std::sync::atomic::Ordering::SeqCst);
+        let after = world.store.puts.started.load(Ordering::SeqCst);
         if many {
             assert_eq!(
                 after, before,
@@ -798,5 +792,166 @@ async fn a_lost_answer_of_the_commit_keeps_the_picture() {
         ),
         (1, 1)
     );
+    world.finish().await;
+}
+
+/// A lease short enough for a test to outlive it by holding two writes.
+const SHORT_LEASE: Duration = Duration::from_secs(4);
+/// Shorter than [`SHORT_LEASE`]; two of them are longer.
+const UNDER_A_LEASE: Duration = Duration::from_millis(2200);
+
+/// A server whose claims last `lease` and whose pictures may take `phase`.
+fn timed(world: &World, deck: &Arc<Deck>, lease: Duration, phase: Duration) -> Arc<OfficeImports> {
+    let server = deck_service(
+        world.pool.clone(),
+        world.child.clone(),
+        world.store.clone(),
+        deck,
+        LIMIT,
+    );
+    let server = Arc::into_inner(server).unwrap();
+    Arc::new(server.with_picture_timing_for_test(lease, phase))
+}
+
+fn writes(world: &World) -> usize {
+    world.store.puts.started.load(Ordering::SeqCst)
+}
+
+async fn status_and_attempts(world: &World, job: Uuid) -> (String, i16) {
+    sqlx::query_as("SELECT status, attempts FROM office_import_jobs WHERE id = $1")
+        .bind(job)
+        .fetch_one(&world.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_picture_phase_longer_than_the_lease_succeeds() {
+    let (world, deck) = World::with_deck(LIMIT).await;
+    deck.show([png(1, 1, 100), png(2, 2, 100)]);
+    let (job, _) = queue(&world, &world.owner, None).await;
+    let server = timed(&world, &deck, SHORT_LEASE, Duration::from_secs(60));
+    world.store.puts.hold(1);
+    let running = tokio::spawn(server.run_next());
+    world.store.puts.started_holding().await;
+    tokio::time::sleep(UNDER_A_LEASE).await;
+    world.store.puts.hold(2);
+    world.store.puts.release();
+    world.store.puts.started_holding().await;
+    tokio::time::sleep(UNDER_A_LEASE).await;
+
+    // Past the first lease: a second server finds nothing to recover and nothing to claim.
+    let second = timed(&world, &deck, SHORT_LEASE, Duration::from_secs(60));
+    second.recover().await;
+    world.pass_retry_delay().await;
+    assert_eq!(
+        status_and_attempts(&world, job).await,
+        ("running".to_owned(), 1)
+    );
+    assert!(second.run_next().await.is_none());
+    world.store.puts.release();
+
+    let view = running.await.unwrap().unwrap().unwrap();
+    assert_eq!(view.status.as_str(), "succeeded", "{view:?}");
+    assert_eq!(world.assets().await, 1);
+    assert_eq!(
+        status_and_attempts(&world, job).await,
+        ("succeeded".to_owned(), 1)
+    );
+    for blob in deck.last_named() {
+        assert_eq!(
+            (registrations(&world, blob).await, pins(&world, blob).await),
+            (1, 1)
+        );
+    }
+    world.finish().await;
+}
+
+#[tokio::test]
+async fn a_job_cancelled_between_two_pictures_stores_no_further_one() {
+    let (world, deck) = World::with_deck(LIMIT).await;
+    deck.show([png(1, 1, 100), png(2, 2, 100), png(3, 3, 100)]);
+    let (job, _) = queue(&world, &world.owner, None).await;
+    let before = writes(&world);
+    world.store.puts.hold(before + 1);
+    let running = tokio::spawn(world.imports.clone().run_next());
+    world.store.puts.started_holding().await;
+    let (status, cancelled) = world.cancel(&world.owner, job).await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    world.store.puts.release();
+    let view = running.await.unwrap().unwrap().unwrap();
+    assert_eq!(view.status.as_str(), "cancelled");
+
+    let named = deck.last_named();
+    assert_given_back(&world, &named[..1]).await;
+    assert_eq!(writes(&world) - before, 1);
+    world.finish().await;
+}
+
+#[tokio::test]
+async fn a_claim_taken_over_between_two_pictures_stops_the_first_run() {
+    let (world, deck) = World::with_deck(LIMIT).await;
+    deck.show([png(1, 1, 100), png(2, 2, 100)]);
+    let (job, _) = queue(&world, &world.owner, None).await;
+    let before = writes(&world);
+    world.store.puts.hold(before + 1);
+    let first = tokio::spawn(world.imports.clone().run_next());
+    world.store.puts.started_holding().await;
+    let lost = deck.last_named();
+
+    world.expire_lease(job).await;
+    let second = timed(&world, &deck, SHORT_LEASE, Duration::from_secs(60));
+    second.recover().await;
+    world.pass_retry_delay().await;
+    let view = second.run_next().await.unwrap().unwrap();
+    assert_eq!(view.status.as_str(), "succeeded", "{view:?}");
+    let kept = deck.last_named();
+    world.store.puts.release();
+    first.await.unwrap().unwrap().unwrap();
+
+    // One picture of the first run and both of the second.
+    assert_given_back(&world, &lost[..1]).await;
+    assert_eq!(writes(&world) - before, 3);
+    assert!(!has_row(&world, lost[1]).await);
+    assert_eq!(world.assets().await, 1);
+    for &blob in &kept {
+        assert!(has_row(&world, blob).await);
+        assert!(has_object(&world, blob));
+        assert_eq!(
+            (registrations(&world, blob).await, pins(&world, blob).await),
+            (1, 1)
+        );
+    }
+    world.finish().await;
+}
+
+#[tokio::test]
+async fn a_picture_phase_over_its_bound_is_tried_again() {
+    let (world, deck) = World::with_deck(LIMIT).await;
+    deck.show([png(1, 1, 100), png(2, 2, 100)]);
+    let (job, _) = queue(&world, &world.owner, None).await;
+    let server = timed(
+        &world,
+        &deck,
+        Duration::from_secs(180),
+        Duration::from_secs(1),
+    );
+    let before = writes(&world);
+    world.store.puts.hold(before + 1);
+    let running = tokio::spawn(server.run_next());
+    world.store.puts.started_holding().await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    world.store.puts.release();
+    running.await.unwrap().unwrap().unwrap();
+
+    assert_eq!(
+        status_and_attempts(&world, job).await,
+        ("queued".to_owned(), 1)
+    );
+    assert_eq!(world.assets().await, 0);
+    let named = deck.last_named();
+    assert_given_back(&world, &named[..1]).await;
+    assert!(!has_row(&world, named[1]).await);
+    assert_eq!(writes(&world) - before, 1);
     world.finish().await;
 }

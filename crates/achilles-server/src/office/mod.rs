@@ -71,6 +71,8 @@ pub struct OfficeImports {
     workspace: WorkspaceService,
     crdt: Arc<CrdtStore>,
     document_limits: HashMap<AssetKind, usize>,
+    /// How long one run may spend storing pictures.
+    picture_phase: Duration,
     /// Wakes the loop when a job was queued.
     wake: Notify,
     outbox_wake: Option<Arc<Notify>>,
@@ -98,6 +100,7 @@ impl OfficeImports {
             workspace: parts.workspace,
             crdt: parts.crdt,
             document_limits: parts.document_limits,
+            picture_phase: import_pictures::PICTURE_PHASE,
             wake: Notify::new(),
             outbox_wake: None,
         }
@@ -108,6 +111,19 @@ impl OfficeImports {
     #[must_use]
     pub fn with_commit_seam_for_test(mut self, seam: CommitSeam) -> Self {
         self.service = self.service.with_commit_seam_for_test(seam);
+        self
+    }
+
+    /// Lets a test end a claim, or the time for the pictures, without waiting for the real ones.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_picture_timing_for_test(
+        mut self,
+        lease: Duration,
+        picture_phase: Duration,
+    ) -> Self {
+        self.service = self.service.with_lease_for_test(lease);
+        self.picture_phase = picture_phase;
         self
     }
 
