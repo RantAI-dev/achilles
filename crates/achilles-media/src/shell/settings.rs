@@ -1,0 +1,260 @@
+//! The settings of the media server, from environment variables. docs/media-server.md lists them.
+
+use std::fmt;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+use achilles_core::ip_cidr::IpCidr;
+use achilles_media_token::{Key, KeyError, Keys};
+use tracing::level_filters::LevelFilter;
+
+use super::ShellConfig;
+use crate::{HostConfig, IceTcpConfig, Listen};
+
+const API_KEY: &str = "ACHILLES_LIVEKIT_API_KEY";
+const API_SECRET: &str = "ACHILLES_LIVEKIT_API_SECRET";
+const HOST: &str = "ACHILLES_HOST";
+const LOG_LEVEL: &str = "LOG_LEVEL";
+const NODE_IP: &str = "ACHILLES_MEDIA_NODE_IP";
+const SIGNAL_PORT: &str = "ACHILLES_MEDIA_SIGNAL_PORT";
+const TCP_PORT: &str = "ACHILLES_MEDIA_TCP_PORT";
+const UDP_PORT: &str = "ACHILLES_MEDIA_UDP_PORT";
+const TRUSTED_PROXIES: &str = "ACHILLES_TRUSTED_PROXIES";
+
+/// The version of LiveKit the clients are told. They choose by it what they ask for: from 1.13.7
+/// on, that a VP9 or AV1 track may come as separate layers, which this engine has not proven yet.
+const PROTOCOL_OF: &str = "1.13.6";
+
+/// Why the settings cannot be used. It names the variable and never shows its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsError {
+    pub variable: &'static str,
+    pub message: &'static str,
+}
+
+impl fmt::Display for SettingsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.variable, self.message)
+    }
+}
+
+impl std::error::Error for SettingsError {}
+
+/// The settings of the process.
+pub struct Settings {
+    /// Where the signalling WebSocket and the health routes listen.
+    pub signal: SocketAddr,
+    pub log_level: LevelFilter,
+    pub host: HostConfig,
+    pub shell: ShellConfig,
+}
+
+impl Settings {
+    pub fn from_env() -> Result<Self, SettingsError> {
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    /// Reads the settings through `lookup`. An empty variable counts as absent.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, SettingsError> {
+        let read = |name: &'static str| lookup(name).filter(|value| !value.is_empty());
+        let required = |name| read(name).ok_or(error(name, "is required"));
+        let port = |name, default: u16| match read(name) {
+            None => Ok(default),
+            Some(value) => value
+                .parse::<u16>()
+                .ok()
+                .filter(|port| *port > 0)
+                .ok_or(error(name, "must be a port from 1 to 65535")),
+        };
+
+        let id = required(API_KEY)?;
+        let secret = required(API_SECRET)?;
+        let key = Key::new(&id, &secret).map_err(|why| match why {
+            KeyError::Id => error(API_KEY, "must be printable ASCII without a space"),
+            KeyError::Secret => error(
+                API_SECRET,
+                "must be at least 32 bytes without control characters",
+            ),
+        })?;
+        let host = match read(HOST) {
+            Some(value) => ip(&value).ok_or(error(HOST, "must be a valid IP address"))?,
+            None => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        };
+        let node = ip(&required(NODE_IP)?)
+            .filter(|ip| !ip.is_unspecified() && !ip.is_multicast())
+            .ok_or(error(NODE_IP, "must be the IP address that clients reach"))?;
+        let log_level = match read(LOG_LEVEL) {
+            Some(value) => level(&value).ok_or(error(
+                LOG_LEVEL,
+                "must be one of trace, debug, info, warn, error",
+            ))?,
+            None => LevelFilter::INFO,
+        };
+        let trusted_proxies = match read(TRUSTED_PROXIES) {
+            Some(value) => networks(&value).ok_or(error(
+                TRUSTED_PROXIES,
+                "must be a comma-separated list of IP addresses or CIDRs",
+            ))?,
+            None => Vec::new(),
+        };
+        let listen = |port: u16| Listen {
+            bind: SocketAddr::new(host, port),
+            advertised: SocketAddr::new(node, port),
+        };
+
+        let mut shell = ShellConfig::new(Keys::from(key));
+        shell.trusted_proxies = trusted_proxies;
+        let mut config = HostConfig {
+            node_id: "ND_achilles".into(),
+            server_version: PROTOCOL_OF.into(),
+            udp: vec![listen(port(UDP_PORT, 7882)?)],
+            ice_tcp: IceTcpConfig {
+                listen: vec![listen(port(TCP_PORT, 7881)?)],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // The engine checks them again when the server API changes a participant.
+        let bytes = |size: usize| u32::try_from(size).unwrap_or(u32::MAX);
+        config.limit.max_metadata_size = bytes(shell.limits.metadata);
+        config.limit.max_attributes_size = bytes(shell.limits.attributes);
+        config.limit.max_participant_name_length = shell.limits.name;
+        Ok(Self {
+            signal: SocketAddr::new(host, port(SIGNAL_PORT, 7880)?),
+            log_level,
+            host: config,
+            shell,
+        })
+    }
+}
+
+const fn error(variable: &'static str, message: &'static str) -> SettingsError {
+    SettingsError { variable, message }
+}
+
+fn ip(value: &str) -> Option<IpAddr> {
+    value.parse().ok()
+}
+
+fn level(value: &str) -> Option<LevelFilter> {
+    match value {
+        "trace" => Some(LevelFilter::TRACE),
+        "debug" => Some(LevelFilter::DEBUG),
+        "info" => Some(LevelFilter::INFO),
+        "warn" => Some(LevelFilter::WARN),
+        "error" => Some(LevelFilter::ERROR),
+        _ => None,
+    }
+}
+
+fn networks(value: &str) -> Option<Vec<IpCidr>> {
+    value.split(',').map(|part| network(part.trim())).collect()
+}
+
+fn network(value: &str) -> Option<IpCidr> {
+    let Some((addr, prefix_len)) = value.split_once('/') else {
+        return ip(value).map(IpCidr::host);
+    };
+    let addr = ip(addr)?;
+    let longest = IpCidr::host(addr).prefix_len;
+    let prefix_len = prefix_len
+        .parse::<u8>()
+        .ok()
+        .filter(|len| *len <= longest)?;
+    Some(IpCidr { addr, prefix_len })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+
+    use super::*;
+
+    const SECRET: &str = "a-test-secret-with-more-than-32-bytes";
+
+    fn load(changes: &[(&str, &str)]) -> Result<Settings, SettingsError> {
+        let given = |name: &str| {
+            let changed = changes.iter().find(|(changed, _)| *changed == name);
+            match (changed, name) {
+                (Some((_, value)), _) => Some((*value).to_owned()),
+                (None, API_KEY) => Some("design-key".to_owned()),
+                (None, API_SECRET) => Some(SECRET.to_owned()),
+                (None, NODE_IP) => Some("192.0.2.10".to_owned()),
+                (None, _) => None,
+            }
+        };
+        Settings::from_lookup(given)
+    }
+
+    fn refused(changes: &[(&str, &str)]) -> SettingsError {
+        load(changes).err().expect("a refusal")
+    }
+
+    #[test]
+    fn the_ports_are_those_of_livekit_unless_told_otherwise() {
+        let settings = load(&[]).unwrap();
+        assert_eq!(settings.signal, "0.0.0.0:7880".parse().unwrap());
+        assert_eq!(settings.log_level, LevelFilter::INFO);
+        assert!(settings.shell.trusted_proxies.is_empty() && !settings.shell.simulate);
+        let listen = |port: u16| Listen {
+            bind: SocketAddr::from(([0, 0, 0, 0], port)),
+            advertised: SocketAddr::from(([192, 0, 2, 10], port)),
+        };
+        assert_eq!(settings.host.ice_tcp.listen, [listen(7881)]);
+        assert_eq!(settings.host.udp, [listen(7882)]);
+        assert_eq!(settings.host.limit.max_metadata_size, 4096);
+
+        let settings = load(&[
+            (HOST, "127.0.0.1"),
+            (SIGNAL_PORT, "17880"),
+            (TCP_PORT, "17881"),
+            (UDP_PORT, "17882"),
+            (LOG_LEVEL, "warn"),
+            (TRUSTED_PROXIES, "10.203.71.10, 192.0.2.0/24"),
+        ])
+        .unwrap();
+        assert_eq!(settings.signal, "127.0.0.1:17880".parse().unwrap());
+        assert_eq!(settings.log_level, LevelFilter::WARN);
+        let ports = |listen: &[Listen]| listen.iter().map(|l| l.bind.port()).collect::<Vec<_>>();
+        assert_eq!(ports(&settings.host.ice_tcp.listen), [17881]);
+        assert_eq!(ports(&settings.host.udp), [17882]);
+        let trusted = &settings.shell.trusted_proxies;
+        assert_eq!(trusted.len(), 2);
+        assert!(
+            trusted
+                .iter()
+                .any(|n| n.contains(ip("192.0.2.77").unwrap()))
+        );
+    }
+
+    #[test]
+    fn a_missing_or_wrong_value_names_its_variable() {
+        for variable in [API_KEY, API_SECRET, NODE_IP] {
+            assert_eq!(refused(&[(variable, "")]), error(variable, "is required"));
+        }
+        for (variable, value) in [
+            (API_KEY, "two words"),
+            (API_SECRET, "short"),
+            (HOST, "localhost"),
+            (NODE_IP, "meet.example.com"),
+            (NODE_IP, "0.0.0.0"),
+            (SIGNAL_PORT, "0"),
+            (TCP_PORT, "70000"),
+            (UDP_PORT, "x"),
+            (LOG_LEVEL, "INFO"),
+            (TRUSTED_PROXIES, "10.0.0.0/33"),
+            (TRUSTED_PROXIES, "10.0.0.1,,10.0.0.2"),
+        ] {
+            assert_eq!(refused(&[(variable, value)]).variable, variable, "{value}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_does_not_show_the_key() {
+        let secret = "short-secret";
+        let refusal = refused(&[(API_SECRET, secret)]);
+        assert!(!format!("{refusal} {refusal:?}").contains(secret));
+        let id = "design key";
+        let refusal = refused(&[(API_KEY, id)]);
+        assert!(!format!("{refusal} {refusal:?}").contains(id));
+    }
+}

@@ -51,6 +51,8 @@ base64ct = { version = "1.8.3", features = ["std"] }
 bytes = "1.12.2"
 # CSV export (achilles-sheet-files).
 csv = { version = "1.4", default-features = false }
+# Media server only (achilles-media): the join request of the clients is compressed with gzip.
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 hex = "0.4.3"
 hmac = "0.13.0"
 http = "1.6.0"
