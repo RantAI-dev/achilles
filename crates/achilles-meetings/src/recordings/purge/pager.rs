@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use super::store::{OpenUpload, RecordingPurgeStore};
+use super::store::{Listed, OpenUpload, RecordingPurgeStore};
 
 /// Most pages one listing may have. A page of S3 holds up to 1,000 entries.
 const MAX_PAGES: usize = 1_000;
@@ -42,8 +42,8 @@ impl<'a> ObjectPager<'a> {
         }
     }
 
-    /// The keys of the next page, or `None` after the last one.
-    pub(super) async fn next_page(&mut self) -> Result<Option<Vec<String>>, ListFailed> {
+    /// The objects of the next page, or `None` after the last one.
+    pub(super) async fn next_page(&mut self) -> Result<Option<Vec<Listed<String>>>, ListFailed> {
         if self.done {
             return Ok(None);
         }
@@ -79,7 +79,7 @@ impl<'a> ObjectPager<'a> {
             }
             Some(next) => self.next = Some(next),
         }
-        Ok(Some(page.keys))
+        Ok(Some(page.objects))
     }
 }
 
@@ -112,7 +112,9 @@ impl<'a> UploadPager<'a> {
     }
 
     /// The uploads of the next page, or `None` after the last one.
-    pub(super) async fn next_page(&mut self) -> Result<Option<Vec<OpenUpload>>, ListFailed> {
+    pub(super) async fn next_page(
+        &mut self,
+    ) -> Result<Option<Vec<Listed<OpenUpload>>>, ListFailed> {
         if self.done {
             return Ok(None);
         }

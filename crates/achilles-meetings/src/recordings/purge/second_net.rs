@@ -63,7 +63,9 @@ async fn second_net(
     let mut logs = ObjectPager::new(store, LOG_ROOT, timings.store_timeout);
     loop {
         match logs.next_page().await {
-            Ok(Some(keys)) => found.extend(keys.iter().filter_map(|key| parse_log_key(key))),
+            Ok(Some(objects)) => {
+                found.extend(objects.iter().filter_map(|(key, _)| parse_log_key(key)));
+            }
             Ok(None) => break,
             Err(_failed) => {
                 report.failed_calls += 1;
@@ -79,7 +81,7 @@ async fn second_net(
                 found.extend(
                     uploads
                         .iter()
-                        .filter_map(|upload| parse_log_key(&upload.key)),
+                        .filter_map(|(upload, _)| parse_log_key(&upload.key)),
                 );
             }
             Ok(None) => break,
@@ -97,7 +99,7 @@ async fn second_net(
             Ok(Some(uploads)) => found.extend(
                 uploads
                     .iter()
-                    .filter_map(|upload| parse_output_key(&upload.key)),
+                    .filter_map(|(upload, _)| parse_output_key(&upload.key)),
             ),
             Ok(None) => break,
             Err(_failed) => {
