@@ -127,3 +127,52 @@ describe('turning a device on while the last poll said nothing is being recorded
     page.stop();
   });
 });
+
+describe('an event about the recording that ended', () => {
+  for (const device of ['mic', 'camera', 'share'] as const) {
+    it(`does not make the last poll recent again when it comes late (${device})`, async () => {
+      const page = await endedAndQuiet();
+      page.serverSays(REC_2);
+      await page.pass(60_000);
+      await page.event('rec-1', 'ready', 11);
+      await page.pass(2_000);
+      const before = page.asked();
+      await page.turn(device, true);
+      await page.pass(100);
+      expect([page.live(), page.notice(), page.asked()]).toEqual(['nothing', 'rec-2', before + 1]);
+      await page.stay();
+      expect([page.live(), page.notice()]).toEqual([device === 'share' ? 'nothing' : device, 'none']);
+      page.stop();
+    });
+  }
+
+  it('does not carry a poll from before the room began to record again', async () => {
+    const page = await endedAndQuiet();
+    await page.turn('mic', true);
+    await page.flag(false);
+    page.serverSays(REC_2);
+    await page.flag(true);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'unnamed']);
+    const before = page.asked();
+    const answer = page.holdAnswers();
+    await page.event('rec-1', 'ready', 11);
+    expect([page.live(), page.asked()]).toEqual(['nothing', before + 1]);
+    await answer();
+    await page.pass(100);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
+    page.stop();
+  });
+
+  it('is no answer of the server, also when it ends the recording the page knew', async () => {
+    const page = await agreedToRec1();
+    await page.poll();
+    await page.turn('mic', false);
+    page.serverSays(REC_2);
+    await page.event('rec-1', 'processing', 10);
+    const before = page.asked();
+    await page.turn('mic', true);
+    await page.pass(100);
+    expect([page.live().includes('mic'), page.notice(), page.asked()]).toEqual([false, 'rec-2', before + 1]);
+    page.stop();
+  });
+});

@@ -3,11 +3,10 @@ import type { WithActiveRecording } from '../../../api/clients/meetingRecordings
 import { detailPollConfig } from './detailPoll';
 import {
   getEffectiveActiveRecording,
-  getMonotonicRecording,
   getTerminalRecordingSeq,
   hasRecordingConsent,
-  isActiveRecordingStatus,
   isHostRecordingStartPending,
+  isStampAfterRose,
   markRecordingConsented,
   nextRecordingClockSeq,
   type EffectiveActiveRecording,
@@ -77,24 +76,29 @@ export function getRoomRecording(
   return getEffectiveActiveRecording(meeting, epoch, roomIsRecording, null, detailFetched, rose);
 }
 
+/** When the page's meeting was fetched, and whether that fetch named an active recording. */
+interface ServerAnswer {
+  atMs?: number | null;
+  seq?: number | null;
+  fromFetchStart?: boolean | null;
+  namesActive?: boolean;
+}
+
 /** Two polls: a visible page has asked again by then, so an older answer means the page has stopped hearing. */
 const RECENT_ANSWER_MS = 2 * detailPollConfig.slowMs;
 
 /** The room says it is recording and the server's word that nothing runs is too old to publish on. */
 export function isServerNoneTooOld(
-  meeting: { id: string } | null | undefined,
-  epoch: number,
   effective: EffectiveActiveRecording,
-  detailFetched: { atMs?: number | null; fromFetchStart?: boolean | null } | null | undefined
+  detailFetched: ServerAnswer | null | undefined,
+  tracker: LivekitRunTracker | undefined
 ): boolean {
-  if (!meeting || !effective.finishing) return false;
-  // `finishing` means that no active recording is known, so a fetch and an ended frame both say "nothing runs".
-  const frame = getMonotonicRecording(epoch, meeting.id);
-  const saidAtMs = Math.max(
-    detailFetched?.fromFetchStart ? (detailFetched.atMs ?? 0) : 0,
-    frame && !isActiveRecordingStatus(frame.status) ? (frame.receivedAtMs ?? 0) : 0
-  );
-  return Date.now() - saidAtMs > RECENT_ANSWER_MS;
+  if (!effective.finishing) return false;
+  // Only a fetched meeting that names no recording says "nothing runs", as of when it was asked for. An event says
+  // that one recording ended, can come long after that, and tells nothing about the next one.
+  if (!detailFetched?.fromFetchStart || detailFetched.namesActive) return true;
+  if (!isStampAfterRose(detailFetched.seq, detailFetched.atMs, tracker?.roseSeq, tracker?.roseAtMs)) return true;
+  return Date.now() - (detailFetched.atMs ?? 0) > RECENT_ANSWER_MS;
 }
 
 export function bindConsentedRecordingToRun(
@@ -170,7 +174,7 @@ export function isRoomRecordingConsented(params: {
   meetingId: string;
   epoch: number;
   roomIsRecording?: boolean;
-  detailFetched?: { atMs?: number | null; seq?: number | null } | null;
+  detailFetched?: ServerAnswer | null;
   livekitToken?: LivekitConsentToken | null;
   tracker?: LivekitRunTracker;
 }): boolean {
@@ -178,7 +182,7 @@ export function isRoomRecordingConsented(params: {
   if (meeting?.kind === 'call') return true;
   if (isHostRecordingStartPending(meetingId)) return true;
   const effective = getRoomRecording(meeting, epoch, Boolean(roomIsRecording), detailFetched, tracker);
-  if (!effective.isActive) return !isServerNoneTooOld(meeting, epoch, effective, detailFetched);
+  if (!effective.isActive) return !isServerNoneTooOld(effective, detailFetched, tracker);
   if (effective.recordingId) return hasRecordingConsent(effective.recordingId);
   const runId = tracker?.runId ?? 0;
   if (runId > 0 && tracker?.boundByRun.has(runId)) return true;

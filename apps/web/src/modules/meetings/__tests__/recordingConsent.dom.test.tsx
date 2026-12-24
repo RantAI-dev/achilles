@@ -794,6 +794,11 @@ describe('recording consent state machine', () => {
     expect(h.getConnectCalls()[0].isRecordingConsented?.(true)).toBe(true);
     await h.receiveWs(wsRec('e5-1', 'r1', 'recording'));
     await h.receiveWs(wsRec('e5-2', 'r1', 'processing', T3, { endReason: 'host_stopped', endedAt: T3 }));
+    // The event makes the page fetch the meeting again, and that answer says that nothing is being recorded.
+    expect(h.getConnectCalls()[0].isRecordingConsented?.(true)).toBe(false);
+    await act(async () => {
+      await h.qc.fetchQuery({ queryKey: meetingKeys.detail(0, MEETING_ID), queryFn: async () => makeMeeting(), staleTime: 0 });
+    });
     expect(h.getConnectCalls()[0].isRecordingConsented?.(true)).toBe(true);
     // #5: Network disconnect -> r1 ends -> rejoin recording room without id MUST show connect_race prompt without false error.
     await act(async () => { h.getLastSession()!.emitPatch({ disconnectReason: 'connection_lost' }); });
