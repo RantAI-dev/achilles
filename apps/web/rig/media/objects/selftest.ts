@@ -4,13 +4,13 @@
  *
  *   bun rig/media/objects/selftest.ts
  */
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { loadavg, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ANA, BEN, cam, frame, KEY, mic, objectName, pathOf, person, plainLog, RECORDING, seal, state, US } from './__tests__/writer';
-import { hiddenPicture, leadingPictures, skippedTone } from './crafted';
+import { hiddenPicture, leadingPictures, looseLogs, skippedTone, zeroSpace } from './crafted';
 import { burst, composed, FPS, mix, opus, pictures, pulses, rms, voices, vp8, type Patch } from './made';
 
 const SECONDS = 10;
@@ -36,10 +36,26 @@ const others: Media[] = [
   { id: BEN, who: person(BEN, 'PA_ben', 'Ben Hartono'), pictures: [], packets: opus(voices(SECONDS, [2])) },
 ];
 
-/** Objects of 5 s, and the keys with their rows. */
-async function bucket(name: string, people: Media[]): Promise<{ objects: string; keys: string }> {
+/** Seals the objects into a bucket and writes the keys, with a row for each that has one. */
+async function store(name: string, logs: { plain: Buffer; row?: boolean; firstUs: number; lastUs: number }[]): Promise<{ objects: string; keys: string }> {
   const objects = join(root, name, 'bucket');
   const rows: object[] = [];
+  for (const [seq, { plain, row = true, firstUs, lastUs }] of logs.entries()) {
+    const sealed = await seal(plain, objectName(seq));
+    const path = join(objects, pathOf(objectName(seq)));
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, sealed);
+    if (row) rows.push({ fence: 1, seq, bytes: sealed.length, sha256: createHash('sha256').update(sealed).digest('hex'), firstUs, lastUs });
+  }
+  const keys = join(root, name, 'keys.json');
+  const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
+  writeFileSync(keys, JSON.stringify({ recordings: { [RECORDING]: { masterKey: hex(KEY.master), keySalt: hex(KEY.salt), rows } } }));
+  return { objects, keys };
+}
+
+/** Objects of 5 s, and the keys with their rows. */
+async function bucket(name: string, people: Media[]): Promise<{ objects: string; keys: string }> {
+  const logs: Parameters<typeof store>[1] = [];
   const tracks = people.flatMap((p, k) => [...(p.pictures.length ? [cam(2 * k + 1, p.id)] : []), mic(2 * k + 2, p.id)]);
   for (let seq = 0; seq * 5 < SECONDS; seq++) {
     const start = US + seq * 5_000_000;
@@ -51,17 +67,9 @@ async function bucket(name: string, people: Media[]): Promise<{ objects: string;
       state({ us: start, people: people.map((p) => p.who), tracks }),
       ...frames.map((f) => frame(f.n, f.flags, f.us, f.data)),
     );
-    const sealed = await seal(plain, objectName(seq));
-    const path = join(objects, pathOf(objectName(seq)));
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, sealed);
-    const sha256 = createHash('sha256').update(sealed).digest('hex');
-    rows.push({ fence: 1, seq, bytes: sealed.length, sha256, firstUs: start, lastUs: Math.max(start, ...frames.map((f) => f.us)) });
+    logs.push({ plain, firstUs: start, lastUs: Math.max(start, ...frames.map((f) => f.us)) });
   }
-  const keys = join(root, name, 'keys.json');
-  const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
-  writeFileSync(keys, JSON.stringify({ recordings: { [RECORDING]: { masterKey: hex(KEY.master), keySalt: hex(KEY.salt), rows } } }));
-  return { objects, keys };
+  return store(name, logs);
 }
 
 /** One MP4 of 1280x720 and one WebM of 640x360, the mark only in a tile. */
@@ -75,17 +83,31 @@ function files(name: string, mark: (i: number) => boolean, sound: Float32Array):
   return { objects };
 }
 
+/** Scans that run next to each other; each one uses a single thread. */
+const SLOTS = 3;
+const slots = Array.from({ length: SLOTS }, () => Promise.resolve());
+const cases: Promise<void>[] = [];
 let failed = 0;
-function expect(label: string, from: { objects: string; keys?: string }, exit: number, verdict: string, range?: string): void {
-  const args = ['--objects', from.objects, '--forbid', forbid, '--out', join(root, 'out', label.replaceAll(' ', '-'))];
+
+/** Starts the scan as soon as a slot is free. */
+function expect(label: string, from: { objects: string; keys?: string }, exit: number, verdict: string, range?: string, ...more: string[]): void {
+  const args = ['--objects', from.objects, '--forbid', forbid, '--out', join(root, 'out', label.replaceAll(' ', '-')), ...more];
   if (from.keys) args.push('--keys', from.keys);
   if (range) args.push('--expect-found', range);
-  const run = spawnSync(process.execPath, [SCAN, ...args], { encoding: 'utf8', timeout: 120_000 });
-  const last = run.stdout.trimEnd().split('\n').pop();
-  const good = run.status === exit && last === verdict;
-  if (!good) failed++;
-  console.log(`${good ? 'pass' : 'FAIL'}  ${label}: exit ${run.status} ${last}, load ${loadavg()[0]!.toFixed(2)}`);
-  if (!good) console.log(run.stdout.slice(-3000) + run.stderr.slice(-2000));
+  const scan = (): Promise<void> => new Promise((resolve) => {
+    execFile(process.execPath, [SCAN, ...args], { encoding: 'utf8', timeout: 120_000, maxBuffer: 1 << 26 }, (error, stdout, stderr) => {
+      const code = error ? error.code : 0;
+      const last = stdout.trimEnd().split('\n').pop();
+      const good = code === exit && last === verdict;
+      if (!good) failed++;
+      console.log(`${good ? 'pass' : 'FAIL'}  ${label}: exit ${code} ${last}, load ${loadavg()[0]!.toFixed(2)}`);
+      if (!good) console.log(stdout.slice(-3000) + stderr.slice(-2000));
+      resolve();
+    });
+  });
+  const slot = cases.length % SLOTS;
+  slots[slot] = slots[slot]!.then(scan);
+  cases.push(slots[slot]!);
 }
 
 const began = Date.now();
@@ -128,6 +150,16 @@ try {
   });
   expect('a second file behind the first', double, 2, 'NOT PROVEN');
 
+  expect('zero space behind the index', lone('space-mp4', (p) => zeroSpace(p, join(cleanFiles.objects, 'finished/a.mp4'))), 0, 'CLEAN');
+
+  const logs = looseLogs();
+  expect('a mark on a keyframe without a row', await store('loose-marked', logs.marked), 1, 'FOUND');
+  expect('a new track over two objects without a row', await store('loose-clean', logs.clean), 0, 'CLEAN');
+  expect('a keyframe one byte short', await store('cut-key', logs.cut), 2, 'NOT PROVEN');
+  const lossy = await store('lossy', logs.lossy);
+  expect('pictures behind a loss', lossy, 2, 'NOT PROVEN');
+  expect('pictures behind a loss, allowed', lossy, 0, 'CLEAN', undefined, '--allow-loss');
+
   const one = (i: number): boolean => i === 33;
   const short = await bucket('short-logs', only({ pictures: camera(one), packets: opus(burst(SECONDS, 3.3)) }));
   expect('one picture and one burst in logs', short, 1, 'FOUND');
@@ -135,6 +167,7 @@ try {
   expect('one short mark does not fill a longer range', short, 2, 'NOT PROVEN', logRange);
   const shortFiles = files('short-files', one, mix(choir, burst(SECONDS, 3.3)));
   expect('one picture and one burst in finished files', shortFiles, 0, 'FOUND', '0s..5s');
+  await Promise.all(cases);
   const report = readFileSync(join(root, 'out', 'one-picture-and-one-burst-in-finished-files', 'report.txt'), 'utf8');
   const single = ['a.mp4', 'b.webm'].every((f) => report.split('\n').filter((l) => l.startsWith('  magenta') && l.includes(f)).length === 1);
   if (!single) failed++;

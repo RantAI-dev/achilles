@@ -1,6 +1,7 @@
-/** Finished files for the self test that no composer should write, each hiding a mark from a player. */
+/** Files and logs for the self test: what no composer should write, and what is easily taken for it. */
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { ANA, cam, frame, plainLog, state, US } from './__tests__/writer';
 import { ivf, ogg } from './containers';
 import { composed, opus, pictures, vp8, type Patch } from './made';
 
@@ -34,4 +35,39 @@ export function skippedTone(path: string): void {
   const bytes = readFileSync(path);
   bytes.writeUInt16LE(9600, bytes.indexOf('OpusHead') + 10);
   writeFileSync(path, bytes);
+}
+
+/** The same file with half a megabyte of zeros behind it. */
+export function zeroSpace(path: string, from: string): void {
+  const free = Buffer.alloc(449_552);
+  free.writeUInt32BE(free.length, 0);
+  free.write('free', 4);
+  writeFileSync(path, Buffer.concat([readFileSync(from), free]));
+}
+
+interface Log {
+  plain: Buffer;
+  row: boolean;
+  firstUs: number;
+  lastUs: number;
+}
+
+/** One object with the pictures of one camera, `seq` seconds in. */
+function log(seq: number, track: number, data: Uint8Array[], row = true, lostAt = -1): Log {
+  const firstUs = US + seq * 1_000_000;
+  const records = data.map((d, i) => frame(track, ((d[0]! & 1) === 0 ? 1 : 0) | (i === lostAt ? 2 : 0), firstUs + i * 100_000, d));
+  return { plain: plainLog(state({ us: firstUs, tracks: [cam(track, ANA)] }), ...records), row, firstUs, lastUs: firstUs + (data.length - 1) * 100_000 };
+}
+
+/** Logs whose pictures build on another object, are cut, or follow a loss. */
+export function looseLogs(): Record<'marked' | 'clean' | 'cut' | 'lossy', Log[]> {
+  const good = vp8(640, 360, pictures(640, 360, 6, full, () => false));
+  // The mark comes in with the third picture, so only the first keyframe of this stream shows it truly.
+  const late = vp8(1280, 720, pictures(1280, 720, 6, { x: 0, y: 0, width: 1280, height: 720 }, (i) => i >= 2));
+  return {
+    marked: [log(0, 1, good), log(1, 1, late.slice(0, 2), false), log(2, 1, late.slice(2), true)],
+    clean: [log(0, 1, good), log(1, 2, good.slice(0, 3), false), log(2, 2, good.slice(3), false)],
+    cut: [log(0, 1, [good[0]!.subarray(0, -1), ...good.slice(1)])],
+    lossy: [log(0, 1, good, true, 3)],
+  };
 }
