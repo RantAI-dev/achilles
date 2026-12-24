@@ -1,9 +1,12 @@
 import type { MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import type { WithActiveRecording } from '../../../api/clients/meetingRecordings';
+import { detailPollConfig } from './detailPoll';
 import {
   getEffectiveActiveRecording,
+  getMonotonicRecording,
   getTerminalRecordingSeq,
   hasRecordingConsent,
+  isActiveRecordingStatus,
   isHostRecordingStartPending,
   markRecordingConsented,
   nextRecordingClockSeq,
@@ -72,6 +75,26 @@ export function getRoomRecording(
 ): EffectiveActiveRecording {
   const rose = tracker ? { atMs: tracker.roseAtMs, seq: tracker.roseSeq } : null;
   return getEffectiveActiveRecording(meeting, epoch, roomIsRecording, null, detailFetched, rose);
+}
+
+/** Two polls: a visible page has asked again by then, so an older answer means the page has stopped hearing. */
+const RECENT_ANSWER_MS = 2 * detailPollConfig.slowMs;
+
+/** The room says it is recording and the server's word that nothing runs is too old to publish on. */
+export function isServerNoneTooOld(
+  meeting: { id: string } | null | undefined,
+  epoch: number,
+  effective: EffectiveActiveRecording,
+  detailFetched: { atMs?: number | null; fromFetchStart?: boolean | null } | null | undefined
+): boolean {
+  if (!meeting || !effective.finishing) return false;
+  // `finishing` means that no active recording is known, so a fetch and an ended frame both say "nothing runs".
+  const frame = getMonotonicRecording(epoch, meeting.id);
+  const saidAtMs = Math.max(
+    detailFetched?.fromFetchStart ? (detailFetched.atMs ?? 0) : 0,
+    frame && !isActiveRecordingStatus(frame.status) ? (frame.receivedAtMs ?? 0) : 0
+  );
+  return Date.now() - saidAtMs > RECENT_ANSWER_MS;
 }
 
 export function bindConsentedRecordingToRun(
@@ -155,7 +178,7 @@ export function isRoomRecordingConsented(params: {
   if (meeting?.kind === 'call') return true;
   if (isHostRecordingStartPending(meetingId)) return true;
   const effective = getRoomRecording(meeting, epoch, Boolean(roomIsRecording), detailFetched, tracker);
-  if (!effective.isActive) return true;
+  if (!effective.isActive) return !isServerNoneTooOld(meeting, epoch, effective, detailFetched);
   if (effective.recordingId) return hasRecordingConsent(effective.recordingId);
   const runId = tracker?.runId ?? 0;
   if (runId > 0 && tracker?.boundByRun.has(runId)) return true;
