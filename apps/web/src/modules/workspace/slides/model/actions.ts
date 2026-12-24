@@ -10,10 +10,11 @@ import { planAddImage, planAddLine, planAddShape, planAddText, planDuplicate, pl
 import { planSetBackground, planSetBackgroundPicture, planSetSize, planSetTheme, planSetThemeColors, planSetThemeFonts, type Theme } from './deckActions';
 import type { ColorScheme, Fonts, Transition } from './keyValues';
 import { planSetLayout } from './layoutActions';
+import { planSetLine } from './lineActions';
 import {
   planAddSlide, planDeleteSlides, planDuplicateSlides, planMoveSlides, planSetHidden, planSetName, planSetTransition,
 } from './slideActions';
-import type { FillValue, LineValue, LinkValue } from './styleValues';
+import type { ColorValue, Dash, FillValue, LineValue, LinkValue } from './styleValues';
 import { planAddTable, planDelete, planInsert, planSetHeaderRow, planSize } from './tableActions';
 import type { DeckReading } from './deckModel';
 import type { Plan } from './writer';
@@ -25,6 +26,8 @@ export interface Refused { refused: Limited }
 export type { CellArea, CellAt, CellFormat, Order, Theme };
 export type Flip = 'h' | 'v' | 'hv' | null;
 export interface Placed { frame: Frame; rot: number; flip: Flip }
+/** One or several parts of an outline; `none` takes it away. */
+export interface LinePart { none?: true; color?: ColorValue; width?: number; dash?: Dash | 'solid'; start?: LineEnd; end?: LineEnd }
 export interface NewPicture { src: string; width: number; height: number }
 /** `null` deletes a key that may be absent; a key that is left out stays. */
 export interface BoxFormat {
@@ -67,6 +70,8 @@ export interface DeckActions {
   /** A table given another width or height has its columns or rows sized with it. */
   place(page: string, changes: ReadonlyMap<string, Placed>): Refused | undefined;
   format(page: string, ids: readonly string[], change: BoxFormat): Refused | undefined;
+  /** Each box keeps what of its outline is not named; only lines have ends. */
+  setLine(page: string, ids: readonly string[], part: LinePart): Refused | undefined;
   /** Boxes moved together keep their order. A step goes past the next box that is shown. */
   order(page: string, ids: readonly string[], how: Order): Refused | undefined;
   /** Groups the boxes, with all that is grouped with them. */
@@ -125,6 +130,7 @@ export function createActions(submit: Submit): DeckActions {
     remove: (page, ids) => submit((view) => planRemove(view, page, ids), undefined),
     place: (page, changes) => submit((view) => planPlace(view, page, changes), undefined),
     format: (page, ids, change) => submit((view) => planFormat(view, page, ids, change), undefined),
+    setLine: (page, ids, part) => submit((view) => planSetLine(view, page, ids, part), undefined),
     order: (page, ids, how) => submit((view) => planOrder(view, page, ids, how), undefined),
     group: (page, ids) => submit<string | null>((view) => planGroup(view, page, ids), null),
     ungroup: (page, ids) => submit((view) => planUngroup(view, page, ids), undefined),
