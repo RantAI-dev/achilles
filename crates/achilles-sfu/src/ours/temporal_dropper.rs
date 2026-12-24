@@ -17,7 +17,7 @@
 
 use std::fmt;
 
-use super::{PaddingFilter, Received, ReceivedWindow};
+use super::{PaddingFilter, Received, ReceivedWindow, padding_filter};
 use crate::codecmunger::{self, CodecMungerError, MAX_HEADER_SIZE};
 use crate::packet::PacketInfo;
 use crate::rtpmunger::{self, RtpMunger, SequenceNumberOrdering, TranslationParamsRtp};
@@ -90,6 +90,8 @@ pub struct DropperCounters {
 pub struct TemporalDropper {
     received: ReceivedWindow,
     padding_filter: PaddingFilter,
+    /// What the padding filters of the sources before this one counted.
+    earlier_padding: padding_filter::Counters,
     rtp_munger: RtpMunger,
     codec_munger: codecmunger::Vp8,
     temporal_selector: temporallayerselector::Vp8,
@@ -115,6 +117,7 @@ impl TemporalDropper {
         Self {
             received: ReceivedWindow::new(),
             padding_filter: PaddingFilter::new(),
+            earlier_padding: padding_filter::Counters::default(),
             rtp_munger: RtpMunger::new(),
             codec_munger: codecmunger::Vp8::new(),
             temporal_selector: temporallayerselector::Vp8::new(),
@@ -131,8 +134,11 @@ impl TemporalDropper {
     /// The highest temporal layer the subscriber should get, 0 to 2; a value outside is moved to
     /// the nearest of them. Takes effect as the selector allows: a step down after the end of a
     /// frame, a step up at a sync frame of the next layer or at a key frame.
+    ///
+    /// -1 does not pause the stream, as it would in LiveKit (forwarder.go:2286-2290): it is moved
+    /// to 0, and layer 0 goes on. A caller that wants to pause stops sending packets to the dropper
+    /// itself.
     pub fn set_target_temporal(&mut self, layer: i32) {
-        // Go reads -1 as a paused stream (forwarder.go:2286-2290), which is not a layer.
         self.target_temporal = layer.clamp(0, MAX_LAYER_TEMPORAL);
     }
 
@@ -157,6 +163,12 @@ impl TemporalDropper {
     #[must_use]
     pub fn counters(&self) -> DropperCounters {
         self.counters
+    }
+
+    /// What the padding filter could not do, added up over every source of this stream.
+    #[must_use]
+    pub fn padding_counters(&self) -> padding_filter::Counters {
+        self.earlier_padding.plus(self.padding_filter.counters())
     }
 
     // rtpmunger.go:105-107, GetExtLastTimestamp
@@ -305,6 +317,7 @@ impl TemporalDropper {
     /// One window and one padding filter per incoming stream.
     fn begin_source(&mut self, ssrc: u32) {
         self.received = ReceivedWindow::new();
+        self.earlier_padding = self.padding_counters();
         self.padding_filter = PaddingFilter::new();
         self.active_ssrc = Some(ssrc);
     }

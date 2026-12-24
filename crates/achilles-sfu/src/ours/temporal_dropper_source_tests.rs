@@ -457,6 +457,44 @@ fn without_a_switch_no_packet_of_another_source_goes_out() {
 }
 
 #[test]
+fn the_padding_counters_add_up_over_the_sources() {
+    let counted = |exclude_range, sn_adjustment| padding_filter::Counters {
+        exclude_range,
+        sn_adjustment,
+    };
+    let mut d = TemporalDropper::new();
+    assert_eq!(d.padding_counters(), counted(0, 0));
+
+    // before the start: said to be in order though it is below 7005
+    assert_eq!(pad(&mut d, pic(7005, 200, 0, 50), A), dropped());
+    assert_eq!(pad(&mut d, pic(7003, 200, 0, 50), A), dropped());
+    assert_eq!(d.padding_counters(), counted(1, 0));
+
+    // 41 is missing, and 101 excluded ranges push it out of the history of 100
+    assert!(switch(&mut d, second_key(), B, 3000));
+    assert!(forward(&mut d, second_key(), B).is_some());
+    for i in 0..101_u16 {
+        let sn = 42 + 2 * u64::from(i);
+        assert_eq!(pad(&mut d, pic(sn, 3000, 0, 9), B), dropped());
+        assert!(forward(&mut d, pic(sn + 1, 3002 + i, 0, 9), B).is_some());
+    }
+    let late = pic(41, 3001, 0, 9).late();
+    assert_eq!(forward(&mut d, late, B), None);
+    assert_eq!(d.padding_counters(), counted(1, 1));
+
+    // a refused switch adds nothing, a switch keeps the sum
+    assert!(!switch(&mut d, pic(10, 77, 0, 200), C, 3000));
+    assert_eq!(d.padding_counters(), counted(1, 1));
+    let third = key(900, 77, 200);
+    assert!(switch(&mut d, third, C, 3000));
+    assert_eq!(d.padding_counters(), counted(1, 1));
+    assert!(forward(&mut d, third, C).is_some());
+    assert_eq!(pad(&mut d, pic(905, 77, 0, 200), C), dropped());
+    assert_eq!(pad(&mut d, pic(903, 77, 0, 200), C), dropped());
+    assert_eq!(d.padding_counters(), counted(2, 1));
+}
+
+#[test]
 fn padding_before_the_start_belongs_to_its_own_source() {
     let mut d = TemporalDropper::new();
     assert_eq!(pad(&mut d, pic(7000, 200, 0, 50), A), dropped());
