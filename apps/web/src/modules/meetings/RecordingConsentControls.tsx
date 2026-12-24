@@ -10,6 +10,8 @@ const ROOM_CHECK_TEXT: Record<RoomCheckLine, string> = {
   retrying:
     'Could not check whether this meeting is being recorded. Your microphone, camera and screen share stay off. Trying again.',
   failed: 'Could not check whether this meeting is being recorded, so your device stays off. Please try again.',
+  withdrawal_open:
+    'Your microphone, camera and screen share stay off until your withdrawal or your Stay has reached the server.',
   share_stopped: 'Your screen share was stopped and will need to be started again.',
 };
 
@@ -18,12 +20,30 @@ function devicesBackText({ mic, camera }: DevicesBack): string {
   return mic ? 'Your microphone is on again.' : 'Your camera is on again.';
 }
 
+const ConsentButtons: React.FC<{ controls: RecordingConsentControlsState }> = ({ controls }) => {
+  const { canWithdraw, canStay, isWithdrawing, isStoring, withdraw, stay } = controls;
+  return (
+    <div className="flex flex-wrap gap-2">
+      {canStay && (
+        <Button type="button" variant="outline" size="sm" disabled={isStoring || isWithdrawing} onClick={stay}>
+          Stay in the recording
+        </Button>
+      )}
+      {canWithdraw && (
+        <Button type="button" variant="outline" size="sm" disabled={isWithdrawing} onClick={withdraw}>
+          Withdraw consent
+        </Button>
+      )}
+    </div>
+  );
+};
+
 /** Under the stage: why a device is off or on again, and the consent controls while the recorder enforces consent. */
 export const RecordingConsentControls: React.FC<{ controls?: RecordingConsentControlsState }> = ({ controls }) => {
   if (!controls) return null;
-  const { canWithdraw, canStay, isWithdrawing, withdrawFailure, notStored, isStoring, roomCheck, devicesBack, withdraw, stay, retryStay } = controls;
+  const { canWithdraw, canStay, withdrawFailure, notStored, isStoring, roomCheck, devicesBack, retryStay } = controls;
   const line = [devicesBack && devicesBackText(devicesBack), roomCheck && ROOM_CHECK_TEXT[roomCheck]].filter(Boolean).join(' ');
-  const isEmpty = !canWithdraw && !notStored && !withdrawFailure && !line;
+  const isEmpty = !canWithdraw && !canStay && !notStored && !withdrawFailure && !line;
 
   return (
     <div className={cn(!isEmpty && 'flex shrink-0 flex-col gap-2 border-t border-border bg-card px-3 py-2 text-xs')}>
@@ -53,22 +73,15 @@ export const RecordingConsentControls: React.FC<{ controls?: RecordingConsentCon
           {withdrawFailure === 'failed' && ' Your microphone, camera and screen share were turned off.'}
         </p>
       )}
-      {canWithdraw && (
+      {(canWithdraw || canStay) && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-muted-foreground">
-            What was recorded before you withdraw stays in the recording. The others in the meeting can still hear
-            and see you.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {canStay && (
-              <Button type="button" variant="outline" size="sm" disabled={isStoring || isWithdrawing} onClick={stay}>
-                Stay in the recording
-              </Button>
-            )}
-            <Button type="button" variant="outline" size="sm" disabled={isWithdrawing} onClick={withdraw}>
-              Withdraw consent
-            </Button>
-          </div>
+          {canWithdraw && (
+            <p className="text-muted-foreground">
+              What was recorded before you withdraw stays in the recording. The others in the meeting can still hear
+              and see you.
+            </p>
+          )}
+          <ConsentButtons controls={controls} />
         </div>
       )}
     </div>

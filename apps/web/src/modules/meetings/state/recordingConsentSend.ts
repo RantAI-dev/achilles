@@ -95,6 +95,9 @@ export function getConnectionConsent(recordingId: string, connectionId: string):
 /** True once this page has withdrawn from the recording, for the text of the next notice. */
 export const hasWithdrawn = (recordingId: string): boolean => withdrawn.has(recordingId);
 
+/** The person withdrew, and the server has stored neither that nor a Stay since. */
+export const hasOpenWithdrawal = (recordingId: string): boolean => blocked.has(recordingId);
+
 function cancel(entry: Entry): void {
   entry.job += 1;
   if (entry.timer !== null) clearTimeout(entry.timer);
