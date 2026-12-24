@@ -39,7 +39,7 @@ class FakeLocalParticipant {
   }
   live() { return [...this.tracks.values()].filter((t) => !t.isMuted).map((t) => t.source); }
 
-  private publish(source: string) {
+  private addLive(source: string) {
     const processor = source === Camera ? this.processor : undefined;
     this.tracks.set(source, { source, isMuted: false, processor, getProcessor: () => processor });
     this.room.emit(RoomEvent.LocalTrackPublished, { source }, this);
@@ -51,7 +51,7 @@ class FakeLocalParticipant {
       this.room.emit(RoomEvent.TrackUnmuted, { source }, this);
       return;
     }
-    const published = Promise.resolve(until).then(() => this.publish(source));
+    const published = Promise.resolve(until).then(() => this.addLive(source));
     this.publishing.set(source, published);
     await published;
     this.publishing.delete(source);
@@ -78,7 +78,7 @@ class FakeLocalParticipant {
     this.called('share', on);
     if (!on) await this.offGates.get(ScreenShare);
     for (const source of [ScreenShare, ScreenShareAudio]) {
-      if (on) this.publish(source);
+      if (on) this.addLive(source);
       else if (this.tracks.delete(source)) this.room.emit(RoomEvent.LocalTrackUnpublished, { source }, this);
     }
   }
