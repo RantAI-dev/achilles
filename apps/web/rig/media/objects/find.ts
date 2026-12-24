@@ -12,11 +12,12 @@ export interface Picture {
 }
 
 /**
- * Chroma of `#ff00ff` is near (202, 222) with BT.601 and (214, 230) with BT.709. A tile counts when
- * 3 of 4 samples are past both limits; half magenta (`#800080`) stays below them.
+ * Chroma of `#ff00ff` is near (202, 222) with BT.601 and (214, 230) with BT.709, and a little over
+ * (200, 212) when the two are mixed up on the way. A tile counts when 3 of 4 samples are past both
+ * limits. A weaker magenta such as `#e619e6`, which colourful test pictures draw, stays below.
  */
-const MIN_U = 172;
-const MIN_V = 184;
+const MIN_U = 190;
+const MIN_V = 211;
 /** Edge of a block in chroma samples; a tile is 2 by 2 blocks, so 16 by 16 pixels, every 8 pixels. */
 const BLOCK = 4;
 const TILE_HITS = (BLOCK * 2) ** 2 * 0.75;
