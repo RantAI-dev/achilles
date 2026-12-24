@@ -23,7 +23,7 @@ mod null;
 mod ordered_map;
 mod vp8;
 
-pub use null::Null;
+pub use null::{Null, NullDebugState};
 pub use vp8::{Vp8, Vp8DebugState};
 
 use crate::codec::vp8::Vp8Error;
@@ -170,6 +170,33 @@ mod tests {
             Ok(CodecHeader::default())
         );
         assert_eq!(null.get_state(), None);
+    }
+
+    #[test]
+    fn a_null_munger_ignores_every_packet() {
+        // null.go:42-50
+        let packet = PacketInfo {
+            ext_sequence_number: 1,
+            ext_timestamp: 2,
+            ssrc: 3,
+            payload_type: 96,
+            marker: true,
+            payload: &[],
+            spatial: -1,
+            temporal: 2,
+            is_key_frame: true,
+            vp8: Some(crate::codec::vp8::Vp8Descriptor::default()),
+            is_out_of_order: false,
+            arrival: 0,
+        };
+        let mut null = Null::new();
+        null.set_last(&packet);
+        null.update_offsets(&packet);
+        assert_eq!(
+            null.update_and_get(&packet, true, true, -1),
+            Ok((0, CodecHeader::default()))
+        );
+        assert_eq!(null.debug_state(), NullDebugState { seeded_state: None });
     }
 
     #[test]
