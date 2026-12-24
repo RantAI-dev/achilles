@@ -15172,7 +15172,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Recording unavailable or server busy */
+            /** @description Recording unavailable, earlier recordings still being prepared, or server busy */
             503: {
                 headers: {
                     /** @description Seconds to wait before retrying */
