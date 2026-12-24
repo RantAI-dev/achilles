@@ -104,6 +104,7 @@ export function createDeckModel(doc: Y.Doc, options: { textOrigin: unknown; rand
     // Nothing of the stand-in may be written to.
     body: (place) => (standIn ? null : reader.body(place)),
     textRules: (place) => reader.textRules(place),
+    theme: (page) => reader.theme(page),
     subscribe(run) {
       listeners.add(run);
       return () => void listeners.delete(run);

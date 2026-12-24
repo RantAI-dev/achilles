@@ -2,6 +2,8 @@
 import type * as Y from 'yjs';
 import type { Page, Paragraph, ParagraphStyle, RunStyle } from '../deck';
 import type { DeckActions, Refused } from './actions';
+import type { Palette } from './color';
+import type { Fonts } from './keyValues';
 
 export interface SlideEntry { id: string; name: string | null; hidden: boolean; layout: string | null }
 export interface LayoutEntry { id: string; name: string | null; master: string }
@@ -33,6 +35,9 @@ export interface DeckHistory {
   readonly manager: Y.UndoManager;
 }
 
+/** The theme a page takes from its master, with the colours as this page maps them. */
+export interface PageTheme { master: string; name: string | null; palette: Palette; fonts: Fonts }
+
 /** The reading half of the model. */
 export interface DeckReading {
   readonly size: readonly [number, number];
@@ -43,6 +48,8 @@ export interface DeckReading {
   /** A slide, layout or master; the same object until it changes. */
   page(id: string): Page | null;
   notes(slide: string): readonly Paragraph[];
+  /** `null` for a page that is gone, or one without a master. */
+  theme(page: string): PageTheme | null;
   /** `null` when its page, element, row or column is gone or deleted. */
   body(place: BodyPlace): Y.XmlFragment | null;
   textRules(place: BodyPlace): TextRules | null;
