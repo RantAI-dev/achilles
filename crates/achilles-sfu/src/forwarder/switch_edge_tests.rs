@@ -2,6 +2,7 @@
 //! expected value is worked out from the Go lines named next to it.
 #![allow(clippy::unwrap_used, clippy::arithmetic_side_effects, reason = "tests")]
 
+use super::forwarder_tests::opus;
 use super::source_switch::SwitchError;
 use super::test_packets::{
     NOW, OTHER_SSRC, SECOND, SSRC, descriptor, dropped, key_frame, ntp, packet, report, with_vp8,
@@ -544,6 +545,76 @@ fn a_mute_is_answered_before_the_layer_is_looked_at() {
             assert_eq!(answer, Ok(dropped()));
             assert_eq!(f.debug_state(), before);
         }
+    }
+}
+
+#[test]
+fn a_pause_is_answered_before_the_layer_is_looked_at() {
+    // forwarder.go:2286-2290
+    let clock = SendClock::new();
+    for (layer, reference_layer) in [(3, 0), (-1, 0), (0, 3), (0, -2)] {
+        let mut f = on_low_layer(LOW_TS);
+        f.reference_layer_spatial = reference_layer;
+        let packet = key_frame(SSRC, 1001, 1);
+        let before = f.debug_state();
+        let answer = f.get_translation_params(&packet, layer, NOW, &clock);
+        assert_eq!(answer, Err(ForwardError::Invalid));
+        assert_eq!(f.debug_state(), before);
+
+        f.vls.set_target(INVALID_LAYER);
+        let before = f.debug_state();
+        let answer = f.get_translation_params(&packet, layer, NOW, &clock);
+        assert_eq!(answer, Ok(dropped()));
+        assert_eq!(f.debug_state(), before);
+    }
+}
+
+#[test]
+fn an_audio_layer_counts_only_where_it_becomes_the_reference() {
+    let clock = SendClock::new();
+    for layer in [3, -1] {
+        // before the first packet, and after a dummy start
+        for is_dummy in [false, true] {
+            let mut f = opus();
+            if is_dummy {
+                f.maybe_start(NOW, START_SN, START_TS);
+            }
+            let before = f.debug_state();
+
+            // forwarder.go:1924-1926 and 1944-1946
+            let late = PacketInfo {
+                is_out_of_order: true,
+                ..packet(1000, LOW_TS, SSRC)
+            };
+            let answer = f.get_translation_params(&late, layer, NOW, &clock);
+            assert_eq!(answer, Ok(dropped()));
+            assert_eq!(f.debug_state(), before);
+
+            // forwarder.go:1929 and 1948
+            let first = packet(1000, LOW_TS, SSRC);
+            let answer = f.get_translation_params(&first, layer, NOW, &clock);
+            assert_eq!(answer, Err(ForwardError::Invalid));
+            assert_eq!(f.debug_state(), before);
+        }
+
+        // forwarder.go:2174, the same source: the layer is not read
+        let mut f = opus();
+        send(&mut f, &packet(1000, LOW_TS, SSRC), 0);
+        let tp = send(&mut f, &packet(1001, LOW_TS + 960, SSRC), layer);
+        assert_eq!(numbers(tp), (1001, LOW_TS + 960));
+
+        // forwarder.go:1998, another source without a reference: the layer is not read either
+        let tp = send(&mut f, &packet(77, 5_000, OTHER_SSRC), layer);
+        assert_eq!(numbers(tp), (1002, LOW_TS + 961));
+
+        // forwarder.go:1892-1894, another source with one
+        let mut f = opus();
+        f.skip_reference_ts = false;
+        send(&mut f, &packet(1000, LOW_TS, SSRC), 0);
+        let before = f.debug_state();
+        let tp = send(&mut f, &packet(77, 5_000, OTHER_SSRC), layer);
+        assert_eq!(tp, dropped());
+        assert_eq!(f.debug_state(), before);
     }
 }
 
