@@ -116,7 +116,7 @@ impl RecorderControl {
         let answer = self.claim_compose_in(&mut tx, owner).await;
         let (recording_id, fence, after) = match settle(tx, answer).await? {
             Claimed::Nothing => return Ok(None),
-            Claimed::Grant(grant) => return Ok(Some(grant)),
+            Claimed::Grant(grant) => return Ok(Some(*grant)),
             Claimed::NoKey {
                 recording_id,
                 fence,
@@ -174,7 +174,7 @@ impl RecorderControl {
         let objects = read_log_objects(conn, recording_id).await?;
         let consents = read_consent_view(conn, recording_id).await?;
         let (consent_seq, consent_view_seq) = consent_numbers(conn, recording_id).await?;
-        Ok(Claimed::Grant(ComposeGrant {
+        Ok(Claimed::Grant(Box::new(ComposeGrant {
             recording_id,
             lease: Lease {
                 fence,
@@ -190,7 +190,7 @@ impl RecorderControl {
             consents,
             output_key: recording_output_key(org_id, recording_id, fence),
             max_output_bytes: MAX_COMPOSED_BYTES,
-        }))
+        })))
     }
 
     /// Keeps the compose job for another lease and stores how far the run is.
@@ -300,7 +300,7 @@ impl RecorderControl {
 /// What a compose claim found.
 enum Claimed {
     Nothing,
-    Grant(ComposeGrant),
+    Grant(Box<ComposeGrant>),
     /// The job is claimed, but its log can not be opened here.
     NoKey {
         recording_id: Uuid,
