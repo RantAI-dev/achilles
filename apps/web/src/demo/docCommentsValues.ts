@@ -1,7 +1,6 @@
 // The request bodies of the docs comment routes: their shape (the server's `deny_unknown_fields`
 // types, refused without field errors) and then their values, one field error each.
 
-import { isId } from '../modules/workspace/sheets/model/tokens';
 import { isItemAnchor } from './docCommentAnchor';
 import type { DocCommentsStore, DocThreadAnchor } from './docCommentsStore';
 import { personHolds, type RequiredRole } from './docCommentsAccess';
@@ -15,6 +14,8 @@ const MAX_QUOTED_TEXT_CHARS = 500;
 const MAX_MENTION_IDS = 20;
 // Every control character but `\n` and `\t`.
 const DISALLOWED_CONTROL_RE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/;
+// An id of a deck, as the server checks it. Not taken from a deck or sheet model: the start bundle holds none.
+const DECK_ID_RE = /^[A-Za-z0-9_-]{1,16}$/;
 
 type Json = Record<string, unknown>;
 
@@ -117,9 +118,9 @@ export function checkThreadValues({ anchor }: ThreadShape, errors: FieldError[])
     }
     if (anchor.generation < 1) errors.push(fieldError('/generation', 'invalid', 'Generation must be at least 1.'));
   } else {
-    // A deck's ids have the form of a sheet's, and the server opens no deck to look for them.
+    // The form only: the server opens no deck to look for them.
     for (const [field, id] of [['/anchor/pageId', anchor.pageId], ['/anchor/elementId', anchor.elementId]] as const) {
-      if (id !== null && !isId(id)) {
+      if (id !== null && !DECK_ID_RE.test(id)) {
         errors.push(fieldError(field, 'invalid', 'An id is 1 to 16 letters, digits, underscores or hyphens.'));
       }
     }
