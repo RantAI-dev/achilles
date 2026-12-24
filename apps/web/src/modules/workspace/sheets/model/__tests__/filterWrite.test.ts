@@ -249,10 +249,10 @@ test('undo and redo give back the filter that was there', async () => {
   note();
   for (let i = seen.length - 2; i >= 0; i -= 1) {
     await done(model.undo());
-    expect(shape(view.filter())).toEqual(seen[i] as never);
+    expect(shape(view.filter())).toEqual(seen[i]);
   }
   for (let i = 1; i < seen.length; i += 1) {
     await done(model.redo());
-    expect(shape(view.filter())).toEqual(seen[i] as never);
+    expect(shape(view.filter())).toEqual(seen[i]);
   }
 });

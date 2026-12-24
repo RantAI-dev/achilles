@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import type * as Y from 'yjs';
 import type { StoredFilter } from '../filterRule';
+import type { SheetFilter } from '../filterTypes';
 import { done, open, seededDoc } from './helpers';
 
 async function start(open_ = false) {
@@ -19,8 +20,7 @@ async function start(open_ = false) {
   return { model, first, map, duplicate };
 }
 
-const positions = (filter: ReturnType<ReturnType<typeof open>['model']['view']>['filter'] extends () => infer F ? F : never) =>
-  filter && { area: filter.area, cols: [...filter.cols] };
+const positions = (filter: SheetFilter | null) => filter && { area: filter.area, cols: [...filter.cols] };
 
 describe('deleting a sheet', () => {
   test('takes the key with it, and undo brings it back', async () => {
@@ -41,13 +41,14 @@ describe('duplicating a sheet', () => {
     const copy = await duplicate();
     expect(positions(model.view(copy).filter())).toEqual(positions(model.view(first).filter()));
     const view = model.view(copy);
-    expect(map(copy).get('filter')).toEqual({
-      top: view.rowAt(2),
-      left: view.colAt(2),
-      right: view.colAt(5),
-      bottom: view.rowAt(9),
+    const expected: StoredFilter = {
+      top: view.rowAt(2) as string,
+      left: view.colAt(2) as string,
+      right: view.colAt(5) as string,
+      bottom: view.rowAt(9) as string,
       cols: { [view.colAt(3) as string]: { hide: ['a'] }, [view.colAt(5) as string]: { if: { is: 'notEmpty' } } },
-    } as never);
+    };
+    expect(map(copy).get('filter')).toEqual(expected);
     await done(model.actions.setFilterColumn(copy, 3, null));
     expect(model.view(first).filter()?.cols.size).toBe(2);
   });

@@ -2,9 +2,9 @@
 // area cases are read by achilles-sheets too.
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
-import type { SheetFilter } from '../filterTypes';
+import type { FilterCondition, SheetFilter } from '../filterTypes';
 import type { RawChange } from '../types';
-import cases from './fixtures/filter-area-cases.json';
+import cases from '../../../../../lib/__tests__/fixtures/sheet-filter-area-cases.json';
 import { done, open, seededDoc } from './helpers';
 
 /** A sheet `f` of the rows `r1..` and the columns `c1..` that holds `filter` as it is. */
@@ -35,13 +35,13 @@ const plain = { top: 'r2', left: 'c2', right: 'c4', cols: {} };
 
 describe('rule R10', () => {
   test.each(cases.cases)('$name', ({ filter, deletedRows, deletedCols, expected }) => {
-    expect(shape(filtered(filter, deletedRows, deletedCols).view.filter())).toEqual(expected as ReturnType<typeof shape>);
+    expect(shape(filtered(filter, deletedRows, deletedCols).view.filter())).toEqual(expected);
   });
 
   test('gives the condition of each column as it is stored', () => {
-    const cols = { c3: { hide: ['', 'a'], if: { is: 'between', value: 1, to: 2 } }, c2: { show: [] } };
+    const cols: Record<string, FilterCondition> = { c3: { hide: ['', 'a'], if: { is: 'between', value: 1, to: 2 } }, c2: { show: [] } };
     const filter = filtered({ ...plain, cols }).view.filter();
-    expect(filter?.cols.get(3)).toEqual(cols.c3 as never);
+    expect(filter?.cols.get(3)).toEqual(cols.c3);
     expect(filter?.cols.get(2)).toEqual({ show: [] });
   });
 
