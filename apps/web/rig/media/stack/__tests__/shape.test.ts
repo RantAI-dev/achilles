@@ -14,6 +14,8 @@ describe('the commands of a step', () => {
     expect(netem('jitter')).toBe('delay 80ms 30ms distribution normal loss 3% limit 2000');
     expect(netem('bunched')).toBe('delay 33ms loss 3% limit 2000 slot 60ms 120ms');
     expect(netem('cut')).toBe('loss 100%');
+    expect(netem('jitter40')).toBe('delay 80ms 40ms distribution normal loss 1% limit 2000');
+    expect(netem('bunched40')).toBe('delay 15ms loss 1% limit 2000 slot 83ms 166ms');
   });
 
   test('send every packet to the peer through the shaped band', () => {

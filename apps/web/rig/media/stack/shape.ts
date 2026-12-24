@@ -20,10 +20,15 @@ const NETEM: Record<Exclude<StepName, 'clean'>, string> = {
   bunched: 'delay 33ms loss 3% limit 2000 slot 60ms 120ms',
   cut: 'loss 100%',
   tcponly: 'loss 100%',
+  // Jitter and next to no loss. Here too packets overtake each other in the first and keep their
+  // order in the second: the wait for a slot of 83 to 166 ms is 65 ms with a spread of 40, and 15 ms
+  // in front make that the 80 and 40 ms of the first.
+  jitter40: 'delay 80ms 40ms distribution normal loss 1% limit 2000',
+  bunched40: 'delay 15ms loss 1% limit 2000 slot 83ms 166ms',
 };
 
 /** The random loss a step asks for, as a share. Absent where the drops depend on the traffic. */
-export const EXPECTED_LOSS: Partial<Record<StepName, number>> = { loss10: 0.1, jitter: 0.03, bunched: 0.03, cut: 1 };
+export const EXPECTED_LOSS: Partial<Record<StepName, number>> = { loss10: 0.1, jitter: 0.03, bunched: 0.03, cut: 1, jitter40: 0.01, bunched40: 0.01 };
 
 /** The other end of the shaped link, as seen from the sending side. */
 export interface Peer {

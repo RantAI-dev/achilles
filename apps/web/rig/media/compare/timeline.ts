@@ -1,8 +1,8 @@
 /** Which steps one run drives, for how long, and which are given up when time is short. */
 import { JOIN_SETTLE_MS } from '../metrics/lipsync.ts';
-import type { StepName } from '../types.ts';
+import type { ProbeShape, StepName } from '../types.ts';
 
-export type FaultStep = Exclude<StepName, 'clean'>;
+export type FaultStep = Exclude<StepName, 'clean' | ProbeShape>;
 
 /** Most wanted first. A time limit takes steps away from the end. */
 export const STEP_ORDER: readonly FaultStep[] = ['rate400', 'rate600', 'jitter', 'loss10', 'cut', 'bunched', 'tcponly'];
