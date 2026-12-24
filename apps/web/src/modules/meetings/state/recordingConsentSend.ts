@@ -8,6 +8,7 @@ import {
 import { isApiError } from '../../../api/errors';
 import type { Transport } from '../../../api/http';
 import { registerStoreReset } from '../../../store/resetRegistry';
+import { withAnswerTimeout } from './answerTimeout';
 import { forgetRecordingConsent, hasRecordingConsent } from './recordingState';
 
 export interface ConsentTarget {
@@ -133,9 +134,10 @@ const wait = (entry: Entry, ms: number): Promise<void> =>
 
 async function put(target: ConsentTarget, entry: Entry, decision: RecordingConsentDecision, revision: number) {
   entry.revision = Math.max(entry.revision, revision);
-  const answer = await putRecordingConsent(target.transport, target.meetingId, target.recordingId, {
-    connectionId: target.connectionId, decision, revision,
-  });
+  const row = { connectionId: target.connectionId, decision, revision };
+  const answer = await withAnswerTimeout((signal) =>
+    putRecordingConsent(target.transport, target.meetingId, target.recordingId, row, signal)
+  );
   entry.revision = Math.max(entry.revision, answer.revision);
   // The answer is the row as it is stored now.
   entry.mayBeStored = false;

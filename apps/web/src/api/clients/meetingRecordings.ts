@@ -47,12 +47,14 @@ export function putRecordingConsent(
   t: Transport,
   meetingId: string,
   recordingId: string,
-  body: PutRecordingConsentRequest
+  body: PutRecordingConsentRequest,
+  signal?: AbortSignal
 ): Promise<RecordingConsentResponse> {
   return t.request<RecordingConsentResponse>({
     method: 'PUT',
     path: `${recordingPath(meetingId, recordingId)}/consent`,
     body,
+    signal,
   });
 }
 
