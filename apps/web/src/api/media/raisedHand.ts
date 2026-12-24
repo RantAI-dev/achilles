@@ -27,19 +27,31 @@ export function askForRaisedHands(sender: DataPublisher): void {
   publish(sender, { ask: true });
 }
 
-/** Answers an ask by identity, so the asker need not be listed here yet. False when it is no ask. */
-export function answerHandAsk(
+/**
+ * Applies one message of the hand topic from another person. True when the snapshot must be sent again.
+ * The sender need not be listed here yet: an answer can arrive before the server lists a joiner.
+ */
+export function applyHandMessage(
   sender: DataPublisher,
   payload: Uint8Array,
-  asker: string | undefined,
-  handUp: boolean
+  from: string,
+  ownHandUp: boolean,
+  hands: Set<string>
 ): boolean {
+  let message: { ask?: unknown; raised?: unknown } | null;
   try {
-    const message = JSON.parse(new TextDecoder().decode(payload)) as { ask?: unknown } | null;
-    if (message?.ask !== true) return false;
+    message = JSON.parse(new TextDecoder().decode(payload)) as { ask?: unknown; raised?: unknown } | null;
   } catch {
     return false;
   }
-  if (asker && handUp) sendRaisedHand(sender, asker);
+  if (!message || typeof message !== 'object') return false;
+  if (message.ask === true) {
+    if (ownHandUp) sendRaisedHand(sender, from);
+    // A page asks right after its own connect, when its hand is down: a hand of its earlier session goes.
+    return hands.delete(from);
+  }
+  if (typeof message.raised !== 'boolean') return false;
+  if (message.raised) hands.add(from);
+  else hands.delete(from);
   return true;
 }
