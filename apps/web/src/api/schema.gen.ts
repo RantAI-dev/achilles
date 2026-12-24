@@ -1734,6 +1734,26 @@ export interface paths {
         patch: operations["edit_comment"];
         trace?: never;
     };
+    "/v1/docs/{assetId}/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Writes a Doc as a Word file and answers where to fetch it for 300 seconds. What the file does
+         *     not hold is in `dropped`: `comments`, `images`, `internalLinks`.
+         */
+        post: operations["export_docx"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/docs/{assetId}/markdown": {
         parameters: {
             query?: never;
@@ -3871,6 +3891,10 @@ export interface components {
             data: components["schemas"]["DirectoryEntryResponse"][];
             nextCursor?: string | null;
         };
+        DocExportRequest: {
+            /** @description `docx`. */
+            format: string;
+        };
         DocumentVersion: {
             createdAt: string;
             id: string;
@@ -3906,6 +3930,12 @@ export interface components {
             expiresAt: string;
             method: string;
             url: string;
+        };
+        /** @description Something the source holds that the exported file does not. */
+        DroppedFeature: {
+            /** Format: int64 */
+            count: number;
+            feature: string;
         };
         /** @description Request body to duplicate an asset. No title copies as `Copy of <title>`. */
         DuplicateAssetRequest: {
@@ -4549,6 +4579,16 @@ export interface components {
         /** @description Request body for notifying body mentions in a document. */
         NotifyMentionsRequest: {
             userIds: string[];
+        };
+        /** @description A stored export and where to fetch it, for 300 seconds. */
+        OfficeExportView: {
+            /** @description Left out when nothing was dropped. */
+            dropped?: components["schemas"]["DroppedFeature"][];
+            filename: string;
+            format: string;
+            id: string;
+            url: string;
+            urlExpiresAt: string;
         };
         /**
          * @description Request body to open a link: by its token, or by id for a caller who opened it before.
@@ -13446,6 +13486,109 @@ export interface operations {
             /** @description Document is trashed */
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    export_docx: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Document asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocExportRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored file */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfficeExportView"];
+                };
+            };
+            /** @description Path assetId is not a UUID, `format` is not `docx` or the body has another field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller was deactivated, or the request origin is not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not a Doc, or missing, foreign, trashed or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The document with its pictures is over 100 MiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The body is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many exports */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No job slot free, object storage not answering, or no export on this server */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
