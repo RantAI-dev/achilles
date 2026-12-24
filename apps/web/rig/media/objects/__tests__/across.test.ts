@@ -1,0 +1,55 @@
+import { describe, expect, test } from 'bun:test';
+import { checkAcross, checkAllowed, type Opened } from '../across';
+import { parseLog } from '../mlog';
+import type { Row } from '../open';
+import { ANA, US, ana, cam, event, frame, mic, objectName, picture, plainLog, sound, state } from './writer';
+
+function opened(seq: number, records: Uint8Array[], over: Partial<Opened> = {}): Opened {
+  return { object: `o${seq}`, name: objectName(seq), row: null, counted: true, log: parseLog(plainLog(...records)), ...over };
+}
+
+const rules = (...objects: Opened[]): number[] => checkAcross(objects).map((f) => f.rule);
+const untracked = [state(), event(US + 1, 'untrack', { n: 1 })];
+
+describe('rules across objects', () => {
+  test('rule 13: a track number used again', () => {
+    expect(rules(opened(0, untracked), opened(1, [state()]))).toEqual([13]);
+    expect(rules(opened(0, [state()]), opened(1, [state({ tracks: [mic(2, ANA)] })]))).toEqual([13]);
+    expect(rules(opened(0, [state()]), opened(1, [state()]))).toEqual([]);
+    // Another worker numbers from the start, and an upload without a row is no part of the order.
+    expect(rules(opened(0, untracked), opened(1, [state()], { name: objectName(0, 2) }))).toEqual([]);
+    expect(rules(opened(0, untracked), opened(1, [state()], { counted: false }))).toEqual([]);
+  });
+
+  test('rule 14: the first picture of a track is a keyframe', () => {
+    const later = [state(), frame(2, 0, US, picture(false))];
+    const key = [state(), frame(2, 1, US, picture(true))];
+    expect(rules(opened(0, later))).toEqual([14]);
+    expect(rules(opened(1, later), opened(0, key))).toEqual([]);
+    expect(rules(opened(0, [state()]), opened(1, later))).toEqual([14]);
+  });
+
+  test('rule 15: first and last time of the row', () => {
+    const row = (firstUs: number, lastUs: number): Row => ({ fence: 1, seq: 0, bytes: 0, sha256: '', firstUs, lastUs });
+    const records = [state(), frame(1, 0, US + 20_000, sound())];
+    expect(rules(opened(0, records, { row: row(US, US + 20_000) }))).toEqual([]);
+    expect(rules(opened(0, records, { row: row(US + 1, US + 20_000) }))).toEqual([15]);
+    expect(rules(opened(0, records, { row: row(US, US) }))).toEqual([15]);
+  });
+
+  test('rule 16: a record of a person outside their allowed time', () => {
+    const interval = { identity: ANA, connectionId: ana.conn, fromUs: US, toUs: US + 100_000 };
+    const judge = (records: Uint8Array[], ...intervals: (typeof interval)[]) => checkAllowed(opened(0, records), intervals).length;
+    const inside = [state(), frame(1, 0, US + 20_000, sound())];
+    expect(judge(inside, interval)).toBe(0);
+    expect(judge(inside)).toBe(2);
+    expect(judge(inside, { ...interval, connectionId: 'PA_old' })).toBe(2);
+    expect(judge(inside, { ...interval, fromUs: US + 1000 })).toBe(1);
+    expect(judge([state(), frame(1, 0, US + 100_400, sound())], interval)).toBe(1);
+    expect(judge([state(), frame(1, 0, US + 100_399, sound())], interval)).toBe(0);
+    // Only the closing records may carry the end itself (plus the margin of the clocks).
+    expect(judge([state(), event(US + 100_400, 'untrack', { n: 1 })], interval)).toBe(0);
+    expect(judge([state(), event(US + 100_400, 'mute', { n: 1 })], interval)).toBe(1);
+    expect(judge([state({ tracks: [cam(1, ANA)] }), event(US + 100_401, 'untrack', { n: 1 })], interval)).toBe(1);
+  });
+});
