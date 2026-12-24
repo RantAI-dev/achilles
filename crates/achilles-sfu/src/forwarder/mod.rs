@@ -333,6 +333,7 @@ impl Forwarder {
     }
 
     // forwarder.go:653-669
+    /// A muted track is not forwarded, the recorder included.
     pub fn pub_mute(&mut self, pub_muted: bool) -> bool {
         if self.pub_muted == pub_muted {
             return false;
