@@ -43,7 +43,7 @@ describe('delivery of one connection answer', () => {
     jest.useFakeTimers();
     resetRecordingConsent();
     resetRecordingConsentSend();
-    markRecordingConsented('rec-1');
+    markRecordingConsented('rec-1', 'm-1');
   });
   afterEach(() => {
     resetRecordingConsent();
@@ -53,7 +53,7 @@ describe('delivery of one connection answer', () => {
 
   it('tries three times with growing waits, then once more after the next reconnect with no older revision', async () => {
     const f = fakeTransport((row) => (row.revision === 1 ? new Error('offline') : row));
-    syncConsent(target(f.transport), 0);
+    syncConsent('m-1', target(f.transport), 0);
     await flush();
     expect(f.sent).toHaveLength(1);
     await advance(999);
@@ -66,10 +66,10 @@ describe('delivery of one connection answer', () => {
     expect(f.revisions()).toEqual(['stay:1', 'stay:1', 'stay:1']);
     expect(state().notStored).toBe(true);
     await advance(60_000);
-    syncConsent(target(f.transport), 0);
+    syncConsent('m-1', target(f.transport), 0);
     await flush();
     expect(f.sent).toHaveLength(3);
-    syncConsent(target(f.transport), 1);
+    syncConsent('m-1', target(f.transport), 1);
     await flush();
     expect(f.revisions().slice(3)).toEqual(['stay:2']);
     expect(state().notStored).toBe(false);
@@ -79,10 +79,10 @@ describe('delivery of one connection answer', () => {
     for (const error of [refusal(404, 'not_found'), refusal(409, 'conflict'), refusal(409, 'recording_not_active')]) {
       resetRecordingConsentSend();
       const f = fakeTransport(() => error);
-      syncConsent(target(f.transport), 0);
+      syncConsent('m-1', target(f.transport), 0);
       await flush();
       await advance(60_000);
-      syncConsent(target(f.transport), 1);
+      syncConsent('m-1', target(f.transport), 1);
       await flush();
       expect(f.sent).toHaveLength(1);
       expect(state().notStored).toBe(true);
@@ -91,9 +91,9 @@ describe('delivery of one connection answer', () => {
 
   it('counts revisions per connection from 1 and continues from a higher answered revision', async () => {
     const f = fakeTransport((row, n) => (n === 1 ? { ...row, revision: 7 } : row));
-    syncConsent(target(f.transport), 0);
+    syncConsent('m-1', target(f.transport), 0);
     await flush();
-    syncConsent(target(f.transport, 'PA_2'), 1);
+    syncConsent('m-1', target(f.transport, 'PA_2'), 1);
     await flush();
     await withdrawConsent(target(f.transport), async () => {});
     expect(f.sent.map((r) => `${r.connectionId}:${r.revision}`)).toEqual(['PA_1:1', 'PA_2:1', 'PA_1:8']);
@@ -102,7 +102,7 @@ describe('delivery of one connection answer', () => {
   it('counts the stored answer of the host start as revision 1', async () => {
     const f = fakeTransport();
     noteHostStart('rec-1', 'PA_1');
-    syncConsent(target(f.transport), 0);
+    syncConsent('m-1', target(f.transport), 0);
     await flush();
     expect(f.sent).toHaveLength(0);
     await withdrawConsent(target(f.transport), async () => {});
@@ -111,7 +111,7 @@ describe('delivery of one connection answer', () => {
 
   it('sends a stay again above a stored withdrawal, at most three times', async () => {
     const f = fakeTransport((row) => ({ decision: 'withdraw', revision: row.revision + 4 }));
-    syncConsent(target(f.transport), 0);
+    syncConsent('m-1', target(f.transport), 0);
     await flush();
     expect(f.revisions()).toEqual(['stay:1', 'stay:6', 'stay:11', 'stay:16']);
     expect(state().notStored).toBe(true);
@@ -119,7 +119,7 @@ describe('delivery of one connection answer', () => {
 
   it('never sends a stay above revision 1,000,000', async () => {
     const f = fakeTransport(() => ({ decision: 'withdraw', revision: 1_000_000 }));
-    syncConsent(target(f.transport), 0);
+    syncConsent('m-1', target(f.transport), 0);
     await flush();
     expect(f.revisions()).toEqual(['stay:1']);
     expect(state().notStored).toBe(true);
@@ -132,7 +132,7 @@ describe('delivery of one connection answer', () => {
   it('keeps saying not stored while it tries again, until a row is stored', async () => {
     let offline = true;
     const f = fakeTransport((row) => (offline ? refusal(409, 'conflict') : row));
-    syncConsent(target(f.transport), 0);
+    syncConsent('m-1', target(f.transport), 0);
     await flush();
     retryStay(target(f.transport));
     expect(state().notStored).toBe(true);
@@ -146,20 +146,20 @@ describe('delivery of one connection answer', () => {
 
   it('sends no older stay after a withdrawal, also with a retry waiting', async () => {
     const f = fakeTransport((row) => (row.decision === 'stay' ? new Error('offline') : row));
-    syncConsent(target(f.transport), 0);
+    syncConsent('m-1', target(f.transport), 0);
     await flush();
     await withdrawConsent(target(f.transport), async () => {});
     await advance(60_000);
-    syncConsent(target(f.transport), 1);
+    syncConsent('m-1', target(f.transport), 1);
     await flush();
     expect(f.revisions()).toEqual(['stay:1', 'withdraw:2']);
   });
 
   it('drops a waiting retry when the page leaves the connection', async () => {
     const f = fakeTransport(() => new Error('offline'));
-    syncConsent(target(f.transport), 0);
+    syncConsent('m-1', target(f.transport), 0);
     await flush();
-    syncConsent(null, 0);
+    syncConsent('m-1', null, 0);
     await advance(60_000);
     expect(f.sent).toHaveLength(1);
   });

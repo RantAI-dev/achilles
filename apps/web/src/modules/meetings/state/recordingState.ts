@@ -86,7 +86,8 @@ function compareIsoTimes(a: string, b: string): number {
   return a > b ? 1 : -1;
 }
 
-const consentedRecordingIds = new Set<string>();
+// Each consent with the meeting whose visit it was given in.
+const consentedRecordingIds = new Map<string, string>();
 const pendingHostStarts = new Map<string, number>();
 const monotonicRecordings = new Map<string, MonotonicRecordingEntry>();
 const latestUnexpectedEnds = new Map<string, MonotonicRecordingEntry>();
@@ -100,7 +101,10 @@ const inFlightDetailFetches = new Map<string, DetailFetchStamp>();
 const lastDetailFetches = new Map<string, DetailFetchStamp>();
 const listeners = new Set<() => void>();
 let stateVersion = 0;
-let hostStartGeneration = 0;
+// A start under way belongs to the visit it was made in. The counter never goes back, so an old one never matches.
+let lastHostStartGeneration = 0;
+let hostStartGenerationOfAll = 0;
+const hostStartGenerations = new Map<string, number>();
 let clockSeq = 0;
 
 export function nextRecordingClockSeq(): number {
@@ -134,17 +138,21 @@ export function forgetRecordingConsent(recordingId: string): void {
   if (consentedRecordingIds.delete(recordingId)) notify();
 }
 
-/** A Stay holds for one visit to the meeting, and a start that is still under way belongs to the visit before. */
-export function forgetRecordingConsents(): void {
-  hostStartGeneration += 1;
-  pendingHostStarts.clear();
-  consentedRecordingIds.clear();
+const hostStartGeneration = (meetingId: string): number => hostStartGenerations.get(meetingId) ?? hostStartGenerationOfAll;
+
+/** A Stay holds for one visit to its meeting, and a start that is still under way belongs to the visit before. */
+export function forgetRecordingConsents(meetingId: string): void {
+  hostStartGenerations.set(meetingId, (lastHostStartGeneration += 1));
+  pendingHostStarts.delete(meetingId);
+  for (const [recordingId, givenIn] of [...consentedRecordingIds]) {
+    if (givenIn === meetingId) consentedRecordingIds.delete(recordingId);
+  }
   notify();
 }
 
-export function markRecordingConsented(recordingId: string): void {
+export function markRecordingConsented(recordingId: string, meetingId: string): void {
   if (!recordingId || consentedRecordingIds.has(recordingId)) return;
-  consentedRecordingIds.add(recordingId);
+  consentedRecordingIds.set(recordingId, meetingId);
   notify();
 }
 
@@ -167,7 +175,8 @@ export function isRecordingRemotelyDeleted(meetingId: string, recordingId: strin
 }
 
 export function resetRecordingConsent(): void {
-  hostStartGeneration += 1;
+  hostStartGenerationOfAll = lastHostStartGeneration += 1;
+  hostStartGenerations.clear();
   consentedRecordingIds.clear();
   pendingHostStarts.clear();
   monotonicRecordings.clear();
@@ -186,7 +195,7 @@ registerStoreReset(resetRecordingConsent);
 export function beginHostRecordingStart(meetingId: string): number {
   pendingHostStarts.set(meetingId, (pendingHostStarts.get(meetingId) ?? 0) + 1);
   notify();
-  return hostStartGeneration;
+  return hostStartGeneration(meetingId);
 }
 
 function releaseHostRecordingStart(meetingId: string): void {
@@ -203,16 +212,16 @@ export function completeHostRecordingStart(
   recordingId: string,
   generation?: number
 ): void {
-  if (generation !== undefined && generation !== hostStartGeneration) return;
+  if (generation !== undefined && generation !== hostStartGeneration(meetingId)) return;
   releaseHostRecordingStart(meetingId);
   if (recordingId) {
-    consentedRecordingIds.add(recordingId);
+    consentedRecordingIds.set(recordingId, meetingId);
   }
   notify();
 }
 
 export function cancelHostRecordingStart(meetingId: string, generation?: number): void {
-  if (generation !== undefined && generation !== hostStartGeneration) return;
+  if (generation !== undefined && generation !== hostStartGeneration(meetingId)) return;
   releaseHostRecordingStart(meetingId);
   notify();
 }

@@ -70,6 +70,8 @@ export function useMeetingSession(
   const [consentPrompt, setConsentPromptState] = useState<RecordingConsentPrompt | null>(null);
 
   const sessionRef = useRef<MediaSession | null>(null);
+  /** The meeting that the media session is a visit to; a call has none, because it is not recorded. */
+  const visitedIdRef = useRef<string | null>(null);
   const unsubRef = useRef<(() => void) | null>(null);
   const autoJoiningRef = useRef(false);
   const mountedRef = useRef(true);
@@ -117,7 +119,7 @@ export function useMeetingSession(
       setSnapshot(null);
     }
     if (current) {
-      forgetRecordingConsents();
+      if (visitedIdRef.current !== null) forgetRecordingConsents(visitedIdRef.current);
       try {
         await current.leave();
       } catch {
@@ -217,8 +219,8 @@ export function useMeetingSession(
       }
 
       const isCall = meetingRef.current?.kind === 'call';
-      const joinedActive = noteJoinAnswer(requestEpoch, targetMeetingId, joined, askedSeq);
-      if (!isCall && joinedActive && !joinedActive.consentEnforced && !hasRecordingConsent(joinedActive.id)) {
+      const joinedActive = isCall ? null : noteJoinAnswer(requestEpoch, targetMeetingId, joined, askedSeq);
+      if (joinedActive && !joinedActive.consentEnforced && !hasRecordingConsent(joinedActive.id)) {
         setPrompt(
           buildConsentPrompt(joinedActive.id, 'post_join', {
             openedAtTerminalSeq: getTerminalRecordingSeq(requestEpoch, targetMeetingId),
@@ -285,6 +287,7 @@ export function useMeetingSession(
       }
 
       sessionRef.current = nextSession;
+      visitedIdRef.current = isCall ? null : targetMeetingId;
       const readySnap = nextSession.getSnapshot();
       setSession(
         wrapSessionMediaControls(
@@ -359,7 +362,7 @@ export function useMeetingSession(
       };
       joinPrefsRef.current = prefs;
       setErrorMessage(null);
-      forgetRecordingConsents();
+      if (meeting.kind !== 'call') forgetRecordingConsents(meeting.id);
 
       const preJoinPrompt = findUnconsentedPreConnectPrompt({
         meeting,
