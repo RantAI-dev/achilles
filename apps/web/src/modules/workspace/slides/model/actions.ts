@@ -2,7 +2,7 @@
 // or whose values are not of the document, writes nothing.
 import type * as Y from 'yjs';
 import {
-  planCellForTyping, planFormatCells, planMerge, planUnmerge, type CellArea, type CellAt, type CellFormat,
+  planCellForTyping, planEmptyCells, planFormatCells, planMerge, planUnmerge, type CellArea, type CellAt, type CellFormat,
 } from './cellActions';
 import type { Frame, LineEnd } from '../deck';
 import { planGroup, planOrder, planUngroup, type Order } from './arrangeActions';
@@ -94,6 +94,10 @@ export interface DeckActions {
   sizeRow(page: string, table: string, row: string, size: number): Refused | undefined;
   sizeCol(page: string, table: string, col: string, size: number): Refused | undefined;
   formatCells(page: string, table: string, area: CellArea, change: CellFormat): Refused | undefined;
+  /** As `formatCells`, each area with a format of its own, as one step. No two may share a cell. */
+  formatParts(page: string, table: string, parts: readonly (readonly [CellArea, CellFormat])[]): Refused | undefined;
+  /** Takes the texts out of the shown cells of the area. */
+  emptyCells(page: string, table: string, area: CellArea): Refused | undefined;
   /** One cell over the area. Each merge the area touches ends. */
   merge(page: string, table: string, area: CellArea): Refused | undefined;
   unmerge(page: string, table: string, area: CellArea): Refused | undefined;
@@ -141,7 +145,9 @@ export function createActions(submit: Submit): DeckActions {
     deleteCols: (page, table, cols) => submit((view) => planDelete(view, page, table, 'cols', cols), undefined),
     sizeRow: (page, table, row, size) => submit((view) => planSize(view, page, table, 'rows', row, size), undefined),
     sizeCol: (page, table, col, size) => submit((view) => planSize(view, page, table, 'cols', col, size), undefined),
-    formatCells: (page, table, area, change) => submit((view) => planFormatCells(view, page, table, area, change), undefined),
+    formatCells: (page, table, area, change) => submit((view) => planFormatCells(view, page, table, [[area, change]]), undefined),
+    formatParts: (page, table, parts) => submit((view) => planFormatCells(view, page, table, parts), undefined),
+    emptyCells: (page, table, area) => submit((view) => planEmptyCells(view, page, table, area), undefined),
     merge: (page, table, area) => submit((view) => planMerge(view, page, table, area), undefined),
     unmerge: (page, table, area) => submit((view) => planUnmerge(view, page, table, area), undefined),
     setHeaderRow: (page, table, on) => submit((view) => planSetHeaderRow(view, page, table, on), undefined),

@@ -382,6 +382,43 @@ describe('the texts of merged cells', () => {
   });
 });
 
+describe('emptying cells, and formats of several areas at once', () => {
+  test('the texts of the shown cells go in one step, the paragraph and its look stay', () => {
+    const { actions, history, cells, table } = onSlide();
+    const { id, area, at } = table();
+    write(at(0, 0), { attrs: { align: 'right' }, content: ['one'] }, 'two');
+    write(at(0, 1), RICH);
+    write(at(1, 0), 'stays');
+    history.cut();
+    const before = held(cells(id));
+    actions.emptyCells('s1', id, area(0, 0, 0, 1));
+    expect([lines(at(0, 0)), lines(at(0, 1)), lines(at(1, 0))]).toEqual([[''], [''], ['stays']]);
+    expect((bodyIn(at(0, 0)).get(0) as Y.XmlElement).getAttributes()).toEqual({ align: 'right' });
+    history.undo();
+    expect(held(cells(id))).toEqual(before);
+  });
+
+  test('what a merge covers is not emptied, and empty cells write nothing', () => {
+    const { actions, history, sent, table } = onSlide();
+    const { id, area, at } = table();
+    actions.merge('s1', id, area(0, 0, 0, 1));
+    write(at(0, 1), 'hidden');
+    history.cut();
+    const written = sent.length;
+    actions.emptyCells('s1', id, area(0, 0, 0, 2));
+    expect([sent.length, lines(at(0, 1))]).toEqual([written, ['hidden']]);
+  });
+
+  test('every area takes its own format, in one step', () => {
+    const { actions, history, table, filled } = onSlide();
+    const { id, area } = table();
+    actions.formatParts('s1', id, [[area(0, 0), { fill: solid('accent1') }], [area(2, 2), { fill: solid('accent2') }]]);
+    expect(filled(id)).toEqual(['00', '22']);
+    history.undo();
+    expect(filled(id)).toEqual([]);
+  });
+});
+
 describe('the cell to type into', () => {
   test('is the lowest one at the crossing, and nothing is written', () => {
     const { actions, history, sent } = onSlide(crafted({ 'r:c:b': {}, 'r:c:a': {} }));

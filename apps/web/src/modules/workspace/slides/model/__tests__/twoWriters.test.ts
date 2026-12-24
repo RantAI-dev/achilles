@@ -93,6 +93,7 @@ function onTable(person: Person, slide: string, pick: Chooser): void {
     () => actions.formatCells(slide, box.id, area, pick.one([{ fill: null }, { fill: { type: 'none' as const } }, { vAlign: 'middle' as const }, { borderTop: line }])!),
     () => actions.merge(slide, box.id, area),
     () => actions.unmerge(slide, box.id, area),
+    () => actions.emptyCells(slide, box.id, area),
     () => actions.setHeaderRow(slide, box.id, pick.under(2) === 0),
     () => actions.cellForTyping(slide, box.id, row(), col()),
   ])!();

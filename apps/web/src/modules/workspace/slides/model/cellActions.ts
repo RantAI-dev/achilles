@@ -4,7 +4,7 @@ import { patch } from './boxActions';
 import { Build, newId } from './build';
 import * as rule from './keyValues';
 import { CELL_RULES } from './keys';
-import { joinTexts } from './mergeTexts';
+import { emptied, joinTexts } from './mergeTexts';
 import { crossings, gridOf, liveOf, type Stored } from './tableActions';
 import { places } from './tables';
 import { same } from './values';
@@ -62,29 +62,42 @@ function open(view: View, page: string, table: string) {
 type Open = NonNullable<ReturnType<typeof open>>;
 type Rect = NonNullable<ReturnType<Open['rect']>>;
 
-export function planFormatCells(view: View, page: string, table: string, area: CellArea, format: CellFormat): Planned<undefined> {
+/** Areas and what each takes. No two of them may share a crossing. */
+export function planFormatCells(view: View, page: string, table: string, parts: readonly (readonly [CellArea, CellFormat])[]): Planned<undefined> {
   const found = open(view, page, table);
-  const rect = found?.rect(area);
-  if (!found || !rect) return null;
+  if (!found) return null;
   const writes: Write[] = [];
-  for (let r = rect.r1; r <= rect.r2; r++) {
-    for (let c = rect.c1; c <= rect.c2; c++) {
-      const cells = found.here(r, c);
-      const set = KEYS.flatMap((key): [string, unknown][] => {
-        const value = format[key];
-        if (value === undefined || value === null || CELL_RULES[key](value) === null) return [];
-        const held = cells.find((cell) => CELL_RULES[key](cell.map.get(key)) !== null)?.map.get(key);
-        return same(held, value) ? [] : [[key, structuredClone(value)]];
-      });
-      if (set.length > 0) writes.push(...patch(found.target(r, c).map, set));
-      // Cleared in every cell of the crossing, or the next one would show (R7).
-      for (const { map } of cells) {
-        const gone = KEYS.filter((key) => format[key] === null && map.has(key));
-        writes.push(...patch(map, gone.map((key) => [key, undefined])));
+  for (const [area, format] of parts) {
+    const rect = found.rect(area);
+    if (!rect) continue;
+    for (let r = rect.r1; r <= rect.r2; r++) {
+      for (let c = rect.c1; c <= rect.c2; c++) {
+        const cells = found.here(r, c);
+        const set = KEYS.flatMap((key): [string, unknown][] => {
+          const value = format[key];
+          if (value === undefined || value === null || CELL_RULES[key](value) === null) return [];
+          const held = cells.find((cell) => CELL_RULES[key](cell.map.get(key)) !== null)?.map.get(key);
+          return same(held, value) ? [] : [[key, structuredClone(value)]];
+        });
+        if (set.length > 0) writes.push(...patch(found.target(r, c).map, set));
+        // Cleared in every cell of the crossing, or the next one would show (R7).
+        for (const { map } of cells) {
+          const gone = KEYS.filter((key) => format[key] === null && map.has(key));
+          writes.push(...patch(map, gone.map((key) => [key, undefined])));
+        }
       }
     }
   }
   return found.plan(undefined, writes);
+}
+
+/** Takes the texts out of the cells that are shown and whose first crossing lies in the area. */
+export function planEmptyCells(view: View, page: string, table: string, area: CellArea): Planned<undefined> {
+  const found = open(view, page, table);
+  const rect = found?.rect(area);
+  if (!found || !rect) return null;
+  const inside = found.grid.shownCells.filter(({ row, col }) => row >= rect.r1 && row <= rect.r2 && col >= rect.c1 && col <= rect.c2);
+  return found.plan(undefined, inside.flatMap(({ row, col }) => found.here(row, col).flatMap(({ map }) => emptied(map.get('body')))));
 }
 
 /**

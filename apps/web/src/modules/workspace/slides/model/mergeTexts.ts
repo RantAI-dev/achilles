@@ -7,7 +7,7 @@ import { ATTRIBUTE_RULES } from './keys';
 import { LIMIT } from './limits';
 import { fragment } from './raw';
 import type { Stored } from './tableActions';
-import { bodyUnits, isBlank, type RawParagraph } from './text';
+import { bodyUnits, isBlank, readBody, type RawParagraph } from './text';
 import { sizeOf, type Write } from './writer';
 
 const isParagraph = (node: unknown): node is Y.XmlElement => node instanceof Y.XmlElement && node.nodeName === 'paragraph';
@@ -29,6 +29,13 @@ function clear(paragraph: Y.XmlElement): void {
     if (child instanceof Y.XmlText) child.delete(0, child.length);
     else if (child.nodeName === 'hardBreak' || child.nodeName === 'slideNumber') paragraph.delete(at, 1);
   }
+}
+
+/** Takes the text out of a stored body, when it has some. Its first paragraph stays. */
+export function emptied(value: unknown): Write[] {
+  const body = fragment(value);
+  const held = readBody(body);
+  return body && !isBlank(held) ? emptying(body, held) : [];
 }
 
 /** Undo puts back what is taken away, so each of these counts the size of what it takes. */
