@@ -74,17 +74,20 @@ export function useRecordingConsentSend(params: {
       ? { transport, meetingId: meeting.id, recordingId, connectionId }
       : null;
 
+  // A call is not recorded, so its session has no part in any of this.
+  const visitedId = meeting && meeting.kind !== 'call' ? meeting.id : null;
   useEffect(() => {
-    observeConnection(connectionId);
-    syncConsent(target, snapshot?.reconnectEpoch ?? 0);
+    if (visitedId === null) return;
+    observeConnection(visitedId, connectionId);
+    syncConsent(visitedId, target, snapshot?.reconnectEpoch ?? 0);
   });
-  useEffect(
-    () => () => {
-      observeConnection(null);
-      syncConsent(null, 0);
-    },
-    []
-  );
+  useEffect(() => {
+    if (visitedId === null) return undefined;
+    return () => {
+      observeConnection(visitedId, null);
+      syncConsent(visitedId, null, 0);
+    };
+  }, [visitedId]);
 
   const withdraw = useCallback(() => {
     if (!target || !session) return;

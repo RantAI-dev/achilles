@@ -168,7 +168,7 @@ export function bindLivekitConsentIfReady(params: {
     return null;
   }
   if (effective.isActive && effective.recordingId) {
-    markRecordingConsented(effective.recordingId);
+    markRecordingConsented(effective.recordingId, meetingId);
     if (runId > 0) tracker.boundByRun.set(runId, effective.recordingId);
     return null;
   }
