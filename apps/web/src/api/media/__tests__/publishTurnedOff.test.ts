@@ -52,6 +52,19 @@ describe('a device turned off while its track waits', () => {
     });
   }
 
+  it('takes the sound of a share back when the share is turned off before the server has answered', async () => {
+    const client = await createPublishingClient(undefined, { screen_share_audio: 200 });
+    await client.publish('camera');
+    const on = client.participant.setScreenShareEnabled(true);
+    await Bun.sleep(20);
+    expect(client.announced).toEqual(['camera', 'screen_share_audio']);
+    await client.participant.setScreenShareEnabled(false);
+    await on;
+    await Bun.sleep(20);
+    expect([...client.participant.trackPublications.keys()]).toEqual(['camera']);
+    expect(client.captured.map((track) => track.mediaStreamTrack.readyState)).toEqual(['live', 'ended', 'ended']);
+  });
+
   it('stays off when the last of three quick calls turns it off', async () => {
     const client = await createPublishingClient();
     await client.publish('screen_share');

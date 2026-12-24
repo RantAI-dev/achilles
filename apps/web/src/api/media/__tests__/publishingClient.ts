@@ -55,7 +55,8 @@ interface RealParticipant {
   setScreenShareEnabled(on: boolean): Promise<unknown>;
 }
 
-export async function createPublishingClient(mayPublish: () => boolean = () => true) {
+/** `answerMs` is how long the server takes to answer the announcement of a source. */
+export async function createPublishingClient(mayPublish: () => boolean = () => true, answerMs: Partial<Record<SourceName, number>> = {}) {
   const lk = await import('livekit-client');
   lk.setLogLevel('silent');
   const room = new lk.Room();
@@ -66,6 +67,7 @@ export async function createPublishingClient(mayPublish: () => boolean = () => t
   if (typeof participant.publish !== 'function') throw new Error('the client has no publish call any more');
   participant.publish = async (track: RealTrack) => {
     announced.push(track.source);
+    await new Promise((resolve) => setTimeout(resolve, answerMs[track.source as SourceName] ?? 0));
     track.sender = {
       getParameters: () => ({ encodings: [] }),
       setParameters: async () => undefined,

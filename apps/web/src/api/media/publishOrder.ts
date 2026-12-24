@@ -36,7 +36,7 @@ type Publish = (track: OutgoingTrack, ...rest: unknown[]) => Promise<Publication
 
 /** The parts of the client's room this needs. `publish` and `participantInfo` are not in the client's public types. */
 interface PublishingRoom {
-  localParticipant: SwitchingParticipant & { publish?: Publish; participantInfo?: { tracks?: { sid: string; mid: string }[] } };
+  localParticipant: SwitchingParticipant & { publish?: Publish; unpublishTrack?(track: OutgoingTrack): Promise<unknown>; participantInfo?: { tracks?: { sid: string; mid: string }[] } };
   engine?: { pcManager?: { publisher?: { getLocalDescription?(): { sdp?: string } | null | undefined } } };
 }
 
@@ -101,6 +101,8 @@ export function publishTracksInOrder(room: object, mayPublish: () => boolean): v
       announce(own);
       const publication = await publish(track, ...rest);
       own.sid = publication?.trackSid;
+      // Sound of a share that the server confirms after the share was turned off is taken back at once.
+      if (track.source === 'screen_share_audio' && !mayGoOut(track)) void participant.unpublishTrack?.(track).catch(() => undefined);
       return publication;
     } catch (error) {
       own.failed = true;
