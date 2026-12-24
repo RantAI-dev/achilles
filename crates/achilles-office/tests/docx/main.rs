@@ -1,8 +1,12 @@
-//! The Word writer of `achilles_office::docx`: golden XML per mapping rule, and the package.
+//! `achilles_office::docx`: golden XML per mapping rule of the writer and the package it makes, and
+//! what the reader makes of files written here by hand.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 
+mod read_round_trip;
+mod read_support;
+mod read_text;
 mod write_blocks;
 mod write_order;
 mod write_package;
