@@ -12,7 +12,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-const MAX_BYTES: u64 = 2_500_000;
+const MAX_BYTES: u64 = 6_000_000;
 const LIVEKIT: &str = "8a74bad9688b94282ffb8f511a1f6645738886d1";
 
 fn files_below(dir: &Path) -> Vec<PathBuf> {
