@@ -1,11 +1,13 @@
 // A composition is one undo step, however long the person thinks meanwhile.
 import type { Editor } from '@tiptap/core';
-import { afterEach, beforeAll, expect, setSystemTime, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, expect, setSystemTime, test } from 'bun:test';
 import type * as Y from 'yjs';
+import { detachDom } from '../../../../../test/dom';
 import { caret, compose, fromServer, openDom, p, shared, textNode, type } from './helpers';
 import { closeAll, longParagraphs, watched } from './sized';
 
 beforeAll(openDom);
+afterAll(detachDom);
 afterEach(() => {
   setSystemTime();
   closeAll();

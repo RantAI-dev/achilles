@@ -56,6 +56,9 @@ export function attachDom(): void {
 
 export function detachDom(): void {
   if (!attached) return;
+  // The window outlives the file. What a test left in the page would be found by the next file's queries.
+  document.head.replaceChildren();
+  document.body.replaceChildren();
   for (const [key, desc] of originalDescriptors) {
     if (desc) {
       Object.defineProperty(globalThis, key, desc);
