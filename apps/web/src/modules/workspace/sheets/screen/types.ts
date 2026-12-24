@@ -18,7 +18,7 @@ export interface SheetEditorProps {
   clipboard?: SheetClipboard;
   /** For the one who shows the editor, to write the open edit before taking it away. */
   leave?: Ref<SheetLeave>;
-  /** Typed text the editor could not write and can no longer show, as it goes away. */
+  /** What the editor can no longer show as it goes away: typed text it could not write, or a change it cut short. */
   onLost?: (lost: LostText) => void;
 }
 
