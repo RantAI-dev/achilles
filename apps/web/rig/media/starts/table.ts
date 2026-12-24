@@ -16,6 +16,9 @@ export interface Session extends Judged {
   failed: string | null;
 }
 
+/** The comparison bears two of its seven tries (`compare/lostTries.ts`), and here no second server stands beside it. */
+const BORNE = { voided: 2, of: 7 } as const;
+
 const NOTHING = '-';
 const NEVER = `> ${WATCH_MS / 1000} s`;
 const seconds = (ms: number | null): string => (ms === null ? NEVER : (ms / 1000).toFixed(1));
@@ -137,6 +140,15 @@ function linkLine({ mark }: Judged): string {
   return `Link over ${Math.round((mark.end - mark.start) / 1000)} s: ${way('up', mark.shaped.up)}; ${way('down', mark.shaped.down)}`;
 }
 
+function loadLines(starts: readonly JudgedStart[]): string[] {
+  const lost = starts.filter((start) => start.voidForLoad).length;
+  const tooMany = lost * BORNE.of > starts.length * BORNE.voided;
+  return [
+    `Void for load: ${lost} of ${starts.length} driven`,
+    ...(tooMany ? ['The medians are not to be used: a server that slows this machine loses its worst starts.'] : []),
+  ];
+}
+
 export function table(session: Session): string {
   const { what, shape, starts, wanted, versions, browser } = session;
   const counted = starts.filter((start) => start.void.length === 0);
@@ -156,6 +168,7 @@ export function table(session: Session): string {
     ...starts.filter(({ void: reasons }) => reasons.length > 0).map(({ no, void: reasons }) => `VOID ${no}: ${reasons.join('; ')}`),
     ...starts.filter(({ failed }) => failed).map(({ no, failed }) => `FAILED ${no}: ${failed}`),
     `Starts: ${starts.length} of ${wanted} driven, ${starts.length - counted.length} void, ${counted.length} counted`,
+    ...loadLines(starts),
     ...(what === 'share' ? shareText(session, counted) : joinText(counted)),
     linkLine(session),
     `Everything is in ${session.out}`,

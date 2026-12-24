@@ -16,6 +16,11 @@ const driven = (starts: Start[], up = counters): Driven => ({
   mark: { step: 'jitter40', start: T0 - 10_000, end: T0 + 60_000, shaped: { up, down: counters } },
 });
 const events = [...painted('ben', 'screen_share', 50, 20_800), screen(800, 960, 0.1)];
+const session = (log: string, from = driven([start(0, 20_800)])) => ({
+  ...judged(from, events, log),
+  out: '/somewhere', recipe: 'made-up', browser: 'chrome' as const,
+  versions: { server: '1', viewer: null, senders: null, client: null }, failed: null,
+});
 
 describe('one start is voided alone', () => {
   const starts = [start(0, 20_800), start(30_000, 50_800, { no: 2 })];
@@ -25,11 +30,13 @@ describe('one start is voided alone', () => {
     const [first, second] = judged(driven(starts), [...events, ...late], '').starts;
     expect(first!.void).toEqual([]);
     expect(second!.void.join()).toContain('began to paint 900 ms after the command');
+    expect([first!.voidForLoad, second!.voidForLoad]).toEqual([false, true]);
   });
 
   test('when a browser was throttled or a page stalled during it', () => {
     const throttled = judged(driven([start(0, 20_800, { throttled: { ana: 0.2 } })]), events, '').starts[0]!;
     expect(throttled.void.join()).toContain('ana: throttled');
+    expect(throttled.voidForLoad).toBe(true);
     const stall: RigEvent = { k: 'stall', t: T0 + 3000, who: 'ana', ms: 900 };
     expect(judged(driven([start(0, 20_800)]), [...events, stall], '').starts[0]!.void.join()).toContain('ana: stalled 900 ms');
   });
@@ -44,16 +51,12 @@ describe('one start is voided alone', () => {
   test('all of them when packets went around the shaping', () => {
     const around = judged(driven(starts, { ...counters, bypassedPackets: 3 }), [...events, ...late], '');
     expect(around.starts.map((one) => one.void.join().includes('went around the filter'))).toEqual([true, true]);
+    // The second was also slow to paint. The shaping alone is not load.
+    expect(around.starts.map((one) => one.voidForLoad)).toEqual([false, true]);
   });
 });
 
 describe('the table', () => {
-  const session = (log: string) => ({
-    ...judged(driven([start(0, 20_800)]), events, log),
-    out: '/somewhere', recipe: 'made-up', browser: 'chrome' as const,
-    versions: { server: '1', viewer: null, senders: null, client: null }, failed: null,
-  });
-
   test('says never sharp as a time over 20 s, and not logged for a log without the lines', () => {
     const text = table(session('listening'));
     expect(text).toContain('> 20 s');
@@ -88,5 +91,26 @@ describe('the table', () => {
     expect(spread([100, null, 300], String)).toBe('median 300, worst never');
     expect(spread([null, null, 300], String)).toBe('median never, worst never');
     expect(spread([], String)).toBe('-');
+  });
+});
+
+describe('the medians of a session that lost starts to load', () => {
+  const starts = (driving: number, slow: number) =>
+    Array.from({ length: driving }, (_, i) => start(0, 20_800, { no: i + 1, throttled: i < slow ? { ana: 0.2 } : {} }));
+  const text = (driving: number, slow: number) => table(session('', driven(starts(driving, slow))));
+  const warning = 'The medians are not to be used: ';
+
+  test('are not to be used from more than 2 of 7 of the driven starts on', () => {
+    expect(text(7, 2)).toContain('Void for load: 2 of 7 driven');
+    expect(text(7, 2)).not.toContain(warning);
+    expect(text(7, 3)).toContain(`Starts: 7 of 10 driven, 3 void, 4 counted\nVoid for load: 3 of 7 driven\n${warning}`);
+    // Of the starts driven, not of those wanted.
+    expect(text(3, 1)).toContain(warning);
+  });
+
+  test('are not put in doubt by starts void for the shaping', () => {
+    const around = table(session('', driven(starts(7, 0), { ...counters, bypassedPackets: 3 })));
+    expect(around).toContain('7 void, 0 counted\nVoid for load: 0 of 7 driven');
+    expect(around).not.toContain(warning);
   });
 });
