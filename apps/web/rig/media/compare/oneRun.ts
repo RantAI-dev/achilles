@@ -1,6 +1,7 @@
 /** What the comparison needs from one run of one stack. The rest of this folder knows only this. */
 import type { Metric } from '../metrics/verdict.ts';
 import type { BrowserKind, ServerRecipe } from '../types.ts';
+import type { HeardSound } from './pausedSound.ts';
 import type { TimelinePart } from './timeline.ts';
 
 export interface RunRequest {
@@ -47,6 +48,8 @@ export interface RunResult {
   /** A person who was seen or heard on a track that is not theirs. */
   intrusions: string[];
   versions: { server: string | null; browser: string | null; client: string | null };
+  /** What was taken out of the sound of every track, in every part that was reached. */
+  sound?: HeardSound[];
   /** What ended the run early. */
   failed: string | null;
   /** Lip sync offset of the browser without a server; null when not measured. */

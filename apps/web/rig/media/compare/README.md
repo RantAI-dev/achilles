@@ -63,6 +63,13 @@ per step, watched track and number:
 `## Look at this` under the table lists the streams on the slow link whose lip sync during the rate
 step is more than twice as far from zero as with the reference. It is a hint and no verdict.
 
+`## Pauses of the sound device` says what was taken out of `sound gone`, per track and pair and summed per
+server. A gap is taken out when the audio clock of the watching browser jumped by more than 5 ms near it and
+the browser filled nothing in. Nothing else counts as a pause: a gap without a jump is gone. With jumps in
+more than a tenth of the seconds of a step its sound is `not measured`. When the two sides of a pair differ
+in the time taken out by more than half the limit of `sound gone`, on any track, the pair is void and
+neither server is blamed for it.
+
 Below it: every single value, void pairs with side and reason, failed runs and wrong persons, load
 and memory and the CPU of the browsers and of the server per pair, and the versions and hashes of
 both servers. Read "void pairs" and "failures" even when the table looks good: a server that breaks

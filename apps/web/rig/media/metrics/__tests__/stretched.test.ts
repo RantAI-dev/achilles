@@ -19,7 +19,7 @@ function heard(pieces: readonly Piece[], before = 40): ToneEvent {
   };
   for (let slot = AT_ZERO; slot < AT_ZERO + before; slot++) add(slot, 60);
   for (const [slot, ms] of pieces) add(slot === null ? null : AT_ZERO + before + slot, ms);
-  const last = pieces.findLast(([slot]) => slot !== null)?.[0] ?? -1;
+  const last = pieces.filter(([slot]) => slot !== null).pop()?.[0] ?? -1;
   for (let slot = AT_ZERO + before + last + 1; symbols.length < 900; slot++) add(slot, 60);
   return { k: 'tone', t: T0, ...audio, hop: 10, symbols };
 }

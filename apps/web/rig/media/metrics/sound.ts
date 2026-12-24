@@ -3,10 +3,13 @@ import type { RigEvent, StatsEvent, StepMark } from '../types';
 import { melodyStartOf, settledStep } from './clock';
 import { covered, longest, longGaps, type Span, sum } from './gaps';
 import { heardSpans, toneGrid } from './melodyTrack';
+import { isPause, pausesOf } from './pauses';
 import { type StretchedTone, stretchedTones } from './stretched';
 import { inboundOf, personOf, type Recovery, tonesOf, type Watched } from './watch';
 
 const GAP_MS = 120;
+/** With pauses in more of the seconds than this there is no value, as for lip sync. */
+const MAX_PAUSED_SHARE = 0.1;
 
 /** `no-fields` means the browser can not tell; the other two mean that no sound arrived. */
 export type FilledIn =
@@ -79,6 +82,10 @@ export interface SoundGone {
   longestGapMs: number;
   /** How far the tones heard in those gaps were from their length, summed without sign. */
   stretchedMs: number;
+  /** Taken out of the gaps because the viewer's sound device paused there. */
+  pausedMs: number;
+  /** The device paused so often that the rest says nothing about the sound. */
+  unsteady: boolean;
 }
 
 export function soundGone(events: readonly RigEvent[], watch: Watched, step: StepMark): SoundGone | null {
@@ -89,14 +96,27 @@ export function soundGone(events: readonly RigEvent[], watch: Watched, step: Ste
   const { start, end } = settled;
   // A gap stays one by its whole length: what is left of it is gone, however short.
   const gaps = longGaps(spans, start, end, (ms) => ms >= GAP_MS);
-  const left = gaps.map((gap) => {
+  const pauses = pausesOf(events, watch.viewer);
+  const rows = inboundOf(events, watch);
+  const left: number[] = [];
+  const paused: number[] = [];
+  for (const gap of gaps) {
     const [from, to] = [Math.max(gap.from, start), Math.min(gap.to, end)];
-    return to - from - covered(stretched, from, to);
-  });
+    (isPause(gap, pauses, rows) ? paused : left).push(to - from - covered(stretched, from, to));
+  }
+  const seconds = new Set(
+    pauses.flatMap(({ to }) => (to >= start && to < end ? [Math.floor((to - start) / 1000)] : [])),
+  );
   const inGaps = stretched.filter(
     (tone) => tone.from >= start && tone.from < end && gaps.some((gap) => tone.to > gap.from && tone.from < gap.to),
   );
-  return { goneMs: sum(left), longestGapMs: longest(left), stretchedMs: sum(inGaps.map(({ offMs }) => offMs)) };
+  return {
+    goneMs: sum(left),
+    longestGapMs: longest(left),
+    stretchedMs: sum(inGaps.map(({ offMs }) => offMs)),
+    pausedMs: sum(paused),
+    unsteady: seconds.size / Math.ceil((end - start) / 1000) > MAX_PAUSED_SHARE,
+  };
 }
 
 /** `after` is the clean step that follows the fault: its start is when the network is clean. */

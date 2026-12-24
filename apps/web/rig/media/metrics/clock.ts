@@ -6,8 +6,11 @@ const JUMP_MS = 5;
 export interface AudioClock {
   /** `t - ctx * 1000` of the sample nearest to a time; null when the page logged none. */
   offsetAt(t: number): number | null;
-  /** Where the offset had moved by more than 5 ms since the sample before, and by how much. */
-  jumps: { t: number; ms: number }[];
+  /**
+   * Where the offset had moved by more than 5 ms since the sample before, and by how much. `before` is
+   * the time of the sample before that one: what moved the clock lies between it and `t`.
+   */
+  jumps: { t: number; ms: number; before: number }[];
 }
 
 export function audioClock(events: readonly RigEvent[], who: string): AudioClock {
@@ -16,10 +19,10 @@ export function audioClock(events: readonly RigEvent[], who: string): AudioClock
     if (e.k === 'clock' && e.who === who) samples.push({ t: e.t, offset: e.t - e.ctx * 1000 });
   }
   samples.sort((a, b) => a.t - b.t);
-  const jumps: { t: number; ms: number }[] = [];
+  const jumps: AudioClock['jumps'] = [];
   for (let i = 1; i < samples.length; i++) {
     const ms = samples[i]!.offset - samples[i - 1]!.offset;
-    if (Math.abs(ms) > JUMP_MS) jumps.push({ t: samples[i]!.t, ms });
+    if (Math.abs(ms) > JUMP_MS) jumps.push({ t: samples[i]!.t, ms, before: samples[Math.max(0, i - 2)]!.t });
   }
   return {
     jumps,

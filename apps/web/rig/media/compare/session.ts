@@ -2,6 +2,7 @@
 import { join } from 'node:path';
 import type { BrowserKind, ServerRecipe } from '../types.ts';
 import type { RunOne, RunResult } from './oneRun.ts';
+import { unevenPauses } from './pausedSound.ts';
 import type { SideName, Slot } from './schedule.ts';
 import type { TimelinePart } from './timeline.ts';
 
@@ -30,7 +31,7 @@ export interface PairRecord {
   before: Load;
   after: Load;
   /** Why the pair does not count; empty when it does. */
-  voidBecause: { side: SideName; reason: string }[];
+  voidBecause: { side: SideName | 'both'; reason: string }[];
 }
 
 export interface Session {
@@ -84,11 +85,12 @@ async function runPair(session: Session, slot: Slot, attempt: number, run: RunOn
   const order: SideName[] = slot.first === 'a' ? ['a', 'b'] : ['b', 'a'];
   const [one, two] = await Promise.all(order.map(side)) as [SideRecord, SideRecord];
   const sides = slot.first === 'a' ? { a: one, b: two } : { a: two, b: one };
-  const voidBecause = (['a', 'b'] as const).flatMap((name) => {
+  const voidBecause: PairRecord['voidBecause'] = (['a', 'b'] as const).flatMap((name) => {
     const { error, result } = sides[name];
     const reasons = error !== undefined ? [error] : result!.valid ? [] : result!.reasons;
     return reasons.map((reason) => ({ side: name, reason }));
   });
+  voidBecause.push(...unevenPauses(one.result && two.result ? sides : null));
   return { slot, attempt, sides, before, after: machine.load(), voidBecause };
 }
 

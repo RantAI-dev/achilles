@@ -150,7 +150,7 @@ describe('the report of a whole session', () => {
         : slower(request);
     const { report, values } = await session([], run);
     expect(report).toContain('| P1 | candidate | other | ana: stalled 300 ms \\| twice |');
-    expect(report).toContain('Pairs voided by a reference side: 0. By the candidate: 1.');
+    expect(report).toContain('Pairs voided by a reference side: 0. By the candidate: 1. By neither, for uneven pauses: 0.');
     expect(report).toContain('Finished: 7 of 7 pairs run, 7 count.');
     expect(values.pairs).toHaveLength(8);
     expect(values.rows.find((r) => r.metric === 'frozenMs')!.values).toHaveLength(7);
