@@ -63,6 +63,31 @@ describe('steps', () => {
     expect(page.get('name')).toBe(undefined);
   });
 
+  test('an undo that throws costs its own step and no older one', () => {
+    const { doc, history, page, act } = setUp();
+    // Each its own key: a value that somebody wrote over later is not taken back.
+    for (const key of ['one', 'two', 'three']) act(() => page.set(key, true));
+    const left = () => ['one', 'two', 'three'].filter((key) => page.get(key));
+    const { manager } = history;
+    const { undo } = manager;
+    // As Yjs throws (https://github.com/yjs/yjs/issues/858): the step is off the stack, its transaction open.
+    manager.undo = () =>
+      doc.transact(() => {
+        manager.undoStack.pop();
+        throw new TypeError('collected');
+      }, manager);
+    expect(() => history.undo()).toThrow('collected');
+    manager.undo = undo;
+    expect([left(), history.canUndo]).toEqual([['one', 'two', 'three'], true]);
+    history.undo();
+    expect(left()).toEqual(['one', 'three']);
+    history.undo();
+    expect([left(), history.canUndo]).toEqual([['three'], false]);
+    history.redo();
+    history.redo();
+    expect(left()).toEqual(['one', 'two', 'three']);
+  });
+
   test('two actions are two steps, and so are an action and the typing beside it', () => {
     const { history, page, act, words, type } = setUp();
     type('before');

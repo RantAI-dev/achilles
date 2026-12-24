@@ -150,6 +150,21 @@ describe('an action that stops half-way', () => {
     expect(undoButton() === null).toBe(true);
   });
 
+  it.each([
+    ['undo', 'This step could not be undone.'],
+    ['redo', 'This step could not be redone.'],
+  ] as const)('says that a step could not be taken when %s fails before it wrote', async (which, text) => {
+    const { controller, workbook, cell, write, notices, undoButton } = await editor();
+    await write(5, 'earlier');
+    workbook.model[which] = () => {
+      throw new TypeError('collected');
+    };
+    await act(async () => controller[which]());
+
+    expect(notices()).toEqual([text]);
+    expect([undoButton() === null, controller.progress, cell(5)]).toEqual([true, null, 'earlier']);
+  });
+
   it('treats a promise that is rejected like a dropped action', async () => {
     const { controller, notices } = await editor();
     await act(async () => controller.run(() => Promise.reject(new Error('lost')), 'cell'));

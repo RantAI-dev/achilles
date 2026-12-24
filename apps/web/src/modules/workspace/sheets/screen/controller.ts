@@ -7,7 +7,7 @@ import { selectCell } from '../grid/selection';
 import type { GridAxisName, GridSelection, SheetGridHandle } from '../grid/types';
 import type { ActionResult, ActionReturn, RawChange, Refusal, SheetTab, SheetView } from '../model/types';
 import { Editing } from './editing';
-import { NO_LONGER_EDITABLE, partDone, REFUSAL_TEXT, STILL_WRITING, stoppedBy } from './refusalText';
+import { NO_LONGER_EDITABLE, partDone, REFUSAL_TEXT, STEP_FAILED, STILL_WRITING, stoppedBy } from './refusalText';
 import { sameSelection, toIds, toPositions, type IdSelection } from './selectionIds';
 import { SCREEN_CLOSED } from './leaving';
 import type { PeerPlace } from './sheetPresence';
@@ -221,9 +221,10 @@ export class Controller {
 
   /**
    * Runs an action of the model and says what stopped it, near where the person acted. One that
-   * stopped half-way is told as a notice, with Undo for its part unless `undoable` is false.
+   * stopped half-way is told as a notice, with Undo for its part unless it was a `step`
+   * back or forward: that Undo would step further instead of reverting this one.
    */
-  run(action: () => ActionReturn, place: Place, done?: (sheet?: string) => void, undoable = true): void {
+  run(action: () => ActionReturn, place: Place, done?: (sheet?: string) => void, step?: 'undo' | 'redo'): void {
     if (this.progress) return this.say(STILL_WRITING, place);
     const workbook = this.workbook!;
     const before = this.writes;
@@ -236,14 +237,16 @@ export class Controller {
         if (current) done?.(result.sheet);
       } else if ('dropped' in result || wrote) {
         const why = 'dropped' in result ? this.whyDropped(result.reason, workbook) : stoppedBy(result);
-        this.notify(partDone(why), null, wrote && undoable ? this.writes : null);
+        this.notify(partDone(why), null, wrote && !step ? this.writes : null);
       } else if (current) this.callout = { text: stoppedBy(result), place };
       else this.notify(stoppedBy(result));
       this.emit();
     };
     const failed = (error: unknown) => {
       console.error('A sheet action failed', error);
-      end({ dropped: true });
+      if (!step || this.workbook !== workbook || this.writes !== before) return end({ dropped: true });
+      this.progress = null;
+      this.notify(STEP_FAILED[step]);
     };
     let result: ActionReturn;
     try {
@@ -278,8 +281,7 @@ export class Controller {
       const other = this.tabs.find((tab) => changed.has(tab.id));
       if (changed.size > 0 && !changed.has(this.sheetId) && other) this.open(other.id);
     };
-    // No Undo for a half-done undo or redo: it would step further instead of reverting this one.
-    this.run(replay, 'cell', show, false);
+    this.run(replay, 'cell', show, which);
   }
 
   private follow(changes: RawChange[], origin: 'mine' | 'other'): void {
