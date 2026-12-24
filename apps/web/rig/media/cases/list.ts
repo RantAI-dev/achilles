@@ -7,6 +7,7 @@ import { kick } from './suite/kick.ts';
 import { mute } from './suite/mute.ts';
 import { oneToOne } from './suite/oneToOne.ts';
 import { quality } from './suite/quality.ts';
+import { recording } from './suite/recording.ts';
 import { resumeAfterCut, resumeAsked } from './suite/resume.ts';
 import { sameMoment } from './suite/sameMoment.ts';
 import { sameName } from './suite/sameName.ts';
@@ -20,5 +21,5 @@ import type { Case } from './types.ts';
 export const CASES: readonly Case[] = [
   join, oneToOne, five, twoRooms, mute, kick, deleteRoom, data, shortCut, resumeAfterCut, resumeAsked,
   fullReconnect, sameName, sameMoment, screenShare, speakers,
-  quality,
+  quality, recording,
 ];
