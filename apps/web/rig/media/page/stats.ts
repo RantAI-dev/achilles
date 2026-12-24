@@ -5,6 +5,7 @@ type Row = Record<string, unknown> & { type: string };
 const numbers = [
   'packetsLost', 'framesDecoded', 'framesSent', 'frameHeight', 'totalFreezesDuration',
   'concealedSamples', 'silentConcealedSamples', 'totalSamplesReceived',
+  'insertedSamplesForDeceleration', 'removedSamplesForAcceleration',
 ] as const;
 const texts = ['rid', 'qualityLimitationReason'] as const;
 

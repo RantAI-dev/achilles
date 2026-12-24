@@ -16,6 +16,12 @@ describe('rows of getStats', () => {
     ]);
   });
 
+  test('have what the browser says about sound played slower and faster', () => {
+    const slowed = { insertedSamplesForDeceleration: 480, removedSamplesForAcceleration: 96 };
+    const rows = report({ id: 'i', type: 'inbound-rtp', ...slowed });
+    expect(mediaRows(rows, about)).toEqual([{ k: 'stats', ...about, dir: 'in', ...slowed }]);
+  });
+
   test('name the sent sound as the SDP does', () => {
     const rows = report(
       { id: 'c', type: 'codec', mimeType: 'audio/opus' },
