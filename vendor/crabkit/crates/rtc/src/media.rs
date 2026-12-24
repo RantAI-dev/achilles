@@ -298,6 +298,18 @@ impl Engine {
     pub(crate) fn on_media_changed(&mut self, pc_id: PcId, mid: Mid, dir: Direction, now: Instant) {
         let receives = matches!(dir, Direction::RecvOnly | Direction::SendRecv);
         let Some(p) = self.parts.get_mut(&pc_id.pid()) else { return };
+        if !receives {
+            // "Stop sharing" and unpublish send no signal message: the m-line that no longer
+            // sends is the only notice. Without this the others keep a frozen picture.
+            // The first m-line, that of the primary codec, decides alone: each subscriber gets
+            // one codec, so those on the primary would freeze while only a backup still sends.
+            let first = |t: &crate::state::PublishedTrack| t.mids.first().is_some_and(|(m, _)| *m == mid);
+            let ended = p.published.iter().copied().find(|k| self.tracks.get(k).is_some_and(first));
+            if let Some(key) = ended {
+                self.unpublish_track(key, true);
+            }
+            return;
+        }
         let published = p.published.iter().any(|k| self.tracks.get(k).is_some_and(|t| t.mids.iter().any(|(m, _)| *m == mid)));
         if receives && !published && !p.unbound_mids().contains(&mid) {
             let kind = self.pcs.get(&pc_id).and_then(|pc| pc.rtc.media(mid)).map(|m| m.kind());

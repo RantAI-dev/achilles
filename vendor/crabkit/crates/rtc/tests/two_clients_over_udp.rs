@@ -72,8 +72,8 @@ struct Client {
     /// m-lines the engine asked for and this client has not offered yet
     wanted: pb::MediaSectionsRequirement,
     next_timeout: Instant,
-    /// last state seen per participant identity
-    others: Vec<(String, i32)>,
+    /// every update about a participant, the latest last
+    others: Vec<pb::ParticipantInfo>,
     received: Vec<Frame>,
     keyframe_requested: bool,
 }
@@ -142,8 +142,16 @@ impl Client {
         out
     }
 
+    fn latest(&self, identity: &str) -> Option<&pb::ParticipantInfo> {
+        self.others.iter().rev().find(|p| p.identity == identity)
+    }
+
     fn state_of(&self, identity: &str) -> Option<i32> {
-        self.others.iter().rev().find(|(i, _)| i == identity).map(|(_, s)| *s)
+        self.latest(identity).map(|p| p.state)
+    }
+
+    fn tracks_of(&self, identity: &str) -> Vec<&str> {
+        self.latest(identity).map(|p| p.tracks.iter().map(|t| t.name.as_str()).collect()).unwrap_or_default()
     }
 
     /// Handle all that has arrived, by signal, socket or clock.
@@ -159,7 +167,7 @@ impl Client {
                     self.wanted.num_audios += r.num_audios;
                     self.wanted.num_videos += r.num_videos;
                 }
-                Some(Resp::Update(u)) => self.others.extend(u.participants.into_iter().map(|p| (p.identity, p.state))),
+                Some(Resp::Update(u)) => self.others.extend(u.participants),
                 _ => {}
             }
         }
@@ -204,27 +212,35 @@ impl Client {
         }
     }
 
+    fn announce(&self, cid: &str, typ: pb::TrackType, source: pb::TrackSource) {
+        self.send(Req::AddTrack(pb::AddTrackRequest {
+            cid: cid.into(),
+            name: cid.into(),
+            r#type: typ as i32,
+            source: source as i32,
+            ..Default::default()
+        }));
+    }
+
     /// Announce and offer a microphone and a camera.
     fn publish(&mut self) -> Publication {
-        for (cid, typ, source) in [
-            ("mic", pb::TrackType::Audio, pb::TrackSource::Microphone),
-            ("cam", pb::TrackType::Video, pb::TrackSource::Camera),
-        ] {
-            self.send(Req::AddTrack(pb::AddTrackRequest {
-                cid: cid.into(),
-                name: cid.into(),
-                r#type: typ as i32,
-                source: source as i32,
-                ..Default::default()
-            }));
-        }
+        self.announce("mic", pb::TrackType::Audio, pb::TrackSource::Microphone);
+        self.announce("cam", pb::TrackType::Video, pb::TrackSource::Camera);
         let (mic, cam) = self.offer(|api| {
             let mut add = |kind, cid: &str| {
                 api.add_media(kind, Direction::SendOnly, Some("maya".into()), Some(cid.into()), None)
             };
             (add(MediaKind::Audio, "mic"), add(MediaKind::Video, "cam"))
         });
-        Publication { mic, cam, sent: 0, next: Instant::now() }
+        Publication { mic, pictures: Some(cam), sent: 0, next: Instant::now() }
+    }
+
+    /// Announce and offer a screen. It can send once the offer is answered.
+    fn share_screen(&mut self) -> Mid {
+        self.announce("screen", pb::TrackType::Video, pb::TrackSource::ScreenShare);
+        self.offer(|api| {
+            api.add_media(MediaKind::Video, Direction::SendOnly, Some("maya".into()), Some("screen".into()), None)
+        })
     }
 
     /// Send the next sound and picture when their time has come.
@@ -232,9 +248,11 @@ impl Client {
         if Instant::now() < p.next {
             return;
         }
-        let key = std::mem::take(&mut self.keyframe_requested);
         self.write(p.mic, MediaTime::new(p.sent * 960, Frequency::FORTY_EIGHT_KHZ), &audio(p.sent));
-        self.write(p.cam, MediaTime::new(p.sent * 1800, Frequency::NINETY_KHZ), &video(p.sent, key));
+        if let Some(pictures) = p.pictures {
+            let key = std::mem::take(&mut self.keyframe_requested);
+            self.write(pictures, MediaTime::new(p.sent * 1800, Frequency::NINETY_KHZ), &video(p.sent, key));
+        }
         p.sent += 1;
         p.next += FRAME;
     }
@@ -253,7 +271,8 @@ impl Client {
 
 struct Publication {
     mic: Mid,
-    cam: Mid,
+    /// the camera or the screen, whichever is on
+    pictures: Option<Mid>,
     sent: u64,
     next: Instant,
 }
@@ -303,6 +322,11 @@ fn shard() -> Shard {
     shard
 }
 
+fn assert_in_order(what: &str, frames: &[&Frame]) {
+    let numbers: Vec<u64> = frames.iter().map(|f| f.number()).collect();
+    assert!(numbers.windows(2).all(|w| w[1] == w[0] + 1), "{what} in order and complete: {numbers:?}");
+}
+
 /// Maya talks until Tom has half a second of sound and pictures, all of it as it was sent.
 async fn tom_hears_and_sees(maya: &mut Client, tom: &mut Client, publication: &mut Publication) {
     until("tom hears and sees maya", maya, tom, |m, t| {
@@ -311,10 +335,8 @@ async fn tom_hears_and_sees(maya: &mut Client, tom: &mut Client, publication: &m
     })
     .await;
     let (sound, pictures) = (tom.received(Codec::Opus), tom.received(Codec::Vp8));
-    for (what, frames) in [("sound", &sound), ("pictures", &pictures)] {
-        let numbers: Vec<u64> = frames.iter().map(|f| f.number()).collect();
-        assert!(numbers.windows(2).all(|w| w[1] == w[0] + 1), "{what} in order and complete: {numbers:?}");
-    }
+    assert_in_order("sound", &sound);
+    assert_in_order("pictures", &pictures);
     assert!(sound.iter().all(|f| f.data == audio(f.number())), "sound unchanged");
     assert!(pictures.iter().all(|f| [true, false].iter().any(|key| f.data == video(f.number(), *key))), "pictures unchanged");
     assert_eq!(pictures[0].data, video(pictures[0].number(), true), "starts with a key frame");
@@ -356,5 +378,47 @@ fn one_publishes_leaves_and_comes_back_and_the_other_follows() {
             assert_eq!(left.iter().map(|p| p.identity.as_str()).collect::<Vec<_>>(), ["tom"]);
             tom.received.clear();
         }
+    });
+}
+
+#[test]
+fn one_stops_the_camera_talks_on_and_shares_a_screen() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    tokio::task::LocalSet::new().block_on(&rt, async {
+        let shard = shard();
+        let mut tom = Client::join(&shard.engine, "tom").await;
+        tom.offer(|api| api.add_channel("_reliable".into()));
+        let mut maya = Client::join(&shard.engine, "maya").await;
+        let mut publication = maya.publish();
+        until("both connect", &mut maya, &mut tom, |m, t| m.rtc.is_connected() && t.rtc.is_connected()).await;
+        publication.next = Instant::now();
+        tom_hears_and_sees(&mut maya, &mut tom, &mut publication).await;
+        assert_eq!(tom.tracks_of("maya"), ["mic", "cam"]);
+        let camera = tom.received(Codec::Vp8)[0].mid;
+
+        // as a browser does it: the m-line goes inactive, and no other message says so
+        let stopped = publication.pictures.take().expect("the camera is on");
+        maya.offer(|api| api.set_direction(stopped, Direction::Inactive));
+        until("tom is told that the camera is gone", &mut maya, &mut tom, |m, t| {
+            m.talk(&mut publication);
+            t.tracks_of("maya") == ["mic"]
+        })
+        .await;
+        let sound = tom.received(Codec::Opus);
+        assert_in_order("sound", &sound);
+        let heard = sound[sound.len() - 1].number();
+        tom.received.clear();
+
+        let screen = maya.share_screen();
+        until("the screen is negotiated", &mut maya, &mut tom, |m, _| {
+            m.talk(&mut publication);
+            m.pending.is_none()
+        })
+        .await;
+        publication.pictures = Some(screen);
+        tom_hears_and_sees(&mut maya, &mut tom, &mut publication).await;
+        assert_eq!(tom.received(Codec::Opus)[0].number(), heard + 1, "no sound lost while the pictures changed");
+        assert!(tom.received(Codec::Vp8).iter().all(|f| f.mid != camera), "the screen has an m-line of its own");
+        assert_eq!(tom.tracks_of("maya"), ["mic", "screen"]);
     });
 }
