@@ -556,6 +556,35 @@ async fn a_repeated_withdrawal_above_the_limit_answers_the_newest_row() {
 }
 
 #[tokio::test]
+async fn a_withdrawal_on_a_connection_above_the_limit_is_answered() {
+    let w = World::new().await;
+    let rust = w.insert_rust_recording().await;
+    for n in 1..=50 {
+        let (status, _) = w.put(&w.member, rust, &stay(&format!("PA_{n}"), 1)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let (status, body) = w.put(&w.member, rust, &withdraw("PA_51", 3)).await;
+    let decided_at = body["decidedAt"].as_str().unwrap_or_default();
+    assert_eq!(decided_at.len(), "2026-11-11T08:30:00.000Z".len(), "{body}");
+    assert!(decided_at.ends_with('Z'), "{body}");
+    assert_eq!(
+        (status, &body),
+        (
+            StatusCode::OK,
+            &json!({
+                "connectionId": "PA_51",
+                "decision": "withdraw",
+                "revision": 3,
+                "decidedAt": decided_at,
+            })
+        )
+    );
+    assert_eq!(w.answers(rust).await.len(), 50);
+    w.db.finish().await;
+}
+
+#[tokio::test]
 async fn a_repeated_answer_is_answered_after_the_recording_ended() {
     let w = World::new().await;
     let rec = w.start(&json!({})).await;
