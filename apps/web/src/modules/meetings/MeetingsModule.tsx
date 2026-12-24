@@ -442,7 +442,7 @@ export const MeetingsModule: React.FC = () => {
                   />
                 )}
               </div>
-              <RecordingConsentControls controls={sessionState.consentControls} />
+              {meeting.kind !== 'call' && <RecordingConsentControls controls={sessionState.consentControls} />}
               <div ref={barRef}>
                 <MeetingControlBar
                   meeting={meeting}
