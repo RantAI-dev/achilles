@@ -2,6 +2,7 @@
 // and the open text get them, and what is theirs goes past.
 import { useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type TouchEvent } from 'react';
 import type { TableBox, TableCell } from '../../deck';
+import { composes } from '../../edit/keys';
 import { beside } from './area';
 import { drawnCell } from './drawn';
 import { cellUnder } from './under';
@@ -20,8 +21,10 @@ const FIELD = '[data-text-layer] [contenteditable="true"]';
 export function tableGestures(ground: TableGround, tables: Actions) {
   const { page, editable, closeText, announce } = ground;
   const { table, rect, focus, typing, choose } = tables;
-  /** The pointer that drags over cells. */
-  const dragging = useRef<number | null>(null);
+  /** The pointer that drags over cells, and their table. */
+  const dragging = useRef<{ pointer: number; table: string } | null>(null);
+  // The table went, or the right to change it.
+  if (dragging.current && dragging.current.table !== table?.id) dragging.current = null;
   /** The next context menu was asked for by a key, for the cells that are chosen. */
   const keyed = useRef(false);
 
@@ -39,6 +42,8 @@ export function tableGestures(ground: TableGround, tables: Actions) {
     const found = under(event);
     // A table that is not chosen yet is chosen by the overlay.
     if (!found || found.table.id !== table?.id) return;
+    // Another finger does not take a running drag over.
+    if (dragging.current && dragging.current.pointer !== event.pointerId) return consume(event);
     // The border takes hold of the box, and leaves its cells.
     if (found.edge && !typing) return tables.clear();
     if (typing) {
@@ -49,18 +54,23 @@ export function tableGestures(ground: TableGround, tables: Actions) {
     } else consume(event);
     enter(event.currentTarget);
     choose(found.table, found.cell, event.shiftKey);
-    dragging.current = event.pointerId;
+    dragging.current = { pointer: event.pointerId, table: found.table.id };
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
 
   const onPointerMoveCapture = (event: PointerEvent) => {
-    if (dragging.current !== event.pointerId) return;
+    if (dragging.current?.pointer !== event.pointerId) return;
     const found = under(event);
     if (found && found.table.id === table?.id && found.cell !== focus) choose(found.table, found.cell, true);
   };
 
   const onPointerUpCapture = (event: PointerEvent) => {
-    if (dragging.current === event.pointerId) dragging.current = null;
+    if (dragging.current?.pointer === event.pointerId) dragging.current = null;
+  };
+
+  // A release that never came; what a box under the page gives up is not the page's loss.
+  const onLostPointerCapture = (event: PointerEvent) => {
+    if (event.target === event.currentTarget) onPointerUpCapture(event);
   };
 
   const onDoubleClickCapture = (event: MouseEvent) => {
@@ -113,6 +123,8 @@ export function tableGestures(ground: TableGround, tables: Actions) {
   const onCell = (event: KeyboardEvent, of: TableBox, cell: TableCell) => {
     const { key } = event;
     const mod = event.ctrlKey || event.metaKey;
+    // The text opens at once, and the browser composes into it.
+    if (composes(event.nativeEvent)) return tables.openCell(of, cell);
     if (mod || event.altKey) return;
     if (STEPS[key]) {
       consume(event);
@@ -140,6 +152,8 @@ export function tableGestures(ground: TableGround, tables: Actions) {
   };
 
   const onKeyDownCapture = (event: KeyboardEvent) => {
+    // What the held pointer does from here on chooses nothing.
+    if (event.key === 'Escape') dragging.current = null;
     if (!editable || event.defaultPrevented || !table) return;
     const target = event.target as HTMLElement;
     const cellFocused = !!target.closest('[data-cell-focus]');
@@ -166,7 +180,7 @@ export function tableGestures(ground: TableGround, tables: Actions) {
 
   return {
     handlers: {
-      onPointerDownCapture, onPointerMoveCapture, onPointerUpCapture, onPointerCancelCapture: onPointerUpCapture,
+      onPointerDownCapture, onPointerMoveCapture, onPointerUpCapture, onPointerCancelCapture: onPointerUpCapture, onLostPointerCapture,
       onDoubleClickCapture, onContextMenuCapture, onKeyDownCapture, onTouchStartCapture,
     },
     takes,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { act, fireEvent } from '@testing-library/react';
-import { mount } from './support';
+import { boxes, mount, room } from './support';
 import { area, choose, deck, field, focused, key, over, point, put, said, table, tableChosen, words } from './tableSupport';
 
 describe('the cells of a table', () => {
@@ -73,6 +73,69 @@ describe('the cells of a table', () => {
     await key(view, 'Escape');
     await key(view, 'x');
     expect(field(view) === null).toBe(false);
+  });
+
+  for (const [name, init] of [['a dead key', { key: 'Dead' }], ['an input method', { key: 'Process', keyCode: 229 }]] as const) {
+    it(`open for typing by ${name}, which is left to the browser`, async () => {
+      const view = await mount(deck());
+      await choose(view, 1, 1);
+      expect(fireEvent.keyDown(document.activeElement!, { ...init, ctrlKey: true })).toBe(true);
+      expect(field(view) === null).toBe(true);
+      let free = false;
+      await act(async () => void (free = fireEvent.keyDown(document.activeElement!, init)));
+      await view.settle();
+      expect([free, field(view) === null, document.activeElement === field(view)]).toStrictEqual([true, false, true]);
+    });
+
+    it(`opens a chosen box for typing by ${name}`, async () => {
+      const view = await mount(room((model) => void model.actions.addText('s1', [952_500, 952_500, 2_857_500, 571_500])));
+      const [box] = boxes(view.h);
+      await act(async () => void fireEvent.click(view.box(box.id)));
+      let free = false;
+      await act(async () => void (free = fireEvent.keyDown(view.box(box.id), init)));
+      await view.settle();
+      expect([free, field(view) === null]).toStrictEqual([true, false]);
+    });
+  }
+
+  it('say what Delete and merging did, and nothing where there was nothing', async () => {
+    const view = await mount(deck((model) => {
+      const made = model.page('s1')!.elements.find((element) => element.kind === 'table')!;
+      if (made.kind !== 'table') return;
+      model.actions.merge('s1', made.id, { from: [made.rows[0].id, made.cols[0].id], to: [made.rows[0].id, made.cols[1].id] });
+    }));
+    await choose(view, 1, 0);
+    await key(view, 'Delete');
+    expect(said(view)).toBe('row 2, column 1');
+    await choose(view, 0, 0);
+    await key(view, 'ArrowRight', { shiftKey: true });
+    await act(async () => void fireEvent.click(view.getByRole('button', { name: 'Table' })));
+    await view.settle();
+    await act(async () => void fireEvent.click([...document.querySelectorAll('[role="menuitem"]')].find((each) => each.textContent === 'Merge cells')!));
+    await view.settle();
+    // The merged cell counts as the one that is shown.
+    expect(said(view)).toBe('2 cells merged');
+  });
+
+  it('end a drag over them with Escape, and let no second pointer take one over', async () => {
+    const view = await mount(deck());
+    await choose(view, 0, 0);
+    const move = async (row: number, col: number, init: Record<string, unknown> = {}) => {
+      await act(async () => void fireEvent.pointerMove(view.app(), { ...over(row, col), ...init }));
+      await view.settle();
+    };
+    await act(async () => void fireEvent.pointerDown(view.app(), over(0, 0)));
+    await move(1, 1);
+    const other = { pointerId: 2, pointerType: 'touch' };
+    await act(async () => void fireEvent.pointerDown(view.app(), { ...over(2, 3), ...other }));
+    await move(2, 3, other);
+    expect(area(view)).toBe('0 0 1 1');
+    await move(1, 2);
+    expect(area(view)).toBe('0 0 1 2');
+    await key(view, 'Escape');
+    expect([area(view), tableChosen(view)]).toStrictEqual([null, true]);
+    await move(2, 2);
+    expect(area(view)).toBeNull();
   });
 
   it('take the text with a press from one to another', async () => {

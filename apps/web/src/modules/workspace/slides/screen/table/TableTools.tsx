@@ -60,7 +60,9 @@ function StructureItems({ tables }: { tables: Tables }) {
       <MenuItem disabled={!tables.canUnmerge} onClick={tables.unmerge}>
         Unmerge cells
       </MenuItem>
-      <MenuItem onClick={tables.header}>{table?.headerRow ? 'Remove header row' : 'Add header row'}</MenuItem>
+      <MenuItem disabled={tables.bare} onClick={tables.header}>
+        {table?.headerRow ? 'Remove header row' : 'Add header row'}
+      </MenuItem>
     </>
   );
 }
@@ -96,37 +98,42 @@ export function TableTools({ tables, page }: { tables: Tables; page: string }) {
           <StructureItems tables={tables} />
         </MenuContent>
       </MenuRoot>
-      <Colors
-        label="Cell fill"
-        icon={PaintBucket}
-        current={null}
-        theme={theme}
-        onPick={(c) => tables.format({ fill: { type: 'solid', color: { c } } })}
-        onNone={() => tables.format({ fill: null })}
-        back={back}
-      />
-      <MenuRoot onOpenChange={back.onOpenChange}>
-        <More label="Borders" icon={Grid2x2} />
-        <MenuContent side="bottom" align="start" aria-label="Borders" finalFocus={back.finalFocus}>
-          <BorderItems tables={tables} />
-        </MenuContent>
-      </MenuRoot>
-      <Colors
-        label="Border colour"
-        icon={PenLine}
-        current={theme.find(({ c }) => c === pen.color)?.css ?? pen.color}
-        theme={theme}
-        onPick={(color) => setPen({ ...pen, color })}
-      />
-      <Pick label="Border width" shown={WIDTHS.find(([width]) => Number(width) === pen.width)![1]} value={String(pen.width)} options={WIDTHS} onPick={(width) => setPen({ ...pen, width: Number(width) })} />
-      <Pick
-        label="Vertical place"
-        shown={PLACES.find(([value]) => value === place)?.[1] ?? '-'}
-        value={place ?? ''}
-        options={PLACES}
-        onPick={(value) => tables.format({ vAlign: value as Place })}
-        back={back}
-      />
+      {/* A table with no cell has nothing to format. */}
+      {!tables.bare && (
+        <>
+          <Colors
+            label="Cell fill"
+            icon={PaintBucket}
+            current={null}
+            theme={theme}
+            onPick={(c) => tables.format({ fill: { type: 'solid', color: { c } } })}
+            onNone={() => tables.format({ fill: null })}
+            back={back}
+          />
+          <MenuRoot onOpenChange={back.onOpenChange}>
+            <More label="Borders" icon={Grid2x2} />
+            <MenuContent side="bottom" align="start" aria-label="Borders" finalFocus={back.finalFocus}>
+              <BorderItems tables={tables} />
+            </MenuContent>
+          </MenuRoot>
+          <Colors
+            label="Border colour"
+            icon={PenLine}
+            current={theme.find(({ c }) => c === pen.color)?.css ?? pen.color}
+            theme={theme}
+            onPick={(color) => setPen({ ...pen, color })}
+          />
+          <Pick label="Border width" shown={WIDTHS.find(([width]) => Number(width) === pen.width)![1]} value={String(pen.width)} options={WIDTHS} onPick={(width) => setPen({ ...pen, width: Number(width) })} />
+          <Pick
+            label="Vertical place"
+            shown={PLACES.find(([value]) => value === place)?.[1] ?? '-'}
+            value={place ?? ''}
+            options={PLACES}
+            onPick={(value) => tables.format({ vAlign: value as Place })}
+            back={back}
+          />
+        </>
+      )}
     </>
   );
 }
@@ -141,25 +148,29 @@ export function TableMenuArea({ tables, page, children }: { tables: Tables; page
       <ContextMenu.Trigger render={<div style={{ display: 'contents' }} />}>{children as ReactElement}</ContextMenu.Trigger>
       <MenuContent aria-label="Table">
         <StructureItems tables={tables} />
-        <MenuSeparator />
-        <div className="grid grid-cols-6 gap-0.5">
-          {open &&
-            tables.table &&
-            swatches({ tables, page }).map(({ c, name, css }) => (
-              <MenuItem key={c} aria-label={`Fill ${name}`} className="justify-center p-1" onClick={() => tables.format({ fill: { type: 'solid', color: { c } } })}>
-                <span aria-hidden="true" className="size-4 rounded-sm border border-border" style={{ background: css }} />
+        {!tables.bare && (
+          <>
+            <MenuSeparator />
+            <div className="grid grid-cols-6 gap-0.5">
+              {open &&
+                tables.table &&
+                swatches({ tables, page }).map(({ c, name, css }) => (
+                  <MenuItem key={c} aria-label={`Fill ${name}`} className="justify-center p-1" onClick={() => tables.format({ fill: { type: 'solid', color: { c } } })}>
+                    <span aria-hidden="true" className="size-4 rounded-sm border border-border" style={{ background: css }} />
+                  </MenuItem>
+                ))}
+            </div>
+            <MenuItem onClick={() => tables.format({ fill: null })}>No fill</MenuItem>
+            <MenuSeparator />
+            <BorderItems tables={tables} />
+            <MenuSeparator />
+            {PLACES.map(([value, name]) => (
+              <MenuItem key={value} onClick={() => tables.format({ vAlign: value })}>
+                {`Text at the ${name.toLowerCase()}`}
               </MenuItem>
             ))}
-        </div>
-        <MenuItem onClick={() => tables.format({ fill: null })}>No fill</MenuItem>
-        <MenuSeparator />
-        <BorderItems tables={tables} />
-        <MenuSeparator />
-        {PLACES.map(([value, name]) => (
-          <MenuItem key={value} onClick={() => tables.format({ vAlign: value })}>
-            {`Text at the ${name.toLowerCase()}`}
-          </MenuItem>
-        ))}
+          </>
+        )}
       </MenuContent>
     </ContextMenu.Root>
   );

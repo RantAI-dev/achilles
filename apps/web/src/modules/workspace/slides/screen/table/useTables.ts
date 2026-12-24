@@ -6,7 +6,7 @@ import type { Refused } from '../../model/actions';
 import type { BodyPlace, DeckModel } from '../../model/deckModel';
 import type { TextEditorHandle, TextEditorProps } from '../../text/TextEditor';
 import { isRefused, REFUSALS } from '../messages';
-import { areaOf, following, shownAt } from './area';
+import { areaOf, cellsIn, following, shownAt } from './area';
 import { useTableCommands } from './commands';
 import { tableGestures } from './gestures';
 import { tableOn, useChoice } from './useChoice';
@@ -79,7 +79,10 @@ export function useTables(ground: TableGround) {
 
   /** Takes the words out of the chosen cells, as one step. */
   const empty = () => {
-    if (page && table && rect && done(model.actions.emptyCells(page.id, table.id, areaOf(table, rect)))) announce('Cell text deleted');
+    if (!page || !table || !rect) return;
+    const held = cellsIn(table, rect).some((cell) => cell.bodies.some((body) => body.paragraphs.some((paragraph) => paragraph.runs.length > 0)));
+    // Where there were no words nothing is said.
+    if (done(model.actions.emptyCells(page.id, table.id, areaOf(table, rect))) && held) announce('Cell text deleted');
   };
 
   const commands = useTableCommands(ground, choosing, done);

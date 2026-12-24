@@ -71,7 +71,7 @@ export function useTableCommands(ground: TableGround, choosing: Choosing, done: 
     const area = areaOf(table, rect);
     if (!done(actions.merge(page.id, table.id, area))) return;
     keep(table.id, area.from);
-    announce(`${(rect.r2 - rect.r1 + 1) * (rect.c2 - rect.c1 + 1)} cells merged`);
+    announce(`${cellsIn(table, rect).length} cells merged`);
   };
 
   const unmerge = () => {
@@ -83,8 +83,10 @@ export function useTableCommands(ground: TableGround, choosing: Choosing, done: 
     if (done(actions.setHeaderRow(page.id, table.id, !table.headerRow))) announce(table.headerRow ? 'Header row removed' : 'Header row added');
   };
 
+  /** Two people who delete at once can take every row or column: then there is no cell to work on. */
+  const bare = !!table && (table.rows.length === 0 || table.cols.length === 0);
   /** The chosen cells, or all of them. */
-  const whole = (): Rect | null => rect ?? (table ? { r1: 0, c1: 0, r2: table.rows.length - 1, c2: table.cols.length - 1 } : null);
+  const whole = (): Rect | null => rect ?? (table && !bare ? { r1: 0, c1: 0, r2: table.rows.length - 1, c2: table.cols.length - 1 } : null);
 
   const format = (change: CellFormat) => {
     const of = whole();
@@ -105,16 +107,16 @@ export function useTableCommands(ground: TableGround, choosing: Choosing, done: 
   };
 
   const cells = table && rect ? cellsIn(table, rect) : [];
+  const all = whole();
+  const meant = table && all ? cellsIn(table, all) : [];
 
   return {
-    insert, remove, removeTable, merge, unmerge, header, format, border, size, span, pen, setPen,
+    insert, remove, removeTable, merge, unmerge, header, format, border, size, span, pen, setPen, bare,
     canMerge: cells.length > 1,
     canUnmerge: cells.some((cell) => cell.rowSpan > 1 || cell.colSpan > 1),
     /** Whether there are lines between the cells that are meant. */
-    hasInner: table ? cellsIn(table, whole()!).length > 1 : false,
+    hasInner: meant.length > 1,
     /** Where the words of the meant cells are, if they agree. */
-    place: ((meant: { vAlign: Place }[]) => (meant.every((cell) => cell.vAlign === meant[0]?.vAlign) ? (meant[0]?.vAlign ?? null) : null))(
-      table ? cellsIn(table, whole()!) : [],
-    ),
+    place: meant.every((cell) => cell.vAlign === meant[0]?.vAlign) ? (meant[0]?.vAlign ?? null) : null,
   };
 }
