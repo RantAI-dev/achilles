@@ -73,6 +73,15 @@ fn a_descriptor_without_extension_has_one_byte() {
 }
 
 #[test]
+fn an_extension_with_no_field_is_written_without_the_extension_bit() {
+    // vp8.go:221-224
+    let vp8 = Vp8Descriptor::parse(&[0x90, 0x00, 0x00]).unwrap();
+    assert_eq!((vp8.first_byte, vp8.header_size), (0x90, 2));
+    let (buf, n) = vp8.marshal().unwrap();
+    assert_eq!(&buf[..n], &[0x10]);
+}
+
+#[test]
 fn the_key_index_alone_leaves_the_temporal_fields_empty() {
     let vp8 = Vp8Descriptor::parse(&[0x80, 0x10, 0xff, 0x01]).unwrap();
     assert_eq!((vp8.t, vp8.tid, vp8.y, vp8.key_idx), (false, 0, false, 31));
