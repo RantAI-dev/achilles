@@ -31,7 +31,8 @@ function deviceCopy(prompt: RecordingConsentPrompt): string | null {
 /**
  * The non-dismissable recording notice: backdrop clicks and Escape do nothing, so the person must
  * choose Stay or Leave before any microphone, camera, or screen share reaches the recording. While the
- * recorder leaves the person out, the page behind it stays usable, because the devices may be used.
+ * recorder leaves the person out, the page behind it stays in use, because the devices may be used: the notice then
+ * takes no focus, and `role="alert"` has it read out instead.
  * Portals into the fullscreen container when there is one.
  */
 export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
@@ -61,47 +62,48 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
   const leftOut = Boolean(prompt?.leftOutUntilStay);
 
   return (
-    <BaseDialog.Root open={open} modal={!leftOut} disablePointerDismissal onOpenChange={() => {}}>
+    // The key gives each form of the notice its own start, so the one that keeps the devices off takes the focus.
+    <BaseDialog.Root key={leftOut ? 'beside' : 'modal'} open={open} modal={!leftOut} disablePointerDismissal onOpenChange={() => {}}>
       <BaseDialog.Portal container={container ?? undefined}>
         {!leftOut && <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[1.5px]" />}
         <BaseDialog.Viewport
           className={cn(
-            'fixed inset-0 z-50 flex items-center justify-center overflow-y-auto px-4 py-6',
-            leftOut && 'pointer-events-none'
+            'fixed inset-0 z-50 flex justify-center px-4',
+            // At the top, and never as low as the bar with the microphone and camera buttons.
+            leftOut ? 'pointer-events-none items-start pt-16' : 'items-center overflow-y-auto py-6'
           )}
         >
           <BaseDialog.Popup
             role="alertdialog"
-            initialFocus={stayRef}
-            className="pointer-events-auto relative w-full max-w-md rounded-lg border border-border bg-popover text-popover-foreground shadow-lg outline-none"
+            initialFocus={leftOut ? false : stayRef}
+            className={cn(
+              'pointer-events-auto relative w-full max-w-md rounded-lg border border-border bg-popover text-popover-foreground shadow-lg outline-none',
+              leftOut && 'flex max-h-[calc(100dvh-14rem)] flex-col'
+            )}
           >
-            <div className="px-5 py-4">
+            <div role={leftOut ? 'alert' : undefined} className={cn('px-5 py-4', leftOut && 'min-h-0 overflow-y-auto')}>
               <BaseDialog.Title className="text-base font-semibold tracking-tight text-foreground">
                 This meeting is being recorded
               </BaseDialog.Title>
-              <BaseDialog.Description className="mt-2 text-sm text-muted-foreground">
-                {leftOut
-                  ? 'By choosing Stay, you agree to be recorded.'
-                  : 'By staying in this meeting, you agree to be recorded.'}
+              <BaseDialog.Description render={<div />} className="mt-2 space-y-2 text-sm text-muted-foreground">
+                <p>
+                  {leftOut
+                    ? 'By choosing Stay, you agree to be recorded.'
+                    : 'By staying in this meeting, you agree to be recorded.'}
+                </p>
+                <p>
+                  {leftOut
+                    ? 'The others in the meeting can hear and see you. You are not in the recording until you choose Stay.'
+                    : 'Your microphone, camera and screen share are off until you choose Stay.'}
+                </p>
+                {afterWithdrawal && <p>What was recorded before you withdrew stays in the recording.</p>}
+                {devices && <p>{devices}</p>}
+                {prompt?.screenShareStopped && (
+                  <p>Your screen share was stopped and will need to be started again.</p>
+                )}
               </BaseDialog.Description>
-              <p className="mt-2 text-sm text-muted-foreground">
-                {leftOut
-                  ? 'The others in the meeting can hear and see you. You are not in the recording until you choose Stay.'
-                  : 'Your microphone, camera and screen share are off until you choose Stay.'}
-              </p>
-              {afterWithdrawal && (
-                <p className="mt-2 text-sm text-muted-foreground">
-                  What was recorded before you withdrew stays in the recording.
-                </p>
-              )}
-              {devices && <p className="mt-2 text-sm text-muted-foreground">{devices}</p>}
-              {prompt?.screenShareStopped && (
-                <p className="mt-2 text-sm text-muted-foreground">
-                  Your screen share was stopped and will need to be started again.
-                </p>
-              )}
             </div>
-            <div className="flex justify-end gap-2 border-t border-border px-5 py-4">
+            <div className="flex shrink-0 justify-end gap-2 border-t border-border px-5 py-4">
               <Button
                 type="button"
                 variant="outline"
