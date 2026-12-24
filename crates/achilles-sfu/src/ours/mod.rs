@@ -4,4 +4,4 @@ pub mod padding_filter;
 mod temporal_dropper;
 
 pub use padding_filter::PaddingFilter;
-pub use temporal_dropper::{DropperError, TemporalDropper, TranslationParams};
+pub use temporal_dropper::{DropperCounters, DropperError, TemporalDropper, TranslationParams};
