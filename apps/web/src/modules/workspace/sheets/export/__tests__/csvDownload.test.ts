@@ -199,7 +199,7 @@ describe('a CSV download', () => {
     expect(f.log).toContain(`open ${url} Budget.csv`);
   });
 
-  it.each(['javascript:alert(1)', 'data:text/csv,a', 'mailto:a@b.test', '//elsewhere.test/e1', '/\\elsewhere.test', 'e1', ''])(
+  it.each(['javascript:alert(1)', 'data:text/csv,a', 'mailto:a@b.test', '//elsewhere.test/e1', '/\\elsewhere.test', '/\t/elsewhere.test/e1', '/\n/elsewhere.test/e1', 'e1', ''])(
     'does not open %s',
     async (url) => {
       const f = fake({ answer: () => Promise.resolve({ ...FILE, url }) });
