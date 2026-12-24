@@ -447,6 +447,40 @@ pub fn demote_red(sdp: &str, mids: &[String]) -> String {
     out
 }
 
+/// In the m-sections `mids` of an answer that receive audio, ask the sender for
+/// Opus DTX: without `usedtx=1` a browser sends 50 packets a second in silence.
+/// str0m writes fixed Opus parameters without it.
+pub fn request_dtx(sdp: &str, mids: &[String]) -> String {
+    let mut out = String::with_capacity(sdp.len() + mids.len() * 16);
+    for section in sdp.split_inclusive("\nm=") {
+        let lines = || section.lines().map(str::trim_end);
+        let wanted = section.starts_with("audio")
+            && lines().any(|l| l == "a=recvonly")
+            && lines().filter_map(|l| l.strip_prefix("a=mid:")).any(|m| mids.iter().any(|w| w == m));
+        let opus_pts: Vec<&str> = lines()
+            .filter(|_| wanted)
+            .filter_map(|l| l.strip_prefix("a=rtpmap:")?.split_once(' '))
+            .filter(|(_, enc)| enc.get(..5).is_some_and(|e| e.eq_ignore_ascii_case("opus/")))
+            .map(|(pt, _)| pt)
+            .collect();
+        for line in section.split_inclusive('\n') {
+            let l = line.trim_end();
+            let params = l
+                .strip_prefix("a=fmtp:")
+                .and_then(|r| r.split_once(' '))
+                .filter(|(pt, _)| opus_pts.contains(pt))
+                .map(|(_, params)| params);
+            let add = params.is_some_and(|p| !p.split(';').any(|kv| kv.trim_start().starts_with("usedtx=")));
+            out.push_str(l);
+            if add {
+                out.push_str(";usedtx=1");
+            }
+            out.push_str(&line[l.len()..]);
+        }
+    }
+    out
+}
+
 /// Rewrite `a=msid` for the given m-sections (by mid) in an SDP string.
 ///
 /// Used in single-PC mode, where downtracks ride on m-lines the client
@@ -535,6 +569,48 @@ mod tests {
             "mid 2 is untouched, and nothing but the m= lines changes"
         );
         assert_eq!(demote_red(sdp, &[]), sdp);
+    }
+
+    const OPUS: &str = "a=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=1\r\n";
+
+    fn dtx(sdp: &str, mids: &[&str]) -> String {
+        request_dtx(sdp, &mids.iter().map(|m| m.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn dtx_only_where_the_browser_sends_sound() {
+        let section = |kind: &str, mid: u8, dir: &str| format!("m={kind} 9 X 111\r\na=mid:{mid}\r\na={dir}\r\n{OPUS}");
+        let (mic, down, both, off, video, unlisted) = (
+            section("audio", 0, "recvonly"),
+            section("audio", 1, "sendonly"),
+            section("audio", 2, "sendrecv"),
+            section("audio", 3, "inactive"),
+            section("video", 4, "recvonly"),
+            section("audio", 5, "recvonly"),
+        );
+        let rest = format!("{down}{both}{off}{video}{unlisted}");
+        let asked = mic.replace("useinbandfec=1", "useinbandfec=1;usedtx=1");
+        assert_eq!(dtx(&format!("v=0\r\n{mic}{rest}"), &["0", "1", "2", "3", "4"]), format!("v=0\r\n{asked}{rest}"));
+    }
+
+    #[test]
+    fn dtx_only_for_opus_by_its_rtpmap() {
+        // 109 is Opus (Firefox), 111 is not, and the RED line names Opus's payload type
+        let sdp = "v=0\r\nm=audio 9 X 63 109 111\r\na=mid:0\r\na=recvonly\r\n\
+                   a=rtpmap:63 red/48000/2\r\na=fmtp:63 109/109\r\n\
+                   a=fmtp:109 minptime=10;useinbandfec=1\r\na=rtpmap:109 OPUS/48000/2\r\n\
+                   a=rtpmap:111 telephone-event/8000\r\na=fmtp:111 0-15\r\n";
+        assert_eq!(dtx(sdp, &["0"]), sdp.replace("useinbandfec=1", "useinbandfec=1;usedtx=1"));
+    }
+
+    #[test]
+    fn dtx_is_not_added_twice() {
+        let sdp = format!("v=0\r\nm=audio 9 X 111\r\na=mid:0\r\na=recvonly\r\n{OPUS}");
+        let once = dtx(&sdp, &["0"]);
+        assert_ne!(once, sdp);
+        assert_eq!(dtx(&once, &["0"]), once);
+        let refused = sdp.replace("minptime=10", "minptime=10; usedtx=0");
+        assert_eq!(dtx(&refused, &["0"]), refused);
     }
 
     /// Server-created channels are known before they open: reliable data
