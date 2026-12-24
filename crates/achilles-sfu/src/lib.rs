@@ -14,6 +14,7 @@
 )]
 
 pub mod buffer;
+pub mod ccutils;
 pub mod codec;
 pub mod codecmunger;
 pub mod ours;
