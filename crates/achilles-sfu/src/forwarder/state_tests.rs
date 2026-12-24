@@ -58,7 +58,7 @@ fn a_new_forwarder_has_the_start_values_of_livekit() {
 
 #[test]
 fn a_codec_change_keeps_what_the_selector_knows() {
-    // forwarder.go:397-435 and 499-509
+    // forwarder.go:397-434 and 499-509
     let mut f = production();
     f.set_max_spatial_layer(1).unwrap();
     let before = f.debug_state();
@@ -106,7 +106,7 @@ fn a_new_max_spatial_layer_becomes_the_target_when_nothing_is_streamed() {
 
 #[test]
 fn a_new_max_spatial_layer_is_no_target_while_muted_or_deficient() {
-    // forwarder.go:705-710
+    // forwarder.go:704-709
     let mute: [fn(&mut Forwarder); 3] = [
         |f| {
             f.mute(true, true);
