@@ -4,7 +4,8 @@ use achilles_office::ooxml::package_read::PackageReader;
 use achilles_office::ooxml::package_write::PackageWriter;
 use achilles_office::ooxml::part_name::PartName;
 use achilles_office::ooxml::relationship::{self, Target};
-use achilles_office::{OfficeError, OfficeFormat, extract_safe_entries};
+use achilles_office::ooxml::xml_in::namespace;
+use achilles_office::{OfficeError, OfficeFormat, SafeEntry, extract_safe_entries};
 
 const SLIDE: &str = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
 const MAIN: &str =
@@ -255,4 +256,74 @@ fn a_relationship_to_a_part_that_is_not_there_is_refused() {
         .relate(Some("a/missing.xml"), &kind, "a/there.xml")
         .unwrap();
     assert_eq!(writer.write(1_000_000).unwrap_err().code(), "internal");
+}
+
+/// A package with these entries in its content types and in its relationships; the number of
+/// relationships it reads.
+fn read(types: String, links: String) -> Result<usize, OfficeError> {
+    let part = |name: &str, root: &str, space: &str, entries: String| SafeEntry {
+        name: name.to_owned(),
+        data: format!("<{root} xmlns='{space}'>{entries}</{root}>").into_bytes(),
+    };
+    let package = PackageReader::new(vec![
+        part(
+            "[Content_Types].xml",
+            "Types",
+            namespace::CONTENT_TYPES,
+            types,
+        ),
+        part(
+            "_rels/.rels",
+            "Relationships",
+            namespace::PACKAGE_RELATIONSHIPS,
+            links,
+        ),
+    ])?;
+    Ok(package.relationships(None)?.len())
+}
+
+fn types(count: usize) -> String {
+    (0..count)
+        .map(|at| format!("<Default Extension='e{at}' ContentType='a/b'/>"))
+        .collect()
+}
+
+fn links(count: usize) -> String {
+    (0..count)
+        .map(|at| format!("<Relationship Id='r{at}' Type='t' Target='u'/>"))
+        .collect()
+}
+
+/// Entries with `count` attributes in all.
+fn carrying(count: usize) -> String {
+    let entry = |carried: usize| -> String {
+        let attributes: String = (0..carried).map(|at| format!(" a{at}=''")).collect();
+        format!("<e{attributes}/>")
+    };
+    format!("{}{}", entry(100).repeat(count / 100), entry(count % 100))
+}
+
+fn assert_too_large(found: Result<usize, OfficeError>) {
+    let error = found.expect_err("expected PayloadTooLarge");
+    assert_eq!(error, OfficeError::PayloadTooLarge);
+    assert_eq!(error.status(), 413);
+    assert_eq!(error.code(), "payload_too_large");
+}
+
+#[test]
+fn the_entries_of_the_content_types_are_limited() {
+    assert_eq!(read(types(65_536), String::new()), Ok(0));
+    assert_too_large(read(types(65_537), String::new()));
+}
+
+#[test]
+fn the_entries_of_relationships_are_limited() {
+    assert_eq!(read(String::new(), links(65_536)), Ok(65_536));
+    assert_too_large(read(String::new(), links(65_537)));
+}
+
+#[test]
+fn the_attributes_of_the_entries_are_limited() {
+    assert_eq!(read(String::new(), carrying(500_000)), Ok(0));
+    assert_too_large(read(String::new(), carrying(500_001)));
 }
