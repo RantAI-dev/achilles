@@ -105,6 +105,7 @@ export function createDeckModel(doc: Y.Doc, options: { textOrigin: unknown; rand
     body: (place) => (standIn ? null : reader.body(place)),
     textRules: (place) => reader.textRules(place),
     theme: (page) => reader.theme(page),
+    outline: (page, element) => reader.outline(page, element),
     subscribe(run) {
       listeners.add(run);
       return () => void listeners.delete(run);

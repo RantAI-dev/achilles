@@ -302,6 +302,12 @@ export function createDeckReader(doc: Y.Doc, options: { textOrigin: unknown }): 
       const element = page.elements.get(place.element) as RawElement;
       return makeRules(levelsOf(element, above(element, page, chain), theme), theme);
     },
+    outline(page, id) {
+      const raw = find(page);
+      const element = raw?.elements.get(id);
+      if (!raw || !element) return null;
+      return [element, ...above(element, raw, order().chain(raw))].find((other) => other.stroke !== null)?.stroke ?? null;
+    },
     subscribe(run) {
       listeners.add(run);
       return () => void listeners.delete(run);

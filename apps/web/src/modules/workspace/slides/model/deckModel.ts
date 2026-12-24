@@ -4,6 +4,7 @@ import type { Page, Paragraph, ParagraphStyle, RunStyle } from '../deck';
 import type { DeckActions, Refused } from './actions';
 import type { Palette } from './color';
 import type { Fonts } from './keyValues';
+import type { LineValue } from './styleValues';
 
 export interface SlideEntry { id: string; name: string | null; hidden: boolean; layout: string | null }
 export interface LayoutEntry { id: string; name: string | null; master: string }
@@ -53,6 +54,8 @@ export interface DeckReading {
   /** `null` when its page, element, row or column is gone or deleted. */
   body(place: BodyPlace): Y.XmlFragment | null;
   textRules(place: BodyPlace): TextRules | null;
+  /** The outline of an element as it is written: its own, or that of the counterpart it takes it from (R4). */
+  outline(page: string, element: string): LineValue | null;
   subscribe(run: (change: DeckChange) => void): () => void;
   /** Final: no notice comes after it, and the reader is not to be asked again. */
   destroy(): void;
