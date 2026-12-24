@@ -10,6 +10,8 @@ export interface MeetingRecordingChangedFrame {
   recordingId: string;
   sessionNumber: number;
   status: RecordingStatus;
+  /** Absent when the frame does not say, so the listed row keeps what it has. */
+  isDeletable?: boolean;
   startedBy: string | null;
   startedAt: string;
   endedAt: string | null;
@@ -87,6 +89,7 @@ export function parseMeetingRecordingChangedFrame(
     recordingId,
     sessionNumber: data.sessionNumber,
     status: data.status as RecordingStatus,
+    ...(typeof data.isDeletable === 'boolean' ? { isDeletable: data.isDeletable } : {}),
     startedBy,
     startedAt,
     endedAt,
@@ -157,6 +160,18 @@ export function parseMeetingRecordingReadyFrame(
   }
   if (endReason !== null && !RECORDING_END_REASONS.has(endReason)) return null;
 
+  const { isDeletable, isDelayed, hasMissingPeople, hasMissingPictures } = rec;
+  const expectedReadyAt = stringOrNull(rec.expectedReadyAt);
+  if (
+    typeof isDeletable !== 'boolean' ||
+    typeof isDelayed !== 'boolean' ||
+    typeof hasMissingPeople !== 'boolean' ||
+    typeof hasMissingPictures !== 'boolean' ||
+    expectedReadyAt === undefined
+  ) {
+    return null;
+  }
+
   return {
     meetingId,
     recording: {
@@ -171,6 +186,11 @@ export function parseMeetingRecordingReadyFrame(
       durationSeconds,
       sizeBytes,
       contentType,
+      isDeletable,
+      isDelayed,
+      expectedReadyAt,
+      hasMissingPeople,
+      hasMissingPictures,
       createdAt,
       updatedAt,
     },

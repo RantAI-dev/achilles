@@ -471,6 +471,7 @@ describe('recording consent state machine', () => {
             id: 'rec-sync', meetingId: MEETING_ID, sessionNumber: 1, status: 'ready',
             startedBy: HOST_ID, startedAt: T2, endedAt: T2, endReason: 'host_stopped',
             durationSeconds: 30, sizeBytes: 1024, contentType: 'video/mp4', createdAt: T2, updatedAt: T2,
+            isDeletable: true, isDelayed: false, expectedReadyAt: null, hasMissingPeople: false, hasMissingPictures: false,
           },
         },
       },

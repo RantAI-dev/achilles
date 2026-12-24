@@ -24694,6 +24694,11 @@
           "durationSeconds",
           "sizeBytes",
           "contentType",
+          "isDeletable",
+          "isDelayed",
+          "expectedReadyAt",
+          "hasMissingPeople",
+          "hasMissingPictures",
           "createdAt",
           "updatedAt"
         ],
@@ -24727,8 +24732,31 @@
               "null"
             ]
           },
+          "expectedReadyAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the file is expected, if that is known."
+          },
+          "hasMissingPeople": {
+            "type": "boolean",
+            "description": "Whether the recorder had to leave somebody out of the file."
+          },
+          "hasMissingPictures": {
+            "type": "boolean",
+            "description": "Whether the recorder had to leave somebody's picture out of the file."
+          },
           "id": {
             "type": "string"
+          },
+          "isDelayed": {
+            "type": "boolean",
+            "description": "Whether making the file failed once, so it takes longer than usual."
+          },
+          "isDeletable": {
+            "type": "boolean",
+            "description": "Whether the host may delete the recording now."
           },
           "meetingId": {
             "type": "string"
