@@ -82,6 +82,9 @@ describe('a made-up answer', () => {
 
 test('a made-up offer asks for a data channel alone', () => {
   expect(madeUpOffer(ENDS).match(/^m=.*$/gm)!.map((line) => line.trim())).toEqual(['m=application 9 UDP/DTLS/SCTP webrtc-datachannel']);
+  // Whoever offers leaves it to the other side who begins, and says how to get in.
+  expect(madeUpOffer(ENDS).match(/^a=(ice|setup|fingerprint).*$/gm)!.map((line) => line.trim()))
+    .toEqual(['a=ice-ufrag:ours', 'a=ice-pwd:our-password', 'a=fingerprint:sha-256 AA:BB', 'a=setup:actpass']);
   // Shorter ones are refused by the other side.
   const { user, password, fingerprint } = madeUpEnds();
   expect(user.length >= 4 && password.length >= 22 && /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(fingerprint)).toBe(true);

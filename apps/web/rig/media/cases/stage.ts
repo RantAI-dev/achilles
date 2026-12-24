@@ -2,6 +2,7 @@ import type { Stack } from '../stack/stack.ts';
 import type { RigEvent } from '../types.ts';
 import { NUMBERS, type Name } from './cast.ts';
 import { hostOf } from './host.ts';
+import { unreadable } from './signals.ts';
 import { upTo, type Log } from './log.ts';
 import type { Broken, Failure, Seen, Stage, StepRecord } from './types.ts';
 import { wiredOf } from './wired.ts';
@@ -63,6 +64,9 @@ export function openStage(given: { room: string; stack: Stack; log: Log; clock: 
     });
   };
 
+  /** No check holds while something came that nobody can read, or a case about something else would pass over it. */
+  const readable = (wrong: string[]) => [...unreadable(log.read()), ...wrong];
+
   /** Following a melody costs time. The machine belongs to the browsers, so most of it is left to them. */
   const rest = (looked: number) => clock.pause(Math.max(LOOK_MS, 3 * (clock.now() - looked)));
 
@@ -106,7 +110,7 @@ export function openStage(given: { room: string; stack: Stack; log: Log; clock: 
       const by = steps.at(-1)!.end + ms;
       while (true) {
         const now = clock.now();
-        const wrong = look(seenBy(Math.min(by, now)));
+        const wrong = readable(look(seenBy(Math.min(by, now))));
         if (wrong.length === 0) return;
         if (now > by + DELIVERY_MS) fail(check, who, ms, wrong);
         await rest(now);
@@ -116,7 +120,7 @@ export function openStage(given: { room: string; stack: Stack; log: Log; clock: 
       const by = steps.at(-1)!.end + ms;
       while (true) {
         const now = clock.now();
-        const wrong = look(seenBy(Math.min(by, now)));
+        const wrong = readable(look(seenBy(Math.min(by, now))));
         if (wrong.length > 0) fail(check, who, ms, wrong);
         if (now > by + DELIVERY_MS) return;
         await rest(now);
@@ -125,7 +129,7 @@ export function openStage(given: { room: string; stack: Stack; log: Log; clock: 
     async asks(check, who, ms, ask) {
       const by = steps.at(-1)!.end + ms;
       while (true) {
-        const wrong = await ask();
+        const wrong = readable(await ask());
         if (wrong.length === 0) return;
         if (clock.now() > by) fail(check, who, ms, wrong);
         await clock.pause(ASK_MS);

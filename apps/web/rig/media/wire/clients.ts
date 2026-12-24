@@ -8,7 +8,8 @@ import { madeUpEnds, madeUpOffer } from './sdp.ts';
 
 const ANSWER_MS = 5000;
 
-export function openClients(server: string, emit: (event: RigEvent) => void) {
+/** `connect` is another one only in a test. */
+export function openClients(server: string, emit: (event: RigEvent) => void, connect = (url: URL) => new WebSocket(url)) {
   const clients = new Map<string, Client>();
 
   const tell = (who: string, name: string, detail: Record<string, unknown>) => emit({ k: 'state', t: Date.now(), who, name, detail });
@@ -18,7 +19,7 @@ export function openClients(server: string, emit: (event: RigEvent) => void) {
     const ends = madeUpEnds();
     const url = addressOf(server, address, 'join', token, offers ? { type: 'offer', sdp: madeUpOffer(ends), id: 1 } : undefined);
     url.protocol = 'ws:';
-    const socket = new WebSocket(url);
+    const socket = connect(url);
     socket.binaryType = 'arraybuffer';
     const client = openClient(
       {
@@ -34,7 +35,7 @@ export function openClients(server: string, emit: (event: RigEvent) => void) {
       ends,
       holdsAnswers,
     );
-    socket.onmessage = ({ data }) => client.hear(new Uint8Array(data as ArrayBuffer));
+    socket.onmessage = ({ data }) => client.hear(typeof data === 'string' ? data : new Uint8Array(data as ArrayBuffer));
     socket.onclose = ({ code, reason }) => client.closed(code, reason);
     clients.set(who, client);
     let timer: ReturnType<typeof setTimeout> | undefined;

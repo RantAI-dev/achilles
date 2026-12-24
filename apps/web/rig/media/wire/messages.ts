@@ -57,8 +57,10 @@ export const subscribeTo = (trackSids: string[]): Uint8Array =>
 export const goodbye = (): Uint8Array =>
   bytesOf({ case: 'leave', value: new LeaveRequest({ reason: DisconnectReason.CLIENT_INITIATED, action: LeaveRequest_Action.DISCONNECT }) });
 
-export function read(bytes: Uint8Array): Told {
-  const json = SignalResponse.fromBinary(bytes).toJson({ emitDefaultValues: true }) as Record<string, unknown>;
+/** Text is read as JSON, as the client library does. Throws for what is no message. */
+export function read(frame: Uint8Array | string): Told {
+  const message = typeof frame === 'string' ? SignalResponse.fromJson(JSON.parse(frame), { ignoreUnknownFields: true }) : SignalResponse.fromBinary(frame);
+  const json = message.toJson({ emitDefaultValues: true }) as Record<string, unknown>;
   const [name, value] = Object.entries(json)[0] ?? ['unknown', {}];
   const isObject = typeof value === 'object' && value !== null;
   return { name, detail: isObject ? (value as Record<string, unknown>) : { value } };
