@@ -302,13 +302,14 @@ impl Pages {
         Ok(())
     }
 
-    /// The layout of a slide that names none: the first of the first master. A file without a
-    /// master or without that layout gets a bare one.
+    /// The layout of a slide that names none: the first of the file, with the theme of its own
+    /// master. Only a file without any layout gets a bare one, and a bare master if it has none.
     fn fallback(&mut self, reader: &mut Reader<'_>) -> Result<Parent, OfficeError> {
-        if let Some((0, page)) = self.layouts.first() {
+        if let Some((master, page)) = self.layouts.first() {
+            // Each master brought one theme, in the same order.
             return Ok(Parent {
                 page: page.id.clone(),
-                theme: 0,
+                theme: *master,
             });
         }
         if self.masters.is_empty() {
@@ -338,7 +339,7 @@ impl Pages {
             page: page.id.clone(),
             theme: 0,
         };
-        self.layouts.insert(0, (0, page));
+        self.layouts.push((0, page));
         Ok(parent)
     }
 

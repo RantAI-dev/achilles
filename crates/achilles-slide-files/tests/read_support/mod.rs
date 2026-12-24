@@ -98,6 +98,10 @@ pub struct Pptx {
     pub background: String,
     /// What stands in the theme's `a:fmtScheme`.
     pub formats: String,
+    /// Whether the first master lists no layout.
+    pub bare_master: bool,
+    /// The entries of the master list after the first.
+    master_ids: Vec<String>,
     slides: Vec<String>,
 }
 
@@ -125,6 +129,8 @@ impl Default for Pptx {
             slide_ids: String::new(),
             background: String::new(),
             formats: String::new(),
+            bare_master: false,
+            master_ids: Vec::new(),
             slides: Vec::new(),
         }
     }
@@ -170,6 +176,32 @@ impl Pptx {
         self.slide_with("", shapes, "", &[]);
     }
 
+    /// One more master, with a theme of its own and this many empty layouts.
+    pub fn add_master(&mut self, layouts: usize, formats: &str) {
+        let at = self.master_ids.len() + 2;
+        let master = format!("ppt/slideMasters/slideMaster{at}.xml");
+        let own = format!("ppt/theme/theme{at}.xml");
+        let writer = &mut self.writer;
+        let id = writer
+            .relate(Some(PRESENTATION), &kind("slideMaster"), &master)
+            .unwrap();
+        self.master_ids.push(id);
+        writer.relate(Some(&master), &kind("theme"), &own).unwrap();
+        self.add(&own, theme(formats));
+        let mut list = String::new();
+        for n in 0..layouts {
+            let layout = format!("ppt/slideLayouts/slideLayout{at}_{n}.xml");
+            let id = self
+                .writer
+                .relate(Some(&master), &kind("slideLayout"), &layout)
+                .unwrap();
+            list += &format!(r#"<p:sldLayoutId r:id="{id}"/>"#);
+            self.add(&layout, part("sldLayout", "", &tree("")));
+        }
+        let body = format!("{}<p:sldLayoutIdLst>{list}</p:sldLayoutIdLst>", tree(""));
+        self.add(&master, part("sldMaster", "", &body));
+    }
+
     pub fn build(mut self) -> Vec<u8> {
         let slides: String = self
             .slides
@@ -178,33 +210,47 @@ impl Pptx {
             .map(|(at, id)| format!(r#"<p:sldId id="{}" r:id="{id}"/>"#, 256 + at))
             .chain([self.slide_ids.clone()])
             .collect();
+        let masters: String = ["rId1".to_owned()]
+            .iter()
+            .chain(&self.master_ids)
+            .map(|id| format!(r#"<p:sldMasterId r:id="{id}"/>"#))
+            .collect();
         let presentation = format!(
-            r#"<p:sldMasterIdLst><p:sldMasterId r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>{slides}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/>"#
+            r#"<p:sldMasterIdLst>{masters}</p:sldMasterIdLst><p:sldIdLst>{slides}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/>"#
         );
         self.add(PRESENTATION, part("presentation", "", &presentation));
+        let first = if self.bare_master {
+            ""
+        } else {
+            r#"<p:sldLayoutId r:id="rId1"/>"#
+        };
         let master = format!(
-            r#"{}<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId r:id="rId1"/>{}</p:sldLayoutIdLst>"#,
+            r#"{}<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst>{first}{}</p:sldLayoutIdLst>"#,
             tree(&self.master),
             self.layout_ids
         );
         self.add(MASTER, part("sldMaster", "", &master));
         let layout = tree(&self.layout);
         self.add(LAYOUT, part("sldLayout", "", &layout));
-        let colors: String = [
-            "dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5",
-            "accent6", "hlink", "folHlink",
-        ]
-        .iter()
-        .enumerate()
-        .map(|(at, name)| format!(r#"<a:{name}><a:srgbClr val="{at:06X}"/></a:{name}>"#))
-        .collect();
-        let theme = format!(
-            r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="c">{colors}</a:clrScheme><a:fontScheme name="f"><a:majorFont><a:latin typeface="Georgia"/></a:majorFont><a:minorFont><a:latin typeface="Verdana"/></a:minorFont></a:fontScheme><a:fmtScheme name="s">{}</a:fmtScheme></a:themeElements></a:theme>"#,
-            self.formats
-        );
-        self.add(THEME, theme.into_bytes());
+        self.add(THEME, theme(&self.formats));
         self.writer.write(1 << 28).unwrap()
     }
+}
+
+/// A theme part whose `a:fmtScheme` holds `formats`.
+fn theme(formats: &str) -> Vec<u8> {
+    let colors: String = [
+        "dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5",
+        "accent6", "hlink", "folHlink",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(at, name)| format!(r#"<a:{name}><a:srgbClr val="{at:06X}"/></a:{name}>"#))
+    .collect();
+    format!(
+        r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="c">{colors}</a:clrScheme><a:fontScheme name="f"><a:majorFont><a:latin typeface="Georgia"/></a:majorFont><a:minorFont><a:latin typeface="Verdana"/></a:minorFont></a:fontScheme><a:fmtScheme name="s">{formats}</a:fmtScheme></a:themeElements></a:theme>"#
+    )
+    .into_bytes()
 }
 
 /// A package of one slide with these shapes.
