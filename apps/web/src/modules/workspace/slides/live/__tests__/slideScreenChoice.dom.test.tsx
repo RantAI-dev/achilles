@@ -96,6 +96,14 @@ describe('the screen that is loaded when it is shown', () => {
     await waitFor(() => screen.getByText('The deck itself'));
   });
 
+  it('offers the old screen when the screen itself cannot be loaded', async () => {
+    choose();
+    render(<LiveSlideScreen assetId={DECK_ID} title="Kickoff" load={() => Promise.reject(new Error('chunk'))} />);
+    await screen.findByText('The editor could not be loaded');
+    await userEvent.click(screen.getByRole('button', { name: 'Use the old screen' }));
+    expect(isSlideEditorOn()).toBe(false);
+  });
+
   it.each([
     'modules/workspace/slides/live/LiveSlideScreen.tsx',
     'modules/workspace/drive/AssetEditorRoute.tsx',
