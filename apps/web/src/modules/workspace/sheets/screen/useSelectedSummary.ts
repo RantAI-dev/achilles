@@ -58,5 +58,11 @@ export function useSelectedSummary(controller: Controller, area: Area): Summary 
     };
   }, [model, calc, sheetId, area, several, large]);
 
-  return useMemo(() => (several ? selectedSummary(model, calc, sheetId, area) : null), [model, calc, sheetId, area, reached]);
+  const { filters } = controller;
+  const hidden = filters?.hiddenIds(sheetId);
+  return useMemo(() => {
+    if (!several) return null;
+    const view = model.view(sheetId);
+    return selectedSummary(model, calc, sheetId, area, (row) => !!filters?.hides(view, row));
+  }, [model, calc, sheetId, area, reached, hidden]);
 }

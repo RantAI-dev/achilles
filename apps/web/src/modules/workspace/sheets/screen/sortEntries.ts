@@ -1,4 +1,5 @@
 /** What the menus offer to sort, as one group of `lineEntries`. */
+import { belowHeader } from '../filter/hiddenSelection';
 import type { GridMenu } from '../grid/types';
 import type { Controller } from './controller';
 import type { LineEntry } from './lineEntries';
@@ -15,6 +16,6 @@ export function sortEntries(c: Controller, target: GridMenu['target']): LineEntr
   }
   // Whole columns span every row of the sheet, of which only the used ones are sorted.
   const bottom = whole === 'cols' || whole === 'all' ? (c.view().usedArea()?.bottom ?? area.top) : area.bottom;
-  if (bottom > area.top) entries.push({ label: 'Sort range', run: () => openSortDialog(c) });
+  if (bottom > belowHeader(c.view(), area.top)) entries.push({ label: 'Sort range', run: () => openSortDialog(c) });
   return entries;
 }

@@ -1,5 +1,6 @@
 /** Copy, cut and paste of one open sheet editor. */
 import { OWN_TYPE } from '../clipboard/clipboard';
+import { holdsHidden, SOME_HIDDEN } from '../filter/hiddenSelection';
 import { markedCopy, putTable, type Extra } from './clipData';
 import type { ClipTable } from '../clipboard/types';
 import type { Controller } from '../screen/controller';
@@ -25,11 +26,16 @@ function standsIn(c: Controller, table: ClipTable, extra?: Extra): PasteContext[
   const [rowId, colId] = extra?.corner.split(':') ?? [];
   // A line that is gone keeps its place among the others. Without ids, the numbers of the copy stand.
   const now = (at: number | null, reach: { before: number } | null, then: number) => at ?? (reach ? reach.before + 1 : then);
-  return (row, col) => ({
-    sheet,
-    row: (rowId ? now(view.rowOf(rowId), view.rowReach(rowId), area.top) : area.top) + row - 1,
-    col: (colId ? now(view.colOf(colId), view.colReach(colId), area.left) : area.left) + col - 1,
-  });
+  const rowNow = (id: string, then: number) => now(view.rowOf(id), view.rowReach(id), then);
+  return (row, col) => {
+    // Where rows were left out, each row of the table is found by its own id.
+    const own = extra?.kept?.[row - 1];
+    return {
+      sheet,
+      row: own ? rowNow(own[0], own[1]) : (rowId ? rowNow(rowId, area.top) : area.top) + row - 1,
+      col: (colId ? now(view.colOf(colId), view.colReach(colId), area.left) : area.left) + col - 1,
+    };
+  };
 }
 
 /** A browser that pastes on Ctrl+Shift+V does so at once; after this long it is not going to. */
@@ -115,8 +121,10 @@ export function createSheetClipboard(): SheetClipboard {
     heard = true;
     const copied = copyTable(c, cut);
     if (!copied) return c.say(TOO_LARGE, 'cell');
-    const { table, ids, unknown } = copied;
-    const extra: Extra = { corner: `${ids.rows[0]}:${ids.cols[0]}`, unknown };
+    const { table, ids, unknown, kept } = copied;
+    // For a reader a cut is a copy, which takes the rows in view.
+    if (cut && !c.readOnly && holdsHidden(c, c.view(), copied.area)) return c.say(SOME_HIDDEN, 'cell');
+    const extra: Extra = { corner: `${ids.rows[0]}:${ids.cols[0]}`, unknown, kept };
     if (!putTable(event.clipboardData, table, extra)) return c.say(TOO_LARGE, 'cell');
     // Reading only, a cut is a copy.
     forget({ id: table.source!.copyId, table, extra, cut: cut && !c.readOnly ? holdCut(c, table.source!.sheet, ids) : null });

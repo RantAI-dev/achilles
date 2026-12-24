@@ -1,6 +1,7 @@
 /** The paste of a cut: the cells move, so that formulas elsewhere follow them. */
 import { planPaste } from '../clipboard/planPaste';
 import type { ClipTable } from '../clipboard/types';
+import { holdsHidden, SOME_HIDDEN } from '../filter/hiddenSelection';
 import type { ActionReturn } from '../model/types';
 import type { Controller } from '../screen/controller';
 import { STILL_WRITING } from '../screen/refusalText';
@@ -15,10 +16,16 @@ export function moveCut(c: Controller, table: ClipTable, cut: Cut, copy: (into: 
   if (c.progress) return c.say(STILL_WRITING, 'cell');
   const view = c.view();
   const sheet = view.id;
-  const { top, left } = c.selection().area;
+  const selected = c.selection().area;
+  const { top, left } = selected;
   // To the first cell of the selection, whatever its size: a move does not repeat.
   const plan = planPaste({ ...table, merges: [] }, { top, left, bottom: top, right: left }, { rows: view.rowCount, cols: view.colCount, merges: [] });
   if (!plan.ok) return c.say(NO_ROOM[plan.reason], 'cell');
+  // The filter may have hidden rows of the cut cells since they were cut.
+  const from = cut.intact();
+  if (holdsHidden(c, view, selected) || holdsHidden(c, view, plan.area) || (from && holdsHidden(c, c.view(cut.sheet), from))) {
+    return c.say(SOME_HIDDEN, 'cell');
+  }
   const ids = idsOf(view, plan.area);
   const step = c.workbook!.model.oneStep();
   let outcome: 'moved' | Into | undefined;

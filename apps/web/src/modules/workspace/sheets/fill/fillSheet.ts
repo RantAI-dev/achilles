@@ -1,4 +1,5 @@
 /** A fill written into the open sheet as one step to undo. */
+import { holdsHidden, SOME_HIDDEN } from '../filter/hiddenSelection';
 import { MAX_CELLS } from '../model/limits';
 import { canonical } from '../model/styles';
 import { cellName } from '../grid/columnName';
@@ -70,6 +71,7 @@ function write(c: Controller, { rows, cols, direction, to, mode }: Fill, done: (
 
   const source = span(rows, cols);
   const target = span(targetRows, targetCols);
+  if (holdsHidden(c, view, union(source, target))) return c.say(SOME_HIDDEN, 'cell');
   if (mergeIndex(view.merges).within(union(source, target)).length) return c.say(REFUSAL_TEXT.merged, 'cell');
   if (targetRows.length * targetCols.length > MAX_CELLS) return c.say(REFUSAL_TEXT.cells, 'cell');
   if (cutsArray(model, view, source, target)) return c.say(REFUSAL_TEXT.arrayFormula, 'cell');

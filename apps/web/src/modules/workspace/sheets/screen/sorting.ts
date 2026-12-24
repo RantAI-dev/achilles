@@ -24,12 +24,14 @@ export interface SortKey {
 /** One sort of each screen waits at most. */
 const waiting = new WeakMap<Controller, () => void>();
 
-/** Sorts the sheet's used rows below the frozen ones by the column of the active cell. */
+/** Sorts the sheet's used rows below the frozen ones and a filter's header by the column of the active cell. */
 export function sortSheet(c: Controller, descending: boolean): void {
   const view = c.view();
   const used = view.usedArea();
   if (!used) return;
-  const top = c.workbook!.model.raw.sheets.get(view.id)!.frozenRows + 1;
+  const free = c.workbook!.model.raw.sheets.get(view.id)!.frozenRows + 1;
+  const header = view.filter()?.area.top;
+  const top = header !== undefined && header >= free && header <= used.bottom ? header + 1 : free;
   sortRows(c, { top, left: 1, bottom: used.bottom, right: view.colCount }, [{ col: c.selection().active.col, descending }]);
 }
 

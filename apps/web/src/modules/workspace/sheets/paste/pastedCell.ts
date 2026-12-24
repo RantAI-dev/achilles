@@ -33,6 +33,8 @@ export interface PasteContext {
   covered: ReadonlySet<string>;
   /** The formulas of our own copy that had no value yet; missing for a clipboard that does not say. */
   unknown?: ReadonlySet<string>;
+  /** The source row of each row of the table, where a copy of our own left hidden rows out. */
+  kept?: [id: string, row: number][];
 }
 
 export interface Content {
@@ -88,7 +90,8 @@ function moved(context: PasteContext, cell: ClipCell, tableRow: number, tableCol
   if ('tokens' in scanned && scanned.tokens.length === 0) return held;
   if (!cell.formula || !source) return null;
   const read = stable(context, cell.formula);
-  const from = { sheet: to.sheet, row: source.area.top + tableRow - 1, col: source.area.left + tableCol - 1 };
+  const row = context.kept?.[tableRow - 1]?.[1] ?? source.area.top + tableRow - 1;
+  const from = { sheet: to.sheet, row, col: source.area.left + tableCol - 1 };
   return read === null ? null : shiftFormula(read, from, to, model);
 }
 

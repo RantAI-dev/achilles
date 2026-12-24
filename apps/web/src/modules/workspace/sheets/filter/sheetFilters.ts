@@ -94,6 +94,21 @@ export class SheetFilters {
     return id !== undefined && this.workbook.filtered(view.id, id);
   }
 
+  /** The rows it leaves out, as they stand now, top down. */
+  hiddenRows(view: SheetView): number[] {
+    const rows: number[] = [];
+    for (const id of this.hiddenIds(view.id)) {
+      const row = view.rowOf(id);
+      if (row !== null) rows.push(row);
+    }
+    return rows.sort((a, b) => a - b);
+  }
+
+  /** Those rows by id; another set once other rows are left out. */
+  hiddenIds(sheetId: string): ReadonlySet<string> {
+    return this.sheets.get(sheetId)?.hidden ?? NONE;
+  }
+
   status(sheetId: string): FilterStatus | null {
     const view = this.c.view(sheetId);
     const filter = view.filter();

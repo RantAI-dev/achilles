@@ -1,4 +1,5 @@
 /** What the menu of the headers and the cells offers for the selected rows and columns. */
+import { visibleAreas } from '../filter/hiddenSelection';
 import { columnName } from '../grid/columnName';
 import type { GridAxisName, GridMenu } from '../grid/types';
 import type { SheetView } from '../model/types';
@@ -30,7 +31,11 @@ function entriesFor(c: Controller, target: GridMenu['target'], resize: (axis: Gr
     const row = axis === 'row';
     const [from, to] = row ? [area.top, area.bottom] : [area.left, area.right];
     const count = to - from + 1;
-    const noun = `${count} ${row ? 'row' : 'column'}${count === 1 ? '' : 's'}`;
+    const named = (n: number) => `${n} ${row ? 'row' : 'column'}${n === 1 ? '' : 's'}`;
+    const noun = named(count);
+    // A deletion takes the rows in view only, and says how many those are.
+    const inView = () => visibleAreas(c, view, area);
+    const removed = row ? inView().reduce((n, part) => n + part.bottom - part.top + 1, 0) : count;
     const insert = (before: number) => run(() => (row ? actions.insertRows : actions.insertCols)(sheet, before, count));
     return {
       from,
@@ -41,7 +46,10 @@ function entriesFor(c: Controller, target: GridMenu['target'], resize: (axis: Gr
         { label: `Insert ${noun} ${row ? 'above' : 'left'}`, run: insert(from) },
         { label: `Insert ${noun} ${row ? 'below' : 'right'}`, run: insert(to + 1) },
       ],
-      remove: { label: `Delete ${noun}`, run: run(() => (row ? actions.deleteRows : actions.deleteCols)(sheet, from, to)) },
+      remove: {
+        label: `Delete ${named(removed)}`,
+        run: run(() => (row ? actions.deleteRowAreas(sheet, inView()) : actions.deleteCols(sheet, from, to))),
+      },
     };
   };
 

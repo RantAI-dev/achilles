@@ -1,4 +1,5 @@
 /** What keys do to the selected cells. */
+import { visibleAreas } from '../filter/hiddenSelection';
 import { contains } from '../grid/selection';
 import type { Area, GridShortcut } from '../grid/types';
 import type { SheetView } from '../model/types';
@@ -30,7 +31,7 @@ export function heldCells(c: Controller, view: SheetView, area: Area): [row: num
 /** Empties the cells that hold something; their styles stay. */
 export function clearContents(c: Controller, area: Area): void {
   const view = c.view();
-  const cells = heldCells(c, view, area);
+  const cells = heldCells(c, view, area).filter(([row]) => !c.filters?.hides(view, row));
   if (cells.length > 0) c.run(() => c.workbook!.model.actions.setCells(view.id, cells), 'cell');
 }
 
@@ -38,5 +39,6 @@ export function clearContents(c: Controller, area: Area): void {
 export function toggleStyle(c: Controller, name: GridShortcut | 'strike' | 'wrap'): void {
   const { view, anchor, area } = formatTarget(c);
   const on = !view.styleAt(anchor.row, anchor.col)?.[name];
-  c.run(() => c.workbook!.model.actions.setStyle(view.id, area, { [name]: on ? true : null }), 'cell');
+  const areas = visibleAreas(c, view, area);
+  c.run(() => c.workbook!.model.actions.setStyle(view.id, areas, { [name]: on ? true : null }), 'cell');
 }

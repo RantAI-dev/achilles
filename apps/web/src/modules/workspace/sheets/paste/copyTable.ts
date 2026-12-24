@@ -1,6 +1,7 @@
 /** The selection as a clipboard table. */
 import { randomUuid } from '../../../../lib/randomUuid';
 import { cutText } from '../clipboard/cellText';
+import { visibleAreas } from '../filter/hiddenSelection';
 import { MAX_CELLS, MAX_INPUT, MAX_TEXT } from '../clipboard/limits';
 import type { ClipCell, ClipTable } from '../clipboard/types';
 import type { Area, SheetView, StoredCell } from '../model/types';
@@ -14,9 +15,13 @@ const MAX_PLACES = MAX_INPUT / 9;
 
 export interface Copied {
   table: ClipTable;
+  /** What was asked for, hidden rows and all. */
+  area: Area;
   ids: AreaIds;
   /** The formulas, by `row:col` of the table, that have no value yet. */
   unknown: string[];
+  /** The source row of each row of the table, where hidden rows lie between them. */
+  kept?: [id: string, row: number][];
 }
 
 /** Whole rows and columns end where the sheet stops being used. */
@@ -64,14 +69,16 @@ function valueAt(c: Controller, view: SheetView, row: number, col: number, store
 export function copyTable(c: Controller, cut: boolean): Copied | null {
   const view = c.view();
   const area = copiedArea(view, c.selection());
-  const rows = area.bottom - area.top + 1;
+  const parts = visibleAreas(c, view, area);
+  const rows = parts.reduce((n, part) => n + part.bottom - part.top + 1, 0);
   const cols = area.right - area.left + 1;
   if (rows * cols > MAX_PLACES) return null;
+  const lines = parts.flatMap((part) => Array.from({ length: part.bottom - part.top + 1 }, (_, i) => part.top + i));
   const cells = new Map<string, ClipCell>();
   const unknown: string[] = [];
   for (let row = 0; row < rows; row += 1) {
     for (let col = 0; col < cols; col += 1) {
-      const cell = cellAt(c, view, area.top + row, area.left + col);
+      const cell = cellAt(c, view, lines[row], area.left + col);
       if (!cell) continue;
       cells.set(`${row + 1}:${col + 1}`, cell);
       // An empty text as a result has a value here; the shared format leaves it out, so it is told apart now.
@@ -79,9 +86,19 @@ export function copyTable(c: Controller, cut: boolean): Copied | null {
     }
     if (cells.size > MAX_CELLS) return null;
   }
+  const place = new Map(lines.map((line, i) => [line, i + 1]));
   const merges = view.merges
     .filter((m) => m.top >= area.top && m.bottom <= area.bottom && m.left >= area.left && m.right <= area.right)
-    .map((m) => ({ top: m.top - area.top + 1, left: m.left - area.left + 1, bottom: m.bottom - area.top + 1, right: m.right - area.left + 1 }));
+    .flatMap((m) => {
+      // A merge is as tall as its rows in view; without its first row it has nothing to show.
+      const top = place.get(m.top);
+      if (top === undefined) return [];
+      let bottom = top;
+      while (bottom < lines.length && lines[bottom] <= m.bottom) bottom += 1;
+      const left = m.left - area.left + 1;
+      const right = m.right - area.left + 1;
+      return bottom === top && right === left ? [] : [{ top, left, bottom, right }];
+    });
   const table: ClipTable = {
     rows,
     cols,
@@ -90,5 +107,7 @@ export function copyTable(c: Controller, cut: boolean): Copied | null {
     colSizes: Array.from({ length: cols }, (_, i) => view.colSize(area.left + i)),
     source: { document: c.session.assetId, sheet: view.id, area, cut, copyId: randomUuid() },
   };
-  return { table, ids: idsOf(view, area), unknown };
+  // Also when only the first row is left out: the table no longer begins where the selection does.
+  const kept = rows < area.bottom - area.top + 1 ? lines.map((line): [string, number] => [view.rowAt(line)!, line]) : undefined;
+  return { table, area, ids: idsOf(view, area), unknown, kept };
 }

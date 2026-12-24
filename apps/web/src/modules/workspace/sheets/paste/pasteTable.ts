@@ -2,6 +2,7 @@
 import { describeClip } from '../clipboard/describeClip';
 import { planPaste } from '../clipboard/planPaste';
 import type { ClipTable } from '../clipboard/types';
+import { holdsHidden, SOME_HIDDEN } from '../filter/hiddenSelection';
 import { anchorOf, growToMerges } from '../grid/selection';
 import type { GridSelection } from '../grid/types';
 import { canonical } from '../model/styles';
@@ -103,8 +104,11 @@ export function pasteTable(c: Controller, { table, origin, values, stands, extra
   const view = into?.view ?? c.view();
   const sheet = view.id;
   const clip = values ? { ...table, merges: [] } : table;
-  const plan = planPaste(clip, targetOf(clip, into?.selection ?? c.selection()), { rows: view.rowCount, cols: view.colCount, merges: view.merges });
+  const selection = into?.selection ?? c.selection();
+  const plan = planPaste(clip, targetOf(clip, selection), { rows: view.rowCount, cols: view.colCount, merges: view.merges });
   if (!plan.ok) return c.say(NO_ROOM[plan.reason], 'cell');
+  // What would be written may reach further down than what is selected.
+  if (holdsHidden(c, view, selection.area) || holdsHidden(c, view, plan.area)) return c.say(SOME_HIDDEN, 'cell');
 
   const { area } = plan;
   const ids = idsOf(view, area);
@@ -125,6 +129,7 @@ export function pasteTable(c: Controller, { table, origin, values, stands, extra
     stands,
     covered: values ? new Set() : arrayCovered({ model }, table, stands),
     unknown: extra && new Set(extra.unknown),
+    kept: extra?.kept,
   };
   let leftUnknown = false;
   const step = into?.step ?? model.oneStep();

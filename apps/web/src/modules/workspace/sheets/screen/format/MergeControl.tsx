@@ -3,13 +3,24 @@ import { TableCellsMerge } from 'lucide-react';
 import { Button } from '../../../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../../../components/ui/dialog';
 import { ToolbarButton, ToolbarTip } from '../../../docs/ToolbarButton';
+import { holdsHidden, SOME_HIDDEN } from '../../filter/hiddenSelection';
 import { mergeAt } from '../../grid/selection';
 import { heldCells } from '../cellCommands';
 import type { Controller } from '../controller';
 import { formatTarget, type Target } from './target';
 import { useToolbarPopup } from './useToolbarPopup';
 
+/** Says so, and true, when the filter hides rows of what would be merged. */
+function refusedHidden(c: Controller): boolean {
+  const { view, area } = formatTarget(c);
+  if (!holdsHidden(c, view, area)) return false;
+  c.say(SOME_HIDDEN, 'cell');
+  return true;
+}
+
 function merge(c: Controller): void {
+  // Asked again: the rows may have been hidden while the question was open.
+  if (refusedHidden(c)) return;
   const { view, area } = formatTarget(c);
   c.run(() => c.workbook!.model.actions.merge(view.id, area), 'cell');
 }
@@ -21,7 +32,7 @@ export function MergeControl({ controller, target }: { controller: Controller; t
   const single = area.top === area.bottom && area.left === area.right;
   const press = () => {
     if (merged) controller.run(() => controller.workbook!.model.actions.unmerge(view.id, area), 'cell');
-    else if (single) return;
+    else if (single || refusedHidden(controller)) return;
     // Counted on the press only, so that a render reads no cells of the selection.
     else if (heldCells(controller, view, area).some(([row, col]) => row !== area.top || col !== area.left)) question.onOpenChange(true);
     else merge(controller);

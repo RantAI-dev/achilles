@@ -17,9 +17,16 @@ export interface Extra {
   corner: string;
   /** The formulas, by `row:col` of the table, whose value was not known at the copy. */
   unknown: string[];
+  /** The id and the number each row of the table had, for a copy that left rows out between them. */
+  kept?: [id: string, row: number][];
 }
 
 const CORNER = /^[A-Za-z0-9_-]{1,16}:[A-Za-z0-9_-]{1,16}$/;
+const LINE = /^[A-Za-z0-9_-]{1,16}$/;
+
+const isKept = (value: unknown): value is Extra['kept'] =>
+  Array.isArray(value) &&
+  value.every((one) => Array.isArray(one) && typeof one[0] === 'string' && LINE.test(one[0]) && Number.isInteger(one[1]) && one[1] > 0);
 /** It is the last field, and no string of the JSON can hold it: their quotes are escaped. */
 const EXTRA = ',"paste":';
 
@@ -27,9 +34,9 @@ export function readExtra(own: string): Extra | undefined {
   const at = own.lastIndexOf(EXTRA);
   if (at < 0) return undefined;
   try {
-    const { corner, unknown } = JSON.parse(own.slice(at + EXTRA.length, -1)) as { corner?: unknown; unknown?: unknown };
+    const { corner, unknown, kept } = JSON.parse(own.slice(at + EXTRA.length, -1)) as Record<'corner' | 'unknown' | 'kept', unknown>;
     if (typeof corner !== 'string' || !CORNER.test(corner) || !Array.isArray(unknown)) return undefined;
-    return { corner, unknown: unknown.filter((place) => typeof place === 'string') };
+    return { corner, unknown: unknown.filter((place) => typeof place === 'string'), kept: isKept(kept) ? kept : undefined };
   } catch {
     return undefined;
   }

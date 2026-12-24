@@ -9,7 +9,14 @@ import type { SheetModel } from '../model/types';
 /** Up to this many cells each place is asked, which also finds what an array formula spills. */
 const ASKED = 20_000;
 
-export function selectedSummary(model: SheetModel, calc: CalcClient, sheetId: string, area: Area): Summary {
+/** `leftOut` names the rows that a filter hides: they are not counted. */
+export function selectedSummary(
+  model: SheetModel,
+  calc: CalcClient,
+  sheetId: string,
+  area: Area,
+  leftOut: (row: number) => boolean = () => false,
+): Summary {
   const view = model.view(sheetId);
   const value = (row: number, col: number, key: string): CalcValue | null => {
     const calculated = calc.valueOf(sheetId, key);
@@ -20,6 +27,7 @@ export function selectedSummary(model: SheetModel, calc: CalcClient, sheetId: st
   function* values() {
     if ((area.bottom - area.top + 1) * (area.right - area.left + 1) <= ASKED) {
       for (let row = area.top; row <= area.bottom; row += 1) {
+        if (leftOut(row)) continue;
         for (let col = area.left; col <= area.right; col += 1) yield value(row, col, `${view.rowAt(row)}:${view.colAt(col)}`);
       }
       return;
@@ -29,7 +37,7 @@ export function selectedSummary(model: SheetModel, calc: CalcClient, sheetId: st
       const [rowId, colId] = key.split(':');
       const row = view.rowOf(rowId);
       const col = view.colOf(colId);
-      if (row !== null && col !== null && contains(area, row, col)) yield value(row, col, key);
+      if (row !== null && col !== null && contains(area, row, col) && !leftOut(row)) yield value(row, col, key);
     }
   }
   return summarize(values());

@@ -1,4 +1,5 @@
 /** The range a sort dialog is open for, by the ids of its corners, and how the menu opens it. */
+import { belowHeader } from '../filter/hiddenSelection';
 import type { Area } from '../grid/types';
 import type { SheetView } from '../model/types';
 import type { Controller } from './controller';
@@ -21,7 +22,7 @@ export function openSortDialog(c: Controller): void {
   const clip = (end: number, from: number, last: number) => Math.max(from, Math.min(end, last));
   const bottom = whole === 'cols' || whole === 'all' ? clip(area.bottom, area.top, used?.bottom ?? area.top) : area.bottom;
   const right = whole === 'rows' || whole === 'all' ? clip(area.right, area.left, used?.right ?? area.left) : area.right;
-  sortDialogs.get(c)?.({ top: view.rowAt(area.top)!, left: view.colAt(area.left)!, bottom: view.rowAt(bottom)!, right: view.colAt(right)! });
+  sortDialogs.get(c)?.({ top: view.rowAt(belowHeader(view, area.top))!, left: view.colAt(area.left)!, bottom: view.rowAt(bottom)!, right: view.colAt(right)! });
 }
 
 /** Where the range is now, or null when nothing of it is left. */
