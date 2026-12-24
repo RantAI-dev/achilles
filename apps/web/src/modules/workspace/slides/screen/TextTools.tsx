@@ -18,7 +18,7 @@ import { Pick } from './Pick';
 const SIZES = [8, 9, 10, 11, 12, 14, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72, 96];
 const FONTS = ['Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia', 'Times New Roman', 'Verdana'];
 const SPACINGS = [100_000, 115_000, 150_000, 200_000];
-const COLOR_NAMES = ['Dark 1', 'Light 1', 'Dark 2', 'Light 2', 'Accent 1', 'Accent 2', 'Accent 3', 'Accent 4', 'Accent 5', 'Accent 6', 'Link', 'Followed link'];
+export const COLOR_NAMES = ['Dark 1', 'Light 1', 'Dark 2', 'Light 2', 'Accent 1', 'Accent 2', 'Accent 3', 'Accent 4', 'Accent 5', 'Accent 6', 'Link', 'Followed link'];
 const TOGGLES = [
   ['bold', 'Bold', Bold, 'Mod+B'],
   ['italic', 'Italic', Italic, 'Mod+I'],
@@ -92,18 +92,22 @@ export function TextTools({ handle, rules }: { handle: TextEditorHandle; rules: 
 }
 
 interface ColorsProps {
+  label?: string;
+  icon?: LucideIcon;
   current: string | null;
   theme: readonly { c: string; name: string; css: string }[];
   onPick: (c: string) => void;
+  /** Where the colour can also be none. */
+  onNone?: () => void;
 }
 
-function Colors({ current, theme, onPick }: ColorsProps) {
+export function Colors({ label = 'Text colour', icon = Baseline, current, theme, onPick, onNone }: ColorsProps) {
   return (
     <PopoverRoot>
-      <ToolbarTip label="Text colour">
-        <PopoverTrigger render={<ToolbarButton label="Text colour" icon={Baseline} style={{ boxShadow: current ? `inset 0 -3px 0 ${current}` : undefined }} />} />
+      <ToolbarTip label={label}>
+        <PopoverTrigger render={<ToolbarButton label={label} icon={icon} style={{ boxShadow: current ? `inset 0 -3px 0 ${current}` : undefined }} />} />
       </ToolbarTip>
-      <PopoverContent side="bottom" align="start" aria-label="Text colour">
+      <PopoverContent side="bottom" align="start" aria-label={label}>
         <div className="flex w-40 flex-col gap-2">
           <div className="grid grid-cols-6 gap-1">
             {theme.map(({ c, name, css }) => (
@@ -132,6 +136,11 @@ function Colors({ current, theme, onPick }: ColorsProps) {
               }}
             />
           </label>
+          {onNone && (
+            <Button variant="ghost" size="sm" onClick={onNone}>
+              No fill
+            </Button>
+          )}
         </div>
       </PopoverContent>
     </PopoverRoot>
