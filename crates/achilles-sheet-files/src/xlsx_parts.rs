@@ -1,6 +1,6 @@
 //! The rules of the XML parts of a workbook beside its sheets.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use achilles_office::OfficeError;
 use achilles_sheet_codec::limits::{MAX_FORMULA_DEPTH, MAX_FORMULA_UTF16, MAX_NAMES, MAX_ORDER};
@@ -14,26 +14,21 @@ use crate::xlsx_xml::{Visit, attributes, invalid, local, rewrite, text_of, witho
 /// What says how a text sounds, which is no part of the text.
 pub(crate) const PHONETIC: [&str; 2] = ["rPh", "phoneticPr"];
 
-/// The attributes of every element named `name`.
-pub(crate) fn elements(
-    xml: &[u8],
-    name: &str,
-) -> Result<Vec<HashMap<String, String>>, OfficeError> {
+/// How many elements are named `name`.
+pub(crate) fn count(xml: &[u8], name: &str) -> Result<u64, OfficeError> {
     let mut reader = Reader::from_reader(xml);
-    let mut found = Vec::new();
+    let mut found = 0;
     loop {
         match reader.read_event().map_err(invalid)? {
             Event::Eof => return Ok(found),
-            Event::Start(start) | Event::Empty(start) if local(&start) == name => {
-                found.push(attributes(&start)?);
+            Event::Start(start) | Event::Empty(start)
+                if start.local_name().as_ref() == name.as_bytes() =>
+            {
+                found += 1;
             }
             _ => {}
         }
     }
-}
-
-pub(crate) fn count(xml: &[u8], name: &str) -> Result<u64, OfficeError> {
-    Ok(elements(xml, name)?.len() as u64)
 }
 
 /// The workbook part without the names the reader must not parse, and whether dates count from
@@ -42,7 +37,7 @@ pub(crate) fn workbook(xml: &[u8], dropped: &mut LeftOut) -> Result<(Vec<u8>, bo
     let mut date1904 = false;
     let mut names = 0;
     let mut tabs = HashSet::new();
-    let out = rewrite(xml, |_, start, element| {
+    let out = rewrite(xml, false, |_, start, element| {
         Ok(match local(start).as_str() {
             "workbookPr" => {
                 let value = attributes(start)?.remove("date1904");
@@ -102,7 +97,7 @@ const STYLE_SECTIONS: [&str; 6] = [
 /// as bold, and with the sections it needs.
 pub(crate) fn styles(xml: &[u8], dropped: &mut LeftOut) -> Result<Vec<u8>, OfficeError> {
     let mut missing = STYLE_SECTIONS.to_vec();
-    let mut out = rewrite(xml, |path, start, element| {
+    let mut out = rewrite(xml, false, |path, start, element| {
         let name = local(start);
         if path.len() == 1 {
             missing.retain(|section| *section != name);
@@ -189,7 +184,7 @@ fn window_background(events: &[Event<'_>]) -> Result<bool, OfficeError> {
 /// counted as left out.
 pub(crate) fn strings(xml: &[u8], dropped: &mut LeftOut) -> Result<(Vec<u8>, usize), OfficeError> {
     let mut count = 0;
-    let out = rewrite(xml, |_, start, element| {
+    let out = rewrite(xml, false, |_, start, element| {
         if local(start) != "si" {
             return Ok(Visit::Keep);
         }

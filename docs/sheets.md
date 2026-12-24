@@ -340,7 +340,8 @@ colour and defined names. What a document does not hold is left out and counted 
 - **Names.** A sheet name a document refuses is changed and kept unique. If every sheet would be
   hidden, the first is shown.
 - **Limits.** As for `csv`, and at most 2,000 entries in the file, 200 MiB decompressed, 100
-  times the file's size and 2,000,000 cells, those with nothing but a format included.
+  times the file's size and 2,000,000 cells, those with nothing but a format included. The events
+  and elements of an XML part have limits like the others.
 
 ## Export
 
