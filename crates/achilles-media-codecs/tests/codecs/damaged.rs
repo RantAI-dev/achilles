@@ -2,7 +2,9 @@
 
 use achilles_media_codecs::{OpusTrackDecoder, TrackError, VideoLimits, Vp8TrackDecoder};
 
+use crate::sound::distance;
 use crate::support::{Planes, Random, encode, packets, settings, voice};
+use crate::video::decode_all;
 
 const FLIPS: usize = 2_000;
 
@@ -51,6 +53,13 @@ fn play_sound(packets: &[Vec<u8>]) {
     }
 }
 
+fn change(data: &mut [u8], random: &mut Random) {
+    for _ in 0..4 {
+        let byte = random.below(data.len());
+        data[byte] ^= 1 << random.below(8);
+    }
+}
+
 /// The stream with one packet cut at each place in turn, up to and with the packet after it.
 fn every_prefix(stream: &[Vec<u8>], play: impl Fn(&[Vec<u8>])) {
     for (i, packet) in stream.iter().enumerate() {
@@ -93,4 +102,54 @@ fn a_cut_packet_does_not_end_a_sound_track() {
 #[test]
 fn a_changed_bit_does_not_end_a_sound_track() {
     bit_flips(&sound(), play_sound);
+}
+
+#[test]
+fn a_video_track_decodes_valid_frames_after_damage_as_without_it() {
+    let (limits, frames) = video();
+    let mut random = Random(2);
+    let mut track = Vp8TrackDecoder::new(limits);
+    track.decode(&frames[0]).unwrap();
+    for frame in &frames[1..4] {
+        let mut changed = frame.clone();
+        change(&mut changed, &mut random);
+        let _ = track.decode(&changed);
+    }
+    // A cut frame between key frames, and then a cut key frame.
+    for frame in [&frames[4], &frames[0]] {
+        let _ = track.decode(&frame[..frame.len() / 2]);
+    }
+    let fresh = decode_all(&mut Vp8TrackDecoder::new(limits), &frames);
+    assert_eq!(decode_all(&mut track, &frames), fresh);
+}
+
+#[test]
+fn a_sound_track_decodes_valid_packets_after_damage_as_without_it() {
+    // A low rate and a high one, because the codec works in another way for each.
+    for rate in [16_000, 96_000] {
+        let stream = packets(&voice(960 * 100), rate);
+        let mut random = Random(4);
+        let mut tracks = [(); 2].map(|()| OpusTrackDecoder::new().unwrap());
+        let mut of_damage = Vec::new();
+        for (i, packet) in stream.iter().take(20).enumerate() {
+            let mut damaged = packet.clone();
+            if i % 2 == 0 {
+                damaged.truncate(packet.len() / 2);
+            } else {
+                change(&mut damaged, &mut random);
+            }
+            let _ = tracks[0].decode(&damaged, &mut of_damage);
+        }
+        let mut sound = [(); 2].map(|()| Vec::new());
+        for (track, sound) in tracks.iter_mut().zip(&mut sound) {
+            for packet in &stream {
+                track.decode(packet, sound).unwrap();
+            }
+        }
+        // Opus carries state over packets, so only the end of two seconds is compared. A difference
+        // 30 dB under the sound is far less than what the coding itself changes.
+        let tail = sound[0].len() - 960 * 2 * 10;
+        let apart = distance(&sound[1][tail..], &sound[0][tail..]);
+        assert!(apart > 30.0, "{apart} dB at {rate}");
+    }
 }
