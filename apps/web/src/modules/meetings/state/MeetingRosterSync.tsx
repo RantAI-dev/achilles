@@ -94,7 +94,7 @@ export function MeetingRosterSync(): null {
         } else {
           const fetched = event.query.state.data as WithActiveRecording<MeetingDetail> | undefined;
           noteReconnectHold(epoch, meetingId, fetched);
-          markDetailFetchSucceeded(epoch, meetingId, undefined, getActiveRecording(fetched)?.id ?? null);
+          markDetailFetchSucceeded(epoch, meetingId, undefined, getActiveRecording(fetched));
         }
       }
     });
