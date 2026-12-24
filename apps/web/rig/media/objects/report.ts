@@ -56,7 +56,7 @@ const line = (o: ObjectResult): string =>
   `${o.name}  ${o.size} B  ${o.kind}${o.row ? `, ${o.row}` : ''}  checked: ${o.checked.join(', ') || 'nothing'}`;
 
 export function judge(findings: Findings, expect: Range[]): Outcome {
-  const { objects, hits, problems, excused } = findings;
+  const { objects, hits, problems, excused, decoderErrors } = findings;
   const out: string[] = objects.map(line);
   const pictures = objects.reduce((sum, o) => sum + o.pictures, 0);
   const sounds = objects.reduce((sum, o) => sum + o.sounds, 0);
@@ -81,6 +81,7 @@ export function judge(findings: Findings, expect: Range[]): Outcome {
     out.push('', 'frames after a marked loss that did not decode:');
     for (const [object, count] of excused) out.push(`  ${object}  ${count}`);
   }
+  if (decoderErrors.size > 0) out.push('', 'decoder errors:', ...[...decoderErrors].map((e) => `  ${e}`));
   if (all.length > 0) out.push('', `${all.length} problems:`, ...all.slice(0, 200).map((p) => `  ${p.object}  ${p.why}`));
 
   const done = (verdict: Verdict, exit: Outcome['exit']): Outcome => ({ verdict, exit, report: `${[...out, '', verdict].join('\n')}\n` });

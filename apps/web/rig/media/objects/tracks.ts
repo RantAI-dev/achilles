@@ -47,9 +47,10 @@ function chains(logs: Opened[], results: Map<string, ObjectResult>, mayShow: May
 }
 
 /**
- * A frame that does not decode fails the scan, unless it carries the loss mark or comes directly
- * after one that does. Pictures build on each other, so there the excuse lasts while frames keep
- * failing, up to the next keyframe. A track that gave nothing at all is never excused.
+ * A frame that does not decode fails the scan. The one excuse is for a picture that builds on
+ * earlier ones: with the loss mark, directly after it, or behind such a picture that failed. A
+ * keyframe needs no earlier frame and a sound packet stands alone, so neither is ever excused, and
+ * neither is a track that gave nothing at all.
  */
 function judgeFailed(chain: Item[], decoded: boolean[], findings: Findings): void {
   if (!chain.some((item, i) => item.own && decoded[i])) {
@@ -57,8 +58,8 @@ function judgeFailed(chain: Item[], decoded: boolean[], findings: Findings): voi
   }
   let excused = false;
   chain.forEach(({ object, frame, own }, i) => {
-    const carried = excused && frame.kind === 'video' && !frame.keyframe;
-    excused = !decoded[i] && (frame.lostBefore || chain[i - 1]?.frame.lostBefore === true || carried);
+    const builds = frame.kind === 'video' && !frame.keyframe;
+    excused = !decoded[i] && builds && (excused || frame.lostBefore || chain[i - 1]?.frame.lostBefore === true);
     if (decoded[i] || !own) return;
     if (excused) findings.excused.set(object.name, (findings.excused.get(object.name) ?? 0) + 1);
     else findings.problem(object.name, `a ${frame.kind} frame at offset ${frame.offset} does not decode`);
@@ -99,6 +100,7 @@ async function videoChain(chain: Item[], decoder: Decoder, findings: Findings): 
       if (marked) findings.hit(item.object.name, 'magenta', `picture at offset ${item.frame.offset}`, { us: item.frame.us, may: item.may });
     }
     if (got.broken) findings.problem(chain[from]!.object.name, got.broken);
+    for (const why of got.errors) findings.decoderError(chain[from]!.object.name, why);
     // An error that cost no frame is one all the same.
     if (got.seen.size === frames.length) for (const why of got.errors) findings.problem(chain[from]!.object.name, why);
   }
@@ -119,6 +121,7 @@ async function soundChain(chain: Item[], decoder: Decoder, findings: Findings): 
     if (item.own) item.object.sounds++;
   }
   if (got.broken) findings.problem(chain[0]!.object.name, got.broken);
+  for (const why of got.errors) findings.decoderError(chain[0]!.object.name, why);
   if (got.packets.length === chain.length) for (const why of got.errors) findings.problem(chain[0]!.object.name, why);
   for (const channel of got.channels) {
     if (channel.length < end - RATE / 50) findings.problem(chain[0]!.object.name, 'less sound came out than the packets hold');

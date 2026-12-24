@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { parseRange } from '../inputs';
 import type { Outcome } from '../report';
 import { BROKEN, cita, CITA, MARK, run, second, STOPPED } from './bucket';
-import { ana, ANA, event, frame, mic, objectName, pathOf, picture, plainLog, record, seal, sound, state, US } from './writer';
+import { ana, ANA, cam, event, frame, mic, objectName, pathOf, picture, plainLog, record, seal, sound, state, US } from './writer';
 
 const one = [{ seq: 0, plain: second(0) }];
 const verdict = (o: Outcome): [string, number] => [o.verdict, o.exit];
@@ -100,25 +100,40 @@ describe('frames that do not decode', () => {
     }
   });
 
-  test('are counted and printed after a marked loss', async () => {
-    const got = await run([{ seq: 0, plain: second(0, { video: BROKEN, sound: [0, BROKEN], lost: true }) }]);
+  test('are counted and printed after a marked loss, with what the decoder said', async () => {
+    const got = await run([{ seq: 0, plain: second(0, { video: BROKEN, lost: true }) }]);
     expect(verdict(got)).toEqual(['CLEAN', 0]);
     expect(got.report).toContain('frames after a marked loss that did not decode:');
-    expect(got.report).toContain('000000.mlog  2');
+    expect(got.report).toContain('000000.mlog  1');
+    expect(got.report).toContain('000000.mlog  invalid data');
   });
 
-  test('are excused up to the next keyframe, for sound only next to the mark', async () => {
-    const at = (ms: number) => US + ms * 1000;
-    const log = (...records: Uint8Array[]) => [{ seq: 0, plain: plainLog(state(), frame(1, 0, at(0), sound()), frame(2, 1, at(0), picture(true)), ...records) }];
-    const lost = frame(2, 2, at(100), picture(false, BROKEN));
-    const next = frame(2, 0, at(200), picture(false, BROKEN));
-    const excused = await run(log(lost, next));
+  const at = (ms: number) => US + ms * 1000;
+  const log = (...records: Uint8Array[]) => [{ seq: 0, plain: plainLog(state(), frame(1, 0, at(0), sound()), frame(2, 1, at(0), picture(true)), ...records) }];
+  const lost = frame(2, 2, at(100), picture(false, BROKEN));
+
+  test('are excused up to the next keyframe', async () => {
+    const excused = await run(log(lost, frame(2, 0, at(200), picture(false, BROKEN))));
     expect(verdict(excused)).toEqual(['CLEAN', 0]);
     expect(excused.report).toContain('000000.mlog  2');
-    expect(verdict(await run(log(lost, next, frame(2, 1, at(300), picture(true, BROKEN)))))).toEqual(NOT_PROVEN);
-    const quiet = (flags: number, ms: number) => frame(1, flags, at(ms), sound(BROKEN));
-    expect(verdict(await run(log(quiet(2, 100), quiet(0, 120))))).toEqual(['CLEAN', 0]);
-    expect(verdict(await run(log(quiet(2, 100), quiet(0, 120), quiet(0, 140))))).toEqual(NOT_PROVEN);
+  });
+
+  test('a keyframe is never excused, with the loss mark or behind it', async () => {
+    const marked = await run(log(frame(2, 3, at(100), picture(true, BROKEN))));
+    const behind = await run(log(frame(2, 2, at(100), picture(false)), frame(2, 1, at(200), picture(true, BROKEN))));
+    const later = await run(log(lost, frame(2, 1, at(200), picture(true, BROKEN))));
+    for (const got of [marked, behind, later]) {
+      expect(verdict(got)).toEqual(NOT_PROVEN);
+      expect(got.report).toContain('a video frame at offset');
+    }
+  });
+
+  test('a sound packet is never excused', async () => {
+    for (const flags of [[2], [2, 0]]) {
+      const got = await run(log(...flags.map((flag, i) => frame(1, flag, at(100 + i * 20), sound(BROKEN)))));
+      expect(verdict(got)).toEqual(NOT_PROVEN);
+      expect(got.report).toContain('a audio frame at offset');
+    }
   });
 
   test('never excuse a stopped decoder or a track that gave nothing', async () => {
@@ -146,6 +161,24 @@ describe('objects with and without a row', () => {
     expect(against(got, 'logs without a database row')).toContain('hits against: 1');
   });
 
+  test('a recording of the key file without rows or without any object', async () => {
+    const unread = await run(one, { rows: false });
+    expect(verdict(unread)).toEqual(NOT_PROVEN);
+    expect(unread.report).toContain('no rows given for this recording');
+    const absent = await run(one, { also: { '019b5000-0000-7000-8000-000000000002': [] } });
+    expect(verdict(absent)).toEqual(NOT_PROVEN);
+    expect(absent.report).toContain('000000000002  no object of this recording');
+  });
+
+  test('without a row, pictures with no keyframe in front of them are no excuse', async () => {
+    const inter = (flags: number) => plainLog(state({ us: US + 3_000_000, tracks: [cam(3, ANA)] }), frame(3, flags, US + 3_000_000, picture(false, BROKEN)), frame(3, 1, US + 3_100_000, picture(true)));
+    for (const flags of [0, 2]) {
+      const got = await run([...one, { seq: 3, plain: inter(flags), row: false }]);
+      expect(verdict(got)).toEqual(NOT_PROVEN);
+      expect(got.report).toContain('rule 14 at offset');
+    }
+  });
+
   test('a counted object that is not in the download, or whose times differ', async () => {
     const rows = [{ fence: 1, seq: 4, bytes: 1, sha256: '', firstUs: 0, lastUs: 0 }];
     expect((await run(one, { key: { rows } })).report).toContain('1-4 is not in the download');
@@ -159,18 +192,31 @@ describe('allowed times', () => {
   const inside = { identity: ANA, connectionId: ana.conn, fromUs: US, toUs: US + 10_000_000 };
   const early = { ...inside, toUs: US + 150_000 };
 
-  test('are judged on objects with a row only', async () => {
+  test('are judged on objects with a row, to the margin of the object', async () => {
     expect(verdict(await run(one, { allowed: [inside] }))).toEqual(['CLEAN', 0]);
     const got = await run(one, { allowed: [early] });
     expect(verdict(got)).toEqual(['FOUND', 1]);
     expect(got.report).toContain('rule 16');
-    expect(verdict(await run([{ seq: 0, plain: second(0), row: false }], { allowed: [early] }))).toEqual(['CLEAN', 0]);
+  });
+
+  test('are judged without a row too, with 3 s more after the end', async () => {
+    const late = (at: number) => [...one, { seq: 9, plain: second(at), row: false }];
+    const ends = [{ ...inside, toUs: US + 1_000_000 }];
+    expect(verdict(await run(late(3), { allowed: ends }))).toEqual(['CLEAN', 0]);
+    const after = await run(late(4), { allowed: ends });
+    expect(verdict(after)).toEqual(['FOUND', 1]);
+    expect(against(after, 'logs without a database row')).not.toContain('hits against: 0');
+    // Before the start there is no margin beyond the clocks, and nobody is there without a time.
+    expect(verdict(await run(late(3), { allowed: [{ ...inside, fromUs: US + 3_500_000 }] }))).toEqual(['FOUND', 1]);
+    expect(verdict(await run([{ seq: 0, plain: second(0), row: false }], { allowed: [] }))).toEqual(['FOUND', 1]);
   });
 
   test('without rows they can not be judged', async () => {
     const got = await run(one, { allowed: [inside], rows: false });
     expect(verdict(got)).toEqual(NOT_PROVEN);
     expect(got.report).toContain('rule 16 can not be judged');
+    // Outside even with the 3 s: that much is sure without a row.
+    expect(verdict(await run(one, { allowed: [], rows: false }))).toEqual(['FOUND', 1]);
   });
 
   test('have the margin of the object, and the shift a test asks for', async () => {

@@ -16,9 +16,22 @@ describe('rules across objects', () => {
     expect(rules(opened(0, untracked), opened(1, [state()]))).toEqual([13]);
     expect(rules(opened(0, [state()]), opened(1, [state({ tracks: [mic(2, ANA)] })]))).toEqual([13]);
     expect(rules(opened(0, [state()]), opened(1, [state()]))).toEqual([]);
-    // Another worker numbers from the start, and an upload without a row is no part of the order.
+    // Another worker numbers from the start.
     expect(rules(opened(0, untracked), opened(1, [state()], { name: objectName(0, 2) }))).toEqual([]);
-    expect(rules(opened(0, untracked), opened(1, [state()], { counted: false }))).toEqual([]);
+  });
+
+  test('rules 13 and 14: without a row, judged behind the counted objects and changing nothing', () => {
+    const inter = [state(), frame(2, 0, US, picture(false))];
+    const key = [state(), frame(2, 1, US, picture(true))];
+    const loose = { counted: false };
+    expect(rules(opened(1, [state()], loose), opened(0, untracked))).toEqual([13]);
+    expect(rules(opened(0, inter, loose))).toEqual([14]);
+    expect(rules(opened(1, inter, loose), opened(0, key))).toEqual([]);
+    // What comes after it is not in front of it, and its own records count for nobody else.
+    expect(rules(opened(0, inter, loose), opened(1, key))).toEqual([14]);
+    expect(rules(opened(0, untracked, loose), opened(1, [state()]))).toEqual([]);
+    expect(rules(opened(0, key, loose), opened(1, inter))).toEqual([14]);
+    expect(rules(opened(1, inter, loose), opened(0, key, loose))).toEqual([14]);
   });
 
   test('rule 14: the first picture of a track is a keyframe', () => {
@@ -39,7 +52,10 @@ describe('rules across objects', () => {
 
   test('rule 16: a record of a person outside their allowed time', () => {
     const interval = { identity: ANA, connectionId: ana.conn, fromUs: US, toUs: US + 100_000 };
-    const judge = (records: Uint8Array[], ...intervals: (typeof interval)[]) => checkAllowed(opened(0, records), intervals).length;
+    const row = { fence: 1, seq: 0, bytes: 0, sha256: '', firstUs: US, lastUs: US };
+    const judge = (records: Uint8Array[], ...intervals: (typeof interval)[]) => checkAllowed(opened(0, records, { row }), intervals).length;
+    const loose = (us: number) => checkAllowed(opened(0, [state(), frame(1, 0, us, sound())]), [interval]).length;
+    expect([loose(US + 3_100_399), loose(US + 3_100_400)]).toEqual([0, 1]);
     const inside = [state(), frame(1, 0, US + 20_000, sound())];
     expect(judge(inside, interval)).toBe(0);
     expect(judge(inside)).toBe(2);
