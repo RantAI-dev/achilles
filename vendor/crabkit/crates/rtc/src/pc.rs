@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::channel::{ChannelConfig, ChannelId, Reliability};
 use str0m::config::DtlsCert;
-use str0m::media::Mid;
+use str0m::media::{MediaKind, Mid};
 use str0m::{Candidate, Rtc, RtcConfig};
 
 use crate::Pid;
+use crate::assign::UnboundMedia;
 
 /// LiveKit `SignalTarget`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -228,6 +229,11 @@ impl Pc {
         self.rtc.sdp_api().accept_offer(offer).map_err(|e| format!("accept offer: {e}"))
     }
 
+    /// Whether the client sends media in the m-line `mid`.
+    pub fn receives(&self, mid: Mid) -> bool {
+        self.rtc.media(mid).is_some_and(|m| m.direction().is_receiving())
+    }
+
     /// Accept the client's answer to our pending offer.
     pub fn accept_answer(&mut self, sdp: &str) -> Result<(), String> {
         let Some((pending, _id)) = self.pending.take() else {
@@ -374,17 +380,22 @@ pub fn offered_mids(sdp: &str) -> std::collections::HashSet<Mid> {
     sdp.lines().filter_map(|l| l.trim_end().strip_prefix("a=mid:")).map(Mid::from).collect()
 }
 
-/// The audio m-sections of a client offer that send media, as
-/// `(mid, msid track id)` (the track id is the AddTrackRequest's cid).
-pub fn offered_audio_tracks(sdp: &str) -> Vec<(String, String)> {
+/// The audio and video m-sections of a client offer that send media (the msid
+/// track id is the AddTrackRequest's cid).
+pub fn offered_tracks(sdp: &str) -> Vec<UnboundMedia> {
     let mut out = Vec::new();
     for section in sdp.split("\nm=").skip(1) {
-        if !section.starts_with("audio") {
+        let kind = if section.starts_with("audio") {
+            MediaKind::Audio
+        } else if section.starts_with("video") {
+            MediaKind::Video
+        } else {
             continue;
-        }
+        };
         let mut mid = None;
         let mut track = None;
         let mut recvonly = false;
+        let mut layers = 0;
         for l in section.lines().map(str::trim_end) {
             if let Some(m) = l.strip_prefix("a=mid:") {
                 mid = Some(m);
@@ -396,12 +407,15 @@ pub fn offered_audio_tracks(sdp: &str) -> Vec<(String, String)> {
                 .map(|(_, m)| m)
             {
                 track = track.or_else(|| msid.split_whitespace().nth(1));
+            } else if l.strip_prefix("a=rid:").is_some_and(|r| r.split_whitespace().nth(1) == Some("send")) {
+                layers += 1;
             } else if l == "a=recvonly" || l == "a=inactive" {
                 recvonly = true;
             }
         }
         if let (Some(mid), false) = (mid, recvonly) {
-            out.push((mid.to_owned(), track.unwrap_or_default().to_owned()));
+            let cid = track.unwrap_or_default().to_owned();
+            out.push(UnboundMedia::new(Mid::from(mid), kind, cid, layers));
         }
     }
     out
@@ -556,14 +570,19 @@ mod tests {
     }
 
     #[test]
-    fn audio_tracks_of_an_offer() {
+    fn tracks_of_an_offer() {
         let sdp = "v=0\r\nm=audio 9 X 111 63\r\na=mid:0\r\na=sendonly\r\na=msid:s mic\r\n\
                    m=audio 9 X 111\r\na=mid:1\r\na=recvonly\r\n\
-                   m=video 9 X 96\r\na=mid:2\r\na=msid:s cam\r\n\
+                   m=video 9 X 96\r\na=mid:2\r\na=msid:s cam\r\na=rid:q send\r\na=rid:h send\r\na=rid:x recv\r\n\
                    m=audio 9 X 111\r\na=mid:3\r\na=ssrc:7 msid:s mic2\r\n";
+        let track = |mid: &str, kind, cid: &str, layers| UnboundMedia::new(mid.into(), kind, cid.into(), layers);
         assert_eq!(
-            offered_audio_tracks(sdp),
-            [("0".into(), "mic".into()), ("3".into(), "mic2".into())]
+            offered_tracks(sdp),
+            [
+                track("0", MediaKind::Audio, "mic", 1),
+                track("2", MediaKind::Video, "cam", 2),
+                track("3", MediaKind::Audio, "mic2", 1),
+            ]
         );
     }
 

@@ -1,0 +1,1217 @@
+diff --git a/crates/rtc/src/assign.rs b/crates/rtc/src/assign.rs
+new file mode 100644
+index 000000000..2ca23195c
+--- /dev/null
++++ b/crates/rtc/src/assign.rs
+@@ -0,0 +1,278 @@
++//! Which announced track an m-line of the publisher's offer publishes.
++//!
++//! The rules, for the m-lines that have no track yet and the tracks and backup
++//! codecs that still wait, sound and pictures apart:
++//!
++//! 1. The msid track id that was announced decides.
++//! 2. One m-line and one track are left: they belong together.
++//! 3. The m-lines that send a number of layers go with the tracks announced
++//!    with that number, when only one assignment is possible.
++//! 4. As many m-lines as tracks are left: they go together in order, as long as
++//!    no number of layers speaks against it. Clients announce a track and add
++//!    its m-line in one step, but wait for the answer to the announcement when
++//!    it asks for packet trailer features. So the order does not count when a
++//!    track without them was announced after one with them.
++//! 5. Otherwise nothing is assigned. The log says so once per m-line, and the
++//!    m-line stays as it is in the answer.
++//!
++//! They run when an offer or an announcement arrives: while a client reconnects,
++//! an offer may come before the announcement of its track. What was assigned
++//! stays, only an id overrules it. A track is bound later, once str0m reports
++//! the m-line, which it does when the connection is up (`match_unbound_media`).
++//!
++//! The m-line of a refused announcement looks like that of any other track. So
++//! rules 2 to 4 rest for its kind until the second offer after the refusal: by
++//! then the client has taken the m-line out.
++
++use crabkit_proto as pb;
++use crabkit_sfu::Codec;
++use str0m::media::{MediaKind, Mid};
++
++use crate::state::{Participant, PendingTrack, TrackKey};
++
++/// A publisher m-line that sends and has no track yet.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct UnboundMedia {
++    pub mid: Mid,
++    pub kind: MediaKind,
++    /// msid track id in the last offer
++    pub cid: String,
++    /// layers it sends, each as a stream of its own (`a=rid`), at least one
++    pub layers: usize,
++    /// str0m reported it: it can be bound
++    pub reported: bool,
++    pub takes: Option<Awaited>,
++    /// the log said that its track is not clear
++    pub logged: bool,
++}
++
++/// What an [`UnboundMedia`] publishes.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum Awaited {
++    /// the pending track with this sid
++    Track(String),
++    /// the pending backup codec: (cid, track)
++    Backup(String, TrackKey),
++}
++
++impl UnboundMedia {
++    pub fn new(mid: Mid, kind: MediaKind, cid: String, layers: usize) -> Self {
++        Self { mid, kind, cid, layers: layers.max(1), reported: false, takes: None, logged: false }
++    }
++}
++
++impl PendingTrack {
++    /// Whether the client announced `cid` for this track or one of its codecs.
++    fn has_cid(&self, cid: &str) -> bool {
++        !cid.is_empty() && (self.cid == cid || self.info.codecs.iter().any(|c| c.cid == cid))
++    }
++
++    /// The layers the client announced; `None` for a codec that may send several
++    /// in one stream.
++    fn layers(&self) -> Option<usize> {
++        let codec = self.info.codecs.first()?;
++        (!Codec::from_mime(&codec.mime_type).is_svc()).then(|| codec.layers.len().max(1))
++    }
++}
++
++impl Participant {
++    /// An offer was accepted: `offered` are its m-lines that send and have no
++    /// track. Those that were waiting keep what is known of them and their
++    /// place before the new ones.
++    pub fn media_offered(&mut self, mut offered: Vec<UnboundMedia>) {
++        for m in &mut offered {
++            if let Some(old) = self.unbound.iter().find(|old| old.mid == m.mid) {
++                (m.reported, m.takes, m.logged) = (old.reported, old.takes.clone(), old.logged);
++            }
++        }
++        let place = |m: &UnboundMedia| self.unbound.iter().position(|old| old.mid == m.mid).unwrap_or(usize::MAX);
++        offered.sort_by_key(place);
++        self.unbound = offered;
++        for left in &mut self.refused {
++            *left = left.saturating_sub(1);
++        }
++        self.assign_media();
++    }
++
++    /// An announcement of this kind was refused.
++    pub fn track_refused(&mut self, typ: pb::TrackType) {
++        match typ {
++            pb::TrackType::Audio => self.refused[0] = 2,
++            pb::TrackType::Video => self.refused[1] = 2,
++            pb::TrackType::Data => {}
++        }
++    }
++
++    /// str0m reported the m-line `mid`, which sends. `cid` is asked for when no
++    /// offer showed it.
++    pub fn media_reported(&mut self, mid: Mid, kind: MediaKind, cid: impl FnOnce() -> String) {
++        if let Some(m) = self.unbound.iter_mut().find(|m| m.mid == mid) {
++            m.reported = true;
++        } else {
++            self.unbound.push(UnboundMedia { reported: true, ..UnboundMedia::new(mid, kind, cid(), 1) });
++            self.assign_media();
++        }
++    }
++
++    /// Run the rules at the top of this file.
++    pub fn assign_media(&mut self) {
++        let mut taken: Vec<Option<Awaited>> = Vec::new();
++        for m in &self.unbound {
++            let named = self.named(&m.cid).filter(|t| !taken.iter().flatten().any(|other| other == t));
++            taken.push(named);
++        }
++        for (i, m) in self.unbound.iter().enumerate() {
++            if let Some(t) = m.takes.as_ref().filter(|t| taken[i].is_none() && self.waits(t))
++                && !taken.iter().flatten().any(|other| other == t)
++            {
++                taken[i] = Some(t.clone());
++            }
++        }
++        for (kind, refused) in [(MediaKind::Audio, self.refused[0]), (MediaKind::Video, self.refused[1])] {
++            let open = |i: &usize| taken[*i].is_none() && self.unbound[*i].kind == kind;
++            let lines: Vec<usize> = (0..taken.len()).filter(open).collect();
++            let mut waiting = self.waiting(kind);
++            waiting.retain(|(t, _)| !taken.iter().flatten().any(|other| other == t));
++            if lines.is_empty() || waiting.is_empty() {
++                continue;
++            }
++            let pairs = if refused > 0 {
++                Vec::new()
++            } else {
++                let sent: Vec<usize> = lines.iter().map(|i| self.unbound[*i].layers).collect();
++                let announced: Vec<Option<usize>> = waiting.iter().map(|(_, layers)| *layers).collect();
++                let in_order = self.lines_follow(waiting.iter().map(|(t, _)| t));
++                pair(&sent, &announced, in_order)
++            };
++            if pairs.is_empty() {
++                let mut new = false;
++                for i in &lines {
++                    new |= !std::mem::replace(&mut self.unbound[*i].logged, true);
++                }
++                if new {
++                    let (lines, tracks) = (lines.len(), waiting.len());
++                    tracing::warn!(?kind, lines, tracks, "not clear which m-line publishes which track, they wait");
++                }
++            }
++            for (line, track) in pairs {
++                taken[lines[line]] = Some(waiting[track].0.clone());
++            }
++        }
++        for (m, t) in self.unbound.iter_mut().zip(taken) {
++            m.takes = t;
++        }
++    }
++
++    /// The waiting backup codec or track announced as `cid`.
++    fn named(&self, cid: &str) -> Option<Awaited> {
++        let backup = self.pending_backups.iter().find(|(c, _)| c == cid);
++        backup.map(|(c, key)| Awaited::Backup(c.clone(), *key)).or_else(|| {
++            let track = self.pending_tracks.iter().find(|t| t.has_cid(cid));
++            track.map(|t| Awaited::Track(t.info.sid.clone()))
++        })
++    }
++
++    fn waits(&self, awaited: &Awaited) -> bool {
++        match awaited {
++            Awaited::Track(sid) => self.pending_tracks.iter().any(|t| t.info.sid == *sid),
++            Awaited::Backup(cid, key) => self.pending_backups.iter().any(|(c, k)| c == cid && k == key),
++        }
++    }
++
++    /// Whether the client added the m-lines of these in the order in which it
++    /// announced them: those without packet trailer features come first. For a
++    /// backup codec its place among the tracks is not known.
++    fn lines_follow<'a>(&self, waiting: impl Iterator<Item = &'a Awaited>) -> bool {
++        let trailer = |t: &Awaited| match t {
++            Awaited::Track(sid) => self.pending_tracks.iter().find(|t| t.info.sid == *sid).map(|t| t.trailer),
++            Awaited::Backup(..) => None,
++        };
++        waiting.map(trailer).collect::<Option<Vec<bool>>>().is_some_and(|trailers| trailers.is_sorted())
++    }
++
++    /// What waits for an m-line of this kind, in the order of the announcements,
++    /// with the number of layers where it is known. Only pictures have backup
++    /// codecs.
++    fn waiting(&self, kind: MediaKind) -> Vec<(Awaited, Option<usize>)> {
++        let typ = if kind == MediaKind::Audio { pb::TrackType::Audio } else { pb::TrackType::Video } as i32;
++        let tracks = self.pending_tracks.iter().filter(|t| t.info.r#type == typ);
++        let mut out: Vec<_> = tracks.map(|t| (Awaited::Track(t.info.sid.clone()), t.layers())).collect();
++        if kind == MediaKind::Video {
++            out.extend(self.pending_backups.iter().map(|(cid, key)| (Awaited::Backup(cid.clone(), *key), None)));
++        }
++        out
++    }
++}
++
++/// Rules 2 to 4 on the layers the m-lines send and those announced for the
++/// tracks (`None`: not known). Pairs of indexes, none when it is not clear.
++fn pair(sent: &[usize], announced: &[Option<usize>], in_order: bool) -> Vec<(usize, usize)> {
++    if sent.len() == 1 && announced.len() == 1 {
++        return vec![(0, 0)];
++    }
++    let fits = |line: usize, track: usize| announced[track].is_none_or(|n| n == sent[line]);
++    let by_layers = if sent.len() <= announced.len() {
++        only_assignment(sent.len(), announced.len(), fits)
++    } else {
++        let swapped = only_assignment(announced.len(), sent.len(), |track, line| fits(line, track));
++        swapped.map(|pairs| pairs.into_iter().map(|(track, line)| (line, track)).collect())
++    };
++    by_layers.unwrap_or_else(|| {
++        let in_order = in_order && sent.len() == announced.len() && (0..sent.len()).all(|i| fits(i, i));
++        if in_order { (0..sent.len()).map(|i| (i, i)).collect() } else { Vec::new() }
++    })
++}
++
++/// The one way to give each of `few` a partner of its own among `many`; `None`
++/// when there is no way or a second one. Where everybody left has two partners
++/// or more, one way can always be turned into another.
++fn only_assignment(few: usize, many: usize, fits: impl Fn(usize, usize) -> bool) -> Option<Vec<(usize, usize)>> {
++    let (mut few, mut many): (Vec<usize>, Vec<usize>) = ((0..few).collect(), (0..many).collect());
++    let mut out = Vec::new();
++    while !few.is_empty() {
++        let (at, partner) = few.iter().enumerate().find_map(|(at, f)| {
++            let mut partners = many.iter().copied().filter(|m| fits(*f, *m));
++            let first = partners.next()?;
++            partners.next().is_none().then_some((at, first))
++        })?;
++        many.retain(|m| *m != partner);
++        out.push((few.remove(at), partner));
++    }
++    Some(out)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::pair;
++
++    #[test]
++    fn layers_count_when_they_leave_one_way() {
++        let known = |n: &[usize]| n.iter().copied().map(Some).collect::<Vec<_>>();
++        type Case<'a> = (&'a [usize], Vec<Option<usize>>, &'a [(usize, usize)]);
++        let cases: [Case; 13] = [
++            // alone, whatever the layers
++            (&[1], known(&[3]), &[(0, 0)]),
++            // as many of both: the layers, else the order that fits them
++            (&[1, 3], known(&[3, 1]), &[(0, 1), (1, 0)]),
++            (&[1, 2, 3], known(&[3, 2, 1]), &[(0, 2), (1, 1), (2, 0)]),
++            (&[3, 1, 1], known(&[3, 1, 1]), &[(0, 0), (1, 1), (2, 2)]),
++            (&[1, 3, 1], known(&[3, 1, 1]), &[]),
++            (&[1, 1], known(&[3, 1]), &[]),
++            // one side has more: only the layers
++            (&[1], known(&[3, 1]), &[(0, 1)]),
++            (&[1], known(&[1, 1]), &[]),
++            (&[1, 3], known(&[3]), &[(1, 0)]),
++            (&[1, 1], known(&[1]), &[]),
++            // a track whose layers are not known fits every m-line
++            (&[1, 3], vec![None, Some(1)], &[(0, 1), (1, 0)]),
++            (&[1, 3], vec![None, None], &[(0, 0), (1, 1)]),
++            (&[1, 3], vec![None], &[]),
++        ];
++        for (sent, announced, want) in cases {
++            let mut pairs = pair(sent, &announced, true);
++            pairs.sort_unstable();
++            assert_eq!(pairs, want, "{sent:?} {announced:?}");
++        }
++        assert!(pair(&[1, 1], &known(&[1, 1]), false).is_empty(), "the order is not known");
++    }
++}
+diff --git a/crates/rtc/src/forward.rs b/crates/rtc/src/forward.rs
+index 7ce8735ec..cd11d5079 100644
+--- a/crates/rtc/src/forward.rs
++++ b/crates/rtc/src/forward.rs
+@@ -555,6 +555,7 @@ impl Engine {
+             sub_ever_connected: false,
+             pending_tracks: Vec::new(),
+             unbound: Vec::new(),
++            refused: [0; 2],
+             single_pc: false,
+             pending_backups: Vec::new(),
+             published: Vec::new(),
+diff --git a/crates/rtc/src/lib.rs b/crates/rtc/src/lib.rs
+index 765ab7161..d8a9236f3 100644
+--- a/crates/rtc/src/lib.rs
++++ b/crates/rtc/src/lib.rs
+@@ -19,6 +19,7 @@ mod forward;
+ pub mod link;
+ pub mod datatrack;
+ pub mod agents;
++mod assign;
+ mod early_settings;
+ mod engine;
+ pub mod ids;
+diff --git a/crates/rtc/src/media.rs b/crates/rtc/src/media.rs
+index 3bbba5597..13e455d6b 100644
+--- a/crates/rtc/src/media.rs
++++ b/crates/rtc/src/media.rs
+@@ -1,5 +1,6 @@
+ //! Publishing, subscribing, negotiation and RTP forwarding.
+ 
++use std::collections::HashSet;
+ use std::sync::Arc;
+ use std::time::{Duration, Instant};
+ 
+@@ -11,10 +12,11 @@ use pb::signal_response::Message as Resp;
+ use str0m::media::{Direction, KeyframeRequestKind, MediaKind, Mid};
+ use str0m::rtp::{RtpPacket, Ssrc};
+ 
++use crate::assign::{Awaited, UnboundMedia};
+ use crate::engine::Engine;
+ use crate::fanout::{DownMeta, DownState, Relay, RelayPacket};
+ use crate::ids;
+-use crate::pc::PcId;
++use crate::pc::{Pc, PcId};
+ use crate::state::{Encoding, PendingTrack, Pid, PublishedTrack, TrackKey, layer_for_rid};
+ 
+ pub(crate) const KEYFRAME_THROTTLE: Duration = Duration::from_millis(500);
+@@ -126,6 +128,11 @@ pub(crate) fn red_enabled(info: &pb::TrackInfo) -> bool {
+         || !info.disable_red
+ }
+ 
++/// The msid track id str0m knows for the m-line `mid`.
++fn msid_track(pc: Option<&Pc>, mid: Mid) -> String {
++    pc.and_then(|pc| pc.rtc.media(mid)).map(|m| m.track_id().to_owned()).unwrap_or_default()
++}
++
+ impl Engine {
+     // ---------------------------------------------------------------- publish
+ 
+@@ -134,7 +141,8 @@ impl Engine {
+         let Some(p) = self.parts.get_mut(&pid) else { return };
+         let source = pb::TrackSource::try_from(req.source).unwrap_or(pb::TrackSource::Unknown);
+         let typ = pb::TrackType::try_from(req.r#type).unwrap_or(pb::TrackType::Audio);
+-        let reject = |p: &crate::state::Participant, reason: pb::request_response::Reason, msg: &str| {
++        let reject = |p: &mut crate::state::Participant, reason: pb::request_response::Reason, msg: &str| {
++            p.track_refused(typ);
+             if p.protocol() > 14 {
+                 p.send(Resp::RequestResponse(pb::RequestResponse {
+                     reason: reason as i32,
+@@ -178,6 +186,7 @@ impl Engine {
+                         p.pending_backups.push((cid.clone(), key));
+                     }
+                     p.send(Resp::TrackPublished(pb::TrackPublishedResponse { cid: req.cid.clone(), track: Some(info) }));
++                    p.assign_media();
+                     self.match_unbound_media(pid);
+                 }
+                 None => reject(p, pb::request_response::Reason::NotFound, "track not found"),
+@@ -271,8 +280,30 @@ impl Engine {
+         };
+         p.send(Resp::TrackPublished(pb::TrackPublishedResponse { cid: req.cid.clone(), track: Some(info.clone()) }));
+         let _ = sid;
+-        p.pending_tracks.push(PendingTrack { cid: req.cid.clone(), info });
+-        // media might already be flowing for this cid
++        let trailer = !req.packet_trailer_features.is_empty();
++        p.pending_tracks.push(PendingTrack { cid: req.cid.clone(), info, trailer });
++        // its offer may have come first, and media might already be flowing
++        p.assign_media();
++        self.match_unbound_media(pid);
++    }
++
++    /// The client's offer was accepted: note which of its m-lines `offered`
++    /// still need a track, under the track ids this offer gives them. One of
++    /// `sent_before` that is not waiting already had its track. The client goes
++    /// on sending after that was taken down, and str0m does not report it again.
++    pub(crate) fn await_offered_media(&mut self, pid: Pid, offered: Vec<UnboundMedia>, sent_before: &HashSet<Mid>) {
++        let Some(p) = self.parts.get_mut(&pid) else { return };
++        let Some(pc) = self.pcs.get(&p.publisher) else { return };
++        let bound: HashSet<Mid> =
++            p.published.iter().filter_map(|k| self.tracks.get(k)).flat_map(|t| t.mids.iter().map(|(m, _)| *m)).collect();
++        let mut seen = HashSet::new();
++        let open = offered
++            .into_iter()
++            .filter(|m| seen.insert(m.mid) && !bound.contains(&m.mid) && pc.receives(m.mid))
++            .filter(|m| !sent_before.contains(&m.mid) || p.unbound.iter().any(|old| old.mid == m.mid))
++            .collect();
++        p.media_offered(open);
++        // str0m may have reported one before that is clear only now
+         self.match_unbound_media(pid);
+     }
+ 
+@@ -280,14 +311,14 @@ impl Engine {
+     pub(crate) fn on_media_added(&mut self, pc_id: PcId, mid: Mid, kind: MediaKind, dir: Direction, now: Instant) {
+         tracing::debug!(?pc_id, %mid, ?kind, ?dir, "media added");
+         if let Some(p) = self.parts.get_mut(&pc_id.pid()) {
+-            if dir == Direction::SendOnly {
++            if !matches!(dir, Direction::RecvOnly | Direction::SendRecv) {
+                 // single-PC recv-only slot: tracked from the offer SDP itself
+-                // (see `bind_free_mids`), not here
++                // (see `bind_free_mids`), not here. An inactive one is
++                // reported again when it sends.
+                 return;
+             }
+-            if !p.unbound_mids().contains(&mid) {
+-                p.unbound.push((mid, kind));
+-            }
++            let pc = self.pcs.get(&pc_id);
++            p.media_reported(mid, kind, || msid_track(pc, mid));
+         }
+         self.match_unbound_media(pc_id.pid());
+         let _ = now;
+@@ -311,10 +342,12 @@ impl Engine {
+             return;
+         }
+         let published = p.published.iter().any(|k| self.tracks.get(k).is_some_and(|t| t.mids.iter().any(|(m, _)| *m == mid)));
+-        if receives && !published && !p.unbound_mids().contains(&mid) {
+-            let kind = self.pcs.get(&pc_id).and_then(|pc| pc.rtc.media(mid)).map(|m| m.kind());
++        let reported = p.unbound.iter().any(|m| m.mid == mid && m.reported);
++        if receives && !published && !reported {
++            let pc = self.pcs.get(&pc_id);
++            let kind = pc.and_then(|pc| pc.rtc.media(mid)).map(|m| m.kind());
+             if let Some(kind) = kind {
+-                p.unbound.push((mid, kind));
++                p.media_reported(mid, kind, || msid_track(pc, mid));
+                 let sub = crate::fanout::SubId { home: self.shard, pid: pc_id.pid() };
+                 if let Some(s) = self.subs.get_mut(&sub) {
+                     s.free_mids.retain(|(m, _)| *m != mid);
+@@ -325,21 +358,21 @@ impl Engine {
+         let _ = now;
+     }
+ 
+-    /// Bind parked m-lines to pending AddTrackRequests (by msid track id → cid,
+-    /// falling back to the first pending track of the same kind).
++    /// Bind the m-lines str0m reported to the pending AddTrackRequests they were
++    /// assigned to (see `crate::assign`).
+     fn match_unbound_media(&mut self, pid: Pid) {
+         loop {
+             let Some(p) = self.parts.get(&pid) else { return };
+             let Some(pc) = self.pcs.get(&p.publisher) else { return };
+             let mut bound = None;
+             let mut backup = None;
+-            for (i, (mid, kind)) in p.unbound.iter().enumerate() {
++            for (i, UnboundMedia { mid, kind, takes, .. }) in p.unbound.iter().enumerate().filter(|(_, m)| m.reported) {
+                 let Some(media) = pc.rtc.media(*mid) else { continue };
+                 if media.direction() == Direction::Inactive {
+                     continue;
+                 }
+-                let msid_track = media.track_id().to_owned();
+-                if let Some(bi) = p.pending_backups.iter().position(|(cid, _)| *cid == msid_track) {
++                let of_backup = |b: &(String, TrackKey)| matches!(takes, Some(Awaited::Backup(cid, key)) if *cid == b.0 && *key == b.1);
++                if let Some(bi) = p.pending_backups.iter().position(of_backup) {
+                     let codec = media
+                         .remote_pts()
+                         .iter()
+@@ -348,13 +381,8 @@ impl Engine {
+                     backup = Some((i, bi, *mid, codec, pt_codecs));
+                     break;
+                 }
+-                let want_type = if *kind == MediaKind::Audio { pb::TrackType::Audio } else { pb::TrackType::Video } as i32;
+-                let found = p
+-                    .pending_tracks
+-                    .iter()
+-                    .position(|t| t.cid == msid_track || t.info.codecs.iter().any(|c| c.cid == msid_track))
+-                    .or_else(|| p.pending_tracks.iter().position(|t| t.info.r#type == want_type));
+-                if let Some(ti) = found {
++                let of_track = |t: &PendingTrack| matches!(takes, Some(Awaited::Track(sid)) if *sid == t.info.sid);
++                if let Some(ti) = p.pending_tracks.iter().position(of_track) {
+                     let (codec, mime) = media
+                         .remote_pts()
+                         .iter()
+diff --git a/crates/rtc/src/pc.rs b/crates/rtc/src/pc.rs
+index c8c8d67e7..bbe484707 100644
+--- a/crates/rtc/src/pc.rs
++++ b/crates/rtc/src/pc.rs
+@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
+ use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
+ use str0m::channel::{ChannelConfig, ChannelId, Reliability};
+ use str0m::config::DtlsCert;
+-use str0m::media::Mid;
++use str0m::media::{MediaKind, Mid};
+ use str0m::{Candidate, Rtc, RtcConfig};
+ 
+ use crate::Pid;
++use crate::assign::UnboundMedia;
+ 
+ /// LiveKit `SignalTarget`.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+@@ -228,6 +229,11 @@ impl Pc {
+         self.rtc.sdp_api().accept_offer(offer).map_err(|e| format!("accept offer: {e}"))
+     }
+ 
++    /// Whether the client sends media in the m-line `mid`.
++    pub fn receives(&self, mid: Mid) -> bool {
++        self.rtc.media(mid).is_some_and(|m| m.direction().is_receiving())
++    }
++
+     /// Accept the client's answer to our pending offer.
+     pub fn accept_answer(&mut self, sdp: &str) -> Result<(), String> {
+         let Some((pending, _id)) = self.pending.take() else {
+@@ -374,17 +380,22 @@ pub fn offered_mids(sdp: &str) -> std::collections::HashSet<Mid> {
+     sdp.lines().filter_map(|l| l.trim_end().strip_prefix("a=mid:")).map(Mid::from).collect()
+ }
+ 
+-/// The audio m-sections of a client offer that send media, as
+-/// `(mid, msid track id)` (the track id is the AddTrackRequest's cid).
+-pub fn offered_audio_tracks(sdp: &str) -> Vec<(String, String)> {
++/// The audio and video m-sections of a client offer that send media (the msid
++/// track id is the AddTrackRequest's cid).
++pub fn offered_tracks(sdp: &str) -> Vec<UnboundMedia> {
+     let mut out = Vec::new();
+     for section in sdp.split("\nm=").skip(1) {
+-        if !section.starts_with("audio") {
++        let kind = if section.starts_with("audio") {
++            MediaKind::Audio
++        } else if section.starts_with("video") {
++            MediaKind::Video
++        } else {
+             continue;
+-        }
++        };
+         let mut mid = None;
+         let mut track = None;
+         let mut recvonly = false;
++        let mut layers = 0;
+         for l in section.lines().map(str::trim_end) {
+             if let Some(m) = l.strip_prefix("a=mid:") {
+                 mid = Some(m);
+@@ -396,12 +407,15 @@ pub fn offered_audio_tracks(sdp: &str) -> Vec<(String, String)> {
+                 .map(|(_, m)| m)
+             {
+                 track = track.or_else(|| msid.split_whitespace().nth(1));
++            } else if l.strip_prefix("a=rid:").is_some_and(|r| r.split_whitespace().nth(1) == Some("send")) {
++                layers += 1;
+             } else if l == "a=recvonly" || l == "a=inactive" {
+                 recvonly = true;
+             }
+         }
+         if let (Some(mid), false) = (mid, recvonly) {
+-            out.push((mid.to_owned(), track.unwrap_or_default().to_owned()));
++            let cid = track.unwrap_or_default().to_owned();
++            out.push(UnboundMedia::new(Mid::from(mid), kind, cid, layers));
+         }
+     }
+     out
+@@ -556,14 +570,19 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn audio_tracks_of_an_offer() {
++    fn tracks_of_an_offer() {
+         let sdp = "v=0\r\nm=audio 9 X 111 63\r\na=mid:0\r\na=sendonly\r\na=msid:s mic\r\n\
+                    m=audio 9 X 111\r\na=mid:1\r\na=recvonly\r\n\
+-                   m=video 9 X 96\r\na=mid:2\r\na=msid:s cam\r\n\
++                   m=video 9 X 96\r\na=mid:2\r\na=msid:s cam\r\na=rid:q send\r\na=rid:h send\r\na=rid:x recv\r\n\
+                    m=audio 9 X 111\r\na=mid:3\r\na=ssrc:7 msid:s mic2\r\n";
++        let track = |mid: &str, kind, cid: &str, layers| UnboundMedia::new(mid.into(), kind, cid.into(), layers);
+         assert_eq!(
+-            offered_audio_tracks(sdp),
+-            [("0".into(), "mic".into()), ("3".into(), "mic2".into())]
++            offered_tracks(sdp),
++            [
++                track("0", MediaKind::Audio, "mic", 1),
++                track("2", MediaKind::Video, "cam", 2),
++                track("3", MediaKind::Audio, "mic2", 1),
++            ]
+         );
+     }
+ 
+diff --git a/crates/rtc/src/session.rs b/crates/rtc/src/session.rs
+index 86d285445..defbafb7d 100644
+--- a/crates/rtc/src/session.rs
++++ b/crates/rtc/src/session.rs
+@@ -329,6 +329,7 @@ impl Engine {
+             sub_ever_connected: false,
+             pending_tracks: Vec::new(),
+             unbound: Vec::new(),
++            refused: [0; 2],
+             single_pc,
+             pending_backups: Vec::new(),
+             published: Vec::new(),
+diff --git a/crates/rtc/src/signal.rs b/crates/rtc/src/signal.rs
+index 270071d9f..4c6b968a9 100644
+--- a/crates/rtc/src/signal.rs
++++ b/crates/rtc/src/signal.rs
+@@ -6,10 +6,12 @@ use crabkit_proto as pb;
+ use pb::signal_request::Message as Req;
+ use pb::signal_response::Message as Resp;
+ use str0m::Candidate;
++use str0m::media::{MediaKind, Mid};
+ 
++use crate::assign::Awaited;
+ use crate::engine::{Engine, ServiceEvent, unix_ms};
+ use crate::pc::PcRole;
+-use crate::state::Pid;
++use crate::state::{Participant, Pid};
+ 
+ impl Engine {
+     /// A relayed keepalive (the signal node answered the ping itself).
+@@ -104,6 +106,9 @@ impl Engine {
+     pub(crate) fn on_publisher_offer(&mut self, pid: Pid, sd: pb::SessionDescription, now: Instant) {
+         let pc_id = self.parts[&pid].publisher;
+         let Some(pc) = self.pcs.get_mut(&pc_id) else { return };
++        let offered = crate::pc::offered_tracks(&sd.sdp);
++        let audio: Vec<Mid> = offered.iter().filter(|m| m.kind == MediaKind::Audio).map(|m| m.mid).collect();
++        let sent_before = offered.iter().map(|m| m.mid).filter(|m| pc.receives(*m)).collect();
+         let answer = match pc.accept_offer(&sd.sdp) {
+             Ok(a) => a,
+             Err(e) => {
+@@ -112,6 +117,7 @@ impl Engine {
+             }
+         };
+         self.sync_ufrag(pc_id);
++        self.await_offered_media(pid, offered, &sent_before);
+         let Some(pc) = self.pcs.get_mut(&pc_id) else { return };
+         let candidates = pc.local_candidates_json();
+         // str0m surfaces MediaAdded/MediaChanged on the next tick: run it now so
+@@ -142,13 +148,10 @@ impl Engine {
+         if !msids.is_empty() {
+             sdp = crate::pc::rewrite_msids(&sdp, &msids);
+         }
+-        let offered = crate::pc::offered_audio_tracks(&sd.sdp);
++        let infos: Vec<(Mid, &pb::TrackInfo)> =
++            audio.iter().filter_map(|mid| Some((*mid, self.offered_track_info(p, *mid)?))).collect();
+         let mids_of = |wants: fn(&pb::TrackInfo) -> bool| -> Vec<String> {
+-            offered
+-                .iter()
+-                .filter(|(mid, cid)| self.offered_track_info(pid, mid, cid).is_some_and(wants))
+-                .map(|(mid, _)| mid.clone())
+-                .collect()
++            infos.iter().filter(|(_, info)| wants(info)).map(|(mid, _)| mid.to_string()).collect()
+         };
+         let no_red = mids_of(|i| !crate::media::red_enabled(i));
+         if !no_red.is_empty() {
+@@ -174,32 +177,23 @@ impl Engine {
+         }
+     }
+ 
+-    /// The track an offered m-section `mid` (msid track id `cid`) publishes:
+-    /// already bound to it, else the pending AddTrackRequest it will bind to
+-    /// (as `match_unbound_media` matches them). str0m raises MediaAdded only
+-    /// once the connection is up, so the first answer goes out before binding.
+-    fn offered_track_info(&self, pid: Pid, mid: &str, cid: &str) -> Option<&pb::TrackInfo> {
+-        let p = self.parts.get(&pid)?;
++    /// The track an offered m-section `mid` publishes: already bound to it, else
++    /// the one it was assigned to (see `crate::assign`). str0m raises MediaAdded
++    /// only once the connection is up, so the first answer goes out before
++    /// binding.
++    fn offered_track_info<'a>(&'a self, p: &'a Participant, mid: Mid) -> Option<&'a pb::TrackInfo> {
+         let bound = p
+             .published
+             .iter()
+             .filter_map(|k| self.tracks.get(k))
+-            .find(|t| t.mids.iter().any(|(m, _)| m.to_string() == mid))
+-            .map(|t| &t.info);
+-        let audio = pb::TrackType::Audio as i32;
+-        bound
+-            .or_else(|| {
+-                p.pending_tracks
+-                    .iter()
+-                    .find(|t| t.cid == cid || t.info.codecs.iter().any(|c| c.cid == cid))
+-                    .map(|t| &t.info)
+-            })
+-            .or_else(|| {
+-                p.pending_tracks
+-                    .iter()
+-                    .find(|t| t.info.r#type == audio)
+-                    .map(|t| &t.info)
+-            })
++            .find(|t| t.mids.iter().any(|(m, _)| *m == mid));
++        if let Some(t) = bound {
++            return Some(&t.info);
++        }
++        match p.unbound.iter().find(|m| m.mid == mid)?.takes.as_ref()? {
++            Awaited::Track(sid) => p.pending_tracks.iter().find(|t| t.info.sid == *sid).map(|t| &t.info),
++            Awaited::Backup(_, key) => self.tracks.get(key).map(|t| &t.info),
++        }
+     }
+ 
+     fn on_trickle(&mut self, pid: Pid, t: pb::TrickleRequest) {
+diff --git a/crates/rtc/src/state.rs b/crates/rtc/src/state.rs
+index 20ad63476..c7046bf11 100644
+--- a/crates/rtc/src/state.rs
++++ b/crates/rtc/src/state.rs
+@@ -11,6 +11,7 @@ use std::collections::{HashMap as FxHashMap, HashSet as FxHashSet};
+ use str0m::media::{MediaKind, Mid, Rid};
+ use str0m::rtp::Ssrc;
+ 
++use crate::assign::UnboundMedia;
+ use crate::pc::PcId;
+ use crate::queue::LocalQueue;
+ use crate::signal_item::{SharedSignal, SignalItem};
+@@ -69,8 +70,12 @@ pub struct Participant {
+ 
+     /// AddTrackRequests awaiting their media (by client cid)
+     pub pending_tracks: Vec<PendingTrack>,
+-    /// publisher m-lines not yet bound to an AddTrackRequest
+-    pub unbound: Vec<(Mid, MediaKind)>,
++    /// publisher m-lines that send and have no track yet, in the order in which
++    /// the client added them
++    pub unbound: Vec<UnboundMedia>,
++    /// a refused announcement of sound or pictures: the offers until it no
++    /// longer matters (see `crate::assign`)
++    pub refused: [u8; 2],
+     /// single peer connection mode (one PC carries both directions)
+     pub single_pc: bool,
+     /// backup-codec publications awaiting their m-line: (cid, track)
+@@ -159,10 +164,6 @@ impl Participant {
+         self.sub_perm = perm;
+     }
+ 
+-    pub fn unbound_mids(&self) -> Vec<Mid> {
+-        self.unbound.iter().map(|(m, _)| *m).collect()
+-    }
+-
+     pub fn ready(&self) -> bool {
+         matches!(self.state, ParticipantState::Joined | ParticipantState::Active)
+     }
+@@ -171,6 +172,8 @@ impl Participant {
+ pub struct PendingTrack {
+     pub cid: String,
+     pub info: pb::TrackInfo,
++    /// it was announced with packet trailer features (see rule 4 in `crate::assign`)
++    pub trailer: bool,
+ }
+ 
+ /// One simulcast layer / encoding of a published track.
+diff --git a/crates/rtc/src/tests.rs b/crates/rtc/src/tests.rs
+index b4cd1a033..56c1db15c 100644
+--- a/crates/rtc/src/tests.rs
++++ b/crates/rtc/src/tests.rs
+@@ -19,6 +19,8 @@ use crate::pc::{ChannelKind, RtcSettings};
+ use crate::session::JoinParams;
+ use crate::state::{Pid, PublishedTrack, TrackKey};
+ 
++mod assign;
++
+ fn config(limit: crabkit_config::LimitConfig) -> Rc<EngineConfig> {
+     let provider = str0m::crypto::from_feature_flags();
+     let cert = provider.dtls_provider.generate_certificate().expect("cert");
+diff --git a/crates/rtc/src/tests/assign.rs b/crates/rtc/src/tests/assign.rs
+new file mode 100644
+index 000000000..b6e804d9b
+--- /dev/null
++++ b/crates/rtc/src/tests/assign.rs
+@@ -0,0 +1,468 @@
++//! Which announced track a section of the offer publishes, and what the answer tells it.
++
++use super::*;
++
++/// The sound section of [`RED_OFFER`] as `mid`, sending the track `cid`.
++fn sound_section(mid: u8, cid: &str) -> String {
++    let section = &RED_OFFER[RED_OFFER.find("m=audio").expect("section")..];
++    section
++        .replace("a=mid:0", &format!("a=mid:{mid}"))
++        .replace("stream mic", &format!("stream {cid}"))
++        .replace("1111 ", &format!("{}111 ", mid + 1))
++}
++
++/// A section that sends a picture in this number of layers.
++fn picture_section(mid: u8, cid: &str, layers: usize) -> String {
++    let sound = sound_section(mid, cid);
++    let transport = &sound[sound.find("c=IN").expect("transport")..sound.find("a=extmap").expect("header extension")];
++    let rids = &["q", "h", "f"][..layers];
++    let sent: String = rids.iter().map(|r| format!("a=rid:{r} send\r\n")).collect();
++    let simulcast = if layers > 1 { format!("{sent}a=simulcast:send {}\r\n", rids.join(";")) } else { String::new() };
++    format!(
++        "m=video 9 UDP/TLS/RTP/SAVPF 96\r\n{transport}\
++         a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\n\
++         a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id\r\n\
++         a=sendonly\r\na=msid:stream {cid}\r\na=rtcp-mux\r\na=rtpmap:96 VP8/90000\r\na=rtcp-fb:96 nack pli\r\n{simulcast}"
++    )
++}
++
++/// [`RED_OFFER`] with these sections instead of its own.
++fn offer_of(sections: &[String]) -> String {
++    let head = &RED_OFFER[..RED_OFFER.find("m=audio").expect("section")];
++    let mids: String = (0..sections.len()).map(|mid| format!(" {mid}")).collect();
++    head.replace("BUNDLE 0", &format!("BUNDLE{mids}")) + &sections.concat()
++}
++
++/// A section the client took its track out of.
++fn stopped(section: &str) -> String {
++    section.replace("a=sendonly", "a=inactive")
++}
++
++fn section_of(answer: &str, mid: u8) -> &str {
++    answer.split("\nm=").find(|s| s.contains(&format!("a=mid:{mid}\r\n"))).expect("section")
++}
++
++/// The part of an answer for section `mid`, without what belongs to the connection.
++fn settings_of(answer: &str, mid: u8) -> Vec<&str> {
++    let of_connection = |l: &&str| ["a=ice-", "a=fingerprint", "a=candidate", "a=ssrc"].iter().any(|p| l.starts_with(p));
++    section_of(answer, mid).lines().filter(|l| !of_connection(l)).collect()
++}
++
++/// What an answer tells the sender of section `mid`: (pause in silence, RED first).
++fn told(answer: &str, mid: u8) -> (bool, bool) {
++    let section = section_of(answer, mid);
++    (section.contains("usedtx=1"), section.split(' ').nth(3) == Some("63"))
++}
++
++fn sound_track(cid: &str, dtx: bool, red: bool) -> pb::AddTrackRequest {
++    pb::AddTrackRequest { cid: cid.into(), name: cid.into(), disable_dtx: !dtx, disable_red: !red, ..mic() }
++}
++
++fn picture_track(cid: &str, layers: usize) -> pb::AddTrackRequest {
++    pb::AddTrackRequest {
++        cid: cid.into(),
++        name: cid.into(),
++        r#type: pb::TrackType::Video as i32,
++        source: pb::TrackSource::ScreenShare as i32,
++        layers: (0..layers).map(|quality| pb::VideoLayer { quality: quality as i32, ..Default::default() }).collect(),
++        ..Default::default()
++    }
++}
++
++fn with_trailer(track: pb::AddTrackRequest) -> pb::AddTrackRequest {
++    pb::AddTrackRequest { packet_trailer_features: vec![pb::PacketTrailerFeature::PtfFrameId as i32], ..track }
++}
++
++/// str0m reports the sending section `mid`, as it does once the connection is up.
++fn report(e: &mut Engine, pid: Pid, mid: u8) {
++    let pc = e.parts[&pid].publisher;
++    let mid = Mid::from(&*mid.to_string());
++    let kind = e.pcs[&pc].rtc.media(mid).expect("section").kind();
++    e.on_media_added(pc, mid, kind, str0m::media::Direction::RecvOnly, Instant::now());
++}
++
++/// The announced name of the track that section `mid` publishes, and what it asked for.
++fn published(e: &Engine, pid: Pid, mid: u8) -> Option<(String, (bool, bool))> {
++    let mid = Mid::from(&*mid.to_string());
++    let tracks = e.parts[&pid].published.iter().map(|k| &e.tracks[k]);
++    let info = tracks.into_iter().find(|t| t.mids.iter().any(|(m, _)| *m == mid)).map(|t| &t.info)?;
++    Some((info.name.clone(), (!info.disable_dtx, !info.disable_red)))
++}
++
++/// The names of the tracks that the sections `0..n` publish.
++fn names(e: &Engine, pid: Pid, n: u8) -> Vec<Option<String>> {
++    (0..n).map(|mid| published(e, pid, mid).map(|(name, _)| name)).collect()
++}
++
++fn some(names: &[&str]) -> Vec<Option<String>> {
++    names.iter().map(|n| Some((*n).to_owned())).collect()
++}
++
++/// The announcement of a track that the client may not publish.
++fn refused(e: &mut Engine, pid: Pid, track: pb::AddTrackRequest) {
++    e.parts.get_mut(&pid).expect("participant").permission.can_publish = false;
++    e.add_track(pid, track);
++    e.parts.get_mut(&pid).expect("participant").permission.can_publish = true;
++}
++
++/// Two sound tracks with opposite settings wait. One section names its track, the client replaced
++/// the track of the other since it announced it. Whatever the order, each section is told the
++/// settings of the track it then publishes, and the named one publishes its own.
++#[test]
++fn a_section_is_told_the_settings_of_the_track_it_publishes() {
++    for (own, rest) in [((true, false), (false, true)), ((false, true), (true, false))] {
++        for named in [0, 1] {
++            for named_waits_first in [true, false] {
++                let mut e = red_engine();
++                let j = join(&mut e, "names", "pub");
++                let mut tracks = [sound_track("mic", own.0, own.1), sound_track("music", rest.0, rest.1)];
++                if !named_waits_first {
++                    tracks.reverse();
++                }
++                for track in tracks {
++                    e.add_track(j.pid, track);
++                }
++                let sections = [0, 1].map(|mid| sound_section(mid, if mid == named { "mic" } else { "replaced" }));
++                let answer = answer_to(&mut e, &j, None, &offer_of(&sections));
++                assert_eq!((told(&answer, named), told(&answer, 1 - named)), (own, rest), "{answer}");
++                for mid in [0, 1] {
++                    report(&mut e, j.pid, mid);
++                }
++                assert_eq!(published(&e, j.pid, named), Some(("mic".into(), own)));
++                assert_eq!(published(&e, j.pid, 1 - named), Some(("music".into(), rest)));
++                // and the next answer says the same
++                let answer = answer_to(&mut e, &j, None, &offer_of(&sections));
++                assert_eq!((told(&answer, named), told(&answer, 1 - named)), (own, rest), "{answer}");
++            }
++        }
++    }
++}
++
++/// Two sounds started together, whose sections name no announced track: the first announced one is
++/// that of the first section, and each section is told the settings of its own.
++#[test]
++fn two_sounds_started_together_keep_their_names() {
++    let (mic, music) = (sound_track("mic", true, false), sound_track("music", false, true));
++    for tracks in [[mic.clone(), music.clone()], [music, mic]] {
++        for reported in [[0, 1], [1, 0]] {
++            let mut e = red_engine();
++            let j = join(&mut e, "sounds", "pub");
++            let want = tracks.clone().map(|t| (t.name, (!t.disable_dtx, !t.disable_red)));
++            for track in tracks.clone() {
++                e.add_track(j.pid, track);
++            }
++            let sections = [sound_section(0, "x"), sound_section(1, "y")];
++            let answer = answer_to(&mut e, &j, None, &offer_of(&sections));
++            for mid in reported {
++                report(&mut e, j.pid, mid);
++            }
++            for (mid, want) in [0, 1].into_iter().zip(want) {
++                assert_eq!(told(&answer, mid), want.1, "{answer}");
++                assert_eq!(published(&e, j.pid, mid), Some(want));
++            }
++        }
++    }
++}
++
++/// Two pictures started together: with the same number of layers the order counts, with different
++/// ones the layers do, whatever the order.
++#[test]
++fn two_pictures_started_together_keep_their_names() {
++    for (tracks, layers, want) in [
++        ([("a", 1), ("b", 1)], [1, 1], ["a", "b"]),
++        ([("b", 1), ("a", 1)], [1, 1], ["b", "a"]),
++        ([("a", 3), ("b", 3)], [3, 3], ["a", "b"]),
++        ([("a", 3), ("b", 1)], [3, 1], ["a", "b"]),
++        ([("a", 3), ("b", 1)], [1, 3], ["b", "a"]),
++        ([("b", 1), ("a", 3)], [3, 1], ["a", "b"]),
++        ([("b", 1), ("a", 3)], [1, 3], ["b", "a"]),
++    ] {
++        let mut e = red_engine();
++        let j = join(&mut e, "pictures", "pub");
++        for (cid, layers) in tracks {
++            e.add_track(j.pid, picture_track(cid, layers));
++        }
++        let sections = [picture_section(0, "x", layers[0]), picture_section(1, "y", layers[1])];
++        answer_to(&mut e, &j, None, &offer_of(&sections));
++        for mid in [1, 0] {
++            report(&mut e, j.pid, mid);
++        }
++        assert_eq!(names(&e, j.pid, 2), some(&want), "{tracks:?} {layers:?}");
++    }
++}
++
++/// A client adds the section of a track with packet trailer features only after the answer to its
++/// announcement, so a plain track announced meanwhile may get the section before it. Then the order
++/// says nothing, nothing is published, and the answer stays as it is without a track.
++#[test]
++fn a_track_whose_section_comes_late_gives_no_order() {
++    let sections = [picture_section(0, "x", 1), picture_section(1, "y", 1)];
++    let mut e = red_engine();
++    let j = join(&mut e, "late", "pub");
++    let plain = answer_to(&mut e, &j, None, &offer_of(&sections));
++    let j = join(&mut e, "late", "pub2");
++    e.add_track(j.pid, with_trailer(picture_track("a", 1)));
++    e.add_track(j.pid, picture_track("b", 1));
++    let answer = answer_to(&mut e, &j, None, &offer_of(&sections));
++    for mid in [0, 1] {
++        assert_eq!(settings_of(&answer, mid), settings_of(&plain, mid));
++        report(&mut e, j.pid, mid);
++    }
++    assert_eq!(names(&e, j.pid, 2), [None, None]);
++}
++
++/// The names that the sections publish, in order, of a picture "a" announced before a picture "b".
++fn in_order(a: pb::AddTrackRequest, b: pb::AddTrackRequest) -> Vec<Option<String>> {
++    let mut e = red_engine();
++    let j = join(&mut e, "ordered", "pub");
++    e.add_track(j.pid, a);
++    e.add_track(j.pid, b);
++    answer_to(&mut e, &j, None, &offer_of(&[picture_section(0, "x", 1), picture_section(1, "y", 1)]));
++    for mid in [1, 0] {
++        report(&mut e, j.pid, mid);
++    }
++    names(&e, j.pid, 2)
++}
++
++/// The section of the plain track is there before the other one gets its answer.
++#[test]
++fn a_late_section_after_a_plain_one_keeps_the_order() {
++    let names = in_order(picture_track("a", 1), with_trailer(picture_track("b", 1)));
++    assert_eq!(names, some(&["a", "b"]));
++}
++
++/// Both wait for their answers, which go out in the order of the announcements.
++#[test]
++fn two_late_sections_keep_the_order() {
++    let names = in_order(with_trailer(picture_track("a", 1)), with_trailer(picture_track("b", 1)));
++    assert_eq!(names, some(&["a", "b"]));
++}
++
++/// Where the order says nothing, the layers still do.
++#[test]
++fn the_layers_tell_a_track_whose_section_comes_late() {
++    let mut e = red_engine();
++    let j = join(&mut e, "layers", "pub");
++    e.add_track(j.pid, with_trailer(picture_track("a", 3)));
++    e.add_track(j.pid, picture_track("b", 1));
++    answer_to(&mut e, &j, None, &offer_of(&[picture_section(0, "x", 1), picture_section(1, "y", 3)]));
++    for mid in [0, 1] {
++        report(&mut e, j.pid, mid);
++    }
++    assert_eq!(names(&e, j.pid, 2), some(&["b", "a"]));
++}
++
++/// One section, two tracks that could be its own: nothing is published and the answer stays as it is
++/// without a track. The next offer has both sections and settles both.
++#[test]
++fn a_section_that_could_be_two_tracks_waits_for_the_next_offer() {
++    let sections = [sound_section(0, "x"), sound_section(1, "y")];
++    let mut e = red_engine();
++    let j = join(&mut e, "fewer", "pub");
++    let plain = answer_to(&mut e, &j, None, &offer_of(&sections[..1]));
++    let j = join(&mut e, "fewer", "pub2");
++    e.add_track(j.pid, sound_track("mic", true, false));
++    e.add_track(j.pid, sound_track("music", false, true));
++    let answer = answer_to(&mut e, &j, None, &offer_of(&sections[..1]));
++    assert_eq!(told(&answer, 0), told(&plain, 0));
++    report(&mut e, j.pid, 0);
++    assert_eq!(names(&e, j.pid, 1), [None]);
++    let answer = answer_to(&mut e, &j, None, &offer_of(&sections));
++    assert_eq!([0, 1].map(|mid| told(&answer, mid)), [(true, false), (false, true)]);
++    report(&mut e, j.pid, 1);
++    assert_eq!(names(&e, j.pid, 2), some(&["mic", "music"]));
++}
++
++/// Two sections, one track: nothing is published and both parts of the answer stay as they are
++/// without a track, until one of the sections is gone.
++#[test]
++fn a_track_that_could_be_two_sections_waits_for_the_next_offer() {
++    let sections = [sound_section(0, "x"), sound_section(1, "y")];
++    let mut e = red_engine();
++    let j = join(&mut e, "more", "pub");
++    let plain = answer_to(&mut e, &j, None, &offer_of(&sections));
++    let answer = answer_to(&mut e, &j, Some(sound_track("mic", true, false)), &offer_of(&sections));
++    for mid in [0, 1] {
++        assert_eq!(told(&answer, mid), told(&plain, mid));
++        report(&mut e, j.pid, mid);
++    }
++    assert_eq!(names(&e, j.pid, 2), [None, None]);
++    let answer = answer_to(&mut e, &j, None, &offer_of(&[stopped(&sections[0]), sections[1].clone()]));
++    assert_eq!(told(&answer, 1), (true, false));
++    assert_eq!(names(&e, j.pid, 2), [None, Some("mic".into())]);
++}
++
++/// The section of a refused track may come alone or next to the one of a waiting track. Nothing is
++/// published until the client has taken it out.
++#[test]
++fn the_section_of_a_refused_track_gets_no_other_track() {
++    for picture in [false, true] {
++        let track = |cid: &str| if picture { picture_track(cid, 1) } else { sound_track(cid, true, true) };
++        let section = |mid, cid: &str| if picture { picture_section(mid, cid, 1) } else { sound_section(mid, cid) };
++        for with_its_own in [false, true] {
++            let mut e = red_engine();
++            let j = join(&mut e, "refused", "pub");
++            refused(&mut e, j.pid, track("no"));
++            e.add_track(j.pid, track("yes"));
++            let own = with_its_own.then(|| section(1, "y"));
++            let sections: Vec<String> = [Some(section(0, "x")), own].into_iter().flatten().collect();
++            answer_to(&mut e, &j, None, &offer_of(&sections));
++            for mid in 0..sections.len() as u8 {
++                report(&mut e, j.pid, mid);
++            }
++            assert!(e.parts[&j.pid].published.is_empty());
++            answer_to(&mut e, &j, None, &offer_of(&[stopped(&sections[0]), section(1, "y")]));
++            if !with_its_own {
++                report(&mut e, j.pid, 1);
++            }
++            assert_eq!(names(&e, j.pid, 2), [None, Some("yes".into())]);
++        }
++    }
++}
++
++/// A refusal holds nothing up for a section that names its track, nor for the other kind.
++#[test]
++fn a_refused_track_leaves_the_clear_ones_alone() {
++    let mut e = red_engine();
++    let j = join(&mut e, "refused", "pub");
++    refused(&mut e, j.pid, sound_track("no", true, true));
++    e.add_track(j.pid, sound_track("mic", true, true));
++    e.add_track(j.pid, picture_track("a", 1));
++    let sections = [sound_section(0, "x"), sound_section(1, "mic"), picture_section(2, "y", 1)];
++    answer_to(&mut e, &j, None, &offer_of(&sections));
++    for mid in [0, 1, 2] {
++        report(&mut e, j.pid, mid);
++    }
++    assert_eq!(names(&e, j.pid, 3), [None, Some("mic".into()), Some("a".into())]);
++}
++
++/// A track announced between an offer and the connection changes nothing for the sections of that
++/// offer, and is the one of the section in the next.
++#[test]
++fn a_later_track_changes_no_earlier_section() {
++    let sections = [sound_section(0, "x"), sound_section(1, "y")];
++    let mut e = red_engine();
++    let j = join(&mut e, "later", "pub");
++    let first = sound_track("mic", true, false);
++    let answer = answer_to(&mut e, &j, Some(first), &offer_of(&sections[..1]));
++    assert_eq!(told(&answer, 0), (true, false));
++    let answer = answer_to(&mut e, &j, Some(sound_track("music", false, true)), &offer_of(&sections));
++    assert_eq!([0, 1].map(|mid| told(&answer, mid)), [(true, false), (false, true)]);
++    e.add_track(j.pid, sound_track("more", true, true));
++    for mid in [1, 0] {
++        report(&mut e, j.pid, mid);
++    }
++    assert_eq!(names(&e, j.pid, 2), some(&["mic", "music"]));
++}
++
++/// While a client reconnects, its offer may come before the announcement: that settles the section
++/// then. Two sections wait until both tracks are announced.
++#[test]
++fn an_announcement_after_the_offer_settles_its_section() {
++    for n in [1, 2] {
++        let sections = [sound_section(0, "x"), sound_section(1, "y")];
++        let mut e = red_engine();
++        let j = join(&mut e, "overtaken", "pub");
++        answer_to(&mut e, &j, None, &offer_of(&sections[..n]));
++        for mid in 0..n as u8 {
++            report(&mut e, j.pid, mid);
++        }
++        let want = ["mic", "music"];
++        for (i, name) in want[..n].iter().enumerate() {
++            assert_eq!(e.parts[&j.pid].published.len(), 0, "{i} of {n} announced");
++            e.add_track(j.pid, sound_track(name, true, true));
++        }
++        assert_eq!(names(&e, j.pid, n as u8), some(&want[..n]));
++    }
++}
++
++/// A section that seemed to be the one of the only waiting track names another, announced later.
++#[test]
++fn an_id_overrules_an_assignment_without_one() {
++    let sections = [sound_section(0, "mic"), sound_section(1, "y")];
++    let mut e = red_engine();
++    let j = join(&mut e, "overrule", "pub");
++    answer_to(&mut e, &j, Some(sound_track("music", false, true)), &offer_of(&sections[..1]));
++    let answer = answer_to(&mut e, &j, Some(sound_track("mic", true, false)), &offer_of(&sections));
++    assert_eq!([0, 1].map(|mid| told(&answer, mid)), [(true, false), (false, true)]);
++    for mid in [1, 0] {
++        report(&mut e, j.pid, mid);
++    }
++    assert_eq!(names(&e, j.pid, 2), some(&["mic", "music"]));
++}
++
++/// A section without a known id may be that of a waiting backup codec: next to a waiting track it is
++/// not clear, unless the layers tell.
++#[test]
++fn a_backup_codec_waits_like_a_track() {
++    for (layers, want) in [(1, [None, None]), (3, [Some("a"), Some("b")])] {
++        let mut e = red_engine();
++        let j = join(&mut e, "backup", "pub");
++        let first = picture_section(0, "a", 1);
++        answer_to(&mut e, &j, Some(picture_track("a", 1)), &offer_of(std::slice::from_ref(&first)));
++        report(&mut e, j.pid, 0);
++        let sid = e.tracks[&e.parts[&j.pid].published[0]].info.sid.clone();
++        e.add_track(j.pid, pb::AddTrackRequest { sid, ..picture_track("a2", 1) });
++        e.add_track(j.pid, picture_track("b", layers));
++        let sections = [first, picture_section(1, "x", 1), picture_section(2, "y", layers)];
++        answer_to(&mut e, &j, None, &offer_of(&sections));
++        for mid in [1, 2] {
++            report(&mut e, j.pid, mid);
++        }
++        assert_eq!(names(&e, j.pid, 3)[1..], want.map(|n| n.map(str::to_owned)));
++    }
++}
++
++/// A section that only received sends now: its track id is the one of the offer that says so.
++#[test]
++fn a_section_that_starts_to_send_publishes_the_track_it_names_now() {
++    let receiving = sound_section(0, "x").replace("a=sendonly", "a=recvonly").replace("a=msid:stream x\r\n", "");
++    let mut e = red_engine();
++    let j = join(&mut e, "reuse", "pub");
++    answer_to(&mut e, &j, None, &offer_of(&[receiving]));
++    e.add_track(j.pid, sound_track("music", false, true));
++    let answer = answer_to(&mut e, &j, Some(sound_track("mic", true, false)), &offer_of(&[sound_section(0, "mic")]));
++    assert_eq!(told(&answer, 0), (true, false));
++    let pc = e.parts[&j.pid].publisher;
++    e.on_media_changed(pc, Mid::from("0"), str0m::media::Direction::RecvOnly, Instant::now());
++    assert_eq!(published(&e, j.pid, 0), Some(("mic".into(), (true, false))));
++}
++
++/// The track of a section was taken down while the client goes on sending. str0m does not report
++/// that section again, so it takes no track from the next one.
++#[test]
++fn a_section_whose_track_was_taken_down_holds_no_other_track() {
++    let mut e = red_engine();
++    let j = join(&mut e, "gone", "pub");
++    let first = sound_section(0, "mic");
++    answer_to(&mut e, &j, Some(sound_track("mic", true, true)), &offer_of(std::slice::from_ref(&first)));
++    report(&mut e, j.pid, 0);
++    let key = e.parts[&j.pid].published[0];
++    e.unpublish_track(key, true);
++    let answer = answer_to(&mut e, &j, Some(sound_track("music", true, false)), &offer_of(&[first, sound_section(1, "replaced")]));
++    assert_eq!((told(&answer, 0).0, told(&answer, 1)), (false, (true, false)));
++    report(&mut e, j.pid, 1);
++    assert_eq!(published(&e, j.pid, 1), Some(("music".into(), (true, false))));
++}
++
++/// A section with another codec of a published track is told the settings of that track, and leaves
++/// the waiting one to the section after it.
++#[test]
++fn a_section_of_a_backup_codec_is_told_the_settings_of_its_track() {
++    let mut e = red_engine();
++    let j = join(&mut e, "backup", "pub");
++    let first = sound_section(0, "mic");
++    answer_to(&mut e, &j, Some(sound_track("mic", true, false)), &offer_of(std::slice::from_ref(&first)));
++    report(&mut e, j.pid, 0);
++    let sid = e.tracks[&e.parts[&j.pid].published[0]].info.sid.clone();
++    e.add_track(j.pid, pb::AddTrackRequest { sid, ..sound_track("mic-backup", true, false) });
++    e.add_track(j.pid, sound_track("music", false, true));
++    let sections = [first, sound_section(1, "mic-backup"), sound_section(2, "replaced")];
++    let answer = answer_to(&mut e, &j, None, &offer_of(&sections));
++    assert_eq!([1, 2].map(|mid| told(&answer, mid)), [(true, false), (false, true)]);
++    for mid in [1, 2] {
++        report(&mut e, j.pid, mid);
++    }
++    assert_eq!(published(&e, j.pid, 1), Some(("mic".into(), (true, false))));
++    assert_eq!(published(&e, j.pid, 2), Some(("music".into(), (false, true))));
++}

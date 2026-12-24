@@ -1,5 +1,6 @@
 //! Publishing, subscribing, negotiation and RTP forwarding.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -11,10 +12,11 @@ use pb::signal_response::Message as Resp;
 use str0m::media::{Direction, KeyframeRequestKind, MediaKind, Mid};
 use str0m::rtp::{RtpPacket, Ssrc};
 
+use crate::assign::{Awaited, UnboundMedia};
 use crate::engine::Engine;
 use crate::fanout::{DownMeta, DownState, Relay, RelayPacket};
 use crate::ids;
-use crate::pc::PcId;
+use crate::pc::{Pc, PcId};
 use crate::state::{Encoding, PendingTrack, Pid, PublishedTrack, TrackKey, layer_for_rid};
 
 pub(crate) const KEYFRAME_THROTTLE: Duration = Duration::from_millis(500);
@@ -126,6 +128,11 @@ pub(crate) fn red_enabled(info: &pb::TrackInfo) -> bool {
         || !info.disable_red
 }
 
+/// The msid track id str0m knows for the m-line `mid`.
+fn msid_track(pc: Option<&Pc>, mid: Mid) -> String {
+    pc.and_then(|pc| pc.rtc.media(mid)).map(|m| m.track_id().to_owned()).unwrap_or_default()
+}
+
 impl Engine {
     // ---------------------------------------------------------------- publish
 
@@ -134,7 +141,8 @@ impl Engine {
         let Some(p) = self.parts.get_mut(&pid) else { return };
         let source = pb::TrackSource::try_from(req.source).unwrap_or(pb::TrackSource::Unknown);
         let typ = pb::TrackType::try_from(req.r#type).unwrap_or(pb::TrackType::Audio);
-        let reject = |p: &crate::state::Participant, reason: pb::request_response::Reason, msg: &str| {
+        let reject = |p: &mut crate::state::Participant, reason: pb::request_response::Reason, msg: &str| {
+            p.track_refused(typ);
             if p.protocol() > 14 {
                 p.send(Resp::RequestResponse(pb::RequestResponse {
                     reason: reason as i32,
@@ -178,6 +186,7 @@ impl Engine {
                         p.pending_backups.push((cid.clone(), key));
                     }
                     p.send(Resp::TrackPublished(pb::TrackPublishedResponse { cid: req.cid.clone(), track: Some(info) }));
+                    p.assign_media();
                     self.match_unbound_media(pid);
                 }
                 None => reject(p, pb::request_response::Reason::NotFound, "track not found"),
@@ -271,8 +280,30 @@ impl Engine {
         };
         p.send(Resp::TrackPublished(pb::TrackPublishedResponse { cid: req.cid.clone(), track: Some(info.clone()) }));
         let _ = sid;
-        p.pending_tracks.push(PendingTrack { cid: req.cid.clone(), info });
-        // media might already be flowing for this cid
+        let trailer = !req.packet_trailer_features.is_empty();
+        p.pending_tracks.push(PendingTrack { cid: req.cid.clone(), info, trailer });
+        // its offer may have come first, and media might already be flowing
+        p.assign_media();
+        self.match_unbound_media(pid);
+    }
+
+    /// The client's offer was accepted: note which of its m-lines `offered`
+    /// still need a track, under the track ids this offer gives them. One of
+    /// `sent_before` that is not waiting already had its track. The client goes
+    /// on sending after that was taken down, and str0m does not report it again.
+    pub(crate) fn await_offered_media(&mut self, pid: Pid, offered: Vec<UnboundMedia>, sent_before: &HashSet<Mid>) {
+        let Some(p) = self.parts.get_mut(&pid) else { return };
+        let Some(pc) = self.pcs.get(&p.publisher) else { return };
+        let bound: HashSet<Mid> =
+            p.published.iter().filter_map(|k| self.tracks.get(k)).flat_map(|t| t.mids.iter().map(|(m, _)| *m)).collect();
+        let mut seen = HashSet::new();
+        let open = offered
+            .into_iter()
+            .filter(|m| seen.insert(m.mid) && !bound.contains(&m.mid) && pc.receives(m.mid))
+            .filter(|m| !sent_before.contains(&m.mid) || p.unbound.iter().any(|old| old.mid == m.mid))
+            .collect();
+        p.media_offered(open);
+        // str0m may have reported one before that is clear only now
         self.match_unbound_media(pid);
     }
 
@@ -280,14 +311,14 @@ impl Engine {
     pub(crate) fn on_media_added(&mut self, pc_id: PcId, mid: Mid, kind: MediaKind, dir: Direction, now: Instant) {
         tracing::debug!(?pc_id, %mid, ?kind, ?dir, "media added");
         if let Some(p) = self.parts.get_mut(&pc_id.pid()) {
-            if dir == Direction::SendOnly {
+            if !matches!(dir, Direction::RecvOnly | Direction::SendRecv) {
                 // single-PC recv-only slot: tracked from the offer SDP itself
-                // (see `bind_free_mids`), not here
+                // (see `bind_free_mids`), not here. An inactive one is
+                // reported again when it sends.
                 return;
             }
-            if !p.unbound_mids().contains(&mid) {
-                p.unbound.push((mid, kind));
-            }
+            let pc = self.pcs.get(&pc_id);
+            p.media_reported(mid, kind, || msid_track(pc, mid));
         }
         self.match_unbound_media(pc_id.pid());
         let _ = now;
@@ -311,10 +342,12 @@ impl Engine {
             return;
         }
         let published = p.published.iter().any(|k| self.tracks.get(k).is_some_and(|t| t.mids.iter().any(|(m, _)| *m == mid)));
-        if receives && !published && !p.unbound_mids().contains(&mid) {
-            let kind = self.pcs.get(&pc_id).and_then(|pc| pc.rtc.media(mid)).map(|m| m.kind());
+        let reported = p.unbound.iter().any(|m| m.mid == mid && m.reported);
+        if receives && !published && !reported {
+            let pc = self.pcs.get(&pc_id);
+            let kind = pc.and_then(|pc| pc.rtc.media(mid)).map(|m| m.kind());
             if let Some(kind) = kind {
-                p.unbound.push((mid, kind));
+                p.media_reported(mid, kind, || msid_track(pc, mid));
                 let sub = crate::fanout::SubId { home: self.shard, pid: pc_id.pid() };
                 if let Some(s) = self.subs.get_mut(&sub) {
                     s.free_mids.retain(|(m, _)| *m != mid);
@@ -325,21 +358,21 @@ impl Engine {
         let _ = now;
     }
 
-    /// Bind parked m-lines to pending AddTrackRequests (by msid track id → cid,
-    /// falling back to the first pending track of the same kind).
+    /// Bind the m-lines str0m reported to the pending AddTrackRequests they were
+    /// assigned to (see `crate::assign`).
     fn match_unbound_media(&mut self, pid: Pid) {
         loop {
             let Some(p) = self.parts.get(&pid) else { return };
             let Some(pc) = self.pcs.get(&p.publisher) else { return };
             let mut bound = None;
             let mut backup = None;
-            for (i, (mid, kind)) in p.unbound.iter().enumerate() {
+            for (i, UnboundMedia { mid, kind, takes, .. }) in p.unbound.iter().enumerate().filter(|(_, m)| m.reported) {
                 let Some(media) = pc.rtc.media(*mid) else { continue };
                 if media.direction() == Direction::Inactive {
                     continue;
                 }
-                let msid_track = media.track_id().to_owned();
-                if let Some(bi) = p.pending_backups.iter().position(|(cid, _)| *cid == msid_track) {
+                let of_backup = |b: &(String, TrackKey)| matches!(takes, Some(Awaited::Backup(cid, key)) if *cid == b.0 && *key == b.1);
+                if let Some(bi) = p.pending_backups.iter().position(of_backup) {
                     let codec = media
                         .remote_pts()
                         .iter()
@@ -348,13 +381,8 @@ impl Engine {
                     backup = Some((i, bi, *mid, codec, pt_codecs));
                     break;
                 }
-                let want_type = if *kind == MediaKind::Audio { pb::TrackType::Audio } else { pb::TrackType::Video } as i32;
-                let found = p
-                    .pending_tracks
-                    .iter()
-                    .position(|t| t.cid == msid_track || t.info.codecs.iter().any(|c| c.cid == msid_track))
-                    .or_else(|| p.pending_tracks.iter().position(|t| t.info.r#type == want_type));
-                if let Some(ti) = found {
+                let of_track = |t: &PendingTrack| matches!(takes, Some(Awaited::Track(sid)) if *sid == t.info.sid);
+                if let Some(ti) = p.pending_tracks.iter().position(of_track) {
                     let (codec, mime) = media
                         .remote_pts()
                         .iter()

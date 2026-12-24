@@ -11,6 +11,7 @@ use std::collections::{HashMap as FxHashMap, HashSet as FxHashSet};
 use str0m::media::{MediaKind, Mid, Rid};
 use str0m::rtp::Ssrc;
 
+use crate::assign::UnboundMedia;
 use crate::pc::PcId;
 use crate::queue::LocalQueue;
 use crate::signal_item::{SharedSignal, SignalItem};
@@ -69,8 +70,12 @@ pub struct Participant {
 
     /// AddTrackRequests awaiting their media (by client cid)
     pub pending_tracks: Vec<PendingTrack>,
-    /// publisher m-lines not yet bound to an AddTrackRequest
-    pub unbound: Vec<(Mid, MediaKind)>,
+    /// publisher m-lines that send and have no track yet, in the order in which
+    /// the client added them
+    pub unbound: Vec<UnboundMedia>,
+    /// a refused announcement of sound or pictures: the offers until it no
+    /// longer matters (see `crate::assign`)
+    pub refused: [u8; 2],
     /// single peer connection mode (one PC carries both directions)
     pub single_pc: bool,
     /// backup-codec publications awaiting their m-line: (cid, track)
@@ -159,10 +164,6 @@ impl Participant {
         self.sub_perm = perm;
     }
 
-    pub fn unbound_mids(&self) -> Vec<Mid> {
-        self.unbound.iter().map(|(m, _)| *m).collect()
-    }
-
     pub fn ready(&self) -> bool {
         matches!(self.state, ParticipantState::Joined | ParticipantState::Active)
     }
@@ -171,6 +172,8 @@ impl Participant {
 pub struct PendingTrack {
     pub cid: String,
     pub info: pb::TrackInfo,
+    /// it was announced with packet trailer features (see rule 4 in `crate::assign`)
+    pub trailer: bool,
 }
 
 /// One simulcast layer / encoding of a published track.
