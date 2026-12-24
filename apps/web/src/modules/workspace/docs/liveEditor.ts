@@ -62,6 +62,8 @@ export const setSlideEditorOn = slideChoice.set;
 function useOffered(choice: ReturnType<typeof browserChoice>): boolean {
   const on = useSyncExternalStore(choice.subscribe, choice.isOn);
   const { canAccess } = useAccess();
+  // Here and not where a file opens: a menu elsewhere must not offer what the address switched off.
+  useEffect(choice.takeParam, [choice]);
   return on && canAccess('docs.versions');
 }
 
@@ -81,7 +83,6 @@ function useShows(
   readError: unknown,
 ): boolean {
   const offered = useOffered(choice);
-  useEffect(choice.takeParam, [choice]);
   return offered && asset?.kind === kind && !isRefused(readError);
 }
 
