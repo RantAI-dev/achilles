@@ -1,5 +1,5 @@
-//! The trend detector, the NACK tracker, the channel observer and the estimator from REMB against
-//! the cases recorded from LiveKit's Go code. The format is in `fixtures/README.md`. Every case is
+//! The trend detector, the NACK tracker, the channel observer, the probe controller and the estimator
+//! from REMB against the cases recorded from LiveKit's Go code. The format is in `fixtures/README.md`. Every case is
 //! replayed, and each part fails once at its end with the first differing step of every failing case.
 
 #![allow(
@@ -20,8 +20,17 @@ use achilles_sfu::bwe::remotebwe::channel_observer::{
 use achilles_sfu::bwe::remotebwe::nack_tracker::{
     NackTracker, NackTrackerConfig, NackTrackerState,
 };
+use achilles_sfu::bwe::remotebwe::probe_controller::{
+    ProbeController, ProbeControllerConfig, ProbeControllerPhase, ProbeControllerState,
+};
 use achilles_sfu::bwe::remotebwe::{RemoteBwe, RemoteBweConfig, RemoteBweState};
 use achilles_sfu::bwe::{CongestionState, CongestionStateChange};
+use achilles_sfu::ccutils::probe_regulator::ProbeRegulatorState;
+use achilles_sfu::ccutils::probe_signal::ProbeSignal;
+use achilles_sfu::ccutils::prober::{
+    PROBE_CLUSTER_INFO_INVALID, ProbeClusterGoal, ProbeClusterId, ProbeClusterInfo,
+    ProbeClusterResult,
+};
 use achilles_sfu::ccutils::trenddetector::{
     TrendDetector, TrendDetectorConfig, TrendDetectorState, TrendDirection,
 };
@@ -95,6 +104,15 @@ fn uint<T: TryFrom<u64>>(value: &Value) -> T {
         .unwrap_or_else(|| panic!("an unsigned number that fits: {value}"))
 }
 
+fn flag(value: &Value) -> bool {
+    value.as_bool().expect("a boolean")
+}
+
+/// A time, or `null` for one that is not set.
+fn time(value: &Value) -> Option<i64> {
+    (!value.is_null()).then(|| int(value))
+}
+
 /// An object with exactly these keys.
 fn keys(value: &Value, expected: &[&str]) {
     let object = value.as_object().expect("an object");
@@ -110,6 +128,142 @@ fn unknown(step: &Step<'_>) -> ! {
         step.name,
         step.inputs.len()
     )
+}
+
+fn id(value: &Value) -> ProbeClusterId {
+    let number = value.as_u64().and_then(|n| u32::try_from(n).ok());
+    ProbeClusterId(number.unwrap_or_else(|| panic!("the number of a cluster: {value}")))
+}
+
+fn goal(value: &Value) -> ProbeClusterGoal {
+    keys(
+        value,
+        &[
+            "available_bandwidth_bps",
+            "expected_usage_bps",
+            "desired_bps",
+            "duration",
+            "desired_bytes",
+        ],
+    );
+    ProbeClusterGoal {
+        available_bandwidth_bps: int(&value["available_bandwidth_bps"]),
+        expected_usage_bps: int(&value["expected_usage_bps"]),
+        desired_bps: int(&value["desired_bps"]),
+        duration: int(&value["duration"]),
+        desired_bytes: int(&value["desired_bytes"]),
+    }
+}
+
+fn result(value: &Value) -> ProbeClusterResult {
+    keys(
+        value,
+        &[
+            "start_time",
+            "end_time",
+            "packets_probe",
+            "bytes_probe",
+            "packets_non_probe_primary",
+            "bytes_non_probe_primary",
+            "packets_non_probe_rtx",
+            "bytes_non_probe_rtx",
+            "is_completed",
+        ],
+    );
+    ProbeClusterResult {
+        start_time: time(&value["start_time"]),
+        end_time: time(&value["end_time"]),
+        packets_probe: int(&value["packets_probe"]),
+        bytes_probe: int(&value["bytes_probe"]),
+        packets_non_probe_primary: int(&value["packets_non_probe_primary"]),
+        bytes_non_probe_primary: int(&value["bytes_non_probe_primary"]),
+        packets_non_probe_rtx: int(&value["packets_non_probe_rtx"]),
+        bytes_non_probe_rtx: int(&value["bytes_non_probe_rtx"]),
+        is_completed: flag(&value["is_completed"]),
+    }
+}
+
+/// A probe cluster, `null` for the empty one.
+fn cluster(value: &Value) -> ProbeClusterInfo {
+    if value.is_null() {
+        return PROBE_CLUSTER_INFO_INVALID;
+    }
+    keys(value, &["id", "created_at", "goal", "result"]);
+    ProbeClusterInfo {
+        id: id(&value["id"]),
+        created_at: time(&value["created_at"]),
+        goal: goal(&value["goal"]),
+        result: result(&value["result"]),
+    }
+}
+
+fn cluster_value(info: ProbeClusterInfo) -> Value {
+    if info == PROBE_CLUSTER_INFO_INVALID {
+        return Value::Null;
+    }
+    let ProbeClusterInfo {
+        id,
+        created_at,
+        goal,
+        result,
+    } = info;
+    let ProbeClusterGoal {
+        available_bandwidth_bps,
+        expected_usage_bps,
+        desired_bps,
+        duration,
+        desired_bytes,
+    } = goal;
+    let ProbeClusterResult {
+        start_time,
+        end_time,
+        packets_probe,
+        bytes_probe,
+        packets_non_probe_primary,
+        bytes_non_probe_primary,
+        packets_non_probe_rtx,
+        bytes_non_probe_rtx,
+        is_completed,
+    } = result;
+    json!({
+        "id": id.0,
+        "created_at": created_at,
+        "goal": {
+            "available_bandwidth_bps": available_bandwidth_bps,
+            "expected_usage_bps": expected_usage_bps,
+            "desired_bps": desired_bps,
+            "duration": duration,
+            "desired_bytes": desired_bytes,
+        },
+        "result": {
+            "start_time": start_time,
+            "end_time": end_time,
+            "packets_probe": packets_probe,
+            "bytes_probe": bytes_probe,
+            "packets_non_probe_primary": packets_non_probe_primary,
+            "bytes_non_probe_primary": bytes_non_probe_primary,
+            "packets_non_probe_rtx": packets_non_probe_rtx,
+            "bytes_non_probe_rtx": bytes_non_probe_rtx,
+            "is_completed": is_completed,
+        },
+    })
+}
+
+fn signal(value: &Value) -> ProbeSignal {
+    match value.as_str() {
+        Some("inconclusive") => ProbeSignal::Inconclusive,
+        Some("congesting") => ProbeSignal::Congesting,
+        Some("not_congesting") => ProbeSignal::NotCongesting,
+        _ => panic!("unknown signal {value}"),
+    }
+}
+
+fn signal_name(signal: ProbeSignal) -> &'static str {
+    match signal {
+        ProbeSignal::Inconclusive => "inconclusive",
+        ProbeSignal::Congesting => "congesting",
+        ProbeSignal::NotCongesting => "not_congesting",
+    }
 }
 
 fn trend_config(value: &Value) -> TrendDetectorConfig {
@@ -199,7 +353,43 @@ fn observer_state(state: ChannelObserverState) -> Value {
     })
 }
 
-fn remote_state(state: RemoteBweState) -> Value {
+fn controller_state(state: ProbeControllerState) -> Value {
+    // Go only logs what the counters count
+    let ProbeControllerState {
+        config: _,
+        state,
+        state_switched_at,
+        pci,
+        rtt,
+        probe_regulator,
+        counters: _,
+    } = state;
+    let ProbeRegulatorState {
+        config: _,
+        probe_interval,
+        probe_duration,
+        next_probe_earliest_at,
+    } = probe_regulator;
+    let state = match state {
+        ProbeControllerPhase::None => "none",
+        ProbeControllerPhase::Probing => "probing",
+        ProbeControllerPhase::Hangover => "hangover",
+    };
+    json!({
+        "state": state,
+        "state_switched_at": state_switched_at,
+        "pci": cluster_value(pci),
+        "rtt": go_float(rtt),
+        "probe_regulator": {
+            "probe_interval": probe_interval,
+            "probe_duration": probe_duration,
+            "next_probe_earliest_at": next_probe_earliest_at,
+        },
+    })
+}
+
+/// `with_probe` is whether the dump of the case has the probe controller.
+fn remote_state(state: RemoteBweState, with_probe: bool) -> Value {
     let RemoteBweState {
         config: _,
         last_received_estimate,
@@ -209,8 +399,9 @@ fn remote_state(state: RemoteBweState) -> Value {
         congestion_state_switched_at,
         rtt,
         channel_observer,
+        probe_controller,
     } = state;
-    json!({
+    let mut dump = json!({
         "last_received_estimate": last_received_estimate,
         "last_expected_bandwidth_usage": last_expected_bandwidth_usage,
         "committed_channel_capacity": committed_channel_capacity,
@@ -218,7 +409,11 @@ fn remote_state(state: RemoteBweState) -> Value {
         "congestion_state_switched_at": congestion_state_switched_at,
         "rtt": go_float(rtt),
         "channel_observer": observer_state(channel_observer),
-    })
+    });
+    if with_probe {
+        dump["probe_controller"] = controller_state(probe_controller);
+    }
+    dump
 }
 
 fn direction_name(direction: TrendDirection) -> &'static str {
@@ -354,14 +549,65 @@ fn channelobserver() {
 }
 
 #[test]
+fn probecontroller() {
+    run_part(
+        "probecontroller",
+        |init| {
+            keys(init, &["now"]);
+            ProbeController::new(ProbeControllerConfig::default(), int(&init["now"]))
+        },
+        |controller, step| match (step.name, step.inputs) {
+            ("update_rtt", [_now, rtt]) => {
+                controller.update_rtt(float(rtt));
+                vec![]
+            }
+            ("get_rtt", [_now]) => vec![json!(go_float(controller.get_rtt()))],
+            ("can_probe", [now]) => vec![json!(controller.can_probe(int(now)))],
+            ("is_in_probe", [_now]) => vec![json!(controller.is_in_probe())],
+            ("probe_duration", [_now]) => vec![json!(controller.probe_duration())],
+            ("probe_cluster_starting", [now, info]) => {
+                controller.probe_cluster_starting(cluster(info), int(now));
+                vec![]
+            }
+            ("probe_cluster_done", [now, info]) => {
+                controller.probe_cluster_done(cluster(info), int(now));
+                vec![]
+            }
+            ("probe_cluster_is_goal_reached", [_now, estimate]) => {
+                vec![json!(
+                    controller.probe_cluster_is_goal_reached(int(estimate))
+                )]
+            }
+            ("maybe_finalize_probe", [now]) => {
+                let info = controller.maybe_finalize_probe(int(now));
+                let value = cluster_value(info.unwrap_or(PROBE_CLUSTER_INFO_INVALID));
+                vec![value, json!(info.is_some())]
+            }
+            ("probe_signal", [now, name, base_time]) => {
+                controller.probe_signal(signal(name), time(base_time), int(now));
+                vec![]
+            }
+            _ => unknown(step),
+        },
+        |controller| controller_state(controller.debug_state()),
+    );
+}
+
+#[test]
 fn remotebwe() {
     run_part(
         "remotebwe",
         |init| {
-            keys(init, &["now"]);
-            RemoteBwe::new(RemoteBweConfig::default(), int(&init["now"]))
+            let with_probe = init.get("probe").is_some_and(flag);
+            if with_probe {
+                keys(init, &["now", "probe"]);
+            } else {
+                keys(init, &["now"]);
+            }
+            let bwe = RemoteBwe::new(RemoteBweConfig::default(), int(&init["now"]));
+            (bwe, with_probe)
         },
-        |bwe, step| match (step.name, step.inputs) {
+        |(bwe, _), step| match (step.name, step.inputs) {
             ("handle_remb", [now, estimate, usage, packets, repeated_nacks]) => {
                 let change = bwe.handle_remb(
                     int(estimate),
@@ -381,15 +627,37 @@ fn remotebwe() {
                 calls(None)
             }
             ("congestion_state", [_now]) => vec![json!(state_name(bwe.congestion_state()))],
+            ("can_probe", [now]) => vec![json!(bwe.can_probe(int(now)))],
+            ("probe_duration", [_now]) => vec![json!(bwe.probe_duration())],
+            ("probe_cluster_starting", [now, info]) => {
+                bwe.probe_cluster_starting(cluster(info), int(now));
+                calls(None)
+            }
+            ("probe_cluster_done", [now, info]) => {
+                bwe.probe_cluster_done(cluster(info), int(now));
+                calls(None)
+            }
+            ("probe_cluster_is_goal_reached", [_now]) => {
+                vec![json!(bwe.probe_cluster_is_goal_reached())]
+            }
+            ("probe_cluster_finalize", [now]) => {
+                let result = bwe.probe_cluster_finalize(int(now));
+                let (signal, capacity) = result.unwrap_or((ProbeSignal::Inconclusive, 0));
+                let mut outputs = calls(None);
+                outputs.push(json!(signal_name(signal)));
+                outputs.push(json!(capacity));
+                outputs.push(json!(result.is_some()));
+                outputs
+            }
             _ => unknown(step),
         },
-        |bwe| {
+        |(bwe, with_probe)| {
             let state = bwe.debug_state();
             assert_eq!(
                 state.committed_channel_capacity,
                 bwe.committed_channel_capacity()
             );
-            remote_state(state)
+            remote_state(state, *with_probe)
         },
     );
 }
