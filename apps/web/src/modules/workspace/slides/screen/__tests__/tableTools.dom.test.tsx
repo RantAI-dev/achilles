@@ -171,6 +171,18 @@ describe('the tools of a table', () => {
     expect(items()).toHaveLength(0);
   });
 
+  it('come to a finger held on a cell of the chosen table, and nowhere else', async () => {
+    const view = await mount(deck());
+    await choose(view, 0, 0);
+    const held = async ({ clientX, clientY }: { clientX: number; clientY: number }) => {
+      await act(async () => void fireEvent.touchStart(view.app(), { touches: [{ clientX, clientY }] }));
+      await view.settle(700);
+      return items().length > 0;
+    };
+    expect(await held({ clientX: 20, clientY: 20 })).toBe(false);
+    expect(await held(over(0, 0))).toBe(true);
+  });
+
   it('say in one line that a table can take no more rows', async () => {
     const view = await mount(room((model) => void model.actions.addTable('s1', LIMIT.tracks, 1, [0, 0, 1_219_200, 6_096_000])));
     const at = { clientX: 60, clientY: 90, pointerId: 1, button: 0, pointerType: 'mouse' };

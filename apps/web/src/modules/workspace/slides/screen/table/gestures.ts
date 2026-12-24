@@ -1,6 +1,6 @@
 // Presses and keys on a table. They are read from the element around the slide before the overlay
 // and the open text get them, and what is theirs goes past.
-import { useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
+import { useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type TouchEvent } from 'react';
 import type { TableBox, TableCell } from '../../deck';
 import { beside } from './area';
 import { drawnCell } from './drawn';
@@ -83,6 +83,13 @@ export function tableGestures(ground: TableGround, tables: Actions) {
     choose(found.table, found.cell);
   };
 
+  // The menu would else come to a finger held anywhere on the slide, also on words being typed.
+  const onTouchStartCapture = (event: TouchEvent) => {
+    const touch = event.touches[0];
+    const found = editable && page && touch ? cellUnder(page, event.currentTarget, touch) : null;
+    if (!found || found.table.id !== table?.id || typing) event.stopPropagation();
+  };
+
   /** As a right press on the chosen cell would, so that the menu comes there. */
   const openMenu = (slide: Element) => {
     if (!table) return;
@@ -159,7 +166,7 @@ export function tableGestures(ground: TableGround, tables: Actions) {
   return {
     handlers: {
       onPointerDownCapture, onPointerMoveCapture, onPointerUpCapture, onPointerCancelCapture: onPointerUpCapture,
-      onDoubleClickCapture, onContextMenuCapture, onKeyDownCapture,
+      onDoubleClickCapture, onContextMenuCapture, onKeyDownCapture, onTouchStartCapture,
     },
     takes,
   };
