@@ -14,6 +14,13 @@ use crate::xlsx_lookups::Lookups;
 use crate::xlsx_tokens::plain_range;
 use crate::xlsx_xml::{Visit, attributes, invalid, local, rewrite, text_of, without};
 
+/// The namespaces a tab names its relationship in: of a file as most programs write it, and of a
+/// Strict one. The importer reads the first.
+const RELATIONSHIPS: [&str; 2] = [
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+    "http://purl.oclc.org/ooxml/officeDocument/relationships",
+];
+
 /// What says how a text sounds, which is no part of the text.
 pub(crate) const PHONETIC: [&str; 2] = ["rPh", "phoneticPr"];
 
@@ -60,7 +67,9 @@ pub(crate) fn workbook(xml: &[u8], dropped: &mut LeftOut) -> Result<Book, Office
     let mut names = Vec::new();
     let mut tabs: Vec<(String, String)> = Vec::new();
     let mut lookups = Lookups::default();
-    let out = rewrite(xml, false, |_, start, element| {
+    let mut namespaces = Namespaces::default();
+    let out = rewrite(xml, false, |path, start, element| {
+        namespaces.declare(path.len(), start)?;
         Ok(match local(start).as_str() {
             "workbookPr" => {
                 let value = attributes(start)?.remove("date1904");
@@ -77,13 +86,14 @@ pub(crate) fn workbook(xml: &[u8], dropped: &mut LeftOut) -> Result<Book, Office
                     return Err(OfficeError::PayloadTooLarge);
                 }
                 // A tab names its part once.
-                let relationship = relationship_of(start)?;
+                let relationship = namespaces.relationship_of(start)?;
                 if tabs.iter().any(|(one, _)| *one == relationship) {
                     return Err(OfficeError::Invalid);
                 }
+                let written = tab(start, &relationship)?;
                 tabs.push((relationship, name));
                 within(tabs.len(), MAX_ORDER)?;
-                Visit::Keep
+                Visit::Replace(vec![written])
             }
             "definedName" => {
                 let mut attributes = attributes(start)?;
@@ -143,15 +153,62 @@ fn defined_name(
     ]
 }
 
-/// The relationship a `<sheet>` names.
-fn relationship_of(start: &BytesStart<'_>) -> Result<String, OfficeError> {
-    for attribute in start.attributes() {
-        let attribute = attribute.map_err(invalid)?;
-        if attribute.key.prefix().is_some() && attribute.key.local_name().as_ref() == b"id" {
-            return Ok(attribute.unescape_value().map_err(invalid)?.into_owned());
+/// The prefixes in force, each with the depth of the element that declares it.
+#[derive(Default)]
+struct Namespaces(Vec<(usize, Vec<u8>, String)>);
+
+impl Namespaces {
+    /// Takes up what the element at `depth` declares, and forgets what ended before it.
+    fn declare(&mut self, depth: usize, start: &BytesStart<'_>) -> Result<(), OfficeError> {
+        self.0.retain(|(at, _, _)| *at < depth);
+        for attribute in start.attributes() {
+            let attribute = attribute.map_err(invalid)?;
+            if let Some(prefix) = attribute.key.as_ref().strip_prefix(b"xmlns:") {
+                let uri = attribute.unescape_value().map_err(invalid)?;
+                self.0.push((depth, prefix.to_vec(), uri.into_owned()));
+            }
+        }
+        Ok(())
+    }
+
+    /// The relationship a `<sheet>` names: the one `id` of a relationship namespace.
+    fn relationship_of(&self, start: &BytesStart<'_>) -> Result<String, OfficeError> {
+        let mut found = None;
+        for attribute in start.attributes() {
+            let attribute = attribute.map_err(invalid)?;
+            let Some(prefix) = attribute.key.prefix() else {
+                continue;
+            };
+            let declared = self
+                .0
+                .iter()
+                .rev()
+                .find(|(_, one, _)| one == prefix.as_ref());
+            let related = declared.is_some_and(|(_, _, uri)| RELATIONSHIPS.contains(&uri.as_str()));
+            if attribute.key.local_name().as_ref() == b"id" && related {
+                let value = attribute.unescape_value().map_err(invalid)?.into_owned();
+                if found.replace(value).is_some() {
+                    return Err(OfficeError::Invalid);
+                }
+            }
+        }
+        found.ok_or(OfficeError::Invalid)
+    }
+}
+
+/// The `<sheet>` the importer is to read: our reading of it and nothing else.
+fn tab(start: &BytesStart<'_>, relationship: &str) -> Result<Event<'static>, OfficeError> {
+    let element = String::from_utf8_lossy(start.name().as_ref()).into_owned();
+    let mut tag = BytesStart::new(element);
+    let attributes = attributes(start)?;
+    for key in ["name", "sheetId", "state"] {
+        if let Some(value) = attributes.get(key) {
+            tag.push_attribute((key, value.as_str()));
         }
     }
-    Err(OfficeError::Invalid)
+    tag.push_attribute(("xmlns:r", RELATIONSHIPS[0]));
+    tag.push_attribute(("r:id", relationship));
+    Ok(Event::Empty(tag))
 }
 
 /// The name of a table and how many columns it has. The name is compared as a defined name is.

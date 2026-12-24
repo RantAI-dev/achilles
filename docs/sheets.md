@@ -354,7 +354,8 @@ colour and defined names. What a document does not hold is left out and counted 
   times the file's size and 2,000,000 cells, those with nothing but a format included. A sheet or
   table name has at most 255 characters, over which the job fails with `payload_too_large`. The
   events and elements of an XML part have limits like the others, and so have the names formulas
-  look up: a formula past that limit becomes its cached value.
+  look up: a formula past that limit becomes its cached value. The formula
+  texts of a file and the columns of its tables have limits too.
 
 ## Export
 

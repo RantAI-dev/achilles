@@ -188,7 +188,7 @@ impl<'a> Element<'_, 'a> {
         self.open
     }
 
-    /// The first element named `name` inside it, looked at without reading on.
+    /// Its first child named `name`, looked at without reading on.
     pub(crate) fn first_inside(&self, name: &str) -> Result<Option<BytesStart<'a>>, OfficeError> {
         if !self.open {
             return Ok(None);
@@ -198,7 +198,7 @@ impl<'a> Element<'_, 'a> {
         loop {
             match ahead.read_event().map_err(invalid)? {
                 Event::Start(start) | Event::Empty(start)
-                    if start.local_name().as_ref() == name.as_bytes() =>
+                    if depth == 0 && start.local_name().as_ref() == name.as_bytes() =>
                 {
                     return Ok(Some(start));
                 }

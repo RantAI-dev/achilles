@@ -323,7 +323,7 @@ fn tables_of(
         let xml = source.read(&part_of(&relationship)?)?;
         bounded(&xml)?;
         let (name, columns) = xlsx_parts::table(&xml)?;
-        lookups.table(&name, columns);
+        lookups.table(&name, columns)?;
         tables.push(Table {
             id: relationship.id().to_owned(),
             xml,
