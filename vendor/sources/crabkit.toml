@@ -39,6 +39,7 @@ left_out = [
   "crates/proto/protos/psrpc",
   "crates/proto/protos/rpc",
 ]
-added = ["Cargo.lock", "Cargo.toml"]
+added = ["Cargo.lock", "Cargo.toml", "crates/rtc/tests/two_clients_over_udp.rs"]
 tests = true
+optimise = false
 security = "https://github.com/sockudo/crabkit/security/advisories"
