@@ -1,10 +1,11 @@
 /* The one colour menu of the screen: theme colours with their steps, and a colour of one's own. */
-import type { ReactElement, ReactNode } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { PopoverContent, PopoverRoot, PopoverTrigger } from '../../../../components/ui/popover';
 import { cn } from '../../../../lib/cn';
 import { ToolbarButton, ToolbarTip } from '../../docs/ToolbarButton';
 import type { ColorValue } from '../model/styleValues';
+import type { Back } from './table/useBack';
 
 const MAIN = [
   ['dk1', 'Dark 1'], ['lt1', 'Light 1'], ['dk2', 'Dark 2'], ['lt2', 'Light 2'], ['accent1', 'Accent 1'],
@@ -43,9 +44,21 @@ export interface ColorMenuProps {
   note?: ReactNode;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** For a tool: after a choice the keys go back to what was worked on, not to the button. */
+  back?: Back;
 }
 
-export function ColorMenu({ label, icon, current, mixed, css, onPick, extra, note, open, onOpenChange }: ColorMenuProps): ReactElement {
+export function ColorMenu({ label, icon, current, mixed, css, onPick, extra, note, open, onOpenChange, back }: ColorMenuProps): ReactElement {
+  const [held, setHeld] = useState(false);
+  const change = (next: boolean) => {
+    setHeld(next);
+    onOpenChange?.(next);
+  };
+  // Not after the browser's own picker, which may still be up.
+  const chosen = () => {
+    back?.ran();
+    change(false);
+  };
   const name = mixed ? `${label}: mixed` : label;
   const drawn = mixed ? null : current;
   const swatch = (value: ColorValue, title: string) => {
@@ -59,16 +72,25 @@ export function ColorMenu({ label, icon, current, mixed, css, onPick, extra, not
         title={title}
         className={cn('size-5 rounded-sm border border-border focus-visible:ring-2 focus-visible:ring-ring', drawn === color && 'ring-2 ring-primary')}
         style={{ background: color }}
-        onClick={() => onPick(value)}
+        onClick={() => {
+          onPick(value);
+          chosen();
+        }}
       />
     );
   };
   return (
-    <PopoverRoot open={open} onOpenChange={onOpenChange}>
+    <PopoverRoot
+      open={open ?? held}
+      onOpenChange={(next, details) => {
+        change(next);
+        back?.onOpenChange(next, details);
+      }}
+    >
       <ToolbarTip label={name}>
         <PopoverTrigger render={<ToolbarButton label={name} icon={icon} style={{ boxShadow: drawn ? `inset 0 -3px 0 ${drawn}` : undefined }} />} />
       </ToolbarTip>
-      <PopoverContent side="bottom" align="start" aria-label={label}>
+      <PopoverContent side="bottom" align="start" aria-label={label} finalFocus={back?.finalFocus}>
         <div className="flex w-59 flex-col gap-2">
           {mixed && <p className="m-0 text-xs text-muted-foreground">Mixed</p>}
           {note}
@@ -78,7 +100,10 @@ export function ColorMenu({ label, icon, current, mixed, css, onPick, extra, not
               type="button"
               aria-pressed={choice.pressed}
               className={cn('rounded-md border border-border px-2 py-1 text-left text-xs hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring', choice.pressed && 'bg-accent')}
-              onClick={choice.onPick}
+              onClick={() => {
+                choice.onPick();
+                chosen();
+              }}
             >
               {choice.name}
             </button>

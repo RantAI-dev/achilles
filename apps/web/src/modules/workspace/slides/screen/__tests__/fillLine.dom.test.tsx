@@ -70,10 +70,10 @@ describe('fill and line', () => {
     await press(view, 'Fill colour');
     await press(view, 'Accent 2');
     expect([fill(view, ids.a), fill(view, ids.b)]).toStrictEqual(['#c2410c', '#c2410c']);
+    await press(view, 'Fill colour');
     expect(button('Accent 2').getAttribute('aria-pressed')).toBe('true');
     await press(view, 'No fill');
     expect([fill(view, ids.a), fill(view, ids.b)]).toStrictEqual(['none', 'none']);
-    await close(view);
     await press(view, 'Undo');
     await press(view, 'Undo');
     expect([fill(view, ids.a), fill(view, ids.b)]).toStrictEqual([before, before]);
@@ -84,10 +84,8 @@ describe('fill and line', () => {
     await choose(view, ids.a);
     await press(view, 'Fill colour');
     await press(view, 'Accent 3');
-    await close(view);
     await press(view, 'Line colour');
     await press(view, 'Accent 4');
-    await close(view);
     await choose(view, ids.a, ids.b);
     expect([none('Fill colour: mixed'), none('Line colour: mixed'), none('Line width: 1 pt'), none('Line dash: Solid')]).toStrictEqual([false, false, false, false]);
     const colours = [stroke(view, ids.a)[0], stroke(view, ids.b)[0]];
@@ -103,8 +101,34 @@ describe('fill and line', () => {
     await press(view, 'Line colour: mixed');
     await press(view, 'No line');
     expect([stroke(view, ids.a), stroke(view, ids.b)]).toStrictEqual([['none'], ['none']]);
-    await close(view);
     expect(none('Line width: None')).toBe(false);
+  });
+
+  it('show two different gradients as mixed', async () => {
+    const ids: string[] = [];
+    const h = room((model) => {
+      for (const [x, color] of [[100, 'accent1'], [300, 'accent2']] as const) {
+        const id = model.actions.addShape('s1', 'rect', [x * PX, 100 * PX, 100 * PX, 100 * PX]) as string;
+        model.actions.format('s1', [id], { fill: { type: 'gradient', angle: 0, stops: [[0, { c: color }], [100_000, { c: 'lt1' }]] } });
+        ids.push(id);
+      }
+    });
+    const view = await mount(h);
+    await choose(view, ids[0]!);
+    expect(none('Fill colour')).toBe(false);
+    await choose(view, ids[0]!, ids[1]!);
+    expect(none('Fill colour: mixed')).toBe(false);
+  });
+
+  it('close after a choice, and give the focus back to the button', async () => {
+    const { view, ids } = await opened();
+    await choose(view, ids.a);
+    for (const name of ['Accent 2', 'No fill']) {
+      await press(view, /^Fill colour/);
+      await press(view, name);
+      expect(document.querySelector('[role="dialog"]') === null).toBe(true);
+      expect(document.activeElement === button(/^Fill colour/)).toBe(true);
+    }
   });
 
   it('give a line its ends and dash', async () => {

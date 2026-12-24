@@ -8,13 +8,19 @@ import { ColorMenu } from '../ColorMenu';
 import { LayoutFace } from '../InsertMenus';
 import { backdrop } from './backdrop';
 import { cssOn, type LooksGround } from './ground';
+import { useOpenFor } from './useOpenFor';
 
 export function SlideLooks({ ground, imageUrl }: { ground: LooksGround; imageUrl: ImageUrl }) {
   const { fill, mixed, layout, set, reset, spread, setLayout } = backdrop(ground);
+  const on = ground.slides.join(' ');
+  const [backgroundOpen, openBackground] = useOpenFor(on);
+  const [layoutOpen, openLayout] = useOpenFor(on);
   return (
     <>
       <ColorMenu
         label="Background"
+        open={backgroundOpen}
+        onOpenChange={openBackground}
         icon={Wallpaper}
         current={fill?.type === 'solid' ? cssColor(fill.color) : null}
         mixed={mixed}
@@ -32,7 +38,7 @@ export function SlideLooks({ ground, imageUrl }: { ground: LooksGround; imageUrl
         }
         onPick={set}
       />
-      <MenuRoot>
+      <MenuRoot open={layoutOpen} onOpenChange={openLayout}>
         <ToolbarTip label="Layout">
           <MenuTrigger render={<ToolbarButton label="Layout" icon={LayoutTemplate} />} />
         </ToolbarTip>

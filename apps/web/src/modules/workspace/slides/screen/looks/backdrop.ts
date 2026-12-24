@@ -3,11 +3,12 @@ import type { ColorValue } from '../../model/styleValues';
 import { common, written, type LooksGround } from './ground';
 import { themeOf, type OwnTheme } from './themes';
 
-export function backdrop({ model, page, slides, say, announce, may }: LooksGround) {
+export function backdrop(ground: LooksGround) {
+  const { model, page, slides, may } = ground;
   const drawn = common(slides.flatMap((id) => model.page(id) ?? []).map((each) => JSON.stringify(each.background)));
   const theme = page && model.theme(page.id);
   const run = (write: (on: string) => unknown, words: string) => {
-    if (page && may() && written(say, write(page.id))) announce(words);
+    if (page && may()) written(ground, () => write(page.id), words);
   };
   return {
     fill: drawn.mixed ? null : (page?.background ?? null),

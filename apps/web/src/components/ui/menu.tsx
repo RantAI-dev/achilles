@@ -18,6 +18,8 @@ export interface MenuContentProps {
   align?: 'start' | 'center' | 'end';
   sideOffset?: number;
   className?: string;
+  /** Where focus goes on close; Base UI's `finalFocus`. */
+  finalFocus?: React.ComponentProps<typeof BaseMenu.Popup>['finalFocus'];
   /** Accessible name for the menu, when the trigger's name does not fit. */
   'aria-label'?: string;
 }
@@ -28,6 +30,7 @@ export const MenuContent: React.FC<MenuContentProps> = ({
   align = 'center',
   sideOffset = 8,
   className,
+  finalFocus,
   'aria-label': ariaLabel,
 }) => {
   const container = usePortalContainer();
@@ -36,6 +39,7 @@ export const MenuContent: React.FC<MenuContentProps> = ({
       <BaseMenu.Positioner side={side} align={align} sideOffset={sideOffset} collisionPadding={8} className="z-[60]">
         <BaseMenu.Popup
           aria-label={ariaLabel}
+          finalFocus={finalFocus}
           className={cn(
             'min-w-44 rounded-lg border border-border bg-popover p-1 text-sm text-popover-foreground shadow-lg outline-none',
             'origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',

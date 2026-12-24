@@ -7,12 +7,12 @@ import { chosenOf, written, type LooksGround } from './ground';
 const ORDERED: Record<Order, string> = { front: 'Brought to front', forward: 'Brought forward', backward: 'Sent backward', back: 'Sent to back' };
 
 export function arranging(ground: LooksGround) {
-  const { model, page, selection, say, announce, may } = ground;
+  const { model, page, selection, may } = ground;
   const chosen = chosenOf(ground);
 
   const run = (write: (on: string) => unknown, words: string) => {
     if (!page || !may() || selection.length === 0) return;
-    if (written(say, write(page.id))) announce(words);
+    written(ground, () => write(page.id), words);
   };
   const place = (places: Placements, words: string) => run((on) => model.actions.place(on, new Map(Object.entries(places))), words);
 
