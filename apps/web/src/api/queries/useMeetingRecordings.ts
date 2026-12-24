@@ -49,8 +49,9 @@ export function useStartRecording() {
 
   return useMutation(
     {
-      mutationFn: (meetingId: string) => startRecording(transport, meetingId),
-      onSuccess: (_data, meetingId) => invalidate(meetingId),
+      mutationFn: ({ meetingId, connectionId }: { meetingId: string; connectionId?: string }) =>
+        startRecording(transport, meetingId, connectionId),
+      onSuccess: (_data, vars) => invalidate(vars.meetingId),
     },
     queryClient
   );

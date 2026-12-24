@@ -24,6 +24,7 @@ import {
   getRecordingStateVersion, getTerminalRecordingSeq, hasRecordingConsent,
   recordRecordingChange, subscribeRecordingState,
 } from './recordingState';
+import { useRecordingConsentSend, type RecordingConsentControlsState } from './useRecordingConsentSend';
 
 export type { MeetingSessionPhase, RecordingConsentPrompt, RecordingConsentReason };
 export { disconnectOutcome, joinNotice, mapJoinErrorToPhase };
@@ -38,6 +39,7 @@ export interface MeetingSessionState {
   consentPrompt?: RecordingConsentPrompt | null;
   acceptConsent?: () => Promise<void>;
   declineConsent?: () => Promise<void>;
+  consentControls?: RecordingConsentControlsState;
   join: (opts?: { micOn?: boolean; cameraOn?: boolean }) => Promise<void>;
   leave: () => Promise<void>;
   resetPhase: () => void;
@@ -47,6 +49,7 @@ export type UseMeetingSessionResult = MeetingSessionState & {
   consentPrompt: RecordingConsentPrompt | null;
   acceptConsent: () => Promise<void>;
   declineConsent: () => Promise<void>;
+  consentControls: RecordingConsentControlsState;
 };
 
 export function useMeetingSession(
@@ -57,10 +60,7 @@ export function useMeetingSession(
   const mediaAdapter = useMediaAdapter();
   const sessionEpoch = useSessionEpoch();
   const queryClient = useMeetingQueryClient();
-  const recordingStateVersion = useSyncExternalStore(
-    subscribeRecordingState,
-    getRecordingStateVersion
-  );
+  const recordingStateVersion = useSyncExternalStore(subscribeRecordingState, getRecordingStateVersion);
 
   const [phase, setPhase] = useState<MeetingSessionPhase>('idle');
   const [session, setSession] = useState<MediaSession | null>(null);
@@ -579,6 +579,10 @@ export function useMeetingSession(
     }
   }, [phase, meeting, snapshot?.isRecording, sessionEpoch, recordingStateVersion, setPrompt, getDetailFetched]);
 
+  const consentControls = useRecordingConsentSend({
+    transport, meeting, epoch: sessionEpoch, snapshot, session, sessionRef, prompt: consentPrompt, detailFetched: getDetailFetched,
+  });
+
   return {
     phase,
     session,
@@ -588,6 +592,7 @@ export function useMeetingSession(
     consentPrompt,
     acceptConsent,
     declineConsent,
+    consentControls,
     join,
     leave,
     resetPhase,

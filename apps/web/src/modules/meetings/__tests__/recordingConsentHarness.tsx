@@ -18,6 +18,7 @@ import type {
 } from '../../../api/media/mediaSession';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import { API_ONLY } from '../../../auth/__tests__/fakeServer';
+import { RecordingConsentControls } from '../RecordingConsentControls';
 import { MeetingRosterSync } from '../state/MeetingRosterSync';
 import { useMeetingRecording } from '../state/useMeetingRecording';
 import { useMeetingSession } from '../state/useMeetingSession';
@@ -92,7 +93,7 @@ class FakeMediaSession implements MediaSession {
   private listeners = new Set<() => void>();
   private snap: MediaSessionSnapshot;
 
-  constructor(options: MediaConnectOptions, initialRecording = false) {
+  constructor(options: MediaConnectOptions, initialRecording = false, connectionId?: string) {
     const consented = options.isRecordingConsented
       ? (options.isRecordingConsented as (r?: boolean) => boolean)(initialRecording)
       : !initialRecording;
@@ -117,6 +118,7 @@ class FakeMediaSession implements MediaSession {
       disconnectReason: null,
       isRecording: initialRecording,
       reconnectEpoch: 0,
+      ...(connectionId ? { connectionId } : {}),
     };
   }
 
@@ -170,6 +172,13 @@ class FakeMediaSession implements MediaSession {
   }
 }
 
+export interface ConsentCall {
+  path: string;
+  connectionId: string;
+  decision: 'stay' | 'withdraw';
+  revision: number;
+}
+
 interface HarnessOptions {
   meeting: WithActiveRecording<MeetingDetail>;
   currentUserId?: string;
@@ -184,12 +193,18 @@ interface HarnessOptions {
   adapter?: MediaSessionAdapter;
   /** Sees every render of the session state, for tests that drive the session itself. */
   onState?: (state: ReturnType<typeof useMeetingSession>) => void;
+  /** The media session's own connection id; without it the fake session has none. */
+  connectionId?: string;
+  /** Answers one consent row; the default stores it as sent. */
+  onConsent?: (call: ConsentCall, callNumber: number) => unknown;
 }
 
 export function createHarness(opts: HarnessOptions) {
   let joinCalls = 0;
   let connectCalls: MediaConnectOptions[] = [];
   let sessions: FakeMediaSession[] = [];
+  const consentCalls: ConsentCall[] = [];
+  const startBodies: unknown[] = [];
   const fakeWs = createFakeBrowserWs();
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
@@ -207,7 +222,14 @@ export function createHarness(opts: HarnessOptions) {
           activeRecording: null,
         } as T;
       }
+      if (req.method === 'PUT' && req.path.endsWith('/consent')) {
+        const call = { path: req.path, ...(req.body as Omit<ConsentCall, 'path'>) };
+        consentCalls.push(call);
+        if (opts.onConsent) return (await opts.onConsent(call, consentCalls.length)) as T;
+        return { connectionId: call.connectionId, decision: call.decision, revision: call.revision, decidedAt: T2 } as T;
+      }
       if (req.method === 'POST' && req.path === `/v1/meetings/${MEETING_ID}/recordings`) {
+        startBodies.push(req.body);
         if (opts.onStartRecording) {
           return (await opts.onStartRecording()) as T;
         }
@@ -243,7 +265,7 @@ export function createHarness(opts: HarnessOptions) {
       connectCalls.push(connectOpts);
       if (opts.onConnect) await opts.onConnect(connectOpts);
       const recInit = typeof opts.initialMediaRecording === 'function' ? opts.initialMediaRecording() : opts.initialMediaRecording;
-      const sess = new FakeMediaSession(connectOpts, recInit ?? false);
+      const sess = new FakeMediaSession(connectOpts, recInit ?? false, opts.connectionId);
       sessions.push(sess);
       return sess;
     },
@@ -284,6 +306,8 @@ export function createHarness(opts: HarnessOptions) {
     return (
       <div>
         <MeetingRosterSync />
+        <RecordingConsentControls controls={sess.consentControls} />
+        <span data-testid="after-withdrawal">{String(sess.consentControls.afterWithdrawal)}</span>
         <span data-testid="phase">{sess.phase}</span>
         <span data-testid="error">{sess.errorMessage ?? ''}</span>
         <span data-testid="prompt-reason">{sess.consentPrompt?.reason ?? 'none'}</span>
@@ -339,6 +363,8 @@ export function createHarness(opts: HarnessOptions) {
     qc,
     getJoinCalls: () => joinCalls,
     getConnectCalls: () => connectCalls,
+    getConsentCalls: () => consentCalls,
+    getStartBodies: () => startBodies,
     getLastSession: () => sessions[sessions.length - 1] ?? null,
     getSessions: () => sessions,
     rerenderMeeting(next: WithActiveRecording<MeetingDetail>) {

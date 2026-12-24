@@ -1,0 +1,301 @@
+// Sends the page's answer to the recording notice, one row per connection of this page. A connection
+// is (person, connectionId): the media server keeps the id on a resume and gives a new one otherwise.
+// Nothing here is written to the console.
+import {
+  putRecordingConsent,
+  type RecordingConsentDecision,
+} from '../../../api/clients/meetingRecordings';
+import { isApiError } from '../../../api/errors';
+import type { Transport } from '../../../api/http';
+import { registerStoreReset } from '../../../store/resetRegistry';
+import { forgetRecordingConsent, hasRecordingConsent } from './recordingState';
+
+export interface ConsentTarget {
+  transport: Transport;
+  meetingId: string;
+  recordingId: string;
+  connectionId: string;
+}
+
+export type WithdrawFailure = 'unsupported' | 'failed';
+
+export interface ConnectionConsent {
+  /** The last Stay ended without a stored row, and none has been stored since. */
+  notStored: boolean;
+  isStoring: boolean;
+  isWithdrawing: boolean;
+  withdrawFailure: WithdrawFailure | null;
+}
+
+type Status = 'idle' | 'sending' | 'stored' | 'refused' | 'failed';
+
+interface Entry extends ConnectionConsent {
+  /** The highest revision sent or answered for this connection. */
+  revision: number;
+  status: Status;
+  failedEpoch: number;
+  /** Raised to drop the delivery under way. */
+  job: number;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+const MAX_STAY_REVISION = 1_000_000;
+const RETRY_WAITS_MS = [1000, 4000];
+const MAX_RESENDS = 3;
+
+const entries = new Map<string, Entry>();
+// Recordings with a withdrawal under way or not stored: no Stay goes out for them.
+const blocked = new Map<string, { connectionId: string; failed: boolean }>();
+const withdrawn = new Set<string>();
+const listeners = new Set<() => void>();
+let version = 0;
+let currentKey: string | null = null;
+let currentEpoch = 0;
+
+function notify(): void {
+  version += 1;
+  for (const listener of [...listeners]) listener();
+}
+
+export function subscribeConsentSend(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export const getConsentSendVersion = (): number => version;
+
+const keyOf = (recordingId: string, connectionId: string): string => `${recordingId}|${connectionId}`;
+
+function entryOf(recordingId: string, connectionId: string): Entry {
+  const key = keyOf(recordingId, connectionId);
+  let entry = entries.get(key);
+  if (!entry) {
+    entry = {
+      revision: 0, status: 'idle', failedEpoch: 0, job: 0, timer: null,
+      notStored: false, isStoring: false, isWithdrawing: false, withdrawFailure: null,
+    };
+    entries.set(key, entry);
+  }
+  return entry;
+}
+
+export function getConnectionConsent(recordingId: string, connectionId: string): ConnectionConsent {
+  const entry = entries.get(keyOf(recordingId, connectionId));
+  return {
+    notStored: entry?.notStored ?? false,
+    isStoring: entry?.isStoring ?? false,
+    isWithdrawing: entry?.isWithdrawing ?? false,
+    withdrawFailure: entry?.withdrawFailure ?? null,
+  };
+}
+
+/** True once this page has withdrawn from the recording, for the text of the next notice. */
+export const hasWithdrawn = (recordingId: string): boolean => withdrawn.has(recordingId);
+
+function cancel(entry: Entry): void {
+  entry.job += 1;
+  if (entry.timer !== null) clearTimeout(entry.timer);
+  entry.timer = null;
+  entry.isStoring = false;
+}
+
+function settle(entry: Entry, status: 'stored' | 'refused' | 'failed'): void {
+  entry.status = status;
+  entry.isStoring = false;
+  entry.notStored = status !== 'stored';
+  entry.failedEpoch = currentEpoch;
+  notify();
+}
+
+const isRefusal = (err: unknown): boolean => isApiError(err) && (err.status === 404 || err.status === 409);
+
+const wait = (entry: Entry, ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    entry.timer = setTimeout(() => {
+      entry.timer = null;
+      resolve();
+    }, ms);
+  });
+
+async function put(target: ConsentTarget, entry: Entry, decision: RecordingConsentDecision, revision: number) {
+  entry.revision = Math.max(entry.revision, revision);
+  const answer = await putRecordingConsent(target.transport, target.meetingId, target.recordingId, {
+    connectionId: target.connectionId, decision, revision,
+  });
+  entry.revision = Math.max(entry.revision, answer.revision);
+  return answer;
+}
+
+async function deliverStay(target: ConsentTarget, entry: Entry): Promise<void> {
+  const job = entry.job;
+  let revision = entry.revision + 1;
+  let failures = 0;
+  let resends = 0;
+  for (;;) {
+    if (revision > MAX_STAY_REVISION) return settle(entry, 'refused');
+    try {
+      const answer = await put(target, entry, 'stay', revision);
+      if (entry.job !== job) return;
+      if (answer.decision === 'stay') return settle(entry, 'stored');
+      // A newer row on the server says otherwise; this page's newest decision is Stay.
+      if (resends === MAX_RESENDS) return settle(entry, 'refused');
+      resends += 1;
+      failures = 0;
+      revision = entry.revision + 1;
+    } catch (err) {
+      if (entry.job !== job) return;
+      if (isRefusal(err)) return settle(entry, 'refused');
+      if (left(target)) return release(entry);
+      failures += 1;
+      if (failures > RETRY_WAITS_MS.length) return settle(entry, 'failed');
+      await wait(entry, RETRY_WAITS_MS[failures - 1]!);
+      if (entry.job !== job) return;
+    }
+  }
+}
+
+const left = (target: ConsentTarget): boolean => currentKey !== keyOf(target.recordingId, target.connectionId);
+
+/** Drops a delivery without an outcome: the next time the page is on that connection it starts again. */
+function release(entry: Entry): void {
+  cancel(entry);
+  entry.status = 'idle';
+  notify();
+}
+
+function startStay(target: ConsentTarget, entry: Entry): void {
+  cancel(entry);
+  entry.status = 'sending';
+  entry.isStoring = true;
+  notify();
+  void deliverStay(target, entry);
+}
+
+function mayStay(recordingId: string): boolean {
+  return hasRecordingConsent(recordingId) && !blocked.has(recordingId);
+}
+
+/**
+ * Called with what the page is connected to now, or null. Sends the Stay once per connection and
+ * again after a later reconnect if it failed. A retry for a connection the page left is dropped.
+ */
+export function syncConsent(target: ConsentTarget | null, reconnectEpoch: number): void {
+  currentEpoch = reconnectEpoch;
+  const key = target ? keyOf(target.recordingId, target.connectionId) : null;
+  if (currentKey !== null && currentKey !== key) {
+    const previous = entries.get(currentKey);
+    if (previous?.status === 'sending' && previous.timer !== null) release(previous);
+  }
+  currentKey = key;
+  if (!target || !mayStay(target.recordingId)) return;
+  const entry = entryOf(target.recordingId, target.connectionId);
+  if (entry.status === 'idle' || (entry.status === 'failed' && reconnectEpoch > entry.failedEpoch)) {
+    startStay(target, entry);
+  }
+}
+
+/** The person asks to store a refused or failed Stay once more. */
+export function retryStay(target: ConsentTarget): void {
+  const entry = entryOf(target.recordingId, target.connectionId);
+  if (!mayStay(target.recordingId) || entry.status === 'sending') return;
+  if (entry.revision >= MAX_STAY_REVISION) return;
+  currentKey = keyOf(target.recordingId, target.connectionId);
+  startStay(target, entry);
+}
+
+/** The server stored the host's own Stay with the start call. */
+export function noteHostStart(recordingId: string, connectionId: string): void {
+  const entry = entryOf(recordingId, connectionId);
+  entry.revision = Math.max(entry.revision, 1);
+  entry.status = 'stored';
+  notify();
+}
+
+async function deliverWithdraw(
+  target: ConsentTarget,
+  entry: Entry,
+  turnOffTracks: () => Promise<void>
+): Promise<'done' | WithdrawFailure> {
+  let revision = entry.revision + 1;
+  let failures = 0;
+  let resends = 0;
+  for (;;) {
+    try {
+      const answer = await put(target, entry, 'withdraw', revision);
+      if (answer.decision === 'withdraw') return 'done';
+      if (resends === MAX_RESENDS) return 'failed';
+      resends += 1;
+      failures = 0;
+      revision = entry.revision + 1;
+    } catch (err) {
+      if (isApiError(err, 'recording_withdrawal_not_supported')) return 'unsupported';
+      if (isRefusal(err)) return 'failed';
+      // The person asked to stop, so their devices do not wait for the retries.
+      await turnOffTracks();
+      failures += 1;
+      if (failures > RETRY_WAITS_MS.length) return 'failed';
+      await wait(entry, RETRY_WAITS_MS[failures - 1]!);
+    }
+  }
+}
+
+/**
+ * Done only when the server answers `withdraw`: the devices go off and the notice asks again. A
+ * recorder that can not apply it changes nothing. Any other failure turns the devices off too.
+ */
+export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () => Promise<void>): Promise<void> {
+  const { recordingId, connectionId } = target;
+  const entry = entryOf(recordingId, connectionId);
+  if (entry.isWithdrawing) return;
+  const before = entry.status === 'sending' ? 'idle' : entry.status;
+  const alreadyStopped = blocked.get(recordingId)?.failed === true;
+  cancel(entry);
+  entry.status = 'idle';
+  entry.isWithdrawing = true;
+  entry.withdrawFailure = null;
+  blocked.set(recordingId, { connectionId, failed: false });
+  notify();
+
+  const outcome = await deliverWithdraw(target, entry, turnOffTracks);
+  // A reset drops the entry: the answer then belongs to nobody.
+  if (entries.get(keyOf(recordingId, connectionId)) !== entry) return;
+  if (outcome !== 'unsupported') await turnOffTracks();
+  entry.isWithdrawing = false;
+  if (outcome === 'done') {
+    entry.notStored = false;
+    blocked.delete(recordingId);
+    withdrawn.add(recordingId);
+    forgetRecordingConsent(recordingId);
+  } else {
+    entry.withdrawFailure = outcome;
+    if (outcome === 'unsupported' && !alreadyStopped) {
+      entry.status = before;
+      blocked.delete(recordingId);
+    } else {
+      blocked.set(recordingId, { connectionId, failed: true });
+    }
+  }
+  notify();
+}
+
+/** After a withdrawal that was not stored, a new or lost connection makes the notice ask again. */
+export function observeConnection(connectionId: string | null): void {
+  for (const [recordingId, block] of [...blocked]) {
+    if (!block.failed || block.connectionId === connectionId) continue;
+    blocked.delete(recordingId);
+    forgetRecordingConsent(recordingId);
+    notify();
+  }
+}
+
+export function resetRecordingConsentSend(): void {
+  for (const entry of entries.values()) cancel(entry);
+  entries.clear();
+  blocked.clear();
+  withdrawn.clear();
+  currentKey = null;
+  currentEpoch = 0;
+  notify();
+}
+
+registerStoreReset(resetRecordingConsentSend);
