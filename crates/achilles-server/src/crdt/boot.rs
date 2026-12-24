@@ -29,6 +29,7 @@ use tokio::task::JoinHandle;
 use crate::auth::AuthState;
 use crate::crdt::CrdtState;
 use crate::crdt::access::WorkspaceAccessCheck;
+use crate::crdt::revocation::AskedRechecks;
 use crate::serve::ServerError;
 
 /// The wired document sync: the route state, plus the compaction worker's own shutdown
@@ -37,6 +38,8 @@ pub struct CrdtBoot {
     pub state: CrdtState,
     /// The largest document a room of each kind takes, for what writes a document whole.
     pub(crate) document_limits: HashMap<AssetKind, usize>,
+    /// What requests ask the revocation tailer to recheck.
+    pub(crate) asked_rechecks: AskedRechecks,
     compaction_shutdown: watch::Sender<bool>,
     compaction_receiver: Mutex<Option<watch::Receiver<bool>>>,
     compaction_store: Arc<CrdtStore>,
@@ -68,6 +71,7 @@ impl CrdtBoot {
             let worker = tokio::spawn(crate::crdt::revocation::run_revocation_tailer(
                 self.revocation_pool.clone(),
                 Arc::clone(&self.state.manager),
+                self.asked_rechecks.clone(),
                 receiver,
             ));
             *lock(&self.revocation_worker) = Some(worker);
@@ -233,6 +237,7 @@ pub fn build(
         .collect();
     Ok(CrdtBoot {
         document_limits,
+        asked_rechecks: AskedRechecks::default(),
         state: CrdtState::new(
             auth,
             workspace,

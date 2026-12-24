@@ -169,6 +169,13 @@ room once, covering sockets accepted while it starts. If an access check cannot 
 recheck stays owed and is retried on the next poll, about a second later, until it does. The
 periodic revalidation remains as a backstop.
 
+A raise deletes no permission, so it writes no such row. After a direct grant is created or changed,
+the process that served the request hands that document to its tailer, which rechecks its sockets
+within about a second. A grant to a person or a guest covers that person's sockets on the document,
+and a grant to a group or a conversation covers every socket on it. It reaches one document per
+request. A role that comes from a folder, a Space, a team, a department or a share link, or a change
+served by another server process, waits for the periodic revalidation, once a minute.
+
 The same rows also frame the affected people on their gateway socket (`permission.revoked`,
 or `asset.trashed` when a file is trashed, which deletes no tuple), and the web re-reads its
 open file and closes it on a refusal. Two limits are worth knowing. The event bus lives in one
