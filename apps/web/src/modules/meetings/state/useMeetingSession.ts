@@ -231,7 +231,7 @@ export function useMeetingSession(
           consentEnforced: joinedActive.consentEnforced,
         });
       }
-      if (!isCall && joinedActive && !hasRecordingConsent(joinedActive.id)) {
+      if (!isCall && joinedActive && !joinedActive.consentEnforced && !hasRecordingConsent(joinedActive.id)) {
         setPrompt(
           buildConsentPrompt(joinedActive.id, 'post_join', {
             openedAtTerminalSeq: getTerminalRecordingSeq(requestEpoch, targetMeetingId),
@@ -454,7 +454,7 @@ export function useMeetingSession(
       epochRef.current === currentEpoch;
 
     const restored = await resumeAfterStay({
-      reason: prompt.reason, session: activeSession, consent: consentRef.current, isSessionActive: isSameActiveSession,
+      prompt, session: activeSession, consent: consentRef.current, isSessionActive: isSameActiveSession,
     });
     const notice = restored && prompt.reason === 'connect_race' && joinNotice(restored, activeSession.getSnapshot().participants);
     if (notice) setErrorMessage(notice);

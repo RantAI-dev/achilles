@@ -27,7 +27,11 @@ class FakeLocalParticipant {
     this.room.emit(on ? RoomEvent.LocalTrackPublished : RoomEvent.LocalTrackUnpublished);
   }
   async setMicrophoneEnabled(on: boolean) { this.isMicrophoneEnabled = on; this.changed(on); }
-  async setCameraEnabled(on: boolean) { this.isCameraEnabled = on; this.changed(on); }
+  async setCameraEnabled(on: boolean) {
+    if (!on) await FakeRoom.cameraOff;
+    this.isCameraEnabled = on;
+    this.changed(on);
+  }
   async setScreenShareEnabled(on: boolean) { this.isScreenShareEnabled = on; this.changed(on); }
   getTrackPublication() { return undefined; }
   async publishData() {}
@@ -36,6 +40,8 @@ class FakeLocalParticipant {
 export class FakeRoom {
   static last: FakeRoom;
   static recordingAtConnect = false;
+  /** Holds back the camera on its way off. */
+  static cameraOff: Promise<void> | null = null;
   state: string = ConnectionState.Disconnected;
   isRecording = FakeRoom.recordingAtConnect;
   localParticipant = new FakeLocalParticipant(this);
@@ -85,15 +91,21 @@ async function during<T>(work: () => Promise<T>): Promise<T> {
 
 const minute = (n: number) => `2026-12-14T10:${String(n).padStart(2, '0')}:00.000Z`;
 export type ServerSays = ActiveRecordingResponse | null;
+/** The same recording with `consentEnforced` true. */
+export const enforced = (says: ServerSays): ServerSays => says && { ...says, consentEnforced: true };
 export const REC_1 = makeActiveRec('rec-1');
 export const REC_2: ServerSays = { ...makeActiveRec('rec-2', 'recording', minute(20)), sessionNumber: 2, startedAt: minute(20) };
 
 type State = ReturnType<typeof useMeetingSession>;
 type Detail = WithActiveRecording<MeetingDetail>;
 
-export async function openPage(atStart: ServerSays, roomIsRecording: boolean) {
+export async function openPage(atStart: ServerSays, roomIsRecording: boolean, holdAtStart?: boolean) {
   FakeRoom.recordingAtConnect = roomIsRecording;
-  const meetingWith = (says: ServerSays) => makeMeeting({ activeRecording: says });
+  FakeRoom.cameraOff = null;
+  // Left out unless a test sets it, as by a server that does not send it.
+  let hold = holdAtStart;
+  const holdField = () => ({ holdDevicesAfterReconnect: hold as boolean });
+  const meetingWith = (says: ServerSays): Detail => ({ ...makeMeeting({ activeRecording: says }), ...holdField() });
   let server = meetingWith(atStart);
   let serverFails = false;
   let gate: Promise<void> | null = null;
@@ -105,8 +117,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean) {
     onState: (s) => { state = s; },
     onJoin: () => ({
       serverUrl: 'wss://lk', roomName: 'room', token: 't', identity: 'user-1-id', expiresAt: minute(59),
-      activeRecording: server.activeRecording ?? null,
-      holdDevicesAfterReconnect: true,
+      activeRecording: server.activeRecording ?? null, ...holdField(),
     }),
     onGetMeeting: async () => {
       asked += 1;
@@ -136,6 +147,8 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean) {
     /** How often the page asked for the meeting by itself, without the poll. */
     asked: () => asked,
     serverSays(says: ServerSays) { server = meetingWith(says); },
+    /** What the server answers from now on about holding the devices after a reconnect. */
+    serverHolds(value: boolean) { hold = value; server = meetingWith(server.activeRecording ?? null); },
     serverFails(fails: boolean) { serverFails = fails; },
     /** Holds back the answers the page asks for, until the returned function is called. */
     holdAnswers() {
@@ -144,8 +157,10 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean) {
       return async () => { gate = null; release(); await settle(); };
     },
     poll: () => during(fetchDetail),
-    async event(id: string, status: Parameters<typeof wsRec>[2], at: number) {
-      await during(() => h.receiveWs(wsRec(`ev-${id}-${status}`, id, status, minute(at), { startedAt: id === 'rec-2' ? minute(20) : undefined })));
+    async event(id: string, status: Parameters<typeof wsRec>[2], at: number, consentEnforced?: boolean | null) {
+      await during(() => h.receiveWs(wsRec(`ev-${id}-${status}-${at}`, id, status, minute(at), {
+        startedAt: id === 'rec-2' ? minute(20) : undefined, consentEnforced,
+      })));
       await settle();
     },
     async pass(ms: number) {
