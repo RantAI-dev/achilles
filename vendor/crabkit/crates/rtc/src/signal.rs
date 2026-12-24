@@ -142,16 +142,21 @@ impl Engine {
         if !msids.is_empty() {
             sdp = crate::pc::rewrite_msids(&sdp, &msids);
         }
-        let no_red: Vec<String> = crate::pc::offered_audio_tracks(&sd.sdp)
-            .into_iter()
-            .filter(|(mid, cid)| {
-                self.offered_track_info(pid, mid, cid)
-                    .is_some_and(|i| !crate::media::red_enabled(i))
-            })
-            .map(|(mid, _)| mid)
-            .collect();
+        let offered = crate::pc::offered_audio_tracks(&sd.sdp);
+        let mids_of = |wants: fn(&pb::TrackInfo) -> bool| -> Vec<String> {
+            offered
+                .iter()
+                .filter(|(mid, cid)| self.offered_track_info(pid, mid, cid).is_some_and(wants))
+                .map(|(mid, _)| mid.clone())
+                .collect()
+        };
+        let no_red = mids_of(|i| !crate::media::red_enabled(i));
         if !no_red.is_empty() {
             sdp = crate::pc::demote_red(&sdp, &no_red);
+        }
+        let dtx = mids_of(|i| !i.disable_dtx);
+        if !dtx.is_empty() {
+            sdp = crate::pc::request_dtx(&sdp, &dtx);
         }
         p.send(Resp::Answer(pb::SessionDescription {
             r#type: "answer".into(),
