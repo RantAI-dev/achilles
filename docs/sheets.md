@@ -336,9 +336,11 @@ object storage and can run its own program for the export.
 
 The CSV holds the text each cell shows, with formulas calculated, in UTF-8 with CRLF line ends.
 A number without a format of its own is the exception: the file has up to 15 significant digits of
-it, with a decimal point in every locale, where the cell may show fewer. The file runs to the last
-row and column with a value, hidden ones included. A text that starts with `=` is written as it is,
-so a spreadsheet program that opens the file reads it as a formula.
+it, with a decimal point in every locale, where the cell may show fewer. Where the plain form would
+take more than 15 written digits, the zeros in front included, it has an exponent, as
+`3.33333333333333E-1`, because the import reads no longer number. The file runs to the last row and
+column with a value, hidden ones included. A text that starts with `=` is written as it is, so a
+spreadsheet program that opens the file reads it as a formula.
 
 | Status | Why |
 |---|---|
