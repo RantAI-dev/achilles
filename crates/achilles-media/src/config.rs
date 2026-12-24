@@ -112,6 +112,17 @@ pub struct HostLimits {
     /// An event carries the room and the participant with their metadata. 16 MiB is 4 KiB for
     /// each of 4,096 events.
     pub event_bytes: usize,
+    /// How long the engine thread remembers that a person was removed, that a room was deleted
+    /// or that rights were changed, for tokens that are older than that.
+    ///
+    /// Six hours is the life LiveKit's libraries give a token when nobody says otherwise. Ours
+    /// live minutes.
+    pub decisions_kept: Duration,
+    /// How many of these decisions are remembered. The oldest one is forgotten first.
+    ///
+    /// 16,384 is a meeting of 25 people that ends with everybody removed, twice a minute for
+    /// more than five hours. One takes a few hundred bytes, so all of them stay below 8 MiB.
+    pub decisions: usize,
     /// How long a shutdown waits for the shell to take events and for the last signal messages
     /// to be handed over, before the thread ends anyway.
     ///
@@ -128,6 +139,8 @@ impl Default for HostLimits {
             signal_bytes: 4 << 20,
             events: 4096,
             event_bytes: 16 << 20,
+            decisions_kept: Duration::from_secs(6 * 60 * 60),
+            decisions: 16_384,
             shutdown_drain: Duration::from_secs(5),
         }
     }

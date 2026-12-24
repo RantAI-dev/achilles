@@ -5,6 +5,7 @@
 
 mod bounds;
 mod client;
+mod decisions;
 mod meeting;
 mod panics;
 
