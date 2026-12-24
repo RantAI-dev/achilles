@@ -12,6 +12,7 @@ import {
   dropQueues,
   hang,
   LIMITS,
+  MIB,
   reaches,
   row,
   until,
@@ -82,6 +83,31 @@ async function completedAfterReload(demo: Demo) {
   demo.hooks.before = undefined;
   await demo.transport.request({ ...sent!, signal: undefined });
   return { queue, id: id(), blobId: [...demo.parts.uploads.keys()][0], puts: demo.puts.length };
+}
+
+/** The server gives a checked upload back to the sender, and storage no longer lists part 3. */
+async function reopenedWhileChecked(demo: Demo, queue: ReturnType<Demo['queue']>, id: string, blobId: string) {
+  await reaches(queue, id, 'checking');
+  await until(() => demo.clock.sleeping === 1, 'the check wait');
+  const upload = demo.parts.uploads.get(blobId)!;
+  upload.state = 'open';
+  upload.parts.delete(3);
+  queue.wake(blobId);
+  await until(() => !['checking', 'uploading'].includes(row(queue, id).status), () => row(queue, id));
+}
+
+/** The row asks for the file and shows what storage has; the same file then finishes the upload. */
+async function finishesFromTheChosenFile(demo: Demo, queue: ReturnType<Demo['queue']>, id: string, blobId: string) {
+  const held = 2 * demo.parts.partSize(demo.parts.uploads.get(blobId)!, 1);
+  expect(row(queue, id)).toMatchObject({ status: 'interrupted', sentBytes: held, progress: held / (17 * MIB) });
+  const sent = demo.puts.length;
+
+  queue.resume(id, bigFile('interview.wav'));
+  await reaches(queue, id, 'checking');
+  expect(demo.puts.slice(sent)).toEqual([3]);
+  await demo.check(blobId);
+  queue.wake(blobId);
+  await reaches(queue, id, 'done');
 }
 
 describe('cancel', () => {
@@ -256,6 +282,22 @@ describe('after a reload', () => {
 
     expect(row(queue, id())).toMatchObject({ status: 'interrupted', message: MULTIPART_MESSAGES.notSameFile });
     expect(demo.puts.length).toBe(sent);
+  });
+
+  test('an upload reopened after the chosen file was dropped asks for the file again', async () => {
+    const demo = demoUploads();
+    const { queue, id, blobId } = await completedAfterReload(demo);
+    queue.resume(id, bigFile('interview.wav'));
+    await reopenedWhileChecked(demo, queue, id, blobId);
+    await finishesFromTheChosenFile(demo, queue, id, blobId);
+  });
+
+  test('an upload reopened during a check that a reload resumed asks for the file', async () => {
+    const demo = demoUploads();
+    const before = await beingChecked(demo);
+    const { queue, id } = await reload(demo, before.queue);
+    await reopenedWhileChecked(demo, queue, id(), before.blobId);
+    await finishesFromTheChosenFile(demo, queue, id(), before.blobId);
   });
 
   test('a retry on an upload past its expiresAt says that it expired', async () => {
