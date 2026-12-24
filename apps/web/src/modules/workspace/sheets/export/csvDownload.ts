@@ -79,7 +79,9 @@ function failureText(error: unknown): string {
   if (status === 413) return 'This sheet is too large to download as CSV, so move part of it to another sheet and try again.';
   if (status !== 429 && status !== 503) return EXPORT_FAILED;
   const when = seconds ? `in ${seconds} second${seconds === 1 ? '' : 's'}` : 'in a moment';
-  return `${status === 429 ? 'Another download of yours is still running' : 'The server is busy'}, so try again ${when}.`;
+  // Their other export still runs, or they made many in a short time: the answer does not say which.
+  if (status === 429) return `You can start another download ${when}.`;
+  return `The server is busy, so try again ${when}.`;
 }
 
 async function finish(parts: CsvDownload): Promise<string | null> {
