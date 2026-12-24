@@ -199,6 +199,14 @@ impl TemporalDropper {
     /// here. Before the first key frame of the stream there is nothing to carry over: the answer is
     /// `true` and `on_packet` starts the stream.
     ///
+    /// A publisher that starts its numbers again, far lower, on the same SSRC is a change of source
+    /// too. Its packets are [`Received::TooOld`] and dropped until this answers `true` for that SSRC.
+    /// The dropper does not notice such a restart, that is the caller's part. In our engine the
+    /// receive side refuses packets that far back before a caller sees them, so the only change it
+    /// hands on is a new SSRC.
+    ///
+    /// Not again for a source that was accepted: each `true` is a new switch.
+    ///
     /// Two differences from LiveKit:
     /// - Another source begins at a key frame. LiveKit moves its offsets at the first packet it
     ///   selects of the new SSRC (forwarder.go:2169-2174) and waits for a key frame only when the
