@@ -82,7 +82,18 @@ export function reachable(seen: Seen, who: string): { address: string; port: num
   });
 }
 
-/** Tracks for which an offer of the server has a place, by the sid of the track. */
-export const offeredTracks = (events: readonly RigEvent[], who: string): { id: number; tracks: string[] }[] =>
-  states(events, who, `${SIGNAL}offer`)
+/** An offer of the server and the tracks it has a place for, by their sid. */
+export interface Offer {
+  id: number;
+  tracks: string[];
+}
+
+/** The number in the first answer somebody gave, and the offers before and after it, in the order they were told. */
+export function aroundAnswer(events: readonly RigEvent[], who: string): { before: Offer[]; answered?: number; after: Offer[] } {
+  const all = states(events, who);
+  const first = all.findIndex(({ name }) => name === `${SIGNAL}answered`);
+  const offers = (some: StateEvent[]) => some.filter(({ name }) => name === `${SIGNAL}offer`)
     .map(({ detail }) => ({ id: Number(detail?.id), tracks: Object.values((detail?.midToTrackId ?? {}) as Record<string, string>) }));
+  if (first < 0) return { before: offers(all), after: [] };
+  return { before: offers(all.slice(0, first)), answered: Number(all[first]!.detail?.id), after: offers(all.slice(first)) };
+}
