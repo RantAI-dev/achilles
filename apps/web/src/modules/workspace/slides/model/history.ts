@@ -127,7 +127,15 @@ export function createHistory(doc: Y.Doc, textOrigin: unknown, replayed?: (actio
     // A step of which nothing is left is passed over, so that a press does something.
     while (done === false && stack().length > 0) {
       const items = stepOn(stack());
-      const over = limits.passed(items, rehearsal(kind, items.length));
+      let over: ReturnType<typeof limits.passed>;
+      try {
+        over = limits.passed(items, rehearsal(kind, items.length));
+      } catch (error) {
+        // A step over a limit waits for room. One that throws on the copy always would, and block all older ones.
+        stack().splice(-items.length);
+        changed();
+        throw error;
+      }
       if (over) done = { refused: over };
       else {
         const action = items[0].meta.get('action') as number | null;

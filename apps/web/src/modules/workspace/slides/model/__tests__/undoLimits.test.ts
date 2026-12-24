@@ -78,6 +78,55 @@ const PLACES: [string, Record<string, Value>, (doc: Y.Doc) => Y.XmlFragment][] =
   ['the notes', text(null), (doc) => pagesOf(doc).get('s')!.get('notes') as Y.XmlFragment],
 ];
 
+describe('the trial of a step near a limit', () => {
+  for (const kind of ['undo', 'redo'] as const) {
+    test(`${kind}: one over the limit keeps the step, one that throws costs it and no older one`, () => {
+      const doc = docOf(deck());
+      const body = () => bodyIn(doc);
+      const page = pagesOf(doc).get('s')!;
+      if (kind === 'undo') write(body, doc, 20_000);
+      const history = createHistory(doc, TEXT);
+      const rename = () => history.step(() => doc.transact(() => page.set('name', 'Budget'), history.origin));
+      if (kind === 'undo') {
+        rename();
+        erase(body, doc, 20_000);
+      } else {
+        write(body, doc, 20_000);
+        history.cut();
+        rename();
+        history.undo();
+        history.undo();
+      }
+      const { second, exchange } = other(doc);
+      write(() => bodyIn(second), second, 30_000);
+      exchange();
+      const name = page.get('name');
+      refused(doc, history, kind, 'text');
+
+      const real = Y.UndoManager.prototype[kind];
+      // As Yjs throws (https://github.com/yjs/yjs/issues/858), and on the copy only.
+      Y.UndoManager.prototype[kind] = function (this: Y.UndoManager) {
+        if (this.doc === doc) return real.call(this);
+        return this.doc.transact(() => {
+          this[`${kind}Stack`].pop();
+          throw new TypeError('collected');
+        }, this);
+      };
+      let heard = 0;
+      history.subscribe(() => void (heard += 1));
+      try {
+        expect(() => history[kind]()).toThrow('collected');
+      } finally {
+        Y.UndoManager.prototype[kind] = real;
+      }
+      expect([bodyUnits(body()), page.get('name'), heard]).toEqual([30_000, name, 1]);
+      expect(history[kind]()).toBe(true);
+      expect(page.get('name')).toBe(kind === 'undo' ? undefined : 'Budget');
+      expect(kind === 'undo' ? history.canUndo : history.canRedo).toBe(false);
+    });
+  }
+});
+
 describe('letters of a body', () => {
   for (const [name, element, find] of PLACES) {
     test(`in ${name}: undo waits until there is room again`, () => {
