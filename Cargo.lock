@@ -218,6 +218,7 @@ dependencies = [
  "crabkit-proto",
  "crabkit-rtc",
  "flate2",
+ "http-body-util",
  "percent-encoding",
  "serde",
  "serde_json",
