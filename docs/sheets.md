@@ -328,7 +328,8 @@ with client id 2.
 An import of the format `xlsx` (at most 50 MiB) keeps each sheet with its cells, formulas, number
 formats and styles, row and column sizes, hidden rows, columns and sheets, merges, frozen panes, tab
 colour and defined names. What a document does not hold is left out and counted in the job's
-`dropped`. A sheet ends at its last content or merge, never at a format.
+`dropped`, pictures among it, under `images`. A sheet ends at its last content or merge, never at
+a format.
 
 - **Refused.** A file with macros, an encrypted one, the old binary format and another Office file
   under the name of a workbook fail with `unsupported_media_type`. A damaged one, one with NUL in a
