@@ -3,8 +3,11 @@
 //!
 //! A stored picture is a ready blob of the person who started the import, counted by its upload
 //! reservation until the first snapshot pins it. Giving one back ends the reservation and
-//! schedules `blob.reclaim`, which keeps any blob that something uses. A server that dies gives
-//! nothing back: the reservation ends within the hour and the storage reconciliation takes it.
+//! schedules `blob.reclaim`, which keeps any blob that something uses.
+//!
+//! Only a picture whose write answered `Ok` is given back, so a run gives back what it stored
+//! itself. A commit whose answer was lost, and a server that dies, are left to the reservation,
+//! which ends within the hour, and to the storage reconciliation.
 //!
 //! Many pictures can take longer than one lease, so each of them first extends the job's claim.
 
@@ -36,15 +39,14 @@ const MAX_TOTAL_BYTES: usize = 100 * 1024 * 1024;
 /// the first pictures are no longer counted or kept.
 pub(super) const PICTURE_PHASE: Duration = Duration::from_secs(600);
 
-/// The pictures one run stored, or began to store. Dropping it gives them back.
+/// The pictures one run stored, and the one it is storing. Dropping it gives them back.
 pub(super) struct Pictures {
     pool: PgPool,
     quota_guard: Arc<dyn BlobQuotaGuard>,
     org_id: Uuid,
-    /// Only ids that no blob had when this run took them.
-    taken: Vec<Uuid>,
-    /// The write in flight. It runs to its end also when the run is dropped.
-    writing: Option<JoinHandle<Result<Blob, BlobError>>>,
+    /// The write in flight and its id. It runs to its end also when the run is dropped.
+    writing: Option<(Uuid, JoinHandle<Result<Blob, BlobError>>)>,
+    /// The writes that answered `Ok`: the blobs this run made, and the only ones it gives back.
     stored: Vec<(Uuid, ImageSize)>,
 }
 
@@ -56,13 +58,14 @@ impl Pictures {
 
     /// The asset has them: nothing is given back.
     pub(super) fn keep(mut self) {
-        self.taken.clear();
+        self.stored.clear();
     }
 }
 
 impl Drop for Pictures {
     fn drop(&mut self) {
-        if self.taken.is_empty() {
+        let writing = self.writing.take();
+        if self.stored.is_empty() && writing.is_none() {
             return;
         }
         // Without a runtime the reservations run out, as for a server that died.
@@ -72,15 +75,19 @@ impl Drop for Pictures {
         let pool = self.pool.clone();
         let quota_guard = Arc::clone(&self.quota_guard);
         let org_id = self.org_id;
-        let taken = std::mem::take(&mut self.taken);
-        let writing = self.writing.take();
+        let mut made: Vec<Uuid> = self.stored.drain(..).map(|(blob_id, _)| blob_id).collect();
         // A task of its own: the drop may happen inside the transaction that failed.
         runtime.spawn(async move {
-            // A write may still commit its row, so the give back comes after it.
-            if let Some(writing) = writing {
-                let _ = writing.await;
+            // The write in flight may still make its blob, so the give back comes after it.
+            if let Some((blob_id, writing)) = writing
+                && matches!(writing.await, Ok(Ok(_)))
+            {
+                made.push(blob_id);
             }
-            if let Err(error) = give_back(&pool, quota_guard.as_ref(), org_id, &taken).await {
+            if made.is_empty() {
+                return;
+            }
+            if let Err(error) = give_back(&pool, quota_guard.as_ref(), org_id, &made).await {
                 tracing::warn!(%org_id, %error, "giving back the pictures of an import failed");
             }
         });
@@ -118,7 +125,6 @@ impl OfficeImports {
             pool: self.pool.clone(),
             quota_guard: Arc::clone(&self.quota_guard),
             org_id: job.org_id,
-            taken: Vec::new(),
             writing: None,
             stored: Vec::new(),
         };
@@ -165,17 +171,6 @@ impl OfficeImports {
                 height: i32::try_from(raster.height).map_err(internal)?,
             };
             let blob_id = picture.blob_id;
-            // The store answers an id that a blob has with that blob, which is not this run's
-            // to register or to give back.
-            let exists: bool =
-                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM blobs WHERE id = $1)")
-                    .bind(blob_id)
-                    .fetch_one(&self.pool)
-                    .await?;
-            if exists {
-                return Err(internal("an importer named the id of an existing blob"));
-            }
-            pictures.taken.push(blob_id);
             let extension = raster.content_type.trim_start_matches("image/");
             let filename = format!("picture.{extension}");
             let blobs = Arc::clone(&self.blobs);
@@ -185,7 +180,7 @@ impl OfficeImports {
                 let _slot = slot;
                 let bytes = Bytes::from(bytes);
                 blobs
-                    .create_ready_with_quota(
+                    .create_new_ready_with_quota(
                         &person,
                         blob_id,
                         &filename,
@@ -194,7 +189,7 @@ impl OfficeImports {
                     )
                     .await
             });
-            let written = pictures.writing.insert(writing).await;
+            let written = (&mut pictures.writing.insert((blob_id, writing)).1).await;
             pictures.writing = None;
             written
                 .map_err(internal)?

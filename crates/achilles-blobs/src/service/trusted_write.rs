@@ -7,6 +7,17 @@ use crate::orphan_keys::enqueue_orphan_key;
 /// Long enough for a commit whose answer was lost to reach the database.
 const LOST_COMMIT_DRAIN_DELAY: Duration = Duration::from_secs(3600);
 
+/// Which of the three writes this is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadyWrite {
+    /// Reserves nothing. An id that a ready blob has is answered with that blob.
+    Trusted,
+    /// Like `Trusted`, and reserves the size.
+    Reserved,
+    /// Reserves the size. An id that any blob has is a conflict.
+    New,
+}
+
 impl BlobService {
     /// Stores `bytes` as a ready blob under `id`, for trusted server-side writes such as seed-dev.
     /// The declared type must match the type the bytes announce, or the call is `invalid_request`.
@@ -23,7 +34,8 @@ impl BlobService {
         content_type: &str,
         bytes: Bytes,
     ) -> Result<Blob, BlobError> {
-        self.create_ready_inner(caller, id, filename, content_type, bytes, false)
+        let write = ReadyWrite::Trusted;
+        self.create_ready_inner(caller, id, filename, content_type, bytes, write)
             .await
     }
 
@@ -39,7 +51,24 @@ impl BlobService {
         content_type: &str,
         bytes: Bytes,
     ) -> Result<Blob, BlobError> {
-        self.create_ready_inner(caller, id, filename, content_type, bytes, true)
+        let write = ReadyWrite::Reserved;
+        self.create_ready_inner(caller, id, filename, content_type, bytes, write)
+            .await
+    }
+
+    /// Like [`BlobService::create_ready_with_quota`], but the id must be unused: a blob that has
+    /// it, in any state, organization or owner, is a conflict and stays as it is. `Ok` means that
+    /// this call stored the blob.
+    pub async fn create_new_ready_with_quota(
+        &self,
+        caller: &Caller,
+        id: Uuid,
+        filename: &str,
+        content_type: &str,
+        bytes: Bytes,
+    ) -> Result<Blob, BlobError> {
+        let write = ReadyWrite::New;
+        self.create_ready_inner(caller, id, filename, content_type, bytes, write)
             .await
     }
 
@@ -50,7 +79,7 @@ impl BlobService {
         filename: &str,
         content_type: &str,
         bytes: Bytes,
-        reserve_quota: bool,
+        write: ReadyWrite,
     ) -> Result<Blob, BlobError> {
         let org = caller.org()?;
         let subject = caller.subject()?;
@@ -58,7 +87,9 @@ impl BlobService {
         let audit_ctx = caller.audit_context()?;
 
         match self.load_row(caller.org_id, id).await {
-            Ok(row) if row.status == BlobStatus::Ready => return row.into_blob(),
+            Ok(row) if write != ReadyWrite::New && row.status == BlobStatus::Ready => {
+                return row.into_blob();
+            }
             Ok(_) => return Err(BlobError::Conflict),
             Err(BlobError::NotFound) => {}
             Err(err) => return Err(err),
@@ -160,6 +191,9 @@ impl BlobService {
             // A row with this id appeared after the lookup: keep its state, drop this copy.
             drop(tx);
             self.best_effort_delete(&key).await;
+            if write == ReadyWrite::New {
+                return Err(BlobError::Conflict);
+            }
             let raced = self.load_row(caller.org_id, id).await?;
             raced.ensure_served()?;
             return raced.into_blob();
@@ -173,7 +207,7 @@ impl BlobService {
             }
         };
 
-        if reserve_quota {
+        if write != ReadyWrite::Trusted {
             let reserved = self
                 .quota_guard
                 .reserve(

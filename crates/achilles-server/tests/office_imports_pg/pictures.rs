@@ -641,7 +641,13 @@ async fn a_full_quota_in_the_middle_leaves_nothing() {
         )
     );
     assert_eq!(world.assets().await, 0);
-    assert_given_back(&world, &deck.last_named()).await;
+    let named = deck.last_named();
+    assert_given_back(&world, &named[..1]).await;
+    // The second was refused, so there is nothing of it to give back.
+    assert!(!has_row(&world, named[1]).await);
+    assert!(!has_object(&world, named[1]));
+    assert!(!world.reserved(named[1]).await);
+    assert!(!world.reclaim_scheduled(named[1]).await);
     world.finish().await;
 }
 
@@ -988,5 +994,132 @@ async fn a_picture_phase_over_its_bound_is_tried_again() {
     assert_given_back(&world, &named[..1]).await;
     assert!(!has_row(&world, named[1]).await);
     assert_eq!(writes(&world) - before, 1);
+    world.finish().await;
+}
+
+/// An import of two pictures, held while the second is being written, with their ids.
+async fn second_write_held(
+    world: &World,
+    deck: &Deck,
+) -> (Uuid, tokio::task::JoinHandle<()>, Vec<Uuid>) {
+    deck.show([png(1, 1, 100), png(2, 2, 100)]);
+    let (job, _) = queue(world, &world.owner, None).await;
+    world.store.puts.hold(2);
+    let imports = world.imports.clone();
+    let running = tokio::spawn(async move {
+        imports.run_next().await.unwrap().unwrap();
+    });
+    world.store.puts.started_holding().await;
+    (job, running, deck.last_named())
+}
+
+/// Puts a ready upload of `who` under `id`.
+async fn occupy(world: &World, who: &Person, id: Uuid) {
+    world
+        .upload_under(id, who, "Team.png", &png(3, 3, 100))
+        .await;
+    sqlx::query(
+        "UPDATE blobs SET content_type = 'image/png', detected_type = 'image/png' WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&world.pool)
+    .await
+    .unwrap();
+}
+
+fn objects_of(world: &World, blob: Uuid) -> Vec<String> {
+    let objects = world.store.objects.lock().unwrap();
+    let mine = |key: &&String| key.contains(&blob.to_string());
+    objects.keys().filter(mine).cloned().collect()
+}
+
+/// The upload under `blob` is as it was made, and no asset has it.
+async fn assert_left_alone(world: &World, blob: Uuid) {
+    assert!(world.reserved(blob).await, "the reservation of {blob}");
+    assert!(!world.reclaim_scheduled(blob).await);
+    assert!(has_row(world, blob).await);
+    assert_eq!(objects_of(world, blob), [format!("blobs/{blob}")]);
+    assert_eq!(registrations(world, blob).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_import_stores_a_picture_only_under_an_unused_id() {
+    let (world, deck) = World::with_deck(LIMIT).await;
+    let budi = world.member("budi.santoso@sinar-abadi.test").await;
+    let (job, running, pictures) = second_write_held(&world, &deck).await;
+    occupy(&world, &budi, pictures[1]).await;
+    world.store.puts.release();
+    running.await.unwrap();
+
+    assert_eq!(failure(&world, job).await.0, "failed");
+    assert_given_back(&world, &pictures[..1]).await;
+    assert_left_alone(&world, pictures[1]).await;
+    assert_eq!(world.assets().await, 0);
+    world.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_import_registers_only_pictures_it_stored_itself() {
+    let (world, deck) = World::with_deck(LIMIT).await;
+    let (job, running, pictures) = second_write_held(&world, &deck).await;
+    occupy(&world, &world.owner, pictures[1]).await;
+    world.store.puts.release();
+    running.await.unwrap();
+
+    assert_eq!(failure(&world, job).await.0, "failed");
+    assert_eq!(world.assets().await, 0);
+    assert_given_back(&world, &pictures[..1]).await;
+    assert_left_alone(&world, pictures[1]).await;
+    world.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_import_gives_back_only_pictures_it_stored_itself() {
+    let (world, deck) = World::with_deck(LIMIT).await;
+    let budi = world.member("budi.santoso@sinar-abadi.test").await;
+    world.store.puts.fail(2);
+    let (job, running, pictures) = second_write_held(&world, &deck).await;
+    occupy(&world, &budi, pictures[1]).await;
+    world.store.puts.release();
+    running.await.unwrap();
+
+    assert_eq!(failure(&world, job).await.0, "queued");
+    assert_given_back(&world, &pictures[..1]).await;
+    assert_left_alone(&world, pictures[1]).await;
+    world.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_that_ends_after_its_run_is_given_back() {
+    let (world, deck) = World::with_deck(LIMIT).await;
+    deck.show([png(1, 1, 100)]);
+    let (job, _) = queue(&world, &world.owner, None).await;
+    world.store.puts.hold(1);
+    let running = tokio::spawn(world.imports.clone().run_next());
+    world.store.puts.started_holding().await;
+    let pictures = deck.last_named();
+    let (status, cancelled) = world.cancel(&world.owner, job).await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    running.await.unwrap().unwrap().unwrap();
+    world.store.puts.release();
+
+    assert_given_back(&world, &pictures).await;
+    world.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_refused_after_its_run_ended_gives_nothing_back() {
+    let (world, deck) = World::with_deck(LIMIT).await;
+    let budi = world.member("budi.santoso@sinar-abadi.test").await;
+    let (job, running, pictures) = second_write_held(&world, &deck).await;
+    let (status, cancelled) = world.cancel(&world.owner, job).await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    running.await.unwrap();
+    occupy(&world, &budi, pictures[1]).await;
+    world.store.puts.release();
+
+    // What is given back goes in one transaction, after the write in flight has answered.
+    assert_given_back(&world, &pictures[..1]).await;
+    assert_left_alone(&world, pictures[1]).await;
     world.finish().await;
 }

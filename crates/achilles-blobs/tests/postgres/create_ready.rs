@@ -3,7 +3,7 @@
 //! do not announce is refused before anything is stored.
 
 use achilles_blobs::{
-    BlobCleanupConfig, BlobCleanupDeps, NoQuota, OrphanDrainReport, drain_orphan_keys,
+    Blob, BlobCleanupConfig, BlobCleanupDeps, NoQuota, OrphanDrainReport, drain_orphan_keys,
 };
 use tokio::sync::Notify;
 
@@ -335,4 +335,68 @@ async fn an_object_whose_row_was_rolled_back_is_deleted_by_the_drain() {
     make_orphan_keys_due(&f).await;
     assert_eq!(drain(&f).await.deleted, 1);
     assert!(f.store.keys().is_empty());
+}
+
+async fn strict(service: &BlobService, me: &Caller, id: Uuid) -> Result<Blob, BlobError> {
+    let bytes = bytes::Bytes::from_static(PNG);
+    service
+        .create_new_ready_with_quota(me, id, "mine.png", "image/png", bytes)
+        .await
+}
+
+fn racing(f: &Fixture, org_id: Uuid, user_id: Uuid, id: Uuid) -> RaceRow {
+    RaceRow {
+        pool: f.db.pool.clone(),
+        org_id,
+        id,
+        user_id,
+        filename: "raced.png",
+        bytes: PNG,
+    }
+}
+
+#[tokio::test]
+async fn a_strict_write_needs_an_unused_id() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+    let id = Uuid::now_v7();
+    strict(&f.service, &me, id).await.unwrap();
+    let keys = f.store.keys();
+
+    let again = strict(&f.service, &me, id).await;
+    assert!(matches!(again, Err(BlobError::Conflict)), "{again:?}");
+    assert_eq!(f.store.keys(), keys, "no new object is written");
+    assert!(f.store.deletes().is_empty());
+
+    // The lookup sees the caller's organization only, so the insert refuses this one.
+    let other_org = f.create_org("Other").await;
+    let other = f.create_user(other_org, "member").await;
+    let elsewhere = strict(&f.service, &caller(other_org, other, false), id).await;
+    assert!(
+        matches!(elsewhere, Err(BlobError::Conflict)),
+        "{elsewhere:?}"
+    );
+    assert_eq!(f.store.keys(), keys, "its own object is deleted");
+    assert_eq!(f.store.deletes().len(), 1);
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn a_strict_write_is_refused_at_the_insert() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+    let id = Uuid::now_v7();
+    f.store.arm_put_race(racing(&f, org_id, user_id, id));
+
+    let refused = strict(&f.service, &me, id).await;
+    assert!(matches!(refused, Err(BlobError::Conflict)), "{refused:?}");
+    assert_eq!(f.store.deletes().len(), 1, "its own object is deleted");
+    assert!(f.store.keys().is_empty());
+    assert_eq!(audit_count(&f, id).await, 0);
+    assert_eq!(blob_rows(&f, id).await, 1);
+    f.finish().await;
 }
