@@ -192,7 +192,8 @@ pub struct StreamAllocator {
 }
 
 /// Every field of the Go struct but the mutex, the callback and what the head of the module names
-/// as left out, for the tests.
+/// as left out, for the tests. `output` is what the next answer of [`StreamAllocator::process`] holds
+/// so far.
 #[doc(hidden)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct StreamAllocatorDebugState {
@@ -215,8 +216,10 @@ pub struct StreamAllocatorDebugState {
     pub is_started: bool,
     pub is_stopped: bool,
     pub counters: Counters,
+    pub output: AllocatorOutput,
     pub bwe: RemoteBweState,
     pub prober: ProberState,
+    pub prober_next_wake_up: Option<MonoNanos>,
 }
 
 impl StreamAllocator {
@@ -619,8 +622,10 @@ impl StreamAllocator {
             is_started: self.is_started,
             is_stopped: self.is_stopped,
             counters: self.counters,
+            output: self.output.clone(),
             bwe: self.bwe.debug_state(),
             prober: self.prober.debug_state(),
+            prober_next_wake_up: self.prober.next_wake_up(),
         }
     }
 }
