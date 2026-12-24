@@ -124,7 +124,7 @@ impl Engine {
             // free slots = recv-only m-lines of this offer not already carrying a downtrack
             let slots = crate::pc::offered_recvonly(&sd.sdp);
             let sub = self.sub_id(pid);
-            self.bind_free_mids(sub, slots, now)
+            self.bind_free_mids(sub, slots, &crate::pc::offered_mids(&sd.sdp), now)
         } else {
             Vec::new()
         };
