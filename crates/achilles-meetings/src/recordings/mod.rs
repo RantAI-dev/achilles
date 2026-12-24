@@ -15,6 +15,7 @@ mod purge;
 mod reconcile;
 mod reconcile_rust;
 mod service;
+mod start_limits;
 mod start_retry;
 mod store;
 mod transitions;
@@ -43,6 +44,9 @@ pub use reconcile::{
     ReconcileReport, RecordingReconcileDeps, reconcile_once, run_recording_reconcile,
 };
 pub use service::{RecordingService, RecordingWakes};
+pub use start_limits::{
+    MAX_STORED_LOG_BYTES, MAX_WAITING_COMPOSE_SECONDS, check_rust_start_limits,
+};
 pub use store::{
     MAX_RECORDING_BYTES, NewRecordingBlob, RecordingBlobStore, RecordingOutputStore,
     RecordingStoreError, VerifiedRecording,

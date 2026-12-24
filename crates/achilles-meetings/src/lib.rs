@@ -77,8 +77,9 @@ pub use recordings::{
     MAX_LOG_OBJECTS_PER_RECORDING, OpenError, SealError, open_log_object, seal_log_object,
 };
 pub use recordings::{
-    OpenUpload, OpenUploadsPage, PurgeObjectPage, PurgeReport, RecordingPurgeDeps,
-    RecordingPurgeStore, SecondNetReport, purge_once, purge_second_net_once, run_recording_purge,
+    MAX_STORED_LOG_BYTES, MAX_WAITING_COMPOSE_SECONDS, OpenUpload, OpenUploadsPage,
+    PurgeObjectPage, PurgeReport, RecordingPurgeDeps, RecordingPurgeStore, SecondNetReport,
+    check_rust_start_limits, purge_once, purge_second_net_once, run_recording_purge,
 };
 pub use service::MeetingService;
 pub use session_access::{ReadableSessions, session_readers_for_test};
