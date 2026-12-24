@@ -35,6 +35,7 @@ import { sayLeaveGoodbye } from './leaveGoodbye';
 import { createLocalLinkMonitor } from './localLinkMonitor';
 import { disconnectOnPageHide } from './pageLeave';
 import { setScreenShareWithAudio } from './screenShareConfig';
+import { askForRaisedHands, sendRaisedHand } from './raisedHand';
 import { createPresenceHints } from './roomPresence';
 
 const REACTION_TTL_MS = 4000;
@@ -224,15 +225,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         localLinkDown = false;
         qualityTracker.clearAll();
         [room.localParticipant, ...room.remoteParticipants.values()].forEach(feedLastQuality);
-        if (handRaisedByIdentity.has(options.identity)) {
-          const payload = encoder.encode(JSON.stringify({ raised: true }));
-          void room.localParticipant
-            .publishData(payload, {
-              reliable: true,
-              topic: MEDIA_TOPICS.hand,
-            })
-            .catch(() => {});
-        }
+        if (handRaisedByIdentity.has(options.identity)) sendRaisedHand(room.localParticipant);
         isRecording = Boolean(room.isRecording);
         const consentedOnReconnect = options.isRecordingConsented
           ? options.isRecordingConsented(isRecording)
@@ -315,16 +308,8 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         presence.forgetLeft(participant.identity);
         cancelExpiringTimer(announcedTimers, participant.identity);
         cancelExpiringTimer(leftTimers, participant.identity);
-        if (handRaisedByIdentity.has(options.identity)) {
-          const payload = encoder.encode(JSON.stringify({ raised: true }));
-          void room.localParticipant
-            .publishData(payload, {
-              reliable: true,
-              topic: MEDIA_TOPICS.hand,
-              destinationIdentities: [participant.identity],
-            })
-            .catch(() => {});
-        }
+        // Kept for a joiner whose page does not ask.
+        if (handRaisedByIdentity.has(options.identity)) sendRaisedHand(room.localParticipant, participant.identity);
         emit();
       });
 
@@ -428,6 +413,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           topic: MEDIA_TOPICS.presence,
         })
         .catch(() => {});
+      askForRaisedHands(room.localParticipant);
 
       // A refused or missing device must not cost the join: the user stays in with it off, and the
       // snapshot shows it off, which the UI turns into a notice.

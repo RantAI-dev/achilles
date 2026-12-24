@@ -565,3 +565,45 @@ describe('presence hints in livekitSession', () => {
     await session.leave();
   });
 });
+
+describe('a raised hand and a person who joins', () => {
+  const handSends = (room: FakeRoom) =>
+    room.localParticipant.publishedData
+      .filter((d) => d.options.topic === MEDIA_TOPICS.hand)
+      .map((d) => ({ body: JSON.parse(decoder.decode(d.payload)) as unknown, to: d.options.destinationIdentities }));
+  const ask = (room: FakeRoom, participant: FakeParticipant | undefined, from: string): void =>
+    room.emit(RoomEvent.DataReceived, presencePayload({ ask: true }), participant, undefined, MEDIA_TOPICS.hand, undefined, from);
+
+  it('asks the room who has a hand up once it has connected', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    expect(handSends(FakeRoom.lastInstance!)).toEqual([{ body: { ask: true }, to: undefined }]);
+    await session.leave();
+  });
+
+  // A reload the server heard no leave for: the new session keeps the identity, so no join event fires here.
+  it('answers the ask of a joiner it already knows, with no join event for the new session', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const guest = new FakeParticipant('guest-1');
+    room.remoteParticipants.set(guest.identity, guest);
+    room.emit(RoomEvent.ParticipantConnected, guest);
+    await session.setHandRaised(true);
+    const before = handSends(room).length;
+    ask(room, guest, 'guest-1');
+    expect(handSends(room).slice(before)).toEqual([{ body: { raised: true }, to: ['guest-1'] }]);
+    await session.leave();
+  });
+
+  it('answers an ask from someone not listed yet, and only while its own hand is up', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const connected = handSends(room).length;
+    ask(room, undefined, 'guest-2');
+    expect(handSends(room)).toHaveLength(connected);
+    await session.setHandRaised(true);
+    const before = handSends(room).length;
+    ask(room, undefined, 'guest-2');
+    expect(handSends(room).slice(before)).toEqual([{ body: { raised: true }, to: ['guest-2'] }]);
+    await session.leave();
+  });
+});
