@@ -13,9 +13,11 @@ mod support;
 use std::collections::BTreeMap;
 
 use achilles_sheet_codec::filter::{
-    Condition, DateOp, Filter, List, NumberOp, StoredFilter, Test, TextOp,
+    Condition, DateOp, Filter, Item, List, NumberOp, Source, StoredFilter, Test, TextOp,
+    read_filter,
 };
 use achilles_sheet_codec::raw::RawSheet;
+use achilles_sheet_codec::rules::RuleError;
 use achilles_sheet_codec::{Area, Sheet};
 use support::*;
 
@@ -169,6 +171,72 @@ fn the_cut_of_a_cell_text_keeps_whole_characters() {
     let condition = when(Test::Text(TextOp::Is, head.clone()));
     assert!(passes(&condition, &format!("{head}\u{1F600}"), None));
     assert!(!passes(&condition, &format!("{head}b"), None));
+}
+
+// ---- Reading
+
+/// Heads and keys in the order a reader asks for them. Asking past the last one fails the test.
+struct Script(std::vec::IntoIter<Result<Item<'static>, &'static str>>);
+
+impl Source<'static> for Script {
+    fn item(&mut self) -> Option<Item<'static>> {
+        Some(self.0.next().expect("read past the script").unwrap())
+    }
+
+    fn key(&mut self) -> Option<&'static str> {
+        Some(self.0.next().expect("read past the script").unwrap_err())
+    }
+}
+
+#[test]
+fn a_count_past_its_limit_is_refused_before_anything_in_it_is_read() {
+    let cols = [Ok(Item::Map(1)), Err("cols")];
+    let column = [Ok(Item::Map(1)), Err("c1")];
+    let cases: [(&str, Vec<Result<Item<'static>, &'static str>>); 6] = [
+        ("the filter", vec![Ok(Item::Map(u64::MAX))]),
+        ("cols", [&cols[..], &[Ok(Item::Map(257))]].concat()),
+        (
+            "a condition",
+            [&cols[..], &column, &[Ok(Item::Map(3))]].concat(),
+        ),
+        (
+            "a list",
+            [
+                &cols[..],
+                &column,
+                &[Ok(Item::Map(1)), Err("hide"), Ok(Item::List(5_001))],
+            ]
+            .concat(),
+        ),
+        (
+            "a huge list",
+            [
+                &cols[..],
+                &column,
+                &[Ok(Item::Map(1)), Err("show"), Ok(Item::List(u64::MAX))],
+            ]
+            .concat(),
+        ),
+        (
+            "an operand that is a list",
+            [
+                &cols[..],
+                &column,
+                &[
+                    Ok(Item::Map(1)),
+                    Err("if"),
+                    Ok(Item::Map(2)),
+                    Err("value"),
+                    Ok(Item::List(u64::MAX)),
+                ],
+            ]
+            .concat(),
+        ),
+    ];
+    for (case, script) in cases {
+        let found = read_filter(&mut Script(script.into_iter()));
+        assert_eq!(found, Err(RuleError::Invalid), "{case}");
+    }
 }
 
 // ---- Property
