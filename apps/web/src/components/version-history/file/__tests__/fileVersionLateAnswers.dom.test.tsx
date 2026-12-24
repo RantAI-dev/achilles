@@ -40,8 +40,11 @@ const heading = () => screen.getByRole('heading', { level: 3 }).textContent;
 const download = () => screen.getByRole('button', { name: 'Download' });
 const button = (name: string) => screen.getByRole('button', { name });
 
-/** Holds the write, then answers that the version is gone, as every list read after it does. */
-function goneLate(method: string, ending: RegExp, versionId: string) {
+/**
+ * Holds the write, then answers that the version is gone, as every list read after it does: with
+ * that version left out, or as `listed` says.
+ */
+function goneLate(method: string, ending: RegExp, versionId: string, listed?: Listed) {
   let release = () => {};
   const gate = new Promise<void>((resolve) => (release = resolve));
   let gone = false;
@@ -53,17 +56,21 @@ function goneLate(method: string, ending: RegExp, versionId: string) {
     }
     const body = await pass();
     if (!gone || !is(req, 'GET', LIST)) return body;
-    const page = body as { data: { id: string }[] };
+    const page = body as Page;
+    if (listed) return listed(page);
     return { ...page, data: page.data.filter((version) => version.id !== versionId) };
   };
   return { script, release: () => act(async () => release()) };
 }
 
+type Page = { data: { id: string }[] };
+type Listed = (page: Page) => Page | Promise<Page>;
+
 /** A restore of version 1 that was started and then cancelled; the answer is still to come. */
-async function cancelledRestore() {
+async function cancelledRestore(listed?: Listed) {
   const w = await threeVersions();
   const [, , first] = (await listFileVersions(w.alex.transport, w.file.id)).data;
-  const write = goneLate('POST', RESTORE, first.id);
+  const write = goneLate('POST', RESTORE, first.id, listed);
   const seen = await openPanel(w.alex, w.file.id, write.script);
   await click(await row(1));
   await press('Restore this version');
@@ -167,5 +174,48 @@ describe('focus on the row of a version that goes', () => {
     await waitFor(() => expect(focused().textContent!.startsWith('Version 1')).toBe(true));
     await release();
     await focusOnMessage();
+  });
+});
+
+describe('Back from a version that was told gone', () => {
+  /** Narrow, the cancelled restore answered "gone", and Back pressed. */
+  async function backFromGone(listed?: Listed) {
+    setViewport('medium');
+    const { release } = await cancelledRestore(listed);
+    download().focus();
+    await release();
+    await screen.findByText(GONE);
+    await press('Back to list');
+  }
+
+  const onFirstRow = () =>
+    waitFor(async () => {
+      expect(focused() === (await rows())[0]).toBe(true);
+      expect(document.activeElement === document.body).toBe(false);
+    });
+
+  it('lands on the first row, not on the page', async () => {
+    await backFromGone();
+    await waitFor(async () => expect((await rows()).length).toBe(2));
+    await onFirstRow();
+  });
+
+  it('lands on the first row while the list is still read again', async () => {
+    let answer = () => {};
+    const gate = new Promise<void>((resolve) => (answer = resolve));
+    await backFromGone(async (page) => {
+      await gate;
+      return { ...page, data: page.data.slice(0, 2) };
+    });
+    await onFirstRow();
+    await act(async () => answer());
+    await waitFor(async () => expect((await rows()).length).toBe(2));
+    await onFirstRow();
+  });
+
+  it('lands on the message when no row is left', async () => {
+    await backFromGone((page) => ({ ...page, data: [] }));
+    const found = await screen.findByText(GONE);
+    await waitFor(() => expect(focused() === found).toBe(true));
   });
 });
