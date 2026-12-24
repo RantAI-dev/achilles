@@ -39,8 +39,8 @@ pub use reconcile::{
 };
 pub use service::{RecordingService, RecordingWakes};
 pub use store::{
-    MAX_RECORDING_BYTES, NewRecordingBlob, RecordingBlobStore, RecordingStoreError,
-    VerifiedRecording,
+    MAX_RECORDING_BYTES, NewRecordingBlob, RecordingBlobStore, RecordingOutputStore,
+    RecordingStoreError, VerifiedRecording,
 };
 pub(crate) use transitions::stop_active_recording_in_tx;
 pub use types::{ActiveRecording, MeetingRecording, RecordingEndReason, RecordingStatus};

@@ -63,9 +63,9 @@ pub use recordings::for_test as recordings_for_test;
 pub use recordings::{
     ActiveRecording, HashOutcome, MAX_RECORDING_BYTES, MeetingRecording, NewRecordingBlob,
     ReconcileReport, RecordingBlobStore, RecordingEndReason, RecordingHashDeps,
-    RecordingReconcileDeps, RecordingService, RecordingStatus, RecordingStoreError, RecordingWakes,
-    VerifiedRecording, drain_orphan_recording_keys, hash_once, reconcile_once,
-    recording_owned_keys, run_recording_hash_worker, run_recording_reconcile,
+    RecordingOutputStore, RecordingReconcileDeps, RecordingService, RecordingStatus,
+    RecordingStoreError, RecordingWakes, VerifiedRecording, drain_orphan_recording_keys, hash_once,
+    reconcile_once, recording_owned_keys, run_recording_hash_worker, run_recording_reconcile,
 };
 pub use recordings::{
     CaptureEnd, CaptureGrant, ComposeFailure, ComposeGrant, ComposeResult, ConsentInterval,
