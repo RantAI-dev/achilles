@@ -376,6 +376,20 @@ impl Prober {
         std::mem::take(&mut self.events)
     }
 
+    /// As [`Prober::process`] for a caller that may be late, as Go's goroutine is when it does not
+    /// get to run: the ticker holds one tick, so all the wake-ups missed are one round, at `now`, and
+    /// the next one comes a whole wait after it (prober.go:282-295).
+    #[must_use = "Go tells its listener about these"]
+    pub(crate) fn process_late(&mut self, now: MonoNanos) -> Vec<ProberEvent> {
+        if self.next_wake_up.is_some_and(|at| at <= now) {
+            self.next_wake_up = self
+                .run_round(now)
+                .and_then(|sleep_duration| now.checked_add(sleep_duration));
+        }
+
+        std::mem::take(&mut self.events)
+    }
+
     #[doc(hidden)]
     #[must_use]
     pub fn debug_state(&self) -> ProberState {
