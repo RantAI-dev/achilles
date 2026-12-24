@@ -59,6 +59,9 @@ per step, watched track and number:
   faster than they were sent, because packets came late or in a bunch. Such tones are heard, so they are
   not in `sound gone`. A tone counts for at most 90 ms, what it lasts beyond that was held to fill a hole
   and is gone. So is the time of a tone that is missing between stretched ones. This row has no limit.
+  The browser's own `insertedSamplesForDeceleration` and `removedSamplesForAcceleration` are recorded, but
+  they are no source for this row. They count slow changes that leave no gap in the melody. Near a gap it is
+  mostly filled-in sound that holds a tone longer, and the browser counts that as concealed.
 
 `## Look at this` under the table lists the streams on the slow link whose lip sync during the rate
 step is more than twice as far from zero as with the reference. It is a hint and no verdict.

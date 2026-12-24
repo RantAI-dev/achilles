@@ -88,6 +88,9 @@ export interface StatsEvent {
   concealedSamples?: number;
   silentConcealedSamples?: number;
   totalSamplesReceived?: number;
+  /** Samples the browser added to play sound slower, and took away to play it faster. */
+  insertedSamplesForDeceleration?: number;
+  removedSamplesForAcceleration?: number;
   qualityLimitationReason?: string;
 }
 
