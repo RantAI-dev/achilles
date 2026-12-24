@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::types::{MeetingRecording, RecordingStatus, parse_meeting_recording_row};
+use super::types::{
+    MeetingRecording, RecorderBackend, RecordingStatus, parse_meeting_recording_row,
+};
 use crate::error::MeetingError;
 use crate::session_access::session_readers;
 
@@ -29,7 +31,7 @@ pub(crate) async fn emit_recording_changed(
     recording_id: Uuid,
 ) -> Result<(), MeetingError> {
     let row = sqlx::query(
-        "SELECT meeting_id, session_number, status, started_by, \
+        "SELECT meeting_id, session_number, status, recorder_backend, started_by, \
                 to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
                 to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
                 end_reason, \
@@ -49,6 +51,11 @@ pub(crate) async fn emit_recording_changed(
         cause: format!("unknown recording status: {status_raw}"),
         retry: achilles_core::error::RetryClass::Refused,
     })?;
+    let backend_raw: String = row.try_get("recorder_backend")?;
+    let backend = RecorderBackend::parse(&backend_raw).ok_or_else(|| MeetingError::Internal {
+        cause: format!("unknown recorder backend: {backend_raw}"),
+        retry: achilles_core::error::RetryClass::Refused,
+    })?;
     let started_by: Option<Uuid> = row.try_get("started_by")?;
     let started_at: String = row.try_get("started_at")?;
     let ended_at: Option<String> = row.try_get("ended_at")?;
@@ -62,6 +69,7 @@ pub(crate) async fn emit_recording_changed(
         // A client knows the six statuses of the API: `composing` goes out as `processing`.
         "status": status.visible().as_str(),
         "isDeletable": status.is_deletable(),
+        "consentEnforced": backend.enforces_consent(),
         "startedBy": started_by.map(|id| id.hyphenated().to_string()),
         "startedAt": started_at,
         "endedAt": ended_at,

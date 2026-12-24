@@ -1,6 +1,7 @@
 //! Meeting recording domain types, state transitions, outbox events, and session access.
 
 mod access;
+mod consent;
 mod control;
 mod decide;
 mod decide_rust;
@@ -22,6 +23,7 @@ mod transitions;
 mod types;
 pub(crate) mod webhook;
 
+pub use consent::{ConsentDecision, ConsentInput, RecordingConsent};
 pub use control::{
     CaptureEnd, CaptureGrant, ComposeFailure, ComposeGrant, ComposeResult, ConsentInterval,
     ConsentView, ControlError, Lease, LimitKind, LogObjectMeta, Missing, RecorderControl,
@@ -53,6 +55,7 @@ pub use store::{
     RecordingStoreError, VerifiedRecording,
 };
 pub(crate) use transitions::stop_active_recording_in_tx;
+pub(crate) use types::RecorderBackend;
 pub use types::{ActiveRecording, MeetingRecording, RecordingEndReason, RecordingStatus};
 
 /// Test-only wrappers exposing `pub(crate)` transition and access functions to integration tests.
@@ -64,6 +67,7 @@ pub mod for_test {
     use crate::error::MeetingError;
 
     pub use super::access::ReadableRecording;
+    pub use super::consent::{StayInterval, StayIntervals};
     pub use super::hash_worker::{
         HashWorkerTimings, drain_orphan_recording_keys_with, hash_once_with_timings,
         run_recording_hash_worker_with_timings,
@@ -197,6 +201,14 @@ pub mod for_test {
         )
         .await?;
         Ok(claimed.map(|claim| (claim.attempt, claim.lease_until_us)))
+    }
+
+    /// The Stay intervals a recorder will read. Nothing outside the tests reads them yet.
+    pub async fn consent_view(
+        conn: &mut PgConnection,
+        recording_id: Uuid,
+    ) -> Result<StayIntervals, MeetingError> {
+        super::consent::consent_view(conn, recording_id).await
     }
 
     pub async fn bind_egress_id(

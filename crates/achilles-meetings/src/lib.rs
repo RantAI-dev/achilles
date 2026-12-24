@@ -72,6 +72,7 @@ pub use recordings::{
     ConsentView, ControlError, Lease, LimitKind, LogObjectMeta, Missing, RecorderControl,
     StoredLogObject,
 };
+pub use recordings::{ConsentDecision, ConsentInput, RecordingConsent};
 pub use recordings::{
     KeyMissing, LogKey, LogKeyConfigError, LogKeyring, MAX_LOG_OBJECT_BYTES,
     MAX_LOG_OBJECTS_PER_RECORDING, MAX_SEALED_LOG_OBJECT_BYTES, OpenError, SealError,
