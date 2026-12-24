@@ -18,6 +18,7 @@ export interface MonotonicRecordingEntry {
   endedAt: string | null;
   endReason: RecordingEndReason | null;
   updatedAt: string;
+  consentEnforced?: boolean;
   receivedAtMs?: number;
   receivedSeq?: number;
 }
@@ -246,13 +247,14 @@ export function frameToMonotonicEntry(
     endedAt: frame.endedAt,
     endReason: frame.endReason,
     updatedAt: frame.updatedAt,
+    ...(frame.consentEnforced === undefined ? {} : { consentEnforced: frame.consentEnforced }),
   };
 }
 
 export function toActiveRecordingResponse(
   entry: Pick<
     MonotonicRecordingEntry,
-    'id' | 'sessionNumber' | 'status' | 'startedBy' | 'startedAt' | 'updatedAt'
+    'id' | 'sessionNumber' | 'status' | 'startedBy' | 'startedAt' | 'updatedAt' | 'consentEnforced'
   >
 ): ActiveRecordingResponse | null {
   if (!isActiveRecordingStatus(entry.status)) return null;
@@ -263,6 +265,7 @@ export function toActiveRecordingResponse(
     startedBy: entry.startedBy,
     startedAt: entry.startedAt,
     updatedAt: entry.updatedAt,
+    consentEnforced: entry.consentEnforced ?? false,
   };
 }
 
@@ -277,6 +280,7 @@ export function recordRecordingChange(
     receivedSeq: nextRecordingClockSeq(),
   };
   const existing = monotonicRecordings.get(key);
+  if (existing?.id === candidate.id) candidate.consentEnforced ??= existing.consentEnforced;
   let unexpectedRecorded = false;
   let endedRecorded = false;
 

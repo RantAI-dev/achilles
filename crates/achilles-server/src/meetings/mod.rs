@@ -4,6 +4,7 @@ mod handlers;
 mod invite;
 mod leftover;
 mod messages;
+mod recording_consent;
 mod recordings;
 mod types;
 pub(crate) mod webhook;

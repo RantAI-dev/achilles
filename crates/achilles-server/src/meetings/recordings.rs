@@ -12,10 +12,14 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use serde::Serialize;
 
 use super::handlers::parse_empty_or_unit;
+use super::recording_consent::{
+    PutRecordingConsentRequest, RecordingConsentDecision, RecordingConsentResponse,
+    StartRecordingRequest, parse_start_request, put_recording_consent,
+};
 use super::types::JoinMeetingRequest;
 use super::{MeetingsCaller, MeetingsState, media_unavailable_error, unavailable_error};
 use crate::blobs::handlers::DownloadTarget;
@@ -115,6 +119,8 @@ pub(crate) struct ActiveRecordingResponse {
     pub started_by: Option<String>,
     pub started_at: String,
     pub updated_at: String,
+    /// Whether the recorder supports taking consent back during the recording.
+    pub consent_enforced: bool,
 }
 
 impl From<ActiveRecording> for ActiveRecordingResponse {
@@ -126,6 +132,7 @@ impl From<ActiveRecording> for ActiveRecordingResponse {
             started_by: r.started_by.map(|id| id.to_string()),
             started_at: r.started_at,
             updated_at: r.updated_at,
+            consent_enforced: r.consent_enforced,
         }
     }
 }
@@ -228,6 +235,7 @@ pub(crate) struct DownloadRecordingResponse {
         list_recordings,
         download_recording,
         delete_recording,
+        super::recording_consent::put_recording_consent,
     ),
     components(schemas(
         RecordingStatus,
@@ -236,6 +244,10 @@ pub(crate) struct DownloadRecordingResponse {
         MeetingRecordingResponse,
         MeetingRecordingPageResponse,
         DownloadRecordingResponse,
+        StartRecordingRequest,
+        PutRecordingConsentRequest,
+        RecordingConsentDecision,
+        RecordingConsentResponse,
     ))
 )]
 pub(super) struct RecordingsDoc;
@@ -258,6 +270,10 @@ pub(super) fn router() -> Router<MeetingsState> {
             "/v1/meetings/{id}/recordings/{recordingId}",
             delete(delete_recording),
         )
+        .route(
+            "/v1/meetings/{id}/recordings/{recordingId}/consent",
+            put(put_recording_consent),
+        )
 }
 
 fn parse_disposition(uri: &Uri) -> Result<ContentDisposition, ApiError> {
@@ -277,7 +293,7 @@ fn parse_disposition(uri: &Uri) -> Result<ContentDisposition, ApiError> {
     post,
     path = "/v1/meetings/{id}/recordings",
     params(("id" = String, Path, description = "Meeting id")),
-    request_body = Option<JoinMeetingRequest>,
+    request_body = Option<StartRecordingRequest>,
     responses(
         (status = 201, description = "Recording started", body = MeetingRecordingResponse),
         (status = 400, description = "Malformed meeting id or invalid body", body = ErrorEnvelope),
@@ -311,14 +327,19 @@ pub(crate) async fn start_recording(
     if !state.recording_egress_enabled() || !state.has_recording_egress() {
         return unavailable_error("recording is not enabled").into_response();
     }
-    if let Err(err) = parse_empty_or_unit(&headers, &bytes) {
-        return err.into_response();
-    }
+    let body = match parse_start_request(&headers, &bytes) {
+        Ok(body) => body,
+        Err(err) => return err.into_response(),
+    };
     let meeting_id = match parse_path_uuid("id", &raw_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    match state.recording_service().start(&caller, meeting_id).await {
+    match state
+        .recording_service()
+        .start_from_connection(&caller, meeting_id, body.connection_id.as_deref())
+        .await
+    {
         Ok(recording) => (
             StatusCode::CREATED,
             Json(MeetingRecordingResponse::from(recording)),
