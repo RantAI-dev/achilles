@@ -20,8 +20,7 @@ function useGrid(layer: React.RefObject<HTMLDivElement | null>, table: TableBox 
 }
 
 export function TableLayer({ tables, page, scale }: { tables: Tables; page: Page; scale: number }) {
-  const { table, rect, focus, typing, focusing } = tables;
-  const layer = useRef<HTMLDivElement>(null);
+  const { table, rect, focus, typing, focusing, layer } = tables;
   const cell = useRef<HTMLDivElement>(null);
   const grid = useGrid(layer, table);
   // Read before the commit: a cell that is about to go still has the focus now.
@@ -35,8 +34,9 @@ export function TableLayer({ tables, page, scale }: { tables: Tables; page: Page
     const slide = layer.current?.parentElement;
     const at = document.activeElement;
     if (!focusing.current || !slide) return;
-    // Never from the notes or the toolbar, where a person has gone since.
-    if (at && at !== document.body && !slide.contains(at)) return;
+    // Never from the notes or the toolbar, where a person has gone since. With the table deleted its
+    // tools go too, and the focus goes back to the slide from wherever it was.
+    if (focusing.current === 'cell' && at && at !== document.body && !slide.contains(at)) return;
     const to = focusing.current === 'slide' ? slide.querySelector<HTMLElement>('[role="application"]') : cell.current;
     if (!to) return;
     focusing.current = null;

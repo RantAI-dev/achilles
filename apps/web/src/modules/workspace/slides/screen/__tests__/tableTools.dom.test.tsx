@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { act, fireEvent } from '@testing-library/react';
 import { LIMIT } from '../../model/limits';
 import { mount, room } from './support';
-import { area, choose, deck, field, HIGH, key, LEFT, over, point, put, said, table, TOP, words, type View } from './tableSupport';
+import { area, choose, deck, field, focused, HIGH, key, LEFT, over, point, put, said, table, TOP, words, type View } from './tableSupport';
 
 const press = async (view: View, node: Element) => {
   await act(async () => void fireEvent.click(node));
@@ -169,6 +169,50 @@ describe('the tools of a table', () => {
     // Beside the table there is no menu of ours.
     await act(async () => void fireEvent.contextMenu(view.app(), { clientX: LEFT - 100, clientY: TOP - 3 * HIGH }));
     expect(items()).toHaveLength(0);
+  });
+
+  it('give the keys back to the chosen cell once one has run, and not after Escape', async () => {
+    const view = await mount(deck());
+    await choose(view, 1, 1);
+    /** As a person does: the button has the focus when its menu opens. */
+    const open = async (name: string | RegExp) => {
+      view.getByRole('button', { name }).focus();
+      await button(view, name);
+    };
+    const tool = async (menu: string | RegExp, name: string) => {
+      await open(menu);
+      await press(view, [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"], [role="dialog"] button')].find((each) => (each.getAttribute('aria-label') ?? each.textContent) === name)!);
+    };
+    const at = async () => (await view.settle(), focused());
+    for (const name of ['Insert row below', 'Add header row', 'Delete column']) {
+      await tool('Table', name);
+      expect(await at()).toBe('Table, row 2, column 2');
+    }
+    await tool('Borders', 'All borders');
+    expect(await at()).toBe('Table, row 2, column 2');
+    await tool('Cell fill', 'Accent 1');
+    expect([await at(), document.querySelector('[role="dialog"]')]).toStrictEqual(['Table, row 2, column 2', null]);
+    await tool(/^Vertical place/, 'Bottom');
+    expect(await at()).toBe('Table, row 2, column 2');
+    await point(view, 1, 2, { shiftKey: true });
+    await tool('Table', 'Merge cells');
+    expect(await at()).toBe('Table, row 2, column 2');
+    await open('Table');
+    await act(async () => void fireEvent.keyDown(document.activeElement!, { key: 'Escape' }));
+    expect(await at()).toBe('Table');
+    await tool('Table', 'Delete table');
+    await view.settle();
+    expect(document.activeElement).toBe(view.app());
+  });
+
+  it('give the keys back to the open text of a cell', async () => {
+    const view = await mount(deck());
+    await choose(view, 0, 0);
+    await key(view, 'Enter');
+    view.getByRole('button', { name: 'Table' }).focus();
+    await pick(view, 'Table', 'Insert row below');
+    await view.settle();
+    expect(document.activeElement).toBe(field(view));
   });
 
   it('come to a finger held on a cell of the chosen table, and nowhere else', async () => {

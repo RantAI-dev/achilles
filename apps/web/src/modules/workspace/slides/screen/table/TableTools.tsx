@@ -12,6 +12,7 @@ import { Pick } from '../Pick';
 import { Colors, COLOR_NAMES } from '../TextTools';
 import type { Scope } from './area';
 import { counted, type Place, type Side, type Tracks } from './commands';
+import { useBack } from './useBack';
 import type { Tables } from './useTables';
 
 const SIDES: readonly (readonly [Side, Tracks])[] = [['above', 'row'], ['below', 'row'], ['left', 'column'], ['right', 'column']];
@@ -86,11 +87,12 @@ function More({ label, icon: Icon }: { label: string; icon: typeof Table }) {
 export function TableTools({ tables, page }: { tables: Tables; page: string }) {
   const theme = swatches({ tables, page });
   const { pen, setPen, place } = tables;
+  const back = useBack(tables.home);
   return (
     <>
-      <MenuRoot>
+      <MenuRoot onOpenChange={back.onOpenChange}>
         <More label="Table" icon={Table} />
-        <MenuContent side="bottom" align="start" aria-label="Table">
+        <MenuContent side="bottom" align="start" aria-label="Table" finalFocus={back.finalFocus}>
           <StructureItems tables={tables} />
         </MenuContent>
       </MenuRoot>
@@ -101,10 +103,11 @@ export function TableTools({ tables, page }: { tables: Tables; page: string }) {
         theme={theme}
         onPick={(c) => tables.format({ fill: { type: 'solid', color: { c } } })}
         onNone={() => tables.format({ fill: null })}
+        back={back}
       />
-      <MenuRoot>
+      <MenuRoot onOpenChange={back.onOpenChange}>
         <More label="Borders" icon={Grid2x2} />
-        <MenuContent side="bottom" align="start" aria-label="Borders">
+        <MenuContent side="bottom" align="start" aria-label="Borders" finalFocus={back.finalFocus}>
           <BorderItems tables={tables} />
         </MenuContent>
       </MenuRoot>
@@ -122,6 +125,7 @@ export function TableTools({ tables, page }: { tables: Tables; page: string }) {
         value={place ?? ''}
         options={PLACES}
         onPick={(value) => tables.format({ vAlign: value as Place })}
+        back={back}
       />
     </>
   );

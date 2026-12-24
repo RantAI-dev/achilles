@@ -14,6 +14,7 @@ import { SCHEME_NAMES } from '../model/styleValues';
 import { cssColor } from '../stage/css';
 import type { TextEditorHandle } from '../text/TextEditor';
 import { Pick } from './Pick';
+import type { Back } from './table/useBack';
 
 const SIZES = [8, 9, 10, 11, 12, 14, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72, 96];
 const FONTS = ['Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia', 'Times New Roman', 'Verdana'];
@@ -99,15 +100,30 @@ interface ColorsProps {
   onPick: (c: string) => void;
   /** Where the colour can also be none. */
   onNone?: () => void;
+  /** For a tool: a pick closes the panel and the keys go back to what was worked on. */
+  back?: Back;
 }
 
-export function Colors({ label = 'Text colour', icon = Baseline, current, theme, onPick, onNone }: ColorsProps) {
+export function Colors({ label = 'Text colour', icon = Baseline, current, theme, onPick, onNone, back }: ColorsProps) {
+  const [open, setOpen] = useState(false);
+  const picked = (pick: () => void) => {
+    pick();
+    if (!back) return;
+    back.ran();
+    setOpen(false);
+  };
   return (
-    <PopoverRoot>
+    <PopoverRoot
+      open={open}
+      onOpenChange={(next, details) => {
+        setOpen(next);
+        back?.onOpenChange(next, details);
+      }}
+    >
       <ToolbarTip label={label}>
         <PopoverTrigger render={<ToolbarButton label={label} icon={icon} style={{ boxShadow: current ? `inset 0 -3px 0 ${current}` : undefined }} />} />
       </ToolbarTip>
-      <PopoverContent side="bottom" align="start" aria-label={label}>
+      <PopoverContent side="bottom" align="start" aria-label={label} finalFocus={back?.finalFocus}>
         <div className="flex w-40 flex-col gap-2">
           <div className="grid grid-cols-6 gap-1">
             {theme.map(({ c, name, css }) => (
@@ -118,7 +134,7 @@ export function Colors({ label = 'Text colour', icon = Baseline, current, theme,
                 title={name}
                 className="size-5 rounded-sm border border-border focus-visible:ring-2 focus-visible:ring-ring"
                 style={{ background: css }}
-                onClick={() => onPick(c)}
+                onClick={() => picked(() => onPick(c))}
               />
             ))}
           </div>
@@ -130,14 +146,14 @@ export function Colors({ label = 'Text colour', icon = Baseline, current, theme,
               // The browser's own `change` comes once, when a colour is settled on. React's `onChange`
               // comes all through a drag in the picker.
               ref={(node) => {
-                const pick = () => onPick(node!.value);
+                const pick = () => picked(() => onPick(node!.value));
                 node?.addEventListener('change', pick);
                 return () => node?.removeEventListener('change', pick);
               }}
             />
           </label>
           {onNone && (
-            <Button variant="ghost" size="sm" onClick={onNone}>
+            <Button variant="ghost" size="sm" onClick={() => picked(onNone)}>
               No fill
             </Button>
           )}

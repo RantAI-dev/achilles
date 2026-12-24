@@ -1,5 +1,5 @@
 // Tables on screen: what is chosen of one, what is done with it, and the keys and presses for that.
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { Page, TableBox, TableCell } from '../../deck';
 import type { Placements } from '../../edit/transform';
 import type { Refused } from '../../model/actions';
@@ -84,6 +84,17 @@ export function useTables(ground: TableGround) {
 
   const commands = useTableCommands(ground, choosing, done);
   const replaying = useTableSteps(ground, table?.id);
+  /** The layer over the slide, which the page of the slide holds. */
+  const layer = useRef<HTMLDivElement>(null);
+
+  /** What the keys work on: the chosen cell, the open text of one, or the box of the table. */
+  const home = () => {
+    const slide = layer.current?.parentElement;
+    const found = (selector: string) => slide?.querySelector<HTMLElement>(selector);
+    return (
+      found('[data-cell-focus]') ?? found('[data-text-layer] [contenteditable="true"]') ?? (table && found(`button[data-id="${CSS.escape(table.id)}"]`)) ?? found('[role="application"]') ?? null
+    );
+  };
 
   // Somebody else merged away the cell that is being typed in: its words have gone to the merged cell,
   // and what is typed now would not be seen. A cell that is gone with its row is the editor's to tell.
@@ -96,7 +107,7 @@ export function useTables(ground: TableGround) {
     say('That cell was merged into another one.');
   }, [covered]);
 
-  const tables = { ...choosing, ...commands, textRules: model.textRules, drag: ground.drag, replaying, choose, openCell, placeFor, tabbed, empty };
+  const tables = { ...choosing, ...commands, textRules: model.textRules, drag: ground.drag, replaying, layer, home, choose, openCell, placeFor, tabbed, empty };
   return { ...tables, ...tableGestures(ground, tables) };
 }
 
