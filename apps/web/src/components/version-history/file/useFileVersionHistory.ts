@@ -121,9 +121,14 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
 
   const back = () => {
     const id = chosenId.current;
+    // A version that is gone has no row to go back to, or is about to lose it.
+    const left = versions.filter((version) => version.id !== toldGone);
+    const target = left.find((version) => version.id === id) ?? left[0];
     pick(null);
     quiet();
-    if (id) focus(`row:${id}`);
+    if (!id) return;
+    if (target) focus(`row:${target.id}`);
+    else fail(VERSION_TEXT.gone);
   };
 
   // Wide screens open on the current version; a choice that is cleared later stays cleared.
