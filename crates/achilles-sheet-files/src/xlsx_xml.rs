@@ -314,12 +314,16 @@ pub(crate) fn attributes(start: &BytesStart<'_>) -> Result<HashMap<String, Strin
 
 /// The character data of `events` inside elements named `of`, references resolved.
 pub(crate) fn text_of(events: &[Event<'_>], of: &str) -> Result<String, OfficeError> {
-    let mut inside = false;
+    // How deep in an element named `of`: what stands in one of its own elements is its text too.
+    let mut depth = 0_u32;
     let mut text = String::new();
     for event in events {
+        let inside = depth > 0;
         match event {
-            Event::Start(start) => inside = start.local_name().as_ref() == of.as_bytes(),
-            Event::End(_) => inside = false,
+            Event::Start(start) if inside || start.local_name().as_ref() == of.as_bytes() => {
+                depth += 1;
+            }
+            Event::End(_) if inside => depth -= 1,
             Event::Text(part) if inside => text += &part.decode().map_err(invalid)?,
             Event::CData(part) if inside => text += &part.decode().map_err(invalid)?,
             Event::GeneralRef(reference) if inside => {
@@ -335,4 +339,21 @@ pub(crate) fn text_of(events: &[Event<'_>], of: &str) -> Result<String, OfficeEr
         }
     }
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic, reason = "tests")]
+
+    use super::*;
+
+    #[test]
+    fn the_text_of_an_element_goes_on_after_one_inside_it() {
+        let mut reader = Reader::from_reader("<f>a<b>x</b>c<b/>d</f>".as_bytes());
+        let Event::Start(start) = reader.read_event().unwrap() else {
+            panic!("no start");
+        };
+        let events = subtree(&mut reader, start).unwrap();
+        assert_eq!(text_of(&events, "f").unwrap(), "axcd");
+    }
 }
