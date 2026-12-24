@@ -80,9 +80,12 @@ pub trait StorageQuotaContributor<C>: Send + Sync {
 /// `purge_asset` deletes the implementation's own rows for the asset and
 /// schedules `blob.reclaim` for blobs it alone held. It locks the blobs those
 /// rows name `FOR KEY SHARE`, in id order, before its first delete of a row
-/// that refers to a blob. An error from either method rolls back that asset's
-/// purge. Both run on the caller's connection inside the caller's transaction
-/// and must not begin, commit, or open a second connection.
+/// that refers to a blob. It takes no other lock that can wait: a row the
+/// canonical order puts before `workspace_org_storage` is locked in
+/// `lock_before_storage`, and the empty default suits only a hook without such
+/// rows. An error from either method rolls back that asset's purge. Both run on
+/// the caller's connection inside the caller's transaction and must not begin,
+/// commit, or open a second connection.
 pub trait AssetPurgeHook<C>: Send + Sync {
     fn name(&self) -> &'static str;
     /// Takes the implementation's locks that the canonical order puts before

@@ -115,14 +115,15 @@ const EMPTY_TRASH_MAX_SCANNED: usize = 1_000;
 /// is unset there, the server sets no request timeout, and the web client sets no abort
 /// timeout); the smallest explicit duration on the `/v1` proxy path in deploy/ is
 /// `lb_try_duration 20s`, the upstream-selection wait. The budget stays below it with room
-/// for the units that run after the deadline. The worst sum past the deadline, each term
-/// derived from the code: one purge attempt already in flight — its walk-local
-/// `lock_timeout` caps each lock acquisition at 2 s, and one attempt acquires the
-/// organization row, the asset row, the purge-hook rows and the org-storage row (repeat
-/// acquisitions of rows the same transaction already holds do not wait), then each blob the
-/// asset pins or has registered (a wait only while another transaction deletes or rewrites
-/// it) and one blob-ref row per distinct blob of the asset; one probe page (a page read and a holds
-/// read on request transactions, each wait capped at their 5 s `lock_timeout`); and the
+/// for the units that run after the deadline. What can add up past the deadline, each term
+/// derived from the code, with no fixed total because an asset can hold any number of
+/// blobs: one purge attempt already in flight — its walk-local `lock_timeout` caps each
+/// lock acquisition at 2 s, and one attempt acquires the organization row, the asset row,
+/// the purge-hook rows and the org-storage row (repeat acquisitions of rows the same
+/// transaction already holds do not wait), then each blob the asset pins or has registered
+/// (a wait only while another transaction deletes or rewrites it) and one blob-ref row per
+/// distinct blob of the asset; one probe page (a page read and a holds read on request
+/// transactions, each wait capped at their 5 s `lock_timeout`); and the
 /// schedule and summary transactions (each wait capped at 5 s). Their statements are
 /// indexed single-row work, so the room is for the lock waits, not for a scan. The summary
 /// count's exactness does not rely on this bound: purge attempts hold the call's advisory
