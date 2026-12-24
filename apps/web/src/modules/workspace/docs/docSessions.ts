@@ -99,11 +99,12 @@ export function useOwnRestore(
   if (!live || !file) return {};
   const open = async () => {
     const at = scope.current;
-    // Loaded only for a sheet: its reader brings yjs.
+    // Loaded only for its kind: a reader brings yjs.
     const sheet = file.kind === 'sheet' ? await import('../sheets/live/sheetSessions') : null;
+    const slide = file.kind === 'slide' ? await import('../slides/live/slideSessions') : null;
     const sessions = await load();
     if (!at || at !== scope.current) return null;
-    return sessions.open(currentUser.id, file.id, file.title, sheet?.sheetOpenOptions(file.id));
+    return sessions.open(currentUser.id, file.id, file.title, sheet?.sheetOpenOptions(file.id) ?? slide?.slideOpenOptions);
   };
   return {
     onRestoreStarted() {
