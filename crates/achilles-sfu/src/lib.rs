@@ -19,6 +19,7 @@ pub mod ccutils;
 pub mod codec;
 pub mod codecmunger;
 pub mod ours;
+pub mod pacer;
 pub mod packet;
 pub mod rtpmunger;
 pub mod utils;
