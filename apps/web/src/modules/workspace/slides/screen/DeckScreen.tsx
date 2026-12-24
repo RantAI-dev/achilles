@@ -19,6 +19,7 @@ import type { TextModel } from '../text/textModel';
 import { changedPages } from './changedPages';
 import { createCommands } from './commands';
 import { FilmStrip } from './FilmStrip';
+import { LooksTools } from './looks/LooksTools';
 import { middle, type Drawn, type Tool } from './insert';
 import { isRefused, REFUSALS, STEP_FAILED, useLine } from './messages';
 import { bodyName, caretsIn, dragOf, marksOf, peersOn, type Cursor, type Person } from './presence';
@@ -156,7 +157,9 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
     return () => document.removeEventListener('pointerdown', away, true);
   }, [open]);
 
-  const commands = createCommands({ model, strip, page, selection, select, choose, say, announce, replay });
+  const may = () => latest.current.editable && session.getSnapshot().doc === doc && session.getSnapshot().editable;
+  const looks = { model, page, selection, slides: strip.chosen, say, announce, may };
+  const commands = createCommands({ model, strip, page, selection, select, choose, say, announce, replay, looks });
 
   const textProps = ({ place, at }: Open): Omit<TextEditorProps, 'scale'> => ({
     model: textModel,
@@ -262,6 +265,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
             editable={editable}
             tool={tool}
             text={text && handle ? { handle, place: text.place } : null}
+            looks={<LooksTools ground={looks} />}
             zoom={zoom}
             onZoom={onZoom}
             onUndo={() => replay('undo')}

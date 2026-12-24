@@ -1,4 +1,5 @@
 /* The toolbar over the slide. A reader has only what looks: zoom, print and present. */
+import type { ReactNode } from 'react';
 import { Play, Presentation, Printer, Redo2, Undo2 } from 'lucide-react';
 import { shortcutText } from '../../docs/toolbarActions';
 import { ToolbarButton, ToolbarTip } from '../../docs/ToolbarButton';
@@ -19,6 +20,8 @@ interface Props {
   tool: Tool | null;
   /** The open text and where it is. */
   text: { handle: TextEditorHandle; place: BodyPlace } | null;
+  /** The tools for the look of the deck, for who may change it. */
+  looks: ReactNode;
   zoom: Zoom;
   onZoom: (zoom: Zoom) => void;
   onUndo: () => void;
@@ -74,6 +77,7 @@ export function Toolbar(props: Props) {
               <Divide />
             </>
           )}
+          {props.looks}
         </>
       )}
       <span className="flex-1" />
