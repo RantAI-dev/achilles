@@ -115,3 +115,25 @@ fn a_broken_case_file_is_noticed() {
     assert!(no_header.unwrap_err().contains("\"format\""));
     assert!(empty.unwrap_err().contains("no header"));
 }
+
+#[test]
+fn a_float_has_the_text_go_writes() {
+    let known = [
+        (0.0, "0"),
+        (-0.6, "-0.6"),
+        (0.0001, "0.0001"),
+        (0.00001, "1e-05"),
+        (999_999.0, "999999"),
+        (1_000_000.0, "1e+06"),
+        (-1_234_567.5, "-1.2345675e+06"),
+        (1e100, "1e+100"),
+        (f64::NAN, "NaN"),
+        (f64::INFINITY, "+Inf"),
+        (f64::NEG_INFINITY, "-Inf"),
+    ];
+    for (value, text) in known {
+        assert_eq!(common::go_float(value), text);
+        let read = common::float(&text.into());
+        assert!(read == value || (read.is_nan() && value.is_nan()), "{text}");
+    }
+}
