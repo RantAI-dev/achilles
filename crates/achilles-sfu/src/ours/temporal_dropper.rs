@@ -146,7 +146,7 @@ impl TemporalDropper {
 
         // forwarder.go:2174, once, because the source never changes
         if !self.started {
-            // forwarder.go:1924-1926. The caller at :2175-2193 drops the packet without an error
+            // forwarder.go:1924-1926. The caller at :2175-2189 drops the packet without an error
             // and rolls the selector back, so nothing has changed.
             if pkt.is_out_of_order {
                 tp.should_drop = true;
