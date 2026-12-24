@@ -13,7 +13,7 @@ import { cleanName } from './slideActions';
 import { scaleTracks } from './tableScale';
 import { MAX_LENGTH } from './styleValues';
 import { same } from './values';
-import { change, sizeOf, type Write } from './writer';
+import { change, setting, sizeOf, type Write } from './writer';
 
 /** The elements of a page that is shown, the deleted ones too. */
 export function elementsOf(view: View, page: string): { map: Y.Map<unknown>; all: Ordered[]; live: Ordered[] } | null {
@@ -98,7 +98,7 @@ export function imageOf(view: View, { src, width, height }: NewPicture): { image
   const images = view.doc.getMap('images');
   const stored = [...images].find(([, value]) => same(value, entry))?.[0];
   const image = stored ?? newId();
-  const first: Write[] = stored ? [] : [{ tracked: false, bytes: sizeOf(entry), run: () => void images.set(image, entry) }];
+  const first: Write[] = stored ? [] : [{ tracked: false, bytes: sizeOf(entry), sets: 1, run: () => void images.set(image, entry) }];
   return { image, first };
 }
 
@@ -144,7 +144,10 @@ export const flipOf = ({ flipH, flipV }: SlideElement): Flip => (flipH ? (flipV 
 export function patch(map: Y.Map<unknown>, keys: [string, unknown][]): Write[] {
   if (keys.length === 0) return [];
   const run = () => keys.forEach(([key, value]) => (value === undefined ? map.delete(key) : map.set(key, value)));
-  return [{ ...change(run, keys), places: keys.length }];
+  const set = keys.filter(([, value]) => value !== undefined);
+  const write = set.length > 0 ? setting(run, set, set.length) : change(run);
+  // Each key is a place of its own, also one that is deleted (W11).
+  return [{ ...write, places: keys.length }];
 }
 
 export function planPlace(view: View, page: string, changes: ReadonlyMap<string, Placed>): Planned<undefined> {

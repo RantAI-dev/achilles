@@ -11,7 +11,7 @@ import { placeholders } from './slideActions';
 import { isBlank, readBody } from './text';
 import { counterparts, family } from './tree';
 import { same } from './values';
-import { change, type Write } from './writer';
+import { change, setting, type Write } from './writer';
 
 /** Placeholders that stand on a slide for themselves: no layout gives or takes them. */
 const APART = new Set(['date', 'footer', 'number']);
@@ -72,7 +72,7 @@ export function planSetLayout(view: View, ids: readonly string[], layout: string
     });
     const { kept, taken } = matched(own, layoutRaws);
     const shown = shownOn(view, slide);
-    const later: Write[] = map.get('parent') === layout ? [] : [change(() => map.set('parent', layout), layout)];
+    const later: Write[] = map.get('parent') === layout ? [] : [setting(() => map.set('parent', layout), layout)];
     let gone = 0;
     for (const raw of own) {
       if (kept.has(raw)) continue;
@@ -90,7 +90,7 @@ export function planSetLayout(view: View, ids: readonly string[], layout: string
       if (!frame || same(frame, next ?? middleFrame(view.read.size))) continue;
       const turn = { ...(seen.rot ? { rot: seen.rot } : {}), ...(flipOf(seen) ? { flip: flipOf(seen) } : {}) };
       const keys = Object.entries({ frame, ...turn });
-      later.push(change(() => keys.forEach(([key, value]) => element.set(key, value)), keys));
+      later.push(setting(() => keys.forEach(([key, value]) => element.set(key, value)), keys, keys.length));
     }
 
     const offered = placeholders(layoutMap, taken);

@@ -13,7 +13,7 @@ import { between } from './positions';
 import { readTracks, sharedMap, type Track } from './raw';
 import { MAX_LENGTH } from './styleValues';
 import { isId, same } from './values';
-import { change, type Write } from './writer';
+import { change, setting, type Write } from './writer';
 
 export type Line = 'rows' | 'cols';
 
@@ -77,13 +77,17 @@ const sizeWithin = (value: number) => Math.min(MAX_LENGTH, Math.max(1, value));
 const counted = (value: number) => Number.isInteger(value) && value > 0;
 const sum = (sizes: readonly number[]) => sizes.reduce((total, size) => total + size, 0);
 
-/** The frame of the table, as wide as its columns or as high as its rows. */
-function framed(grid: Grid, line: Line, total: number): Write[] {
+/**
+ * The frame of the table, as wide as its columns or as high as its rows. Where lines are `taken`
+ * away it counts nothing, as the rest of that.
+ */
+function framed(grid: Grid, line: Line, total: number, taken = false): Write[] {
   const [x, y, w, h] = frameRule(grid.element.get('frame')) ?? grid.seen;
   const next = frameOf(line === 'cols' ? [x, y, total, h] : [x, y, w, total]);
   // One that takes its place from its layout goes on to, while it is as large.
   if (!next || same(next, [x, y, w, h])) return [];
-  return [change(() => grid.element.set('frame', next), next)];
+  const run = () => grid.element.set('frame', next);
+  return [taken ? { ...setting(run, next), sets: 0 } : setting(run, next)];
 }
 
 export function planAddTable(view: View, page: string, rows: number, cols: number, at: Frame): Planned<string | null> {
@@ -165,7 +169,7 @@ export function planDelete(view: View, page: string, table: string, line: Line, 
     result: undefined,
     writes: [
       ...gone.map(({ id }) => change(() => (grid.maps[line].get(id) as Y.Map<unknown>).set('deleted', true))),
-      ...framed(grid, line, sum(rest.map((track) => track.size))),
+      ...framed(grid, line, sum(rest.map((track) => track.size)), true),
     ],
     adds: { tables: new Map([[grid.key, { [line]: -gone.length }]]) },
   };
@@ -181,7 +185,7 @@ export function planSize(view: View, page: string, table: string, line: Line, id
   return {
     result: undefined,
     writes: [
-      change(() => (grid.maps[line].get(id) as Y.Map<unknown>).set('size', size), size),
+      setting(() => (grid.maps[line].get(id) as Y.Map<unknown>).set('size', size), size),
       ...framed(grid, line, sum(live.map((found) => (found === track ? size : found.size)))),
     ],
   };
@@ -190,5 +194,6 @@ export function planSize(view: View, page: string, table: string, line: Line, id
 export function planSetHeaderRow(view: View, page: string, table: string, on: boolean): Planned<undefined> {
   const element = gridOf(view, page, table)?.element;
   if (!element || (element.get('headerRow') === true) === on) return null;
-  return { result: undefined, writes: [change(() => (on ? element.set('headerRow', true) : element.delete('headerRow')))] };
+  const write = on ? setting(() => element.set('headerRow', true), on) : change(() => element.delete('headerRow'));
+  return { result: undefined, writes: [write] };
 }

@@ -7,7 +7,7 @@ import { placeholder, transition as transitionRule, type Transition } from './ke
 import { SHAPE_NAMES } from './shapes';
 import { roomAt } from './order';
 import { same } from './values';
-import { change, type Write } from './writer';
+import { change, setting, type Write } from './writer';
 
 const pagesOf = (view: View) => view.doc.getMap('pages');
 const pageOf = (view: View, id: string) => pagesOf(view).get(id) as Y.Map<unknown>;
@@ -106,7 +106,7 @@ export function planMoveSlides(view: View, ids: readonly string[], before: strin
   const room = roomAt(rest, at, moving.length, view.random);
   return room && {
     result: undefined,
-    writes: [...moving.map(({ map }, place) => change(() => map.set('pos', room.made[place]), room.made[place])), ...room.shifts],
+    writes: [...moving.map(({ map }, place) => setting(() => map.set('pos', room.made[place]), room.made[place])), ...room.shifts],
   };
 }
 
@@ -115,7 +115,7 @@ export function planSetHidden(view: View, ids: readonly string[], on: boolean): 
     result: undefined,
     writes: chosen(view, ids)
       .filter(({ map }) => (map.get('hidden') === true) !== on)
-      .map(({ map }) => change(() => (on ? map.set('hidden', true) : map.delete('hidden')))),
+      .map(({ map }) => (on ? setting(() => map.set('hidden', true), on) : change(() => map.delete('hidden')))),
   };
 }
 
@@ -128,7 +128,7 @@ export function planSetName(view: View, id: string, value: string): Planned<unde
     result: undefined,
     writes: chosen(view, [id])
       .filter(({ map }) => (map.get('name') ?? '') !== clean)
-      .map(({ map }) => change(() => (clean === '' ? map.delete('name') : map.set('name', clean)), clean)),
+      .map(({ map }) => (clean === '' ? change(() => map.delete('name')) : setting(() => map.set('name', clean), clean))),
   };
 }
 
@@ -138,6 +138,6 @@ export function planSetTransition(view: View, ids: readonly string[], value: Tra
     result: undefined,
     writes: chosen(view, ids)
       .filter(({ map }) => (value === null ? map.has('transition') : !same(map.get('transition'), value)))
-      .map(({ map }) => change(() => (value === null ? map.delete('transition') : map.set('transition', { ...value })), value)),
+      .map(({ map }) => (value === null ? change(() => map.delete('transition')) : setting(() => map.set('transition', { ...value }), value))),
   };
 }

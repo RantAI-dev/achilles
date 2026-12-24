@@ -2,7 +2,7 @@
 import type * as Y from 'yjs';
 import { readTracks, sharedMap } from './raw';
 import { MAX_LENGTH } from './styleValues';
-import { change, type Write } from './writer';
+import { setting, type Write } from './writer';
 
 const sum = (sizes: readonly number[]) => sizes.reduce((total, size) => total + size, 0);
 
@@ -21,7 +21,7 @@ export function scaleTracks(value: unknown, total: number): { total: number; wri
   const sizes = tracks.slice(0, -1).map((track) => within(Math.floor((track.size * total) / before)));
   sizes.push(within(total - sum(sizes)));
   const writes = tracks.flatMap(({ id, size }, at) =>
-    sizes[at] === size ? [] : [change(() => (map.get(id) as Y.Map<unknown>).set('size', sizes[at]), sizes[at])],
+    sizes[at] === size ? [] : [setting(() => (map.get(id) as Y.Map<unknown>).set('size', sizes[at]), sizes[at])],
   );
   return { total: Math.min(MAX_LENGTH, sum(sizes)), writes };
 }

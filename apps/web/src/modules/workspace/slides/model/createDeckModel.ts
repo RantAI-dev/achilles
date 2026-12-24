@@ -10,7 +10,7 @@ import { createHistory } from './history';
 import { createLimits } from './limits';
 import { createDeckReader } from './reader';
 import { seedUpdate } from './seed';
-import { apply } from './writer';
+import { addsOf, apply } from './writer';
 
 function random64(): bigint {
   const hex = randomUuid().replace(/-/g, '');
@@ -74,7 +74,8 @@ export function createDeckModel(doc: Y.Doc, options: { textOrigin: unknown; rand
     if (!planned) return none;
     if ('refused' in planned) return planned;
     if (planned.writes.length === 0) return planned.result;
-    const over = limits.refused(planned.adds);
+    const adds = addsOf(planned);
+    const over = limits.refused(adds);
     if (over) return { refused: over };
     if (standIn) {
       seedIfEmpty(doc);
@@ -82,7 +83,7 @@ export function createDeckModel(doc: Y.Doc, options: { textOrigin: unknown; rand
       return submit(plan, none);
     }
     avoidSeedClient(doc);
-    limits.spend(apply(doc, history, planned.writes), planned.adds);
+    limits.spend(apply(doc, history, planned.writes), adds);
     return planned.result;
   };
 

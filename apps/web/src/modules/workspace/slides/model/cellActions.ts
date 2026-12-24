@@ -7,7 +7,7 @@ import { CELL_RULES } from './keys';
 import { crossings, gridOf, liveOf, type Stored } from './tableActions';
 import { places } from './tables';
 import { same } from './values';
-import { change, type Write } from './writer';
+import { change, setting, type Write } from './writer';
 import type { FillValue, LineValue } from './styleValues';
 
 /** A row and a column of a table. */
@@ -119,7 +119,7 @@ export function planMerge(view: View, page: string, table: string, area: CellAre
   const writes = touched.filter((other) => other.r1 !== rect.r1 || other.c1 !== rect.c1).flatMap((other) => unmerged(other.cells));
   const end = [found.rows[rect.r2].id, found.cols[rect.c2].id];
   const first = found.target(rect.r1, rect.c1).map;
-  return found.plan(undefined, [...writes, change(() => first.set('spanTo', end), end)]);
+  return found.plan(undefined, [...writes, setting(() => first.set('spanTo', end), end)]);
 }
 
 export function planUnmerge(view: View, page: string, table: string, area: CellArea): Planned<undefined> {
