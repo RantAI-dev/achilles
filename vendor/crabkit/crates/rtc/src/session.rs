@@ -336,6 +336,7 @@ impl Engine {
             wanted: Default::default(),
             sub_limited: Vec::new(),
             settings_pending: Default::default(),
+            early_settings: Default::default(),
             settings_applied: None,
             last_simulate: None,
             data_tokens: (crate::data::DATA_BURST_BYTES, now),
