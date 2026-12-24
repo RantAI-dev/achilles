@@ -38,11 +38,12 @@ function OpenDeck(props: SlideEditorProps) {
   // Which words to offer is decided once, after the session has said what it keeps: a recovery that is
   // closed later must not bring them up again.
   useEffect(() => {
-    if (!gone || (snapshot.doc === gone.doc && snapshot.phase === 'loading')) return;
+    if (!gone || !session.settled() || (snapshot.doc === gone.doc && snapshot.phase === 'loading')) return;
     // Not yet the model of the document that came.
     if (deck && deck.doc !== snapshot.doc) return;
     setGone(null);
-    const saved = snapshot.doc !== gone.doc || snapshot.unsent === 0;
+    // What the text's own document holds is kept when it is saved, or will be since it can be written to.
+    const saved = snapshot.doc !== gone.doc || snapshot.unsent === 0 || snapshot.editable;
     setLost(unheld(gone.words, session, deck?.model.body(gone.place) ?? null, saved));
   }, [gone, snapshot, deck, session]);
 
