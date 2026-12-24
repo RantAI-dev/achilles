@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Names a folder of case files to use instead of the committed ones.
 pub const CASES_ENV: &str = "ACHILLES_SFU_CASES";
@@ -127,41 +127,186 @@ pub fn mismatch(case: &Value, step: &Step<'_>, what: &str, go: &Value, rust: &Va
 }
 
 /// Runs every case of a part and panics at the first difference.
+/// The panic comes after the last case; the report before it names the first difference of each one
+/// that has one.
+///
+/// `files` names every profile of the part with its number of cases. The committed folder holds
+/// exactly these, and the folder named by [`CASES_ENV`] at least these.
 ///
 /// `new` builds the object from `init`. `call` runs one step and returns its outputs in the order of
 /// the README. `dump` returns the inner state with the same keys as the recorded one.
-pub fn check_part<T>(
+pub fn run_part<T>(
     part: &str,
-    mut new: impl FnMut(&Value) -> T,
-    mut call: impl FnMut(&mut T, &Step<'_>) -> Vec<Value>,
-    mut dump: impl FnMut(&T) -> Value,
+    files: &[(&str, usize)],
+    new: impl Fn(&Value) -> T,
+    call: impl Fn(&mut T, &Step<'_>) -> Vec<Value>,
+    dump: impl Fn(&T) -> Value,
 ) {
-    let mut cases = 0;
-    let mut count = 0;
-    for file in case_files(part) {
+    use std::fmt::Write as _;
+
+    let other = std::env::var_os(CASES_ENV);
+    let committed = other.is_none();
+    let dir = other.map_or_else(fixtures_dir, PathBuf::from).join(part);
+    // A folder that can not be read holds nothing, so every file of the list is reported.
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .map(|entry| entry.expect("a readable folder").file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| committed || name.ends_with(".jsonl"))
+        .chain(files.iter().map(|(profile, _)| format!("{profile}.jsonl")))
+        .collect();
+    names.sort();
+    names.dedup();
+
+    let mut wrong = Vec::new();
+    let (mut passed, mut total) = (0, 0);
+    let mut report = String::new();
+    for name in &names {
+        let profile = name.strip_suffix(".jsonl");
+        let listed = files.iter().find(|(listed, _)| profile == Some(*listed));
+        let path = dir.join(name);
+        let file = read_file(&path);
+        let found = file.as_ref().map_or(0, |file| file.cases.len());
+        let fits = match listed {
+            Some(&(_, expected)) if committed => found == expected,
+            Some(&(_, expected)) => found >= expected,
+            None => !committed,
+        };
+        if !fits {
+            wrong.push(format!(
+                "parity {part}: {name}: {} cases expected, {found} found in {}",
+                listed.map_or(0, |&(_, expected)| expected),
+                dir.display()
+            ));
+        }
+        if let Err(error) = &file
+            && path.exists()
+        {
+            wrong.push(error.clone());
+        }
+        let (Some(profile), Ok(file)) = (profile, file) else {
+            continue;
+        };
+        if file.header["part"] != part || file.header["cases"] != file.cases.len() {
+            wrong.push(format!(
+                "{}: header {} does not fit the file",
+                path.display(),
+                file.header
+            ));
+        }
+        let mut good = 0;
+        let mut failures = String::new();
         for case in &file.cases {
-            let mut object = new(&case["init"]);
-            let steps = steps(case);
-            for step in &steps {
-                let rust = Value::from(call(&mut object, step));
-                let go = Value::from(step.outputs.to_vec());
-                assert!(go == rust, "{}", mismatch(case, step, "output", &go, &rust));
-                if let Some(go) = state_after(case, step.number) {
-                    let rust = dump(&object);
-                    assert!(*go == rust, "{}", mismatch(case, step, "state", go, &rust));
+            let result = guarded(|| replay(case, &new, &call, &dump))
+                .map_err(|e| format!("{}: {e}", case["id"]))
+                .and_then(|result| result);
+            match result {
+                Ok(()) => good += 1,
+                Err(text) => writeln!(failures, "{text}").unwrap(),
+            }
+        }
+        writeln!(
+            report,
+            "parity {part}/{profile}: {good} of {} cases\n{failures}",
+            file.cases.len()
+        )
+        .unwrap();
+        passed += good;
+        total += file.cases.len();
+    }
+    println!("{report}parity {part}: {passed} of {total} cases");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(total > 0, "parity {part}: no cases");
+    assert!(passed == total, "parity {part}: {passed} of {total} cases");
+}
+
+/// Every field that differs, by its path, so a field one side does not have is named.
+fn differences(go: &Value, rust: &Value, at: &str, found: &mut Vec<String>) {
+    match (go, rust) {
+        (Value::Object(go), Value::Object(rust)) => {
+            for (key, value) in go {
+                let path = format!("{at}.{key}");
+                match rust.get(key) {
+                    Some(other) => differences(value, other, &path, found),
+                    None => found.push(format!("field {path} of the Go dump is missing in Rust")),
                 }
             }
-            if let Some(step) = steps.last() {
-                let (go, rust) = (&case["final"], dump(&object));
-                assert!(
-                    *go == rust,
-                    "{}",
-                    mismatch(case, step, "final state", go, &rust)
-                );
+            for key in rust.keys().filter(|key| !go.contains_key(*key)) {
+                found.push(format!("field {at}.{key} is not in the Go dump"));
             }
-            cases += 1;
-            count += steps.len();
+        }
+        (Value::Array(go), Value::Array(rust)) if go.len() == rust.len() => {
+            for (index, (value, other)) in go.iter().zip(rust).enumerate() {
+                differences(value, other, &format!("{at}[{index}]"), found);
+            }
+        }
+        _ if go != rust => found.push(format!("{at}: Go {go}, Rust {rust}")),
+        _ => {}
+    }
+}
+
+fn compare(
+    case: &Value,
+    step: &Step<'_>,
+    what: &str,
+    go: &Value,
+    rust: &Value,
+) -> Result<(), String> {
+    if go == rust {
+        return Ok(());
+    }
+    let mut found = Vec::new();
+    differences(go, rust, "", &mut found);
+    Err(format!(
+        "{}\n  {}",
+        mismatch(case, step, what, go, rust),
+        found.join("\n  ")
+    ))
+}
+
+/// A panic of the port or of the replay is the failure of one case, not the end of the run.
+fn guarded<T>(run: impl FnOnce() -> T) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).map_err(|cause| {
+        let text = cause
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_owned())
+            .or_else(|| cause.downcast_ref::<String>().cloned());
+        format!("panic: {}", text.unwrap_or_default())
+    })
+}
+
+/// One case up to its first difference.
+fn replay<T>(
+    case: &Value,
+    new: &impl Fn(&Value) -> T,
+    call: &impl Fn(&mut T, &Step<'_>) -> Vec<Value>,
+    dump: &impl Fn(&T) -> Value,
+) -> Result<(), String> {
+    let id = &case["id"];
+    let mut object =
+        guarded(|| new(&case["init"])).map_err(|e| format!("{id} init {}: {e}", case["init"]))?;
+    let steps = steps(case);
+    let mut dumps = 0;
+    for step in &steps {
+        let go = Value::from(step.outputs.to_vec());
+        // After `invalid` (Go panicked) the port must not have changed.
+        let before = (step.outputs.first() == Some(&json!("invalid"))).then(|| dump(&object));
+        let rust = guarded(|| Value::from(call(&mut object, step)))
+            .map_err(|e| mismatch(case, step, "replay", &go, &json!(e)))?;
+        compare(case, step, "output", &go, &rust)?;
+        if let Some(before) = before {
+            compare(case, step, "state after invalid", &before, &dump(&object))?;
+        }
+        if let Some(go) = state_after(case, step.number) {
+            dumps += 1;
+            compare(case, step, "state", go, &dump(&object))?;
         }
     }
-    println!("{part}: {cases} cases, {count} steps, 0 mismatches");
+    let recorded = case["state"].as_array().expect("state is an array").len();
+    if dumps != recorded {
+        return Err(format!("{id}: {dumps} of {recorded} state dumps compared"));
+    }
+    let last = steps.last().ok_or_else(|| format!("{id}: no steps"))?;
+    compare(case, last, "final state", &case["final"], &dump(&object))
 }
