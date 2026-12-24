@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { RunOptions, RunResult, WatchedStep } from '../../run/result';
 import { measuredOf, resultOf, rigRuns } from '../connect';
 import { timelineOf } from '../timeline';
@@ -185,5 +188,22 @@ describe('a run of the rig as numbers', () => {
     await runs(request);
     expect(asked[0]!.steps).toEqual([{ step: 'clean', seconds: 50 }, { step: 'rate400', seconds: 40 }, { step: 'clean', seconds: 70 }]);
     expect([asked[0]!.cores, asked[0]!.serverCores, asked[0]!.loopback, asked[1]!.loopback?.medianMs]).toEqual(['4-7', 2, undefined, 45]);
+  });
+
+  test('reads the log that the run left of its server, and says nothing without one', async () => {
+    const jitter = timelineOf(['jitter']);
+    const made = rig([clean, clean, clean]);
+    made.steps.forEach(({ mark }, i) => Object.assign(mark, { step: jitter[i]!.step, start: Date.UTC(2026, 0, 2, 3), end: Date.UTC(2026, 0, 2, 3, 1) }));
+    const out = mkdtempSync(join(tmpdir(), 'connect-test-'));
+    const runs = rigRuns(() => {}, async () => made);
+    const request = { recipe: recipe('livekit'), browser: 'chrome' as const, timeline: jitter, cores: '0-3', serverCores: 1, out, ready: async () => {} };
+    expect((await runs(request)).allocator).toEqual([]);
+    mkdirSync(join(out, 'logs'));
+    writeFileSync(
+      join(out, 'logs', 'server.log'),
+      '2026-01-02T03:00:50Z stream allocator: state change {"participant": "ana", "from": "STABLE", "to": "DEFICIENT"}\n',
+    );
+    expect((await runs(request)).allocator).toEqual([{ label: 'jitter', began: 'STABLE', deficientMs: 10_000, stayed: true }]);
+    rmSync(out, { recursive: true });
   });
 });
