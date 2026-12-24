@@ -1068,49 +1068,41 @@ a=fmtp:63 111/111\r\n\
 a=ssrc:1111 cname:pub\r\n\
 a=ssrc:1111 msid:stream mic\r\n";
 
-/// Publish "mic" (with `disable_red`) and offer [`RED_OFFER`]: the answer's
-/// audio payload types, in order, and the published track.
-fn publish_red_offer(disable_red: bool) -> (Engine, Vec<String>, TrackKey) {
-    let mut e = red_engine();
-    let j = join(&mut e, "red", "pub");
+/// Ask to publish `add`, offer `sdp`, and return the answer.
+fn answer_to(e: &mut Engine, j: &crate::session::Joined, add: Option<pb::AddTrackRequest>, sdp: &str) -> String {
     let now = Instant::now();
-    let add = pb::AddTrackRequest {
-        cid: "mic".into(),
-        name: "mic".into(),
-        r#type: pb::TrackType::Audio as i32,
-        source: pb::TrackSource::Microphone as i32,
-        disable_red,
-        ..Default::default()
-    };
-    e.on_signal(
-        j.pid,
-        pb::SignalRequest {
-            message: Some(Req::AddTrack(add)),
-        },
-        now,
-    );
-    let offer = pb::SessionDescription {
-        r#type: "offer".into(),
-        sdp: RED_OFFER.into(),
-        id: 1,
-        ..Default::default()
-    };
-    e.on_signal(
-        j.pid,
-        pb::SignalRequest {
-            message: Some(Req::Offer(offer)),
-        },
-        now,
-    );
-    let answer = j
-        .signal
+    if let Some(add) = add {
+        e.on_signal(j.pid, pb::SignalRequest { message: Some(Req::AddTrack(add)) }, now);
+    }
+    let offer = pb::SessionDescription { r#type: "offer".into(), sdp: sdp.into(), id: 1, ..Default::default() };
+    e.on_signal(j.pid, pb::SignalRequest { message: Some(Req::Offer(offer)) }, now);
+    j.signal
         .take_all()
         .into_iter()
         .find_map(|m| match m.into_message().message {
             Some(Resp::Answer(a)) => Some(a.sdp),
             _ => None,
         })
-        .expect("answer");
+        .expect("answer")
+}
+
+fn mic() -> pb::AddTrackRequest {
+    pb::AddTrackRequest {
+        cid: "mic".into(),
+        name: "mic".into(),
+        r#type: pb::TrackType::Audio as i32,
+        source: pb::TrackSource::Microphone as i32,
+        ..Default::default()
+    }
+}
+
+/// Publish "mic" (with `disable_red`) and offer [`RED_OFFER`]: the answer's
+/// audio payload types, in order, and the published track.
+fn publish_red_offer(disable_red: bool) -> (Engine, Vec<String>, TrackKey) {
+    let mut e = red_engine();
+    let j = join(&mut e, "red", "pub");
+    let now = Instant::now();
+    let answer = answer_to(&mut e, &j, Some(pb::AddTrackRequest { disable_red, ..mic() }), RED_OFFER);
     let pts = answer
         .lines()
         .find_map(|l| l.strip_prefix("m=audio "))
@@ -1187,4 +1179,59 @@ fn publisher_answer_prefers_red_only_when_the_track_wants_it() {
         Some("111"),
         "disable_red: Opus first, got {pts:?}"
     );
+}
+
+// ------------------------------------------------------------ Opus DTX
+
+/// The parameters the answer to [`RED_OFFER`] gives each payload type.
+fn fmtp(answer: &str) -> Vec<&str> {
+    answer.lines().filter_map(|l| l.strip_prefix("a=fmtp:")).collect()
+}
+
+#[test]
+fn publisher_answer_asks_for_silence_pauses() {
+    let mut e = red_engine();
+    let j = join(&mut e, "dtx", "pub");
+    let answer = answer_to(&mut e, &j, Some(mic()), RED_OFFER);
+    let lines = fmtp(&answer);
+    assert!(lines.contains(&"111 minptime=10;useinbandfec=1;usedtx=1"), "{lines:?}");
+    assert!(lines.contains(&"63 111/111"), "{lines:?}");
+}
+
+/// Firefox: Opus is 109, and str0m answers with the offered number.
+#[test]
+fn publisher_answer_asks_for_silence_pauses_from_firefox() {
+    let mut e = red_engine();
+    let j = join(&mut e, "dtx", "pub");
+    let answer = answer_to(&mut e, &j, Some(mic()), &RED_OFFER.replace("111", "109"));
+    let lines = fmtp(&answer);
+    assert!(lines.contains(&"109 minptime=10;useinbandfec=1;usedtx=1"), "{lines:?}");
+}
+
+#[test]
+fn publisher_answer_respects_disable_dtx() {
+    for disable_dtx in [false, true] {
+        let mut e = red_engine();
+        let j = join(&mut e, "dtx", "pub");
+        let track = |cid: &str, disable_dtx| pb::AddTrackRequest { cid: cid.into(), disable_dtx, ..mic() };
+        // another track that wants the opposite waits first: the section's own track decides
+        e.add_track(j.pid, track("other", !disable_dtx));
+        let answer = answer_to(&mut e, &j, Some(track("mic", disable_dtx)), RED_OFFER);
+        assert_eq!(answer.contains("usedtx=1"), !disable_dtx, "pending track: {answer}");
+        // and still does once it is bound and the browser offers again
+        let pc = e.parts[&j.pid].publisher;
+        e.on_media_added(pc, Mid::from("0"), MediaKind::Audio, str0m::media::Direction::RecvOnly, Instant::now());
+        assert_eq!(e.parts[&j.pid].published.len(), 1);
+        let answer = answer_to(&mut e, &j, None, RED_OFFER);
+        assert_eq!(answer.contains("usedtx=1"), !disable_dtx, "bound track: {answer}");
+    }
+}
+
+/// A section no track was announced for: whether it may pause is not known.
+#[test]
+fn publisher_answer_leaves_a_section_without_a_track() {
+    let mut e = red_engine();
+    let j = join(&mut e, "dtx", "pub");
+    assert!(!answer_to(&mut e, &j, None, RED_OFFER).contains("usedtx"));
+    assert!(answer_to(&mut e, &j, Some(mic()), RED_OFFER).contains("usedtx=1"), "known now");
 }
