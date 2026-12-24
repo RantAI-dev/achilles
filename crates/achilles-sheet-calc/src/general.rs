@@ -27,12 +27,7 @@ pub(crate) fn shown_number(number: f64, locale: Option<&str>) -> String {
     } else {
         SHOWN_DIGITS
     };
-    let rounded = Rounded::new(number, digits);
-    let text = if (-6..15).contains(&rounded.exponent) {
-        rounded.plain()
-    } else {
-        rounded.scientific()
-    };
+    let text = Rounded::new(number, digits).written();
     // The one locale the web writes with a decimal comma.
     if locale == Some("id-ID") {
         text.replace('.', ",")
@@ -57,21 +52,9 @@ pub fn full_numbers(workbook: &Workbook, sheet: &mut SheetValues) {
     }
 }
 
-/// Plain as long as that takes at most 15 written digits, the zeros in front included: the CSV
-/// import reads no longer number.
+/// The number as a file holds it: the form of the shown number, with up to 15 digits.
 fn full_number(number: f64) -> String {
-    let rounded = Rounded::new(number, FULL_DIGITS);
-    let zeros = usize::try_from(rounded.exponent.unsigned_abs()).unwrap_or(usize::MAX);
-    let written = if rounded.exponent < 0 {
-        zeros.saturating_add(rounded.digits.len())
-    } else {
-        zeros.saturating_add(1).max(rounded.digits.len())
-    };
-    if written > FULL_DIGITS {
-        rounded.scientific()
-    } else {
-        rounded.plain()
-    }
+    Rounded::new(number, FULL_DIGITS).written()
 }
 
 /// A number rounded as the web rounds it.
@@ -109,6 +92,15 @@ impl Rounded {
             sign: if number < 0.0 { "-" } else { "" },
             digits: kept.to_owned(),
             exponent: exponent.parse().unwrap_or(0),
+        }
+    }
+
+    /// Plain from a millionth to below 1e15, else with an exponent.
+    fn written(&self) -> String {
+        if (-6..15).contains(&self.exponent) {
+            self.plain()
+        } else {
+            self.scientific()
         }
     }
 

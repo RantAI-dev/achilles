@@ -315,11 +315,11 @@ with client id 2.
   has one column.
 - **Rows.** An empty line stays an empty row.
 - **Quotes.** A field in quotes is read by the same rules as one without, so `"12"` is a number.
-- **Numbers.** A field written as a JSON number with at most 15 digits is a number, such as
-  `-1250.5` or `2e3`. `TRUE` and `FALSE` are booleans. Everything else is text, so `007`, `+5`,
-  `1,250`, `$5` and a number with a space around it stay as written. So does a number
-  a double cannot hold, such as `1e400`, and one below the smallest normal double, such as
-  `5E-324`.
+- **Numbers.** A field written as a JSON number with at most 15 digits, not counting the zeros in
+  front, is a number, such as `-1250.5` or `2e3`. `TRUE` and `FALSE` are booleans. Everything else
+  is text, so `007`, `+5`, `1,250`, `$5` and a number with a space around it stay as written. So
+  does a number a double cannot hold, such as `1e400`, and one below the smallest normal double,
+  such as `5E-324`.
 - **Formulas.** None. A text that starts with `=` or `'` is stored with a leading `'`.
 - **Limits.** More than 200,000 rows, 16,384 columns or 250,000 filled cells, a text of more than
   32,767 UTF-16 code units, or a document of more than 16,777,216 bytes fails the job with
@@ -336,9 +336,8 @@ object storage and can run its own program for the export.
 
 The CSV holds the text each cell shows, with formulas calculated, in UTF-8 with CRLF line ends.
 A number without a format of its own is the exception: the file has up to 15 significant digits of
-it, with a decimal point in every locale, where the cell may show fewer. Where the plain form would
-take more than 15 written digits, the zeros in front included, it has an exponent, as
-`3.33333333333333E-1`, because the import reads no longer number. The file runs to the last row and
+it, with a decimal point in every locale, where the cell may show fewer. A number closer to zero
+than 0.000001, or of 1e15 and more, has an exponent, as `1E-7`. The file runs to the last row and
 column with a value, hidden ones included. A text that starts with `=` is written as it is, so a
 spreadsheet program that opens the file reads it as a formula.
 

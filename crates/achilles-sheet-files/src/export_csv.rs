@@ -224,24 +224,54 @@ mod tests {
         assert_eq!(
             exported("en-US", &row),
             "812345678901,-812345678901,1.0000000001,0.3,999999999999999,\
-             1.23456789012346E+15,0.000001,0.00000015,123456789012.345,0"
+             1.23456789012346E+15,0.000001,1.5E-7,123456789012.345,0"
         );
     }
 
-    /// The import reads a number of at most 15 written digits, the zeros in front included.
     #[test]
-    fn a_general_number_takes_an_exponent_where_plain_would_pass_15_digits() {
+    fn a_general_number_takes_an_exponent_below_a_millionth_and_from_1e15() {
         let number = |number| (RawCell::Number(number), "");
         let row = [
             number(0.000_000_000_000_01),
-            number(0.000_000_000_000_001),
+            number(-0.000_000_999_999_999_999_999),
             number(0.000_123_456_789_012_345),
             number(1e15),
         ];
         assert_eq!(
             exported("en-US", &row),
-            "0.00000000000001,1E-15,1.23456789012345E-4,1E+15"
+            "1E-14,-9.99999999999999E-7,0.000123456789012345,1E+15"
         );
+    }
+
+    #[test]
+    fn every_general_number_comes_in_again_as_the_number_the_file_shows() {
+        let number = |number| (RawCell::Number(number), "");
+        let formula = |text: &str| (RawCell::Text(text.to_owned()), "");
+        let row = [
+            formula("=1/3"),
+            formula("=2/3"),
+            formula("=1/7"),
+            number(0.000_001_234_567_890_123),
+            number(0.000_000_999_999_999_999_999),
+            number(999_999_999_999_999.0),
+            // Below 1e15 itself, and 1e15 at 15 digits: the exponent is that of the rounded number.
+            number(999_999_999_999_999.9),
+            number(1e15),
+        ];
+        let file = exported("en-US", &row);
+        assert_eq!(
+            file,
+            "0.333333333333333,0.666666666666667,0.142857142857143,0.000001234567890123,\
+             9.99999999999999E-7,999999999999999,1E+15,1E+15"
+        );
+        let shown: Vec<RawCell> = file
+            .split(',')
+            .map(|field| RawCell::Number(field.parse().unwrap()))
+            .collect();
+        let book = crate::import_csv::read(file.as_bytes()).unwrap();
+        let sheet = book.sheets.values().next().unwrap();
+        let read: Vec<RawCell> = sheet.cells.iter().map(|(_, cell)| cell.clone()).collect();
+        assert_eq!(read, shown);
     }
 
     #[test]

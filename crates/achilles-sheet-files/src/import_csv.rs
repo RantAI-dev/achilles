@@ -9,7 +9,7 @@ use crate::new_sheet::{Budget, key, literal, push_sheet, sheet_of};
 
 /// The records the separator is chosen by.
 const SNIFFED_RECORDS: usize = 100;
-/// The most digits of a number a double keeps.
+/// The most digits of a number a double keeps, counted from the first that is not 0.
 const MAX_DIGITS: usize = 15;
 
 pub(crate) fn read(bytes: &[u8]) -> Result<RawWorkbook, OfficeError> {
@@ -161,7 +161,11 @@ fn content(field: &str) -> Result<RawCell, OfficeError> {
 fn number(field: &str) -> Option<f64> {
     let unsigned = field.strip_prefix('-').unwrap_or(field);
     let mantissa = unsigned.split(['e', 'E']).next()?;
-    let digits = mantissa.bytes().filter(u8::is_ascii_digit).count();
+    let digits = mantissa
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .skip_while(|digit| *digit == b'0')
+        .count();
     // The JSON reader skips spaces around a number, which would drop them from the cell.
     let bare = unsigned.starts_with(|c: char| c.is_ascii_digit())
         && unsigned.ends_with(|c: char| c.is_ascii_digit());
