@@ -117,8 +117,9 @@ The empty map is the plain style. It is how a cell undoes the style of its row o
 
 A sheet has at most one filter, and everyone in the document sees the same one. It is one value: a
 client writes the whole of it at each change, so of two people who change it at once one wins. A
-client writes it only when the server announces the capability `sheets.filter`, because an older
-server refuses the key. The value is a map with these keys and no other:
+client writes it only when the server announces the capability `sheets.filter`: an older server
+refuses the key, and every edit of a document that holds it or once held it. The value is a map with
+these keys and no other:
 
 - `top`, a row id: the header row. It always shows.
 - `left` and `right`, column ids: the first and the last column.
