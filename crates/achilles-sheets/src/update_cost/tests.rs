@@ -17,6 +17,7 @@ use yrs::{Any, Array, ArrayPrelim, ArrayRef, Map, ReadTxn, Transact, Transaction
 use super::*;
 
 mod cycle;
+mod filter;
 mod sessions;
 use crate::cost_fixtures::{copy, entry, sheet, within, written};
 use crate::room_state;
