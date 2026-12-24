@@ -31,14 +31,24 @@ mod forwarder_tests;
 #[cfg(test)]
 mod limits_tests;
 mod padding;
+#[cfg(test)]
+mod padding_tests;
 mod provisional;
 mod sender_report;
 mod source_switch;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]
+mod switch_edge_tests;
+#[cfg(test)]
+mod switch_tests;
+#[cfg(test)]
+mod test_packets;
+#[cfg(test)]
 mod transition_tests;
 mod translate;
+#[cfg(test)]
+mod translate_tests;
 mod types;
 
 pub use types::{
