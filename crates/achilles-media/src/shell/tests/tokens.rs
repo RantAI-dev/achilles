@@ -1,0 +1,270 @@
+//! Which tokens let somebody in, and what the fresh ones are worth.
+
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use achilles_media_token::{Grants, Key, Validity, VideoGrant};
+use base64ct::{Base64UrlUnpadded, Encoding};
+use crabkit_proto as pb;
+
+use super::{Server, change_rights, grants, join_request, key, read_token, v0, v1};
+use crate::tests::ROOM;
+
+/// Both forms of the join and of the check, with their answers. The client makes the address of the
+/// check from that of the join and keeps every parameter, `join_request` among them.
+async fn statuses(server: &Server, token: &str) -> Vec<(u16, String)> {
+    let mut answers = Vec::new();
+    for path in [v0(token), v1(token, &join_request())] {
+        let refused = server.open(&path).await.refused();
+        answers.push((refused.status, refused.body));
+        let checked = server.get(&path.replacen('?', "/validate?", 1)).await;
+        answers.push((checked.status, checked.body));
+    }
+    answers
+}
+
+async fn is_refused(server: &Server, what: &str, token: &str) {
+    for (status, body) in statuses(server, token).await {
+        assert_eq!(status, 401, "{what}: {body}");
+        assert!(token.is_empty() || !body.contains(token), "{what}");
+    }
+}
+
+#[tokio::test]
+async fn every_token_that_lets_nobody_in_is_refused_with_the_same_status() {
+    let server = Server::start(|_| {}).await;
+    let now = server.now();
+    let minute = |not_before: i64| Validity {
+        not_before,
+        expires_at: not_before + 60,
+    };
+    let signed = |key: &Key, grants: Grants, start: i64| key.sign(grants, minute(start)).unwrap();
+    let with_video = |change: fn(&mut VideoGrant)| {
+        let mut grants = grants("rina");
+        change(grants.video.as_mut().unwrap());
+        signed(&key(), grants, now)
+    };
+
+    let good = server.token("rina");
+    let parts: Vec<&str> = good.split('.').collect();
+    let encode = |json: &str| Base64UrlUnpadded::encode_string(json.as_bytes());
+    let claims = String::from_utf8(Base64UrlUnpadded::decode_vec(parts[1]).unwrap()).unwrap();
+    let more = encode(&claims.replace("\"roomJoin\":true", "\"roomJoin\":true,\"hidden\":true"));
+    assert_ne!(more, parts[1]);
+    let none = encode(r#"{"alg":"none","typ":"JWT"}"#);
+    let other_key = Key::new("design-key", "another-secret-with-more-than-32-bytes").unwrap();
+    let no_grant = Grants {
+        video: None,
+        ..grants("rina")
+    };
+
+    for (what, token) in [
+        ("no token", String::new()),
+        ("no token at all", "nonsense".into()),
+        ("expired", signed(&key(), grants("rina"), now - 80)),
+        ("not yet valid", signed(&key(), grants("rina"), now + 30)),
+        ("another key", signed(&other_key, grants("rina"), now)),
+        ("a changed grant", [parts[0], &more, parts[2]].join(".")),
+        ("no algorithm", [none.as_str(), parts[1], ""].join(".")),
+        (
+            "no algorithm, signed",
+            [none.as_str(), parts[1], parts[2]].join("."),
+        ),
+        ("no rights at all", signed(&key(), no_grant, now)),
+        (
+            "no right to join",
+            with_video(|video| video.room_join = false),
+        ),
+        (
+            "a right for the server API",
+            with_video(|video| {
+                video.room_join = false;
+                video.room_admin = true;
+            }),
+        ),
+        ("no room", with_video(|video| video.room = String::new())),
+        (
+            "a room with a long name",
+            with_video(|video| video.room = "r".repeat(257)),
+        ),
+        ("no identity", signed(&key(), grants(""), now)),
+        (
+            "a long identity",
+            signed(&key(), grants(&"r".repeat(257)), now),
+        ),
+    ] {
+        is_refused(&server, what, &token).await;
+    }
+    let other_room = format!("{}&room=standup", v0(&good));
+    assert_eq!(server.open(&other_room).await.refused().status, 401);
+
+    let stats = server.engine.stats().await.unwrap();
+    assert_eq!((stats.engine.participants, stats.engine.rooms), (0, 0));
+    // The same clients, with a token that is good.
+    server.join("rina").await;
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn a_fresh_token_works_after_the_first_one_has_expired() {
+    let server = Server::start(|_| {}).await;
+    let first = server.token("rina");
+    let mut client = server.open(&v0(&first)).await.client();
+    let fresh = client.fresh_token().await;
+
+    server.put_forward(100);
+    is_refused(&server, "the first token", &first).await;
+    let mut again = server.open(&v0(&fresh)).await.client();
+    let next = again.fresh_token().await;
+    assert!(read_token(&next, server.now()).validity.not_before >= server.now() - 5);
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn fresh_tokens_keep_coming_and_say_what_the_first_one_said() {
+    let server = Server::start(|config| {
+        config.fresh_interval = Duration::from_millis(50);
+        config.fresh_lifetime = Duration::from_secs(120);
+    })
+    .await;
+    let (mut client, _) = server.join("rina").await;
+    for _ in 0..4 {
+        let token = client.fresh_token().await;
+        let fresh = read_token(&token, server.now());
+        let life = fresh.validity.expires_at - fresh.validity.not_before;
+        assert_eq!(life, 120);
+        let first = grants("rina");
+        assert_eq!(fresh.grants.identity, first.identity);
+        assert_eq!(fresh.grants.name, first.name);
+        assert_eq!(fresh.grants.metadata, first.metadata);
+        let video = fresh.grants.video.unwrap();
+        assert!(video.room_join && !video.room_admin && !video.room_create);
+        assert_eq!(video.room, ROOM);
+        assert_eq!(video.can_publish, Some(true));
+    }
+    server.finish().await;
+}
+
+/// Rights for the server API stay with the token they came in.
+#[tokio::test]
+async fn a_fresh_token_has_only_the_rights_of_a_participant() {
+    let server = Server::start(|_| {}).await;
+    let mut more = grants("rina");
+    let video = more.video.as_mut().unwrap();
+    video.room_admin = true;
+    video.room_create = true;
+    video.can_publish_sources = vec!["microphone".into()];
+    let validity = Validity {
+        not_before: server.now(),
+        expires_at: server.now() + 60,
+    };
+    let token = key().sign(more, validity).unwrap();
+    let mut client = server.open(&v0(&token)).await.client();
+    let fresh = read_token(&client.fresh_token().await, server.now());
+    let video = fresh.grants.video.unwrap();
+    assert!(!video.room_admin && !video.room_create);
+    assert_eq!(video.can_publish_sources, ["microphone"]);
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn a_change_of_rights_makes_a_fresh_token_at_once_and_counts_for_older_ones() {
+    let server = Server::start(|_| {}).await;
+    let (mut client, _) = server.join("rina").await;
+    let before = client.fresh_token().await;
+    let rights = pb::ParticipantPermission {
+        can_subscribe: true,
+        ..Default::default()
+    };
+    change_rights(&server, "rina", rights).await;
+    let after = client.fresh_token().await;
+    let video = read_token(&after, server.now()).grants.video.unwrap();
+    assert_eq!(video.can_publish, Some(false));
+    assert_eq!(video.can_publish_data, Some(false));
+    assert_eq!(video.can_subscribe, Some(true));
+
+    // The older one still lets its bearer in, with the rights of now.
+    let mut again = server.open(&v0(&before)).await.client();
+    let fresh = read_token(&again.fresh_token().await, server.now());
+    assert_eq!(fresh.grants.video.unwrap().can_publish, Some(false));
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn a_removed_person_comes_back_with_none_of_the_tokens_they_had() {
+    let server = Server::start(|_| {}).await;
+    let first = server.token("rina");
+    let mut client = server.open(&v0(&first)).await.client();
+    let fresh = client.fresh_token().await;
+    let removed = server.engine.remove_participant(ROOM.into(), "rina".into());
+    removed.await.unwrap();
+    let (leave, _) = client.end().await;
+    let leave = leave.expect("a leave");
+    assert_eq!(leave.reason(), pb::DisconnectReason::ParticipantRemoved);
+    assert_eq!(leave.action(), pb::leave_request::Action::Disconnect);
+
+    is_refused(&server, "the token of the join", &first).await;
+    is_refused(&server, "the fresh token", &fresh).await;
+    for sid in ["", "&sid=PA_1"] {
+        let resume = format!("{}&reconnect=1{sid}", v0(&fresh));
+        assert_eq!(server.open(&resume).await.refused().status, 401);
+    }
+    // Somebody who invites them again gives them a new token.
+    server.put_forward(2);
+    server.join("rina").await;
+    server.finish().await;
+}
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The shell runs on the thread of this test, so everything it logs is seen here.
+#[tokio::test]
+async fn the_log_names_no_person_token_or_address() {
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    // While only one subscriber lives, tracing asks the thread that first reaches a log line whether
+    // anybody wants it, and the thread of another test says no for all. With two it asks both.
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let server = Server::start(|_| {}).await;
+    let good = server.token("rina");
+    server.open("/rtc?access_token=nonsense").await.refused();
+    let mut client = server.open(&v0(&good)).await.client();
+    let fresh = client.fresh_token().await;
+    client.send_text("Rina Hartono").await;
+    client.closed().await;
+    server.finish().await;
+
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("joined") && log.contains("PA_"), "{log}");
+    assert!(log.contains("join refused"), "{log}");
+    for private in [
+        good.as_str(),
+        &fresh,
+        "nonsense",
+        "rina",
+        "Rina",
+        "m-7",
+        "127.0.0.1",
+    ] {
+        assert!(!log.contains(private), "{private} in {log}");
+    }
+}
