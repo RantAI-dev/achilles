@@ -43,7 +43,7 @@ impl WorkspaceService {
              FROM workspace_asset_images i \
              JOIN blobs b ON b.org_id = i.org_id AND b.id = i.blob_id \
              WHERE i.org_id = $1 AND i.asset_id = $2 AND i.blob_id = ANY($3) \
-             AND b.status = 'ready' AND b.storage_key IS NOT NULL ORDER BY i.blob_id",
+             AND b.status = 'ready' ORDER BY i.blob_id",
         )
         .bind(caller.org_id)
         .bind(asset_id)
