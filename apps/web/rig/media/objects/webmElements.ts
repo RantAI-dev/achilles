@@ -3,7 +3,7 @@
  * own, void space with something in it, or a block the reader of the file leaves out.
  */
 
-/** The most an element may take when nothing says how much it needs, and all void space. */
+/** The most an element may take when nothing says how much it needs. Void space may be of any size, but all zero. */
 const SMALL = 4096;
 const VOID = 0xec;
 const CRC = 0xbf;
@@ -91,7 +91,7 @@ function walk(bytes: Buffer, from: number, to: number, parent: string, open: boo
     const body = bytes.subarray(at + head.length, end);
     let next = end;
     if (filler) {
-      if (head.id === VOID && (body.length > SMALL || body.some((b) => b !== 0))) seen.problems.push(`void space at offset ${at} is not small and zero`);
+      if (head.id === VOID && body.some((b) => b !== 0)) seen.problems.push(`void space at offset ${at} is not all zero`);
       if (head.id === CRC && body.length > 4) seen.problems.push(`a checksum at offset ${at} holds more than it needs`);
     } else if (!rule) {
       seen.problems.push(`an unknown element at offset ${at}: ${end - at} bytes that are not looked at`);

@@ -53,11 +53,23 @@ describe('the boxes of an MP4', () => {
     expect(seen(hidden)).toContain('an unknown box');
   });
 
-  test('free space is small and zero, wherever it is', () => {
+  test('free space is all zero, whatever its size and place', () => {
     expect(after(box('free', Buffer.alloc(100)))).toBe('');
-    expect(after(box('free', Buffer.alloc(5000)))).toContain('free space');
+    expect(after(box('free', Buffer.alloc(449_552)))).toBe('');
+    const last = Buffer.alloc(449_552);
+    last[last.length - 1] = 1;
+    expect(after(box('free', last))).toContain('free space');
     expect(after(box('skip', Buffer.from([0, 0, 1])))).toContain('free space');
     expect(seen(Buffer.concat([ftyp, box('free'), media, moov(box('free', Buffer.from('x')))]))).toContain('free space');
+  });
+
+  test('a colour box in the entry of the picture', () => {
+    const colr = box('colr', Buffer.from('nclx'), Buffer.from([0, 1, 0, 1, 0, 1, 0]));
+    const entry = box('avc1', Buffer.alloc(78), box('avcC', Buffer.alloc(40)), colr);
+    const inside = (of: Uint8Array): string =>
+      seen(Buffer.concat([ftyp, box('free'), media, moov(box('trak', box('mdia', box('minf', box('stbl', box('stsd', word(0), word(1), of))))))]));
+    expect(inside(entry)).toBe('');
+    expect(inside(box('avc1', Buffer.alloc(78), box('colr', Buffer.alloc(5000))))).toContain('more than');
   });
 
   test('media data holds nothing but samples', () => {

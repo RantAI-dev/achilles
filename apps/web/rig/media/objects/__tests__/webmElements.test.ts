@@ -38,9 +38,9 @@ describe('the elements of a WebM', () => {
     expect(seen(Buffer.concat([header, segment(cluster(element('a0', element('75a1'))))]))).toContain('an unknown element');
   });
 
-  test('void space is small and zero, other elements small', () => {
+  test('void space is all zero, other elements small', () => {
     expect(seen(Buffer.concat([header, segment(element('ec', Buffer.from([1])))]))).toContain('void');
-    expect(seen(Buffer.concat([header, segment(element('ec', Buffer.alloc(5000)))]))).toContain('void');
+    expect(seen(Buffer.concat([header, segment(element('ec', Buffer.alloc(449_552)))]))).toBe('');
     expect(seen(Buffer.concat([header, segment(element('1254c367', Buffer.alloc(5000)))]))).toContain('more than');
   });
 
