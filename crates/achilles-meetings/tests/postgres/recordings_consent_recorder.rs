@@ -9,7 +9,7 @@ use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use achilles_meetings::recordings_for_test::lock_recording;
 use achilles_meetings::{
-    ConsentDecision, ConsentInput, MeetingError, RecordingEndReason, RecordingStatus,
+    ConsentDecision, ConsentInput, ControlError, MeetingError, RecordingEndReason, RecordingStatus,
 };
 use sqlx::PgPool;
 use tokio::sync::Barrier;
@@ -23,7 +23,7 @@ use crate::recordings_consent_support::{
     Person, admitted, answer, assert_err_code, counters, host, interval, intervals_of, prompt,
     recording_service, stay, stored_answers, view_of, withdraw,
 };
-use crate::recordings_control_support::control;
+use crate::recordings_control_support::{control, meta, waiting_recording};
 use crate::recordings_support::setup_live_meeting;
 
 /// Gives the capture job a worker, as its claim will.
@@ -459,6 +459,51 @@ async fn the_worker_of_a_recording_reads_the_stays_of_that_recording_only() {
     ];
     want.sort();
     assert_eq!(read, want);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn an_object_filtered_before_a_withdrawal_needs_the_new_view() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let ctl = control(&db.pool);
+    let rec = waiting_recording(&db.pool, &fix).await;
+    ctl.claim_capture("worker-a").await.unwrap().unwrap();
+    answer(&db.pool, &fix, &ana, rec, stay("PA_a", 1))
+        .await
+        .unwrap();
+    let old = ctl.consents(rec, 1).await.unwrap();
+    assert_eq!(old.intervals.len(), 1);
+    assert_eq!(old.intervals[0].to_us, None);
+    ctl.record_log_object(rec, 1, meta(0), old.consent_seq)
+        .await
+        .unwrap();
+
+    answer(&db.pool, &fix, &ana, rec, withdraw("PA_a", 2))
+        .await
+        .unwrap();
+    assert_eq!(
+        ctl.record_log_object(rec, 1, meta(1), old.consent_seq)
+            .await,
+        Err(ControlError::ConsentChanged)
+    );
+    assert_eq!(
+        rows_of(&db.pool, "meeting_recording_log_objects", rec).await,
+        1
+    );
+
+    let new = ctl.consents(rec, 1).await.unwrap();
+    assert!(new.consent_seq > old.consent_seq);
+    assert_eq!(new.intervals.len(), 1);
+    assert!(new.intervals[0].to_us.is_some());
+    ctl.record_log_object(rec, 1, meta(2), new.consent_seq)
+        .await
+        .unwrap();
+    assert_eq!(
+        rows_of(&db.pool, "meeting_recording_log_objects", rec).await,
+        2
+    );
     db.finish().await;
 }
 
