@@ -415,7 +415,7 @@ async fn a_right_lost_while_pictures_are_stored_leaves_no_asset_and_no_picture()
 
     assert_eq!(
         failure(&world, job).await,
-        ("failed".to_owned(), Some("permission_denied".to_owned()))
+        ("failed".to_owned(), Some("not_found".to_owned()))
     );
     assert_eq!(world.assets().await, 0);
     assert_given_back(&world, &deck.last_named()).await;
