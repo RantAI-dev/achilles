@@ -1,0 +1,49 @@
+import { eachOther } from '../cast.ts';
+import { arrives, onceEach, report } from '../checks.ts';
+import { NotTested, type Case } from '../types.ts';
+
+const PEOPLE = ['ana', 'ben'] as const;
+const CUT = 'nothing of ana gets through for 20 s';
+const NEW = 'ana is there once, under a new sid, for everyone and for the server';
+const CUT_MS = 20_000;
+/** At 20 s it is not sure whether the client gives up its place, so the cut waits for that. */
+const LONGEST_MS = 40_000;
+
+export const fullReconnect: Case = {
+  name: 'full-reconnect',
+  says: 'After a cut of 20 s ana joins again by herself, and nobody has her twice.',
+  people: PEOPLE,
+  seconds: 45,
+  broken: {
+    what: 'ana only takes up her signalling again and keeps her place',
+    fails: NEW,
+    step: CUT,
+    instead: ({ tell }) => tell('ana', 'simulate', { scenario: 'signal-reconnect' }).then(() => {}),
+  },
+  async run({ step, enter, until, asks, begin, waitFor, tell, host }) {
+    await step('ana and ben join and send', () => enter(PEOPLE));
+    await until('both see and hear each other', 'ana', 5000, arrives(eachOther(PEOPLE)));
+    const old = (await tell('ana', 'look', {})).me.sid;
+    await step(CUT, async () => {
+      const end = await begin('cut');
+      const cutFrom = Date.now();
+      const gaveUp = await waitFor(LONGEST_MS, (seen) => seen.by - cutFrom >= CUT_MS && report(seen, 'ana', 'reconnecting') !== undefined);
+      const mark = await end();
+      if (!gaveUp) throw new NotTested(`the client of ana did not give up its place in ${LONGEST_MS / 1000} s`);
+      return mark;
+    });
+    await asks(NEW, 'ben', 20_000, async () => {
+      const [ana, ben, listed] = await Promise.all([tell('ana', 'look', {}), tell('ben', 'look', {}), host.people()]);
+      const sid = ana.me.sid;
+      const others = ben.others.map((person) => `${person.identity} ${person.sid}`).join(', ');
+      const onServer = listed.map((person) => `${person.identity} ${person.sid}`).sort().join(', ');
+      return [
+        ...(ana.state === 'connected' && sid !== old ? [] : [`ana is ${ana.state} with ${sid}, before it was ${old}`]),
+        ...(others === `ana ${sid}` ? [] : [`ben has ${others || 'nobody'}`]),
+        ...(onServer === `ana ${sid}, ben ${ben.me.sid}` ? [] : [`the server lists ${onServer}`]),
+      ];
+    });
+    await until('both see and hear each other again', 'ana', 20_000, arrives(eachOther(PEOPLE)));
+    await until('each track came back once', 'ana', 20_000, onceEach(eachOther(PEOPLE)));
+  },
+};
