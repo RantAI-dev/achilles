@@ -27,7 +27,7 @@ use super::track::{AddTrackParams, Track, TrackDebugState, TrackError};
 use crate::buffer::VideoLayer;
 use crate::bwe::remotebwe::{RemoteBwe, RemoteBweConfig, RemoteBweState};
 use crate::ccutils::prober::{
-    PROBE_CLUSTER_ID_INVALID, ProbeClusterId, Prober, ProberCall, ProberState,
+    PROBE_CLUSTER_ID_INVALID, ProbeClusterId, Prober, ProberCall, ProberEvent, ProberState,
 };
 use crate::packet::MonoNanos;
 
@@ -441,7 +441,12 @@ impl StreamAllocator {
     /// Puts the calls of the prober in the queue: those made so far, and those of a wake-up up to and
     /// including `now`.
     pub(super) fn post_prober_events(&mut self, now: MonoNanos) {
-        for event in self.prober.process(now) {
+        let events = self.prober.process(now);
+        self.post_events_of_prober(events);
+    }
+
+    fn post_events_of_prober(&mut self, events: Vec<ProberEvent>) {
+        for event in events {
             self.post_event(match event.call {
                 ProberCall::ProbeClusterSwitch(pci) => Event::ProbeClusterSwitch(pci),
                 ProberCall::SendProbe(bytes_to_send) => Event::SendProbe(bytes_to_send),
@@ -524,10 +529,12 @@ impl StreamAllocator {
     }
 
     // streamallocator.go:643-675, the goroutine that Start starts
-    /// Does what is due up to and including `now`, each thing at its own time, and then handles what
-    /// is in the queue. Every handler runs to its end, and what it raises goes to the back.
+    /// Does what is due up to and including `now`, the earliest first, and then handles what is in the
+    /// queue. Every handler runs to its end, and what it raises goes to the back.
     ///
     /// Call it at [`Self::next_wake_up`] and after the calls of the engine. The time never goes back.
+    /// Go's handlers read the clock when they run, so after a late call everything happens at `now`,
+    /// and the pings missed are one, as are the rounds of the prober.
     #[must_use = "Go tells its listener about these"]
     pub fn process(&mut self, engine: &mut dyn EngineAccess, now: MonoNanos) -> AllocatorOutput {
         self.process_observed(engine, now, &mut |_, _, _| {})
@@ -548,9 +555,10 @@ impl StreamAllocator {
             if self.next_ping == Some(at) {
                 self.take_ping(at, now);
             } else {
-                self.post_prober_events(at);
+                let events = self.prober.process_late(now);
+                self.post_events_of_prober(events);
             }
-            self.drain(engine, at, handled);
+            self.drain(engine, now, handled);
         }
         self.drain(engine, now, handled);
 
