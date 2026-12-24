@@ -1,6 +1,7 @@
 /** The line at the foot: what the selected numbers make, and what is not going as usual. */
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Button } from '../../../../components/ui/button';
+import { FilterStatusLine } from '../filter/FilterStatusLine';
 import { FORMULAS_UNAVAILABLE } from './cellContent';
 import type { Controller } from './controller';
 import { useSelectedSummary } from './useSelectedSummary';
@@ -83,6 +84,7 @@ export function StatusLine({ controller }: { controller: Controller }) {
           </span>
         )}
       </span>
+      <FilterStatusLine controller={controller} number={number} />
       {summary && summary.count > 1 && (
         <span className="ml-auto flex flex-wrap gap-x-4 tabular-nums">
           <span>Sum: {number(summary.sum)}</span>
