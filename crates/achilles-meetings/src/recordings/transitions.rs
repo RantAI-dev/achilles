@@ -19,8 +19,9 @@ use crate::error::MeetingError;
 
 pub use composing::StartBackend;
 pub(crate) use composing::{
-    close_capture, close_overdue_compose, composing_to_failed, composing_to_processing,
-    end_capture, processing_to_composing, raise_missing_marks, to_composing,
+    close_capture, close_overdue_compose, compose_again_delay, composing_to_failed,
+    composing_to_processing, end_capture, processing_to_composing, raise_missing_marks,
+    requeue_compose, to_composing,
 };
 
 /// Every lifecycle column of a `meeting_recordings` row.
