@@ -1,5 +1,7 @@
 [workspace]
 members = ["crates/*"]
+# Copied code: each copy is its own workspace, so our lints and lock file do not reach it.
+exclude = ["vendor"]
 resolver = "3"
 
 [workspace.package]
