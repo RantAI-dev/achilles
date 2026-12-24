@@ -285,6 +285,8 @@ pub struct Deck {
     parts: Mutex<Vec<Part>>,
     /// The ids each prepare named.
     pub named: Mutex<Vec<Vec<Uuid>>>,
+    /// The most bytes each picture was asked with.
+    pub asked: Mutex<Vec<usize>>,
 }
 
 impl Deck {
@@ -356,7 +358,14 @@ impl OfficeImporter for DeckImporter {
         })
     }
 
-    fn picture(&self, _source: &[u8], part: &str) -> Result<Vec<u8>, OfficeError> {
+    /// It does not honour `max_bytes`, so the server's own check is what a test sees.
+    fn picture(
+        &self,
+        _source: &[u8],
+        part: &str,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, OfficeError> {
+        self.0.asked.lock().unwrap().push(max_bytes);
         let at: usize = part
             .parse()
             .map_err(|_| OfficeError::Internal("an unknown part".to_owned()))?;

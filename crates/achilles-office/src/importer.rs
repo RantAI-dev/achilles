@@ -54,7 +54,7 @@ pub struct PreparedDocument {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImportPicture {
     /// The id the document names it by, as `/v1/blobs/<id>`: a fresh `Uuid::now_v7`, once
-    /// in the list.
+    /// in the list, and never made from the file or its content.
     pub blob_id: Uuid,
     /// What [`OfficeImporter::picture`] is asked for.
     pub part: String,
@@ -94,13 +94,15 @@ pub trait OfficeImporter: Send + Sync {
     }
 
     /// The bytes of the picture `part` of `source`, for a picture that [`Self::prepare`] named.
-    /// Processor work: the server calls it on a blocking thread, one picture at a time.
+    /// Processor work: the server calls it on a blocking thread, one picture at a time. An
+    /// importer returns at most `max_bytes`, and stops reading a longer picture there.
     ///
     /// # Errors
     ///
-    /// [`OfficeError::Internal`] from an importer that names no pictures.
-    fn picture(&self, source: &[u8], part: &str) -> Result<Vec<u8>, OfficeError> {
-        let _ = (source, part);
+    /// [`OfficeError::PayloadTooLarge`] for a longer picture, and [`OfficeError::Internal`]
+    /// from an importer that names no pictures.
+    fn picture(&self, source: &[u8], part: &str, max_bytes: usize) -> Result<Vec<u8>, OfficeError> {
+        let _ = (source, part, max_bytes);
         Err(OfficeError::Internal(
             "this importer reads no pictures".to_owned(),
         ))
