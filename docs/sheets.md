@@ -334,8 +334,8 @@ a format.
 - **Refused.** A file with macros, an encrypted one, the old binary format and another Office file
   under the name of a workbook fail with `unsupported_media_type`. A damaged one, one with NUL in a
   cell or with XML the guard refuses fails with `invalid_request`. So do XML nested past its depth,
-  a cell or row outside a sheet, a row given twice, a cell outside its row and a tab that leads to
-  no part.
+  a cell or row outside a sheet, a row or cell given twice, a cell outside its row and a tab that
+  leads to no part.
 - **Formulas.** A document stores a formula as the file has it, and nothing is calculated. One it
   cannot hold becomes its cached value, counted per cell under `formulas`: a data table, a link to
   another file, a range over several sheets, a union or an intersection of ranges, a function nobody
