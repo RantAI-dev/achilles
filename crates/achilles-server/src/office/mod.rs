@@ -12,6 +12,7 @@ pub(crate) mod boot;
 mod child;
 pub mod exports;
 mod handler;
+mod import_pictures;
 pub mod pictures;
 mod routes;
 mod sheet_export;
@@ -82,6 +83,9 @@ pub struct OfficeImports {
     importers: OfficeImporters,
     child: Arc<dyn ImportChild>,
     store: Arc<dyn ObjectStore>,
+    pool: PgPool,
+    quota_guard: Arc<dyn BlobQuotaGuard>,
+    blobs: Arc<BlobService>,
     workspace: WorkspaceService,
     crdt: Arc<CrdtStore>,
     document_limits: HashMap<AssetKind, usize>,
@@ -93,14 +97,22 @@ pub struct OfficeImports {
 impl OfficeImports {
     #[must_use]
     pub fn new(parts: OfficeImportsParts) -> Self {
-        let service =
-            OfficeImportService::new(parts.pool, parts.semaphore, parts.quota_guard, LEASE)
-                .retrying();
+        let quota_guard = Arc::clone(&parts.quota_guard);
+        let service = OfficeImportService::new(
+            parts.pool.clone(),
+            parts.semaphore,
+            parts.quota_guard,
+            LEASE,
+        )
+        .retrying();
         Self {
             service,
             importers: parts.importers,
             child: parts.child,
             store: parts.store,
+            pool: parts.pool,
+            quota_guard,
+            blobs: parts.blobs,
             workspace: parts.workspace,
             crdt: parts.crdt,
             document_limits: parts.document_limits,
@@ -143,6 +155,7 @@ impl OfficeImports {
         let job_id: Uuid = claimed.job.id;
         let run = handler::ImportRun::new(Arc::clone(&self), Arc::clone(&claimed.hold));
         let outcome = self.service.run_claimed(claimed, &run).await;
+        run.settled(&outcome);
         match &outcome {
             Ok(view) if view.result_asset_id.is_some() => {
                 if let Some(wake) = &self.outbox_wake {

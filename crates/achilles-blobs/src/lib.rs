@@ -59,7 +59,7 @@ pub use service::{
     MultipartExpiryReport, MultipartState, MultipartUpload, NewBlob, NewMultipartUpload,
     NewServerObject, OwnedBlob, PartUrl, PartUrls, RasterImage, SERVER_OBJECT_FRAME_IDLE_TIMEOUT,
     SERVER_OBJECT_STREAM_TIMEOUT, UploadTarget, UploadedPart, VerifiedServerObject, export_key,
-    final_key, is_raster_type, run_multipart_expiry_once, staging_key,
+    final_key, is_raster_type, raster_image_of, run_multipart_expiry_once, staging_key,
 };
 pub use store::{
     BoxFuture, CompletedPart, ListedObject, ListedPage, ObjectStore, S3ObjectStore, StoreError,

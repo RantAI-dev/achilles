@@ -72,7 +72,7 @@ pub use multipart_expiry::{MultipartExpiryReport, run_multipart_expiry_once};
 pub use multipart_start::NewMultipartUpload;
 use multipart_start::record_new_blob;
 pub use multipart_upload::{MultipartState, MultipartUpload, PartUrl, PartUrls, UploadedPart};
-pub use raster::{RasterImage, is_raster_type};
+pub use raster::{RasterImage, is_raster_type, raster_image_of};
 pub(crate) use server_object::egress_key_lock_name;
 pub use server_object::{
     MAX_SERVER_OBJECT_BYTES, NewServerObject, SERVER_OBJECT_FRAME_IDLE_TIMEOUT,
