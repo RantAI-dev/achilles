@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { agreement } from '../sdp';
+import { agreement, pictureCodecs } from '../sdp';
 
 const DD = 'https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension';
 const OFFER = [
@@ -34,5 +34,24 @@ describe('what offer and answer came to', () => {
 
   test('leaves out what is not in use', () => {
     expect(agreement(OFFER, ANSWER.replace('a=mid:2', 'a=mid:2\r\na=inactive').replace('a=recvonly\r\na=rtpmap:96', 'a=rtpmap:96'), true)).toHaveLength(2);
+  });
+});
+
+describe('the codecs a page sends its pictures in', () => {
+  const offer = [
+    'v=0', 'm=audio 9 X 111', 'a=sendonly', 'a=rtpmap:111 opus/48000/2',
+    'm=video 0 X 96', 'a=bundle-only', 'a=sendonly', 'a=rtpmap:96 H264/90000',
+    'm=video 9 X 97', 'a=recvonly', 'a=rtpmap:97 VP8/90000', '',
+  ].join('\r\n');
+  const answer = (port: number) => offer.replace('m=video 0', `m=video ${port}`).replace('a=bundle-only\r\na=sendonly', 'a=recvonly').replace('X 97\r\na=recvonly', 'X 97\r\na=sendonly');
+
+  test('are those of the sections it sends in, also behind port 0 of an offer', () => {
+    expect(pictureCodecs(offer, 'offer')).toEqual(['h264']);
+  });
+
+  test('are taken by an answer unless its port is 0 or it does not want to receive', () => {
+    expect(pictureCodecs(answer(9), 'answer')).toEqual(['h264']);
+    expect(pictureCodecs(answer(0), 'answer')).toEqual([]);
+    expect(pictureCodecs(answer(9).replace('a=recvonly\r\na=rtpmap:96', 'a=inactive\r\na=rtpmap:96'), 'answer')).toEqual([]);
   });
 });

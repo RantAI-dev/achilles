@@ -33,3 +33,9 @@ test('the suite has names of its own, and each case a check that breaks it', () 
   expect(groupsOf(CASES).flat()).toEqual([...CASES]);
   expect(LIMIT_SECONDS).toBeLessThanOrEqual(600);
 });
+
+test('a case that needs another stack is alone with those that need the same', () => {
+  const setup = { why: 'no UDP' };
+  const list = [three[0]!, caseOf({ name: 'x', setup }), caseOf({ name: 'y', setup }), caseOf({ name: 'z', setup: { why: 'no UDP' } }), three[1]!];
+  expect(names(groupsOf(list, 1000))).toEqual(['a', 'xy', 'z', 'b']);
+});

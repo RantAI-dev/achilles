@@ -33,13 +33,16 @@ function fail(reason: string): never {
 }
 
 const HTML = { headers: { 'content-type': 'text/html; charset=utf-8' } };
-/** One person gets the page itself. Several share a browser, each in a frame with a page of its own. */
+/**
+ * One person gets the page itself. Several share a browser, each in a frame with a page of its own, up to
+ * four of them inside the window: the client pauses a video it can not see.
+ */
 function html(who: string): string {
   const names = who.split(',');
   const body =
     names.length === 1
       ? '<script src="/page.js"></script>'
-      : names.map((name) => `<iframe src="/?who=${name}" allow="autoplay" style="border:0;width:640px;height:480px"></iframe>`).join('');
+      : names.map((name) => `<iframe src="/?who=${name}" allow="autoplay" style="border:0;width:640px;height:${names.length > 2 ? 420 : 480}px;vertical-align:top"></iframe>`).join('');
   return `<!doctype html><meta charset="utf-8"><title>${who}</title><body style="margin:0">${body}`;
 }
 

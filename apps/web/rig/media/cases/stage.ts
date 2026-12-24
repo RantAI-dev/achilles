@@ -48,6 +48,7 @@ export function openStage(given: { room: string; stack: Stack; log: Log; clock: 
   const notes: string[] = [];
   const inside = new Set<Name>();
   let instead = false;
+  let endStep: Awaited<ReturnType<Stack['begin']>> | undefined;
 
   const seenBy = (by: number): Seen => {
     const { start, end } = steps.at(-1)!;
@@ -67,8 +68,17 @@ export function openStage(given: { room: string; stack: Stack; log: Log; clock: 
   const stage: Stage = {
     room,
     tell: stack.tell,
-    begin: stack.begin,
+    async begin(name) {
+      const end = await stack.begin(name);
+      endStep = () => {
+        endStep = undefined;
+        return end();
+      };
+      return endStep;
+    },
     hold: stack.hold,
+    cpu: stack.cpu,
+    pageOf: stack.pageOf,
     host: hostOf(stack.service, room),
     note: (text) => void notes.push(text),
     join(who, ...more) {
@@ -135,6 +145,8 @@ export function openStage(given: { room: string; stack: Stack; log: Log; clock: 
     notes,
     /** The pages that were told to join. */
     inside,
+    /** Frees the network when the case ended in the middle of a step. The next case shares it. */
+    free: async () => void (await endStep?.()),
     /** Whether the way it is broken on purpose really happened. */
     wasBroken: () => (broken?.step === undefined || instead) && (broken?.event === undefined || log.changed() > 0),
     failureOf: (error: Error): Failure => {

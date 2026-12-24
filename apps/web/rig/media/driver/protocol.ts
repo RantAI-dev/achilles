@@ -42,6 +42,10 @@ export interface Commands {
       person: number;
       size?: PictureSize;
       codec?: 'vp8' | 'h264';
+      /** Offers H.264 and nothing else, whatever the room allows. */
+      insist?: boolean;
+      /** The signalling is lost after the server was asked for the track and before it answers. */
+      loseSignal?: boolean;
       /** Silence suppression of the microphone. Our product has it on, the rig off, so that every packet counts. */
       dtx?: boolean;
       /** The person of the marker case: plain magenta, and 1000 Hz half a second on and off, no strip and no melody. */
@@ -53,6 +57,8 @@ export interface Commands {
   unpublish: { needs: { source: Source }; gives: null };
   leave: { needs: Record<string, never>; gives: null };
   subscribe: { needs: { from: string; source: Source; on: boolean }; gives: null };
+  /** Shows a video in the size it has at first, or at half of it. The client then asks for another layer. */
+  show: { needs: { from: string; source: Source; half: boolean }; gives: null };
   /** Loads the page again. It answers before it goes, and knows nothing of the room afterwards. */
   reload: { needs: Record<string, never>; gives: null };
   /** Before a join: the page sends to itself for `ms`, without a server. */
@@ -66,7 +72,7 @@ export interface Commands {
   /** The microphone goes on sending, with the melody or with silence. A mute is something else: it stops the track. */
   talk: { needs: { on: boolean }; gives: null };
   /** The room as the client library has it right now. */
-  look: { needs: Record<string, never>; gives: { state: string; me: PersonView; others: PersonView[] } };
+  look: { needs: Record<string, never>; gives: { state: string; recording: boolean; me: PersonView; others: PersonView[] } };
   simulate: { needs: { scenario: Scenario }; gives: null };
   /** `to` empty or absent: everyone in the room. */
   sendData: { needs: { text: string; topic?: string; to?: string[]; reliable?: boolean }; gives: null };

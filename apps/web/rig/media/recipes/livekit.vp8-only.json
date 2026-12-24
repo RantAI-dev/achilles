@@ -1,0 +1,7 @@
+{
+  "name": "livekit-1.14.1-vp8-only",
+  "image": "livekit/livekit-server:v1.14.1",
+  "command": ["--config", "{config}"],
+  "config": "port: 7880\nrtc:\n  node_ip: {ip}\n  use_external_ip: false\n  tcp_port: 7881\n  udp_port: 7882\nroom:\n  enabled_codecs:\n    - mime: audio/opus\n    - mime: video/vp8\nkeys:\n  {key}: {secret}\n",
+  "memory": "1g"
+}

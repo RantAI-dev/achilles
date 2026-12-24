@@ -27,6 +27,7 @@ const { who, emit } = openPageLink({
   unpublish: (needs) => inRoom().unpublish(needs),
   subscribe: (needs) => inRoom().subscribe(needs),
   sendData: (needs) => inRoom().sendData(needs),
+  show: (needs) => inRoom().show(needs),
   look: () => inRoom().look(),
   talk: (needs) => inRoom().talk(needs),
   simulate: (needs) => inRoom().simulate(needs),

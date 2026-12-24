@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { RigEvent } from '../../types.ts';
 import { told, notTold } from '../checks.ts';
-import { runCase } from '../runCase.ts';
+import { neverRun, runCase } from '../runCase.ts';
 import { NotTested, type Case, type Stage } from '../types.ts';
 import { caseOf, madeUpRoom, state } from './made.ts';
 
@@ -122,4 +122,21 @@ describe('broken on purpose', () => {
     await go({ run, broken: broken({ step: 'do it', instead: async () => void did.push('wrong') }) }, [], true);
     expect(did).toEqual(['wrong']);
   });
+});
+
+test('a network step that a failed case left open is ended before the next case, and one it ended is not ended again', async () => {
+  const run = (close: boolean) => async ({ step, begin, until }: Stage) => {
+    await step('a tenth is lost', async () => {
+      const end = await begin('loss10');
+      if (close) await end();
+    });
+    await until('ben is told', 'ben', 500, told('ben', 'news'));
+  };
+  expect((await go({ run: run(false) })).calls).toEqual(['begin loss10', 'end loss10']);
+  expect((await go({ run: run(true) })).calls).toEqual(['begin loss10', 'end loss10']);
+});
+
+test('a case without a stack is not tested, with the reason', () => {
+  const { result, reason } = neverRun('one', 'there is no recipe');
+  expect([result, reason]).toEqual(['not-tested', 'there is no recipe']);
 });

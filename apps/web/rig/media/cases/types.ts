@@ -21,8 +21,11 @@ export interface Stage {
   room: string;
   tell: Stack['tell'];
   join: Stack['join'];
+  /** Starts a step for ana. One that is still going on when the case is over is ended then. */
   begin: Stack['begin'];
   hold: Stack['hold'];
+  cpu: Stack['cpu'];
+  pageOf: Stack['pageOf'];
   host: Host;
   /** Something a reader of the result has to know, printed behind the case. */
   note(text: string): void;
@@ -51,6 +54,16 @@ export interface Broken {
   event?: (event: RigEvent) => RigEvent | null;
 }
 
+/** A stack that differs from the one the other cases share. */
+export interface Setup {
+  /** Why, in a few words. Printed by `--list`. */
+  why: string;
+  /** Another recipe of the same server, in the file next to it: `livekit.json` and `livekit.vp8-only.json`. */
+  recipe?: 'vp8-only';
+  /** Who shares a browser. */
+  browsers?: readonly (readonly Name[])[];
+}
+
 export interface Case {
   name: string;
   /** What has to be true, in one sentence. */
@@ -58,6 +71,8 @@ export interface Case {
   people: readonly Name[];
   /** About how long it takes. The groups are made from it. */
   seconds: number;
+  /** Absent for a case that shares its stack with all the others like it. */
+  setup?: Setup;
   broken: Broken;
   run(stage: Stage): Promise<void>;
 }
