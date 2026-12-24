@@ -8,14 +8,24 @@ export const BEFORE_MS = 100;
 export const AFTER_MS = 300;
 /** The page reads the counters once a second. A longer hole means there was no receiver to read. */
 const MAX_BETWEEN_ROWS_MS = 2500;
+/**
+ * The clock shows only a part of a pause, because it catches up within the second. In recorded runs a
+ * pause was up to 7 times its jump. A gap longer than this many jumps has another reason as well.
+ */
+const LONGEST_IN_JUMPS = 10;
+
+export interface Pause extends Span {
+  /** How far the clock jumped, without sign. */
+  jumpMs: number;
+}
 
 /**
  * When the device of `who` may have paused; `to` is when the jump was logged. The clock of a page is the
  * smallest lead of a whole second, so a pause shows in the sample after the second it was in. The ear
  * puts its own time right just as late, so a gap from the pause lies in the two seconds before the jump.
  */
-export function pausesOf(events: readonly RigEvent[], who: string): Span[] {
-  return audioClock(events, who).jumps.map(({ t, before }) => ({ from: before, to: t }));
+export function pausesOf(events: readonly RigEvent[], who: string): Pause[] {
+  return audioClock(events, who).jumps.map(({ t, before, ms }) => ({ from: before, to: t, jumpMs: Math.abs(ms) }));
 }
 
 /** The rows of one receiver around a gap, from the last one before it to the first one after it. */
@@ -42,8 +52,9 @@ function filledNothing(rows: readonly StatsEvent[]): boolean {
  * Whether a gap in the melody is a pause of the viewer's device. Only a jump of its clock proves one:
  * a gap, or a receiver that played less than the time that passed, may be the doing of a server.
  */
-export function isPause(gap: Span, pauses: readonly Span[], rows: readonly StatsEvent[]): boolean {
-  if (!pauses.some((pause) => pause.to >= gap.from && pause.from <= gap.to)) return false;
+export function isPause(gap: Span, pauses: readonly Pause[], rows: readonly StatsEvent[]): boolean {
+  const longEnough = (jumpMs: number): boolean => gap.to - gap.from <= LONGEST_IN_JUMPS * jumpMs;
+  if (!pauses.some((pause) => pause.to >= gap.from && pause.from <= gap.to && longEnough(pause.jumpMs))) return false;
   const around = rowsAround(rows, gap);
   return around !== null && filledNothing(around);
 }
