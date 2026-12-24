@@ -12,6 +12,8 @@ const CONNECTION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const MAX_REVISIONS_PER_CONNECTION = 20;
 const MAX_CONNECTIONS_PER_PERSON = 50;
 const MAX_REVISION = 2_147_483_647;
+// A stay ends here, as on the server, so a higher revision is always left for a withdrawal.
+const MAX_STAY_REVISION = 1_000_000;
 const BODY_KEYS = new Set(['connectionId', 'decision', 'revision']);
 
 interface StoredConsent extends RecordingConsentResponse {
@@ -78,6 +80,9 @@ export async function handlePutRecordingConsent(ctx: RequestContext): Promise<Re
   else {
     if (!isConnectionId(connectionId)) errors.push(connectionIdError());
     if (revision < 1) errors.push(fieldError('/revision', 'out_of_range', 'Must be 1 or more.'));
+    if (decision === 'stay' && revision > MAX_STAY_REVISION) {
+      errors.push(fieldError('/revision', 'out_of_range', `Must be ${MAX_STAY_REVISION} or less for a stay.`));
+    }
   }
   if (errors.length > 0) return errorResponse('invalid_request', ctx.requestId, { errors });
 
