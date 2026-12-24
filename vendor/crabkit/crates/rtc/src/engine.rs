@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crabkit_proto as pb;
 use crabkit_sfu::audio_level::AudioLevelConfig;
-use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::{HashMap as FxHashMap, HashSet as FxHashSet};
 use str0m::net::{Protocol, Receive};
 use str0m::{Event, IceConnectionState, Input, Output};
 
@@ -125,7 +125,7 @@ pub struct Engine {
     /// (room, identity) → until when rejoins are forced through TURN/TLS
     pub(crate) tls_fallback: FxHashMap<(String, String), Instant>,
     /// WHIP sessions ended by `DELETE` (no close notification to ingress)
-    pub(crate) whip_deleted: rustc_hash::FxHashSet<String>,
+    pub(crate) whip_deleted: std::collections::HashSet<String>,
     /// ForwardParticipant: source participant → (destination home, room)
     pub(crate) forwards: FxHashMap<Pid, Vec<(u16, String)>>,
     /// ForwardParticipant to other nodes: source participant → its links
