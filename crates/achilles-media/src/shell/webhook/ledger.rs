@@ -46,8 +46,8 @@ impl Ledger {
     /// Notes an event on its way to the API server. Returns one that has to go before it.
     pub(crate) fn note(&mut self, event: &pb::WebhookEvent, now: i64) -> Option<pb::WebhookEvent> {
         let room = event.room.as_ref()?;
-        // Another room of that name is over, although nobody said so. If it were told later, the
-        // API server would take it for the end of the new one.
+        // Another room of that name is over, although nobody said so. Its end goes first, so the
+        // events of a name stay in order.
         let replaced = self
             .open
             .get(&room.name)
