@@ -1,9 +1,11 @@
 // A notice that waits for Stay closes by itself when its recording has ended, however the page learns of the end.
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
-import { cleanup } from '@testing-library/react';
+import { act, cleanup } from '@testing-library/react';
+import { meetingKeys } from '../../../api/queries/meetingKeys';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
-import { clock, fakeLivekitClient, openPage, realLivekitClient, REC_1, REC_2, type Page } from './recordingRoomHarness';
+import { makeMeeting, MEETING_ID } from './recordingConsentHarness';
+import { clock, fakeLivekitClient, openPage, realLivekitClient, REC_1, REC_2, settle, type Page } from './recordingRoomHarness';
 
 mock.module('livekit-client', fakeLivekitClient);
 afterAll(() => { mock.module('livekit-client', () => realLivekitClient); });
@@ -158,6 +160,8 @@ describe('a notice opened by a reconnect', () => {
 describe('a notice opened while connecting', () => {
   it('closes when its recording has ended and the room flag is down', async () => {
     const page = await duringConnect(true);
+    // The last poll named the recording, and none comes after the end.
+    await page.poll();
     await endsByFrame(page);
     await page.flag(false);
     expectBack(page);
@@ -198,4 +202,14 @@ describe('a notice without a recording id', () => {
       page.stop();
     });
   }
+
+  it('closes when the room flag falls after a change in the meeting that was not fetched', async () => {
+    const page = await duringConnect(false);
+    await act(async () => { page.h.qc.setQueryData(meetingKeys.detail(0, MEETING_ID), makeMeeting({ title: 'Budget review' })); });
+    await settle();
+    expect(page.notice()).toBe('unnamed');
+    await page.flag(false);
+    expectBack(page);
+    page.stop();
+  });
 });
