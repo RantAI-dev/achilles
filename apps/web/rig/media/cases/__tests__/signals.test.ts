@@ -3,7 +3,7 @@ import { symbolAt } from '../../signal/melody.ts';
 import type { RigEvent } from '../../types.ts';
 import { expected } from '../cast.ts';
 import { goesOn } from '../goesOn.ts';
-import { newsOf, offeredTracks, reachable, sentAway } from '../signals.ts';
+import { newsOf, offeredTracks, reachable, sentAway, unreadable } from '../signals.ts';
 import type { Seen } from '../types.ts';
 import { picture, state } from './made.ts';
 
@@ -41,6 +41,16 @@ test('the server is reached where a candidate says, in a message of its own or i
   ];
   expect(reachable(seen(events), 'ben')).toEqual([{ address: '10.0.0.1', port: 7882 }, { address: '10.0.0.2', port: 7882 }]);
   expect(reachable(seen([]), 'ben')).toEqual([]);
+});
+
+test('a candidate that is none is named, and stops nobody who looks for others', () => {
+  const trickle = (candidateInit?: string) => state(2000, 'ben', 'signal.trickle', { candidateInit });
+  const broken = ['', '{"candidate":"candi', 'null', '{}', undefined].map(trickle);
+  const good = trickle('{"candidate":"candidate:1 1 udp 1 10.0.0.1 7882 typ host"}');
+  for (const event of broken) expect(unreadable([event])).toEqual(['the server sent ben an ICE candidate that is none']);
+  expect(reachable(seen([...broken, good]), 'ben')).toEqual([{ address: '10.0.0.1', port: 7882 }]);
+  // An empty one says that there are no more.
+  expect(unreadable([good, trickle('{"candidate":""}')])).toEqual([]);
 });
 
 test('an offer is told with its number and its tracks', () => {

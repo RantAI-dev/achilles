@@ -39,5 +39,7 @@ export type WireCall = { [K in WireName]: { do: K; with: WireCommands[K]['needs'
 export const SIGNAL = 'signal.';
 /** The answer to somebody who only asked. */
 export const KNOCKED = `${SIGNAL}knocked`;
+/** The server sent something that is no message. Told without what it was, because nothing in it can be cut. */
+export const UNREADABLE = `${SIGNAL}unreadable`;
 /** The server or the client closed the connection. */
 export const CLOSED = `${SIGNAL}closed`;

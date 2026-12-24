@@ -1,6 +1,6 @@
 /** What people without a browser were told, taken from the messages themselves. */
 import type { RigEvent, StateEvent } from '../types.ts';
-import { SIGNAL } from '../wire/protocol.ts';
+import { SIGNAL, UNREADABLE } from '../wire/protocol.ts';
 import { states } from './checks.ts';
 import type { Look, Seen } from './types.ts';
 
@@ -52,10 +52,28 @@ export const sentAway = (who: string, reason: string): Look => (seen) => {
   ];
 };
 
+/** The candidate in a message of its own, null when it is none. */
+function candidateOf({ detail }: StateEvent): string | null {
+  try {
+    const { candidate } = JSON.parse(String(detail?.candidateInit)) as { candidate?: unknown };
+    return typeof candidate === 'string' ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What the server sent that the client library could not read either. It gives up the connection then. */
+export const unreadable = (events: readonly RigEvent[]): string[] =>
+  events.flatMap((e) => {
+    if (e.k !== 'state') return [];
+    if (e.name === UNREADABLE) return [`the server sent ${e.who} ${e.detail?.kind} that are no message`];
+    return e.name === `${SIGNAL}trickle` && candidateOf(e) === null ? [`the server sent ${e.who} an ICE candidate that is none`] : [];
+  });
+
 /** Addresses under which the server says it can be reached, from its messages and descriptions. */
 export function reachable(seen: Seen, who: string): { address: string; port: number }[] {
   const texts = [
-    ...signals(seen, who, 'trickle').map(({ detail }) => (JSON.parse(String(detail?.candidateInit)) as { candidate: string }).candidate),
+    ...signals(seen, who, 'trickle').map((event) => candidateOf(event) ?? ''),
     ...['answer', 'offer'].flatMap((name) => signals(seen, who, name)).flatMap(({ detail }) => String(detail?.sdp).split(/\r?\n/)),
   ];
   return texts.flatMap((text) => {

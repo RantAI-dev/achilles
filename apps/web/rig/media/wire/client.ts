@@ -1,5 +1,5 @@
-import { describe, goodbye, pings, read, subscribeTo } from './messages.ts';
-import { CLOSED, SIGNAL } from './protocol.ts';
+import { describe, goodbye, pings, read, subscribeTo, type Told } from './messages.ts';
+import { CLOSED, SIGNAL, UNREADABLE } from './protocol.ts';
 import { madeUpAnswer, type Ends } from './sdp.ts';
 import { withoutSecrets } from './secrets.ts';
 
@@ -21,6 +21,8 @@ export type Tell = (name: string, detail: Record<string, unknown>) => void;
 export function openClient(line: Line, tell: Tell, ends: Ends, holdsAnswers = false) {
   let holds = holdsAnswers;
   let open = true;
+  /** The server said that it is over. It closes the connection, and nothing is said to it any more. */
+  let over = false;
   let held: { sdp: string; id: number } | undefined;
   let stopPings = () => {};
   let joined: (answer: Record<string, unknown>) => void;
@@ -28,9 +30,10 @@ export function openClient(line: Line, tell: Tell, ends: Ends, holdsAnswers = fa
   const join = new Promise<Record<string, unknown>>((done, fail) => ([joined, refused] = [done, fail]));
   join.catch(() => {});
 
+  const say = (bytes: Uint8Array) => void (over || line.send(bytes));
   const answerHeld = () => {
-    if (!held) return;
-    line.send(describe({ type: 'answer', sdp: madeUpAnswer(held.sdp, ends), id: held.id }));
+    if (!held || over) return;
+    say(describe({ type: 'answer', sdp: madeUpAnswer(held.sdp, ends), id: held.id }));
     tell(`${SIGNAL}answered`, { id: held.id });
     held = undefined;
   };
@@ -38,21 +41,37 @@ export function openClient(line: Line, tell: Tell, ends: Ends, holdsAnswers = fa
   return {
     /** The answer to the join. */
     joined: join,
-    hear(bytes: Uint8Array) {
-      const message = read(bytes);
+    hear(frame: Uint8Array | string) {
+      let message: Told;
+      try {
+        message = read(frame);
+      } catch {
+        // Not the error: it may repeat what came.
+        const kind = typeof frame === 'string' ? 'text' : 'bytes';
+        tell(UNREADABLE, { kind, length: frame.length });
+        refused(new Error(`the server sent ${kind} that are no message`));
+        return;
+      }
       const { name, detail } = message;
       const shown = withoutSecrets(message);
       tell(`${SIGNAL}${name}`, shown);
       if (name === 'join') {
         const seconds = Number(detail.pingInterval);
-        if (seconds > 0) stopPings = line.every(seconds * 1000, () => pings(line.now()).forEach(line.send));
+        stopPings();
+        if (seconds > 0 && !over) stopPings = line.every(seconds * 1000, () => pings(line.now()).forEach(say));
         joined(shown);
       } else if (name === 'leave') {
         refused(new Error(`the server said goodbye: ${String(detail.reason)}`));
+        if (detail.action === 'DISCONNECT') {
+          over = true;
+          stopPings();
+        }
       } else if (name === 'offer') {
         held = { sdp: String(detail.sdp), id: Number(detail.id) };
         if (!holds) answerHeld();
       }
+      // The client library gives up a join that is answered with something else. Late, this changes nothing.
+      if (name !== 'join') refused(new Error(`the server said "${name}" before it answered the join`));
     },
     closed(code: number, reason: string) {
       open = false;
@@ -64,10 +83,10 @@ export function openClient(line: Line, tell: Tell, ends: Ends, holdsAnswers = fa
       holds = !on;
       if (on) answerHeld();
     },
-    subscribe: (tracks: string[]) => line.send(subscribeTo(tracks)),
+    subscribe: (tracks: string[]) => say(subscribeTo(tracks)),
     leave() {
       if (!open) return;
-      line.send(goodbye());
+      say(goodbye());
       line.close();
     },
   };

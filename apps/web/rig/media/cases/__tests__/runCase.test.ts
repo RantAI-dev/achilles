@@ -54,6 +54,22 @@ describe('a deadline', () => {
   });
 });
 
+test('something nobody can read fails a check of any kind, by its name', async () => {
+  const came = ['the server sent ben text that are no message'];
+  const events = [state(1200, 'ben', 'signal.unreadable', { kind: 'text', length: 4 }), state(1300, 'ben', 'news')];
+  const asked = async ({ step, asks }: Stage) => {
+    await step('something', () => Promise.resolve());
+    await asks('it is right', 'ben', 1000, () => Promise.resolve([]));
+    await asks('it is still right', 'ben', 1000, () => Promise.resolve([]));
+  };
+  const quiet = async ({ step, stays }: Stage) => {
+    await step('something', () => Promise.resolve());
+    await stays('it is quiet', 'ben', 500, () => []);
+  };
+  for (const run of [waits, quiet]) expect((await go({ run }, events)).result.failure!.came).toEqual(came);
+  expect((await go({ run: asked }, events.map((e) => ({ ...e, t: 1000 })))).result.failure!.came).toEqual(came);
+});
+
 test('what the case before left behind is not seen', async () => {
   const run = async ({ step, until }: Stage) => {
     await step('something', () => Promise.resolve());
