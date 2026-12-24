@@ -13,147 +13,13 @@
 
 mod common;
 
-use std::fmt::Write as _;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
 use achilles_sfu::packet::PacketInfo;
 use achilles_sfu::rtpmunger::{
     Counters, Error, RtpMunger, RtpMungerSeed, RtpMungerState, SequenceNumberOrdering,
 };
 use achilles_sfu::utils::rangemap::{RangeMap, RangeMapError, RangeMapState, RangeVal};
-use common::{Step, case_files, mismatch, state_after, steps};
+use common::{Step, run_part};
 use serde_json::{Value, json};
-
-/// Every field that differs, by its path, so a field one side does not have is named.
-fn differences(go: &Value, rust: &Value, at: &str, found: &mut Vec<String>) {
-    match (go, rust) {
-        (Value::Object(go), Value::Object(rust)) => {
-            for (key, value) in go {
-                let path = format!("{at}.{key}");
-                match rust.get(key) {
-                    Some(other) => differences(value, other, &path, found),
-                    None => found.push(format!("field {path} of the Go dump is missing in Rust")),
-                }
-            }
-            for key in rust.keys().filter(|key| !go.contains_key(*key)) {
-                found.push(format!("field {at}.{key} is not in the Go dump"));
-            }
-        }
-        (Value::Array(go), Value::Array(rust)) if go.len() == rust.len() => {
-            for (index, (value, other)) in go.iter().zip(rust).enumerate() {
-                differences(value, other, &format!("{at}[{index}]"), found);
-            }
-        }
-        _ if go != rust => found.push(format!("{at}: Go {go}, Rust {rust}")),
-        _ => {}
-    }
-}
-
-fn compare(
-    case: &Value,
-    step: &Step<'_>,
-    what: &str,
-    go: &Value,
-    rust: &Value,
-) -> Result<(), String> {
-    if go == rust {
-        return Ok(());
-    }
-    let mut found = Vec::new();
-    differences(go, rust, "", &mut found);
-    Err(format!(
-        "{}\n  {}",
-        mismatch(case, step, what, go, rust),
-        found.join("\n  ")
-    ))
-}
-
-/// A panic of the port or of the replay is the failure of one case, not the end of the run.
-fn guarded<T>(run: impl FnOnce() -> T) -> Result<T, String> {
-    catch_unwind(AssertUnwindSafe(run)).map_err(|cause| {
-        let text = cause
-            .downcast_ref::<&str>()
-            .map(|text| (*text).to_owned())
-            .or_else(|| cause.downcast_ref::<String>().cloned());
-        format!("panic: {}", text.unwrap_or_default())
-    })
-}
-
-/// One case up to its first difference.
-fn replay<T>(
-    case: &Value,
-    new: &impl Fn(&Value) -> T,
-    call: &impl Fn(&mut T, &Step<'_>) -> Vec<Value>,
-    dump: &impl Fn(&T) -> Value,
-) -> Result<(), String> {
-    let id = &case["id"];
-    let mut object =
-        guarded(|| new(&case["init"])).map_err(|e| format!("{id} init {}: {e}", case["init"]))?;
-    let steps = steps(case);
-    let mut dumps = 0;
-    for step in &steps {
-        let go = Value::from(step.outputs.to_vec());
-        // After `invalid` (Go panicked) the port must not have changed.
-        let before = (step.outputs.first() == Some(&json!("invalid"))).then(|| dump(&object));
-        let rust = guarded(|| Value::from(call(&mut object, step)))
-            .map_err(|e| mismatch(case, step, "replay", &go, &json!(e)))?;
-        compare(case, step, "output", &go, &rust)?;
-        if let Some(before) = before {
-            compare(case, step, "state after invalid", &before, &dump(&object))?;
-        }
-        if let Some(go) = state_after(case, step.number) {
-            dumps += 1;
-            compare(case, step, "state", go, &dump(&object))?;
-        }
-    }
-    let recorded = case["state"].as_array().expect("state is an array").len();
-    if dumps != recorded {
-        return Err(format!("{id}: {dumps} of {recorded} state dumps compared"));
-    }
-    let last = steps.last().ok_or_else(|| format!("{id}: no steps"))?;
-    compare(case, last, "final state", &case["final"], &dump(&object))
-}
-
-fn run_part<T>(
-    part: &str,
-    new: impl Fn(&Value) -> T,
-    call: impl Fn(&mut T, &Step<'_>) -> Vec<Value>,
-    dump: impl Fn(&T) -> Value,
-) {
-    let (mut passed, mut total) = (0, 0);
-    let mut report = String::new();
-    for file in case_files(part) {
-        let profile = file.path.file_stem().unwrap().to_string_lossy();
-        assert!(
-            file.header["part"] == part && file.header["cases"] == file.cases.len(),
-            "{}: header {} does not fit the file",
-            file.path.display(),
-            file.header
-        );
-        let mut good = 0;
-        let mut failures = String::new();
-        for case in &file.cases {
-            let result = guarded(|| replay(case, &new, &call, &dump))
-                .map_err(|e| format!("{}: {e}", case["id"]))
-                .and_then(|result| result);
-            match result {
-                Ok(()) => good += 1,
-                Err(text) => writeln!(failures, "{text}").unwrap(),
-            }
-        }
-        writeln!(
-            report,
-            "parity {part}/{profile}: {good} of {} cases\n{failures}",
-            file.cases.len()
-        )
-        .unwrap();
-        passed += good;
-        total += file.cases.len();
-    }
-    println!("{report}parity {part}: {passed} of {total} cases");
-    assert!(total > 0, "parity {part}: no cases");
-    assert!(passed == total, "parity {part}: {passed} of {total} cases");
-}
 
 fn flag(value: &Value) -> bool {
     value.as_bool().expect("a boolean")
@@ -383,12 +249,50 @@ fn munger_dump(munger: &RtpMunger) -> Value {
 
 #[test]
 fn rangemap() {
-    run_part("rangemap", new_range_map, range_step, |map| {
-        range_state(map.debug_state())
-    });
+    run_part(
+        "rangemap",
+        &[
+            ("errors", 1),
+            ("limit", 1),
+            ("random", 4),
+            ("start", 14),
+            ("steady", 2),
+        ],
+        new_range_map,
+        range_step,
+        |map| range_state(map.debug_state()),
+    );
 }
 
 #[test]
 fn rtpmunger() {
-    run_part("rtpmunger", new_munger, munger_step, munger_dump);
+    run_part(
+        "rtpmunger",
+        &[
+            ("dropped", 2),
+            ("dropped_after_gap", 1),
+            ("duplicate", 1),
+            ("key_frame_gate", 2),
+            ("loss", 1),
+            ("padding_limits", 2),
+            ("padding_only", 1),
+            ("padding_runs", 2),
+            ("paused", 1),
+            ("random", 2),
+            ("range_limit", 1),
+            ("reorder", 2),
+            ("seeded", 3),
+            ("start", 13),
+            ("steady", 1),
+            ("switch", 2),
+            ("switch_ts_wrap", 2),
+            ("wrap_dropped", 2),
+            ("wrap_gap", 2),
+            ("wrap_reorder", 2),
+            ("wrap_switch", 2),
+        ],
+        new_munger,
+        munger_step,
+        munger_dump,
+    );
 }
