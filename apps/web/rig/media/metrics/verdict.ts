@@ -38,6 +38,9 @@ export const LIMITS: Record<StepName, Limits> = {
   bunched: JITTER,
   cut: { backToPictureMs: 2000, backToSoundMs: 2000, lipSyncMs: 40 },
   tcponly: { lipSyncMs: 40 },
+  // Only measured, never judged.
+  jitter40: {},
+  bunched40: {},
 };
 
 /** The frozen time of a rate step is limited per 40 s. */

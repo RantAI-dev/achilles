@@ -130,7 +130,9 @@ export type RigEvent =
   | StateEvent
   | StallEvent;
 
-export type StepName = 'clean' | 'rate400' | 'rate600' | 'loss10' | 'jitter' | 'bunched' | 'cut' | 'tcponly';
+export type StepName = 'clean' | 'rate400' | 'rate600' | 'loss10' | 'jitter' | 'bunched' | 'cut' | 'tcponly' | ProbeShape;
+/** Shapes of the repeated starts (`starts/`). The comparison neither drives nor judges them. */
+export type ProbeShape = 'jitter40' | 'bunched40';
 
 /** One step of the timeline as it really happened, for the shaped person. */
 export interface StepMark {
