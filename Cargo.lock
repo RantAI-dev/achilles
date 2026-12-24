@@ -208,11 +208,19 @@ dependencies = [
 name = "achilles-media"
 version = "0.1.0"
 dependencies = [
+ "achilles-core",
+ "achilles-media-token",
+ "axum",
+ "base64ct",
  "bytes",
  "crabkit-auth",
  "crabkit-config",
  "crabkit-proto",
  "crabkit-rtc",
+ "flate2",
+ "percent-encoding",
+ "serde",
+ "serde_json",
  "str0m",
  "thiserror",
  "tokio",

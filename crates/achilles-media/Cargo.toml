@@ -1,6 +1,6 @@
 [package]
 name = "achilles-media"
-description = "The media engine on a thread of its own: commands in, signal messages and events out over bounded channels, and ICE over TCP."
+description = "The media server: the engine on a thread of its own, ICE over TCP, and the signalling the clients talk to."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,21 +8,31 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+achilles-core.workspace = true
+achilles-media-token.workspace = true
+# ws: the signalling WebSocket.
+axum = { workspace = true, features = ["ws"] }
+base64ct.workspace = true
 bytes.workspace = true
 crabkit-auth.workspace = true
 crabkit-config.workspace = true
 crabkit-proto.workspace = true
 crabkit-rtc.workspace = true
+flate2.workspace = true
+percent-encoding.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 str0m.workspace = true
 thiserror.workspace = true
 # io-util: the split halves and partial writes of an ICE over TCP connection.
 tokio = { workspace = true, features = ["io-util"] }
 tracing.workspace = true
+# The log lines of the binary.
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
 # test-util: the paused clock for the limits that are measured in time.
 tokio = { workspace = true, features = ["test-util"] }
-tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
