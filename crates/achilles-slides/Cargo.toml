@@ -28,6 +28,9 @@ yrs.workspace = true
 
 [dev-dependencies]
 achilles-crdt = { workspace = true, features = ["test-support"] }
+# The writer that the list of a deck's pictures answers to, and the package it writes.
+achilles-office.workspace = true
+achilles-slide-files.workspace = true
 achilles-slides = { path = ".", features = ["test-support"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 

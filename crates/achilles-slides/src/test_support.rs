@@ -83,7 +83,7 @@ pub fn is_poisoned(state: &(dyn Any + Send)) -> bool {
 /// The deck `doc` reads as.
 #[cfg(any(test, feature = "test-support"))]
 pub fn stored_deck(doc: &Doc) -> Deck {
-    Parts::of(doc).raw().assemble()
+    crate::deck(doc)
 }
 
 /// The parts that are read out of `doc`, written by [`rendered`].

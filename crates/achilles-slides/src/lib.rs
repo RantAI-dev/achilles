@@ -3,6 +3,7 @@
 //! achilles-slide-codec. No HTTP or socket code lives here.
 
 mod counts;
+mod deck;
 mod grammar;
 mod handler;
 mod project;
@@ -14,6 +15,7 @@ mod update_cost;
 mod validate;
 mod wire_value;
 
+pub use deck::{deck, shown_pictures};
 pub use handler::SlidesHandler;
 
 /// The first content of every deck: one committed update of client id 1 (docs/slides.md).
