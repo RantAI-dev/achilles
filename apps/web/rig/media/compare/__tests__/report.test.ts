@@ -102,7 +102,7 @@ describe('the report of a whole session', () => {
     const three = ['main-1', 'main-1-again1', 'main-1-again2'];
     const { report, values } = await session(['--pairs', '7'], shortFor(three, 'b'));
     expect(report.split('\n')[2]).toBe(
-      '0 rows not worse, 1 worse, 1 open. This is not a pass. The session can not be told: in 3 tries only the browsers of the candidate had too little CPU, in 0 only those of the reference.',
+      '0 rows not worse, 1 worse, 1 open. This is not a pass. The session can not be told: in 3 tries only the browsers of the candidate had too little CPU or paused their sound for longer, in 0 only those of the reference.',
     );
     expect(lineOf(report, `| ${RATE} | ana sees ben | sound gone`)).toContain('| can not be told |');
     expect(lineOf(report, `| ${RATE} | ana sees ben | frozen`)).toContain('| worse |');
@@ -110,6 +110,33 @@ describe('the report of a whole session', () => {
 
     for (const run of [shortFor(three.slice(1), 'b'), shortFor(three, 'a')]) {
       expect((await session(['--pairs', '7'], run)).report.split('\n')[2]).toBe('1 rows not worse, 1 worse, 0 open. This is not a pass.');
+    }
+  });
+
+  test('lets nothing pass when the browsers of the candidate lost three more tries to pauses or to CPU', async () => {
+    type Lost = 'load' | 'pause';
+    // 400 ms on two tracks against 700 on a third: the sum says who paused longer, not the worst track.
+    const heard = (who: string, pausedMs: number) => ({ label: RATE, step: RATE, who, pausedMs, sources: 'agrees' as const });
+    const lost = (name: string, ...causes: Lost[]): RunOne => async ({ recipe: server, out }) => {
+      const cause = causes[['main-1', 'main-1-again1', 'main-1-again2'].indexOf(basename(dirname(out)))];
+      const mine = basename(out) === name;
+      return result([value(RATE, 'frozenMs', server.name === 'other' ? 10_000 : 1000), value(RATE, 'goneMs', 100)], {
+        ...(cause === 'load' && mine ? { valid: false, reasons: [{ kind: 'load', text: 'ana: stalled 300 ms' }] } : {}),
+        sound: cause === 'pause' ? [heard('ana sees ben', mine ? 600 : 0), heard('ben sees ana', mine ? 600 : 0), heard('ana sees cleo', mine ? 0 : 700)] : [],
+      });
+    };
+    const first = (report: string) => report.split('\n')[2];
+    const doubt = '0 rows not worse, 1 worse, 1 open. This is not a pass. The session can not be told: in 3 tries only the browsers of the candidate had too little CPU or paused their sound for longer, in 0 only those of the reference.';
+    const { report } = await session(['--pairs', '7'], lost('b', 'pause', 'pause', 'pause'));
+    expect(first(report)).toBe(doubt);
+    expect(lineOf(report, `| ${RATE} | ana sees ben | sound gone`)).toContain('| can not be told |');
+    expect(lineOf(report, `| ${RATE} | ana sees ben | frozen`)).toContain('| worse |');
+    expect(report).toContain("For uneven pauses: 3, longer on the reference's side: 0, on the candidate's: 3.");
+    expect(report).toContain('| P1, try 2 | both | longer: candidate | the sound devices paused unevenly');
+    expect(first((await session(['--pairs', '7'], lost('b', 'load', 'pause', 'load'))).report)).toBe(doubt);
+
+    for (const run of [lost('b', 'pause', 'pause'), lost('a', 'pause', 'pause', 'pause')]) {
+      expect(first((await session(['--pairs', '7'], run)).report)).toBe('1 rows not worse, 1 worse, 0 open. This is not a pass.');
     }
   });
 
@@ -275,7 +302,7 @@ describe('the report of a whole session', () => {
         : slower(request);
     const { report, values } = await session([], run);
     expect(report).toContain('| P1 | candidate | other | ana: stalled 300 ms \\| twice |');
-    expect(report).toContain('Pairs voided by a reference side: 0. By the candidate: 1. By neither, for uneven pauses: 0.');
+    expect(report).toContain('Pairs voided by a reference side: 0. By the candidate: 1. For uneven pauses: 0, longer on the reference\'s side: 0, on the candidate\'s: 0.');
     expect(report).toContain('Finished: 7 of 7 pairs run, 7 count.');
     expect(values.pairs).toHaveLength(8);
     expect(values.rows.find((r) => r.metric === 'frozenMs')!.values).toHaveLength(7);

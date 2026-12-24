@@ -5,7 +5,7 @@ import type { BrowserKind } from '../types.ts';
 import { alarms, neverStarted } from './alarms.ts';
 import { besideLimit } from './besideLimit.ts';
 import type { Identity } from './identity.ts';
-import { inDoubt, loadedAlone, whyInDoubt, withoutPasses } from './loadedAlone.ts';
+import { inDoubt, lostTries, whyInDoubt, withoutPasses } from './lostTries.ts';
 import type { ContainerUse } from './oneRun.ts';
 import { type PairValue, type Row, rowsOf } from './rows.ts';
 import { pauseLines, sourcesMark } from './pausedSound.ts';
@@ -73,9 +73,9 @@ function countLine(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[
   const outcomes = rows.flatMap((row) => (row.verdict ? [row.verdict.outcome] : []));
   const count = (wanted: (typeof outcomes)[number]) => outcomes.filter((o) => o === wanted).length;
   const [notWorse, worse, open] = [count('not-worse'), count('worse'), count('can-not-tell')];
-  const loaded = loadedAlone(pairs);
+  const lost = lostTries(pairs);
   const passes = alarms(meta, pairs).length === 0 && meta.state === 'finished' && notWorse > 0 && worse + open === 0;
-  return `${notWorse} rows not worse, ${worse} worse, ${open} open.${passes ? '' : ' This is not a pass.'}${inDoubt(loaded) ? whyInDoubt(loaded) : ''}`;
+  return `${notWorse} rows not worse, ${worse} worse, ${open} open.${passes ? '' : ' This is not a pass.'}${inDoubt(lost) ? whyInDoubt(lost) : ''}`;
 }
 
 function headLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[]): string[] {
@@ -180,19 +180,23 @@ function valueLines(rows: readonly Row[]): string[] {
 
 function faultLines(pairs: readonly PairRecord[]): string[] {
   const voids = pairs.flatMap((pair) =>
-    pair.voidBecause.map(({ side, reason }) =>
+    pair.voidBecause.map(({ side, reason, longer }) =>
       side === 'both'
-        ? [attemptName(pair), 'both', 'neither to blame', reason]
+        ? [attemptName(pair), 'both', longer ? `longer: ${SIDES[pair.slot.kind][longer]}` : 'equally long in sum', reason]
         : [attemptName(pair), SIDES[pair.slot.kind][side], pair.sides[side].server, reason],
     ),
   );
-  const count = (candidate: boolean) =>
-    pairs.filter((p) => p.voidBecause.some((v) => v.side !== 'both' && (p.slot.kind === 'main' && v.side === 'b') === candidate)).length;
+  const count = (candidate: boolean, of: 'side' | 'longer') =>
+    pairs.filter((p) => p.voidBecause.some((v) => v[of] && v[of] !== 'both' && (p.slot.kind === 'main' && v[of] === 'b') === candidate)).length;
   const uneven = pairs.filter((p) => p.voidBecause.some((v) => v.side === 'both')).length;
   const lines = ['## Void pairs', ''];
   if (voids.length === 0) lines.push('None.');
   else {
-    lines.push(`Pairs voided by a reference side: ${count(false)}. By the candidate: ${count(true)}. By neither, for uneven pauses: ${uneven}.`, '');
+    lines.push(
+      `Pairs voided by a reference side: ${count(false, 'side')}. By the candidate: ${count(true, 'side')}. ` +
+        `For uneven pauses: ${uneven}, longer on the reference's side: ${count(false, 'longer')}, on the candidate's: ${count(true, 'longer')}.`,
+      '',
+    );
     lines.push(...table(['pair', 'side', 'server', 'reason'], voids));
   }
   const happened = pairs.flatMap((pair) =>
@@ -270,7 +274,7 @@ function serverLines(meta: Meta, pairs: readonly PairRecord[]): string[] {
 
 export function reportOf(meta: Meta, pairs: readonly PairRecord[]): { markdown: string; values: string } {
   const judged = rowsOf(pairs, meta.timeline);
-  const rows = inDoubt(loadedAlone(pairs)) ? withoutPasses(judged) : judged;
+  const rows = inDoubt(lostTries(pairs)) ? withoutPasses(judged) : judged;
   const markdown = [
     headLines(meta, pairs, rows),
     resultLines(meta, pairs, rows),

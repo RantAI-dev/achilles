@@ -43,9 +43,11 @@ can be removed.
 A server that takes too much CPU stalls the browsers of its own side, and then its bad runs are the
 ones that are thrown away. So the report counts the tries of the main pairs in which only the
 candidate's browsers, or only the reference's, had too little CPU: a stall, a throttled browser, an
-encoder limited by the processor, a step of the audio clock, or pictures that were not painted. When
-the candidate has 3 more than the reference, the session can not be told: no row reads `not worse`,
-and `worse` stays `worse`. A session has at most seven such tries, five pairs and two tries again.
+encoder limited by the processor, a step of the audio clock, or pictures that were not painted. A try
+in which neither side was alone in that, but whose sound devices paused unevenly (see below), counts
+for the side that paused longer. When the candidate has 3 more than the reference, the session can not
+be told: no row reads `not worse`, and `worse` stays `worse`. A session has at most seven such tries,
+five pairs and two tries again.
 
 ## 3. Read the table
 
@@ -90,7 +92,8 @@ server. A gap is taken out when the audio clock of the watching browser jumped b
 the browser filled nothing in. A gap of more than ten times the jump stays gone. Nothing else counts as a
 pause: a gap without a jump is gone. With jumps in more than a tenth of the seconds of a step its sound is
 `not measured`. When the two sides of a pair differ in the time taken out by more than half the limit of
-`sound gone`, on any track, the pair is void and neither server is blamed for it.
+`sound gone`, on any track, the pair is void. `## Void pairs` says whose browsers paused longer, summed
+over the tracks that differ so much, and the try counts for that side as one with too little CPU does.
 
 **A wrong person fails the session.** Three pictures in a row, or five tones, of the same other person
 prove that a viewer got the track of somebody else. One such case on the candidate's side, in any try

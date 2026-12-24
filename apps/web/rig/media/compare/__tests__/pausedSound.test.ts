@@ -33,13 +33,23 @@ describe('pauses of the sound device in a pair', () => {
     ]);
   });
 
+  test('name the side that paused longer, summed over the uneven tracks', () => {
+    const [ben, cleo] = [(ms: number) => heard(ms), (ms: number) => heard(ms, 'loss10', 'ana sees cleo')];
+    const longer = (a: HeardSound[], b: HeardSound[]) => unevenPauses(sides(a, b)).map((why) => [why.side, why.kind, why.longer]);
+    expect(longer([ben(0)], [ben(261)])).toEqual([['both', 'rig', 'b']]);
+    expect(longer([ben(900), cleo(0)], [ben(0), cleo(400)])).toEqual([['both', 'rig', 'a']]);
+    // The 200 ms on the other track are within what is allowed.
+    expect(longer([ben(300), cleo(0)], [ben(0), cleo(200)])).toEqual([['both', 'rig', 'a']]);
+    expect(longer([ben(400), cleo(0)], [ben(0), cleo(400)])).toEqual([['both', 'rig', undefined]]);
+  });
+
   test('do not matter on a step whose sound is not judged, or that one side did not reach', () => {
     expect(reasons([heard(0, 'clean')], [heard(5000, 'clean')])).toEqual([]);
     expect(reasons([], [heard(5000)])).toEqual([]);
     expect(unevenPauses(null)).toEqual([]);
   });
 
-  test('are printed by track and by server, and a pair they void is nobody\'s fault', async () => {
+  test('are printed by track and by server, and a pair they void says which side was longer', async () => {
     const timeline = timelineOf(['loss10']);
     const session = { reference: recipe('livekit'), candidate: recipe('other'), browser: 'chrome' as const, timeline, slots: schedule(2, 0), out: '/x' };
     const pairs = await runSession(
@@ -58,7 +68,7 @@ describe('pauses of the sound device in a pair', () => {
     );
     expect(markdown).toContain('| loss10 | ana sees ben | 40 / 120 | 40 / 120 |');
     expect(markdown).toContain('- livekit: 80 ms in 2 runs\n- other: 240 ms in 2 runs');
-    expect(markdown).toContain('Pairs voided by a reference side: 0. By the candidate: 0. By neither, for uneven pauses: 1.');
-    expect(markdown).toContain('| P1 | both | neither to blame | the sound devices paused unevenly');
+    expect(markdown).toContain('Pairs voided by a reference side: 0. By the candidate: 0. For uneven pauses: 1, longer on the reference\'s side: 0, on the candidate\'s: 1.');
+    expect(markdown).toContain('| P1 | both | longer: candidate | the sound devices paused unevenly');
   });
 });
