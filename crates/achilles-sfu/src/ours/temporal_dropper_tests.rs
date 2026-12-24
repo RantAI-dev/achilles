@@ -642,26 +642,208 @@ fn padding_right_after_a_packet_is_dropped_and_leaves_no_gap() {
 }
 
 #[test]
-fn padding_after_a_gap_goes_out_without_a_payload() {
-    // rtpmunger.go:173 and forwarder.go:2220-2224. Forwarded, so nothing is asked in its slot.
+fn padding_after_a_gap_is_dropped_and_late_padding_goes_out() {
+    // buffer_base.go:933-962: padding in order never reaches the forwarder, also after a gap
     let mut d = started(2);
     // a step down is waiting, and padding does not move the layer even with a marker
     d.set_target_temporal(0);
     d.current_temporal = 2;
-    let tp = d.on_packet(&pic(103, 200, 0, 50).info(&[])).unwrap();
-    assert_eq!((tp.rtp.sn_ordering, tp.rtp.ext_sequence_number), (Gap, 103));
-    assert!(!tp.should_drop && !tp.pad_dropped_slot && tp.marker);
-    assert_eq!((tp.incoming_header_size, tp.codec_bytes_len), (0, 0));
+    assert_eq!(padding(&mut d, pic(103, 200, 0, 50)), dropped());
     assert_eq!(d.current_temporal(), 2);
 
-    // the same for late padding
-    let tp = d.on_packet(&pic(102, 200, 0, 50).late().info(&[])).unwrap();
-    assert_eq!(
-        (tp.rtp.sn_ordering, tp.rtp.ext_sequence_number),
-        (OutOfOrder, 102)
-    );
-    assert!(!tp.should_drop);
+    // Late padding goes on. The munger never saw 101 to 103, so to it 102 follows a gap,
+    // rtpmunger.go:173-182 and forwarder.go:2220-2224.
+    let tp = padding(&mut d, pic(102, 200, 0, 50).late());
+    assert_eq!((tp.rtp.sn_ordering, tp.rtp.ext_sequence_number), (Gap, 102));
+    assert!(!tp.should_drop && !tp.pad_dropped_slot && tp.marker);
+    assert_eq!((tp.incoming_header_size, tp.codec_bytes_len), (0, 0));
     assert!(tp.codec_header().is_empty());
+    assert_eq!(d.current_temporal(), 2);
+}
+
+/// The answer to a packet the padding filter keeps from the forwarder.
+fn dropped() -> TranslationParams {
+    TranslationParams {
+        should_drop: true,
+        ..TranslationParams::default()
+    }
+}
+
+/// Sends a packet with these numbers and no payload.
+fn padding(d: &mut TemporalDropper, packet: In) -> TranslationParams {
+    d.on_packet(&packet.info(&[])).unwrap()
+}
+
+#[test]
+fn a_late_packet_behind_padding_still_goes_out() {
+    let mut d = started(2);
+    let padding = PacketInfo {
+        marker: false,
+        ..pic(102, 200, 0, 50).info(&[])
+    };
+    d.on_packet(&padding).unwrap();
+    assert_eq!(send(&mut d, pic(103, 202, 0, 52)), sent(102, 202, 52));
+    assert_eq!(
+        send(&mut d, pic(101, 201, 0, 51).late()),
+        sent(101, 201, 51)
+    );
+}
+
+#[test]
+fn a_late_packet_behind_padding_goes_out_at_every_target() {
+    for target in 0..=2 {
+        let mut d = started(target);
+        assert_eq!(padding(&mut d, pic(102, 200, 0, 50)), dropped());
+        assert_eq!(send(&mut d, pic(103, 202, 0, 52)), sent(102, 202, 52));
+        assert_eq!(
+            send(&mut d, pic(101, 201, 0, 51).late()),
+            sent(101, 201, 51)
+        );
+        assert_eq!(send(&mut d, pic(104, 203, 0, 53)), sent(103, 203, 53));
+    }
+}
+
+#[test]
+fn two_paddings_after_a_gap_are_both_dropped() {
+    let mut d = started(2);
+    // 101 is missing
+    assert_eq!(padding(&mut d, pic(102, 200, 0, 50)), dropped());
+    assert_eq!(padding(&mut d, pic(103, 200, 0, 50)), dropped());
+    assert_eq!(send(&mut d, pic(104, 202, 0, 52)), sent(102, 202, 52));
+    assert_eq!(
+        send(&mut d, pic(101, 201, 0, 51).late()),
+        sent(101, 201, 51)
+    );
+    assert_eq!(send(&mut d, pic(105, 203, 0, 53)), sent(103, 203, 53));
+}
+
+#[test]
+fn late_padding_goes_out_with_and_without_a_gap_before_it() {
+    // with: 101 is still missing when the padding 102 arrives
+    let mut d = started(2);
+    assert_eq!(send(&mut d, pic(103, 202, 0, 52)), sent(103, 202, 52));
+    let tp = padding(&mut d, pic(102, 200, 0, 50).late());
+    assert_eq!(
+        (
+            tp.should_drop,
+            tp.rtp.sn_ordering,
+            tp.rtp.ext_sequence_number
+        ),
+        (false, OutOfOrder, 102)
+    );
+    assert_eq!(
+        send(&mut d, pic(101, 201, 0, 51).late()),
+        sent(101, 201, 51)
+    );
+
+    // without: 101 is here
+    let mut d = started(2);
+    assert_eq!(send(&mut d, pic(101, 201, 0, 51)), sent(101, 201, 51));
+    assert_eq!(send(&mut d, pic(103, 202, 0, 52)), sent(103, 202, 52));
+    let tp = padding(&mut d, pic(102, 200, 0, 50).late());
+    assert_eq!(
+        (
+            tp.should_drop,
+            tp.rtp.sn_ordering,
+            tp.rtp.ext_sequence_number
+        ),
+        (false, OutOfOrder, 102)
+    );
+    assert_eq!(send(&mut d, pic(104, 203, 0, 53)), sent(104, 203, 53));
+}
+
+#[test]
+fn late_padding_behind_dropped_padding_leaves_no_hole() {
+    let mut d = started(2);
+    assert_eq!(padding(&mut d, pic(102, 200, 0, 50)), dropped());
+    // rtpmunger.go:243-253: next after the munger's highest, so the munger closes the slot itself
+    let tp = padding(&mut d, pic(101, 200, 0, 50).late());
+    assert!(tp.should_drop && !tp.pad_dropped_slot);
+    assert_eq!(send(&mut d, pic(103, 201, 0, 51)), sent(101, 201, 51));
+}
+
+#[test]
+fn a_packet_older_than_the_padding_history_is_dropped() {
+    // buffer_base.go:970-985 and :275, a history of 100 excluded ranges
+    for (paddings, late, refused) in [(100_u16, sent(101, 201, 51), 0), (101, Out::Dropped, 1)] {
+        let mut d = started(2);
+        // 101 is missing
+        for i in 0..paddings {
+            let sn = 102 + 2 * u64::from(i);
+            assert_eq!(padding(&mut d, pic(sn, 200, 0, 50)), dropped());
+            assert_eq!(
+                send(&mut d, pic(sn + 1, 202 + i, 0, 50)),
+                sent(102 + u64::from(i), 202 + i, 50)
+            );
+        }
+        assert_eq!(send(&mut d, pic(101, 201, 0, 51).late()), late);
+        assert_eq!(
+            d.padding_filter.debug_state().counters.sn_adjustment,
+            refused
+        );
+    }
+}
+
+#[test]
+fn padding_leaves_no_hole_over_the_wraps() {
+    // the first number and its wire number, before a wrap of u64 and of the 16 bits on the wire
+    for (first, wire) in [(u64::MAX - 3, 65_532), (65_533, 65_533)] {
+        let mut d = TemporalDropper::new();
+        let tp = params(&mut d, key(first, 200, 50));
+        assert_eq!(tp.rtp.wire_sequence_number, wire);
+        for k in 1..6_u16 {
+            // a padding-only packet before every media packet
+            let sn = first.wrapping_add(2 * u64::from(k));
+            assert_eq!(
+                padding(&mut d, pic(sn.wrapping_sub(1), 200, 0, 50)),
+                dropped()
+            );
+            let tp = params(&mut d, pic(sn, 200 + k, 0, 50));
+            assert_eq!(
+                (
+                    tp.should_drop,
+                    tp.rtp.ext_sequence_number,
+                    tp.rtp.wire_sequence_number
+                ),
+                (false, first.wrapping_add(u64::from(k)), wire + u64::from(k))
+            );
+        }
+    }
+}
+
+#[test]
+fn dropped_padding_leaves_no_hole_in_a_run_with_one_loss() {
+    // Picture 13 is lost. Its slot stays open for the receiver, and no other one does.
+    // At target 0 and 1 picture 14 follows the gap and is forwarded.
+    let at_0 = vec![100, 101, 102, 103, 105, 106, 107, 108, 109, 110, 111];
+    let at_1: Vec<u64> = (100..=120).filter(|&sn| sn != 107).collect();
+    let at_2: Vec<u64> = (100..140).filter(|&sn| sn != 113).collect();
+    for (target, expected) in [(0, at_0), (1, at_1), (2, at_2)] {
+        let mut d = TemporalDropper::new();
+        d.set_target_temporal(target);
+        let first = key(100, 200, 50);
+        let mut sn = first.sn;
+        let mut out = Vec::new();
+        for i in 0..40 {
+            if i % 5 == 3 {
+                assert_eq!(padding(&mut d, pic(sn, 200, 0, 50)), dropped());
+                sn += 1;
+            }
+            let packet = In {
+                sn,
+                ..picture(first, i)
+            };
+            sn += 1;
+            if i == 13 {
+                continue;
+            }
+            let tp = params(&mut d, packet);
+            if !tp.should_drop || tp.pad_dropped_slot {
+                out.push(tp.rtp.wire_sequence_number);
+            }
+        }
+        assert_eq!(out, expected, "target {target}");
+    }
 }
 
 #[test]
