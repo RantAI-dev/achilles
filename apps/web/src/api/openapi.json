@@ -12377,7 +12377,7 @@
             }
           },
           "503": {
-            "description": "Recording unavailable or server busy",
+            "description": "Recording unavailable, earlier recordings still being prepared, or server busy",
             "headers": {
               "Retry-After": {
                 "schema": {
