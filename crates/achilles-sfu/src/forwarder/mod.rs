@@ -12,14 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Rust port of pkg/sfu/forwarder.go:45-60, 248-509, 603-798, 889-905 and 1776-1828 at LiveKit
+// Rust port of pkg/sfu/forwarder.go:45-65, 248-509, 603-798, 889-905 and 1776-1828 at LiveKit
 // v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-6, D-7, D-8, D-9.
 
-//! Port of the allocation half of `pkg/sfu/forwarder.go`: which layer of a published track a
-//! subscriber gets for the bandwidth there is. The half that rewrites packets is not here yet.
+//! Port of `pkg/sfu/forwarder.go`, one [`Forwarder`] per subscribed track. One half chooses which
+//! layer of a published track a subscriber gets for the bandwidth there is, the other decides for
+//! every received packet whether it is sent on and with which numbers.
 //!
 //! A layer number that no table has makes Go panic. Here the call returns
-//! [`ForwardError::Invalid`] and changes nothing.
+//! [`ForwardError::Invalid`] and changes nothing. Not ported: `GetState` and `SeedState`, which move
+//! a session to another node.
 
 mod allocate;
 mod distance;
@@ -27,28 +29,37 @@ mod distance;
 mod forwarder_tests;
 #[cfg(test)]
 mod limits_tests;
+mod padding;
 mod provisional;
+mod sender_report;
+mod source_switch;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]
 mod transition_tests;
+mod translate;
 mod types;
 
 pub use types::{
-    ForwardError, ForwarderConfig, Kind, Mime, RefInfo, SenderReport, VIDEO_ALLOCATION_DEFAULT,
-    VideoAllocation, VideoAllocationProvisional, VideoLayerMode, VideoPauseReason, VideoTransition,
+    CodecMungerDebugState, ForwardError, ForwarderConfig, Kind, Mime, RefInfo, SenderReport,
+    TranslationParams, VIDEO_ALLOCATION_DEFAULT, VideoAllocation, VideoAllocationProvisional,
+    VideoLayerMode, VideoPauseReason, VideoTransition,
 };
 
 use crate::buffer::{DEFAULT_MAX_LAYER_TEMPORAL, INVALID_LAYER, INVALID_LAYER_SPATIAL, VideoLayer};
+use crate::codecmunger::{self, CodecMunger};
 use crate::packet::MonoNanos;
+use crate::rtpmunger::{Counters, RtpMunger, RtpMungerState};
 use crate::videolayerselector::temporallayerselector::Vp8;
 use crate::videolayerselector::{BaseDebugState, Null, Simulcast, VideoLayerSelector};
 use distance::get_distance_to_desired;
 
-// forwarder.go:45-64, the constants this half reads
+// forwarder.go:45-65, the constants more than one file reads and those of the allocation. The flags
+// are written out where Go tests them, and SwitchAheadThresholdSeconds only guards a log line.
 const TRANSITION_COST_SPATIAL: i32 = 10;
 
 const RESUME_BEHIND_THRESHOLD_SECONDS: f64 = 0.2; // 200ms
+const RESUME_BEHIND_HIGH_THRESHOLD_SECONDS: f64 = 2.0; // 2 seconds
 
 // While a subscriber is acquiring its first layer and the requested (max) layer has not been
 // seen on the wire yet, aim straight for the requested layer for this long instead of latching
@@ -74,9 +85,13 @@ pub struct Forwarder {
     pub_muted: bool,
     resume_behind_threshold: f64,
 
-    // translation half: forwarder.go:257, 263-265, 267, 281, 290, 292: rtpStats, started,
-    // preStartTime, startPending, extFirstTS, rtpMunger, packetTemporal, codecMunger
+    // Go's rtpStats is an argument of the calls that read it, see [`crate::send_clock`]
+    started: bool,
+    /// `None` is Go's zero time.
+    pre_start_time: Option<MonoNanos>,
+    start_pending: bool,
     acquire_deadline: MonoNanos, // initial-acquisition grace deadline, 0 = inactive
+    ext_first_ts: u64,
     last_ssrc: u32,
     last_reference_payload_type: i8,
     last_switch_ext_incoming_ts: u64,
@@ -89,7 +104,14 @@ pub struct Forwarder {
 
     last_allocation: VideoAllocation,
 
+    rtp_munger: RtpMunger,
+
     vls: VideoLayerSelector,
+    /// Temporal layer of the packet being translated, the selector's current layer is already the
+    /// next one on the last packet before a down switch. Only the dependency descriptor reads it.
+    packet_temporal: i32,
+
+    codec_munger: CodecMunger,
 }
 
 #[doc(hidden)]
@@ -104,8 +126,12 @@ pub struct ForwarderDebugState {
     pub muted: bool,
     pub pub_muted: bool,
     pub resume_behind_threshold: f64,
+    pub started: bool,
+    pub pre_start_time: Option<MonoNanos>,
+    pub start_pending: bool,
     /// 0 when there is none, as in Go.
     pub acquire_deadline: MonoNanos,
+    pub ext_first_ts: u64,
     pub last_ssrc: u32,
     pub last_reference_payload_type: i8,
     pub last_switch_ext_incoming_ts: u64,
@@ -115,7 +141,10 @@ pub struct ForwarderDebugState {
     pub ref_video_layer_mode: VideoLayerMode,
     pub provisional: Option<VideoAllocationProvisional>,
     pub last_allocation: VideoAllocation,
+    pub rtp_munger: RtpMungerState,
     pub vls: BaseDebugState,
+    pub packet_temporal: i32,
+    pub codec_munger: CodecMungerDebugState,
 }
 
 impl Forwarder {
@@ -132,7 +161,11 @@ impl Forwarder {
             muted: false,
             pub_muted: false,
             resume_behind_threshold: 0.0,
+            started: false,
+            pre_start_time: None,
+            start_pending: false,
             acquire_deadline: 0,
+            ext_first_ts: 0,
             last_ssrc: 0,
             last_reference_payload_type: -1,
             last_switch_ext_incoming_ts: 0,
@@ -142,9 +175,10 @@ impl Forwarder {
             ref_video_layer_mode: VideoLayerMode::Unused,
             provisional: None,
             last_allocation: VIDEO_ALLOCATION_DEFAULT,
-            // translation half: forwarder.go:314 NewRTPMunger(logger)
+            rtp_munger: RtpMunger::new(),
             vls: VideoLayerSelector::Null(Null::new()),
-            // translation half: forwarder.go:316 codecmunger.NewNull(logger)
+            packet_temporal: 0,
+            codec_munger: CodecMunger::Null(codecmunger::Null::new()),
         };
 
         if f.kind == Kind::Video {
@@ -231,7 +265,8 @@ impl Forwarder {
         match mime {
             Mime::Vp8 => {
                 self.set_simulcast_selector();
-                // translation half: forwarder.go:432 codecmunger.NewVP8FromOther(f.codecMunger, f.logger)
+                self.codec_munger =
+                    CodecMunger::Vp8(codecmunger::Vp8::from_other(&self.codec_munger));
                 self.vls
                     .set_temporal_layer_selector(Some(Box::new(Vp8::new())));
             }
@@ -496,6 +531,12 @@ impl Forwarder {
         self.ref_video_layer_mode = VideoLayerMode::Unused;
     }
 
+    /// The counters of the RTP munger. Go logs no other state that should not happen here.
+    #[must_use]
+    pub fn counters(&self) -> Counters {
+        self.rtp_munger.counters()
+    }
+
     /// Stands for a packet in the recorded cases: the selector sets the current layer when it
     /// forwards one.
     #[doc(hidden)]
@@ -516,7 +557,11 @@ impl Forwarder {
             muted: self.muted,
             pub_muted: self.pub_muted,
             resume_behind_threshold: self.resume_behind_threshold,
+            started: self.started,
+            pre_start_time: self.pre_start_time,
+            start_pending: self.start_pending,
             acquire_deadline: self.acquire_deadline,
+            ext_first_ts: self.ext_first_ts,
             last_ssrc: self.last_ssrc,
             last_reference_payload_type: self.last_reference_payload_type,
             last_switch_ext_incoming_ts: self.last_switch_ext_incoming_ts,
@@ -526,7 +571,13 @@ impl Forwarder {
             ref_video_layer_mode: self.ref_video_layer_mode,
             provisional: self.provisional.clone(),
             last_allocation: self.last_allocation,
+            rtp_munger: self.rtp_munger.debug_state(),
             vls: self.vls.debug_state(),
+            packet_temporal: self.packet_temporal,
+            codec_munger: match &self.codec_munger {
+                CodecMunger::Null(null) => CodecMungerDebugState::Null(null.debug_state()),
+                CodecMunger::Vp8(vp8) => CodecMungerDebugState::Vp8(vp8.debug_state()),
+            },
         }
     }
 }
