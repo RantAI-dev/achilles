@@ -1,10 +1,11 @@
-//! The media engine on a thread of its own.
+//! The media server: the engine on a thread of its own, and the signalling for the clients.
 //!
 //! [`start`] runs the engine on one thread and returns an [`EngineHandle`]. Code on any tokio
 //! runtime sends commands through the handle and reads signal messages and events from bounded
 //! channels. ICE over TCP is served on the engine thread ([`ice_tcp`]).
 //!
-//! Nothing here speaks HTTP, checks a token or sends a webhook: the shell does.
+//! The module [`shell`] is what clients talk to: it checks their tokens and carries their signal
+//! messages over a WebSocket. Everything else here knows nothing of HTTP or tokens.
 //!
 //! What every bound protects:
 //!
@@ -28,6 +29,7 @@ mod host;
 pub mod ice_tcp;
 mod panic_exit;
 mod session;
+pub mod shell;
 #[cfg(test)]
 mod tests;
 
