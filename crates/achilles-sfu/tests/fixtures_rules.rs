@@ -12,8 +12,6 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
-
 const MAX_BYTES: u64 = 2_500_000;
 const LIVEKIT: &str = "8a74bad9688b94282ffb8f511a1f6645738886d1";
 
@@ -55,7 +53,7 @@ fn fault(path: &Path) -> Result<(), String> {
     }
     for (at, case) in file.cases.iter().enumerate() {
         let id = format!("{}/{}/{at:06}", text("part"), text("profile"));
-        if case["id"] != Value::from(id.as_str()) || !case["steps"].is_array() {
+        if case["id"] != id.as_str() || !case["steps"].is_array() {
             return Err(format!(
                 "{}: line {} is not case {id}",
                 path.display(),
