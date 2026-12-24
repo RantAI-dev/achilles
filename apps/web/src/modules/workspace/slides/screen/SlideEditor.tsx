@@ -1,5 +1,5 @@
 /* The slide editor over one document session. */
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import type { DocSession } from '../../../../lib/docSync/types';
 import { useIsPhone } from '../../../../lib/phone';
 import type { ImageUrl } from '../stage/pictures';
@@ -7,6 +7,7 @@ import { DeckScreen } from './DeckScreen';
 import { LostText } from './LostText';
 import type { Zoom } from './SlideCanvas';
 import { EMPTY_STRIP, type Strip } from './strip';
+import { unheld } from './unheld';
 import { useDeck } from './useDeck';
 import { usePresence } from './usePresence';
 
@@ -30,7 +31,19 @@ function OpenDeck(props: SlideEditorProps) {
   // What a restore or a reload keeps.
   const memory = useRef<Strip>(EMPTY_STRIP);
   const [zoom, setZoom] = useState<Zoom>('fit');
+  const [gone, setGone] = useState<Parameters<ComponentProps<typeof DeckScreen>['onLostText']>[0] | null>(null);
   const [lost, setLost] = useState<string | null>(null);
+
+  // Which words to offer is decided once, after the session has said what it keeps: a recovery that is
+  // closed later must not bring them up again.
+  useEffect(() => {
+    if (!gone || (snapshot.doc === gone.doc && snapshot.phase === 'loading')) return;
+    // Not yet the model of the document that came.
+    if (deck && deck.doc !== snapshot.doc) return;
+    setGone(null);
+    const saved = snapshot.doc !== gone.doc || snapshot.unsent === 0;
+    setLost(unheld(gone.words, session, deck?.model.body(gone.place) ?? null, saved));
+  }, [gone, snapshot, deck, session]);
 
   return (
     <>
@@ -46,7 +59,7 @@ function OpenDeck(props: SlideEditorProps) {
           memory={memory}
           zoom={zoom}
           onZoom={setZoom}
-          onLostText={setLost}
+          onLostText={setGone}
         />
       ) : (
         snapshot.phase !== 'stopped' && (

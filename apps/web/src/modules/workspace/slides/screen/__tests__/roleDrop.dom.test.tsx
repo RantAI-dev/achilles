@@ -35,7 +35,7 @@ describe('a right that is lost', () => {
     expect(view.getByRole('toolbar').getAttribute('aria-label')).toBe('Slide editing');
   });
 
-  it('closes an open text and shows what was not saved', async () => {
+  it('closes an open text and offers nothing that the server already has', async () => {
     const view = await mount();
     await act(async () => void fireEvent.click(view.getByRole('button', { name: 'Edit speaker notes' })));
     view.h.room.holdAcks();
@@ -44,6 +44,8 @@ describe('a right that is lost', () => {
     await act(async () => view.h.room.setRole('ada', 'viewer'));
     await view.settle();
     expect(view.find('.ProseMirror') === null).toBe(true);
-    expect(document.querySelector<HTMLTextAreaElement>('[aria-label="The text you typed"]')?.value).toBe('Not yet saved');
+    // Only the answer to the write was still to come: the notes hold the words.
+    expect(view.find('[data-notes]').textContent).toBe('Not yet saved');
+    expect(document.querySelector('[aria-label="The text you typed"]') === null).toBe(true);
   });
 });
