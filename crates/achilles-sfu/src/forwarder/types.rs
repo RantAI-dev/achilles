@@ -12,27 +12,47 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Rust port of pkg/sfu/forwarder.go:73-193, 231-244 at LiveKit v1.14.1 (8a74bad9). Changed:
+// Rust port of pkg/sfu/forwarder.go:73-229, 231-244 at LiveKit v1.14.1 (8a74bad9). Changed:
 // translated to Rust; differences D-6 (ForwardError), D-7, D-8, D-9 (Mime, Kind).
 
 use crate::bitrates::Bitrates;
 use crate::buffer::{INVALID_LAYER, INVALID_LAYER_SPATIAL, VideoLayer};
+use crate::codecmunger::{self, CodecMungerError, MAX_HEADER_SIZE};
+use crate::rtpmunger::{self, TranslationParamsRtp};
 
-/// The input or the state names a layer that no table has. Go panics on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForwardError {
+    /// The input or the state names a layer that no table has. Go panics on it.
     Invalid,
+    /// From padding, or from a packet the RTP munger could not number.
+    RtpMunger(rtpmunger::Error),
+    /// [`CodecMungerError::NotVp8`] for a VP8 packet with a payload and no descriptor.
+    CodecMunger(CodecMungerError),
 }
 
 impl std::fmt::Display for ForwardError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Invalid => f.write_str("invalid"),
+            Self::RtpMunger(error) => error.fmt(f),
+            Self::CodecMunger(error) => error.fmt(f),
         }
     }
 }
 
 impl std::error::Error for ForwardError {}
+
+impl From<rtpmunger::Error> for ForwardError {
+    fn from(error: rtpmunger::Error) -> Self {
+        Self::RtpMunger(error)
+    }
+}
+
+impl From<CodecMungerError> for ForwardError {
+    fn from(error: CodecMungerError) -> Self {
+        Self::CodecMunger(error)
+    }
+}
 
 /// `webrtc.RTPCodecType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +148,50 @@ pub struct VideoTransition {
     pub from: VideoLayer,
     pub to: VideoLayer,
     pub bandwidth_delta: i64,
+}
+
+// forwarder.go:195-215. The three fields of the dependency descriptor are not ported (D-9).
+/// What to do with one packet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TranslationParams {
+    pub should_drop: bool,
+    pub is_starting: bool,
+    pub is_resuming: bool,
+    pub is_switching: bool,
+    /// For a dropped packet only of use with `pad_dropped_slot`. Go leaves the number of a drop it
+    /// has rolled back in here, and the next packet gets that number.
+    pub rtp: TranslationParamsRtp,
+    /// How many bytes at the start of the payload [`Self::codec_header`] replaces.
+    pub incoming_header_size: usize,
+    pub codec_bytes: [u8; MAX_HEADER_SIZE],
+    pub codec_bytes_len: usize,
+    pub marker: bool,
+    /// End of the SVC spatial layer frame, never set for VP8 and Opus.
+    pub is_end_of_layer_frame: bool,
+    /// The packet is dropped, but the RTP munger gave its outgoing sequence number
+    /// away when it saw the gap, so the downtrack sends padding in that slot. Without
+    /// it the subscriber NACKs a sequence number nothing can answer, and a VP8
+    /// receiver without picture IDs stalls on the hole until a key frame.
+    pub pad_dropped_slot: bool,
+}
+
+impl TranslationParams {
+    // forwarder.go:217-220, codecHeader
+    /// The bytes that replace the start of the payload.
+    #[must_use]
+    pub fn codec_header(&self) -> &[u8] {
+        self.codec_bytes
+            .get(..self.codec_bytes_len)
+            .unwrap_or(&self.codec_bytes)
+    }
+}
+
+/// Every field of the codec munger, by its kind.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CodecMungerDebugState {
+    Null(codecmunger::NullDebugState),
+    Vp8(codecmunger::Vp8DebugState),
 }
 
 /// A sender report of the publisher, `livekit.RTCPSenderReportState`.

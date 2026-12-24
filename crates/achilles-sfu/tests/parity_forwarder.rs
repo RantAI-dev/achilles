@@ -15,11 +15,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use achilles_sfu::bitrates::Bitrates;
 use achilles_sfu::buffer::VideoLayer;
+use achilles_sfu::codecmunger;
 use achilles_sfu::forwarder::{
-    ForwardError, Forwarder, ForwarderConfig, ForwarderDebugState, Kind, Mime, RefInfo,
-    VideoAllocation, VideoAllocationProvisional, VideoLayerMode, VideoPauseReason, VideoTransition,
+    CodecMungerDebugState, ForwardError, Forwarder, ForwarderConfig, ForwarderDebugState, Kind,
+    Mime, RefInfo, VideoAllocation, VideoAllocationProvisional, VideoLayerMode, VideoPauseReason,
+    VideoTransition,
 };
 use achilles_sfu::packet::MonoNanos;
+use achilles_sfu::rtpmunger::{RtpMunger, RtpMungerState};
 use achilles_sfu::videolayerselector::BaseDebugState;
 use common::{Step, go_float, mismatch, state_after};
 use serde_json::{Value, json};
@@ -195,6 +198,13 @@ struct Undumped {
     ref_video_layer_mode: VideoLayerMode,
     /// `vls.tls`: the dumps of this part have no such key.
     temporal_layer_selector: Option<&'static str>,
+    started: bool,
+    pre_start_time: Option<MonoNanos>,
+    start_pending: bool,
+    ext_first_ts: u64,
+    packet_temporal: i32,
+    rtp_munger: RtpMungerState,
+    codec_munger: CodecMungerDebugState,
 }
 
 impl Undumped {
@@ -215,6 +225,17 @@ impl Undumped {
             ref_infos: [RefInfo::default(); 3],
             ref_video_layer_mode: VideoLayerMode::Unused,
             temporal_layer_selector: (mime == Some(Mime::Vp8)).then_some("vp8"),
+            started: false,
+            pre_start_time: None,
+            start_pending: false,
+            ext_first_ts: 0,
+            packet_temporal: 0,
+            rtp_munger: RtpMunger::new().debug_state(),
+            codec_munger: if mime == Some(Mime::Vp8) {
+                CodecMungerDebugState::Vp8(codecmunger::Vp8::new().debug_state())
+            } else {
+                CodecMungerDebugState::Null(codecmunger::Null::new().debug_state())
+            },
         }
     }
 }
@@ -242,6 +263,13 @@ fn dump(forwarder: &Forwarder) -> (Value, Undumped) {
         provisional,
         last_allocation,
         vls,
+        started,
+        pre_start_time,
+        start_pending,
+        ext_first_ts,
+        packet_temporal,
+        rtp_munger,
+        codec_munger,
     } = forwarder.debug_state();
     let BaseDebugState {
         temporal_layer_selector,
@@ -288,6 +316,13 @@ fn dump(forwarder: &Forwarder) -> (Value, Undumped) {
         ref_infos,
         ref_video_layer_mode,
         temporal_layer_selector,
+        started,
+        pre_start_time,
+        start_pending,
+        ext_first_ts,
+        packet_temporal,
+        rtp_munger,
+        codec_munger,
     };
     (dumped, undumped)
 }
@@ -342,6 +377,7 @@ fn outputs<T>(result: Result<T, ForwardError>, write: impl FnOnce(T) -> Vec<Valu
     match result {
         Ok(value) => write(value),
         Err(ForwardError::Invalid) => vec![json!("invalid")],
+        Err(error) => panic!("no allocation call returns {error:?}"),
     }
 }
 
