@@ -126,6 +126,13 @@ describe('a plain log', () => {
     expect(rule(state({ people: [ben], tracks: [mic(1, ANA)] }))).toBe(11);
   });
 
+  test('rule 11: a leave takes the person out of the speakers', () => {
+    const before = [state(), event(US + 1, 'join', ben), event(US + 2, 'speakers', { speakers: [ANA, BEN] }), event(US + 3, 'leave', { id: BEN })];
+    expect(rule(...before, event(US + 4, 'mute', { n: 1 }))).toBe(0);
+    expect(rule(...before, event(US + 4, 'speakers', { speakers: [ANA] }))).toBe(0);
+    expect(rule(...before, event(US + 4, 'speakers', { speakers: [ANA, BEN] }))).toBe(11);
+  });
+
   test('rule 12: a time before 2026 or more than 5 hours from the state record', () => {
     const late = US + 5 * 3600 * 1_000_000 + 1;
     expect(rule(state({ us: 1_767_225_599_999_999 }))).toBe(12);
