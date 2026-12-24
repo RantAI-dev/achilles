@@ -1,5 +1,6 @@
 // Text typed on the screen of a shared file that is gone, kept in one of the app's messages until it
 // is copied or closed. One for all of them: the app shows few messages at once, and an older one hides.
+// A change that was cut short has no text to copy, and its own message.
 import { toast } from 'sonner';
 import { registerStoreReset } from '../../../store/resetRegistry';
 
@@ -19,26 +20,29 @@ interface Message {
   failed: boolean;
 }
 
+const CUT_SHORT = 'cut-short';
+
 let epoch = 0;
 let count = 0;
 /** The message that takes further texts while it is there. */
 let latest: Message | null = null;
 
+const isShown = ({ id }: Pick<Message, 'id'>): boolean => toast.getToasts().some((one) => one.id === id);
+
 // Sign-out and a change of person: what one typed is not for the next.
 registerStoreReset(() => {
   epoch += 1;
   if (latest) toast.dismiss(latest.id);
+  if (isShown({ id: CUT_SHORT })) toast.dismiss(CUT_SHORT);
   latest = null;
 });
 
 /** Taken when a screen opens, so that text of an earlier person is not shown. */
 export const personEpoch = (): number => epoch;
 
-const isShown = ({ id }: Message): boolean => toast.getToasts().some((one) => one.id === id);
-
 export function keepLostText(lost: LostText, openedIn: number): void {
   if (openedIn !== epoch) return;
-  if (!lost.text) return void toast(lost.message, { duration: Infinity });
+  if (!lost.text) return void toast(lost.message, { id: CUT_SHORT, duration: Infinity });
   if (!latest || !isShown(latest)) latest = { id: `lost-text-${(count += 1)}`, lost: [], failed: false };
   latest.lost.push(lost);
   show(latest);

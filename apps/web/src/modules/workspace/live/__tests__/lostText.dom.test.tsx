@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Toaster, toast } from 'sonner';
+import { resetAllStores } from '../../../../store/resetRegistry';
 import { keepLostText, personEpoch } from '../lostText';
 
 const real = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
@@ -93,5 +94,16 @@ describe('the focus after a good copy', () => {
   it('goes to the main region when it came from nowhere', async () => {
     await copyWithFocus(() => null);
     await waitFor(() => expect(document.activeElement === document.querySelector('main')).toBe(true));
+  });
+});
+
+describe('a message without a text', () => {
+  it('offers no copy, and goes with the person it was for', async () => {
+    show();
+    act(() => keepLostText({ message: 'Only a part was done.', text: '' }, personEpoch()));
+    await waitFor(() => expect(messages()).toHaveLength(1));
+    expect(screen.queryByRole('button', { name: 'Copy text' }) === null).toBe(true);
+    act(() => resetAllStores());
+    await waitFor(() => expect(messages()).toHaveLength(0));
   });
 });
