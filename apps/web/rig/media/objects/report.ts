@@ -67,6 +67,8 @@ export function judge(findings: Findings, expect: Range[], allowLoss = false): O
   out.push('', `${objects.length} objects (${without} without a row), ${pictures} pictures and ${sounds} sound packets or streams decoded`);
   if (objects.some((o) => o.row === 'rows not given')) out.push('no rows given: rules 1 and 15 not checked');
 
+  if (findings.timesNotJudged) out.push('times not judged: whether each person was allowed at the time of their records was not checked');
+
   const all = [...problems];
   if (objects.length === 0) all.push({ object: '-', why: 'nothing was scanned' });
   else if (pictures + sounds === 0) all.push({ object: '-', why: 'no picture and no sound was decoded' });

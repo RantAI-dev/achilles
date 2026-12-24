@@ -52,22 +52,24 @@ interface Log {
   lastUs: number;
 }
 
-/** One object with the pictures of one camera, `seq` seconds in. */
-function log(seq: number, track: number, data: Uint8Array[], row = true, lostAt = -1): Log {
+/** One object with the pictures of one camera, `seq` seconds in, stored in the `order` of their numbers. */
+function log(seq: number, track: number, data: Uint8Array[], row = true, lostAt = -1, order = data.map((_, i) => i)): Log {
   const firstUs = US + seq * 1_000_000;
-  const records = data.map((d, i) => frame(track, ((d[0]! & 1) === 0 ? 1 : 0) | (i === lostAt ? 2 : 0), firstUs + i * 100_000, d));
+  const records = order.map((i) => frame(track, ((data[i]![0]! & 1) === 0 ? 1 : 0) | (i === lostAt ? 2 : 0), firstUs + i * 100_000, data[i]!));
   return { plain: plainLog(state({ us: firstUs, tracks: [cam(track, ANA)] }), ...records), row, firstUs, lastUs: firstUs + (data.length - 1) * 100_000 };
 }
 
-/** Logs whose pictures build on another object, are cut, or follow a loss. */
-export function looseLogs(): Record<'marked' | 'clean' | 'cut' | 'lossy', Log[]> {
+/** Logs whose pictures build on another object, are cut, follow a loss, or are stored in a wrong order. */
+export function looseLogs(): Record<'marked' | 'clean' | 'cut' | 'lossy' | 'swapped', Log[]> {
   const good = vp8(640, 360, pictures(640, 360, 6, full, () => false));
   // The mark comes in with the third picture, so only the first keyframe of this stream shows it truly.
   const late = vp8(1280, 720, pictures(1280, 720, 6, { x: 0, y: 0, width: 1280, height: 720 }, (i) => i >= 2));
+  const third = vp8(640, 360, pictures(640, 360, 6, full, (i) => i === 3));
   return {
     marked: [log(0, 1, good), log(1, 1, late.slice(0, 2), false), log(2, 1, late.slice(2), true)],
     clean: [log(0, 1, good), log(1, 2, good.slice(0, 3), false), log(2, 2, good.slice(3), false)],
     cut: [log(0, 1, [good[0]!.subarray(0, -1), ...good.slice(1)])],
     lossy: [log(0, 1, good, true, 3)],
+    swapped: [log(0, 1, third, true, -1, [0, 1, 2, 4, 3, 5])],
   };
 }

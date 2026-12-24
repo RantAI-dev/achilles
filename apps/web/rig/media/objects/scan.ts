@@ -3,8 +3,8 @@
  * it may hold: no mark in picture or sound, none of the forbidden strings.
  *
  *   bun rig/media/objects/scan.ts --objects <dir> --forbid <file> --out <dir> [--keys <file>]
- *     [--open-uploads <dir>] [--allowed <file>] [--clock-shift-ms <n>] [--allow-loss]
- *     [--expect-found <from>..<to>]
+ *     [--open-uploads <dir>] [--allowed <file> | --times-not-judged] [--clock-shift-ms <n>]
+ *     [--allow-loss] [--expect-found <from>..<to>]
  *
  * Ends with 0 for CLEAN, 1 for FOUND, 2 for NOT PROVEN or a wrong call.
  */
@@ -30,6 +30,8 @@ export interface ScanInput {
   keys: Map<string, RecordingKey>;
   openUploads?: string;
   allowed?: Map<string, Interval[]>;
+  /** Accepts logs without allowed times; the report says so. */
+  timesNotJudged?: boolean;
   /** How far a test shifted the clock of the writer. */
   clockShiftMs?: number;
   /** Accepts pictures behind a loss mark, which prove nothing. */
@@ -154,6 +156,10 @@ export async function scan(input: ScanInput, decoder: Decoder): Promise<Outcome>
         findings.problem(opened.object, 'allowed times are given but no rows: rule 16 can not be judged');
       }
     }
+  } else if (input.timesNotJudged) {
+    findings.timesNotJudged = true;
+  } else if (findings.objects.some(({ kind }) => kind === 'log')) {
+    findings.problem('-', 'no allowed times given: rule 16 can not be judged; --times-not-judged accepts that');
   }
 
   if (lacks === null) await scanKeyframes(logs, decoder, findings);
@@ -175,6 +181,7 @@ async function main(args: string[]): Promise<number> {
     forbid: parseForbid(await text(options.forbid)),
     keys: options.keys ? parseKeys(await text(options.keys)) : new Map(),
     allowed: options.allowed ? parseAllowed(await text(options.allowed)) : undefined,
+    timesNotJudged: options.timesNotJudged,
     clockShiftMs: options.clockShiftMs,
     allowLoss: options.allowLoss,
     expect: options.expect,
