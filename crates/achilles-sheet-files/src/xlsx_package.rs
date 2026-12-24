@@ -123,8 +123,16 @@ impl<'a> Source<'a> {
     }
 
     /// Counts the parts no sheet document holds, by their content type.
-    fn count_parts(&self, dropped: &mut LeftOut) {
-        for part in self.entries.keys() {
+    fn count_parts(&self, dropped: &mut LeftOut) -> Result<(), OfficeError> {
+        // A picture of the file itself, which the package names, is no part of a sheet.
+        let previews: Vec<PartName> = self
+            .links
+            .relationships(None)?
+            .iter()
+            .filter(|one| one.type_uri().ends_with("/metadata/thumbnail"))
+            .filter_map(|one| part_of(one).ok())
+            .collect();
+        for part in self.entries.keys().filter(|part| !previews.contains(part)) {
             let type_of = self.links.content_type(part).unwrap_or_default();
             let of = |end: &str| type_of.ends_with(end);
             let feature = if type_of.starts_with("image/") {
@@ -142,6 +150,7 @@ impl<'a> Source<'a> {
             };
             dropped.add(feature, 1);
         }
+        Ok(())
     }
 }
 
@@ -156,7 +165,7 @@ fn part_of(relationship: &Relationship) -> Result<PartName, OfficeError> {
 pub(crate) fn prepare(data: &[u8], dropped: &mut LeftOut) -> Result<Prepared, OfficeError> {
     let mut source = Source::open(data)?;
     let main = source.workbook()?;
-    source.count_parts(dropped);
+    source.count_parts(dropped)?;
     let mut out = Writing::default();
 
     let (workbook, date1904) = xlsx_parts::workbook(&source.read(&main)?, dropped)?;
@@ -187,8 +196,7 @@ pub(crate) fn prepare(data: &[u8], dropped: &mut LeftOut) -> Result<Prepared, Of
     // Read first: a cell names a string by its place.
     let strings = match strings {
         Some(part) => {
-            let xml = source.read(&part)?;
-            let count = xlsx_parts::strings(&xml, dropped)?;
+            let (xml, count) = xlsx_parts::strings(&source.read(&part)?, dropped)?;
             out.package.add(STRINGS, &xml)?;
             count
         }
@@ -244,7 +252,7 @@ struct Writing {
 
 impl Writing {
     /// Of what a sheet names, the importer gets its tables: formulas may refer to them. Comments
-    /// are counted here and left out.
+    /// and shapes are counted here and left out.
     fn tables_of(
         &mut self,
         source: &mut Source<'_>,
@@ -257,6 +265,12 @@ impl Writing {
             if relationship.is_kind("comments") {
                 let comments = source.read(&part_of(&relationship)?)?;
                 dropped.add("comments", xlsx_parts::count(&comments, "comment")?);
+            } else if relationship.is_kind("drawing") {
+                let drawing = part_of(&relationship)?;
+                if source.entries.contains_key(&drawing) {
+                    let shapes = xlsx_parts::count(&source.read(&drawing)?, "sp")?;
+                    dropped.add("shapes", shapes);
+                }
             } else if relationship.is_kind("table") {
                 let table = source.read(&part_of(&relationship)?)?;
                 self.tables += 1;

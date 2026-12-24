@@ -61,9 +61,17 @@ pub(crate) fn workbook(
 
     let mut workbook = RawWorkbook::default();
     let mut taken = Names::default();
+    // A workbook with no sheet to show cannot be worked in: its visible tab was not a sheet.
+    let none_shown = book
+        .worksheets
+        .iter()
+        .all(|s| s.state != XlsxState::Visible);
     for (index, (source, mut sheet)) in book.worksheets.iter().zip(sheets).enumerate() {
         reader.cells(index, source, &mut sheet)?;
         reader.layout(source, &mut sheet)?;
+        if none_shown && index == 0 {
+            sheet.state = SheetState::Visible;
+        }
         sheet.name = Some(taken.claim(&source.name));
         push_sheet(&mut workbook, sheet);
     }

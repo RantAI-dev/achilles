@@ -5,11 +5,14 @@ use std::collections::{HashMap, HashSet};
 use achilles_office::OfficeError;
 use achilles_sheet_codec::limits::{MAX_FORMULA_DEPTH, MAX_FORMULA_UTF16, MAX_NAMES, MAX_ORDER};
 use quick_xml::Reader;
-use quick_xml::events::Event;
+use quick_xml::events::{BytesStart, Event};
 
 use crate::left_out::LeftOut;
 use crate::new_sheet::within;
-use crate::xlsx_xml::{Visit, attributes, invalid, local, rewrite, text_of};
+use crate::xlsx_xml::{Visit, attributes, invalid, local, rewrite, text_of, without};
+
+/// What says how a text sounds, which is no part of the text.
+pub(crate) const PHONETIC: [&str; 2] = ["rPh", "phoneticPr"];
 
 /// The attributes of every element named `name`.
 pub(crate) fn elements(
@@ -99,7 +102,7 @@ const STYLE_SECTIONS: [&str; 6] = [
 /// as bold, and with the sections it needs.
 pub(crate) fn styles(xml: &[u8], dropped: &mut LeftOut) -> Result<Vec<u8>, OfficeError> {
     let mut missing = STYLE_SECTIONS.to_vec();
-    let mut out = rewrite(xml, |path, start, _| {
+    let mut out = rewrite(xml, |path, start, element| {
         let name = local(start);
         if path.len() == 1 {
             missing.retain(|section| *section != name);
@@ -110,6 +113,39 @@ pub(crate) fn styles(xml: &[u8], dropped: &mut LeftOut) -> Result<Vec<u8>, Offic
             "b" | "i" | "u" | "strike" if parent == Some("font") => {
                 let off = matches!(value("val")?.as_deref(), Some("0" | "false" | "none"));
                 return Ok(if off { Visit::Drop } else { Visit::Keep });
+            }
+            "vertAlign" if parent == Some("font") => {
+                value("val")?.is_some_and(|raised| raised != "baseline")
+            }
+            // The importer reads a size that is not whole as 11.
+            "sz" if parent == Some("font") => {
+                let size = value("val")?.and_then(|size| size.parse::<f64>().ok());
+                let Some(size) = size.filter(|size| size.is_finite()) else {
+                    return Ok(Visit::Keep);
+                };
+                dropped.add("styles", u64::from(size.fract() != 0.0));
+                let mut whole = BytesStart::new("sz");
+                whole.push_attribute(("val", size.round().to_string().as_str()));
+                return Ok(Visit::Replace(vec![Event::Empty(whole)]));
+            }
+            // The importer takes the colour of any pattern for the colour of the cell.
+            "patternFill" if path.get(1).is_some_and(|section| section == "fills") => {
+                let pattern = value("patternType")?;
+                if pattern.as_deref() == Some("solid") {
+                    return Ok(Visit::Keep);
+                }
+                let events = element.events()?;
+                let none = matches!(pattern.as_deref(), None | Some("none"));
+                // The colour of a pattern's own lines goes. Behind them, the one that stands
+                // for the background of the window is no colour, and the importer reads it
+                // as black.
+                let mut lost = vec!["fgColor"];
+                if none || window_background(events)? {
+                    lost.push("bgColor");
+                }
+                let coloured = holds(events, b"fgColor") || holds(events, b"bgColor");
+                dropped.add("styles", u64::from(!none && coloured));
+                return Ok(Visit::Replace(without(events, &lost)));
             }
             // The importer reads any line it has no name for as a thin one.
             "left" | "right" | "top" | "bottom" if parent == Some("border") => !matches!(
@@ -137,18 +173,32 @@ pub(crate) fn styles(xml: &[u8], dropped: &mut LeftOut) -> Result<Vec<u8>, Offic
     Ok(out)
 }
 
-/// How many shared strings there are; the rich ones are counted as left out.
-pub(crate) fn strings(xml: &[u8], dropped: &mut LeftOut) -> Result<usize, OfficeError> {
+fn window_background(events: &[Event<'_>]) -> Result<bool, OfficeError> {
+    for event in events {
+        if let Event::Start(start) | Event::Empty(start) = event
+            && local(start) == "bgColor"
+            && attributes(start)?.get("indexed").is_some_and(|i| i == "65")
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The shared strings without their phonetic text, and how many they are. The rich ones are
+/// counted as left out.
+pub(crate) fn strings(xml: &[u8], dropped: &mut LeftOut) -> Result<(Vec<u8>, usize), OfficeError> {
     let mut count = 0;
-    rewrite(xml, |_, start, element| {
+    let out = rewrite(xml, |_, start, element| {
         if local(start) != "si" {
             return Ok(Visit::Keep);
         }
         count += 1;
-        dropped.add("richText", u64::from(holds(element.events()?, b"r")));
-        Ok(Visit::Drop)
+        let string = without(element.events()?, &PHONETIC);
+        dropped.add("richText", u64::from(holds(&string, b"r")));
+        Ok(Visit::Replace(string))
     })?;
-    Ok(count)
+    Ok((out, count))
 }
 
 pub(crate) fn holds(events: &[Event<'_>], name: &[u8]) -> bool {

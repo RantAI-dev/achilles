@@ -274,6 +274,9 @@ colour and defined names. What a document does not hold is left out and counted 
   cell or with XML the guard refuses fails with `invalid_request`.
 - **Values.** A formula is read, not calculated. One a document cannot hold becomes its cached
   value. A value that is none of its cell's type, such as a number too large for a double, is text.
-- **Names.** A sheet name a document refuses is changed and kept unique.
+- **Looks.** A pattern fill keeps only its background colour, a font size is rounded to a whole
+  point, and raised or lowered text becomes plain.
+- **Names.** A sheet name a document refuses is changed and kept unique. If every sheet would be
+  hidden, the first is shown.
 - **Limits.** As for `csv`, and at most 2,000 entries in the file, 200 MiB decompressed, 100
   times the file's size and 2,000,000 cells, those with nothing but a format included.

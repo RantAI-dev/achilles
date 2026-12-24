@@ -229,3 +229,33 @@ fn two_parts_whose_names_differ_in_case() {
     let package = one().set("xl/Worksheets/Sheet1.xml", worksheet("<sheetData/>"));
     assert_eq!(refused(&package), Some(OfficeError::Invalid));
 }
+
+/// Files that would leave open what is read, or have one part read many times.
+#[test]
+fn a_workbook_whose_parts_are_not_one_each() {
+    let second = format!(
+        r#"<Relationship Id="rId9" Type="{RELS}/officeDocument" Target="xl/other.xml"/></Relationships>"#
+    );
+    let two_main_parts = one().replace(ROOT_RELS, "</Relationships>", &second);
+    let no_tabs = Package::new(&[]);
+    let two_tabs_on_one_part = Package::new(&[("a", "<sheetData/>"), ("b", "<sheetData/>")])
+        .replace(WORKBOOK_RELS, "sheet2.xml", "sheet1.xml");
+    let a_tab_outside = one().replace(
+        WORKBOOK_RELS,
+        r#"Target="worksheets/sheet1.xml""#,
+        r#"Target="https://example.com/sheet1.xml" TargetMode="External""#,
+    );
+    let packages = [two_main_parts, no_tabs, two_tabs_on_one_part, a_tab_outside];
+    for (number, package) in packages.into_iter().enumerate() {
+        assert_eq!(refused(&package), Some(OfficeError::Invalid), "{number}");
+    }
+}
+
+/// A cell with only a format goes to the importer as it stands, so a place it names has to be one.
+#[test]
+fn a_cell_without_content_and_without_a_place() {
+    for cell in [r#"<c r=""/>"#, r#"<c r="A0"/>"#, r#"<c r="ZZZZ1"/>"#] {
+        let package = Package::rows(&format!(r#"<row r="1">{cell}</row>"#));
+        assert_eq!(refused(&package), Some(OfficeError::Invalid), "{cell}");
+    }
+}

@@ -6,12 +6,15 @@ use achilles_sheet_codec::limits::{
     MAX_ARRAY_CELLS, MAX_MERGED_CELLS, MAX_MERGES, MAX_REF_COL, MAX_REF_ROW,
     MAX_WORKBOOK_ARRAY_CELLS,
 };
+use ironcalc::base::expressions::utils::number_to_column;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 
 use crate::left_out::LeftOut;
 use crate::new_sheet::within;
-use crate::xlsx_parts::{holds, too_big};
-use crate::xlsx_xml::{Visit, attributes, invalid, local, rewrite, subtree_of, text_of};
+use crate::xlsx_parts::{PHONETIC, holds, too_big};
+use crate::xlsx_xml::{
+    Element, Visit, attributes, invalid, local, rewrite, subtree_of, text_of, without,
+};
 
 /// The most `<c>` elements of a workbook, the styled empty ones included.
 const MAX_CELL_ELEMENTS: usize = 2_000_000;
@@ -60,24 +63,6 @@ fn kept_number(text: &str) -> bool {
         .is_ok_and(|number| number.is_normal() || number == 0.0 && zero)
 }
 
-/// Whether an element without content is a cell the importer reads right as it stands: one with a
-/// place on a sheet and no type. With a type it reads the missing value as 0 or `FALSE`.
-fn bare(start: &BytesStart<'_>) -> Result<bool, OfficeError> {
-    let mut placed = false;
-    for attribute in start.attributes() {
-        let attribute = attribute.map_err(invalid)?;
-        match attribute.key.as_ref() {
-            b"r" => {
-                placed = std::str::from_utf8(&attribute.value)
-                    .is_ok_and(|reference| position(reference).is_some());
-            }
-            b"t" => return Ok(false),
-            _ => {}
-        }
-    }
-    Ok(placed)
-}
-
 /// The 1-based row and column of `A1`, within a sheet.
 fn position(reference: &str) -> Option<(u32, u32)> {
     let digits = reference.find(|c: char| c.is_ascii_digit())?;
@@ -107,6 +92,9 @@ pub(crate) struct Sheets {
     date1904: bool,
     /// How many shared strings a cell may name.
     strings: usize,
+    /// The row being read and the column of the cell before, for those that name no place.
+    row: u32,
+    col: u32,
     cells: usize,
     merges: usize,
     merged: u64,
@@ -118,6 +106,8 @@ impl Sheets {
         Self {
             date1904,
             strings,
+            row: 0,
+            col: 0,
             cells: 0,
             merges: 0,
             merged: 0,
@@ -132,12 +122,16 @@ impl Sheets {
         dropped: &mut LeftOut,
     ) -> Result<Vec<u8>, OfficeError> {
         let mut merged = 0;
+        (self.row, self.col) = (0, 0);
         let out = rewrite(xml, |path, start, element| {
             // A file can hold millions of cells with nothing but a format, so one goes through as
             // it is, before anything is allocated for it.
-            if start.local_name().as_ref() == b"c" && !element.is_open() && bare(start)? {
+            if start.local_name().as_ref() == b"c"
+                && !element.is_open()
+                && let Some(cell) = self.bare(start)?
+            {
                 self.count_cell()?;
-                return Ok(Visit::Keep);
+                return Ok(cell);
             }
             let name = local(start);
             if path.len() == 1 {
@@ -160,9 +154,9 @@ impl Sheets {
                     let attributes = attributes(start)?;
                     let grouped = attributes.get("outlineLevel").is_some_and(|l| l != "0");
                     dropped.add("grouping", u64::from(grouped));
-                    let row = attributes.get("r").filter(|_| name == "row");
-                    if row.is_some_and(|r| position(&format!("A{r}")).is_none()) {
-                        return Err(OfficeError::Invalid);
+                    if name == "row" {
+                        let named = attributes.get("r").map(String::as_str);
+                        return self.row(start, named, element);
                     }
                 }
                 "mergeCell" => {
@@ -191,6 +185,71 @@ impl Sheets {
         Ok(out)
     }
 
+    /// Takes up the next row: the one it names, else the one its first cell names, else the one
+    /// after the row before.
+    fn row<'a>(
+        &mut self,
+        start: &BytesStart<'a>,
+        named: Option<&str>,
+        element: &Element<'_, 'a>,
+    ) -> Result<Visit<'a>, OfficeError> {
+        let row_of = |row: &str| position(&format!("A{row}")).map(|(row, _)| row);
+        self.col = 0;
+        if let Some(named) = named {
+            self.row = row_of(named).ok_or(OfficeError::Invalid)?;
+            return Ok(Visit::Keep);
+        }
+        let first = match element.first_inside("c")? {
+            Some(cell) => attributes(&cell)?.remove("r"),
+            None => None,
+        };
+        self.row = match first {
+            Some(at) => position(&at).ok_or(OfficeError::Invalid)?.0,
+            None => self.row + 1,
+        };
+        if self.row > MAX_REF_ROW {
+            return Err(OfficeError::Invalid);
+        }
+        let mut tag = start.clone();
+        tag.push_attribute(("r", self.row.to_string().as_str()));
+        Ok(Visit::Reopen(tag))
+    }
+
+    /// The place of a cell that names none: after the one before it.
+    fn next_place(&mut self) -> Result<String, OfficeError> {
+        self.col += 1;
+        let col = i32::try_from(self.col).map_err(invalid)?;
+        let letters = number_to_column(col).ok_or(OfficeError::Invalid)?;
+        let place = format!("{letters}{}", self.row);
+        position(&place).ok_or(OfficeError::Invalid)?;
+        Ok(place)
+    }
+
+    /// What becomes of a cell without content when the importer reads it right as it stands, one
+    /// with no type: with a type it reads the missing value as 0 or `FALSE`.
+    fn bare<'a>(&mut self, start: &BytesStart<'a>) -> Result<Option<Visit<'a>>, OfficeError> {
+        let mut named = None;
+        for attribute in start.attributes() {
+            let attribute = attribute.map_err(invalid)?;
+            match attribute.key.as_ref() {
+                b"r" => named = Some(attribute.value),
+                b"t" => return Ok(None),
+                _ => {}
+            }
+        }
+        let Some(named) = named else {
+            let mut tag = start.clone();
+            tag.push_attribute(("r", self.next_place()?.as_str()));
+            return Ok(Some(Visit::Reopen(tag)));
+        };
+        // One that is no place goes the long way, which refuses it.
+        let place = std::str::from_utf8(&named).ok().and_then(position);
+        Ok(place.map(|(_, col)| {
+            self.col = col;
+            Visit::Keep
+        }))
+    }
+
     fn count_cell(&mut self) -> Result<(), OfficeError> {
         self.cells += 1;
         within(self.cells, MAX_CELL_ELEMENTS)
@@ -205,11 +264,16 @@ impl Sheets {
     ) -> Result<Vec<Event<'a>>, OfficeError> {
         self.count_cell()?;
         let mut cell = attributes(start)?;
-        let reference = cell.remove("r").unwrap_or_default();
-        position(&reference).ok_or(OfficeError::Invalid)?;
+        let reference = match cell.remove("r") {
+            Some(named) => {
+                self.col = position(&named).ok_or(OfficeError::Invalid)?.1;
+                named
+            }
+            None => self.next_place()?,
+        };
         let kind = cell.remove("t").unwrap_or_default();
-        let inline = subtree_of(events, "is");
-        if inline.is_some_and(|inline| holds(inline, b"r")) {
+        let inline = subtree_of(events, "is").map(|inline| without(inline, &PHONETIC));
+        if inline.as_deref().is_some_and(|inline| holds(inline, b"r")) {
             dropped.add("richText", 1);
         }
         let mut formula = subtree_of(events, "f");
@@ -223,7 +287,7 @@ impl Sheets {
             .map(|v| text_of(v, "v"))
             .transpose()?;
 
-        let value = self.value(&kind, value, inline, formula.is_some())?;
+        let value = self.value(&kind, value, inline.as_deref(), formula.is_some())?;
         let mut tag = BytesStart::new("c");
         tag.push_attribute(("r", reference.as_str()));
         // `cm` marks an array that spills, `vm` which error a value is.
@@ -266,13 +330,15 @@ impl Sheets {
         let written = |kind, text| Value::Written { kind, text };
         // The cached text of a formula is a `str`, any other literal an inline string.
         let text = |text| written(Some(if formula { "str" } else { "inlineStr" }), text);
-        if kind == "inlineStr" {
-            if formula {
-                return Err(OfficeError::Invalid);
-            }
-            if let Some(inline) = inline {
-                return Ok(Value::Inline(inline));
-            }
+        // The formula is what counts: what its cell claims to hold is no reason to refuse.
+        if formula && matches!(kind, "s" | "inlineStr") {
+            let cached = inline.map(|inline| text_of(inline, "t")).transpose()?;
+            return Ok(written(Some("str"), cached.unwrap_or_default()));
+        }
+        if kind == "inlineStr"
+            && let Some(inline) = inline
+        {
+            return Ok(Value::Inline(inline));
         }
         let Some(value) = value else {
             // Without `<v></v>` a formula has an error for its cached value.
@@ -284,7 +350,7 @@ impl Sheets {
         };
         let trimmed = value.trim();
         Ok(match kind {
-            "" | "n" if trimmed.is_empty() => empty(formula),
+            "" | "n" | "d" if trimmed.is_empty() => empty(formula),
             "" | "n" => match kept_number(trimmed) {
                 true => written(None, trimmed.to_owned()),
                 false => text(value),
@@ -295,10 +361,13 @@ impl Sheets {
                 "" => empty(formula),
                 _ => text(value),
             },
-            "d" => written(None, self.serial(&value)?.to_string()),
+            "d" => match serial(trimmed, self.date1904) {
+                Some(serial) => written(None, serial.to_string()),
+                None => text(value),
+            },
             "s" => {
                 let at = trimmed.parse::<usize>().ok();
-                if formula || !at.is_some_and(|at| at < self.strings) {
+                if !at.is_some_and(|at| at < self.strings) {
                     return Err(OfficeError::Invalid);
                 }
                 written(Some("s"), trimmed.to_owned())
@@ -330,44 +399,60 @@ impl Sheets {
         }
         Ok(too_big(&text_of(formula, "f")?))
     }
+}
 
-    /// The serial number of an ISO date or time, in the calendar of the workbook.
-    fn serial(&self, value: &str) -> Result<f64, OfficeError> {
-        let value = value.trim().trim_end_matches('Z');
-        let (date, time) = match value.split_once('T') {
-            Some((date, time)) => (Some(date), time),
-            None if value.contains(':') => (None, value),
-            None => (Some(value), ""),
+/// The serial number of an ISO date, time or both, in the calendar of the workbook, `None` for
+/// what is none. A time with an offset is none: a sheet has no time zone.
+fn serial(value: &str, date1904: bool) -> Option<f64> {
+    let value = value.strip_suffix('Z').unwrap_or(value);
+    let (date, time) = match value.split_once('T') {
+        Some((date, time)) => (Some(date), Some(time)),
+        None if value.contains(':') => (None, Some(value)),
+        None => (Some(value), None),
+    };
+    let digits = |text: &str| {
+        let plain = text.bytes().all(|b| b.is_ascii_digit());
+        plain.then(|| text.parse::<i64>().ok()).flatten()
+    };
+    let mut serial = 0.0;
+    if let Some(date) = date {
+        let mut parts = date.splitn(3, '-').map(digits);
+        let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
+        if !(1899..=9_999).contains(&year) || !(1..=12).contains(&month) || day < 1 {
+            return None;
+        }
+        let days = days_from_1899(year, month, day);
+        let (after_year, after) = if month == 12 {
+            (year + 1, 1)
+        } else {
+            (year, month + 1)
         };
-        let mut serial = 0.0;
-        if let Some(date) = date {
-            let mut parts = date.splitn(3, '-').map(str::parse::<i64>);
-            let (Some(Ok(year)), Some(Ok(month)), Some(Ok(day))) =
-                (parts.next(), parts.next(), parts.next())
-            else {
-                return Err(OfficeError::Invalid);
-            };
-            if !(0..=9_999).contains(&year)
-                || !(1..=12).contains(&month)
-                || !(1..=31).contains(&day)
-            {
-                return Err(OfficeError::Invalid);
+        // Neither the 31st of February nor a day before the first one a sheet counts.
+        if days >= days_from_1899(after_year, after, 1) || days < 0 {
+            return None;
+        }
+        serial = days as f64;
+        if date1904 {
+            serial -= DAYS_1904;
+        }
+    }
+    if let Some(time) = time {
+        let mut parts = time.split(':');
+        let (hour, minute) = (digits(parts.next()?)?, digits(parts.next()?)?);
+        let second = match parts.next() {
+            Some(text) if text.bytes().all(|b| b.is_ascii_digit() || b == b'.') => {
+                text.parse::<f64>().ok()?
             }
-            serial = days_from_1899(year, month, day) as f64;
-            if self.date1904 {
-                serial -= DAYS_1904;
-            }
+            Some(_) => return None,
+            None => 0.0,
+        };
+        if parts.next().is_some() || hour > 23 || minute > 59 || second >= 60.0 {
+            return None;
         }
         // Added up first: one division keeps 08:30 the same number a date format gives.
-        let mut seconds = 0.0;
-        for (part, unit) in time.split(':').zip([3_600.0, 60.0, 1.0]) {
-            if !part.is_empty() {
-                let part: f64 = part.parse().map_err(invalid)?;
-                seconds += part * unit;
-            }
-        }
-        Ok(serial + seconds / 86_400.0)
+        serial += ((hour * 3_600 + minute * 60) as f64 + second) / 86_400.0;
     }
+    Some(serial)
 }
 
 /// Days since 1899-12-30, the day 0 of a sheet, by the civil calendar.
@@ -391,6 +476,7 @@ fn count_lost(events: &[Event<'_>], dropped: &mut LeftOut) -> Result<(), OfficeE
             "dataValidation" => "dataValidations",
             "hyperlink" => "hyperlinks",
             "autoFilter" => "filters",
+            "sparkline" => "sparklines",
             "sheetProtection" => {
                 let locked = attributes(start)?.remove("sheet");
                 if !matches!(locked.as_deref(), Some("1" | "true")) {
@@ -408,4 +494,24 @@ fn count_lost(events: &[Event<'_>], dropped: &mut LeftOut) -> Result<(), OfficeE
     }
     dropped.add("pageSetup", u64::from(page_setup));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "tests")]
+
+    use super::*;
+
+    /// A cell with nothing but a format takes its own way through, and counts all the same.
+    #[test]
+    fn the_most_cell_elements_of_a_workbook() {
+        for cell in [r#"<c r="A1"/>"#, "<c/>", r#"<c r="A1"><v>1</v></c>"#] {
+            let xml = format!(r#"<a><sheetData><row r="1">{cell}</row></sheetData></a>"#);
+            let mut sheets = Sheets::new(false, 0);
+            sheets.cells = MAX_CELL_ELEMENTS - 1;
+            let mut clean = || sheets.clean(xml.as_bytes(), &mut LeftOut::default());
+            assert!(clean().is_ok(), "{cell}");
+            assert_eq!(clean().err(), Some(OfficeError::PayloadTooLarge), "{cell}");
+        }
+    }
 }
