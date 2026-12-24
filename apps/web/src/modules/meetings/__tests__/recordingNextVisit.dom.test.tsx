@@ -29,7 +29,9 @@ async function joinsAgainAndIsAsked(page: Page, sent: string[]) {
 
 const ends: [string, (page: Page) => Promise<void>][] = [
   ['pressed Leave', (page) => page.leaveRoom()],
-  ['was removed', (page) => page.removed()],
+  ['was removed', (page) => page.ended('PARTICIPANT_REMOVED')],
+  ['was replaced by another tab', (page) => page.ended('DUPLICATE_IDENTITY')],
+  ['lost the connection for good', (page) => page.ended()],
 ];
 
 describe('joining again while the same recording runs', () => {
@@ -41,6 +43,7 @@ describe('joining again while the same recording runs', () => {
       const sent = page.rows();
       expect(sent).toEqual([`rec-1 ${page.connectionId()} stay`]);
       await end(page);
+      expect(hasRecordingConsent('rec-1')).toBe(false);
       await joinsAgainAndIsAsked(page, sent);
       page.stop();
     });
@@ -59,6 +62,28 @@ describe('joining again while the same recording runs', () => {
       page.stop();
     });
   }
+
+  it('asks a person who closed the meeting view and opened it again', async () => {
+    const first = await openPage(REC_1, true);
+    await first.join();
+    await first.stay();
+    first.stop();
+    expect(hasRecordingConsent('rec-1')).toBe(false);
+    const page = await openPage(REC_1, true);
+    await joinsAgainAndIsAsked(page, []);
+    page.stop();
+  });
+
+  it('asks again when the join after a Stay did not go through', async () => {
+    const page = await openPage(REC_1, true);
+    await page.join();
+    page.joinFails(true);
+    await page.stay();
+    expect(page.state().phase).toBe('idle');
+    page.joinFails(false);
+    await joinsAgainAndIsAsked(page, []);
+    page.stop();
+  });
 
   for (const [name, late] of [['', false], [' before the start was answered', true]] as const) {
     it(`asks the host who started the recording and left${name}`, async () => {
