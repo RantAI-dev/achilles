@@ -198,8 +198,16 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
     if (seen.current !== null && order.includes(seen.current)) pressSlide(seen.current);
     setShowing(null);
   };
+  const shown = useRef(false);
   useEffect(() => {
-    if (showing === null) opener.current?.focus();
+    if (showing !== null) {
+      shown.current = true;
+      return;
+    }
+    if (!shown.current) return;
+    if (opener.current) opener.current.focus();
+    // Started by a key: what had the focus may be gone, and it must not end on the page.
+    else if (!root.current?.contains(document.activeElement)) root.current?.focus();
   }, [showing]);
 
   /** By the button or by its key: an open text is closed first, as before a show. */
