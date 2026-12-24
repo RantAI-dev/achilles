@@ -21,6 +21,11 @@ const now: Today = () => {
   return { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() };
 };
 
+/** Someone who opens a sheet can type at once; on a touch device that would open the keyboard. */
+const mayTakeFocus = (): boolean =>
+  (document.activeElement === null || document.activeElement === document.body) &&
+  !window.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
+
 export function SheetEditor(props: SheetEditorProps) {
   return <OpenSheet key={props.session.assetId} {...props} />;
 }
@@ -47,6 +52,9 @@ function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, cl
   // A window narrowed to a phone's takes the edit away like a lost right.
   useLayoutEffect(() => controller.editing.sessionChanged(), [controller, phone]);
 
+  // A document that is loaded again brings a new grid, which is not someone opening the sheet.
+  const hadGrid = useRef(false);
+
   // After the grid's own effects: a caret set here is not moved again.
   useLayoutEffect(() => {
     const { edit } = controller.editing;
@@ -57,6 +65,10 @@ function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, cl
     }
     // While the sheet loads there is no grid: what it should do waits for one.
     if (!controller.grid) return;
+    if (!hadGrid.current) {
+      hadGrid.current = true;
+      if (!phone && mayTakeFocus()) controller.grid.focus();
+    }
     const { after } = controller;
     controller.after = {};
     if (after.reveal && controller.workbook) controller.grid?.reveal(controller.selection().active);

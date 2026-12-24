@@ -19,7 +19,7 @@ import {
 import { CHOICE_KEY, isDocEditorOn, isSheetEditorOn, SHEET_CHOICE_KEY, useShowsSheetScreen } from '../../../docs/liveEditor';
 import { LiveSheetScreen } from '../LiveSheetScreen';
 import * as sheetText from '../sheetText';
-import { BUDGET_ID, NoEngineWorker, opened, openSheet, root, useSheetBrowser } from './sheetHarness';
+import { BUDGET_ID, BUDGET_TITLE, input, NoEngineWorker, opened, openSheet, root, useSheetBrowser } from './sheetHarness';
 
 useSheetBrowser(beforeAll, afterAll);
 
@@ -207,4 +207,17 @@ describe('the screen that is loaded when it is shown', () => {
     expect([...packages].filter((name) => name === 'yjs' || name.startsWith('y-'))).toEqual([]);
     expect([...files].filter((name) => /workspace\/sheets\/(screen|model|calc|grid)\/|live\/SheetScreen/.test(name))).toEqual([]);
   });
+});
+
+describe('a sheet that is opened in the Drive', () => {
+  const focused = () => waitFor(() => expect(document.activeElement === input()).toBe(true), { timeout: 8000 });
+
+  it('has the grid focused, also when it is opened again with a click on the file', async () => {
+    await opened();
+    await focused();
+    await userEvent.click(screen.getByRole('button', { name: 'Recent' }));
+    await waitFor(() => expect(root() === null).toBe(true));
+    await userEvent.click(await screen.findByText(BUDGET_TITLE, { selector: 'tr span' }));
+    await focused();
+  }, 30000);
 });

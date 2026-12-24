@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { act, fireEvent, render } from '@testing-library/react';
 import { Harness } from '../../../../../lib/docSync/__tests__/support/harness';
+import { PHONE_QUERY } from '../../../../../lib/phone';
 import { SheetEditor } from '../SheetEditor';
 import { mount, room, useGridSize, type Mounted } from './support/mount';
 import { StandInText } from './support/standInText';
@@ -21,7 +22,74 @@ async function restore(view: Mounted, state: Uint8Array) {
   await view.settle(180);
 }
 
+/** As a browser whose screen matches `matching` and nothing else, while `run` goes on. */
+async function screenThatMatches(matching: string, run: () => Promise<void>) {
+  const original = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    matches: query === matching,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia;
+  try {
+    await run();
+  } finally {
+    window.matchMedia = original;
+  }
+}
+
+describe('a sheet that is opened', () => {
+  test('gives the grid the focus, so that what is typed at once is written', async () => {
+    const view = await mount(filled());
+    expect(document.activeElement === view.input()).toBe(true);
+    fireEvent.input(document.activeElement!, { target: { value: 'typed' } });
+    fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+    await view.settle();
+    expect(view.stored(1, 1)).toBe('typed');
+  });
+
+  test('gives a reader the focus too, for the arrow keys', async () => {
+    const given = filled();
+    given.h.room.setRole('ada', 'viewer');
+    const view = await mount(given);
+    expect(document.activeElement === view.input()).toBe(true);
+    view.key('ArrowDown');
+    expect(view.nameBox().value).toBe('A2');
+  });
+
+  test('leaves the focus where something else has it', async () => {
+    const field = document.body.appendChild(document.createElement('input'));
+    try {
+      field.focus();
+      const view = await mount(filled());
+      expect(view.input() === null).toBe(false);
+      expect(document.activeElement === field).toBe(true);
+    } finally {
+      field.remove();
+    }
+  });
+
+  test.each([
+    ['a phone', PHONE_QUERY],
+    ['a touch device', '(hover: none) and (pointer: coarse)'],
+  ])('takes no focus on %s, where that opens the keyboard', async (_what, query) => {
+    await screenThatMatches(query, async () => {
+      const view = await mount(filled());
+      expect(document.activeElement === view.input()).toBe(false);
+    });
+  });
+});
+
 describe('a new document object', () => {
+  test('does not take the focus again', async () => {
+    const view = await mount(filled());
+    view.input().focus();
+    view.input().blur();
+    await restore(view, view.h.room.snapshot());
+    expect(view.input() === null).toBe(false);
+    expect(document.activeElement === document.body).toBe(true);
+  });
+
   test('shows a quiet loading state until there is one', async () => {
     const h = new Harness({ lines: [] });
     const session = h.tab('ada').open();
