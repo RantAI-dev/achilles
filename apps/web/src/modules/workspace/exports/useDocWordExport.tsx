@@ -18,7 +18,7 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
 const WORDS: Readonly<Record<string, string>> = {
   not_found: 'This document is no longer available to you.',
   permission_denied: 'You do not have permission to download this document.',
-  payload_too_large: 'This document is too large for a Word file. Remove some pictures, then try again.',
+  payload_too_large: 'This document is too large for a Word file. Shorten the text or remove some pictures, then try again.',
   workspace_storage_limit_reached:
     'Your organization has reached its Workspace storage limit. Delete files or empty Trash to free space.',
   rate_limited: 'Too many downloads. Wait a moment, then try again.',

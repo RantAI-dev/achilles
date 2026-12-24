@@ -143,7 +143,7 @@ describe('Download as Word', () => {
   });
 
   it.each([
-    ['payload_too_large', 'This document is too large for a Word file. Remove some pictures, then try again.'],
+    ['payload_too_large', 'This document is too large for a Word file. Shorten the text or remove some pictures, then try again.'],
     ['not_found', 'This document is no longer available to you.'],
     ['unavailable', 'The server is busy or cannot be reached. Try again in a moment.'],
     ['rate_limited', 'Too many downloads. Wait a moment, then try again.'],
