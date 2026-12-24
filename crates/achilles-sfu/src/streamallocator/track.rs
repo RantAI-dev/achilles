@@ -82,7 +82,7 @@ pub(super) struct Track {
     stream_state: StreamState,
 }
 
-/// Every field of the Go struct but the logger, for the tests.
+/// Every field of the Go struct but the logger, and the answer of `IsManaged`, for the tests.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TrackDebugState {
@@ -91,6 +91,7 @@ pub struct TrackDebugState {
     pub is_multi_layered: bool,
     pub priority: u8,
     pub publisher_id: PublisherId,
+    pub is_managed: bool,
     pub max_layer: VideoLayer,
     pub total_packets: u32,
     pub total_repeated_nacks: u32,
@@ -397,6 +398,7 @@ impl Track {
             is_multi_layered: self.is_multi_layered,
             priority: self.priority,
             publisher_id: self.publisher_id,
+            is_managed: self.is_managed(),
             max_layer: self.max_layer,
             total_packets: self.total_packets,
             total_repeated_nacks: self.total_repeated_nacks,
