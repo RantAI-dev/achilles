@@ -331,7 +331,7 @@ export function recordRecordingChange(
     return false;
   }
   monotonicRecordings.set(key, candidate);
-  noteNamed(epoch, frame.meetingId, candidate.id, candidate.receivedSeq!);
+  noteNamed(epoch, frame.meetingId, { id: candidate.id, consentEnforced: frame.consentEnforced }, candidate.receivedSeq!);
   notify();
   return true;
 }
@@ -375,14 +375,14 @@ export function markDetailFetchSucceeded(
   epoch: number,
   meetingId: string,
   asked?: DetailFetchStamp,
-  activeId: string | null = null
+  active: Pick<ActiveRecordingResponse, 'id' | 'consentEnforced'> | null = null
 ): void {
   const key = trackerKey(epoch, meetingId);
   const started = asked ?? inFlightDetailFetches.get(key);
   if (!asked) inFlightDetailFetches.delete(key);
-  const namesActive = activeId !== null;
+  const namesActive = active !== null;
   lastDetailFetches.set(key, started ? { ...started, fromFetchStart: true, namesActive } : { atMs: Date.now(), seq: nextRecordingClockSeq() });
-  if (started && activeId !== null) noteNamed(epoch, meetingId, activeId, started.seq);
+  if (started && active) noteNamed(epoch, meetingId, active, started.seq);
   // A poll that returns the same detail re-renders nothing, yet its stamp can end a lingering REC.
   notify();
 }
