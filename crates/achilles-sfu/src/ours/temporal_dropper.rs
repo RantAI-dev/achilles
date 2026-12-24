@@ -8,6 +8,7 @@
 //! [`PaddingFilter`], which does what the receive buffer there does with padding.
 //!
 //! The caller picks the source and says when it changes, see [`TemporalDropper::switch_source`].
+//! A packet of another source is dropped and counted.
 //!
 //! Left out: the choice of a spatial layer, sender reports (the caller works out the timestamp of
 //! a new source), mute, padding the server sends on its own, the dependency descriptor and the
@@ -74,6 +75,15 @@ impl fmt::Display for DropperError {
 
 impl std::error::Error for DropperError {}
 
+/// Packets the dropper refused for a reason the caller should hear of.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DropperCounters {
+    /// Packets dropped because their source is not the active one: a change of source without
+    /// [`TemporalDropper::switch_source`], packets passed on after it answered `false`, or packets
+    /// of the source before that were still on the way.
+    pub other_source: u64,
+}
+
 /// Forwards one VP8 stream without the temporal layers above a target.
 #[derive(Debug, Clone)]
 pub struct TemporalDropper {
@@ -84,6 +94,9 @@ pub struct TemporalDropper {
     current_temporal: i32,
     target_temporal: i32,
     started: bool,
+    /// The SSRC the padding filter belongs to. After the start no other one is taken.
+    active_ssrc: Option<u32>,
+    counters: DropperCounters,
 }
 
 impl Default for TemporalDropper {
@@ -106,6 +119,8 @@ impl TemporalDropper {
             current_temporal: INVALID_LAYER_TEMPORAL,
             target_temporal: MAX_LAYER_TEMPORAL,
             started: false,
+            active_ssrc: None,
+            counters: DropperCounters::default(),
         }
     }
 
@@ -136,28 +151,54 @@ impl TemporalDropper {
         !self.started
     }
 
+    #[must_use]
+    pub fn counters(&self) -> DropperCounters {
+        self.counters
+    }
+
+    // rtpmunger.go:105-107, GetExtLastTimestamp
+    /// The extended outgoing timestamp of the newest packet that went out, `None` before the start.
+    /// A late packet that fills an older slot does not move it, and neither does a packet dropped
+    /// for its layer.
+    #[must_use]
+    pub fn last_outgoing_timestamp(&self) -> Option<u64> {
+        self.started
+            .then(|| self.rtp_munger.get_ext_last_timestamp())
+    }
+
     // forwarder.go:2174 and 2163-2164, the end of processSourceSwitch for a stream that started
     /// Call for the first packet of a new source, before [`Self::on_packet`] for that same packet.
     /// The new source has its own sequence numbers and timestamps, the outgoing stream goes on.
+    /// From a `true` on, its SSRC is the one [`Self::on_packet`] takes.
     ///
-    /// `ts_advance` is how far the outgoing timestamp of `first` lies after the last outgoing one,
-    /// LiveKit's `extNextTS - extLastTS`. Pass at least 1. A value that is 0 or negative as an
-    /// `i64` counts as 1, as forwarder.go:2140-2144 keeps `extNextTS` above `extLastTS`.
+    /// `ts_advance` is the distance from [`Self::last_outgoing_timestamp`] to the outgoing timestamp
+    /// `first` should get, at least 1. A value that is 0 or negative as an `i64` counts as 1, as
+    /// forwarder.go:2140-2144 keeps `extNextTS` above `extLastTS`. LiveKit refuses a switch whose
+    /// timestamp lies more than 50 ms behind the last one (forwarder.go:2117-2126); that check is
+    /// the caller's.
     ///
-    /// `false`: `first` is not a VP8 key frame and nothing has changed. The caller drops it, does
-    /// not pass it to [`Self::on_packet`], and calls again for the next key frame of the new source.
+    /// `false`: `first` is not the start of a VP8 key frame that arrived in order, and nothing has
+    /// changed. The caller drops it and calls again for the next key frame of the new source.
     /// Before the first key frame of the stream there is nothing to carry over: the answer is
     /// `true` and `on_packet` starts the stream.
+    ///
+    /// Difference from LiveKit: a late packet is not a switch point. LiveKit looks at the order only
+    /// when a stream starts or catches up (forwarder.go:1924 and 1944). Here the outgoing stream
+    /// carries the key frame of a new source from its first packet on.
     #[must_use]
     pub fn switch_source(&mut self, first: &PacketInfo<'_>, ts_advance: u64) -> bool {
         if !self.started {
-            // it has the numbers of the source before
-            self.padding_filter = PaddingFilter::new();
+            self.follow_source(first.ssrc);
             return true;
         }
         // videolayerselector/simulcast.go:96 and 131: Go changes to another source at a key frame
-        // only. Without a descriptor the codec munger would keep the numbers of the old one.
-        if !first.is_key_frame || first.vp8.is_none() || first.payload.is_empty() {
+        // only. Without a descriptor the codec munger would keep the numbers of the old one. The
+        // order is our difference, see above.
+        if !first.is_key_frame
+            || first.is_out_of_order
+            || first.vp8.is_none()
+            || first.payload.is_empty()
+        {
             return false;
         }
         let ts_advance = if ts_advance.cast_signed() <= 0 {
@@ -169,6 +210,7 @@ impl TemporalDropper {
         // One filter per incoming stream. A new one hands a packet with a payload on as it came,
         // so `first` is what the two mungers below have to see.
         self.padding_filter = PaddingFilter::new();
+        self.active_ssrc = Some(first.ssrc);
         // simulcast.go:127, the layer of the key frame, as at the start
         self.current_temporal = first.temporal;
         // forwarder.go:2163-2164
@@ -178,9 +220,20 @@ impl TemporalDropper {
     }
 
     // forwarder.go:2252-2385, getTranslationParamsVideo
-    /// One call per received packet of the current source, in arrival order.
+    /// One call per received packet of the current source, in arrival order. After the start a
+    /// packet of another source is dropped, see [`Self::counters`].
     pub fn on_packet(&mut self, pkt: &PacketInfo<'_>) -> Result<TranslationParams, DropperError> {
         let mut tp = TranslationParams::default();
+
+        // Ours. Before the start no source is active, and the filter follows the packets. After it
+        // the numbers of another source mean nothing in this stream.
+        if !self.started {
+            self.follow_source(pkt.ssrc);
+        } else if self.active_ssrc != Some(pkt.ssrc) {
+            self.counters.other_source = self.counters.other_source.saturating_add(1);
+            tp.should_drop = true;
+            return Ok(tp);
+        }
 
         // buffer_base.go:933-1020, before the forwarder sees the packet. Nothing here says whether
         // a packet is a second copy, so none counts as one.
@@ -221,6 +274,14 @@ impl TemporalDropper {
 
         self.translate(pkt, &mut tp)?;
         Ok(tp)
+    }
+
+    /// Before the start only: one padding filter per incoming stream.
+    fn follow_source(&mut self, ssrc: u32) {
+        if self.active_ssrc != Some(ssrc) {
+            self.padding_filter = PaddingFilter::new();
+            self.active_ssrc = Some(ssrc);
+        }
     }
 
     // forwarder.go:1928-1942, processSourceSwitch for the first packet
