@@ -34,6 +34,7 @@ import {
 } from "./slide-comments-fixtures.ts";
 import {
   ASSETS,
+  createAsset,
   deleteGrant,
   type DocSocket,
   fromUtf8,
@@ -242,6 +243,90 @@ describeContract("slides.comments", (target) => {
       await again("permission_denied");
       await deleteGrant(t, s.owner, s.assetId, grantId);
       await again("not_found");
+    });
+  });
+
+  describe("who else asks", () => {
+    test("A15: the id of a Sheet and an id of no asset are 404 on every route", async () => {
+      const t = target();
+      const s = await seeded(t);
+      const sheet = await createAsset(t, s.owner, "sheet", "Budget");
+      for (const asset of [sheet.id, Bun.randomUUIDv7()]) {
+        const { reads, writes } = calls((rest) => slidesPath(asset, rest), s.thread.id, s.answer.id, slideThreadInput());
+        await expectEach(t, s.owner, [...reads, ...writes], "not_found");
+      }
+      await expectUntouched(t, s);
+    });
+
+    test("A16: a guest with an editor grant acts as an editor: their own comment to edit, any thread to resolve and delete", async () => {
+      const t = target();
+      const s = await seeded(t);
+      const guest = await joinedAs(t, s.owner, s.assetId, "editor", "guest");
+      for (const call of deckCalls(s).reads) {
+        expect(`${call.name}: ${(await send(t, guest, call.method, call.path)).status}`).toBe(`${call.name}: 200`);
+      }
+      const thread = await createSlideThread(t, s.commenter, s.assetId);
+      expect((await getSlideThread(t, guest, s.assetId, thread.id)).access).toEqual({ canResolve: true, canDelete: true });
+      await expectErrorEnvelope(
+        await editComment(t, guest, s.assetId, thread.rootComment.id, { body: "x" }, "slides"),
+        "permission_denied",
+      );
+      const mine = await reply(t, guest, s.assetId, thread.id, "Mine", undefined, "slides");
+      expect((await editComment(t, guest, s.assetId, mine.id, { body: "Still mine" }, "slides")).status).toBe(200);
+      await resolveSlideThread(t, guest, s.assetId, thread.id, true);
+      expect((await deleteComment(t, guest, s.assetId, thread.rootComment.id, "slides")).status).toBe(204);
+      await expectUntouched(t, s);
+    });
+
+    test("A17: who opened a share link and also holds a grant is judged by the grant", async () => {
+      const t = target();
+      const s = await seeded(t);
+      const who = await person(t, "member", s.owner.orgId);
+      const link = await json<{ token: string }>(
+        await api(t, "POST", `${ASSETS}/${s.assetId}/share-links`, { cookie: s.owner.cookie, body: { role: "editor" } }),
+        201,
+      );
+      await json(await api(t, "POST", "/v1/workspace/share-links/open", { cookie: who.cookie, body: { token: link.token } }), 200);
+      const grantId = await grantWithId(t, s.owner, s.assetId, who, "viewer");
+      const { reads, writes } = deckCalls(s);
+      await expectEach(t, who, [...reads, ...writes], "permission_denied");
+
+      await setGrantRole(t, s.owner, s.assetId, grantId, "commenter");
+      for (const call of reads) {
+        expect(`${call.name}: ${(await send(t, who, call.method, call.path)).status}`).toBe(`${call.name}: 200`);
+      }
+      // The link says editor; the grant does not.
+      const at = (rest: string) => slidesPath(s.assetId, rest);
+      await expectEach(t, who, [
+        { name: "delete another's thread", method: "DELETE", path: at(`/comments/${s.thread.rootComment.id}`) },
+        { name: "resolve another's thread", method: "PATCH", path: at(`/comment-threads/${s.thread.id}`), body: { isResolved: true } },
+      ], "permission_denied");
+      await expectUntouched(t, s);
+    });
+
+    test("A18: a commenter and an editor of a Doc under the slides routes, and of a deck under the docs routes, get 404", async () => {
+      const t = target();
+      const s = await seeded(t);
+      const c = await cast(t);
+      const docThread = await createThread(t, c.commenter, c.assetId);
+
+      const asSlides = calls((rest) => slidesPath(c.assetId, rest), docThread.id, docThread.rootComment.id, slideThreadInput());
+      for (const who of [c.commenter, c.editor]) await expectEach(t, who, [...asSlides.reads, ...asSlides.writes], "not_found");
+      const asDocs = calls((rest) => docsPath(s.assetId, rest), s.thread.id, s.thread.rootComment.id, threadInput());
+      for (const who of [s.commenter, s.editor]) await expectEach(t, who, [...asDocs.reads, ...asDocs.writes], "not_found");
+      await expectUntouched(t, s);
+    });
+
+    test("A19: on a trashed deck an editor and a guest with a grant read 404 and write 409", async () => {
+      const t = target();
+      const s = await seeded(t);
+      const guest = await joinedAs(t, s.owner, s.assetId, "commenter", "guest");
+      const { reads, writes } = deckCalls(s);
+      await trashAsset(t, s.assetId);
+      for (const who of [s.editor, guest]) {
+        await expectEach(t, who, reads, "not_found");
+        await expectEach(t, who, writes, "asset_trashed");
+      }
     });
   });
 
