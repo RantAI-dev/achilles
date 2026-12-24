@@ -49,6 +49,22 @@ test('nothing that lets somebody in is told', () => {
   expect(JSON.stringify(told)).toContain('turn:x');
 });
 
+test('the login of a connection is told in no text, and the places it can be reached at are', () => {
+  const line = 'candidate:1 1 udp 1 10.0.0.1 7882 typ host ufrag hush-1';
+  const { client, told } = madeUpClient();
+  for (const name of ['offer', 'answer']) {
+    client.hear(said(name, { type: name, id: 1, sdp: `v=0\r\na=ice-ufrag:hush-2\r\na=ice-pwd:hush/3+\r\na=${line} generation 0\r\na=mid:0\r\n` }));
+  }
+  client.hear(said('trickle', { candidateInit: JSON.stringify({ candidate: line, usernameFragment: 'hush-4' }) }));
+  client.hear(said('trickle', { candidateInit: `{"candidate":"${line}` }));
+  // Not only where one is expected.
+  client.hear(said('update', { participants: [{ metadata: `a=${line}\na=ice-pwd:hush-5` }] }));
+  expect(JSON.stringify(told).includes('hush')).toBe(false);
+  const [offer, , , trickle] = told.map(({ detail }) => detail);
+  expect(offer!.sdp).toBe(`v=0\r\na=ice-ufrag:<secret>\r\na=ice-pwd:<secret>\r\na=${line.replace('hush-1', '<secret>')} generation 0\r\na=mid:0\r\n`);
+  expect(JSON.parse(trickle!.candidateInit as string)).toEqual({ candidate: line.replace('hush-1', '<secret>'), usernameFragment: '<secret>' });
+});
+
 describe('a made-up answer', () => {
   const answer = madeUpAnswer(OFFER, ENDS);
 
