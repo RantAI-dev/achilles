@@ -5,7 +5,7 @@ import * as Y from 'yjs';
 import type { TableBox } from '../../deck';
 import type { ColorScheme, Fonts } from '../keyValues';
 import { checkUpdate } from './checkUpdate';
-import { copyOf } from './docOf';
+import { copyOf, paragraphOf } from './docOf';
 import { modelOf, seededDoc, TEXT_ORIGIN } from './modelOf';
 import { seeded } from './random';
 
@@ -59,14 +59,31 @@ const themeOf = ({ pages }: Person) => {
 };
 
 /** Something done to one table of a slide. */
-function onTable({ model, actions }: Person, slide: string, pick: Chooser): void {
+function onTable(person: Person, slide: string, pick: Chooser): void {
+  const { doc, model, actions } = person;
   const box = pick.one((model.page(slide)?.elements ?? []).filter((found): found is TableBox => found.kind === 'table' && found.from === 'slide'));
   if (!box) return;
   const row = () => pick.one(box.rows)?.id ?? '';
   const col = () => pick.one(box.cols)?.id ?? '';
   const area = { from: [row(), col()], to: [row(), col()] } as const;
   const line = { type: 'solid' as const, color: { c: 'tx1' }, width: 12_700 };
+  /** Writes lines into the two cells of the area and merges them, which joins the texts. */
+  const mergeWritten = () => {
+    // Two corners that are not the same cell, so that there is something to merge.
+    const from = [row(), col()] as const;
+    const others = box.rows.flatMap((r) => box.cols.map((c) => [r.id, c.id] as const)).filter(([r, c]) => r !== from[0] || c !== from[1]);
+    const to = pick.one(others) ?? from;
+    for (const at of [from, to]) {
+      const cell = actions.cellForTyping(slide, box.id, at[0], at[1]);
+      const body = typeof cell === 'string' ? model.body({ page: slide, element: box.id, cell }) : null;
+      if (!body) continue;
+      doc.transact(() => body.push([paragraphOf({ content: ['of a cell', ...(pick.under(2) === 0 ? [{ el: 'hardBreak' }] : [])] })]), TEXT_ORIGIN);
+    }
+    return actions.merge(slide, box.id, { from, to });
+  };
   pick.one<() => unknown>([
+    mergeWritten,
+    mergeWritten,
     () => actions.insertRows(slide, box.id, pick.under(2) === 0 ? row() : null, 1 + pick.under(2)),
     () => actions.insertCols(slide, box.id, pick.under(2) === 0 ? col() : null, 1),
     () => actions.deleteRows(slide, box.id, [row()]),
