@@ -55,6 +55,11 @@ per step, watched track and number:
   from when the picture is back on its top layer. `never` means the picture did not get back there, or
   no picture or sound came in the window. `not measured` means fewer than 20 s of the step were left.
 
+- `stretched sound`: how far the tones were from their 60 ms where the browser played them slower or
+  faster than they were sent, because packets came late or in a bunch. Such tones are heard, so they are
+  not in `sound gone`. A tone counts for at most 90 ms, what it lasts beyond that was held to fill a hole
+  and is gone. So is the time of a tone that is missing between stretched ones. This row has no limit.
+
 `## Look at this` under the table lists the streams on the slow link whose lip sync during the rate
 step is more than twice as far from zero as with the reference. It is a hint and no verdict.
 

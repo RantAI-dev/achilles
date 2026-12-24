@@ -12,7 +12,7 @@ function watched(viewer: string, from: string, more: Partial<WatchedStep> = {}):
     from,
     picture: { frozenMs: 700, longestGapMs: 700, picturesPerSecond: 14, unreadableShare: 0 },
     browserFrozenMs: null,
-    sound: { goneMs: 120, longestGapMs: 120 },
+    sound: { goneMs: 120, longestGapMs: 120, stretchedMs: 30 },
     filledIn: { percent: 0.5 },
     lipSync: { result: 'ok', seconds: [], medianMs: -20, p95Ms: -20, worstMs: -20, jumpShare: 0 },
     back: null,
@@ -53,8 +53,8 @@ describe('a run of the rig as numbers', () => {
 
   test('has the judged metrics of every part and track', () => {
     const values = measuredOf(rig([clean, shaped, clean]), timeline);
-    // Two tracks: lip sync on both clean parts, six metrics on the rate step.
-    expect(values).toHaveLength(2 * (1 + 6 + 1));
+    // Two tracks: lip sync on both clean parts, six metrics on the rate step, stretched sound on all.
+    expect(values).toHaveLength(2 * (1 + 6 + 1 + 3));
     expect(pick(rig([clean, shaped, clean]), 'rate400', 'frozenMs').value).toBe(700);
     expect(pick(rig([clean, shaped, clean]), 'clean after rate400', 'lipSyncMs').value).toBe(-20);
   });

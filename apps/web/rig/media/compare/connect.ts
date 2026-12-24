@@ -29,6 +29,8 @@ function read(metric: Metric, seen: WatchedStep, failed: boolean): Value {
     case 'goneMs':
       // No melody to compare with: after a failed run the sender never got to publish.
       return seen.sound ? seen.sound.goneMs : failed ? null : undefined;
+    case 'stretchedMs':
+      return seen.sound?.stretchedMs;
     case 'lipSyncMs':
       return lipValue(seen.lipSync);
     case 'lipSyncBackMs':
@@ -61,7 +63,8 @@ export function measuredOf(result: RigResult, timeline: readonly TimelinePart[])
       const seen = step?.watched.find((w) => w.viewer === viewer && w.from === from);
       const slowLink = viewer === result.shaped || from === result.shaped;
       // Only a stream on the slow link has lip sync to come back to.
-      const metrics = (Object.keys(LIMITS[part.step]) as Metric[]).filter((m) => slowLink || m !== 'lipSyncBackMs');
+      const judged = (Object.keys(LIMITS[part.step]) as Metric[]).filter((m) => slowLink || m !== 'lipSyncBackMs');
+      const metrics: Metric[] = [...judged, 'stretchedMs'];
       return metrics.map((metric): Measured => ({
         label: part.label,
         who: trackName(viewer, from),

@@ -41,18 +41,22 @@ export function toneGrid(tones: readonly ToneEvent[]): ToneGrid | null {
 export const slotOf = (grid: ToneGrid, i: number, delay: number, start: number): number =>
   Math.floor((grid.base + (i + 0.5) * grid.hop - delay - start) / SYMBOL_MS);
 
-/** Whether hop `i` is what `person` played, allowing half a hop of error in the delay. */
-export function agrees(grid: ToneGrid, i: number, person: PersonNo, delay: number, startOf: StartOf): boolean {
+/** Which slot of what `person` played hop `i` is, allowing half a hop of error in the delay. */
+export function slotHeard(grid: ToneGrid, i: number, person: PersonNo, delay: number, startOf: StartOf): number | null {
   const heard = grid.symbols[i]!;
-  if (heard < 0) return false;
+  if (heard < 0) return null;
   const start = startOf(person, grid.base + i * grid.hop - delay);
-  if (start === null) return false;
+  if (start === null) return null;
   for (const shift of [0, -grid.hop / 2, grid.hop / 2]) {
     const slot = slotOf(grid, i, delay + shift, start);
-    if (slot >= 0 && symbolAt(person, slot) === heard) return true;
+    if (slot >= 0 && symbolAt(person, slot) === heard) return slot;
   }
-  return false;
+  return null;
 }
+
+/** Whether hop `i` is what `person` played. */
+export const agrees = (grid: ToneGrid, i: number, person: PersonNo, delay: number, startOf: StartOf): boolean =>
+  slotHeard(grid, i, person, delay, startOf) !== null;
 
 /** Aligns the part of the grid in `[from, to)` against the given persons. */
 export function alignPart(

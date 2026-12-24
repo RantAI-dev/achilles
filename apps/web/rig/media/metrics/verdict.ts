@@ -6,6 +6,8 @@ export type Metric =
   | 'frozenMs'
   | 'filledPercent'
   | 'goneMs'
+  /** Never judged. */
+  | 'stretchedMs'
   | 'backToTopMs'
   | 'backToPictureMs'
   | 'backToSoundMs'
