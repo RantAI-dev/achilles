@@ -76,6 +76,8 @@ fn profiles(part: &str) -> &'static [(&'static str, usize)] {
             ("falling_fast", 3),
             ("falling_slow", 3),
             ("gaps", 3),
+            ("nack_burst_continues", 4),
+            ("nack_burst_ends", 4),
             ("nack_ratio", 2),
             ("probe_congested", 2),
             ("probe_edges", 2),
