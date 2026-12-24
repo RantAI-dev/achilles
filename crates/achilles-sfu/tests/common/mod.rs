@@ -10,6 +10,13 @@
     reason = "tests, and each test file uses only a part of this one"
 )]
 
+pub mod bwe;
+pub mod cluster;
+pub mod forwarder;
+pub mod prober;
+pub mod replay;
+pub mod values;
+
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
