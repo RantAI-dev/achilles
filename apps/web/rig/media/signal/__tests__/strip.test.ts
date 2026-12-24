@@ -71,6 +71,13 @@ describe('strip', () => {
     }
   });
 
+  test('takes its threshold from the reference cells', () => {
+    for (const lift of [0, 180]) {
+      const washed = draw(encodeStrip(123_456, 7), 320, 180).map((v) => lift + v * 0.29);
+      expect(readStrip(washed, 320, 320, 180)).toEqual({ stamp: 123_456, person: 7 });
+    }
+  });
+
   test('refuses flat pictures and references that are too close', () => {
     expect(readStrip(new Uint8Array(320 * 180), 320, 320, 180)).toBeNull();
     expect(readStrip(new Uint8Array(320 * 180).fill(255), 320, 320, 180)).toBeNull();

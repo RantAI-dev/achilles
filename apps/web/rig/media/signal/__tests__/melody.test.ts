@@ -10,6 +10,7 @@ import {
 import { seeded } from './random';
 
 const RATES = [48_000, 44_100];
+const HEAD = [12, 11, 9, 3, 1, 15, 11, 11];
 
 /** A 10 ms window from `from` on, with white noise 20 dB below the tone. */
 function windowAt(person: number, from: number, rate: number, random: () => number): Float32Array {
@@ -47,6 +48,12 @@ describe('melody', () => {
     expect(triples.size).toBe(4096);
     expect(symbolAt(3, 10)).toBe(symbolAt(0, 3 * 128 + 10));
     expect(symbolAt(31, 200)).toBe(symbolAt(0, (31 * 128 + 200) % 4096));
+  });
+
+  // The page and the stored runs depend on this very order.
+  test('keeps its order', () => {
+    const head = Array.from({ length: 8 }, (_, i) => symbolAt(0, i));
+    expect(head).toEqual(HEAD);
   });
 
   test('uses 16 tones on a grid of 200 Hz without 1000 Hz', () => {
@@ -89,6 +96,12 @@ describe('melody', () => {
     expect(detectSymbol(sine(600, 0.005), 48_000)).toBe(-1);
     expect(detectSymbol(sine(1000, 0.5), 48_000)).toBe(-1);
     for (let i = 0; i < 50; i++) expect(detectSymbol(make(() => random() - 0.5), 48_000)).toBe(-1);
+  });
+
+  test('hears nothing when two tones sound together', () => {
+    const tone = (hz: number, i: number) => Math.sin((2 * Math.PI * hz * i) / 48_000);
+    const mixed = Float32Array.from({ length: 480 }, (_, i) => 0.3 * tone(600, i) + 0.25 * tone(2000, i));
+    expect(detectSymbol(mixed, 48_000)).toBe(-1);
   });
 
   test('has no click at a border', () => {
