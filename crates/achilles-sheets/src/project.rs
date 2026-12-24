@@ -114,6 +114,7 @@ fn read_sheet(txn: &impl ReadTxn, sheet: &MapRef) -> Result<RawSheet, ProjectErr
             entry(value, |style| text_of(style).map(str::to_owned))
         })?,
         merges,
+        filter: None,
     })
 }
 

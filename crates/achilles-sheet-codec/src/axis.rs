@@ -51,6 +51,14 @@ impl<'a> AxisIndex<'a> {
         }
     }
 
+    /// The numbers of a range by the places of its ends, in either order: they move inwards past
+    /// deleted ids, and the range is gone when they cross.
+    pub(crate) fn span(&self, first: u32, last: u32) -> Option<(u32, u32)> {
+        let low = self.live_before(first.min(last)).saturating_add(1);
+        let high = self.live_through(first.max(last));
+        (low <= high).then_some((low, high))
+    }
+
     /// The live ids up to and including `place`. A place past the list counts as live.
     pub(crate) fn live_through(&self, place: u32) -> u32 {
         match self.live_to.get(place as usize) {
