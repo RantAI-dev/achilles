@@ -32,5 +32,7 @@ pub const PATTERN_FILLS: &str = "patternFills";
 pub const SMART_ART: &str = "smartArt";
 pub const TABLES: &str = "tables";
 pub const TEXT_COLUMNS: &str = "textColumns";
+/// Capitals, superscript, subscript and highlighted text.
+pub const TEXT_EFFECTS: &str = "textEffects";
 pub const TRANSITIONS: &str = "transitions";
 pub const VERTICAL_TEXT: &str = "verticalText";
