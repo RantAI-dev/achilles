@@ -29,6 +29,7 @@ pub use types::{
 
 use crate::error::MeetingError;
 use crate::recordings::log_crypto::{LogKey, LogKeyring};
+use crate::recordings::service::RecordingWakes;
 use crate::recordings::store::RecordingOutputStore;
 
 const CAPTURE: &str = "capture";
@@ -41,6 +42,7 @@ pub struct RecorderControl {
     pool: PgPool,
     keyring: LogKeyring,
     output_store: Option<Arc<dyn RecordingOutputStore>>,
+    wakes: Option<RecordingWakes>,
 }
 
 impl fmt::Debug for RecorderControl {
@@ -58,6 +60,7 @@ impl RecorderControl {
             pool,
             keyring,
             output_store: None,
+            wakes: None,
         }
     }
 
@@ -66,6 +69,15 @@ impl RecorderControl {
     #[must_use]
     pub fn with_output_store(mut self, store: Arc<dyn RecordingOutputStore>) -> Self {
         self.output_store = Some(store);
+        self
+    }
+
+    /// Gives the wakes of the workers that run in this process. `finish_compose` then wakes the
+    /// hash worker, so the file need not wait for that worker's next look. A control in another
+    /// process has no such worker to wake and is right without it.
+    #[must_use]
+    pub fn with_wakes(mut self, wakes: RecordingWakes) -> Self {
+        self.wakes = Some(wakes);
         self
     }
 

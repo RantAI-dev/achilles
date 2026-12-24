@@ -227,7 +227,8 @@ impl RecorderControl {
     }
 
     /// Hands the file of this run to the recording. The store must hold it under the run's key
-    /// with exactly the reported size. The same call again gets the same answer.
+    /// with exactly the reported size. The same call again gets the same answer. The hash
+    /// worker of this process is woken when the control was given its wake.
     ///
     /// Nothing is written when the answer is an error. [`ControlError::Unavailable`] also
     /// stands for a file that is empty, is not in the store or has another size there.
@@ -289,7 +290,12 @@ impl RecorderControl {
             duration_seconds,
         )
         .await;
-        settle(tx, answer).await
+        settle(tx, answer).await?;
+        // The file is committed and waits for the hash worker.
+        if let Some(wakes) = &self.wakes {
+            wakes.wake_hash();
+        }
+        Ok(())
     }
 
     /// Ends a run that did not make a file. Most codes let the job run again later, with a
