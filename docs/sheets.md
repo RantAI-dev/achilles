@@ -124,19 +124,20 @@ server refuses the key. The value is a map with these keys and no other:
 - `left` and `right`, column ids: the first and the last column.
 - `bottom`, a row id: the last row. Without it the filter runs to the last row of the sheet, also
   when rows come later.
-- `cols`, a map from a column id to the condition of that column. It may be empty: the header then
-  shows its filter buttons and no row is hidden.
+- `cols`, a map of at most 256 entries from a column id to the condition of that column. It may be
+  empty: the header then shows its filter buttons and no row is hidden.
 
 A condition is a map with `hide` or `show` (never both), `if`, or one of the two and `if`:
 
 - `hide` is a list of the texts whose rows are hidden. A text it does not name shows.
 - `show` is a list of the only texts whose rows show.
+- The empty text is allowed in both. It stands for the blank cells.
 - `if` is a map with `is` and the operands that it takes:
 
 | `is` | Operands | A cell matches when |
 |---|---|---|
 | `empty`, `notEmpty` | none | its text is empty, or is not |
-| `contains`, `notContains`, `startsWith`, `endsWith`, `textIs` | `value`, a text of 1 to 255 UTF-16 units | its text does so, both in lower case |
+| `contains`, `notContains`, `startsWith`, `endsWith`, `textIs` | `value`, a text of 1 to 255 UTF-16 units | its text does so, both in lower case as in R8 |
 | `eq`, `ne`, `gt`, `ge`, `lt`, `le` | `value`, a finite number | its number compares so |
 | `between`, `notBetween` | `value` and `to`, finite numbers | its number lies from the one to the other, both included, or does not |
 | `dateIs`, `dateBefore`, `dateAfter` | `value`, a whole number from 0 to 2,958,465, the serial number of a day | its number falls on that day, before it, or after it |
@@ -147,15 +148,22 @@ are, with upper and lower case apart. A cell text longer than 255 UTF-16 units i
 first 255, and that cut never splits a character. A cell that holds no number matches `ne` and
 `notBetween` and no other operator on a number or a date.
 
-A list has no text twice, and each text is at most 255 UTF-16 units. The lists of one filter hold at
-most 5,000 texts together, of at most 131,072 UTF-16 units together. A client writes the shorter of
-the two lists.
+A list has no text twice, and each text is at most 255 UTF-16 units. One filter holds at most 5,000
+texts of at most 131,072 UTF-16 units together, the texts of its lists and of its `if` both counted.
+A client writes the shorter of the two lists.
 
 A row between the header and the last row shows when it passes the condition of every column. The
 filter hides rows in the view only. It writes no `hidden` in `rowProps`, and a row hidden there stays
 hidden. A client works the rows out when it opens the sheet, when the filter changes and when a
 person asks for it. An edit alone neither hides nor shows a row, so a row does not vanish under the
 person who types in it.
+
+The lists hold shown texts, so another number format or another locale changes what they match, and a
+`show` list may then hide every row. A client makes it plain that a filter is on, and lets a person
+clear it in one action.
+
+The cases in `crates/achilles-sheet-codec/tests/fixtures/filter-cases.json` fix what matches: a text, a
+number or none, a condition and the answer. Every implementation passes them.
 
 ## Writing rules
 
@@ -256,7 +264,8 @@ client can always delete its way back under one.
 | Entries of `names` | 2,000 |
 | Rows of one sheet | 200,000 |
 | Columns of one sheet | 16,384 |
-| Texts in the lists of one filter | 5,000 |
+| Conditions of one filter | 256 |
+| Texts of one filter | 5,000 |
 | Items of `order` | 200 |
 | Entries of `sheets` (a sheet once made stays) | 1,000 |
 | Live items of one batch | 8,192 |
