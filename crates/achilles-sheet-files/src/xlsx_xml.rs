@@ -10,6 +10,8 @@ use quick_xml::{Reader, Writer};
 /// What becomes of one element.
 pub(crate) enum Visit<'a> {
     Keep,
+    /// Kept, with this start tag in place of its own.
+    Reopen(BytesStart<'a>),
     /// Left out with all it holds.
     Drop,
     /// Left out, and these events written in its place.
@@ -67,18 +69,20 @@ pub(crate) fn rewrite<'a>(
                 };
                 let visited = visit(&path, start, &mut element)?;
                 let read = element.events.is_some();
-                match visited {
-                    Visit::Keep => {
-                        if read {
-                            return Err(OfficeError::Internal("a read element kept".to_owned()));
-                        }
-                        if open {
-                            path.push(local(start));
-                            Some(Event::Start(start.clone()))
-                        } else {
-                            Some(Event::Empty(start.clone()))
-                        }
+                let kept = |tag: BytesStart<'a>, path: &mut Vec<String>| {
+                    if read {
+                        return Err(OfficeError::Internal("a read element kept".to_owned()));
                     }
+                    Ok(Some(if open {
+                        path.push(local(&tag));
+                        Event::Start(tag)
+                    } else {
+                        Event::Empty(tag)
+                    }))
+                };
+                match visited {
+                    Visit::Keep => kept(start.clone(), &mut path)?,
+                    Visit::Reopen(tag) => kept(tag, &mut path)?,
                     Visit::Drop => {
                         element.events()?;
                         None
@@ -118,6 +122,29 @@ impl<'a> Element<'_, 'a> {
         self.open
     }
 
+    /// The first element named `name` inside it, looked at without reading on.
+    pub(crate) fn first_inside(&self, name: &str) -> Result<Option<BytesStart<'a>>, OfficeError> {
+        if !self.open {
+            return Ok(None);
+        }
+        let mut ahead = self.reader.clone();
+        let mut depth = 0_u32;
+        loop {
+            match ahead.read_event().map_err(invalid)? {
+                Event::Start(start) | Event::Empty(start)
+                    if start.local_name().as_ref() == name.as_bytes() =>
+                {
+                    return Ok(Some(start));
+                }
+                Event::Start(_) => depth += 1,
+                Event::End(_) if depth == 0 => return Ok(None),
+                Event::End(_) => depth -= 1,
+                Event::Eof => return Err(OfficeError::Invalid),
+                _ => {}
+            }
+        }
+    }
+
     /// All of its events. Reads them on the first call.
     pub(crate) fn events(&mut self) -> Result<&[Event<'a>], OfficeError> {
         if self.events.is_none() {
@@ -150,6 +177,26 @@ pub(crate) fn subtree_of<'e, 'a>(events: &'e [Event<'a>], name: &str) -> Option<
         }
     }
     None
+}
+
+/// `events` without the elements of these names and all they hold.
+pub(crate) fn without<'a>(events: &[Event<'a>], names: &[&str]) -> Vec<Event<'a>> {
+    let named = |start: &BytesStart<'_>| {
+        let local = start.local_name();
+        names.iter().any(|name| local.as_ref() == name.as_bytes())
+    };
+    let mut depth = 0_u32;
+    let mut kept = Vec::with_capacity(events.len());
+    for event in events {
+        match event {
+            Event::Start(start) if depth > 0 || named(start) => depth += 1,
+            Event::End(_) if depth > 0 => depth -= 1,
+            Event::Empty(start) if named(start) => {}
+            _ if depth > 0 => {}
+            _ => kept.push(event.clone()),
+        }
+    }
+    kept
 }
 
 pub(crate) fn local(start: &BytesStart<'_>) -> String {
