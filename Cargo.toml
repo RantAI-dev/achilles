@@ -37,6 +37,12 @@ achilles-slide-codec = { path = "crates/achilles-slide-codec" }
 achilles-slide-files = { path = "crates/achilles-slide-files" }
 achilles-slides = { path = "crates/achilles-slides" }
 achilles-workspace = { path = "crates/achilles-workspace" }
+# Media engine (achilles-media): the copies in vendor/, each a workspace of its own.
+crabkit-auth = { path = "vendor/crabkit/crates/auth" }
+crabkit-config = { path = "vendor/crabkit/crates/config" }
+crabkit-proto = { path = "vendor/crabkit/crates/proto" }
+crabkit-rtc = { path = "vendor/crabkit/crates/rtc" }
+str0m = { path = "vendor/str0m", default-features = false, features = ["rust-crypto"] }
 argon2 = { version = "0.5.3", features = ["std", "password-hash"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
 axum-core = "0.5.6"
@@ -96,6 +102,11 @@ opt-level = 3
 # and without the assertion the cell shows #VALUE!, as in a release build.
 [profile.dev.package.ironcalc_base]
 debug-assertions = false
+
+# str0m takes this crate from the registry otherwise, where it builds a C library for the
+# certificate. Cargo reads [patch] only from the root manifest, so the one in vendor/ does not count.
+[patch.crates-io]
+str0m-rust-crypto = { path = "vendor/str0m-rust-crypto" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
