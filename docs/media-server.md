@@ -1,7 +1,8 @@
 # The media server
 
 `achilles-media` is a process of its own that carries the audio, the video and the signalling of
-meetings. It speaks LiveKit's protocol, so the web app talks to it with `livekit-client`. Nothing in
+meetings. It speaks LiveKit's protocol, so the web app talks to it with `livekit-client`, and the API
+server with the same client and the same webhook endpoint it uses for LiveKit. Nothing in
 our deployments starts it yet: meetings run on LiveKit until the switch is described in
 `docs/cutover.md`.
 
@@ -21,6 +22,7 @@ the process does not start, and it says which one without its value.
 | `ACHILLES_MEDIA_SIGNAL_PORT` | `7880` | New. TCP port of the signalling WebSocket and the health routes. |
 | `ACHILLES_MEDIA_TCP_PORT` | `7881` | New. TCP port for media, for networks that drop UDP. Clients must reach it under the same number. |
 | `ACHILLES_MEDIA_UDP_PORT` | `7882` | New. UDP port for media, one for all clients. Clients must reach it under the same number. |
+| `ACHILLES_MEDIA_WEBHOOK_URL` | empty | New. Where the API server hears what happens in the rooms: its address followed by `/internal/webhooks/livekit`. It has to be `http` or `https` and holds no user name or password. Empty tells nobody, and then a meeting stays open in the product until a host ends it or 12 hours have passed. |
 | `ACHILLES_HOST` | `0.0.0.0` | The IP address all three ports are bound to. |
 | `ACHILLES_TRUSTED_PROXIES` | empty | Comma-separated IP addresses or CIDRs whose `X-Forwarded-For` names the client. Without it every client behind the reverse proxy counts as one address and shares its limit. |
 | `LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn` or `error`. Libraries, the engine among them, log warnings at most. |
@@ -33,6 +35,7 @@ The default ports are LiveKit's.
 |---|---|
 | `GET /rtc`, `GET /rtc/v1` | Checks the token, joins, and becomes the signalling WebSocket. The token is in `access_token` or in the `Authorization` header. |
 | `GET /rtc/validate`, `GET /rtc/v1/validate` | The same checks without joining. A browser cannot see why a WebSocket was refused, so the client asks here. |
+| `POST /twirp/livekit.RoomService/<method>` | LiveKit's server API, for the API server and not for clients. See "Server API". |
 | `GET /healthz`, `GET /health` | `200` while the process answers. |
 | `GET /readyz`, `GET /ready` | `200` when the engine answers. `503` when it does not, and during a shutdown. |
 
@@ -47,6 +50,65 @@ The signalling routes answer in plain text, as LiveKit's do. They are not part o
 | `503` | The server is full, busy or going away, or the room is full. | Tries again. |
 
 There is never a `404` on these routes. The client takes it for a server without `/rtc/v1`.
+
+## Server API
+
+The methods are `CreateRoom`, `DeleteRoom`, `ListRooms`, `ListParticipants`, `GetParticipant`,
+`RemoveParticipant`, `MutePublishedTrack`, `UpdateParticipant` and `SendData`. A request is JSON or
+protobuf, as its `Content-Type` says, and so is the answer.
+
+The token is read from the `Authorization` header only. `CreateRoom` and `DeleteRoom` need the
+right `roomCreate`, `ListRooms` needs `roomList`, and the others need `roomAdmin` for the room the
+token names. A token that lets somebody join opens none of them, whatever else it grants. The right
+is checked before the request is read.
+
+An error is `{"code": ..., "msg": ...}`, as Twirp writes it:
+
+| Status and code | When |
+|---|---|
+| `400` `malformed` | The request cannot be read, or its content type is another one. |
+| `400` `invalid_argument` | Something in it is missing or over a limit. |
+| `401` `unauthenticated` | The token is missing, wrong or expired, or lacks the right. |
+| `404` `not_found` | The room, the person or the track is not there. Nothing else answers with it, because the API server takes it as done when it wanted them gone. |
+| `412` `failed_precondition` | A muted track would be switched on again from outside. |
+| `501` `unimplemented` | Every other method, all of `livekit.Egress` among them, and a `CreateRoom` that asks for a recording or for agents. Nothing records yet, and a recording that is asked for fails. |
+| `503` `unavailable` | The engine is busy, or the server is going away. `Retry-After` says when to come back. Asking again is safe, but data from `SendData` can then arrive twice. |
+
+A call does not need one of the places for clients, so a host can remove somebody from a full
+server. A connection carries one call.
+
+After `DeleteRoom` no token from before opens a room of that name again, also when `CreateRoom` opens
+it anew. A token the API server signs later does.
+
+## Webhooks
+
+With `ACHILLES_MEDIA_WEBHOOK_URL` set, the server sends one `POST` for each event: `room_started`,
+`room_finished`, `participant_joined`, `participant_left`, `participant_connection_aborted`,
+`track_published` and `track_unpublished`. The body is LiveKit's JSON with the content type
+`application/webhook+json`. The `Authorization` header is a token signed with the same key as
+everything else. It holds the SHA-256 of the body and is valid for a minute.
+
+**Order.** The events of one room arrive in order, one at a time. Rooms do not wait for each other.
+At most 32 requests are under way at once.
+
+**Tries.** An event is sent until the API server answers with a `2xx`. The answers `401`, `403`, `404`,
+`408`, `425`, `429` and `5xx`, no answer within 10 seconds, and a failed connection lead to another
+try. The pause is one second at first and doubles up to a minute. `Retry-After` can make it longer,
+up to five minutes. After 12 hours the event is given up, because by then the API server has ended
+the meeting by itself. Any other answer drops the event at once. A redirect is one of those: it is
+not followed. An event keeps its `id` over all tries and each try is signed anew, so the API server
+can pass over an event it has already seen.
+
+**When the API server cannot be reached,** meetings go on, and so do joins with a token that is still
+valid. The events wait in memory, at most 1,000 and 4 MiB for one room, and 20,000 and 64 MiB in
+total. Past a limit the server drops what matters least, the oldest first: tracks and starts of
+rooms, then people who came or went, and the ends of rooms last. It logs how many were dropped. A
+restart of the media server loses the events that still wait.
+
+**When the engine loses events** because they were not read in time, the server asks the engine which
+rooms and people are there and compares that with what it has sent. It then sends the missing
+`participant_joined`, `participant_left` and `room_finished`, with the time at which it noticed. Track
+events are not made good, and nobody hears of a person who came and went in between.
 
 ## Tokens
 
@@ -69,11 +131,14 @@ number.
 | One message without its session descriptions | 64 KiB | closed with 1009 |
 | One ICE candidate | 2 KiB | closed with 1009 |
 | One request to publish a track | 8 KiB | closed with 1009 |
-| Name, metadata, attributes of a participant | 256 bytes, 4 KiB, 4 KiB | closed with 1009, or `400` at the join |
+| Name, metadata, attributes of a participant | 256 bytes, 4 KiB, 4 KiB | closed with 1009, or `400` at the join and in the server API |
 | The join request, unpacked | 256 KiB | `400` |
 | Messages of one connection | 50 per second, 500 at once | closed with 1008 |
 | Bytes of one connection | 512 KiB per second, 8 MiB at once | closed with 1008 |
-| From the TCP connection to the join | 10 seconds | closed |
+| One request to the server API | 64 KiB | `400` |
+| Data in one `SendData` | 16 KiB | `400` |
+| Names in one `ListRooms` or `SendData` | 1,024 | `400` |
+| From the TCP connection to the join, or to a whole API request | 10 seconds | closed |
 | A write without any progress | 10 seconds | closed |
 | Connections in total | 1,024 | `503` |
 | Connections from one address (IPv6: one /64) | 256 | `429`, or closed when no proxy is in between |
@@ -85,7 +150,11 @@ The other close codes are 1003 for a text frame, 1002 for a message that is not 
 
 On `SIGTERM` the server tells every client to come back with a new connection, closes the
 connections with 1001 and refuses new ones with `503`. It waits five seconds for clients to go and
-as long again for the engine to end, so give the process at least 15 seconds.
+as long again for the engine to end, which closes every room. Then the webhooks that still wait get
+five seconds more, and the last `participant_left` and `room_finished` are among them. So give the
+process at least 20 seconds. Docker gives 10 unless it is told otherwise.
+
+Webhooks that are not delivered by then are lost, and the log says how many.
 
 ## Log
 
