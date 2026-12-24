@@ -7,17 +7,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use achilles_media_token::Keys;
+use achilles_meetings::livekit::{WebhookAuthError, WebhookVerifier};
 use axum::Router;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::response::IntoResponse;
-use base64ct::{Base64, Encoding};
 use crabkit_proto as pb;
 use pb::participant_info::State;
 use serde_json::Value;
-use sha2_011::{Digest, Sha256};
 use tokio::net::TcpListener;
 
+use super::product::keys;
 use super::{Server, key};
 use crate::shell::reports::Reports;
 use crate::shell::webhook::{WebhookConfig, WebhookLimits};
@@ -59,7 +59,7 @@ impl Got {
         self.json()["room"]["name"].as_str().unwrap().to_owned()
     }
 
-    /// Checks the signature as the endpoint of our API server does.
+    /// Checks the request as the endpoint of our API server does, and with its own code.
     #[track_caller]
     fn is_signed(&self, now: i64) {
         assert_eq!(self.method, Method::POST);
@@ -68,9 +68,13 @@ impl Got {
         assert_eq!(headers[header::CONTENT_TYPE], "application/webhook+json");
         let token = headers[header::AUTHORIZATION].to_str().unwrap();
         let verified = Keys::from(key()).verify(token, now).unwrap();
-        let digest = Base64::encode_string(&Sha256::digest(&self.body));
-        assert_eq!(verified.grants.sha256, digest);
+        assert!(verified.grants.video.is_none(), "it opens nothing");
         assert!(verified.validity.expires_at - verified.validity.not_before <= 300);
+        let endpoint = WebhookVerifier::new(keys());
+        assert_eq!(endpoint.verify(token, &self.body, now), Ok(()));
+        let other = [&self.body[..], b" "].concat();
+        let refused = Err(WebhookAuthError::BodyHashMismatch);
+        assert_eq!(endpoint.verify(token, &other, now), refused);
     }
 }
 
