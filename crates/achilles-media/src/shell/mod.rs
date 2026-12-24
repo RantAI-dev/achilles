@@ -18,6 +18,7 @@
 mod api;
 mod connection;
 mod doors;
+mod ending;
 mod fresh;
 mod health;
 mod json;
@@ -52,6 +53,7 @@ use tokio::task::JoinHandle;
 
 use self::connection::{Door, Peer};
 use self::doors::{Doors, Full};
+pub use self::ending::{CUT_OFF_EXIT_CODE, Ending, end};
 use self::fresh::Changes;
 use self::limits::ShellLimits;
 pub use self::reports::Outgoing;
