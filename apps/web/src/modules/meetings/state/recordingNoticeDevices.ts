@@ -3,11 +3,21 @@
 import type { MediaSession } from '../../../api/media/mediaSession';
 import { disableLocalSessionTracks } from './consentSessionTracks';
 import type { RecordingConsentPrompt, SessionConsentState } from './recordingConsentFlow';
+import type { LivekitRunTracker } from './recordingConsentRunTracker';
+import { isNamedSince } from './recordingNaming';
 import type { EffectiveActiveRecording } from './recordingState';
 
 /** Only a recording that the server names has the value; the room's flag alone does not. */
 export function leavesOutUntilStay(effective: EffectiveActiveRecording): boolean {
   return effective.recordingId !== null && effective.activeRecording?.consentEnforced === true;
+}
+
+/** The same inside the room, where only a word newer than the join and the room's last stop counts. */
+export function leavesOutInRoom(
+  effective: EffectiveActiveRecording,
+  room: { epoch: number; meetingId: string; tracker: LivekitRunTracker }
+): boolean {
+  return leavesOutUntilStay(effective) && isNamedSince(room.epoch, room.meetingId, effective.recordingId!, room.tracker.fellSeq);
 }
 
 /** The open notice as the recording that runs now wants it. */

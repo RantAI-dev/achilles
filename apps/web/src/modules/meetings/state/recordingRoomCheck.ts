@@ -24,6 +24,8 @@ export interface RoomCheck {
   isHolding: boolean;
   /** The room said so before the cut too, so its flag alone is no news. */
   roomWasRecording: boolean;
+  /** A notice was open or a recording was known at the cut, so the devices wait whatever the server asks for. */
+  knewRecording: boolean;
   /** The person asked for a device while the connection was cut. */
   refusedDevice: boolean;
   isRetrying: boolean;
@@ -52,7 +54,7 @@ const SHARE_STOPPED_MS = 10_000;
 
 export function createRoomCheck(): RoomCheck {
   return {
-    awaitingAnswer: false, isAsking: false, isHolding: false, roomWasRecording: false, refusedDevice: false,
+    awaitingAnswer: false, isAsking: false, isHolding: false, roomWasRecording: false, knewRecording: false, refusedDevice: false,
     isRetrying: false, askNow: null, question: 0, retryTimer: null, lastLocal: null, isChangingDevices: false,
     shareStoppedTimer: null, replacedRecordingId: null, renewal: null, failedAtMs: null, answers: null, version: 0, listeners: new Set(),
   };
@@ -86,7 +88,7 @@ export function resetRoomCheck(check: RoomCheck): void {
   if (check.retryTimer !== null) clearTimeout(check.retryTimer);
   clearShareStopped(check);
   Object.assign(check, {
-    awaitingAnswer: false, isAsking: false, isHolding: false, roomWasRecording: false, refusedDevice: false,
+    awaitingAnswer: false, isAsking: false, isHolding: false, roomWasRecording: false, knewRecording: false, refusedDevice: false,
     isRetrying: false, askNow: null, retryTimer: null, lastLocal: null, isChangingDevices: false, replacedRecordingId: null,
     renewal: null, failedAtMs: null,
   } satisfies Partial<RoomCheck>);
@@ -97,6 +99,13 @@ export function startRoomCheck(check: RoomCheck, roomWasRecording: boolean): voi
   resetRoomCheck(check);
   check.awaitingAnswer = true;
   check.roomWasRecording = roomWasRecording;
+}
+
+/** The answer is in, and what it means for the devices is decided. */
+export function endHold(check: RoomCheck): void {
+  Object.assign(check, {
+    awaitingAnswer: false, isAsking: false, isHolding: false, knewRecording: false, lastLocal: null,
+  } satisfies Partial<RoomCheck>);
 }
 
 /** The connection is back, and the devices stay off until the answer. */

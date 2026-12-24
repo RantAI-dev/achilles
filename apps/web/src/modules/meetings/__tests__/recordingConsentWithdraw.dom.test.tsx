@@ -33,7 +33,14 @@ async function connected(
   consentEnforced: boolean | undefined,
   onConsent?: (call: ConsentCall, n: number) => unknown
 ) {
-  const h = createHarness({ meeting: meetingWith(consentEnforced), connectionId: 'PA_1', onConsent });
+  const meeting = meetingWith(consentEnforced);
+  const h = createHarness({
+    meeting, connectionId: 'PA_1', onConsent,
+    onJoin: () => ({
+      serverUrl: 'wss://livekit.local', roomName: 'room', token: 'tok-1', identity: 'user-1-id',
+      expiresAt: '2026-12-14T11:00:00.000Z', activeRecording: meeting.activeRecording,
+    }),
+  });
   await h.openSocket();
   await click('Join');
   await waitFor(() => expect(text('prompt-reason')).toBe(consentEnforced ? 'live_start' : 'pre_join'));

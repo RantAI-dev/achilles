@@ -7,6 +7,7 @@ import {
 } from '../../../api/clients/meetingRecordings';
 import { registerStoreReset } from '../../../store/resetRegistry';
 import type { MeetingRecordingChangedFrame } from './recordingFrame';
+import { clearNaming, isOverSinceJoin, noteNamed } from './recordingNaming';
 
 export interface MonotonicRecordingEntry {
   id: string;
@@ -168,6 +169,7 @@ export function resetRecordingConsent(): void {
   remotelyDeletedRecordingKeys.clear();
   inFlightDetailFetches.clear();
   lastDetailFetches.clear();
+  clearNaming();
   notify();
 }
 
@@ -312,6 +314,7 @@ export function recordRecordingChange(
     return false;
   }
   monotonicRecordings.set(key, candidate);
+  noteNamed(epoch, frame.meetingId, candidate.id, candidate.receivedSeq!);
   notify();
   return true;
 }
@@ -355,12 +358,14 @@ export function markDetailFetchSucceeded(
   epoch: number,
   meetingId: string,
   asked?: DetailFetchStamp,
-  namesActive = false
+  activeId: string | null = null
 ): void {
   const key = trackerKey(epoch, meetingId);
   const started = asked ?? inFlightDetailFetches.get(key);
   if (!asked) inFlightDetailFetches.delete(key);
+  const namesActive = activeId !== null;
   lastDetailFetches.set(key, started ? { ...started, fromFetchStart: true, namesActive } : { atMs: Date.now(), seq: nextRecordingClockSeq() });
+  if (started && activeId !== null) noteNamed(epoch, meetingId, activeId, started.seq);
   // A poll that returns the same detail re-renders nothing, yet its stamp can end a lingering REC.
   notify();
 }
@@ -501,13 +506,15 @@ export function getEffectiveActiveRecording(
       finishing: false,
     };
   }
+  const detailActive = getActiveRecording(meeting);
+  const wsEntry = getMonotonicRecording(epoch, meeting.id);
   return reconcileActiveRecording({
-    detailActive: getActiveRecording(meeting),
+    detailActive: isOverSinceJoin(epoch, meeting.id, detailActive?.id) ? null : detailActive,
     detailUpdatedAt: meeting.updatedAt ?? null,
     detailFetchedAtMs: detailFetched?.atMs ?? null,
     detailFetchedSeq: detailFetched?.seq ?? null,
     detailFetchedFromFetchStart: detailFetched?.fromFetchStart ?? null,
-    wsEntry: getMonotonicRecording(epoch, meeting.id),
+    wsEntry: isOverSinceJoin(epoch, meeting.id, wsEntry?.id) ? null : wsEntry,
     livekitRecording,
     livekitStartedAt,
     livekitRoseAtMs: livekitRose?.atMs ?? null,

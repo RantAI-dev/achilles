@@ -19,7 +19,7 @@ import {
   type DetailFetchStamp,
 } from './recordingState';
 import { disableLocalSessionTracks } from './consentSessionTracks';
-import { fitNoticeToRecorder, leavesOutUntilStay } from './recordingNoticeDevices';
+import { fitNoticeToRecorder, leavesOutInRoom, leavesOutUntilStay } from './recordingNoticeDevices';
 import { createRoomCheck, resetRoomCheck, waitsForAnswer, type RoomCheck } from './recordingRoomCheck';
 
 export {
@@ -176,7 +176,7 @@ export function evaluateReconnectConsent(params: {
   } = params;
   const effective = getEffectiveActiveRecording(meeting, epoch, Boolean(snapshot.isRecording), null, detailFetched);
   const unconsented = isUnconsentedRecording(effective, livekitToken, meeting.id, epoch, tracker.runId, tracker.boundByRun);
-  const holdsDevices = unconsented && (isWaiting || !leavesOutUntilStay(effective));
+  const holdsDevices = unconsented && (isWaiting || !leavesOutInRoom(effective, { epoch, meetingId: meeting.id, tracker }));
   const local = snapshot.participants.find((p) => p.isLocal);
 
   if (reconnectIncremented) {
@@ -249,7 +249,7 @@ export function evaluateConnectedRecording(params: {
   const { meeting, epoch, livekitRecording, livekitToken, tracker, openPrompt, detailFetched, roomCheck } = params;
   const effective = getRoomRecording(meeting, epoch, livekitRecording, detailFetched, tracker);
   // What the page knew before a cut says nothing about the recording that runs after it.
-  const leavesOut = leavesOutUntilStay(effective) && !(roomCheck && waitsForAnswer(roomCheck));
+  const leavesOut = leavesOutInRoom(effective, { epoch, meetingId: meeting.id, tracker }) && !(roomCheck && waitsForAnswer(roomCheck));
   const nextLivekitToken = bindLivekitConsentIfReady({ effective, livekitToken, meetingId: meeting.id, epoch, livekitRecording, tracker });
 
   // A live_start prompt asks about one recording. Once the server reports that recording ended, the prompt closes
@@ -422,7 +422,7 @@ export async function applyInitialConnectRecordingGate(params: {
   }
   const needsConnectRace = Boolean(
     connectEffective &&
-      !leavesOutUntilStay(connectEffective) &&
+      !leavesOutInRoom(connectEffective, { epoch, meetingId, tracker: consent.runTracker }) &&
       isUnconsentedRecording(connectEffective, consent.livekitToken, meetingId, epoch, initialRunId, consent.runTracker.boundByRun)
   );
   if (needsConnectRace && connectEffective) {
