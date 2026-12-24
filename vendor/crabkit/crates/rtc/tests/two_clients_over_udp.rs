@@ -1,0 +1,347 @@
+//! Two str0m clients meet in a room of a shard that runs on tokio. Everything
+//! between them and the engine is real: UDP sockets, ICE, DTLS and SRTP.
+//! Only the signalling is handed over directly, as the service layer would.
+
+use std::cell::RefCell;
+use std::net::SocketAddr;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use crabkit_auth::{ClaimGrants, VideoGrant};
+use crabkit_proto as pb;
+use crabkit_rtc::pc::RtcSettings;
+use crabkit_rtc::{Engine, EngineConfig, JoinParams, Pid, Shard, SignalQueue};
+use pb::participant_info::State;
+use pb::signal_request::Message as Req;
+use pb::signal_response::Message as Resp;
+use str0m::change::{SdpAnswer, SdpApi, SdpPendingOffer};
+use str0m::format::Codec;
+use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid};
+use str0m::net::{Protocol, Receive};
+use str0m::{Candidate, Event, Input, Output, Rtc, RtcConfig};
+use tokio::net::UdpSocket;
+
+const FRAME: Duration = Duration::from_millis(20);
+const AUDIO_LEN: usize = 60;
+/// Long enough for several packets per picture.
+const VIDEO_LEN: usize = 3000;
+
+struct Frame {
+    codec: Codec,
+    data: Vec<u8>,
+}
+
+impl Frame {
+    /// Every frame ends with its number, so what arrives can be told apart.
+    fn number(&self) -> u64 {
+        u64::from_be_bytes(self.data[self.data.len() - 8..].try_into().unwrap())
+    }
+}
+
+fn numbered(mut data: Vec<u8>, number: u64) -> Vec<u8> {
+    let n = data.len();
+    data[n - 8..].copy_from_slice(&number.to_be_bytes());
+    data
+}
+
+fn audio(number: u64) -> Vec<u8> {
+    numbered(vec![0xf8; AUDIO_LEN], number)
+}
+
+/// A VP8 frame header (RFC 6386, section 9.1) and filling.
+fn video(number: u64, key: bool) -> Vec<u8> {
+    let mut data = vec![0x55; VIDEO_LEN];
+    if key {
+        data[..10].copy_from_slice(&[0x10, 0, 0, 0x9d, 0x01, 0x2a, 0x80, 0x02, 0x68, 0x01]); // 640x360
+    } else {
+        data[..3].copy_from_slice(&[0x11, 0, 0]);
+    }
+    numbered(data, number)
+}
+
+struct Client {
+    engine: Rc<RefCell<Engine>>,
+    pid: Pid,
+    signal: SignalQueue,
+    socket: UdpSocket,
+    addr: SocketAddr,
+    rtc: Rtc,
+    pending: Option<SdpPendingOffer>,
+    /// m-lines the engine asked for and this client has not offered yet
+    wanted: pb::MediaSectionsRequirement,
+    next_timeout: Instant,
+    /// last state seen per participant identity
+    others: Vec<(String, i32)>,
+    received: Vec<Frame>,
+    keyframe_requested: bool,
+}
+
+impl Client {
+    async fn join(engine: &Rc<RefCell<Engine>>, identity: &str) -> Self {
+        let params = JoinParams {
+            room: "design-review".into(),
+            grants: ClaimGrants {
+                identity: identity.into(),
+                video: Some(VideoGrant { room_join: true, room: "design-review".into(), ..Default::default() }),
+                ..Default::default()
+            },
+            client: pb::ClientInfo { protocol: 16, ..Default::default() },
+            auto_subscribe: true,
+            auto_subscribe_data_track: false,
+            adaptive_stream: false,
+            reconnect: false,
+            reconnect_reason: 0,
+            disable_ice_lite: false,
+            metadata: None,
+            attributes: None,
+            room_config: None,
+            single_pc: true,
+            add_track_requests: Vec::new(),
+            publisher_offer: None,
+            ice_servers: Vec::new(),
+        };
+        let now = Instant::now();
+        let joined = engine.borrow_mut().join(params, now).expect("join");
+        let socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
+        let addr = socket.local_addr().unwrap();
+        let mut rtc = RtcConfig::new().clear_codecs().enable_opus(true, false).enable_vp8(true).build(now);
+        rtc.add_local_candidate(Candidate::host(addr, "udp").unwrap());
+        Self {
+            engine: engine.clone(),
+            pid: joined.pid,
+            signal: joined.signal,
+            socket,
+            addr,
+            rtc,
+            pending: None,
+            wanted: Default::default(),
+            next_timeout: now,
+            others: Vec::new(),
+            received: Vec::new(),
+            keyframe_requested: true,
+        }
+    }
+
+    fn send(&self, message: Req) {
+        self.engine.borrow_mut().on_signal(self.pid, pb::SignalRequest { message: Some(message) }, Instant::now());
+    }
+
+    /// Offer what `change` adds to the connection.
+    fn offer<T>(&mut self, change: impl FnOnce(&mut SdpApi) -> T) -> T {
+        let mut api = self.rtc.sdp_api();
+        let out = change(&mut api);
+        let (offer, pending) = api.apply().expect("something to negotiate");
+        self.pending = Some(pending);
+        self.send(Req::Offer(pb::SessionDescription {
+            r#type: "offer".into(),
+            sdp: offer.to_sdp_string(),
+            ..Default::default()
+        }));
+        out
+    }
+
+    fn state_of(&self, identity: &str) -> Option<i32> {
+        self.others.iter().rev().find(|(i, _)| i == identity).map(|(_, s)| *s)
+    }
+
+    /// Handle all that has arrived, by signal, socket or clock.
+    fn step(&mut self) {
+        for item in self.signal.take_all() {
+            match item.into_message().message {
+                Some(Resp::Answer(a)) => {
+                    let answer = SdpAnswer::from_sdp_string(&a.sdp).expect("answer");
+                    let pending = self.pending.take().expect("an offer to answer");
+                    self.rtc.sdp_api().accept_answer(pending, answer).expect("accept answer");
+                }
+                Some(Resp::MediaSectionsRequirement(r)) => {
+                    self.wanted.num_audios += r.num_audios;
+                    self.wanted.num_videos += r.num_videos;
+                }
+                Some(Resp::Update(u)) => self.others.extend(u.participants.into_iter().map(|p| (p.identity, p.state))),
+                _ => {}
+            }
+        }
+        if self.wanted != Default::default() && self.pending.is_none() {
+            let want = std::mem::take(&mut self.wanted);
+            self.offer(|api| {
+                for (kind, n) in [(MediaKind::Audio, want.num_audios), (MediaKind::Video, want.num_videos)] {
+                    for _ in 0..n {
+                        api.add_media(kind, Direction::RecvOnly, None, None, None);
+                    }
+                }
+            });
+        }
+        let mut buf = [0; 2048];
+        while let Ok((n, source)) = self.socket.try_recv_from(&mut buf) {
+            let Ok(contents) = (&buf[..n]).try_into() else { continue };
+            let packet = Receive { proto: Protocol::Udp, source, destination: self.addr, contents };
+            self.rtc.handle_input(Input::Receive(Instant::now(), packet)).expect("receive");
+            self.poll();
+        }
+        if Instant::now() >= self.next_timeout {
+            self.rtc.handle_input(Input::Timeout(Instant::now())).expect("timeout");
+        }
+        self.poll();
+    }
+
+    fn poll(&mut self) {
+        loop {
+            match self.rtc.poll_output().expect("poll") {
+                Output::Timeout(t) => {
+                    self.next_timeout = t;
+                    return;
+                }
+                // a full socket buffer loses the packet, as a network would
+                Output::Transmit(t) => drop(self.socket.try_send_to(&t.contents, t.destination)),
+                Output::Event(Event::MediaData(d)) => {
+                    self.received.push(Frame { codec: d.params.spec().codec, data: d.data.to_vec() });
+                }
+                Output::Event(Event::KeyframeRequest(_)) => self.keyframe_requested = true,
+                Output::Event(_) => {}
+            }
+        }
+    }
+
+    /// Announce and offer a microphone and a camera.
+    fn publish(&mut self) -> Publication {
+        for (cid, typ, source) in [
+            ("mic", pb::TrackType::Audio, pb::TrackSource::Microphone),
+            ("cam", pb::TrackType::Video, pb::TrackSource::Camera),
+        ] {
+            self.send(Req::AddTrack(pb::AddTrackRequest {
+                cid: cid.into(),
+                name: cid.into(),
+                r#type: typ as i32,
+                source: source as i32,
+                ..Default::default()
+            }));
+        }
+        let (mic, cam) = self.offer(|api| {
+            let mut add = |kind, cid: &str| {
+                api.add_media(kind, Direction::SendOnly, Some("maya".into()), Some(cid.into()), None)
+            };
+            (add(MediaKind::Audio, "mic"), add(MediaKind::Video, "cam"))
+        });
+        Publication { mic, cam, sent: 0, next: Instant::now() }
+    }
+
+    /// Send the next sound and picture when their time has come.
+    fn talk(&mut self, p: &mut Publication) {
+        if Instant::now() < p.next {
+            return;
+        }
+        let key = std::mem::take(&mut self.keyframe_requested);
+        self.write(p.mic, MediaTime::new(p.sent * 960, Frequency::FORTY_EIGHT_KHZ), &audio(p.sent));
+        self.write(p.cam, MediaTime::new(p.sent * 1800, Frequency::NINETY_KHZ), &video(p.sent, key));
+        p.sent += 1;
+        p.next += FRAME;
+    }
+
+    fn write(&mut self, mid: Mid, time: MediaTime, data: &[u8]) {
+        let writer = self.rtc.writer(mid).expect("negotiated");
+        let pt = writer.payload_params().next().expect("a codec").pt();
+        writer.write(pt, Instant::now(), time, data).expect("write");
+        self.poll();
+    }
+
+    fn received(&self, codec: Codec) -> Vec<&Frame> {
+        self.received.iter().filter(|f| f.codec == codec).collect()
+    }
+}
+
+struct Publication {
+    mic: Mid,
+    cam: Mid,
+    sent: u64,
+    next: Instant,
+}
+
+/// Step both clients until `done`, and fail when it takes longer than twenty seconds.
+async fn until(what: &str, a: &mut Client, b: &mut Client, mut done: impl FnMut(&mut Client, &mut Client) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        a.step();
+        b.step();
+        if done(a, b) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out: {what}");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+fn shard() -> Shard {
+    // take a free port, because the engine advertises the one it is told to bind
+    let addr = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let cert = str0m::crypto::from_feature_flags().dtls_provider.generate_certificate().expect("certificate");
+    let cfg = EngineConfig {
+        node_id: "ND_test".into(),
+        region: String::new(),
+        server_version: "test".into(),
+        room: Default::default(),
+        limit: Default::default(),
+        audio: Default::default(),
+        rtc: RtcSettings {
+            cert,
+            candidates: vec![addr],
+            tcp_candidates: Vec::new(),
+            enabled_codecs: vec!["audio/opus".into(), "video/vp8".into()],
+            ice_lite: true,
+        },
+        ice_servers: Vec::new(),
+        enable_data_tracks: false,
+        enable_participant_data_blob: false,
+        dynacast_pause_delay: Duration::from_secs(5),
+        fanout_threshold: 1000,
+        participant_store: false,
+        allow_pause: false,
+    };
+    let (shard, sockets) = Shard::new(Rc::new(cfg), &[(addr, addr)]).expect("shard");
+    shard.spawn(sockets).expect("spawn");
+    shard
+}
+
+/// Maya talks until Tom has half a second of sound and pictures, all of it as it was sent.
+async fn tom_hears_and_sees(maya: &mut Client, tom: &mut Client, publication: &mut Publication) {
+    until("tom hears and sees maya", maya, tom, |m, t| {
+        m.talk(publication);
+        t.received(Codec::Opus).len() >= 25 && t.received(Codec::Vp8).len() >= 25
+    })
+    .await;
+    let (sound, pictures) = (tom.received(Codec::Opus), tom.received(Codec::Vp8));
+    for (what, frames) in [("sound", &sound), ("pictures", &pictures)] {
+        let numbers: Vec<u64> = frames.iter().map(|f| f.number()).collect();
+        assert!(numbers.windows(2).all(|w| w[1] == w[0] + 1), "{what} in order and complete: {numbers:?}");
+    }
+    assert!(sound.iter().all(|f| f.data == audio(f.number())), "sound unchanged");
+    assert!(pictures.iter().all(|f| [true, false].iter().any(|key| f.data == video(f.number(), *key))), "pictures unchanged");
+    assert_eq!(pictures[0].data, video(pictures[0].number(), true), "starts with a key frame");
+    assert!(maya.received.is_empty(), "nobody hears themselves");
+    assert_eq!(tom.state_of("maya"), Some(State::Active as i32));
+}
+
+async fn maya_leaves(maya: &mut Client, tom: &mut Client) {
+    maya.send(Req::Leave(pb::LeaveRequest::default()));
+    let gone = Some(State::Disconnected as i32);
+    until("tom is told that maya left", maya, tom, |_, t| t.state_of("maya") == gone).await;
+}
+
+#[test]
+fn one_publishes_and_leaves_and_the_other_follows() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    tokio::task::LocalSet::new().block_on(&rt, async {
+        let shard = shard();
+        let mut tom = Client::join(&shard.engine, "tom").await;
+        // tom only listens: his connection starts with the data channel alone
+        tom.offer(|api| api.add_channel("_reliable".into()));
+
+        let mut maya = Client::join(&shard.engine, "maya").await;
+        let mut publication = maya.publish();
+        until("both connect", &mut maya, &mut tom, |m, t| m.rtc.is_connected() && t.rtc.is_connected()).await;
+        publication.next = Instant::now();
+        tom_hears_and_sees(&mut maya, &mut tom, &mut publication).await;
+        maya_leaves(&mut maya, &mut tom).await;
+        let left = shard.engine.borrow().list_participants("design-review").expect("room");
+        assert_eq!(left.iter().map(|p| p.identity.as_str()).collect::<Vec<_>>(), ["tom"]);
+    });
+}
