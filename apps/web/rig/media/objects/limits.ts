@@ -6,4 +6,4 @@ export const LIMITS = `What a result of this scan does not cover (levels measure
 - Other sound than the melody of the rig (music, held voices) and test patterns can give FOUND: look and listen before you believe it.
 - No text inside pictures is read: a name drawn into a finished file is not seen.
 - Forbidden strings are not sought inside compressed or encrypted bytes, or in encodings not named by a hit form.
-- Bytes a decoder skips inside a packet, and boxes or elements of up to 4 KiB that describe a finished file, are searched for strings only.`;
+- Bytes a decoder skips inside a packet, unused entries of an index, and small boxes or elements that describe a finished file are searched for strings only.`;

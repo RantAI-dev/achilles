@@ -14,6 +14,7 @@ export interface Outcome {
 
 const WINDOW_S = 5;
 const LISTED = 40;
+const PROBLEMS = 200;
 
 /** Stretches longer than 5 s of the range without the mark, and the whole range when it has none. */
 export function gaps(range: Range, hits: Hit[], what: 'magenta' | 'tone'): [number, number][] {
@@ -83,7 +84,8 @@ export function judge(findings: Findings, expect: Range[]): Outcome {
     for (const [object, count] of excused) out.push(`  ${object}  ${count}`);
   }
   if (decoderErrors.size > 0) out.push('', 'decoder errors:', ...[...decoderErrors].map((e) => `  ${e}`));
-  if (all.length > 0) out.push('', `${all.length} problems:`, ...all.slice(0, 200).map((p) => `  ${p.object}  ${p.why}`));
+  if (all.length > 0) out.push('', `${all.length} problems:`, ...all.slice(0, PROBLEMS).map((p) => `  ${p.object}  ${p.why}`));
+  if (all.length > PROBLEMS) out.push(`  and ${all.length - PROBLEMS} more`);
 
   const done = (verdict: Verdict, exit: Outcome['exit']): Outcome => ({ verdict, exit, report: `${[...out, '', LIMITS, '', verdict].join('\n')}\n` });
   if (expect.length === 0) {

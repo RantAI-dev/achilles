@@ -9,6 +9,8 @@ export interface Packet {
   size: number;
   /** Offset in the file, -1 when unknown. */
   pos: number;
+  /** A picture that needs no earlier one. */
+  key: boolean;
 }
 
 export interface AudioFrame {
@@ -26,7 +28,7 @@ export function parsePackets(text: string): Packet[] {
       const value = Number(fields.get(key) ?? NaN);
       return Number.isFinite(value) ? value : null;
     };
-    return [{ stream: read('stream_index') ?? -1, pts: read('pts_time'), duration: read('duration_time') ?? 0, size: read('size') ?? 0, pos: read('pos') ?? -1 }];
+    return [{ stream: read('stream_index') ?? -1, pts: read('pts_time'), duration: read('duration_time') ?? 0, size: read('size') ?? 0, pos: read('pos') ?? -1, key: fields.get('flags')?.startsWith('K') ?? false }];
   });
 }
 
@@ -44,6 +46,11 @@ export function seconds(packets: Packet[]): number {
   let longest = last > first ? last - first : 0;
   for (const sum of total.values()) longest = Math.max(longest, sum);
   return longest;
+}
+
+/** What builds on a picture that is not stored can hold anything, and no decoder shows it truly. */
+export function startLoss(what: string, packets: Packet[]): string[] {
+  return packets[0] && !packets[0].key ? [`${what}: does not start with a keyframe, its first pictures can not be judged`] : [];
 }
 
 export function pictureLoss(what: string, stored: number, decoded: number): string[] {

@@ -1,16 +1,21 @@
 import { describe, expect, test } from 'bun:test';
-import { clockOf, parsePackets, pictureLoss, seconds, soundFrames, soundLoss, type AudioFrame, type Packet } from '../packets';
+import { clockOf, parsePackets, pictureLoss, seconds, soundFrames, soundLoss, startLoss, type AudioFrame, type Packet } from '../packets';
 
-const packet = (pts: number, duration = 0.02): Packet => ({ stream: 1, pts, duration, size: 3, pos: 0 });
+const packet = (pts: number, duration = 0.02, key = true): Packet => ({ stream: 1, pts, duration, size: 3, pos: 0, key });
 const frame = (pts: number, samples = 960): AudioFrame => ({ pts, samples, rate: 48_000 });
 
 describe('the packets of a finished file', () => {
   test('are read from what ffprobe prints', () => {
-    const lines = 'stream_index=1|pts_time=-0.007000|duration_time=0.020000|size=283|pos=677|side_data|x=1\nstream_index=0|pts_time=N/A|duration_time=N/A|size=5|pos=N/A\n\n';
+    const lines = 'stream_index=1|pts_time=-0.007000|duration_time=0.020000|size=283|pos=677|flags=K__|side_data|x=1\nstream_index=0|pts_time=N/A|duration_time=N/A|size=5|pos=N/A|flags=___\n\n';
     expect(parsePackets(lines)).toEqual([
-      { stream: 1, pts: -0.007, duration: 0.02, size: 283, pos: 677 },
-      { stream: 0, pts: null, duration: 0, size: 5, pos: -1 },
+      { stream: 1, pts: -0.007, duration: 0.02, size: 283, pos: 677, key: true },
+      { stream: 0, pts: null, duration: 0, size: 5, pos: -1, key: false },
     ]);
+  });
+
+  test('pictures that start without a keyframe can not be judged', () => {
+    expect(startLoss('stream v:0', [packet(0), packet(1, 1, false)])).toEqual([]);
+    expect(startLoss('stream v:0', [packet(0, 1, false), packet(1)]).join()).toContain('does not start with a keyframe');
   });
 
   test('a picture less than there are packets is a loss', () => {
