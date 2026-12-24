@@ -145,15 +145,18 @@ impl Rounded {
 }
 
 /// Whether `size` is exactly half way between two numbers of `digits` digits. Rust rounds such a
-/// half to even, the web away from zero. No double comes within 40 digits of a half it is not.
+/// half to even, the web away from zero.
 fn is_half(size: f64, digits: usize) -> bool {
-    let long = format!("{size:.40e}");
-    let mut rest = long
-        .chars()
-        .take_while(|found| *found != 'e')
-        .filter(char::is_ascii_digit)
-        .skip(digits);
-    rest.next() == Some('5') && rest.all(|digit| digit == '0')
+    // 40 places pick the candidates. No double has more than 767 digits, so 766 places are exact.
+    [40, 766].into_iter().all(|places| {
+        let long = format!("{size:.places$e}");
+        let mut rest = long
+            .chars()
+            .take_while(|found| *found != 'e')
+            .filter(char::is_ascii_digit)
+            .skip(digits);
+        rest.next() == Some('5') && rest.all(|digit| digit == '0')
+    })
 }
 
 #[cfg(test)]
