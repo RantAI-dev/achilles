@@ -38,6 +38,8 @@ mod handlers;
 #[cfg(test)]
 mod probe_tests;
 #[cfg(test)]
+mod sorter_tests;
+#[cfg(test)]
 mod state_tests;
 #[allow(
     clippy::module_inception,
