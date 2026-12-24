@@ -22,7 +22,7 @@ use crabkit_sfu::Codec;
 use crabkit_sfu::munger::RtpMunger;
 use crabkit_sfu::selector::{Decision, LayerSelector};
 use pb::signal_response::Message as Resp;
-use rustc_hash::FxHashMap;
+use std::collections::HashMap as FxHashMap;
 use str0m::media::{Direction, MediaKind, Mid};
 use str0m::rtp::{ExtensionValues, RtpWrite, VideoOrientation};
 use str0m::Candidate;

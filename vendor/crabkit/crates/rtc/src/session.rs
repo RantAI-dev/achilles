@@ -547,7 +547,7 @@ impl Engine {
                 self.link_forward_changed(*pid);
             }
         }
-        let mut by_room: rustc_hash::FxHashMap<String, Vec<pb::ParticipantInfo>> = Default::default();
+        let mut by_room: std::collections::HashMap<String, Vec<pb::ParticipantInfo>> = Default::default();
         let mut now_list = Vec::new();
         for pid in changed {
             let Some(p) = self.parts.get_mut(&pid) else { continue };
