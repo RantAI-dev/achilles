@@ -121,8 +121,11 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
     const run = (prepare: () => Prepared) => submit(prepare, group);
     return {
       setCells: (sheet, cells) => run(() => setCells(context, sheet, cells)),
-      setStyle: (sheet, area, change) => run(() => setStyle(context, sheet, area, change)),
-      clearFormat: (sheet, area) => run(() => clearFormat(context, sheet, area)),
+      setStyle: (sheet, area, change) => run(() => ('top' in area ? setStyle(context, sheet, area, change) : { refused: 'area' })),
+      clearFormat: (sheet, area) => run(() => ('top' in area ? clearFormat(context, sheet, area) : { refused: 'area' })),
+      deleteRowAreas: () => run(() => ({ refused: 'area' })),
+      setFilter: () => run(() => ({ refused: 'filter' })),
+      setFilterColumn: () => run(() => ({ refused: 'filter' })),
       insertRows: (sheet, before, count) => run(() => insertLines(context, sheet, 'rows', before, count)),
       insertCols: (sheet, before, count) => run(() => insertLines(context, sheet, 'cols', before, count)),
       deleteRows: (sheet, from, to) => run(() => deleteLines(context, sheet, 'rows', from, to)),

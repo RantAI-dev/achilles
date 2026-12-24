@@ -1,3 +1,5 @@
+import type { FilterCell, FilterCondition } from '../model/filterTypes';
+
 /** The style table's value, docs/sheets.md "Styles". Flags are only ever `true`. */
 export interface SheetStyle {
   numFmt?: string; font?: string; size?: number;
@@ -64,6 +66,8 @@ export interface SheetText {
    * One reference alone comes back as exactly one, `#REF!` included: held structure changes are applied that way.
    */
   retarget(text: string, sheet: string, caret: number, next: SheetStructure): { text: string; caret: number };
+  /** Whether each cell passes; null while there is no instance to ask. */
+  filterCells(condition: FilterCondition, cells: readonly FilterCell[]): boolean[] | null;
 }
 
 export interface CalcSnapshot {

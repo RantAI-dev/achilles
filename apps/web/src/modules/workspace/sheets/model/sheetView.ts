@@ -1,5 +1,6 @@
 // The live grid of one sheet, read through its mirror.
 import type { BookMirror } from './bookMirror';
+import type { SheetFilter } from './filterTypes';
 import type { SheetMirror } from './sheetMirror';
 import type { Area, AxisProps, Reach, SheetStyle, SheetView, SheetViews, StoredCell } from './types';
 
@@ -80,6 +81,10 @@ class View implements SheetView {
 
   get merges(): readonly Area[] {
     return this.sheet.merges().areas;
+  }
+
+  filter(): SheetFilter | null {
+    return null;
   }
 
   usedArea(): Area | null {

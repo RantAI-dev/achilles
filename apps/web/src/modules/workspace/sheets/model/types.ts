@@ -1,4 +1,5 @@
 // The contract of the document model. Positions are 1-based live row and column numbers.
+import type { FilterCondition, SheetFilter } from './filterTypes';
 
 /** The style table's value, docs/sheets.md "Styles". Flags are only ever `true`. */
 export interface SheetStyle {
@@ -107,6 +108,8 @@ export interface SheetView {
   readonly merges: readonly Area[];
   /** The smallest area with every cell that has a content or an own style, and every merge. */
   usedArea(): Area | null;
+  /** By rule R10; the same object while nothing about it changed. */
+  filter(): SheetFilter | null;
 }
 
 /** Gives the view of a sheet of the workbook, or undefined. */
@@ -151,7 +154,9 @@ export type Refusal =
   /** The action would take, or write over, only a part of a merge. */
   | 'mergeCut'
   /** A sort has a merged cell in its area. */
-  | 'merged';
+  | 'merged'
+  /** The condition breaks a rule or a limit of a filter, or its column has no filter. */
+  | 'filter';
 
 export type ActionResult =
   | { done: true; sheet?: string }
@@ -178,11 +183,17 @@ export type StyleChange = {
 
 export interface SheetActions {
   setCells(sheet: string, cells: readonly (readonly [row: number, col: number, value: StoredCell | null])[]): ActionReturn;
-  setStyle(sheet: string, area: Area, change: StyleChange): ActionReturn;
-  clearFormat(sheet: string, area: Area): ActionReturn;
+  setStyle(sheet: string, area: Area | readonly Area[], change: StyleChange): ActionReturn;
+  clearFormat(sheet: string, area: Area | readonly Area[]): ActionReturn;
   insertRows(sheet: string, before: number, count: number): ActionReturn;
   insertCols(sheet: string, before: number, count: number): ActionReturn;
   deleteRows(sheet: string, from: number, to: number): ActionReturn;
+  /** Rows of several areas at once, one step to undo. */
+  deleteRowAreas(sheet: string, areas: readonly Area[]): ActionReturn;
+  /** A new filter without conditions, or none. `open`: rows added below the last one belong to it. */
+  setFilter(sheet: string, area: Area | null, open?: boolean): ActionReturn;
+  /** Changes the condition of one column of the filter there is when its turn comes. */
+  setFilterColumn(sheet: string, col: number, condition: FilterCondition | null): ActionReturn;
   deleteCols(sheet: string, from: number, to: number): ActionReturn;
   resizeRows(sheet: string, from: number, to: number, size: number | null): ActionReturn;
   resizeCols(sheet: string, from: number, to: number, size: number | null): ActionReturn;

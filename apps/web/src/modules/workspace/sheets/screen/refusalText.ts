@@ -23,6 +23,7 @@ export const REFUSAL_TEXT: Record<Refusal, string> = {
   arrayFormula: 'This would split an array formula',
   mergeCut: 'This would split merged cells',
   merged: 'Unmerge the cells first.',
+  filter: 'This filter cannot be changed like that',
 };
 
 export const NO_LONGER_EDITABLE = 'You can no longer edit';
