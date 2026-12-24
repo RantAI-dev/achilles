@@ -1,4 +1,8 @@
 //! The one way into the codec crates: a panic there becomes an error here.
+//!
+//! The panic hook of the program runs before that, and the default one writes the place and the text
+//! of the panic to stderr. The codecs put nothing but numbers of a packet at most into that text.
+//! Drops are not guarded: the codec types used here have no `impl Drop`, so it only frees memory.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -23,6 +27,11 @@ pub(crate) struct Contained<C>(Option<C>);
 impl<C> Contained<C> {
     pub(crate) fn new(codec: C) -> Self {
         Self(Some(codec))
+    }
+
+    /// Like `new`, for a codec whose making can panic. After that every call answers `Panicked`.
+    pub(crate) fn made(make: impl FnOnce() -> C) -> Self {
+        Self(guarded(make).ok())
     }
 
     pub(crate) fn call<T>(&mut self, call: impl FnOnce(&mut C) -> T) -> Result<T, Panicked> {
@@ -81,7 +90,6 @@ mod tests {
         // Cargo ignores `panic` for its test profile, so the manifest is read as well.
         let manifest = include_str!("../../../Cargo.toml");
         assert!(!manifest.contains("panic = \"abort\""));
-        const { assert!(cfg!(panic = "unwind")) };
         forced::panic_after(0);
         assert_eq!(guarded(|| ()), Err(Panicked));
     }

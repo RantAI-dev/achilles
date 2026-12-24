@@ -49,13 +49,14 @@ impl OpusTrackDecoder {
         })
     }
 
-    /// Fills a hole of `samples` per channel: a multiple of 120, at most 5,760.
+    /// Fills a hole of `samples` per channel: a multiple of 120, at most 5,760. For such a length it
+    /// appends exactly that many or answers `Ended`. What the codec can not conceal is silence.
     pub fn conceal(&mut self, samples: usize, out: &mut Vec<f32>) -> Result<usize, TrackError> {
         self.recover(&[], samples, out)
     }
 
     /// Fills a hole from the spare copy in the packet that came after it. Without a copy that can be
-    /// used it is `conceal`. The same rules hold for `samples`.
+    /// used it is `conceal`. The same rules hold for `samples` and for what is appended.
     pub fn recover(
         &mut self,
         next_packet: &[u8],
@@ -72,12 +73,18 @@ impl OpusTrackDecoder {
             // The copy is in the first frame.
             let has_first = next_packet.len() <= MAX_PACKET_BYTES
                 && frame_sizes(next_packet).is_ok_and(|s| s.first().is_some_and(|&size| size > 1));
-            if has_first {
-                decoder.decode_fec(next_packet, samples, pcm)
-            } else {
-                decoder.decode(&[], samples, pcm)
+            // The codec fails for some lengths, and an answer that is too short would move the
+            // sound against the picture, so the hole is always filled.
+            let full = |filled: Result<usize, Error>| matches!(filled, Ok(n) if n == samples);
+            if has_first && full(decoder.decode_fec(next_packet, samples, pcm)) {
+                return Ok(samples);
             }
-            .map_err(damaged)
+            if !full(decoder.decode(&[], samples, pcm)) {
+                pcm.get_mut(..samples * CHANNELS)
+                    .unwrap_or_default()
+                    .fill(0.0);
+            }
+            Ok(samples)
         })
     }
 
