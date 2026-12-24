@@ -397,9 +397,7 @@ async fn check_limits(
     if revisions >= MAX_REVISIONS_PER_CONNECTION {
         return match (decision, newest) {
             (ConsentDecision::Withdraw, Some(n)) if n.decision == ConsentDecision::Stay => Ok(None),
-            (ConsentDecision::Withdraw, Some(n)) if revisions == MAX_REVISIONS_PER_CONNECTION => {
-                Ok(Some(n.clone()))
-            }
+            (ConsentDecision::Withdraw, Some(n)) => Ok(Some(n.clone())),
             _ => Err(MeetingError::Conflict(
                 "This connection has answered too often for this recording.",
             )),
