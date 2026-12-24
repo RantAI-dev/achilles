@@ -1,13 +1,20 @@
 //! Word documents (ECMA-376 WordprocessingML) of Achilles Docs.
 
+mod bound;
+mod export;
 mod write;
 
 use std::collections::BTreeMap;
 
 use achilles_doc_codec::PmNode;
-use serde::Serialize;
 
 use crate::error::OfficeError;
+use crate::payload::Dropped;
+
+pub use bound::xml_bound;
+pub use export::{
+    EXPORT_DOCX, EXPORT_DOCX_LIMITS, InputPicture, MAX_DOCX_BYTES, export_docx, export_input,
+};
 
 /// The picture formats a document part may hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,15 +33,7 @@ pub struct Picture {
     pub height: u32,
 }
 
-/// Something the document holds that the file does not.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct Dropped {
-    /// `images` or `internalLinks`.
-    pub feature: &'static str,
-    pub count: u32,
-}
-
-/// A written file and what was left out of it.
+/// A written file and what was left out of it: `images` and `internalLinks`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Written {
     pub bytes: Vec<u8>,

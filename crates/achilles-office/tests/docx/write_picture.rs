@@ -1,6 +1,7 @@
 //! Image blocks and their media parts.
 
-use achilles_office::docx::{Dropped, PictureKind};
+use achilles_office::Dropped;
+use achilles_office::docx::PictureKind;
 use serde_json::{Value, json};
 
 use super::*;
@@ -156,11 +157,5 @@ fn an_image_without_its_picture_is_left_out_and_counted() {
         para("b"),
     ])));
     assert_eq!(body_of(&written), [p("a"), p("b")].concat());
-    assert_eq!(
-        written.dropped,
-        [Dropped {
-            feature: "images",
-            count: 2
-        }]
-    );
+    assert_eq!(written.dropped, [Dropped::new("images", 2)]);
 }

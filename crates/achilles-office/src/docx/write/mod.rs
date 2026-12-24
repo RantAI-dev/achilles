@@ -12,12 +12,13 @@ use std::collections::BTreeMap;
 use achilles_doc_codec::PmNode;
 use serde_json::Value;
 
-use crate::docx::{Dropped, Picture, Written};
+use crate::docx::{Picture, Written};
 use crate::error::OfficeError;
 use crate::ooxml::package_write::PackageWriter;
 use crate::ooxml::relationship;
 use crate::ooxml::xml_in::namespace;
 use crate::ooxml::xml_out::{XmlWriter, document as xml_document};
+use crate::payload::Dropped;
 use crate::xml::is_xml_char;
 
 const DOCUMENT_PART: &str = "word/document.xml";
@@ -120,7 +121,7 @@ pub(super) fn document(
     let dropped = [("images", images), ("internalLinks", internal_links)]
         .into_iter()
         .filter(|(_, count)| *count > 0)
-        .map(|(feature, count)| Dropped { feature, count })
+        .map(|(feature, count)| Dropped::new(feature, u64::from(count)))
         .collect();
     Ok(Written {
         bytes: package.write(max_bytes)?,
