@@ -160,7 +160,8 @@ describe('setFilterColumn', () => {
     ['too many texts', { hide: texts(5_001) }],
     ['an empty operand', { if: { is: 'contains', value: '' } }],
     ['a number that is none', { if: { is: 'eq', value: Number.NaN } }],
-    ['a date out of range', { if: { is: 'dateIs', value: -1 } }],
+    ['a date before the first day', { if: { is: 'dateIs', value: -1 } }],
+    ['a date past the last day', { if: { is: 'dateIs', value: 2_958_466 } }],
   ])('refuses %s at once', async (_name, condition) => {
     const { doc, actions, sheet } = await filtered();
     const found = measure(doc);
@@ -255,4 +256,13 @@ test('undo and redo give back the filter that was there', async () => {
     await done(model.redo());
     expect(shape(view.filter())).toEqual(seen[i]);
   }
+});
+
+test('undo leaves the filter that another person wrote since', async () => {
+  const { doc, model, actions, sheet, view } = start();
+  await done(actions.setFilter(sheet, AREA));
+  await done(actions.setFilterColumn(sheet, 3, { hide: ['a'] }));
+  await other(doc, (theirs) => theirs.actions.setFilterColumn(sheet, 4, { hide: ['b'] }));
+  await model.undo();
+  expect(shape(view.filter())).toEqual({ area: AREA, cols: { 3: { hide: ['a'] }, 4: { hide: ['b'] } } });
 });
