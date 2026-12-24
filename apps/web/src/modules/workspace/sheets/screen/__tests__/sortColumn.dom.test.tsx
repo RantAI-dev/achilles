@@ -232,6 +232,24 @@ describe('a sort by formulas', () => {
     expect(column(view, 1, 1, 3)).toEqual([3, 5, 7]);
   });
 
+  test('is refused by a column that an array still reaches after its last one was deleted', async () => {
+    const calc = slowCalc();
+    calc.broken = true;
+    const given = room((model) => {
+      const sheet = model.raw.order[0];
+      model.actions.setCells(sheet, [
+        [1, 1, 5],
+        [2, 1, 3],
+        [2, 2, { f: '=1', to: 'r2:c4' }],
+      ]);
+      model.actions.deleteCols(sheet, 4, 4);
+    });
+    const view = await mount({ ...given, calc });
+    await fromMenu(view, colHeader(3), A_TO_Z);
+    expect(said(view)).toBe('The formulas could not be calculated, so nothing was sorted');
+    expect(column(view, 1, 1, 2)).toEqual([5, 3]);
+  });
+
   test('is refused with a reason while nothing can calculate', async () => {
     const { given, calc } = computed();
     calc.broken = true;
