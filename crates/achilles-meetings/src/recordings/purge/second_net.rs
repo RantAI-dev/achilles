@@ -27,6 +27,9 @@ pub struct SecondNetReport {
     pub found: usize,
     /// Purge rows written.
     pub armed: usize,
+    /// Recordings the database does not know that got no row yet: something of theirs is young or
+    /// has no time, or the run did not list everything.
+    pub held_back: usize,
     /// Listings that did not reach their last page.
     pub failed_calls: usize,
 }

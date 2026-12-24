@@ -43,6 +43,7 @@ const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(30);
 const DEFAULT_STORE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_SECOND_NET_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const DEFAULT_SECOND_NET_RETRY: Duration = Duration::from_secs(10 * 60);
+const DEFAULT_UNKNOWN_MIN_AGE: Duration = Duration::from_secs(96 * 60 * 60);
 
 /// Dependencies of the recording purge.
 #[derive(Clone)]
@@ -63,6 +64,9 @@ pub struct PurgeTimings {
     pub second_net_interval: Duration,
     /// How long after a second net that failed the next one runs.
     pub second_net_retry: Duration,
+    /// The age that everything of a recording the database does not know must have passed before
+    /// the second net writes its row.
+    pub unknown_min_age: Duration,
 }
 
 impl PurgeTimings {
@@ -71,6 +75,7 @@ impl PurgeTimings {
         store_timeout: DEFAULT_STORE_TIMEOUT,
         second_net_interval: DEFAULT_SECOND_NET_INTERVAL,
         second_net_retry: DEFAULT_SECOND_NET_RETRY,
+        unknown_min_age: DEFAULT_UNKNOWN_MIN_AGE,
     };
 }
 

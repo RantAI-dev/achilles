@@ -256,6 +256,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn every_entry_of_a_listing_carries_the_time_the_store_gives_for_it() {
+        let store = ObjectStoreRecordingPurgeStore::new(Arc::new(Scripted::default()));
+
+        let page = store.list_prefix("p/", None).await.unwrap();
+        let times: Vec<Option<i64>> = page.objects.iter().map(|(_, time)| *time).collect();
+        assert_eq!(times, [Some(1_700_000_000_123)]);
+
+        // The store gives no time for the second upload.
+        let page = store.list_multipart_uploads("p/", None).await.unwrap();
+        let times: Vec<Option<i64>> = page.uploads.iter().map(|(_, time)| *time).collect();
+        assert_eq!(times, [Some(1_700_000_000_456), None]);
+    }
+
+    #[tokio::test]
     async fn an_object_or_upload_that_is_already_gone_counts_as_done() {
         let inner = Arc::new(Scripted::default());
         let store = ObjectStoreRecordingPurgeStore::new(inner.clone());
