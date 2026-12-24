@@ -7,6 +7,9 @@ use super::*;
 use crate::codec::vp8::Vp8Descriptor;
 use SequenceNumberOrdering::{Contiguous, Gap, OutOfOrder};
 
+#[path = "temporal_dropper_source_tests.rs"]
+mod source;
+
 /// One incoming packet. The payload is built from it and parsed again, as the caller does.
 #[derive(Debug, Clone, Copy)]
 struct In {
@@ -22,6 +25,7 @@ struct In {
     key: bool,
     marker: bool,
     late: bool,
+    key_idx: Option<u8>,
 }
 
 /// A picture of one packet, 15-bit picture id.
@@ -37,6 +41,7 @@ fn pic(sn: u64, pid: u16, tid: u8, tl0: u8) -> In {
         key: false,
         marker: true,
         late: false,
+        key_idx: None,
     }
 }
 
@@ -57,7 +62,8 @@ impl In {
     }
 
     fn payload(&self) -> Vec<u8> {
-        let mut bytes = vec![if self.first { 0x90 } else { 0x80 }, 0xe0];
+        let flags = if self.key_idx.is_some() { 0xf0 } else { 0xe0 };
+        let mut bytes = vec![if self.first { 0x90 } else { 0x80 }, flags];
         let [high, low] = self.pid.to_be_bytes();
         if self.long {
             bytes.push(0x80 | high);
@@ -65,7 +71,7 @@ impl In {
         bytes.extend([
             low,
             self.tl0,
-            (self.tid << 6) | (u8::from(self.sync) << 5),
+            (self.tid << 6) | (u8::from(self.sync) << 5) | self.key_idx.unwrap_or(0),
             u8::from(!self.key),
             0xaa,
             0xbb,

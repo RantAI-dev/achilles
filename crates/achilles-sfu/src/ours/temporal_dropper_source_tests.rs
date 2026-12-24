@@ -1,0 +1,305 @@
+//! A change of source under one outgoing stream. Every expected value is worked out by hand from
+//! `pkg/sfu/forwarder.go:2163-2164`, `rtpmunger.go:135-142` and `codecmunger/vp8.go:131-154`
+//! (LiveKit v1.14.1, `8a74bad9`).
+
+use super::*;
+
+/// What is added to the timestamps of a source. [`In::info`] uses the first one.
+const TS_A: u64 = 1_000_000;
+const TS_B: u64 = 9_000_000_000;
+const TS_C: u64 = 5_000_000;
+
+/// What goes out for one forwarded packet.
+#[derive(Debug, PartialEq, Eq)]
+struct Sent {
+    sn: u64,
+    ts: u64,
+    pid: u16,
+    tl0: u8,
+    key_idx: u8,
+}
+
+fn out(sn: u64, ts: u64, pid: u16, tl0: u8, key_idx: u8) -> Option<Sent> {
+    Some(Sent {
+        sn,
+        ts,
+        pid,
+        tl0,
+        key_idx,
+    })
+}
+
+fn from_source(packet: In, ts_base: u64, payload: &[u8]) -> PacketInfo<'_> {
+    PacketInfo {
+        ext_timestamp: ts_base + u64::from(packet.pid) * 3000,
+        ..packet.info(payload)
+    }
+}
+
+fn switch(d: &mut TemporalDropper, first: In, ts_base: u64, ts_advance: u64) -> bool {
+    let payload = first.payload();
+    d.switch_source(&from_source(first, ts_base, &payload), ts_advance)
+}
+
+/// `None` for a dropped packet.
+fn forward(d: &mut TemporalDropper, packet: In, ts_base: u64) -> Option<Sent> {
+    let payload = packet.payload();
+    let tp = d
+        .on_packet(&from_source(packet, ts_base, &payload))
+        .unwrap();
+    if tp.should_drop {
+        return None;
+    }
+    let mut outgoing = tp.codec_header().to_vec();
+    outgoing.extend_from_slice(payload.get(tp.incoming_header_size..).unwrap());
+    let vp8 = Vp8Descriptor::parse(&outgoing).unwrap();
+    out(
+        tp.rtp.wire_sequence_number,
+        tp.rtp.ext_timestamp,
+        vp8.picture_id,
+        vp8.tl0_pic_idx,
+        vp8.key_idx,
+    )
+}
+
+fn with_key_idx(packet: In, key_idx: u8) -> In {
+    In {
+        key_idx: Some(key_idx),
+        ..packet
+    }
+}
+
+/// A dropper that has forwarded the key frame 5000 of the first source: picture 200,
+/// TL0PICIDX 50, key index 3, outgoing timestamp 1,600,000.
+fn on_first_source(target: i32) -> TemporalDropper {
+    let mut d = TemporalDropper::new();
+    d.set_target_temporal(target);
+    let first = with_key_idx(key(5000, 200, 50), 3);
+    assert_eq!(
+        forward(&mut d, first, TS_A),
+        out(5000, 1_600_000, 200, 50, 3)
+    );
+    d
+}
+
+/// The key frame the second source begins with, far below in numbers and far off in time.
+fn second_key() -> In {
+    with_key_idx(key(40, 3000, 9), 17)
+}
+
+#[test]
+fn every_number_goes_on_over_a_switch_and_back() {
+    let mut d = on_first_source(2);
+    let a = with_key_idx(pic(5001, 201, 0, 51), 3);
+    assert_eq!(forward(&mut d, a, TS_A), out(5001, 1_603_000, 201, 51, 3));
+
+    assert!(switch(&mut d, second_key(), TS_B, 3000));
+    assert_eq!(
+        forward(&mut d, second_key(), TS_B),
+        out(5002, 1_606_000, 202, 52, 4)
+    );
+    let b = with_key_idx(pic(41, 3001, 0, 10), 17);
+    assert_eq!(forward(&mut d, b, TS_B), out(5003, 1_609_000, 203, 53, 4));
+    let b = with_key_idx(pic(42, 3002, 0, 11), 18);
+    assert_eq!(forward(&mut d, b, TS_B), out(5004, 1_612_000, 204, 54, 5));
+
+    // back to the first source, which went on in the meantime
+    let again = with_key_idx(key(5100, 250, 70), 9);
+    assert!(switch(&mut d, again, TS_A, 6000));
+    assert_eq!(
+        forward(&mut d, again, TS_A),
+        out(5005, 1_618_000, 205, 55, 6)
+    );
+    let a = with_key_idx(pic(5101, 251, 0, 71), 9);
+    assert_eq!(forward(&mut d, a, TS_A), out(5006, 1_621_000, 206, 56, 6));
+}
+
+#[test]
+fn of_two_switches_without_a_packet_the_last_one_counts() {
+    let mut d = on_first_source(2);
+    assert!(switch(&mut d, second_key(), TS_B, 3000));
+    let third = with_key_idx(key(900, 77, 200), 30);
+    assert!(switch(&mut d, third, TS_C, 6000));
+    assert_eq!(
+        forward(&mut d, third, TS_C),
+        out(5001, 1_606_000, 201, 51, 4)
+    );
+}
+
+#[test]
+fn a_switch_after_dropped_padding_starts_a_new_filter() {
+    let mut d = on_first_source(2);
+    assert_eq!(padding(&mut d, pic(5001, 200, 0, 50)), dropped());
+
+    assert!(switch(&mut d, second_key(), TS_B, 3000));
+    assert_eq!(
+        forward(&mut d, second_key(), TS_B),
+        out(5001, 1_603_000, 201, 51, 4)
+    );
+    let b = with_key_idx(pic(41, 3001, 0, 10), 17);
+    assert_eq!(forward(&mut d, b, TS_B), out(5002, 1_606_000, 202, 52, 4));
+    // below every number of the first source, and still taken out without a hole
+    assert_eq!(padding(&mut d, pic(42, 3001, 0, 10)), dropped());
+    let b = with_key_idx(pic(43, 3002, 0, 11), 17);
+    assert_eq!(forward(&mut d, b, TS_B), out(5003, 1_609_000, 203, 53, 4));
+}
+
+#[test]
+fn a_switch_takes_the_layer_of_its_key_frame() {
+    let mut d = on_first_source(2);
+    // a step down is waiting for the end of a frame
+    d.set_target_temporal(0);
+    assert_eq!(d.current_temporal(), 2);
+    let first = key(40, 3000, 9);
+    assert!(switch(&mut d, first, TS_B, 3000));
+    // simulcast.go:127
+    assert_eq!((d.current_temporal(), d.target_temporal()), (0, 0));
+
+    for i in 0..12 {
+        let got = forward(&mut d, picture(first, i), TS_B);
+        if i % 4 == 0 {
+            let k = i / 4;
+            let ts = 1_603_000 + 3000 * u64::from(i);
+            let tl0 = 51 + u8::try_from(k).unwrap();
+            assert_eq!(got, out(5001 + u64::from(k), ts, 201 + k, tl0, 0));
+        } else {
+            assert_eq!(got, None);
+        }
+    }
+}
+
+#[test]
+fn late_packets_of_the_new_source_go_out_from_its_key_frame_on() {
+    let mut d = on_first_source(2);
+    assert!(switch(&mut d, second_key(), TS_B, 3000));
+    assert_eq!(
+        forward(&mut d, second_key(), TS_B),
+        out(5001, 1_603_000, 201, 51, 4)
+    );
+    // 41 and 42 are missing
+    let b = with_key_idx(pic(43, 3003, 0, 12), 17);
+    assert_eq!(forward(&mut d, b, TS_B), out(5004, 1_612_000, 204, 54, 4));
+    let b = with_key_idx(pic(42, 3002, 0, 11), 17).late();
+    assert_eq!(forward(&mut d, b, TS_B), out(5003, 1_609_000, 203, 53, 4));
+
+    // rtpmunger.go:210-215: the range map starts at the key frame of the switch
+    let before = with_key_idx(pic(39, 2999, 0, 8), 17).late();
+    assert_eq!(forward(&mut d, before, TS_B), None);
+}
+
+#[test]
+fn a_late_key_frame_is_taken_as_go_takes_it() {
+    // forwarder.go:1921-1965: once the stream runs, a switch does not look at the order
+    let mut d = on_first_source(2);
+    assert!(switch(&mut d, second_key().late(), TS_B, 3000));
+    assert_eq!(
+        forward(&mut d, second_key().late(), TS_B),
+        out(5001, 1_603_000, 201, 51, 4)
+    );
+    let b = with_key_idx(pic(41, 3001, 0, 10), 17);
+    assert_eq!(forward(&mut d, b, TS_B), out(5002, 1_606_000, 202, 52, 4));
+}
+
+#[test]
+fn a_switch_without_a_key_frame_changes_nothing() {
+    let mut d = on_first_source(2);
+    assert_eq!(padding(&mut d, pic(5001, 200, 0, 50)), dropped());
+
+    assert!(!switch(&mut d, pic(41, 3001, 0, 10), TS_B, 3000));
+    let payload = second_key().payload();
+    assert!(!d.switch_source(&second_key().info(&[]), 3000));
+    let bare = PacketInfo {
+        vp8: None,
+        ..second_key().info(&payload)
+    };
+    assert!(!d.switch_source(&bare, 3000));
+
+    // the first source goes on, with its filter
+    let a = with_key_idx(pic(5002, 201, 0, 51), 3);
+    assert_eq!(forward(&mut d, a, TS_A), out(5001, 1_603_000, 201, 51, 3));
+}
+
+#[test]
+fn a_switch_before_the_start_leaves_the_start_to_the_first_key_frame() {
+    let mut d = TemporalDropper::new();
+    assert_eq!(padding(&mut d, pic(7000, 200, 0, 50)), dropped());
+    assert_eq!(forward(&mut d, pic(7001, 201, 0, 51), TS_A), None);
+
+    assert!(switch(&mut d, second_key(), TS_B, 3000));
+    assert!(d.needs_key_frame());
+    assert_eq!(
+        forward(&mut d, second_key(), TS_B),
+        out(40, TS_B + 9_000_000, 3000, 9, 17)
+    );
+    // the filter of the source before would not take this one out
+    assert_eq!(padding(&mut d, pic(41, 3000, 0, 9)), dropped());
+    let b = with_key_idx(pic(42, 3001, 0, 10), 17);
+    assert_eq!(
+        forward(&mut d, b, TS_B),
+        out(41, TS_B + 9_003_000, 3001, 10, 17)
+    );
+}
+
+#[test]
+fn the_timestamp_moves_forward_by_the_advance() {
+    // forwarder.go:2140-2144: a step that is not above zero as an i64 becomes 1
+    for (ts_advance, step) in [
+        (0, 1),
+        (1, 1),
+        (1 << 40, 1 << 40),
+        (u64::MAX >> 1, u64::MAX >> 1),
+        (1 << 63, 1),
+        (u64::MAX, 1),
+    ] {
+        let mut d = on_first_source(2);
+        assert!(switch(&mut d, second_key(), TS_B, ts_advance));
+        let ts = 1_600_000 + step;
+        assert_eq!(
+            forward(&mut d, second_key(), TS_B),
+            out(5001, ts, 201, 51, 4)
+        );
+        let b = with_key_idx(pic(41, 3001, 0, 10), 17);
+        assert_eq!(forward(&mut d, b, TS_B), out(5002, ts + 3000, 202, 52, 4));
+    }
+}
+
+#[test]
+fn picture_ids_go_on_between_sources_of_7_and_15_bits() {
+    let mut d = TemporalDropper::new();
+    let short = |sn, pid, tl0| In {
+        long: false,
+        ..pic(sn, pid, 0, tl0)
+    };
+    let short_key = |sn, pid, tl0| In {
+        long: false,
+        ..key(sn, pid, tl0)
+    };
+    let pid = |sent: Option<Sent>| sent.map(|s| (s.sn, s.pid, s.tl0));
+
+    assert_eq!(
+        pid(forward(&mut d, short_key(5000, 126, 50), TS_A)),
+        Some((5000, 126, 50))
+    );
+    assert_eq!(
+        pid(forward(&mut d, short(5001, 127, 51), TS_A)),
+        Some((5001, 127, 51))
+    );
+
+    let long_key = key(40, 3000, 9);
+    assert!(switch(&mut d, long_key, TS_B, 3000));
+    assert_eq!(pid(forward(&mut d, long_key, TS_B)), Some((5002, 128, 52)));
+    assert_eq!(
+        pid(forward(&mut d, pic(41, 3001, 0, 10), TS_B)),
+        Some((5003, 129, 53))
+    );
+
+    assert!(switch(&mut d, short_key(5100, 3, 80), TS_A, 3000));
+    assert_eq!(
+        pid(forward(&mut d, short_key(5100, 3, 80), TS_A)),
+        Some((5004, 130, 54))
+    );
+    assert_eq!(
+        pid(forward(&mut d, short(5101, 4, 81), TS_A)),
+        Some((5005, 131, 55))
+    );
+}
