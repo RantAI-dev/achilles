@@ -20,6 +20,17 @@ describe('rules across objects', () => {
     expect(rules(opened(0, untracked), opened(1, [state()], { name: objectName(0, 2) }))).toEqual([]);
   });
 
+  test('rule 13: a state that reuses several numbers names each of them once', () => {
+    const swapped = { ...cam(1, ANA), source: 'screen_share' };
+    const numbers = (...objects: Opened[]) => checkAcross(objects).map((f) => f.track);
+    const loose = { counted: false };
+    // Number 1 was ended by a counted object; the owner of 2 is known only from an upload.
+    const one = opened(0, [state({ tracks: [mic(1, ANA)] }), event(US + 1, 'untrack', { n: 1 })]);
+    const two = opened(1, [state({ tracks: [cam(2, ANA)] })], loose);
+    expect(numbers(one, two, opened(2, [state({ tracks: [swapped, mic(2, ANA)] })], loose))).toEqual([1, 2]);
+    expect(numbers(opened(0, [state()]), opened(1, [state({ tracks: [swapped, mic(2, ANA)] })]))).toEqual([1, 2]);
+  });
+
   test('rules 13 and 14: without a row, judged behind the counted objects and changing nothing for them', () => {
     const inter = [state(), frame(2, 0, US, picture(false))];
     const key = [state(), frame(2, 1, US, picture(true))];

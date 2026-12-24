@@ -14,5 +14,7 @@ export interface Finding {
   object: string;
   offset: number;
   rule: number;
+  /** The track number it is about, where one record can name several. */
+  track?: number;
   why: string;
 }

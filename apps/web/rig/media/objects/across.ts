@@ -39,7 +39,7 @@ function follow({ object, name, log }: Opened, { tracks, pictured }: Before): Fi
     } else if (!track) {
       tracks.set(keyOf(step.n), { person: step.person, source: step.source, untracked: false });
     } else if (track.untracked || track.person !== step.person || track.source !== step.source) {
-      found.push({ object, offset: step.offset, rule: 13, why: `track number ${step.n} is used again` });
+      found.push({ object, offset: step.offset, rule: 13, track: step.n, why: `track number ${step.n} is used again` });
     }
   }
   for (const frame of log.frames) {
@@ -80,8 +80,8 @@ export function checkAcross(objects: Opened[]): Finding[] {
       const owner = JSON.stringify([step.person, step.source]);
       const known = owners.get(key) ?? owner;
       owners.set(key, known);
-      if (known !== owner && !found.some((f) => f.rule === 13 && f.object === object && f.offset === step.offset)) {
-        found.push({ object, offset: step.offset, rule: 13, why: `track number ${step.n} had another owner before` });
+      if (known !== owner && !found.some((f) => f.rule === 13 && f.object === object && f.offset === step.offset && f.track === step.n)) {
+        found.push({ object, offset: step.offset, rule: 13, track: step.n, why: `track number ${step.n} had another owner before` });
       }
     }
   }
