@@ -1,0 +1,249 @@
+//! Who gets in, and how: the two forms of the join, the checks, a resume.
+
+use achilles_media_token::{Keys, Validity};
+use axum::http::HeaderMap;
+use crabkit_proto as pb;
+use pb::signal_response::Message as Resp;
+
+use super::socket::{self, Client};
+use super::{Server, grants, join_request, key, ping, v0, v1};
+use crate::HostError;
+use crate::shell::limits::ShellLimits;
+use crate::shell::request::{Request, Version};
+use crate::tests::{ROOM, listener, ufrag_of};
+
+#[tokio::test]
+async fn both_forms_of_the_join_get_the_answer_first_and_then_a_fresh_token() {
+    let server = Server::start(|_| {}).await;
+    let paths = [
+        ("rina", v0(&server.token("rina"))),
+        ("bayu", v1(&server.token("bayu"), &join_request())),
+    ];
+    let mut clients = Vec::new();
+    for (identity, path) in paths {
+        let mut client = server.open(&path).await.client();
+        let Resp::Join(join) = client.message().await else {
+            panic!("the answer to the join comes first")
+        };
+        let me = join.participant.unwrap();
+        assert_eq!(
+            (me.identity.as_str(), me.name.as_str()),
+            (identity, "Rina Hartono")
+        );
+        assert_eq!(join.room.unwrap().name, ROOM);
+        client.fresh_token().await;
+        // Both ways to ask whether the server is there.
+        client.send(ping()).await;
+        while !matches!(client.message().await, Resp::PongResp(pong) if pong.last_ping_timestamp == 7)
+        {
+        }
+        client.send_frame(socket::PING, b"there?").await;
+        while client.frame().await != socket::Frame::Pong(b"there?".to_vec()) {}
+        clients.push(client);
+    }
+    assert_eq!(server.serving.stats().joined, 2);
+    drop(clients);
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn an_offer_in_the_join_request_is_answered() {
+    let server = Server::start(|_| {}).await;
+    let (_rtc, _pending, offer) = listener(std::time::Instant::now());
+    let pb::signal_request::Message::Offer(offer) = offer else {
+        panic!("an offer")
+    };
+    let request = pb::JoinRequest {
+        publisher_offer: Some(offer),
+        ..join_request()
+    };
+    let path = v1(&server.token("rina"), &request);
+    let mut client = server.open(&path).await.client();
+    assert!(matches!(client.message().await, Resp::Join(_)));
+    let answer = loop {
+        if let Resp::Answer(answer) = client.message().await {
+            break answer;
+        }
+    };
+    assert!(!ufrag_of(&answer.sdp).is_empty());
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn the_token_may_come_in_the_header() {
+    let server = Server::start(|_| {}).await;
+    let bearer = format!("Bearer {}", server.token("rina"));
+    let headers = [("Authorization", bearer.as_str())];
+    let answer = socket::get(server.address, "/rtc/validate", &headers).await;
+    assert_eq!((answer.status, answer.body.as_str()), (200, "success"));
+    let opened = Client::open(server.address, "/rtc?protocol=16", &headers).await;
+    assert!(matches!(opened.client().message().await, Resp::Join(_)));
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn validate_answers_without_joining() {
+    let server = Server::start(|_| {}).await;
+    let old = v0(&server.token("rina")).replace("/rtc?", "/rtc/validate?");
+    let new = v1(&server.token("rina"), &join_request()).replace("/v1?", "/v1/validate?");
+    for path in [old, new] {
+        let answer = server.get(&path).await;
+        assert_eq!((answer.status, answer.body.as_str()), (200, "success"));
+        assert!(answer.head.contains("cache-control: no-store"));
+    }
+    let engine = server.engine.stats().await.unwrap().engine;
+    assert_eq!((engine.participants, engine.rooms), (0, 0));
+    server.finish().await;
+}
+
+/// 400 and never 404: the client takes 404 for a server without this route.
+#[tokio::test]
+async fn a_request_that_cannot_be_read_is_a_bad_request() {
+    let server = Server::start(|_| {}).await;
+    let token = server.token("rina");
+    for path in [
+        format!("/rtc/v1?access_token={token}"),
+        format!("/rtc/v1?access_token={token}&join_request=%25%25"),
+        format!("/rtc/v1?access_token={token}&join_request=AAAA"),
+        // Attributes that are no JSON.
+        format!("{}&attributes=AAAA", v0(&token)),
+    ] {
+        assert_eq!(server.open(&path).await.refused().status, 400, "{path}");
+        let validate = path.replacen('?', "/validate?", 1);
+        assert_eq!(server.get(&validate).await.status, 400, "{validate}");
+    }
+    // A good token on a request that is no WebSocket.
+    assert_eq!(server.get(&v0(&token)).await.status, 400);
+    server.finish().await;
+}
+
+/// Metadata of its own needs a right that our tokens do not give.
+#[tokio::test]
+async fn a_client_brings_its_own_details_only_with_the_right_to() {
+    let server = Server::start(|_| {}).await;
+    let request = pb::JoinRequest {
+        metadata: "mine".into(),
+        ..join_request()
+    };
+    let path = v1(&server.token("rina"), &request);
+    assert_eq!(server.open(&path).await.refused().status, 401);
+
+    let mut grants = grants("rina");
+    grants.video.as_mut().unwrap().can_update_own_metadata = Some(true);
+    let token = key().sign(grants, valid(&server)).unwrap();
+    let mut client = server.open(&v1(&token, &request)).await.client();
+    let Resp::Join(join) = client.message().await else {
+        panic!("the answer to the join comes first")
+    };
+    assert_eq!(join.participant.unwrap().metadata, "mine");
+    server.finish().await;
+}
+
+fn valid(server: &Server) -> Validity {
+    Validity {
+        not_before: server.now(),
+        expires_at: server.now() + 60,
+    }
+}
+
+#[tokio::test]
+async fn a_full_room_is_a_reason_to_come_back_later() {
+    let server = Server::start(|_| {}).await;
+    let room = pb::CreateRoomRequest {
+        name: ROOM.into(),
+        max_participants: 1,
+        ..Default::default()
+    };
+    server.engine.create_room(room).await.unwrap();
+    let (_client, _) = server.join("rina").await;
+    let path = v0(&server.token("bayu"));
+    let answer = server.open(&path).await.refused();
+    assert_eq!(answer.status, 503);
+    assert!(answer.head.contains("retry-after: 2"), "{answer:?}");
+    assert_eq!(answer.body, "room has exceeded its max participants");
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn a_resume_goes_on_with_the_same_participant() {
+    let server = Server::start(|_| {}).await;
+    let (mut old, join) = server.join("rina").await;
+    let sid = join.participant.unwrap().sid;
+    let path = format!("{}&reconnect=1&sid={sid}", v0(&server.token("rina")));
+    let mut new = server.open(&path).await.client();
+    assert!(matches!(new.message().await, Resp::Reconnect(_)));
+    new.fresh_token().await;
+    // The connection it had is over, and its end does not end the new one.
+    assert_eq!(old.closed().await.0, 1000);
+    new.send(ping()).await;
+    while !matches!(new.message().await, Resp::PongResp(_)) {}
+    let stats = server.engine.stats().await.unwrap();
+    assert_eq!((stats.engine.participants, stats.sessions), (1, 1));
+
+    // The newer form says it in the join request.
+    let request = pb::JoinRequest {
+        reconnect: true,
+        participant_sid: sid,
+        ..join_request()
+    };
+    let path = v1(&server.token("rina"), &request);
+    let mut newest = server.open(&path).await.client();
+    assert!(matches!(newest.message().await, Resp::Reconnect(_)));
+    server.finish().await;
+}
+
+/// The client reads this from the WebSocket only, and then joins anew.
+#[tokio::test]
+async fn a_resume_that_is_not_possible_asks_for_a_new_join() {
+    let server = Server::start(|_| {}).await;
+    let (_client, _) = server.join("rina").await;
+    for (identity, sid) in [("bayu", "PA_gone"), ("rina", "PA_somebody")] {
+        let path = format!("{}&reconnect=1&sid={sid}", v0(&server.token(identity)));
+        let mut client = server.open(&path).await.client();
+        let Resp::Leave(leave) = client.message().await else {
+            panic!("a leave")
+        };
+        assert_eq!(leave.action(), pb::leave_request::Action::Reconnect);
+        assert_eq!(leave.reason(), pb::DisconnectReason::StateMismatch);
+        assert_eq!(client.closed().await.0, 1000);
+    }
+    let missing = server
+        .engine
+        .get_participant(ROOM.into(), "bayu".into())
+        .await;
+    assert!(matches!(missing, Err(HostError::Api(_))));
+    server.finish().await;
+}
+
+/// The engine reports what it knows of a client to the room and to webhooks.
+#[test]
+fn the_address_of_a_client_is_not_passed_on() {
+    let now = 1_766_570_400;
+    let validity = Validity {
+        not_before: now,
+        expires_at: now + 60,
+    };
+    let token = key().sign(grants("rina"), validity).unwrap();
+    let wanted = pb::JoinRequest {
+        client_info: Some(pb::ClientInfo {
+            address: "192.0.2.1".into(),
+            browser: "Firefox".into(),
+            ..Default::default()
+        }),
+        ..join_request()
+    };
+    let path = v1(&token, &wanted);
+    let (_, query) = path.split_once('?').unwrap();
+    let request = Request {
+        version: Version::RtcV1,
+        headers: &HeaderMap::new(),
+        query,
+    };
+    let keys = Keys::from(key());
+    let arrival = request.read(&keys, &ShellLimits::default(), now).unwrap();
+    let client = arrival.params.client;
+    assert_eq!(
+        (client.browser.as_str(), client.address.as_str()),
+        ("Firefox", "")
+    );
+}
