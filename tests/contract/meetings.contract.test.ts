@@ -37,7 +37,7 @@ describeContract("meetings", (target) => {
     const m = await json<MeetingDetail & Record<string, unknown>>(res, 201);
     expectCamelCaseKeys(m);
     expect(Object.keys(m).sort()).toEqual([
-      "activeRecording", "calendarEventId", "conversationId", "createdAt", "endReason", "endedAt", "expiresAt", "hostId", "id",
+      "activeRecording", "calendarEventId", "conversationId", "createdAt", "endReason", "endedAt", "expiresAt", "holdDevicesAfterReconnect", "hostId", "id",
       "isChatEnabled", "isLobbyEnabled", "isLocked", "kind", "participants", "scheduleState", "startedAt", "status",
       "title", "updatedAt",
     ]);
@@ -98,7 +98,7 @@ describeContract("meetings", (target) => {
     const org = await orgWithRoles(target());
     const m = await create(target(), org.member, { kind: "instant", title: "Design crit", participantIds: [org.admin.userId] });
     const j = await join(target(), org.admin, m.id);
-    expect(Object.keys(j).sort()).toEqual(["activeRecording", "expiresAt", "identity", "roomName", "serverUrl", "token"]);
+    expect(Object.keys(j).sort()).toEqual(["activeRecording", "expiresAt", "holdDevicesAfterReconnect", "identity", "roomName", "serverUrl", "token"]);
     expect(j.serverUrl).toMatch(/^wss?:\/\//);
     expect(j.expiresAt).toMatch(INSTANT_AT);
     const { header, claims } = decodeJwt(j.token);

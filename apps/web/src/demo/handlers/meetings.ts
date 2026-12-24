@@ -81,6 +81,7 @@ export function toMeetingDetailResponse(
   });
   return {
     ...toMeetingResponse(m, store, callerUserId),
+    holdDevicesAfterReconnect: true,
     participants: sorted.map((p) => ({
       participantId: p.id,
       userId: p.userId,
@@ -530,6 +531,7 @@ export async function handleJoinMeeting(ctx: RequestContext): Promise<Response> 
     identity: participant.id,
     expiresAt: new Date(signed.expiresAtSecs * 1000).toISOString(),
     activeRecording: ctx.store.meetings.activeRecordingForMeeting(meeting.id, auth.caller.userId),
+    holdDevicesAfterReconnect: true,
   };
   return jsonResponse(response, 200, ctx.requestId);
 }

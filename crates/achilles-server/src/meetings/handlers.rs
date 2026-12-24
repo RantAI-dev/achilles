@@ -150,11 +150,7 @@ pub(crate) async fn create_meeting(
         is_lobby_enabled: req.is_lobby_enabled.flatten().unwrap_or(false),
     };
     match state.service().create_meeting(&caller, input).await {
-        Ok(detail) => (
-            StatusCode::CREATED,
-            Json(MeetingDetailResponse::from(detail)),
-        )
-            .into_response(),
+        Ok(detail) => (StatusCode::CREATED, Json(state.detail_response(detail))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
@@ -220,7 +216,7 @@ pub(crate) async fn get_meeting(
         Err(err) => return err.into_response(),
     };
     match state.service().get_meeting(&caller, id).await {
-        Ok(detail) => (StatusCode::OK, Json(MeetingDetailResponse::from(detail))).into_response(),
+        Ok(detail) => (StatusCode::OK, Json(state.detail_response(detail))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
@@ -261,7 +257,14 @@ pub(crate) async fn join_meeting(
         Err(err) => return err.into_response(),
     };
     match state.service().join_meeting(&caller, id).await {
-        Ok(res) => (StatusCode::OK, Json(JoinMeetingResponseSchema::from(res))).into_response(),
+        Ok(res) => (
+            StatusCode::OK,
+            Json(JoinMeetingResponseSchema::new(
+                res,
+                state.recording_egress_enabled(),
+            )),
+        )
+            .into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
@@ -313,7 +316,7 @@ pub(crate) async fn update_meeting_settings(
         Err(err) => return err.into_response(),
     };
     match state.service().update_settings(&caller, id, input).await {
-        Ok(detail) => (StatusCode::OK, Json(MeetingDetailResponse::from(detail))).into_response(),
+        Ok(detail) => (StatusCode::OK, Json(state.detail_response(detail))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
@@ -363,7 +366,7 @@ pub(crate) async fn admit_participant(
         .admit_participant(&caller, id, user_id)
         .await
     {
-        Ok(detail) => (StatusCode::OK, Json(MeetingDetailResponse::from(detail))).into_response(),
+        Ok(detail) => (StatusCode::OK, Json(state.detail_response(detail))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
@@ -409,7 +412,7 @@ pub(crate) async fn deny_participant(
         Err(err) => return err.into_response(),
     };
     match state.service().deny_participant(&caller, id, user_id).await {
-        Ok(detail) => (StatusCode::OK, Json(MeetingDetailResponse::from(detail))).into_response(),
+        Ok(detail) => (StatusCode::OK, Json(state.detail_response(detail))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
@@ -455,7 +458,7 @@ pub(crate) async fn kick_participant(
         Err(err) => return err.into_response(),
     };
     match state.service().kick_participant(&caller, id, user_id).await {
-        Ok(detail) => (StatusCode::OK, Json(MeetingDetailResponse::from(detail))).into_response(),
+        Ok(detail) => (StatusCode::OK, Json(state.detail_response(detail))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
@@ -582,7 +585,7 @@ pub(crate) async fn end_meeting(
         Err(err) => return err.into_response(),
     };
     match state.service().end_meeting(&caller, id).await {
-        Ok(detail) => (StatusCode::OK, Json(MeetingDetailResponse::from(detail))).into_response(),
+        Ok(detail) => (StatusCode::OK, Json(state.detail_response(detail))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }

@@ -24359,7 +24359,8 @@
           "roomName",
           "identity",
           "expiresAt",
-          "activeRecording"
+          "activeRecording",
+          "holdDevicesAfterReconnect"
         ],
         "properties": {
           "activeRecording": {
@@ -24374,6 +24375,10 @@
           },
           "expiresAt": {
             "type": "string"
+          },
+          "holdDevicesAfterReconnect": {
+            "type": "boolean",
+            "description": "Whether the page keeps its devices off after a reconnect until it has asked again."
           },
           "identity": {
             "type": "string"
@@ -24559,6 +24564,7 @@
           "endedAt",
           "endReason",
           "activeRecording",
+          "holdDevicesAfterReconnect",
           "createdAt",
           "updatedAt",
           "participants"
@@ -24610,6 +24616,10 @@
               "string",
               "null"
             ]
+          },
+          "holdDevicesAfterReconnect": {
+            "type": "boolean",
+            "description": "Whether the page keeps its devices off after a reconnect until it has asked again."
           },
           "hostId": {
             "type": "string"
