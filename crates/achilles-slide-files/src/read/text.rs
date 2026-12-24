@@ -338,6 +338,30 @@ pub(crate) fn levels(
     Some(list(levels.into_iter().map(map).collect()))
 }
 
+/// The `inset` of a box or a cell, when one of its four sides is set: left, top, right, bottom.
+pub(crate) fn inset(properties: &Xml, names: [&str; 4]) -> Option<(&'static str, Any)> {
+    if names.iter().all(|name| properties.attr(name).is_none()) {
+        return None;
+    }
+    let usual: [i64; 4] = [91_440, 45_720, 91_440, 45_720];
+    let sides = names.iter().zip(usual).map(|(name, usual)| {
+        let side = properties.int(name).unwrap_or(usual);
+        num(side.clamp(0, MAX_LENGTH))
+    });
+    Some(("inset", list(sides.collect())))
+}
+
+/// The `vAlign` that the `anchor` of a box or a cell sets.
+pub(crate) fn anchor(properties: &Xml) -> Option<(&'static str, Any)> {
+    let anchor = match properties.attr("anchor")? {
+        "t" => "top",
+        "ctr" => "middle",
+        "b" => "bottom",
+        _ => return None,
+    };
+    Some(("vAlign", text(anchor)))
+}
+
 /// The keys that the `bodyPr` of a box sets.
 pub(crate) fn box_keys(reader: &mut Reader<'_>, tx_body: Option<&Xml>) -> Keys {
     let Some(properties) = tx_body.and_then(|body| body.child("bodyPr")) else {
@@ -350,29 +374,8 @@ pub(crate) fn box_keys(reader: &mut Reader<'_>, tx_body: Option<&Xml>) -> Keys {
         reader.dropped.add(TEXT_COLUMNS);
     }
     let mut keys = Vec::new();
-    let sides = [
-        ("lIns", 91_440),
-        ("tIns", 45_720),
-        ("rIns", 91_440),
-        ("bIns", 45_720),
-    ];
-    if sides
-        .iter()
-        .any(|(name, _)| properties.attr(name).is_some())
-    {
-        let inset = sides
-            .map(|(name, usual)| num(properties.int(name).unwrap_or(usual).clamp(0, MAX_LENGTH)));
-        keys.push(("inset", list(inset.to_vec())));
-    }
-    let anchor = properties.attr("anchor").and_then(|anchor| match anchor {
-        "t" => Some("top"),
-        "ctr" => Some("middle"),
-        "b" => Some("bottom"),
-        _ => None,
-    });
-    if let Some(anchor) = anchor {
-        keys.push(("vAlign", text(anchor)));
-    }
+    keys.extend(inset(properties, ["lIns", "tIns", "rIns", "bIns"]));
+    keys.extend(anchor(properties));
     if let Some(fit) = properties.child("normAutofit") {
         let part = |name, usual: i64| {
             let value = fit.attr(name).and_then(|v| Percent::parse(v).ok());

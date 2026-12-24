@@ -102,6 +102,8 @@ pub struct Pptx {
     pub bare_master: bool,
     /// The entries of the master list after the first.
     master_ids: Vec<String>,
+    /// Leaves `p:sldIdLst` out, as a presentation without slides may.
+    pub unlisted: bool,
     slides: Vec<String>,
 }
 
@@ -131,6 +133,7 @@ impl Default for Pptx {
             formats: String::new(),
             bare_master: false,
             master_ids: Vec::new(),
+            unlisted: false,
             slides: Vec::new(),
         }
     }
@@ -215,8 +218,12 @@ impl Pptx {
             .chain(&self.master_ids)
             .map(|id| format!(r#"<p:sldMasterId r:id="{id}"/>"#))
             .collect();
+        let slides = match self.unlisted {
+            true => String::new(),
+            false => format!("<p:sldIdLst>{slides}</p:sldIdLst>"),
+        };
         let presentation = format!(
-            r#"<p:sldMasterIdLst>{masters}</p:sldMasterIdLst><p:sldIdLst>{slides}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/>"#
+            r#"<p:sldMasterIdLst>{masters}</p:sldMasterIdLst>{slides}<p:sldSz cx="12192000" cy="6858000"/>"#
         );
         self.add(PRESENTATION, part("presentation", "", &presentation));
         let first = if self.bare_master {

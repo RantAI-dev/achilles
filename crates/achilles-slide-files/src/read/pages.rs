@@ -58,8 +58,10 @@ pub(crate) fn read(reader: &mut Reader<'_>) -> Result<([i64; 2], Vec<Page>), Off
 
     // The slide ids come first: any text may link to a slide.
     let mut seen = BTreeSet::from([main.clone()]);
-    let list = presentation.child("sldIdLst").ok_or(OfficeError::Invalid)?;
-    let slides: Vec<PartName> = linked(&rels, list, &mut seen).collect();
+    let list = presentation.child("sldIdLst").into_iter();
+    let slides: Vec<PartName> = list
+        .flat_map(|list| linked(&rels, list, &mut seen).collect::<Vec<_>>())
+        .collect();
     if slides.len() > MAX_LIVE_SLIDES {
         return Err(OfficeError::PayloadTooLarge);
     }

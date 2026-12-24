@@ -10,7 +10,7 @@ use yrs::{
     XmlFragmentRef, XmlTextPrelim,
 };
 
-use super::deck::{Body, Keys, Page, Piece};
+use super::deck::{Body, Keys, Page, Piece, Table};
 
 const IMPORT_CLIENT: u64 = 2;
 
@@ -41,6 +41,9 @@ pub(crate) fn write(size: [i64; 2], pages: &[Page]) -> Result<Vec<u8>, OfficeErr
                 let fragment = map.insert(&mut txn, "body", XmlFragmentPrelim::default());
                 body(&mut txn, &fragment, paragraphs);
             }
+            if let Some(grid) = &element.table {
+                table(&mut txn, &map, grid);
+            }
         }
     }
     drop(txn);
@@ -54,6 +57,23 @@ pub(crate) fn write(size: [i64; 2], pages: &[Page]) -> Result<Vec<u8>, OfficeErr
         return Err(OfficeError::PayloadTooLarge);
     }
     Ok(update)
+}
+
+fn table(txn: &mut TransactionMut<'_>, element: &MapRef, table: &Table) {
+    for (name, tracks) in [("rows", &table.rows), ("cols", &table.cols)] {
+        let into = element.insert(txn, name, MapPrelim::default());
+        for (id, keys) in tracks {
+            let track = into.insert(txn, id.as_str(), MapPrelim::default());
+            insert(txn, &track, keys);
+        }
+    }
+    let cells = element.insert(txn, "cells", MapPrelim::default());
+    for cell in &table.cells {
+        let map = cells.insert(txn, cell.key.as_str(), MapPrelim::default());
+        insert(txn, &map, &cell.keys);
+        let fragment = map.insert(txn, "body", XmlFragmentPrelim::default());
+        body(txn, &fragment, &cell.body);
+    }
 }
 
 fn insert(txn: &mut TransactionMut<'_>, map: &MapRef, keys: &Keys) {
