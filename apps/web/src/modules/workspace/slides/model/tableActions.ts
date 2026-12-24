@@ -1,6 +1,6 @@
 // A new table, its rows and columns and its header row. The frame grows and shrinks with them.
 import * as Y from 'yjs';
-import type { Frame } from '../deck';
+import type { Frame, TableBox, TableCell } from '../deck';
 import type { Planned, View } from './actions';
 import { elementsOf, frameOf, onTop, shownOn } from './boxActions';
 import { Build, EMPTY, newId, type CellSpec } from './build';
@@ -26,6 +26,8 @@ export interface Grid {
   /** As a reader takes them, in order, the deleted ones too. */
   tracks: Record<Line, Track[]>;
   seen: Frame;
+  /** What the screen shows, without the covered cells. */
+  shownCells: readonly TableCell[];
 }
 
 /** A table that is shown on the page. */
@@ -36,7 +38,8 @@ export function gridOf(view: View, page: string, table: string): Grid | null {
   const [rows, cols, cells] = ['rows', 'cols', 'cells'].map((key) => sharedMap(element.get(key)));
   if (!rows || !cols || !cells) return null;
   const tracks = { rows: readTracks(rows), cols: readTracks(cols) };
-  return { key: `${page}/${table}`, element, maps: { rows, cols }, cells, tracks, seen: shown.frame };
+  const { frame: seen, cells: shownCells } = shown as TableBox;
+  return { key: `${page}/${table}`, element, maps: { rows, cols }, cells, tracks, seen, shownCells };
 }
 
 export const liveOf = (tracks: readonly Track[]) => tracks.filter((track) => !track.deleted);
