@@ -1,0 +1,78 @@
+import { describe, expect, test } from 'bun:test';
+import type { RigEvent, TcCounters } from '../../types';
+import { judged } from '../judged';
+import type { Driven, Start } from '../records';
+import { spread, table } from '../table';
+import { screen, start, T0 } from './made';
+
+const painted = (who: string, source: 'camera' | 'screen_share', from: number, to: number): RigEvent[] => {
+  const events: RigEvent[] = [];
+  for (let at = from; at < to; at += 66) events.push({ k: 'painted', t: T0 + at, who, source, stamp: T0 + at });
+  return events;
+};
+const counters: TcCounters = { sentPackets: 1000, sentBytes: 5_000_000, droppedPackets: 10, bypassedPackets: 0 };
+const driven = (starts: Start[], up = counters): Driven => ({
+  what: 'share', shape: 'jitter40', wanted: 10, starts,
+  mark: { step: 'jitter40', start: T0 - 10_000, end: T0 + 60_000, shaped: { up, down: counters } },
+});
+const events = [...painted('ben', 'screen_share', 50, 20_800), screen(800, 960, 0.1)];
+
+describe('one start is voided alone', () => {
+  const starts = [start(0, 20_800), start(30_000, 50_800, { no: 2 })];
+  const late = painted('ben', 'screen_share', 30_900, 50_800);
+
+  test('when the sender was slow to paint, and the other one still counts', () => {
+    const [first, second] = judged(driven(starts), [...events, ...late], '').starts;
+    expect(first!.void).toEqual([]);
+    expect(second!.void.join()).toContain('began to paint 900 ms after the command');
+  });
+
+  test('when a browser was throttled or a page stalled during it', () => {
+    const throttled = judged(driven([start(0, 20_800, { throttled: { ana: 0.2 } })]), events, '').starts[0]!;
+    expect(throttled.void.join()).toContain('ana: throttled');
+    const stall: RigEvent = { k: 'stall', t: T0 + 3000, who: 'ana', ms: 900 };
+    expect(judged(driven([start(0, 20_800)]), [...events, stall], '').starts[0]!.void.join()).toContain('ana: stalled 900 ms');
+  });
+
+  test('and for a join the two cameras are what has to be painted', () => {
+    const cameras = [...painted('ben', 'camera', 0, 20_000), ...painted('cleo', 'camera', 0, 8000)];
+    const only = judged({ ...driven([start(0, 20_000)]), what: 'join' }, cameras, '').starts[0]!;
+    expect(only.void.join()).toContain('cleo camera: painted');
+    expect(only.void.join()).not.toContain('ben camera');
+  });
+
+  test('all of them when packets went around the shaping', () => {
+    const around = judged(driven(starts, { ...counters, bypassedPackets: 3 }), [...events, ...late], '');
+    expect(around.starts.map((one) => one.void.join().includes('went around the filter'))).toEqual([true, true]);
+  });
+});
+
+describe('the table', () => {
+  const session = (log: string) => ({
+    ...judged(driven([start(0, 20_800)]), events, log),
+    out: '/somewhere', recipe: 'made-up', browser: 'chrome' as const,
+    versions: { server: '1', viewer: null, senders: null, client: null }, failed: null,
+  });
+
+  test('says never sharp as a time over 20 s, and not logged for a log without the lines', () => {
+    const text = table(session('listening'));
+    expect(text).toContain('> 20 s');
+    expect(text).toContain('first sharp    median never, worst never; never sharp 1');
+    expect(text).toContain('Allocator: not logged\n');
+    expect(text).toContain('Starts: 1 of 10 driven, 0 void, 1 counted');
+    expect(table(session('starting LiveKit server'))).toContain('LiveKit writes one only when the state changes');
+  });
+
+  test('counts a start that began congested apart', () => {
+    const line = `2026-12-24T00:00:00.000Z stream allocator: state change {"participant": "ana", "from": "STABLE", "to": "DEFICIENT"}`;
+    const before = { ...session(line.replace('2026-12-24T00:00:00.000Z', new Date(T0 - 5000).toISOString())) };
+    expect(table(before)).toContain('Begun in DEFICIENT (1):');
+    expect(table(before)).toContain('of 0 starts that did not begin DEFICIENT');
+  });
+
+  test('takes never for the worst of all values', () => {
+    expect(spread([100, null, 300], String)).toBe('median 300, worst never');
+    expect(spread([null, null, 300], String)).toBe('median never, worst never');
+    expect(spread([], String)).toBe('-');
+  });
+});

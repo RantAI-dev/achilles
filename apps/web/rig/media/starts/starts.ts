@@ -1,0 +1,94 @@
+/**
+ * Repeated starts on one link, measured and not judged, from apps/web:
+ *
+ *   flock -o ~/.cache/achilles-heavy.lock timeout -k 30 10m \
+ *     bun rig/media/starts/starts.ts --recipe rig/media/recipes/livekit.json --browser chrome \
+ *       --what share --shape jitter40 --starts 10 --out <folder>
+ *
+ * `--what join` is the other part. See README.md.
+ */
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { loadavg, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { browserFrom } from '../run/arguments.ts';
+import { readEvents } from '../run/events.ts';
+import { SCRIPTS } from '../run/room.ts';
+import { parseSteps } from '../run/steps.ts';
+import { readRecipe } from '../stack/recipe.ts';
+import { withStack, type Stack } from '../stack/stack.ts';
+import type { RigEvent, StepMark } from '../types.ts';
+import { driveJoin } from './driveJoin.ts';
+import { driveShare } from './driveShare.ts';
+import { judged } from './judged.ts';
+import type { Start } from './records.ts';
+import { browsersOf, meetAll, SHARER, VIEWER } from './stage.ts';
+import { table, type Session } from './table.ts';
+
+/** The shape is on the link for this long before the first start. */
+const SHAPE_LEAD_MS = 10_000;
+
+const { values: given } = parseArgs({
+  options: {
+    recipe: { type: 'string' },
+    browser: { type: 'string', default: 'chrome' },
+    what: { type: 'string' },
+    shape: { type: 'string' },
+    starts: { type: 'string', default: '10' },
+    out: { type: 'string' },
+  },
+});
+const { what } = given;
+if (!given.recipe) throw new Error('--recipe <file> is missing');
+if (what !== 'share' && what !== 'join') throw new Error('--what is share or join');
+if (!given.shape) throw new Error('--shape <step> is missing');
+const shape = parseSteps(`${given.shape}:1`)[0]!.step;
+const wanted = Number(given.starts);
+if (!Number.isInteger(wanted) || wanted < 1) throw new Error('--starts is a whole number from 1 on');
+const browser = browserFrom(given.browser);
+const recipe = readRecipe(given.recipe);
+const out = resolve(given.out ?? mkdtempSync(join(tmpdir(), 'mrig-starts-')));
+
+const began = Date.now();
+const say = (line: string) => console.log(`${((Date.now() - began) / 1000).toFixed(1).padStart(6)} s  load ${loadavg()[0]!.toFixed(1)}  ${line}`);
+const starts: Start[] = [];
+let mark: StepMark | null = null;
+let server: string | null = null;
+
+async function session(stack: Stack) {
+  server = await meetAll(stack, say);
+  const end = await stack.begin(shape);
+  say(`${shape} on ${VIEWER}'s link`);
+  try {
+    await stack.pause(SHAPE_LEAD_MS);
+    if (what === 'share') await driveShare(stack, wanted, starts, say);
+    else await driveJoin(stack, shape, wanted, starts, say);
+  } finally {
+    // Also after a failure: the starts that were finished are judged with these counters.
+    mark = await end().catch(() => null);
+  }
+}
+
+const failed = await withStack(
+  { recipe, out, shaped: VIEWER, scripts: SCRIPTS, browsers: browsersOf(browser) },
+  session,
+).then(() => null, (error: Error) => error.message);
+
+const events = readEvents(out);
+const page = (who: string): Record<string, unknown> =>
+  events.find((e): e is Extract<RigEvent, { k: 'state' }> => e.k === 'state' && e.name === 'page' && e.who === who)?.detail ?? {};
+const agent = (who: string) => /(?:Headless)?(?:Chrome|Firefox)\/[\d.]+/.exec(String(page(who).agent))?.[0] ?? null;
+const log = join(out, 'logs', 'server.log');
+
+const result: Session = {
+  ...judged({ what, shape, wanted, mark, starts }, events, existsSync(log) ? readFileSync(log, 'utf8') : ''),
+  out,
+  recipe: recipe.name,
+  browser,
+  versions: { server, viewer: agent(VIEWER), senders: agent(SHARER), client: (page(VIEWER).client as string | undefined) ?? null },
+  failed,
+};
+writeFileSync(join(out, 'result.json'), `${JSON.stringify(result, null, 2)}\n`);
+writeFileSync(join(out, 'table.txt'), `${table(result)}\n`);
+console.log(`\n${table(result)}`);
+process.exit(failed === null && starts.length === wanted ? 0 : 1);
