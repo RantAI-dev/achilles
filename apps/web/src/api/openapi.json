@@ -10286,6 +10286,142 @@
         }
       }
     },
+    "/v1/docs/{assetId}/exports": {
+      "post": {
+        "tags": [],
+        "summary": "Writes a Doc as a Word file and answers where to fetch it for 300 seconds. What the file does\nnot hold is in `dropped`: `comments`, `images`, `internalLinks`.",
+        "operationId": "export_docx",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Document asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The stored file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficeExportView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Path assetId is not a UUID, `format` is not `docx` or the body has another field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller was deactivated, or the request origin is not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a Doc, or missing, foreign, trashed or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The document with its pictures is over 100 MiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many exports",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No job slot free, object storage not answering, or no export on this server",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/docs/{assetId}/markdown": {
       "get": {
         "tags": [],
@@ -22710,6 +22846,19 @@
           }
         }
       },
+      "DocExportRequest": {
+        "type": "object",
+        "required": [
+          "format"
+        ],
+        "properties": {
+          "format": {
+            "type": "string",
+            "description": "`docx`."
+          }
+        },
+        "additionalProperties": false
+      },
       "DocumentVersion": {
         "type": "object",
         "required": [
@@ -22847,6 +22996,24 @@
             "type": "string"
           },
           "url": {
+            "type": "string"
+          }
+        }
+      },
+      "DroppedFeature": {
+        "type": "object",
+        "description": "Something the source holds that the exported file does not.",
+        "required": [
+          "feature",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "feature": {
             "type": "string"
           }
         }
@@ -25180,6 +25347,41 @@
           }
         },
         "additionalProperties": false
+      },
+      "OfficeExportView": {
+        "type": "object",
+        "description": "A stored export and where to fetch it, for 300 seconds.",
+        "required": [
+          "id",
+          "format",
+          "filename",
+          "url",
+          "urlExpiresAt"
+        ],
+        "properties": {
+          "dropped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DroppedFeature"
+            },
+            "description": "Left out when nothing was dropped."
+          },
+          "filename": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "urlExpiresAt": {
+            "type": "string"
+          }
+        }
       },
       "OpenShareLinkRequest": {
         "type": "object",
