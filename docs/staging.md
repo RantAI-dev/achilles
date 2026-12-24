@@ -273,7 +273,7 @@ sudo systemctl start achilles-staging-backup.service       # back up and test no
 sudo /opt/achilles-staging/bin/backup.sh --test-only <dump> # test one file
 ```
 
-Dumps are custom format, compressed with zstd at level 1 (`pg_dump -Fc --compress=zstd:1`; dumps before W4-11 used gzip). The live `pg_restore`, the restore test and `restore.sh` all run the same `pgvector/pgvector:pg16` image, so they read both.
+Dumps are custom format, compressed with zstd at level 1 (`pg_dump -Fc --compress=zstd:1`, without the rows of `meeting_recording_log_keys`; dumps before W4-11 used gzip). The live `pg_restore`, the restore test and `restore.sh` all run the same `pgvector/pgvector:pg16` image, so they read both.
 Dumps stay on the VM's own disk. The object copy below is the only copy of files and recordings off the VM.
 
 ### Object copy to a second bucket (W4-11)
@@ -495,6 +495,16 @@ Recordings that already exist stay listable, playable, downloadable and deletabl
 `ACHILLES_RECORDING_ORG_QUOTA_BYTES` in `staging.env` sets the per-organization recording quota
 (range 1 to 10995116277760 bytes, default 53687091200). Empty means the default. Recordings in
 `processing` and `ready` count toward the quota.
+
+`ACHILLES_RECORDING_LOG_KEY` is the master key for raw recording logs: the standard base64, with
+padding, of exactly 32 random bytes. The server reads it from its environment. Unset or empty, the
+server starts as usual, and the Rust recorder can not be switched on. With any other value the server
+refuses to start, and the message names the variable and never the value. No recorder uses the key
+yet, and `compose.yaml` does not pass the variable to the `server` container yet, so setting it in
+`staging.env` has no effect today. The key is a secret: never put it on a command line, in the
+database or in a backup. The daily dump and the dump before a deploy leave out the rows of
+`meeting_recording_log_keys`, the table meant for the per-recording data these keys are derived from,
+so a deleted key does not come back from a dump.
 
 `ACHILLES_BLOB_MAX_SIZE_BYTES` in `staging.env` sets the largest single-upload blob the server
 accepts (range 1 to 104857600 bytes, default 26214400). Empty means the default; `compose.yaml`
