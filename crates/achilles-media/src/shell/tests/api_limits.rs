@@ -332,12 +332,13 @@ async fn a_host_removes_somebody_from_a_full_server() {
 #[tokio::test]
 async fn a_call_the_engine_has_no_time_for_is_unavailable_and_not_done_later() {
     let mut engine = quiet_config();
-    engine.limits.command_wait = Duration::from_millis(200);
+    // Longer than a loaded machine needs for a command.
+    engine.limits.command_wait = Duration::from_secs(1);
     let server = Server::with_engine(engine, |_| {}).await;
     // The call itself is given up as well, and the engine does nothing from now on.
     let _ = server
         .engine
-        .fault(Fault::Stall(Duration::from_secs(2)))
+        .fault(Fault::Stall(Duration::from_secs(4)))
         .await;
     let room = json!({ "name": ROOM });
     let answer = server.call("CreateRoom", creates(), &room).await;
