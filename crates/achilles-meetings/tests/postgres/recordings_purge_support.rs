@@ -149,10 +149,6 @@ impl FakePurgeStore {
         self.state.lock().unwrap().calls.clone()
     }
 
-    pub fn take_calls(&self) -> Vec<StoreCall> {
-        std::mem::take(&mut self.state.lock().unwrap().calls)
-    }
-
     /// Whether any delete or abort named `key`.
     pub fn was_removed(&self, key: &str) -> bool {
         self.calls().iter().any(|call| match call {
