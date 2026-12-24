@@ -45,8 +45,8 @@ interface Cycle {
   readonly rows: readonly string[];
   at: string;
   readonly unshifted: Map<string, Unshifted>;
-  /** The columns written for this cycle: what travels may hold something there that is still pending. */
-  readonly written: Set<string>;
+  /** The columns the last exchange wrote: what travels may hold something there that is still pending. */
+  written: ReadonlySet<string>;
 }
 
 type Read = (list: 'cells' | 'cellStyles', key: string) => unknown;
@@ -57,6 +57,8 @@ const sameContent = (a: StoredCell | null | undefined, b: StoredCell | null | un
 /** Reads places of one sheet and says what a row's content becomes in another row. */
 class Places {
   readonly plain: string;
+  /** Whether this sort puts the plain style into the table, before it writes a place. */
+  makesPlain = false;
   /** Reads an entry as it will be once what is pending is written. */
   now: Read = (list, key) => this.sheet[list].values.get(key);
 
@@ -121,7 +123,7 @@ class Places {
     const shown = this.known(style) ?? {};
     if (canonical(shown) === canonical(this.known(this.lineStyle(row, col)) ?? {})) return null;
     if (style !== undefined) return style;
-    return this.context.book.raw.styles.has(this.plain) ? this.plain : null;
+    return this.makesPlain || this.context.book.raw.styles.has(this.plain) ? this.plain : null;
   }
 
   /** Whether a reference of the formula that reads a cell would read an error in the row `to`. */
@@ -212,11 +214,14 @@ function swap(places: Places, cycle: Cycle, from: string, to: string, col: strin
 
 /**
  * One exchange: the place `cycle.at` gets what the row `i` of the cycle holds, and that row what
- * travels, over the columns of the area in which one of the two has something then.
+ * travels, over the columns of the area in which one of the two has something then. It goes through
+ * them from left to right and looks at none again, written or not: a second swap would undo the first
+ * or take what another person typed there since.
  */
 function exchange(places: Places, sheetId: string, cycle: Cycle, i: number, cols: readonly string[], size: number): Step {
-  /** The columns swapped already: asked again, the step goes on with the others. */
-  const swapped = new Set<string>();
+  /** The columns before this one are done: asked again, the step goes on from here. */
+  let next = 0;
+  const written = new Set<string>();
   return {
     kind: 'together',
     sheet: sheetId,
@@ -228,17 +233,16 @@ function exchange(places: Places, sheetId: string, cycle: Cycle, i: number, cols
       if (places.lives(from) && places.lives(to)) {
         // With no row left after this one, the travelling content ends here.
         const last = !cycle.rows.slice(i + 1).some((row) => places.lives(row));
-        for (const col of places.held([from, to], cols, cycle.written)) {
-          if (swapped.has(col)) continue;
+        const held = new Set(places.held([from, to], cols, cycle.written));
+        for (let at = next; at < cols.length; at += 1) {
+          const col = cols[at];
+          if (!held.has(col)) continue;
           const group = swap(places, cycle, from, to, col, last);
           yield {
             writes: group.writes,
             taken() {
-              // One that had nothing to write may have something when the step is asked again.
-              if (group.writes.length > 0) {
-                swapped.add(col);
-                cycle.written.add(col);
-              }
+              next = at + 1;
+              if (group.writes.length > 0) written.add(col);
               group.taken();
             },
           };
@@ -248,7 +252,9 @@ function exchange(places: Places, sheetId: string, cycle: Cycle, i: number, cols
         writes: [],
         // A row deleted before its turn takes what it shows, and what travels stays where it is.
         taken() {
-          if (places.lives(to)) cycle.at = to;
+          if (!places.lives(to)) return;
+          cycle.at = to;
+          cycle.written = written;
         },
       };
     },
@@ -295,7 +301,8 @@ function plan(context: Context, sheetId: string, rowIds: readonly string[], colI
   /** How many entries each list has more, at the most, while the rows are written. */
   const added = { cells: 0, cellStyles: 0 };
   const most = { cells: 0, cellStyles: 0 };
-  let plain = false;
+  /** Whether a line has a style now that would show through without the plain one. */
+  let needed = false;
   for (const cycle of cyclesOf(rows, sorted)) {
     // What is there now, for the limits and the progress; each exchange looks again at its turn.
     const used = places.held(cycle, cols);
@@ -319,22 +326,22 @@ function plan(context: Context, sheetId: string, rowIds: readonly string[], colI
         }
       }
     }
-    // The plain style is not in the table yet, and a line would show through without it, also on the way.
-    plain ||= [...bare].some((col) => lined.has(col));
+    needed ||= [...bare].some((col) => lined.has(col));
     const state: Cycle = { rows: cycle, at: cycle[0], unshifted: new Map(), written: new Set() };
     for (let i = 1; i < cycle.length; i += 1) steps.push(exchange(places, sheetId, state, i, cols, used.length));
   }
   if (steps.length === 0) return { steps };
 
-  const makePlain = plain && !book.raw.styles.has(places.plain);
-  const reason =
-    full(book, 'cells', most.cells) ??
-    full(book, 'cellStyles', most.cellStyles) ??
-    full(book, 'styles', makePlain ? 1 : 0);
+  // Without the plain style in the table, a line's style shows through where a row arrives that has
+  // none, also a style another person gives the line while the sort runs.
+  const missing = !book.raw.styles.has(places.plain);
+  const noRoom = missing ? full(book, 'styles', 1) : null;
+  const reason = full(book, 'cells', most.cells) ?? full(book, 'cellStyles', most.cellStyles) ?? (needed ? noRoom : null);
   if (reason) return refused(reason);
-  // The table is outside undo, as for every style.
-  if (makePlain) {
-    steps.unshift({ kind: 'work', tracked: false, items: 1, bytes: places.plain.length + 2, adds: [['styles', 1]], run: () => book.setStyle(places.plain, {}) });
+  if (missing && !noRoom) {
+    places.makesPlain = true;
+    // The table is outside undo, as for every style.
+    steps.unshift({ kind: 'before', make: () => book.setStyle(places.plain, {}) });
   }
   return { steps, halt: () => (book.sheet(sheetId) ? null : 'sheet') };
 }

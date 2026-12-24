@@ -339,6 +339,22 @@ describe('a formula that goes through several places', () => {
     expect(model.view('s1').cellAt(35, 2)).toBe('=`r10,c1`');
   });
 
+  test('is shifted from its own row also when its column took no write and the exchange is cut', async () => {
+    const { model } = open({}, seededDoc());
+    await done(model.actions.insertCols('s1', 27, 94));
+    // So long that a copy further down does not fit a cell, and it stays as it is on the way.
+    const long = `=\`r999,c1\`+${'`r30,c1`+'.repeat(907)}0`;
+    const held = (row: number, col: number) => (col === 1 && (row === 19 || row === 21) ? long : `${row}/${col}`);
+    await done(model.actions.setCells('s1', [19, 20, 21, 100].flatMap((row) => numbers(1, 120).map((col): Input => [row, col, held(row, col)]))));
+    // Row 19 gets what row 100 has, 100 what 21 has, 21 what 20 has, and 20 what 19 had.
+    const from = new Map([[19, 100], [100, 21], [21, 20], [20, 19]]);
+    await done(model.actions.sortRows('s1', area(19, 1, 100, 120), numbers(19, 100).map((row) => (from.get(row) ?? row) - 19)));
+    const grids = { raw: model.raw, view: (id: string) => model.view(id) };
+    const copy = shiftFormula(long, { sheet: 's1', row: 19, col: 1 }, { sheet: 's1', row: 20, col: 1 }, grids);
+    expect(errors(copy)).toBe(0);
+    expect(model.view('s1').cellAt(20, 1)).toBe(copy);
+  });
+
   test('has no reference lost past the bottom of the sheet at any stop on the way', async () => {
     const { model, doc } = open({}, seededDoc());
     // Row 996 refers three rows down; it goes to 999, 998 and 1000 and ends in 997.
@@ -359,7 +375,8 @@ describe('a formula that goes through several places', () => {
         for (const row of numbers(996, 1000)) expect(errors(view.cellAt(row, 2))).toBe(0);
       },
     );
-    expect(transactions).toBe(4);
+    // The plain style, then one for each exchange.
+    expect(transactions).toBe(5);
     expectCopies(model, 996, order, formulas);
   });
 
