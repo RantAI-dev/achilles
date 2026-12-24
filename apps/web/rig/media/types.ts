@@ -26,6 +26,8 @@ export interface PictureEvent extends Watch {
   saw: PersonNo | null;
   width: number;
   height: number;
+  /** Pictures the browser has shown in this element so far. A step of 2 is one it did not tell the page about. */
+  presented?: number;
 }
 
 /** What the viewer heard, one entry per `hop` ms from `t` on: a melody symbol, or -1 for none. */
@@ -44,11 +46,15 @@ export interface PaintedEvent {
   stamp: number;
 }
 
-/** A sender started its melody: symbol 0 of the person left the audio clock at `ctx` seconds. */
+/**
+ * A sender started its melody: symbol 0 of the person leaves the audio clock at `ctx` seconds, which
+ * may be negative. `person` is the number that is played: a shared screen has one of its own.
+ */
 export interface MelodyStartEvent {
   k: 'melody-start';
   t: number;
   who: string;
+  source: Source;
   person: PersonNo;
   ctx: number;
 }
