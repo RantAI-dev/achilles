@@ -31,7 +31,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use achilles_blobs::{BlobQuotaGuard, schedule_blob_reclaim};
+use achilles_blobs::{BlobQuotaGuard, CommitSeam, schedule_blob_reclaim};
 use achilles_db::begin_request;
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool};
@@ -59,6 +59,7 @@ pub struct OfficeImportService {
     transient_attempts: i16,
     /// How long a job that was queued again waits for its next claim.
     retry_delay: Duration,
+    commit_seam: Option<CommitSeam>,
 }
 
 impl OfficeImportService {
@@ -79,7 +80,16 @@ impl OfficeImportService {
             lease_attempts: 1,
             transient_attempts: 1,
             retry_delay: Duration::ZERO,
+            commit_seam: None,
         }
+    }
+
+    /// Lets a test lose the answer of a settlement's commit. Production never sets it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_commit_seam_for_test(mut self, seam: CommitSeam) -> Self {
+        self.commit_seam = Some(seam);
+        self
     }
 
     /// Queues a job again when nothing was wrong with its file: once after an expired lease,
@@ -324,7 +334,10 @@ impl OfficeImportService {
         let settled = lock_job(&mut tx, org_id, job_id)
             .await?
             .ok_or(OfficeError::NotFound)?;
-        tx.commit().await?;
+        match &self.commit_seam {
+            Some(seam) => seam(tx).await?,
+            None => tx.commit().await?,
+        }
         Ok(settled.view())
     }
 

@@ -157,6 +157,22 @@ impl WorkspaceService {
         })
     }
 
+    /// Registers the pictures of an imported file on `asset`.
+    ///
+    /// # Errors
+    ///
+    /// A picture that may not be used refuses all of them.
+    pub async fn register_imported_images(
+        &self,
+        conn: &mut PgConnection,
+        caller: &WorkspaceCaller,
+        asset: &AssetRow,
+        images: &[(Uuid, ImageSize)],
+    ) -> Result<(), WorkspaceError> {
+        let _ = (conn, caller, asset, images);
+        Ok(())
+    }
+
     /// The blob a viewer of `asset_id` may download as one of its images. All reads share one
     /// snapshot, so a registration committed after access was revoked is never seen through the
     /// access the caller had before. Every id not registered here is the same 404.

@@ -45,6 +45,22 @@ pub struct PreparedDocument {
     pub update: Vec<u8>,
     /// What the file has and the document does not.
     pub dropped: Vec<Dropped>,
+    /// The pictures the document shows. The server reads each through
+    /// [`OfficeImporter::picture`], stores it and keeps it with the asset, a Doc or a Slide.
+    pub pictures: Vec<ImportPicture>,
+}
+
+/// A picture of the file that the new document shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportPicture {
+    /// The id the document names it by, as `/v1/blobs/<id>`: a fresh `Uuid::now_v7`, once
+    /// in the list.
+    pub blob_id: Uuid,
+    /// What [`OfficeImporter::picture`] is asked for.
+    pub part: String,
+    /// The pixel sides the importer found. The server reads them again from the bytes.
+    pub width: u32,
+    pub height: u32,
 }
 
 /// One format's part of an import. See the module text for the order of the steps.
@@ -72,8 +88,22 @@ pub trait OfficeImporter: Send + Sync {
             Ok(PreparedDocument {
                 update: answer.payload,
                 dropped: answer.dropped,
+                pictures: Vec::new(),
             })
         })
+    }
+
+    /// The bytes of the picture `part` of `source`, for a picture that [`Self::prepare`] named.
+    /// Processor work: the server calls it on a blocking thread, one picture at a time.
+    ///
+    /// # Errors
+    ///
+    /// [`OfficeError::Internal`] from an importer that names no pictures.
+    fn picture(&self, source: &[u8], part: &str) -> Result<Vec<u8>, OfficeError> {
+        let _ = (source, part);
+        Err(OfficeError::Internal(
+            "this importer reads no pictures".to_owned(),
+        ))
     }
 }
 

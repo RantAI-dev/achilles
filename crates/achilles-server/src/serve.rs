@@ -353,17 +353,20 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         config.crdt.max_frame_bytes,
         config.shutdown_timeout,
     )?;
-    let office_imports = match (office_readers, blob_store.clone()) {
-        (Some(readers), Some(store)) => Some(readers.service(office::boot::Services {
-            pool: db.pool().clone(),
-            quota_guard: blob_quota_guard.clone(),
-            store,
-            max_concurrent_jobs: config.office.max_concurrent_jobs,
-            workspace: org.workspace_service(),
-            crdt: Arc::clone(&crdt_boot.state.store),
-            document_limits: crdt_boot.document_limits.clone(),
-            outbox_wake: Arc::clone(&notify),
-        })),
+    let office_imports = match (office_readers, blobs.clone(), blob_store.clone()) {
+        (Some(readers), Some(blobs), Some(store)) => {
+            Some(readers.service(office::boot::Services {
+                pool: db.pool().clone(),
+                quota_guard: blob_quota_guard.clone(),
+                blobs,
+                store,
+                max_concurrent_jobs: config.office.max_concurrent_jobs,
+                workspace: org.workspace_service(),
+                crdt: Arc::clone(&crdt_boot.state.store),
+                document_limits: crdt_boot.document_limits.clone(),
+                outbox_wake: Arc::clone(&notify),
+            }))
+        }
         _ => None,
     };
     let org = org
