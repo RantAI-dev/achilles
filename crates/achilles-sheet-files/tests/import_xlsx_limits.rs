@@ -90,6 +90,20 @@ fn the_element_limit_of_a_part() {
 }
 
 #[test]
+fn the_attribute_limit_of_a_part() {
+    let many = r#"<x a="" b="" c="" d=""/>"#.repeat(500_001);
+    let styles = one().replace(
+        "xl/styles.xml",
+        "</styleSheet>",
+        &format!("<extLst>{many}</extLst></styleSheet>"),
+    );
+    let theme = one()
+        .related("rIdTh", "theme", "theme/theme1.xml")
+        .set("xl/theme/theme1.xml", format!("<theme>{many}</theme>"));
+    all_refused([styles, theme]);
+}
+
+#[test]
 fn an_honest_large_workbook_reads() {
     let runs: String = (0..400)
         .map(|n| format!(r#"<r><rPr><b/><sz val="11"/></rPr><t>w{n} </t></r>"#))

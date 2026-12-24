@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use achilles_office::OfficeError;
+use achilles_office::ooxml::xml_in::MAX_PART_ATTRIBUTES;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, Writer};
 
@@ -52,18 +53,31 @@ pub(crate) fn subtree<'a>(
     Ok(events)
 }
 
-/// Refuses a part with more elements than an honest one, before the importer builds a tree of it.
-/// [`rewrite`] does the same for what it writes.
+/// What a part the importer gets adds up to, as it builds a tree of it.
+#[derive(Default)]
+struct Tree {
+    elements: usize,
+    attributes: usize,
+}
+
+impl Tree {
+    fn add(&mut self, start: &BytesStart<'_>) -> Result<(), OfficeError> {
+        self.elements += 1;
+        self.attributes += start.attributes().count();
+        within(self.elements, MAX_PART_ELEMENTS)?;
+        within(self.attributes, MAX_PART_ATTRIBUTES)
+    }
+}
+
+/// Refuses a part with more in it than an honest one, before the importer gets it. [`rewrite`]
+/// does the same for what it writes.
 pub(crate) fn bounded(xml: &[u8]) -> Result<(), OfficeError> {
     let mut reader = Reader::from_reader(xml);
-    let mut elements = 0;
+    let mut tree = Tree::default();
     loop {
         match reader.read_event().map_err(invalid)? {
             Event::Eof => return Ok(()),
-            Event::Start(_) | Event::Empty(_) => {
-                elements += 1;
-                within(elements, MAX_PART_ELEMENTS)?;
-            }
+            Event::Start(start) | Event::Empty(start) => tree.add(&start)?,
             _ => {}
         }
     }
@@ -84,7 +98,7 @@ pub(crate) fn rewrite<'a>(
     let mut reader = Reader::from_reader(xml);
     let mut writer = Writer::new(Vec::with_capacity(xml.len()));
     let mut path: Vec<String> = Vec::new();
-    let mut elements = 0;
+    let mut tree = Tree::default();
     loop {
         let event = reader.read_event().map_err(invalid)?;
         let written = match event {
@@ -103,17 +117,19 @@ pub(crate) fn rewrite<'a>(
                 let cell = cells_apart
                     && path.get(1).is_some_and(|section| section == "sheetData")
                     && start.local_name().as_ref() == b"c";
-                let added = match &visited {
-                    Visit::Keep | Visit::Reopen(_) => 1,
-                    Visit::Drop => 0,
-                    Visit::Replace(events) => events
-                        .iter()
-                        .filter(|one| matches!(one, Event::Start(_) | Event::Empty(_)))
-                        .count(),
-                };
                 if !cell {
-                    elements += added;
-                    within(elements, MAX_PART_ELEMENTS)?;
+                    match &visited {
+                        Visit::Keep => tree.add(start)?,
+                        Visit::Reopen(tag) => tree.add(tag)?,
+                        Visit::Drop => {}
+                        Visit::Replace(events) => {
+                            for one in events {
+                                if let Event::Start(one) | Event::Empty(one) = one {
+                                    tree.add(one)?;
+                                }
+                            }
+                        }
+                    }
                 }
                 let kept = |tag: BytesStart<'a>, path: &mut Vec<String>| {
                     if read {
