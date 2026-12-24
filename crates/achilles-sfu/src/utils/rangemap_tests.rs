@@ -320,3 +320,43 @@ fn test_range_map_uint32() {
     // open range access should get decremented value
     assert_eq!(r.get_value(67), Ok(4));
 }
+
+// The two below are ours, for branches the Go test does not reach.
+
+#[test]
+fn a_size_of_zero_keeps_one_closed_range() {
+    // rangemap.go:72
+    let mut r = RangeMap::<u32>::new(0);
+    r.exclude_range(10, 11).unwrap();
+    r.exclude_range(20, 21).unwrap();
+    assert_eq!(
+        r.ranges,
+        [
+            RangeVal {
+                start: 11,
+                end: 19,
+                value: 1
+            },
+            RangeVal {
+                start: 21,
+                end: 0,
+                value: 2
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_gap_of_half_the_numbers_leaves_a_key_in_no_range() {
+    const HALF: u32 = 1 << 31;
+    let mut r = RangeMap::<u32>::new(2);
+    // rangemap.go:126, a gap of half the numbers is still in order, one more is not
+    assert_eq!(
+        r.exclude_range(10, 11 + HALF),
+        Err(RangeMapError::ReversedOrder)
+    );
+    r.exclude_range(10, 10 + HALF).unwrap();
+    // rangemap.go:180-193: half the numbers past the closed range is neither excluded nor found
+    assert_eq!(r.get_value(8 + HALF), Err(RangeMapError::KeyExcluded));
+    assert_eq!(r.get_value(9 + HALF), Err(RangeMapError::KeyNotFound));
+}
