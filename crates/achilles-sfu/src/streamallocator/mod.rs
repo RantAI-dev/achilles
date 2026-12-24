@@ -19,8 +19,8 @@
 //! # Left out
 //!
 //! - Transport feedback and the interceptor of the estimate on the sending side
-//!   (`streamallocator.go:307-319`, `:473-494`, `:716-723`): the engine gets REMB
-//! - `IsBWEEnabled` and `BWEType` (`:580-598`): the down track asks them which header extensions to
+//!   (`streamallocator.go:307-312`, `:472-486`, `:716-723`): the engine gets REMB
+//! - `IsBWEEnabled` and `BWEType` (`:579-597`): the down track asks them which header extensions to
 //!   write (`downtrack.go:861-862`), which the engine decides. So
 //!   `disable_estimation_unmanaged_tracks` acts only where the allocator itself reads it
 //! - The probe mode `media` (`:1339-1354`): LiveKit's default is `padding`.
