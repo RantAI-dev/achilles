@@ -4,7 +4,7 @@
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 
 mod bounds;
-mod client;
+pub(crate) mod client;
 mod decisions;
 mod ending;
 mod meeting;

@@ -19,6 +19,7 @@ crabkit-config.workspace = true
 crabkit-proto.workspace = true
 crabkit-rtc.workspace = true
 flate2.workspace = true
+http-body-util.workspace = true
 percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true

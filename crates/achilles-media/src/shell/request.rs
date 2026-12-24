@@ -19,7 +19,7 @@ use super::unpack::{Unreadable, from_base64, join_request};
 use crate::JoinCheck;
 
 /// Bytes of an identity and of a room name, as in LiveKit. Ours are UUIDs.
-const MAX_NAME_IN_ROOM: usize = 256;
+pub(super) const MAX_NAME_IN_ROOM: usize = 256;
 
 /// Seconds until a client may try again when the server has no room or no time for it.
 const RETRY_AFTER: &str = "2";
@@ -130,6 +130,13 @@ pub(crate) struct Arrival {
     pub(crate) key: Key,
 }
 
+/// The token in an `Authorization` header.
+pub(super) fn bearer(header: &HeaderValue) -> Option<&str> {
+    let (scheme, token) = header.to_str().ok()?.split_once(' ')?;
+    let bearer = scheme.eq_ignore_ascii_case("bearer");
+    bearer.then(|| token.trim())
+}
+
 pub(crate) struct Request<'a> {
     pub(crate) version: Version,
     pub(crate) headers: &'a HeaderMap,
@@ -187,11 +194,7 @@ impl Request<'_> {
     fn token(&self) -> Option<String> {
         let header = self.headers.get(header::AUTHORIZATION);
         match header {
-            Some(value) => {
-                let (scheme, token) = value.to_str().ok()?.split_once(' ')?;
-                let bearer = scheme.eq_ignore_ascii_case("bearer");
-                bearer.then(|| token.trim().to_owned())
-            }
+            Some(value) => bearer(value).map(ToOwned::to_owned),
             None => self.param("access_token"),
         }
     }
