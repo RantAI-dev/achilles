@@ -22,7 +22,7 @@ use crabkit_sfu::Codec;
 use crabkit_sfu::munger::RtpMunger;
 use crabkit_sfu::selector::{Decision, LayerSelector};
 use pb::signal_response::Message as Resp;
-use std::collections::HashMap as FxHashMap;
+use std::collections::{HashMap as FxHashMap, HashSet as FxHashSet};
 use str0m::media::{Direction, MediaKind, Mid};
 use str0m::rtp::{ExtensionValues, RtpWrite, VideoOrientation};
 use str0m::Candidate;
@@ -205,6 +205,11 @@ pub struct SubSession {
     pub downtracks: FxHashMap<TrackRef, DownTrack>,
     /// single-PC: client recv-only m-lines not yet carrying a downtrack
     pub free_mids: Vec<(Mid, MediaKind)>,
+    /// single-PC: m-lines whose downtrack ended. They are never handed to another
+    /// track: the m-line keeps receiving, so the browser raises no `track` event
+    /// for the new msid and the client would never attach it. Only m-lines of the
+    /// latest offer are kept.
+    pub retired_mids: FxHashSet<Mid>,
     pub protocol: i32,
     pub connected: bool,
 }
@@ -366,6 +371,7 @@ impl Engine {
                 single_pc: false,
                 downtracks: FxHashMap::default(),
                 free_mids: Vec::new(),
+                retired_mids: FxHashSet::default(),
                 protocol,
                 connected: false,
             },
@@ -384,6 +390,7 @@ impl Engine {
                 single_pc: true,
                 downtracks: FxHashMap::default(),
                 free_mids: Vec::new(),
+                retired_mids: FxHashSet::default(),
                 protocol,
                 connected: false,
             },
@@ -457,7 +464,7 @@ impl Engine {
         let Some(dt) = s.downtracks.remove(&track) else { return };
         if let Some(mid) = dt.mid {
             if s.single_pc {
-                s.free_mids.push((mid, dt.meta.kind));
+                s.retired_mids.insert(mid);
             } else if let Some(pc) = self.pcs.get_mut(&s.pc) {
                 pc.pending_stops.push(mid);
                 pc.negotiation_needed = true;
@@ -619,12 +626,21 @@ impl Engine {
     }
 
     /// Single-PC: attach pending downtracks to free recv-only m-lines of the
-    /// client's latest offer. Returns `(mid, msid stream, msid track)` for every
-    /// bound downtrack, for rewriting the answer.
-    pub(crate) fn bind_free_mids(&mut self, sub: SubId, slots: Vec<(Mid, MediaKind)>, now: Instant) -> Vec<(String, String, String)> {
+    /// client's latest offer. `offered` is every m-line of that offer. Returns
+    /// `(mid, msid stream, msid track)` for every bound downtrack, for rewriting
+    /// the answer.
+    pub(crate) fn bind_free_mids(
+        &mut self,
+        sub: SubId,
+        slots: Vec<(Mid, MediaKind)>,
+        offered: &FxHashSet<Mid>,
+        now: Instant,
+    ) -> Vec<(String, String, String)> {
         let Some(s) = self.subs.get_mut(&sub) else { return Vec::new() };
+        // not only the free ones: an m-line that is inactive now may receive again later
+        s.retired_mids.retain(|m| offered.contains(m));
         let used: Vec<Mid> = s.downtracks.values().filter_map(|d| d.mid).collect();
-        s.free_mids = slots.into_iter().filter(|(m, _)| !used.contains(m)).collect();
+        s.free_mids = slots.into_iter().filter(|(m, _)| !used.contains(m) && !s.retired_mids.contains(m)).collect();
         let mut tracks: Vec<TrackRef> = s.downtracks.iter().filter(|(_, d)| d.mid.is_none()).map(|(k, _)| *k).collect();
         tracks.sort();
         let connected = self.pcs.get(&s.pc).is_some_and(|pc| pc.connected);
