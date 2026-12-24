@@ -139,6 +139,31 @@ fn the_first_report_is_bounded_by_the_last_packet() {
     assert_eq!(delay(&w), 20 * MS);
 }
 
+#[test]
+fn a_first_report_over_1_s_off_is_refused() {
+    let with_packet = || {
+        let mut w = three_streams();
+        assert_eq!(get(&mut w, SOUND, 90_000, 1020), 1020 * MS);
+        w
+    };
+    // 1 s after the arrival of the packet it speaks of
+    let mut w = with_packet();
+    assert!(w.on_sender_report(SOUND, &report(90_000, 1000, 2020)));
+    assert_eq!(delay(&w), 20 * MS);
+
+    let mut w = with_packet();
+    let before = w.debug_state();
+    assert!(!w.on_sender_report(SOUND, &report(90_000, 1000, 2021)));
+    let counters = Counters {
+        reports_refused: 1,
+        ..Counters::default()
+    };
+    assert_eq!(w.debug_state(), WallclockState { counters, ..before });
+    // the next one, of any stream
+    assert!(w.on_sender_report(HIGH, &report(90_000, 1000, 1060)));
+    assert_eq!(delay(&w), 60 * MS);
+}
+
 // Rule 2
 
 #[test]
@@ -301,11 +326,19 @@ fn without_a_floor_a_lower_offset_moves_results_back() {
 fn late_packet_changes_no_state() {
     let mut w = three_streams();
     assert!(w.on_sender_report(HIGH, &report(90_000, 1000, 1020)));
+    // starts no window
+    assert_eq!(get_late(&mut w, HIGH, 171_000, 1950), 1920 * MS);
+    assert_eq!(w.debug_state().window, None);
+
     assert_eq!(get(&mut w, HIGH, 180_000, 2030), 2020 * MS);
     let before = w.debug_state();
     assert_eq!(get_late(&mut w, HIGH, 177_300, 2050), 1990 * MS);
+    // a margin of 5 ms, below the smallest one of the window
+    assert_eq!(get_late(&mut w, HIGH, 179_100, 2015), 2010 * MS);
     // over 1 s more arrival than RTP time since the last packet
     assert_eq!(get_late(&mut w, HIGH, 171_000, 3100), 1920 * MS);
+    // after the end of the window
+    assert_eq!(get_late(&mut w, HIGH, 1_071_000, 12_100), 11_920 * MS);
     // no report
     assert_eq!(get_late(&mut w, LOW, 177_300, 3100), 3100 * MS);
     assert_eq!(w.debug_state(), before);
@@ -326,11 +359,28 @@ fn a_late_packet_passes_by_the_floor() {
 fn a_late_packet_from_the_future_lowers_the_offset_and_nothing_else() {
     let mut w = three_streams();
     assert!(w.on_sender_report(HIGH, &report(90_000, 1000, 1100)));
-    assert_eq!(get(&mut w, HIGH, 180_000, 2100), 2100 * MS);
-    let before = stream(&w, HIGH);
+    assert_eq!(get(&mut w, HIGH, 180_000, 2110), 2100 * MS);
+    let before = w.debug_state();
     assert_eq!(get_late(&mut w, HIGH, 179_100, 2030), 2030 * MS);
     assert_eq!(delay(&w), 40 * MS);
-    assert_eq!(stream(&w, HIGH), before);
+    // exactly 1 s
+    assert_eq!(get_late(&mut w, HIGH, 270_000, 2040), 2040 * MS);
+    assert_eq!(delay(&w), -960 * MS);
+    let offset = Some((-960 - AHEAD) * MS);
+    assert_eq!(w.debug_state(), WallclockState { offset, ..before });
+}
+
+#[test]
+fn a_late_packet_beyond_the_limits_gets_arrival_and_changes_nothing() {
+    let mut w = three_streams();
+    assert!(w.on_sender_report(HIGH, &report(90_000, 1000, 1020)));
+    assert_eq!(get(&mut w, HIGH, 180_000, 2060), 2020 * MS);
+    let before = w.debug_state();
+    // margins of -1,001 ms, 10 s and 10,001 ms
+    assert_eq!(get_late(&mut w, HIGH, 270_000, 2019), 2019 * MS);
+    assert_eq!(get_late(&mut w, HIGH, 171_000, 11_920), 1920 * MS);
+    assert_eq!(get_late(&mut w, HIGH, 171_000, 11_921), 11_921 * MS);
+    assert_eq!(w.debug_state(), before);
 }
 
 // Rule 8
@@ -387,65 +437,74 @@ fn a_margin_of_minus_1_s_is_still_a_fast_path() {
     assert_eq!(delay(&w), 100 * MS);
 }
 
-#[test]
-fn a_late_packet_with_a_wrong_report_leaves_the_result_before_it_as_floor() {
-    let mut w = three_streams();
-    assert!(w.on_sender_report(HIGH, &report(90_000, 1000, 1020)));
-    assert_eq!(get(&mut w, HIGH, 180_000, 2060), 2020 * MS);
-    assert_eq!(get_late(&mut w, HIGH, 360_000, 2065), 2065 * MS);
-    assert_eq!(stream(&w, HIGH).anchor, None);
-    assert!(w.on_sender_report(HIGH, &report(180_000, 2000, 2070)));
-    assert_eq!(stream(&w, HIGH).floor, Some(2020 * MS));
-}
-
 // Rule 10
 
 #[test]
-fn one_bad_ntp_is_ignored_two_are_a_step() {
+fn one_bad_ntp_is_ignored_three_are_a_step() {
     let mut w = three_streams();
     assert!(w.on_sender_report(SOUND, &report(90_000, 1000, 1020)));
     assert!(w.on_sender_report(HIGH, &report(90_000, 1000, 1060)));
     assert_eq!(get(&mut w, SOUND, 90_000, 1020), 1020 * MS);
     assert_eq!(get(&mut w, HIGH, 90_000, 1060), 1020 * MS);
 
-    // one, then a good one, then one again
     let before = w.debug_state();
     assert!(!w.on_sender_report(SOUND, &report(180_000, 62_000, 2020)));
     assert_eq!(w.debug_state().offset, before.offset);
     assert_eq!(w.debug_state().streams, before.streams);
+    // A good one, so the count starts again.
     assert!(w.on_sender_report(HIGH, &report(180_000, 2000, 2060)));
-    assert_eq!(w.debug_state().refused_sample, None);
+    assert!(w.debug_state().refused_samples.is_empty());
     assert!(!w.on_sender_report(SOUND, &report(270_000, 63_000, 3020)));
+    assert!(!w.on_sender_report(HIGH, &report(270_000, 63_000, 3060)));
     assert_eq!(delay(&w), 20 * MS);
+    assert_eq!(w.counters().offset_steps, 0);
 
-    // The second in a row, 40 ms more on the way: the clock is 60 s further ahead.
-    assert!(w.on_sender_report(HIGH, &report(270_000, 63_000, 3060)));
-    assert_eq!(delay(&w), -59_940 * MS);
+    // The third in a row: the clock is 60 s further ahead, and the fastest of the three counts.
+    assert!(w.on_sender_report(HIGH, &report(360_000, 64_000, 4060)));
+    assert_eq!(delay(&w), -59_980 * MS);
     let state = w.debug_state();
     assert_eq!(state.window, None);
-    assert_eq!(state.refused_sample, None);
-    assert_eq!(state.counters.reports_refused, 2);
+    assert!(state.refused_samples.is_empty());
+    assert_eq!(state.counters.reports_refused, 3);
     assert_eq!(state.counters.offset_steps, 1);
     assert_eq!(stream(&w, SOUND).anchor, None);
     assert_eq!(stream(&w, HIGH).floor, None);
-    assert_eq!(get(&mut w, HIGH, 360_000, 4060), 4060 * MS);
+    assert_eq!(get(&mut w, HIGH, 360_000, 4060), 4020 * MS);
     assert_eq!(get(&mut w, SOUND, 360_000, 4070), 4070 * MS);
     // from arrival time to report time without a step back
     assert!(w.on_sender_report(SOUND, &report(360_000, 64_000, 4075)));
     assert_eq!(get(&mut w, SOUND, 360_450, 4080), 4070 * MS);
-    assert_eq!(get(&mut w, SOUND, 363_600, 4110), 4100 * MS);
+    assert_eq!(get(&mut w, SOUND, 365_400, 4110), 4080 * MS);
 }
 
 #[test]
-fn two_bad_reports_that_differ_are_no_step() {
+fn a_step_is_seen_when_the_paths_of_the_streams_differ() {
     let mut w = three_streams();
     assert!(w.on_sender_report(SOUND, &report(90_000, 1000, 1020)));
+    assert!(w.on_sender_report(HIGH, &report(90_000, 1000, 1150)));
     assert!(!w.on_sender_report(SOUND, &report(180_000, 62_000, 2020)));
-    // 101 ms from the one before
-    assert!(!w.on_sender_report(SOUND, &report(270_000, 63_000, 3121)));
-    // 100 ms from that one
-    assert!(w.on_sender_report(SOUND, &report(360_000, 64_000, 4221)));
-    assert_eq!(delay(&w), -59_779 * MS);
+    assert!(!w.on_sender_report(HIGH, &report(180_000, 62_000, 2150)));
+    assert!(w.on_sender_report(SOUND, &report(270_000, 63_000, 3020)));
+    assert_eq!(delay(&w), -59_980 * MS);
+    assert!(w.on_sender_report(HIGH, &report(270_000, 63_000, 3150)));
+    assert_eq!(get(&mut w, SOUND, 360_000, 4020), 4020 * MS);
+    assert_eq!(get(&mut w, HIGH, 360_000, 4150), 4020 * MS);
+}
+
+#[test]
+fn refused_reports_that_differ_are_no_step() {
+    let mut w = three_streams();
+    assert!(w.on_sender_report(SOUND, &report(90_000, 1000, 1020)));
+    // the first, then 1,500, 3,000 and 2,500 ms above it: always over 1 s among the last three
+    assert!(!w.on_sender_report(SOUND, &report(180_000, 62_000, 2020)));
+    assert!(!w.on_sender_report(SOUND, &report(270_000, 63_000, 4520)));
+    assert!(!w.on_sender_report(SOUND, &report(360_000, 64_000, 7020)));
+    assert!(!w.on_sender_report(SOUND, &report(450_000, 65_000, 7520)));
+    assert_eq!(delay(&w), 20 * MS);
+    assert_eq!(w.debug_state().refused_samples.len(), 2);
+    // 2,000 ms above: the last three lie within 1 s, and this one is the smallest
+    assert!(w.on_sender_report(SOUND, &report(540_000, 66_000, 8020)));
+    assert_eq!(delay(&w), -57_980 * MS);
 }
 
 #[test]
@@ -475,6 +534,22 @@ fn a_report_without_an_ntp_time_is_refused() {
     assert!(!w.on_sender_report(SOUND, &empty));
     assert_eq!(w.debug_state().offset, None);
     assert_eq!(w.counters().reports_refused, 1);
+}
+
+#[test]
+fn a_report_without_an_ntp_time_neither_counts_for_a_step_nor_against_it() {
+    let mut w = three_streams();
+    assert!(w.on_sender_report(SOUND, &report(90_000, 1000, 1020)));
+    assert!(!w.on_sender_report(SOUND, &report(180_000, 62_000, 2020)));
+    assert!(!w.on_sender_report(SOUND, &report(270_000, 63_000, 3020)));
+    let empty = SenderReport {
+        ntp_timestamp: 0,
+        ..report(270_000, 63_000, 3030)
+    };
+    assert!(!w.on_sender_report(HIGH, &empty));
+    assert_eq!(w.counters().offset_steps, 0);
+    assert!(w.on_sender_report(SOUND, &report(360_000, 64_000, 4020)));
+    assert_eq!(w.counters().offset_steps, 1);
 }
 
 // Rule 11
@@ -525,6 +600,43 @@ fn a_clock_rate_of_0_is_refused() {
     w.add_stream(SOUND, 0);
     assert!(w.debug_state().streams.is_empty());
     assert_eq!(w.counters().clock_rates_refused, 1);
+}
+
+// Rule 12
+
+#[test]
+fn seven_hours_without_a_report_keep_results_near_the_arrival() {
+    let mut w = three_streams();
+    assert!(w.on_sender_report(HIGH, &report(0, 0, 60)));
+    for second in 1..=7 * 60 * 60_i64 {
+        let arrival = second * 1000 + 60;
+        let result = get(&mut w, HIGH, second as u64 * 90_000, arrival);
+        assert!(result <= arrival * MS, "second {second}");
+        assert!(result >= (arrival - 10_000) * MS, "second {second}");
+    }
+    // 2^31 ticks are 6.6 hours, from there on a tick difference reads as negative
+    assert_eq!(w.counters().anchors_dropped_by_age, 1);
+    assert_eq!(delay(&w), 60 * MS);
+}
+
+#[test]
+fn a_margin_above_10_s_drops_the_anchor() {
+    let mut w = three_streams();
+    for ssrc in [SOUND, HIGH, LOW] {
+        assert!(w.on_sender_report(ssrc, &report(0, 0, 20)));
+    }
+    assert_eq!(get(&mut w, HIGH, 90_000, 10_020), 1020 * MS);
+    assert_eq!(get(&mut w, LOW, 90_000, 11_020), 1020 * MS);
+    let before = w.debug_state();
+    assert_eq!(before.counters, Counters::default());
+
+    assert_eq!(get(&mut w, SOUND, 90_000, 11_021), 11_021 * MS);
+    assert_eq!(w.counters().anchors_dropped_by_age, 1);
+    assert_eq!(stream(&w, SOUND).anchor, None);
+    assert_eq!(w.debug_state().offset, before.offset);
+    assert_eq!(w.debug_state().window, before.window);
+    assert!(w.on_sender_report(SOUND, &report(990_000, 11_000, 11_030)));
+    assert_eq!(stream(&w, SOUND).floor, Some(11_021 * MS));
 }
 
 // Numbers at their limits
