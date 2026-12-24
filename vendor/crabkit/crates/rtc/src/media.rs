@@ -560,6 +560,7 @@ impl Engine {
         if self.track_sids.get(&t.info.sid) == Some(&key) {
             self.track_sids.remove(&t.info.sid);
         }
+        self.forget_early_settings(&t.room, &t.info.sid);
         Some(t)
     }
 
@@ -633,6 +634,7 @@ impl Engine {
         // a proxy track subscribes at its source before reporting what it needs
         self.proxy_subscribers_changed(key);
         self.relay(host, Relay::AddDown { sub: sub_id, track: track_ref, meta: Box::new(meta) }, now);
+        self.apply_early_settings(sub, key, &sid, now);
         self.update_dynacast(key, now);
         let Some(track) = self.tracks.get_mut(&key) else { return };
         // first subscriber → tell the publisher (track_subscribed)
@@ -734,10 +736,13 @@ impl Engine {
     }
 
     /// Queue `UpdateTrackSettings` for one downtrack (latest per track wins);
-    /// [`Engine::flush_track_settings`] applies them.
+    /// [`Engine::flush_track_settings`] applies them. Without a subscription
+    /// they are kept until there is one.
     pub(crate) fn update_track_settings(&mut self, sub: Pid, key: TrackKey, s: &pb::UpdateTrackSettings) {
         let Some(track) = self.tracks.get(&key) else { return };
         if !self.parts.get(&sub).is_some_and(|p| p.subscribed.contains(&key) && p.sub_host.is_some()) {
+            let sid = track.info.sid.clone();
+            self.keep_track_settings(sub, &sid, s);
             return;
         }
         let desired_max = if track.kind == MediaKind::Video {

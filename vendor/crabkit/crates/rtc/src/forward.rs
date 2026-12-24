@@ -135,6 +135,12 @@ impl Engine {
         let p = self.parts.get_mut(&pid).expect("checked");
         p.wanted.clear();
         p.denied.clear();
+        p.early_settings.clear();
+        for key in &published {
+            if let Some(sid) = self.tracks.get(key).map(|t| t.info.sid.clone()) {
+                self.forget_early_settings(room, &sid);
+            }
+        }
         let mut left = self.participant_info(pid);
         left.state = ParticipantState::Disconnected as i32;
         left.disconnect_reason = pb::DisconnectReason::Migration as i32;
@@ -556,6 +562,7 @@ impl Engine {
             wanted: Default::default(),
             sub_limited: Vec::new(),
             settings_pending: Default::default(),
+            early_settings: Default::default(),
             settings_applied: None,
             last_simulate: None,
             data_tokens: (crate::data::DATA_BURST_BYTES, now),
