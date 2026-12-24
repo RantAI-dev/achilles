@@ -24,7 +24,8 @@ export interface LivekitRunTracker {
   prevReconnectEpoch: number;
   prevReconnecting: boolean;
   boundByRun: Map<number, string>;
-  // Stamp of the LiveKit rise (isRecording false to true) or of the last cut in the connection, whichever is later.
+  // Stamp of the LiveKit rise (isRecording false to true), of the last cut in the connection or of the reconnect
+  // after it, whichever is latest.
   // Only a server answer newer than it can say that nothing is being recorded.
   roseSeq: number | null;
   roseAtMs: number | null;
@@ -52,7 +53,7 @@ export function advanceLivekitRun(
   if (!isRec) {
     tracker.roseAtMs = null;
     tracker.roseSeq = null;
-  } else if (!tracker.prevRecording || cut) {
+  } else if (!tracker.prevRecording || cut || reconnectBumped) {
     tracker.roseAtMs = Date.now();
     tracker.roseSeq = nextRecordingClockSeq();
   }

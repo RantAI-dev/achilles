@@ -315,18 +315,22 @@ describe('an active recording the person has not agreed to', () => {
     });
   }
 
-  it('publishes nothing on a meeting answer from before a cut in the connection', () => {
-    const tracker = createLivekitRunTracker();
-    const follow = (connection: 'connected' | 'reconnecting') =>
-      advanceLivekitRun(tracker, { isRecording: true, reconnectEpoch: 0, connection });
-    follow('connected');
-    const answered = { atMs: Date.now(), seq: nextRecordingClockSeq(), fromFetchStart: true };
-    const allowed = () =>
-      isRoomRecordingConsented({
-        meeting: makeMeeting(), meetingId: MEETING_ID, epoch: 0, roomIsRecording: true, detailFetched: answered, tracker,
-      });
-    expect(allowed()).toBe(true);
-    follow('reconnecting');
-    expect(allowed()).toBe(false);
-  });
+  const cuts = [
+    { seen: 'the cut itself', next: { reconnectEpoch: 0, connection: 'reconnecting' } },
+    { seen: 'only the reconnect after it', next: { reconnectEpoch: 1, connection: 'connected' } },
+  ] as const;
+  for (const { seen, next } of cuts) {
+    it(`publishes nothing on a meeting answer from before a cut in the connection, seeing ${seen}`, () => {
+      const tracker = createLivekitRunTracker();
+      advanceLivekitRun(tracker, { isRecording: true, reconnectEpoch: 0, connection: 'connected' });
+      const answered = { atMs: Date.now(), seq: nextRecordingClockSeq(), fromFetchStart: true };
+      const allowed = () =>
+        isRoomRecordingConsented({
+          meeting: makeMeeting(), meetingId: MEETING_ID, epoch: 0, roomIsRecording: true, detailFetched: answered, tracker,
+        });
+      expect(allowed()).toBe(true);
+      advanceLivekitRun(tracker, { isRecording: true, ...next });
+      expect(allowed()).toBe(false);
+    });
+  }
 });
