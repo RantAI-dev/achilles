@@ -27,7 +27,11 @@ class FakeLocalParticipant {
     if (!on) FakeRoom.timesOff += 1;
     this.room.emit(on ? RoomEvent.LocalTrackPublished : RoomEvent.LocalTrackUnpublished);
   }
-  async setMicrophoneEnabled(on: boolean) { this.isMicrophoneEnabled = on; this.changed(on); }
+  async setMicrophoneEnabled(on: boolean) {
+    if (on) await FakeRoom.micOn;
+    this.isMicrophoneEnabled = on;
+    this.changed(on);
+  }
   async setCameraEnabled(on: boolean) {
     await (on ? FakeRoom.cameraOn : FakeRoom.cameraOff);
     this.isCameraEnabled = on;
@@ -45,6 +49,7 @@ export class FakeRoom {
   static cameraOff: Promise<void> | null = null;
   /** Holds back the camera on its way on, as while the browser asks for permission. */
   static cameraOn: Promise<void> | null = null;
+  static micOn: Promise<void> | null = null;
   /** How often a device was turned off since the page opened. */
   static timesOff = 0;
   state: string = ConnectionState.Disconnected;
@@ -108,6 +113,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
   FakeRoom.recordingAtConnect = roomIsRecording;
   FakeRoom.cameraOff = null;
   FakeRoom.cameraOn = null;
+  FakeRoom.micOn = null;
   FakeRoom.timesOff = 0;
   // Left out unless a test sets it, as by a server that does not send it.
   let hold = holdAtStart;
@@ -150,9 +156,12 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
   // The page reads the meeting through a query observer, so new data and the fetch stamp arrive in one batch.
   const observer = new QueryObserver<Detail>(h.qc, { queryKey, queryFn: async () => server, enabled: false });
   let shown = observer.getCurrentResult().data;
-  const unsubscribe = observer.subscribe(({ data }) => {
-    if (data && data !== shown) h.rerenderMeeting((shown = data));
-  });
+  let drawsLate = false;
+  const draw = () => {
+    const { data } = observer.getCurrentResult();
+    if (!drawsLate && data && data !== shown) h.rerenderMeeting((shown = data));
+  };
+  const unsubscribe = observer.subscribe(draw);
 
   const room = () => FakeRoom.last;
   let liveAtReport: string | null = null;
@@ -164,6 +173,11 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
     serverSays(says: ServerSays) { server = meetingWith(says); },
     /** What the server answers from now on about holding the devices after a reconnect. */
     serverHolds(value: boolean) { hold = value; server = meetingWith(server.activeRecording ?? null); },
+    /** Until the returned function is called the page draws the meeting that it had before. */
+    drawsLate() {
+      drawsLate = true;
+      return async () => { await act(async () => { drawsLate = false; draw(); await flush(); }); };
+    },
     serverFails(fails: boolean) { serverFails = fails; },
     joinFails(fails: boolean) { joinFails = fails; },
     /** How the server answers a withdrawal from now on; without a function it stores it. */

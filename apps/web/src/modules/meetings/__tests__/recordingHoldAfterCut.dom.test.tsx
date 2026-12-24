@@ -306,6 +306,21 @@ describe('a server that asks for no hold', () => {
     });
   }
 
+  it('still waits for the answer when a starting recording was agreed to and the room never said that it records', async () => {
+    const page = await openPage(null, false, false);
+    await page.join();
+    await page.event('rec-1', 'starting', 2, false);
+    await page.stay();
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+    const answer = page.holdAnswers();
+    await cutAndBack(page, 'resume', false);
+    expect([page.liveAtReport(), page.live()]).toEqual(['nothing', 'nothing']);
+    expect(page.line()).toMatch(CHECKING);
+    page.serverSays(REC_1);
+    await answer();
+    page.stop();
+  });
+
   it('is asked for by the answer after a reconnect, for the next reconnect', async () => {
     const page = await allOn(null, true);
     page.serverHolds(false);

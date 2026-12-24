@@ -133,6 +133,17 @@ describe('a Stay without a stored row', () => {
   });
 });
 
+it('a Stay that fails says so in the held state also when the value of the recording has changed', async () => {
+  const page = await stayed(row);
+  page.withdrawalAnswer(refused);
+  await press(WITHDRAW);
+  await page.event('rec-1', 'recording', 9, false);
+  page.stayAnswer(refused);
+  await press(STAY);
+  expect([page.live(), stayLine(), button(STAY)?.disabled]).toEqual(['nothing', [NOT_STORED], false]);
+  page.stop();
+});
+
 describe('a withdrawal that the recorder cannot apply', () => {
   it('leaves the devices as they are and is not offered again', async () => {
     const page = await stayed(row);
