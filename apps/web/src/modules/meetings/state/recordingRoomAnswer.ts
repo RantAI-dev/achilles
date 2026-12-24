@@ -7,6 +7,7 @@ import { getMeeting, type MeetingDetail } from '../../../api/clients/meetings';
 import type { Transport } from '../../../api/http';
 import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import { meetingKeys } from '../../../api/queries/meetingKeys';
+import { withAnswerTimeout } from './answerTimeout';
 import { restoreSessionTracks } from './consentSessionTracks';
 import { leavesOutInRoom, turnDevicesOff } from './recordingNoticeDevices';
 import {
@@ -29,7 +30,6 @@ import {
   type DetailFetchStamp,
 } from './recordingState';
 
-const ANSWER_TIMEOUT_MS = 10_000;
 const RETRY_WAITS_MS = [1000, 2000, 5000];
 
 export interface RoomSnapshotParams {
@@ -63,19 +63,7 @@ async function askForMeeting(params: QuestionParams): Promise<{ fresh: MeetingDe
   // A poll that left earlier must not land on top of this answer.
   void queryClient.cancelQueries({ queryKey: meetingKeys.detail(epoch, meetingId) });
   const asked = { atMs: Date.now(), seq: nextRecordingClockSeq() };
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(new Error('No answer in time'));
-    }, ANSWER_TIMEOUT_MS);
-  });
-  try {
-    return { fresh: await Promise.race([getMeeting(transport, meetingId, controller.signal), late]), asked };
-  } finally {
-    clearTimeout(timer);
-  }
+  return { fresh: await withAnswerTimeout((signal) => getMeeting(transport, meetingId, signal)), asked };
 }
 
 function recordActive(epoch: number, meetingId: string, active: ActiveRecordingResponse): void {

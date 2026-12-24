@@ -163,4 +163,23 @@ describe('delivery of one connection answer', () => {
     await advance(60_000);
     expect(f.sent).toHaveLength(1);
   });
+
+  it('aborts a request after ten seconds without an answer, and none that was answered', async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    const transport: Transport = {
+      request<T>(req: TransportRequest): Promise<T> {
+        signals.push(req.signal);
+        return signals.length === 1 ? new Promise<T>(() => {}) : Promise.resolve({ ...(req.body as Row), decidedAt: '' } as T);
+      },
+    };
+    syncConsent('m-1', target(transport), 0);
+    await advance(9_999);
+    expect(signals.map((s) => s?.aborted)).toEqual([false]);
+    await advance(1);
+    expect(signals.map((s) => s?.aborted)).toEqual([true]);
+    await advance(1_000);
+    await advance(60_000);
+    expect(signals.map((s) => s?.aborted)).toEqual([true, false]);
+    expect(state().notStored).toBe(false);
+  });
 });
