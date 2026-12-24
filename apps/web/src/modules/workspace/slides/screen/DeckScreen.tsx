@@ -202,13 +202,19 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
     if (showing === null) opener.current?.focus();
   }, [showing]);
 
+  /** By the button or by its key: an open text is closed first, as before a show. */
+  const print = () => {
+    setText(null);
+    setPrinting(true);
+  };
+
   const onKeyDown = (event: KeyboardEvent) => {
     const mac = /Mac|iPhone|iPad/.test(navigator.platform);
     const mod = mac ? event.metaKey : event.ctrlKey;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     let act: (() => void) | null = null;
     if (key === 'F5' && !event.altKey) act = () => present(mod && event.shiftKey ? (strip.open ?? undefined) : order[0]);
-    else if (mod && key === 'p' && !event.altKey) act = () => setPrinting(true);
+    else if (mod && key === 'p' && !event.altKey) act = print;
     else if (mod && (key === 'z' || key === 'y') && !event.altKey && !event.defaultPrevented && !(event.target as Element).closest(FIELD)) {
       act = () => replay(key === 'y' || event.shiftKey ? 'redo' : 'undo');
     }
@@ -252,10 +258,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
             onRedo={() => replay('redo')}
             onAddSlide={commands.addSlide}
             onPick={pick}
-            onPrint={() => {
-              setText(null);
-              setPrinting(true);
-            }}
+            onPrint={print}
             onPresent={(from, button) => present(from === 'first' ? order[0] : (strip.open ?? undefined), button)}
           />
         )}
