@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { parseRange, USAGE } from '../inputs';
 import type { Outcome } from '../report';
 import { BROKEN, cita, CITA, CUT, MARK, run, second, STOPPED } from './bucket';
-import { ana, ANA, event, frame, mic, objectName, pathOf, picture, plainLog, record, seal, sound, state, US } from './writer';
+import { ana, ANA, cam, event, frame, mic, objectName, pathOf, picture, plainLog, record, seal, sound, state, US } from './writer';
 
 const one = [{ seq: 0, plain: second(0) }];
 const verdict = (o: Outcome): [string, number] => [o.verdict, o.exit];
@@ -121,6 +121,14 @@ describe('a bucket', () => {
     const got = await run([{ seq: 0, plain: plainLog(state({ tracks: [mic(1, ANA)] }), event(US + 1, 'untrack', { n: 1 })) }]);
     expect(verdict(got)).toEqual(NOT_PROVEN);
     expect(got.report).toContain('track 1 is empty');
+  });
+
+  test('a microphone that was muted all the time may give nothing', async () => {
+    const muted = state({ tracks: [{ ...mic(1, ANA), muted: true }, cam(2, ANA)] });
+    const key = frame(2, 1, US, picture(true));
+    expect(verdict(await run([{ seq: 0, plain: plainLog(muted, key) }]))).toEqual(['CLEAN', 0]);
+    const opened = await run([{ seq: 0, plain: plainLog(muted, key, event(US + 1, 'unmute', { n: 1 })) }]);
+    expect(opened.report).toContain('track 1 is empty');
   });
 });
 

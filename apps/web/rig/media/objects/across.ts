@@ -60,6 +60,7 @@ export function checkAcross(objects: Opened[]): Finding[] {
   const found: Finding[] = [];
   const counted: Before = { tracks: new Map(), pictured: new Set() };
   const anywhere = new Set<string>();
+  const owners = new Map<string, string>();
   for (const opened of [...objects].sort(inOrder)) {
     const { object, row, log } = opened;
     if (row && (row.firstUs !== log.firstUs || row.lastUs !== log.lastUs)) {
@@ -71,6 +72,17 @@ export function checkAcross(objects: Opened[]): Finding[] {
     } else {
       const tracks = new Map([...counted.tracks].map(([key, track]) => [key, { ...track }]));
       found.push(...follow(opened, { tracks, pictured: anywhere }));
+    }
+    // Pictures of all objects are decoded as one stream per number, so its owner is one for all too.
+    for (const step of log.tracks) {
+      if (step.what === 'untrack') continue;
+      const key = `${opened.name.recording}/${opened.name.fence}/${step.n}`;
+      const owner = JSON.stringify([step.person, step.source]);
+      const known = owners.get(key) ?? owner;
+      owners.set(key, known);
+      if (known !== owner && !found.some((f) => f.rule === 13 && f.object === object && f.offset === step.offset)) {
+        found.push({ object, offset: step.offset, rule: 13, why: `track number ${step.n} had another owner before` });
+      }
     }
   }
   return found;

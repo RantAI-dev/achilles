@@ -18,7 +18,7 @@ function settle(chain: Link[], decoded: boolean[], findings: Findings): void {
   chain.forEach((link, i) => {
     const { frame } = link[0]!;
     // A keyframe needs no earlier picture and a sound packet stands alone.
-    behindLoss = frame.kind === 'video' && !frame.keyframe && (behindLoss || frame.lostBefore);
+    behindLoss = frame.kind === 'video' && !frame.keyframe && (behindLoss || link.some((item) => item.frame.lostBefore));
     for (const item of link) {
       if (decoded[i]) item.decoded = true;
       else item.failed = true;
@@ -116,7 +116,7 @@ export async function scanKeyframes(logs: Opened[], decoder: Decoder, findings: 
   if (!complete) findings.problem(all[0]!.object, `after ${refused.length} keyframes that are not whole the rest was not checked`);
 }
 
-/** Decodes every frame. A track that is named but gave nothing is a problem of its own. */
+/** Decodes every frame. A track that gave nothing is a problem, unless it was muted all the time. */
 export async function scanTracks(
   logs: Opened[],
   results: Map<string, ObjectResult>,
@@ -128,7 +128,7 @@ export async function scanTracks(
   const framed = new Set<string>();
   for (const { object, name, log } of logs) {
     const fence = `${name.recording}/${name.fence}`;
-    for (const step of log.tracks) if (step.what === 'declare') named.set(`${fence}/${step.n}`, object);
+    for (const n of log.unmuted) named.set(`${fence}/${n}`, object);
     for (const frame of log.frames) framed.add(`${fence}/${frame.track}`);
   }
   for (const [key, object] of named) {
