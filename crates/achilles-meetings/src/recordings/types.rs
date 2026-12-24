@@ -108,6 +108,13 @@ impl RecorderBackend {
             _ => None,
         }
     }
+
+    /// Whether the recorder works from the stored answers. A client offers taking an answer back
+    /// only when it does.
+    #[must_use]
+    pub const fn enforces_consent(self) -> bool {
+        matches!(self, Self::Rust)
+    }
 }
 
 /// Reason a meeting recording stopped or failed.
@@ -202,6 +209,8 @@ pub struct ActiveRecording {
     pub started_by: Option<Uuid>,
     pub started_at: String,
     pub updated_at: String,
+    /// See [`RecorderBackend::enforces_consent`].
+    pub consent_enforced: bool,
 }
 
 pub(crate) fn recording_storage_key(org_id: Uuid, recording_id: Uuid) -> String {
@@ -299,6 +308,8 @@ mod tests {
             assert_eq!(RecorderBackend::parse(backend.as_str()), Some(backend));
         }
         assert_eq!(RecorderBackend::parse("unknown"), None);
+        assert!(!RecorderBackend::Egress.enforces_consent());
+        assert!(RecorderBackend::Rust.enforces_consent());
 
         for reason in [
             RecordingEndReason::HostStopped,
@@ -448,6 +459,7 @@ mod tests {
             started_by: Some(Uuid::nil()),
             started_at: "2026-11-11T08:30:00.000Z".to_owned(),
             updated_at: "2026-11-11T08:31:00.000Z".to_owned(),
+            consent_enforced: false,
         };
         assert_eq!(
             serde_json::to_value(&active).unwrap(),
@@ -458,6 +470,7 @@ mod tests {
                 "startedBy": "00000000-0000-0000-0000-000000000000",
                 "startedAt": "2026-11-11T08:30:00.000Z",
                 "updatedAt": "2026-11-11T08:31:00.000Z",
+                "consentEnforced": false,
             })
         );
     }

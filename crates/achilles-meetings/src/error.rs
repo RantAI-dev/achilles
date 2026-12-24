@@ -86,6 +86,9 @@ pub enum MeetingError {
     /// The recording is no longer active.
     #[error("recording not active")]
     RecordingNotActive,
+    /// The recorder of this recording cannot take a consent back.
+    #[error("recording withdrawal not supported")]
+    RecordingWithdrawalNotSupported,
     /// LiveKit returned an error or could not be reached.
     #[error("upstream failed: {0}")]
     UpstreamFailed(String),
@@ -155,6 +158,9 @@ impl From<MeetingError> for ApiError {
                 Self::new(ErrorCode::RecordingStorageLimitReached)
             }
             MeetingError::RecordingNotActive => Self::new(ErrorCode::RecordingNotActive),
+            MeetingError::RecordingWithdrawalNotSupported => {
+                Self::new(ErrorCode::RecordingWithdrawalNotSupported)
+            }
             MeetingError::Conflict(msg) => Self::new(ErrorCode::Conflict).with_message(msg),
             MeetingError::UpstreamFailed(cause) => {
                 Self::new(ErrorCode::UpstreamFailed).with_cause(cause)
@@ -367,6 +373,10 @@ mod tests {
             (
                 MeetingError::RecordingNotActive,
                 ErrorCode::RecordingNotActive,
+            ),
+            (
+                MeetingError::RecordingWithdrawalNotSupported,
+                ErrorCode::RecordingWithdrawalNotSupported,
             ),
         ] {
             let api = ApiError::from(err);

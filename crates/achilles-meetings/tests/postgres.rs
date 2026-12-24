@@ -76,6 +76,12 @@ mod recordings_composing_inert;
 mod recordings_composing_state;
 #[path = "postgres/recordings_composing_support.rs"]
 mod recordings_composing_support;
+#[path = "postgres/recordings_consent.rs"]
+mod recordings_consent;
+#[path = "postgres/recordings_consent_recorder.rs"]
+mod recordings_consent_recorder;
+#[path = "postgres/recordings_consent_support.rs"]
+mod recordings_consent_support;
 #[path = "postgres/recordings_control.rs"]
 mod recordings_control;
 #[path = "postgres/recordings_control_locks.rs"]

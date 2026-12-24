@@ -62,3 +62,4 @@ space_team_default	409	This Space is still a team default Space. Unlink it from 
 space_not_empty	409	This Space still contains files. Remove them, including files in Trash, before deleting it.
 space_legal_hold	409	This Space is under a legal hold and cannot be deleted.
 update_too_costly	413	The change is too costly to apply.
+recording_withdrawal_not_supported	409	This recording does not support withdrawing consent. Leave the meeting instead.

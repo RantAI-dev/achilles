@@ -52,6 +52,7 @@ pub enum ErrorCode {
     SpaceNotEmpty,
     SpaceLegalHold,
     UpdateTooCostly,
+    RecordingWithdrawalNotSupported,
 }
 
 #[rustfmt::skip]
@@ -105,6 +106,7 @@ impl ErrorCode {
         ErrorCode::SpaceNotEmpty,
         ErrorCode::SpaceLegalHold,
         ErrorCode::UpdateTooCostly,
+        ErrorCode::RecordingWithdrawalNotSupported,
     ];
 
     /// The string sent to clients.
@@ -158,6 +160,7 @@ impl ErrorCode {
             Self::SpaceNotEmpty => "space_not_empty",
             Self::SpaceLegalHold => "space_legal_hold",
             Self::UpdateTooCostly => "update_too_costly",
+            Self::RecordingWithdrawalNotSupported => "recording_withdrawal_not_supported",
         }
     }
 
@@ -213,6 +216,7 @@ impl ErrorCode {
             Self::SpaceNotEmpty => 409,
             Self::SpaceLegalHold => 409,
             Self::UpdateTooCostly => 413,
+            Self::RecordingWithdrawalNotSupported => 409,
         }
     }
 
@@ -268,6 +272,7 @@ impl ErrorCode {
             Self::SpaceNotEmpty => "This Space still contains files. Remove them, including files in Trash, before deleting it.",
             Self::SpaceLegalHold => "This Space is under a legal hold and cannot be deleted.",
             Self::UpdateTooCostly => "The change is too costly to apply.",
+            Self::RecordingWithdrawalNotSupported => "This recording does not support withdrawing consent. Leave the meeting instead.",
         }
     }
 }

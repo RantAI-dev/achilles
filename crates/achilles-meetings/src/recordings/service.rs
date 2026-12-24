@@ -11,6 +11,7 @@ use sqlx::{PgPool, Row};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+use super::consent::{check_connection_id, insert_host_stay};
 use super::finish::valid_egress_id;
 use super::transitions::{
     NewRecording, ReasonRule, StartBackend, bind_egress_id, fetch_recording_row, insert_starting,
@@ -98,12 +99,24 @@ impl RecordingService {
         }
     }
 
-    /// Starts recording a live meeting (host only).
+    /// Starts recording a live meeting (host only) and stores no answer for the host.
     pub async fn start(
         &self,
         caller: &Caller,
         meeting_id: Uuid,
     ) -> Result<MeetingRecording, MeetingError> {
+        self.start_from_connection(caller, meeting_id, None).await
+    }
+
+    /// Starts recording a live meeting (host only). With the host's `connection_id` the start
+    /// also stores that the host stays, because the host asked for the recording.
+    pub async fn start_from_connection(
+        &self,
+        caller: &Caller,
+        meeting_id: Uuid,
+        connection_id: Option<&str>,
+    ) -> Result<MeetingRecording, MeetingError> {
+        connection_id.map_or(Ok(()), check_connection_id)?;
         if !self.config.egress_enabled {
             return Err(MeetingError::Unavailable);
         }
@@ -116,8 +129,9 @@ impl RecordingService {
         require_participant(self.perm.as_ref(), caller, meeting_id).await?;
         require_host(self.perm.as_ref(), caller, meeting_id).await?;
 
-        let (recording_id, room_name, storage_key) =
-            self.begin_start_tx1(caller, meeting_id).await?;
+        let (recording_id, room_name, storage_key) = self
+            .begin_start_tx1(caller, meeting_id, connection_id)
+            .await?;
 
         // Run the Egress RPC and TX 2 in a spawned task so dropping the request future cannot skip
         // recording the returned egress_id or settling the starting row.
@@ -136,6 +150,7 @@ impl RecordingService {
         &self,
         caller: &Caller,
         meeting_id: Uuid,
+        connection_id: Option<&str>,
     ) -> Result<(Uuid, String, String), MeetingError> {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
 
@@ -246,6 +261,18 @@ impl RecordingService {
         let used = u64::try_from(used_bytes.max(0)).unwrap_or(u64::MAX);
         if used >= self.config.org_quota_bytes {
             return Err(MeetingError::RecordingStorageLimitReached);
+        }
+
+        if let Some(connection_id) = connection_id {
+            insert_host_stay(
+                &mut tx,
+                caller,
+                org_id,
+                meeting_id,
+                recording_id,
+                connection_id,
+            )
+            .await?;
         }
 
         achilles_audit::record(

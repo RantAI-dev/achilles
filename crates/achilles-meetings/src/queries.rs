@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::admission::{AdmissionWrite, write_admission};
 use crate::calls::queries::conversation_membership_from;
 use crate::error::MeetingError;
-use crate::recordings::{ActiveRecording, RecordingStatus};
+use crate::recordings::{ActiveRecording, RecorderBackend, RecordingStatus};
 use crate::types::{
     AdmissionState, EndReason, Meeting, MeetingDetail, MeetingKind, MeetingParticipant,
     MeetingStatus, ParticipantRole,
@@ -291,7 +291,8 @@ const ACTIVE_RECORDING_COLS: &str = "\
     ar.status AS active_recording_status, \
     ar.started_by AS active_recording_started_by, \
     ar.started_at AS active_recording_started_at, \
-    ar.updated_at AS active_recording_updated_at";
+    ar.updated_at AS active_recording_updated_at, \
+    ar.recorder_backend AS active_recording_recorder_backend";
 
 fn active_recording_lateral_join(
     meeting_alias: &str,
@@ -300,7 +301,7 @@ fn active_recording_lateral_join(
 ) -> String {
     format!(
         "LEFT JOIN LATERAL ( \
-             SELECT r.id, r.session_number, r.status, r.started_by, \
+             SELECT r.id, r.session_number, r.status, r.started_by, r.recorder_backend, \
                     to_char(r.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
                     to_char(r.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
              FROM meeting_recordings r \
@@ -332,6 +333,7 @@ fn parse_active_recording_row(row: &PgRow) -> Result<Option<ActiveRecording>, Me
     let started_by: Option<Uuid> = row.try_get("active_recording_started_by")?;
     let started_at: Option<String> = row.try_get("active_recording_started_at")?;
     let updated_at: Option<String> = row.try_get("active_recording_updated_at")?;
+    let backend_raw: Option<String> = row.try_get("active_recording_recorder_backend")?;
 
     let status_str = status_raw.ok_or_else(|| MeetingError::Internal {
         cause: "active recording missing status".to_owned(),
@@ -357,6 +359,14 @@ fn parse_active_recording_row(row: &PgRow) -> Result<Option<ActiveRecording>, Me
             cause: "active recording missing updated_at".to_owned(),
             retry: achilles_core::error::RetryClass::Refused,
         })?,
+        consent_enforced: backend_raw
+            .as_deref()
+            .and_then(RecorderBackend::parse)
+            .ok_or_else(|| MeetingError::Internal {
+                cause: format!("unknown active recording backend: {backend_raw:?}"),
+                retry: achilles_core::error::RetryClass::Refused,
+            })?
+            .enforces_consent(),
     }))
 }
 
