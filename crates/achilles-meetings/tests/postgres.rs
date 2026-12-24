@@ -64,6 +64,8 @@ mod pg;
 mod recordings_access;
 #[path = "postgres/recordings_compose.rs"]
 mod recordings_compose;
+#[path = "postgres/recordings_compose_tries.rs"]
+mod recordings_compose_tries;
 #[path = "postgres/recordings_composing_delete.rs"]
 mod recordings_composing_delete;
 #[path = "postgres/recordings_composing_inert.rs"]
