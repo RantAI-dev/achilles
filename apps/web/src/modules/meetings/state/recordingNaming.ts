@@ -1,4 +1,4 @@
-// When the server last named a recording. A later join, or a room that stopped recording since, makes that word old.
+// When the server last named a recording. A later join, or a room that stopped and records again, makes that word old.
 const namedSeqs = new Map<string, number>();
 const joins = new Map<string, { seq: number; namesNone: boolean }>();
 
@@ -23,10 +23,10 @@ export function isOverSinceJoin(epoch: number, meetingId: string, recordingId: s
   return named !== undefined && named < join.seq;
 }
 
-/** The server has named it since the join and since the room last stopped recording. */
-export function isNamedSince(epoch: number, meetingId: string, recordingId: string, roomFellSeq: number | null): boolean {
+/** The server has named it since the join and since `outdatedSeq`, when the room stopped before it recorded again. */
+export function isNamedSince(epoch: number, meetingId: string, recordingId: string, outdatedSeq: number | null): boolean {
   const named = namedSeqs.get(recordingKey(epoch, meetingId, recordingId)) ?? 0;
-  return named >= Math.max(joins.get(meetingKey(epoch, meetingId))?.seq ?? 0, roomFellSeq ?? 0);
+  return named >= Math.max(joins.get(meetingKey(epoch, meetingId))?.seq ?? 0, outdatedSeq ?? 0);
 }
 
 export function clearNaming(): void {
