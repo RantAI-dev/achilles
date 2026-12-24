@@ -70,6 +70,8 @@ else is on the closed network, and need no container and no memory of their own.
   somebody go whose media never comes, so a case has only some seconds after an answer.
 - `address` is `ours` for the one our product joins with, on which only the client makes offers. On `older` the
   server makes them too.
+- Three checks hold a server to a rule of the rig and not of the protocol: a candidate has the one address of the
+  server, a ping is wanted every 10 s at most, and a room without people stays for 30 s at most.
 - A case with `people: []` and `setup: NOBODY` starts no browser. It may run on a busy machine.
 - `goesOn` wants a track to come all the time since the step began, where `arrives` is content when it is there
   in the end.

@@ -58,11 +58,19 @@ test('the login of a connection is told in no text, and the places it can be rea
   client.hear(said('trickle', { candidateInit: JSON.stringify({ candidate: line, usernameFragment: 'hush-4' }) }));
   client.hear(said('trickle', { candidateInit: `{"candidate":"${line}` }));
   // Not only where one is expected.
-  client.hear(said('update', { participants: [{ metadata: `a=${line}\na=ice-pwd:hush-5` }] }));
+  client.hear(said('update', { participants: [{ metadata: `a=${line}\na=ice-pwd:hush-5\nA=ICE-UFRAG:hush-6` }] }));
+  client.closed(1008, 'a=ice-pwd:hush-7');
   expect(JSON.stringify(told).includes('hush')).toBe(false);
   const [offer, , , trickle] = told.map(({ detail }) => detail);
   expect(offer!.sdp).toBe(`v=0\r\na=ice-ufrag:<secret>\r\na=ice-pwd:<secret>\r\na=${line.replace('hush-1', '<secret>')} generation 0\r\na=mid:0\r\n`);
   expect(JSON.parse(trickle!.candidateInit as string)).toEqual({ candidate: line.replace('hush-1', '<secret>'), usernameFragment: '<secret>' });
+});
+
+test('the login in the address of a relay is not told, and the address is', () => {
+  const { client, told } = madeUpClient();
+  client.hear(said('join', { iceServers: [{ urls: ['turn:hush:hush@10.0.0.1:3478?transport=udp', 'turns:10.0.0.2:5349'] }] }));
+  const [relay] = told[0]!.detail.iceServers as { urls: string[] }[];
+  expect(relay!.urls).toEqual(['turn:<secret>@10.0.0.1:3478?transport=udp', 'turns:10.0.0.2:5349']);
 });
 
 describe('a made-up answer', () => {
