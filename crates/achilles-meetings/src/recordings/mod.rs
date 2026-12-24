@@ -203,7 +203,7 @@ pub mod for_test {
         Ok(claimed.map(|claim| (claim.attempt, claim.lease_until_us)))
     }
 
-    /// The Stay intervals a recorder will read. Nothing outside the tests reads them yet.
+    /// The Stay intervals a recorder reads.
     pub async fn consent_view(
         conn: &mut PgConnection,
         recording_id: Uuid,

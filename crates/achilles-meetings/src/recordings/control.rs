@@ -32,6 +32,7 @@ pub use types::{
 };
 
 use crate::error::MeetingError;
+use crate::recordings::consent::{StayInterval, consent_view};
 use crate::recordings::log_crypto::{LogKey, LogKeyring};
 // The one function that says where a raw log lives: workers write there, the purge deletes there.
 use crate::recordings::purge::log_prefix;
@@ -319,20 +320,22 @@ async fn consent_numbers(
     Ok(numbers.unwrap_or((0, 0)))
 }
 
-/// Who may be recorded. The one place that reads consents: no consent is stored yet, so the
-/// view names nobody and carries the number that withdrawals will count up.
+/// Who may be recorded: the Stay intervals of this one recording. An answer to another recording
+/// of the same meeting is not in it.
 async fn read_consent_view(
     conn: &mut PgConnection,
     recording_id: Uuid,
 ) -> Result<ConsentView, ControlError> {
-    let (consent_seq, _) = consent_numbers(conn, recording_id).await?;
-    let server_now_us: i64 =
-        sqlx::query_scalar("SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint")
-            .fetch_one(&mut *conn)
-            .await?;
+    let view = consent_view(conn, recording_id).await?;
+    let interval = |stay: StayInterval| ConsentInterval {
+        identity: stay.identity,
+        connection_id: stay.connection_id,
+        from_us: stay.from_us,
+        to_us: stay.to_us,
+    };
     Ok(ConsentView {
-        server_now_us,
-        consent_seq,
-        intervals: Vec::new(),
+        server_now_us: view.server_now_us,
+        consent_seq: view.consent_seq,
+        intervals: view.intervals.into_iter().map(interval).collect(),
     })
 }
