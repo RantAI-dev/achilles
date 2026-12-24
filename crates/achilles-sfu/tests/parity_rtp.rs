@@ -293,6 +293,6 @@ fn rtpmunger() {
         ],
         new_munger,
         munger_step,
-        munger_dump,
+        |munger| munger_dump(munger),
     );
 }
