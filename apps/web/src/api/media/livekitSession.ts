@@ -130,7 +130,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           mutedByHost,
           disconnectReason,
           isRecording,
-          reconnectEpoch,
+          reconnectEpoch, connectionId: room.localParticipant.sid || undefined,
         };
       }
 

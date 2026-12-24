@@ -19,6 +19,7 @@ import {
   handleMuteParticipant,
   handleUpdateMeetingSettings,
 } from './meetingsHost';
+import { handlePutRecordingConsent } from './meetingRecordingConsent';
 
 type RouteHandler = (ctx: RequestContext) => Response | Promise<Response>;
 
@@ -38,6 +39,7 @@ export const MEETING_ROUTE_SPECS: [string, boolean, Record<string, RouteHandler 
   ['/v1/meetings/:id/recordings', true, { GET: handleListRecordings, POST: handleStartRecording }],
   ['/v1/meetings/:id/recordings/:recordingId/stop', true, { POST: handleStopRecording }],
   ['/v1/meetings/:id/recordings/:recordingId/download', true, { GET: handleDownloadRecording }],
+  ['/v1/meetings/:id/recordings/:recordingId/consent', true, { PUT: handlePutRecordingConsent }],
   ['/v1/meetings/:id/recordings/:recordingId', true, { DELETE: handleDeleteRecording }],
   ['/internal/webhooks/livekit', false, { POST: handleLiveKitWebhook }],
 ];
