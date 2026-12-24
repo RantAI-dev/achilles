@@ -106,6 +106,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean) {
     onJoin: () => ({
       serverUrl: 'wss://lk', roomName: 'room', token: 't', identity: 'user-1-id', expiresAt: minute(59),
       activeRecording: server.activeRecording ?? null,
+      holdDevicesAfterReconnect: true,
     }),
     onGetMeeting: async () => {
       asked += 1;

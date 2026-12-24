@@ -4285,6 +4285,8 @@ export interface components {
         JoinMeetingResponseSchema: {
             activeRecording: null | components["schemas"]["ActiveRecordingResponse"];
             expiresAt: string;
+            /** @description Whether the page keeps its devices off after a reconnect until it has asked again. */
+            holdDevicesAfterReconnect: boolean;
             identity: string;
             roomName: string;
             serverUrl: string;
@@ -4351,6 +4353,8 @@ export interface components {
             endReason: null | components["schemas"]["EndReasonResponse"];
             endedAt: string | null;
             expiresAt?: string | null;
+            /** @description Whether the page keeps its devices off after a reconnect until it has asked again. */
+            holdDevicesAfterReconnect: boolean;
             hostId: string;
             id: string;
             isChatEnabled: boolean;

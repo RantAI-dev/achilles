@@ -616,7 +616,9 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   it: `withdraw` gets `409 recording_withdrawal_not_supported` there. `consentEnforced` on
   `activeRecording` and in `meeting.recording_changed` is `false` for this recorder.
 - **API.** Start, stop, list, `GET .../{id}/download?disposition=inline|attachment`, delete, and
-  `activeRecording` on meeting and join responses; events `meeting.recording_changed`,
+  `activeRecording` on meeting and join responses. The meeting detail and the join response also carry
+  the boolean `holdDevicesAfterReconnect`: when true, the page keeps microphone, camera and screen share
+  off after a reconnect until it has asked the server again. Events `meeting.recording_changed`,
   `meeting.recording_ready` and `meeting.recording_deleted`. The deleted event carries `meetingId` and
   `recordingId` and goes to the session readers, the same people who can list the recording. Off by
   default unless `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`.

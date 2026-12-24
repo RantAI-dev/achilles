@@ -10,6 +10,7 @@ use achilles_meetings::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::hold_devices::hold_devices_after_reconnect;
 use super::recordings::ActiveRecordingResponse;
 
 /// Request body for `POST /v1/meetings`.
@@ -352,13 +353,15 @@ pub(crate) struct MeetingDetailResponse {
     pub expires_at: Option<String>,
     #[schema(required = true)]
     pub active_recording: Option<ActiveRecordingResponse>,
+    /// Whether the page keeps its devices off after a reconnect until it has asked again.
+    pub hold_devices_after_reconnect: bool,
     pub created_at: String,
     pub updated_at: String,
     pub participants: Vec<MeetingParticipantResponse>,
 }
 
-impl From<MeetingDetail> for MeetingDetailResponse {
-    fn from(d: MeetingDetail) -> Self {
+impl MeetingDetailResponse {
+    pub(crate) fn new(d: MeetingDetail, recording_switched_on: bool) -> Self {
         let m = d.meeting;
         Self {
             id: m.id.to_string(),
@@ -376,6 +379,10 @@ impl From<MeetingDetail> for MeetingDetailResponse {
             end_reason: m.end_reason.map(EndReasonResponse::from),
             schedule_state: m.schedule_state.map(MeetingScheduleStateResponse::from),
             expires_at: m.expires_at,
+            hold_devices_after_reconnect: hold_devices_after_reconnect(
+                recording_switched_on,
+                m.active_recording.is_some(),
+            ),
             active_recording: m.active_recording.map(ActiveRecordingResponse::from),
             created_at: m.created_at,
             updated_at: m.updated_at,
@@ -417,16 +424,22 @@ pub(crate) struct JoinMeetingResponseSchema {
     pub expires_at: String,
     #[schema(required = true)]
     pub active_recording: Option<ActiveRecordingResponse>,
+    /// Whether the page keeps its devices off after a reconnect until it has asked again.
+    pub hold_devices_after_reconnect: bool,
 }
 
-impl From<JoinMeetingResponse> for JoinMeetingResponseSchema {
-    fn from(res: JoinMeetingResponse) -> Self {
+impl JoinMeetingResponseSchema {
+    pub(crate) fn new(res: JoinMeetingResponse, recording_switched_on: bool) -> Self {
         Self {
             token: res.token,
             server_url: res.server_url,
             room_name: res.room_name,
             identity: res.identity,
             expires_at: res.expires_at,
+            hold_devices_after_reconnect: hold_devices_after_reconnect(
+                recording_switched_on,
+                res.active_recording.is_some(),
+            ),
             active_recording: res.active_recording.map(ActiveRecordingResponse::from),
         }
     }
@@ -568,14 +581,17 @@ mod tests {
         assert_eq!(parsed_list.id, Uuid::nil().to_string());
         assert_eq!(parsed_list.title, "Standup");
 
-        let detail_json = serde_json::to_value(MeetingDetailResponse::from(MeetingDetail {
-            meeting: Meeting {
-                schedule_state: None,
-                expires_at: None,
-                ..meeting
+        let detail_json = serde_json::to_value(MeetingDetailResponse::new(
+            MeetingDetail {
+                meeting: Meeting {
+                    schedule_state: None,
+                    expires_at: None,
+                    ..meeting
+                },
+                participants: Vec::new(),
             },
-            participants: Vec::new(),
-        }))
+            false,
+        ))
         .unwrap();
         assert!(detail_json.get("scheduleState").is_some_and(Value::is_null));
         assert!(detail_json.get("expiresAt").is_some_and(Value::is_null));

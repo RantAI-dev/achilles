@@ -1,6 +1,7 @@
 //! Meetings HTTP endpoints (`/v1/meetings*`) and LiveKit webhook (`/internal/webhooks/livekit`).
 
 mod handlers;
+mod hold_devices;
 mod invite;
 mod leftover;
 mod messages;
@@ -24,7 +25,7 @@ use achilles_core::meetings::{
 use achilles_core::request_id::RequestId;
 use achilles_db::jobs::{JobRegistry, JobRegistryError};
 use achilles_meetings::{
-    Caller, EgressPlane, MediaPlane, MeetingService, MeetingsConferenceProvisioner,
+    Caller, EgressPlane, MediaPlane, MeetingDetail, MeetingService, MeetingsConferenceProvisioner,
     PgLiveMeetingAvailability, PgMeetingOpenCheck, RecordingService, RecordingWakes,
 };
 use achilles_perm::PermissionService;
@@ -34,6 +35,7 @@ use axum::http::request::Parts;
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::Notify;
 
+use self::types::MeetingDetailResponse;
 use crate::auth::{AuthState, Session};
 
 pub use leftover::PgLeftoverMeetingFinder;
@@ -209,6 +211,10 @@ impl MeetingsState {
 
     pub(crate) fn recording_egress_enabled(&self) -> bool {
         self.recording.config.egress_enabled
+    }
+
+    pub(crate) fn detail_response(&self, detail: MeetingDetail) -> MeetingDetailResponse {
+        MeetingDetailResponse::new(detail, self.recording_egress_enabled())
     }
 
     pub(crate) fn has_recording_egress(&self) -> bool {
