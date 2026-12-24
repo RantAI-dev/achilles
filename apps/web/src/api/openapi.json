@@ -12546,7 +12546,7 @@
         },
         "responses": {
           "200": {
-            "description": "The newest stored answer of that connection",
+            "description": "The answer that holds for that connection",
             "content": {
               "application/json": {
                 "schema": {
@@ -26693,7 +26693,7 @@
       },
       "RecordingConsentResponse": {
         "type": "object",
-        "description": "The newest stored answer of one connection.",
+        "description": "The answer that holds for one connection.",
         "required": [
           "connectionId",
           "decision",

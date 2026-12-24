@@ -64,7 +64,7 @@ pub(crate) struct PutRecordingConsentRequest {
     pub revision: i32,
 }
 
-/// The newest stored answer of one connection.
+/// The answer that holds for one connection.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecordingConsentResponse {
@@ -106,7 +106,7 @@ pub(super) fn parse_start_request(
     ),
     request_body = PutRecordingConsentRequest,
     responses(
-        (status = 200, description = "The newest stored answer of that connection", body = RecordingConsentResponse),
+        (status = 200, description = "The answer that holds for that connection", body = RecordingConsentResponse),
         (status = 400, description = "Malformed id or invalid body", body = ErrorEnvelope),
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "Origin disallowed", body = ErrorEnvelope),
