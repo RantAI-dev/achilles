@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Loader2 } from 'lucide-react';
 import {
   getRecordingDownload,
+  isPreparingRecording,
   triggerRecordingDownload,
   type MeetingRecordingResponse,
 } from '../../api/clients/meetingRecordings';
@@ -56,12 +57,30 @@ export interface MeetingRecordingsPanelProps {
   showToast?: RecordingToast;
 }
 
+/** What a `processing` recording says about itself. */
+function processingText(recording: MeetingRecordingResponse): string {
+  if (!isPreparingRecording(recording)) return 'Processing...';
+  if (recording.isDelayed) return 'Preparing takes longer than usual';
+  if (!recording.expectedReadyAt) return 'Preparing...';
+  const minutes = Math.max(1, Math.round((Date.parse(recording.expectedReadyAt) - Date.now()) / 60_000));
+  return `Preparing, ready in about ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+}
+
+/** What the recorder had to leave out. It names nobody and gives no reason. */
+function missingSentences(recording: MeetingRecordingResponse): string[] {
+  if (recording.status === 'failed') return [];
+  return [
+    recording.hasMissingPeople ? 'Some people are missing from this recording.' : null,
+    recording.hasMissingPictures ? 'Some pictures are missing from this recording.' : null,
+  ].filter((sentence) => sentence !== null);
+}
+
 function stateBadge(recording: MeetingRecordingResponse) {
   if (recording.status === 'processing') {
     return (
       <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-        <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin motion-reduce:animate-none" />
-        Processing...
+        <Loader2 aria-hidden="true" className="h-3 w-3 shrink-0 animate-spin motion-reduce:animate-none" />
+        {processingText(recording)}
       </span>
     );
   }
@@ -307,6 +326,11 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
                 </div>
                 {meta && <p className="mt-1 text-xs text-muted-foreground">{meta}</p>}
                 {failureReason && <p className="mt-1 text-xs text-muted-foreground">{failureReason}</p>}
+                {missingSentences(recording).map((sentence) => (
+                  <p key={sentence} className="mt-1 text-xs text-muted-foreground">
+                    {sentence}
+                  </p>
+                ))}
                 {(recording.status === 'ready' || showDelete) && (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     {recording.status === 'ready' && (
