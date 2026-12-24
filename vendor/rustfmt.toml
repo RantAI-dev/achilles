@@ -1,0 +1,2 @@
+# `cargo fmt --all` follows path dependencies into the copies, and a reformatted copy no longer equals upstream.
+disable_all_formatting = true
