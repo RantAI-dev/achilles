@@ -35,9 +35,12 @@ describe('magenta', () => {
     expect(hasMagenta(square(90, 230, 90))).toBe(true);
   });
 
-  test('both matrices of the codecs, and no other strong colour', () => {
+  test('both matrices of the codecs, also mixed up once, and no weaker or other colour', () => {
     expect(hasMagenta(square(32, 64, 64, [255, 0, 255], 709))).toBe(true);
-    for (const rgb of [[128, 0, 128], [255, 0, 0], [0, 0, 255], [255, 105, 180], [255, 255, 255]]) {
+    // Encoded with one matrix, shown with the other and encoded again.
+    expect(hasMagenta(square(32, 64, 64, [235, 0, 245]))).toBe(true);
+    expect(hasMagenta(square(32, 64, 64, [255, 39, 255], 709))).toBe(true);
+    for (const rgb of [[230, 25, 230], [128, 0, 128], [255, 0, 0], [0, 0, 255], [255, 105, 180], [255, 255, 255]]) {
       expect(hasMagenta(square(32, 64, 64, rgb))).toBe(false);
       expect(hasMagenta(square(32, 64, 64, rgb, 709))).toBe(false);
     }
