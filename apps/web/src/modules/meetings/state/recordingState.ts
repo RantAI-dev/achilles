@@ -134,6 +134,14 @@ export function forgetRecordingConsent(recordingId: string): void {
   if (consentedRecordingIds.delete(recordingId)) notify();
 }
 
+/** A Stay holds for one visit to the meeting, and a start that is still under way belongs to the visit before. */
+export function forgetRecordingConsents(): void {
+  hostStartGeneration += 1;
+  pendingHostStarts.clear();
+  consentedRecordingIds.clear();
+  notify();
+}
+
 export function markRecordingConsented(recordingId: string): void {
   if (!recordingId || consentedRecordingIds.has(recordingId)) return;
   consentedRecordingIds.add(recordingId);
