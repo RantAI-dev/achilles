@@ -1,0 +1,167 @@
+//! Our own tests of the send clock. LiveKit has none for the functions it is ported from; each
+//! value is worked out from the Go lines named next to it.
+#![allow(clippy::arithmetic_side_effects, reason = "tests")]
+
+use super::{RtpConverter, SendClock};
+use crate::forwarder::SenderReport;
+
+const SECOND: i64 = 1_000_000_000;
+const NOW: i64 = 50 * SECOND;
+
+fn started() -> SendClock {
+    let mut clock = SendClock::new();
+    clock.on_first_packet(NOW, 1_000_000, 90_000);
+    clock
+}
+
+/// A report received at `at` that says the source had `rtp` then.
+fn report(at: i64, rtp: u64) -> SenderReport {
+    SenderReport {
+        rtp_timestamp_ext: rtp,
+        at,
+        at_adjusted: at,
+        ..SenderReport::default()
+    }
+}
+
+#[test]
+fn the_ratio_is_reduced_by_ten_three_and_two() {
+    // rtpconverter.go:24-34
+    let ratio = |rate| {
+        let converter = RtpConverter::new(rate);
+        (converter.ts, converter.rtp)
+    };
+    assert_eq!(ratio(90_000), (100_000, 9));
+    assert_eq!(ratio(48_000), (62_500, 3));
+    assert_eq!(ratio(44_100), (10_000_000, 441));
+    assert_eq!(ratio(0), (1, 0));
+}
+
+#[test]
+fn a_conversion_cuts_towards_zero_and_wraps() {
+    // rtpconverter.go:55-57
+    let converter = RtpConverter::new(90_000);
+    assert_eq!(converter.to_rtp_ext(SECOND), 90_000);
+    // 11_111 ns is 0.99999 ticks, 11_112 ns is 1.00008
+    assert_eq!(converter.to_rtp_ext(11_111), 0);
+    assert_eq!(converter.to_rtp_ext(11_112), 1);
+    assert_eq!(converter.to_rtp_ext(-11_111), 0);
+    assert_eq!(converter.to_rtp_ext(-11_112), u64::MAX);
+    // 2^60 * 9 is 2^63 + 2^60, as an int64 -7 * 2^60; divided by 100_000
+    assert_eq!(
+        converter.to_rtp_ext(1 << 60).cast_signed(),
+        -80_704_505_322_479
+    );
+    // rtpconverter.go:44-49
+    assert_eq!(converter.to_duration_ext(90_000), SECOND);
+    assert_eq!(converter.to_duration_ext(1), 11_111);
+    assert_eq!(RtpConverter::new(0).to_duration_ext(7), 0);
+}
+
+#[test]
+fn nothing_is_expected_before_the_first_packet() {
+    // rtpstats_sender.go:855-858
+    let mut clock = SendClock::new();
+    assert_eq!(clock.expected_rtp_timestamp(NOW), None);
+    clock.set_clock_rate(90_000);
+    assert_eq!(clock.expected_rtp_timestamp(NOW), None);
+    // rtpstats_sender.go:506, a stream without a clock rate does not start
+    clock.on_first_packet(NOW, 1, 0);
+    assert_eq!(clock.expected_rtp_timestamp(NOW), None);
+    assert_eq!(clock.debug_state().clock_rate, 90_000);
+}
+
+#[test]
+fn the_expected_timestamp_grows_with_the_time() {
+    // rtpstats_sender.go:860-861
+    let clock = started();
+    assert_eq!(clock.expected_rtp_timestamp(NOW), Some(1_000_000));
+    assert_eq!(clock.expected_rtp_timestamp(NOW + SECOND), Some(1_090_000));
+    // before the first packet it goes back
+    assert_eq!(clock.expected_rtp_timestamp(NOW - SECOND), Some(910_000));
+}
+
+#[test]
+fn only_the_first_packet_sets_the_start() {
+    // rtpstats_sender.go:513 and 544
+    let mut clock = started();
+    clock.on_first_packet(NOW + SECOND, 5, 48_000);
+    assert_eq!(clock.debug_state(), started().debug_state());
+}
+
+#[test]
+fn an_older_timestamp_moves_the_start_timestamp_alone() {
+    // rtpstats_sender.go:635-643
+    let mut clock = started();
+    clock.on_packet(1_000_001);
+    assert_eq!(clock.debug_state(), started().debug_state());
+    clock.on_packet(999_000);
+    assert_eq!(clock.expected_rtp_timestamp(NOW), Some(999_000));
+    // before the start there is nothing to lower
+    let mut clock = SendClock::new();
+    clock.set_clock_rate(90_000);
+    clock.on_packet(5);
+    assert_eq!(clock.debug_state().ext_start_ts, None);
+}
+
+#[test]
+fn a_new_clock_rate_counts_from_the_same_start() {
+    // rtpstats_base.go:290-293
+    let mut clock = started();
+    clock.set_clock_rate(48_000);
+    assert_eq!(clock.expected_rtp_timestamp(NOW + SECOND), Some(1_048_000));
+    clock.set_clock_rate(0);
+    assert_eq!(clock.expected_rtp_timestamp(NOW + SECOND), None);
+}
+
+#[test]
+fn a_report_moves_a_late_first_packet_back() {
+    // rtpstats_base.go:466-488: one second after the first packet the source is 99_000 ticks past
+    // it, 1.1 s, so the first packet was 0.1 s late
+    let mut clock = started();
+    let at = NOW + SECOND;
+    clock.maybe_adjust_first_packet_time(at, &report(at, 7_099_000), 6_000_000);
+    assert_eq!(clock.debug_state().first_time, Some(NOW - SECOND / 10));
+    assert_eq!(clock.debug_state().start_time, Some(NOW));
+    assert_eq!(clock.expected_rtp_timestamp(at), Some(1_099_000));
+
+    // rtpstats_base.go:466-467, the time since the report came in counts
+    let mut clock = started();
+    clock.maybe_adjust_first_packet_time(at + SECOND, &report(at, 1_099_000), 0);
+    assert_eq!(clock.debug_state().first_time, Some(NOW - SECOND / 10));
+}
+
+#[test]
+fn a_report_never_moves_the_first_packet_forward() {
+    // rtpstats_base.go:480
+    let mut clock = started();
+    let at = NOW + SECOND;
+    clock.maybe_adjust_first_packet_time(at, &report(at, 1_080_000), 0);
+    // rtpstats_base.go:469-472, before the start
+    clock.maybe_adjust_first_packet_time(at, &report(at, 999_999), 0);
+    assert_eq!(clock.debug_state(), started().debug_state());
+}
+
+#[test]
+fn a_move_of_more_than_fifteen_seconds_is_ignored() {
+    // rtpstats_base.go:481
+    let at = NOW + SECOND;
+    let mut clock = started();
+    clock.maybe_adjust_first_packet_time(at, &report(at, 1_000_000 + 16 * 90_000 + 9), 0);
+    assert_eq!(clock.debug_state(), started().debug_state());
+    clock.maybe_adjust_first_packet_time(at, &report(at, 1_000_000 + 16 * 90_000), 0);
+    assert_eq!(clock.debug_state().first_time, Some(NOW - 15 * SECOND));
+}
+
+#[test]
+fn two_minutes_after_the_start_no_report_counts() {
+    // rtpstats_base.go:456
+    let late = NOW + 120 * SECOND;
+    // one second more than the 120 that passed
+    let ts = 1_000_000 + 121 * 90_000;
+    let mut clock = started();
+    clock.maybe_adjust_first_packet_time(late + 1, &report(late + 1, ts), 0);
+    assert_eq!(clock.debug_state(), started().debug_state());
+    clock.maybe_adjust_first_packet_time(late, &report(late, ts), 0);
+    assert_eq!(clock.debug_state().first_time, Some(NOW - SECOND));
+}
