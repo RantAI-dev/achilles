@@ -58,7 +58,7 @@ const track: Check = (v) => object(TRACK)(v) && known(v as Track);
 
 const STATE: Shape = {
   us: int,
-  clock: object({ offsetUs: int, errUs: (v) => int(v) && (v as number) >= 0 }),
+  clock: object({ offsetUs: int, errUs: int }),
   connected: flag,
   people: list(object(PERSON)),
   tracks: list(track),
