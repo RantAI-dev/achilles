@@ -31,6 +31,7 @@ import { useMeetingChatSeen } from './chat/meetingChatSeen';
 import { useMeetingChat } from './chat/useMeetingChat';
 import { MeetingRecordingsPanel } from './MeetingRecordingsPanel';
 import { MeetingStage } from './MeetingStage';
+import { RecordingConsentControls } from './RecordingConsentControls';
 import { RecordingConsentDialog } from './RecordingConsentDialog';
 import { NewMeetingDialog } from './NewMeetingDialog';
 import { useMeetingAgendaDocId, useVisibleMeetingEvent } from './state/meetingAgenda';
@@ -441,6 +442,7 @@ export const MeetingsModule: React.FC = () => {
                   />
                 )}
               </div>
+              <RecordingConsentControls controls={sessionState.consentControls} />
               <div ref={barRef}>
                 <MeetingControlBar
                   meeting={meeting}
@@ -475,6 +477,7 @@ export const MeetingsModule: React.FC = () => {
           <StageAudio session={sessionState.session} />
           <RecordingConsentDialog
             prompt={sessionState.consentPrompt}
+            afterWithdrawal={sessionState.consentControls?.afterWithdrawal}
             onStay={() => sessionState.acceptConsent()}
             onLeave={() => sessionState.declineConsent()}
           />

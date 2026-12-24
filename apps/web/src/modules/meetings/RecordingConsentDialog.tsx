@@ -10,6 +10,8 @@ export interface RecordingConsentDialogProps {
   onLeave: () => Promise<void> | void;
   /** External busy flag (for example a join already in flight); either button disables while set. */
   busy?: boolean;
+  /** The person withdrew from this recording and is asked again. */
+  afterWithdrawal?: boolean;
 }
 
 function deviceCopy(prompt: RecordingConsentPrompt): string | null {
@@ -35,6 +37,7 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
   onStay,
   onLeave,
   busy = false,
+  afterWithdrawal = false,
 }) => {
   const container = usePortalContainer();
   const stayRef = useRef<HTMLButtonElement | null>(null);
@@ -71,6 +74,11 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
               <BaseDialog.Description className="mt-2 text-sm text-muted-foreground">
                 By staying in this meeting, you agree to be recorded.
               </BaseDialog.Description>
+              {afterWithdrawal && (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  What was recorded before you withdrew stays in the recording.
+                </p>
+              )}
               {devices && <p className="mt-2 text-sm text-muted-foreground">{devices}</p>}
               {prompt?.screenShareStopped && (
                 <p className="mt-2 text-sm text-muted-foreground">
