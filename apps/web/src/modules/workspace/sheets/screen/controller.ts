@@ -7,7 +7,7 @@ import { selectCell } from '../grid/selection';
 import type { GridAxisName, GridSelection, SheetGridHandle } from '../grid/types';
 import type { ActionResult, ActionReturn, RawChange, Refusal, SheetTab, SheetView } from '../model/types';
 import { Editing } from './editing';
-import { NO_LONGER_EDITABLE, partDone, REFUSAL_TEXT, STEP_FAILED, STILL_WRITING, stoppedBy } from './refusalText';
+import { LOADED_AGAIN, NO_LONGER_EDITABLE, partDone, REFUSAL_TEXT, STEP_FAILED, STILL_WRITING, stoppedBy } from './refusalText';
 import { sameSelection, toIds, toPositions, type IdSelection } from './selectionIds';
 import { SCREEN_CLOSED } from './leaving';
 import type { PeerPlace } from './sheetPresence';
@@ -109,7 +109,7 @@ export class Controller {
   }
 
   detach(): void {
-    this.editing.drop('the document was reloaded');
+    this.editing.drop(LOADED_AGAIN);
     for (const off of this.off) off();
     this.off = [];
     this.workbook = null;
@@ -210,7 +210,7 @@ export class Controller {
     if (raw && !this.tabs.some((tab) => tab.id === sheetId)) return 'its sheet was hidden';
     const { editable, phase, notice } = this.session.getSnapshot();
     if (this.phone || notice?.kind === 'accessLost' || (!editable && phase === 'live')) return 'you can no longer edit';
-    return !raw || phase === 'loading' || phase === 'joining' ? 'the document was reloaded' : 'another sheet was opened';
+    return !raw || phase === 'loading' || phase === 'joining' ? LOADED_AGAIN : 'another sheet was opened';
   }
 
   dismiss(id: number): void {

@@ -11,7 +11,7 @@ import type { Controller } from './controller';
 import { HeldStructure } from './heldStructure';
 import { stepFrom } from './movePos';
 import { canPoint, referenceTo } from './pointing';
-import { REFUSAL_TEXT, STILL_WRITING, stoppedBy } from './refusalText';
+import { LOADED_AGAIN, REFUSAL_TEXT, STILL_WRITING, stoppedBy } from './refusalText';
 
 export interface Edit {
   sheet: string;
@@ -274,7 +274,7 @@ export class Editing {
   sessionChanged(): void {
     const { c } = this;
     if (!this.edit || !c.workbook || c.mayWrite(c.workbook.doc)) return;
-    this.drop(c.reloading(c.workbook) ? 'the document was reloaded' : 'you can no longer edit');
+    this.drop(c.reloading(c.workbook) ? LOADED_AGAIN : 'you can no longer edit');
   }
 
   /** Rows, columns or names moved: an open formula follows, but never under an input method. */

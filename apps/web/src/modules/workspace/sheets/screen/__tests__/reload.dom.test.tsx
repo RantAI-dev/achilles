@@ -129,8 +129,25 @@ describe('a new document object', () => {
     await restore(view, view.h.room.snapshot());
     const notices = view.getByRole('region', { name: 'Notices' }).textContent;
     expect(notices).toContain('half done');
-    expect(notices).toContain('the document was reloaded');
+    expect(notices).toContain('the document had to be loaded again');
     expect(view.input().value).not.toContain('half done');
     expect(view.stored(3, 1)).toBeUndefined();
+  });
+});
+
+describe('an open edit when the document is asked for again', () => {
+  test.each([
+    ['a conflict that keeps the copy shown here', 4409],
+    ['a refused change', 4400],
+  ])('is not said to be lost to a reload after %s', async (_what, code) => {
+    const view = await mount(filled());
+    view.click(3, 1);
+    view.type('half done');
+    const { room } = view.h;
+    await act(() => void room.end(room.last(), code));
+    await view.settle(180);
+    const notices = view.getByRole('region', { name: 'Notices' }).textContent;
+    expect(notices).toContain('Your edit was not saved: the document had to be loaded again.');
+    expect(notices).toContain('half done');
   });
 });

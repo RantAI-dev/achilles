@@ -136,6 +136,6 @@ test('a name typed when the document is loaded anew is handed back', async () =>
   await act(() => view.h.advance(5_000));
   await view.settle(180);
 
-  expect(notices(view)).toContain('The new name was not saved: the document was reloaded.');
+  expect(notices(view)).toContain('The new name was not saved: the document had to be loaded again.');
   await waitFor(() => expect(document.activeElement).toBe(view.input()));
 });
