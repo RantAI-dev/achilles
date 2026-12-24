@@ -1,0 +1,305 @@
+diff --git a/crates/rtc/src/early_settings.rs b/crates/rtc/src/early_settings.rs
+new file mode 100644
+index 000000000..dc24a1ee9
+--- /dev/null
++++ b/crates/rtc/src/early_settings.rs
+@@ -0,0 +1,38 @@
++//! `UpdateTrackSettings` for tracks the participant has not subscribed to yet: kept by track sid
++//! and applied when the subscription happens. They never cause a subscription.
++
++use std::time::Instant;
++
++use crabkit_proto as pb;
++
++use crate::engine::Engine;
++use crate::state::{MAX_WANTED, Pid, TrackKey};
++
++impl Engine {
++    /// Keep `s` for `sid` until `sub` subscribes to it (the latest per track wins).
++    pub(crate) fn keep_track_settings(&mut self, sub: Pid, sid: &str, s: &pb::UpdateTrackSettings) {
++        let Some(p) = self.parts.get_mut(&sub) else { return };
++        if p.early_settings.len() < MAX_WANTED || p.early_settings.contains_key(sid) {
++            // without the request's sids: every entry would hold the whole list
++            p.early_settings.insert(sid.to_owned(), pb::UpdateTrackSettings { track_sids: Vec::new(), ..*s });
++        }
++    }
++
++    /// `sub` just subscribed to `key`: apply what it asked for before.
++    pub(crate) fn apply_early_settings(&mut self, sub: Pid, key: TrackKey, sid: &str, now: Instant) {
++        let Some(s) = self.parts.get_mut(&sub).and_then(|p| p.early_settings.remove(sid)) else { return };
++        self.update_track_settings(sub, key, &s);
++        // not on the next tick: the first packets would come from the default layer
++        self.flush_track_settings(sub, now);
++    }
++
++    /// Track `sid` is no longer in `room`.
++    pub(crate) fn forget_early_settings(&mut self, room: &str, sid: &str) {
++        let Some(r) = self.rooms.get(room) else { return };
++        for pid in &r.participants {
++            if let Some(p) = self.parts.get_mut(pid) {
++                p.early_settings.remove(sid);
++            }
++        }
++    }
++}
+diff --git a/crates/rtc/src/forward.rs b/crates/rtc/src/forward.rs
+index a9839244b..7ce8735ec 100644
+--- a/crates/rtc/src/forward.rs
++++ b/crates/rtc/src/forward.rs
+@@ -135,6 +135,12 @@ impl Engine {
+         let p = self.parts.get_mut(&pid).expect("checked");
+         p.wanted.clear();
+         p.denied.clear();
++        p.early_settings.clear();
++        for key in &published {
++            if let Some(sid) = self.tracks.get(key).map(|t| t.info.sid.clone()) {
++                self.forget_early_settings(room, &sid);
++            }
++        }
+         let mut left = self.participant_info(pid);
+         left.state = ParticipantState::Disconnected as i32;
+         left.disconnect_reason = pb::DisconnectReason::Migration as i32;
+@@ -556,6 +562,7 @@ impl Engine {
+             wanted: Default::default(),
+             sub_limited: Vec::new(),
+             settings_pending: Default::default(),
++            early_settings: Default::default(),
+             settings_applied: None,
+             last_simulate: None,
+             data_tokens: (crate::data::DATA_BURST_BYTES, now),
+diff --git a/crates/rtc/src/lib.rs b/crates/rtc/src/lib.rs
+index 4725a81d9..7b4f05060 100644
+--- a/crates/rtc/src/lib.rs
++++ b/crates/rtc/src/lib.rs
+@@ -19,6 +19,7 @@ mod forward;
+ pub mod link;
+ pub mod datatrack;
+ pub mod agents;
++mod early_settings;
+ mod engine;
+ pub mod ids;
+ mod media;
+diff --git a/crates/rtc/src/media.rs b/crates/rtc/src/media.rs
+index bcc1f4b3a..b49cb0ce5 100644
+--- a/crates/rtc/src/media.rs
++++ b/crates/rtc/src/media.rs
+@@ -558,6 +558,7 @@ impl Engine {
+         if self.track_sids.get(&t.info.sid) == Some(&key) {
+             self.track_sids.remove(&t.info.sid);
+         }
++        self.forget_early_settings(&t.room, &t.info.sid);
+         Some(t)
+     }
+ 
+@@ -631,6 +632,7 @@ impl Engine {
+         // a proxy track subscribes at its source before reporting what it needs
+         self.proxy_subscribers_changed(key);
+         self.relay(host, Relay::AddDown { sub: sub_id, track: track_ref, meta: Box::new(meta) }, now);
++        self.apply_early_settings(sub, key, &sid, now);
+         self.update_dynacast(key, now);
+         let Some(track) = self.tracks.get_mut(&key) else { return };
+         // first subscriber → tell the publisher (track_subscribed)
+@@ -732,10 +734,13 @@ impl Engine {
+     }
+ 
+     /// Queue `UpdateTrackSettings` for one downtrack (latest per track wins);
+-    /// [`Engine::flush_track_settings`] applies them.
++    /// [`Engine::flush_track_settings`] applies them. Without a subscription
++    /// they are kept until there is one.
+     pub(crate) fn update_track_settings(&mut self, sub: Pid, key: TrackKey, s: &pb::UpdateTrackSettings) {
+         let Some(track) = self.tracks.get(&key) else { return };
+         if !self.parts.get(&sub).is_some_and(|p| p.subscribed.contains(&key) && p.sub_host.is_some()) {
++            let sid = track.info.sid.clone();
++            self.keep_track_settings(sub, &sid, s);
+             return;
+         }
+         let desired_max = if track.kind == MediaKind::Video {
+diff --git a/crates/rtc/src/session.rs b/crates/rtc/src/session.rs
+index a27360d9f..86d285445 100644
+--- a/crates/rtc/src/session.rs
++++ b/crates/rtc/src/session.rs
+@@ -336,6 +336,7 @@ impl Engine {
+             wanted: Default::default(),
+             sub_limited: Vec::new(),
+             settings_pending: Default::default(),
++            early_settings: Default::default(),
+             settings_applied: None,
+             last_simulate: None,
+             data_tokens: (crate::data::DATA_BURST_BYTES, now),
+diff --git a/crates/rtc/src/signal.rs b/crates/rtc/src/signal.rs
+index 6789aa3e5..e770ecc0b 100644
+--- a/crates/rtc/src/signal.rs
++++ b/crates/rtc/src/signal.rs
+@@ -50,8 +50,8 @@ impl Engine {
+                         // queued, coalesced; the host asks for a keyframe
+                         // itself when re-enabled
+                         self.update_track_settings(pid, k, &s);
+-                    } else {
+-                        self.forwarded_track_settings(pid, sid, &s, now);
++                    } else if !self.forwarded_track_settings(pid, sid, &s, now) {
++                        self.keep_track_settings(pid, sid, &s);
+                     }
+                 }
+                 self.maybe_flush_track_settings(pid, now);
+diff --git a/crates/rtc/src/state.rs b/crates/rtc/src/state.rs
+index 0edd7c350..20ad63476 100644
+--- a/crates/rtc/src/state.rs
++++ b/crates/rtc/src/state.rs
+@@ -88,6 +88,9 @@ pub struct Participant {
+     /// UpdateTrackSettings not yet applied (coalesced): track → (disabled,
+     /// desired max layer)
+     pub settings_pending: FxHashMap<TrackKey, (bool, Option<u8>)>,
++    /// UpdateTrackSettings for tracks not subscribed yet, by track sid
++    /// (bounded by [`MAX_WANTED`])
++    pub early_settings: FxHashMap<String, pb::UpdateTrackSettings>,
+     /// when UpdateTrackSettings were last applied
+     pub settings_applied: Option<Instant>,
+     /// last SimulateScenario speaker update (rate limit)
+diff --git a/crates/rtc/src/tests.rs b/crates/rtc/src/tests.rs
+index 5a05f703c..f76eb09c1 100644
+--- a/crates/rtc/src/tests.rs
++++ b/crates/rtc/src/tests.rs
+@@ -402,6 +402,143 @@ fn track_settings_are_coalesced() {
+     assert!(e.parts[&b.pid].settings_pending.is_empty());
+ }
+ 
++fn track_setting(sid: &str, q: pb::VideoQuality) -> pb::SignalRequest {
++    pb::SignalRequest {
++        message: Some(Req::TrackSetting(pb::UpdateTrackSettings {
++            track_sids: vec![sid.to_owned()],
++            quality: q as i32,
++            ..Default::default()
++        })),
++    }
++}
++
++/// (desired layer, disabled) of `pid`'s downtrack of `key`.
++fn down(e: &Engine, pid: Pid, key: TrackKey) -> (u8, bool) {
++    let d = &e.subs[&SubId { home: 0, pid }].downtracks[&TrackRef { home: 0, key }];
++    (d.selector.desired_max(), d.disabled)
++}
++
++#[test]
++fn early_settings_apply_when_the_subscription_happens() {
++    let mut e = engine();
++    let a = join(&mut e, "r", "a");
++    let b = join(&mut e, "r", "b");
++    let key = fake_track(&mut e, a.pid, MediaKind::Video);
++    let sid = e.tracks[&key].info.sid.clone();
++    let now = Instant::now();
++    let mut req = track_setting(&sid, pb::VideoQuality::Low);
++    if let Some(Req::TrackSetting(s)) = &mut req.message {
++        s.disabled = true;
++    }
++    e.on_signal(b.pid, req, now);
++    e.subscribe(b.pid, key);
++    assert_eq!(down(&e, b.pid, key), (0, true), "at once, not on the next tick");
++    assert!(e.parts[&b.pid].early_settings.is_empty(), "used once");
++}
++
++#[test]
++fn early_settings_wait_for_a_track_that_is_not_there_yet() {
++    let mut e = engine();
++    let a = join(&mut e, "r", "a");
++    let b = join(&mut e, "r", "b");
++    e.on_signal(b.pid, track_setting("TR_later", pb::VideoQuality::Low), Instant::now());
++    let key = fake_track(&mut e, a.pid, MediaKind::Video);
++    let mut t = e.tracks.remove(&key).unwrap();
++    t.info.sid = "TR_later".into();
++    e.insert_track(t);
++    e.subscribe(b.pid, key);
++    assert_eq!(down(&e, b.pid, key), (0, false));
++}
++
++#[test]
++fn the_latest_early_settings_win() {
++    let mut e = engine();
++    let a = join(&mut e, "r", "a");
++    let b = join(&mut e, "r", "b");
++    let key = fake_track(&mut e, a.pid, MediaKind::Video);
++    let sid = e.tracks[&key].info.sid.clone();
++    let now = Instant::now();
++    e.on_signal(b.pid, track_setting(&sid, pb::VideoQuality::Low), now);
++    e.on_signal(b.pid, track_setting(&sid, pb::VideoQuality::Medium), now);
++    e.subscribe(b.pid, key);
++    assert_eq!(down(&e, b.pid, key), (1, false));
++}
++
++#[test]
++fn early_settings_do_not_subscribe() {
++    let mut e = engine();
++    let a = join(&mut e, "r", "a");
++    let b = join(&mut e, "r", "b");
++    let key = fake_track(&mut e, a.pid, MediaKind::Video);
++    let sid = e.tracks[&key].info.sid.clone();
++    let now = Instant::now();
++    e.on_signal(b.pid, track_setting(&sid, pb::VideoQuality::Low), now);
++    e.on_signal(b.pid, track_setting("TR_later", pb::VideoQuality::Low), now);
++    assert_eq!(e.parts[&b.pid].early_settings.len(), 2);
++    e.subscribe_wanted(b.pid);
++    e.tick(now);
++    let p = &e.parts[&b.pid];
++    assert!(p.subscribed.is_empty() && p.wanted.is_empty());
++    assert!(e.tracks[&key].subscribers.is_empty());
++}
++
++#[test]
++fn early_settings_are_bounded() {
++    let mut e = engine();
++    let a = join(&mut e, "r", "a");
++    let now = Instant::now();
++    let max = crate::state::MAX_WANTED;
++    for i in 0..max + 50 {
++        e.on_signal(a.pid, track_setting(&format!("TR_x{i}"), pb::VideoQuality::Low), now);
++    }
++    assert_eq!(e.parts[&a.pid].early_settings.len(), max);
++    // a track already kept still takes its latest settings
++    e.on_signal(a.pid, track_setting("TR_x0", pb::VideoQuality::High), now);
++    assert_eq!(e.parts[&a.pid].early_settings["TR_x0"].quality, pb::VideoQuality::High as i32);
++}
++
++#[test]
++fn early_settings_end_with_the_track() {
++    let mut e = engine();
++    let a = join(&mut e, "r", "a");
++    let b = join(&mut e, "r", "b");
++    let now = Instant::now();
++    let [ended, moved] = [0; 2].map(|_| fake_track(&mut e, a.pid, MediaKind::Video));
++    for key in [ended, moved] {
++        let sid = e.tracks[&key].info.sid.clone();
++        e.on_signal(b.pid, track_setting(&sid, pb::VideoQuality::Low), now);
++    }
++    assert_eq!(e.parts[&b.pid].early_settings.len(), 2);
++    e.unpublish_track(ended, false);
++    assert_eq!(e.parts[&b.pid].early_settings.len(), 1);
++    // the publisher takes its track to another room
++    e.move_participant("r", "a", "other", String::new(), now).expect("move");
++    assert!(e.parts[&b.pid].early_settings.is_empty());
++}
++
++#[test]
++fn early_settings_end_when_the_person_leaves() {
++    let mut e = engine();
++    let a = join(&mut e, "r", "a");
++    let b = join(&mut e, "r", "b");
++    let key = fake_track(&mut e, a.pid, MediaKind::Video);
++    let sid = e.tracks[&key].info.sid.clone();
++    let now = Instant::now();
++    e.on_signal(b.pid, track_setting(&sid, pb::VideoQuality::Low), now);
++    assert_eq!(e.parts[&b.pid].early_settings.len(), 1);
++    e.close_participant(b.pid, pb::DisconnectReason::ClientInitiated, true);
++    let b = join(&mut e, "r", "b");
++    assert!(e.parts[&b.pid].early_settings.is_empty());
++    e.subscribe(b.pid, key);
++    assert_eq!(down(&e, b.pid, key), (3, false), "back with the default");
++    // leaving for another room is leaving too
++    e.unsubscribe(b.pid, key);
++    e.on_signal(b.pid, track_setting(&sid, pb::VideoQuality::Low), now);
++    assert_eq!(e.parts[&b.pid].early_settings.len(), 1);
++    e.move_participant("r", "b", "other", String::new(), now).expect("move");
++    assert!(e.parts[&b.pid].early_settings.is_empty());
++}
++
+ // ----------------------------------------------------- subscription limits
+ 
+ #[test]
