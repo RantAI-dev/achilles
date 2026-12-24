@@ -17,7 +17,7 @@ const MAX_CHAIN: usize = 8;
 /// The lexer counts a column name in an `i32`, which seven letters overflow.
 const MAX_COLUMN_LETTERS: usize = 6;
 /// The lexer copies the rest of the text at each `#`.
-const MAX_HASHES: usize = 1_024;
+pub const MAX_HASHES: usize = 1_024;
 
 /// One token and its bytes in the text.
 pub(crate) struct Lexed {

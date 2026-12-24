@@ -1,6 +1,7 @@
 //! The rules of the XML parts of a workbook beside its sheets.
 
 use achilles_office::OfficeError;
+use achilles_sheet_calc::MAX_HASHES;
 use achilles_sheet_codec::limits::{
     MAX_FORMULA_DEPTH, MAX_FORMULA_UTF16, MAX_NAME_LEN, MAX_NAMES, MAX_ORDER,
 };
@@ -365,6 +366,7 @@ pub(crate) fn too_big(formula: &str) -> bool {
         return true;
     }
     let mut depth = 0_usize;
+    let mut marks = 0_usize;
     let mut quote = None;
     for c in formula.chars() {
         match (quote, c) {
@@ -378,8 +380,27 @@ pub(crate) fn too_big(formula: &str) -> bool {
                 }
             }
             (None, ')' | '}') => depth = depth.saturating_sub(1),
+            (None, '#') => {
+                marks += 1;
+                if marks > MAX_HASHES {
+                    return true;
+                }
+            }
             (None, _) => {}
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_formula_holds_a_limited_number_of_marks() {
+        let marks = |count| vec!["#N/A"; count].join("&");
+        assert!(!too_big(&marks(MAX_HASHES)));
+        assert!(too_big(&marks(MAX_HASHES + 1)));
+        assert!(!too_big(&format!("\"{}\"", "#".repeat(2 * MAX_HASHES))));
+    }
 }

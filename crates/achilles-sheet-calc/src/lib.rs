@@ -23,7 +23,7 @@ mod values;
 pub use a1::to_a1;
 pub use evaluate::{CalcError, HERE_MAX_NESTING, evaluate, evaluate_here};
 pub use general::full_numbers;
-pub use lex::readable_formula;
+pub use lex::{MAX_HASHES, readable_formula};
 pub use retarget::retarget;
 pub use stable::{Stabilizer, StableError, to_stable};
 pub use values::{CellValue, SheetValues, Value, Values};

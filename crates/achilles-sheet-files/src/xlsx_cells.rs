@@ -448,11 +448,11 @@ impl Reader<'_, '_> {
             let index = name.tab.unwrap_or(self.book.worksheets.len());
             let stabilizer = &self.stabilizer;
             let store = |typed: &str| store(stabilizer, typed, index);
-            let found = if rules::defined_name(&name.name).is_ok() {
-                self.converter.name(&name.text, name.tab.is_some(), store)
-            } else {
-                None
-            };
+            // A name past the limit on looked-up names is not parsed.
+            let asked = rules::defined_name(&name.name).is_ok() && self.lookups.reader(&name.text);
+            let found = asked
+                .then(|| self.converter.name(&name.text, name.tab.is_some(), store))
+                .flatten();
             let gives = found.as_ref().filter(|_| is_valid_identifier(&name.name));
             let gives = gives.map_or(Use::None, |(_, gives)| *gives);
             self.converter.define(name.tab, &name.name, gives);
