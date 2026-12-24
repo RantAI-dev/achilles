@@ -244,6 +244,14 @@ describe('the notes', () => {
     expect(view.find('.ProseMirror') === null).toBe(true);
   });
 
+  it('close for printing with Ctrl+P, as with the button', async () => {
+    const view = await mount(room(withBox));
+    await openBox(view);
+    await act(async () => void view.key('p', { ctrlKey: true }, field(view)));
+    await view.settle();
+    expect([view.find('.ProseMirror') === null, document.querySelectorAll('[data-print-page]').length > 0]).toStrictEqual([true, true]);
+  });
+
   it('that have text are read by a reader', async () => {
     const view = await mount(room(withBox));
     await button(view, 'Edit speaker notes');
