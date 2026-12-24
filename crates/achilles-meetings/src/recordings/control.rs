@@ -11,6 +11,10 @@
 //! A call that may change the recording's status takes `lock_recording` first. A call that only
 //! adds a row to the recording takes the recording row in a weaker mode first. A call that only
 //! touches its job takes the job alone.
+//!
+//! Every call opens its transaction with `achilles_db::begin_request`, as the other recording
+//! workers do: a wait for a lock ends after 5 s and the call answers `Unavailable`, so a worker
+//! never hangs behind a lock and can make the same call again.
 
 mod capture;
 mod compose;

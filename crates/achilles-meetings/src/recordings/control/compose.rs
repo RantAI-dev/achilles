@@ -128,7 +128,7 @@ impl RecorderControl {
     /// recording as it is: the job stands back for an hour.
     pub async fn claim_compose(&self, owner: &str) -> Result<Option<ComposeGrant>, ControlError> {
         check_owner(owner)?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let answer = self.claim_compose_in(&mut tx, owner).await;
         let (recording_id, fence, after) = match settle(tx, answer).await? {
             Claimed::Nothing => return Ok(None),
@@ -221,7 +221,7 @@ impl RecorderControl {
         fence: i64,
         progress_ms: i64,
     ) -> Result<Lease, ControlError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let answer = renew_in(&mut tx, recording_id, fence, progress_ms).await;
         settle(tx, answer).await
     }
@@ -279,7 +279,7 @@ impl RecorderControl {
             Err(err) => return Err(ControlError::Unavailable(err.to_string())),
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let duration_seconds = result.duration_ms.max(0) / 1000;
         let answer = finish_in(
             &mut tx,
@@ -318,7 +318,7 @@ impl RecorderControl {
         code: &'static str,
         after: AfterFailure,
     ) -> Result<(), ControlError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let answer = end_run_in(&mut tx, recording_id, fence, code, after).await;
         settle(tx, answer).await
     }
