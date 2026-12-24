@@ -20,6 +20,7 @@ export function validArea(sheet: SheetMirror, { top, left, bottom, right }: Area
   return within(top, rows.count) && within(bottom, rows.count) && within(left, cols.count) && within(right, cols.count) && top <= bottom && left <= right;
 }
 
+/** Rows and columns that are chosen together: the areas with one span of columns. */
 interface Target {
   rows: string[];
   cols: string[];
@@ -51,37 +52,78 @@ class Writes {
   }
 }
 
-const restyleSteps = (context: Context, sheetId: string, area: Area, restyle: Restyle): Prepared => {
+/** The rows of the areas with one span of columns, each row once. */
+interface Span {
+  left: number;
+  right: number;
+  rows: Set<number>;
+}
+
+function spansOf(areas: readonly Area[]): Span[] {
+  const spans = new Map<string, Span>();
+  for (const { top, left, bottom, right } of areas) {
+    const key = `${left}:${right}`;
+    let span = spans.get(key);
+    if (!span) spans.set(key, (span = { left, right, rows: new Set() }));
+    for (let row = top; row <= bottom; row += 1) span.rows.add(row);
+  }
+  return [...spans.values()];
+}
+
+/** The cells of the spans, one that several hold counted once. */
+function cellsOf(spans: readonly Span[]): number {
+  /** The last column counted of each row: the spans come in the order of their first columns. */
+  const counted = new Map<number, number>();
+  let cells = 0;
+  for (const { left, right, rows } of [...spans].sort((a, b) => a.left - b.left)) {
+    for (const row of rows) {
+      const from = Math.max(left - 1, counted.get(row) ?? 0);
+      if (right <= from) continue;
+      cells += right - from;
+      counted.set(row, right);
+    }
+  }
+  return cells;
+}
+
+const restyleSteps = (context: Context, sheetId: string, area: Area | readonly Area[], restyle: Restyle): Prepared => {
   const sheet = context.book.sheet(sheetId);
   if (!sheet) return refused('sheet');
-  if (!validArea(sheet, area)) return refused('area');
-  const lines = (axis: 'rows' | 'cols', from: number, to: number) =>
-    Array.from({ length: to - from + 1 }, (_, i) => sheet[axis].at(from + i) as string);
-  const wholeRows = area.left === 1 && area.right === sheet.cols.count;
-  const wholeCols = area.top === 1 && area.bottom === sheet.rows.count;
-  if (!wholeRows && !wholeCols && !restyle.onlyStyled && (area.bottom - area.top + 1) * (area.right - area.left + 1) > MAX_CELL_STYLES) {
+  const areas = 'top' in area ? [area] : area;
+  if (!areas.every((one) => validArea(sheet, one))) return refused('area');
+  const spans = spansOf(areas);
+  const wholeRows = ({ left, right }: Span) => left === 1 && right === sheet.cols.count;
+  const wholeCols = ({ rows }: Span) => rows.size === sheet.rows.count;
+  if (!restyle.onlyStyled && cellsOf(spans.filter((span) => !wholeRows(span) && !wholeCols(span))) > MAX_CELL_STYLES) {
     return refused('cellStyles');
   }
-  const target: Target = { rows: lines('rows', area.top, area.bottom), cols: lines('cols', area.left, area.right), wholeRows, wholeCols };
-  return { plan: () => plan(context, sheetId, target, restyle) };
+  const targets = spans.map((span): Target => ({
+    rows: Array.from(span.rows, (row) => sheet.rows.at(row) as string),
+    cols: Array.from({ length: span.right - span.left + 1 }, (_, i) => sheet.cols.at(span.left + i) as string),
+    wholeRows: wholeRows(span),
+    wholeCols: wholeCols(span),
+  }));
+  return { plan: () => plan(context, sheetId, targets, restyle) };
 };
 
-function plan({ book }: Context, sheetId: string, target: Target, restyle: Restyle): Planned {
+function plan({ book }: Context, sheetId: string, chosen: readonly Target[], restyle: Restyle): Planned {
   const sheet = book.sheet(sheetId);
   if (!sheet) return refused('sheet');
   const table = book.raw.styles;
   const known = (id: string | undefined): SheetStyle | undefined => (id === undefined ? undefined : table.get(id));
   const out = new Writes(table);
 
-  const rows = target.rows.filter((id) => sheet.rows.numberOf(id) !== null);
-  const cols = target.cols.filter((id) => sheet.cols.numberOf(id) !== null);
-  const rowSet = new Set(rows);
-  const colSet = new Set(cols);
+  const targets = chosen.map((target) => ({
+    ...target,
+    rows: target.rows.filter((id) => sheet.rows.numberOf(id) !== null),
+    cols: target.cols.filter((id) => sheet.cols.numberOf(id) !== null),
+  }));
   const lineStyle = (axis: 'rowProps' | 'colProps', id: string) => known(sheet[axis].values.get(id)?.style);
 
   // Whole columns, also when the whole sheet is chosen; else whole rows.
   const newLines = new Map<string, SheetStyle | undefined>();
   const restyleLine = (axis: 'rowProps' | 'colProps', id: string) => {
+    if (newLines.has(`${axis}/${id}`)) return;
     const old = sheet[axis].values.get(id);
     const present = known(old?.style);
     const next = restyle.line(present ?? {});
@@ -93,11 +135,14 @@ function plan({ book }: Context, sheetId: string, target: Target, restyle: Resty
     else props.style = style;
     out[axis].push([id, Object.keys(props).length > 0 ? props : null]);
   };
-  if (target.wholeCols) {
-    for (const col of cols) restyleLine('colProps', col);
-    if (target.wholeRows) for (const row of rows) if (lineStyle('rowProps', row)) restyleLine('rowProps', row);
-  } else if (target.wholeRows) {
-    for (const row of rows) restyleLine('rowProps', row);
+  // The lines of every target first, so that a cell is judged with all of them changed.
+  for (const { rows, cols, wholeRows, wholeCols } of targets) {
+    if (wholeCols) {
+      for (const col of cols) restyleLine('colProps', col);
+      if (wholeRows) for (const row of rows) if (lineStyle('rowProps', row)) restyleLine('rowProps', row);
+    } else if (wholeRows) {
+      for (const row of rows) restyleLine('rowProps', row);
+    }
   }
 
   const after = (axis: 'rowProps' | 'colProps', id: string) =>
@@ -117,7 +162,10 @@ function plan({ book }: Context, sheetId: string, target: Target, restyle: Resty
     return out.cellStyles.length <= MAX_CELL_STYLES;
   };
 
-  const visit = (): boolean => {
+  const visit = (target: Target): boolean => {
+    const { rows, cols } = target;
+    const rowSet = new Set(rows);
+    const colSet = new Set(cols);
     const whole = target.wholeRows || target.wholeCols;
     if (!whole && !restyle.onlyStyled) {
       return rows.every((row) => cols.every((col) => restyleCell(row, col)));
@@ -143,7 +191,7 @@ function plan({ book }: Context, sheetId: string, target: Target, restyle: Resty
       styledCols.every((col) => rows.every((row) => restyleCell(row, col)))
     );
   };
-  if (!visit()) return refused('cellStyles');
+  if (!targets.every(visit)) return refused('cellStyles');
 
   const added = (list: 'rowProps' | 'colProps' | 'cellStyles', writes: Write[]) =>
     writes.reduce((sum, [key, value]) => sum + (value === null ? 0 : 1) - sheet[list].count(key), 0);
@@ -175,7 +223,7 @@ function plan({ book }: Context, sheetId: string, target: Target, restyle: Resty
   return { steps };
 }
 
-export function setStyle(context: Context, sheetId: string, area: Area, change: StyleChange): Prepared {
+export function setStyle(context: Context, sheetId: string, area: Area | readonly Area[], change: StyleChange): Prepared {
   if (!changeAllowed(change)) return refused('value');
   return restyleSteps(context, sheetId, area, {
     line: (present) => mergeStyle(present, change),
@@ -184,6 +232,6 @@ export function setStyle(context: Context, sheetId: string, area: Area, change: 
   });
 }
 
-export function clearFormat(context: Context, sheetId: string, area: Area): Prepared {
+export function clearFormat(context: Context, sheetId: string, area: Area | readonly Area[]): Prepared {
   return restyleSteps(context, sheetId, area, { line: () => undefined, cell: () => ({}), onlyStyled: true });
 }

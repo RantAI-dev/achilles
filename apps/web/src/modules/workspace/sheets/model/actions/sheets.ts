@@ -2,12 +2,14 @@
 import * as Y from 'yjs';
 import { newId } from '../ids';
 import { BATCH_IDS, MAX_FORMULA_UTF16, MAX_NAME_KEY_BYTES, MAX_SHEET_NAME_UTF16, TRANSACTION_ITEMS } from '../limits';
+import type { StoredFilter } from '../filterRule';
 import type { Step, Write } from '../plan';
 import { type Adds, full } from '../room';
 import { copiedFormula } from '../shiftTokens';
 import { ENTRY_LISTS, ID_LISTS, type SheetMirror } from '../sheetMirror';
 import type { AxisProps, StoredCell } from '../types';
 import { cellRefusal } from '../validate';
+import { copiedFilter, writeFilter } from './filter';
 import { type Context, type Planned, type Prepared, refused } from './plan';
 
 const SEED_ROWS = 1_000;
@@ -31,6 +33,7 @@ interface Content {
   entries: Partial<Record<(typeof ENTRY_LISTS)[number], Write[]>>;
   merges: [first: string, last: string][];
   names: [key: string, formula: string][];
+  filter?: StoredFilter;
 }
 
 /** Why the workbook has no room for another sheet with this content. */
@@ -97,6 +100,7 @@ function makeSheet({ book }: Context, id: string, content: Content, after: strin
     const writes = content.entries[list];
     if (writes) steps.push({ kind: 'entries', sheet: id, list, writes });
   }
+  if (content.filter) steps.push(writeFilter(map, content.filter));
   for (const [first, last] of content.merges) {
     steps.push(work(() => (map.get('merges') as Y.Map<string>).set(first, last), 1, true, 0, [['merges', 1]]));
   }
@@ -180,6 +184,7 @@ function copyOf({ book, views }: Context, source: SheetMirror, id: string, name:
   const prefix = `${source.id}/`;
   return {
     fields: { name, ...(color === undefined ? {} : { color }), frozenRows, frozenCols },
+    filter: copiedFilter(source, newRows, newCols),
     rows: newRows,
     cols: newCols,
     entries: {
@@ -269,6 +274,7 @@ export function deleteSheet(context: Context, sheetId: string): Prepared {
       for (const list of ID_LISTS) steps.push(...deleteIds(sheet.map.get(list) as Y.Array<unknown>));
       const merges = sheet.map.get('merges') as Y.Map<string>;
       for (const key of merges.keys()) steps.push(work(() => merges.delete(key)));
+      if (sheet.map.has('filter')) steps.push(writeFilter(sheet.map, undefined));
       return { steps };
     },
   };

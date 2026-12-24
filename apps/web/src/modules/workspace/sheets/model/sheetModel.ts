@@ -2,8 +2,9 @@
 // actions a person writes with.
 import * as Y from 'yjs';
 import { setCells } from './actions/cells';
+import { setFilter, setFilterColumn } from './actions/filter';
 import { clearFormat, setStyle } from './actions/format';
-import { deleteLines, hideLines, insertLines, resizeLines } from './actions/lines';
+import { deleteLines, deleteRowAreas, hideLines, insertLines, resizeLines } from './actions/lines';
 import { freeze, merge, unmerge } from './actions/merges';
 import { moveCells } from './actions/move';
 import type { Context, Prepared } from './actions/plan';
@@ -121,11 +122,11 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
     const run = (prepare: () => Prepared) => submit(prepare, group);
     return {
       setCells: (sheet, cells) => run(() => setCells(context, sheet, cells)),
-      setStyle: (sheet, area, change) => run(() => ('top' in area ? setStyle(context, sheet, area, change) : { refused: 'area' })),
-      clearFormat: (sheet, area) => run(() => ('top' in area ? clearFormat(context, sheet, area) : { refused: 'area' })),
-      deleteRowAreas: () => run(() => ({ refused: 'area' })),
-      setFilter: () => run(() => ({ refused: 'filter' })),
-      setFilterColumn: () => run(() => ({ refused: 'filter' })),
+      setStyle: (sheet, area, change) => run(() => setStyle(context, sheet, area, change)),
+      clearFormat: (sheet, area) => run(() => clearFormat(context, sheet, area)),
+      deleteRowAreas: (sheet, areas) => run(() => deleteRowAreas(context, sheet, areas)),
+      setFilter: (sheet, area, open) => run(() => setFilter(context, sheet, area, open)),
+      setFilterColumn: (sheet, col, condition) => run(() => setFilterColumn(context, sheet, col, condition)),
       insertRows: (sheet, before, count) => run(() => insertLines(context, sheet, 'rows', before, count)),
       insertCols: (sheet, before, count) => run(() => insertLines(context, sheet, 'cols', before, count)),
       deleteRows: (sheet, from, to) => run(() => deleteLines(context, sheet, 'rows', from, to)),
