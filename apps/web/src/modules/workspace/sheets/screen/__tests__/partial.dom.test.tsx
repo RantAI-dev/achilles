@@ -1,6 +1,6 @@
 // An action that stops half-way: what the person is told and what they can take back.
 import { act, fireEvent, render, within } from '@testing-library/react';
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 import * as Y from 'yjs';
 import type { ActionResult, Refusal } from '../../model/types';
 import { Controller } from '../controller';
@@ -69,6 +69,28 @@ describe('an action that stops half-way', () => {
     await act(async () => void fireEvent.click(button));
     expect([cell(1), cell(5)]).toEqual([undefined, 'earlier']);
     expect(controller.notices).toEqual([]);
+  });
+
+  it.each([
+    ['gives the grid the focus of the button that goes away', true, 1],
+    ['leaves the focus where something else has it', false, 0],
+  ])('%s, with Undo', async (_what, onButton, taken) => {
+    const { controller, half, undoButton } = await editor();
+    const focus = mock();
+    controller.grid = { focus, reveal: () => {}, rectOf: () => null };
+    await half('cells');
+    const button = undoButton()!;
+    const field = document.body.appendChild(document.createElement('input'));
+    try {
+      (onButton ? button : field).focus();
+      await act(async () => void fireEvent.click(button));
+      expect(controller.notices).toEqual([]);
+      expect(focus.mock.calls.length).toBe(taken);
+      // A screen that renders after the notice has gone must not be asked to take it later.
+      expect(controller.after.focusGrid).toBeUndefined();
+    } finally {
+      field.remove();
+    }
   });
 
   it.each(['another action', 'an undo', 'a commit'] as const)('offers no Undo after %s', async (what) => {

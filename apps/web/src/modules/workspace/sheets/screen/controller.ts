@@ -177,7 +177,6 @@ export class Controller {
   undoPart = (id: number): void => {
     const notice = this.notices.find((one) => one.id === id);
     if (!notice || !this.offersUndo(notice)) return;
-    this.after.focusGrid = true;
     this.dismiss(id);
     this.undo();
   };
