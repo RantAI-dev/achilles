@@ -58,6 +58,8 @@ export function wsRec(
     endedAt?: string | null;
     endReason?: MeetingRecordingResponse['endReason'];
     sessionNumber?: number;
+    /** `null` leaves the field out of the frame. */
+    consentEnforced?: boolean | null;
   } = {}
 ) {
   return {
@@ -77,7 +79,7 @@ export function wsRec(
         endedAt: opts.endedAt ?? null,
         endReason: opts.endReason ?? null,
         updatedAt,
-        consentEnforced: false,
+        ...(opts.consentEnforced === null ? {} : { consentEnforced: opts.consentEnforced ?? false }),
       },
     },
   };
