@@ -254,8 +254,20 @@ fn a_workbook_whose_parts_are_not_one_each() {
 /// A cell with only a format goes to the importer as it stands, so a place it names has to be one.
 #[test]
 fn a_cell_without_content_and_without_a_place() {
-    for cell in [r#"<c r=""/>"#, r#"<c r="A0"/>"#, r#"<c r="ZZZZ1"/>"#] {
+    for cell in [
+        r#"<c r=""/>"#,
+        r#"<c r="A0"/>"#,
+        r#"<c r="ZZZZ1"/>"#,
+        r#"<c r="A1048577"/>"#,
+    ] {
         let package = Package::rows(&format!(r#"<row r="1">{cell}</row>"#));
         assert_eq!(refused(&package), Some(OfficeError::Invalid), "{cell}");
+    }
+    for row in [r#"<row r="0"/>"#, r#"<row r="1048577"/>"#] {
+        assert_eq!(
+            refused(&Package::rows(row)),
+            Some(OfficeError::Invalid),
+            "{row}"
+        );
     }
 }

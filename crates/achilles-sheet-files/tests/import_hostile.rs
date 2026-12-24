@@ -61,20 +61,28 @@ fn a_defined_name_nested_without_end_is_left_out() {
 
 #[test]
 fn an_array_formula_over_the_whole_sheet() {
-    let rows = r#"<row r="1"><c r="A1"><f t="array" ref="A1:XFD1048576">1</f><v>4</v></c></row>"#;
-    let out = Package::rows(rows).import().unwrap();
-    assert_eq!(cell(out.first(), "A1"), Some(&number(4.0)));
-    assert_eq!(out.dropped("formulas"), 1);
+    // The whole sheet, and one cell more than an array may fill.
+    for area in ["A1:XFD1048576", "A1:A10001"] {
+        let rows =
+            format!(r#"<row r="1"><c r="A1"><f t="array" ref="{area}">1</f><v>4</v></c></row>"#);
+        let out = Package::rows(&rows).import().unwrap();
+        assert_eq!(cell(out.first(), "A1"), Some(&number(4.0)), "{area}");
+        assert_eq!(out.dropped("formulas"), 1, "{area}");
+    }
 }
 
 #[test]
 fn merges_of_the_whole_sheet() {
-    let package = one().replace(
-        SHEET,
-        "</sheetData>",
-        r#"</sheetData><mergeCells><mergeCell ref="A1:XFD1048576"/></mergeCells>"#,
-    );
-    assert_eq!(refused(&package), Some(OfficeError::PayloadTooLarge));
+    // The whole sheet, and one whose rows and columns a document could hold.
+    for area in ["A1:XFD1048576", "A1:ZZ2000"] {
+        let merge = format!(r#"</sheetData><mergeCells><mergeCell ref="{area}"/></mergeCells>"#);
+        let package = one().replace(SHEET, "</sheetData>", &merge);
+        assert_eq!(
+            refused(&package),
+            Some(OfficeError::PayloadTooLarge),
+            "{area}"
+        );
+    }
 }
 
 #[test]
