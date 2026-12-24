@@ -21,6 +21,8 @@ export const REFUSALS: Record<Limited | Refusal | 'undo', string> = {
   undo: 'That cannot be undone now, the deck would be over a limit. Delete something and try again.',
 };
 
+export const STEP_FAILED = { undo: 'This step could not be undone.', redo: 'This step could not be redone.' };
+
 export const isRefused = (result: unknown): result is Refused => typeof result === 'object' && result !== null && 'refused' in result;
 
 const SHOWN_MS = 6000;

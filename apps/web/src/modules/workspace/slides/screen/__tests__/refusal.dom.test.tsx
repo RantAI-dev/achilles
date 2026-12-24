@@ -1,5 +1,6 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { act, fireEvent } from '@testing-library/react';
+import * as Y from 'yjs';
 import { REFUSALS } from '../messages';
 import { mount, other, room, served, slideIds, slidesOf } from './support';
 
@@ -37,6 +38,37 @@ describe('what is refused', () => {
     await view.settle();
     expect(view.getByRole('status').textContent).toBe(REFUSALS.undo);
     expect(served(view.h, (model) => model.slides().length)).toBe(499);
+  });
+
+  it('is said for a step back or forward that fails, and the screen goes on', async () => {
+    const view = await mount(room(slidesOf(2)));
+    const { undo, redo } = Y.UndoManager.prototype;
+    const said: (string | null)[] = [];
+    const told = spyOn(console, 'error').mockImplementation(() => {});
+    const failing = () => {
+      throw new TypeError('collected');
+    };
+    try {
+      for (const way of ['undo', 'redo'] as const) {
+        fireEvent.click(view.options()[0]);
+        view.key('d', { ctrlKey: true });
+        if (way === 'redo') view.key('z', { ctrlKey: true });
+        Y.UndoManager.prototype[way] = failing;
+        view.key(way === 'undo' ? 'z' : 'y', { ctrlKey: true });
+        Y.UndoManager.prototype.undo = undo;
+        Y.UndoManager.prototype.redo = redo;
+        said.push(view.getByRole('status').textContent);
+      }
+      expect(told).toHaveBeenCalledTimes(2);
+    } finally {
+      told.mockRestore();
+      Object.assign(Y.UndoManager.prototype, { undo, redo });
+    }
+    expect(said).toStrictEqual(['This step could not be undone.', 'This step could not be redone.']);
+    fireEvent.click(view.options()[0]);
+    view.key('d', { ctrlKey: true });
+    await view.settle();
+    expect(slideIds(view.h).length).toBe(view.options().length);
   });
 
   it('is said for a text that gets too long for one box', async () => {
