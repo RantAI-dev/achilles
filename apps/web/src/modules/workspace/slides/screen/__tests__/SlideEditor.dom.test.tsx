@@ -111,7 +111,7 @@ describe('the screen', () => {
     expect(said()).toStartWith('Slide 2 of 3');
     await show('ArrowRight');
     await show('Escape');
-    expect(document.querySelector('[data-say]')).toBeNull();
+    expect(document.querySelector('[data-say]') === null).toBe(true);
     expect(view.open()).toBe(3);
     expect(h.room.live()[0].framesOf(2)).toHaveLength(0);
   });
