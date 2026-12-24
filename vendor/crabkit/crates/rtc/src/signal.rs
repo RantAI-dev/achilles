@@ -41,7 +41,7 @@ impl Engine {
             Req::Subscription(s) => self.on_subscription(pid, s),
             Req::TrackSetting(s) => {
                 let room = self.parts[&pid].room.clone();
-                let mut seen = rustc_hash::FxHashSet::default();
+                let mut seen = std::collections::HashSet::new();
                 for sid in s.track_sids.iter().take(crate::media::MAX_SIDS_PER_REQUEST) {
                     if !seen.insert(sid.as_str()) {
                         continue;
@@ -203,7 +203,7 @@ impl Engine {
             #[serde(default)]
             candidate: String,
         }
-        let Ok(init) = sonic_rs::from_str::<Init>(&t.candidate_init) else {
+        let Ok(init) = serde_json::from_str::<Init>(&t.candidate_init) else {
             let p = &self.parts[&pid];
             p.send(Resp::RequestResponse(pb::RequestResponse {
                 reason: pb::request_response::Reason::UnclassifiedError as i32,
@@ -254,7 +254,7 @@ impl Engine {
     pub(crate) fn on_subscription(&mut self, pid: Pid, s: pb::UpdateSubscription) {
         tracing::debug!(?pid, ?s, "update subscription");
         let room = self.parts[&pid].room.clone();
-        let mut seen = rustc_hash::FxHashSet::default();
+        let mut seen = std::collections::HashSet::new();
         let sids: Vec<String> = s
             .track_sids
             .iter()

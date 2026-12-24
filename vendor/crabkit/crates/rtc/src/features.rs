@@ -75,7 +75,7 @@ pub const MAX_PERMISSION_TRACKS: usize = 1024;
 #[derive(Debug, Default, Clone)]
 struct PermEntry {
     all_tracks: bool,
-    tracks: rustc_hash::FxHashSet<String>,
+    tracks: std::collections::HashSet<String>,
 }
 
 impl PermEntry {
@@ -101,8 +101,8 @@ impl PermEntry {
 #[derive(Debug, Default, Clone)]
 pub struct SubPermIndex {
     all: bool,
-    by_sid: rustc_hash::FxHashMap<String, PermEntry>,
-    by_identity: rustc_hash::FxHashMap<String, PermEntry>,
+    by_sid: std::collections::HashMap<String, PermEntry>,
+    by_identity: std::collections::HashMap<String, PermEntry>,
 }
 
 impl SubPermIndex {
@@ -182,7 +182,7 @@ impl Engine {
             if !infos.iter().any(|(_, _, c)| *c) {
                 continue;
             }
-            let by_pid: rustc_hash::FxHashMap<Pid, usize> = infos.iter().enumerate().map(|(i, (p, _, _))| (*p, i)).collect();
+            let by_pid: std::collections::HashMap<Pid, usize> = infos.iter().enumerate().map(|(i, (p, _, _))| (*p, i)).collect();
             let mut publishers: Vec<Pid> = Vec::new();
             for recv in &pids {
                 let Some(r) = self.parts.get(recv) else { continue };
@@ -284,16 +284,16 @@ impl Engine {
         &mut self,
         req: &pb::PerformRpcRequest,
         now: Instant,
-    ) -> Result<crossfire::oneshot::RxOneshot<RpcResult>, crate::ApiError> {
+    ) -> Result<tokio::sync::oneshot::Receiver<RpcResult>, crate::ApiError> {
         if !self.rooms.contains_key(&req.room) {
             return Err(crate::ApiError::NotFound("room not found"));
         }
         let dest = self
             .participant_by_identity(&req.room, &req.destination_identity)
             .ok_or(crate::ApiError::NotFound("participant not found"))?;
-        let (tx, rx) = crossfire::oneshot::oneshot();
+        let (tx, rx) = tokio::sync::oneshot::channel();
         if req.payload.len() > RPC_MAX_PAYLOAD {
-            tx.send(Err(RpcError::builtin(RPC_REQUEST_PAYLOAD_TOO_LARGE)));
+            let _ = tx.send(Err(RpcError::builtin(RPC_REQUEST_PAYLOAD_TOO_LARGE)));
             return Ok(rx);
         }
         let response_timeout =
@@ -352,7 +352,7 @@ impl Engine {
                     Some(pb::rpc_response::Value::CompressedPayload(_)) | None => return false,
                 };
                 if let Some(p) = self.rpc_pending.remove(&r.request_id) {
-                    p.tx.send(result);
+                    let _ = p.tx.send(result);
                 }
                 true
             }
@@ -384,14 +384,14 @@ impl Engine {
             .collect();
         for (id, code) in expired {
             if let Some(p) = self.rpc_pending.remove(&id) {
-                p.tx.send(Err(RpcError::builtin(code)));
+                let _ = p.tx.send(Err(RpcError::builtin(code)));
             }
         }
     }
 }
 
 pub(crate) struct PendingRpc {
-    tx: crossfire::oneshot::TxOneshot<RpcResult>,
+    tx: tokio::sync::oneshot::Sender<RpcResult>,
     dest: Pid,
     acked: bool,
     ack_deadline: Instant,

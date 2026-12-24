@@ -8,4 +8,4 @@ license.workspace = true
 [dependencies]
 crabkit-proto.workspace = true
 serde.workspace = true
-sonic-rs.workspace = true
+serde_json.workspace = true
