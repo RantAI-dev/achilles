@@ -150,7 +150,8 @@ describe('a value that comes after the notice', () => {
       expect([page.live(), page.notice()]).toEqual(['mic camera', 'rec-1']);
       expect(page.line()).toMatch(SHARE_STOPPED);
       await page.turn('share', true);
-      expect([page.live(), page.notice(), page.line()]).toEqual(['mic camera share', 'rec-1', '']);
+      expect([page.live(), page.notice()]).toEqual(['mic camera share', 'rec-1']);
+      expect(page.line()).toBe('Your microphone and camera are on again.');
       await page.stay();
       expect([page.live(), page.notice()]).toEqual(['mic camera share', 'none']);
       page.stop();
