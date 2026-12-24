@@ -57,6 +57,8 @@ export const MIGRATED_MODULES: readonly string[] = [
   'workspace-downloads',
   // Docs comment threads and mentions on both doors; the screens come with the editor.
   'docs.comments',
+  // Comment threads on a slide of a deck or an object of it, on both doors.
+  'slides.comments',
   // The version history of a document on both doors; the panel comes with it.
   'docs.versions',
   // The version history of a Drive file on both doors: the panel, restore, pins and a new version.
