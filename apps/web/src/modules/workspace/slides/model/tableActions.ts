@@ -44,6 +44,11 @@ export const liveOf = (tracks: readonly Track[]) => tracks.filter((track) => !tr
 /** A row or column of a table that has none to take a size from, PowerPoint's usual ones. */
 const SIZE: Record<Line, number> = { rows: 370_840, cols: 914_400 };
 
+/** Google's grey for table lines, #9e9e9e wherever the theme's text colour is black or white. */
+const EDGE = { type: 'solid', color: { c: 'tx1', mod: 0, off: 62_000 }, width: 12_700 };
+/** Without lines a new table would not be seen. */
+const NEW_CELL: Values = { borderTop: EDGE, borderRight: EDGE, borderBottom: EDGE, borderLeft: EDGE };
+
 const sizeWithin = (value: number) => Math.min(MAX_LENGTH, Math.max(1, value));
 const counted = (value: number) => Number.isInteger(value) && value > 0;
 const sum = (sizes: readonly number[]) => sizes.reduce((total, size) => total + size, 0);
@@ -71,7 +76,7 @@ export function planAddTable(view: View, page: string, rows: number, cols: numbe
   };
   const table = { rows: tracks(h, rows), cols: tracks(w, cols), cells: [] as [string, CellSpec][] };
   for (const [row] of table.rows) {
-    for (const [col] of table.cols) table.cells.push([`${row}:${col}:${newId()}`, { values: {}, body: [EMPTY] }]);
+    for (const [col] of table.cols) table.cells.push([`${row}:${col}:${newId()}`, { values: structuredClone(NEW_CELL), body: [EMPTY] }]);
   }
   const total = (list: [string, Values][]) => sum(list.map(([, held]) => held.size as number));
   const id = newId();

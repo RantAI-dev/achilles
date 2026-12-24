@@ -59,6 +59,19 @@ describe('a new table', () => {
     expect(box(id).cells).toHaveLength(6);
   });
 
+  test('every cell has a thin grey line on each side, grey also where the master is dark', () => {
+    const { doc, actions, box } = onSlide();
+    const id = actions.addTable('s1', 2, 2, FRAME) as string;
+    const grey = { type: 'solid', color: { hex: '#9e9e9e', alpha: 100_000 }, width: 12_700, dash: 'solid' };
+    const lines = () => box(id).cells.flatMap((cell) => Object.values(cell.borders));
+    expect([lines().length, lines()[0]]).toEqual([16, grey]);
+    expect(lines().every((line) => JSON.stringify(line) === JSON.stringify(grey))).toBe(true);
+    const master = doc.getMap<Shared>('pages').get('m')!;
+    const colors = master.get('colors') as Record<string, string>;
+    doc.transact(() => master.set('colors', { ...colors, dk1: '#FFFFFF', lt1: '#000000' }), 'remote');
+    expect(lines()[0]).toEqual(grey);
+  });
+
   test('what does not divide goes to the last row and column, and the frame holds their sum', () => {
     const { actions, box, sizes } = onSlide();
     const id = actions.addTable('s1', 3, 3, [0, 0, 1000, 2]) as string;

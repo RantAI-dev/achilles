@@ -73,7 +73,7 @@ describe('the format of cells', () => {
     history.cut();
     const written = sent.length;
     actions.formatCells('s1', id, area(0, 0), { fill: solid('accent1') });
-    actions.formatCells('s1', id, area(1, 1), { fill: null, borderTop: null });
+    actions.formatCells('s1', id, area(1, 1), { fill: null, inset: null });
     actions.formatCells('s1', id, area(1, 1), { vAlign: 'centre' as 'middle', inset: [1, 2, 3, -4] });
     actions.formatCells('s1', id, { from: area(0, 0).from, to: ['nothing', 'nothing'] }, { vAlign: 'top' });
     actions.formatCells('s1', 'title', area(0, 0), { vAlign: 'top' });
