@@ -10,6 +10,7 @@ import { useMediaQuery } from '../../../../lib/useMediaQuery';
 import { CommentsSide } from '../comments/CommentsSide';
 import { Composer } from '../comments/Composer';
 import { anchorFor, placeOfComposer, whereName } from '../comments/places';
+import { useGoToPlace } from '../comments/useGoToPlace';
 import { useDeckComments } from '../comments/useDeckComments';
 import type { Placements } from '../edit/transform';
 import { useSelection } from '../edit/selection';
@@ -195,6 +196,17 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
     else setArmed({ tool: chosen, on: strip.open });
   };
 
+  const goTo = useGoToPlace({
+    model,
+    page,
+    pressSlide,
+    select,
+    close: () => {
+      setText(null);
+      setArmed(null);
+    },
+  });
+
   const present = (start: string | undefined, button?: HTMLElement) => {
     if (start === undefined) return;
     opener.current = button ?? null;
@@ -373,7 +385,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
           assetId={session.assetId}
           comments={comments}
           model={model}
-          onChoose={() => {}}
+          onChoose={goTo}
           wide={!narrow && !phone}
           open={panelOpen}
           onOpenChange={setPanelOpen}
