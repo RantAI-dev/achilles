@@ -14,6 +14,7 @@
 )]
 
 pub mod buffer;
+pub mod bwe;
 pub mod ccutils;
 pub mod codec;
 pub mod codecmunger;
