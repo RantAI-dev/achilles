@@ -36,6 +36,29 @@ describe('lip sync', () => {
     expect(lipSync(unclocked, video, measured)).toEqual({ result: 'clock', jumpShare: null });
   });
 
+  test('needs a value in half of the seconds, and blames the server for pictures or sound that did not come', () => {
+    const until = (ms: number, kind: 'picture' | 'tone') =>
+      kind === 'picture'
+        ? base.filter((e) => e.k !== 'picture' || e.t < T0 + ms)
+        : [...base.filter((e) => e.k !== 'tone'), tones(-500, ms, { delay: 100 })];
+    for (const kind of ['picture', 'tone'] as const) {
+      expect(lipSync(until(10_000, kind), video, measured).result).toBe('ok');
+      expect(lipSync(until(9000, kind), video, measured)).toEqual({ result: 'no-data', jumpShare: 0 });
+    }
+  });
+
+  test('counts the seconds without a clock out of the window before it blames the server', () => {
+    // The sender starts again at 0 s, so the first 3 of these seconds have no clock to go by.
+    const again: RigEvent[] = [...base, { k: 'melody-start', t: T0, who: 'ann', source: 'microphone', person: 3, ctx: 5 }];
+    const of = (events: RigEvent[], ms: number) => lipSync(events, video, step(0, ms)).result;
+    expect(of(again, 6000)).toBe('ok');
+    expect(of(again, 5000)).toBe('clock');
+    // Of 5 s two are left with a clock. One with pictures is half of them, none is not.
+    const without = (from: number) => again.filter((e) => e.k !== 'picture' || e.t < T0 + from);
+    expect(of(without(4000), 5000)).toBe('clock');
+    expect(of(without(3000), 5000)).toBe('no-data');
+  });
+
   test('tells a missing picture or sound from a bad clock', () => {
     const none = (kind: string) => lipSync(base.filter((e) => e.k !== kind), video, measured).result;
     expect(none('picture')).toBe('no-data');

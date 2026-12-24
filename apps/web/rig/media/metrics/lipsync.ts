@@ -8,6 +8,8 @@ import { newPictures } from './pictures';
 import { personOf, type Recovery, soundOf, tonesOf, type Watched } from './watch';
 
 const MAX_JUMP_SHARE = 0.1;
+/** Share of the seconds of a window that need a value. A few lucky seconds do not speak for the rest. */
+const MIN_MEASURED = 0.5;
 
 /**
  * The first step of a run begins seconds after the join. The buffers of the browsers are still
@@ -34,7 +36,7 @@ export type LipSync =
     }
   /**
    * `clock` is the instrument's failure and `short` that the window did not fit into its step.
-   * `no-data` means picture or sound never arrived, `never` that the top layer never came back.
+   * `no-data` means picture or sound arrived in too few seconds, `never` that the top layer never came back.
    */
   | { result: 'clock' | 'no-data' | 'short' | 'never'; jumpShare: number | null };
 
@@ -64,16 +66,25 @@ export function lipSync(events: readonly RigEvent[], video: Watched, step: StepM
   }
   const seconds: { t: number; ms: number }[] = [];
   const tooEarly = settling(events, video.from);
+  let withoutClock = 0;
   for (let i = 0; i < count; i++) {
     const pictures = delays[i]!;
     const t = step.start + i * 1000;
-    if (jumped.has(i) || pictures.length === 0 || tooEarly(t)) continue;
+    if (jumped.has(i) || tooEarly(t)) {
+      withoutClock++;
+      continue;
+    }
+    if (pictures.length === 0) continue;
     const sound = alignPart(grid, t, Math.min(t + 1000, step.end), startOf, (p) => p === person);
     if (!sound) continue;
     const picture = pictures.reduce((a, b) => a + b, 0) / pictures.length;
     seconds.push({ t, ms: picture - sound.delay });
   }
-  if (seconds.length === 0) return { result: 'no-data', jumpShare };
+  if (seconds.length < count * MIN_MEASURED) {
+    // The seconds without a clock are nobody's fault, so the server is asked for half of the others.
+    const rest = count - withoutClock;
+    return { result: rest > 0 && seconds.length < rest * MIN_MEASURED ? 'no-data' : 'clock', jumpShare };
+  }
   const values = seconds.map((s) => s.ms);
   const far = [...values].sort((a, b) => Math.abs(a) - Math.abs(b));
   return {
