@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Rust port of pkg/sfu/forwarder.go:1868-1889 and 2169-2419 at LiveKit v1.14.1 (8a74bad9). Changed:
-// translated to Rust; differences D-6, D-7, D-9, D-11.
+// Rust port of pkg/sfu/forwarder.go:1838-1889 and 2169-2419 at LiveKit v1.14.1 (8a74bad9). Changed:
+// translated to Rust; differences D-6, D-7, D-9, D-10, D-11.
 
 //! What happens to one received packet: whether it goes to the subscriber, and with which sequence
 //! number, timestamp, marker and codec header.
@@ -27,6 +27,27 @@ use crate::send_clock::SendClock;
 use crate::videolayerselector::VideoLayerSelectorResult;
 
 impl Forwarder {
+    // forwarder.go:1838-1866, the second result of FilterRTX
+    /// Listed difference D-10: for which spatial layers a resend request is not answered, without
+    /// the list of sequence numbers. The engine's transport answers every resend request itself.
+    #[must_use]
+    pub fn rtx_disallowed_layers(&self) -> [bool; 3] {
+        //
+        // Curb RTX when deficient for two cases
+        //   1. Target layer is lower than current layer. When current hits target, a key frame should flush the decoder.
+        //   2. Requested layer is higher than current. Current layer's key frame should have flushed encoder.
+        //      Remote might ask for older layer because of its jitter buffer, but let it starve as channel is already congested.
+        //
+        // Without the curb, when congestion hits, RTX rate could be so high that it further congests the channel.
+        //
+        let current_layer = self.vls.get_current();
+        let target_layer = self.vls.get_target();
+        [0, 1, 2].map(|layer| {
+            self.is_deficient_locked()
+                && (target_layer.spatial < current_layer.spatial || layer > current_layer.spatial)
+        })
+    }
+
     // forwarder.go:1868-1889
     /// One call per received packet of every layer of the track, in arrival order. `layer` is the
     /// spatial layer the packet belongs to, 0 for audio, and `now` what Go reads from its clock.
