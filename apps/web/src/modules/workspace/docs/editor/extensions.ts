@@ -7,8 +7,10 @@ import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Mention } from '@tiptap/extension-mention';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { StarterKit } from '@tiptap/starter-kit';
+import { yUndoPluginKey } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
 import { isAllowedUrl, isBareAddress } from './attributeRules';
+import { composedStep } from './composedStep';
 import { plainPasteProps } from './plainPaste';
 
 // Plugins of the same priority run last-registered first. So this one, listed after every extension
@@ -67,9 +69,10 @@ const DocMention = Mention.extend({ addProseMirrorPlugins: () => [] }).configure
 // two people merged, which can be shown. The binding's own check covers what cannot be, and recovers.
 const DocCollaboration = Collaboration.extend({
   addProseMirrorPlugins() {
-    return (this.parent?.() ?? []).filter(
+    const own = (this.parent?.() ?? []).filter(
       (plugin) => !(plugin as unknown as { key: string }).key.startsWith('filterInvalidContent'),
     );
+    return [...own, composedStep((state) => yUndoPluginKey.getState(state)?.undoManager)];
   },
 });
 
