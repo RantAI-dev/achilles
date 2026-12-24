@@ -60,3 +60,14 @@ pub trait RecordingBlobStore: Send + Sync {
         storage_key: &'a str,
     ) -> BoxFuture<'a, Result<(), RecordingStoreError>>;
 }
+
+/// Reads the size of a finished recording file. The recorder control functions use it to check
+/// the file a compose run reports before the recording takes that file.
+pub trait RecordingOutputStore: Send + Sync {
+    /// The size of the stored object in bytes, or [`RecordingStoreError::Missing`] when there
+    /// is none under this key.
+    fn output_size<'a>(
+        &'a self,
+        storage_key: &'a str,
+    ) -> BoxFuture<'a, Result<u64, RecordingStoreError>>;
+}

@@ -62,6 +62,8 @@ mod past_expiry;
 mod pg;
 #[path = "postgres/recordings_access.rs"]
 mod recordings_access;
+#[path = "postgres/recordings_compose.rs"]
+mod recordings_compose;
 #[path = "postgres/recordings_composing_delete.rs"]
 mod recordings_composing_delete;
 #[path = "postgres/recordings_composing_inert.rs"]
@@ -70,6 +72,12 @@ mod recordings_composing_inert;
 mod recordings_composing_state;
 #[path = "postgres/recordings_composing_support.rs"]
 mod recordings_composing_support;
+#[path = "postgres/recordings_control.rs"]
+mod recordings_control;
+#[path = "postgres/recordings_control_locks.rs"]
+mod recordings_control_locks;
+#[path = "postgres/recordings_control_support.rs"]
+mod recordings_control_support;
 #[path = "postgres/recordings_hash.rs"]
 mod recordings_hash;
 #[path = "postgres/recordings_hash_lease.rs"]

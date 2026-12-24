@@ -3,8 +3,10 @@
 //! Verifies that `meeting_recordings.status` and `meeting_recordings.ended_at` are only
 //! written in `achilles-meetings/src/recordings/transitions.rs` and its `composing` module, that
 //! server objects are registered only from the allowed files (see
-//! `egress_keys_register_only_by_the_recording_hash_worker`), and that every start names the
-//! `egress` recorder (see `every_start_outside_tests_names_the_egress_recorder`).
+//! `egress_keys_register_only_by_the_recording_hash_worker`), that every start names the
+//! `egress` recorder (see `every_start_outside_tests_names_the_egress_recorder`), and that no
+//! code but the control module names the calls of a recorder worker (see
+//! `only_the_control_module_names_the_calls_of_a_recorder_worker`).
 
 use std::error::Error;
 use std::fs;
@@ -879,6 +881,112 @@ fn every_start_outside_tests_names_the_egress_recorder() -> Result<(), Box<dyn E
     assert!(
         all_violations.is_empty(),
         "a start that could name another recorder than `egress`:\n{}",
+        all_violations.join("\n")
+    );
+    Ok(())
+}
+
+/// The calls with which a recorder worker takes a capture and ends a capture or a compose.
+const WORKER_CALLS: [&str; 3] = ["claim_capture", "finish_capture", "finish_compose"];
+
+/// Where those calls are defined: the control module, as one file or as a directory.
+fn is_control_file(file: &str) -> bool {
+    file == "achilles-meetings/src/recordings/control.rs"
+        || file.starts_with("achilles-meetings/src/recordings/control/")
+}
+
+/// Finds a use of a worker call outside the control module. `file` is the path relative to
+/// `crates/`. Inline test modules are skipped.
+fn scan_worker_calls(src: &str, file: &str) -> Vec<Violation> {
+    if is_control_file(file) {
+        return Vec::new();
+    }
+    let (norm, lines) = normalize_with_lines(src);
+    let tokens = tokenize(&norm, &lines);
+    let mut violations = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        if let Some(open) = cfg_test_mod_open_brace(&tokens, i) {
+            i = block_end(&tokens, open) + 1;
+            continue;
+        }
+        if let Some((w, ln)) = word_at(&tokens, i)
+            && WORKER_CALLS.contains(&w)
+        {
+            violations.push(Violation {
+                line: ln,
+                reason: format!("names {w}: only a recorder worker calls it, and none exists yet"),
+            });
+        }
+        i += 1;
+    }
+    violations
+}
+
+#[test]
+fn scan_rejects_a_worker_call_outside_the_control_module() {
+    const OTHER_FILE: &str = "achilles-meetings/src/recordings/reconcile.rs";
+    const CONTROL: &str = "achilles-meetings/src/recordings/control";
+    for forbidden in [
+        "let grant = control.claim_capture(owner).await?;",
+        "control.finish_capture(id, fence, end).await",
+        "#[cfg(test)] mod tests { fn t() { c.claim_capture(o); } } c.finish_compose(i, f, r)",
+    ] {
+        let found = scan_worker_calls(forbidden, OTHER_FILE);
+        assert_eq!(found.len(), 1, "{forbidden}");
+    }
+    for allowed in [
+        "#[cfg(test)] mod tests { fn t() { control.claim_capture(owner); } }",
+        "// finish_capture ends the capture\nlet lease = control.renew_capture(id, fence, true);",
+        "control.claim_compose(owner).await",
+    ] {
+        assert!(
+            scan_worker_calls(allowed, OTHER_FILE).is_empty(),
+            "{allowed}"
+        );
+    }
+    // The control module may be one file or a directory. No other file is taken for it.
+    let call = "pub async fn finish_capture(&self) {}";
+    assert!(scan_worker_calls(call, &format!("{CONTROL}.rs")).is_empty());
+    assert!(scan_worker_calls(call, &format!("{CONTROL}/capture.rs")).is_empty());
+    assert_eq!(scan_worker_calls(call, &format!("{CONTROL}s.rs")).len(), 1);
+}
+
+#[test]
+fn only_the_control_module_names_the_calls_of_a_recorder_worker() -> Result<(), Box<dyn Error>> {
+    let crates_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("crates dir missing")?;
+    let mut rs_files = Vec::new();
+    for entry in fs::read_dir(crates_dir)? {
+        let src_dir = entry?.path().join("src");
+        if src_dir.is_dir() {
+            collect_rs_files(&src_dir, &mut rs_files)?;
+        }
+    }
+    let mut all_violations = Vec::new();
+    let mut defined = 0usize;
+    for path in rs_files {
+        let rel = path.strip_prefix(crates_dir).unwrap_or(&path);
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        let src = fs::read_to_string(&path)?;
+        if is_control_file(&rel) {
+            let is_defined = |name: &&str| src.contains(&format!("fn {name}("));
+            defined += WORKER_CALLS.iter().filter(is_defined).count();
+        }
+        for v in scan_worker_calls(&src, &rel) {
+            all_violations.push(format!("{}:{}: {}", path.display(), v.line, v.reason));
+        }
+    }
+    // The control module defines all three, so a scan that finds none reads the wrong files.
+    assert_eq!(
+        defined,
+        WORKER_CALLS.len(),
+        "the worker calls are not where they live"
+    );
+    assert!(
+        all_violations.is_empty(),
+        "a call of a recorder worker outside the control module:\n{}",
         all_violations.join("\n")
     );
     Ok(())
