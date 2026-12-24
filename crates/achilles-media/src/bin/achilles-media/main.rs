@@ -5,10 +5,10 @@ mod log_lines;
 use std::error::Error;
 use std::process::ExitCode;
 
-use achilles_media::shell::{serve, settings::Settings};
+use achilles_media::shell::{CUT_OFF_EXIT_CODE, Ending, end, serve, settings::Settings};
 use achilles_media::{Started, start};
 use tokio::net::TcpListener;
-use tokio::signal::unix::{SignalKind, signal};
+use tokio::signal::unix::{Signal, SignalKind, signal};
 
 fn main() -> ExitCode {
     let settings = match Settings::from_env() {
@@ -23,7 +23,8 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     match run(settings) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(Ending::Complete) => ExitCode::SUCCESS,
+        Ok(Ending::TimeUp | Ending::AskedAgain) => ExitCode::from(CUT_OFF_EXIT_CODE),
         Err(error) => {
             tracing::error!(%error, "the media server cannot run");
             ExitCode::FAILURE
@@ -31,7 +32,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(settings: Settings) -> Result<(), Box<dyn Error>> {
+fn run(settings: Settings) -> Result<Ending, Box<dyn Error>> {
     let Settings {
         signal: address,
         host,
@@ -46,23 +47,26 @@ fn run(settings: Settings) -> Result<(), Box<dyn Error>> {
         events,
         thread,
     } = start(host)?;
-    runtime.block_on(async {
+    let ending = runtime.block_on(async {
         let listener = TcpListener::bind(address).await?;
         let mut terminate = signal(SignalKind::terminate())?;
+        let mut interrupt = signal(SignalKind::interrupt())?;
         let serving = serve(listener, handle.clone(), events, shell);
         tracing::info!(port = address.port(), "the media server is running");
-        tokio::select! {
-            _ = terminate.recv() => {}
-            interrupted = tokio::signal::ctrl_c() => interrupted?,
-        }
+        asked(&mut terminate, &mut interrupt).await;
         tracing::info!("the media server is going away");
-        // The clients first, while the engine can still say what it has to say to them.
-        let outgoing = serving.stop().await;
-        handle.shutdown().await;
-        outgoing.finish().await;
-        Ok::<_, std::io::Error>(())
+        let again = asked(&mut terminate, &mut interrupt);
+        Ok::<_, std::io::Error>(end(serving, handle, thread, again).await)
     })?;
-    // The engine thread has taken its last command and ends by itself.
-    thread.join();
-    Ok(())
+    // Whatever still runs after a shutdown that was cut off must not hold the process.
+    runtime.shutdown_background();
+    Ok(ending)
+}
+
+/// Ends when somebody asks the process to end.
+async fn asked(terminate: &mut Signal, interrupt: &mut Signal) {
+    tokio::select! {
+        _ = terminate.recv() => {}
+        _ = interrupt.recv() => {}
+    }
 }

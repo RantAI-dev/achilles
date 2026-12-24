@@ -10,8 +10,8 @@ mod joining;
 mod limits;
 mod places;
 mod product;
-mod socket;
 mod reports;
+mod socket;
 mod tokens;
 mod webhooks;
 
@@ -46,7 +46,7 @@ pub(super) struct Server {
     pub(super) address: SocketAddr,
     pub(super) serving: Serving,
     pub(super) engine: EngineHandle,
-    thread: EngineThread,
+    pub(super) thread: EngineThread,
     ahead: Arc<AtomicI64>,
 }
 

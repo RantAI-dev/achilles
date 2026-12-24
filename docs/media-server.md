@@ -158,12 +158,6 @@ number.
 The other close codes are 1003 for a text frame, 1002 for a message that is not in the protocol,
 1013 when the engine is busy, 1001 at a shutdown, and 1000 when the session has ended.
 
-## Shutdown
-
-On `SIGTERM` the server tells every client to come back with a new connection, closes the
-connections with 1001 and refuses new ones with `503`. It waits five seconds for clients to go and
-as long again for the engine to end, which closes every room. Then the webhooks that still wait get
-five seconds more, and the last `participant_left` and `room_finished` are among them. So give the
 ### Places
 
 The server accepts 32 connections more than there are places for clients. They are for short
@@ -173,14 +167,30 @@ the server API with a good token, and that one is closed. Somebody who has joine
 under way, never lose their place. When there is nobody else, the new connection is closed. A join is
 refused with `503` in any case until one of the 1,024 places is free.
 
-process at least 20 seconds. Docker gives 10 unless it is told otherwise.
+## Shutdown
 
-The time of the engine is one limit for all rooms together. While there is time it ends them one
-after the other, so that their events are read. When the time is over, the rooms that are left end
-at once, and the events that no longer fit are counted. The limit does not cover the work of ending
+On `SIGTERM` or `SIGINT` the server tells every client to come back with a new connection, closes
+the connections with 1001 and refuses new ones with `503`. It waits five seconds for clients to go.
+Then the engine closes every room and ends, and the webhooks that still wait are sent, the last
+`participant_left` and `room_finished` among them. The webhooks get five seconds.
+
+The engine waits five seconds at most, for all rooms together. While there is time it ends them one
+after the other, so that their events are read. When the time is over, the rooms that are left end at
+once, and the events that no longer fit are counted. The limit does not cover the work of ending
 rooms and connections, which waits for nobody.
 
-Webhooks that are not delivered by then are lost, and the log says how many.
+The whole shutdown takes 15 seconds at most, also when a part of it hangs. So give the process 20
+seconds. Docker gives 10 unless it is told otherwise. A second signal ends the process at once.
+
+| Exit code | Last line of the log | What it means |
+|---|---|---|
+| `0` | `the shutdown is complete` | Every part came to its end. |
+| `3` | `the shutdown was cut off` | The 15 seconds were over, or a second signal came. The field `why` says which. |
+| `1` | `the media server cannot run` | It never started. A wrong setting is reported on stderr. |
+| `70` | `media engine panicked, the process stops` | The engine failed. |
+
+Webhooks that are not delivered within their time are lost, and the log says how many. That alone is
+still a complete shutdown. After a second signal nobody counts them.
 
 ## Log
 

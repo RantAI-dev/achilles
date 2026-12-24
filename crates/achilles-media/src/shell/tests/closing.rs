@@ -9,7 +9,9 @@ use tokio::io::AsyncWriteExt;
 
 use super::api::failed;
 use super::{Server, ping, socket, v0};
-use crate::tests::{ROOM, stats_until};
+use crate::fault::Fault;
+use crate::shell::{Ending, end};
+use crate::tests::{ROOM, quiet_config, stats_until};
 
 fn leave() -> Req {
     Req::Leave(pb::LeaveRequest {
@@ -108,6 +110,53 @@ async fn at_shutdown_clients_are_told_to_come_back_and_then_closed() {
     stop.await.unwrap();
     assert!(tokio::net::TcpStream::connect(address).await.is_err());
     engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_shutdown_that_comes_to_its_end_is_complete() {
+    let server = Server::start(|_| {}).await;
+    let (client, _) = server.join("rina").await;
+    drop(client);
+    let never = std::future::pending();
+    let ending = end(server.serving, server.engine.clone(), server.thread, never).await;
+    assert_eq!(ending, Ending::Complete);
+    let stats = server.engine.stats().await;
+    assert!(matches!(stats, Err(crate::HostError::Stopped)));
+}
+
+/// The client holds its end open, so the server still waits for it when it is asked again.
+#[tokio::test]
+async fn a_second_request_to_end_is_not_kept_waiting() {
+    let server = Server::start(|config| {
+        config.limits.linger = Duration::from_secs(600);
+        config.limits.shutdown = Duration::from_secs(600);
+    })
+    .await;
+    let (mut client, _) = server.join("rina").await;
+    let again = async {
+        client.end().await;
+    };
+    let ending = end(server.serving, server.engine, server.thread, again).await;
+    assert_eq!(ending, Ending::AskedAgain);
+}
+
+/// The engine thread hangs in a call, and the clock jumps from one thing to the next meanwhile.
+#[tokio::test]
+async fn an_engine_that_hangs_does_not_hold_the_process() {
+    let mut engine = quiet_config();
+    // Longer than a loaded machine needs to take the command.
+    engine.limits.command_wait = Duration::from_secs(3);
+    let server = Server::with_engine(engine, |_| {}).await;
+    let _ = server
+        .engine
+        .fault(Fault::Stall(Duration::from_secs(10)))
+        .await;
+    tokio::time::pause();
+    let start = tokio::time::Instant::now();
+    let never = std::future::pending();
+    let ending = end(server.serving, server.engine, server.thread, never).await;
+    assert_eq!(ending, Ending::TimeUp);
+    assert_eq!(start.elapsed().as_secs(), 15);
 }
 
 #[tokio::test]
