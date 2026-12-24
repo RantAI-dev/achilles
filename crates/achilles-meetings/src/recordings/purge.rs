@@ -387,14 +387,7 @@ async fn turn(
             // Another server holds the lock. Ask again on the next turn.
             Ok(report) if report.skipped_locked => {}
             Ok(report) => {
-                tracing::info!(
-                    found = report.found,
-                    armed = report.armed,
-                    held_back = report.held_back,
-                    failed_calls = report.failed_calls,
-                    out_of_time = report.out_of_time,
-                    "recording purge second net finished"
-                );
+                log_second_net(&report, timings.second_net_limit);
                 let wait = if report.listed_everything() {
                     timings.second_net_interval
                 } else {
@@ -415,6 +408,29 @@ async fn turn(
             tracing::warn!(error = %err, "recording purge pass failed");
             false
         }
+    }
+}
+
+/// Writes the one log line of a run of the second net.
+fn log_second_net(report: &SecondNetReport, limit: Duration) {
+    if report.out_of_time {
+        // A store too large for the limit is never listed to its end, so somebody must hear of it.
+        tracing::warn!(
+            limit_secs = limit.as_secs(),
+            found = report.found,
+            armed = report.armed,
+            held_back = report.held_back,
+            failed_calls = report.failed_calls,
+            "recording purge second net was cut by its time limit"
+        );
+    } else {
+        tracing::info!(
+            found = report.found,
+            armed = report.armed,
+            held_back = report.held_back,
+            failed_calls = report.failed_calls,
+            "recording purge second net finished"
+        );
     }
 }
 
