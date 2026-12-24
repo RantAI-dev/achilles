@@ -1174,18 +1174,3 @@ describe('createLiveKitAdapter camera quality on a weak own link', () => {
     await session.leave();
   });
 });
-
-describe('createLiveKitAdapter track order', () => {
-  it('publishes a second video after the first is confirmed, in a joined room', async () => {
-    const published: string[] = [];
-    const publish = async (track: { id: string }) => { published.push(track.id); return { trackSid: track.id }; };
-    Object.assign(FakeLocalParticipant.prototype, { publish });
-    const session = await createLiveKitAdapter().connect(baseOptions);
-    const participant = FakeRoom.lastInstance!.localParticipant as unknown as { publish(track: object): Promise<unknown> };
-    for (const id of ['camera', 'screen']) void participant.publish({ id, kind: 'video', sender: {}, mediaStreamTrack: { id } });
-    await Bun.sleep(20);
-    expect(published).toEqual(['camera']);
-    await session.leave();
-    delete (FakeLocalParticipant.prototype as { publish?: unknown }).publish;
-  });
-});

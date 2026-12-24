@@ -51,7 +51,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       // VP8 only, so a recording needs one video decoder. It is the backup codec too, so no second one goes out.
       const publishDefaults = { videoCodec: 'vp8' } as const;
       const room = new lk.Room({ adaptiveStream: true, dynacast: true, disconnectOnPageLeave: false, publishDefaults });
-      publishTracksInOrder(room);
+      publishTracksInOrder(room, () => !shouldSuppress());
       let stopPageLeave = () => {};
 
       const listeners = new Set<() => void>();

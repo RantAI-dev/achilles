@@ -10,8 +10,13 @@
  * microphone, a share with its sound, and the tracks that a new connection publishes again. The
  * capture is already running by then, so the browser's own questions come without delay.
  *
+ * Right before the announcement the page asks once more whether the track may go out. A track that was
+ * turned off while it waited is not announced, and its capture stops.
+ *
  * This file names no LiveKit types, for the reason given in screenShareConfig.ts.
  */
+
+import { followDeviceSwitches, type SwitchingParticipant } from './deviceSwitches';
 
 /** Longest wait, counted from the first track's announcement. After it the second track starts anyway. */
 export const MEDIA_CONFIRM_CAP_MS = 4000;
@@ -19,15 +24,19 @@ export const MEDIA_CONFIRM_POLL_MS = 50;
 
 interface OutgoingTrack {
   kind: string;
+  source: string;
   mediaStreamTrack: { id: string; readyState?: string };
   sender?: unknown;
+  isMuted?: boolean;
+  stop(): void;
 }
 
-type Publish = (track: OutgoingTrack, ...rest: unknown[]) => Promise<{ trackSid: string }>;
+type Publication = { trackSid: string };
+type Publish = (track: OutgoingTrack, ...rest: unknown[]) => Promise<Publication | undefined>;
 
 /** The parts of the client's room this needs. `publish` and `participantInfo` are not in the client's public types. */
 interface PublishingRoom {
-  localParticipant: { publish?: Publish; participantInfo?: { tracks?: { sid: string; mid: string }[] } };
+  localParticipant: SwitchingParticipant & { publish?: Publish; participantInfo?: { tracks?: { sid: string; mid: string }[] } };
   engine?: { pcManager?: { publisher?: { getLocalDescription?(): { sdp?: string } | null | undefined } } };
 }
 
@@ -42,11 +51,16 @@ interface Announcement {
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function publishTracksInOrder(room: object): void {
+/** `mayPublish` is asked for every track, also for one that did not wait. */
+export function publishTracksInOrder(room: object, mayPublish: () => boolean): void {
   const { localParticipant: participant } = room as PublishingRoom;
   const publish = participant.publish?.bind(participant);
   if (!publish) return;
   const latest = new Map<string, Promise<Announcement>>();
+  const isTurnedOff = followDeviceSwitches(participant);
+
+  // A muted track sends nothing. It goes out, so that it can be turned on later without a new capture.
+  const mayGoOut = (track: OutgoingTrack): boolean => track.isMuted === true || (!isTurnedOff(track.source) && mayPublish());
 
   // An offer that names the track by its announced id is confirmation enough, so nobody waits then.
   const offerNamesTrack = (id: string): boolean =>
@@ -55,8 +69,8 @@ export function publishTracksInOrder(room: object): void {
   const serverLists = (sid: string | undefined): boolean =>
     sid !== undefined && Boolean(participant.participantInfo?.tracks?.some((track) => track.sid === sid && track.mid !== ''));
 
-  const untilConfirmed = async (first: Announcement): Promise<void> => {
-    while (Date.now() - first.at < MEDIA_CONFIRM_CAP_MS) {
+  const untilConfirmed = async (first: Announcement, waiting: OutgoingTrack): Promise<void> => {
+    while (Date.now() - first.at < MEDIA_CONFIRM_CAP_MS && mayGoOut(waiting)) {
       const takenBack = first.sid !== undefined && !first.track.sender;
       if (first.failed || takenBack || offerNamesTrack(first.id) || serverLists(first.sid)) return;
       await pause(MEDIA_CONFIRM_POLL_MS);
@@ -67,18 +81,30 @@ export function publishTracksInOrder(room: object): void {
     const before = latest.get(track.kind);
     let announce!: (announcement: Announcement) => void;
     latest.set(track.kind, new Promise((resolve) => (announce = resolve)));
-    // A look that throws must not hold this track, nor the next one, which waits for this announcement.
-    if (before) await untilConfirmed(await before).catch(() => undefined);
+    const first = before && (await before);
     const own: Announcement = { track, id: track.mediaStreamTrack.id, at: Date.now(), failed: false };
-    announce(own);
     try {
-      // The person can stop a share in the browser while it waits. Announced now, it would never send.
-      if (before && track.mediaStreamTrack.readyState === 'ended') throw new Error('the track ended before it was published');
+      // A look that throws must not hold this track, nor the next one, which waits for this announcement.
+      if (first) await untilConfirmed(first, track).catch(() => undefined);
+      own.at = Date.now();
+      // The person can also stop a share in the browser while it waits. A muted camera has ended too.
+      const ended = Boolean(first) && !track.isMuted && track.mediaStreamTrack.readyState === 'ended';
+      if (ended || !mayGoOut(track)) {
+        // The next one still waits for the track before this one.
+        own.failed = true;
+        announce(first ?? own);
+        track.stop();
+        // A call that turns the device off looks for a publish on its way every 20 ms, for ten seconds.
+        await pause(MEDIA_CONFIRM_POLL_MS);
+        return undefined;
+      }
+      announce(own);
       const publication = await publish(track, ...rest);
-      own.sid = publication.trackSid;
+      own.sid = publication?.trackSid;
       return publication;
     } catch (error) {
       own.failed = true;
+      announce(own);
       throw error;
     }
   };
