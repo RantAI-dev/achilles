@@ -412,6 +412,7 @@ describeContract("admin", (target) => {
     // docs.versions: the version history of a document (crdt-version*.contract.test.ts).
     // drive.versions: the version history of a Drive file (workspace-file-version*.contract.test.ts).
     // office.import: on the server only, the demo has no import routes.
-    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "calendar.events", "calendar.notifications", "calendar.recurrence", "calendar.rsvp", "calendar.settings", "calls", "chat", "contacts", "contacts.departments", "contacts.groups", "docs.comments", "docs.versions", "drive.versions", "meetings", "meetings.host", "meetings.recording", "notifications", "slides.comments", "workspace", ...(target().name === "server" ? ["office.import"] : [])].sort());
+    // docs.export: on the server only, the demo builds no Word file (doc-docx-export.contract.test.ts).
+    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "calendar.events", "calendar.notifications", "calendar.recurrence", "calendar.rsvp", "calendar.settings", "calls", "chat", "contacts", "contacts.departments", "contacts.groups", "docs.comments", "docs.versions", "drive.versions", "meetings", "meetings.host", "meetings.recording", "notifications", "slides.comments", "workspace", ...(target().name === "server" ? ["docs.export", "office.import"] : [])].sort());
   });
 });
