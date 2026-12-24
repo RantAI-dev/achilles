@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { RemoteTrackPublication, Track, TrackEvent, VideoQuality } from 'livekit-client';
 import { createCameraQualityRule } from '../cameraQualityRule';
 import type { ShownConnectionQuality } from '../connectionQuality';
 
@@ -8,16 +9,22 @@ const lk = {
 } as const;
 
 function publication(source: string) {
-  const calls: number[] = [];
+  const calls: Array<number | string> = [];
+  let quality: number | undefined;
   return {
     source,
     calls,
-    // Like the real client: HIGH until a quality was asked for.
+    // Like the real client: HIGH until a quality was asked for, and again after dimensions.
     get videoQuality(): number {
-      return calls.at(-1) ?? lk.VideoQuality.HIGH;
+      return quality ?? lk.VideoQuality.HIGH;
     },
-    setVideoQuality(quality: number) {
-      calls.push(quality);
+    setVideoQuality(asked: number) {
+      quality = asked;
+      calls.push(asked);
+    },
+    setVideoDimensions({ width, height }: { width: number; height: number }) {
+      quality = undefined;
+      calls.push(`${width}x${height}`);
     },
   };
 }
@@ -62,14 +69,15 @@ describe('createCameraQualityRule', () => {
     expect(camera.calls).toEqual([0]);
   });
 
-  it('goes back to high quality when the own link has recovered', () => {
+  it('lifts the limit once when the own link has recovered, without asking for high quality', () => {
     const camera = publication('camera');
-    const { report } = setup(participant(camera));
+    const { report, rule } = setup(participant(camera));
 
     report('poor');
     report(undefined);
+    rule.apply();
 
-    expect(camera.calls).toEqual([0, 2]);
+    expect(camera.calls).toEqual([0, '1920x1080']);
   });
 
   it('gives a camera that arrives on a poor link low quality at once', () => {
@@ -102,5 +110,42 @@ describe('createCameraQualityRule', () => {
     report('lost');
 
     expect(camera.calls).toEqual([0]);
+  });
+});
+
+describe('camera quality rule with the client publication', () => {
+  it('sends the tile size again after recovery for a camera with no high layer', () => {
+    const info = {
+      sid: 'TR_camera',
+      name: 'camera',
+      source: 1,
+      width: 640,
+      height: 480,
+      simulcast: true,
+      layers: [
+        { quality: VideoQuality.LOW, width: 320, height: 240 },
+        { quality: VideoQuality.MEDIUM, width: 640, height: 480 },
+      ],
+    };
+    const camera = new RemoteTrackPublication(Track.Kind.Video, info as never, true);
+    const sent: Array<{ width: number; height: number; quality: VideoQuality }> = [];
+    camera.on(TrackEvent.UpdateSettings, (settings) => sent.push(settings));
+    const listeners = new Map<string, (value: unknown) => void>();
+    camera.setTrack({
+      kind: Track.Kind.Video,
+      isLocal: false,
+      on: (event: string, listener: (value: unknown) => void) => listeners.set(event, listener),
+    } as never);
+    listeners.get(TrackEvent.VideoDimensionsChanged)?.({ width: 200, height: 112 });
+    let own: ShownConnectionQuality | undefined = 'poor';
+    const room = { remoteParticipants: new Map([['jordan', { trackPublications: new Map([['TR_camera', camera]]) }]]) };
+    const rule = createCameraQualityRule({ Track, VideoQuality }, room, () => own);
+
+    rule.apply();
+    own = undefined;
+    sent.length = 0;
+    rule.apply();
+
+    expect(sent.map((s) => [s.width, s.height, s.quality])).toEqual([[200, 112, VideoQuality.LOW]]);
   });
 });
