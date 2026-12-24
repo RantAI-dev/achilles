@@ -92,6 +92,14 @@ impl OfficeImportService {
         self
     }
 
+    /// Lets a test end a claim without waiting for the real lease.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_lease_for_test(mut self, lease_ttl: Duration) -> Self {
+        self.lease_ttl = lease_ttl;
+        self
+    }
+
     /// Queues a job again when nothing was wrong with its file: once after an expired lease,
     /// which is a server that stopped, and twice after a failure that is not the file's: a
     /// child that somebody else killed, or object storage that did not answer.
