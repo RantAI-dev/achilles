@@ -1,3 +1,4 @@
+import { blocked } from '../blocked.ts';
 import { eachOther } from '../cast.ts';
 import { arrives, notTold, report, states, told } from '../checks.ts';
 import type { Case, Seen, Stage } from '../types.ts';
@@ -39,7 +40,7 @@ export const resumeAfterCut: Case = {
   broken: { what: 'ana gets a new connection', fails: KEPT, step: CUT, instead: newConnection },
   async run(stage) {
     const before = await meet(stage);
-    await stage.step(CUT, () => stage.hold('cut', 8000));
+    await stage.step(CUT, async () => blocked(await stage.hold('cut', 8000), 'ana sent nothing during the cut'));
     await stage.asks(KEPT, 'ben', 1000, () => moved(stage, 'ana', 'ben', before));
     await check(stage, 12_000);
     await stage.until('both see and hear each other again', 'ana', 12_000, arrives(eachOther(PEOPLE)));

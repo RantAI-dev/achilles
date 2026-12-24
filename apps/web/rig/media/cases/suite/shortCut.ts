@@ -1,3 +1,4 @@
+import { blocked } from '../blocked.ts';
 import { eachOther } from '../cast.ts';
 import { arrives, notTold } from '../checks.ts';
 import { NotTested, type Case } from '../types.ts';
@@ -34,7 +35,7 @@ export const shortCut: Case = {
     await step(CUT, async () => {
       const mark = await hold('cut', CUT_MS);
       if (mark.end - mark.start > LONGEST_MS) throw new NotTested(`the cut took ${mark.end - mark.start} ms`);
-      return mark;
+      return blocked(mark, 'ana sent nothing during the cut');
     });
     await stays(QUIET, 'ana', 8000, (seen) => PEOPLE.flatMap((who) => notTold(who, NEWS)(seen)));
     await until('both see and hear each other again', 'ana', 5000, arrives(eachOther(PEOPLE)));

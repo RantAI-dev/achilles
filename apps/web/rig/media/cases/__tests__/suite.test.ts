@@ -1,6 +1,7 @@
 /** Whole cases against a made-up server: a good one passes, and one with a fault fails in the check that is meant for it. */
 import { describe, expect, test } from 'bun:test';
 import { data } from '../suite/data.ts';
+import { fullReconnect } from '../suite/fullReconnect.ts';
 import { h264 } from '../suite/h264.ts';
 import { join } from '../suite/join.ts';
 import { kick } from '../suite/kick.ts';
@@ -11,9 +12,9 @@ import { screenShare } from '../suite/screen.ts';
 import { shortCut } from '../suite/shortCut.ts';
 import { speakers } from '../suite/speakers.ts';
 import { twoRooms } from '../suite/twoRooms.ts';
-import { play } from './call.ts';
+import { play, type Wrong } from './call.ts';
 
-const PLAYED = [join, twoRooms, kick, data, shortCut, resumeAfterCut, sameMoment, screenShare, speakers, resumePublish, h264];
+const PLAYED = [join, twoRooms, kick, data, shortCut, resumeAfterCut, fullReconnect, sameMoment, screenShare, speakers, resumePublish, h264];
 
 for (const which of PLAYED) {
   test(`${which.name} passes with a good server, and fails where it says when it is broken on purpose`, async () => {
@@ -30,5 +31,41 @@ describe('a server that never does what the case is about', () => {
   test('or a browser that does not tell what it receives, is no proof for VP8', async () => {
     const { result, check } = await play(h264, { event: (e) => (e.k === 'stats' ? null : e) });
     expect([result, check]).toEqual(['fail', 'no picture of ana goes in another codec than VP8']);
+  });
+
+  test('carries no message in either of two rooms', async () => {
+    const { result, check } = await play(twoRooms, { event: (e) => (e.k === 'state' && e.name === 'data' ? null : e) });
+    expect([result, check]).toEqual(['fail', 'each message comes to the other one in its room']);
+  });
+
+  test('a cut that stopped nothing proves nothing', async () => {
+    for (const which of [shortCut, resumeAfterCut]) {
+      expect(await play(which, { counted: { droppedPackets: 0 } })).toMatchObject({ result: 'not-tested', reason: 'ana sent nothing during the cut' });
+      expect(await play(which, { counted: { sentPackets: 3 } })).toMatchObject({ result: 'not-tested', reason: 'packets of ana came through the filter' });
+      expect(await play(which, { counted: { bypassedPackets: 1 } })).toMatchObject({ result: 'not-tested', reason: 'packets of ana went around the filter' });
+    }
+  });
+});
+
+describe('what goes wrong after a check has held once', () => {
+  test('a message that comes again', async () => {
+    const wrong: Wrong = { adds: { after: (e) => e.name === 'data' && e.who === 'cleo' && e.detail?.topic === 'host-one', ms: 1000 } };
+    expect(await play(data, wrong)).toMatchObject({ result: 'fail', check: 'no message came a second time' });
+  });
+
+  test('a track that comes again after a full reconnect', async () => {
+    const again = { who: 'ben', name: 'trackSubscribed', detail: { from: 'ana', source: 'camera' } };
+    const wrong: Wrong = { adds: { after: (e) => e.name === 'trackSubscribed' && e.who === 'ana' && e.t > 15_000, ms: 1500, what: again } };
+    expect(await play(fullReconnect, wrong)).toMatchObject({ result: 'fail', check: 'nobody and nothing comes a second time' });
+  });
+
+  test('a shared screen that comes again', async () => {
+    const wrong: Wrong = { adds: { after: (e) => e.name === 'trackSubscribed' && e.detail?.source === 'screen_share', ms: 2000 } };
+    expect(await play(screenShare, wrong)).toMatchObject({ result: 'fail', check: 'they come once, under their own source' });
+  });
+
+  test('somebody who is silent and is named as a speaker', async () => {
+    const wrong: Wrong = { adds: { after: (e) => e.name === 'activeSpeakers' && e.who === 'cleo', ms: 1500, what: { detail: { people: ['ana'] } } } };
+    expect(await play(speakers, wrong)).toMatchObject({ result: 'fail', check: 'nobody is a speaker' });
   });
 });

@@ -1,5 +1,5 @@
 import { eachOther } from '../cast.ts';
-import { arrives, onceEach, report } from '../checks.ts';
+import { arrives, notTold, onceEach, report } from '../checks.ts';
 import { NotTested, type Case } from '../types.ts';
 
 const PEOPLE = ['ana', 'ben'] as const;
@@ -20,15 +20,15 @@ export const fullReconnect: Case = {
     step: CUT,
     instead: ({ tell }) => tell('ana', 'simulate', { scenario: 'signal-reconnect' }).then(() => {}),
   },
-  async run({ step, enter, until, asks, begin, waitFor, tell, host }) {
+  async run({ step, enter, until, stays, asks, begin, waitFor, tell, host }) {
     await step('ana and ben join and send', () => enter(PEOPLE));
     await until('both see and hear each other', 'ana', 5000, arrives(eachOther(PEOPLE)));
     const old = (await tell('ana', 'look', {})).me.sid;
     await step(CUT, async () => {
       const end = await begin('cut');
-      const cutFrom = Date.now();
+      let cutFrom: number | undefined;
       const gaveUp = await waitFor(LONGEST_MS, (seen) =>
-        seen.by - cutFrom >= CUT_MS && report(seen, 'ana', 'reconnecting') !== undefined && report(seen, 'ben', 'participantDisconnected', { person: 'ana' }) !== undefined);
+        seen.by - (cutFrom ??= seen.by) >= CUT_MS && report(seen, 'ana', 'reconnecting') !== undefined && report(seen, 'ben', 'participantDisconnected', { person: 'ana' }) !== undefined);
       const mark = await end();
       if (!gaveUp) throw new NotTested(`ana and the server did not both give up her place in ${LONGEST_MS / 1000} s`);
       return mark;
@@ -46,5 +46,8 @@ export const fullReconnect: Case = {
     });
     await until('both see and hear each other again', 'ana', 20_000, arrives(eachOther(PEOPLE)));
     await until('each track came back once', 'ana', 20_000, onceEach(eachOther(PEOPLE)));
+    await step('the call goes on', () => Promise.resolve());
+    await stays('nobody and nothing comes a second time', 'ben', 3000, (seen) =>
+      PEOPLE.flatMap((who) => notTold(who, ['participantConnected', 'trackSubscribed'])(seen)));
   },
 };

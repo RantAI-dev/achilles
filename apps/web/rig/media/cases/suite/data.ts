@@ -54,6 +54,12 @@ export const data: Case = {
       ...PEOPLE.flatMap((who) => got(who, 'host-all', ['for all'])(seen)),
       ...got('cleo', 'host-one', ['for cleo'])(seen),
     ]);
+    await stays('no message came a second time', 'ben', 2000, (seen) => [
+      ...(['ben', 'cleo'] as const).flatMap((who) => got(who, 'all', MESSAGES)(seen)),
+      ...got('ben', 'one', ['for ben'])(seen),
+      ...PEOPLE.flatMap((who) => got(who, 'host-all', ['for all'])(seen)),
+      ...got('cleo', 'host-one', ['for cleo'])(seen),
+    ]);
     await stays('nobody but cleo got the message for her', 'ana', 2000, (seen) =>
       (['ana', 'ben'] as const).flatMap((who) => nothing(who, 'host-one')(seen)));
   },

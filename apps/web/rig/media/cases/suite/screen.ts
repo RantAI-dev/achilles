@@ -25,8 +25,8 @@ export const screenShare: Case = {
       await Promise.all((['screen_share', 'screen_share_audio'] as const).map((source) => tell('ana', 'publish', { source, person: 1 })));
     });
     await until(ARRIVES, 'ben', 5000, arrives(screen));
-    await until('they come once, under their own source', 'ben', 5000, onceEach(screen));
     await until('camera and microphone go on', 'ben', 5000, arrives(all));
+    await stays('they come once, under their own source', 'ben', 3000, onceEach(screen));
     await stays('no track carries what belongs to another', 'ben', 3000, mixedUp(all));
   },
 };

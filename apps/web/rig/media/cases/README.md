@@ -27,12 +27,18 @@ A case is one file in `suite/`, listed in `list.ts`: the people, the steps, and 
   soon as it can. What counts is when something happened, not when word of it came.
 - `broken` names one way to break the case and the check that has to fail then. A step is replaced, or
   events are changed. `--break` passes only when that check fails, and no other did before it.
+- A check that something does not happen also holds when nothing happens at all. So something else in the
+  case has to show that the thing was there: `arrives` before `leaks`, an answer before what is in it.
 - `note` prints a fact behind the case. The client may resume after a cut of 8 s or not notice it at all.
-- `NotTested` is thrown when the situation did not come about, for example a cut that took too long.
+- `NotTested` is thrown when the situation did not come about, for example a cut that took too long, or one that
+  stopped no packet.
 
 The cut of `full-reconnect` lasts at least 20 s, and longer until the client of ana says that it connects
 anew and ben is told that she left. A client that comes back earlier may get its old place again, and then
 the case says nothing about a new one.
+
+`__tests__/suite.test.ts` plays cases against a made-up server, a good one and ones with a fault. A new
+check there shows that it can fail without a browser.
 
 `--from <file>` runs the cases of a file outside this folder. `kit.ts` says what such a file exports.
 
@@ -49,4 +55,5 @@ the case is `NOT TESTED`.
   run away decide whether it counts: a page that stood still, pictures that were not painted, or a browser
   that was held back give `NOT TESTED`, also when everybody saw everybody.
 - `h264-publisher` offers H.264 and nothing else, also when the room says that it does not want it, because
-  the client library would change to VP8 by itself. A browser without H.264 gives `NOT TESTED`.
+  the client library would change to VP8 by itself. A browser without H.264 gives `NOT TESTED`. A server
+  that leaves the offer without an answer fails.

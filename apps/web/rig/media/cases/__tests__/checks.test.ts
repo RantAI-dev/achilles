@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { symbolAt } from '../../signal/melody.ts';
 import type { RigEvent } from '../../types.ts';
 import { expected } from '../cast.ts';
-import { arrives, keepsNumbers, leaks, onceEach } from '../checks.ts';
+import { arrives, keepsNumbers, leaks, mixedUp, onceEach } from '../checks.ts';
 import { upTo } from '../log.ts';
 import type { Seen } from '../types.ts';
 import { picture, state } from './made.ts';
@@ -70,4 +70,20 @@ test('a second of sound that reaches past the deadline is cut there', () => {
   expect(upTo([tone], 120)).toEqual([{ ...tone, symbols: [1, 2] }]);
   expect(upTo([tone], 140)).toEqual([tone]);
   expect(upTo([tone, picture(121, 1)], 105)).toEqual([]);
+});
+
+describe('a track that carries somebody else', () => {
+  const wrong = (events: RigEvent[]) => mixedUp([...camera, ...sound])(seen(events));
+  const good = [...pictures(1, 20_100, 20_200, 20_300), ...melody(1, DAY + 20_000, 1000)];
+
+  test('is told once three pictures in a row do', () => {
+    expect(wrong(good)).toEqual([]);
+    expect(wrong([...good, ...pictures(9, 20_400, 20_500, 20_600)])).toEqual(["ana's camera at ben carried 9 instead of 1"]);
+  });
+
+  test('can not be told from one that never came, or came from nobody knows whom, and both are said', () => {
+    expect(wrong([])).toEqual(["ana's camera at ben carried nothing", "ana's microphone at ben carried nothing"]);
+    expect(wrong([...good.filter((e) => e.k !== 'tone'), picture(DAY + 20_400, null)])).toEqual(["ana's microphone at ben carried nothing"]);
+    expect(wrong(good.filter((e) => e.k !== 'melody-start'))[0]!).toContain('ana never began a melody');
+  });
 });

@@ -18,7 +18,9 @@ export const showsAt = (track: Expected, height: number): Look => ({ events, end
 /** No picture of these tracks has a strip that can not be read, from the beginning of the case on. */
 export const unbroken = (tracks: readonly Expected[]): Look => ({ events }) =>
   tracks.flatMap((track) => {
-    const broken = picturesOf(events, track).filter(({ saw }) => saw === null);
+    const pictures = picturesOf(events, track);
+    if (pictures.length === 0) return [`no picture of ${track.from} came to ${track.viewer}`];
+    const broken = pictures.filter(({ saw }) => saw === null);
     return broken.length === 0 ? [] : [`${broken.length} pictures of ${track.from} at ${track.viewer} have a broken strip, the first one with ${broken[0]!.height} lines`];
   });
 
