@@ -8,6 +8,7 @@ export const COULD_NOT_COPY = 'Could not copy. Select the text and copy it yours
 export interface LostText {
   /** What happened, as a notice of the editor would say it. */
   message: string;
+  /** Empty when nothing was typed. */
   text: string;
 }
 
@@ -37,6 +38,7 @@ const isShown = ({ id }: Message): boolean => toast.getToasts().some((one) => on
 
 export function keepLostText(lost: LostText, openedIn: number): void {
   if (openedIn !== epoch) return;
+  if (!lost.text) return void toast(lost.message, { duration: Infinity });
   if (!latest || !isShown(latest)) latest = { id: `lost-text-${(count += 1)}`, lost: [], failed: false };
   latest.lost.push(lost);
   show(latest);
