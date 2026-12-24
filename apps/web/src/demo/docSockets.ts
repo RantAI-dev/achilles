@@ -13,8 +13,6 @@ export const MAX_DOC_SOCKETS_PER_USER = 32;
 export const STRIKE_LIMIT = 3;
 export const STRIKE_WINDOW_MS = 5 * 60_000;
 
-export const ROLE_RANK: Record<DemoDocRole, number> = { viewer: 0, commenter: 1, editor: 2 };
-
 /** What a ticket or a member holds of the session that made it. */
 export interface DemoSessionHeld {
   readonly userId: string;
@@ -31,7 +29,8 @@ export interface DemoDocMember extends DemoSessionHeld {
   isOpen(): boolean;
   refuse(code: number, error: string): void;
   closePlain(code: number): void;
-  lowerRole(role: DemoDocRole): void;
+  /** A new role while the socket stays; the member is told. */
+  setRole(role: DemoDocRole): void;
 }
 
 export interface DemoDocRoomHandle {
@@ -215,8 +214,8 @@ export class DocSockets {
       if (member.role !== null) {
         if (member.role === 'editor' && currentRole !== 'editor') {
           member.refuse(4403, 'permission_denied');
-        } else if (ROLE_RANK[currentRole] < ROLE_RANK[member.role]) {
-          member.lowerRole(currentRole);
+        } else if (currentRole !== member.role) {
+          member.setRole(currentRole);
         }
       }
     }
