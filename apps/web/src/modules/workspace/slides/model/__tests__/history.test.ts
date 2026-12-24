@@ -76,9 +76,12 @@ describe('steps', () => {
         manager.undoStack.pop();
         throw new TypeError('collected');
       }, manager);
+    let heard = 0;
+    const stop = history.subscribe(() => void (heard += 1));
     expect(() => history.undo()).toThrow('collected');
+    stop();
     manager.undo = undo;
-    expect([left(), history.canUndo]).toEqual([['one', 'two', 'three'], true]);
+    expect([left(), history.canUndo, heard]).toEqual([['one', 'two', 'three'], true, 1]);
     history.undo();
     expect(left()).toEqual(['one', 'three']);
     history.undo();
