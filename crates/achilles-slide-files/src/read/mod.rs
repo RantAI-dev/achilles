@@ -40,7 +40,8 @@ pub struct ReadPptx {
     pub dropped: Vec<Dropped>,
 }
 
-/// Reads the bytes of a `.pptx`.
+/// Reads the bytes of a `.pptx`. The update is the whole first document, for
+/// `CrdtStore::pack_seed`: the limit of a document holds for it, not that of one update.
 ///
 /// # Errors
 ///

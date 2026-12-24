@@ -20,7 +20,8 @@ const MAX_ALL_BYTES: usize = 100 << 20;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadPicture {
     pub id: String,
-    /// The name of the part as the archive spells it.
+    /// The decoded name of the ZIP entry. It is looked up as it stands and never read as a
+    /// `PartName` again, which would decode it a second time.
     pub part: String,
     pub width: u32,
     pub height: u32,
