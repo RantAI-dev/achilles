@@ -27,7 +27,7 @@ describe('tries that one side alone lost', () => {
       made('main', ['b', 'rig']),
       made('noise', ['b', 'load']),
     ];
-    expect(lostTries(pairs)).toEqual({ reference: 1, candidate: 2 });
+    expect(lostTries(pairs)).toEqual({ cpu: { reference: 1, candidate: 2 }, pauses: { reference: 0, candidate: 0 } });
   });
 
   test('to longer pauses are counted too, unless one side alone had too little CPU', () => {
@@ -41,12 +41,19 @@ describe('tries that one side alone lost', () => {
       made('main', ['both', 'rig']),
       made('noise', ['both', 'rig', 'b']),
     ];
-    expect(lostTries(pairs)).toEqual({ reference: 2, candidate: 3 });
+    expect(lostTries(pairs)).toEqual({ cpu: { reference: 1, candidate: 1 }, pauses: { reference: 1, candidate: 2 } });
   });
 
   test('put the session in doubt when the candidate has three more', () => {
-    expect(inDoubt({ reference: 1, candidate: 4 })).toBe(true);
-    expect(inDoubt({ reference: 1, candidate: 3 })).toBe(false);
-    expect(inDoubt({ reference: 4, candidate: 0 })).toBe(false);
+    const doubt = (cpu: [number, number], pauses: [number, number]) =>
+      inDoubt({ cpu: { reference: cpu[0], candidate: cpu[1] }, pauses: { reference: pauses[0], candidate: pauses[1] } });
+    expect(doubt([1, 4], [0, 0])).toBe(true);
+    expect(doubt([1, 3], [0, 0])).toBe(false);
+    expect(doubt([4, 0], [0, 0])).toBe(false);
+    expect(doubt([0, 0], [1, 4])).toBe(true);
+    expect(doubt([0, 2], [0, 1])).toBe(true);
+    // More of the one cause on the reference's side does not hide the other.
+    expect(doubt([0, 3], [1, 0])).toBe(true);
+    expect(doubt([2, 0], [0, 3])).toBe(true);
   });
 });

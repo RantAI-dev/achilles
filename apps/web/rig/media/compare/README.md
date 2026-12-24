@@ -45,8 +45,9 @@ ones that are thrown away. So the report counts the tries of the main pairs in w
 candidate's browsers, or only the reference's, had too little CPU: a stall, a throttled browser, an
 encoder limited by the processor, a step of the audio clock, or pictures that were not painted. A try
 in which neither side was alone in that, but whose sound devices paused unevenly (see below), counts
-for the side that paused longer. When the candidate has 3 more than the reference, the session can not
-be told: no row reads `not worse`, and `worse` stays `worse`. A session has at most seven such tries,
+for the side that paused longer. When the candidate has 3 more than the reference, of one cause or of
+both together, the session can not be told: no row reads `not worse`, and `worse` stays `worse`. What the
+reference has more of one cause is not set off against the other. A session has at most seven such tries,
 five pairs and two tries again.
 
 ## 3. Read the table
