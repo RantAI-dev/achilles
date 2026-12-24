@@ -7,6 +7,15 @@ use achilles_office::OfficeError;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, Writer};
 
+use crate::new_sheet::within;
+
+/// The most events of one element that is kept: more than the longest text a cell holds needs
+/// with a format run for every character.
+const MAX_ELEMENT_EVENTS: usize = 500_000;
+/// The most elements of a part the importer gets, cells apart, as it builds a tree of them: four
+/// times what 250,000 shared strings need.
+const MAX_PART_ELEMENTS: usize = 2_000_000;
+
 /// What becomes of one element.
 pub(crate) enum Visit<'a> {
     Keep,
@@ -37,15 +46,35 @@ pub(crate) fn subtree<'a>(
             Event::Eof => return Err(OfficeError::Invalid),
             _ => {}
         }
+        within(events.len() + 1, MAX_ELEMENT_EVENTS)?;
         events.push(event);
     }
     Ok(events)
+}
+
+/// Refuses a part with more elements than an honest one, before the importer builds a tree of it.
+/// [`rewrite`] does the same for what it writes.
+pub(crate) fn bounded(xml: &[u8]) -> Result<(), OfficeError> {
+    let mut reader = Reader::from_reader(xml);
+    let mut elements = 0;
+    loop {
+        match reader.read_event().map_err(invalid)? {
+            Event::Eof => return Ok(()),
+            Event::Start(_) | Event::Empty(_) => {
+                elements += 1;
+                within(elements, MAX_PART_ELEMENTS)?;
+            }
+            _ => {}
+        }
+    }
 }
 
 /// `xml` with `visit` asked about each element: the local names of its ancestors, its start tag,
 /// and all of its events, which it reads only when it asks for them.
 pub(crate) fn rewrite<'a>(
     xml: &'a [u8],
+    // Whether the cells of `<sheetData>` stand apart, which have their own limit.
+    cells_apart: bool,
     mut visit: impl FnMut(
         &[String],
         &BytesStart<'a>,
@@ -55,6 +84,7 @@ pub(crate) fn rewrite<'a>(
     let mut reader = Reader::from_reader(xml);
     let mut writer = Writer::new(Vec::with_capacity(xml.len()));
     let mut path: Vec<String> = Vec::new();
+    let mut elements = 0;
     loop {
         let event = reader.read_event().map_err(invalid)?;
         let written = match event {
@@ -66,9 +96,25 @@ pub(crate) fn rewrite<'a>(
                     start: start.clone(),
                     open,
                     events: None,
+                    walked: false,
                 };
                 let visited = visit(&path, start, &mut element)?;
-                let read = element.events.is_some();
+                let read = element.events.is_some() || element.walked;
+                let cell = cells_apart
+                    && path.get(1).is_some_and(|section| section == "sheetData")
+                    && start.local_name().as_ref() == b"c";
+                let added = match &visited {
+                    Visit::Keep | Visit::Reopen(_) => 1,
+                    Visit::Drop => 0,
+                    Visit::Replace(events) => events
+                        .iter()
+                        .filter(|one| matches!(one, Event::Start(_) | Event::Empty(_)))
+                        .count(),
+                };
+                if !cell {
+                    elements += added;
+                    within(elements, MAX_PART_ELEMENTS)?;
+                }
                 let kept = |tag: BytesStart<'a>, path: &mut Vec<String>| {
                     if read {
                         return Err(OfficeError::Internal("a read element kept".to_owned()));
@@ -84,7 +130,9 @@ pub(crate) fn rewrite<'a>(
                     Visit::Keep => kept(start.clone(), &mut path)?,
                     Visit::Reopen(tag) => kept(tag, &mut path)?,
                     Visit::Drop => {
-                        element.events()?;
+                        if !read {
+                            element.walk(|_| Ok(()))?;
+                        }
                         None
                     }
                     Visit::Replace(events) => {
@@ -114,6 +162,8 @@ pub(crate) struct Element<'r, 'a> {
     start: BytesStart<'a>,
     open: bool,
     events: Option<Vec<Event<'a>>>,
+    /// Read past without its events kept.
+    walked: bool,
 }
 
 impl<'a> Element<'_, 'a> {
@@ -143,6 +193,29 @@ impl<'a> Element<'_, 'a> {
                 _ => {}
             }
         }
+    }
+
+    /// Reads on past it and keeps none of it, showing `each` its start tags, its own first.
+    pub(crate) fn walk(
+        &mut self,
+        mut each: impl FnMut(&BytesStart<'a>) -> Result<(), OfficeError>,
+    ) -> Result<(), OfficeError> {
+        each(&self.start)?;
+        let mut depth = u32::from(self.open);
+        while depth > 0 {
+            match self.reader.read_event().map_err(invalid)? {
+                Event::Start(start) => {
+                    depth += 1;
+                    each(&start)?;
+                }
+                Event::Empty(start) => each(&start)?,
+                Event::End(_) => depth -= 1,
+                Event::Eof => return Err(OfficeError::Invalid),
+                _ => {}
+            }
+        }
+        self.walked = true;
+        Ok(())
     }
 
     /// All of its events. Reads them on the first call.

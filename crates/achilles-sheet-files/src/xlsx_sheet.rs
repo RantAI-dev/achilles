@@ -123,7 +123,7 @@ impl Sheets {
     ) -> Result<Vec<u8>, OfficeError> {
         let mut merged = 0;
         (self.row, self.col) = (0, 0);
-        let out = rewrite(xml, |path, start, element| {
+        let out = rewrite(xml, true, |path, start, element| {
             // A file can hold millions of cells with nothing but a format, so one goes through as
             // it is, before anything is allocated for it.
             if start.local_name().as_ref() == b"c"
@@ -145,7 +145,9 @@ impl Sheets {
                     "mergeCells",
                 ];
                 if !KEPT.contains(&name.as_str()) {
-                    count_lost(element.events()?, dropped)?;
+                    let mut page_setup = false;
+                    element.walk(|one| count_lost(one, dropped, &mut page_setup))?;
+                    dropped.add("pageSetup", u64::from(page_setup));
                     return Ok(Visit::Drop);
                 }
             }
@@ -464,35 +466,32 @@ fn days_from_1899(year: i64, month: i64, day: i64) -> i64 {
     days + of_year - 693_899
 }
 
-/// What a dropped element of a sheet held, by the feature it is.
-fn count_lost(events: &[Event<'_>], dropped: &mut LeftOut) -> Result<(), OfficeError> {
-    let mut page_setup = false;
-    for event in events {
-        let (Event::Start(start) | Event::Empty(start)) = event else {
-            continue;
-        };
-        let feature = match local(start).as_str() {
-            "conditionalFormatting" => "conditionalFormats",
-            "dataValidation" => "dataValidations",
-            "hyperlink" => "hyperlinks",
-            "autoFilter" => "filters",
-            "sparkline" => "sparklines",
-            "sheetProtection" => {
-                let locked = attributes(start)?.remove("sheet");
-                if !matches!(locked.as_deref(), Some("1" | "true")) {
-                    continue;
-                }
-                "protection"
+/// Counts what one element of a dropped section held, by the feature it is.
+fn count_lost(
+    start: &BytesStart<'_>,
+    dropped: &mut LeftOut,
+    page_setup: &mut bool,
+) -> Result<(), OfficeError> {
+    let feature = match local(start).as_str() {
+        "conditionalFormatting" => "conditionalFormats",
+        "dataValidation" => "dataValidations",
+        "hyperlink" => "hyperlinks",
+        "autoFilter" => "filters",
+        "sparkline" => "sparklines",
+        "sheetProtection" => {
+            let locked = attributes(start)?.remove("sheet");
+            if !matches!(locked.as_deref(), Some("1" | "true")) {
+                return Ok(());
             }
-            "pageSetup" | "headerFooter" | "rowBreaks" | "colBreaks" => {
-                page_setup = true;
-                continue;
-            }
-            _ => continue,
-        };
-        dropped.add(feature, 1);
-    }
-    dropped.add("pageSetup", u64::from(page_setup));
+            "protection"
+        }
+        "pageSetup" | "headerFooter" | "rowBreaks" | "colBreaks" => {
+            *page_setup = true;
+            return Ok(());
+        }
+        _ => return Ok(()),
+    };
+    dropped.add(feature, 1);
     Ok(())
 }
 

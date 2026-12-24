@@ -17,6 +17,7 @@ use crate::left_out::LeftOut;
 use crate::new_sheet::within;
 use crate::xlsx_parts;
 use crate::xlsx_sheet::Sheets;
+use crate::xlsx_xml::bounded;
 
 const CONTENT_TYPES: &str = "/[Content_Types].xml";
 const WORKBOOK: &str = "xl/workbook.xml";
@@ -227,7 +228,9 @@ pub(crate) fn prepare(data: &[u8], dropped: &mut LeftOut) -> Result<Prepared, Of
     }
 
     if let Some(part) = theme {
-        out.package.add(THEME, &source.read(&part)?)?;
+        let theme = source.read(&part)?;
+        bounded(&theme)?;
+        out.package.add(THEME, &theme)?;
         listed.push(line("theme", "theme", THEME));
     }
     out.package.add(WORKBOOK_RELS, &relationships(&listed))?;
@@ -273,6 +276,7 @@ impl Writing {
                 }
             } else if relationship.is_kind("table") {
                 let table = source.read(&part_of(&relationship)?)?;
+                bounded(&table)?;
                 self.tables += 1;
                 let name = format!("xl/tables/table{}.xml", self.tables);
                 self.package.add(&name, &table)?;
