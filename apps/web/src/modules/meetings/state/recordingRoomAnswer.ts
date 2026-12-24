@@ -126,8 +126,11 @@ export async function bringDevicesBack(
   isSessionActive: () => boolean,
   isPress = false
 ): Promise<void> {
-  if (consent.offSinceWithdrawal) return;
   const check = consent.roomCheck;
+  if (consent.offSinceWithdrawal) {
+    if (!check.answers?.isOver(consent.offSinceWithdrawal)) return;
+    consent.offSinceWithdrawal = null;
+  }
   const { question } = check;
   const isStillValid = () =>
     isSessionActive() && check.question === question && (consent.prompt === null || Boolean(consent.prompt.leftOutUntilStay));
@@ -175,7 +178,12 @@ export function keepWanted(consent: SessionConsentState, session: MediaSession):
 
 /** The withdrawal could not be sent: the devices go off, and what the person had on is kept for later. */
 export async function turnOffForWithdrawal(session: MediaSession, consent: SessionConsentState, recordingId: string): Promise<void> {
-  if (!consent.offSinceWithdrawal) keepWanted(consent, session);
+  // A try that fails after the recording has ended keeps nobody out of anything.
+  if (consent.roomCheck.answers?.isOver(recordingId)) return;
+  if (!consent.offSinceWithdrawal) {
+    keepWanted(consent, session);
+    consent.withdrawnAtReconnect = consent.lastReconnectEpoch;
+  }
   consent.offSinceWithdrawal = recordingId;
   turnDevicesOff(session, consent);
   notifyRoomCheck(consent.roomCheck);
@@ -308,13 +316,15 @@ export function createRoomAnswers(params: {
     const meeting = queryClient.getQueryData<MeetingDetail>(meetingKeys.detail(epoch, meetingId)) ?? params.meeting();
     return { epoch, meeting, detailFetched: params.detailFetched(meeting, epoch) };
   };
+  const isOver = (recordingId: string) => {
+    const { epoch, meeting, detailFetched } = known();
+    if (hasRecordingEnded(epoch, meetingId, recordingId)) return true;
+    const running = getRoomRecording(meeting, epoch, consent.runTracker.prevRecording, detailFetched, consent.runTracker);
+    return !running.isActive || (running.recordingId !== null && running.recordingId !== recordingId);
+  };
   const isWithdrawalOpen = () => {
     const recordingId = consent.offSinceWithdrawal;
-    if (recordingId === null || !hasOpenWithdrawal(recordingId)) return false;
-    const { epoch, meeting, detailFetched } = known();
-    if (hasRecordingEnded(epoch, meetingId, recordingId)) return false;
-    const running = getRoomRecording(meeting, epoch, consent.runTracker.prevRecording, detailFetched, consent.runTracker);
-    return running.isActive && (running.recordingId === null || running.recordingId === recordingId);
+    return recordingId !== null && hasOpenWithdrawal(recordingId) && !isOver(recordingId);
   };
   const isAllowed = (roomIsRecording: boolean, afterReconnect: boolean): boolean => {
     const now = known();
@@ -368,7 +378,7 @@ export function createRoomAnswers(params: {
     notifyRoomCheck(check);
     return check.renewal;
   };
-  return { mayPublish, isWithdrawalOpen, isTooOld, askAgain, noteFailed };
+  return { mayPublish, isWithdrawalOpen, isOver, isTooOld, askAgain, noteFailed };
 }
 
 /** After Stay on a notice inside the room. Answers with the devices it turned on, or null. */
