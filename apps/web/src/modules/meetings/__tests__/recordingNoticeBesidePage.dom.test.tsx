@@ -97,6 +97,29 @@ describe('a notice that leaves the page in use', () => {
     expect(screen.queryByRole('button', { name: 'Microphone' }) === null).toBe(true);
   });
 
+  for (const [name, tabs] of [['Leave', 1], ['Stay', 2]] as const) {
+    it(`leaves the focus on ${name} when it changes to a notice that keeps the devices off`, async () => {
+      const { calls, show, user } = openPage();
+      await user.click(field());
+      await show(promptWith(true));
+      for (let i = 0; i < tabs; i += 1) await user.tab();
+      expect(has(button(name))).toBe(true);
+      await show(promptWith(false));
+      expect([has(button(name)), calls.stay, calls.leave]).toEqual([true, 0, 0]);
+    });
+  }
+
+  it('starts on Stay in the next notice that keeps the devices off, wherever the focus was in the one before', async () => {
+    const { show, user } = openPage();
+    await user.click(field());
+    await show(promptWith(true));
+    await user.tab();
+    expect(has(button('Leave'))).toBe(true);
+    await show(null);
+    await show(promptWith(false));
+    expect(has(button('Stay'))).toBe(true);
+  });
+
   it('is read out in full, again when its text changes', async () => {
     const { show } = openPage();
     await show(promptWith(true));
