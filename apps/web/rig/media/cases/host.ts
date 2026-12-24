@@ -1,6 +1,13 @@
 import type { Stack } from '../stack/stack.ts';
 import type { ServiceGrant } from '../stack/token.ts';
 
+interface ListedRoom {
+  name: string;
+  sid: string;
+  num_participants?: number;
+  numParticipants?: number;
+}
+
 interface Listed {
   identity: string;
   sid: string;
@@ -18,12 +25,16 @@ export function hostOf(service: Stack['service'], room: string) {
   }
   const people = async (): Promise<Listed[]> =>
     (await call<{ participants?: Listed[] }>('ListParticipants', { room }, admin)).participants ?? [];
+  const rooms = async (): Promise<ListedRoom[]> =>
+    (await call<{ rooms?: ListedRoom[] }>('ListRooms', {}, { roomList: true })).rooms ?? [];
   return {
     people,
     /** The status of a question, asked with a right of our choice. */
     statusOf: async (method: string, body: object, grant: ServiceGrant) => (await service(method, body, grant)).status,
-    rooms: async (): Promise<string[]> =>
-      ((await call<{ rooms?: { name: string }[] }>('ListRooms', {}, { roomList: true })).rooms ?? []).map(({ name }) => name),
+    rooms: async (): Promise<string[]> => (await rooms()).map(({ name }) => name),
+    /** Every room with its number of people. Absent in the answer of the server means none. */
+    roomSizes: async (): Promise<{ name: string; sid: string; people: number }[]> =>
+      (await rooms()).map(({ name, sid, ...more }) => ({ name, sid, people: more.num_participants ?? more.numParticipants ?? 0 })),
     remove: (identity: string) => call<unknown>('RemoveParticipant', { room, identity }, admin),
     deleteRoom: () => call<unknown>('DeleteRoom', { room }, { roomCreate: true }),
     /** Mutes the microphone. The sound of a shared screen stays, as in our product. */

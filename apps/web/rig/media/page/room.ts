@@ -5,6 +5,7 @@ import {
 import type { Commands } from '../driver/protocol.ts';
 import type { Source } from '../types.ts';
 import type { Emit } from './emit.ts';
+import { holdBack, type Held, type Signalling } from './holdBack.ts';
 import { offerOnlyH264 } from './insist.ts';
 import { loseSignalWhilePublishing } from './interrupt.ts';
 import { lookAt } from './look.ts';
@@ -32,7 +33,7 @@ function publishOptions({ source, size = 'small', codec = 'vp8', dtx = false }: 
 
 /** One stay in a room, with the options of our product unless the command says otherwise. */
 export async function joinRoom(who: string, given: Needs<'join'>, watching: Watching, sending: Sending, emit: Emit) {
-  const { url, token, autoSubscribe = true, adaptiveStream = true, dynacast = true } = given;
+  const { url, token, autoSubscribe = true, adaptiveStream = true, dynacast = true, holdCandidate } = given;
   const room = new Room({ adaptiveStream, dynacast, disconnectOnPageLeave: false });
   const state = (name: string, detail?: Record<string, unknown>) => emit({ k: 'state', t: Date.now(), who, name, detail });
   const away = new Map<RemoteTrackPublication, () => void>();
@@ -82,6 +83,10 @@ export async function joinRoom(who: string, given: Needs<'join'>, watching: Watc
     asked.delete(publication);
   });
 
+  const hold = (what: Held, ms: number) =>
+    holdBack((room as unknown as { engine: { client: Signalling } }).engine.client, what, ms, (name) => state(name, { what }));
+  if (holdCandidate) hold('candidate', holdCandidate);
+
   const began = performance.now();
   await room.connect(url, token, { autoSubscribe });
   const session = reportSession(room, (detail) => state('session', detail));
@@ -124,6 +129,7 @@ export async function joinRoom(who: string, given: Needs<'join'>, watching: Watc
     async publish(needs: Needs<'publish'>): Promise<Commands['publish']['gives']> {
       const start = performance.now();
       if (needs.loseSignal) loseSignalWhilePublishing(room, needs.loseSignal, () => state('signalLost', { source: needs.source }));
+      if (needs.holdOffer) hold('offer', needs.holdOffer);
       const done = needs.insist ? offerOnlyH264(room, (name, codecs) => state(name, { codecs })) : undefined;
       try {
         const publication = await room.localParticipant.publishTrack(sending.start(needs), {

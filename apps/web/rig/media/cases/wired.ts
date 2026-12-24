@@ -2,6 +2,7 @@ import type { Stack } from '../stack/stack.ts';
 import type { Grants, TokenKind } from '../stack/token.ts';
 import type { Address, WireCommands } from '../wire/protocol.ts';
 import type { Name } from './cast.ts';
+import type { Setup } from './types.ts';
 
 /** The people of a case without a browser, all of them in its room. */
 export function wiredOf(stack: Stack, room: string) {
@@ -12,9 +13,8 @@ export function wiredOf(stack: Stack, room: string) {
       inside.add(who);
       return stack.wire.join(who, { room, ...grants }, { address: 'ours', ...needs });
     },
-    /** The status with which a token is received. Nobody is in the room afterwards who was not before. */
-    knock: async (who: Name, kind: TokenKind, address: Address, at: 'join' | 'check') =>
-      (await stack.wire.knock(who, { room }, kind, address, at)).status,
+    /** Only asks whether a token is taken, which is told as an event. A good one would open the door for a moment. */
+    knock: (who: Name, kind: TokenKind, address: Address, at: 'join' | 'check') => stack.wire.knock(who, { room }, kind, address, at),
     answers: (who: Name, on: boolean) => stack.wire.answers(who, on),
     subscribe: (who: Name, tracks: string[]) => stack.wire.subscribe(who, tracks),
     leave: (who: Name) => stack.wire.leave(who),
@@ -25,3 +25,6 @@ export function wiredOf(stack: Stack, room: string) {
 }
 
 export type Wired = ReturnType<typeof wiredOf>;
+
+/** The stack of the cases in which nobody has a browser. Without this they would share one that starts some. */
+export const NOBODY: Setup = { why: 'nobody has a browser' };

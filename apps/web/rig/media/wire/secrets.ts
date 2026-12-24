@@ -1,7 +1,7 @@
 import type { Told } from './messages.ts';
 
-/** Fields that let somebody in: a new token for this person, and the login of a relay. */
-const SECRET = ['token', 'credential'];
+/** Fields that let somebody in: a new token for this person, and the logins of a relay. */
+const SECRET = ['token', 'credential', 'turnPassword'];
 
 const cut = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(cut);

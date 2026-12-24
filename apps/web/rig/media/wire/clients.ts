@@ -3,13 +3,15 @@ import type { RigEvent } from '../types.ts';
 import { addressOf } from './addresses.ts';
 import { openClient, type Client } from './client.ts';
 import { knock } from './knock.ts';
-import type { WireCall, WireCommands } from './protocol.ts';
+import { KNOCKED, type WireCall, type WireCommands } from './protocol.ts';
 import { madeUpEnds, madeUpOffer } from './sdp.ts';
 
 const ANSWER_MS = 5000;
 
 export function openClients(server: string, emit: (event: RigEvent) => void) {
   const clients = new Map<string, Client>();
+
+  const tell = (who: string, name: string, detail: Record<string, unknown>) => emit({ k: 'state', t: Date.now(), who, name, detail });
 
   async function join(who: string, { address, token, offers, holdsAnswers }: WireCommands['join']['needs']) {
     clients.get(who)?.leave();
@@ -28,7 +30,7 @@ export function openClients(server: string, emit: (event: RigEvent) => void) {
           return () => clearInterval(timer);
         },
       },
-      (name, detail) => emit({ k: 'state', t: Date.now(), who, name, detail }),
+      (name, detail) => tell(who, name, detail),
       ends,
       holdsAnswers,
     );
@@ -45,9 +47,10 @@ export function openClients(server: string, emit: (event: RigEvent) => void) {
   return async (who: string, call: WireCall): Promise<unknown> => {
     if (call.do === 'join') return join(who, call.with);
     if (call.do === 'knock') {
-      const { address, at, token } = call.with;
+      const { address, at, token, about } = call.with;
       const url = addressOf(server, address, at, token);
       const status = at === 'join' ? await knock(url, ANSWER_MS) : (await fetch(url, { signal: AbortSignal.timeout(ANSWER_MS) })).status;
+      tell(who, KNOCKED, { address, at, about, status });
       return { status } satisfies WireCommands['knock']['gives'];
     }
     const client = clients.get(who);

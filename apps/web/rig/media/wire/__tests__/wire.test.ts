@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { protocolVersion, version } from 'livekit-client';
 import { agreement } from '../../page/sdp.ts';
 import { addressOf } from '../addresses.ts';
 import { statusOf } from '../knock.ts';
-import { JoinRequest, WrappedJoinRequest } from '../messages.ts';
+import { JoinRequest, joinParameters, WrappedJoinRequest } from '../messages.ts';
 import { madeUpAnswer, madeUpEnds, madeUpOffer } from '../sdp.ts';
 import { ENDS, madeUpClient, OFFER, said } from './made.ts';
 
@@ -20,6 +21,16 @@ describe('addresses', () => {
     expect(addressOf(server, 'ours', 'join', null).searchParams.has('access_token')).toBe(false);
   });
 
+  test('hold a join whose length is a multiple of four, as the client library sends it', () => {
+    for (const sdp of ['', 'a', 'ab', 'abc']) {
+      expect(addressOf(server, 'ours', 'join', 'x', { type: 'offer', sdp, id: 1 }).searchParams.get('join_request')!.length % 4).toBe(0);
+    }
+  });
+
+  test('name the client library that is installed', () => {
+    expect([joinParameters.version, joinParameters.protocol]).toEqual([version, String(protocolVersion)]);
+  });
+
   test('carry the offer that goes with a join', () => {
     const url = addressOf(server, 'ours', 'join', 'x', { type: 'offer', sdp: 'an offer', id: 1 });
     const wrapped = WrappedJoinRequest.fromBinary(Buffer.from(url.searchParams.get('join_request')!, 'base64url'));
@@ -32,7 +43,7 @@ test('nothing that lets somebody in is told', () => {
   const { client, told } = madeUpClient();
   client.hear(said('refreshToken', 'hush-1'));
   client.hear(said('roomMoved', { token: 'hush-2' }));
-  client.hear(said('join', { iceServers: [{ urls: ['turn:x'], username: 'u', credential: 'hush-3' }] }));
+  client.hear(said('join', { room: { turnPassword: 'hush-4' }, iceServers: [{ urls: ['turn:x'], username: 'u', credential: 'hush-3' }] }));
   expect(told).toHaveLength(3);
   expect(JSON.stringify(told).includes('hush')).toBe(false);
   expect(JSON.stringify(told)).toContain('turn:x');

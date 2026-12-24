@@ -7,9 +7,9 @@
 export type Address = 'ours' | 'older';
 
 export interface WireCommands {
-  /** Asks one of the two addresses a client library uses, and tells only the status. */
+  /** Asks one of the two addresses a client library uses, and tells only the status. `about` says what is special in the token. */
   knock: {
-    needs: { address: Address; at: 'join' | 'check'; token: string | null };
+    needs: { address: Address; at: 'join' | 'check'; token: string | null; about: string };
     gives: { status: number };
   };
   join: {
@@ -37,5 +37,7 @@ export type WireCall = { [K in WireName]: { do: K; with: WireCommands[K]['needs'
 
 /** Events of these clients are state events. A message of the server is called `signal.<its name>`. */
 export const SIGNAL = 'signal.';
+/** The answer to somebody who only asked. */
+export const KNOCKED = `${SIGNAL}knocked`;
 /** The server or the client closed the connection. */
 export const CLOSED = `${SIGNAL}closed`;

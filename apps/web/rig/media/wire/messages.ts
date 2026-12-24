@@ -32,7 +32,9 @@ export function joinRequest(offer?: Description): string {
     connectionSettings: new ConnectionSettings({ autoSubscribe: true, adaptiveStream: true }),
     publisherOffer: offer && new SessionDescription(offer),
   });
-  return Buffer.from(new WrappedJoinRequest({ joinRequest: request.toBinary() }).toBinary()).toString('base64url');
+  const bytes = Buffer.from(new WrappedJoinRequest({ joinRequest: request.toBinary() }).toBinary());
+  // With its padding, as the client library sends it. base64url would leave it out.
+  return bytes.toString('base64').replaceAll('+', '-').replaceAll('/', '_');
 }
 
 /** The same for the older address, on which the server makes offers of its own. */
