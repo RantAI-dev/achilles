@@ -169,6 +169,24 @@ export function useGridView(props: SheetGridProps, refs: GridRefs, hooks: RefObj
     [scrollToOffsets, viewNow],
   );
 
+  const kept = useRef<{ row: number; past: number } | null>(null);
+  const keepTopRow = useCallback(() => {
+    const view = viewNow();
+    const at = state.current.offset.y + view.frozenHeight;
+    const row = view.rows.indexAt(at);
+    kept.current = { row, past: at - view.rows.offsetOf(row) };
+  }, [viewNow]);
+
+  useLayoutEffect(() => {
+    const held = kept.current;
+    if (!held) return;
+    kept.current = null;
+    const view = viewNow();
+    const row = view.rows.visible(held.row);
+    const past = row === held.row ? held.past : 0;
+    scrollToOffsets(state.current.offset.x, view.rows.offsetOf(row) + past - view.frozenHeight);
+  }, [axes, scrollToOffsets, viewNow]);
+
   const scrollBy = useCallback(
     (x: number, y: number) => scrollToOffsets(state.current.offset.x + x, state.current.offset.y + y),
     [scrollToOffsets],
@@ -289,7 +307,7 @@ export function useGridView(props: SheetGridProps, refs: GridRefs, hooks: RefObj
       HEADER_HEIGHT + frozenHeight + spacerLength(axes.rows.total - frozenHeight, size.height - HEADER_HEIGHT - frozenHeight),
   };
 
-  return { size, spacer, axes, settled, viewNow, sheet, scheduleDraw, reveal, scrollBy, onScroll, rectOf, clientBox };
+  return { size, spacer, axes, settled, viewNow, sheet, scheduleDraw, reveal, keepTopRow, scrollBy, onScroll, rectOf, clientBox };
 }
 
 export type GridView = ReturnType<typeof useGridView>;

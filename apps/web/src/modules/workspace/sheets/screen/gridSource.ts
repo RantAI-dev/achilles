@@ -15,12 +15,16 @@ export function kindOfValue(value: CalcValue['value']): GridCell['kind'] {
   return typeof value === 'string' ? 'text' : 'error';
 }
 
-/** `formulaText` is what a formula cell shows while nothing can calculate it. */
+/**
+ * `formulaText` is what a formula cell shows while nothing can calculate it, `filtered` the rows a
+ * filter leaves out.
+ */
 export function createSheetSource(
   model: SheetModel,
   calc: CalcClient,
   sheetId: string,
   formulaText: (stored: string) => string = (stored) => stored,
+  filtered: (rowId: string) => boolean = () => false,
 ): SheetSource {
   // The view goes on reading what is left of a sheet that is deleted while the grid still shows it.
   const view = model.view(sheetId);
@@ -41,7 +45,7 @@ export function createSheetSource(
     get frozenCols() {
       return raw()?.frozenCols ?? 0;
     },
-    rowSize: (row) => (view.rowHidden(row) ? 0 : (view.rowSize(row) ?? DEFAULT_ROW_HEIGHT)),
+    rowSize: (row) => (view.rowHidden(row) || filtered(view.rowAt(row) ?? '') ? 0 : (view.rowSize(row) ?? DEFAULT_ROW_HEIGHT)),
     colSize: (col) => (view.colHidden(col) ? 0 : (view.colSize(col) ?? DEFAULT_COL_WIDTH)),
     cell(row, col) {
       const rowId = view.rowAt(row);

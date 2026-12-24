@@ -153,6 +153,8 @@ export interface GridSurface {
 export interface SheetGridHandle {
   focus(): void;
   reveal(pos: Pos): void;
+  /** Before rows leave or come back: the row at the top of the window stays there, or the next one that shows. */
+  keepTopRow(): void;
   /** The area on screen in client coordinates, or null when none of it is in view. */
   rectOf(area: Area): DOMRect | null;
 }

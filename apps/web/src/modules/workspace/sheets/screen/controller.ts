@@ -3,6 +3,7 @@
  * and what the person was told. A signal says when to render again.
  */
 import type { DocSession } from '../../../../lib/docSync/types';
+import { SheetFilters } from '../filter/sheetFilters';
 import { selectCell } from '../grid/selection';
 import type { GridAxisName, GridSelection, SheetGridHandle } from '../grid/types';
 import type { ActionResult, ActionReturn, RawChange, Refusal, SheetTab, SheetView } from '../model/types';
@@ -38,6 +39,8 @@ export class Controller {
   readonly signal = new Signal();
   readonly editing = new Editing(this);
   workbook: Workbook | null = null;
+  /** The rows the filters of the document hide, while there is one. */
+  filters: SheetFilters | null = null;
   grid: SheetGridHandle | null = null;
   sheetId = '';
   /** The sheets as the document names them. */
@@ -105,6 +108,7 @@ export class Controller {
         this.emit();
       }),
     ];
+    this.filters = new SheetFilters(this, workbook);
     this.emit();
   }
 
@@ -112,6 +116,8 @@ export class Controller {
     this.editing.drop('the document was reloaded');
     for (const off of this.off) off();
     this.off = [];
+    this.filters?.destroy();
+    this.filters = null;
     this.workbook = null;
     this.progress = null;
     this.emit();
@@ -279,6 +285,7 @@ export class Controller {
     const show = () => {
       const other = this.tabs.find((tab) => changed.has(tab.id));
       if (changed.size > 0 && !changed.has(this.sheetId) && other) this.open(other.id);
+      this.filters?.apply();
     };
     this.run(replay, 'cell', show, which);
   }

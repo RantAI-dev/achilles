@@ -17,6 +17,7 @@ const LONG = 'a long line of text that needs more room than a column has';
 const grid: SheetGridHandle = {
   focus: () => {},
   reveal: () => {},
+  keepTopRow: () => {},
   rectOf: (area) => (area.top <= 20 && area.left <= 10 ? new DOMRect(0, 0, 100, 21) : null),
 };
 

@@ -234,7 +234,7 @@ export class Editing {
     c.open(sheet);
     if (stayed) return;
     const view = c.view();
-    c.place(selectCell(view.merges, stepFrom(view, from, after)));
+    c.place(selectCell(view.merges, stepFrom(view, from, after, (row) => c.filters?.hides(view, row) ?? false)));
     c.after.reveal = true;
   }
 

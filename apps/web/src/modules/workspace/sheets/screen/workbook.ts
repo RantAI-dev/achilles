@@ -22,6 +22,8 @@ export class Workbook {
   private unseeded: boolean;
   private failed = false;
   private readonly off: (() => void)[];
+  /** Whether a filter leaves a row out; the screen's filters say. */
+  filtered: (sheetId: string, rowId: string) => boolean = () => false;
 
   constructor(
     readonly doc: Y.Doc,
@@ -66,7 +68,8 @@ export class Workbook {
     if (!source) {
       const { formulaText } = this;
       const written = formulaText && ((stored: string) => formulaText(stored, sheetId) ?? this.readFormula(stored, sheetId));
-      this.sources.set(sheetId, (source = createSheetSource(this.model, this.calc, sheetId, written)));
+      const filtered = (rowId: string) => this.filtered(sheetId, rowId);
+      this.sources.set(sheetId, (source = createSheetSource(this.model, this.calc, sheetId, written, filtered)));
     }
     return source;
   }

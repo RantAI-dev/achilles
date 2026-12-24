@@ -40,9 +40,10 @@ export function SheetGrid(props: SheetGridProps) {
     },
   };
 
-  useImperativeHandle(props.ref, () => ({ focus: editor.focus, reveal: view.reveal, rectOf: view.rectOf }), [
+  useImperativeHandle(props.ref, () => ({ focus: editor.focus, reveal: view.reveal, keepTopRow: view.keepTopRow, rectOf: view.rectOf }), [
     editor.focus,
     view.reveal,
+    view.keepTopRow,
     view.rectOf,
   ]);
 
