@@ -492,7 +492,8 @@ impl Passes {
     }
 }
 
-/// Each file as (in Trash, versions a pass would delete now), for the same message.
+/// Each file as (in Trash, versions past their 30 days), for the same message. The rule about the
+/// newest hundred is left out, because no file here has that many.
 async fn expired(pool: &PgPool) -> Vec<(bool, i64)> {
     sqlx::query_as(
         "SELECT a.trashed_at IS NOT NULL, count(v.id) FROM workspace_assets a \
@@ -564,7 +565,8 @@ async fn passes_pointer_moves_pins_trash_and_purges_at_once() {
             while going() {
                 let file = files[random.below(files.len())];
                 act(&pool, file, one, &mut random, &kept).await;
-                // Slower than the rest, so that a pass finds some files outside Trash.
+                // About half of the files are in Trash at any time. The longer pause leaves a pass time
+                // to deal with the others.
                 let pause = if matches!(one, Act::Trash) { 40 } else { 2 };
                 tokio::time::sleep(Duration::from_millis(pause)).await;
             }

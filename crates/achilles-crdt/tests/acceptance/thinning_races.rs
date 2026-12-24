@@ -783,11 +783,10 @@ async fn passes_edits_names_restores_and_a_purge_at_once() {
     // A pass on a slow machine can look before there is anything to delete and end after the twelfth
     // round, so the rounds go on until one has deleted something beside them.
     while round < 12 || seen.lock().unwrap().deleted == 0 {
-        assert!(
-            round < 12 || started.elapsed() < AT_MOST,
-            "no pass deleted anything in {round} rounds and {AT_MOST:?}: {:?}",
-            seen.lock().unwrap()
-        );
+        // Judged after the passes are joined, so that a pass that panicked is what the test reports.
+        if round >= 12 && started.elapsed() >= AT_MOST {
+            break;
+        }
         let store = patient(compaction_support::store(&pool));
         append(&store, org, doc.asset, generation, &[writer.text("x")]).await;
         store.checkpoint(doc.asset).await.unwrap();
@@ -820,7 +819,10 @@ async fn passes_edits_names_restores_and_a_purge_at_once() {
     {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.failed, 0, "{seen:?}");
-        assert!(seen.deleted > 0, "no pass deleted anything: {seen:?}");
+        assert!(
+            seen.deleted > 0,
+            "no pass deleted anything in {round} rounds: {seen:?}"
+        );
     }
     let still = left(&pool, doc.asset).await;
     assert!(named.iter().all(|id| still.contains(id)));
