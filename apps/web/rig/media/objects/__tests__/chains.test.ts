@@ -112,6 +112,12 @@ describe('pictures from a loss mark to the next keyframe', () => {
     expect(problems(got)).toContain('3 pictures from a loss mark');
   });
 
+  test('count when only the second copy of a repeated picture has the mark', async () => {
+    const got = await run([first, stored(1, false, next(100)), stored(2, false, next(100, 0, 2), next(200))]);
+    expect(verdict(got)).toEqual(['NOT PROVEN', 2]);
+    expect(got.report).toContain('000002.mlog  2');
+  });
+
   test('are allowed on demand, and stay in the report and its limits', async () => {
     const got = await run([lossy], { allowLoss: true });
     expect(verdict(got)).toEqual(['CLEAN', 0]);

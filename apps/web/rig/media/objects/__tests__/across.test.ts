@@ -34,6 +34,11 @@ describe('rules across objects', () => {
     // A picture may build on one of another upload without a row, but only in front of it.
     expect(rules(opened(1, inter, loose), opened(0, key, loose))).toEqual([]);
     expect(rules(opened(0, inter, loose), opened(1, key, loose))).toEqual([14]);
+    // Two of them give the number to two sources, or to two people.
+    const share = [state({ tracks: [{ ...cam(2, ANA), source: 'screen_share' }] })];
+    expect(rules(opened(0, key, loose), opened(1, share, loose))).toEqual([13]);
+    expect(rules(opened(0, share, loose), opened(1, key))).toEqual([13]);
+    expect(rules(opened(0, key), opened(1, share))).toEqual([13]);
     // An upload that was tried again ends the same track again.
     expect(rules(opened(0, untracked, loose), opened(1, untracked, loose), opened(2, untracked))).toEqual([]);
   });

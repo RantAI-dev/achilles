@@ -55,6 +55,8 @@ export interface Log {
   frames: Frame[];
   mentions: Mention[];
   tracks: TrackStep[];
+  /** Numbers of the tracks that were not muted at some time, so they should have given something. */
+  unmuted: Set<number>;
   /** The JSON records written again without escapes, for the search of names and ids. */
   texts: { offset: number; text: string }[];
 }
@@ -91,7 +93,7 @@ export function parseLog(plain: Uint8Array): Log {
     throw new Refusal(4, end, 'the trailer does not fit');
   }
 
-  const log: Log = { stateUs: 0, errUs: 0, firstUs: Infinity, lastUs: -Infinity, frames: [], mentions: [], tracks: [], texts: [] };
+  const log: Log = { stateUs: 0, errUs: 0, firstUs: Infinity, lastUs: -Infinity, frames: [], mentions: [], tracks: [], unmuted: new Set(), texts: [] };
   const live: Live = { people: new Map(), tracks: new Map() };
 
   const time = (us: number, offset: number): number => {
@@ -110,6 +112,7 @@ export function parseLog(plain: Uint8Array): Log {
   const declare = (t: Track, offset: number): void => {
     checkTrack(live, t, offset);
     live.tracks.set(t.n, t);
+    if (!t.muted) log.unmuted.add(t.n);
     log.tracks.push({ what: 'declare', n: t.n, person: t.person, kind: t.kind, source: t.source, offset });
   };
 
@@ -149,8 +152,10 @@ export function parseLog(plain: Uint8Array): Log {
         live.tracks.delete(record.n);
         log.tracks.push({ what: 'untrack', n: record.n, offset });
         return;
-      case 'mute':
       case 'unmute':
+        log.unmuted.add(record.n);
+        return mention(us, offset, [liveTrack(live, record.n, offset).person]);
+      case 'mute':
         return mention(us, offset, [liveTrack(live, record.n, offset).person]);
       case 'speakers':
         checkSpeakers(live, record.speakers, offset);
