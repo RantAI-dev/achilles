@@ -3,6 +3,7 @@
  * a server, but a server that makes its browsers pause must not gain from it, so it is shown, and a
  * pair whose two sides differ much in it does not count.
  */
+import type { SecondSource } from '../metrics/secondSource.ts';
 import { LIMITS } from '../metrics/verdict.ts';
 import type { RunResult as RigResult } from '../run/result.ts';
 import type { StepName } from '../types.ts';
@@ -19,13 +20,14 @@ export interface HeardSound {
   step: StepName;
   who: string;
   pausedMs: number;
+  sources: SecondSource;
 }
 
 export function soundsOf({ steps }: RigResult, timeline: readonly TimelinePart[]): HeardSound[] {
   return steps.flatMap(({ watched }, index) => {
     const { label, step } = timeline[index]!;
     return watched.flatMap(({ viewer, from, sound }) =>
-      sound ? [{ label, step, who: `${viewer} sees ${from}`, pausedMs: sound.pausedMs }] : [],
+      sound ? [{ label, step, who: `${viewer} sees ${from}`, pausedMs: sound.pausedMs, sources: sound.sources }] : [],
     );
   });
 }
@@ -50,6 +52,16 @@ export function unevenPauses(sides: PairRecord['sides'] | null): PairRecord['voi
     side: 'both',
     reason: `the sound devices paused unevenly: ${a.label}, ${a.who}, ${Math.round(a.pausedMs)} and ${Math.round(b.pausedMs)} ms, ${allowed} ms apart is allowed${more}`,
   }];
+}
+
+/** Written next to `sound gone` when it was so on either side of any pair that counts. */
+export function sourcesMark(pairs: readonly PairRecord[], label: string, who: string): string {
+  const seen = pairs
+    .filter((pair) => pair.voidBecause.length === 0)
+    .flatMap(({ sides }) => [sides.a, sides.b].flatMap(({ result }) => result?.sound ?? []))
+    .flatMap((s) => (s.label === label && s.who === who ? [s.sources] : []));
+  if (seen.includes('disagrees')) return ' (sources disagree)';
+  return seen.includes('no-counters') ? ' (no second source)' : '';
 }
 
 /** How the report writes a table and names a pair. */

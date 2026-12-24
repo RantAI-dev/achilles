@@ -7,7 +7,7 @@ import { timelineOf } from '../timeline';
 import { reportOf } from '../report';
 import { machine, recipe, result, value } from './made';
 
-const heard = (pausedMs: number, step: StepName = 'loss10', who = 'ana sees ben'): HeardSound => ({ label: step, step, who, pausedMs });
+const heard = (pausedMs: number, step: StepName = 'loss10', who = 'ana sees ben'): HeardSound => ({ label: step, step, who, pausedMs, sources: 'agrees' });
 const sides = (a: HeardSound[], b: HeardSound[]) => ({
   a: { server: 'livekit', cores: '0-3', result: result([], { sound: a }) },
   b: { server: 'other', cores: '4-7', result: result([], { sound: b }) },

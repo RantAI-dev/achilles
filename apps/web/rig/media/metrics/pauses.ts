@@ -4,8 +4,8 @@ import { audioClock } from './clock';
 import type { Span } from './gaps';
 
 /** A counter is ahead of the ear by the buffers of the page, and the ear reports once a second. */
-const BEFORE_MS = 100;
-const AFTER_MS = 300;
+export const BEFORE_MS = 100;
+export const AFTER_MS = 300;
 /** The page reads the counters once a second. A longer hole means there was no receiver to read. */
 const MAX_BETWEEN_ROWS_MS = 2500;
 

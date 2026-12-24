@@ -81,9 +81,13 @@ is still settling.
 ## What the rig can not say
 
 - **Not that two servers are equal.** `not worse` means it is not worse by more than the limit.
-- **No row is checked against a second source.** `getStats` is recorded, but the gaps in
-  the melody can be longer than the concealed sound the browser reports, also on a clean network and
-  with one server on both sides. Look at both before you believe a `sound gone` value.
+- **The second source of `sound gone` is a mark, not a check.** `sources disagree` next to the row means
+  that near a gap more sound is gone than the browser says it filled in, by over 120 ms per gap. It
+  changes no outcome: a server that drops sound and numbers its packets anew looks exactly like that, and
+  only the melody sees it. `no second source` means that the browser has no such counters. Frozen time has
+  no second source here.
+- **Not every lost tone is `sound gone`.** Where the sound jumps ahead without a gap in time, and nothing
+  near it was stretched, the melody is right again at once and nothing is counted.
 - With fewer than five usable pairs no row is `not worse`, and without noise pairs none is `worse`.
 - **Filled-in sound may be compared only within one browser.** Chrome sends its sound with
   redundancy and Firefox without, so their numbers do not stand next to each other.

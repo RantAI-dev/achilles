@@ -4,6 +4,7 @@ import { melodyStartOf, settledStep } from './clock';
 import { covered, longest, longGaps, type Span, sum } from './gaps';
 import { heardSpans, toneGrid } from './melodyTrack';
 import { isPause, pausesOf } from './pauses';
+import { type SecondSource, secondSource } from './secondSource';
 import { type StretchedTone, stretchedTones } from './stretched';
 import { inboundOf, personOf, type Recovery, tonesOf, type Watched } from './watch';
 
@@ -86,6 +87,8 @@ export interface SoundGone {
   pausedMs: number;
   /** The device paused so often that the rest says nothing about the sound. */
   unsteady: boolean;
+  /** Whether the browser's own count of filled-in sound explains what is gone. Changes no outcome. */
+  sources: SecondSource;
 }
 
 export function soundGone(events: readonly RigEvent[], watch: Watched, step: StepMark): SoundGone | null {
@@ -100,9 +103,16 @@ export function soundGone(events: readonly RigEvent[], watch: Watched, step: Ste
   const rows = inboundOf(events, watch);
   const left: number[] = [];
   const paused: number[] = [];
+  const unexplained: (Span & { leftMs: number })[] = [];
   for (const gap of gaps) {
     const [from, to] = [Math.max(gap.from, start), Math.min(gap.to, end)];
-    (isPause(gap, pauses, rows) ? paused : left).push(to - from - covered(stretched, from, to));
+    const ms = to - from - covered(stretched, from, to);
+    if (isPause(gap, pauses, rows)) paused.push(ms);
+    else {
+      left.push(ms);
+      // The counters know nothing of the border of a step, so they are held against the whole gap.
+      unexplained.push({ ...gap, leftMs: gap.to - gap.from - covered(stretched, gap.from, gap.to) });
+    }
   }
   const seconds = new Set(
     pauses.flatMap(({ to }) => (to >= start && to < end ? [Math.floor((to - start) / 1000)] : [])),
@@ -116,6 +126,7 @@ export function soundGone(events: readonly RigEvent[], watch: Watched, step: Ste
     stretchedMs: sum(inGaps.map(({ offMs }) => offMs)),
     pausedMs: sum(paused),
     unsteady: seconds.size / Math.ceil((end - start) / 1000) > MAX_PAUSED_SHARE,
+    sources: secondSource(rows, unexplained),
   };
 }
 
