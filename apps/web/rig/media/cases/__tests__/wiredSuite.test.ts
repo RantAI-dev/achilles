@@ -112,6 +112,50 @@ describe('held-negotiation', () => {
   });
 });
 
+describe('room-list', () => {
+  interface Row { name: string; sid: string; num_participants: number }
+  const lists = (more: (rooms: Row[]) => Row[]): Wrong => ({
+    service: (method, reply) => (method === 'ListRooms' && reply.status === 200 ? { ...reply, body: { rooms: more((reply.body as { rooms: Row[] }).rooms) } } : reply),
+  });
+  const refuses = (reply: { status: number; body: unknown }): Wrong => ({ service: (method, good) => (method === 'ListRooms' && good.status !== 200 ? reply : good) });
+  const ghost = { name: 'ghost', sid: 'RM_ghost', num_participants: 0 };
+  const BOTH = 'the list has both rooms with the right number';
+
+  test('compares the sid and the number of each room, and wants it once', async () => {
+    const wrong = [
+      (rooms: Row[]) => rooms.map((row) => ({ ...row, sid: `${row.sid}x` })),
+      (rooms: Row[]) => rooms.map((row) => ({ ...row, num_participants: 1 })),
+      (rooms: Row[]) => [...rooms, ...rooms.slice(0, 1).map((row) => ({ ...row, sid: 'RM_again' }))],
+      (rooms: Row[]) => rooms.slice(0, 1),
+    ];
+    for (const more of wrong) expect((await failed(roomList, lists(more))).slice(0, 2)).toEqual(['fail', BOTH]);
+  });
+
+  test('finds a room that nobody made, unless it was there before the case', async () => {
+    expect(await failed(roomList, lists((rooms) => (rooms.length > 0 ? [...rooms, ghost] : rooms)))).toEqual(['fail', BOTH, 'ghost is in the list, and nobody made it']);
+    expect((await failed(roomList, lists((rooms) => [...rooms, ghost])))[0]).toBe('pass');
+  });
+
+  test('takes both ways to say that somebody may not, and none that gives the list too', async () => {
+    expect((await failed(roomList, refuses({ status: 403, body: null })))[0]).toBe('pass');
+    for (const reply of [{ status: 401, body: { rooms: [] } }, { status: 403, body: { rooms: [ghost] } }, { status: 200, body: {} }, { status: 404, body: null }]) {
+      expect((await failed(roomList, refuses(reply))).slice(0, 2)).toEqual(['fail', 'who may not list gets no list']);
+    }
+  });
+
+  test('names a time for an empty room that no case can wait for', async () => {
+    for (const departureTimeout of [0, 31]) {
+      const [result, , came] = await failed(roomList, change((e) => e.name === 'signal.join', ({ room }) => ({ room: { ...room, departureTimeout } })));
+      expect([result, came]).toEqual(['fail', `${departureTimeout} s, and it has to be more than 0 and at most 30`]);
+    }
+  });
+
+  test('finds one room that has two sids', async () => {
+    const wrong = change((e) => e.name === 'signal.join' && e.who === 'cleo', ({ room }) => ({ room: { ...room, sid: 'RM_two' } }));
+    expect((await failed(roomList, wrong))[1]).toBe('each is told a room, and who joins the same room the same one');
+  });
+});
+
 describe('token-refused', () => {
   test('finds one door that opens', async () => {
     for (const address of ['ours', 'older']) {
