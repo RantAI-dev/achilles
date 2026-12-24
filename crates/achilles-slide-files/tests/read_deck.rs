@@ -541,3 +541,16 @@ fn a_link_on_a_line_is_counted() {
     assert_eq!(element(slide(&deck, 0), 0).link, None);
     assert_eq!(dropped(&read), [("actions", 1)]);
 }
+
+#[test]
+fn a_line_style_with_a_gradient_takes_one_colour_and_is_counted() {
+    let outline = r#"<a:ln><a:gradFill><a:gsLst><a:gs pos="0"><a:schemeClr val="accent1"/></a:gs><a:gs pos="100000"><a:schemeClr val="accent2"/></a:gs></a:gsLst></a:gradFill></a:ln>"#;
+    let geometry = format!("{}{outline}", xfrm([0, 0, 9, 9]));
+    let (read, deck) = read(&one_slide(&shape("", &geometry, "")));
+
+    let Line::Solid { color, .. } = &element(slide(&deck, 0), 0).stroke.value else {
+        panic!("a line style");
+    };
+    assert_eq!(*color, theme("accent1"));
+    assert_eq!(dropped(&read), [("gradients", 1)]);
+}
