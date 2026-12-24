@@ -8,7 +8,7 @@ use crabkit_proto as pb;
 use crabkit_rtc::JoinParams;
 use tokio::sync::{Notify, mpsc, oneshot};
 
-use crate::command::{Command, HostError, HostStats, Reply};
+use crate::command::{Command, Current, HostError, HostStats, JoinCheck, Reply};
 use crate::session::{Session, SessionId};
 
 /// Asks the engine thread to stop, past any commands that wait.
@@ -79,9 +79,57 @@ impl EngineHandle {
 
     /// Joins a participant, or resumes one when `params.reconnect` is set. If the caller goes
     /// away before it has the session, the engine treats that as a closed connection.
+    ///
+    /// This is for a caller that decides itself who joins. One that has a token uses
+    /// [`EngineHandle::join_with_token`].
     pub async fn join(&self, params: JoinParams) -> Result<Session, HostError> {
+        self.join_checked(params, None).await
+    }
+
+    /// Joins or resumes like [`EngineHandle::join`], and first compares the token with what was
+    /// decided after it was signed: a person who was removed, or whose room was deleted, gets
+    /// [`HostError::Withdrawn`], and rights that were changed replace those in `params`.
+    pub async fn join_with_token(
+        &self,
+        params: JoinParams,
+        check: JoinCheck,
+    ) -> Result<Session, HostError> {
+        self.join_checked(params, Some(check)).await
+    }
+
+    async fn join_checked(
+        &self,
+        params: JoinParams,
+        check: Option<JoinCheck>,
+    ) -> Result<Session, HostError> {
         let params = Box::new(params);
-        self.call(|reply| Command::Join { params, reply }).await
+        self.call(|reply| Command::Join {
+            params,
+            check,
+            reply,
+        })
+        .await
+    }
+
+    /// Whether a token signed at `issued_at` still lets its bearer in. It changes nothing.
+    pub async fn may_join(
+        &self,
+        room: String,
+        identity: String,
+        issued_at: i64,
+    ) -> Result<(), HostError> {
+        self.call(|reply| Command::MayJoin {
+            room,
+            identity,
+            issued_at,
+            reply,
+        })
+        .await
+    }
+
+    /// What the participant of an open session is and may do right now.
+    pub async fn current(&self, session: SessionId) -> Result<Current, HostError> {
+        self.call(|reply| Command::Current { session, reply }).await
     }
 
     /// One message from the participant's signalling connection.
