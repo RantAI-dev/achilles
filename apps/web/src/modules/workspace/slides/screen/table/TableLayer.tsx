@@ -24,6 +24,12 @@ export function TableLayer({ tables, page, scale }: { tables: Tables; page: Page
   const layer = useRef<HTMLDivElement>(null);
   const cell = useRef<HTMLDivElement>(null);
   const grid = useGrid(layer, table);
+  // Read before the commit: a cell that is about to go still has the focus now.
+  const had = !!layer.current?.contains(document.activeElement);
+  useLayoutEffect(() => {
+    // Or the keys would reach nothing once somebody takes the chosen cell away.
+    if (had && document.activeElement === document.body) layer.current?.parentElement?.querySelector<HTMLElement>('[role="application"]')?.focus({ preventScroll: true });
+  });
 
   useEffect(() => {
     const slide = layer.current?.parentElement;

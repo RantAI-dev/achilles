@@ -92,6 +92,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
     if (!editable) return;
     let result: unknown;
     let changed: ReturnType<typeof changedPages>;
+    const chose = tables.replaying();
     try {
       changed = changedPages(doc, () => (result = model.history[way]()));
     } catch (error) {
@@ -100,6 +101,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
       return say(STEP_FAILED[way]);
     }
     if (isRefused(result)) return say(REFUSALS.undo);
+    chose();
     const list = liveOrder();
     // An undone step shows its slide.
     if (strip.open !== null && changed.has(strip.open)) return;

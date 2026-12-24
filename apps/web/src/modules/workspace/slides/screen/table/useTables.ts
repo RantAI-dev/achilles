@@ -1,4 +1,5 @@
 // Tables on screen: what is chosen of one, what is done with it, and the keys and presses for that.
+import { useEffect } from 'react';
 import type { Page, TableBox, TableCell } from '../../deck';
 import type { Placements } from '../../edit/transform';
 import type { Refused } from '../../model/actions';
@@ -9,6 +10,7 @@ import { areaOf, following, shownAt } from './area';
 import { useTableCommands } from './commands';
 import { tableGestures } from './gestures';
 import { tableOn, useChoice } from './useChoice';
+import { useTableSteps } from './useTableSteps';
 
 export interface TableGround {
   model: DeckModel;
@@ -81,8 +83,20 @@ export function useTables(ground: TableGround) {
   };
 
   const commands = useTableCommands(ground, choosing, done);
+  const replaying = useTableSteps(ground, table?.id);
 
-  const tables = { ...choosing, ...commands, textRules: model.textRules, drag: ground.drag, choose, openCell, placeFor, tabbed, empty };
+  // Somebody else merged away the cell that is being typed in: its words have gone to the merged cell,
+  // and what is typed now would not be seen. A cell that is gone with its row is the editor's to tell.
+  const open = ground.text && 'element' in ground.text.place && ground.text.place.cell !== undefined ? ground.text.place : null;
+  const covered = !!open && !!table && !choosing.typing && !!model.body(open);
+  useEffect(() => {
+    if (!covered) return;
+    // Not at once: an editor cannot be taken away from inside an effect.
+    queueMicrotask(ground.closeText);
+    say('That cell was merged into another one.');
+  }, [covered]);
+
+  const tables = { ...choosing, ...commands, textRules: model.textRules, drag: ground.drag, replaying, choose, openCell, placeFor, tabbed, empty };
   return { ...tables, ...tableGestures(ground, tables) };
 }
 

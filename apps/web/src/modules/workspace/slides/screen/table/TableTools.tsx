@@ -130,8 +130,10 @@ export function TableTools({ tables, page }: { tables: Tables; page: string }) {
 /** Wraps the slide: a right press on a cell opens the menu, a press beside every table does not. */
 export function TableMenuArea({ tables, page, children }: { tables: Tables; page: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  // A menu that lost its table does not come back with it.
+  if (open && !tables.table) setOpen(false);
   return (
-    <ContextMenu.Root open={open && !!tables.table} onOpenChange={setOpen}>
+    <ContextMenu.Root open={open} onOpenChange={setOpen}>
       <ContextMenu.Trigger render={<div style={{ display: 'contents' }} />}>{children as ReactElement}</ContextMenu.Trigger>
       <MenuContent aria-label="Table">
         <StructureItems tables={tables} />
