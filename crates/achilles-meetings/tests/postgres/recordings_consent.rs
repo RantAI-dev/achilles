@@ -292,6 +292,9 @@ async fn a_connection_id_or_revision_out_of_bounds_is_an_invalid_request() {
         stay("PA_a\n", 1),
         stay("PA_a", 0),
         stay("PA_a", -1),
+        withdraw("PA_a", 0),
+        stay("PA_a", 1_000_001),
+        stay("PA_a", i32::MAX),
     ] {
         assert_err_code(
             answer(&db.pool, &fix, &ana, rec, bad).await,
@@ -308,7 +311,7 @@ async fn a_connection_id_or_revision_out_of_bounds_is_an_invalid_request() {
         400,
     );
     assert_eq!(rows_in(&db.pool, "meeting_recording_consents").await, 0);
-    answer(&db.pool, &fix, &ana, rec, stay(&longest, i32::MAX))
+    answer(&db.pool, &fix, &ana, rec, stay(&longest, 1_000_000))
         .await
         .unwrap();
 
