@@ -6,7 +6,7 @@ import type { Commands } from '../driver/protocol.ts';
 import type { Source } from '../types.ts';
 import type { Emit } from './emit.ts';
 import { offerOnlyH264 } from './insist.ts';
-import { loseSignalWhenAsking } from './interrupt.ts';
+import { loseSignalWhilePublishing } from './interrupt.ts';
 import { lookAt } from './look.ts';
 import { reportSession } from './session.ts';
 import type { Sending } from './sending.ts';
@@ -123,7 +123,7 @@ export async function joinRoom(who: string, given: Needs<'join'>, watching: Watc
 
     async publish(needs: Needs<'publish'>): Promise<Commands['publish']['gives']> {
       const start = performance.now();
-      if (needs.loseSignal) loseSignalWhenAsking(room, () => state('signalLost', { source: needs.source }));
+      if (needs.loseSignal) loseSignalWhilePublishing(room, needs.loseSignal, () => state('signalLost', { source: needs.source }));
       const done = needs.insist ? offerOnlyH264(room, (name, codecs) => state(name, { codecs })) : undefined;
       try {
         const publication = await room.localParticipant.publishTrack(sending.start(needs), {
