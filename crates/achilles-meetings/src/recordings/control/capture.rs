@@ -83,7 +83,10 @@ impl RecorderControl {
             .fetch_optional(&mut *conn)
             .await?;
         let Some((meeting_id, room_name, stop_requested)) = recording else {
-            return Err(ControlError::Lost);
+            // A job row can not outlive its recording. Nothing is claimed.
+            return Err(ControlError::Unavailable(
+                "the claimed capture job has no recording".to_owned(),
+            ));
         };
         let objects = read_log_objects(conn, recording_id).await?;
         Ok(Some(CaptureGrant {
