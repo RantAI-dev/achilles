@@ -18,6 +18,8 @@ const RANDOM: readonly StepName[] = ['loss10', 'jitter', 'bunched'];
 const LOSS_TOLERANCE = 0.03;
 /** Few packets stray further from the set share by chance: this many standard deviations are allowed. */
 const LOSS_DEVIATIONS = 4;
+/** When chance alone may move the lost share further than this, the loss could not be checked. */
+const MAX_CHANCE = 0.1;
 /** More than this times the set rate, and one burst, means that the link was not slow. */
 const RATE_TOLERANCE = 1.1;
 
@@ -46,6 +48,34 @@ export interface Validity {
   reasons: Reason[];
 }
 
+/** What a direction of a random step lost, and how far chance may take that from the set share. Null on other steps. */
+function randomLoss(step: StepName, counters: TcCounters) {
+  if (!RANDOM.includes(step)) return null;
+  const expected = EXPECTED_LOSS[step]!;
+  const packets = counters.sentPackets + counters.droppedPackets;
+  const chance = LOSS_DEVIATIONS * Math.sqrt((expected * (1 - expected)) / packets);
+  return { expected, packets, lost: lossShare(counters), chance };
+}
+
+export interface UncheckedLoss {
+  /** Index of the step in the run. */
+  step: number;
+  direction: 'up' | 'down';
+  packets: number;
+  /** Share of the packets; null when there were none. */
+  lost: number | null;
+}
+
+/** Where too few packets came to tell whether the set loss was there. That voids nothing. */
+export function uncheckedLoss(steps: readonly StepMark[]): UncheckedLoss[] {
+  return steps.flatMap(({ step: name, shaped }, step) =>
+    (['up', 'down'] as const).flatMap((direction) => {
+      const loss = shaped ? randomLoss(name, shaped[direction]) : null;
+      return loss && loss.chance > MAX_CHANCE ? [{ step, direction, packets: loss.packets, lost: loss.lost }] : [];
+    }),
+  );
+}
+
 function shapingFaults(step: StepMark): string[] {
   if (step.step === 'clean') return [];
   if (!step.shaped) return [`${step.step}: counters of the shaping were not read`];
@@ -60,12 +90,10 @@ function shapingFaults(step: StepMark): string[] {
       const seen = (counters.sentBytes * 8) / seconds / 1000;
       reasons.push(`${where}: ${seen.toFixed(0)} kbit/s came through instead of ${rate / 1000}`);
     }
-    const lost = lossShare(counters);
+    const loss = randomLoss(step.step, counters);
     // Nothing was sent, so nothing was shaped wrongly: a server that sends nothing has a bad result.
-    if (lost === null || !RANDOM.includes(step.step)) continue;
-    const expected = EXPECTED_LOSS[step.step]!;
-    const packets = counters.sentPackets + counters.droppedPackets;
-    const chance = LOSS_DEVIATIONS * Math.sqrt((expected * (1 - expected)) / packets);
+    if (!loss || loss.lost === null) continue;
+    const { expected, lost, chance } = loss;
     if (Math.abs(lost - expected) > Math.max(LOSS_TOLERANCE, chance)) {
       reasons.push(`${where}: lost ${(lost * 100).toFixed(1)}% instead of ${expected * 100}%`);
     }

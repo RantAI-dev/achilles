@@ -150,6 +150,15 @@ describe('a run of the rig as numbers', () => {
     });
   });
 
+  test('names the part of the timeline in which the loss could not be checked', () => {
+    const lossy = timelineOf(['loss10']);
+    const made = rig([clean, clean, clean]);
+    const few = { sentPackets: 6, sentBytes: 600, droppedPackets: 4, bypassedPackets: 0 };
+    made.steps.forEach(({ mark }, i) => (mark.step = lossy[i]!.step));
+    made.steps[1]!.mark.shaped = { up: few, down: { ...few, sentPackets: 900, droppedPackets: 100 } };
+    expect(resultOf(made, lossy).lossNotChecked).toEqual([{ label: 'loss10', direction: 'up', packets: 10, lost: 0.4 }]);
+  });
+
   test('says when the server never answered', () => {
     expect(resultOf(rig([], { serverStarted: false }), timeline).serverStarted).toBe(false);
     expect(resultOf(rig([clean]), timeline).serverStarted).toBe(true);

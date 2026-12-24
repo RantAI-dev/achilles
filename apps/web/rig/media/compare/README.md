@@ -81,6 +81,10 @@ per step, watched track and number:
   they are no source for this row. They count slow changes that leave no gap in the melody. Near a gap it is
   mostly filled-in sound that holds a tone longer, and the browser counts that as concealed.
 
+Lines above the table that begin with `Loss not checked` name a step and direction in which too few
+packets came to tell whether the set loss was there: chance alone could move it by more than 10
+points. The pair counts, and its numbers for that step say less.
+
 The lines under the count say what CPU each server used: seconds per minute of the run and the share
 of its part (the cores it has for itself), as the median of the runs that count. A server that was
 throttled in more than 5% of its periods, or used 90% or more of its part over a step, is named there
