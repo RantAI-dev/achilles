@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Rust port of pkg/sfu/bwe/remotebwe/remote_bwe.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-7, the time is an argument, the listener's call is a return value, no lock, no probing yet.
+// Rust port of pkg/sfu/bwe/remotebwe/remote_bwe.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-7, the time is an argument, the listener's call is a return value, no lock.
 
 //! How much a subscriber's link can carry, from the estimate its browser reports (REMB) and the
 //! share of repeated NACKs.
@@ -20,25 +20,25 @@
 //! [`RemoteBwe::handle_remb`] returns the call; the debug log lines; and `bwe.NullBWE`, which Go
 //! embeds only for the calls of the other estimator.
 //!
-//! Not ported yet, they come with the probing:
-//! - `CanProbe` (`:250-255`)
-//! - `ProbeDuration` (`:257-262`)
-//! - `ProbeClusterStarting` (`:264-279`)
-//! - `ProbeClusterDone` (`:281-286`)
-//! - `ProbeClusterIsGoalReached` (`:288-299`)
-//! - `ProbeClusterFinalize` (`:301-342`)
-//! - `probe_controller.go` but for the RTT, and its config in `RemoteBWEConfig` (`:36`)
-//!
-//! None of these functions counts anything, because Go logs no warning or error in them.
+//! Go logs no warning or error in this file. The one of the probe controller is counted there, see
+//! [`RemoteBwe::probe_counters`].
 
 pub mod channel_observer;
 pub mod nack_tracker;
+pub mod probe_controller;
 
 use self::channel_observer::{
     ChannelCongestionReason, ChannelObserver, ChannelObserverConfig, ChannelObserverState,
     ChannelTrend, DEFAULT_CHANNEL_OBSERVER_CONFIG_NON_PROBE, DEFAULT_CHANNEL_OBSERVER_CONFIG_PROBE,
 };
-use super::{BweType, CongestionState, CongestionStateChange, DEFAULT_RTT, RTT_SMOOTHING_FACTOR};
+use self::probe_controller::{
+    Counters, DEFAULT_PROBE_CONTROLLER_CONFIG, ProbeController, ProbeControllerConfig,
+    ProbeControllerState,
+};
+use super::{BweType, CongestionState, CongestionStateChange};
+use crate::ccutils::go_convert::go_int64;
+use crate::ccutils::probe_signal::ProbeSignal;
+use crate::ccutils::prober::ProbeClusterInfo;
 use crate::packet::MonoNanos;
 
 // remote_bwe.go:31-37
@@ -48,6 +48,7 @@ pub struct RemoteBweConfig {
     pub expected_usage_threshold: f64,
     pub channel_observer_probe: ChannelObserverConfig,
     pub channel_observer_non_probe: ChannelObserverConfig,
+    pub probe_controller: ProbeControllerConfig,
 }
 
 // remote_bwe.go:39-47
@@ -58,38 +59,8 @@ impl Default for RemoteBweConfig {
             expected_usage_threshold: 0.95,
             channel_observer_probe: DEFAULT_CHANNEL_OBSERVER_CONFIG_PROBE,
             channel_observer_non_probe: DEFAULT_CHANNEL_OBSERVER_CONFIG_NON_PROBE,
+            probe_controller: DEFAULT_PROBE_CONTROLLER_CONFIG,
         }
-    }
-}
-
-/// Stands in for Go's `probeController` until the probing is ported: it never probes and keeps the
-/// round trip time.
-#[derive(Debug, Clone)]
-struct ProbeController {
-    /// Seconds.
-    rtt: f64,
-}
-
-impl ProbeController {
-    // probe_controller.go:89-103
-    fn new() -> Self {
-        Self { rtt: DEFAULT_RTT }
-    }
-
-    // probe_controller.go:105-115
-    fn update_rtt(&mut self, rtt: f64) {
-        if rtt == 0.0 {
-            self.rtt = DEFAULT_RTT;
-        } else if self.rtt == 0.0 {
-            self.rtt = rtt;
-        } else {
-            self.rtt = RTT_SMOOTHING_FACTOR * rtt + (1.0 - RTT_SMOOTHING_FACTOR) * self.rtt;
-        }
-    }
-
-    // probe_controller.go:125-127
-    fn is_in_probe(&self) -> bool {
-        false
     }
 }
 
@@ -111,7 +82,7 @@ pub struct RemoteBwe {
 }
 
 /// Every field of the Go struct but the lock and the listener, for the tests. `rtt` is the one of
-/// `probeController`.
+/// `probe_controller` once more, because the recorded dumps without a probe have only that.
 #[doc(hidden)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct RemoteBweState {
@@ -123,6 +94,7 @@ pub struct RemoteBweState {
     pub congestion_state_switched_at: MonoNanos,
     pub rtt: f64,
     pub channel_observer: ChannelObserverState,
+    pub probe_controller: ProbeControllerState,
 }
 
 impl RemoteBwe {
@@ -134,7 +106,7 @@ impl RemoteBwe {
             last_received_estimate: 0,
             last_expected_bandwidth_usage: 0,
             committed_channel_capacity: 0,
-            probe_controller: ProbeController::new(),
+            probe_controller: ProbeController::new(config.probe_controller, now),
             channel_observer: ChannelObserver::new(config.channel_observer_non_probe, now),
             congestion_state: CongestionState::None,
             congestion_state_switched_at: now,
@@ -160,7 +132,7 @@ impl RemoteBwe {
         self.congestion_state = CongestionState::None;
         self.congestion_state_switched_at = now;
 
-        self.probe_controller = ProbeController::new();
+        self.probe_controller = ProbeController::new(self.config.probe_controller, now);
 
         self.new_channel_observer(now);
     }
@@ -304,6 +276,79 @@ impl RemoteBwe {
         self.committed_channel_capacity
     }
 
+    // remote_bwe.go:250-255
+    #[must_use]
+    pub fn can_probe(&self, now: MonoNanos) -> bool {
+        self.congestion_state == CongestionState::None && self.probe_controller.can_probe(now)
+    }
+
+    // remote_bwe.go:257-262
+    /// How long the next probe should last, in nanoseconds.
+    #[must_use]
+    pub fn probe_duration(&self) -> i64 {
+        self.probe_controller.probe_duration()
+    }
+
+    // remote_bwe.go:264-279
+    pub fn probe_cluster_starting(&mut self, pci: ProbeClusterInfo, now: MonoNanos) {
+        self.last_expected_bandwidth_usage = pci.goal.expected_usage_bps;
+
+        self.probe_controller.probe_cluster_starting(pci, now);
+        self.new_channel_observer(now);
+    }
+
+    // remote_bwe.go:281-286
+    pub fn probe_cluster_done(&mut self, pci: ProbeClusterInfo, now: MonoNanos) {
+        self.probe_controller.probe_cluster_done(pci, now);
+    }
+
+    // remote_bwe.go:288-299
+    #[must_use]
+    pub fn probe_cluster_is_goal_reached(&self) -> bool {
+        if !self.probe_controller.is_in_probe()
+            || self.congestion_state != CongestionState::None
+            || !self.channel_observer.has_enough_estimate_samples()
+        {
+            return false;
+        }
+
+        self.probe_controller
+            .probe_cluster_is_goal_reached(self.channel_observer.get_highest_estimate())
+    }
+
+    // remote_bwe.go:301-342
+    /// Ends the probe once the time after its last packet is over: what it said, and the committed
+    /// capacity in bits per second. `None` is Go's `ProbeSignalInconclusive, 0, false`: no probe, or
+    /// not over yet.
+    ///
+    /// As in Go, the congestion of a probe goes back to `CongestionState::None` here without a
+    /// [`CongestionStateChange`], and the time of the switch stays the old one.
+    pub fn probe_cluster_finalize(&mut self, now: MonoNanos) -> Option<(ProbeSignal, i64)> {
+        let pci = self.probe_controller.maybe_finalize_probe(now)?;
+
+        // switch to a non-probe channel observer on probe end,
+        // reset congestion state to get a fresh trend
+        let has_enough_estimate_samples = self.channel_observer.has_enough_estimate_samples();
+        let highest_estimate = self.channel_observer.get_highest_estimate();
+        let probe_congestion_state = self.congestion_state;
+
+        self.congestion_state = CongestionState::None;
+        self.new_channel_observer(now);
+
+        let mut probe_signal = ProbeSignal::NotCongesting;
+        if probe_congestion_state != CongestionState::None {
+            probe_signal = ProbeSignal::Congesting;
+        } else if !has_enough_estimate_samples {
+            probe_signal = ProbeSignal::Inconclusive;
+        } else if highest_estimate > self.committed_channel_capacity {
+            self.committed_channel_capacity = highest_estimate;
+        }
+
+        self.probe_controller
+            .probe_signal(probe_signal, pci.created_at, now);
+        Some((probe_signal, self.committed_channel_capacity))
+    }
+
     // remote_bwe.go:344-359
     fn new_channel_observer(&mut self, now: MonoNanos) {
         let config = if self.probe_controller.is_in_probe() {
@@ -313,6 +358,12 @@ impl RemoteBwe {
         };
 
         self.channel_observer = ChannelObserver::new(config, now);
+    }
+
+    /// What the probe controller counted since the last [`RemoteBwe::reset`], which makes a new one.
+    #[must_use]
+    pub fn probe_counters(&self) -> Counters {
+        self.probe_controller.counters()
     }
 
     #[doc(hidden)]
@@ -325,29 +376,17 @@ impl RemoteBwe {
             committed_channel_capacity: self.committed_channel_capacity,
             congestion_state: self.congestion_state,
             congestion_state_switched_at: self.congestion_state_switched_at,
-            rtt: self.probe_controller.rtt,
+            rtt: self.probe_controller.get_rtt(),
             channel_observer: self.channel_observer.debug_state(),
+            probe_controller: self.probe_controller.debug_state(),
         }
-    }
-}
-
-/// Go's `int64(value)` on amd64: cut towards zero, and the lowest `i64` for not a number and for
-/// everything outside the range, where Rust's `as` gives 0 or the nearest limit.
-fn go_int64(value: f64) -> i64 {
-    // -2^63 and 2^63, both exact as a float
-    const LOWEST: f64 = -9_223_372_036_854_775_808.0;
-    if (LOWEST..-LOWEST).contains(&value) {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "inside the range, so only the fraction is cut, as in Go"
-        )]
-        let whole = value as i64;
-        whole
-    } else {
-        i64::MIN
     }
 }
 
 #[cfg(test)]
 #[path = "remote_bwe_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "remote_bwe_probe_tests.rs"]
+mod probe_tests;
