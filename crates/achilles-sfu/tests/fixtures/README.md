@@ -9,7 +9,7 @@ Each file holds inputs, outputs and inner states recorded from LiveKit server v1
 JSON Lines, one file per part and profile: `<part>/<profile>.jsonl`. Parts: `vp8desc`, `vp8temporal`, `vp8munger`,
 `rangemap`, `rtpmunger`, `trenddetector`, `nacktracker`, `channelobserver`, `remotebwe`, `videolayerselector`, `proberegulator`,
 `probecontroller`, `probeobserver`, `prober`, `streamtracker`, `trackermanager`, `keyframelimit`, `forwarderalloc`,
-`streamallocator`.
+`streamallocator`, `forwarder`.
 
 Line 1 is the header:
 
@@ -58,6 +58,8 @@ Values:
   `keyFrameRequester` in `downtrack.go` is a goroutine with a timer. See their parts. None of them draws a random number.
 - `forwarder.go`, the methods that part `forwarderalloc` calls: no goroutine and no random number. They read the clock in one place, for the option
   in its profile `grace`.
+- The rest of `forwarder.go`, which part `forwarder` calls: no goroutine. It reads the clock at a change of source and for the start and the blank frames, and draws two random
+  numbers in `maybeStart`. `rtpstats_sender.go` reads the clock and draws none.
 - `streamallocator.go` keeps its tracks in a Go map, sorts them with an unstable sort, and starts goroutines for its pings and its prober. The recorder
   gives them one order, see part `streamallocator`.
 - The others iterate over no Go map. The ordered map (`github.com/elliotchance/orderedmap/v3`) keeps a linked list, and the dump walks that list.
@@ -65,8 +67,8 @@ Values:
 ## Time
 
 The parts `trenddetector`, `nacktracker`, `channelobserver`, `remotebwe`, `proberegulator`, `probecontroller` and `probeobserver` depend on the time
-between two calls, and so do `prober`, `streamtracker`, `trackermanager`, `keyframelimit` and
-`forwarderalloc`, which have a step `advance_to` for time. `streamallocator` has it too. `init.now` is the time
+between two calls, and so do `prober`, `streamtracker`, `trackermanager`, `keyframelimit`,
+`forwarderalloc` and `forwarder`, which have a step `advance_to` for time. `streamallocator` has it too. `init.now` is the time
 at which the object is made. In the first seven the first input of every step is the time of that call. It never goes back. The code sees exactly that time, so a
 limit can be met to the nanosecond.
 
@@ -738,3 +740,103 @@ The final dump is that of the whole case.
 ```json
 {"id":"streamallocator/join/000000","init":{"now":0,"enabled":true,"allow_pause":false,"min_channel_capacity":0,"disable_estimation_unmanaged_tracks":false},"steps":[["start","=>",[],[]],["new_track",["t0",1],"=>"],["set_rtt","0.059","=>"],["forwarder",["t0",1],"set_max_spatial_layer",2,"=>",true,[2,3]],["forwarder",["t0",1],"set_max_temporal_layer",3,"=>",false,[2,3]],["add_track",["t0",1],"camera",0,true,"p0","=>",0,[],[{"at":0,"event":"allocate_track","in":"t0","calls":[["on_allocation","t0",["feed_dry",false,0,0,0,[[0,0,0,0],[0,0,0,0],[0,0,0,0]],[-1,-1],-1,[2,3],"0"],true]],"after":["stable",0,0,false,false,15000000000,15000000000,[["t0","inactive",false]],[]]}]],["advance_to",300000000,"=>",[],[]],["set_layers",["t0",1],[0],[[0,0,0,0],[0,0,0,0],[0,0,0,0]],"=>"],["on_available_layers_changed",["t0",1],"=>",[],[{"at":300000000,"event":"allocate_track","in":"t0","calls":[["on_allocation","t0",["feed_dry",false,0,0,0,[[0,0,0,0],[0,0,0,0],[0,0,0,0]],[-1,-1],-1,[2,3],"0"],true]],"after":["stable",0,0,false,false,15000000000,15000000000,[["t0","inactive",false]],[]]}]]],"state":[],"final":{"state":"stable","enabled":true,"allow_pause":false,"committed_channel_capacity":0,"overridden_channel_capacity":0,"is_allocate_all_pending":false,"active_probe_cluster_id":0,"active_probe_goal_reached":false,"active_probe_congesting":false,"last_rtt_time":-30000000000,"queue":[],"ping":{"next":15000000000,"interval":15000000000},"tracks":[{"track":["t0",1],"publisher":"p0","source":"camera","is_multi_layered":true,"priority":1,"is_managed":true,"max_layer":[1,3],"total_packets":469,"total_repeated_nacks":0,"is_dirty":false,"stream_state":"active","probe_cluster_id":0,"forwarder":{"current_layer":[2,3],"target_layer":[2,3],"max_layer":[2,3],"request_spatial":2,"is_deficient":false,"pause_reason":"none"}}],"bwe":{"last_received_estimate":6302510,"last_expected_bandwidth_usage":2064000,"committed_channel_capacity":100000000,"congestion_state":"none","congestion_state_switched_at":0,"rtt":"0.07","channel_observer":{"estimate_trend":{"start_time":0,"num_samples":4,"samples":[[6302510,3993065322]],"lowest_value":6302510,"highest_value":6302510,"direction":"inconclusive"},"nack_tracker":{"window_start_time":null,"packets":0,"repeated_nacks":0}},"probe_controller":{"state":"none","state_switched_at":0,"pci":null,"rtt":"0.07","probe_regulator":{"probe_interval":3000000000,"probe_duration":200000000,"next_probe_earliest_at":0}}},"prober":{"cluster_id":0,"clusters":[],"active_cluster":null,"next_run":null},"pacer":{"cluster":null,"is_in_probe":false,"last_sent_at":4000000000}}}
 ```
+
+## Part `forwarder`
+
+Go: `pkg/sfu/forwarder.go` as a whole, so the methods of part `forwarderalloc` and those that rewrite packets work on the same state. With it runs the part of
+`rtpstats.RTPStatsSender` that says which RTP time is expected now (`rtpstats_sender.go:851`). `init` is
+`{"now":…,"kind":"video" or "audio","codec":"vp8" or "opus","enable_start_at_desired_quality":…}`: `vp8` with `video`, `opus` with `audio`.
+The runner builds both as `NewDownTrack` and `Bind` do (`downtrack.go:430`, `:440`, `:616`, `:626`): `SetClockRate` of the statistics with the clock rate of the codec, 90000
+or 48000, then `DetermineCodec` without header extensions and with the mode `one_spatial_layer_per_stream`. No step stands for these two calls.
+
+All steps of part `forwarderalloc` but `set_current` are steps here too, with the same inputs and outputs. The others are:
+
+| Step | Inputs | Outputs |
+|---|---|---|
+| `get_translation_params` | layer, packet | error, then: should drop, is starting, is resuming, is switching, marker, is end of layer frame, pad dropped slot, order, extended sequence number, extended RTP time, incoming header size, codec bytes. After an error none of these |
+| `set_ref_sender_report` | layer, report or `null` | none |
+| `get_sender_report_params` | none | layer, is single stream, RTP time offset, report or `null` |
+| `get_sn_ts_for_padding` | number, frame rate, force marker, seed | start numbers, error, `[[sequence number, RTP time],…]`. After an error no list |
+| `get_sn_ts_for_blank_frames` | frame rate, number of packets, seed | start numbers, error, `[[sequence number, RTP time],…]`, frame end needed. After an error none of the last two |
+| `get_padding` | frame end needed | error, bytes. The null munger of `opus` gives `null, ""` |
+| `filter_rtx` | sequence numbers | for each of the three layers whether it is not allowed. The first result of `FilterRTX` is always its input |
+| `restart` | none | none |
+| `determine_codec` | layer mode | none. `DetermineCodec` with the codec of `init`, as `ReceiverRestart` calls it after `restart` (`downtrack.go:1914`) |
+| `stats_update` | time of the packet, extended sequence number, extended RTP time, marker, header size, payload size, padding size, is out of order | none |
+| `maybe_adjust_first_packet_time` | report, RTP time offset | none |
+| `get_expected_rtp_timestamp` | none | `GetExpectedRTPTimestamp` of the current time, `null` before the first packet |
+
+- A packet is `[extended sequence number, extended RTP time, ssrc, payload type, marker, payload, spatial layer, temporal layer, is key frame, is out of order, arrival]`. The two layers are those
+  the buffer writes into `ExtPacket.VideoLayer`: the spatial one is always -1 for VP8, and the layer a packet belongs to is the first input of the step. The temporal layer and the key
+  frame flag are what the buffer reads from the payload (`buffer_base.go:1389`), and -1 and `false` for a packet without a payload and for sound.
+  The payload is the VP8 descriptor and one byte of the picture, or one byte of sound. `ExtPacket.VP8` is its parsed descriptor. It is absent when the payload is
+  empty and for the payload `80`, which is too short to parse. That payload is only in the profile `mixed`, and gives the error `not_vp8` when it gets to the codec munger.
+- A report is `[NTP time, extended RTP time, at, at adjusted, packets, octets]`, the fields of `RTCPSenderReportState`. `RtpTimestamp` is the low 32 bits of the extended time.
+- The start numbers are `[sequence number, RTP time]`, the two numbers `maybeStart` draws (`forwarder.go:2430`), or `null` when the forwarder had started and draws none. The seed is that of
+  Go's `math/rand` and only makes a replay give the same numbers. A port takes the start numbers as inputs. Only these two steps draw. The first packet of a stream draws nothing: it gives
+  its own numbers to the munger (`forwarder.go:1928`), so its step has no start numbers.
+- The order is `contiguous`, `out_of_order`, `gap` or `duplicate`. It is `contiguous` with the numbers 0 when the munger was not asked or refused the packet.
+- Errors: `padding_not_on_frame_boundary`, `not_vp8`.
+- Layer modes: `unused`, `one_spatial_layer_per_stream`, `one_spatial_layer_per_stream_incomplete_rtcp_sr`.
+
+`stats_update` is `RTPStatsSender.Update` and stands behind each packet that leaves, with the values the down track gives:
+
+| After | Time of the packet | Lines of `downtrack.go` |
+|---|---|---|
+| `get_translation_params` that does not drop | arrival of the packet | 1228 |
+| `get_translation_params` with pad dropped slot | now | 1314 |
+| `get_sn_ts_for_padding`, one for each pair | now | 1419 |
+| `get_sn_ts_for_blank_frames`, one for each pair. For video `get_padding` is asked before each | now | 2034 |
+| the same before the first packet of a sound track, counted as padding | now | 2919 |
+
+Behind `set_ref_sender_report` stands `get_sender_report_params`, and `maybe_adjust_first_packet_time` with its report and offset when the layer is the one it gives (`downtrack.go:2947`).
+A packet arrives at the time of its step, except in the cases of `mixed` whose number divided by 4 leaves 3: there it arrived up to 8 ms earlier. Then
+`first_time` is the arrival and `start_time` the time of the step.
+
+**The last output of every step is an object with the fields of the dump that this step changed.** To know the whole state after every step:
+
+1. Start a case with an empty object.
+2. After each step put its last output into it. A value that is an object goes into the object that is there, field by field and at every depth. Any other value (a number, a
+   string, `null`, an array) replaces the old one as a whole, and so does an object where no object was.
+3. No field ever goes away. A field that is not in the output did not change, and the output is `{}` when nothing did.
+
+So the first step gives the whole dump. `state` (after each 16th step) and `final` hold the whole dump as everywhere, and must be equal to what the steps gave.
+
+Eight steps of one case. The first of them is the second of the case, the last two come later:
+
+```json
+["set_max_temporal_layer_seen",2,"=>",true,{"vls":{"max_seen_layer":[2,2]}}],
+["get_sn_ts_for_padding",1,10,true,240487837135,"=>",[33554,2330005055],null,[[33555,2330005055]],{"ext_first_ts":2330005055,"pre_start_time":1000000000,"rtp_munger":{"ext_highest_incoming_sn":33553,"ext_last_sn":33555,"ext_last_ts":2330005055,"ext_second_last_sn":33554,"ext_second_last_ts":2330005055,"last_marker":true,"sn_offset":18446744073709551615,"sn_range_map":{"ranges":[[33554,0,18446744073709551615]]}},"start_pending":true,"started":true}],
+["stats_update",1000000000,33555,2330005055,false,12,0,255,false,"=>",{}],
+["advance_to",1100000000,"=>",{"now":1100000000}],
+["get_sn_ts_for_padding",1,10,true,728792697271,"=>",null,null,[[33556,2330014055]],{"rtp_munger":{"ext_last_sn":33556,"ext_last_ts":2330014055,"ext_second_last_sn":33555,"second_last_marker":true,"sn_offset":18446744073709551614,"sn_range_map":{"ranges":[[33554,0,18446744073709551614]]},"ts_offset":18446744073709542616}}],
+["stats_update",1100000000,33556,2330014055,false,12,0,255,false,"=>",{}],
+["get_translation_params",0,[45067,1072496175,526885518,96,true,"90f0ab7b160400",-1,0,true,false,1572000000],"=>",null,false,true,true,true,true,false,false,"contiguous",33560,2330056535,6,"90f0ab7c1705",{"codec_munger":{"ext_last_picture_id":11132,"key_idx_offset":31,"key_idx_used":true,"last_key_idx":5,"last_tl0_pic_idx":23,"picture_id_offset":-1,"picture_id_used":true,"picture_id_wrap_handler":{"max_m_bit":true,"max_picture_id":11131},"tid_used":true,"tl0_pic_idx_offset":255,"tl0_pic_idx_used":true},"dummy_start_ts_offset":1257560360,"last_reference_payload_type":96,"last_ssrc":526885518,"last_switch_ext_incoming_ts":1072496175,"packet_temporal":2,"reference_layer_spatial":0,"rtp_munger":{"ext_highest_incoming_sn":45067,"ext_last_sn":33560,"ext_last_ts":2330056535,"ext_rtx_gate_sn":33560,"ext_second_last_sn":33559,"ext_second_last_ts":2330029055,"is_in_rtx_gate_region":true,"sn_offset":11507,"sn_range_map":{"ranges":[[45067,0,11507]]},"ts_offset":18446744072451991256},"start_pending":false,"vls":{"current_layer":[0,2]}}],
+["stats_update",1572000000,33560,2330056535,true,12,7,0,false,"=>",{"stats":{"ext_start_ts":2330056535,"first_time":1572000000,"initialized":true,"start_time":1572000000}}]
+```
+
+The dump has the fields of part `forwarderalloc`, with `tls` in `vls` (as in part `videolayerselector`), and:
+
+- `now`, the time at which the step ran, so every step has its time. A step that does not give it ran at the time of the step before it,
+- `started`, `pre_start_time`, `start_pending`, `ext_first_ts`, `last_ssrc`, `last_reference_payload_type`, `last_switch_ext_incoming_ts`, `reference_layer_spatial`, `dummy_start_ts_offset`,
+  `ref_video_layer_mode`, `skip_reference_ts`, `packet_temporal`,
+- `ref_infos`, for each of the three layers `sender_report`, `ts_offset` and `is_ts_offset_valid`,
+- `rtp_munger` as in part `rtpmunger` with its `counters`, `codec_munger` as in part `vp8munger`, `{}` for the null munger,
+- `stats`: `clock_rate`, `initialized`, `start_time`, `first_time`, `ext_start_ts`, what the expected RTP time is computed from. The two times are `null` before the first packet.
+
+A layer outside 0 to 2 is only asked while the track is muted or paused. No case has a dependency descriptor, the mode with several spatial layers in one stream, or an input on which
+Go panics. When Go panics on one, the generator plays the case again with other numbers and counts it in `dropped.txt` next to the files.
+
+| Profile | What it drives |
+|---|---|
+| `steady` | one layer. In every second case packets are lost, late, sent twice or padding only |
+| `switch_reports` | changes of the layer with sender reports of all layers, of the first, of the others, of none, and with the mode for incomplete reports |
+| `switch_wrap` | the same while the 32 bits of RTP time and the 16 bits of the sequence numbers end, with the end of RTP time just before the change or between two layers |
+| `switch_refused` | a change that has to wait, so the selector is rolled back: no report of either layer, a report without an NTP time, a layer that lags, a first packet out of order |
+| `alloc_between` | allocation calls between the packets of a frame, a pause, a resume, and less rate than the current layer needs |
+| `mute` | mute by the subscriber and by the publisher, packets and blank frames while muted, and the first packets after |
+| `restart` | a layer with a new SSRC, `resync`, and `restart` with `determine_codec` |
+| `padding` | padding and blank frames before the first packet, at the end of a frame and inside of one |
+| `temporal0` | the lowest of three temporal layers with packets lost, then more layers and the lowest again |
+| `sound` | an Opus track: start, silence, mute, a new SSRC, `restart`. In every eighth case the first source sends padding only and another one takes its place |
+| `mixed` | video, drawn from all of it, and with `enable_start_at_desired_quality` in every fifth case |
