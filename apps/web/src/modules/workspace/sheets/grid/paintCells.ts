@@ -1,10 +1,11 @@
 /** The contents of one pane: fills, grid lines, text and borders, in that order. */
+import { FILTER_INSET, hasFilterButton } from './filterButtons';
 import { mergeIndex } from './mergeIndex';
 import { fontOf, linesOf, type Measure } from './paintText';
 import { shownColor } from './readable';
 import { mergeAt } from './selection';
 import type { GridTheme } from './theme';
-import type { Area, BorderLine, GridCell, GridSource, PaintContext, SheetStyle } from './types';
+import type { Area, BorderLine, GridCell, GridFilter, GridSource, PaintContext, SheetStyle } from './types';
 import type { Rect, View } from './viewport';
 
 /** How many cells beside the window are read for text that runs over empty ones. */
@@ -34,6 +35,7 @@ export interface Brush {
   snap(value: number): number;
   /** One CSS pixel, as whole device pixels. */
   hair: number;
+  filter?: GridFilter;
 }
 
 export function boxOf({ view }: Brush, pane: Pane, area: Area): Rect {
@@ -59,6 +61,8 @@ interface Item {
   col: number;
   box: Rect;
   merged: boolean;
+  /** What the text leaves free at the right end, for a filter button. */
+  inset: number;
 }
 
 interface Placed {
@@ -83,7 +87,8 @@ function itemsOf(brush: Brush, pane: Pane, merges: Area[]): Item[] {
   const items: Item[] = [];
   const add = (row: number, col: number, area: Area, merged: boolean) => {
     const cell = brush.read(row, col);
-    if (cell) items.push({ cell, row, col, box: boxOf(brush, pane, area), merged });
+    const inset = brush.filter && hasFilterButton(brush.filter, row, area.right) ? FILTER_INSET : 0;
+    if (cell) items.push({ cell, row, col, box: boxOf(brush, pane, area), merged, inset });
   };
   for (const merge of merges) add(merge.top, merge.left, merge, true);
   const { cols } = brush.view;
@@ -140,7 +145,7 @@ function place(brush: Brush, pane: Pane, item: Item, covered: Set<string>): Plac
   const { cell, box } = item;
   const { font, px } = fontOf(cell.style, brush.theme.font);
   const width = (part: string) => brush.measure(font, part);
-  const room = box.width - 2 * PAD;
+  const room = box.width - item.inset - 2 * PAD;
   const align = alignOf(cell);
   const wrap = !!cell.style?.wrap && cell.kind !== 'number';
   let lines: string[];
@@ -181,6 +186,7 @@ function drawText(brush: Brush, { item, font, px, lines, clip, align }: Placed):
   const { ctx, theme, snap, hair } = brush;
   const { cell, box } = item;
   const style: SheetStyle | null = cell.style;
+  const inner = box.width - item.inset;
   const lineHeight = px * LINE_HEIGHT;
   const height = lineHeight * lines.length;
   const vAlign = style?.vAlign ?? 'bottom';
@@ -202,9 +208,7 @@ function drawText(brush: Brush, { item, font, px, lines, clip, align }: Placed):
   for (let i = first; i < end; i++) {
     const line = lines[i];
     const width = brush.measure(font, line);
-    const x = snap(
-      align === 'left' ? box.x + PAD : align === 'right' ? box.x + box.width - PAD - width : box.x + (box.width - width) / 2,
-    );
+    const x = snap(align === 'left' ? box.x + PAD : align === 'right' ? box.x + inner - PAD - width : box.x + (inner - width) / 2);
     const middle = snap(top + lineHeight * (i + 0.5));
     ctx.fillText(line, x, middle);
     if (style?.underline) fill(brush, color, x, middle + px / 2 - hair, width, hair);

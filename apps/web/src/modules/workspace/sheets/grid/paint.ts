@@ -1,10 +1,11 @@
 /** One frame of the grid. Cells are read once each, and only for what is in view. */
 import { paintHandle } from './fillHandle';
+import { paintFilterButtons } from './filterButtons';
 import { fill, OVERFLOW_REACH, paintCells, type Brush, type Pane } from './paintCells';
 import { paintHeaders, paintPeers, paintSelection, paintTags } from './paintOverlay';
 import type { Measure } from './paintText';
 import type { GridTheme } from './theme';
-import type { Area, GridCell, GridPeer, GridSelection, GridSource, PaintContext } from './types';
+import type { Area, GridCell, GridFilter, GridPeer, GridSelection, GridSource, PaintContext } from './types';
 import { shown, type View } from './viewport';
 
 export { OVERFLOW_REACH };
@@ -24,6 +25,7 @@ export interface Scene {
   guide: { axis: 'row' | 'col'; at: number } | null;
   /** The area whose corner carries the fill handle. */
   handle?: Area | null;
+  filter?: GridFilter;
 }
 
 function panes(view: View): Pane[] {
@@ -57,6 +59,7 @@ export function paint(ctx: PaintContext, scene: Scene, measure: Measure): void {
     source,
     measure,
     snap,
+    filter: scene.filter,
     hair: Math.max(1, Math.round(dpr)) / dpr,
     read(row, col) {
       const key = row * (view.cols.count + 1) + col;
@@ -78,6 +81,7 @@ export function paint(ctx: PaintContext, scene: Scene, measure: Measure): void {
     ctx.rect(snap(x), snap(y), snap(width), snap(height));
     ctx.clip();
     paintCells(brush, pane);
+    if (scene.filter) paintFilterButtons(brush, pane, scene.filter);
     paintPeers(brush, pane, scene.peers);
     paintSelection(brush, pane, scene.selection, scene.pointArea);
     ctx.restore();

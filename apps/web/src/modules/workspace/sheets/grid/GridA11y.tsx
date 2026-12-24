@@ -1,8 +1,9 @@
 /** The grid as a screen reader meets it: the visible window as DOM, and what a selection says. */
 import { memo, useEffect, useRef, useState } from 'react';
+import { filterWords } from './a11yText';
 import { cellName, columnName } from './columnName';
 import { anchorOf, contains, growToMerges, mergeAt, sameArea } from './selection';
-import type { GridFill, GridSelection, GridSource, Pos } from './types';
+import type { GridFill, GridFilter, GridSelection, GridSource, Pos } from './types';
 
 const ANNOUNCE_AFTER = 500;
 
@@ -18,13 +19,14 @@ interface GridA11yProps {
   selection: GridSelection;
   /** The rows and columns in view when scrolling last came to rest. */
   inView: { rows: number[]; cols: number[] };
+  filter?: GridFilter;
 }
 
 /** What is in view plus the active cell, which must be there for the textarea to point at. */
 const including = (indices: number[], index: number) =>
   indices.includes(index) ? indices : [...indices, index].sort((a, b) => a - b);
 
-export const GridA11y = memo(function GridA11y({ prefix, source, label, describedBy, readOnly, selection, inView }: GridA11yProps) {
+export const GridA11y = memo(function GridA11y({ prefix, source, label, describedBy, readOnly, selection, inView, filter }: GridA11yProps) {
   const active = anchorOf(source.merges, selection.active);
   const rows = including(inView.rows, active.row);
   const cols = including(inView.cols, active.col);
@@ -34,12 +36,14 @@ export const GridA11y = memo(function GridA11y({ prefix, source, label, describe
     // A merge is one cell, at its first row and column that are listed.
     if (merge && (row !== rows.find((r) => r >= merge.top) || col !== cols.find((c) => c >= merge.left))) return null;
     const at = merge ? { row: merge.top, col: merge.left } : { row, col };
+    const words = at.row === active.row && at.col === active.col ? filterWords(filter, selection.active) : '';
     return (
       <div
         key={col}
         id={cellIdOf(prefix, at)}
         role="gridcell"
         aria-colindex={col + 1}
+        aria-label={words ? `${source.cell(at.row, at.col)?.text || 'blank'}${words}` : undefined}
         aria-selected={contains(selection.area, row, col)}
         aria-rowspan={merge ? merge.bottom - row + 1 : undefined}
         aria-colspan={merge ? merge.right - col + 1 : undefined}

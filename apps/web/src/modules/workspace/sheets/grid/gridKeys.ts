@@ -40,6 +40,8 @@ export interface KeyState {
   /** `caret`: F2 was pressed while pointing, so the arrows move the caret until F2 is pressed again. */
   edit: { mode: 'typed' | 'present'; at: Pos; caret?: boolean } | null;
   readOnly: boolean;
+  /** The active cell has a filter button. */
+  filterButton?: boolean;
   pointing: boolean;
   point: PointState | null;
   /** Escape was pressed with nothing edited, so the next Tab leaves the grid. */
@@ -75,6 +77,7 @@ export type KeyAction =
   | { type: 'undo' }
   | { type: 'redo' }
   | { type: 'menu' }
+  | { type: 'filter' }
   | { type: 'release' };
 
 const ARROWS: Record<string, Direction> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
@@ -266,6 +269,7 @@ export function keyAction(state: KeyState, press: KeyPress): KeyAction {
   if (key === 'Escape') return { type: 'release' };
   if (key === 'ContextMenu' || (key === 'F10' && shiftKey)) return { type: 'menu' };
   if (key === 'F2') return write({ type: 'edit', text: null });
+  if (key === 'ArrowDown' && altKey && !mod && !shiftKey && state.filterButton) return write({ type: 'filter' });
   if (key === 'Delete' || key === 'Backspace') return write({ type: 'clear', area: selection.area });
   // Cmd+Space is the system's on a Mac, so Ctrl counts there too.
   if (key === ' ' && (ctrlKey || metaKey || shiftKey)) {

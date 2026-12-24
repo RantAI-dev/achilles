@@ -70,7 +70,7 @@ export function SheetGrid(props: SheetGridProps) {
               textarea={textarea}
               editing={!!props.edit}
               readOnly={props.readOnly}
-              label={cellLabel(props.source, props.selection)}
+              label={cellLabel(props.source, props.selection, props.filter)}
               describedBy={`${id}-help`}
               controls={gridIdOf(id)}
               activeCell={cellIdOf(id, active)}
@@ -89,6 +89,7 @@ export function SheetGrid(props: SheetGridProps) {
         readOnly={props.readOnly}
         selection={props.selection}
         inView={inView}
+        filter={props.filter}
       />
       <SelectionAnnouncer source={props.source} selection={props.selection} report={props.fill?.report} />
     </div>

@@ -1,6 +1,7 @@
 /** Mouse, pen and touch: selecting, pointing, resizing, the menu. */
 import { useCallback, useEffect, useRef, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 import { filledArea, fillTarget, handleArea, holdKeys, overHandle } from './fillHandle';
+import { filterButtonAt, filterButtonBox } from './filterButtons';
 import { cellAt, hitTest, type Hit } from './hitTest';
 import { anchorOf, areaOf, contains, growToMerges, sameArea, selectAll, selectCols, selectRange, selectRows } from './selection';
 import type { Area, GridAxisName, GridSelection, GridSource, Pos, SheetGridProps } from './types';
@@ -19,6 +20,8 @@ const TICK = 30;
 type Drag =
   | { kind: 'cells' | 'rows' | 'cols'; anchor: Pos; active: Pos; area: Area }
   | { kind: 'point'; anchor: Pos; area: Area }
+  /** A filter button is held down; it reports where it is released. */
+  | { kind: 'button'; col: number }
   /** The fill handle of the sheet `source`; `anchor` is the corner it was taken at. */
   | { kind: 'fill'; source: GridSource; anchor: Pos; release(): void }
   | {
@@ -139,9 +142,40 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
     [latest],
   );
 
+  /** The column whose filter button is under the point, on a grid that reports them. */
+  const buttonAt = useCallback(
+    (x: number, y: number) => {
+      const { filter, readOnly, pointing, edit } = latest.current;
+      // A click that writes a reference goes to the cell.
+      return filter && !readOnly && !(pointing && edit) ? filterButtonAt(view.viewNow(), filter, x, y) : null;
+    },
+    [latest, view],
+  );
+
+  /** Selects the header cell of a button. */
+  const selectButton = useCallback(
+    (col: number) => {
+      const { source, filter, edit, onSelect, onEditCommit } = latest.current;
+      if (edit) onEditCommit('stay');
+      editor.focus();
+      const pos = { row: filter!.row, col };
+      onSelect(selectRange(source.merges, pos, pos));
+    },
+    [editor, latest],
+  );
+
+  const openButton = useCallback(
+    (col: number) => {
+      const { filter } = latest.current;
+      const box = filter && filterButtonBox(view.viewNow(), filter.row, col);
+      if (box) filter.open(col, view.clientBox(box));
+    },
+    [latest, view],
+  );
+
   const moveDrag = useCallback(() => {
     const drag = state.current.drag;
-    if (!drag) return;
+    if (!drag || drag.kind === 'button') return;
     const now = view.viewNow();
     let { x, y } = state.current.last;
     if (drag.kind === 'fill') return view.scheduleDraw();
@@ -179,7 +213,7 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
     };
     const delta = () => {
       const { drag, last } = state.current;
-      if (!drag || drag.kind === 'resize') return { x: 0, y: 0 };
+      if (!drag || drag.kind === 'resize' || drag.kind === 'button') return { x: 0, y: 0 };
       // A fill goes one way only, and so does its scrolling.
       const way = drag.kind === 'fill' ? filling()?.target.direction : undefined;
       if (drag.kind === 'fill' && !way) return { x: 0, y: 0 };
@@ -224,6 +258,11 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
 
   const tap = useCallback(
     (x: number, y: number) => {
+      const button = buttonAt(x, y);
+      if (button !== null) {
+        selectButton(button);
+        return openButton(button);
+      }
       const hit = hitTest(view.viewNow(), x, y);
       const { source, edit, pointing, readOnly, onPoint, onSelect, onEditCommit } = latest.current;
       if (pointing && edit) {
@@ -243,7 +282,7 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
       state.current.tap = { row: at.row, col: at.col, time: again ? 0 : Date.now() };
       if (again) editor.editCell({ row: at.row, col: at.col });
     },
-    [editor, latest, referenceAt, selectionAt, view],
+    [buttonAt, editor, latest, openButton, referenceAt, selectButton, selectionAt, view],
   );
 
   const onPointerDown = useCallback(
@@ -283,6 +322,12 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
         state.current.drag = { kind: 'fill', source: latest.current.source, anchor, release: holdKeys(dropFill) };
         return;
       }
+      const button = buttonAt(x, y);
+      if (button !== null) {
+        selectButton(button);
+        state.current.drag = { kind: 'button', col: button };
+        return;
+      }
       if (pointing && edit) {
         const { anchor, area } = referenceAt(hit);
         state.current.drag = { kind: 'point', anchor, area };
@@ -312,7 +357,7 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
       const kind = hit.target === 'cell' ? 'cells' : hit.target === 'col' ? 'cols' : 'rows';
       state.current.drag = { kind, anchor: next.anchor, active: next.active, area: next.area };
     },
-    [dropFill, editor, latest, openMenu, referenceAt, resized, selectionAt, view],
+    [buttonAt, dropFill, editor, latest, openMenu, referenceAt, resized, selectButton, selectionAt, view],
   );
 
   const onPointerMove = useCallback(
@@ -336,13 +381,14 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
       const resize = (hit.target === 'col' || hit.target === 'row') && hit.resize && !latest.current.readOnly;
       const held = handleArea(latest.current);
       const handle = !!held && overHandle(view.viewNow(), held, x, y);
-      event.currentTarget.style.cursor = handle ? 'crosshair' : resize ? `${hit.target}-resize` : '';
+      const button = !handle && buttonAt(x, y) !== null;
+      event.currentTarget.style.cursor = handle ? 'crosshair' : button ? 'pointer' : resize ? `${hit.target}-resize` : '';
       const hover = hit.target === 'cell' ? { row: hit.row, col: hit.col } : null;
       const before = state.current.hover;
       state.current.hover = hover;
       if (latest.current.peers.length && (before?.row !== hover?.row || before?.col !== hover?.col)) view.scheduleDraw();
     },
-    [autoScroll, latest, moveDrag, view],
+    [autoScroll, buttonAt, latest, moveDrag, view],
   );
 
   const onPointerUp = useCallback(
@@ -359,6 +405,10 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
       const drag = finish();
       if (!drag) return;
       const { fill, onPoint, onResize } = latest.current;
+      if (drag.kind === 'button') {
+        const { x, y } = local(event);
+        if (buttonAt(x, y) === drag.col) openButton(drag.col);
+      }
       if (drag.kind === 'fill') {
         view.scheduleDraw();
         const counting = isMac() ? event.metaKey : event.ctrlKey;
@@ -372,7 +422,7 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
         }
       }
     },
-    [filling, finish, latest, tap, view],
+    [buttonAt, filling, finish, latest, openButton, tap, view],
   );
 
   const onPointerCancel = useCallback(() => {
@@ -419,6 +469,7 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
       const { x, y } = local(event);
       const held = handleArea(latest.current);
       if (held && overHandle(view.viewNow(), held, x, y)) return latest.current.fill?.down();
+      if (buttonAt(x, y) !== null) return;
       const hit = hitTest(view.viewNow(), x, y);
       if (hit.target === 'col' || hit.target === 'row') {
         if (!hit.resize) return;
@@ -426,7 +477,7 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
         onAutoSize(hit.target, from, to);
       } else if (hit.target === 'cell') editor.editCell(anchorOf(source.merges, { row: hit.row, col: hit.col }));
     },
-    [editor, latest, resized, view],
+    [buttonAt, editor, latest, resized, view],
   );
 
   /** A tap's compatibility mouse events would take the focus off the textarea. */

@@ -36,7 +36,7 @@ export function recorder(): PaintContext & { calls: Call[] } {
       dash = next;
     },
   };
-  const names = ['beginPath', 'rect', 'clip', 'fillRect', 'strokeRect', 'clearRect', 'fillText', 'setTransform', 'moveTo', 'lineTo', 'stroke'];
+  const names = ['beginPath', 'rect', 'clip', 'fillRect', 'strokeRect', 'clearRect', 'fillText', 'setTransform', 'moveTo', 'lineTo', 'stroke', 'fill', 'closePath'];
   for (const name of names) Object.assign(target, { [name]: record(name) });
   for (const key of Object.keys(state) as (keyof typeof state)[]) {
     Object.defineProperty(target, key, { get: () => state[key], set: (value) => Object.assign(state, { [key]: value }) });

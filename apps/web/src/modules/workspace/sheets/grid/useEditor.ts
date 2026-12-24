@@ -1,6 +1,7 @@
 /** The textarea that always holds the focus: keys, typing, input methods and the clipboard. */
 import { useCallback, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent, type RefObject } from 'react';
 import { composedIn, moveCaret, PLACEHOLDER, splitAtComposed, withoutPlaceholder } from './editorText';
+import { filterButtonBox, hasFilterButton } from './filterButtons';
 import { keyAction, noMemory, type KeyAction, type KeyMemory, type PointState } from './gridKeys';
 import { anchorOf, areaOf, growToMerges } from './selection';
 import type { Area, GridMenu, Pos, SheetGridProps } from './types';
@@ -235,6 +236,15 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
     if (rect) onMenu({ x: rect.left, y: rect.bottom, target: menuTarget(selection.whole) });
   }, [latest, view]);
 
+  const openFilter = useCallback(() => {
+    const { selection, filter } = latest.current;
+    if (!filter) return;
+    const { col } = selection.active;
+    view.reveal({ row: filter.row, col });
+    const box = filterButtonBox(view.viewNow(), filter.row, col);
+    if (box) filter.open(col, view.clientBox(box));
+  }, [latest, view]);
+
   const insertLineBreak = useCallback(() => {
     const element = textarea.current;
     if (!element) return;
@@ -301,9 +311,12 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
         case 'menu':
           openMenu();
           break;
+        case 'filter':
+          openFilter();
+          break;
       }
     },
-    [activeAnchor, insertLineBreak, latest, openMenu, view],
+    [activeAnchor, insertLineBreak, latest, openFilter, openMenu, view],
   );
 
   const keyDown = useCallback(
@@ -318,7 +331,7 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
         now.dropping = false;
         settle(textarea.current);
       }
-      const { selection, edit, readOnly, pointing } = latest.current;
+      const { selection, edit, readOnly, pointing, filter } = latest.current;
       // The parent moved the selection, so a remembered row of Tabs is over.
       const { memoryAt } = now;
       if (memoryAt && (memoryAt.row !== selection.active.row || memoryAt.col !== selection.active.col)) now.memory = noMemory;
@@ -329,6 +342,7 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
           memory: now.memory,
           edit: edit ? { mode: now.mode, at: edit.at, caret: now.caret } : null,
           readOnly,
+          filterButton: !!filter && hasFilterButton(filter, selection.active.row, selection.active.col),
           pointing,
           point: now.point,
           released: now.released,

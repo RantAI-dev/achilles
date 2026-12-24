@@ -8,7 +8,7 @@ import type { SheetModel } from './selection';
 import { readTheme, type GridTheme } from './theme';
 import type { Area, PaintContext, Pos, SheetGridProps } from './types';
 import { useLatest } from './useLatest';
-import { areaRect, HEADER_HEIGHT, makeView, revealOffsets, type View } from './viewport';
+import { areaRect, HEADER_HEIGHT, makeView, revealOffsets, type Rect, type View } from './viewport';
 
 /** How long after the last change the parts that are not drawn each frame catch up. */
 const SETTLE = 120;
@@ -97,7 +97,7 @@ export function useGridView(props: SheetGridProps, refs: GridRefs, hooks: RefObj
     canvas.style.height = `${height / dpr}px`;
     paint(
       context,
-      { view, source: sheet.source, theme, dpr, selection: sheet.selection, peers: sheet.peers, ...hooks.current.extras() },
+      { view, source: sheet.source, theme, dpr, selection: sheet.selection, peers: sheet.peers, filter: sheet.filter, ...hooks.current.extras() },
       now.measure,
     );
     hooks.current.place(view, theme, now.measure);
@@ -183,6 +183,15 @@ export function useGridView(props: SheetGridProps, refs: GridRefs, hooks: RefObj
       return new DOMRect(box.left + rect.x, box.top + rect.y, rect.width, rect.height);
     },
     [refs.root, viewNow],
+  );
+
+  /** A box of the view in client coordinates. */
+  const clientBox = useCallback(
+    ({ x, y, width, height }: Rect): DOMRect => {
+      const box = refs.root.current?.getBoundingClientRect();
+      return new DOMRect((box?.left ?? 0) + x, (box?.top ?? 0) + y, width, height);
+    },
+    [refs.root],
   );
 
   const sheet = useCallback((): SheetModel => {
@@ -280,7 +289,7 @@ export function useGridView(props: SheetGridProps, refs: GridRefs, hooks: RefObj
       HEADER_HEIGHT + frozenHeight + spacerLength(axes.rows.total - frozenHeight, size.height - HEADER_HEIGHT - frozenHeight),
   };
 
-  return { size, spacer, axes, settled, viewNow, sheet, scheduleDraw, reveal, scrollBy, onScroll, rectOf };
+  return { size, spacer, axes, settled, viewNow, sheet, scheduleDraw, reveal, scrollBy, onScroll, rectOf, clientBox };
 }
 
 export type GridView = ReturnType<typeof useGridView>;

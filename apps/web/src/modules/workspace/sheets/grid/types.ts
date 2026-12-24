@@ -124,12 +124,24 @@ export interface GridFill {
   report?: { text: string; area: Area } | null;
 }
 
+/** The buttons of the header cells of a filter. */
+export interface GridFilter {
+  /** The header row, and the first and last column that have a button. */
+  row: number;
+  left: number;
+  right: number;
+  /** The columns with a condition. */
+  active: ReadonlySet<number>;
+  /** A button was asked for, after its cell was selected. `button` is its box in client coordinates. */
+  open(col: number, button: DOMRect): void;
+}
+
 /** The part of a 2D context the grid draws with, so a test can record it. */
 export type PaintContext = Pick<
   CanvasRenderingContext2D,
   | 'save' | 'restore' | 'beginPath' | 'rect' | 'clip' | 'fillRect' | 'strokeRect' | 'clearRect'
   | 'fillText' | 'setTransform' | 'moveTo' | 'lineTo' | 'stroke' | 'setLineDash' | 'font'
-  | 'fillStyle' | 'strokeStyle' | 'lineWidth' | 'globalAlpha' | 'textBaseline' | 'textAlign'
+  | 'fillStyle' | 'strokeStyle' | 'lineWidth' | 'globalAlpha' | 'textBaseline' | 'textAlign' | 'fill' | 'closePath'
 > & { measureText(text: string): { width: number } };
 
 /** Replaces what a DOM without a canvas or a layout cannot answer. The app leaves it out. */
@@ -184,6 +196,8 @@ export interface SheetGridProps {
   onShortcut(name: GridShortcut): void;
   /** Without it there is no fill handle. */
   fill?: GridFill;
+  /** Without it no cell has a filter button. */
+  filter?: GridFilter;
   surface?: GridSurface;
   ref?: Ref<SheetGridHandle>;
 }
