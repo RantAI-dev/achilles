@@ -208,6 +208,8 @@ async function restore(host: MultipartHost, item: InternalItem): Promise<UploadS
   refuseExpired(host, upload);
   item.multipart!.partSizeBytes = upload.partSizeBytes;
   item.multipart!.etags = storedParts(item, upload);
+  // A row that was being checked showed the whole file.
+  item.view.sentBytes = 0;
   countProgress(item);
   return null;
 }
@@ -309,6 +311,14 @@ async function steps(host: MultipartHost, item: InternalItem): Promise<'done' | 
         await start(host, item);
         step = 'uploading';
       } else if (step === 'uploading') {
+        if (!item.source) {
+          // Reopened after the check, with no file left to send from: ask for it as after a reload.
+          state.first = null;
+          const next = await restore(host, item);
+          if (next === null) return 'interrupted';
+          step = next;
+          continue;
+        }
         if (state.first === 'refresh') {
           state.etags = storedParts(item, await readOpenUpload(host, item));
           state.first = null;
