@@ -1,9 +1,15 @@
-// Text typed on a sheet screen that is gone, kept in one of the app's messages until it is copied or
-// closed. One for all of them: the app shows few messages at once, and an older one hides.
+// Text typed on the screen of a shared file that is gone, kept in one of the app's messages until it
+// is copied or closed. One for all of them: the app shows few messages at once, and an older one hides.
 import { toast } from 'sonner';
-import { registerStoreReset } from '../../../../store/resetRegistry';
-import { COULD_NOT_COPY } from '../screen/Notices';
-import type { LostText } from '../screen/types';
+import { registerStoreReset } from '../../../store/resetRegistry';
+
+export const COULD_NOT_COPY = 'Could not copy. Select the text and copy it yourself.';
+
+export interface LostText {
+  /** What happened, as a notice of the editor would say it. */
+  message: string;
+  text: string;
+}
 
 interface Message {
   id: string;
@@ -31,7 +37,7 @@ const isShown = ({ id }: Message): boolean => toast.getToasts().some((one) => on
 
 export function keepLostText(lost: LostText, openedIn: number): void {
   if (openedIn !== epoch) return;
-  if (!latest || !isShown(latest)) latest = { id: `sheet-lost-text-${(count += 1)}`, lost: [], failed: false };
+  if (!latest || !isShown(latest)) latest = { id: `lost-text-${(count += 1)}`, lost: [], failed: false };
   latest.lost.push(lost);
   show(latest);
 }

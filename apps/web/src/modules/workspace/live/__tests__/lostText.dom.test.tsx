@@ -1,4 +1,4 @@
-// The app's message that keeps text typed on a sheet screen that is gone.
+// The app's message that keeps text typed on a screen of a shared file that is gone.
 import { afterEach, describe, expect, it } from 'bun:test';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Toaster, toast } from 'sonner';

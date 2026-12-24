@@ -1,8 +1,8 @@
 import React from 'react';
-import { UserAvatar } from '../../../../components/ui/UserAvatar';
-import type { DocSession } from '../../../../lib/docSync/types';
-import { useAchilles } from '../../../../store/AchillesContext';
-import { syntheticUserProfile } from '../../../chat/chatHelpers';
+import { UserAvatar } from '../../../components/ui/UserAvatar';
+import type { DocSession } from '../../../lib/docSync/types';
+import { useAchilles } from '../../../store/AchillesContext';
+import { syntheticUserProfile } from '../../chat/chatHelpers';
 import { useHere } from './useHere';
 
 const SHOWN = 5;

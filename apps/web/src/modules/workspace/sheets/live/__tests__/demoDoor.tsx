@@ -24,8 +24,11 @@ export function closeAll(): void {
   for (const tab of tabs.splice(0)) tab.destroyAll();
 }
 
-/** One demo server with its own store; each browser tab signs in with a session of its own. */
-export function server() {
+/**
+ * One demo server with its own store; each browser tab signs in with a session of its own, has chosen
+ * the new screen of `shows.choice` and opens `shows.assetId`.
+ */
+export function server(shows = { choice: SHEET_CHOICE_KEY, assetId: BUDGET_ID }) {
   const store = new DemoStore();
   const demoFetch = createDemoFetchWithStore(store);
   // As the harness of the contract opens the demo's socket.
@@ -65,10 +68,10 @@ export function server() {
       resetDemo: () => {},
       loadDocSessions: () => Promise.resolve(sessions),
     };
-    localStorage.setItem(SHEET_CHOICE_KEY, 'on');
+    localStorage.setItem(shows.choice, 'on');
     const view = mountDrive(runtime, { extra: <PersonaSwitcher /> });
     act(() => switchToUser!(userId));
-    act(() => openWorkspaceAsset!(BUDGET_ID));
+    act(() => openWorkspaceAsset!(shows.assetId));
     return view;
   }
 }

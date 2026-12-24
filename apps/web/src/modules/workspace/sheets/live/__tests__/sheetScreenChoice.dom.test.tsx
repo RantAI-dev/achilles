@@ -1,7 +1,5 @@
 // Who gets the new sheet screen, and what is loaded for those who did not choose it.
 import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AssetResponse } from '../../../../../api/clients/workspace';
@@ -16,6 +14,7 @@ import {
   resetDemo,
   type DemoRewrite,
 } from '../../../drive/__tests__/demoDriveHarness';
+import { comesWith } from '../../../live/__tests__/comesWith';
 import { CHOICE_KEY, isDocEditorOn, isSheetEditorOn, SHEET_CHOICE_KEY, useShowsSheetScreen } from '../../../docs/liveEditor';
 import { LiveSheetScreen } from '../LiveSheetScreen';
 import * as sheetText from '../sheetText';
@@ -172,31 +171,6 @@ describe('the screen that is loaded when it is shown', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await screen.findByText('The sheet itself');
   });
-
-  /** Every module that comes with `entry` at once, by the imports that are not of types alone. */
-  function comesWith(entry: string): { files: Set<string>; packages: Set<string> } {
-    const files = new Set<string>();
-    const packages = new Set<string>();
-    const src = resolve(import.meta.dir, '../../../../..');
-    const walk = (file: string) => {
-      const name = relative(src, file);
-      if (files.has(name)) return;
-      files.add(name);
-      const text = readFileSync(file, 'utf8');
-      for (const [, clause, from] of text.matchAll(/^(?:import|export)\s+(?!type\b)([^;'"]*?\sfrom\s+)?['"]([^'"]+)['"]/gm)) {
-        if (clause && /^\{(\s*type\s+\w+(\s+as\s+\w+)?\s*,?)+\}\s+from\s+$/.test(clause)) continue;
-        if (!from.startsWith('.')) {
-          packages.add(from);
-          continue;
-        }
-        const base = join(dirname(file), from);
-        const next = [`${base}.ts`, `${base}.tsx`, join(base, 'index.ts')].find(existsSync);
-        if (next) walk(next);
-      }
-    };
-    walk(join(src, entry));
-    return { files, packages };
-  }
 
   it.each([
     'modules/workspace/sheets/live/LiveSheetScreen.tsx',
