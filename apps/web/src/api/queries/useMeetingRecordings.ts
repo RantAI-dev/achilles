@@ -1,13 +1,26 @@
-import { useInfiniteQuery, useMutation } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, type InfiniteData } from '@tanstack/react-query';
 import { useAccess } from '../AccessProvider';
 import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
 import {
   deleteRecording,
+  isPreparingRecording,
   listRecordings,
   startRecording,
   stopRecording,
+  type MeetingRecordingPageResponse,
 } from '../clients/meetingRecordings';
 import { meetingKeys, useMeetingQueryClient } from './meetingKeys';
+
+/**
+ * No event says that the expected time moved or that preparing takes longer, so the list is asked
+ * again every minute while it holds a recording that is being prepared.
+ */
+export function preparingRefetchInterval(
+  data: InfiniteData<MeetingRecordingPageResponse> | undefined
+): number | false {
+  const preparing = data?.pages.some((page) => page.data.some(isPreparingRecording)) ?? false;
+  return preparing ? 60_000 : false;
+}
 
 export function useMeetingRecordings(
   meetingId: string | null | undefined,
@@ -26,6 +39,7 @@ export function useMeetingRecordings(
         listRecordings(transport, meetingId!, { cursor: pageParam, limit: options?.limit }, signal),
       getNextPageParam: (last) => last.nextCursor ?? undefined,
       enabled: Boolean(meetingId) && (options?.enabled ?? true) && canAccess('meetings'),
+      refetchInterval: (query) => preparingRefetchInterval(query.state.data),
     },
     queryClient
   );

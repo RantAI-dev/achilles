@@ -31,6 +31,17 @@ function recordingPath(meetingId: string, recordingId: string): string {
 }
 
 /** `connectionId` is the host's own media connection; with it the server stores that the host stays. */
+/**
+ * Whether a `processing` recording is still being prepared. Only such a one can be deleted, has an
+ * expected time, or takes longer than usual.
+ */
+export function isPreparingRecording(recording: MeetingRecordingResponse): boolean {
+  return (
+    recording.status === 'processing' &&
+    Boolean(recording.isDeletable || recording.isDelayed || recording.expectedReadyAt)
+  );
+}
+
 export function startRecording(
   t: Transport,
   meetingId: string,
