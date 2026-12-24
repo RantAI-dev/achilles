@@ -43,3 +43,31 @@ describe('a notice whose text is copied', () => {
     expect(notices().queryByText(COULD_NOT) === null).toBe(true);
   });
 });
+
+describe('the focus after a notice is closed', () => {
+  const clipboard = { writeText: async () => {} };
+  const dismiss = (notices: Awaited<ReturnType<typeof offered>>['notices']) => notices().getByRole('button', { name: 'Dismiss' });
+
+  test('goes from the button that goes away to the grid, for a reader too', async () => {
+    const { view, notices } = await offered(clipboard);
+    const button = dismiss(notices);
+    button.focus();
+    await act(async () => void fireEvent.click(button));
+    expect(view.queryByRole('region', { name: 'Notices' }) === null).toBe(true);
+    expect(document.activeElement === view.input()).toBe(true);
+  });
+
+  test('goes to the grid from nowhere', async () => {
+    const { view, notices } = await offered(clipboard);
+    (document.activeElement as HTMLElement).blur();
+    await act(async () => void fireEvent.click(dismiss(notices)));
+    expect(document.activeElement === view.input()).toBe(true);
+  });
+
+  test('stays where something else has it, as where a click does not focus the button', async () => {
+    const { view, notices } = await offered(clipboard);
+    view.nameBox().focus();
+    await act(async () => void fireEvent.click(dismiss(notices)));
+    expect(document.activeElement === view.nameBox()).toBe(true);
+  });
+});

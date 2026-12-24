@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type MouseEvent } from 'react';
 import { Button } from '../../../../components/ui/button';
 import { cn } from '../../../../lib/cn';
 import type { Controller } from './controller';
@@ -31,6 +31,13 @@ function CopyText({ text }: { text: string }) {
 /** What happened to the person's work, and what they typed that was not written. */
 export function Notices({ controller }: { controller: Controller }) {
   if (controller.notices.length === 0) return null;
+  // The pressed button goes away with its notice, and would leave the focus nowhere.
+  const thenToGrid = (act: () => void) => (event: MouseEvent) => {
+    const at = document.activeElement;
+    const leaving = at === null || at === document.body || at === event.currentTarget;
+    act();
+    if (leaving) controller.grid?.focus();
+  };
   return (
     <section aria-label="Notices" aria-live="polite" className="flex flex-col gap-1 border-b border-border bg-muted px-2 py-1">
       {controller.notices.map((notice) => (
@@ -38,11 +45,11 @@ export function Notices({ controller }: { controller: Controller }) {
           <p>{notice.text}</p>
           {notice.copy !== null && <CopyText text={notice.copy} />}
           {controller.offersUndo(notice) && (
-            <Button variant="outline" size="sm" disabled={controller.editing.edit !== null} onClick={() => controller.undoPart(notice.id)}>
+            <Button variant="outline" size="sm" disabled={controller.editing.edit !== null} onClick={thenToGrid(() => controller.undoPart(notice.id))}>
               Undo
             </Button>
           )}
-          <Button variant="ghost" size="sm" onClick={() => controller.dismiss(notice.id)}>
+          <Button variant="ghost" size="sm" onClick={thenToGrid(() => controller.dismiss(notice.id))}>
             Dismiss
           </Button>
         </div>
