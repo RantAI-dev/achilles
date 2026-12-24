@@ -250,3 +250,26 @@ fn shapes_and_sparklines_are_counted() {
         .unwrap();
     assert_eq!(out.dropped("shapes"), 2);
 }
+
+#[test]
+fn a_picture_on_a_sheet_is_left_out_and_counted() {
+    let body = concat!(
+        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#,
+        r#"<drawing r:id="rId1"/>"#,
+    );
+    let drawing = concat!(
+        r#"<xdr:wsDr xmlns:xdr="urn:xdr"><xdr:twoCellAnchor><xdr:pic/>"#,
+        "</xdr:twoCellAnchor></xdr:wsDr>",
+    );
+    let related = relationships(&relation("rId1", "drawing", "../drawings/drawing1.xml"));
+    let pictured = relationships(&relation("rId1", "image", "../media/image1.png"));
+    let out = Package::new(&[("Sheet1", body)])
+        .set("xl/worksheets/_rels/sheet1.xml.rels", related)
+        .set("xl/drawings/drawing1.xml", drawing)
+        .set("xl/drawings/_rels/drawing1.xml.rels", pictured)
+        .set("xl/media/image1.png", "png")
+        .import()
+        .unwrap();
+    assert_eq!(out.dropped("images"), 1);
+    assert_eq!(cell(out.first(), "A1"), Some(&number(1.0)));
+}
