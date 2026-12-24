@@ -1,13 +1,15 @@
 // The demo's `doc_comment_threads` and `doc_comments` rows.
 
+/** Where a thread is anchored: a range of a Doc's text, or a slide of a deck or one object of it. */
+export type DocThreadAnchor =
+  | { kind: 'text'; start: string; end: string; generation: number; quotedText: string }
+  | { kind: 'slide'; pageId: string; elementId: string | null; quotedText: string | null };
+
 export interface DocThreadRecord {
   id: string;
   orgId: string;
   assetId: string;
-  anchorStart: string;
-  anchorEnd: string;
-  generation: number;
-  quotedText: string;
+  anchor: DocThreadAnchor;
   createdBy: string;
   rootCommentId: string;
   resolvedAt: string | null;

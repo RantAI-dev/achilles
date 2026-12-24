@@ -1,11 +1,25 @@
-// What the docs comment handlers share, in the server's order: session, path ids, body shape, and
-// the idempotency claim a create makes once its values are good.
+// What the comment handlers share, in the server's order: session, path ids, body shape, and the
+// idempotency claim a create makes once its values are good.
 
 import { stableJsonString } from '../chatStoreCards';
+import type { CommentedKind } from '../docCommentsAccess';
+import { slideThreadShape, type ThreadShape, threadShape } from '../docCommentsValues';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import { DOCS_BODY_MAX_BYTES, errorResponse, fieldError, parseUuid } from '../http';
 import type { IdempotencyScope } from '../idempotencyStore';
 import { readWorkspaceBody } from '../workspaceBody';
+
+/** What differs between the comment routes under `/v1/docs` and under `/v1/slides`. */
+export interface CommentFamily {
+  root: 'docs' | 'slides';
+  kind: CommentedKind;
+  threadShape: (obj: Record<string, unknown>) => ThreadShape | null;
+  /** A Doc also takes mentions in its body, so it has the `document` candidate scope. */
+  bodyMentions: boolean;
+}
+
+export const DOC_FAMILY: CommentFamily = { root: 'docs', kind: 'doc', threadShape, bodyMentions: true };
+export const SLIDE_FAMILY: CommentFamily = { root: 'slides', kind: 'slide', threadShape: slideThreadShape, bodyMentions: false };
 
 type Opened = { ok: true; caller: CallerContext; ids: string[] } | { ok: false; response: Response };
 
