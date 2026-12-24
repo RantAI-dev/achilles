@@ -2,6 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import { act, fireEvent } from '@testing-library/react';
 import { boxes, mount, room, slidesOf } from './support';
 
+type View = Awaited<ReturnType<typeof mount>>;
+
 const at = (x: number) => ({ clientX: x, clientY: 300, pointerId: 1, button: 0, buttons: 1, pointerType: 'mouse' });
 
 describe('a right that is lost', () => {
@@ -48,4 +50,32 @@ describe('a right that is lost', () => {
     expect(view.find('[data-notes]').textContent).toBe('Not yet saved');
     expect(document.querySelector('[aria-label="The text you typed"]') === null).toBe(true);
   });
+
+  // The items of a menu that is turned off do nothing, which is what holds here.
+  for (const [name, lose] of [
+    ['the right is taken', async (view: View) => void view.h.room.setRole('ada', 'viewer')],
+    [
+      'the deck stops being open live',
+      async (view: View) => {
+        view.h.room.limit = 'onAuth';
+        view.h.room.drop();
+        await view.h.advance(100_000);
+      },
+    ],
+  ] as const) {
+    it(`writes nothing from a slide menu that was open when ${name}`, async () => {
+      const view = await mount(room(slidesOf(2)));
+      await act(async () => void fireEvent.contextMenu(view.options()[1]));
+      await view.settle();
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) => one.textContent === 'Delete')!;
+      await act(async () => lose(view));
+      await view.settle();
+      expect(view.session.getSnapshot().editable).toBe(false);
+      // The menu that is still up, else the item it had.
+      const now = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) => one.textContent === 'Delete') ?? item;
+      await act(async () => void fireEvent.click(now));
+      await view.settle();
+      expect([view.options().length, view.session.getSnapshot().unsent]).toStrictEqual([2, 0]);
+    });
+  }
 });
