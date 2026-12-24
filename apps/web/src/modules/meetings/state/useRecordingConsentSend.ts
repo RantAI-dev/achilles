@@ -92,7 +92,7 @@ export function useRecordingConsentSend(params: {
     if (!clickedOn) return;
     const isSame = () => sessionRef.current === clickedOn;
     void withdrawConsent(target, async () => {
-      if (isSame()) await turnOffForWithdrawal(clickedOn, consent);
+      if (isSame()) await turnOffForWithdrawal(clickedOn, consent, target.recordingId);
     }).then((outcome) => {
       if (outcome === 'done' && isSame()) bringBackAfterWithdrawal(clickedOn, consent, isSame);
     });
@@ -110,22 +110,24 @@ export function useRecordingConsentSend(params: {
   }, [target]);
 
   const enforced = effective?.activeRecording?.consentEnforced === true;
-  const answered = enforced && target !== null && hasRecordingConsent(target.recordingId);
+  const agreed = target !== null && hasRecordingConsent(target.recordingId);
   const stored = target ? getConnectionConsent(target.recordingId, target.connectionId) : null;
+  // The devices are off until an answer, so the way out stays even when the recorder no longer enforces consent.
+  const canStay = agreed && (stored?.isStopped ?? false);
 
   const isLineHidden = (prompt && !prompt.leftOutUntilStay) || !snapshot;
   const line = isLineHidden ? null : roomCheckLine(roomCheck, params.detailFetched(meeting, epoch)?.atMs ?? null);
 
   return {
-    canWithdraw: answered,
+    canWithdraw: enforced && agreed,
     isWithdrawing: stored?.isWithdrawing ?? false,
     withdrawFailure: stored?.withdrawFailure ?? null,
-    notStored: answered && (stored?.notStored ?? false),
+    notStored: agreed && (enforced || canStay) && (stored?.notStored ?? false),
     isStoring: stored?.isStoring ?? false,
     afterWithdrawal: Boolean(prompt?.recordingId && hasWithdrawn(prompt.recordingId)),
     roomCheck: line,
     devicesBack: !isLineHidden && (line === null || line === 'share_stopped') ? roomCheck.devicesBack : null,
-    canStay: answered && (stored?.isStopped ?? false),
+    canStay,
     withdraw,
     stay,
     retryStay,

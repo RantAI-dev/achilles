@@ -28,6 +28,8 @@ export function wrapSessionMediaControls(
     const click = ++latest[track];
     if (!on) recordIntent(track, false);
     const check = consent.roomCheck;
+    // A press is not kept for later: the answer brings back only what was on before the withdrawal.
+    if (on && isSessionActive() && check.answers?.isWithdrawalOpen()) return;
     if (on && isSessionActive() && check.isHolding) {
       // It comes on with the answer. A share needs a new click, because the browser asks for one.
       if (track !== 'screenShare') recordIntent(track, true);
@@ -36,6 +38,8 @@ export function wrapSessionMediaControls(
       notifyRoomCheck(check);
       return;
     }
+    // That recording is over, so from here the person's own presses say what they want on.
+    if (on && isSessionActive() && consent.prompt === null) consent.offSinceWithdrawal = null;
     const answers = on && isSessionActive() ? check.answers : null;
     if (answers?.isTooOld()) {
       if (track !== 'screenShare') recordIntent(track, true);

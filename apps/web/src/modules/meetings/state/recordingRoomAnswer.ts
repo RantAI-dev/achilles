@@ -20,11 +20,12 @@ import {
 import {
   clearDevicesBack, endHold, followHeldDevices, noteDevicesBack, noteShareStopped, notifyRoomCheck, startRoomCheck, waitsForAnswer, type RoomAnswers, type RoomCheck,
 } from './recordingRoomCheck';
+import { hasOpenWithdrawal } from './recordingConsentSend';
 import { noteJoin, noteNamed } from './recordingNaming';
 import { holdsAfterReconnect, noteReconnectHold } from './recordingReconnectHold';
 import {
   getDetailFetchedStamp, getEffectiveActiveRecording, getMonotonicRecording, getTerminalRecordingSeq,
-  isHostRecordingStartPending, markDetailFetchSucceeded, nextRecordingClockSeq, recordRecordingChange,
+  hasRecordingEnded, isHostRecordingStartPending, markDetailFetchSucceeded, nextRecordingClockSeq, recordRecordingChange,
   type DetailFetchStamp,
 } from './recordingState';
 
@@ -173,10 +174,11 @@ export function keepWanted(consent: SessionConsentState, session: MediaSession):
 }
 
 /** The withdrawal could not be sent: the devices go off, and what the person had on is kept for later. */
-export async function turnOffForWithdrawal(session: MediaSession, consent: SessionConsentState): Promise<void> {
+export async function turnOffForWithdrawal(session: MediaSession, consent: SessionConsentState, recordingId: string): Promise<void> {
   if (!consent.offSinceWithdrawal) keepWanted(consent, session);
-  consent.offSinceWithdrawal = true;
+  consent.offSinceWithdrawal = recordingId;
   turnDevicesOff(session, consent);
+  notifyRoomCheck(consent.roomCheck);
   await consent.turningOff;
 }
 
@@ -185,7 +187,8 @@ export function bringBackAfterWithdrawal(
   session: MediaSession, consent: SessionConsentState, isSessionActive: () => boolean, isPress = false
 ): void {
   if (!consent.offSinceWithdrawal) return;
-  consent.offSinceWithdrawal = false;
+  consent.offSinceWithdrawal = null;
+  notifyRoomCheck(consent.roomCheck);
   if (!consent.roomCheck.isHolding && consent.roomCheck.answers?.mayPublish()) void bringDevicesBack(session, consent, isSessionActive, isPress);
 }
 
@@ -310,6 +313,14 @@ export function createRoomAnswers(params: {
     const meeting = queryClient.getQueryData<MeetingDetail>(meetingKeys.detail(epoch, meetingId)) ?? params.meeting();
     return { epoch, meeting, detailFetched: params.detailFetched(meeting, epoch) };
   };
+  const isWithdrawalOpen = () => {
+    const recordingId = consent.offSinceWithdrawal;
+    if (recordingId === null || !hasOpenWithdrawal(recordingId)) return false;
+    const { epoch, meeting, detailFetched } = known();
+    if (hasRecordingEnded(epoch, meetingId, recordingId)) return false;
+    const running = getRoomRecording(meeting, epoch, consent.runTracker.prevRecording, detailFetched, consent.runTracker);
+    return running.isActive && (running.recordingId === null || running.recordingId === recordingId);
+  };
   const isAllowed = (roomIsRecording: boolean, afterReconnect: boolean): boolean => {
     const now = known();
     if (now.meeting?.kind === 'call') return true;
@@ -317,7 +328,7 @@ export function createRoomAnswers(params: {
     if (afterReconnect) {
       check.isHolding = holdsAfterReconnect(now.epoch, meetingId) || check.knewRecording || knowsRecording(consent, { ...now, roomIsRecording });
     }
-    if (check.isHolding) return false;
+    if (check.isHolding || isWithdrawalOpen()) return false;
     if (consent.prompt?.reason === 'reconnect' || consent.prompt?.reason === 'connect_race') return false;
     const running = getRoomRecording(now.meeting, now.epoch, roomIsRecording, now.detailFetched, consent.runTracker);
     return leavesOutInRoom(running, { epoch: now.epoch, meetingId, tracker: consent.runTracker }) || isRoomRecordingConsented({
@@ -362,7 +373,7 @@ export function createRoomAnswers(params: {
     notifyRoomCheck(check);
     return check.renewal;
   };
-  return { mayPublish, isTooOld, askAgain, noteFailed };
+  return { mayPublish, isWithdrawalOpen, isTooOld, askAgain, noteFailed };
 }
 
 /** After Stay on a notice inside the room. Answers with the devices it turned on, or null. */
@@ -375,8 +386,8 @@ export async function resumeAfterStay(params: {
   const { prompt, session, consent, isSessionActive } = params;
   const { reason } = prompt;
   const check = consent.roomCheck;
-  const wasOff = consent.offSinceWithdrawal;
-  consent.offSinceWithdrawal = false;
+  const wasOff = consent.offSinceWithdrawal !== null;
+  consent.offSinceWithdrawal = null;
   if (prompt.leftOutUntilStay) {
     if (wasOff && !check.isHolding) await bringDevicesBack(session, consent, isSessionActive, true);
     return null;

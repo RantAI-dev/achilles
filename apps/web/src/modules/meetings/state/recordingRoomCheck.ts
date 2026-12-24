@@ -7,11 +7,13 @@ export interface DevicesBack {
   camera: boolean;
 }
 
-export type RoomCheckLine = 'checking' | 'retrying' | 'failed' | 'share_stopped';
+export type RoomCheckLine = 'checking' | 'retrying' | 'failed' | 'withdrawal_open' | 'share_stopped';
 
 /** What the page asks before it publishes; see createRoomAnswers. */
 export interface RoomAnswers {
   mayPublish: (roomIsRecording?: boolean, afterReconnect?: boolean) => boolean;
+  /** The devices are off for a withdrawal that has no answer, and that recording still runs. */
+  isWithdrawalOpen: () => boolean;
   /** The server's last word that nothing is being recorded is too old to publish on. */
   isTooOld: () => boolean;
   /** Asks the server once and answers whether a device may be published. */
@@ -141,6 +143,7 @@ export function waitsForAnswer(check: RoomCheck): boolean {
 export function roomCheckLine(check: RoomCheck, answeredAtMs: number | null): RoomCheckLine | null {
   if (check.isHolding && (check.isAsking || check.refusedDevice)) return check.isRetrying ? 'retrying' : 'checking';
   if (check.renewal) return 'checking';
+  if (check.answers?.isWithdrawalOpen()) return 'withdrawal_open';
   if (check.failedAtMs !== null && (answeredAtMs ?? 0) <= check.failedAtMs) return 'failed';
   return check.shareStoppedTimer !== null ? 'share_stopped' : null;
 }
