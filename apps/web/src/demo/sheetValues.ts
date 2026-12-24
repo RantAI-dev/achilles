@@ -16,7 +16,7 @@ const SETTING = /^[A-Za-z0-9_+/-]{1,64}$/;
 const utf8 = new TextEncoder();
 
 /** A map of plain values. A decoded `__proto__` key would change the prototype, so that is none. */
-const isMap = (value: unknown): value is Record<string, unknown> =>
+export const isMap = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype;
 
 export const isIdValue: ValueRule = (value) => typeof value === 'string' && isId(value);

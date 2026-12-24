@@ -15,6 +15,11 @@ export const MAX_SHEET_COLS = 16_384;
 export const MAX_ORDER = 200;
 export const MAX_SHEETS = 1_000;
 export const MAX_MERGED_CELLS = 1_000_000;
+/** One filter: its conditions, the texts of its lists and of its `if` together, and their units. */
+export const MAX_FILTER_CONDITIONS = 256;
+export const MAX_FILTER_TEXTS = 5_000;
+export const MAX_FILTER_TEXTS_UTF16 = 131_072;
+export const MAX_FILTER_TEXT_UTF16 = 255;
 /** Live items of one batch, the batches nested in it among them. */
 export const MAX_BATCH_ITEMS = 8_192;
 
