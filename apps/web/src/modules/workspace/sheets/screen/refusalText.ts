@@ -28,6 +28,9 @@ export const NO_LONGER_EDITABLE = 'You can no longer edit';
 export const STILL_WRITING = 'Wait for the last change to finish';
 export const REST_NOT_WRITTEN = 'The document changed, so the rest of the change was not written';
 
+/** The step is lost, and older ones can still be undone. */
+export const STEP_FAILED = { undo: 'This step could not be undone.', redo: 'This step could not be redone.' };
+
 /** Why an action was not done, or not all of it. */
 export const stoppedBy = (result: Exclude<ActionResult, { done: true }>): string => {
   if ('refused' in result) return REFUSAL_TEXT[result.refused];

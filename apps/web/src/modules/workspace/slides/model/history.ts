@@ -60,9 +60,12 @@ function takeOne(manager: Y.UndoManager, kind: 'undo' | 'redo'): boolean {
   const stack = kind === 'undo' ? manager.undoStack : manager.redoStack;
   // The manager goes on to older items when one changes nothing: give it one at a time.
   const below = stack.splice(0, stack.length - 1);
-  const done = (kind === 'undo' ? manager.undo() : manager.redo()) !== null;
-  stack.unshift(...below);
-  return done;
+  try {
+    return (kind === 'undo' ? manager.undo() : manager.redo()) !== null;
+  } finally {
+    // Also when Yjs throws: that costs the one step, not all older ones.
+    stack.unshift(...below);
+  }
 }
 
 /** The items on top of a stack that are one step: those of one action, or one of typing. */
