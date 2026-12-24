@@ -3,8 +3,8 @@
 //! Every command carries the place for its answer. The engine thread never waits to give it: a
 //! caller that went away simply does not read it.
 //!
-//! Permissions, limits and the recorder's flag are not here yet. They become fields of
-//! [`Command::Join`] and new commands, and new kinds of [`HostError`].
+//! Limits and the recorder's flag are not here yet. They become fields of [`Command::Join`] and
+//! new commands, and new kinds of [`HostError`].
 
 use crabkit_proto as pb;
 use crabkit_rtc::{ApiError, EngineStats, JoinError, JoinParams};
@@ -29,6 +29,9 @@ pub enum HostError {
     /// The session is over: the participant left, was removed or resumed elsewhere.
     #[error("the signalling session has ended")]
     SessionEnded,
+    /// The person was removed or the room was deleted after the token had been signed.
+    #[error("the token no longer lets anybody in")]
+    Withdrawn,
     /// The engine refused the join.
     #[error(transparent)]
     Join(#[from] JoinError),
@@ -37,12 +40,41 @@ pub enum HostError {
     Api(#[from] ApiError),
 }
 
+/// What the shell knows about a join from its token and its request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinCheck {
+    /// When the token became valid, in seconds since 1970. What was decided about the person
+    /// after that wins over what the token says.
+    pub issued_at: i64,
+    /// For a resume: the `sid` the client had. The engine finds the participant by identity, and
+    /// this says whether it is still the same one.
+    pub participant_sid: Option<String>,
+}
+
+/// What a participant is and may do right now, for a token that says so.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Current {
+    pub room: String,
+    pub info: pb::ParticipantInfo,
+}
+
 pub(crate) type Reply<T> = oneshot::Sender<Result<T, HostError>>;
 
 pub(crate) enum Command {
     Join {
         params: Box<JoinParams>,
+        check: Option<JoinCheck>,
         reply: Reply<Session>,
+    },
+    MayJoin {
+        room: String,
+        identity: String,
+        issued_at: i64,
+        reply: Reply<()>,
+    },
+    Current {
+        session: SessionId,
+        reply: Reply<Current>,
     },
     Signal {
         session: SessionId,
@@ -115,7 +147,9 @@ impl Command {
         match self {
             Self::Join { reply, .. } => reply.is_closed(),
             Self::SignalClosed { .. } => false,
-            Self::Signal { reply, .. }
+            Self::Current { reply, .. } => reply.is_closed(),
+            Self::MayJoin { reply, .. }
+            | Self::Signal { reply, .. }
             | Self::DeleteRoom { reply, .. }
             | Self::RemoveParticipant { reply, .. }
             | Self::SendData { reply, .. } => reply.is_closed(),
