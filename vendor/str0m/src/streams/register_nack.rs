@@ -4,7 +4,9 @@ use std::time::{Duration, Instant};
 use crate::rtp_::{Nack, NackEntry, ReportList, SeqNo};
 
 /// Number of out of order packets we keep track of for reports
-const MAX_MISORDER: u64 = 100;
+///
+/// At 100, a burst of loss in high bitrate video leaves the window before the first retry.
+const MAX_MISORDER: u64 = 1000;
 
 /// The max number of NACKs we perform for a single packet
 const MAX_NACKS: u8 = 5;
@@ -501,17 +503,38 @@ mod test {
         reg.update(12.into());
         let now = Instant::now();
         assert_eq!(nack_entries(&mut reg, now, None).len(), 1);
-        for seq in 13..112 {
+        let reused = 11 + super::BUFFER_SIZE;
+        for seq in 13..reused {
             reg.update(seq.into());
         }
-        reg.update(113.into());
-        assert_eq!(reg.as_index(11.into()), reg.as_index(112.into()));
-        assert_eq!(reg.packet(112.into()).nack_count, 0);
-        assert_eq!(reg.packet(112.into()).last_nack_at, None);
+        reg.update((reused + 1).into());
+        assert_eq!(reg.as_index(11.into()), reg.as_index(reused.into()));
+        assert_eq!(reg.packet(reused.into()).nack_count, 0);
+        assert_eq!(reg.packet(reused.into()).last_nack_at, None);
         assert_eq!(
             nack_entries(&mut reg, now, None),
-            [NackEntry { pid: 112, blp: 0 }]
+            [NackEntry {
+                pid: reused as u16,
+                blp: 0
+            }]
         );
+        assert_not_dirty(&reg);
+    }
+
+    #[test]
+    fn missing_packet_is_requested_and_accepted_900_packets_later() {
+        let mut reg = NackRegister::new(None);
+        reg.update(10.into());
+        for seq in 12..=911 {
+            reg.update(seq.into());
+        }
+        assert_eq!(
+            nack_entries(&mut reg, Instant::now(), None),
+            [NackEntry { pid: 11, blp: 0 }]
+        );
+        assert!(reg.accepts(11.into()));
+        assert!(reg.update(11.into()));
+        assert!(!reg.has_pending_nacks());
         assert_not_dirty(&reg);
     }
 
