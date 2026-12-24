@@ -9,10 +9,14 @@ import { tokenRefused } from '../suite/tokenRefused.ts';
 import type { RigEvent, StateEvent } from '../../types.ts';
 import { play, type Wrong } from './call.ts';
 
-for (const which of [tokenRefused, roomList, deleteTells, joinAnswer, heldNegotiation]) {
+/** Following three melodies for half a minute is slow, and nothing in this case needs a quick look. */
+const RARELY: Wrong = { looksEvery: 3000 };
+const CASES: [Case, Wrong?][] = [[tokenRefused], [roomList], [deleteTells], [joinAnswer], [heldNegotiation, RARELY]];
+
+for (const [which, good] of CASES) {
   test(`${which.name} passes with a good server, and fails where it says when it is broken on purpose`, async () => {
-    expect(await play(which)).toEqual({ result: 'pass', check: undefined, came: undefined, reason: undefined });
-    expect(await play(which, {}, true)).toMatchObject({ result: 'pass', check: which.broken.fails });
+    expect(await play(which, good)).toEqual({ result: 'pass', check: undefined, came: undefined, reason: undefined });
+    expect(await play(which, good, true)).toMatchObject({ result: 'pass', check: which.broken.fails });
   });
 }
 
@@ -26,6 +30,8 @@ const failed = async (which: Case, wrong: Wrong) => {
   return [result, check ?? reason, came];
 };
 
+const ben = (e: StateEvent) => e.name === 'signal.join' && e.who === 'ben';
+
 describe('delete-tells-everyone', () => {
   test('is not content with a connection that only ends', async () => {
     expect((await failed(deleteTells, drops((e) => e.name === 'signal.leave' && e.who === 'cleo'))).slice(0, 2)).toEqual(['fail', deleteTells.broken.fails]);
@@ -33,8 +39,6 @@ describe('delete-tells-everyone', () => {
 });
 
 describe('join-answer', () => {
-  const ben = (e: StateEvent) => e.name === 'signal.join' && e.who === 'ben';
-
   test('finds a camera in another codec', async () => {
     const wrong = change(ben, ({ otherParticipants: [ana] }) => {
       ana.tracks.find((track: any) => track.type === 'VIDEO').mimeType = 'video/VP9';
@@ -42,24 +46,69 @@ describe('join-answer', () => {
     });
     const [result, check, came] = await failed(joinAnswer, wrong);
     expect([result, check]).toEqual(['fail', joinAnswer.broken.fails]);
-    expect(came!).toContain('VP9');
+    expect(came!).toContain('vp9');
+  });
+});
+
+describe('join-answer, about what the client library works with,', () => {
+  const check = async (wrong: Wrong) => {
+    const [result, name, came] = await failed(joinAnswer, wrong);
+    return result === 'pass' ? 'pass' : `${name}: ${came}`;
+  };
+
+  test('takes the first answer, and a second one is a fault too', async () => {
+    const twice = { after: ben, ms: 500 };
+    expect(await check({ adds: twice })).toBe('the join is answered only once: it was answered 2 times');
+    let first = true;
+    const wrong: Wrong = {
+      adds: twice,
+      event(e) {
+        if (e.k !== 'state' || !ben(e) || !first) return e;
+        first = false;
+        return { ...e, detail: { ...e.detail, room: { name: 'join-answer', sid: 'RM_wrong' } } };
+      },
+    };
+    expect(await check(wrong)).toContain('the room is the one the server lists: sid is "RM_wrong"');
+  });
+
+  test('takes a codec in either case', async () => {
+    const lower = change(ben, ({ otherParticipants }) => JSON.parse(JSON.stringify({ otherParticipants }).replace('video/VP8', 'video/vp8')));
+    expect(await check(lower)).toBe('pass');
+  });
+
+  test('waits for a list that comes late, and not for ever', async () => {
+    const late = (calls: number): Wrong => ({ service: (method, reply) => (method === 'ListRooms' && calls-- > 0 ? { status: 200, body: {} } : reply) });
+    expect(await check(late(3))).toBe('pass');
+    expect(await check(late(Infinity))).toBe('the server lists the room, and ben in it: it does not list the room');
+  });
+
+  test('names a time between two pings that no case can wait for', async () => {
+    for (const pingInterval of [0, 11, 3600]) expect(await check(change(ben, () => ({ pingInterval, pingTimeout: 9999 })))).toContain(`every ${pingInterval} s, and`);
+    expect(await check(change(ben, () => ({ pingTimeout: 5 })))).toContain('out after 5 s');
+  });
+
+  test('names what would keep a browser from connecting', async () => {
+    expect(await check(change(ben, () => ({ subscriberPrimary: true })))).toContain('subscriberPrimary is true');
+    expect(await check(change(ben, () => ({ iceServers: [{ urls: ['turns:a:443'] }, { urls: ['http://b'] }] })))).toContain('number 2 has http://b');
+    expect(await check(change(ben, () => ({ iceServers: [{ urls: [] }] })))).toContain('number 1 has none');
+    expect(await check(change(ben, () => ({ iceServers: [] })))).toBe('pass');
   });
 });
 
 describe('held-negotiation', () => {
   test('says nothing about a server that did not wait for the answer', async () => {
-    expect(await failed(heldNegotiation, { offersAgain: true })).toEqual(['not-tested', 'the server made dan another offer while his answer was held', undefined]);
+    expect(await failed(heldNegotiation, { ...RARELY, offersAgain: true })).toEqual(['not-tested', 'the server made dan another offer while his answer was held', undefined]);
   });
 
   test('finds a server that takes no late answer', async () => {
-    const [result, check, came] = await failed(heldNegotiation, { ignoresAnswers: true });
+    const [result, check, came] = await failed(heldNegotiation, { ...RARELY, ignoresAnswers: true });
     expect([result, check]).toEqual(['fail', 'the server offers him the microphone of ana']);
     expect(came!).toContain('has no track');
   });
 
   test('finds an answer that belongs to no open offer', async () => {
     const wrong = change((e) => e.name === 'signal.answered', ({ id }) => ({ id: id + 1 }));
-    expect((await failed(heldNegotiation, wrong)).slice(0, 2)).toEqual(['fail', 'his answer is for the offer that was open']);
+    expect((await failed(heldNegotiation, { ...RARELY, ...wrong })).slice(0, 2)).toEqual(['fail', 'his answer is for the offer that was open']);
   });
 });
 

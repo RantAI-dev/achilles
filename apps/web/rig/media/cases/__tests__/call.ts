@@ -28,6 +28,8 @@ export interface Wrong extends WrongSignals {
   noAnswer?: boolean;
   /** Who was removed goes on getting everything. */
   removedStillGets?: boolean;
+  /** No fault: how often somebody looks, for a long case with much sound. */
+  looksEvery?: number;
   /** What the rules on the network counted. */
   counted?: Partial<TcCounters>;
 }
@@ -95,7 +97,7 @@ export function madeUpCall(wrong: Wrong = {}) {
     }
   }
   function pass(ms: number) {
-    for (const until = now + Math.max(LOOK, Math.ceil(ms / TICK) * TICK); now < until; ) {
+    for (const until = now + Math.max(wrong.looksEvery ?? LOOK, Math.ceil(ms / TICK) * TICK); now < until; ) {
       now += TICK;
       for (const due of later.filter((each) => each.at <= now)) {
         later.splice(later.indexOf(due), 1);
