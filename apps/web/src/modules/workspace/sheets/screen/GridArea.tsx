@@ -1,6 +1,7 @@
 /** The grid of the open sheet with what belongs on top of it: reasons, the menu and the resize dialog. */
 import { useRef, type ClipboardEvent } from 'react';
 import { useFill } from '../fill/useFill';
+import { FilterMenu, type ColumnMenu } from '../filter/FilterMenu';
 import { gridFilter } from '../filter/gridFilter';
 import { SheetGrid } from '../grid/SheetGrid';
 import type { GridAxisName, GridMenu } from '../grid/types';
@@ -28,6 +29,7 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
   const within = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useForSheet<GridMenu>(controller);
   const [resizing, setResizing] = useForSheet<GridAxisName>(controller);
+  const [column, setColumn] = useForSheet<ColumnMenu>(controller);
   const fill = useFill(controller);
   const moved = useRef(false);
   const dragged = useRef<HeldLines | null>(null);
@@ -105,10 +107,11 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
         onRedo={controller.redo}
         onShortcut={(name) => !readOnly && toggleStyle(controller, name)}
         fill={fill}
-        filter={gridFilter(controller)}
+        filter={gridFilter(controller, setColumn)}
       />
       {marked && <CutOutline controller={controller} area={marked} within={within} />}
       {problem !== null && <Callout text={problem} at={editing.position() ?? selection.active} grid={controller.grid} />}
+      {column && <FilterMenu key={column.col} controller={controller} column={column} onClose={() => setColumn(null)} />}
       {menu && (
         <CellMenu
           controller={controller}

@@ -44,6 +44,8 @@ function read(c: Controller, view: SheetView, filter: SheetFilter): { rows: Row[
   return { rows, columns };
 }
 
+export const cellOf = (value: CalcValue | null): FilterCell => [value?.text ?? '', typeof value?.value === 'number' ? value.value : null];
+
 export function filterRows(c: Controller, view: SheetView, filter: SheetFilter): FilterRows | 'wait' | 'failed' {
   const found = read(c, view, filter);
   if (typeof found === 'string') return found;
@@ -51,7 +53,7 @@ export function filterRows(c: Controller, view: SheetView, filter: SheetFilter):
   let blankFails = false;
   let at = 0;
   for (const condition of filter.cols.values()) {
-    const cells = found.columns[at++].map((value): FilterCell => [value?.text ?? '', typeof value?.value === 'number' ? value.value : null]);
+    const cells = found.columns[at++].map(cellOf);
     // The last one stands for every row of the filter below the used ones: all of those are blank.
     const passes = c.text.filterCells(condition, [...cells, ['', null]]);
     if (!passes) return 'wait';
