@@ -64,6 +64,7 @@ export interface DeckActions {
   addImage(page: string, picture: NewPicture, frame: Frame): string | null | Refused;
   duplicate(page: string, ids: readonly string[], by: readonly [number, number]): string[] | Refused;
   remove(page: string, ids: readonly string[]): Refused | undefined;
+  /** A table given another width or height has its columns or rows sized with it. */
   place(page: string, changes: ReadonlyMap<string, Placed>): Refused | undefined;
   format(page: string, ids: readonly string[], change: BoxFormat): Refused | undefined;
   /** Boxes moved together keep their order. A step goes past the next box that is shown. */
