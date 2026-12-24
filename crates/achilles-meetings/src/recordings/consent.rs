@@ -361,10 +361,12 @@ async fn newest_consent(
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {CONSENT_COLS} \
          FROM meeting_recording_consents \
-         WHERE recording_id = $1 AND participant_id = $2 AND connection_id = $3 \
+         WHERE org_id = $1 AND recording_id = $2 AND participant_id = $3 \
+           AND connection_id = $4 \
          ORDER BY revision DESC \
          LIMIT 1"
     )))
+    .bind(key.org_id)
     .bind(key.recording_id)
     .bind(key.participant_id)
     .bind(key.connection_id)
@@ -384,11 +386,12 @@ async fn check_limits(
     newest: Option<&RecordingConsent>,
 ) -> Result<Option<RecordingConsent>, MeetingError> {
     let (revisions, other_connections): (i64, i64) = sqlx::query_as(
-        "SELECT count(*) FILTER (WHERE connection_id = $3), \
-                count(DISTINCT connection_id) FILTER (WHERE connection_id <> $3) \
+        "SELECT count(*) FILTER (WHERE connection_id = $4), \
+                count(DISTINCT connection_id) FILTER (WHERE connection_id <> $4) \
          FROM meeting_recording_consents \
-         WHERE recording_id = $1 AND participant_id = $2",
+         WHERE org_id = $1 AND recording_id = $2 AND participant_id = $3",
     )
+    .bind(key.org_id)
     .bind(key.recording_id)
     .bind(key.participant_id)
     .bind(key.connection_id)
@@ -515,6 +518,7 @@ pub(crate) async fn consent_view(
                     ) AS ended_at \
              FROM meeting_recording_consents \
              WHERE recording_id = $1 \
+               AND org_id = (SELECT org_id FROM meeting_recordings WHERE id = $1) \
          ), stays AS ( \
              SELECT participant_id::text AS identity, connection_id, revision, \
                     (extract(epoch FROM decided_at) * 1000000)::bigint AS from_us, \
