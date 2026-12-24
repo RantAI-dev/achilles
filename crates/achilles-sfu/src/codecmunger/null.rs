@@ -24,6 +24,13 @@ pub struct Null {
     seeded_state: Option<Vp8MungerState>,
 }
 
+/// Every field of the Go struct.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NullDebugState {
+    pub seeded_state: Option<Vp8MungerState>,
+}
+
 impl Null {
     // null.go:26-28, NewNull
     #[must_use]
@@ -71,5 +78,13 @@ impl Null {
         _new_picture: bool,
     ) -> Result<CodecHeader, CodecMungerError> {
         Ok(CodecHeader::default())
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn debug_state(&self) -> NullDebugState {
+        NullDebugState {
+            seeded_state: self.seeded_state.clone(),
+        }
     }
 }
