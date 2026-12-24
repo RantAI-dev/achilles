@@ -12,6 +12,7 @@ import type { ImageUrl } from '../stage/pictures';
 import { shapePath } from '../stage/shapes/shapePath';
 import { Thumbnail } from '../stage/Thumbnail';
 import type { Tool } from './insert';
+import { TableMenu } from './table/TableMenu';
 
 interface Props {
   model: DeckModel;
@@ -100,6 +101,8 @@ export function InsertMenus({ model, imageUrl, tool, onAddSlide, onPick }: Props
           onPick={(geom, event) => onPick({ kind: 'line', geom }, byKey(event))}
         />
       </MenuRoot>
+      {/* A table is not drawn: it comes in the middle of the slide. */}
+      <TableMenu onPick={(rows, cols) => onPick({ kind: 'table', rows, cols }, true)} />
     </>
   );
 }

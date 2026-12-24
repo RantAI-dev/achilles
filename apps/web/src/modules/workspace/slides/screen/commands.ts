@@ -26,6 +26,8 @@ export interface Ground {
 /** How far a copy of boxes lands from them, in EMU. */
 const OFFSET = 190_500;
 
+const ADDED = { text: 'Text box', shape: 'Shape', line: 'Line' } as const;
+
 export function createCommands(ground: Ground) {
   const { model, strip, page, selection, select, choose, say, announce } = ground;
   const { actions } = model;
@@ -62,11 +64,13 @@ export function createCommands(ground: Ground) {
           ? actions.addText(page.id, frame)
           : tool.kind === 'shape'
             ? actions.addShape(page.id, tool.geom, frame)
-            : actions.addLine(page.id, tool.geom, frame, flip);
+            : tool.kind === 'line'
+              ? actions.addLine(page.id, tool.geom, frame, flip)
+              : actions.addTable(page.id, tool.rows, tool.cols, frame);
       const id = done(made) ?? null;
       if (id) {
         select([id]);
-        announce(`${tool.kind === 'text' ? 'Text box' : tool.kind === 'shape' ? 'Shape' : 'Line'} added`);
+        announce(tool.kind === 'table' ? `Table added, ${tool.cols} by ${tool.rows}` : `${ADDED[tool.kind]} added`);
       }
       return id;
     },
