@@ -630,7 +630,8 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   `recording_queue_full` while too much of earlier recordings still waits to be put together. The
   setting needs the media plane, S3 and `ACHILLES_RECORDING_LOG_KEY`. A recording keeps the recorder
   it started with: stop, and the clean-up of a recording that hangs, follow the recording and not the
-  setting. So the setting can go back to `egress` while a `rust` recording runs.
+  setting. So the setting can go back to `egress` while a `rust` recording runs. Going back to an
+  older server binary needs more care, see "Going back to an older server" in `docs/cutover.md`.
 - **File type.** A finished recording is an MP4 or a WebM video, told by the file's first bytes. Its
   file name, `contentType` and the type in the signed link follow what was found. The storage key ends
   in `.mp4` in both cases. A file of any other kind, a sound-only one included, is refused and made

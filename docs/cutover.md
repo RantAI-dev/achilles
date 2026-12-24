@@ -96,6 +96,24 @@ Subcommands log to stderr.
 | `ACHILLES_RECORDING_LOG_KEY` | server | Master key for raw recording logs: standard base64, with padding, of exactly 32 random bytes. Empty or only white space means unset. Unset, the server starts as usual, unless `ACHILLES_RECORDING_BACKEND` is `rust`. A value with white space around a key, or any value that is not the base64 of exactly 32 bytes, stops the start; the message names the variable, never the value. With `rust`, the key of each recording is derived from it. A secret: pass it only in the server's environment, never on a command line, in the database or in a backup. |
 | `ACHILLES_S3_PUBLISH_PORT` | compose | Host port published on `127.0.0.1` for local SeaweedFS S3 port 8333. Default 8333. |
 
+## Going back to an older server
+
+A server from before the recording state `composing` does not know that state: the recording list of
+a meeting that has such a row answers with an error. It does not read the recorder of a row either,
+and takes every running recording for one of Egress. So:
+
+- Going back to such a binary is safe until the first recording with `ACHILLES_RECORDING_BACKEND=rust`
+  has been made.
+- After that, set the variable back to `egress` first, let the `rust` recordings end and be prepared,
+  and only then change the binary. Or fix forward.
+
+They have ended when this query answers 0. On the page, none of them says "Preparing" any more.
+
+```sql
+SELECT count(*) FROM meeting_recordings
+WHERE recorder_backend = 'rust' AND status NOT IN ('ready', 'failed');
+```
+
 ## Local trial
 
 Run these commands in order:
