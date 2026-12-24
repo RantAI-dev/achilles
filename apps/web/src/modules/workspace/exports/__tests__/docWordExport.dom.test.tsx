@@ -126,7 +126,7 @@ describe('Download as Word', () => {
     expect(exportsOf(recorded)).toHaveLength(1);
 
     await act(async () => finish(file()));
-    expect(await screen.findByText(`“${DOC}” was downloaded as a Word file.`)).toBeTruthy();
+    expect(await screen.findByText(`“${DOC}” is ready as a Word file.`)).toBeTruthy();
     expect(screen.getByText('Nothing was left out.')).toBeTruthy();
     expect(clicked).toEqual([`https://files.example.com/signed as ${DOC}.docx`]);
     expect(targets).toEqual(['_blank']);
@@ -177,6 +177,6 @@ describe('Download as Word', () => {
     await act(async () => finish(file()));
 
     expect(clicked).toEqual([]);
-    expect(screen.queryByText(`“${DOC}” was downloaded as a Word file.`) === null).toBe(true);
+    expect(screen.queryByText(`“${DOC}” is ready as a Word file.`) === null).toBe(true);
   });
 });

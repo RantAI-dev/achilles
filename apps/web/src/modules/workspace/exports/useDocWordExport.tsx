@@ -71,7 +71,8 @@ export function useDocWordExport(): DocWordExport {
         if (url === null) throw new Error('Not an address to open.');
         await triggerFileDownload(external, url, file.filename);
         const dropped = file.dropped ?? [];
-        toast.success(`“${title}” was downloaded as a Word file.`, {
+        // "Ready", not "downloaded": the page is never told whether the browser saved the file.
+        toast.success(`“${title}” is ready as a Word file.`, {
           id: message,
           description:
             dropped.length === 0 ? (
