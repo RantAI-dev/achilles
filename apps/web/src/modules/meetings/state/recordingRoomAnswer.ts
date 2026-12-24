@@ -13,10 +13,11 @@ import {
   type LocalMediaFlags, type RecordingConsentPrompt, type SessionConsentState,
 } from './recordingConsentFlow';
 import {
-  advanceLivekitRun, bindConsentedRecordingToRun, getRoomRecording, isRoomRecordingConsented, isUnconsentedRecording,
+  advanceLivekitRun, bindConsentedRecordingToRun, getRoomRecording, isRoomRecordingConsented, isServerNoneTooOld,
+  isUnconsentedRecording,
 } from './recordingConsentRunTracker';
 import {
-  followHeldDevices, holdsDevices, noteShareStopped, notifyRoomCheck, startRoomCheck, type RoomCheck,
+  followHeldDevices, holdsDevices, noteShareStopped, notifyRoomCheck, startRoomCheck, type RoomAnswers, type RoomCheck,
 } from './recordingRoomCheck';
 import {
   getDetailFetchedStamp, getEffectiveActiveRecording, getMonotonicRecording, getTerminalRecordingSeq,
@@ -95,6 +96,11 @@ function storeAnswer(
   return { meeting: fresh, stamp: { ...asked, fromFetchStart: true } };
 }
 
+/** True at once while the last answer is recent; otherwise after one more question. */
+async function isAnswerRecent(check: RoomCheck): Promise<boolean> {
+  return !check.answers?.isTooOld() || check.answers.askAgain();
+}
+
 /** Turns on what the person had on, or asked for since, and the page is keeping off. */
 export async function bringDevicesBack(
   session: MediaSession,
@@ -111,6 +117,7 @@ export async function bringDevicesBack(
     noteShareStopped(check);
   }
   if (!(wanted.micOn && !now.micOn) && !(wanted.cameraOn && !now.cameraOn)) return;
+  if (!(await isAnswerRecent(check))) return;
   const question = check.question;
   check.isChangingDevices = true;
   await restoreSessionTracks(
@@ -201,23 +208,68 @@ function askAfterReconnect(params: RoomSnapshotParams, before: string | null): v
   ask(0);
 }
 
-/** The check before a track is published. `afterReconnect`: asked by the media session as it comes back. */
-export function mayPublish(params: {
+/** What this page may publish in one meeting. The media session and the page's buttons ask the same object. */
+export function createRoomAnswers(params: {
+  transport: Transport;
+  queryClient: QueryClient;
   consent: SessionConsentState;
-  meeting: MeetingDetail | undefined;
   meetingId: string;
-  epoch: number;
-  roomIsRecording: boolean;
-  afterReconnect: boolean;
-  detailFetched: RoomSnapshotParams['detailFetched'];
-}): boolean {
-  const { consent, meeting, roomIsRecording, afterReconnect } = params;
-  if (meeting?.kind === 'call') return true;
-  if (consent.prompt?.reason === 'reconnect' || consent.prompt?.reason === 'connect_race') return false;
-  // Whatever the page knows at that moment is from before the cut.
-  if (afterReconnect && roomIsRecording) return false;
-  if (holdsDevices(consent.roomCheck, roomIsRecording)) return false;
-  return isRoomRecordingConsented({ ...params, livekitToken: consent.livekitToken, tracker: consent.runTracker });
+  epoch: () => number;
+  meeting: () => MeetingDetail | undefined;
+  detailFetched: (meeting: MeetingDetail | undefined, epoch: number) => RoomSnapshotParams['detailFetched'];
+}): RoomAnswers {
+  const { transport, queryClient, consent, meetingId } = params;
+  const check = consent.roomCheck;
+  const known = () => {
+    const epoch = params.epoch();
+    // The cache has an answer before the page has rendered it.
+    const meeting = queryClient.getQueryData<MeetingDetail>(meetingKeys.detail(epoch, meetingId)) ?? params.meeting();
+    return { epoch, meeting, detailFetched: params.detailFetched(meeting, epoch) };
+  };
+  const mayPublish: RoomAnswers['mayPublish'] = (
+    roomIsRecording = consent.runTracker.prevRecording,
+    afterReconnect = false
+  ) => {
+    const now = known();
+    if (now.meeting?.kind === 'call') return true;
+    if (consent.prompt?.reason === 'reconnect' || consent.prompt?.reason === 'connect_race') return false;
+    // Whatever the page knows at that moment is from before the cut.
+    if (afterReconnect && roomIsRecording) return false;
+    if (holdsDevices(check, roomIsRecording)) return false;
+    return isRoomRecordingConsented({
+      ...now, meetingId, roomIsRecording, livekitToken: consent.livekitToken, tracker: consent.runTracker,
+    });
+  };
+  const isTooOld = () => {
+    const { epoch, meeting, detailFetched } = known();
+    const effective = getRoomRecording(meeting, epoch, consent.runTracker.prevRecording, detailFetched, consent.runTracker);
+    return !isHostRecordingStartPending(meetingId) && isServerNoneTooOld(meeting, epoch, effective, detailFetched);
+  };
+  const noteFailed = () => {
+    check.failedAtMs = Date.now();
+    notifyRoomCheck(check);
+  };
+  const askOnce = async (): Promise<boolean> => {
+    const { question } = check;
+    const epoch = params.epoch();
+    const asking = { transport, queryClient, epoch, meetingId };
+    const answer = await askForMeeting(asking).catch(() => null);
+    // After a cut or on leaving, this answer is no longer the one to go by.
+    if (check.question !== question || params.epoch() !== epoch) return false;
+    check.renewal = null;
+    check.failedAtMs = null;
+    if (answer) storeAnswer(asking, answer);
+    if (!answer || isTooOld()) noteFailed();
+    else notifyRoomCheck(check);
+    return answer !== null && mayPublish();
+  };
+  const askAgain = () => {
+    if (check.renewal) return check.renewal;
+    check.renewal = askOnce();
+    notifyRoomCheck(check);
+    return check.renewal;
+  };
+  return { mayPublish, isTooOld, askAgain, noteFailed };
 }
 
 /** After Stay on a notice inside the room. Answers with the devices it turned on, or null. */
@@ -228,20 +280,26 @@ export async function resumeAfterStay(params: {
   isSessionActive: () => boolean;
 }): Promise<{ micOn: boolean; cameraOn: boolean } | null> {
   const { reason, session, consent, isSessionActive } = params;
+  const check = consent.roomCheck;
   if (reason === 'live_start') {
     // The notice has said already that the share was stopped.
     if (consent.preReconnectMedia) consent.preReconnectMedia = { ...consent.preReconnectMedia, screenSharing: false };
-    if (!consent.roomCheck.isHolding) await bringDevicesBack(session, consent, isSessionActive);
+    if (!check.isHolding) await bringDevicesBack(session, consent, isSessionActive);
     return null;
   }
   const restore = reason === 'connect_race' ? consent.pendingConnectRestore : consent.pendingReconnectRestore;
   consent.pendingConnectRestore = null;
   if (reason === 'reconnect') consent.pendingReconnectRestore = null;
   if (!restore) return null;
-  if (consent.roomCheck.isHolding) {
+  if (check.isHolding) {
     // The answer from the server turns them on.
     consent.preReconnectMedia = { ...restore, screenSharing: false };
     return null;
+  }
+  if (check.answers?.isTooOld()) {
+    // A notice that opens with the answer turns these on after its own Stay.
+    consent.preReconnectMedia = { ...restore, screenSharing: false };
+    if (!(await check.answers.askAgain())) return null;
   }
   return (await restoreSessionTracks(session, restore, isSessionActive)) ? restore : null;
 }
@@ -287,7 +345,7 @@ export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void
     pendingConnectRestore: consent.pendingConnectRestore,
     detailFetched,
   });
-  const wasChangingDevices = check.isChangingDevices;
+  const wasChangingDevices = check.isChangingDevices || check.renewal !== null;
   if (check.isHolding && !cut && !reconnected && !wasChangingDevices) {
     consent.preReconnectMedia = followHeldDevices(check, consent.preReconnectMedia, localFlags(snapshot));
   } else if (!check.isHolding && !wasChangingDevices) {

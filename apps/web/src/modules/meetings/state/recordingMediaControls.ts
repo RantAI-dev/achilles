@@ -19,11 +19,13 @@ export function wrapSessionMediaControls(
       ...(track === 'mic' ? { micOn: on } : track === 'camera' ? { cameraOn: on } : { screenSharing: on }),
     };
   };
+  const latest = { mic: 0, camera: 0, screenShare: 0 };
   const toggle = (
     track: 'mic' | 'camera' | 'screenShare',
     invoke: (on: boolean) => Promise<void>,
     isOn: (p: MediaSessionSnapshot['participants'][0]) => boolean
   ) => async (on: boolean): Promise<void> => {
+    const click = ++latest[track];
     if (!on) recordIntent(track, false);
     const check = consent.roomCheck;
     if (on && isSessionActive() && holdsDevices(check, Boolean(rawSession.getSnapshot().isRecording))) {
@@ -33,10 +35,24 @@ export function wrapSessionMediaControls(
       notifyRoomCheck(check);
       return;
     }
+    const answers = on && isSessionActive() ? check.answers : null;
+    if (answers?.isTooOld()) {
+      if (track !== 'screenShare') recordIntent(track, true);
+      const mayPublish = await answers.askAgain();
+      if (!isSessionActive() || latest[track] !== click) return;
+      if (!mayPublish) {
+        if (check.failedAtMs !== null) recordIntent(track, false);
+        return;
+      }
+    }
     await invoke(on);
     if (on && isSessionActive() && consent.prompt?.reason !== 'reconnect' && consent.prompt?.reason !== 'connect_race') {
       const local = rawSession.getSnapshot().participants.find((p) => p.isLocal);
-      if (!local || !isOn(local)) return;
+      if (!local || !isOn(local)) {
+        // The answer can pass its age while the browser asks for permission.
+        if (answers?.isTooOld()) answers.noteFailed();
+        return;
+      }
       recordIntent(track, true);
       if (track === 'screenShare') clearShareStopped(check);
     }

@@ -2,7 +2,18 @@
 // the server has answered a question asked after the reconnect, what the page knew before proves nothing.
 import type { LocalMediaFlags } from './recordingConsentFlow';
 
-export type RoomCheckLine = 'checking' | 'retrying' | 'share_stopped';
+export type RoomCheckLine = 'checking' | 'retrying' | 'failed' | 'share_stopped';
+
+/** What the page asks before it publishes; see createRoomAnswers. */
+export interface RoomAnswers {
+  mayPublish: (roomIsRecording?: boolean, afterReconnect?: boolean) => boolean;
+  /** The server's last word that nothing is being recorded is too old to publish on. */
+  isTooOld: () => boolean;
+  /** Asks the server once and answers whether a device may be published. */
+  askAgain: () => Promise<boolean>;
+  /** The page kept a device off without an answer: the person is told to try again. */
+  noteFailed: () => void;
+}
 
 export interface RoomCheck {
   /** From the cut until an answer to a question asked after the reconnect. */
@@ -26,6 +37,11 @@ export interface RoomCheck {
   shareStoppedTimer: ReturnType<typeof setTimeout> | null;
   /** Active before the cut and not named by the answer. */
   replacedRecordingId: string | null;
+  /** Out since a device was turned on; one question serves every device. */
+  renewal: Promise<boolean> | null;
+  /** When the page last kept a device off for want of an answer. */
+  failedAtMs: number | null;
+  answers: RoomAnswers | null;
   version: number;
   listeners: Set<() => void>;
 }
@@ -36,7 +52,7 @@ export function createRoomCheck(): RoomCheck {
   return {
     awaitingAnswer: false, isAsking: false, isHolding: false, roomWasRecording: false, refusedDevice: false,
     isRetrying: false, question: 0, retryTimer: null, lastLocal: null, isChangingDevices: false,
-    shareStoppedTimer: null, replacedRecordingId: null, version: 0, listeners: new Set(),
+    shareStoppedTimer: null, replacedRecordingId: null, renewal: null, failedAtMs: null, answers: null, version: 0, listeners: new Set(),
   };
 }
 
@@ -70,6 +86,7 @@ export function resetRoomCheck(check: RoomCheck): void {
   Object.assign(check, {
     awaitingAnswer: false, isAsking: false, isHolding: false, roomWasRecording: false, refusedDevice: false,
     isRetrying: false, retryTimer: null, lastLocal: null, isChangingDevices: false, replacedRecordingId: null,
+    renewal: null, failedAtMs: null,
   } satisfies Partial<RoomCheck>);
   notifyRoomCheck(check);
 }
@@ -84,8 +101,10 @@ export function holdsDevices(check: RoomCheck, roomIsRecording: boolean): boolea
   return check.awaitingAnswer && (check.isHolding || roomIsRecording);
 }
 
-export function roomCheckLine(check: RoomCheck): RoomCheckLine | null {
+export function roomCheckLine(check: RoomCheck, answeredAtMs: number | null): RoomCheckLine | null {
   if (check.isHolding && (check.isAsking || check.refusedDevice)) return check.isRetrying ? 'retrying' : 'checking';
+  if (check.renewal) return 'checking';
+  if (check.failedAtMs !== null && (answeredAtMs ?? 0) <= check.failedAtMs) return 'failed';
   return check.shareStoppedTimer !== null ? 'share_stopped' : null;
 }
 

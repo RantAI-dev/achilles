@@ -20,7 +20,7 @@ import {
 } from './recordingConsentFlow';
 import { followLiveNotice } from './recordingLiveNotice';
 import { wrapSessionMediaControls } from './recordingMediaControls';
-import { handleConnectedSnapshotConsent, mayPublish, resumeAfterStay } from './recordingRoomAnswer';
+import { createRoomAnswers, handleConnectedSnapshotConsent, resumeAfterStay } from './recordingRoomAnswer';
 import {
   getRecordingStateVersion, getTerminalRecordingSeq, hasRecordingConsent,
   recordRecordingChange, subscribeRecordingState,
@@ -258,6 +258,11 @@ export function useMeetingSession(
         return;
       }
 
+      const answers = createRoomAnswers({
+        transport, queryClient, consent: consentRef.current, meetingId: targetMeetingId,
+        epoch: () => epochRef.current, meeting: () => meetingRef.current, detailFetched: getDetailFetched,
+      });
+      consentRef.current.roomCheck.answers = answers;
       const nextSession = await mediaAdapter.connect({
         serverUrl: joined.serverUrl,
         token: joined.token,
@@ -268,15 +273,7 @@ export function useMeetingSession(
         cameraOn: opts.cameraOn,
         resolveParticipant: (identity) => participantUserIdForIdentity(meetingRef.current, identity),
         suppressAutoPublishIfRecording: !isCall,
-        isRecordingConsented: (roomIsRecording = false, afterReconnect = false) => {
-          const ep = epochRef.current;
-          // The cache has an answer before the page has rendered it.
-          const newest = queryClient.getQueryData<MeetingDetail>(meetingKeys.detail(ep, targetMeetingId)) ?? meetingRef.current;
-          return mayPublish({
-            consent: consentRef.current, meeting: newest, meetingId: targetMeetingId, epoch: ep,
-            roomIsRecording, afterReconnect, detailFetched: getDetailFetched(newest, ep),
-          });
-        },
+        isRecordingConsented: answers.mayPublish,
       });
       if (!mountedRef.current || activeIdRef.current !== targetMeetingId || epochRef.current !== requestEpoch) {
         await nextSession.leave().catch(() => {});

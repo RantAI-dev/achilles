@@ -8,6 +8,7 @@ const ROOM_CHECK_TEXT: Record<RoomCheckLine, string> = {
     'Checking whether this meeting is being recorded. Your microphone, camera and screen share stay off until that is known.',
   retrying:
     'Could not check whether this meeting is being recorded. Your microphone, camera and screen share stay off. Trying again.',
+  failed: 'Could not check whether this meeting is being recorded, so your device stays off. Please try again.',
   share_stopped: 'Your screen share was stopped and will need to be started again.',
 };
 
