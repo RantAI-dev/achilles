@@ -24,7 +24,7 @@ bad() { echo "vendor: $*"; fail=1; }
 records="$(bun "$here/lib/vendor-sources.mjs" vendor/sources)" || { printf '%s\n' "$records"; exit 1; }
 # field <copy> <field>: its values, one per line
 field() { awk -F '\t' -v c="$1" -v f="$2" '$1 == c && $2 == f { print $3 }' <<<"$records"; }
-declare -A described=() present=() told=()
+declare -A described=() present=() told=() broken=()
 while IFS=$'\t' read -r copy _; do [ -n "$copy" ] && described["$copy"]=1; done <<<"$records"
 
 work="$(mktemp -d)" || exit 2
@@ -106,14 +106,14 @@ while IFS= read -r -d '' f; do
     told["$copy"]=1; continue
   fi
   present["$copy"]=1
-  if [ -L "$f" ] || [ ! -f "$f" ]; then bad "$f is not a regular file"; continue; fi
+  if [ -L "$f" ] || [ ! -f "$f" ]; then bad "$f is not a regular file"; broken["$copy"]=1; continue; fi
   printf '%s\0' "${rest#*/}" >>"$work/$copy.files"
 done <"$work/tracked"
 
 while IFS= read -r copy; do
   [ -n "$copy" ] || continue
   if [ -z "${present[$copy]:-}" ]; then bad "vendor/sources/$copy.toml describes vendor/$copy, which is not there"
-  elif [ -s "$work/$copy.files" ]; then check_copy "$copy"; fi
+  elif [ -z "${broken[$copy]:-}" ]; then check_copy "$copy"; fi
 done < <(printf '%s\n' "${!described[@]}" | sort)
 
 [ "$fail" = 0 ] || exit 1

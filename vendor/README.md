@@ -56,7 +56,7 @@ An unknown field, a missing one or one of the wrong type fails the gate.
 
 1. Commit the copy without the change. Edit the files.
 2. `git diff --relative=vendor/<copy>/ -- vendor/<copy> > vendor/patches/<copy>/0001-<topic>.patch`,
-   with the next free number.
+   with the next free number. A new file needs `git add -N` first.
 3. Run `scripts/vendor-copy.sh`. Commit the edit and its patch together.
 
 ## Update a copy
