@@ -399,11 +399,11 @@ impl<'x> Walk<'_, '_, '_, 'x> {
             // over the group: close enough.
             let fill = if properties.child("grpFill").is_some() {
                 match self.group_fill {
-                    Some(group) => fill::fill(self.reader, self.part, group, None)?,
+                    Some(group) => fill::fill(self.reader, self.part, group)?,
                     None => None,
                 }
             } else if paints(properties) {
-                fill::fill(self.reader, self.part, properties, None)?
+                fill::fill(self.reader, self.part, properties)?
             } else {
                 styled.fill
             };

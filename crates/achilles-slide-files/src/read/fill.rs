@@ -21,12 +21,12 @@ fn none() -> Any {
 }
 
 /// The stops of a `gradFill`, each with its place, in the order of their places.
-fn stops(gradient: &Xml, placeholder: Option<&Any>) -> Vec<(i64, Any)> {
+fn stops(gradient: &Xml) -> Vec<(i64, Any)> {
     let stops = gradient.child("gsLst").into_iter();
     let stops = stops.flat_map(|list| list.all("gs"));
     let stops = stops.filter_map(|stop| {
         let place = stop.int("pos")?.clamp(0, ALL_PERMILLE);
-        Some((place, color(stop, placeholder)?))
+        Some((place, color(stop, None)?))
     });
     let mut stops: Vec<_> = stops.collect();
     stops.sort_by_key(|(place, _)| *place);
@@ -38,13 +38,12 @@ pub(crate) fn fill(
     reader: &mut Reader<'_>,
     part: &Part<'_>,
     properties: &Xml,
-    placeholder: Option<&Any>,
 ) -> Result<Option<Any>, OfficeError> {
     for node in &properties.kids {
         return Ok(match &*node.name {
             "noFill" => Some(none()),
-            "solidFill" => color(node, placeholder).map(solid),
-            "gradFill" => gradient(reader, node, placeholder),
+            "solidFill" => color(node, None).map(solid),
+            "gradFill" => gradient(reader, node),
             "blipFill" => picture_fill(reader, part, node)?,
             "pattFill" => {
                 reader.dropped.add(PATTERN_FILLS);
@@ -56,8 +55,8 @@ pub(crate) fn fill(
     Ok(None)
 }
 
-fn gradient(reader: &mut Reader<'_>, node: &Xml, placeholder: Option<&Any>) -> Option<Any> {
-    let stops = stops(node, placeholder);
+fn gradient(reader: &mut Reader<'_>, node: &Xml) -> Option<Any> {
+    let stops = stops(node);
     let linear = node.child("path").is_none();
     if !linear || stops.len() > MAX_STOPS {
         reader.dropped.add(GRADIENTS);
@@ -133,7 +132,7 @@ pub(crate) fn line(ln: Option<&Xml>, styled: Option<(Any, i64)>) -> Option<Any> 
         painted = match &*node.name {
             "noFill" => return Some(none()),
             "solidFill" => color(node, None),
-            "gradFill" => stops(node, None).into_iter().next().map(|(_, c)| c),
+            "gradFill" => stops(node).into_iter().next().map(|(_, c)| c),
             _ => continue,
         };
         break;

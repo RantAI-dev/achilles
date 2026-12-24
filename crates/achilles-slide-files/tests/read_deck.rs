@@ -452,3 +452,29 @@ fn a_slide_without_a_layout_takes_the_first_there_is() {
     };
     assert_eq!((color, *width), (&theme("accent3"), 25_400));
 }
+
+#[test]
+fn a_solid_theme_background_takes_the_colour_of_its_reference() {
+    let mut pptx = Pptx::default();
+    let styles = concat!(
+        r#"<a:solidFill><a:schemeClr val="phClr"><a:tint val="40000"/></a:schemeClr></a:solidFill>"#,
+        r#"<a:solidFill><a:srgbClr val="112233"/></a:solidFill>"#,
+    );
+    pptx.formats = format!("<a:bgFillStyleLst>{styles}</a:bgFillStyleLst>");
+    for index in [1001, 1002] {
+        let colour = r#"<a:schemeClr val="bg2"><a:lumMod val="90000"/></a:schemeClr>"#;
+        pptx.background = format!(r#"<p:bg><p:bgRef idx="{index}">{colour}</p:bgRef></p:bg>"#);
+        pptx.slide("");
+    }
+    let (read, deck) = read(&pptx.build());
+
+    let mut referred = theme("bg2");
+    referred.lum_mod = Some(90_000);
+    referred.tint = Some(40_000);
+    assert_eq!(slide(&deck, 0).page.bg.value, Fill::Solid(referred));
+    // A style with a colour of its own takes nothing from the reference.
+    let mut own = theme("bg2");
+    own.base = ColorBase::Rgb("#112233".to_owned());
+    assert_eq!(slide(&deck, 1).page.bg.value, Fill::Solid(own));
+    assert!(dropped(&read).is_empty());
+}

@@ -1,8 +1,10 @@
 //! A theme: its colours, its two fonts and the widths of its lines.
 
 use achilles_slide_codec::color::SCHEME;
+use yrs::Any;
 
-use super::color::hex;
+use super::color::{color, hex};
+use super::deck::map;
 use super::dropped::{GRADIENTS, IMAGES, PATTERN_FILLS};
 use super::text::font_name;
 use super::xml::Xml;
@@ -15,14 +17,22 @@ const DEFAULT_COLORS: [&str; 12] = [
 const DEFAULT_FONT: &str = "Calibri";
 const DEFAULT_LINE: i64 = 9_525;
 
+/// What a background style of a theme gives the page that refers to it.
+pub(crate) enum Backdrop {
+    /// A colour read with an empty `phClr`: without a `c` it holds only what it changes of the
+    /// colour of the reference. Nothing for a style that names no colour.
+    Solid(Option<Any>),
+    /// A style no colour can stand for, under the key it is dropped as.
+    Lost(&'static str),
+}
+
 pub(crate) struct Theme {
     /// In the order of [`SCHEME`].
     pub(crate) colors: [String; 12],
     pub(crate) major: String,
     pub(crate) minor: String,
     lines: Vec<i64>,
-    /// For each background style, the key it is dropped under when it is more than a colour.
-    backgrounds: Vec<Option<&'static str>>,
+    backgrounds: Vec<Backdrop>,
 }
 
 impl Theme {
@@ -64,11 +74,13 @@ impl Theme {
         let backgrounds =
             elements.and_then(|elements| elements.path(&["fmtScheme", "bgFillStyleLst"]));
         let backgrounds = backgrounds.into_iter().flat_map(|list| &list.kids);
+        let empty = map(Vec::new());
         let backgrounds = backgrounds.map(|fill| match &*fill.name {
-            "gradFill" => Some(GRADIENTS),
-            "blipFill" => Some(IMAGES),
-            "pattFill" => Some(PATTERN_FILLS),
-            _ => None,
+            "solidFill" => Backdrop::Solid(color(fill, Some(&empty))),
+            "gradFill" => Backdrop::Lost(GRADIENTS),
+            "blipFill" => Backdrop::Lost(IMAGES),
+            "pattFill" => Backdrop::Lost(PATTERN_FILLS),
+            _ => Backdrop::Solid(None),
         });
         Self {
             backgrounds: backgrounds.collect(),
@@ -81,12 +93,12 @@ impl Theme {
         }
     }
 
-    /// What a `bgRef` of `index` loses by reading as its colour. The first style is 1001.
-    pub(crate) fn background_loss(&self, index: i64) -> Option<&'static str> {
+    /// The background style that a `bgRef` of `index` names. The first is 1001.
+    pub(crate) fn background(&self, index: i64) -> Option<&Backdrop> {
         let at = index
             .checked_sub(1001)
             .and_then(|at| usize::try_from(at).ok());
-        at.and_then(|at| self.backgrounds.get(at).copied().flatten())
+        self.backgrounds.get(at?)
     }
 
     /// The width of the line style `index` of the theme, counted from 1.
