@@ -23,10 +23,35 @@ mod record;
 #[path = "parity_allocator/run.rs"]
 mod run;
 
-use common::replay::run_part;
+use common::run_part;
 use run::Run;
 
 #[test]
 fn the_stream_allocator_decides_as_livekit_does() {
-    run_part("streamallocator", Run::new, Run::call, Run::dump);
+    run_part(
+        "streamallocator",
+        &[
+            ("allow_pause", 2),
+            ("capacity", 1),
+            ("estimate_falls", 1),
+            ("join", 1),
+            ("late_wake", 1),
+            ("min_capacity", 4),
+            ("mute", 3),
+            ("nack_burst_ends", 1),
+            ("priorities", 1),
+            ("probe_congested", 1),
+            ("probe_done_after_stable", 1),
+            ("probe_goal", 1),
+            ("probe_stopped", 4),
+            ("random", 1),
+            ("stop", 2),
+            ("tracks", 1),
+            ("transitions", 1),
+            ("unmanaged", 1),
+        ],
+        Run::new,
+        Run::call,
+        |run| run.dump(),
+    );
 }

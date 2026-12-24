@@ -18,12 +18,8 @@ use achilles_sfu::videolayerselector::temporallayerselector::{TemporalLayerSelec
 use achilles_sfu::videolayerselector::{
     BaseDebugState, BoxedTemporalLayerSelector, Null, Simulcast, VideoLayerSelector,
 };
-use common::{Step, mismatch, state_after};
+use common::{Step, run_part};
 use serde_json::{Value, json};
-
-const PART: &str = "videolayerselector";
-/// The recorder dumps the state after every 16th step.
-const DUMP_EVERY: usize = 16;
 
 /// `temporallayerselector/null.go`. The port leaves it out, but cases set it.
 #[derive(Debug)]
@@ -218,74 +214,20 @@ fn dump(s: &VideoLayerSelector) -> Value {
     })
 }
 
-/// The first difference of a case, or nothing.
-fn replay(case: &Value) -> Result<(), String> {
-    assert_eq!(
-        keys(case),
-        ["final", "id", "init", "state", "steps"],
-        "{} has other keys",
-        case["id"]
-    );
-    let steps = common::steps(case);
-    // a dump at a step the replay never reaches would go uncompared
-    let dumped: Vec<Option<u64>> = case["state"]
-        .as_array()
-        .expect("state is an array")
-        .iter()
-        .map(|entry| entry[0].as_u64())
-        .collect();
-    let expected: Vec<Option<u64>> = (1..=steps.len())
-        .filter(|number| number % DUMP_EVERY == 0)
-        .map(|number| u64::try_from(number).ok())
-        .collect();
-    assert_eq!(dumped, expected, "{}: the steps with a dump", case["id"]);
-
-    let mut selector = build(&case["init"]);
-    let compare = |step: &Step<'_>, what: &str, go: &Value, rust: &Value| {
-        if go == rust {
-            Ok(())
-        } else {
-            Err(mismatch(case, step, what, go, rust))
-        }
-    };
-    for step in &steps {
-        let rust = Value::from(call(&mut selector, step));
-        compare(step, "output", &Value::from(step.outputs.to_vec()), &rust)?;
-        if let Some(go) = state_after(case, step.number) {
-            compare(step, "state", go, &dump(&selector))?;
-        }
-    }
-    let last = steps.last().expect("a case has steps");
-    compare(last, "final state", &case["final"], &dump(&selector))
-}
-
 #[test]
 fn the_selector_decides_as_livekit_does() {
-    let (mut passed, mut total) = (0, 0);
-    let mut failures = Vec::new();
-    for file in common::case_files(PART) {
-        let profile = file.header["profile"].as_str().expect("a profile");
-        assert_eq!(
-            file.header["cases"],
-            file.cases.len(),
-            "{}",
-            file.path.display()
-        );
-        let failed: Vec<String> = file
-            .cases
-            .iter()
-            .filter_map(|case| replay(case).err())
-            .collect();
-        let right = file.cases.len() - failed.len();
-        println!(
-            "parity {PART}/{profile}: {right} of {} cases",
-            file.cases.len()
-        );
-        passed += right;
-        total += file.cases.len();
-        failures.extend(failed);
-    }
-    println!("parity {PART}: {passed} of {total} cases");
-    assert!(total > 0, "no cases");
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    run_part(
+        "videolayerselector",
+        &[
+            ("complete", 16),
+            ("from_other", 2),
+            ("overshoot", 25),
+            ("random", 6),
+            ("setters", 4),
+            ("stream", 4),
+        ],
+        build,
+        call,
+        |selector| dump(selector),
+    );
 }

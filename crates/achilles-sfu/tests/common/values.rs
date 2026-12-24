@@ -33,8 +33,9 @@ pub fn keys(value: &Value, expected: &[&str]) {
     );
 }
 
-pub fn number(value: &Value) -> i32 {
-    i32::try_from(int(value)).unwrap_or_else(|_| panic!("{value} is no int32"))
+/// A signed number of the width the port takes.
+pub fn number<T: TryFrom<i64>>(value: &Value) -> T {
+    T::try_from(int(value)).unwrap_or_else(|_| panic!("a number that fits: {value}"))
 }
 
 pub fn list(value: &Value) -> &[Value] {
