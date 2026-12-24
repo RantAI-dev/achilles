@@ -84,15 +84,30 @@ describe('validity', () => {
 
   test('checks the shaping of each step', () => {
     const steps = (mark: StepMark) => reasons({ steps: [step(0, 5000), mark] });
-    expect(steps(shaped('loss10', counters(870, 130)))).toEqual([]);
-    expect(steps(shaped('loss10', counters(900, 100), counters(940, 60)))).toHaveLength(1);
-    expect(steps(shaped('loss10', counters(0, 0)))).toHaveLength(2);
-    expect(steps(shaped('jitter', counters(970, 30)))).toEqual([]);
-    expect(steps(shaped('bunched', counters(900, 100)))).toHaveLength(2);
+    expect(steps(shaped('loss10', counters(8700, 1300)))).toEqual([]);
+    expect(steps(shaped('loss10', counters(9000, 1000), counters(9400, 600)))).toEqual(['loss10 down: lost 6.0% instead of 10%']);
+    expect(steps(shaped('jitter', counters(9700, 300)))).toEqual([]);
+    expect(steps(shaped('bunched', counters(9000, 1000)))).toHaveLength(2);
     // A rate step that dropped nothing is fine, one with traffic around the filter is not.
     expect(steps(shaped('rate400', counters(500, 0)))).toEqual([]);
     expect(steps(shaped('rate400', counters(500, 0, 1), counters(500, 0)))).toHaveLength(1);
     expect(steps({ ...step(5000, 10_000), step: 'cut' })).toHaveLength(1);
+  });
+
+  test('takes a step in which nothing was sent for a result', () => {
+    for (const name of ['loss10', 'jitter', 'bunched'] as const) {
+      expect(reasons({ steps: [step(0, 5000), shaped(name, counters(0, 0))] })).toEqual([]);
+    }
+  });
+
+  test('allows the lost share to stray further when there are few packets', () => {
+    const lost = (sent: number, dropped: number) =>
+      reasons({ steps: [step(0, 5000), shaped('loss10', counters(sent, dropped), counters(9000, 1000))] });
+    // Of 100 packets, 4 * sqrt(0.1 * 0.9 / 100) is 12 points.
+    expect(lost(78, 22)).toEqual([]);
+    expect(lost(77, 23)).toEqual(['loss10 up: lost 23.0% instead of 10%']);
+    // Of 10,000 it is 1.2 points, so the 3 points hold.
+    expect(lost(8690, 1310)).toHaveLength(1);
   });
 
   test('never blames the run for a bad server', () => {

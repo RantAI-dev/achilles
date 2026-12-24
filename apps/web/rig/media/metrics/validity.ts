@@ -2,6 +2,7 @@
  * Whether a run may be thrown away. Only things the server can not cause count: a join that fails or
  * a layer that never returns is a result.
  */
+import { EXPECTED_LOSS, lossShare } from '../stack/shape';
 import { audioClock } from './clock';
 import { gapsWithin, longest } from './gaps';
 import type { RigEvent, Source, StepMark, StepName, TcCounters } from '../types';
@@ -12,9 +13,11 @@ const MAX_UNPAINTED_MS = 500;
 const MAX_CPU_LIMITED = 0.05;
 const MAX_STALL_MS = 200;
 const MAX_THROTTLED = 0.05;
-/** Random loss set on a step, in percent; `cut` is total and a rate step may drop nothing. */
-const RANDOM_LOSS: Partial<Record<StepName, number>> = { loss10: 10, jitter: 3, bunched: 3 };
-const LOSS_TOLERANCE = 3;
+/** The steps whose loss is drawn at random. `cut` is total, and a rate step drops what does not fit. */
+const RANDOM: readonly StepName[] = ['loss10', 'jitter', 'bunched'];
+const LOSS_TOLERANCE = 0.03;
+/** Few packets stray further from the set share by chance: this many standard deviations are allowed. */
+const LOSS_DEVIATIONS = 4;
 
 export interface ValidityInput {
   events: readonly RigEvent[];
@@ -37,12 +40,14 @@ function shapingFaults(step: StepMark): string[] {
   for (const [direction, counters] of Object.entries(step.shaped) as [string, TcCounters][]) {
     const where = `${step.step} ${direction}`;
     if (counters.bypassedPackets > 0) reasons.push(`${where}: traffic went around the filter`);
-    const expected = RANDOM_LOSS[step.step];
-    if (expected === undefined) continue;
-    const all = counters.sentPackets + counters.droppedPackets;
-    const lost = all ? (counters.droppedPackets * 100) / all : Number.NaN;
-    if (!(Math.abs(lost - expected) <= LOSS_TOLERANCE)) {
-      reasons.push(`${where}: lost ${lost.toFixed(1)}% instead of ${expected}%`);
+    const lost = lossShare(counters);
+    // Nothing was sent, so nothing was shaped wrongly: a server that sends nothing has a bad result.
+    if (lost === null || !RANDOM.includes(step.step)) continue;
+    const expected = EXPECTED_LOSS[step.step]!;
+    const packets = counters.sentPackets + counters.droppedPackets;
+    const chance = LOSS_DEVIATIONS * Math.sqrt((expected * (1 - expected)) / packets);
+    if (Math.abs(lost - expected) > Math.max(LOSS_TOLERANCE, chance)) {
+      reasons.push(`${where}: lost ${(lost * 100).toFixed(1)}% instead of ${expected * 100}%`);
     }
   }
   return reasons;
