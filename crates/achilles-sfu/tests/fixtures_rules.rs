@@ -45,7 +45,12 @@ fn fault(path: &Path) -> Result<(), String> {
         ("livekit", text("livekit") == LIVEKIT),
         ("go", !text("go").is_empty()),
         ("oracle", is_hex(text("oracle"))),
-        ("seed", text("seed").len() == 16 && is_hex(text("seed"))),
+        // cases recorded outside a generator have no seed
+        (
+            "seed",
+            (header["seed"].is_null() && profile == "recorded")
+                || (text("seed").len() == 16 && is_hex(text("seed"))),
+        ),
         ("cases", header["cases"] == file.cases.len()),
     ];
     if let Some((key, _)) = checks.iter().find(|(_, right)| !right) {
