@@ -207,14 +207,14 @@ export function renderWithProviders(opts: PanelRenderOptions) {
 }
 
 export function captureAnchorClicks() {
-  const clicked: Array<{ href: string; download: string }> = [];
+  const clicked: Array<{ href: string; download: string; target: string }> = [];
   const orig = document.createElement.bind(document);
   document.createElement = ((tagName: string) => {
     const el = orig(tagName);
     if (tagName.toLowerCase() === 'a') {
       const anchor = el as HTMLAnchorElement;
       anchor.click = () => {
-        clicked.push({ href: anchor.href, download: anchor.download });
+        clicked.push({ href: anchor.href, download: anchor.download, target: anchor.target });
       };
     }
     return el;
