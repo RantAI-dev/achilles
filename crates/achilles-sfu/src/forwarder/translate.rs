@@ -52,9 +52,11 @@ impl Forwarder {
     /// One call per received packet of every layer of the track, in arrival order. `layer` is the
     /// spatial layer the packet belongs to, 0 for audio, and `now` what Go reads from its clock.
     ///
-    /// [`ForwardError::Invalid`] for a layer outside 0 to 2, where Go panics sooner or later on the
-    /// index (D-6): nothing has changed. After the other errors the caller drops the packet, and its
-    /// outgoing number stays unused, as `downtrack.go:1080-1087` does.
+    /// While muted, by the subscriber or the publisher, every packet is dropped, whatever its
+    /// `layer`, and nothing changes. Otherwise [`ForwardError::Invalid`] for a layer outside 0 to 2,
+    /// where Go panics sooner or later on the index (D-6): nothing has changed. After the other
+    /// errors the caller drops the packet, and its outgoing number stays unused, as
+    /// `downtrack.go:1080-1087` does.
     pub fn get_translation_params(
         &mut self,
         ext_pkt: &PacketInfo<'_>,
@@ -62,6 +64,13 @@ impl Forwarder {
         now: MonoNanos,
         clock: &SendClock,
     ) -> Result<TranslationParams, ForwardError> {
+        if self.muted || self.pub_muted {
+            return Ok(TranslationParams {
+                should_drop: true,
+                ..TranslationParams::default()
+            });
+        }
+
         let is_layer =
             |layer: i32| usize::try_from(layer).is_ok_and(|layer| layer < self.ref_infos.len());
         let reference_layer = self.reference_layer_spatial;
@@ -69,13 +78,6 @@ impl Forwarder {
             || (reference_layer != INVALID_LAYER_SPATIAL && !is_layer(reference_layer))
         {
             return Err(ForwardError::Invalid);
-        }
-
-        if self.muted || self.pub_muted {
-            return Ok(TranslationParams {
-                should_drop: true,
-                ..TranslationParams::default()
-            });
         }
 
         match self.kind {
