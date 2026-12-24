@@ -329,6 +329,7 @@ impl Engine {
             sub_ever_connected: false,
             pending_tracks: Vec::new(),
             unbound: Vec::new(),
+            refused: [0; 2],
             single_pc,
             pending_backups: Vec::new(),
             published: Vec::new(),

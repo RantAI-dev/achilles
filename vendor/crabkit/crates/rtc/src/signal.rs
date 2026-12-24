@@ -6,10 +6,12 @@ use crabkit_proto as pb;
 use pb::signal_request::Message as Req;
 use pb::signal_response::Message as Resp;
 use str0m::Candidate;
+use str0m::media::{MediaKind, Mid};
 
+use crate::assign::Awaited;
 use crate::engine::{Engine, ServiceEvent, unix_ms};
 use crate::pc::PcRole;
-use crate::state::Pid;
+use crate::state::{Participant, Pid};
 
 impl Engine {
     /// A relayed keepalive (the signal node answered the ping itself).
@@ -104,6 +106,9 @@ impl Engine {
     pub(crate) fn on_publisher_offer(&mut self, pid: Pid, sd: pb::SessionDescription, now: Instant) {
         let pc_id = self.parts[&pid].publisher;
         let Some(pc) = self.pcs.get_mut(&pc_id) else { return };
+        let offered = crate::pc::offered_tracks(&sd.sdp);
+        let audio: Vec<Mid> = offered.iter().filter(|m| m.kind == MediaKind::Audio).map(|m| m.mid).collect();
+        let sent_before = offered.iter().map(|m| m.mid).filter(|m| pc.receives(*m)).collect();
         let answer = match pc.accept_offer(&sd.sdp) {
             Ok(a) => a,
             Err(e) => {
@@ -112,6 +117,7 @@ impl Engine {
             }
         };
         self.sync_ufrag(pc_id);
+        self.await_offered_media(pid, offered, &sent_before);
         let Some(pc) = self.pcs.get_mut(&pc_id) else { return };
         let candidates = pc.local_candidates_json();
         // str0m surfaces MediaAdded/MediaChanged on the next tick: run it now so
@@ -142,13 +148,10 @@ impl Engine {
         if !msids.is_empty() {
             sdp = crate::pc::rewrite_msids(&sdp, &msids);
         }
-        let offered = crate::pc::offered_audio_tracks(&sd.sdp);
+        let infos: Vec<(Mid, &pb::TrackInfo)> =
+            audio.iter().filter_map(|mid| Some((*mid, self.offered_track_info(p, *mid)?))).collect();
         let mids_of = |wants: fn(&pb::TrackInfo) -> bool| -> Vec<String> {
-            offered
-                .iter()
-                .filter(|(mid, cid)| self.offered_track_info(pid, mid, cid).is_some_and(wants))
-                .map(|(mid, _)| mid.clone())
-                .collect()
+            infos.iter().filter(|(_, info)| wants(info)).map(|(mid, _)| mid.to_string()).collect()
         };
         let no_red = mids_of(|i| !crate::media::red_enabled(i));
         if !no_red.is_empty() {
@@ -174,32 +177,23 @@ impl Engine {
         }
     }
 
-    /// The track an offered m-section `mid` (msid track id `cid`) publishes:
-    /// already bound to it, else the pending AddTrackRequest it will bind to
-    /// (as `match_unbound_media` matches them). str0m raises MediaAdded only
-    /// once the connection is up, so the first answer goes out before binding.
-    fn offered_track_info(&self, pid: Pid, mid: &str, cid: &str) -> Option<&pb::TrackInfo> {
-        let p = self.parts.get(&pid)?;
+    /// The track an offered m-section `mid` publishes: already bound to it, else
+    /// the one it was assigned to (see `crate::assign`). str0m raises MediaAdded
+    /// only once the connection is up, so the first answer goes out before
+    /// binding.
+    fn offered_track_info<'a>(&'a self, p: &'a Participant, mid: Mid) -> Option<&'a pb::TrackInfo> {
         let bound = p
             .published
             .iter()
             .filter_map(|k| self.tracks.get(k))
-            .find(|t| t.mids.iter().any(|(m, _)| m.to_string() == mid))
-            .map(|t| &t.info);
-        let audio = pb::TrackType::Audio as i32;
-        bound
-            .or_else(|| {
-                p.pending_tracks
-                    .iter()
-                    .find(|t| t.cid == cid || t.info.codecs.iter().any(|c| c.cid == cid))
-                    .map(|t| &t.info)
-            })
-            .or_else(|| {
-                p.pending_tracks
-                    .iter()
-                    .find(|t| t.info.r#type == audio)
-                    .map(|t| &t.info)
-            })
+            .find(|t| t.mids.iter().any(|(m, _)| *m == mid));
+        if let Some(t) = bound {
+            return Some(&t.info);
+        }
+        match p.unbound.iter().find(|m| m.mid == mid)?.takes.as_ref()? {
+            Awaited::Track(sid) => p.pending_tracks.iter().find(|t| t.info.sid == *sid).map(|t| &t.info),
+            Awaited::Backup(_, key) => self.tracks.get(key).map(|t| &t.info),
+        }
     }
 
     fn on_trickle(&mut self, pid: Pid, t: pb::TrickleRequest) {
