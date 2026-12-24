@@ -129,6 +129,32 @@ pub fn mismatch(case: &Value, step: &Step<'_>, what: &str, go: &Value, rust: &Va
     )
 }
 
+/// The text Go writes for a float in the case files, `strconv.FormatFloat(value, 'g', -1, 64)`.
+pub fn go_float(value: f64) -> String {
+    if value.is_nan() {
+        return "NaN".to_owned();
+    }
+    if value.is_infinite() {
+        return if value > 0.0 { "+Inf" } else { "-Inf" }.to_owned();
+    }
+    // Rust prints the same shortest digits, only the exponent looks different
+    let text = format!("{value:e}");
+    let (digits, exponent) = text.split_once('e').expect("an exponent");
+    let exponent: i32 = exponent.parse().expect("a number");
+    if (-4..6).contains(&exponent) {
+        return format!("{value}");
+    }
+    let sign = if exponent < 0 { '-' } else { '+' };
+    format!("{digits}e{sign}{:02}", exponent.abs())
+}
+
+/// Reads a float of a case file.
+pub fn float(value: &Value) -> f64 {
+    let text = value.as_str().expect("a float is a string");
+    text.parse()
+        .unwrap_or_else(|e| panic!("{text} is no float: {e}"))
+}
+
 /// Runs every case of a part and panics at the first difference.
 /// The panic comes after the last case; the report before it names the first difference of each one
 /// that has one.
