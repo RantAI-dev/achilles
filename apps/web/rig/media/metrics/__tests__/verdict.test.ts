@@ -93,6 +93,17 @@ describe('verdict', () => {
     expect(sync(30, -80).noise).toBe(5);
   });
 
+  test('wants every pair of lip sync inside the limit where the reference itself moves by more', () => {
+    const one = (worst: number, noise: Pair[]) =>
+      judge('clean', 'lipSyncMs', pairs(5, -10, 20, 0, worst), noise, 40_000).outcome;
+    expect(one(45, pairs(30))).toBe('not-worse');
+    expect(one(45, pairs(60))).toBe('can-not-tell');
+    expect(one(45, [])).toBe('can-not-tell');
+    expect(one(39, pairs(60))).toBe('not-worse');
+    // Outside the limit, but no further than the reference from itself.
+    expect(judge('clean', 'lipSyncMs', pairs(50, 50, 50, 50, 50), pairs(60), 40_000).outcome).toBe('can-not-tell');
+  });
+
   test('judges lip sync after a slow step the same way, with never as the worst', () => {
     const back = (reference: number, candidate: number | null) =>
       judge('rate400', 'lipSyncBackMs', Array(5).fill({ reference, candidate }), quiet, 45_000);
