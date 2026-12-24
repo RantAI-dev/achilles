@@ -4,6 +4,7 @@
 use serde_json::{Value, json};
 
 use super::*;
+use crate::KeyError;
 
 const ID: &str = "design-key";
 const SECRET: &str = "a-test-secret-with-more-than-32-bytes";
