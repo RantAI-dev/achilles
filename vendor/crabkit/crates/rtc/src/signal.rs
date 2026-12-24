@@ -50,8 +50,8 @@ impl Engine {
                         // queued, coalesced; the host asks for a keyframe
                         // itself when re-enabled
                         self.update_track_settings(pid, k, &s);
-                    } else {
-                        self.forwarded_track_settings(pid, sid, &s, now);
+                    } else if !self.forwarded_track_settings(pid, sid, &s, now) {
+                        self.keep_track_settings(pid, sid, &s);
                     }
                 }
                 self.maybe_flush_track_settings(pid, now);

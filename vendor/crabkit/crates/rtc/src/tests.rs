@@ -442,6 +442,143 @@ fn track_settings_are_coalesced() {
     assert!(e.parts[&b.pid].settings_pending.is_empty());
 }
 
+fn track_setting(sid: &str, q: pb::VideoQuality) -> pb::SignalRequest {
+    pb::SignalRequest {
+        message: Some(Req::TrackSetting(pb::UpdateTrackSettings {
+            track_sids: vec![sid.to_owned()],
+            quality: q as i32,
+            ..Default::default()
+        })),
+    }
+}
+
+/// (desired layer, disabled) of `pid`'s downtrack of `key`.
+fn down(e: &Engine, pid: Pid, key: TrackKey) -> (u8, bool) {
+    let d = &e.subs[&SubId { home: 0, pid }].downtracks[&TrackRef { home: 0, key }];
+    (d.selector.desired_max(), d.disabled)
+}
+
+#[test]
+fn early_settings_apply_when_the_subscription_happens() {
+    let mut e = engine();
+    let a = join(&mut e, "r", "a");
+    let b = join(&mut e, "r", "b");
+    let key = fake_track(&mut e, a.pid, MediaKind::Video);
+    let sid = e.tracks[&key].info.sid.clone();
+    let now = Instant::now();
+    let mut req = track_setting(&sid, pb::VideoQuality::Low);
+    if let Some(Req::TrackSetting(s)) = &mut req.message {
+        s.disabled = true;
+    }
+    e.on_signal(b.pid, req, now);
+    e.subscribe(b.pid, key);
+    assert_eq!(down(&e, b.pid, key), (0, true), "at once, not on the next tick");
+    assert!(e.parts[&b.pid].early_settings.is_empty(), "used once");
+}
+
+#[test]
+fn early_settings_wait_for_a_track_that_is_not_there_yet() {
+    let mut e = engine();
+    let a = join(&mut e, "r", "a");
+    let b = join(&mut e, "r", "b");
+    e.on_signal(b.pid, track_setting("TR_later", pb::VideoQuality::Low), Instant::now());
+    let key = fake_track(&mut e, a.pid, MediaKind::Video);
+    let mut t = e.tracks.remove(&key).unwrap();
+    t.info.sid = "TR_later".into();
+    e.insert_track(t);
+    e.subscribe(b.pid, key);
+    assert_eq!(down(&e, b.pid, key), (0, false));
+}
+
+#[test]
+fn the_latest_early_settings_win() {
+    let mut e = engine();
+    let a = join(&mut e, "r", "a");
+    let b = join(&mut e, "r", "b");
+    let key = fake_track(&mut e, a.pid, MediaKind::Video);
+    let sid = e.tracks[&key].info.sid.clone();
+    let now = Instant::now();
+    e.on_signal(b.pid, track_setting(&sid, pb::VideoQuality::Low), now);
+    e.on_signal(b.pid, track_setting(&sid, pb::VideoQuality::Medium), now);
+    e.subscribe(b.pid, key);
+    assert_eq!(down(&e, b.pid, key), (1, false));
+}
+
+#[test]
+fn early_settings_do_not_subscribe() {
+    let mut e = engine();
+    let a = join(&mut e, "r", "a");
+    let b = join(&mut e, "r", "b");
+    let key = fake_track(&mut e, a.pid, MediaKind::Video);
+    let sid = e.tracks[&key].info.sid.clone();
+    let now = Instant::now();
+    e.on_signal(b.pid, track_setting(&sid, pb::VideoQuality::Low), now);
+    e.on_signal(b.pid, track_setting("TR_later", pb::VideoQuality::Low), now);
+    assert_eq!(e.parts[&b.pid].early_settings.len(), 2);
+    e.subscribe_wanted(b.pid);
+    e.tick(now);
+    let p = &e.parts[&b.pid];
+    assert!(p.subscribed.is_empty() && p.wanted.is_empty());
+    assert!(e.tracks[&key].subscribers.is_empty());
+}
+
+#[test]
+fn early_settings_are_bounded() {
+    let mut e = engine();
+    let a = join(&mut e, "r", "a");
+    let now = Instant::now();
+    let max = crate::state::MAX_WANTED;
+    for i in 0..max + 50 {
+        e.on_signal(a.pid, track_setting(&format!("TR_x{i}"), pb::VideoQuality::Low), now);
+    }
+    assert_eq!(e.parts[&a.pid].early_settings.len(), max);
+    // a track already kept still takes its latest settings
+    e.on_signal(a.pid, track_setting("TR_x0", pb::VideoQuality::High), now);
+    assert_eq!(e.parts[&a.pid].early_settings["TR_x0"].quality, pb::VideoQuality::High as i32);
+}
+
+#[test]
+fn early_settings_end_with_the_track() {
+    let mut e = engine();
+    let a = join(&mut e, "r", "a");
+    let b = join(&mut e, "r", "b");
+    let now = Instant::now();
+    let [ended, moved] = [0; 2].map(|_| fake_track(&mut e, a.pid, MediaKind::Video));
+    for key in [ended, moved] {
+        let sid = e.tracks[&key].info.sid.clone();
+        e.on_signal(b.pid, track_setting(&sid, pb::VideoQuality::Low), now);
+    }
+    assert_eq!(e.parts[&b.pid].early_settings.len(), 2);
+    e.unpublish_track(ended, false);
+    assert_eq!(e.parts[&b.pid].early_settings.len(), 1);
+    // the publisher takes its track to another room
+    e.move_participant("r", "a", "other", String::new(), now).expect("move");
+    assert!(e.parts[&b.pid].early_settings.is_empty());
+}
+
+#[test]
+fn early_settings_end_when_the_person_leaves() {
+    let mut e = engine();
+    let a = join(&mut e, "r", "a");
+    let b = join(&mut e, "r", "b");
+    let key = fake_track(&mut e, a.pid, MediaKind::Video);
+    let sid = e.tracks[&key].info.sid.clone();
+    let now = Instant::now();
+    e.on_signal(b.pid, track_setting(&sid, pb::VideoQuality::Low), now);
+    assert_eq!(e.parts[&b.pid].early_settings.len(), 1);
+    e.close_participant(b.pid, pb::DisconnectReason::ClientInitiated, true);
+    let b = join(&mut e, "r", "b");
+    assert!(e.parts[&b.pid].early_settings.is_empty());
+    e.subscribe(b.pid, key);
+    assert_eq!(down(&e, b.pid, key), (3, false), "back with the default");
+    // leaving for another room is leaving too
+    e.unsubscribe(b.pid, key);
+    e.on_signal(b.pid, track_setting(&sid, pb::VideoQuality::Low), now);
+    assert_eq!(e.parts[&b.pid].early_settings.len(), 1);
+    e.move_participant("r", "b", "other", String::new(), now).expect("move");
+    assert!(e.parts[&b.pid].early_settings.is_empty());
+}
+
 // ----------------------------------------------------- subscription limits
 
 #[test]
