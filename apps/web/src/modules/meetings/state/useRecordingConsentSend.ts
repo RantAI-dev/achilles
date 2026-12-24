@@ -2,7 +2,6 @@ import { useCallback, useEffect, useSyncExternalStore, type RefObject } from 're
 import type { MeetingDetail } from '../../../api/clients/meetings';
 import type { Transport } from '../../../api/http';
 import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
-import { disableLocalSessionTracks } from './consentSessionTracks';
 import {
   getConnectionConsent,
   getConsentSendVersion,
@@ -15,8 +14,9 @@ import {
   type ConnectionConsent,
   type ConsentTarget,
 } from './recordingConsentSend';
-import { roomCheckLine, subscribeRoomCheck, type RoomCheck, type RoomCheckLine } from './recordingRoomCheck';
-import type { RecordingConsentPrompt, resolveDetailFetchedStamp } from './recordingConsentFlow';
+import { bringBackAfterWithdrawal, turnOffForWithdrawal } from './recordingRoomAnswer';
+import { roomCheckLine, subscribeRoomCheck, type DevicesBack, type RoomCheckLine } from './recordingRoomCheck';
+import type { RecordingConsentPrompt, resolveDetailFetchedStamp, SessionConsentState } from './recordingConsentFlow';
 import { getEffectiveActiveRecording, hasRecordingConsent } from './recordingState';
 
 export interface RecordingConsentControlsState {
@@ -30,6 +30,8 @@ export interface RecordingConsentControlsState {
   afterWithdrawal: boolean;
   /** Why a device is off while no notice says so. */
   roomCheck: RoomCheckLine | null;
+  /** The devices that the page has just turned on again by itself. */
+  devicesBack: DevicesBack | null;
   withdraw: () => void;
   retryStay: () => void;
 }
@@ -43,9 +45,10 @@ export function useRecordingConsentSend(params: {
   detailFetched: (meeting: MeetingDetail | undefined, epoch: number) => ReturnType<typeof resolveDetailFetchedStamp>;
   session: MediaSession | null;
   sessionRef: RefObject<MediaSession | null>;
-  roomCheck: RoomCheck;
+  consent: SessionConsentState;
 }): RecordingConsentControlsState {
-  const { transport, meeting, epoch, snapshot, prompt, session, sessionRef, roomCheck } = params;
+  const { transport, meeting, epoch, snapshot, prompt, session, sessionRef, consent } = params;
+  const { roomCheck } = consent;
   useSyncExternalStore(subscribeConsentSend, getConsentSendVersion);
   useSyncExternalStore(
     useCallback((listener: () => void) => subscribeRoomCheck(roomCheck, listener), [roomCheck]),
@@ -82,10 +85,14 @@ export function useRecordingConsentSend(params: {
   const withdraw = useCallback(() => {
     if (!target || !session) return;
     const clickedOn = sessionRef.current;
+    if (!clickedOn) return;
+    const isSame = () => sessionRef.current === clickedOn;
     void withdrawConsent(target, async () => {
-      if (sessionRef.current === clickedOn) await disableLocalSessionTracks(session);
+      if (isSame()) await turnOffForWithdrawal(clickedOn, consent);
+    }).then((outcome) => {
+      if (outcome === 'done' && isSame()) bringBackAfterWithdrawal(clickedOn, consent, isSame);
     });
-  }, [target, session, sessionRef]);
+  }, [target, session, sessionRef, consent]);
   const retryStay = useCallback(() => {
     if (target) storeStayAgain(target);
   }, [target]);
@@ -94,6 +101,9 @@ export function useRecordingConsentSend(params: {
   const answered = enforced && target !== null && hasRecordingConsent(target.recordingId);
   const stored = target ? getConnectionConsent(target.recordingId, target.connectionId) : null;
 
+  const isLineHidden = (prompt && !prompt.leftOutUntilStay) || !snapshot;
+  const line = isLineHidden ? null : roomCheckLine(roomCheck, params.detailFetched(meeting, epoch)?.atMs ?? null);
+
   return {
     canWithdraw: answered,
     isWithdrawing: stored?.isWithdrawing ?? false,
@@ -101,7 +111,8 @@ export function useRecordingConsentSend(params: {
     notStored: answered && (stored?.notStored ?? false),
     isStoring: stored?.isStoring ?? false,
     afterWithdrawal: Boolean(prompt?.recordingId && hasWithdrawn(prompt.recordingId)),
-    roomCheck: (prompt && !prompt.leftOutUntilStay) || !snapshot ? null : roomCheckLine(roomCheck, params.detailFetched(meeting, epoch)?.atMs ?? null),
+    roomCheck: line,
+    devicesBack: !isLineHidden && (line === null || line === 'share_stopped') ? roomCheck.devicesBack : null,
     withdraw,
     retryStay,
   };

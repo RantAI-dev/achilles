@@ -243,10 +243,10 @@ async function deliverWithdraw(
  * Done only when the server answers `withdraw`: the recorder leaves the person out and the notice asks
  * again. A recorder that can not apply it changes nothing. Any other failure turns the devices off.
  */
-export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () => Promise<void>): Promise<void> {
+export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () => Promise<void>): Promise<'done' | WithdrawFailure | null> {
   const { recordingId, connectionId } = target;
   const entry = entryOf(recordingId, connectionId);
-  if (entry.isWithdrawing) return;
+  if (entry.isWithdrawing) return null;
   const before = entry.status === 'sending' ? 'idle' : entry.status;
   const alreadyStopped = blocked.get(recordingId)?.failed === true;
   cancel(entry);
@@ -258,7 +258,7 @@ export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () =
 
   const outcome = await deliverWithdraw(target, entry, turnOffTracks);
   // A reset drops the entry: the answer then belongs to nobody.
-  if (entries.get(keyOf(recordingId, connectionId)) !== entry) return;
+  if (entries.get(keyOf(recordingId, connectionId)) !== entry) return null;
   if (outcome === 'failed') await turnOffTracks();
   entry.isWithdrawing = false;
   if (outcome === 'done') {
@@ -276,6 +276,7 @@ export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () =
     }
   }
   notify();
+  return outcome;
 }
 
 /** After a withdrawal that was not stored, a new or lost connection makes the notice ask again. */

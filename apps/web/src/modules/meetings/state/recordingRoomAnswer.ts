@@ -18,7 +18,7 @@ import {
   isUnconsentedRecording,
 } from './recordingConsentRunTracker';
 import {
-  endHold, followHeldDevices, noteShareStopped, notifyRoomCheck, startRoomCheck, waitsForAnswer, type RoomAnswers, type RoomCheck,
+  clearDevicesBack, endHold, followHeldDevices, noteDevicesBack, noteShareStopped, notifyRoomCheck, startRoomCheck, waitsForAnswer, type RoomAnswers, type RoomCheck,
 } from './recordingRoomCheck';
 import { noteJoin, noteNamed } from './recordingNaming';
 import { holdsAfterReconnect, noteReconnectHold } from './recordingReconnectHold';
@@ -118,12 +118,14 @@ async function isAnswerRecent(check: RoomCheck): Promise<boolean> {
   return !check.answers?.isTooOld() || check.answers.askAgain();
 }
 
-/** Turns on what the person had on, or asked for since, and the page is keeping off. */
+/** Turns on what the person had on, or asked for since, and the page is keeping off. Says so unless they pressed Stay. */
 export async function bringDevicesBack(
   session: MediaSession,
   consent: SessionConsentState,
-  isSessionActive: () => boolean
+  isSessionActive: () => boolean,
+  isPress = false
 ): Promise<void> {
+  if (consent.offSinceWithdrawal) return;
   const check = consent.roomCheck;
   const { question } = check;
   const isStillValid = () =>
@@ -131,11 +133,13 @@ export async function bringDevicesBack(
   check.isChangingDevices = true;
   // A device on its way off still reads as on, and would then stay off.
   if (consent.turningOff) await consent.turningOff;
-  if (isStillValid()) await turnWantedOn(session, consent, isStillValid);
+  if (isStillValid()) await turnWantedOn(session, consent, isStillValid, isPress);
   if (check.question === question) check.isChangingDevices = false;
 }
 
-async function turnWantedOn(session: MediaSession, consent: SessionConsentState, isStillValid: () => boolean): Promise<void> {
+async function turnWantedOn(
+  session: MediaSession, consent: SessionConsentState, isStillValid: () => boolean, isPress: boolean
+): Promise<void> {
   const check = consent.roomCheck;
   const wanted = consent.preReconnectMedia;
   const now = localFlags(session.getSnapshot());
@@ -156,6 +160,8 @@ async function turnWantedOn(session: MediaSession, consent: SessionConsentState,
     },
     isStillValid
   );
+  const after = localFlags(session.getSnapshot());
+  if (after && !isPress) noteDevicesBack(check, { mic: !now.micOn && after.micOn, camera: !now.cameraOn && after.cameraOn });
 }
 
 /** The devices no longer wait for Stay: what it would have turned on is what the person wants on. */
@@ -164,6 +170,21 @@ export function keepWanted(consent: SessionConsentState, session: MediaSession):
   consent.preReconnectMedia = resolveReconnectMediaBase(consent.preReconnectMedia, consent.pendingConnectRestore, local);
   consent.pendingConnectRestore = null;
   consent.pendingReconnectRestore = null;
+}
+
+/** The withdrawal could not be sent: the devices go off, and what the person had on is kept for later. */
+export async function turnOffForWithdrawal(session: MediaSession, consent: SessionConsentState): Promise<void> {
+  if (!consent.offSinceWithdrawal) keepWanted(consent, session);
+  consent.offSinceWithdrawal = true;
+  turnDevicesOff(session, consent);
+  await consent.turningOff;
+}
+
+/** The withdrawal has its answer after all, so nothing but the recording that runs now can keep a device off. */
+export function bringBackAfterWithdrawal(session: MediaSession, consent: SessionConsentState, isSessionActive: () => boolean): void {
+  if (!consent.offSinceWithdrawal) return;
+  consent.offSinceWithdrawal = false;
+  if (!consent.roomCheck.isHolding && consent.roomCheck.answers?.mayPublish()) void bringDevicesBack(session, consent, isSessionActive);
 }
 
 /** Opens the notice of the answer's recording. The hold ends as it opens, so no device can go on in between. */
@@ -352,11 +373,16 @@ export async function resumeAfterStay(params: {
   const { prompt, session, consent, isSessionActive } = params;
   const { reason } = prompt;
   const check = consent.roomCheck;
-  if (prompt.leftOutUntilStay) return null;
+  const wasOff = consent.offSinceWithdrawal;
+  consent.offSinceWithdrawal = false;
+  if (prompt.leftOutUntilStay) {
+    if (wasOff && !check.isHolding) await bringDevicesBack(session, consent, isSessionActive, true);
+    return null;
+  }
   if (reason === 'live_start') {
     // The notice has said already that the share was stopped.
     if (consent.preReconnectMedia) consent.preReconnectMedia = { ...consent.preReconnectMedia, screenSharing: false };
-    if (!check.isHolding) await bringDevicesBack(session, consent, isSessionActive);
+    if (!check.isHolding) await bringDevicesBack(session, consent, isSessionActive, true);
     return null;
   }
   const restore = reason === 'connect_race' ? consent.pendingConnectRestore : consent.pendingReconnectRestore;
@@ -423,10 +449,13 @@ export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void
   const wasChangingDevices = check.isChangingDevices || check.renewal !== null;
   if (check.isHolding && !cut && !reconnected && !wasChangingDevices) {
     consent.preReconnectMedia = followHeldDevices(check, consent.preReconnectMedia, localFlags(snapshot));
-  } else if (!check.isHolding && !wasChangingDevices) {
+  } else if (!check.isHolding && !wasChangingDevices && !consent.offSinceWithdrawal) {
     consent.preReconnectMedia = decision.nextPreReconnect;
   }
   if (reconnected) check.isChangingDevices = false;
+  const back = check.devicesBack;
+  const now = localFlags(snapshot);
+  if (back && ((back.mic && !now?.micOn) || (back.camera && !now?.cameraOn))) clearDevicesBack(check);
   const turnOff = decision.shouldDisableLocal;
   check.lastLocal = check.isHolding && !turnOff && (reconnected || check.lastLocal) ? localFlags(snapshot) : null;
   if (turnOff) turnDevicesOff(session, consent, turnOff);

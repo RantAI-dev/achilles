@@ -21,7 +21,8 @@ import { followLiveNotice } from './recordingLiveNotice';
 import { wrapSessionMediaControls } from './recordingMediaControls';
 import { createRoomAnswers, handleConnectedSnapshotConsent, noteJoinAnswer, resumeAfterStay } from './recordingRoomAnswer';
 import {
-  getRecordingStateVersion, getTerminalRecordingSeq, hasRecordingConsent, nextRecordingClockSeq, subscribeRecordingState,
+  getRecordingStateVersion, getTerminalRecordingSeq, hasRecordingConsent, nextRecordingClockSeq,
+  subscribeRecordingState,
 } from './recordingState';
 import { useRecordingConsentSend, type RecordingConsentControlsState } from './useRecordingConsentSend';
 
@@ -558,7 +559,7 @@ export function useMeetingSession(
 
   const consentControls = useRecordingConsentSend({
     transport, meeting, epoch: sessionEpoch, snapshot, session, sessionRef, prompt: consentPrompt, detailFetched: getDetailFetched,
-    roomCheck,
+    consent: consentRef.current,
   });
 
   return {
