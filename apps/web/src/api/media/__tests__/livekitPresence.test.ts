@@ -606,4 +606,23 @@ describe('a raised hand and a person who joins', () => {
     expect(handSends(room).slice(before)).toEqual([{ body: { raised: true }, to: ['guest-2'] }]);
     await session.leave();
   });
+
+  // A page asks right after its own connect, when its hand is down: the hand of its earlier session must go.
+  it('takes the hand of a person down when that person asks, and shows a hand raised after the ask', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const guest = new FakeParticipant('guest-1');
+    room.remoteParticipants.set(guest.identity, guest);
+    room.emit(RoomEvent.ParticipantConnected, guest);
+    const raise = (): void =>
+      room.emit(RoomEvent.DataReceived, presencePayload({ raised: true }), guest, undefined, MEDIA_TOPICS.hand);
+    const guestHand = () => session.getSnapshot().participants.find((p) => p.identity === 'guest-1')?.handRaised;
+    raise();
+    expect(guestHand()).toBe(true);
+    ask(room, guest, 'guest-1');
+    expect(guestHand()).toBe(false);
+    raise();
+    expect(guestHand()).toBe(true);
+    await session.leave();
+  });
 });
