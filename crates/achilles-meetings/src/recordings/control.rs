@@ -132,7 +132,10 @@ struct HeldJob {
     consent_seq: i64,
     consent_view_seq: i64,
     has_joined: bool,
+    /// Claims so far, this one included.
     attempts: i32,
+    /// Compose runs so far that went all the way and gave no usable file.
+    full_tries: i32,
     is_past_deadline: bool,
     now_us: i64,
 }
@@ -148,6 +151,9 @@ impl HeldJob {
     }
 }
 
+/// What [`lock_job`] reads of a job row, in the order of its columns.
+type HeldJobRow = (String, i64, i64, bool, i32, i32, bool, i64);
+
 /// Locks the job a worker claimed under `fence`. No row means the job has another fence by now,
 /// or its recording is gone: the worker lost it. The caller still has to look at the status,
 /// with [`HeldJob::running`] or, for a repeated end, on its own.
@@ -157,9 +163,9 @@ async fn lock_job(
     kind: &str,
     fence: i64,
 ) -> Result<HeldJob, ControlError> {
-    let row: Option<(String, i64, i64, bool, i32, bool, i64)> = sqlx::query_as(
+    let row: Option<HeldJobRow> = sqlx::query_as(
         "SELECT status, consent_seq, consent_view_seq, joined_at IS NOT NULL, attempts, \
-                COALESCE(deadline_at <= clock_timestamp(), false), \
+                full_tries, COALESCE(deadline_at <= clock_timestamp(), false), \
                 (extract(epoch FROM clock_timestamp()) * 1000000)::bigint \
          FROM meeting_recording_jobs \
          WHERE recording_id = $1 AND kind = $2 AND fence = $3 \
@@ -179,8 +185,9 @@ async fn lock_job(
         consent_view_seq: row.2,
         has_joined: row.3,
         attempts: row.4,
-        is_past_deadline: row.5,
-        now_us: row.6,
+        full_tries: row.5,
+        is_past_deadline: row.6,
+        now_us: row.7,
     })
 }
 

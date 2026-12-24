@@ -14,8 +14,8 @@ use super::{
 };
 use crate::recordings::store::RecordingStoreError;
 use crate::recordings::transitions::{
-    close_overdue_compose, compose_again_delay, composing_to_failed, composing_to_processing,
-    lock_recording, requeue_compose,
+    RunEnd, close_overdue_compose, compose_again_delay, composing_to_failed,
+    composing_to_processing, lock_recording, requeue_compose,
 };
 use crate::recordings::types::recording_output_key;
 
@@ -65,11 +65,12 @@ const ONE_RUNNING_COMPOSE: &str = "uq_meeting_recording_jobs_running_compose";
 enum AfterFailure {
     /// No later run can do better: the recording fails at once.
     GiveUp,
-    /// The same input gives the same file: the job waits as it does after a file that was
-    /// rejected, see `compose_again_delay`.
+    /// The run went all the way, and the same input gives the same file: a full try. The job
+    /// waits as it does after a file that was rejected, see `compose_again_delay`.
     Braked,
-    /// Something the run needs was not there. The job waits the same way, but never longer than
-    /// an hour. `is_delay`: whether the failure says that this file is late.
+    /// Something the run needs was not there, so it is no full try. The job waits in the same
+    /// steps, counted over the claims that were none, and never longer than an hour.
+    /// `is_delay`: whether the failure says that this file is late.
     Hourly { is_delay: bool },
     /// This process can not do the run, another one may: an hour's wait from the first time on.
     StandBack,
@@ -91,15 +92,23 @@ const fn after_failure(code: ComposeFailure) -> AfterFailure {
     }
 }
 
-/// How long the job waits after its `runs`th run failed. `None`: it does not run again.
-const fn wait_after(after: AfterFailure, runs: i32) -> Option<Duration> {
-    let braked = compose_again_delay(runs);
+/// How long the job waits after a run failed. `full_tries` are its runs that went all the way,
+/// `other_runs` every other claim: a run that missed something, one whose worker died, one that
+/// stood back. The run that just failed is in the count it belongs to. Neither count moves the
+/// wait of the other kind. `None`: the job does not run again.
+const fn wait_after(after: AfterFailure, full_tries: i32, other_runs: i32) -> Option<Duration> {
     match after {
         AfterFailure::GiveUp => None,
         AfterFailure::StandBack => Some(HOUR),
-        AfterFailure::Braked => Some(braked),
-        AfterFailure::Hourly { .. } if braked.as_secs() > HOUR.as_secs() => Some(HOUR),
-        AfterFailure::Hourly { .. } => Some(braked),
+        AfterFailure::Braked => Some(compose_again_delay(full_tries)),
+        AfterFailure::Hourly { .. } => {
+            let wait = compose_again_delay(other_runs);
+            if wait.as_secs() > HOUR.as_secs() {
+                Some(HOUR)
+            } else {
+                Some(wait)
+            }
+        }
     }
 }
 
@@ -396,8 +405,13 @@ async fn end_run_in(
         .await?
         .running()?;
 
+    // This run is a full try or one of the other claims, never both.
+    let full_tries = job
+        .full_tries
+        .saturating_add(i32::from(after == AfterFailure::Braked));
+    let other_runs = job.attempts.saturating_sub(full_tries);
     // After the deadline nothing runs again, whatever the code says.
-    let wait = wait_after(after, job.attempts).filter(|_| !job.is_past_deadline);
+    let wait = wait_after(after, full_tries, other_runs).filter(|_| !job.is_past_deadline);
     let Some(wait) = wait else {
         let is_own_code =
             after == AfterFailure::GiveUp && code != ComposeFailure::DeadlinePassed.as_str();
@@ -415,8 +429,14 @@ async fn end_run_in(
             ))
         };
     };
-    let is_delay = !matches!(after, AfterFailure::Hourly { is_delay: false });
-    requeue_compose(conn, recording_id, wait, code, is_delay).await?;
+    let end = match after {
+        AfterFailure::Braked => RunEnd::FullTry,
+        AfterFailure::Hourly { is_delay: false } => RunEnd::Unrelated,
+        AfterFailure::Hourly { is_delay: true }
+        | AfterFailure::StandBack
+        | AfterFailure::GiveUp => RunEnd::Late,
+    };
+    requeue_compose(conn, recording_id, wait, code, end).await?;
     Ok(())
 }
 
@@ -425,21 +445,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_failed_run_waits_by_its_code_and_by_how_often_the_job_ran() {
+    fn a_failed_run_waits_by_its_code_and_by_the_runs_of_its_kind() {
+        // A full try waits by the full tries, however many other claims the job had.
         let braked = after_failure(ComposeFailure::Internal);
-        for runs in 1..=5 {
-            assert_eq!(wait_after(braked, runs), Some(compose_again_delay(runs)));
+        for full_tries in 1..=5 {
+            for other_runs in [0, 3, 40] {
+                assert_eq!(
+                    wait_after(braked, full_tries, other_runs),
+                    Some(compose_again_delay(full_tries))
+                );
+            }
         }
 
+        // A run that missed something waits by the other claims, however many full tries.
         let hourly = after_failure(ComposeFailure::StoreUnavailable);
-        let waits: Vec<_> = (1..=5).map(|runs| wait_after(hourly, runs)).collect();
         let expected = [60, 300, 900, 3600, 3600].map(|secs| Some(Duration::from_secs(secs)));
-        assert_eq!(waits, expected);
+        for full_tries in [0, 3, 40] {
+            let waits: Vec<_> = (1..=5)
+                .map(|other_runs| wait_after(hourly, full_tries, other_runs))
+                .collect();
+            assert_eq!(waits, expected);
+        }
 
-        assert_eq!(wait_after(AfterFailure::StandBack, 1), Some(HOUR));
+        assert_eq!(wait_after(AfterFailure::StandBack, 0, 1), Some(HOUR));
+        assert_eq!(wait_after(AfterFailure::StandBack, 3, 40), Some(HOUR));
         let key_missing = after_failure(ComposeFailure::LogKeyMissing);
-        assert_eq!(wait_after(key_missing, 1), None);
+        assert_eq!(wait_after(key_missing, 0, 1), None);
         let deadline_passed = after_failure(ComposeFailure::DeadlinePassed);
-        assert_eq!(wait_after(deadline_passed, 7), None);
+        assert_eq!(wait_after(deadline_passed, 3, 4), None);
     }
 }

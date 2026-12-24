@@ -416,13 +416,24 @@ async fn fail_run(
     run: i32,
     code: ComposeFailure,
 ) -> (f64, bool) {
+    // Runs of this code alone came before: full tries for a code that says the file is no
+    // good, claims that were no full try for every other code.
+    let is_full_try = matches!(
+        code,
+        ComposeFailure::OutputRejected
+            | ComposeFailure::OutputTooLarge
+            | ComposeFailure::LogObjectCorrupt
+            | ComposeFailure::Internal
+    );
     sqlx::query(
         "UPDATE meeting_recording_jobs \
-         SET next_at = now(), attempts = $2 - 1, first_failed_at = NULL \
+         SET next_at = now(), attempts = $2 - 1, \
+             full_tries = CASE WHEN $3 THEN $2 - 1 ELSE 0 END, first_failed_at = NULL \
          WHERE recording_id = $1 AND kind = 'compose'",
     )
     .bind(id)
     .bind(run)
+    .bind(is_full_try)
     .execute(pool)
     .await
     .unwrap();
