@@ -15,6 +15,7 @@ import { sameName } from './suite/sameName.ts';
 import { screenShare } from './suite/screen.ts';
 import { shortCut } from './suite/shortCut.ts';
 import { speakers } from './suite/speakers.ts';
+import { tcpOnly, udpDies } from './suite/tcp.ts';
 import { twoRooms } from './suite/twoRooms.ts';
 import type { Case } from './types.ts';
 
@@ -22,5 +23,5 @@ import type { Case } from './types.ts';
 export const CASES: readonly Case[] = [
   join, oneToOne, five, twoRooms, mute, kick, deleteRoom, data, shortCut, resumeAfterCut, resumeAsked,
   fullReconnect, sameName, sameMoment, screenShare, speakers,
-  quality, resumePublish, recording,
+  quality, resumePublish, recording, tcpOnly, udpDies,
 ];
