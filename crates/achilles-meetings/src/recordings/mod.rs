@@ -6,6 +6,7 @@ pub(crate) mod events;
 pub(crate) mod finish;
 mod hash_worker;
 mod library;
+mod log_crypto;
 mod ownership;
 mod reconcile;
 mod service;
@@ -18,6 +19,10 @@ pub(crate) mod webhook;
 pub use hash_worker::{
     HashOutcome, RecordingHashDeps, drain_orphan_recording_keys, hash_once,
     run_recording_hash_worker,
+};
+pub use log_crypto::{
+    KeyMissing, LogKey, LogKeyConfigError, LogKeyring, MAX_LOG_OBJECT_BYTES,
+    MAX_LOG_OBJECTS_PER_RECORDING, OpenError, SealError, open_log_object, seal_log_object,
 };
 pub use ownership::recording_owned_keys;
 pub use reconcile::{
