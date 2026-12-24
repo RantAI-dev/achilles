@@ -6,6 +6,9 @@
 mod content;
 mod golden;
 mod package;
+#[path = "../read_support/mod.rs"]
+mod read_support;
+mod round_trip;
 mod support;
 
 /// The codec's reading of the shared cases, so that the parts here are the parts there.
