@@ -1,6 +1,6 @@
 /** The other people who have the document open, each once. */
 import { useEffect, useState } from 'react';
-import type { DocSession, PeerAwareness } from '../../../../lib/docSync/types';
+import type { DocSession, PeerAwareness } from '../../../lib/docSync/types';
 
 export interface Here {
   userId: string;
