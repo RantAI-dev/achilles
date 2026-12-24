@@ -2201,6 +2201,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sheets/{assetId}/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Makes a file from a stored sheet and answers where to download it for 300 seconds. */
+        post: operations["create_sheet_export"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/slides/{assetId}/comment-threads": {
         parameters: {
             query?: never;
@@ -3777,6 +3794,12 @@ export interface components {
             /** @description An RFC 3339 instant, in the future and at most 365 days ahead. */
             expiresAt?: string | null;
             role?: string | null;
+        };
+        CreateSheetExportRequest: {
+            /** @description `csv`. `xlsx` is not offered yet. */
+            format: string;
+            /** @description The sheet a `csv` holds: required for it, and refused for `xlsx`. */
+            sheetId?: string | null;
         };
         /** @description Request body for creating a comment thread on a deck. */
         CreateSlideThreadRequest: {
@@ -15863,6 +15886,109 @@ export interface operations {
                 };
             };
             /** @description Object storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_sheet_export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sheet asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSheetExportRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored file and its download URL */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfficeExportView"];
+                };
+            };
+            /** @description Wrong assetId or body, or no sheet with that id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request origin is not allowed, or the caller was deactivated */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not a Sheet, or missing, foreign, trashed or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The file is too large, or takes too much to make */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The body is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller has another export running, of any format */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server is busy or has no exports */
             503: {
                 headers: {
                     /** @description Seconds to wait before retrying */
