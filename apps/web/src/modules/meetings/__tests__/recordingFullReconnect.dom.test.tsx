@@ -5,7 +5,7 @@ import { cleanup } from '@testing-library/react';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
 import {
-  agreedToRec1, clock, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, settle, type Page, type ServerSays,
+  agreedToRec1, clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, settle, type Page, type ServerSays,
 } from './recordingRoomHarness';
 
 mock.module('livekit-client', fakeLivekitClient);
@@ -186,6 +186,25 @@ describe('a server that changes what it asks for during the cut', () => {
     expect([page.live(), page.line()]).toEqual(['mic camera', BOTH]);
     page.stop();
   });
+
+  for (const [name, says, left] of [
+    ['true', enforced(REC_1), 'mic camera'], ['false', REC_1, 'nothing'],
+  ] as const) {
+    it(`gets the devices off at the reconnect when a recording started during the cut (consentEnforced ${name})`, async () => {
+      const page = await joined(false);
+      const answer = page.holdAnswers();
+      await page.cut();
+      expect(page.live()).toBe('mic camera');
+      page.serverSays(says);
+      page.serverHolds(true);
+      await back(page, true);
+      expect([FakeRoom.published, page.liveAtReport()]).toEqual([['mic camera'], 'nothing']);
+      expect([page.live(), page.notice()]).toEqual(['nothing', 'unnamed']);
+      await answer();
+      expect([page.live(), page.notice()]).toEqual([left, 'rec-1']);
+      page.stop();
+    });
+  }
 
   it('gets the devices off at the reconnect when it now asks for a hold, and back with the answer', async () => {
     const page = await joined(false);
