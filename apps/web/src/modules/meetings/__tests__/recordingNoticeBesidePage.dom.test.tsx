@@ -13,11 +13,12 @@ const promptWith = (leftOutUntilStay: boolean): RecordingConsentPrompt => ({
 
 function openPage() {
   const calls = { stay: 0, leave: 0, sent: 0 };
+  const chat = { isGone: false, isDisabled: false };
   const ui = (prompt: RecordingConsentPrompt | null) => (
     <>
       <button type="button">Microphone</button>
       <form onSubmit={(e) => { e.preventDefault(); calls.sent += 1; }}>
-        <input aria-label="Message" />
+        {!chat.isGone && <input aria-label="Message" disabled={chat.isDisabled} />}
       </form>
       <RecordingConsentDialog
         prompt={prompt}
@@ -32,7 +33,7 @@ function openPage() {
     // The dialog moves the focus in the frame after it opens.
     await new Promise((resolve) => setTimeout(resolve, 50));
   };
-  return { calls, show, user: userEvent.setup() };
+  return { calls, chat, show, user: userEvent.setup() };
 }
 
 const field = () => screen.getByLabelText<HTMLInputElement>('Message');
@@ -86,6 +87,51 @@ describe('a notice that leaves the page in use', () => {
     expect(has(button('Stay'))).toBe(true);
     await show(promptWith(true));
     expect(has(field())).toBe(true);
+  });
+
+  for (const [name, tabs] of [['Stay', 0], ['Leave', 1]] as const) {
+    const places = {
+      'was on no element': () => {},
+      'was on one that is gone': (chat: { isGone: boolean }) => { chat.isGone = true; },
+      'was on one that is disabled now': (chat: { isDisabled: boolean }) => { chat.isDisabled = true; },
+    };
+    for (const [place, change] of Object.entries(places)) {
+      it(`keeps the focus on ${name} after a notice that keeps the devices off when the focus before ${place}`, async () => {
+        const { calls, chat, show, user } = openPage();
+        if (place !== 'was on no element') await user.click(field());
+        await show(promptWith(false));
+        for (let i = 0; i < tabs; i += 1) await user.tab();
+        expect(has(button(name))).toBe(true);
+        change(chat);
+        await show(promptWith(true));
+        expect([has(button(name)), calls.stay, calls.leave]).toEqual([true, 0, 0]);
+      });
+    }
+
+    it(`keeps the focus on ${name} through both changes when the person had gone there from the page`, async () => {
+      const { calls, show, user } = openPage();
+      await user.click(field());
+      await show(promptWith(true));
+      button(name).focus();
+      await show(promptWith(false));
+      expect(has(button(name))).toBe(true);
+      await show(promptWith(true));
+      expect([has(button(name)), calls.stay, calls.leave]).toEqual([true, 0, 0]);
+    });
+  }
+
+  it('gives the focus back each time that a notice which keeps the devices off has taken it', async () => {
+    const { calls, show, user } = openPage();
+    await user.click(field());
+    for (let i = 0; i < 2; i += 1) {
+      await show(promptWith(false));
+      expect(has(button('Stay'))).toBe(true);
+      await user.tab();
+      expect(has(button('Leave'))).toBe(true);
+      await show(promptWith(true));
+      expect(has(field())).toBe(true);
+    }
+    expect([calls.stay, calls.leave]).toEqual([0, 0]);
   });
 
   it('gives way to a notice that keeps the devices off, which takes the focus', async () => {
