@@ -50,6 +50,7 @@ export const ERROR_CODES = {
   space_not_empty: { status: 409, message: "This Space still contains files. Remove them, including files in Trash, before deleting it." },
   space_legal_hold: { status: 409, message: "This Space is under a legal hold and cannot be deleted." },
   update_too_costly: { status: 413, message: "The change is too costly to apply." },
+  recording_withdrawal_not_supported: { status: 409, message: "This recording does not support withdrawing consent. Leave the meeting instead." },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

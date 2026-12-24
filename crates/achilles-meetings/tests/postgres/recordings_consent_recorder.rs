@@ -1,0 +1,413 @@
+//! PostgreSQL tests for what a `rust` recording does with the stored answers: the counters of its
+//! capture job, the intervals its recorder will read, and the order of the locks.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use achilles_auth::OrgRole;
+use achilles_core::error::ApiError;
+use achilles_core::error_codes::ErrorCode;
+use achilles_meetings::recordings_for_test::lock_recording;
+use achilles_meetings::{ConsentInput, MeetingError, RecordingEndReason, RecordingStatus};
+use sqlx::PgPool;
+use tokio::sync::Barrier;
+use uuid::Uuid;
+
+use crate::pg::TestDb;
+use crate::recordings_composing_support::{
+    add_log_object, composing_recording, job_of, rows_of, run_to_composing, rust_recording_in,
+};
+use crate::recordings_consent_support::{
+    Person, admitted, answer, assert_err_code, counters, host, interval, intervals_of, prompt,
+    recording_service, stay, stored_answers, view_of, withdraw,
+};
+use crate::recordings_support::setup_live_meeting;
+
+/// Gives the capture job a worker, as its claim will.
+async fn run_capture_job(pool: &PgPool, recording_id: Uuid) {
+    let changed = sqlx::query(
+        "UPDATE meeting_recording_jobs \
+         SET status = 'running', fence = 1, attempts = 1, owner = 'worker-1', \
+             lease_until = now() + interval '1 minute' \
+         WHERE recording_id = $1 AND kind = 'capture'",
+    )
+    .bind(recording_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert_eq!(changed.rows_affected(), 1);
+}
+
+/// Writes one answer by SQL, `at_us` microseconds after the epoch.
+async fn store_at(
+    pool: &PgPool,
+    recording_id: Uuid,
+    who: &Person,
+    input: ConsentInput,
+    at_us: i64,
+) {
+    sqlx::query(
+        "INSERT INTO meeting_recording_consents \
+             (id, org_id, recording_id, participant_id, connection_id, revision, decision, \
+              source, decided_at) \
+         SELECT $1, org_id, id, $3, $4, $5, $6, 'prompt', \
+                timestamptz 'epoch' + $7 * interval '1 microsecond' \
+         FROM meeting_recordings WHERE id = $2",
+    )
+    .bind(Uuid::now_v7())
+    .bind(recording_id)
+    .bind(who.participant_id)
+    .bind(&input.connection_id)
+    .bind(input.revision)
+    .bind(input.decision.as_str())
+    .bind(at_us)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_stay_raises_the_view_counter_and_a_withdrawal_raises_both() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Starting).await;
+    assert_eq!(counters(&db.pool, rec).await, Some((0, 0)));
+
+    let job_before = job_of(&db.pool, rec, "capture").await;
+    for (input, expected) in [
+        (stay("PA_a", 1), (0, 1)),
+        (withdraw("PA_a", 2), (1, 2)),
+        (stay("PA_a", 3), (1, 3)),
+        (stay("PA_b", 1), (1, 4)),
+        (withdraw("PA_b", 2), (2, 5)),
+    ] {
+        answer(&db.pool, &fix, &ana, rec, input).await.unwrap();
+        assert_eq!(counters(&db.pool, rec).await, Some(expected));
+    }
+    assert_eq!(job_of(&db.pool, rec, "capture").await, job_before);
+    assert_eq!(view_of(&db.pool, rec).await.consent_seq, 2);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_withdrawal_is_taken_until_the_capture_job_ends() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let ben = admitted(&db.pool, &fix, "Ben", OrgRole::Member).await;
+
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Stopping).await;
+    // The job is still queued.
+    answer(&db.pool, &fix, &ben, rec, withdraw("PA_b", 1))
+        .await
+        .unwrap();
+    run_capture_job(&db.pool, rec).await;
+    answer(&db.pool, &fix, &ana, rec, withdraw("PA_a", 1))
+        .await
+        .unwrap();
+    assert_err_code(
+        answer(&db.pool, &fix, &ana, rec, stay("PA_a", 2)).await,
+        ErrorCode::RecordingNotActive,
+        409,
+    );
+
+    add_log_object(&db.pool, rec, 1, 0).await;
+    assert!(run_to_composing(&db.pool, rec, RecordingEndReason::HostStopped, None).await);
+    assert_eq!(
+        job_of(&db.pool, rec, "capture").await.unwrap().status,
+        "done"
+    );
+    for late in [withdraw("PA_a", 2), stay("PA_a", 2)] {
+        assert_err_code(
+            answer(&db.pool, &fix, &ana, rec, late).await,
+            ErrorCode::RecordingNotActive,
+            409,
+        );
+    }
+
+    // The job alone decides too: a capture that is done while the row still says `stopping`.
+    let rec2 = rust_recording_in(&db.pool, &fix, RecordingStatus::Stopping).await;
+    for status in ["done", "failed"] {
+        sqlx::query(
+            "UPDATE meeting_recording_jobs SET status = $2 \
+             WHERE recording_id = $1 AND kind = 'capture'",
+        )
+        .bind(rec2)
+        .bind(status)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        assert_err_code(
+            answer(&db.pool, &fix, &ana, rec2, withdraw("PA_a", 1)).await,
+            ErrorCode::RecordingNotActive,
+            409,
+        );
+    }
+
+    assert_eq!(
+        stored_answers(&db.pool, rec).await,
+        vec![
+            prompt(&ben, "PA_b", 1, "withdraw"),
+            prompt(&ana, "PA_a", 1, "withdraw"),
+        ]
+    );
+    assert_eq!(counters(&db.pool, rec).await, Some((2, 2)));
+    assert_eq!(counters(&db.pool, rec2).await, Some((0, 0)));
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn the_view_holds_an_interval_for_each_stay_of_each_connection() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
+    let empty = view_of(&db.pool, rec).await;
+    assert_eq!((empty.consent_seq, empty.intervals.len()), (0, 0));
+    assert!(empty.server_now_us > 0);
+
+    // Two tabs, one of which takes its answer back.
+    answer(&db.pool, &fix, &ana, rec, stay("PA_tab1", 1))
+        .await
+        .unwrap();
+    answer(&db.pool, &fix, &ana, rec, stay("PA_tab2", 1))
+        .await
+        .unwrap();
+    answer(&db.pool, &fix, &ana, rec, withdraw("PA_tab1", 2))
+        .await
+        .unwrap();
+    assert_eq!(
+        intervals_of(&db.pool, rec).await,
+        vec![
+            interval(&ana, "PA_tab1", false),
+            interval(&ana, "PA_tab2", true),
+        ]
+    );
+    // Staying again opens a second interval after the first.
+    answer(&db.pool, &fix, &ana, rec, stay("PA_tab1", 3))
+        .await
+        .unwrap();
+    // Somebody who joins late and only refuses is in no interval.
+    let late = admitted(&db.pool, &fix, "Late", OrgRole::Member).await;
+    answer(&db.pool, &fix, &late, rec, withdraw("PA_late", 1))
+        .await
+        .unwrap();
+
+    let view = view_of(&db.pool, rec).await;
+    assert_eq!(view.consent_seq, 2);
+    let tab1: Vec<_> = view
+        .intervals
+        .iter()
+        .filter(|i| i.connection_id == "PA_tab1")
+        .collect();
+    assert_eq!((view.intervals.len(), tab1.len()), (3, 2));
+    let ended = tab1[0].to_us.unwrap();
+    assert!(tab1[0].from_us < ended && ended < tab1[1].from_us);
+    assert_eq!(tab1[1].to_us, None);
+    assert!(
+        view.intervals
+            .iter()
+            .all(|i| i.from_us < view.server_now_us)
+    );
+    assert!(empty.server_now_us < tab1[0].from_us);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn the_highest_revision_wins_whatever_the_order_of_arrival() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let ben = admitted(&db.pool, &fix, "Ben", OrgRole::Member).await;
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
+
+    // Through the service: the withdrawal overtakes the Stay it follows.
+    answer(&db.pool, &fix, &ana, rec, withdraw("PA_a", 2))
+        .await
+        .unwrap();
+    answer(&db.pool, &fix, &ana, rec, stay("PA_a", 1))
+        .await
+        .unwrap();
+    assert_eq!(
+        stored_answers(&db.pool, rec).await,
+        vec![prompt(&ana, "PA_a", 2, "withdraw")]
+    );
+    assert_eq!(intervals_of(&db.pool, rec).await, vec![]);
+
+    // The view does not lean on that: it reads rows in any order of arrival.
+    let base = 1_800_000_000_000_000;
+    for (input, at) in [
+        // The Stay came after the withdrawal that follows it, and in the same microsecond.
+        (withdraw("late", 2), 10),
+        (stay("late", 1), 20),
+        (withdraw("same", 2), 10),
+        (stay("same", 1), 10),
+        // The earliest later answer ends it, not the next number.
+        (stay("skip", 1), 10),
+        (withdraw("skip", 3), 30),
+        (withdraw("skip", 2), 40),
+        // A Stay after a Stay: two intervals that touch.
+        (stay("twice", 1), 10),
+        (stay("twice", 2), 25),
+    ] {
+        store_at(&db.pool, rec, &ben, input, base + at).await;
+    }
+    let bens: Vec<(String, i64, Option<i64>)> = view_of(&db.pool, rec)
+        .await
+        .intervals
+        .into_iter()
+        .map(|i| {
+            assert_eq!(i.identity, ben.participant_id.hyphenated().to_string());
+            (i.connection_id, i.from_us - base, i.to_us.map(|t| t - base))
+        })
+        .collect();
+    assert_eq!(
+        bens,
+        vec![
+            ("skip".to_owned(), 10, Some(30)),
+            ("twice".to_owned(), 10, Some(25)),
+            ("twice".to_owned(), 25, None),
+        ]
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn answers_outlive_the_participant_and_go_with_the_recording() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
+    answer(&db.pool, &fix, &ana, rec, stay("PA_a", 1))
+        .await
+        .unwrap();
+    add_log_object(&db.pool, rec, 1, 0).await;
+    assert!(run_to_composing(&db.pool, rec, RecordingEndReason::HostStopped, None).await);
+
+    let gone = sqlx::query("DELETE FROM meeting_participants WHERE id = $1")
+        .bind(ana.participant_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(gone.rows_affected(), 1);
+    assert_eq!(
+        stored_answers(&db.pool, rec).await,
+        vec![prompt(&ana, "PA_a", 1, "stay")]
+    );
+    assert_eq!(
+        intervals_of(&db.pool, rec).await,
+        vec![interval(&ana, "PA_a", true)]
+    );
+
+    recording_service(&db.pool)
+        .delete(&host(&db.pool, &fix).await.caller, fix.meeting_id, rec)
+        .await
+        .unwrap();
+    assert_eq!(
+        rows_of(&db.pool, "meeting_recording_consents", rec).await,
+        0
+    );
+    db.finish().await;
+}
+
+/// Two people answer over and over until the recording is gone. Every answer has to be stored, or
+/// refused because the recording ended or is gone. A deadlock would be an internal failure.
+async fn answer_until_gone(
+    pool: PgPool,
+    person: achilles_meetings::Caller,
+    meeting_id: Uuid,
+    recording_id: Uuid,
+    start: Arc<Barrier>,
+) -> u32 {
+    let svc = recording_service(&pool);
+    start.wait().await;
+    let mut stored = 0;
+    for n in 0..400 {
+        let connection = format!("PA_{}", n / 20);
+        let revision = n % 20 + 1;
+        let input = if n % 2 == 0 {
+            stay(&connection, revision)
+        } else {
+            withdraw(&connection, revision)
+        };
+        match svc
+            .store_consent(&person, meeting_id, recording_id, &input)
+            .await
+        {
+            Ok(_) => stored += 1,
+            Err(MeetingError::NotFound) => return stored,
+            Err(err) => {
+                let api = ApiError::from(err);
+                assert_eq!(
+                    api.code(),
+                    ErrorCode::RecordingNotActive,
+                    "{:?}",
+                    api.cause()
+                );
+            }
+        }
+    }
+    panic!("the recording was never deleted");
+}
+
+#[tokio::test]
+async fn a_delete_against_answers_never_deadlocks() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let host_c = host(&db.pool, &fix).await.caller;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let ben = admitted(&db.pool, &fix, "Ben", OrgRole::Member).await;
+    let mut stored = 0;
+
+    for round in 0..40_u64 {
+        // An active recording takes the answers, and only its cascade deletes it. A composing one
+        // refuses them after the same locks, and its host deletes it through the service.
+        let is_active = round % 2 == 0;
+        let rec = if is_active {
+            rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await
+        } else {
+            composing_recording(&db.pool, &fix).await
+        };
+        let start = Arc::new(Barrier::new(3));
+        let writers: Vec<_> = [&ana, &ben]
+            .into_iter()
+            .map(|person| {
+                tokio::spawn(answer_until_gone(
+                    db.pool.clone(),
+                    person.caller.clone(),
+                    fix.meeting_id,
+                    rec,
+                    Arc::clone(&start),
+                ))
+            })
+            .collect();
+
+        start.wait().await;
+        tokio::time::sleep(Duration::from_millis(round)).await;
+        if is_active {
+            let mut tx = db.pool.begin().await.unwrap();
+            lock_recording(&mut tx, rec).await.unwrap().unwrap();
+            sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
+                .bind(rec)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        } else {
+            recording_service(&db.pool)
+                .delete(&host_c, fix.meeting_id, rec)
+                .await
+                .unwrap();
+        }
+        for writer in writers {
+            stored += writer.await.unwrap();
+        }
+        assert_eq!(
+            rows_of(&db.pool, "meeting_recording_consents", rec).await,
+            0
+        );
+    }
+    assert!(stored > 0, "no answer was stored next to a delete");
+    db.finish().await;
+}
