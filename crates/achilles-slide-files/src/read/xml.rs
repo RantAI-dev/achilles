@@ -4,8 +4,10 @@
 use achilles_office::OfficeError;
 use achilles_office::ooxml::xml_in::{Element, Node, XmlReader, namespace};
 
-/// The most elements of one part.
+/// The most elements, attributes and bytes of one part.
 const MAX_ELEMENTS: usize = 400_000;
+const MAX_ATTRIBUTES: usize = 800_000;
+const MAX_PART_BYTES: usize = 32 << 20;
 /// An `mc:Choice` of this namespace is taken: it is how a paragraph holds an equation, which must
 /// be seen to be listed.
 const UNDERSTOOD: &[&str] = &["http://schemas.microsoft.com/office/drawing/2010/main"];
@@ -87,14 +89,19 @@ impl Xml {
 
 /// The root element of a part. A `DOCTYPE` or an entity is refused by the reader.
 pub(crate) fn parse(bytes: &[u8]) -> Result<Xml, OfficeError> {
+    if bytes.len() > MAX_PART_BYTES {
+        return Err(OfficeError::PayloadTooLarge);
+    }
     let mut reader = XmlReader::new(bytes, UNDERSTOOD)?;
     let mut open = vec![Xml::default()];
     let mut elements = 0_usize;
+    let mut attributes = 0_usize;
     loop {
         match reader.next_node()? {
             Node::Start(element) => {
                 elements += 1;
-                if elements > MAX_ELEMENTS {
+                attributes += element.attributes().count();
+                if elements > MAX_ELEMENTS || attributes > MAX_ATTRIBUTES {
                     return Err(OfficeError::PayloadTooLarge);
                 }
                 open.push(Xml::new(&element));
