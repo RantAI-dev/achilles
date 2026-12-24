@@ -3,7 +3,7 @@ import type { ShownConnectionQuality } from './connectionQuality';
 export interface CameraPublication<Quality> {
   source: string;
   /** What was last asked for; the client reports HIGH until something was. */
-  readonly videoQuality?: Quality;
+  readonly videoQuality?: unknown;
   setVideoQuality(quality: Quality): void;
 }
 

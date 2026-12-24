@@ -27,8 +27,10 @@ import {
   type MediaSessionSnapshot,
   type MeetingReaction,
 } from './mediaSession';
+import { createCameraQualityRule } from './cameraQualityRule';
 import { createConnectionQualityTracker } from './connectionQuality';
 import { createDisconnectGrace } from './disconnectGrace';
+import { sayLeaveGoodbye } from './leaveGoodbye';
 import { createLocalLinkMonitor } from './localLinkMonitor';
 import { disconnectOnPageHide } from './pageLeave';
 import { setScreenShareWithAudio } from './screenShareConfig';
@@ -36,8 +38,6 @@ import { createPresenceHints } from './roomPresence';
 
 const REACTION_TTL_MS = 4000;
 const MAX_REACTIONS = 20;
-const LEAVE_FLUSH_MS = 150;
-const LEAVE_GOODBYE_BUDGET_MS = 450;
 
 const encoder = new TextEncoder();
 
@@ -55,6 +55,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       const reactionTimers = new Map<string, ReturnType<typeof setTimeout>>();
       const presence = createPresenceHints();
       const qualityTracker = createConnectionQualityTracker(() => emit());
+      const cameraQuality = createCameraQualityRule(lk, room, () => qualityTracker.get(room.localParticipant.identity));
       const disconnectGrace = createDisconnectGrace(() => emit());
       const announcedTimers = new Map<string, ReturnType<typeof setTimeout>>();
       const leftTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -135,6 +136,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       let snapshot: MediaSessionSnapshot = buildSnapshot();
 
       function emit(): void {
+        if (!leftByUser) cameraQuality.apply(); // leave() drops the marks: nothing to ask for on the way out
         snapshot = buildSnapshot();
         for (const listener of [...listeners]) {
           listener();
@@ -553,24 +555,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           linkMonitor.stop();
           clearTimerMap(reactionTimers);
           clearPresenceTimers();
-          // Say goodbye while still connected; bounded so a stuck send never blocks the leave.
-          // publishData resolves once the packet is queued, and the leave request on the signal
-          // socket can reach the server first and drop it, so give the data channel a moment.
-          try {
-            await Promise.race([
-              room.localParticipant
-                .publishData(encoder.encode(JSON.stringify({ state: 'left' })), {
-                  reliable: true,
-                  topic: MEDIA_TOPICS.presence,
-                })
-                .then(() => new Promise<void>((resolve) => setTimeout(resolve, LEAVE_FLUSH_MS))),
-              new Promise<void>((resolve) => {
-                setTimeout(resolve, LEAVE_GOODBYE_BUDGET_MS);
-              }),
-            ]);
-          } catch {
-            // A failed goodbye only costs the host the server's batched disconnect.
-          }
+          await sayLeaveGoodbye(room.localParticipant);
           try {
             await room.disconnect();
           } finally {

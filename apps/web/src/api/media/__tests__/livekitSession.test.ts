@@ -202,6 +202,7 @@ mock.module('livekit-client', () => ({
   DisconnectReason,
   ConnectionState,
   ParticipantKind,
+  VideoQuality: { LOW: 0, HIGH: 2 },
   AudioPresets: { musicStereo: MUSIC_STEREO },
 }));
 
@@ -1099,5 +1100,30 @@ describe('createLiveKitAdapter screen share sound and connection quality', () =>
       session.getSnapshot().participants.filter((p) => p.identity === 'EG_room-1')
     ).toHaveLength(0);
     await session.leave();
+  });
+});
+
+describe('createLiveKitAdapter camera quality on a weak own link', () => {
+  it('asks for low remote cameras when the own link is lost, and nothing more on leave', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const asked: number[] = [];
+    const camera = {
+      source: Track.Source.Camera,
+      get videoQuality() {
+        return asked.at(-1);
+      },
+      setVideoQuality: (quality: number) => asked.push(quality),
+    };
+    const remote = Object.assign(new FakeParticipant('jordan-lee'), {
+      trackPublications: new Map([['TR_camera', camera]]),
+    });
+    room.remoteParticipants.set(remote.identity, remote);
+
+    room.emit(RoomEvent.ConnectionQualityChanged, 'lost', room.localParticipant);
+    expect(asked).toEqual([0]);
+
+    await session.leave();
+    expect(asked).toEqual([0]);
   });
 });
