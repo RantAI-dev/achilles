@@ -2,6 +2,10 @@
 //! A child of `service`, so it reaches the service's private helpers without widening them.
 
 use super::*;
+use crate::orphan_keys::enqueue_orphan_key;
+
+/// Long enough for a commit whose answer was lost to reach the database.
+const LOST_COMMIT_DRAIN_DELAY: Duration = Duration::from_secs(3600);
 
 impl BlobService {
     /// Stores `bytes` as a ready blob under `id`, for trusted server-side writes such as seed-dev.
@@ -228,10 +232,21 @@ impl BlobService {
             self.best_effort_delete(&key).await;
             return Err(err);
         }
-        if let Err(err) = tx.commit().await {
-            self.best_effort_delete(&key).await;
+        // The commit may have reached the database although its answer is lost, so the object is
+        // not deleted here: the orphan drain deletes it only when no row names it.
+        if let Err(err) = self.commit_through_seam(tx).await {
+            if let Err(queue) = self.queue_orphan_key(&key).await {
+                tracing::warn!(key, error = %queue, "queueing a stored object failed");
+            }
             return Err(BlobError::from(err));
         }
         stored.into_blob()
+    }
+
+    async fn queue_orphan_key(&self, key: &str) -> Result<(), BlobError> {
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        enqueue_orphan_key(&mut tx, key, None, LOST_COMMIT_DRAIN_DELAY).await?;
+        tx.commit().await?;
+        Ok(())
     }
 }
