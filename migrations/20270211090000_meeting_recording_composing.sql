@@ -37,6 +37,9 @@ $$;
 -- A constant default is stored in the catalog, so the new column rewrites no row either.
 ALTER TABLE meeting_recordings
     ADD COLUMN recorder_backend text NOT NULL DEFAULT 'egress',
+    -- Raised when a recorder had to leave people or their pictures out of the file. Never lowered.
+    ADD COLUMN missing_people boolean NOT NULL DEFAULT false,
+    ADD COLUMN missing_pictures boolean NOT NULL DEFAULT false,
     DROP CONSTRAINT ck_meeting_recordings_status,
     DROP CONSTRAINT ck_meeting_recordings_ended_at,
     DROP CONSTRAINT ck_meeting_recordings_end_reason_status,
@@ -83,6 +86,7 @@ CREATE TABLE meeting_recording_jobs (
     joined_at timestamptz NULL,
     -- Capture: grows with every withdrawn consent.
     consent_seq bigint NOT NULL DEFAULT 0,
+    consent_view_seq bigint NOT NULL DEFAULT 0,
     attempts integer NOT NULL DEFAULT 0,
     next_at timestamptz NOT NULL DEFAULT now(),
     -- Compose: the end of the capture plus 72 hours. The raw log is not kept longer.
@@ -157,18 +161,19 @@ CREATE TABLE meeting_recording_log_keys (
 );
 
 -- Objects of a recording that are still to be removed. No foreign key, so a delete never blocks and
--- the rows outlive the recording, its meeting and its organization. `log` names the raw log, `all`
--- the raw log and every file of a compose run.
+-- the rows outlive the recording, its meeting and its organization. A row always means the same:
+-- remove every object of this recording id that no row and no blob owns. Each write raises
+-- `version` and sets `armed_at`, so a pass can tell that the row was written again after it began.
 CREATE TABLE meeting_recording_purges (
     recording_id uuid PRIMARY KEY,
     org_id uuid NOT NULL,
-    scope text NOT NULL,
     next_at timestamptz NOT NULL DEFAULT now(),
     passes integer NOT NULL DEFAULT 0,
     empty_passes integer NOT NULL DEFAULT 0,
+    version bigint NOT NULL DEFAULT 1,
+    armed_at timestamptz NOT NULL DEFAULT now(),
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT ck_meeting_recording_purges_scope CHECK (scope IN ('log', 'all')),
     CONSTRAINT ck_meeting_recording_purges_passes CHECK (passes >= 0),
     CONSTRAINT ck_meeting_recording_purges_empty_passes CHECK (empty_passes >= 0)
 );
@@ -185,21 +190,22 @@ CREATE TRIGGER trg_meeting_recordings_orphan_key_on_delete
     WHEN (OLD.status IN ('processing', 'composing'))
     EXECUTE FUNCTION record_orphan_meeting_recording_key();
 
--- A deleted `rust` recording leaves its objects to the purge. A `log` row that is already there is
--- raised to `all` and starts again, because no pass has looked at the wider scope yet.
+-- A deleted `rust` recording leaves its objects to the purge. A purge row that is already there
+-- starts again with a higher version, because no pass has looked since this delete. The same
+-- statement is in `write_purge_row` of the meetings crate: change both together.
 CREATE FUNCTION record_meeting_recording_purge() RETURNS trigger
 LANGUAGE plpgsql
 AS $$
 BEGIN
-    INSERT INTO meeting_recording_purges (recording_id, org_id, scope)
-    VALUES (OLD.id, OLD.org_id, 'all')
+    INSERT INTO meeting_recording_purges (recording_id, org_id)
+    VALUES (OLD.id, OLD.org_id)
     ON CONFLICT (recording_id) DO UPDATE
-        SET scope = 'all',
-            next_at = now(),
+        SET next_at = now(),
             passes = 0,
             empty_passes = 0,
-            updated_at = now()
-        WHERE meeting_recording_purges.scope <> 'all';
+            armed_at = now(),
+            version = meeting_recording_purges.version + 1,
+            updated_at = now();
     RETURN NULL;
 END;
 $$;
