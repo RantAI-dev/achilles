@@ -84,7 +84,7 @@ class View implements SheetView {
   }
 
   filter(): SheetFilter | null {
-    return null;
+    return this.sheet.filter();
   }
 
   usedArea(): Area | null {
