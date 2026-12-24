@@ -4,9 +4,9 @@ import type { CalendarRoomBooking } from './calendarMappers';
 const STEP_MS = 15 * 60_000;
 
 /** Half-open ranges in ms overlap when each starts before the other ends. */
-const overlaps = (aStart: number, aEnd: number, bStart: number, bEnd: number) => aStart < bEnd && bStart < aEnd;
+export const overlaps = (aStart: number, aEnd: number, bStart: number, bEnd: number) => aStart < bEnd && bStart < aEnd;
 
-export interface GuestClash {
+interface GuestClash {
   userId: string;
   startAt: string;
   endAt: string;

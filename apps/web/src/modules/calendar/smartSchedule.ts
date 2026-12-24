@@ -1,6 +1,7 @@
 import type { RoomResponse } from '../../api/clients/calendar';
 import { wallClockToInstant } from '../../lib/zonedTime';
 import { buildStartLocal } from './calendarMappers';
+import { overlaps as rangesOverlap } from './quickCreateSlots';
 
 const SLOT_MINUTES = 60;
 
@@ -42,7 +43,7 @@ function slotRangeMs(dateIso: string, startHour: number, ianaTimeZone: string): 
 }
 
 function overlaps(startMs: number, endMs: number, startAt: string, endAt: string): boolean {
-  return startMs < Date.parse(endAt) && Date.parse(startAt) < endMs;
+  return rangesOverlap(startMs, endMs, Date.parse(startAt), Date.parse(endAt));
 }
 
 /**
