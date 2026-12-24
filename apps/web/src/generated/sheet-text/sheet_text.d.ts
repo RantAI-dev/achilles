@@ -5,6 +5,11 @@
 export class SheetTexts {
     free(): void;
     [Symbol.dispose](): void;
+    /**
+     * `1` or `0` for each of `cells`, `[text, number | null][]`: whether it passes the
+     * `FilterCondition`.
+     */
+    filterCells(condition: string, cells: string): string;
     constructor();
     /**
      * `{"text", "caret"}` of the typed text moved from the held structure to `next`. Both carets
@@ -36,6 +41,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_sheettexts_free: (a: number, b: number) => void;
+    readonly sheettexts_filterCells: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly sheettexts_new: () => number;
     readonly sheettexts_retarget: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly sheettexts_setStructure: (a: number, b: number, c: number, d: number) => void;

@@ -1,5 +1,6 @@
 export const memory: WebAssembly.Memory;
 export const __wbg_sheettexts_free: (a: number, b: number) => void;
+export const sheettexts_filterCells: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
 export const sheettexts_new: () => number;
 export const sheettexts_retarget: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
 export const sheettexts_setStructure: (a: number, b: number, c: number, d: number) => void;
