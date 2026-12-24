@@ -55,7 +55,7 @@ impl RecorderControl {
     /// call writes nothing and answers [`ControlError::KeyMissing`].
     pub async fn claim_capture(&self, owner: &str) -> Result<Option<CaptureGrant>, ControlError> {
         check_owner(owner)?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let answer = self.claim_capture_in(&mut tx, owner).await;
         settle(tx, answer).await
     }
@@ -115,14 +115,14 @@ impl RecorderControl {
         fence: i64,
         joined: bool,
     ) -> Result<Lease, ControlError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let answer = renew_in(&mut tx, recording_id, fence, joined).await;
         if let Some(lease) = settle(tx, answer).await? {
             return Ok(lease);
         }
         // The recorder says for the first time that it is in the room. That may change the
         // status of the recording, so this once the recording's locks are taken before the job.
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let answer = first_joined_renew_in(&mut tx, recording_id, fence).await;
         settle(tx, answer).await
     }
@@ -133,7 +133,7 @@ impl RecorderControl {
         recording_id: Uuid,
         fence: i64,
     ) -> Result<ConsentView, ControlError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let answer = async {
             lock_job(&mut tx, recording_id, CAPTURE, fence)
                 .await?
@@ -154,7 +154,7 @@ impl RecorderControl {
         meta: LogObjectMeta,
         consent_seq: i64,
     ) -> Result<(), ControlError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let answer = record_in(&mut tx, recording_id, fence, meta, consent_seq).await;
         settle(tx, answer).await
     }
@@ -167,7 +167,7 @@ impl RecorderControl {
         fence: i64,
         end: CaptureEnd,
     ) -> Result<(), ControlError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let answer = finish_in(&mut tx, recording_id, fence, end).await;
         settle(tx, answer).await
     }
