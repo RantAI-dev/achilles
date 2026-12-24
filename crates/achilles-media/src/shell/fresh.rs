@@ -17,7 +17,7 @@ use crabkit_proto as pb;
 use crabkit_proto::Message as _;
 use tokio::sync::Notify;
 
-use crate::{Current, EventReceiver, HostEvent, decisions};
+use crate::{Current, HostEvent, decisions};
 
 /// How long a fresh token is valid.
 ///
@@ -129,23 +129,15 @@ impl Changes {
         self.listeners().1.len()
     }
 
-    /// Reads the engine's events for as long as it runs.
-    ///
-    /// The webhooks among them are dropped here: nothing sends them yet. Reading them keeps the
-    /// engine from pausing its commands for a shell that is behind.
-    pub(crate) async fn follow(self: Arc<Self>, mut events: EventReceiver) {
-        while let Some(event) = events.recv().await {
-            match event {
-                HostEvent::ClaimsChanged { room, identity } => {
-                    self.tell(|l| l.room == room && l.identity == identity);
-                }
-                // The change may be among what is missing, so everybody gets a fresh token.
-                HostEvent::Lost { count } => {
-                    tracing::warn!(count, "events of the media engine were lost");
-                    self.tell(|_| true);
-                }
-                HostEvent::Webhook(_) | HostEvent::RoomClosed { .. } => {}
+    /// Tells the connections that a report of the engine is about.
+    pub(crate) fn hear(&self, event: &HostEvent) {
+        match event {
+            HostEvent::ClaimsChanged { room, identity } => {
+                self.tell(|l| l.room == *room && l.identity == *identity);
             }
+            // The change may be among what is missing, so everybody gets a fresh token.
+            HostEvent::Lost { .. } => self.tell(|_| true),
+            HostEvent::Webhook(_) | HostEvent::RoomClosed { .. } => {}
         }
     }
 }
