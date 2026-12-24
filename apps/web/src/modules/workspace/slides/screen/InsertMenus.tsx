@@ -62,7 +62,7 @@ export function LayoutFace({ model, imageUrl, layout }: { model: DeckModel; imag
   const page = model.page(layout.id);
   return (
     <>
-      <span className="block border border-border bg-card">{page && <Thumbnail page={page} width={112} imageUrl={imageUrl} />}</span>
+      <span className="block border border-border bg-card">{page && <Thumbnail page={page} width={112} imageUrl={imageUrl} prompts />}</span>
       <span className="text-xs">{layout.name ?? 'Layout'}</span>
     </>
   );
