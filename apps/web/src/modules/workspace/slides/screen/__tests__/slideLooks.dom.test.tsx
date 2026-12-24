@@ -1,7 +1,8 @@
-// Background and layout of the chosen slides, from the toolbar while no box is chosen.
+// The look of the chosen slides and of the deck, from the toolbar while no box is chosen.
 import { describe, expect, it } from 'bun:test';
 import { act, fireEvent, screen } from '@testing-library/react';
 import type { DeckModel } from '../../model/deckModel';
+import { THEMES } from '../looks/themes';
 import { mount, room, served, slideIds, slidesOf } from './support';
 
 type View = Awaited<ReturnType<typeof mount>>;
@@ -85,6 +86,37 @@ describe('the look of the chosen slides', () => {
     expect(slideIds(view.h)).toHaveLength(3);
     await press(view, 'Layout');
     expect(screen.getByRole('menuitemradio', { name: 'Title only' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('takes a theme as one step, the present one marked', async () => {
+    const view = await opened();
+    const theme = () => served(view.h, (model) => model.theme('s1')!);
+    const marked = () => screen.getAllByRole('menuitemradio').filter((item) => item.getAttribute('aria-checked') === 'true').map((item) => item.textContent);
+    await press(view, 'Theme');
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(THEMES.length);
+    expect(marked()).toStrictEqual(['AaPlain']);
+    const dark = THEMES.find((each) => each.name === 'Night')!;
+    await act(async () => void fireEvent.click(screen.getByRole('menuitemradio', { name: 'Night' })));
+    await view.settle();
+    expect([theme().name, theme().palette.colors, theme().fonts]).toStrictEqual(['Night', dark.colors, dark.fonts]);
+    await press(view, 'Theme');
+    expect(marked()).toStrictEqual(['AaNight']);
+    await act(async () => void fireEvent.keyDown(document.activeElement!, { key: 'Escape' }));
+    await press(view, 'Undo');
+    expect(theme().palette.colors).toStrictEqual(THEMES[0].colors);
+  });
+
+  it('takes another page size, and the boxes keep their place', async () => {
+    const view = await opened();
+    const size = () => served(view.h, (model) => model.size);
+    const frames = () => served(view.h, (model) => model.page('s1')!.elements.map((box) => box.frame));
+    const before = frames();
+    await press(view, 'Page size');
+    expect(screen.getByRole('menuitemradio', { name: '16:9 widescreen' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('menu').textContent).toContain('Boxes keep their place');
+    await act(async () => void fireEvent.click(screen.getByRole('menuitemradio', { name: '4:3 standard' })));
+    await view.settle();
+    expect([size(), frames()]).toStrictEqual([[9_144_000, 6_858_000], before]);
   });
 
   it('is not written by a menu that was open when the right went', async () => {

@@ -8,7 +8,7 @@ type Plain = Record<string, unknown>;
 
 /** Dark grey on white: the text that is not the main one. */
 const MUTED = { c: 'tx1', mod: 65_000, off: 35_000 };
-const COLORS = {
+export const SEED_COLORS = {
   dk1: '#000000', lt1: '#FFFFFF', dk2: '#1F2937', lt2: '#F3F4F6', accent1: '#2563EB', accent2: '#C2410C',
   accent3: '#15803D', accent4: '#7E22CE', accent5: '#0E7490', accent6: '#BE185D', hlink: '#1D4ED8', folHlink: '#6D28D9',
 };
@@ -52,7 +52,7 @@ function master(): Y.Map<unknown> {
   const footerBox = (x: number, w: number) => [x, 6_356_350, w, 365_125];
   return page(
     {
-      type: 'master', pos: 'V', colors: COLORS, fonts: { major: 'Arial', minor: 'Arial' },
+      type: 'master', pos: 'V', colors: SEED_COLORS, fonts: { major: 'Arial', minor: 'Arial' },
       bg: { type: 'solid', color: { c: 'bg1' } },
       titleStyle: [{ size: 4400, font: '+major', color: { c: 'tx1' }, lineSpacing: 90_000 }],
       bodyStyle: BODY_STYLE,
