@@ -213,10 +213,7 @@ fn a_link_into_the_application_is_text_and_is_counted() {
     assert!(!part(&written, "word/_rels/document.xml.rels").contains("External"));
     assert_eq!(
         written.dropped,
-        [achilles_office::docx::Dropped {
-            feature: "internalLinks",
-            count: 2
-        }]
+        [achilles_office::Dropped::new("internalLinks", 2)]
     );
     assert_eq!(
         serde_json::to_value(&written.dropped).unwrap(),
