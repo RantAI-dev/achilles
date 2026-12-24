@@ -28,4 +28,7 @@ use crate::packet::PacketInfo;
 pub trait TemporalLayerSelector: std::fmt::Debug {
     /// Returns the temporal layer of this packet's forwarding and the one for the next packets.
     fn select(&self, ext_pkt: &PacketInfo<'_>, current: i32, target: i32) -> (i32, i32);
+
+    #[doc(hidden)]
+    fn debug_name(&self) -> &'static str;
 }
