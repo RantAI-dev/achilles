@@ -72,7 +72,8 @@ export function itemsHeld(list: { _start: Y.Item | null }): number {
 }
 
 const encoder = new TextEncoder();
-const bytesOf = (value: unknown): number => encoder.encode(JSON.stringify(value)).length;
+/** About the bytes a value takes in an update. */
+export const bytesOf = (value: unknown): number => encoder.encode(JSON.stringify(value)).length;
 
 /**
  * What a write of a key does with the entries it has now. When one transaction cannot delete them
