@@ -1,0 +1,234 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { freemem, loadavg, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import type { BrowserKind, ServerRecipe, StepMark, StepName } from '../types.ts';
+import { PORT, type CommandName, type Commands } from '../driver/protocol.ts';
+import { redact } from '../driver/redact.ts';
+import { browserContainer } from './browser.ts';
+import { dockerFor, type ContainerSpec } from './docker.ts';
+import { openDriverLink } from './driverLink.ts';
+import { keepUntilDown } from './lifetime.ts';
+import { fillConfig, type ServerKeys } from './recipe.ts';
+import { startShaper } from './shaper.ts';
+import { joinToken, type Grants } from './token.ts';
+
+const RIG = resolve(import.meta.dir, '..');
+/** The signalling port every recipe has to use. */
+const SIGNAL_PORT = 7880;
+
+export interface StackOptions {
+  recipe: ServerRecipe;
+  /** Folder for `events.ndjson`, `run.json` and the logs. Nothing in it holds a token. */
+  out: string;
+  /** Script of the page and of its worklets: `{ page: '/…/page.ts' }` is served as `/page.js`. */
+  scripts: { page: string; [name: string]: string };
+  /** One browser per entry. People of one entry share a browser and can not be shaped. */
+  browsers: { kind: BrowserKind; people: string[] }[];
+  /** The person whose network is shaped. */
+  shaped?: string;
+  /** Cores for the whole stack, as docker writes them: `0-3`. */
+  cores?: string;
+}
+
+export interface CpuUse {
+  periods: number;
+  throttled: number;
+  usedMs: number;
+}
+
+export interface Stack {
+  run: string;
+  out: string;
+  tell<K extends CommandName>(who: string, name: K, needs: Commands[K]['needs'], ms?: number): Promise<Commands[K]['gives']>;
+  /** Tells a page to join, with a token made here. */
+  join(who: string, grants: Grants, needs?: Partial<Commands['join']['needs']>): Promise<Commands['join']['gives']>;
+  /** Waits until the page of this person is there again, after `reload`. */
+  pageOf(who: string): Promise<void>;
+  /** Starts a step for the shaped person. The returned function ends it. */
+  begin(step: StepName): Promise<() => Promise<StepMark>>;
+  /** Waits, and rejects at once when a page falls silent or a container stops. */
+  pause(ms: number): Promise<void>;
+  /** CPU use of each browser container, by the first person in it. */
+  cpu(): Promise<Record<string, CpuUse>>;
+  /** CPU use of the server container, null when the host can not tell. */
+  serverCpu(): Promise<CpuUse | null>;
+}
+
+export function parseCpuStat(text: string): CpuUse {
+  const read = (name: string) => Number(new RegExp(`^${name} (\\d+)$`, 'm').exec(text)?.[1] ?? 0);
+  return { periods: read('nr_periods'), throttled: read('nr_throttled'), usedMs: Math.round(read('usage_usec') / 1000) };
+}
+
+/** Where the host keeps the counters of a container, from `/proc/<pid>/cgroup` of its process. */
+export function cpuStatPath(procCgroup: string): string | null {
+  const group = /^0::(\/.+)$/m.exec(procCgroup)?.[1];
+  return group ? `/sys/fs/cgroup${group}/cpu.stat` : null;
+}
+
+function check({ browsers, shaped, cores }: StackOptions) {
+  const people = browsers.flatMap((browser) => browser.people);
+  if (new Set(people).size !== people.length) throw new Error('two people have the same name');
+  for (const name of people) if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`not a name for a person: ${name}`);
+  for (const name of ['server', 'driver']) if (people.includes(name)) throw new Error(`"${name}" is the name of a container`);
+  if (shaped !== undefined && !browsers.some(({ people: [only, ...more] }) => only === shaped && more.length === 0)) {
+    throw new Error(`${shaped} needs a browser alone to be shaped`);
+  }
+  if (cores !== undefined && !/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(cores)) throw new Error(`not a set of cores: ${cores}`);
+}
+
+async function bundle(scripts: Record<string, string>, outdir: string) {
+  for (const [name, path] of Object.entries(scripts)) {
+    const built = await Bun.build({ entrypoints: [resolve(path)], outdir, naming: `${name}.[ext]`, target: 'browser' });
+    if (!built.success) throw new Error(`${path} does not build: ${built.logs.join('\n')}`);
+  }
+}
+
+function serverContainer(recipe: ServerRecipe, ip: string, config: string, cores?: string): ContainerSpec {
+  const mounts = [{ from: config, to: '/rig-config.yaml' }];
+  if (recipe.binary) mounts.push({ from: recipe.binary, to: '/server' });
+  return {
+    part: 'server',
+    image: recipe.image,
+    command: recipe.command.map((word) => word.replaceAll('{config}', '/rig-config.yaml')),
+    net: { ip },
+    memory: recipe.memory,
+    cpus: 2,
+    pids: 512,
+    cores,
+    mounts,
+    env: recipe.env,
+    seccomp: recipe.seccomp,
+    ulimits: recipe.ulimits,
+    user: recipe.user,
+  };
+}
+
+/**
+ * Starts network, server, driver, browsers and shaping, hands them to `work`, and takes everything
+ * down afterwards: when `work` is done, when it or the start fails, and on Ctrl-C.
+ */
+export async function withStack<T>(options: StackOptions, work: (stack: Stack) => Promise<T>): Promise<T> {
+  check(options);
+  const { recipe, browsers, cores } = options;
+  const run = `mrig-${randomBytes(4).toString('hex')}`;
+  const docker = dockerFor(run);
+  const keys: ServerKeys = { key: 'rig', secret: randomBytes(24).toString('hex') };
+  const out = resolve(options.out);
+  const logs = join(out, 'logs');
+  if (existsSync(join(out, 'run.json'))) throw new Error(`${out} already holds a run`);
+  mkdirSync(logs, { recursive: true });
+  const temp = mkdtempSync(join(tmpdir(), `${run}-`));
+  const at = (name: string) => join(temp, name);
+  for (const folder of ['exchange', 'site']) mkdirSync(at(folder));
+  const link = openDriverLink(at('exchange'));
+  const stopWatching = docker.watchDeaths((part) => link.end(`the container ${part} stopped by itself`));
+  const parts = browsers.map(({ people }) => people[0] as string);
+
+  const cpu = async () => {
+    const stats = parts.map(async (part) => [part, parseCpuStat(await docker.exec(part, ['cat', '/sys/fs/cgroup/cpu.stat']))] as const);
+    return Object.fromEntries(await Promise.all(stats));
+  };
+  // Read from the host: a server image need not have a shell or `cat`, and nothing starts in it.
+  const serverCpu = async () => {
+    try {
+      const pid = await docker.inspect('server', '{{.State.Pid}}');
+      const file = cpuStatPath(readFileSync(`/proc/${pid}/cgroup`, 'utf8'));
+      return file ? parseCpuStat(readFileSync(file, 'utf8')) : null;
+    } catch {
+      return null;
+    }
+  };
+  const info: Record<string, unknown> = {
+    run, recipe: recipe.name, image: recipe.image, browsers, shaped: options.shaped, cores,
+    started: new Date().toISOString(), loadAtStart: loadavg(),
+  };
+
+  const keepEvidence = async () => {
+    for (const { part, text } of await docker.logs()) writeFileSync(join(logs, `${part}.log`), redact(text, [keys.secret]));
+    Object.assign(info, { ended: new Date().toISOString(), loadAtEnd: loadavg(), freeMemoryMb: Math.round(freemem() / 2 ** 20) });
+    writeFileSync(join(out, 'run.json'), `${JSON.stringify(info, null, 2)}\n`);
+  };
+  const lifetime = keepUntilDown(async (interrupted) => {
+    if (interrupted) {
+      info.failed = 'interrupted';
+      link.end('interrupted');
+    }
+    // Best effort: the driver or a browser may be the thing that broke.
+    await link.finish().catch(() => {});
+    info.cpu = await cpu().catch(() => null);
+    link.close();
+    stopWatching();
+    await docker.close();
+    try {
+      await keepEvidence();
+    } finally {
+      // A full disk must not leave browsers running.
+      await docker.sweep();
+      rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  try {
+    await bundle(options.scripts, at('site'));
+    const prefix = await docker.network();
+    const ip = { server: `${prefix}.10`, driver: `${prefix}.11`, person: (index: number) => `${prefix}.${20 + index}` };
+    writeFileSync(at('server.yaml'), fillConfig(recipe.config, ip.server, keys));
+    await docker.start(serverContainer(recipe, ip.server, at('server.yaml'), cores));
+    await docker.start({
+      part: 'driver',
+      image: 'debian:trixie-slim',
+      command: ['/bun', '/rig/driver/driver.ts'],
+      net: { ip: ip.driver },
+      memory: '512m',
+      cpus: 1,
+      pids: 64,
+      cores,
+      user: `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`,
+      env: { PEOPLE: browsers.flatMap(({ people }) => people).join(','), SERVER: `http://${ip.server}:${SIGNAL_PORT}/` },
+      mounts: [
+        { from: process.execPath, to: '/bun' },
+        { from: RIG, to: '/rig' },
+        { from: at('site'), to: '/site' },
+        { from: at('exchange'), to: '/exchange', write: true },
+        { from: out, to: '/out', write: true },
+      ],
+    });
+    await link.waitFor('server', 20_000);
+    await Promise.all(
+      browsers.map(({ kind, people }, index) =>
+        docker.start(browserContainer(kind, { people, ip: ip.person(index), driver: `${ip.driver}:${PORT}`, cores })),
+      ),
+    );
+    const shaped = options.shaped;
+    const shaper = shaped
+      ? await startShaper(docker, { part: shaped, ip: ip.person(parts.indexOf(shaped)) }, { part: 'server', ip: ip.server }, cores)
+      : null;
+    const pageOf = (who: string) => link.waitFor(`page of ${who}`, 60_000);
+    await Promise.all(browsers.flatMap(({ people }) => people).map(pageOf));
+
+    const guarded = <V>(promise: Promise<V>) => Promise.race([promise, link.over]);
+    return await guarded(
+      work({
+        run,
+        out,
+        tell: link.tell,
+        join: (who, grants, needs) =>
+          link.tell(who, 'join', { url: `ws://${ip.server}:${SIGNAL_PORT}`, token: joinToken(keys, who, grants), ...needs }),
+        pageOf,
+        begin(step) {
+          if (!shaper) throw new Error('nobody is shaped in this stack');
+          return guarded(shaper.begin(step));
+        },
+        pause: link.pause,
+        cpu,
+        serverCpu,
+      }),
+    );
+  } catch (error) {
+    info.failed ??= redact(String(error), [keys.secret]);
+    throw error;
+  } finally {
+    await lifetime.down();
+  }
+}
