@@ -1,0 +1,38 @@
+# Cases
+
+One command joins real browsers to one server and checks what people see, hear and are told. Expected
+is what LiveKit 1.14.1 does. A case is written against it, and a surprise there is written down as
+LiveKit's behaviour.
+
+```sh
+flock -o ~/.cache/achilles-heavy.lock timeout -k 20 12m \
+  bun rig/media/cases/run.ts --recipe rig/media/recipes/livekit.json --browser chrome --group 1
+```
+
+from `apps/web`. `--list` prints the groups and cases, `--case mute,kick` runs only those, and `--break`
+breaks every case on purpose. The last line is `suite: PASS` or `suite: FAIL`, the exit code 0 or 1.
+`NOT TESTED` means that a case could not make the situation it is about. It is never a pass.
+
+The cases of a group share one stack, each in a room of its own. Ana has a browser alone, because only
+she can lose her network. Ben and cleo share one, and so do dan and eli.
+
+## A case
+
+A case is one file in `suite/`, listed in `list.ts`: the people, the steps, and the checks.
+
+- `step` does something. Every deadline counts from the moment the last step was done, for a cut from the
+  moment the network was free again.
+- `until` waits for a check to hold, `stays` wants it to hold the whole time, and `asks` puts a question
+  to a page or the server until the answer is right. None of them sleeps to be safe: `until` goes on as
+  soon as it can. What counts is when something happened, not when word of it came.
+- `broken` names one way to break the case and the check that has to fail then. A step is replaced, or
+  events are changed. `--break` passes only when that check fails, and no other did before it.
+- `note` prints a fact behind the case. The client may resume after a cut of 8 s or not notice it at all.
+- `NotTested` is thrown when the situation did not come about, for example a cut that took too long.
+
+The cut of `full-reconnect` lasts 20 s, and longer until the client has given up its place: Chrome does
+that after about 16 s, Firefox took up to 29 s.
+
+`--from <file>` runs the cases of a file outside this folder. `kit.ts` says what such a file exports.
+
+A case that needs another stack, for example a server without UDP, belongs in a group of its own.

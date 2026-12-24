@@ -1,0 +1,22 @@
+import { data } from './suite/data.ts';
+import { deleteRoom } from './suite/deleteRoom.ts';
+import { five } from './suite/five.ts';
+import { fullReconnect } from './suite/fullReconnect.ts';
+import { join } from './suite/join.ts';
+import { kick } from './suite/kick.ts';
+import { mute } from './suite/mute.ts';
+import { oneToOne } from './suite/oneToOne.ts';
+import { resumeAfterCut, resumeAsked } from './suite/resume.ts';
+import { sameMoment } from './suite/sameMoment.ts';
+import { sameName } from './suite/sameName.ts';
+import { screenShare } from './suite/screen.ts';
+import { shortCut } from './suite/shortCut.ts';
+import { speakers } from './suite/speakers.ts';
+import { twoRooms } from './suite/twoRooms.ts';
+import type { Case } from './types.ts';
+
+/** In the order they run. New cases go to the end, so that the groups before them stay as they are. */
+export const CASES: readonly Case[] = [
+  join, oneToOne, five, twoRooms, mute, kick, deleteRoom, data, shortCut, resumeAfterCut, resumeAsked,
+  fullReconnect, sameName, sameMoment, screenShare, speakers,
+];

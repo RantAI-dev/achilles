@@ -1,0 +1,40 @@
+import type { Stack } from '../stack/stack.ts';
+import type { ServiceGrant } from '../stack/token.ts';
+
+interface Listed {
+  identity: string;
+  sid: string;
+  tracks?: { sid: string; type?: string | number; source?: string | number; muted?: boolean }[];
+}
+
+/** What the server of our product asks LiveKit for, with the same calls and grants. */
+export function hostOf(service: Stack['service'], room: string) {
+  const admin = { roomAdmin: true, room } as const;
+  async function call<T>(method: string, body: object, grant: ServiceGrant): Promise<T> {
+    const answer = await service(method, body, grant);
+    if (answer.status === 200) return answer.body as T;
+    const { code = 'without a code' } = (answer.body ?? {}) as { code?: string };
+    throw new Error(`the server answered ${method} with ${answer.status} ${code}`);
+  }
+  const people = async (): Promise<Listed[]> =>
+    (await call<{ participants?: Listed[] }>('ListParticipants', { room }, admin)).participants ?? [];
+  return {
+    people,
+    rooms: async (): Promise<string[]> =>
+      ((await call<{ rooms?: { name: string }[] }>('ListRooms', {}, { roomList: true })).rooms ?? []).map(({ name }) => name),
+    remove: (identity: string) => call<unknown>('RemoveParticipant', { room, identity }, admin),
+    deleteRoom: () => call<unknown>('DeleteRoom', { room }, { roomCreate: true }),
+    /** Mutes the microphone. The sound of a shared screen stays, as in our product. */
+    async mute(identity: string) {
+      const { tracks = [] } = await call<Listed>('GetParticipant', { room, identity }, admin);
+      const spoken = tracks.filter(({ type, source, muted }) =>
+        !muted && (type === undefined || type === 'AUDIO' || type === 0) && source !== 'SCREEN_SHARE_AUDIO' && source !== 4);
+      if (spoken.length === 0) throw new Error(`${identity} has no microphone to mute`);
+      for (const { sid } of spoken) await call<unknown>('MutePublishedTrack', { room, identity, trackSid: sid, muted: true }, admin);
+    },
+    sendData: (text: string, topic: string, to: string[] = []) =>
+      call<unknown>('SendData', { room, data: Buffer.from(text).toString('base64'), kind: 'RELIABLE', topic, destinationIdentities: to }, admin),
+  };
+}
+
+export type Host = ReturnType<typeof hostOf>;
