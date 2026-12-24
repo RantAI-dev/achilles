@@ -17,6 +17,8 @@ export interface SlideEditorProps {
   me: { id: string; displayName: string };
   title: string;
   imageUrl: ImageUrl;
+  /** The dialog of words that went away has closed, and its editor is gone: the focus needs a place. */
+  onLostClosed?: () => void;
 }
 
 export function SlideEditor(props: SlideEditorProps) {
@@ -82,7 +84,15 @@ function OpenDeck(props: SlideEditorProps) {
           </p>
         )
       )}
-      {lost !== null && <LostText words={lost} onClose={() => setLost(null)} />}
+      {lost !== null && (
+        <LostText
+          words={lost}
+          onClose={() => {
+            setLost(null);
+            props.onLostClosed?.();
+          }}
+        />
+      )}
     </>
   );
 }
