@@ -625,4 +625,47 @@ describe('a raised hand and a person who joins', () => {
     expect(guestHand()).toBe(true);
     await session.leave();
   });
+
+  it('keeps an answer that arrives before its sender is listed', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(RoomEvent.DataReceived, presencePayload({ raised: true }), undefined, undefined, MEDIA_TOPICS.hand, undefined, 'guest-1');
+    const guest = new FakeParticipant('guest-1');
+    room.remoteParticipants.set(guest.identity, guest);
+    room.emit(RoomEvent.ParticipantConnected, guest);
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'guest-1')?.handRaised).toBe(true);
+    await session.leave();
+  });
+
+  // A second tab of the same person, or a recorder: neither may lower a hand here or get an answer.
+  it('ignores an ask from its own identity and from a recorder', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    await session.setHandRaised(true);
+    const before = handSends(room).length;
+    ask(room, undefined, baseOptions.identity);
+    ask(room, undefined, 'EG_recorder');
+    expect(handSends(room)).toHaveLength(before);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.handRaised).toBe(true);
+    await session.leave();
+  });
+
+  it('ignores a message on the hand topic that is not JSON', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const guest = new FakeParticipant('guest-1');
+    room.remoteParticipants.set(guest.identity, guest);
+    room.emit(RoomEvent.ParticipantConnected, guest);
+    room.emit(RoomEvent.DataReceived, presencePayload({ raised: true }), guest, undefined, MEDIA_TOPICS.hand);
+    await session.setHandRaised(true);
+    const before = handSends(room).length;
+    let notified = 0;
+    session.subscribe(() => notified++);
+    const broken = new TextEncoder().encode('{"ask":');
+    expect(() => room.emit(RoomEvent.DataReceived, broken, guest, undefined, MEDIA_TOPICS.hand, undefined, 'guest-1')).not.toThrow();
+    expect(notified).toBe(0);
+    expect(handSends(room)).toHaveLength(before);
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'guest-1')?.handRaised).toBe(true);
+    await session.leave();
+  });
 });
