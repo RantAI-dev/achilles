@@ -31,6 +31,13 @@ pub(crate) fn font_name(face: &str) -> Option<String> {
     fits.then(|| face.to_owned())
 }
 
+/// Whether any run of a `txBody` has a text.
+pub(crate) fn worded(tx_body: Option<&Xml>) -> bool {
+    let paragraphs = tx_body.into_iter().flat_map(|body| body.all("p"));
+    let mut runs = paragraphs.flat_map(|paragraph| &paragraph.kids);
+    runs.any(|run| run.child("t").is_some_and(|t| !t.text.is_empty()))
+}
+
 /// The body of a `txBody`, with one empty paragraph when it has none.
 pub(crate) fn body(
     reader: &mut Reader<'_>,

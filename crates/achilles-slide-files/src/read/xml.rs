@@ -87,12 +87,25 @@ impl Xml {
     }
 }
 
+/// The same, with what PowerPoint 2010 adds taken from its choices.
+const NEWER: &[&str] = &["http://schemas.microsoft.com/office/powerpoint/2010/main"];
+
 /// The root element of a part. A `DOCTYPE` or an entity is refused by the reader.
 pub(crate) fn parse(bytes: &[u8]) -> Result<Xml, OfficeError> {
+    parse_with(bytes, UNDERSTOOD)
+}
+
+/// [`parse`] for the one thing that needs the choices of PowerPoint 2010. Elsewhere their
+/// fallbacks are wanted: they hold a picture of what only that program draws.
+pub(crate) fn parse_newer(bytes: &[u8]) -> Result<Xml, OfficeError> {
+    parse_with(bytes, NEWER)
+}
+
+fn parse_with(bytes: &[u8], understood: &'static [&'static str]) -> Result<Xml, OfficeError> {
     if bytes.len() > MAX_PART_BYTES {
         return Err(OfficeError::PayloadTooLarge);
     }
-    let mut reader = XmlReader::new(bytes, UNDERSTOOD)?;
+    let mut reader = XmlReader::new(bytes, understood)?;
     let mut open = vec![Xml::default()];
     let mut elements = 0_usize;
     let mut attributes = 0_usize;

@@ -6,6 +6,7 @@ mod color;
 mod deck;
 mod dropped;
 mod fill;
+mod notes;
 mod package;
 mod pages;
 mod picture;
@@ -14,6 +15,7 @@ mod store;
 mod table;
 mod text;
 mod theme;
+mod transition;
 mod xml;
 
 use std::collections::HashMap;

@@ -400,10 +400,7 @@ impl<'x> Walk<'_, '_, '_, 'x> {
         let text_box = object.nv.and_then(|nv| nv.child("cNvSpPr"));
         let text_box = text_box.and_then(|c| c.flag("txBox")) == Some(true);
         let plain = preset.is_none_or(|preset| preset == "rect");
-        let worded = tx_body.is_some_and(|body| {
-            let mut runs = body.all("p").flat_map(|paragraph| &paragraph.kids);
-            runs.any(|run| run.child("t").is_some_and(|t| !t.text.is_empty()))
-        });
+        let worded = body_text::worded(tx_body);
         // A line of a deck holds no words, so a shape with a line's outline and words is read as
         // a free form is: a text box without the outline.
         let custom = free_form || (worded && line.is_some() && &*node.name == "sp");
