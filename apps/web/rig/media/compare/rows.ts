@@ -45,7 +45,7 @@ function farOff(values: readonly PairValue[]): Row['lookAtThis'] {
   return candidate > 2 * reference ? { reference, candidate } : undefined;
 }
 
-/** For a number that is shown side by side and has no limit. */
+/** For a number that is shown side by side on a step that has no limit for it. */
 function plainDifference(values: readonly PairValue[]): number | null {
   const both = values.filter((v) => v.kind === 'main' && typeof v.reference === 'number' && typeof v.candidate === 'number');
   return median(both.map((v) => v.candidate! - v.reference!)) ?? null;
@@ -84,7 +84,7 @@ export function rowsOf(pairs: readonly PairRecord[], timeline: readonly Timeline
       candidateMedian: median(main.map((v) => v.candidate)),
     };
     if (slowLink && metric === 'lipSyncMs' && isRateStep(part.step)) row.lookAtThis = farOff(values);
-    if (metric === 'stretchedMs') row.difference = plainDifference(values);
+    if (metric === 'stretchedMs' && LIMITS[part.step].stretchedMs === undefined) row.difference = plainDifference(values);
     if (LIMITS[part.step][metric] !== undefined) {
       const windowPart = AFTER_THE_FAULT.includes(metric) ? (timeline[index + 1] ?? part) : part;
       const asPairs = (kind: PairValue['kind']): Pair[] =>

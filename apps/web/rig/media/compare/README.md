@@ -66,8 +66,8 @@ per step, watched track and number:
   sides), or `can not be told` (everything else).
   When the session is not a pass, also because it was not finished, the heading of this column says so:
   `outcome (the session is not a pass)`.
-  `not judged` is the lip sync while `rate400` or `rate600` runs, for the streams of the shaped person
-  as viewer or as sender. The values are shown, and no limit applies.
+  `not judged` is a number that is shown and has no limit: stretched sound on some steps, and the lip
+  sync while `rate400` or `rate600` runs, for the streams of the shaped person as viewer or as sender.
 - `lip sync after the slow step`: for those streams, the median of 20 s of the clean step after it,
   from when the picture is back on its top layer. `never` means the picture did not get back there, or
   so late that fewer than 20 s of the step were left, or that pictures or sound came in less than half
@@ -76,7 +76,8 @@ per step, watched track and number:
 - `stretched sound`: how far the tones were from their 60 ms where the browser played them slower or
   faster than they were sent, because packets came late or in a bunch. Such tones are heard, so they are
   not in `sound gone`. A tone counts for at most 90 ms, what it lasts beyond that was held to fill a hole
-  and is gone. So is the time of a tone that is missing between stretched ones. This row has no limit.
+  and is gone. So is the time of a tone that is missing between stretched ones. The row
+  has the limit that `sound gone` has on the same step. On a step without one it is shown and `not judged`.
   The browser's own `insertedSamplesForDeceleration` and `removedSamplesForAcceleration` are recorded, but
   they are no source for this row. They count slow changes that leave no gap in the melody. Near a gap it is
   mostly filled-in sound that holds a tone longer, and the browser counts that as concealed.

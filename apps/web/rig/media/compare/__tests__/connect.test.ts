@@ -57,8 +57,10 @@ describe('a run of the rig as numbers', () => {
 
   test('has the judged metrics of every part and track', () => {
     const values = measuredOf(rig([clean, shaped, clean]), timeline);
-    // Two tracks: lip sync on both clean parts, six metrics on the rate step, stretched sound on all.
-    expect(values).toHaveLength(2 * (1 + 6 + 1 + 3));
+    // Two tracks: lip sync and stretched sound on both clean parts, seven metrics on the rate step.
+    expect(values).toHaveLength(2 * (2 + 7 + 2));
+    const stretched = values.filter((v) => v.metric === 'stretchedMs' && v.who === 'ana sees ben');
+    expect(stretched.map((v) => v.label)).toEqual(['clean', 'rate400', 'clean after rate400']);
     expect(pick(rig([clean, shaped, clean]), 'rate400', 'frozenMs').value).toBe(700);
     expect(pick(rig([clean, shaped, clean]), 'clean after rate400', 'lipSyncMs').value).toBe(-20);
   });

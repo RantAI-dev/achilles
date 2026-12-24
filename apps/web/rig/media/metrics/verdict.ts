@@ -7,7 +7,7 @@ export type Metric =
   | 'frozenMs'
   | 'filledPercent'
   | 'goneMs'
-  /** Never judged. */
+  /** Judged on the steps that limit `goneMs`, with the same number: distortion is no free way out of it. */
   | 'stretchedMs'
   | 'backToTopMs'
   | 'backToPictureMs'
@@ -22,17 +22,18 @@ const RATE: Limits = {
   frozenMs: 4000,
   filledPercent: 2,
   goneMs: 1000,
+  stretchedMs: 1000,
   backToTopMs: 5000,
   lipSyncMs: 40,
   lipSyncBackMs: 40,
 };
-const JITTER: Limits = { frozenMs: 2000, filledPercent: 1, goneMs: 500, lipSyncMs: 40 };
+const JITTER: Limits = { frozenMs: 2000, filledPercent: 1, goneMs: 500, stretchedMs: 500, lipSyncMs: 40 };
 
 export const LIMITS: Record<StepName, Limits> = {
   clean: { lipSyncMs: 40 },
   rate400: RATE,
   rate600: RATE,
-  loss10: { frozenMs: 1000, filledPercent: 1, goneMs: 500, lipSyncMs: 40 },
+  loss10: { frozenMs: 1000, filledPercent: 1, goneMs: 500, stretchedMs: 500, lipSyncMs: 40 },
   jitter: JITTER,
   bunched: JITTER,
   cut: { backToPictureMs: 2000, backToSoundMs: 2000, lipSyncMs: 40 },

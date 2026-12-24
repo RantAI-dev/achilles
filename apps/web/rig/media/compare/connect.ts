@@ -53,7 +53,8 @@ const trackName = (viewer: string, from: string) => `${viewer} sees ${from}`;
 
 /**
  * Every track that should have been watched has a value for every judged metric of every part, so
- * that what a server did not deliver is "never" and can not drop out of the table.
+ * that what a server did not deliver is "never" and can not drop out of the table. Stretched sound is
+ * also shown on the steps that do not judge it.
  */
 export function measuredOf(result: RigResult, timeline: readonly TimelinePart[]): Measured[] {
   const tracks = result.people.flatMap((viewer) =>
@@ -69,8 +70,8 @@ export function measuredOf(result: RigResult, timeline: readonly TimelinePart[])
       const slowLink = viewer === result.shaped || from === result.shaped;
       // Only a stream on the slow link has lip sync to come back to.
       const judged = (Object.keys(LIMITS[part.step]) as Metric[]).filter((m) => slowLink || m !== 'lipSyncBackMs');
-      const metrics: Metric[] = [...judged, 'stretchedMs'];
-      return metrics.map((metric): Measured => ({
+      const metrics = new Set<Metric>([...judged, 'stretchedMs']);
+      return [...metrics].map((metric): Measured => ({
         label: part.label,
         who: trackName(viewer, from),
         metric,
