@@ -522,7 +522,7 @@ fn a_second_copy_is_dropped() {
 
 #[test]
 fn picture_ids_of_7_bits_stay_continuous_over_their_wrap() {
-    // codecmunger/vp8.go:478-494 unwraps 127 -> 0 to 128, and :286 and 297 keep 15 bits of the
+    // codecmunger/vp8.go:477-492 unwraps 127 -> 0 to 128, and :286 and 297 keep 15 bits of the
     // unwrapped id, so the outgoing id goes on to 128 in 15 bits. 300 pictures wrap three times.
     let mut d = TemporalDropper::new();
     d.set_target_temporal(0);
