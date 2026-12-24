@@ -25,6 +25,7 @@ pub mod ours;
 pub mod pacer;
 pub mod packet;
 pub mod rtpmunger;
+pub mod streamallocator;
 pub mod streamtracker;
 pub mod streamtrackermanager;
 pub mod utils;
