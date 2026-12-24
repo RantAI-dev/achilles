@@ -127,6 +127,32 @@ fn a_number_no_double_holds_stays_text() {
 }
 
 #[test]
+fn the_zeros_in_front_are_no_digits_of_a_number() {
+    let out = csv(
+        b"0.333333333333333,0.000123456789012345,0.00000123456789012345,\
+        -0.00000123456789012345,0.30000000000000004,007,00.5,5E-324,1.5e-320",
+    );
+    let sheet = &out.workbook.sheets[0];
+    for (at, value) in [
+        ("A1", 0.333_333_333_333_333),
+        ("B1", 0.000_123_456_789_012_345),
+        ("C1", 0.000_001_234_567_890_123_45),
+        ("D1", -0.000_001_234_567_890_123_45),
+    ] {
+        assert_eq!(cell(sheet, at), Some(&number(value)), "{at}");
+    }
+    for (at, value) in [
+        ("E1", "0.30000000000000004"),
+        ("F1", "007"),
+        ("G1", "00.5"),
+        ("H1", "5E-324"),
+        ("I1", "1.5e-320"),
+    ] {
+        assert_eq!(cell(sheet, at), Some(&text(value)), "{at}");
+    }
+}
+
+#[test]
 fn a_number_is_the_double_closest_to_its_text() {
     // Without float_roundtrip serde_json reads each of these one bit off.
     let out = csv(b"3e23,7e-25,-17e300,3e-300");
