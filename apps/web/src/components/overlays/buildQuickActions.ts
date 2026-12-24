@@ -17,7 +17,7 @@ import {
 import type { FeatureKey } from '../../api/access';
 import { chatNav } from '../../modules/chat/state/chatNav';
 import { setCreateDialogOpen as setMeetingCreateDialogOpen } from '../../modules/meetings/state/meetingsNav';
-import { creatableKinds, type CreatableKind } from '../../modules/workspace/createKinds';
+import type { CreatableKind } from '../../modules/workspace/createKinds';
 import type { ModuleId, WorkspaceAssetType } from '../../types/achilles';
 
 export interface QuickAction {
@@ -32,6 +32,7 @@ export interface QuickAction {
 
 interface BuildQuickActionsArgs {
   canAccess: (key: FeatureKey) => boolean;
+  creatableKinds: readonly { type: CreatableKind; label: string }[];
   isGuest: boolean;
   canCreateAgent: boolean;
   setActiveModule: (module: ModuleId) => void;
@@ -53,6 +54,7 @@ const CREATE_LOOK: Record<CreatableKind, { keywords: string; Icon: QuickAction['
 
 export function buildQuickActions({
   canAccess,
+  creatableKinds,
   isGuest,
   canCreateAgent,
   setActiveModule,
@@ -145,7 +147,7 @@ export function buildQuickActions({
           },
         ]
       : []),
-    ...creatableKinds(canAccess).map(({ type, label }) => ({
+    ...creatableKinds.map(({ type, label }) => ({
       id: `new-${type}`,
       label: `New ${label}`,
       hint: 'Workspace',

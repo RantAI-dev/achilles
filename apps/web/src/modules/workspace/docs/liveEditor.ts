@@ -1,4 +1,4 @@
-// The opt-ins to the new document and sheet screens, each kept for this browser. They give no right:
+// The opt-ins to the new document, sheet and slide screens, each kept for this browser. They give no right:
 // who may write comes from the document socket.
 import { useEffect, useSyncExternalStore } from 'react';
 import { useAccess } from '../../../api/AccessProvider';
@@ -65,8 +65,10 @@ function useOffered(choice: ReturnType<typeof browserChoice>): boolean {
   return on && canAccess('docs.versions');
 }
 
-/** Whether a sheet this person can edit opens in the new screen, before there is a file to ask about. */
+/** Whether a file of the kind opens in its new screen, before there is a file to ask about. */
+export const useOpensNewDocs = (): boolean => useOffered(docChoice);
 export const useOpensNewSheets = (): boolean => useOffered(sheetChoice);
+export const useOpensNewSlides = (): boolean => useOffered(slideChoice);
 
 /**
  * `asset` is the normal read's answer: a share link alone gives no document role, so it keeps the old

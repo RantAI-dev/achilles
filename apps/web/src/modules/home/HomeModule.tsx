@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
-import { creatableKinds } from '../workspace/createKinds';
+import { useCreatableKinds } from '../workspace/createKinds';
 import { useCreateFile } from '../workspace/useCreateFile';
 import {
   flattenNotificationPages,
@@ -112,6 +112,7 @@ export const HomeModule: React.FC = () => {
     invokeAgentPrompt,
   } = useAchilles();
   const { createFile } = useCreateFile();
+  const kindEntries = useCreatableKinds();
   const { canAccess } = useAccess();
   const canNotifications = canAccess('notifications');
   const notificationsQuery = useNotificationsList({ enabled: canNotifications });
@@ -442,7 +443,6 @@ export const HomeModule: React.FC = () => {
   );
 
   const renderNewMenu = () => {
-    const kindEntries = creatableKinds(canAccess);
     const showBase = canAccess('workspace.base');
     const showGroupChat = currentUser.orgRole !== 'guest';
     if (kindEntries.length === 0 && !showBase && !showGroupChat) return null;
