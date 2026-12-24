@@ -9,7 +9,7 @@ use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use achilles_meetings::recordings_for_test::lock_recording;
 use achilles_meetings::{
-    ConsentDecision, ConsentInput, MeetingError, RecordingEndReason, RecordingStatus,
+    ConsentDecision, ConsentInput, ControlError, MeetingError, RecordingEndReason, RecordingStatus,
 };
 use sqlx::PgPool;
 use tokio::sync::Barrier;
@@ -23,7 +23,7 @@ use crate::recordings_consent_support::{
     Person, admitted, answer, assert_err_code, counters, host, interval, intervals_of, prompt,
     recording_service, stay, stored_answers, view_of, withdraw,
 };
-use crate::recordings_control_support::control;
+use crate::recordings_control_support::{control, meta, waiting_recording};
 use crate::recordings_support::setup_live_meeting;
 
 /// Gives the capture job a worker, as its claim will.
@@ -459,6 +459,138 @@ async fn the_worker_of_a_recording_reads_the_stays_of_that_recording_only() {
     ];
     want.sort();
     assert_eq!(read, want);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn an_object_filtered_before_a_withdrawal_needs_the_new_view() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let ctl = control(&db.pool);
+    let rec = waiting_recording(&db.pool, &fix).await;
+    ctl.claim_capture("worker-a").await.unwrap().unwrap();
+    answer(&db.pool, &fix, &ana, rec, stay("PA_a", 1))
+        .await
+        .unwrap();
+    let old = ctl.consents(rec, 1).await.unwrap();
+    assert_eq!(old.intervals.len(), 1);
+    assert_eq!(old.intervals[0].to_us, None);
+    ctl.record_log_object(rec, 1, meta(0), old.consent_seq)
+        .await
+        .unwrap();
+
+    answer(&db.pool, &fix, &ana, rec, withdraw("PA_a", 2))
+        .await
+        .unwrap();
+    assert_eq!(
+        ctl.record_log_object(rec, 1, meta(1), old.consent_seq)
+            .await,
+        Err(ControlError::ConsentChanged)
+    );
+    assert_eq!(
+        rows_of(&db.pool, "meeting_recording_log_objects", rec).await,
+        1
+    );
+
+    let new = ctl.consents(rec, 1).await.unwrap();
+    assert!(new.consent_seq > old.consent_seq);
+    assert_eq!(new.intervals.len(), 1);
+    assert!(new.intervals[0].to_us.is_some());
+    ctl.record_log_object(rec, 1, meta(2), new.consent_seq)
+        .await
+        .unwrap();
+    assert_eq!(
+        rows_of(&db.pool, "meeting_recording_log_objects", rec).await,
+        2
+    );
+    db.finish().await;
+}
+
+/// Writes the answers `of` a recording once more under another organization, which no code does.
+/// Their revisions are `above` higher and `connection` replaces the connection when it is given.
+async fn copy_to_other_org(pool: &PgPool, of: Uuid, above: i32, connection: Option<&str>) {
+    let other = setup_live_meeting(pool, false).await;
+    let copied = sqlx::query(
+        "INSERT INTO meeting_recording_consents \
+             (id, org_id, recording_id, participant_id, connection_id, revision, decision, \
+              source, decided_at) \
+         SELECT gen_random_uuid(), $2, recording_id, participant_id, \
+                COALESCE($4, connection_id), revision + $3, decision, source, decided_at \
+         FROM meeting_recording_consents WHERE recording_id = $1",
+    )
+    .bind(of)
+    .bind(other.org_id)
+    .bind(above)
+    .bind(connection)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert!(copied.rows_affected() > 0, "an answer to copy");
+}
+
+#[tokio::test]
+async fn an_answer_of_another_organization_is_not_the_newest_one() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
+    answer(&db.pool, &fix, &ana, rec, stay("PA_a", 1))
+        .await
+        .unwrap();
+    copy_to_other_org(&db.pool, rec, 8, None).await;
+
+    let stored = answer(&db.pool, &fix, &ana, rec, withdraw("PA_a", 2))
+        .await
+        .unwrap();
+    assert_eq!(
+        (stored.decision, stored.revision),
+        (ConsentDecision::Withdraw, 2)
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn answers_of_another_organization_do_not_count_toward_the_limit() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
+    for revision in 1..=10 {
+        store_at(
+            &db.pool,
+            rec,
+            &ana,
+            stay("PA_a", revision),
+            i64::from(revision),
+        )
+        .await;
+    }
+    copy_to_other_org(&db.pool, rec, 10, None).await;
+
+    let stored = answer(&db.pool, &fix, &ana, rec, stay("PA_a", 21))
+        .await
+        .unwrap();
+    assert_eq!(stored.revision, 21);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn the_view_leaves_out_the_answers_of_another_organization() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ana = admitted(&db.pool, &fix, "Ana", OrgRole::Member).await;
+    let rec = rust_recording_in(&db.pool, &fix, RecordingStatus::Recording).await;
+    run_capture_job(&db.pool, rec).await;
+    answer(&db.pool, &fix, &ana, rec, stay("PA_a", 1))
+        .await
+        .unwrap();
+    copy_to_other_org(&db.pool, rec, 0, Some("PA_other")).await;
+
+    assert_eq!(
+        read_by_worker(&db.pool, rec).await,
+        vec![interval(&ana, "PA_a", true)]
+    );
     db.finish().await;
 }
 
