@@ -88,6 +88,9 @@ pub struct Participant {
     /// UpdateTrackSettings not yet applied (coalesced): track → (disabled,
     /// desired max layer)
     pub settings_pending: FxHashMap<TrackKey, (bool, Option<u8>)>,
+    /// UpdateTrackSettings for tracks not subscribed yet, by track sid
+    /// (bounded by [`MAX_WANTED`])
+    pub early_settings: FxHashMap<String, pb::UpdateTrackSettings>,
     /// when UpdateTrackSettings were last applied
     pub settings_applied: Option<Instant>,
     /// last SimulateScenario speaker update (rate limit)
