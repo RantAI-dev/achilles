@@ -173,8 +173,9 @@ async fn reconcile_inner(
     memory: &mut ReconcileMemory,
     shutdown: Option<&mut watch::Receiver<bool>>,
 ) -> Result<PassOutcome, MeetingError> {
-    // Taken out first: a pass that fails, or skips because another server runs one, leaves the
-    // memory empty, so only two passes in a row can confirm each other.
+    // Taken out first: a pass that skips because another server runs one, or fails before its
+    // first row, leaves the memory empty. Sightings written before a later error stay: each is
+    // true by itself, and dropping them would stop confirmations while another part keeps failing.
     let seen_before = std::mem::take(memory);
     let mut guard_tx = achilles_db::begin_request(&deps.pool).await?;
     let got_lock: bool =
