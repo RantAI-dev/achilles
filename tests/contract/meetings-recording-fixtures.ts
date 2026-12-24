@@ -37,10 +37,12 @@ export interface JoinR {
 export const RECORDING_KEYS = [
   "contentType", "createdAt", "durationSeconds", "endReason", "endedAt", "id", "meetingId",
   "sessionNumber", "sizeBytes", "startedAt", "startedBy", "status", "updatedAt",
+  "expectedReadyAt", "hasMissingPeople", "hasMissingPictures", "isDelayed", "isDeletable",
 ].sort();
 export const ACTIVE_KEYS = ["id", "sessionNumber", "startedAt", "startedBy", "status", "updatedAt"].sort();
 export const CHANGED_KEYS = [
   "endedAt", "endReason", "meetingId", "recordingId", "sessionNumber", "startedAt", "startedBy", "status", "updatedAt",
+  "isDeletable",
 ].sort();
 
 /** A minimal MP4-shaped object: `ftypisom` brands the sniff the hash worker applies. */
