@@ -150,6 +150,8 @@ export function alignMelody(
   t: number,
   startOf: (person: number) => number | null | undefined,
 ): Alignment | null {
+  const perHop = hop / DELAY_STEP_MS;
+  if (!Number.isInteger(perHop)) throw new RangeError(`the hop has to be a multiple of ${DELAY_STEP_MS} ms: ${hop}`);
   const heard: number[] = [];
   for (let i = 0; i < symbols.length; i++) if (symbols[i]! >= 0) heard.push(i);
   if (heard.length * hop < MIN_HEARD_MS) return null;
@@ -158,17 +160,21 @@ export function alignMelody(
   let bestHits = 0;
   let bestPerson = -1;
   let bestAt = 0;
+  // Hop `i` at delay `d` always falls on step `i * perHop - d`, so each step is looked up only once.
+  const played = new Int8Array(delays + symbols.length * perHop);
   for (let person = 0; person < PERSON_COUNT; person++) {
     const start = startOf(person);
     if (start === null || start === undefined) continue;
+    const first = t + hop / 2 - start - DELAY_MAX_MS;
+    for (let k = 0; k < played.length; k++) {
+      const into = first + k * DELAY_STEP_MS;
+      played[k] = into < 0 ? -1 : symbolAt(person, Math.floor(into / SYMBOL_MS));
+    }
     const hits = new Uint16Array(delays);
     for (let d = 0; d < delays; d++) {
-      const zero = start + DELAY_MIN_MS + d * DELAY_STEP_MS - t - hop / 2;
+      const from = delays - 1 - d;
       let count = 0;
-      for (const i of heard) {
-        const into = i * hop - zero;
-        if (into >= 0 && symbolAt(person, Math.floor(into / SYMBOL_MS)) === symbols[i]) count++;
-      }
+      for (const i of heard) if (played[from + i * perHop] === symbols[i]) count++;
       hits[d] = count;
       if (count > bestHits) {
         bestHits = count;

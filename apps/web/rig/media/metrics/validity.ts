@@ -1,0 +1,101 @@
+/**
+ * Whether a run may be thrown away. Only things the server can not cause count: a join that fails or
+ * a layer that never returns is a result.
+ */
+import { audioClock } from './clock';
+import { gapsWithin, longest } from './gaps';
+import type { RigEvent, Source, StepMark, StepName, TcCounters } from '../types';
+
+const MIN_PAINTED = 0.9;
+/** A hole of this length in the painting would be counted as frozen time of the server. */
+const MAX_UNPAINTED_MS = 500;
+const MAX_CPU_LIMITED = 0.05;
+const MAX_STALL_MS = 200;
+const MAX_THROTTLED = 0.05;
+/** Random loss set on a step, in percent; `cut` is total and a rate step may drop nothing. */
+const RANDOM_LOSS: Partial<Record<StepName, number>> = { loss10: 10, jitter: 3, bunched: 3 };
+const LOSS_TOLERANCE = 3;
+
+export interface ValidityInput {
+  events: readonly RigEvent[];
+  steps: readonly StepMark[];
+  /** Every video that should have been painted, with its rate. */
+  senders: readonly { who: string; source: Source; fps: number }[];
+  /** Share of throttled periods (`nr_throttled`) per browser container. */
+  throttledShare: Readonly<Record<string, number>>;
+  notStarted?: readonly string[];
+}
+
+export interface Validity {
+  valid: boolean;
+  reasons: string[];
+}
+
+function shapingFaults(step: StepMark): string[] {
+  if (step.step === 'clean') return [];
+  if (!step.shaped) return [`${step.step}: counters of the shaping were not read`];
+  const reasons: string[] = [];
+  for (const [direction, counters] of Object.entries(step.shaped) as [string, TcCounters][]) {
+    const where = `${step.step} ${direction}`;
+    if (counters.bypassedPackets > 0) reasons.push(`${where}: traffic went around the filter`);
+    const expected = RANDOM_LOSS[step.step];
+    if (expected === undefined) continue;
+    const all = counters.sentPackets + counters.droppedPackets;
+    const lost = all ? (counters.droppedPackets * 100) / all : Number.NaN;
+    if (!(Math.abs(lost - expected) <= LOSS_TOLERANCE)) {
+      reasons.push(`${where}: lost ${lost.toFixed(1)}% instead of ${expected}%`);
+    }
+  }
+  return reasons;
+}
+
+export function validity(input: ValidityInput): Validity {
+  const { events, steps, senders, throttledShare, notStarted = [] } = input;
+  const reasons = notStarted.map((name) => `${name}: did not start`);
+  const start = Math.min(...steps.map((s) => s.start));
+  const end = Math.max(...steps.map((s) => s.end));
+  const inRun = (t: number): boolean => t >= start && t <= end;
+
+  for (const sender of senders) {
+    const painted = events
+      .flatMap((e) => (e.k === 'painted' && e.who === sender.who && e.source === sender.source ? [e.t] : []))
+      .filter(inRun)
+      .sort((a, b) => a - b);
+    const share = painted.length / ((sender.fps * (end - start)) / 1000);
+    if (share < MIN_PAINTED) {
+      reasons.push(`${sender.who} ${sender.source}: painted ${(share * 100).toFixed(0)}% of its pictures`);
+    }
+    const hole = longest(gapsWithin(painted.map((t) => ({ from: t, to: t })), start, end, (ms) => ms > MAX_UNPAINTED_MS));
+    if (hole > 0) reasons.push(`${sender.who} ${sender.source}: painted nothing for ${Math.round(hole)} ms`);
+  }
+  const encoders = new Map<string, { rows: number; limited: number }>();
+  for (const e of events) {
+    if (e.k === 'stats' && e.dir === 'out' && e.qualityLimitationReason !== undefined && inRun(e.t)) {
+      const key = `${e.who} ${e.source}`;
+      const entry = encoders.get(key) ?? { rows: 0, limited: 0 };
+      entry.rows++;
+      if (e.qualityLimitationReason === 'cpu') entry.limited++;
+      encoders.set(key, entry);
+    }
+    // A stall is logged when it ends, which may be just after the last step.
+    if (e.k === 'stall' && e.ms > MAX_STALL_MS && e.t >= start && e.t - e.ms <= end) {
+      reasons.push(`${e.who}: stalled ${e.ms} ms`);
+    }
+  }
+  for (const who of new Set(events.flatMap((e) => (e.k === 'clock' ? [e.who] : [])))) {
+    // The audio thread stalls on its own, and then neither plays nor hears.
+    for (const { t, ms } of audioClock(events, who).jumps) {
+      if (Math.abs(ms) > MAX_STALL_MS && inRun(t)) reasons.push(`${who}: the audio clock stepped ${Math.round(ms)} ms`);
+    }
+  }
+  for (const [key, { rows, limited }] of encoders) {
+    if (limited / rows > MAX_CPU_LIMITED) {
+      reasons.push(`${key}: encoder limited by the processor ${((limited * 100) / rows).toFixed(0)}% of the time`);
+    }
+  }
+  for (const [container, share] of Object.entries(throttledShare)) {
+    if (share > MAX_THROTTLED) reasons.push(`${container}: throttled in ${(share * 100).toFixed(0)}% of periods`);
+  }
+  reasons.push(...steps.flatMap(shapingFaults));
+  return { valid: reasons.length === 0, reasons };
+}

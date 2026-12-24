@@ -1,0 +1,106 @@
+import { describe, expect, test } from 'bun:test';
+import type { RigEvent, StepMark, TcCounters } from '../../types';
+import { validity, type ValidityInput } from '../validity';
+import { step, T0 } from './run';
+
+const counters = (sent: number, dropped: number, bypassed = 0): TcCounters => ({
+  sentPackets: sent,
+  sentBytes: sent * 100,
+  droppedPackets: dropped,
+  bypassedPackets: bypassed,
+});
+const shaped = (name: StepMark['step'], up: TcCounters, down = up): StepMark => ({
+  ...step(5000, 10_000),
+  step: name,
+  shaped: { up, down },
+});
+
+const painted = (count: number): RigEvent[] =>
+  Array.from({ length: count }, (_, i) => ({
+    k: 'painted',
+    t: T0 + (i * 10_000) / count,
+    who: 'ann',
+    source: 'camera',
+    stamp: i,
+  }));
+const encoder = (limited: number): RigEvent[] =>
+  Array.from({ length: 100 }, (_, i) => ({
+    k: 'stats',
+    t: T0 + i * 100,
+    who: 'ann',
+    from: 'ann',
+    source: 'camera',
+    dir: 'out',
+    qualityLimitationReason: i < limited ? 'cpu' : 'bandwidth',
+  }));
+
+const good: ValidityInput = {
+  events: [...painted(150), ...encoder(5), { k: 'stall', t: T0 + 100, who: 'bob', ms: 200 }],
+  steps: [step(0, 5000), shaped('loss10', counters(900, 100))],
+  senders: [{ who: 'ann', source: 'camera', fps: 15 }],
+  throttledShare: { chrome: 0.05 },
+};
+const reasons = (change: Partial<ValidityInput>) => validity({ ...good, ...change }).reasons;
+
+describe('validity', () => {
+  test('holds at the edges of every limit', () => {
+    expect(validity(good)).toEqual({ valid: true, reasons: [] });
+    expect(reasons({ events: painted(135) })).toEqual([]);
+  });
+
+  test('names what the instrument did wrong', () => {
+    expect(validity({ ...good, events: painted(134) }).valid).toBe(false);
+    expect(reasons({ events: [...painted(150), ...encoder(6)] })).toHaveLength(1);
+    expect(reasons({ events: [...painted(150), { k: 'stall', t: T0 + 100, who: 'bob', ms: 201 }] })).toEqual([
+      'bob: stalled 201 ms',
+    ]);
+    expect(reasons({ throttledShare: { chrome: 0.06 } })).toHaveLength(1);
+    expect(reasons({ notStarted: ['server'] })).toEqual(['server: did not start']);
+  });
+
+  test('is void when the sender paints nothing for longer than a freeze', () => {
+    // 1 s of 10 is missing: 90% are painted, which alone would pass.
+    const hole = (from: number, to: number) => painted(150).filter((e) => e.t < T0 + from || e.t >= T0 + to);
+    expect(reasons({ events: hole(4000, 5000) })).toEqual(['ann camera: painted nothing for 1067 ms']);
+    expect(reasons({ events: hole(4000, 4400) })).toEqual([]);
+  });
+
+  test('forgives what a page does while it loads, before the first step', () => {
+    const loading: RigEvent[] = [{ k: 'stall', t: T0 - 10, who: 'bob', ms: 900 }];
+    expect(reasons({ events: [...good.events, ...loading] })).toEqual([]);
+    expect(reasons({ events: [...good.events, { ...loading[0], t: T0 + 10 } as RigEvent] })).toEqual(['bob: stalled 900 ms']);
+  });
+
+  test('is void when the audio of a page stood still for longer than a stall', () => {
+    const clock = (lost: number): RigEvent[] =>
+      [1000, 2000, 3000].map((at) => ({ k: 'clock', t: T0 + at, who: 'bob', ctx: (at - (at > 2000 ? lost : 0)) / 1000 }));
+    expect(reasons({ events: [...good.events, ...clock(190)] })).toEqual([]);
+    expect(reasons({ events: [...good.events, ...clock(250)] })).toEqual(['bob: the audio clock stepped 250 ms']);
+  });
+
+  test('takes a browser that does not say what limits its encoder', () => {
+    const silent = encoder(100).map((e) => ({ ...e, qualityLimitationReason: undefined }) as RigEvent);
+    expect(reasons({ events: [...painted(150), ...silent] })).toEqual([]);
+  });
+
+  test('checks the shaping of each step', () => {
+    const steps = (mark: StepMark) => reasons({ steps: [step(0, 5000), mark] });
+    expect(steps(shaped('loss10', counters(870, 130)))).toEqual([]);
+    expect(steps(shaped('loss10', counters(900, 100), counters(940, 60)))).toHaveLength(1);
+    expect(steps(shaped('loss10', counters(0, 0)))).toHaveLength(2);
+    expect(steps(shaped('jitter', counters(970, 30)))).toEqual([]);
+    expect(steps(shaped('bunched', counters(900, 100)))).toHaveLength(2);
+    // A rate step that dropped nothing is fine, one with traffic around the filter is not.
+    expect(steps(shaped('rate400', counters(500, 0)))).toEqual([]);
+    expect(steps(shaped('rate400', counters(500, 0, 1), counters(500, 0)))).toHaveLength(1);
+    expect(steps({ ...step(5000, 10_000), step: 'cut' })).toHaveLength(1);
+  });
+
+  test('never blames the run for a bad server', () => {
+    const failed: RigEvent[] = [
+      ...painted(150),
+      { k: 'state', t: T0 + 10, who: 'bob', name: 'error', detail: { message: 'join failed' } },
+    ];
+    expect(reasons({ events: failed })).toEqual([]);
+  });
+});

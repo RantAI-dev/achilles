@@ -1,0 +1,79 @@
+import { describe, expect, test } from 'bun:test';
+import { DELAY_MAX_MS } from '../../signal/melody';
+import { judge, LIMITS, type Pair } from '../verdict';
+
+/** Pairs whose candidate is these many ms above a reference of 1000. */
+const pairs = (...over: number[]): Pair[] => over.map((d) => ({ reference: 1000, candidate: 1000 + d }));
+const quiet = pairs(100, -200);
+const loss = (values: Pair[], noise = quiet) => judge('loss10', 'frozenMs', values, noise, 25_000);
+
+describe('verdict', () => {
+  test('has the limits of the plan', () => {
+    expect(LIMITS.rate400).toEqual({
+      frozenMs: 4000,
+      filledPercent: 2,
+      goneMs: 1000,
+      backToTopMs: 5000,
+      lipSyncMs: 40,
+      lipSyncBackMs: 40,
+    });
+    expect(LIMITS.rate600).toEqual(LIMITS.rate400);
+    expect(LIMITS.loss10).toEqual({ frozenMs: 1000, filledPercent: 1, goneMs: 500, lipSyncMs: 40 });
+    expect(LIMITS.jitter).toEqual({ frozenMs: 2000, filledPercent: 1, goneMs: 500, lipSyncMs: 40 });
+    expect(LIMITS.bunched).toEqual(LIMITS.jitter);
+    expect(LIMITS.cut).toEqual({ backToPictureMs: 2000, backToSoundMs: 2000, lipSyncMs: 40 });
+  });
+
+  test('is not worse with the median and four of five pairs inside', () => {
+    expect(loss(pairs(0, 1000, 500, -300, 9000))).toEqual({
+      outcome: 'not-worse',
+      limit: 1000,
+      differences: [0, 1000, 500, -300, 9000],
+      median: 500,
+      noise: 200,
+    });
+    expect(loss(pairs(0, 1001, 500, -300, 9000)).outcome).toBe('can-not-tell');
+  });
+
+  test('is worse with the median outside the limit and above the noise', () => {
+    const bad = pairs(1500, 1600, 1700, 0, 0);
+    expect(loss(bad).outcome).toBe('worse');
+    // The same difference between two runs of the reference: the noise swallows it.
+    expect(loss(bad, pairs(100, -1500)).outcome).toBe('can-not-tell');
+    expect(loss(bad, []).outcome).toBe('can-not-tell');
+  });
+
+  test('gives no verdict on fewer than five pairs', () => {
+    expect(loss(pairs(0, 0, 0, 0)).outcome).toBe('can-not-tell');
+    expect(loss([...pairs(0, 0, 0, 0), { reference: 1000, candidate: undefined }]).differences).toHaveLength(4);
+  });
+
+  test('counts a missing value of the server as the worst', () => {
+    const never: Pair = { reference: 8000, candidate: null };
+    const verdict = judge('rate400', 'backToTopMs', [never, never, never, never, never], quiet, 45_000);
+    expect(verdict.differences[0]).toBe(37_000);
+    expect(verdict.outcome).toBe('worse');
+    expect(judge('loss10', 'filledPercent', [{ reference: 1, candidate: null }], [], 1).differences).toEqual([99]);
+  });
+
+  test('judges lip sync by the distance from zero', () => {
+    const sync = (reference: number, candidate: number) =>
+      judge('clean', 'lipSyncMs', Array(5).fill({ reference, candidate }), [{ reference: 5, candidate: -10 }], 40_000);
+    expect(sync(30, -60).outcome).toBe('not-worse');
+    expect(sync(30, -80).outcome).toBe('worse');
+    expect(sync(30, -80).noise).toBe(5);
+  });
+
+  test('judges lip sync after a slow step the same way, with never as the worst', () => {
+    const back = (reference: number, candidate: number | null) =>
+      judge('rate400', 'lipSyncBackMs', Array(5).fill({ reference, candidate }), quiet, 45_000);
+    expect(back(30, -60).differences[0]).toBe(30);
+    expect(back(30, null).differences[0]).toBe(DELAY_MAX_MS - 30);
+  });
+
+  test('limits the frozen time of a rate step per 40 s', () => {
+    expect(judge('rate400', 'frozenMs', [], [], 40_000).limit).toBe(4000);
+    expect(judge('rate400', 'frozenMs', [], [], 20_000).limit).toBe(2000);
+    expect(() => judge('cut', 'frozenMs', [], [], 1)).toThrow();
+  });
+});
