@@ -32,6 +32,9 @@ describe('the themes on offer', () => {
         [{ c: 'tx2' }, { c: 'bg1' }],
         [{ c: 'tx1' }, { c: 'bg2' }],
         [{ c: 'tx1', mod: 65_000, off: 35_000 }, { c: 'bg1' }],
+        // A slide on the second background with the footer of the first, and words on a filled shape.
+        [{ c: 'tx1', mod: 65_000, off: 35_000 }, { c: 'bg2' }],
+        ...(['accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'] as const).map((accent): [ColorValue, ColorValue] => [{ c: 'lt1' }, { c: accent }]),
         ...(['accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'] as const).map(
           (accent): [ColorValue, ColorValue] => [{ c: accent }, { c: 'bg1' }],
         ),
