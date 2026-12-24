@@ -140,6 +140,7 @@
     {"name": "a dotted capital I is not a plain i before s", "text": "İSTANBUL", "number": null, "condition": {"if": {"is": "contains", "value": "is"}}, "expected": false},
     {"name": "a dotted capital I starts with i", "text": "İSTANBUL", "number": null, "condition": {"if": {"is": "startsWith", "value": "i"}}, "expected": true},
     {"name": "a dotted capital I on both sides", "text": "i̇stanbul", "number": null, "condition": {"if": {"is": "textIs", "value": "İSTANBUL"}}, "expected": true},
+    {"name": "a long text is cut before it goes to lower case", "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaİb", "number": null, "condition": {"if": {"is": "endsWith", "value": "i̇"}}, "expected": true},
     {"name": "a list takes a dotted capital I as it is", "text": "İ", "number": null, "condition": {"show": ["i̇"]}, "expected": false},
     {"name": "a capital sigma at the end lowers to the final sigma", "text": "ΟΔΟΣ", "number": null, "condition": {"if": {"is": "textIs", "value": "οδος"}}, "expected": true},
     {"name": "the final sigma is not the other one", "text": "ΟΔΟΣ", "number": null, "condition": {"if": {"is": "textIs", "value": "οδοσ"}}, "expected": false},
