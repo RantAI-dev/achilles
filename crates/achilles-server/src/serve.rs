@@ -365,6 +365,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
             blobs,
             store,
             semaphore: Arc::clone(&office_slots),
+            running: office::exports::RunningExports::default(),
             child: office_readers.as_ref().map(office::boot::Readers::child),
             pool: db.pool().clone(),
             perm: Arc::clone(&perm),

@@ -117,8 +117,8 @@ fn input_picture(picture: ExportPicture) -> InputPicture {
     }
 }
 
-/// The access check comes first, so nothing is loaded for a caller without the Doc. One job slot
-/// is then held until the file is stored. The pictures are judged against this Doc only, and
+/// The access check comes first, so nothing is loaded for a caller without the Doc. The export
+/// then has its person's turn and one job slot until the file is stored. The pictures are judged against this Doc only, and
 /// [`store_export`] judges the caller again before and after the store.
 async fn export(
     state: &CrdtState,
@@ -136,7 +136,7 @@ async fn export(
     let off = || ApiError::new(ErrorCode::Unavailable).with_retry_after(NO_EXPORT_RETRY_SECONDS);
     let services: &ExportServices = state.office_exports.as_deref().ok_or_else(off)?;
     let child = services.child.as_deref().ok_or_else(off)?;
-    let permit = Arc::new(services.semaphore.acquire().await?);
+    let turn = services.begin_export(session.ctx.user_id).await?;
 
     let caller = WorkspaceCaller::from_session(&session.ctx, request_id);
     let read = read_doc(state, caller.org_id, asset_id).await?;
@@ -166,7 +166,7 @@ async fn export(
         .map_err(child_refusal)?;
     let answer = child
         .run(
-            Arc::clone(&permit),
+            Arc::clone(&turn),
             EXPORT_DOCX,
             &[],
             input,
@@ -193,7 +193,7 @@ async fn export(
         dropped,
     )
     .await?;
-    drop(permit);
+    drop(turn);
     Ok(view)
 }
 

@@ -61,12 +61,11 @@ fn request(who: &Person, asset: Uuid) -> Call {
 }
 
 async fn export(server: &ExportServer, who: &Person, asset: Uuid) -> Answer {
-    let res = server
-        .app
-        .clone()
-        .oneshot(request(who, asset).request())
-        .await
-        .unwrap();
+    export_on(server.app.clone(), who, asset).await
+}
+
+async fn export_on(app: axum::Router, who: &Person, asset: Uuid) -> Answer {
+    let res = app.oneshot(request(who, asset).request()).await.unwrap();
     let (status, headers) = (res.status(), res.headers().clone());
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
     Answer {
@@ -500,6 +499,83 @@ async fn the_job_slot_is_held_while_the_pictures_are_read_and_the_file_is_stored
     assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.body);
     assert_eq!(*free.lock().unwrap(), [false, false]);
     assert!(server.semaphore.try_acquire().is_some());
+    server.finish().await;
+    world.finish().await;
+}
+
+#[tokio::test]
+async fn a_person_runs_one_export_at_a_time_and_holds_up_nobody_else() {
+    let world = World::new().await;
+    // Two job slots, and a short wait so that a second export that got past the rule fails fast.
+    let slots = OfficeSemaphore::with_wait_timeout(2, Duration::from_millis(50));
+    let setup = Setup {
+        semaphore: Arc::new(slots),
+        ..Setup::default()
+    };
+    let server = ExportServer::new(&world, setup);
+    let asset = world.asset(&world.owner, "doc", "Site report").await;
+    let (blob, _) = stored(&world, &server, Some(asset), png("plan", 64)).await;
+    write(&world, asset, |txn, body| picture(txn, body, blob)).await;
+    let other = world.member("sari").await;
+    share(&world, asset, "sari", "viewer").await;
+    let during = Arc::new(std::sync::Mutex::new(None));
+    let meanwhile: achilles_blobs::BoxFuture<'static, ()> = {
+        let (app, slots, during) = (
+            server.app.clone(),
+            Arc::clone(&server.semaphore),
+            Arc::clone(&during),
+        );
+        let [owner, other] = [&world.owner, &other].map(|person| Person {
+            id: person.id,
+            cookie: person.cookie.clone(),
+        });
+        Box::pin(async move {
+            // No slot is free, so only a refusal that asks for none can be a 429.
+            let held = slots.try_acquire().unwrap();
+            let same = export_on(app.clone(), &owner, asset).await;
+            drop(held);
+            let another = export_on(app, &other, asset).await;
+            *during.lock().unwrap() = Some((same, another));
+        })
+    };
+    *server.store.during_put.lock().unwrap() = Some(meanwhile);
+
+    let first = export(&server, &world.owner, asset).await;
+    let after = export(&server, &world.owner, asset).await;
+
+    let (same, another) = during.lock().unwrap().take().unwrap();
+    assert_eq!(same.status, StatusCode::TOO_MANY_REQUESTS, "{}", same.body);
+    assert_eq!(same.code(), "rate_limited");
+    assert_eq!(same.headers[header::RETRY_AFTER], "5");
+    assert_eq!(another.status, StatusCode::CREATED, "{}", another.body);
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+    assert_eq!(after.status, StatusCode::CREATED, "{}", after.body);
+    server.finish().await;
+    world.finish().await;
+}
+
+#[tokio::test]
+async fn a_dropped_request_gives_the_turn_and_the_slot_back() {
+    let world = World::new().await;
+    let server = ExportServer::new(&world, Setup::default());
+    let asset = world.asset(&world.owner, "doc", "Site report").await;
+    let (blob, _) = stored(&world, &server, Some(asset), png("plan", 64)).await;
+    write(&world, asset, |txn, body| picture(txn, body, blob)).await;
+    let reading = Arc::new(tokio::sync::Notify::new());
+    let started = Arc::clone(&reading);
+    *server.store.during_read.lock().unwrap() = Some(Box::pin(async move {
+        started.notify_one();
+        std::future::pending::<()>().await;
+    }));
+
+    // The client goes away while the picture is being read.
+    tokio::select! {
+        _ = export(&server, &world.owner, asset) => panic!("the read never answers"),
+        () = reading.notified() => {}
+    }
+    let again = export(&server, &world.owner, asset).await;
+
+    assert_eq!(again.status, StatusCode::CREATED, "{}", again.body);
     server.finish().await;
     world.finish().await;
 }
