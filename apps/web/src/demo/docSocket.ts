@@ -154,9 +154,9 @@ export function createDemoDocSocketClass(store: DemoStore, options: DemoDocSocke
         isOpen: () => !self.closed,
         refuse: (code, error) => self.refuse(code, error),
         closePlain: (code) => self.closePlain(code),
-        lowerRole: (role) => {
+        setRole: (role) => {
           self.role = role;
-          self.room?.lowerRole(self.peer, role);
+          self.room?.setRole(self.peer, role);
         },
         sendFrame: (bytes) => self.sendBytes(bytes),
         setJoined: (role, generation) => {

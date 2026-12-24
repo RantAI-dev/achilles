@@ -20,7 +20,7 @@ import {
 import { createServerDoc, type DocumentCheck, type DocumentRules } from './documentRules';
 import type { DemoStore } from './store';
 
-export const TAG = { hello: 0x01, sync: 0x02, update: 0x03, ack: 0x04, awareness: 0x05, error: 0x06, comments: 0x07 } as const;
+export const TAG = { hello: 0x01, sync: 0x02, update: 0x03, ack: 0x04, awareness: 0x05, error: 0x06, comments: 0x07, role: 0x08 } as const;
 const ROLE_BYTES: Record<DemoDocRole, number> = { viewer: 0, commenter: 1, editor: 2 };
 const MAX_AWARENESS_BYTES = 4096;
 
@@ -194,9 +194,12 @@ export class DemoRoom implements DemoDocRoomHandle {
     }
   }
 
-  lowerRole(peer: RoomPeer, role: DemoDocRole): void {
+  /** Members have had their SYNC, so the ROLE frame never comes before it. */
+  setRole(peer: RoomPeer, role: DemoDocRole): void {
     const member = this.members.get(peer);
-    if (member) member.role = role;
+    if (!member) return;
+    member.role = role;
+    peer.sendFrame(concatFrame(TAG.role, [ROLE_BYTES[role]], new Uint8Array(0)));
   }
 
   leave(peer: RoomPeer): void {
