@@ -120,6 +120,8 @@ mod recordings_state;
 mod recordings_support;
 #[path = "postgres/recordings_webhook.rs"]
 mod recordings_webhook;
+#[path = "postgres/recordings_webhook_backend.rs"]
+mod recordings_webhook_backend;
 #[path = "postgres/roster_frames.rs"]
 mod roster_frames;
 #[path = "postgres/series_end.rs"]
