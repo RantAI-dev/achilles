@@ -4,9 +4,10 @@
 //! media server gave that connection. The browser counts its answers per connection, and the
 //! highest revision is the newest one. Rows in `meeting_recording_consents` are only appended.
 //!
-//! Lock order: the recording `FOR KEY SHARE`, then its capture job `FOR UPDATE`, then the insert.
-//! A delete and every status change lock the recording `FOR UPDATE` first, so the status read
-//! here holds until the commit.
+//! Lock order: the caller's membership `FOR SHARE`, the meeting `FOR NO KEY UPDATE`, the recording
+//! `FOR KEY SHARE`, its capture job `FOR UPDATE`, then the insert. Whatever takes a person out of
+//! the meeting needs one of the first two for itself, and a delete and every status change lock
+//! the recording `FOR UPDATE`. So the admission and the status read here hold until the commit.
 
 use achilles_core::error::{FieldError, RetryClass};
 use sqlx::postgres::PgRow;
@@ -17,6 +18,7 @@ use super::service::RecordingService;
 use super::types::{RecorderBackend, RecordingStatus};
 use crate::caller::Caller;
 use crate::error::MeetingError;
+use crate::queries::find_active_org_members;
 use crate::service::require_participant;
 use crate::types::{AdmissionState, MeetingKind, ParticipantRole};
 
@@ -196,7 +198,7 @@ impl RecordingService {
         require_participant(self.perm.as_ref(), caller, meeting_id).await?;
 
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let (org_id, participant_id) = admitted_participant(&mut tx, caller, meeting_id).await?;
+        let (org_id, participant_id) = lock_admission(&mut tx, caller, meeting_id).await?;
         let (status, backend) =
             lock_recording_key(&mut tx, org_id, meeting_id, recording_id).await?;
         if backend == RecorderBackend::Egress && input.decision == ConsentDecision::Withdraw {
@@ -252,28 +254,36 @@ impl RecordingService {
     }
 }
 
-/// The meeting's org and the caller's participant id. Only an admitted participant of a meeting
-/// in the caller's org has one. Everybody else gets `NotFound`, and a call answers its conflict.
-async fn admitted_participant(
+/// The meeting's org and the caller's participant id, with their admission locked until the
+/// commit. Only an admitted participant of a meeting in the caller's org has one. Everybody else
+/// gets `NotFound`, and a call answers its conflict. Precondition: caller holds no locks yet.
+async fn lock_admission(
     conn: &mut PgConnection,
     caller: &Caller,
     meeting_id: Uuid,
 ) -> Result<(Uuid, Uuid), MeetingError> {
+    // Holds back a deactivation of the caller, which locks the membership before the meeting.
+    let active = find_active_org_members(conn, caller.org_id, &[caller.user_id], true).await?;
+    if active.is_empty() {
+        return Err(MeetingError::NotFound);
+    }
+    // Holds back a kick, a roster sync, the lobby and the end of the session, and also the other
+    // answers: with a lock they share, answers that overlap would keep all of those waiting for as
+    // long as they come.
+    let kind: String = sqlx::query_scalar(
+        "SELECT kind FROM meetings \
+         WHERE id = $1 AND (org_id = $2 OR (org_id IS NULL AND kind = 'call')) \
+         FOR NO KEY UPDATE",
+    )
+    .bind(meeting_id)
+    .bind(caller.org_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or(MeetingError::NotFound)?;
+    // Not locked: whoever changes the admission or removes the row holds the meeting `FOR UPDATE`.
     let row = sqlx::query(
-        "SELECT m.kind, mp.id, mp.role, mp.admission_state \
-         FROM meetings m \
-         JOIN meeting_participants mp \
-           ON mp.meeting_id = m.id \
-          AND mp.participant_org_id = $2 \
-          AND mp.user_id = $3 \
-         JOIN org_members om \
-           ON om.org_id = mp.participant_org_id \
-          AND om.user_id = mp.user_id \
-         JOIN users u ON u.id = om.user_id \
-         WHERE m.id = $1 \
-           AND (m.org_id = $2 OR (m.org_id IS NULL AND m.kind = 'call')) \
-           AND om.deactivated_at IS NULL \
-           AND u.status = 'active'",
+        "SELECT id, role, admission_state FROM meeting_participants \
+         WHERE meeting_id = $1 AND participant_org_id = $2 AND user_id = $3",
     )
     .bind(meeting_id)
     .bind(caller.org_id)
@@ -282,7 +292,6 @@ async fn admitted_participant(
     .await?
     .ok_or(MeetingError::NotFound)?;
 
-    let kind: String = row.try_get("kind")?;
     if kind == MeetingKind::Call.as_str() {
         return Err(MeetingError::call_meeting_conflict());
     }
@@ -482,8 +491,10 @@ async fn append_consent(
     parse_consent_row(&row)
 }
 
-/// Stores the Stay of the host who starts a recording. Precondition: the caller inserted the
-/// recording in this transaction, so nobody else can see it yet.
+/// Stores the Stay of the host who starts a recording. Somebody who is no longer the host is
+/// refused as by the check before the transaction. Precondition: the caller holds the `meetings`
+/// row `FOR UPDATE`, so the role holds until the commit, and inserted the recording in this
+/// transaction, so nobody else can see it yet.
 pub(super) async fn insert_host_stay(
     conn: &mut PgConnection,
     caller: &Caller,
@@ -494,14 +505,14 @@ pub(super) async fn insert_host_stay(
 ) -> Result<(), MeetingError> {
     let participant_id: Uuid = sqlx::query_scalar(
         "SELECT id FROM meeting_participants \
-         WHERE meeting_id = $1 AND participant_org_id = $2 AND user_id = $3",
+         WHERE meeting_id = $1 AND participant_org_id = $2 AND user_id = $3 AND role = 'host'",
     )
     .bind(meeting_id)
     .bind(caller.org_id)
     .bind(caller.user_id)
     .fetch_optional(&mut *conn)
     .await?
-    .ok_or(MeetingError::NotFound)?;
+    .ok_or(MeetingError::PermissionDenied)?;
     let key = ConnectionKey {
         org_id,
         recording_id,
