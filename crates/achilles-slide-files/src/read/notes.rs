@@ -33,6 +33,7 @@ pub(crate) fn read(
     let part = Part {
         rels: Rels::of(reader.package, &name)?,
         theme: slide.theme,
+        lost: Vec::new(),
     };
     let tree = xml.path(&["cSld", "spTree"]).into_iter();
     let mut body = None;

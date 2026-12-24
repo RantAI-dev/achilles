@@ -41,6 +41,8 @@ struct Pages {
     counted: BTreeSet<PartName>,
     /// The notes pages that a slide has.
     noted: BTreeSet<PartName>,
+    /// The `defaultTextStyle` of the presentation, level by level.
+    defaults: Vec<Keys>,
 }
 
 /// The slide size and every page: masters, then layouts, then slides.
@@ -82,6 +84,7 @@ pub(crate) fn read(reader: &mut Reader<'_>) -> Result<([i64; 2], Vec<Page>), Off
         budget: Budget::default(),
         counted: BTreeSet::new(),
         noted: BTreeSet::new(),
+        defaults: body_text::level_keys(reader, presentation.child("defaultTextStyle")),
     };
     let masters = presentation.child("sldMasterIdLst");
     let masters = masters.into_iter().flat_map(|list| {
@@ -205,6 +208,7 @@ impl Pages {
         let part = Part {
             rels,
             theme: &theme,
+            lost: Vec::new(),
         };
         let mut keys = start("master", &xml);
         let colors = SCHEME.into_iter().zip(&theme.colors);
@@ -218,10 +222,16 @@ impl Pages {
                 .map(|m| ("colorMap", m)),
         );
         keys.extend(background(reader, &part, &xml)?.map(|bg| ("bg", bg)));
-        for name in ["titleStyle", "bodyStyle", "otherStyle"] {
+        for name in ["titleStyle", "bodyStyle"] {
             let style = xml.path(&["txStyles", name]);
-            keys.extend(body_text::levels(reader, style, None).map(|levels| (name, levels)));
+            keys.extend(body_text::levels(reader, style, None, &[]).map(|levels| (name, levels)));
         }
+        // PowerPoint takes the defaults of the presentation over `otherStyle` for text outside a
+        // placeholder, and a deck has no place for them but the master's.
+        let own = body_text::level_keys(reader, xml.path(&["txStyles", "otherStyle"]));
+        let (other, lost) = body_text::merged(&self.defaults, own);
+        keys.extend(body_text::packed(other).map(|levels| ("otherStyle", levels)));
+        let part = Part { lost, ..part };
         let elements = shapes::elements(reader, &part, xml.path(&["cSld", "spTree"]))?;
         let page = Page {
             id: reader.ids.next(),
@@ -259,6 +269,7 @@ impl Pages {
         let part = Part {
             rels: Rels::of(package, name)?,
             theme: self.themes.get(theme).ok_or(OfficeError::Invalid)?,
+            lost: Vec::new(),
         };
         let mut keys = start("layout", &xml);
         keys.push(("parent", text(parent)));
@@ -337,6 +348,7 @@ impl Pages {
         let part = Part {
             rels,
             theme: self.themes.get(parent.theme).ok_or(OfficeError::Invalid)?,
+            lost: Vec::new(),
         };
         let mut keys = start("slide", &xml);
         keys.push(("parent", text(&parent.page)));

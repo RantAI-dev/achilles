@@ -466,8 +466,12 @@ impl<'x> Walk<'_, '_, '_, 'x> {
             keys.extend(body_text::box_keys(self.reader, tx_body));
             let style = tx_body.and_then(|body| body.child("lstStyle"));
             let color = styled.font.filter(|_| object.placeholder.is_none());
+            // These read `otherStyle` too, and PowerPoint gives them no presentation defaults.
+            let apart = matches!(object.placeholder, Some(("date" | "footer" | "number", _)));
+            let under = if apart { &self.part.lost[..] } else { &[] };
             keys.extend(
-                body_text::levels(self.reader, style, color).map(|levels| ("levels", levels)),
+                body_text::levels(self.reader, style, color, under)
+                    .map(|levels| ("levels", levels)),
             );
             Some(body_text::body(self.reader, self.part, tx_body)?)
         } else {
