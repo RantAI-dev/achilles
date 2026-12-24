@@ -1,6 +1,7 @@
 /* A `SlideEditor` on a real document session over the fake room, and what a person does with it. */
 import { act, fireEvent, render, within } from '@testing-library/react';
 import * as Y from 'yjs';
+import type { DocOpenOptions } from '../../../../../lib/docSync/types';
 import { Harness, joined } from '../../../../../lib/docSync/__tests__/support/harness';
 import { createDeckModel } from '../../model/createDeckModel';
 import type { DeckModel } from '../../model/deckModel';
@@ -65,11 +66,18 @@ export async function other(h: Harness, userId = 'bea') {
 export const slideIds = (h: Harness) => served(h, (model) => model.slides().map((slide) => slide.id));
 export const boxes = (h: Harness, page = slideIds(h)[0]) => served(h, (model) => model.page(page)!.elements.filter((box) => box.from === 'slide'));
 
-export async function mount(h: Harness = room(), userId = 'ada') {
+export async function mount(h: Harness = room(), userId = 'ada', opening?: DocOpenOptions) {
   // The test window has no print dialog.
   window.print = () => {};
   const tab = h.tab(userId);
-  const session = await act(() => joined(h, tab));
+  // With `opening`, as the app opens a deck; without it the session offers no unsaved words.
+  const session = opening
+    ? await act(async () => {
+        const opened = tab.sessions().open(userId, 'asset-1', 'Quarter review', opening);
+        await h.settle();
+        return opened.session;
+      })
+    : await act(() => joined(h, tab));
   const view = render(<SlideEditor session={session} me={{ id: userId, displayName: userId }} title="Quarter review" imageUrl={() => 'failed'} />);
   /** Delivers what is on the wire, and the frames the screen waits for. */
   const settle = async (ms = 40) => {
