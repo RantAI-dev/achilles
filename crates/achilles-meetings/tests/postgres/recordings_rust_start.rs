@@ -218,6 +218,15 @@ async fn a_full_queue_refuses_a_rust_start_and_no_egress_start() {
         .unwrap();
     let wakes = RecordingWakes::new(None);
     let fake = FakeEgressPlane::new();
+    let tables = [
+        "meeting_recording_jobs",
+        "meeting_recording_consents",
+        "outbox_events",
+    ];
+    let mut before = Vec::new();
+    for table in tables {
+        before.push(rows(&db.pool, table).await);
+    }
 
     let refused = rust_service(&db.pool, Some(&fake), &wakes)
         .start(&host_of(&fix), fix.meeting_id)
@@ -227,6 +236,10 @@ async fn a_full_queue_refuses_a_rust_start_and_no_egress_start() {
         "{refused:?}"
     );
     assert_eq!(rows(&db.pool, "meeting_recordings").await, 1);
+    // A refused start tells the page nothing and asks nobody to stay.
+    for (table, count) in tables.into_iter().zip(before) {
+        assert_eq!(rows(&db.pool, table).await, count, "{table}");
+    }
 
     egress_service(&db.pool, Some(&fake), &wakes)
         .start(&host_of(&fix), fix.meeting_id)
