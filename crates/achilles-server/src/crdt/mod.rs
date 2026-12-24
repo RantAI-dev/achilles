@@ -45,6 +45,7 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::auth::AuthState;
+use crate::office::exports::ExportServices;
 
 /// How many state merges run at once. A merge applies every stored update in memory, so
 /// the bound keeps a burst of fresh loads from stacking up whole documents.
@@ -69,6 +70,8 @@ pub struct CrdtState {
     pub(crate) merge_permits: Arc<Semaphore>,
     /// Version answers under way, apart from the merges so that no slow reader holds up a document.
     pub(crate) answer_permits: Arc<Semaphore>,
+    /// What the export routes need beside the document; `None` without object storage.
+    pub(crate) office_exports: Option<Arc<ExportServices>>,
 }
 
 /// The open document rooms are told of a comment change after its commit (frame `0x07`).
@@ -108,7 +111,15 @@ impl CrdtState {
             max_frame_bytes,
             merge_permits: Arc::new(Semaphore::new(STATE_MERGE_PERMITS)),
             answer_permits: Arc::new(Semaphore::new(VERSION_ANSWER_PERMITS)),
+            office_exports: None,
         }
+    }
+
+    /// Gives the export routes their services.
+    #[must_use]
+    pub fn with_office_exports(mut self, exports: Option<ExportServices>) -> Self {
+        self.office_exports = exports.map(Arc::new);
+        self
     }
 
     /// The merge semaphore, so a test can hold every slot: with none free the state

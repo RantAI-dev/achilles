@@ -20,6 +20,7 @@ use achilles_meetings::{
     EgressPlane, MediaError, MediaPlane, MeetingsMembershipHook, RecordingWakes,
 };
 use achilles_notify::{NotificationPublisher, NotificationRegistry, RegistryError};
+use achilles_office::OfficeSemaphore;
 use achilles_perm::PgPermissionService;
 use achilles_realtime::bus::BroadcastBus;
 use achilles_realtime::clock::SystemClock;
@@ -187,6 +188,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     {
         capabilities.push(office::CAPABILITY.to_owned());
     }
+    // An export needs both too: the readers exist only with storage and a child program.
+    if office_readers.is_some() {
+        capabilities.push(office::DOCS_EXPORT_CAPABILITY.to_owned());
+    }
     let auth = AuthState::new(
         auth_service,
         config.web.clone(),
@@ -353,12 +358,24 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         config.crdt.max_frame_bytes,
         config.shutdown_timeout,
     )?;
+    // Made once: imports and exports share the job slots.
+    let office_slots = Arc::new(OfficeSemaphore::new(config.office.max_concurrent_jobs));
+    let office_exports = blobs.clone().zip(blob_store.clone()).map(|(blobs, store)| {
+        office::exports::ExportServices {
+            blobs,
+            store,
+            semaphore: Arc::clone(&office_slots),
+            child: office_readers.as_ref().map(office::boot::Readers::child),
+            pool: db.pool().clone(),
+            perm: Arc::clone(&perm),
+        }
+    });
     let office_imports = match (office_readers, blob_store.clone()) {
         (Some(readers), Some(store)) => Some(readers.service(office::boot::Services {
             pool: db.pool().clone(),
             quota_guard: blob_quota_guard.clone(),
             store,
-            max_concurrent_jobs: config.office.max_concurrent_jobs,
+            semaphore: office_slots,
             workspace: org.workspace_service(),
             crdt: Arc::clone(&crdt_boot.state.store),
             document_limits: crdt_boot.document_limits.clone(),
@@ -413,7 +430,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         webhook,
         config.env,
         test_jobs,
-        Some(crdt_boot.state.clone()),
+        Some(crdt_boot.state.clone().with_office_exports(office_exports)),
     );
 
     let addr = SocketAddr::from((config.host, config.port));

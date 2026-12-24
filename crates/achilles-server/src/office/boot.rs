@@ -107,7 +107,8 @@ pub(crate) struct Services {
     pub pool: PgPool,
     pub quota_guard: Arc<dyn BlobQuotaGuard>,
     pub store: Arc<dyn ObjectStore>,
-    pub max_concurrent_jobs: usize,
+    /// The job slots of this server, which the exports take from too.
+    pub semaphore: Arc<OfficeSemaphore>,
     pub workspace: WorkspaceService,
     pub crdt: Arc<CrdtStore>,
     pub document_limits: HashMap<AssetKind, usize>,
@@ -120,11 +121,16 @@ impl Readers {
         !self.importers.is_empty()
     }
 
+    /// The program the exports run their writers in.
+    pub(crate) fn child(&self) -> Arc<OfficeWorker> {
+        Arc::clone(&self.child)
+    }
+
     pub(crate) fn service(self, services: Services) -> Arc<OfficeImports> {
         let parts = OfficeImportsParts {
             pool: services.pool,
             quota_guard: services.quota_guard,
-            semaphore: Arc::new(OfficeSemaphore::new(services.max_concurrent_jobs)),
+            semaphore: services.semaphore,
             importers: self.importers,
             child: self.child,
             store: services.store,

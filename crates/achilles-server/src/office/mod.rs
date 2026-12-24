@@ -4,12 +4,14 @@
 //! The job rows, their leases and their settlement live in `achilles-office`. A format plugs in
 //! as an `OfficeImporter` in the registry [`OfficeImports`] is built with.
 //!
-//! [`exports::store_export`] is how a finished export reaches a person.
+//! [`pictures::export_pictures`] is how the pictures of an asset reach an export, and
+//! [`exports::store_export`] how a finished export reaches a person.
 
 pub(crate) mod boot;
 mod child;
 pub mod exports;
 mod handler;
+pub mod pictures;
 mod routes;
 mod worker;
 
@@ -37,6 +39,9 @@ pub use worker::run_import_loop;
 
 /// The capability announced when at least one format can be imported.
 pub(crate) const CAPABILITY: &str = "office.import";
+
+/// The capability announced when a Doc can be downloaded as a Word file.
+pub(crate) const DOCS_EXPORT_CAPABILITY: &str = "docs.export";
 
 /// A claim lasts longer than the child's wall time and the reading of the source together, so a
 /// live job needs no heartbeat and only a lost one expires.

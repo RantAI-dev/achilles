@@ -2,14 +2,19 @@
 //! (docs/ARCHITECTURE.md §4.6). A caller holds its Office permit around rendering the file and
 //! around [`store_export`].
 
-use achilles_blobs::{BlobError, BlobService};
+use std::sync::Arc;
+
+use achilles_blobs::{BlobError, BlobService, ObjectStore};
 use achilles_core::asset_kind::AssetKind;
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use achilles_office::format::OfficeFormat;
+use achilles_office::{OfficeSemaphore, OfficeWorker};
+use achilles_perm::PermissionService;
 use achilles_workspace::{WorkspaceCaller, WorkspaceService};
 use bytes::Bytes;
 use serde::Serialize;
+use sqlx::PgPool;
 use uuid::Uuid;
 
 const MIB: u64 = 1_048_576;
@@ -17,6 +22,20 @@ const MIB: u64 = 1_048_576;
 const MAX_FILENAME_CHARS: usize = 255;
 /// What a client waits before it asks again when the object store did not answer.
 const STORE_RETRY_AFTER_SECONDS: u64 = 5;
+
+/// What an export route needs beside the document state. Without object storage there is no
+/// such value.
+pub struct ExportServices {
+    pub blobs: Arc<BlobService>,
+    /// The store behind `blobs`, which pictures are read from.
+    pub store: Arc<dyn ObjectStore>,
+    /// The one set of Office job slots of this server, shared with the imports.
+    pub semaphore: Arc<OfficeSemaphore>,
+    /// The program that writes the file. Without it there is no export.
+    pub child: Option<Arc<OfficeWorker>>,
+    pub pool: PgPool,
+    pub perm: Arc<dyn PermissionService>,
+}
 
 /// Something the source holds that the exported file does not.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
