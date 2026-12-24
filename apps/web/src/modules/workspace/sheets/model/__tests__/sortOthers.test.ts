@@ -12,7 +12,7 @@ const order = Array.from({ length: ROWS }, (_, i) => (i + 1) % ROWS);
 const nameOf = (row: number, col: number) => `${row}/${col}`;
 
 /** A sheet of texts that name their first place, sorted with `act` done at the first pause. */
-async function interrupted(act: (model: SheetModel) => unknown) {
+async function interrupted(act: (model: SheetModel) => unknown, empty?: number) {
   const doc = seededDoc();
   let armed = false;
   let fired = false;
@@ -33,7 +33,7 @@ async function interrupted(act: (model: SheetModel) => unknown) {
       Array.from({ length: ROWS * COLS }, (_, i): [number, number, string] => {
         const [row, col] = [Math.floor(i / COLS) + 1, (i % COLS) + 1];
         return [row, col, nameOf(row, col)];
-      }),
+      }).filter(([, col]) => col !== empty),
     ),
   );
   const sort = async () => {
@@ -178,6 +178,18 @@ describe('what another person does while a sort is written', () => {
     const { model, sort } = await interrupted((theirs) => theirs.actions.deleteRows('s1', (gone = onItsWay(theirs)), ROWS));
     expect(await sort()).toEqual({ done: true });
     expect(rowsNow(model)).toEqual(numbers(2, gone));
+  });
+
+  test('a text they write into a column that held nothing goes with its row', async () => {
+    const { model, sort } = await interrupted((theirs) => theirs.actions.setCells('s1', [[100, 3, 'theirs']]), 3);
+    await sort();
+    expect([cell(model, 99, 3), cell(model, 100, 3)]).toEqual(['theirs', undefined]);
+  });
+
+  test('a style they give in a column that held nothing goes with its row', async () => {
+    const { model, sort } = await interrupted((theirs) => theirs.actions.setStyle('s1', { top: 100, left: 3, bottom: 100, right: 3 }, { bold: true }), 3);
+    await sort();
+    expect([model.view('s1').styleAt(99, 3), model.view('s1').styleAt(100, 3)]).toEqual([{ bold: true }, undefined]);
   });
 
   test('a column they delete takes its cells and no others', async () => {

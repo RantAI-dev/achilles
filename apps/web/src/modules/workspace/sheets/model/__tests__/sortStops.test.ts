@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import { shiftFormula } from '../shiftTokens';
 import type { Area, SheetModel, StoredCell } from '../types';
-import { done, open, other, seededDoc } from './helpers';
+import { done, measure, open, other, seededDoc } from './helpers';
 import { randomOf, type Random } from './randomWriter';
 
 type Input = [row: number, col: number, value: string | number];
@@ -227,11 +227,55 @@ describe('another person works between the transactions of a sort', () => {
   }, 30_000);
 });
 
+describe('long texts that another person writes while a sort runs', () => {
+  test('keeps every transaction within the limits, and one pair at most cut through', async () => {
+    const doc = seededDoc();
+    const [rows, cols] = [200, 26];
+    let sorting = false;
+    let pasted = false;
+    const { model } = open(
+      {
+        pause: async () => {
+          if (!sorting || pasted) return;
+          pasted = true;
+          // Into two rows that are still to come, every column: far more than one transaction takes.
+          await other(doc, async (theirs) => {
+            for (const col of numbers(1, cols)) {
+              await theirs.actions.setCells('s1', [150, 151].map((row): Input => [row, col, `${row}/${col}/${'é'.repeat(30_000)}`]));
+            }
+          });
+        },
+      },
+      doc,
+    );
+    await done(model.actions.setCells('s1', numbers(1, rows).flatMap((row) => numbers(1, cols).map((col): Input => [row, col, `${row}/${col}`]))));
+    const found = measure(doc);
+    let ours = 0;
+    doc.on('update', (update: Uint8Array, origin: unknown) => {
+      if (origin !== 'remote' && sorting) ours = Math.max(ours, update.byteLength);
+    });
+    sorting = true;
+    // Each row gets what the one below it had, written from the top.
+    await done(model.actions.sortRows('s1', area(1, 1, rows, cols), numbers(0, rows - 1).map((i) => (i + 1) % rows)));
+    expect(pasted).toBe(true);
+    // Two such texts and what goes with them, and no more.
+    expect(ours).toBeLessThan(200_000);
+    expect(found.items).toBeLessThanOrEqual(500);
+    for (const row of [150, 151]) {
+      expect(numbers(1, cols).map((col) => String(model.view('s1').cellAt(row - 1, col)).split('/')[0])).toEqual(Array(cols).fill(String(row)));
+    }
+  }, 30_000);
+});
+
 /** Every order of the rows `from` to `from + 3`, with formulas that reach up and down from them. */
 function orders(rest: number[] = [0, 1, 2, 3]): number[][] {
   if (rest.length === 0) return [[]];
   return rest.flatMap((first) => orders(rest.filter((other) => other !== first)).map((tail) => [first, ...tail]));
 }
+
+/** The references of a formula that read as an error: gone, or past the last row. */
+const errors = (value: StoredCell | undefined, rows = 1000) =>
+  [...String(value).matchAll(/#REF!|#(\d+),/g)].filter(([, row]) => row === undefined || Number(row) > rows).length;
 
 describe('a formula that goes through several places', () => {
   /** What the row's formulas read as a copy from their first row to their last. */
@@ -299,7 +343,8 @@ describe('a formula that goes through several places', () => {
     const { model, doc } = open({}, seededDoc());
     // Row 996 refers three rows down; it goes to 999, 998 and 1000 and ends in 997.
     const order = [3, 0, 4, 2, 1];
-    const formulas = numbers(996, 1000).map((row) => `=\`r${Math.min(row + 3, 1000)},c1\``);
+    // The others read their own row, so that no copy to a last place reads past the end.
+    const formulas = numbers(996, 1000).map((row) => `=\`r${row === 996 ? 999 : row},c1\``);
     const cells = formulas.flatMap((formula, i): Input[] => [
       [996 + i, 2, formula],
       // Long enough that each exchange is a transaction of its own.
@@ -311,10 +356,38 @@ describe('a formula that goes through several places', () => {
       () => done(model.actions.sortRows('s1', area(996, 1, 1000, 2), order)),
       (copy) => {
         const view = loaded(copy).view('s1');
-        for (const row of numbers(996, 1000)) expect(String(view.cellAt(row, 2))).not.toContain('#REF!');
+        for (const row of numbers(996, 1000)) expect(errors(view.cellAt(row, 2))).toBe(0);
       },
     );
     expect(transactions).toBe(4);
+    expectCopies(model, 996, order, formulas);
+  });
+
+  test('keeps a reference that was off the sheet before as it is, and copies the others at every stop', async () => {
+    const { model, doc } = open({}, seededDoc());
+    const order = [3, 0, 4, 2, 1];
+    // One reference to its own row, one far past the last row and one that is gone.
+    const formulas = numbers(996, 1000).map((row) => `=\`r${row},c1\`+\`#2000,c1\`+#REF!`);
+    await done(
+      model.actions.setCells(
+        's1',
+        formulas.flatMap((formula, i): Input[] => [
+          [996 + i, 2, formula],
+          [996 + i, 1, `${i}${'é'.repeat(30_000)}`],
+        ]),
+      ),
+    );
+    await stops(
+      doc,
+      () => done(model.actions.sortRows('s1', area(996, 1, 1000, 2), order)),
+      (copy) => {
+        const view = loaded(copy).view('s1');
+        for (const row of numbers(996, 1000)) {
+          expect(String(view.cellAt(row, 2))).toStartWith(`=\`r${row},c1\``);
+          expect(errors(view.cellAt(row, 2))).toBe(2);
+        }
+      },
+    );
     expectCopies(model, 996, order, formulas);
   });
 });
