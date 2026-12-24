@@ -9,6 +9,7 @@ mod closing;
 mod joining;
 mod limits;
 mod socket;
+mod reports;
 mod tokens;
 mod webhooks;
 

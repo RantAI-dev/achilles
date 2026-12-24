@@ -29,17 +29,17 @@ const PATH: &str = "/internal/webhooks/livekit";
 
 /// What the API server does with a request.
 #[derive(Clone, Copy)]
-enum Reply {
+pub(super) enum Reply {
     Status(u16),
     After(Duration, u16),
     Redirect,
     Never,
 }
 
-const TAKEN: Reply = Reply::Status(204);
+pub(super) const TAKEN: Reply = Reply::Status(204);
 
 #[derive(Clone)]
-struct Got {
+pub(super) struct Got {
     method: Method,
     path: String,
     headers: HeaderMap,
@@ -75,14 +75,16 @@ impl Got {
 }
 
 /// The API server.
-struct Product {
+pub(super) struct Product {
     url: String,
     got: Arc<Mutex<Vec<Got>>>,
 }
 
 impl Product {
     /// `reply` gets the request and how many came before it.
-    async fn start(reply: impl Fn(&Got, usize) -> Reply + Clone + Send + Sync + 'static) -> Self {
+    pub(super) async fn start(
+        reply: impl Fn(&Got, usize) -> Reply + Clone + Send + Sync + 'static,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}{PATH}", listener.local_addr().unwrap());
         let got: Arc<Mutex<Vec<Got>>> = Arc::default();
@@ -121,7 +123,7 @@ impl Product {
     }
 
     /// The settings of a media server that tells this API server.
-    fn hooks(&self, change: impl FnOnce(&mut WebhookLimits)) -> Option<WebhookConfig> {
+    pub(super) fn hooks(&self, change: impl FnOnce(&mut WebhookLimits)) -> Option<WebhookConfig> {
         hooks(&self.url, change)
     }
 
@@ -130,7 +132,7 @@ impl Product {
     }
 
     /// The events so far without those about tracks, in the order they came.
-    fn events(&self) -> Vec<String> {
+    pub(super) fn events(&self) -> Vec<String> {
         let events = self.got().into_iter().map(|got| got.event());
         events.filter(|event| !event.starts_with("track")).collect()
     }
@@ -222,7 +224,7 @@ async fn the_api_server_hears_who_comes_and_goes_and_when_a_room_ends() {
 
 #[tokio::test]
 async fn an_event_keeps_its_id_over_all_tries_and_each_try_is_signed_anew() {
-    let refused_twice = |_: &Got, before| {
+    let refused_twice = |_: &Got, before: usize| {
         if before < 2 {
             Reply::Status(503)
         } else {
