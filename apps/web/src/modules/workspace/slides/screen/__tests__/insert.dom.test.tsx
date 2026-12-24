@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { act, fireEvent } from '@testing-library/react';
 import { SHAPE_NAMES } from '../../model/shapes';
 import { EMU_PER_PX } from '../../stage/units';
-import { boxes, mount, served, slideIds } from './support';
+import { boxes, mount, room, served, slideIds, slidesOf } from './support';
 
 type View = Awaited<ReturnType<typeof mount>>;
 
@@ -52,6 +52,16 @@ describe('adding by drawing', () => {
     await item('Straight');
     await drag(view, [300, 90], [100, 50]);
     expect(added(view)).toMatchObject({ frame: px(100, 50, 200, 40), flipH: true, flipV: true });
+  });
+
+  it('is left when another slide opens', async () => {
+    const view = await mount(room(slidesOf(2)));
+    await press(view, 'Text box');
+    expect(layer(view) === null).toBe(false);
+    await act(async () => void fireEvent.click(view.options()[1]));
+    expect([view.open(), layer(view) === null]).toStrictEqual([2, true]);
+    await act(async () => void fireEvent.click(view.options()[0]));
+    expect(layer(view) === null).toBe(true);
   });
 
   it('is left with Escape, with nothing written', async () => {

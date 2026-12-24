@@ -19,7 +19,7 @@ import { changedPages } from './changedPages';
 import { createCommands } from './commands';
 import { FilmStrip } from './FilmStrip';
 import { middle, type Drawn, type Tool } from './insert';
-import { isRefused, REFUSALS, useLine } from './messages';
+import { isRefused, REFUSALS, STEP_FAILED, useLine } from './messages';
 import { bodyName, caretsIn, dragOf, marksOf, peersOn, type Cursor, type Person } from './presence';
 import { NotesPane } from './NotesPane';
 import { SlideCanvas, type Zoom } from './SlideCanvas';
@@ -65,7 +65,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
   const [selection, select] = useSelection(page?.id ?? '', page?.elements.filter((element) => element.from === page.type).map((element) => element.id) ?? []);
   const [text, setText] = useState<Open | null>(null);
   const [handle, setHandle] = useState<TextEditorHandle | null>(null);
-  const [tool, setTool] = useState<Tool | null>(null);
+  const [armed, setArmed] = useState<{ tool: Tool; on: string | null } | null>(null);
   const [showing, setShowing] = useState<string | null>(null);
   const [printing, setPrinting] = useState(false);
   const narrow = useMediaQuery('(width < 64rem)');
@@ -74,6 +74,9 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
   const seen = useRef<string | null>(null);
   // A text of a slide that is not open is closed.
   if (text && text.place.page !== strip.open) setText(null);
+  // What was picked to draw is for the slide that was open.
+  if (armed && armed.on !== strip.open) setArmed(null);
+  const tool = armed?.tool ?? null;
   const marks = useMemo(() => marksOf(people.values()), [people]);
 
   useEffect(() => send({ page: strip.open ?? undefined, sel: selection.length ? [...selection] : undefined }));
@@ -86,7 +89,14 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
   const replay = (way: 'undo' | 'redo') => {
     if (!editable) return;
     let result: unknown;
-    const changed = changedPages(doc, () => (result = model.history[way]()));
+    let changed: ReturnType<typeof changedPages>;
+    try {
+      changed = changedPages(doc, () => (result = model.history[way]()));
+    } catch (error) {
+      // The step is lost, and older ones can still be taken.
+      console.error('A step of the deck failed', error);
+      return say(STEP_FAILED[way]);
+    }
     if (isRefused(result)) return say(REFUSALS.undo);
     const list = liveOrder();
     // An undone step shows its slide.
@@ -165,7 +175,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
   });
 
   const draw = (chosen: Tool, { frame, flip }: Drawn) => {
-    setTool(null);
+    setArmed(null);
     const id = commands.insert(chosen, frame, flip);
     if (id && chosen.kind === 'text' && page) openText({ page: page.id, element: id }, 'end');
   };
@@ -173,14 +183,14 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
   const pick = (chosen: Tool, byKey: boolean) => {
     setText(null);
     if (byKey) draw(chosen, middle(chosen, model.size));
-    else setTool(chosen);
+    else setArmed({ tool: chosen, on: strip.open });
   };
 
   const present = (start: string | undefined, button?: HTMLElement) => {
     if (start === undefined) return;
     opener.current = button ?? null;
     setText(null);
-    setTool(null);
+    setArmed(null);
     setShowing(start);
   };
   const ended = () => {
@@ -258,7 +268,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
             text={boxText}
             tool={editable ? tool : null}
             onDraw={(box) => tool && draw(tool, box)}
-            onLeaveTool={() => setTool(null)}
+            onLeaveTool={() => setArmed(null)}
             onPage={(id) => pressSlide(id)}
             overlay={{
               selection,
