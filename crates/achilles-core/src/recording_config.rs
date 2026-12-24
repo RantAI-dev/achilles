@@ -1,12 +1,15 @@
 //! Meeting recording settings (`ACHILLES_LIVEKIT_EGRESS_ENABLED`,
-//! `ACHILLES_RECORDING_ORG_QUOTA_BYTES`, `ACHILLES_RECORDING_TEMPLATE_URL`), part of
-//! [`crate::config::Config`].
+//! `ACHILLES_RECORDING_ORG_QUOTA_BYTES`, `ACHILLES_RECORDING_TEMPLATE_URL`,
+//! `ACHILLES_RECORDING_LOG_KEY`), part of [`crate::config::Config`].
+
+use std::fmt;
 
 use crate::config::{ConfigError, MediaConfig, S3Config, parse_origin, parse_u64_range};
 
 const VAR_EGRESS_ENABLED: &str = "ACHILLES_LIVEKIT_EGRESS_ENABLED";
 const VAR_ORG_QUOTA_BYTES: &str = "ACHILLES_RECORDING_ORG_QUOTA_BYTES";
 const VAR_TEMPLATE_URL: &str = "ACHILLES_RECORDING_TEMPLATE_URL";
+const VAR_LOG_KEY: &str = "ACHILLES_RECORDING_LOG_KEY";
 
 const TEMPLATE_URL_MAX_BYTES: usize = 2048;
 const ORG_QUOTA_BYTES_MIN: u64 = 1;
@@ -18,6 +21,24 @@ const DEFAULT_ORG_QUOTA_BYTES: u64 = 53_687_091_200;
 pub struct RecordingConfig {
     pub egress_enabled: bool,
     pub org_quota_bytes: u64,
+}
+
+/// The text of `ACHILLES_RECORDING_LOG_KEY`, a secret: its `Debug` never shows the value.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RecordingLogKeyText(String);
+
+impl RecordingLogKeyText {
+    /// The secret itself, for the one place that decodes it.
+    #[must_use]
+    pub fn expose_secret(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for RecordingLogKeyText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RecordingLogKeyText(..)")
+    }
 }
 
 /// Parses `ACHILLES_LIVEKIT_EGRESS_ENABLED` and `ACHILLES_RECORDING_ORG_QUOTA_BYTES`.
@@ -90,6 +111,15 @@ pub(crate) fn parse_template_url(
     };
     validate_template_url(&raw)?;
     Ok(Some(raw))
+}
+
+/// Reads `ACHILLES_RECORDING_LOG_KEY` without decoding it. Empty or only white space means unset.
+pub(crate) fn parse_log_key(
+    non_empty: &impl Fn(&str) -> Option<String>,
+) -> Option<RecordingLogKeyText> {
+    non_empty(VAR_LOG_KEY)
+        .filter(|text| !text.trim().is_empty())
+        .map(RecordingLogKeyText)
 }
 
 fn validate_template_url(raw: &str) -> Result<(), ConfigError> {
@@ -243,6 +273,28 @@ mod tests {
             let err = load(&[("ACHILLES_RECORDING_ORG_QUOTA_BYTES", bad)]).unwrap_err();
             assert_eq!(err.variable(), VAR_ORG_QUOTA_BYTES, "input: {bad}");
             assert!(!err.to_string().contains(bad));
+        }
+    }
+
+    #[test]
+    fn log_key_unset_and_blank_mean_none() {
+        assert_eq!(load(&[]).unwrap().recording_log_key, None);
+        for blank in ["", " ", "\t\n"] {
+            let cfg = load(&[(VAR_LOG_KEY, blank)]).unwrap();
+            assert_eq!(cfg.recording_log_key, None, "input: {blank:?}");
+        }
+    }
+
+    #[test]
+    fn log_key_is_kept_as_given_and_never_shown_by_debug() {
+        // Not a key: the text is opaque here, so a bad value passes too.
+        let value = "a-made-up-value+not/decoded=";
+        let cfg = load(&[(VAR_LOG_KEY, value)]).unwrap();
+        let key = cfg.recording_log_key.as_ref().unwrap();
+        assert_eq!(key.expose_secret(), value);
+        for printed in [format!("{cfg:?}"), format!("{cfg:#?}")] {
+            assert!(printed.contains("RecordingLogKeyText(..)"), "{printed}");
+            assert!(!printed.contains("made-up-value"), "{printed}");
         }
     }
 
