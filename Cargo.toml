@@ -57,6 +57,8 @@ jiff = { version = "0.2.46", default-features = false, features = ["tzdb-bundle-
 hyper = { version = "1.13.0", default-features = false, features = ["client", "http1"] }
 hyper-rustls = { version = "0.27.9", default-features = false, features = ["http1", "ring", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["client-legacy", "http1", "tokio"] }
+# Copied code (vendor/README.md), only for achilles-media-codecs: Opus for the tracks and the sound of a recording.
+opus-pure = { path = "vendor/opus-pure", default-features = false }
 percent-encoding = "2.3.2"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 rustls = { version = "0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
@@ -74,8 +76,6 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 unicode-normalization = "0.1.26"
 utoipa = { version = "5.5.0", default-features = false, features = ["macros"] }
 uuid = { version = "1.29.3", default-features = false, features = ["v7", "std", "serde"] }
-# Copied code (vendor/README.md), only for achilles-media-codecs: Opus for the tracks and the sound of a recording.
-opus-pure = { path = "vendor/opus-pure", default-features = false }
 webpki-roots = "1.0.12"
 # Copied code (vendor/README.md), only for achilles-media-codecs: VP8 for the tracks and the picture of a recording.
 vp8-decoder = { path = "vendor/vp8/crates/vp8-decoder", default-features = false }

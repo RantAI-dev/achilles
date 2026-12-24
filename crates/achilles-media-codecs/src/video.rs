@@ -39,8 +39,8 @@ pub struct VideoSettings {
 const MAX_SIDE: u32 = 16_383;
 /// As many as a track may bring in by default.
 const MAX_PIXELS: u32 = 4096 * 2304;
-/// The encoder leaves pictures out when it is this many times over its target. A dense slide after
-/// a still one is far over it for a moment and must not be left out.
+/// The ceiling above which the encoder leaves pictures out, in targets. A dense slide after a still
+/// one is far over the target for a moment and must not be left out.
 const PEAK: u32 = 20;
 
 impl VideoSettings {
