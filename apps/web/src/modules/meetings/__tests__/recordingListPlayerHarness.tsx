@@ -45,6 +45,9 @@ export interface FakeRecordingServer {
   downloadCalls: Array<{ recordingId: string; disposition: string }>;
   downloadMeetingIds: string[];
   deleteCalls: string[];
+  listCalls: number;
+  // Thrown once by the next DELETE, instead of the delete.
+  nextDeleteError: ApiError | null;
   downloadSeq: number;
   nextExpiresAt: string;
   useDemoUrls: boolean;
@@ -67,6 +70,8 @@ export function createFakeServer(recordings: MeetingRecordingResponse[], pageSiz
     downloadCalls: [],
     downloadMeetingIds: [],
     deleteCalls: [],
+    listCalls: 0,
+    nextDeleteError: null,
     downloadSeq: 0,
     nextExpiresAt: new Date(Date.now() + 600_000).toISOString(),
     useDemoUrls: false,
@@ -93,6 +98,7 @@ export function createFakeRuntime(server: FakeRecordingServer, ws?: RuntimeHandl
       const recordingId = recordingsAt >= 0 ? segments[recordingsAt + 1] : undefined;
 
       if (req.method === 'GET' && pathPart.endsWith('/recordings')) {
+        server.listCalls += 1;
         const limitRaw = query.get('limit');
         const size = limitRaw ? Number.parseInt(limitRaw, 10) : server.pageSize;
         const offsetRaw = query.get('cursor');
@@ -135,6 +141,11 @@ export function createFakeRuntime(server: FakeRecordingServer, ws?: RuntimeHandl
       if (req.method === 'DELETE' && recordingId) {
         server.deleteCalls.push(recordingId);
         if (server.heldDeleteGate) await server.heldDeleteGate;
+        if (server.nextDeleteError) {
+          const error = server.nextDeleteError;
+          server.nextDeleteError = null;
+          throw error;
+        }
         if (server.failNextDelete) {
           server.failNextDelete = false;
           throw new ApiError({ status: 500, code: 'internal', message: 'Delete failed.' });
