@@ -65,8 +65,8 @@ check "a green copy and one that is off pass" 0 "$rc"
 check "the copy that is off prints its reason" 1 "$(grep -c '^vendor-test: quiet is off: needs a network$' <<<"$out")"
 check "cargo runs in the copy, locked, optimised, with overflow checks and its own target directory" \
   "codec: test --locked --workspace --features a,codec/b opt=3 overflow=true,true target=$work/t/vendor/codec" "$(head -n 1 "$work/calls")"
-check "then the streams are fetched and our adapter runs with them, in the workspace" \
-  "streams|repo: test --locked -p achilles-media-codecs --features official-vectors opt=3 overflow=true,true target=$work/t" \
+check "then the streams are fetched and our adapter runs with them, in the workspace and with its profiles" \
+  "streams|repo: test --locked -p achilles-media-codecs --features official-vectors opt= overflow=true,true target=$work/t" \
   "$(tail -n +2 "$work/calls" | paste -sd'|')"
 check "the adapter that passed says so" 1 "$(grep -c '^vendor-test: achilles-media-codecs ok' <<<"$out")"
 out="$(CARGO_FAILS=repo run)"; rc=$?
@@ -78,7 +78,7 @@ check "missing streams stop the adapter" "codec streams" "$(cut -d: -f1 "$work/c
 describe quiet $'tests = true\noptimise = false'
 run >/dev/null
 check "a copy can be built without optimisation, and the others keep theirs" "codec opt=3,quiet opt=0" \
-  "$(sed -E 's/^([a-z]+):.* (opt=[0-9]).*/\1 \2/' "$work/calls" | paste -sd,)"
+  "$(sed -nE 's/^([a-z]+):.* (opt=[0-9]).*/\1 \2/p' "$work/calls" | paste -sd,)"
 describe quiet 'optimise = "no"'
 check "a wrong value for optimise fails" 1 "$(run | grep -c 'quiet.toml: optimise must be true or false$')"
 describe quiet $'tests = false\nreason = "needs a network"'
