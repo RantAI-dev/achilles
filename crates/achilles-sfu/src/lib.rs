@@ -13,6 +13,7 @@
     reason = "Go wraps fixed-width integers silently, so every operator and cast says what it does at the limit"
 )]
 
+pub mod bitrates;
 pub mod buffer;
 pub mod bwe;
 pub mod ccutils;
