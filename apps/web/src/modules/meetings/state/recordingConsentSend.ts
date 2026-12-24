@@ -240,8 +240,8 @@ async function deliverWithdraw(
 }
 
 /**
- * Done only when the server answers `withdraw`: the devices go off and the notice asks again. A
- * recorder that can not apply it changes nothing. Any other failure turns the devices off too.
+ * Done only when the server answers `withdraw`: the recorder leaves the person out and the notice asks
+ * again. A recorder that can not apply it changes nothing. Any other failure turns the devices off.
  */
 export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () => Promise<void>): Promise<void> {
   const { recordingId, connectionId } = target;
@@ -259,7 +259,7 @@ export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () =
   const outcome = await deliverWithdraw(target, entry, turnOffTracks);
   // A reset drops the entry: the answer then belongs to nobody.
   if (entries.get(keyOf(recordingId, connectionId)) !== entry) return;
-  if (outcome !== 'unsupported') await turnOffTracks();
+  if (outcome === 'failed') await turnOffTracks();
   entry.isWithdrawing = false;
   if (outcome === 'done') {
     entry.notStored = false;
