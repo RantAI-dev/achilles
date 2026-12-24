@@ -142,6 +142,7 @@ describe('who is told to go', () => {
 
   test('for good says nothing more, waits for the server to close, and closes when the case is over', () => {
     const { client, line, sent, told, timers } = inside('DISCONNECT');
+    expect(timers.size).toBe(0);
     client.answers(true);
     client.subscribe(['TR_one']);
     client.hear(joinAnswer());

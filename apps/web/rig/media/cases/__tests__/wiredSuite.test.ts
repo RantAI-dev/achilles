@@ -167,6 +167,11 @@ describe('token-refused', () => {
     }
   });
 
+  test('wants the others to be told of a good one', async () => {
+    const aboutEli = (e: StateEvent) => e.who === 'ana' && e.name === 'signal.update' && JSON.stringify(e.detail).includes('"eli"');
+    expect((await failed(tokenRefused, drops(aboutEli)))[2]).toBe('she was not');
+  });
+
   test('finds word of a token that was not good, however late it comes', async () => {
     const lastKnock = (e: StateEvent) => e.name === 'signal.knocked' && e.detail?.about === 'none' && e.detail.address === 'older' && e.detail.at === 'check';
     const what = { who: 'ana', name: 'signal.update', detail: { participants: [{ identity: 'eli', sid: 'PA_bad', state: 'ACTIVE' }] } };
