@@ -115,8 +115,8 @@ export interface MediaConnectOptions {
   /** When true and the room has an active unconsented recording, skip auto-enabling mic and camera. */
   suppressAutoPublishIfRecording?: boolean;
   /**
-   * Asked before a device is published, and with `afterReconnect` as the connection comes back. On false the
-   * session turns the devices off, and after a reconnect it does so before it raises `reconnectEpoch`.
+   * Asked before a device is published, and with `afterReconnect` as a full reconnect begins and as the connection
+   * comes back. On false the session turns the devices off, and it does so before it raises `reconnectEpoch`.
    */
   isRecordingConsented?: (roomIsRecording?: boolean, afterReconnect?: boolean) => boolean;
 }

@@ -1,6 +1,6 @@
 // Asks the server what is being recorded after a cut in the connection, and holds this page's devices
-// until it has answered. The media session itself turns the devices off when it is back
-// (MediaConnectOptions.isRecordingConsented); this file decides when they may come on again.
+// until it has answered. The media session itself turns the devices off, as a full reconnect begins and when the
+// connection is back (MediaConnectOptions.isRecordingConsented); this file decides when they may come on again.
 import type { QueryClient } from '@tanstack/react-query';
 import { getActiveRecording, type ActiveRecordingResponse } from '../../../api/clients/meetingRecordings';
 import { getMeeting, type MeetingDetail } from '../../../api/clients/meetings';
@@ -393,7 +393,7 @@ export function createRoomAnswers(params: {
     if (now.meeting?.kind === 'call') return true;
     // Whatever the page knows at that moment is from before the cut.
     if (afterReconnect) {
-      check.isHolding = holdsAfterReconnect(now.epoch, meetingId) || check.knewRecording || knowsRecording(consent, { ...now, roomIsRecording });
+      check.isHolding ||= holdsAfterReconnect(now.epoch, meetingId) || check.knewRecording || knowsRecording(consent, { ...now, roomIsRecording });
     }
     if (check.isHolding || isWithdrawalOpen()) return false;
     if (consent.prompt?.reason === 'reconnect' || consent.prompt?.reason === 'connect_race') return false;
@@ -487,12 +487,14 @@ export async function resumeAfterStay(params: {
 
 function followCheck(check: RoomCheck, params: { cut: boolean; reconnected: boolean; holds: boolean; knows: boolean; roomWasRecording: boolean }): void {
   const { cut, reconnected, holds, knows, roomWasRecording } = params;
+  // A hold ends only with an answer: a poll in between, or one more cut, does not end it.
+  const wasHolding = check.isHolding;
   // A reconnect whose cut the page did not see is a cut too.
   if (cut || (reconnected && (!check.awaitingAnswer || check.isAsking))) startRoomCheck(check, roomWasRecording);
   if (reconnected) check.isAsking = true;
   if (cut || reconnected) {
     check.knewRecording ||= knows;
-    check.isHolding = holds || check.knewRecording;
+    check.isHolding = wasHolding || holds || check.knewRecording;
   }
 }
 
