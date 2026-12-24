@@ -9,6 +9,7 @@ use achilles_core::workspace_hooks::{AssetPurgeHook, StorageHookError, StorageQu
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::compact::steps;
 use crate::error::CrdtError;
 use crate::lock_order::lock_organization;
 
@@ -30,6 +31,12 @@ const USED_BYTES_SQL: &str = "SELECT \
           WHERE v.org_id = b.org_id AND v.blob_id = b.id))::bigint";
 
 const DELETE_HEAD_SQL: &str = "DELETE FROM crdt_heads WHERE org_id = $1 AND asset_id = $2";
+
+/// The blobs the asset pins, locked in id order. A `blob.reclaim` of one of them ends first, and
+/// none can hold one while the pins go.
+const LOCK_PINNED_BLOBS_SQL: &str = "SELECT id FROM blobs WHERE org_id = $1 AND id IN \
+     (SELECT blob_id FROM crdt_snapshot_blob_pins WHERE org_id = $1 AND asset_id = $2) \
+     ORDER BY id FOR KEY SHARE";
 
 const DELETE_PINS_SQL: &str = "DELETE FROM crdt_snapshot_blob_pins \
      WHERE org_id = $1 AND asset_id = $2 RETURNING blob_id";
@@ -75,6 +82,16 @@ impl AssetPurgeHook<PgConnection> for CrdtPurgeHook {
         HOOK
     }
 
+    fn lock_before_storage<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        org_id: Uuid,
+        asset_id: Uuid,
+        _kind: AssetKind,
+    ) -> BoxFuture<'a, Result<(), StorageHookError>> {
+        Box::pin(async move { lock(conn, org_id, asset_id).await.map_err(hook_error) })
+    }
+
     fn purge_asset<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -87,16 +104,32 @@ impl AssetPurgeHook<PgConnection> for CrdtPurgeHook {
     }
 }
 
+/// The organization, then the head `FOR UPDATE`: the canonical order puts both before the org
+/// storage row.
+async fn lock(conn: &mut PgConnection, org_id: Uuid, asset_id: Uuid) -> Result<(), CrdtError> {
+    if lock_organization(conn, org_id).await? {
+        steps::lock_head(conn, org_id, asset_id).await?;
+    }
+    Ok(())
+}
+
 /// The order matters. The organization goes first, as in every write that locks an asset (see
 /// `lock_order`). The head goes next, so its updates cascade and the snapshot pointer no longer
-/// blocks the snapshot delete. The pins go before the snapshots, so their blob ids come back for
-/// `blob.reclaim`. An organization that is already gone has no CRDT rows, so the purge writes
+/// blocks the snapshot delete. The pinned blobs are locked before the pins go, so no reclaim that
+/// holds one of them waits for this transaction (the lock rule of
+/// `achilles_core::workspace_hooks`). The pins go before the snapshots, so their blob ids come back
+/// for `blob.reclaim`. An organization that is already gone has no CRDT rows, so the purge writes
 /// nothing.
 async fn purge(conn: &mut PgConnection, org_id: Uuid, asset_id: Uuid) -> Result<(), sqlx::Error> {
     if !lock_organization(conn, org_id).await? {
         return Ok(());
     }
     sqlx::query(DELETE_HEAD_SQL)
+        .bind(org_id)
+        .bind(asset_id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(LOCK_PINNED_BLOBS_SQL)
         .bind(org_id)
         .bind(asset_id)
         .execute(&mut *conn)
@@ -116,9 +149,9 @@ async fn purge(conn: &mut PgConnection, org_id: Uuid, asset_id: Uuid) -> Result<
     // COMMITTED two concurrent purges would each still see the other's pin and neither would
     // schedule one. The job keeps a blob that is still referenced (the pin FK raises 23503).
     let removed: BTreeSet<Uuid> = pinned.into_iter().collect();
-    for blob_id in removed {
-        achilles_blobs::schedule_blob_reclaim(&mut *conn, org_id, blob_id).await?;
-    }
+    // One insert for all of them: the purge holds the org storage row here.
+    let removed: Vec<Uuid> = removed.into_iter().collect();
+    achilles_blobs::schedule_blob_reclaims(&mut *conn, org_id, &removed).await?;
     Ok(())
 }
 
