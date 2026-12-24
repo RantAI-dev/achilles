@@ -229,21 +229,30 @@ describe('a request that fails after a reconnect', () => {
 describe('a server that asks for no hold', () => {
   for (const how of HOWS) {
     it(`leaves the devices on after a ${how}, without waiting for a request`, async () => {
-      for (const says of [null, REC_1]) {
-        const page = await allOn(says, false);
-        const answer = page.holdAnswers();
-        await cutAndBack(page, how, says !== null);
-        expect([page.liveAtReport(), page.live(), page.notice(), page.line()]).toEqual(['mic camera share', 'mic camera share', 'none', '']);
-        await page.turn('camera', false);
-        await page.turn('camera', true);
-        expect(page.live()).toBe('mic camera share');
-        await answer();
-        expect([page.live(), page.notice(), page.line()]).toEqual(['mic camera share', 'none', '']);
-        page.stop();
-        cleanup();
-        reset();
-      }
+      const page = await allOn(null, false);
+      const answer = page.holdAnswers();
+      await cutAndBack(page, how, false);
+      expect([page.liveAtReport(), page.live(), page.notice(), page.line()]).toEqual(['mic camera share', 'mic camera share', 'none', '']);
+      await page.turn('camera', false);
+      await page.turn('camera', true);
+      expect(page.live()).toBe('mic camera share');
+      await answer();
+      expect([page.live(), page.notice(), page.line()]).toEqual(['mic camera share', 'none', '']);
+      page.stop();
     });
+
+    for (const recording of [true, false]) {
+      it(`still waits for the answer after a ${how} when an agreed recording was known (room flag ${recording ? 'up' : 'down'})`, async () => {
+        const page = await allOn(REC_1, false);
+        const answer = page.holdAnswers();
+        await cutAndBack(page, how, recording);
+        expect([page.liveAtReport(), page.live(), page.notice()]).toEqual(['nothing', 'nothing', 'none']);
+        expect(page.line()).toMatch(CHECKING);
+        await answer();
+        expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+        page.stop();
+      });
+    }
   }
 
   for (const value of [true, false]) {
@@ -262,7 +271,7 @@ describe('a server that asks for no hold', () => {
       const page = await allOn(REC_1, false);
       page.serverSays(value ? enforced(REC_2) : REC_2);
       await cutAndBack(page, 'resume', true);
-      expect([page.live(), page.notice()]).toEqual([value ? 'mic camera share' : 'nothing', 'rec-2']);
+      expect([page.live(), page.notice()]).toEqual([value ? 'mic camera' : 'nothing', 'rec-2']);
       page.stop();
     });
   }
@@ -296,6 +305,17 @@ describe('a server that asks for no hold', () => {
       page.stop();
     });
   }
+
+  it('is asked for by the answer after a reconnect, for the next reconnect', async () => {
+    const page = await allOn(null, true);
+    page.serverHolds(false);
+    await cutAndBack(page, 'resume', false);
+    expect(page.live()).toBe('mic camera');
+    page.holdAnswers();
+    await cutAndBack(page, 'resume', false);
+    expect([page.liveAtReport(), page.live()]).toEqual(['mic camera', 'mic camera']);
+    page.stop();
+  });
 
   it('takes the value of the join over one from before it', async () => {
     const page = await openPage(null, false, false);

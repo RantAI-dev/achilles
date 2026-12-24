@@ -119,6 +119,7 @@ describe('a recording whose value is true', () => {
       const page = await openPage(enforced(REC_1), roomIsRecording);
       await page.join();
       expect([page.live(), page.notice(), page.state().phase]).toEqual(['mic camera', 'rec-1', 'connected']);
+      expect(FakeRoom.timesOff).toBe(0);
       expect(page.rows()).toEqual([]);
       await page.stay();
       expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);

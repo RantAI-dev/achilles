@@ -24,6 +24,7 @@ class FakeLocalParticipant {
   isScreenShareEnabled = false;
   constructor(private readonly room: FakeRoom) {}
   private changed(on: boolean) {
+    if (!on) FakeRoom.timesOff += 1;
     this.room.emit(on ? RoomEvent.LocalTrackPublished : RoomEvent.LocalTrackUnpublished);
   }
   async setMicrophoneEnabled(on: boolean) { this.isMicrophoneEnabled = on; this.changed(on); }
@@ -42,6 +43,8 @@ export class FakeRoom {
   static recordingAtConnect = false;
   /** Holds back the camera on its way off. */
   static cameraOff: Promise<void> | null = null;
+  /** How often a device was turned off since the page opened. */
+  static timesOff = 0;
   state: string = ConnectionState.Disconnected;
   isRecording = FakeRoom.recordingAtConnect;
   localParticipant = new FakeLocalParticipant(this);
@@ -102,6 +105,7 @@ type Detail = WithActiveRecording<MeetingDetail>;
 export async function openPage(atStart: ServerSays, roomIsRecording: boolean, holdAtStart?: boolean) {
   FakeRoom.recordingAtConnect = roomIsRecording;
   FakeRoom.cameraOff = null;
+  FakeRoom.timesOff = 0;
   // Left out unless a test sets it, as by a server that does not send it.
   let hold = holdAtStart;
   const holdField = () => ({ holdDevicesAfterReconnect: hold as boolean });
