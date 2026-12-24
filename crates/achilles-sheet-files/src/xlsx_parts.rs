@@ -360,7 +360,7 @@ pub(crate) fn holds(events: &[Event<'_>], name: &[u8]) -> bool {
     })
 }
 
-/// A formula the importer must not parse: its parser and printer recurse with the formula.
+/// Whether a formula is past the limits of one the importer parses.
 pub(crate) fn too_big(formula: &str) -> bool {
     if formula.encode_utf16().count() > MAX_FORMULA_UTF16 {
         return true;

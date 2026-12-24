@@ -1,8 +1,7 @@
 //! An XLSX file cut down to what the reader needs, before the reader sees it. The `ironcalc`
 //! importer was written for files of its user: it follows any number a file gives, and it looks
 //! for parts under fixed names. So the parts the relationships lead to go in under those names,
-//! each checked, and what could make the importer allocate, loop or recurse without bound is taken
-//! out of them or refused.
+//! each checked and within limits.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

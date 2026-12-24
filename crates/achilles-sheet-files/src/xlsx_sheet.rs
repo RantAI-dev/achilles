@@ -178,7 +178,7 @@ impl Sheets {
                     within(self.merges, MAX_MERGES)?;
                     merged += cells;
                     self.merged += cells;
-                    // The importer visits every covered cell.
+                    // The cells that merged areas cover have a limit.
                     if merged > MAX_MERGED_CELLS || self.merged > 4 * MAX_MERGED_CELLS {
                         return Err(OfficeError::PayloadTooLarge);
                     }
@@ -363,7 +363,18 @@ impl Sheets {
         }
         self.formula_bytes += element.text.len();
         within(self.formula_bytes, MAX_DOCUMENT_BYTES)?;
-        if self.barred || self.must_strip(&element)? {
+        // From its second `ref` on, a number stands for another formula: the importer gets only the
+        // first, which is the one its cells before this take.
+        if let Some(number) = element.shared
+            && element.range.is_some()
+            && self.kept.shared.contains_key(&number)
+        {
+            self.kept.repeated.insert(number);
+        }
+        let again = element
+            .shared
+            .is_some_and(|number| self.kept.repeated.contains(&number));
+        if again || self.barred || self.must_strip(&element)? {
             dropped.add("formulas", 1);
             return Ok(None);
         }
