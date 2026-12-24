@@ -15,6 +15,7 @@ import { resetAllStores } from '../../../store/resetRegistry';
 import {
   parseMeetingRecordingChangedFrame,
   parseMeetingRecordingReadyFrame,
+  parseOlderRecordingReadyFrame,
 } from '../state/recordingFrame';
 import {
   isRoomRecordingConsented,
@@ -181,6 +182,56 @@ describe('recordingFrame parsers', () => {
       hasMissingPictures: true,
     });
     expect(parseMeetingRecordingReadyFrame({ type: 'ready' })).toBeNull();
+  });
+
+  it('reads only the meeting from a recording_ready frame that misses newer fields', () => {
+    const older = {
+      id: 'rec-1',
+      meetingId: 'm-1',
+      sessionNumber: 1,
+      status: 'ready',
+      startedBy: 'u-1',
+      startedAt: '2026-12-14T10:00:00.000Z',
+      endedAt: '2026-12-14T10:04:00.000Z',
+      endReason: 'host_stopped',
+      durationSeconds: 240,
+      sizeBytes: 123456,
+      contentType: 'video/mp4',
+      createdAt: '2026-12-14T10:00:00.000Z',
+      updatedAt: '2026-12-14T10:05:00.000Z',
+    };
+    const newer = {
+      isDeletable: true,
+      isDelayed: false,
+      expectedReadyAt: null,
+      hasMissingPeople: false,
+      hasMissingPictures: false,
+    };
+    const frame = (recording: object) => ({
+      type: 'event',
+      event: { type: 'meeting.recording_ready', data: { meetingId: 'm-1', recording } },
+    });
+
+    expect(parseMeetingRecordingReadyFrame(frame(older))).toBeNull();
+    expect(parseOlderRecordingReadyFrame(frame(older))).toEqual({ meetingId: 'm-1' });
+    for (const field of Object.keys(newer)) {
+      const partial: Record<string, unknown> = { ...older, ...newer };
+      delete partial[field];
+      expect(parseOlderRecordingReadyFrame(frame(partial))).toEqual({ meetingId: 'm-1' });
+    }
+
+    // A complete frame belongs to the full parser, and a frame broken in another way to neither.
+    expect(parseOlderRecordingReadyFrame(frame({ ...older, ...newer }))).toBeNull();
+    for (const broken of [
+      { ...older, id: '' },
+      { ...older, status: 'bogus' },
+      { ...older, sizeBytes: 'big' },
+      { ...older, isDeletable: 'yes' },
+      { ...older, expectedReadyAt: 5 },
+    ]) {
+      expect(parseMeetingRecordingReadyFrame(frame(broken))).toBeNull();
+      expect(parseOlderRecordingReadyFrame(frame(broken))).toBeNull();
+    }
   });
 });
 

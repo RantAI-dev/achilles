@@ -16,6 +16,7 @@ import {
   parseMeetingRecordingChangedFrame,
   parseMeetingRecordingDeletedFrame,
   parseMeetingRecordingReadyFrame,
+  parseOlderRecordingReadyFrame,
   type MeetingRecordingChangedFrame,
   type MeetingRecordingDeletedFrame,
 } from './recordingFrame';
@@ -230,7 +231,7 @@ export function MeetingRosterSync(): null {
         applyRecordingChangedFrame(recordingChanged);
         return;
       }
-      const recordingReady = parseMeetingRecordingReadyFrame(frame);
+      const recordingReady = parseMeetingRecordingReadyFrame(frame) ?? parseOlderRecordingReadyFrame(frame);
       if (recordingReady) {
         void queryClient.invalidateQueries({
           queryKey: meetingKeys.recordings(epoch, recordingReady.meetingId),

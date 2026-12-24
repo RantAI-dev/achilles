@@ -119,9 +119,17 @@ export function parseMeetingRecordingDeletedFrame(
   return { meetingId, recordingId };
 }
 
-export function parseMeetingRecordingReadyFrame(
-  frame: unknown
-): MeetingRecordingReadyFrame | null {
+type NewerRecordingFields = Pick<
+  MeetingRecordingResponse,
+  'isDeletable' | 'isDelayed' | 'expectedReadyAt' | 'hasMissingPeople' | 'hasMissingPictures'
+>;
+
+/** A `meeting.recording_ready` frame with every field it carries checked. The newer ones may be absent. */
+function readRecordingReadyFrame(frame: unknown): {
+  meetingId: string;
+  recording: Omit<MeetingRecordingResponse, keyof NewerRecordingFields>;
+  newer: Partial<NewerRecordingFields>;
+} | null {
   const obj = asRecord(frame);
   if (!obj || obj.type !== 'event') return null;
   const event = asRecord(obj.event);
@@ -160,16 +168,17 @@ export function parseMeetingRecordingReadyFrame(
   }
   if (endReason !== null && !RECORDING_END_REASONS.has(endReason)) return null;
 
-  const { isDeletable, isDelayed, hasMissingPeople, hasMissingPictures } = rec;
-  const expectedReadyAt = stringOrNull(rec.expectedReadyAt);
-  if (
-    typeof isDeletable !== 'boolean' ||
-    typeof isDelayed !== 'boolean' ||
-    typeof hasMissingPeople !== 'boolean' ||
-    typeof hasMissingPictures !== 'boolean' ||
-    expectedReadyAt === undefined
-  ) {
-    return null;
+  const newer: Partial<NewerRecordingFields> = {};
+  for (const field of ['isDeletable', 'isDelayed', 'hasMissingPeople', 'hasMissingPictures'] as const) {
+    const value = rec[field];
+    if (value === undefined) continue;
+    if (typeof value !== 'boolean') return null;
+    newer[field] = value;
+  }
+  if (rec.expectedReadyAt !== undefined) {
+    const expectedReadyAt = stringOrNull(rec.expectedReadyAt);
+    if (expectedReadyAt === undefined) return null;
+    newer.expectedReadyAt = expectedReadyAt;
   }
 
   return {
@@ -186,13 +195,47 @@ export function parseMeetingRecordingReadyFrame(
       durationSeconds,
       sizeBytes,
       contentType,
+      createdAt,
+      updatedAt,
+    },
+    newer,
+  };
+}
+
+export function parseMeetingRecordingReadyFrame(
+  frame: unknown
+): MeetingRecordingReadyFrame | null {
+  const read = readRecordingReadyFrame(frame);
+  if (!read) return null;
+  const { isDeletable, isDelayed, expectedReadyAt, hasMissingPeople, hasMissingPictures } = read.newer;
+  if (
+    isDeletable === undefined ||
+    isDelayed === undefined ||
+    expectedReadyAt === undefined ||
+    hasMissingPeople === undefined ||
+    hasMissingPictures === undefined
+  ) {
+    return null;
+  }
+  return {
+    meetingId: read.meetingId,
+    recording: {
+      ...read.recording,
       isDeletable,
       isDelayed,
       expectedReadyAt,
       hasMissingPeople,
       hasMissingPictures,
-      createdAt,
-      updatedAt,
     },
   };
+}
+
+/**
+ * A `meeting.recording_ready` frame from a server older than this build: valid, but without some of
+ * the newer fields. It names the meeting only, so the list is asked again and nothing is made up.
+ */
+export function parseOlderRecordingReadyFrame(frame: unknown): { meetingId: string } | null {
+  const read = readRecordingReadyFrame(frame);
+  if (!read || Object.keys(read.newer).length === 5) return null;
+  return { meetingId: read.meetingId };
 }
