@@ -38,13 +38,13 @@ export interface Congestion {
 }
 
 /**
- * For one participant and one stretch of time. Null when the log holds no such line at all: a server
- * that does not write them is not one that never found a link congested. `writesChanges` says that this one
- * would have written them.
+ * For one participant and one stretch of time. Null when no line names the participant: a server
+ * that wrote nothing about a link is not one that never found it congested. With `writesChanges` the
+ * server would have written a change, so without a line the state is `STABLE` and nothing happened.
  */
 export function congestion(changes: readonly StateChange[], participant: string, asked: number, end: number, writesChanges = false): Congestion | null {
-  if (changes.length === 0 && !writesChanges) return null;
   const own = changes.filter((change) => change.participant === participant).sort((a, b) => a.t - b.t);
+  if (own.length === 0 && !writesChanges) return null;
   const began = own.filter(({ t }) => t <= asked).at(-1)?.to ?? own[0]?.from ?? OPEN;
   let since = began === CONGESTED ? asked : null;
   let turnedAfterMs: number | null = null;

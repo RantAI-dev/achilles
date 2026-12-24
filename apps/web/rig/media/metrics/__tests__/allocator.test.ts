@@ -51,12 +51,16 @@ describe('the congestion of one start', () => {
     expect(congestion(changes, 'ana', at('03:00:50.000'), at('03:01:00.000'))).toEqual({
       began: 'STABLE', turnedAfterMs: null, deficientMs: 0, stayed: false,
     });
-    expect(congestion(changes, 'cleo', at('03:01:00.000'), at('03:01:30.000'))).toEqual({
-      began: 'STABLE', turnedAfterMs: null, deficientMs: 0, stayed: false,
-    });
   });
 
-  test('is not known, and not nothing, when the log has no such line', () => {
+  test('is not known, and not nothing, when no line names the participant', () => {
     expect(congestion(stateChanges('listening on 7880\n'), 'ana', 0, 1)).toBeNull();
+    expect(congestion(changes, 'cleo', at('03:01:00.000'), at('03:01:30.000'))).toBeNull();
+  });
+
+  test('is nothing for a participant without a line when the server would have written a change', () => {
+    expect(congestion(changes, 'cleo', at('03:01:00.000'), at('03:01:30.000'), true)).toEqual({
+      began: 'STABLE', turnedAfterMs: null, deficientMs: 0, stayed: false,
+    });
   });
 });

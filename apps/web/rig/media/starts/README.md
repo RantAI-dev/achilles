@@ -47,7 +47,7 @@ Every run prints the median contrast of its full width pictures.
 `> 20 s` means it did not happen while watched. LiveKit writes a line about the allocator only when the
 state changes. So each run ends with a share on a link of 400 kbit/s for 25 s, which has to bring one.
 With that line in the log, `no` means the state did not change. `not logged` means that not even the
-squeezed link brought a line, and then nothing is known about the starts.
+squeezed link brought a line about the viewer, and then nothing is known about the starts.
 Starts that began in `DEFICIENT` are summed up apart.
 
 ## join

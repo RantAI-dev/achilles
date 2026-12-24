@@ -33,7 +33,12 @@ describe('the allocator of one run during jitter', () => {
         line('03:01:04.500', 'ana', 'DEFICIENT', 'STABLE'),
       ),
     ).toEqual([step('STABLE', 2500)]);
-    expect(read(line('03:01:03.000', 'ben', 'STABLE', 'DEFICIENT'))).toEqual([step('STABLE', 0)]);
+  });
+
+  test('takes a log with lines about others only for silent, unless it is that of a LiveKit', () => {
+    const other = line('03:01:03.000', 'ben', 'STABLE', 'DEFICIENT');
+    expect(read(other)).toEqual([]);
+    expect(read('2026-01-02T03:00:00.000Z INFO\tstarting LiveKit server', other)).toEqual([step('STABLE', 0)]);
   });
 
   test('knows a step that began in DEFICIENT', () => {
