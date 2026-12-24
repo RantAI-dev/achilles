@@ -79,7 +79,7 @@ describe('the report of a whole session', () => {
     const by = (more: number): RunOne => async ({ recipe: server }) =>
       result([value(RATE, 'frozenMs', server.name === 'other' ? 1000 + more : 1000)]);
     const line = async (more: number) => lineOf((await session([], by(more))).report, `| ${RATE} | ana sees ben | frozen`);
-    expect(await line(4000.4)).toContain('| 1000 | 5000 | 4000.4 | 4000 | 4000 to 4000 | 0 | worse |');
+    expect(await line(4000.4)).toContain('| 1000 | 5000 | 4000.4 | 4000 | 4000.4 to 4000.4 | 0 | worse |');
     expect(await line(3999.6)).toContain('| 1000 | 5000 | 4000 | 4000 | 4000 to 4000 | 0 | not worse |');
   });
 
