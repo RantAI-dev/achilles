@@ -64,7 +64,7 @@ function OpenDeck(props: SlideEditorProps) {
       ) : (
         snapshot.phase !== 'stopped' && (
           <p role="status" className="p-4 text-sm text-muted-foreground">
-            Loading slides
+            Loading slides…
           </p>
         )
       )}
