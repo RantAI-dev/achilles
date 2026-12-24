@@ -179,6 +179,7 @@ pub(crate) async fn apply_job(
                 effect.wake_reconcile = true;
             }
             RecordingStatus::Recording
+            | RecordingStatus::Composing
             | RecordingStatus::Processing
             | RecordingStatus::Ready
             | RecordingStatus::Failed => {}

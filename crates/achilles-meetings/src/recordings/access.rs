@@ -21,9 +21,14 @@ const READABLE_SELECT: &str = "\
            to_char(r.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
            to_char(r.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
            r.end_reason, r.duration_seconds, r.size_bytes, r.blob_id, \
+           r.missing_people, r.missing_pictures, \
            to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
            to_char(r.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
-           to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_created_at";
+           to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_created_at, \
+           (r.status IN ('composing', 'processing') AND EXISTS ( \
+               SELECT 1 FROM meeting_recording_jobs j \
+               WHERE j.recording_id = r.id AND j.kind = 'compose' AND j.first_failed_at IS NOT NULL \
+           )) AS is_delayed";
 
 const READABLE_JOINS: &str = "\
     FROM meeting_recordings r \

@@ -44,7 +44,11 @@ pub(crate) async fn emit_recording_changed(
 
     let meeting_id: Uuid = row.try_get("meeting_id")?;
     let session_number: i32 = row.try_get("session_number")?;
-    let status: String = row.try_get("status")?;
+    let status_raw: String = row.try_get("status")?;
+    let status = RecordingStatus::parse(&status_raw).ok_or_else(|| MeetingError::Internal {
+        cause: format!("unknown recording status: {status_raw}"),
+        retry: achilles_core::error::RetryClass::Refused,
+    })?;
     let started_by: Option<Uuid> = row.try_get("started_by")?;
     let started_at: String = row.try_get("started_at")?;
     let ended_at: Option<String> = row.try_get("ended_at")?;
@@ -55,7 +59,9 @@ pub(crate) async fn emit_recording_changed(
         "meetingId": meeting_id.hyphenated().to_string(),
         "recordingId": recording_id.hyphenated().to_string(),
         "sessionNumber": session_number,
-        "status": status,
+        // A client knows the six statuses of the API: `composing` goes out as `processing`.
+        "status": status.visible().as_str(),
+        "isDeletable": status.is_deletable(),
         "startedBy": started_by.map(|id| id.hyphenated().to_string()),
         "startedAt": started_at,
         "endedAt": ended_at,
@@ -159,7 +165,8 @@ pub(crate) async fn deliver_recording_ready(
                 to_char(ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
                 end_reason, duration_seconds, size_bytes, \
                 to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-                to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
+                to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
+                false AS is_delayed, missing_people, missing_pictures \
          FROM meeting_recordings \
          WHERE id = $1",
     )
