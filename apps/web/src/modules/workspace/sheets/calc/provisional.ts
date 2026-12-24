@@ -14,8 +14,10 @@ function generalNumber(value: number, locale: string | undefined): string {
   const size = Math.abs(value);
   // Below 1e15 no digit of the whole part is lost: a rounded amount would look exact.
   const digits = size < 1e15 ? Math.max(GENERAL_DIGITS, String(Math.trunc(size)).length) : GENERAL_DIGITS;
-  const rounded = Number(value.toPrecision(digits));
-  const text = Math.abs(rounded) < 1e15 ? String(rounded) : rounded.toExponential();
+  const short = value.toPrecision(digits);
+  const rounded = Number(short);
+  // The largest doubles round up to a text that reads back as infinity, so that text is shown.
+  const text = !Number.isFinite(rounded) ? short : Math.abs(rounded) < 1e15 ? String(rounded) : rounded.toExponential();
   return text.replace('e', 'E').replace('.', decimalSign(readLocale(locale)));
 }
 
