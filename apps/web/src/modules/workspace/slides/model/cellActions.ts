@@ -134,6 +134,8 @@ export function planCellForTyping(view: View, page: string, table: string, row: 
   const found = open(view, page, table);
   const rect = found?.rect({ from: [row, col], to: [row, col] });
   if (!found || !rect) return null;
-  const { key } = found.target(rect.r1, rect.c1);
-  return found.plan<string | null>(key, []);
+  const { r1: r, c1: c } = rect;
+  // A covered cell is not seen: the one that covers it on the screen takes the typing (R8).
+  const over = found.grid.shownCells.find((cell) => cell.row <= r && r < cell.row + cell.rowSpan && cell.col <= c && c < cell.col + cell.colSpan)!;
+  return found.plan<string | null>(found.target(over.row, over.col).key, []);
 }

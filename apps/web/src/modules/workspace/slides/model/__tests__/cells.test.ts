@@ -223,6 +223,19 @@ describe('the cell to type into', () => {
     expect(actions.cellForTyping('s1', 't', 'r', 'c')).toBe(key);
   });
 
+  test('of a covered cell is the one of the cell that covers it on the screen', () => {
+    const doc = seededDoc();
+    const elements = doc.getMap<Shared>('pages').get('s1')!.get('elements') as Y.Map<Shared>;
+    const lines = (name: string) => ({ [`${name}0`]: { pos: 'V', size: 10 }, [`${name}1`]: { pos: 'W', size: 10 } });
+    // The second merge would cover what the first one covers, so the reader leaves it out (R8).
+    const cells = { 'r0:c1:a': { spanTo: ['r1', 'c1'] }, 'r1:c0:a': { spanTo: ['r1', 'c1'] } };
+    elements.set('t', elementOf({ kind: 'table', pos: 'z', frame: [...FRAME], rows: lines('r'), cols: lines('c'), cells }) as Shared);
+    const { actions, sent } = onSlide(doc);
+    expect(actions.cellForTyping('s1', 't', 'r1', 'c1')).toBe('r0:c1:a');
+    expect(actions.cellForTyping('s1', 't', 'r1', 'c0')).toBe('r1:c0:a');
+    expect(sent).toHaveLength(0);
+  });
+
   test('none for what is not there', () => {
     const { actions, sent } = onSlide(crafted({}));
     expect(actions.cellForTyping('s1', 't', 'r', 'nothing')).toBeNull();

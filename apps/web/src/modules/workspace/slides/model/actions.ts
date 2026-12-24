@@ -98,7 +98,7 @@ export interface DeckActions {
   merge(page: string, table: string, area: CellArea): Refused | undefined;
   unmerge(page: string, table: string, area: CellArea): Refused | undefined;
   setHeaderRow(page: string, table: string, on: boolean): Refused | undefined;
-  /** The key of the cell to type into; a missing one is made first. */
+  /** The key of the cell to type into, for a covered one that of the cell covering it; a missing one is made first. */
   cellForTyping(page: string, table: string, row: string, col: string): string | null | Refused;
 }
 
