@@ -103,7 +103,17 @@ impl RecorderControl {
         Ok(
             match self.keyring.log_key(recording_id, &salt, &master_key_id) {
                 Ok(key) => KeyState::Usable(key),
-                Err(_) => KeyState::OtherMasterKey,
+                Err(_) => {
+                    // The two ids say which master key is asked for. Neither the salt nor a key
+                    // goes into a log line.
+                    tracing::warn!(
+                        recording_id = %recording_id,
+                        expected_master_key_id = %master_key_id,
+                        held_master_key_id = %self.keyring.master_key_id(),
+                        "a recording log was sealed under a master key this process does not hold"
+                    );
+                    KeyState::OtherMasterKey
+                }
             },
         )
     }

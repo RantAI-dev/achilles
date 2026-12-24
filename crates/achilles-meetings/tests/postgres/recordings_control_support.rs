@@ -1,7 +1,9 @@
 //! Helpers for the tests of the recorder control functions: a keyring, a control over a pool, a
-//! fake store that answers for the size of a composed file, and short reads of the job rows.
+//! fake store that answers for the size of a composed file, short reads of the job rows, and a
+//! capture of what the code under test logs.
 
 use std::collections::HashMap;
+use std::fmt::{self, Write as _};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -228,5 +230,69 @@ impl RecordingOutputStore for FakeOutputStore {
                 .cloned()
                 .unwrap_or(Err(RecordingStoreError::Missing))
         })
+    }
+}
+
+/// Collects every log event of this thread while it lives, one line each: the level, the
+/// target and every field as `name=value`. A test on the current-thread runtime logs on this
+/// thread only.
+pub struct LogCapture {
+    lines: Arc<Mutex<Vec<String>>>,
+    _guard: tracing::subscriber::DefaultGuard,
+    /// While only one subscriber lives, `tracing` judges a new log call by the subscriber of
+    /// the thread that reaches it first. Another test's thread has none, and the call would
+    /// stay off for every thread. A second, silent one makes `tracing` ask each of them.
+    _second: tracing::Dispatch,
+}
+
+impl LogCapture {
+    pub fn start() -> Self {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let guard = tracing::subscriber::set_default(LogCollector(Arc::clone(&lines)));
+        Self {
+            lines,
+            _guard: guard,
+            _second: second,
+        }
+    }
+
+    pub fn lines(&self) -> Vec<String> {
+        self.lines.lock().unwrap().clone()
+    }
+}
+
+struct LogCollector(Arc<Mutex<Vec<String>>>);
+
+impl tracing::Subscriber for LogCollector {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        let meta = event.metadata();
+        let mut line = LogLine(format!("{} {}:", meta.level(), meta.target()));
+        event.record(&mut line);
+        self.0.lock().unwrap().push(line.0);
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+struct LogLine(String);
+
+impl tracing::field::Visit for LogLine {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn fmt::Debug) {
+        let _ = write!(self.0, " {}={value:?}", field.name());
     }
 }
