@@ -184,7 +184,8 @@ async fn a_recording_is_played_and_downloaded_as_what_its_bytes_are() {
             let signed_name =
                 format!("response-content-disposition={word}%3B%20filename%3D%22{filename}%22");
             assert!(url.contains(&signed_name), "{word} {kind:?}");
-            // The test store answers with the stored type and takes no override from the link.
+            // The test store answers with the stored type and takes no override from the link. Its
+            // `Content-Disposition` is not asserted, because it answers `inline` whatever is asked.
             let (head, body) = get(&url).await;
             assert!(head.starts_with("http/1.1 200"), "{word} {kind:?}");
             let served = format!("content-type: {}", kind.content_type());
