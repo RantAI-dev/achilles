@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import type { DocSession } from '../../../../lib/docSync/types';
 import { useIsPhone } from '../../../../lib/phone';
+import { keepLostText, personEpoch } from '../../live/lostText';
 import type { ImageUrl } from '../stage/pictures';
 import { DeckScreen } from './DeckScreen';
 import { LostText } from './LostText';
@@ -44,6 +45,18 @@ function OpenDeck(props: SlideEditorProps) {
     const saved = snapshot.doc !== gone.doc || snapshot.unsent === 0;
     setLost(unheld(gone.words, session, deck?.model.body(gone.place) ?? null, saved));
   }, [gone, snapshot, deck, session]);
+
+  // The screen goes with its dialog: words it has not handed over stay, in a message of the app.
+  const [epoch] = useState(personEpoch);
+  const held = useRef<string | null>(null);
+  held.current = lost ?? gone?.words ?? null;
+  useEffect(
+    () => () => {
+      if (held.current === null) return;
+      keepLostText({ message: 'What you typed on a slide was not saved: the screen was closed.', text: held.current }, epoch);
+    },
+    [epoch],
+  );
 
   return (
     <>

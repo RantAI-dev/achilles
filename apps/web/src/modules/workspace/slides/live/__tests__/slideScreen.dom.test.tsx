@@ -138,6 +138,27 @@ describe('the screen of a shared deck', () => {
     expect(served(doc.h, (model) => JSON.stringify(model.notes('s1')))).toContain('Kept on the way');
   }, 20000);
 
+  it('keeps the words of a text that went away in a message, when the deck is left unread', async () => {
+    let box = '';
+    const doc = await opened({
+      fill: (model) => (slidesOf(2)(model), void (box = model.actions.addText('s1', [952_500, 2_857_500, 3_810_000, 571_500]) as string)),
+    });
+    const bea = await other(doc.h);
+    await settle(doc);
+    const button = root()!.querySelector<HTMLButtonElement>(`button[data-id="${box}"]`)!;
+    await act(async () => void fireEvent.click(button));
+    await act(async () => void fireEvent.keyDown(button, { key: 'Enter' }));
+    const clipboardData = { getData: (type: string) => (type === 'text/plain' ? 'Half a sentence' : ''), types: ['text/plain'], files: [], items: [] };
+    await act(async () => void fireEvent.paste(root()!.querySelector('[data-text-layer] .ProseMirror')!, { clipboardData }));
+    await bea.does((model) => void model.actions.remove('s1', [box]));
+    await settle(doc);
+    expect(own()).toBe('Half a sentence');
+    act(() => openWorkspaceAsset!('461c34b1-cc61-5594-941f-bcff5bc1d770'));
+    await waitFor(() => expect(root() === null).toBe(true));
+    const kept = toast.getToasts().map((one) => JSON.stringify((one as { description?: unknown }).description));
+    expect(kept.join()).toContain('Half a sentence');
+  }, 20000);
+
   it('is only looked at and presented on a phone, with its status', async () => {
     window.matchMedia = ((query: string) => ({ matches: query === PHONE_QUERY, addEventListener() {}, removeEventListener() {} })) as unknown as typeof matchMedia;
     await opened();
