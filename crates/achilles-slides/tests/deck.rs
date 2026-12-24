@@ -1,4 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#![allow(clippy::indexing_slicing, reason = "tests")]
 //! The deck a document reads as, and the pictures a PowerPoint file of it needs.
 
 #[path = "../../achilles-slide-codec/tests/shared/mod.rs"]
@@ -111,4 +112,18 @@ fn the_writer_asks_for_exactly_the_listed_pictures() {
         let rest = listed.values().filter(|image| *image != left_out);
         assert!(lacks_pictures(&write(&deck, files(rest))), "{left_out}");
     }
+}
+
+/// A deck may hold any number of entries for one blob: the file holds that picture once.
+#[test]
+fn entries_that_name_one_blob_share_one_picture_in_the_file() {
+    let mut parts = parts();
+    parts["images"]["twin"] = entry(1);
+    parts["pages"]["s1"]["elements"]["twin"] = picture("twin");
+    let deck = read(&parts);
+    let listed = shown_pictures(&deck);
+    assert_eq!(listed.len(), 6);
+    let file = write(&deck, files(listed.values()));
+    assert!(!lacks_pictures(&file), "{:?}", file.dropped);
+    assert_eq!(media(&file), 6);
 }

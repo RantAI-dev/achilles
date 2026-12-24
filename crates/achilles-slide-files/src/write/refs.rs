@@ -16,7 +16,9 @@ pub(super) struct Shared<'a> {
     pub deck: &'a Deck,
     pub package: PackageWriter,
     pictures: &'a BTreeMap<String, PictureFile>,
-    /// The part of each picture in use, by image id.
+    /// An image id that has a file, by its `src`: all entries of one blob share that file.
+    held: BTreeMap<&'a str, &'a str>,
+    /// The part of each picture in use, by the image id whose file it is.
     pub media: BTreeMap<String, String>,
     /// The part of each slide, by page id.
     slides: BTreeMap<&'a str, String>,
@@ -28,10 +30,15 @@ pub(super) struct Shared<'a> {
 impl<'a> Shared<'a> {
     pub fn new(deck: &'a Deck, pictures: &'a BTreeMap<String, PictureFile>) -> Self {
         let slides = deck.slides.iter().enumerate();
+        let images = deck.images.iter();
+        let held = images
+            .filter(|(id, _)| pictures.contains_key(*id))
+            .map(|(id, entry)| (entry.src.as_str(), id.as_str()));
         Self {
             deck,
             package: PackageWriter::new(),
             pictures,
+            held: held.collect(),
             media: BTreeMap::new(),
             slides: slides
                 .map(|(at, slide)| (slide.page.id.as_str(), slide_part(at)))
@@ -41,13 +48,23 @@ impl<'a> Shared<'a> {
         }
     }
 
+    /// The image id whose file shows this one: its own, else that of an entry with its `src`.
+    fn holder(&self, image: &str) -> Option<&'a str> {
+        let (id, entry) = self.deck.images.get_key_value(image)?;
+        if self.pictures.contains_key(image) {
+            return Some(id);
+        }
+        self.held.get(entry.src.as_str()).copied()
+    }
+
     /// Whether there is a file for this image.
     pub fn has_picture(&self, image: &str) -> bool {
-        self.pictures.contains_key(image) && self.deck.images.contains_key(image)
+        self.holder(image).is_some()
     }
 
     /// The part of a picture that has a file.
     fn media_part(&mut self, image: &str) -> Option<String> {
+        let image = self.holder(image)?;
         let kind = self.pictures.get(image)?.kind;
         let next = self.media.len() + 1;
         let extension = match kind {
