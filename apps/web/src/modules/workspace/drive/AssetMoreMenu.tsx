@@ -6,6 +6,7 @@ import {
   Download,
   ExternalLink,
   FolderInput,
+  FileDown,
   FolderKanban,
   History,
   MoreHorizontal,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Tooltip } from '../../../components/ui/tooltip';
 import type { AssetResponse } from '../../../api/clients/workspace';
+import { useDocWordExport } from '../exports/useDocWordExport';
 import type { DriveAssetActions } from './driveTypes';
 import { useFileVersionEntry } from './fileVersionEntry';
 
@@ -51,6 +53,7 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
   actions,
 }) => {
   const versions = useFileVersionEntry();
+  const wordExport = useDocWordExport();
   const trigger = useRef<HTMLButtonElement>(null);
   const target = {
     id: a.id,
@@ -72,7 +75,7 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
       </Tooltip>
       <Menu.Portal>
         <Menu.Positioner sideOffset={4} align="end" className="z-50">
-          <Menu.Popup className="w-52 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+          <Menu.Popup className="w-60 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
             <Menu.Item onClick={() => actions.open(a.id)} className={itemClass}>
               <ExternalLink className="h-4 w-4 text-muted-foreground" />
               <span>Open</span>
@@ -81,6 +84,21 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
               <Menu.Item onClick={() => actions.download({ id: a.id })} className={itemClass}>
                 <Download className="h-4 w-4 text-muted-foreground" />
                 <span>Download</span>
+              </Menu.Item>
+            )}
+            {a.kind === 'doc' && wordExport.offered && (
+              <Menu.Item
+                onClick={() => wordExport.start(a)}
+                disabled={wordExport.offered === 'needsServer'}
+                className={itemClass}
+              >
+                <FileDown className="h-4 w-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0">
+                  <span className="block">Download as Word (.docx)</span>
+                  {wordExport.offered === 'needsServer' && (
+                    <span className="block text-xs font-normal text-muted-foreground">Needs a server</span>
+                  )}
+                </span>
               </Menu.Item>
             )}
             {versions?.offered(a) && (

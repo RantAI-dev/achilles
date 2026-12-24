@@ -25,6 +25,8 @@ export type FeatureKey =
   | 'slides.comments'
   // The version history of a document.
   | 'docs.versions'
+  // Download of a document as a Word file; server only, the demo builds none.
+  | 'docs.export'
   // The version history of a Drive file.
   | 'drive.versions'
   // Calendar settings, holidays and rooms (W3-2w); the module itself is the `calendar` ModuleId.
