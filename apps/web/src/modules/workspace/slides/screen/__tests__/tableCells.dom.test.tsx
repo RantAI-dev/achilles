@@ -12,6 +12,20 @@ describe('the cells of a table', () => {
     expect([tableChosen(view), area(view), focused(), said(view)]).toStrictEqual([true, '1 2 1 2', 'Table, row 2, column 3', 'row 2, column 3']);
   });
 
+  it('take the keys from wherever the focus was', async () => {
+    const view = await mount(deck());
+    const button = view.getByRole('button', { name: 'Insert table' });
+    button.focus();
+    await choose(view, 1, 2);
+    expect(focused()).toBe('Table, row 2, column 3');
+    button.focus();
+    await act(async () => void fireEvent.contextMenu(view.app(), over(2, 0)));
+    await view.settle();
+    await act(async () => void fireEvent.keyDown(document.activeElement!, { key: 'Escape' }));
+    await view.settle();
+    expect(focused()).toBe('Table, row 3, column 1');
+  });
+
   it('are taken as an area by a drag or with Shift, each merge whole', async () => {
     const view = await mount(deck((model) => {
       const made = model.page('s1')!.elements.find((element) => element.kind === 'table')!;

@@ -34,8 +34,9 @@ export function TableLayer({ tables, page, scale }: { tables: Tables; page: Page
   useEffect(() => {
     const slide = layer.current?.parentElement;
     const at = document.activeElement;
+    if (!focusing.current || !slide) return;
     // Never from the notes or the toolbar, where a person has gone since.
-    if (!focusing.current || !slide || (at && at !== document.body && !slide.contains(at))) return;
+    if (at && at !== document.body && !slide.contains(at)) return;
     const to = focusing.current === 'slide' ? slide.querySelector<HTMLElement>('[role="application"]') : cell.current;
     if (!to) return;
     focusing.current = null;

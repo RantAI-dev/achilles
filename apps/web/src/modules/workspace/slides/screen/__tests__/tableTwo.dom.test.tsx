@@ -55,7 +55,8 @@ describe('a table that two people have open', () => {
     // It comes back without the menu, which nobody asked for again.
     await bea.does((model) => void model.history.undo());
     await view.settle();
-    expect(item('Delete table')).toBeUndefined();
+    await point(view, 0, 0);
+    expect([tableChosen(view), item('Delete table')]).toStrictEqual([true, undefined]);
   });
 
   it('ends the choice and writes nothing once the right is taken', async () => {

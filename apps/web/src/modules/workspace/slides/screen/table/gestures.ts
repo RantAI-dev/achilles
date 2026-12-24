@@ -30,6 +30,8 @@ export function tableGestures(ground: TableGround, tables: Actions) {
     event.preventDefault();
     event.stopPropagation();
   };
+  /** A press says where the keys go next, also from the toolbar or the notes; the chosen cell takes them on. */
+  const enter = (slide: Element) => slide.querySelector<HTMLElement>('[role="application"]')?.focus({ preventScroll: true });
   const holds = (cell: TableCell) => !!rect && cell.row >= rect.r1 && cell.row <= rect.r2 && cell.col >= rect.c1 && cell.col <= rect.c2;
 
   const onPointerDownCapture = (event: PointerEvent) => {
@@ -45,6 +47,7 @@ export function tableGestures(ground: TableGround, tables: Actions) {
       if (!event.shiftKey) return tables.openCell(found.table, found.cell, found.point);
       closeText();
     } else consume(event);
+    enter(event.currentTarget);
     choose(found.table, found.cell, event.shiftKey);
     dragging.current = event.pointerId;
     event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -76,6 +79,7 @@ export function tableGestures(ground: TableGround, tables: Actions) {
     if (!found || target.closest(FIELD)) return event.stopPropagation();
     if (found.table.id === table?.id && holds(found.cell)) return;
     if (typing) closeText();
+    enter(event.currentTarget);
     choose(found.table, found.cell);
   };
 
