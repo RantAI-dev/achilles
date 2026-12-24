@@ -696,4 +696,84 @@ describeContract("meetings.recording", (target) => {
       await cleanupRecording(target(), host, m1.id, room1, org.orgId);
     }
   });
+
+  test("consent: an admitted participant stores answers per connection; repeats, limits, ended recording, 404s", async () => {
+    const org = await orgWithRoles(target());
+    const host = org.member;
+    const { meeting, roomName } = await liveMeeting(target(), host, {
+      kind: "scheduled", title: "Answered review", participantIds: [org.admin.userId],
+    });
+    try {
+      await connectLive(target(), org.admin, meeting.id, roomName);
+      const rec = await json<RecordingRec>(await startRec(target(), host, meeting.id, {}), 201);
+      const consent = `${path(meeting.id)}/${rec.id}/consent`;
+      const put = (who: Person, body: unknown, at = consent) => api(target(), "PUT", at, { cookie: who.cookie, body });
+      const row = (connectionId: string, revision: number, decision = "stay") => ({ connectionId, decision, revision });
+      type Stored = { connectionId: string; decision: string; revision: number; decidedAt: string };
+
+      await expectErrorEnvelope(await api(target(), "PUT", consent, { body: row("PA_contract_a", 1) }), "unauthenticated");
+      await expectErrorEnvelope(await put(org.owner, row("PA_contract_a", 1)), "not_found");
+      await expectErrorEnvelope(await put(org.admin, row("has space", 1)), "invalid_request");
+      await expectErrorEnvelope(await put(org.admin, row("PA_contract_a", 0)), "invalid_request");
+      await expectErrorEnvelope(await put(org.admin, row("PA_contract_a", 1, "maybe")), "invalid_request");
+      await expectErrorEnvelope(await put(org.admin, { ...row("PA_contract_a", 1), extra: 1 }), "invalid_request");
+      await expectErrorEnvelope(
+        await put(org.admin, row("PA_contract_a", 1), `${path(meeting.id)}/${crypto.randomUUID()}/consent`),
+        "not_found",
+      );
+
+      const stored = await json<Stored>(await put(org.admin, row("PA_contract_a", 2)), 200);
+      expectCamelCaseKeys(stored);
+      expect(Object.keys(stored).sort()).toEqual(["connectionId", "decidedAt", "decision", "revision"]);
+      expect(stored).toMatchObject(row("PA_contract_a", 2));
+      expect(stored.decidedAt).toMatch(INSTANT_AT);
+      expect(await json<Stored>(await put(org.admin, row("PA_contract_a", 2)), 200)).toEqual(stored);
+      expect(await json<Stored>(await put(org.admin, row("PA_contract_a", 1)), 200)).toEqual(stored);
+
+      // Today's recorder can not apply a withdrawal: refused, and the stored answer stays.
+      await expectErrorEnvelope(await put(org.admin, row("PA_contract_a", 3, "withdraw")), "recording_withdrawal_not_supported");
+      expect(await json<Stored>(await put(org.admin, row("PA_contract_a", 2)), 200)).toEqual(stored);
+
+      // 20 revisions of one connection, then 409; 50 connections of one person, then 409.
+      for (let revision = 3; revision <= 21; revision += 1) {
+        expect((await put(org.admin, row("PA_contract_a", revision))).status).toBe(200);
+      }
+      await expectErrorEnvelope(await put(org.admin, row("PA_contract_a", 22)), "conflict");
+      for (let n = 2; n <= 50; n += 1) {
+        expect((await put(org.admin, row(`PA_contract_${n}`, 1))).status).toBe(200);
+      }
+      await expectErrorEnvelope(await put(org.admin, row("PA_contract_51", 1)), "conflict");
+
+      await json<RecordingRec>(await stopRec(target(), host, meeting.id, rec.id, {}), 200);
+      await expectErrorEnvelope(await put(host, row("PA_contract_host", 1)), "recording_not_active");
+      expect((await put(org.admin, row("PA_contract_2", 1))).status).toBe(200);
+    } finally {
+      await cleanupRecording(target(), host, meeting.id, roomName, org.orgId);
+    }
+  });
+
+  test("consent: a start that names the host's connection stores the host's stay; a bad id is 400", async () => {
+    const org = await orgWithRoles(target());
+    const host = org.member;
+    const { meeting, roomName } = await liveMeeting(target(), host, {
+      kind: "instant", title: "Started from a connection", participantIds: [],
+    });
+    try {
+      await expectErrorEnvelope(await startRec(target(), host, meeting.id, { connectionId: "has space" }), "invalid_request");
+      await expectErrorEnvelope(await startRec(target(), host, meeting.id, { connectionId: 5 }), "invalid_request");
+      const rec = await json<RecordingRec>(await startRec(target(), host, meeting.id, { connectionId: "PA_contract_host" }), 201);
+      await json<RecordingRec>(await stopRec(target(), host, meeting.id, rec.id, {}), 200);
+      const put = (connectionId: string) =>
+        api(target(), "PUT", `${path(meeting.id)}/${rec.id}/consent`, {
+          cookie: host.cookie, body: { connectionId, decision: "stay", revision: 1 },
+        });
+      // Stopped, so nothing new can be stored: only the row of the start answers.
+      expect(await json<{ revision: number; decision: string }>(await put("PA_contract_host"), 200)).toMatchObject({
+        revision: 1, decision: "stay",
+      });
+      await expectErrorEnvelope(await put("PA_contract_other"), "recording_not_active");
+    } finally {
+      await cleanupRecording(target(), host, meeting.id, roomName, org.orgId);
+    }
+  });
 });
