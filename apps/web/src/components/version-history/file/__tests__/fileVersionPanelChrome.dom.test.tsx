@@ -1,4 +1,4 @@
-// What the open panel keeps while a change is on its way.
+// What the open panel keeps while a change is on its way, and says about itself on a phone.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -53,5 +53,30 @@ describe('the Yes of a question while its answer is on the way', () => {
 
     await act(async () => answer());
     await waitFor(() => expect(focused() === message()).toBe(true));
+  });
+});
+
+describe('the name of the file', () => {
+  const subject = () => screen.queryByTestId('version-subject');
+
+  it('is on one muted line of the sheet on a phone, beside a preview too', async () => {
+    setViewport('phone');
+    const w = await threeVersions();
+    await openPanel(w.alex, w.file.id);
+
+    for (const chosen of [false, true]) {
+      if (chosen) await click(await row(1));
+      else await row(1);
+      expect(subject()?.textContent).toBe('plan.pdf');
+      expect(subject()!.classList.contains('truncate')).toBe(true);
+      expect(subject()!.classList.contains('text-muted-foreground')).toBe(true);
+    }
+  });
+
+  it('is not said twice in the dialog, which has it under its title', async () => {
+    const w = await threeVersions();
+    await openPanel(w.alex, w.file.id);
+    await row(1);
+    expect(subject() === null).toBe(true);
   });
 });
