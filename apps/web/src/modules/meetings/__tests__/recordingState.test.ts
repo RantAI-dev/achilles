@@ -277,6 +277,19 @@ describe('recordingState monotonicity, consent, and reconciliation', () => {
     expect(enforced()).toBe(false);
   });
 
+  it('takes a missing consentEnforced from the detail only for the same recording', () => {
+    const active = (id: string, startedAt: string) => ({
+      id, sessionNumber: 1, status: 'recording' as const, startedBy: 'u-1', startedAt, updatedAt: startedAt,
+    });
+    const merged = (eventId: string) =>
+      reconcileActiveRecording({
+        detailActive: { ...active('rec-1', '2026-12-14T10:00:00.000Z'), consentEnforced: true },
+        wsEntry: { ...active(eventId, '2026-12-14T10:05:00.000Z'), endedAt: null, endReason: null },
+      });
+    expect(merged('rec-1').activeRecording).toMatchObject({ id: 'rec-1', consentEnforced: true });
+    expect(merged('rec-2').activeRecording).toMatchObject({ id: 'rec-2', consentEnforced: false });
+  });
+
   it('orders updates monotonically and never lets an older or terminal event hide a newer active recording', () => {
     const t1 = '2026-12-14T10:00:00.000Z';
     const t2 = '2026-12-14T10:00:05.000Z';
