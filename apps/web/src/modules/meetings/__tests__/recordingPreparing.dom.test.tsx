@@ -30,20 +30,23 @@ const hasDelete = (row: HTMLElement) => within(row).queryByRole('button', { name
 describe('a recording that is being prepared', () => {
   for (const isHost of [true, false]) {
     it(`says when it is ready, or that it takes longer (${isHost ? 'host' : 'guest'})`, async () => {
-      const [timed, one, delayed, untimed] = await rows(
+      const [timed, soon, minuteLater, delayed, untimed] = await rows(
         [
           makeRecording({ id: 'rec-timed', ...PREPARING, expectedReadyAt: inMinutes(25) }),
-          makeRecording({ id: 'rec-one', ...PREPARING, expectedReadyAt: inMinutes(0) }),
+          makeRecording({ id: 'rec-soon', ...PREPARING, expectedReadyAt: inMinutes(0) }),
+          // The server names the time in steps of 5 minutes and moves it on, so the text does not count down.
+          makeRecording({ id: 'rec-minute-later', ...PREPARING, expectedReadyAt: inMinutes(24) }),
           makeRecording({ id: 'rec-late', ...PREPARING, isDelayed: true, expectedReadyAt: inMinutes(60) }),
           makeRecording({ id: 'rec-untimed', ...PREPARING }),
         ],
         isHost
       );
       expect(has(timed, 'Preparing, ready in about 25 minutes')).toBe(true);
-      expect(has(one, 'Preparing, ready in about 1 minute')).toBe(true);
+      expect(has(soon, 'Preparing, ready in about 5 minutes')).toBe(true);
+      expect(has(minuteLater, 'Preparing, ready in about 25 minutes')).toBe(true);
       expect(has(delayed, 'Preparing takes longer than usual')).toBe(true);
       expect(has(untimed, 'Preparing...')).toBe(true);
-      for (const row of [timed, one, delayed, untimed]) expect(hasDelete(row)).toBe(isHost);
+      for (const row of [timed, soon, minuteLater, delayed, untimed]) expect(hasDelete(row)).toBe(isHost);
     }, 20000);
   }
 

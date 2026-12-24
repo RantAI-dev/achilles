@@ -65,8 +65,9 @@ function processingText(recording: MeetingRecordingResponse): string {
   if (!isPreparingRecording(recording)) return 'Processing...';
   if (recording.isDelayed) return 'Preparing takes longer than usual';
   if (!recording.expectedReadyAt) return 'Preparing...';
-  const minutes = Math.max(1, Math.round((Date.parse(recording.expectedReadyAt) - Date.now()) / 60_000));
-  return `Preparing, ready in about ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  // The server names the time in steps of 5 minutes and moves it on while it works.
+  const steps = Math.round((Date.parse(recording.expectedReadyAt) - Date.now()) / (5 * 60_000));
+  return `Preparing, ready in about ${Math.max(1, steps) * 5} minutes`;
 }
 
 /** What the recorder had to leave out. It names nobody and gives no reason. */
