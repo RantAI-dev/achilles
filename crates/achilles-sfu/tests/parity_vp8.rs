@@ -13,76 +13,14 @@
 
 mod common;
 
-use achilles_sfu::codec::vp8::{
-    Vp8Descriptor, Vp8Error, is_vp8_key_frame, vpx_picture_id_size_diff,
-};
-use achilles_sfu::codecmunger::{
-    CodecHeader, CodecMunger, CodecMungerError, Null, Vp8, Vp8DebugState, Vp8MungerState,
-};
+use achilles_sfu::codec::vp8::{Vp8Descriptor, is_vp8_key_frame, vpx_picture_id_size_diff};
+use achilles_sfu::codecmunger::{CodecHeader, CodecMunger, Null, Vp8, Vp8MungerState};
 use achilles_sfu::packet::PacketInfo;
 use achilles_sfu::videolayerselector::temporallayerselector::{self, TemporalLayerSelector};
+use common::values::{flag, keys, number, uint};
+use common::vp8::{hex, munger_error, munger_value, unhex, vp8_error};
 use common::{Step, run_part};
 use serde_json::{Value, json};
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn unhex(value: &Value) -> Vec<u8> {
-    let text = value.as_str().expect("bytes are a hex string");
-    assert!(text.len().is_multiple_of(2), "odd hex {text}");
-    (0..text.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("hex"))
-        .collect()
-}
-
-fn flag(value: &Value) -> bool {
-    value.as_bool().expect("a boolean")
-}
-
-fn int<T: TryFrom<i64>>(value: &Value) -> T {
-    value
-        .as_i64()
-        .and_then(|n| T::try_from(n).ok())
-        .unwrap_or_else(|| panic!("a number that fits: {value}"))
-}
-
-fn uint<T: TryFrom<u64>>(value: &Value) -> T {
-    value
-        .as_u64()
-        .and_then(|n| T::try_from(n).ok())
-        .unwrap_or_else(|| panic!("an unsigned number that fits: {value}"))
-}
-
-/// An `init` with exactly these keys.
-fn keys(init: &Value, expected: &[&str]) {
-    let object = init.as_object().expect("init is an object");
-    assert!(
-        object.len() == expected.len() && expected.iter().all(|key| object.contains_key(*key)),
-        "unknown init {init}"
-    );
-}
-
-fn vp8_error(error: Vp8Error) -> &'static str {
-    match error {
-        Vp8Error::ShortPacket => "short_packet",
-        Vp8Error::NilPacket => "nil_packet",
-        Vp8Error::InvalidPacket => "invalid_packet",
-    }
-}
-
-fn munger_error(error: CodecMungerError) -> &'static str {
-    match error {
-        CodecMungerError::NotVp8 => "not_vp8",
-        CodecMungerError::OutOfOrderVp8PictureIdCacheMiss => {
-            "out_of_order_vp8_picture_id_cache_miss"
-        }
-        CodecMungerError::FilteredTemporalLayer => "filtered_temporal_layer",
-        CodecMungerError::FilteredOutOfOrder => "filtered_out_of_order",
-        CodecMungerError::Descriptor(error) => vp8_error(error),
-    }
-}
 
 /// The 14 values in the order of the Go struct.
 fn fields(vp8: &Vp8Descriptor) -> Value {
@@ -185,7 +123,7 @@ fn temporal_step(step: &Step<'_>) -> Vec<Value> {
     let [current, target, temporal, bits, marker] = step.inputs else {
         panic!("select takes five inputs")
     };
-    let mut pkt = packet(&[], int(temporal), flag(marker));
+    let mut pkt = packet(&[], number(temporal), flag(marker));
     if !bits.is_null() {
         let Some([is_key_frame, s, y]) = bits.as_array().map(Vec::as_slice) else {
             panic!("three values of the descriptor: {bits}")
@@ -199,7 +137,8 @@ fn temporal_step(step: &Step<'_>) -> Vec<Value> {
             ..Vp8Descriptor::default()
         });
     }
-    let (this, next) = temporallayerselector::Vp8::new().select(&pkt, int(current), int(target));
+    let (this, next) =
+        temporallayerselector::Vp8::new().select(&pkt, number(current), number(target));
     vec![json!(this), json!(next)]
 }
 
@@ -227,7 +166,7 @@ fn new_munger(init: &Value) -> CodecMunger {
                     ],
                 );
                 null.seed_state(Some(&Vp8MungerState {
-                    ext_last_picture_id: int(&seed["ext_last_picture_id"]),
+                    ext_last_picture_id: number(&seed["ext_last_picture_id"]),
                     picture_id_used: flag(&seed["picture_id_used"]),
                     last_tl0_pic_idx: uint(&seed["last_tl0_pic_idx"]),
                     tl0_pic_idx_used: flag(&seed["tl0_pic_idx_used"]),
@@ -274,7 +213,7 @@ fn munger_step(munger: &mut CodecMunger, step: &Step<'_>) -> Vec<Value> {
         }
         ("get", [payload, out_of_order, has_gap, max_temporal]) => {
             let result = with_packet(payload, |pkt| {
-                munger.update_and_get(pkt, flag(out_of_order), flag(has_gap), int(max_temporal))
+                munger.update_and_get(pkt, flag(out_of_order), flag(has_gap), number(max_temporal))
             });
             match result {
                 Ok((size, header)) => vec![Value::Null, json!(size), header_hex(&header)],
@@ -311,52 +250,6 @@ fn munger_step(munger: &mut CodecMunger, step: &Step<'_>) -> Vec<Value> {
         }
         (name, inputs) => panic!("unknown step {name} with {} inputs", inputs.len()),
     }
-}
-
-fn munger_dump(munger: &CodecMunger) -> Value {
-    let CodecMunger::Vp8(vp8) = munger else {
-        return json!({});
-    };
-    let Vp8DebugState {
-        max_picture_id,
-        max_m_bit,
-        total_wrap,
-        last_wrap,
-        ext_last_picture_id,
-        picture_id_offset,
-        picture_id_used,
-        last_tl0_pic_idx,
-        tl0_pic_idx_offset,
-        tl0_pic_idx_used,
-        tid_used,
-        last_key_idx,
-        key_idx_offset,
-        key_idx_used,
-        missing_picture_ids,
-        dropped_picture_ids,
-        exempted_picture_ids,
-    } = vp8.debug_state();
-    json!({
-        "picture_id_wrap_handler": {
-            "max_picture_id": max_picture_id,
-            "max_m_bit": max_m_bit,
-            "total_wrap": total_wrap,
-            "last_wrap": last_wrap,
-        },
-        "ext_last_picture_id": ext_last_picture_id,
-        "picture_id_offset": picture_id_offset,
-        "picture_id_used": picture_id_used,
-        "last_tl0_pic_idx": last_tl0_pic_idx,
-        "tl0_pic_idx_offset": tl0_pic_idx_offset,
-        "tl0_pic_idx_used": tl0_pic_idx_used,
-        "tid_used": tid_used,
-        "last_key_idx": last_key_idx,
-        "key_idx_offset": key_idx_offset,
-        "key_idx_used": key_idx_used,
-        "missing_picture_ids": missing_picture_ids,
-        "dropped_picture_ids": dropped_picture_ids,
-        "exempted_picture_ids": exempted_picture_ids,
-    })
 }
 
 #[test]
@@ -419,6 +312,9 @@ fn vp8munger() {
         ],
         new_munger,
         munger_step,
-        |munger| munger_dump(munger),
+        |munger| match munger {
+            CodecMunger::Null(_) => json!({}),
+            CodecMunger::Vp8(vp8) => munger_value(vp8.debug_state()),
+        },
     );
 }

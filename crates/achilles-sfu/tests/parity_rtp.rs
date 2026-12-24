@@ -14,24 +14,12 @@
 mod common;
 
 use achilles_sfu::packet::PacketInfo;
-use achilles_sfu::rtpmunger::{
-    Counters, Error, RtpMunger, RtpMungerSeed, RtpMungerState, SequenceNumberOrdering,
-};
-use achilles_sfu::utils::rangemap::{RangeMap, RangeMapError, RangeMapState, RangeVal};
+use achilles_sfu::rtpmunger::{RtpMunger, RtpMungerSeed};
+use achilles_sfu::utils::rangemap::{RangeMap, RangeMapError};
+use common::rtp::{munger_error, munger_value, ordering, range_state};
+use common::values::{flag, uint};
 use common::{Step, run_part};
 use serde_json::{Value, json};
-
-fn flag(value: &Value) -> bool {
-    value.as_bool().expect("a boolean")
-}
-
-/// Unsigned values are read as `u64` or narrower, never through a float or a signed type.
-fn uint<T: TryFrom<u64>>(value: &Value) -> T {
-    value
-        .as_u64()
-        .and_then(|n| T::try_from(n).ok())
-        .unwrap_or_else(|| panic!("an unsigned number that fits: {value}"))
-}
 
 fn range_error(error: RangeMapError) -> &'static str {
     match error {
@@ -73,19 +61,6 @@ fn range_step(map: &mut RangeMap<u64>, step: &Step<'_>) -> Vec<Value> {
     }
 }
 
-fn range_state(state: RangeMapState<u64>) -> Value {
-    let RangeMapState {
-        half_range,
-        size,
-        ranges,
-    } = state;
-    let ranges: Vec<Value> = ranges
-        .into_iter()
-        .map(|RangeVal { start, end, value }| json!([start, end, value]))
-        .collect();
-    json!({ "half_range": half_range, "size": size, "ranges": ranges })
-}
-
 fn packet(ext_sequence_number: u64, ext_timestamp: u64, payload: &[u8]) -> PacketInfo<'_> {
     PacketInfo {
         ext_sequence_number,
@@ -100,25 +75,6 @@ fn packet(ext_sequence_number: u64, ext_timestamp: u64, payload: &[u8]) -> Packe
         vp8: None,
         is_out_of_order: false,
         arrival: 0,
-    }
-}
-
-fn ordering(ordering: SequenceNumberOrdering) -> &'static str {
-    match ordering {
-        SequenceNumberOrdering::Contiguous => "contiguous",
-        SequenceNumberOrdering::OutOfOrder => "out_of_order",
-        SequenceNumberOrdering::Gap => "gap",
-        SequenceNumberOrdering::Duplicate => "duplicate",
-    }
-}
-
-fn munger_error(error: Error) -> &'static str {
-    match error {
-        Error::OutOfOrderSequenceNumberCacheMiss => "out_of_order_sequence_number_cache_miss",
-        Error::PaddingOnlyPacket => "padding_only_packet",
-        Error::DuplicatePacket => "duplicate_packet",
-        Error::PaddingNotOnFrameBoundary => "padding_not_on_frame_boundary",
-        Error::Invalid => "invalid",
     }
 }
 
@@ -201,52 +157,6 @@ fn munger_step(munger: &mut RtpMunger, step: &Step<'_>) -> Vec<Value> {
     }
 }
 
-fn munger_dump(munger: &RtpMunger) -> Value {
-    let RtpMungerState {
-        ext_highest_incoming_sn,
-        sn_range_map,
-        ext_last_sn,
-        ext_second_last_sn,
-        sn_offset,
-        ext_last_ts,
-        ext_second_last_ts,
-        ts_offset,
-        last_marker,
-        second_last_marker,
-        ext_rtx_gate_sn,
-        is_in_rtx_gate_region,
-        counters,
-    } = munger.debug_state();
-    let Counters {
-        last_sn_mismatch,
-        cannot_roll_back,
-        exclude_range,
-        unexpected_ordering,
-        sn_offset: sn_offset_errors,
-    } = counters;
-    json!({
-        "ext_highest_incoming_sn": ext_highest_incoming_sn,
-        "sn_range_map": range_state(sn_range_map),
-        "ext_last_sn": ext_last_sn,
-        "ext_second_last_sn": ext_second_last_sn,
-        "sn_offset": sn_offset,
-        "ext_last_ts": ext_last_ts,
-        "ext_second_last_ts": ext_second_last_ts,
-        "ts_offset": ts_offset,
-        "last_marker": last_marker,
-        "second_last_marker": second_last_marker,
-        "ext_rtx_gate_sn": ext_rtx_gate_sn,
-        "is_in_rtx_gate_region": is_in_rtx_gate_region,
-        "counters": {
-            "last_sn_mismatch": last_sn_mismatch,
-            "cannot_roll_back": cannot_roll_back,
-            "exclude_range": exclude_range,
-            "unexpected_ordering": unexpected_ordering,
-            "sn_offset": sn_offset_errors,
-        },
-    })
-}
-
 #[test]
 fn rangemap() {
     run_part(
@@ -293,6 +203,6 @@ fn rtpmunger() {
         ],
         new_munger,
         munger_step,
-        |munger| munger_dump(munger),
+        |munger| munger_value(munger.debug_state()),
     );
 }
