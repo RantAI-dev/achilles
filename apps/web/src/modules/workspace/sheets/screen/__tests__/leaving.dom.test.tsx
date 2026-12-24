@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { createRef, StrictMode } from 'react';
+import type { Controller } from '../controller';
 import { SheetEditor } from '../SheetEditor';
 import type { LostText, SheetLeave } from '../types';
 import { at, person, room, useGridSize } from './support/mount';
@@ -14,6 +15,8 @@ async function strict() {
   const lost: LostText[] = [];
   const leave = createRef<SheetLeave>();
   let writes = 0;
+  let controller!: Controller;
+  const clipboard = { copy() {}, cut() {}, paste() {}, open: (opened: Controller) => ((controller = opened), () => {}) };
   given.h.room.doc.getMap('sheets').observeDeep((events) => {
     writes += events.filter((event) => event.path.at(-1) === 'cells').length;
   });
@@ -25,6 +28,7 @@ async function strict() {
         text={given.text}
         startCalc={given.calc.start}
         leave={leave}
+        clipboard={clipboard}
         onLost={(told) => lost.push(told)}
       />
     </StrictMode>,
@@ -44,7 +48,7 @@ async function strict() {
     fireEvent.pointerUp(surface, press);
     fireEvent.input(input(), { target: { value } });
   };
-  return { ...view, given, leave, lost, open, settle, writes: () => writes };
+  return { ...view, given, leave, lost, open, settle, writes: () => writes, controller: () => controller };
 }
 
 describe('an editor in strict mode', () => {
@@ -81,5 +85,14 @@ describe('an editor in strict mode', () => {
     act(() => void (wrote = view.leave.current!.write()));
     await view.settle();
     expect([wrote, view.writes()]).toEqual([true, 1]);
+  });
+
+  test('says which sheet is open, and whether a change is still being written', async () => {
+    const view = await strict();
+    const handle = view.leave.current!;
+    expect(handle.sheetId()).toBe(view.given.h.room.doc.getMap('sheets').keys().next().value!);
+    expect(handle.writing()).toBe(false);
+    view.controller().progress = { done: 0, total: 1 };
+    expect(handle.writing()).toBe(true);
   });
 });

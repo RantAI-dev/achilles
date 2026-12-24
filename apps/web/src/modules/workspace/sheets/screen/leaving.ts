@@ -42,7 +42,11 @@ function pageHidden(controller: Controller): void {
 export function useLeaving(controller: Controller, handle: Ref<SheetLeave> | undefined, onLost: ((lost: LostText) => void) | undefined): void {
   const lost = useRef(onLost);
   lost.current = onLost;
-  useImperativeHandle(handle, () => ({ write: () => writeOpenEdit(controller) }), [controller]);
+  useImperativeHandle(
+    handle,
+    () => ({ write: () => writeOpenEdit(controller), sheetId: () => controller.sheetId, writing: () => controller.progress !== null }),
+    [controller],
+  );
   useLayoutEffect(() => {
     // Strict mode closes and opens again at once.
     controller.handOn = null;

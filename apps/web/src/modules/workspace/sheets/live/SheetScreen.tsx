@@ -1,12 +1,15 @@
 // The screen of one shared sheet. A lazy chunk: the sheet editor and yjs load with it.
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useAccess } from '../../../../api/AccessProvider';
 import { loginPathFor } from '../../../../auth/paths';
+import { LiveNotice } from '../../../../components/live-status/LiveNotice';
 import { LiveSessionNotices } from '../../../../components/live-status/LiveSessionNotices';
 import { LiveStatusLine } from '../../../../components/live-status/LiveStatusLine';
 import type { DocSession } from '../../../../lib/docSync/types';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { useDocSession } from '../../docs/docSessions';
 import { EditorLoadFailed } from '../../docs/LiveDocScreen';
+import { useCsvDownload } from '../export/useCsvDownload';
 import { createSheetClipboard } from '../paste/sheetClipboard';
 import { SheetEditor } from '../screen/SheetEditor';
 import type { SheetEditorProps, SheetLeave } from '../screen/types';
@@ -38,6 +41,8 @@ const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> =
   const grid = useRef<HTMLDivElement>(null);
   const leave = useRef<SheetLeave>(null);
   const [epoch] = useState(personEpoch);
+  const exportable = useAccess().route('sheets.export') === 'api';
+  const csv = useCsvDownload(session, leave);
   const toGrid = () => grid.current?.querySelector<HTMLElement>('[data-grid-scroller] textarea')?.focus({ preventScroll: true });
   // The button that was pressed goes away with its notice.
   const thenToGrid = (act: () => void) => () => {
@@ -46,7 +51,11 @@ const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> =
   };
   return (
     <Frame
-      menu={{ mayLeave: () => leave.current?.write() ?? true, onStayed: toGrid }}
+      menu={{
+        mayLeave: () => leave.current?.write() ?? true,
+        onStayed: toGrid,
+        download: exportable && snapshot.doc ? csv : undefined,
+      }}
       bar={
         <>
           <LiveStatusLine snapshot={snapshot} noun="sheet" className="min-w-0 flex-1 truncate" />
@@ -65,6 +74,7 @@ const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> =
         onRetry={thenToGrid(() => session.retry())}
       />
       <SheetRecovery session={session} snapshot={snapshot} />
+      {csv.message && <LiveNotice text={csv.message} onDismiss={thenToGrid(csv.dismiss)} />}
       <div ref={grid} className="min-h-0 flex-1">
         <SheetEditor
           session={session}
