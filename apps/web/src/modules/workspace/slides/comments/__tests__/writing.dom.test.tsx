@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { ApiError } from '../../../../../api/errors';
+import { PHONE_QUERY } from '../../../../../lib/phone';
 import {
   ALEX_ID,
   BESIDE_BOX,
@@ -20,7 +21,14 @@ import {
   stored,
 } from './support';
 
-afterEach(() => resetDemo());
+const { matchMedia } = window;
+afterEach(() => {
+  window.matchMedia = matchMedia;
+  resetDemo();
+});
+const match = (held: string) => {
+  window.matchMedia = ((query: string) => ({ matches: query === held, addEventListener() {}, removeEventListener() {} })) as unknown as typeof matchMedia;
+};
 
 const reader = { before: (h: { room: { setRole(user: string, role: 'commenter'): void } }) => h.room.setRole(ALEX_ID, 'commenter') };
 const button = () => screen.getByRole('button', { name: 'Comment' });
@@ -107,5 +115,24 @@ describe('a new comment', () => {
     await send(doc, 'Keep me');
     expect(within(composer()!).getByRole('alert').textContent).toContain('This deck is in the trash.');
     expect(field().value).toBe('Keep me');
+  }, 20000);
+
+  it('is written in a sheet on a phone, and goes on the slide', async () => {
+    match(PHONE_QUERY);
+    const doc = await openCommented();
+    open();
+    await send(doc, 'From the phone');
+    expect((await stored())[0].anchor).toStrictEqual({ pageId: 's1', elementId: null });
+    expect(composer() === null).toBe(true);
+  }, 20000);
+
+  it('leaves the person at the slide when the sheet of threads closes', async () => {
+    match('(width < 64rem)');
+    const doc = await openCommented();
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Side panel' })));
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Close dialog' })));
+    await settle(doc);
+    // On the stage, or on the first thing that can be reached in it.
+    expect(slideApp().contains(document.activeElement)).toBe(true);
   }, 20000);
 });

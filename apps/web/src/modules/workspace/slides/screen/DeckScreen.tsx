@@ -12,6 +12,7 @@ import { Composer } from '../comments/Composer';
 import { Marks } from '../comments/Marks';
 import { anchorFor, countsOf, placeOfComposer, spotsOf, whereName } from '../comments/places';
 import { useGoToPlace } from '../comments/useGoToPlace';
+import { useOpenAtRequest } from '../comments/useOpenAtRequest';
 import { useDeckComments } from '../comments/useDeckComments';
 import type { Placements } from '../edit/transform';
 import { useSelection } from '../edit/selection';
@@ -208,6 +209,8 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
     },
   });
 
+  useOpenAtRequest({ session, comments, goTo, openPanel: () => setPanelOpen(true) });
+
   const present = (start: string | undefined, button?: HTMLElement) => {
     if (start === undefined) return;
     opener.current = button ?? null;
@@ -228,11 +231,9 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
     setPanelOpen(false);
     comments.store.getState().compose(anchorFor(page, selection, boxed));
   };
+  const stage = () => root.current?.querySelector<HTMLElement>('[role="application"]') ?? root.current;
   /** To the open text, else to the boxes of the slide. */
-  const toStage = () => {
-    if (text && handle) return handle.focus();
-    (root.current?.querySelector<HTMLElement>('[role="application"]') ?? root.current)?.focus({ preventScroll: true });
-  };
+  const toStage = () => (text && handle ? handle.focus() : stage()?.focus({ preventScroll: true }));
 
   /** By the button or by its key: an open text is closed first, as before a show. */
   const print = () => {
@@ -326,7 +327,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
                     assetId={session.assetId}
                     store={comments.store}
                     anchor={composing}
-                    where={whereName(model.page(composing.pageId) ?? page, composing.elementId)}
+                    where={order.includes(composing.pageId) ? whereName(model.page(composing.pageId)!, composing.elementId) : 'Removed slide'}
                     phone={phone}
                     style={placeOfComposer(page, composing, scale)}
                     back={toStage}
@@ -398,7 +399,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
           wide={!narrow && !phone}
           open={panelOpen}
           onOpenChange={setPanelOpen}
-          back={() => root.current}
+          back={stage}
         />
       )}
       <p role="status" className={line ? 'absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-md bg-tip px-3 py-2 text-sm text-tip-foreground shadow-lg' : 'sr-only'}>

@@ -1,5 +1,5 @@
 // The deck on the Drive with comments: threads put there by the demo server, and what the screen shows.
-import { act, fireEvent, within } from '@testing-library/react';
+import { act, fireEvent, screen as page, within } from '@testing-library/react';
 import * as Y from 'yjs';
 import { demoRuntime } from '../../../../../api/demoRuntime';
 import { ALEX_ID, JORDAN_ID, resetDemo } from '../../../drive/__tests__/demoDriveHarness';
@@ -91,7 +91,7 @@ export interface Stored {
 export const stored = async () => (await asPerson<{ data: Stored[] }>(ALEX_ID, '/comment-threads?status=all', 'GET')).data;
 
 export const stage = () => root()!.querySelector<HTMLElement>('[data-page]')!;
-export const composer = () => document.querySelector<HTMLElement>('[aria-label="New comment"]');
+export const composer = () => page.queryByRole('dialog', { name: 'New comment' });
 export const field = () => composer()!.querySelector<HTMLTextAreaElement>('textarea')!;
 
 /** A press on the slide at a point of its CSS pixels; `from` is what is under the pointer. */

@@ -69,4 +69,14 @@ describe('a thread whose target is gone', () => {
     await settle(doc);
     expect(cards().map((card) => card.textContent!.includes('The slide was removed'))).toStrictEqual([true, true]);
   }, 20000);
+
+  it('is named so in a form that was open when its slide went', async () => {
+    const doc = await openCommented();
+    await act(async () => void fireEvent.click(root()!.querySelectorAll('[role="option"]')[1]));
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Comment' })));
+    const bea = await other(doc.h);
+    await bea.does((model) => void model.actions.deleteSlides([doc.ids.second]));
+    await settle(doc);
+    expect(document.querySelector('[data-where]')!.textContent).toBe('Removed slide');
+  }, 20000);
 });
