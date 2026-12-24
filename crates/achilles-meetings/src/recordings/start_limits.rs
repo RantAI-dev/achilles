@@ -1,7 +1,6 @@
 //! The limits a `rust` recording meets when it starts. Its raw log stays in object storage until
 //! the file is put together, and one compose runs at a time, so a start is refused while too much
-//! log is stored or too much compose work waits. Nothing starts a `rust` recording yet, so nothing
-//! calls this yet.
+//! log is stored or too much compose work waits.
 
 use sqlx::PgConnection;
 

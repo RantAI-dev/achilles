@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use achilles_auth::{AuthService, AuthSettings, CompositeMembershipHook, LogOnly};
 use achilles_blobs::{BlobError, BlobService, ObjectStore, S3ObjectStore};
-use achilles_core::config::{AppEnv, Config, MediaPlaneMode};
+use achilles_core::config::{AppEnv, Config, MediaPlaneMode, RecordingBackend};
 use achilles_db::jobs::{JobRegistry, JobRegistryError};
 use achilles_db::outbox::{OutboxRouter, OutboxRouterError};
 use achilles_db::{Db, DbError};
@@ -106,8 +106,12 @@ fn recording_log_keyring(config: &Config) -> Result<Option<LogKeyring>, LogKeyCo
 /// and serves until SIGINT or SIGTERM. Never applies migrations: that is the `migrate` subcommand's
 /// deploy step (docs/cutover.md).
 pub async fn run(config: Config) -> Result<(), ServerError> {
-    // Nothing takes the keyring yet. A bad key must stop the start, not the first recording.
-    recording_log_keyring(&config)?;
+    // A bad key stops the start, also with Go Egress, not the first recording.
+    let keyring = recording_log_keyring(&config)?;
+    let rust_keyring = match config.recording_backend {
+        RecordingBackend::Rust => keyring.map(Arc::new),
+        RecordingBackend::Egress => None,
+    };
     // Taken before `config` is partially moved below.
     let gateway_share = gateway_wait(&config);
     let db = Db::connect_lazy(&config.db).map_err(|err| match err {
@@ -189,7 +193,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let mut capabilities = server_capabilities(
         config.media.is_some(),
         config.s3.is_some(),
-        config.recording.egress_enabled,
+        config.recording.egress_enabled || rust_keyring.is_some(),
     );
     // An import reads its source from object storage, so without it there is no import.
     let office_readers = if config.s3.is_some() {
@@ -268,6 +272,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         wakes: recording_wakes.clone(),
         blobs: blobs.clone(),
     });
+    let meetings = match &rust_keyring {
+        Some(keyring) => meetings.with_rust_recorder(Arc::clone(keyring)),
+        None => meetings,
+    };
     let job_wake = Arc::new(Notify::new());
     // A full quota refuses a new or duplicated Doc, Sheet, Slide, Form or Base; a Drive file is
     // checked at attach. Compaction releases the reservations of the blobs it pins.

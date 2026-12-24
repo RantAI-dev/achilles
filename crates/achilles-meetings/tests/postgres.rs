@@ -118,6 +118,8 @@ mod recordings_reconcile_ops;
 mod recordings_rust_hash;
 #[path = "postgres/recordings_rust_reconcile.rs"]
 mod recordings_rust_reconcile;
+#[path = "postgres/recordings_rust_start.rs"]
+mod recordings_rust_start;
 #[path = "postgres/recordings_start_limits.rs"]
 mod recordings_start_limits;
 #[path = "postgres/recordings_start_retry.rs"]
