@@ -216,6 +216,34 @@ describe('the notes', () => {
     expect(served(view.h, (model) => JSON.stringify(model.notes('s1')))).toContain('Say hello');
   });
 
+  it('stay open on a press under their letters, with the caret at the nearest place', async () => {
+    const view = await mount(room(withBox));
+    await button(view, 'Edit speaker notes');
+    const typed = view.find('[data-notes] .ProseMirror');
+    await put(view, typed, 'Say hello');
+    const page = document as unknown as { caretPositionFromPoint?: (x: number, y: number) => unknown };
+    page.caretPositionFromPoint = () => ({ offsetNode: typed.querySelector('span')!.firstChild!, offset: 3 });
+    const press = createEvent.pointerDown(view.find('[data-notes]'), { clientX: 200, clientY: 500, button: 0 });
+    try {
+      await act(async () => {
+        fireEvent(view.find('[data-notes]'), press);
+        fireEvent.click(view.find('[data-notes]'));
+      });
+    } finally {
+      delete page.caretPositionFromPoint;
+    }
+    // The same editor, neither closed nor opened again.
+    expect([press.defaultPrevented, view.find('[data-notes] .ProseMirror') === typed]).toStrictEqual([true, true]);
+    expect(getSelection()!.anchorOffset).toBe(3);
+  });
+
+  it('close on a press in the slide', async () => {
+    const view = await mount(room(withBox));
+    await button(view, 'Edit speaker notes');
+    await act(async () => void fireEvent.pointerDown(view.app(), { clientX: 50, clientY: 50, button: 0 }));
+    expect(view.find('.ProseMirror') === null).toBe(true);
+  });
+
   it('that have text are read by a reader', async () => {
     const view = await mount(room(withBox));
     await button(view, 'Edit speaker notes');
