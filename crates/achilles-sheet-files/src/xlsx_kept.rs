@@ -2,7 +2,7 @@
 //! which the document stores, and its merged areas, which the importer never sees as it empties
 //! the cells under them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use achilles_office::OfficeError;
 use quick_xml::escape::escape;
@@ -26,6 +26,8 @@ pub(crate) struct SheetKept {
     pub(crate) formulas: HashMap<Place, Formula>,
     /// The cell each shared formula is written for, and its text.
     pub(crate) shared: HashMap<u32, (Place, String)>,
+    /// The numbers given to more than one shared formula.
+    pub(crate) repeated: HashSet<u32>,
     /// The first and last cell of each merged area.
     pub(crate) merges: Vec<(Place, Place)>,
 }

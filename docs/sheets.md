@@ -338,8 +338,10 @@ colour and defined names. What a document does not hold is left out and counted 
 - **Formulas.** A document stores a formula as the file has it, and nothing is calculated. One it
   cannot hold becomes its cached value, counted per cell under `formulas`: a data table, a link to
   another file, a range over several sheets, a union or an intersection of ranges, a function nobody
-  defines, a table named without a column, and every formula of a sheet with `!` in its name. The
-  cells such an array formula filled keep their values.
+  defines, a name that is not one cell or range with its rows and columns fixed, a table named
+  without a column, a table in a formula that several cells share, one whose `@` cannot be written
+  with proof, and every formula of a sheet with `!` in its name. The cells such an array formula
+  filled keep their values.
 - **Values.** A value that is none of its cell's type, such as a number too large for a double, is
   text, and so is an error value the reader has no name for. An error value is the formula that
   gives it.
@@ -347,6 +349,9 @@ colour and defined names. What a document does not hold is left out and counted 
   colour, a font size is rounded to a whole point, and raised or lowered text becomes plain. A
   plain cell in a row or column with a style gets the empty style.
 - **Merges.** A cell under a merged area keeps its content, hidden until the area is unmerged.
+  Until then a formula does not see it (rule R6), so its result can differ from the file's.
+- **Dates.** In a workbook that counts from 1904, the dates of cells move to the usual count.
+  Lengths of time and dates written inside a formula do not.
 - **Names.** A defined name keeps the text of the file. One a document cannot hold, such as a name
   of two areas, is left out and counted under `definedNames`. A sheet name a document refuses is
   changed and kept unique. If every sheet would be hidden, the first is shown.
