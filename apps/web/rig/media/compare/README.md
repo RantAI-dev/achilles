@@ -60,9 +60,11 @@ per step, watched track and number:
 - `reference`, `candidate`: the median over the pairs. `never` means the server did not deliver it at
   all, `not measured` means the instrument got no value.
 - `difference`: candidate minus reference, median over the pairs.
+- `range`: the smallest and the largest of these differences.
 - `limit`: how much more the candidate may have. Fixed before the first run, in `../metrics/verdict.ts`.
 - `noise`: the largest difference between two runs of the reference today.
-- `outcome`: `not worse` (the median and four of five pairs are inside the limit), `worse` (the median
+- `outcome`: `not worse` (the median and four of five pairs are inside the limit; for lip sync all of
+  them where the noise is above the limit), `worse` (the median
   is outside the limit and larger than the noise), `not measured` (no pair gave a value on both
   sides), or `can not be told` (everything else).
   When the session is not a pass, also because it was not finished, the heading of this column says so:

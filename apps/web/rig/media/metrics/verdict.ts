@@ -116,8 +116,12 @@ export function judge(
   const middle = median(values) ?? null;
   const result = { limit, differences: values, median: middle, noise };
   if (middle === null || values.length < PAIRS) return { outcome: 'can-not-tell', ...result };
+  // Where two runs of the reference differ by more than the limit, one pair outside it is no accident
+  // to look past: only a row with its whole range inside can be told from one that is worse.
+  const loose = isLipSync(metric) && (noise === null || noise > limit);
+  const wanted = loose ? values.length : Math.ceil(values.length * PAIRS_INSIDE);
   const inside = values.filter((d) => d <= limit).length;
-  if (!broken && middle <= limit && inside >= Math.ceil(values.length * PAIRS_INSIDE)) {
+  if (!broken && middle <= limit && inside >= wanted) {
     return { outcome: 'not-worse', ...result };
   }
   const worse = middle > limit && noise !== null && middle > noise;

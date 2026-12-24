@@ -129,7 +129,7 @@ function lossLines(pairs: readonly PairRecord[]): string[] {
 function resultLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Row[]): string[] {
   const head = ['step', 'who', 'metric', 'reference', 'candidate', 'difference', 'limit'];
   // Somebody who reads only the table must not take its good rows for a pass.
-  if (!meta.quick) head.push('noise', passes(meta, pairs, rows) ? 'outcome' : 'outcome (the session is not a pass)');
+  if (!meta.quick) head.push('range', 'noise', passes(meta, pairs, rows) ? 'outcome' : 'outcome (the session is not a pass)');
   const body = rows.map((row) => {
     // In a quick run the difference and the limit are shown, and nothing is judged.
     const { verdict } = row;
@@ -145,6 +145,9 @@ function resultLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Ro
     ];
     if (!meta.quick) {
       line.push(
+        verdict?.differences.length
+          ? `${shown(row.metric, Math.min(...verdict.differences))} to ${shown(row.metric, Math.max(...verdict.differences))}`
+          : 'none',
         verdict && verdict.noise !== null ? shown(row.metric, verdict.noise) : 'none',
         verdict ? outcomeOf(verdict) : 'not judged',
       );

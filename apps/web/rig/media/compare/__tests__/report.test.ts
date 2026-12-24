@@ -70,9 +70,9 @@ describe('the report of a whole session', () => {
   test('judges each metric with the noise of the reference', async () => {
     const { report } = await session([]);
     expect(lineOf(report, `| ${RATE} | ana sees ben | frozen time, ms |`)).toBe(
-      `| ${RATE} | ana sees ben | frozen time, ms | 1000 | 10000 | 9000 | 4000 | 300 | worse |`,
+      `| ${RATE} | ana sees ben | frozen time, ms | 1000 | 10000 | 9000 | 4000 | 9000 to 9000 | 300 | worse |`,
     );
-    expect(lineOf(report, `| ${RATE} | ana sees ben | filled-in sound, % |`)).toContain('| 1.3 | 1.3 | 0.0 | 2 | 0.0 | not worse |');
+    expect(lineOf(report, `| ${RATE} | ana sees ben | filled-in sound, % |`)).toContain('| 1.3 | 1.3 | 0.0 | 2 | 0.0 to 0.0 | 0.0 | not worse |');
   });
 
   test('shows on which side of its limit a difference lies', async () => {
@@ -309,8 +309,8 @@ describe('the report of a whole session', () => {
       ]);
     };
     const { report } = await session([], run);
-    expect(lineOf(report, `| ${RATE} | ana sees ben | lip sync, ms |`)).toContain('| 10 | 200 | 190 | none | none | not judged |');
-    expect(lineOf(report, `| ${RATE} | ben sees cleo | lip sync, ms |`)).toContain('| 190 | 40 | 0 | worse |');
+    expect(lineOf(report, `| ${RATE} | ana sees ben | lip sync, ms |`)).toContain('| 10 | 200 | 190 | none | none | none | not judged |');
+    expect(lineOf(report, `| ${RATE} | ben sees cleo | lip sync, ms |`)).toContain('| 190 | 40 | 190 to 190 | 0 | worse |');
   });
 
   test('lists for a look the slow streams that are more than twice as far off, also in a quick run', async () => {
