@@ -36,7 +36,7 @@ export interface RoomSnapshotParams {
   meeting: MeetingDetail;
   epoch: number;
   consent: SessionConsentState;
-  detailFetched: { atMs: number | null; seq: number | null; fromFetchStart?: boolean | null } | null;
+  detailFetched: { atMs: number | null; seq: number | null; fromFetchStart?: boolean | null; namesActive?: boolean } | null;
   isSessionActive: () => boolean;
   setPrompt: (next: RecordingConsentPrompt | null) => void;
 }
@@ -85,8 +85,8 @@ function storeAnswer(
   // A poll that was asked later has already answered.
   if (cached && stamped?.fromFetchStart && stamped.seq > asked.seq) return { meeting: cached, stamp: stamped };
   queryClient.setQueryData(queryKey, fresh);
-  markDetailFetchSucceeded(epoch, meetingId, asked);
   const active = getActiveRecording(fresh);
+  markDetailFetchSucceeded(epoch, meetingId, asked, active !== null);
   // The answer confirms what the live socket said, so that is as new as the answer.
   if (active && getMonotonicRecording(epoch, meetingId)?.id === active.id) {
     recordRecordingChange(epoch, {
@@ -247,7 +247,7 @@ export function createRoomAnswers(params: {
   const isTooOld = () => {
     const { epoch, meeting, detailFetched } = known();
     const effective = getRoomRecording(meeting, epoch, consent.runTracker.prevRecording, detailFetched, consent.runTracker);
-    return !isHostRecordingStartPending(meetingId) && isServerNoneTooOld(meeting, epoch, effective, detailFetched);
+    return !isHostRecordingStartPending(meetingId) && isServerNoneTooOld(effective, detailFetched, consent.runTracker);
   };
   const noteFailed = () => {
     check.failedAtMs = Date.now();
