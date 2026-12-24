@@ -33,11 +33,39 @@ fn dumps_leave_out_the_log_keys(script: &str) -> bool {
             .all(|line| line.split_whitespace().any(|word| word == EXCLUSION))
 }
 
-/// The entries of `PREFIXES = ("...", ...)`, or `None` when the constant is gone or holds anything
-/// but quoted strings.
+/// Whether the line gives `PREFIXES` a value, also by adding to it.
+fn assigns_prefixes(line: &str) -> bool {
+    line.match_indices("PREFIXES").any(|(at, name)| {
+        let after = line[at + name.len()..].trim_start();
+        after.starts_with("+=")
+            || (after.starts_with('=') && !after.starts_with("=="))
+            || (after.starts_with(':') && after.contains('='))
+    })
+}
+
+/// The lines of a script that are not comments.
+fn code_lines(script: &str) -> impl Iterator<Item = &str> {
+    script
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+}
+
+/// The entries of `PREFIXES = ("...", ...)`, or `None` when the constant is gone, holds anything but
+/// quoted strings, is joined with more on the same statement, or is assigned more than once.
 fn copied_prefixes(script: &str) -> Option<Vec<&str>> {
+    if code_lines(script)
+        .filter(|line| assigns_prefixes(line))
+        .count()
+        != 1
+    {
+        return None;
+    }
     let (_, rest) = script.split_once("\nPREFIXES = (")?;
-    let (entries, _) = rest.split_once(')')?;
+    let (entries, after) = rest.split_once(')')?;
+    let after = after.lines().next().unwrap_or_default().trim();
+    if !(after.is_empty() || after.starts_with('#')) {
+        return None;
+    }
     let prefixes: Vec<&str> = entries
         .split(',')
         .map(str::trim)
@@ -48,11 +76,13 @@ fn copied_prefixes(script: &str) -> Option<Vec<&str>> {
 }
 
 fn object_backup_skips_raw_logs(script: &str) -> bool {
-    copied_prefixes(script).is_some_and(|prefixes| {
-        prefixes
-            .iter()
-            .all(|p| !RAW_LOG_PREFIX.starts_with(p) && !p.starts_with(RAW_LOG_PREFIX))
-    })
+    let name = RAW_LOG_PREFIX.trim_end_matches('/');
+    !code_lines(script).any(|line| line.contains(name))
+        && copied_prefixes(script).is_some_and(|prefixes| {
+            prefixes
+                .iter()
+                .all(|p| !RAW_LOG_PREFIX.starts_with(p) && !p.starts_with(RAW_LOG_PREFIX))
+        })
 }
 
 #[test]
@@ -70,7 +100,8 @@ fn the_object_backup_does_not_copy_raw_logs() {
     let script = script("../../deploy/staging/bin/object-backup.sh");
     assert!(
         object_backup_skips_raw_logs(&script),
-        "PREFIXES in object-backup.sh is gone or covers {RAW_LOG_PREFIX}: {:?}",
+        "object-backup.sh names {RAW_LOG_PREFIX}, or its PREFIXES is not one plain list that leaves \
+         it out: {:?}",
         copied_prefixes(&script)
     );
 }
@@ -105,6 +136,25 @@ fn the_copy_rule_notices_a_missing_constant_and_a_covering_prefix() {
         "\nPREFIXES = (\"blobs/\", \"rec\")\n",
         "\nPREFIXES = (\"blobs/\", \"recording-logs/\")\n",
         "\nPREFIXES = (\n    \"blobs/\",\n    \"recording-logs/a\",\n)\n",
+    ] {
+        assert!(!object_backup_skips_raw_logs(bad), "{bad}");
+    }
+}
+
+#[test]
+fn the_copy_rule_reads_the_whole_prefix_list() {
+    assert!(object_backup_skips_raw_logs(
+        "\nPREFIXES = (\"blobs/\", \"egress/\")  # copied\n# not recording-logs/\nfor p in PREFIXES:\n"
+    ));
+    for bad in [
+        "\nPREFIXES = (\"blobs/\", \"egress/\") + (\"recording-logs/\",)\n",
+        "\nPREFIXES = (\"blobs/\",) + (\"recording\",)\n",
+        "\nPREFIXES = (\"blobs/\",) \\\n    + (\"recording-\",)\n",
+        "\nPREFIXES = (\"blobs/\",)\nPREFIXES += (\"recording-\",)\n",
+        "\nPREFIXES = (\"blobs/\",)\nPREFIXES = PREFIXES + (\"recording\",)\n",
+        "\nPREFIXES = (\"blobs/\", \"recording\")\n",
+        "\nPREFIXES = (\"blobs/\", \"recording-\")\n",
+        "\nPREFIXES = (\"blobs/\",)\nfor p in PREFIXES + (\"recording-logs/\",):\n",
     ] {
         assert!(!object_backup_skips_raw_logs(bad), "{bad}");
     }
