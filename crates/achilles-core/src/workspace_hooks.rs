@@ -7,6 +7,9 @@
 //! Every transaction touching more than one of these takes them in that order.
 //! An `org_members` row locked `FOR SHARE`, to judge a person again at the write, comes after
 //! `organizations` and before `teams` and `workspace_spaces`.
+//! A transaction that deleted a pin, an image registration or a version row never waits afterwards
+//! for `workspace_org_storage` or a blob: `blob.reclaim` holds the blob row while its foreign key
+//! check waits for that delete, and the holder of the storage row may be waiting for that blob.
 //!
 //! Any `Err` from a hook leaves the caller's transaction unusable for further
 //! statements: the caller rolls the whole transaction back. Error messages are
@@ -68,17 +71,31 @@ pub trait StorageQuotaContributor<C>: Send + Sync {
 
 /// Runs inside the purge transaction of one asset, after the caller locked
 /// the `workspace_assets` row `FOR UPDATE` and checked the legal hold, before
-/// that row is deleted and before the caller locks `workspace_org_storage`.
+/// that row is deleted. `lock_before_storage` runs before the caller locks
+/// `workspace_org_storage`, `purge_asset` after it.
 /// A CRDT write that touches the asset row, including an insert whose
 /// foreign key to `workspace_assets` takes `FOR KEY SHARE` on it, locks that
 /// row first (`SELECT ... FROM workspace_assets ... FOR SHARE`) and only
 /// then the head row.
-/// It deletes the implementation's own rows for the asset and schedules
-/// `blob.reclaim` for blobs it alone held; an error rolls back that asset's
-/// purge. Runs on the caller's connection inside the caller's transaction
+/// `purge_asset` deletes the implementation's own rows for the asset and
+/// schedules `blob.reclaim` for blobs it alone held. It locks the blobs those
+/// rows name `FOR KEY SHARE`, in id order, before its first delete of a row
+/// that refers to a blob. An error from either method rolls back that asset's
+/// purge. Both run on the caller's connection inside the caller's transaction
 /// and must not begin, commit, or open a second connection.
 pub trait AssetPurgeHook<C>: Send + Sync {
     fn name(&self) -> &'static str;
+    /// Takes the implementation's locks that the canonical order puts before
+    /// `workspace_org_storage`. It writes nothing.
+    fn lock_before_storage<'a>(
+        &'a self,
+        _conn: &'a mut C,
+        _org_id: Uuid,
+        _asset_id: Uuid,
+        _kind: AssetKind,
+    ) -> BoxFuture<'a, Result<(), StorageHookError>> {
+        Box::pin(async { Ok(()) })
+    }
     fn purge_asset<'a>(
         &'a self,
         conn: &'a mut C,

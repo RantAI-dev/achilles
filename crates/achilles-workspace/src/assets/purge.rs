@@ -1,8 +1,9 @@
 //! Permanent purge of one trashed asset, Empty Trash, and the manual purge behind
 //! `DELETE /v1/workspace/assets/{assetId}`. One asset per transaction, in the canonical lock
 //! order of `achilles_core::workspace_hooks`: the organization row `FOR KEY SHARE`, the asset
-//! row `FOR UPDATE`, the purge hooks, then the org storage row and the per-blob refs rows in
-//! blob id order. An Empty Trash attempt takes its call's advisory lock SHARED before all of
+//! row `FOR UPDATE`, the purge hooks' own locks, the org storage row, the blobs the asset pins or
+//! has registered, then the per-blob refs rows in blob id order. The purge hooks delete only after
+//! the blobs are locked. An Empty Trash attempt takes its call's advisory lock SHARED before all of
 //! those (see `trash_summary`), so a summary writer counting under the exclusive lock never
 //! races its commit; manual and retention purges take no advisory lock.
 
@@ -118,8 +119,9 @@ const EMPTY_TRASH_MAX_SCANNED: usize = 1_000;
 /// derived from the code: one purge attempt already in flight — its walk-local
 /// `lock_timeout` caps each lock acquisition at 2 s, and one attempt acquires the
 /// organization row, the asset row, the purge-hook rows and the org-storage row (repeat
-/// acquisitions of rows the same transaction already holds do not wait), then one
-/// blob-ref row per distinct blob of the asset; one probe page (a page read and a holds
+/// acquisitions of rows the same transaction already holds do not wait), then each blob the
+/// asset pins or has registered (a wait only while another transaction deletes or rewrites
+/// it) and one blob-ref row per distinct blob of the asset; one probe page (a page read and a holds
 /// read on request transactions, each wait capped at their 5 s `lock_timeout`); and the
 /// schedule and summary transactions (each wait capped at 5 s). Their statements are
 /// indexed single-row work, so the room is for the lock waits, not for a scan. The summary
@@ -207,9 +209,15 @@ pub(crate) fn log_outcome(reason: PurgeReason, outcome: &PurgeOutcome) {
     }
 }
 
+/// The pictures on the asset, whose registrations go with its row, locked in id order.
+const LOCK_REGISTERED_BLOBS_SQL: &str = "SELECT id FROM blobs WHERE org_id = $1 AND id IN \
+     (SELECT blob_id FROM workspace_asset_images WHERE org_id = $1 AND asset_id = $2) \
+     ORDER BY id FOR KEY SHARE";
+
 /// Purges one trashed asset inside the caller's transaction, which this never begins or
-/// commits. The purge hooks run before the org storage row locks, as the canonical order
-/// requires; a hook error is `WorkspaceError::Hook`, so the caller rolls the asset back.
+/// commits. The purge hooks lock their own rows before the org storage row and delete after
+/// it and the blobs, as the canonical order and its lock rule require; a hook error is
+/// `WorkspaceError::Hook`, so the caller rolls the asset back.
 #[tracing::instrument(
     name = "workspace.asset.purge",
     skip(conn, hooks, actor),
@@ -242,11 +250,22 @@ pub async fn purge_trashed_asset(
         return Ok(PurgeOutcome::Held);
     }
     for hook in hooks.purge_hooks() {
+        hook.lock_before_storage(conn, org_id, asset_id, row.kind)
+            .await
+            .map_err(WorkspaceError::Hook)?;
+    }
+    let before = lock_org_storage(conn, org_id).await?;
+    // Every blob wait comes before the first delete of a row that refers to a blob.
+    sqlx::query(LOCK_REGISTERED_BLOBS_SQL)
+        .bind(org_id)
+        .bind(asset_id)
+        .execute(&mut *conn)
+        .await?;
+    for hook in hooks.purge_hooks() {
         if let Err(err) = hook.purge_asset(conn, org_id, asset_id, row.kind).await {
             return Err(WorkspaceError::Hook(err));
         }
     }
-    let before = lock_org_storage(conn, org_id).await?;
     sqlx::query(
         "UPDATE workspace_assets SET current_file_version_id = NULL, updated_at = now() \
          WHERE org_id = $1 AND id = $2",
