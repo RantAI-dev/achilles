@@ -521,6 +521,33 @@ fn a_layer_no_table_has_changes_nothing() {
 }
 
 #[test]
+fn a_mute_is_answered_before_the_layer_is_looked_at() {
+    // forwarder.go:1872-1876
+    let clock = SendClock::new();
+    let mutes: [fn(&mut Forwarder); 2] = [
+        |f| assert!(f.mute(true, true)),
+        |f| assert!(f.pub_mute(true)),
+    ];
+    for mute in mutes {
+        for (layer, reference_layer) in [(3, 0), (-1, 0), (0, 3), (0, -2)] {
+            let mut f = on_low_layer(LOW_TS);
+            f.reference_layer_spatial = reference_layer;
+            let packet = key_frame(SSRC, 1001, 1);
+            let before = f.debug_state();
+            let answer = f.get_translation_params(&packet, layer, NOW, &clock);
+            assert_eq!(answer, Err(ForwardError::Invalid));
+            assert_eq!(f.debug_state(), before);
+
+            mute(&mut f);
+            let before = f.debug_state();
+            let answer = f.get_translation_params(&packet, layer, NOW, &clock);
+            assert_eq!(answer, Ok(dropped()));
+            assert_eq!(f.debug_state(), before);
+        }
+    }
+}
+
+#[test]
 fn the_reference_layer_is_held_until_its_report_comes() {
     // forwarder.go:777-798
     let mut f = waiting();
