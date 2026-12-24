@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Rust port of pkg/sfu/streamallocator/streamallocator.go:81-97 and 132-149 at LiveKit v1.14.1
+// Rust port of pkg/sfu/streamallocator/streamallocator.go:83-99 and 136-149 at LiveKit v1.14.1
 // (8a74bad9). Changed: translated to Rust; differences none.
 
 //! What waits in the allocator's queue.
@@ -21,7 +21,7 @@ use super::engine::TrackId;
 use crate::bwe::CongestionStateChange;
 use crate::ccutils::prober::{ProbeClusterId, ProbeClusterInfo};
 
-// streamallocator.go:81-97, streamAllocatorSignal, with the field of `Event` (:132-149) that Go sets
+// streamallocator.go:83-99, streamAllocatorSignal, with the field of `Event` (:136-149) that Go sets
 // for it. Its FEEDBACK is left out, see the head of the module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Rust port of pkg/sfu/streamallocator/streamallocator.go:38-68, 188-305, 321-471, 496-578 and
+// Rust port of pkg/sfu/streamallocator/streamallocator.go:40-68, 181-301, 321-470, 503-577 and
 // 600-675 at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-2, D-6, D-7,
 // D-12, D-14. The handlers of the events are in handlers.rs, what they allocate in allocate.rs.
 
@@ -31,7 +31,7 @@ use crate::ccutils::prober::{
 };
 use crate::packet::MonoNanos;
 
-// streamallocator.go:38-59. cChannelCapacityInfinity and cFlagAllowOvershootInBoost belong to the
+// streamallocator.go:40-59. cChannelCapacityInfinity and cFlagAllowOvershootInBoost belong to the
 // probe mode `media`
 pub(super) const PRIORITY_DEFAULT_SCREENSHARE: u8 = 255;
 pub(super) const PRIORITY_DEFAULT_VIDEO: u8 = 1;
@@ -58,7 +58,7 @@ pub enum StreamAllocatorState {
     Deficient,
 }
 
-// streamallocator.go:188-195
+// streamallocator.go:181-188
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ProbeMode {
     #[default]
@@ -67,7 +67,7 @@ pub enum ProbeMode {
     Media,
 }
 
-// streamallocator.go:197-206
+// streamallocator.go:190-199
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamAllocatorConfig {
     /// Bits per second.
@@ -82,7 +82,7 @@ pub struct StreamAllocatorConfig {
     pub paused_min_wait: i64,
 }
 
-// streamallocator.go:208-219
+// streamallocator.go:201-212
 impl Default for StreamAllocatorConfig {
     fn default() -> Self {
         Self {
@@ -150,7 +150,7 @@ pub struct AllocatorOutput {
     pub state_changes: Vec<StateChange>,
 }
 
-// streamallocator.go:223-258
+// streamallocator.go:224-258
 #[derive(Debug)]
 pub struct StreamAllocator {
     pub(super) config: StreamAllocatorConfig,
@@ -412,7 +412,7 @@ impl StreamAllocator {
         self.maybe_post_event_allocate_track(key);
     }
 
-    // streamallocator.go:528-546
+    // streamallocator.go:528-545
     /// The subscriber wants another highest layer: what `Forwarder::set_max_spatial_layer` or
     /// `set_max_temporal_layer` answered with true.
     ///
@@ -428,7 +428,7 @@ impl StreamAllocator {
         }
     }
 
-    // streamallocator.go:548-554
+    // streamallocator.go:547-553
     /// The forwarder resumed the track.
     ///
     /// Call [`Self::process`] first when [`Self::next_wake_up`] is not after the time of this call,
@@ -437,7 +437,7 @@ impl StreamAllocator {
         self.post_event(Event::Resume(key.id));
     }
 
-    // streamallocator.go:556-570, OnProbeClusterSwitch and OnSendProbe
+    // streamallocator.go:555-569, OnProbeClusterSwitch and OnSendProbe
     /// Puts the calls of the prober in the queue: those made so far, and those of a wake-up up to and
     /// including `now`.
     pub(super) fn post_prober_events(&mut self, now: MonoNanos) {
@@ -449,7 +449,7 @@ impl StreamAllocator {
         }
     }
 
-    // streamallocator.go:572-578
+    // streamallocator.go:571-577
     /// The probe observer saw the last packet of the cluster leave, in a write that was not one of
     /// [`EngineAccess::write_probe_packets`].
     ///
@@ -459,7 +459,7 @@ impl StreamAllocator {
         self.post_event(Event::PacerProbeObserverClusterComplete(cluster));
     }
 
-    // streamallocator.go:600-609
+    // streamallocator.go:599-609
     /// Whether a mute of the subscriber can be applied, for `Forwarder::mute`.
     #[must_use]
     pub fn is_subscribe_mutable(&self, id: TrackId) -> bool {

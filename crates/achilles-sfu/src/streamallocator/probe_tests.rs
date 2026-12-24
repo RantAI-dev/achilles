@@ -17,15 +17,20 @@ use crate::streamtrackermanager::TrackSource;
 
 /// One camera at 1/1 for 300 and a clear channel, at the ping that starts the first probe.
 fn probing() -> (Bench, MonoNanos) {
+    probing_at(300 * K)
+}
+
+/// The same with a capacity from 300 up to what 1/2 needs.
+fn probing_at(capacity: i64) -> (Bench, MonoNanos) {
     let mut bench = Bench::cameras(1, false);
-    let congested_at = bench.congest(SECOND, 300 * K);
+    let congested_at = bench.congest(SECOND, capacity);
     assert_eq!(bench.targets(), [layer(1, 1)]);
     bench.reach_targets();
     // no probe in congestion, although there are pings
     bench.advance(congested_at + SECOND - 1);
     assert_eq!(bench.alloc.next_wake_up(), Some(congested_at + SECOND));
     // the window of the losses is over, nack_tracker.go:40-44
-    bench.remb(congested_at + SECOND, 300 * K);
+    bench.remb(congested_at + SECOND, capacity);
     assert_eq!(bench.state().bwe.congestion_state, CongestionState::None);
     assert_eq!(bench.state().active_probe_cluster_id, ProbeClusterId(0));
     bench.forget();
@@ -55,11 +60,11 @@ fn a_ping_starts_a_probe_and_the_prober_runs_at_once() {
             expected_usage_bps: 300 * K,
             desired_bps: 500 * K,
             duration: 200 * MS,
-            // prober.go:466, half a byte and the rounding on top of 12500
+            // prober.go:462, half a byte and the rounding on top of 12500
             desired_bytes: 12_501,
         }
     );
-    // prober.go:559-563, the first round sends 1100
+    // prober.go:554-556, the first round sends 1100
     assert_eq!(bench.handled[2..], [(start, Event::SendProbe(1100))]);
     // :784-797, :799-816
     assert_eq!(
@@ -108,7 +113,7 @@ fn a_probe_that_reaches_its_goal_raises_the_capacity_and_the_track() {
     assert!(!bench.state().active_probe_goal_reached);
     bench.forget();
 
-    // :740-748
+    // :738-745
     bench.advance(start + PING_SHORT);
     let state = bench.state();
     assert!(state.active_probe_goal_reached);
@@ -124,7 +129,7 @@ fn a_probe_that_reaches_its_goal_raises_the_capacity_and_the_track() {
     bench.advance(start + 4 * PING_SHORT);
     assert!(bench.effects().is_empty());
     bench.advance(start + 5 * PING_SHORT);
-    // :750-770, :1102-1147. 300 of headroom for three steps of 100, and the last one leaves 0
+    // :748-765, :1102-1147. 300 of headroom for three steps of 100, and the last one leaves 0
     assert_eq!(
         bench.effects(),
         [allocated(1, 1, 2), allocated(1, 1, 3), allocated(1, 2, 0)]
@@ -137,7 +142,8 @@ fn a_probe_that_reaches_its_goal_raises_the_capacity_and_the_track() {
 
 #[test]
 fn a_probe_that_congests_changes_no_allocation() {
-    let (mut bench, start) = probing();
+    // 50 of headroom, so a boost would try 1/2
+    let (mut bench, start) = probing_at(350 * K);
     bench.remb(start + 10 * MS + 1, 290 * K);
     bench.remb(start + 20 * MS + 1, 280 * K);
     bench.forget();
@@ -155,15 +161,15 @@ fn a_probe_that_congests_changes_no_allocation() {
         [Call::EndProbe(1), Call::SwapProbe(1, 1, 0)]
     );
     assert!(bench.state().active_probe_congesting);
-    assert_eq!(bench.state().committed_channel_capacity, 300 * K);
+    assert_eq!(bench.state().committed_channel_capacity, 350 * K);
 
     bench.forget();
     bench.advance(start + 5 * PING_SHORT);
-    // the goal is not asked for any more (:741), and a congesting probe boosts nothing (:760)
+    // the goal is not asked for any more (:738), and a congesting probe boosts nothing (:758)
     assert!(bench.effects().is_empty());
     let state = bench.state();
     assert_eq!(state.active_probe_cluster_id, ProbeClusterId(0));
-    assert_eq!(state.committed_channel_capacity, 300 * K);
+    assert_eq!(state.committed_channel_capacity, 350 * K);
     assert_eq!(state.bwe.congestion_state, CongestionState::None);
     // the next one comes 4.5 s after the start of this one, probe_regulator.go:80-106
     bench.advance(start + 45 * PING_SHORT);
@@ -265,7 +271,7 @@ fn a_track_that_is_not_at_its_target_is_not_probed_for() {
     bench.remb(congested_at + SECOND, 300 * K);
     bench.forget();
     bench.advance(congested_at + 2 * SECOND);
-    assert!(bench.effects().is_empty()); // forwarder.go:1629-1632
+    assert!(bench.effects().is_empty()); // forwarder.go:1629-1633
 }
 
 #[test]
@@ -277,7 +283,7 @@ fn a_ping_goes_before_the_prober_at_the_same_instant() {
     bench.forget();
     bench.advance(start + PING_SHORT);
     // The prober's round is the sixth bucket (18 181 818 ns each): 6 * 418 bytes, less the 1100
-    // of the first round, prober.go:495-508 and :565-575
+    // of the first round, prober.go:491-511 and :558-569
     assert_eq!(
         bench.events(),
         [Event::PeriodicPing, Event::SendProbe(6 * 418 - 1100)]
@@ -340,13 +346,13 @@ fn a_paused_connection_in_congestion_gets_a_new_estimate() {
 
     bench.engine.since_last_sent += 1;
     bench.advance(congested_at + 2 * PING_SHORT);
-    // :726-735. The new estimate allows a probe only after this instant
+    // :728-735. The new estimate allows a probe only after this instant
     assert_eq!(bench.state().bwe.congestion_state, CongestionState::None);
     assert_eq!(bench.state().active_probe_cluster_id, ProbeClusterId(0));
     bench.forget();
     bench.advance(congested_at + 3 * PING_SHORT);
     // to 0/0 is 50, so the least increase
     assert_eq!(cluster_switch(&bench.events()).desired_bps, 200 * K);
-    // :727, the pacer is not asked without congestion
+    // :728, the pacer is not asked without congestion
     assert_eq!(bench.effects()[0], Call::StartProbe(1));
 }

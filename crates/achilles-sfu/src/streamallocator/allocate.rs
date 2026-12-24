@@ -40,7 +40,7 @@ fn layers_from_lowest() -> impl Iterator<Item = VideoLayer> {
     })
 }
 
-/// What the headroom gave a track, `streamallocator.go:981-1022`.
+/// What the headroom gave a track, `streamallocator.go:993-1038`.
 enum HeadroomResult {
     /// Everything is done, `return` in Go.
     Done,
@@ -204,7 +204,7 @@ impl StreamAllocator {
         self.adjust_state(engine, now);
     }
 
-    // streamallocator.go:981-1022, a part of allocateTrack
+    // streamallocator.go:993-1038, a part of allocateTrack
     fn allocate_in_headroom(
         &mut self,
         engine: &mut dyn EngineAccess,
@@ -353,7 +353,7 @@ impl StreamAllocator {
         self.adjust_state(engine, now);
     }
 
-    // streamallocator.go:1118-1129, one round of the boost loop
+    // streamallocator.go:1119-1137, one round of the boost loop
     /// Boosts the first track that takes a step. `None` when all were tried or there is none.
     fn boost_first(
         &mut self,
