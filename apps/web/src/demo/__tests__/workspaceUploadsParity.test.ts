@@ -411,6 +411,31 @@ describe('PUT thumbnail (copies workspace-files 18)', () => {
     expect(store.workspaceFiles.versionsByAsset.get(asset.id)!.thumbnailBlobId).toBeNull();
     expect(store.workspaceFiles.reclaimCounts.size).toBe(0);
   });
+
+  test('the owner of an image in a Space they can now only view is 403 permission_denied (files/thumbnail.rs)', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const jordan = await login(fetch, 'jordan@rantai.test');
+    const made = await call(fetch, alex, 'POST', '/v1/workspace/spaces', {
+      name: 'Launch',
+      visibility: 'company',
+      defaultAccess: 'edit',
+    });
+    expect(made.status).toBe(201);
+    const spaceId = ((await made.json()) as { id: string }).id;
+    const { asset } = await attachedFile(fetch, jordan, {
+      filename: 'photo.jpg',
+      contentType: 'image/jpeg',
+      bytes: jpegBytes(1200, 900),
+      spaceId,
+    });
+    expect((await call(fetch, alex, 'PATCH', `/v1/workspace/spaces/${spaceId}`, { defaultAccess: 'view' })).status).toBe(200);
+
+    const res = await putThumbnail(fetch, jordan, asset.id, 'image/jpeg', jpegBytes(100, 100));
+    expect(res.status).toBe(403);
+    expect(await codeOf(res)).toBe('permission_denied');
+    expect(store.workspaceFiles.versionsByAsset.get(asset.id)!.thumbnailBlobId).toBeNull();
+  });
 });
 
 describe('GET download (copies workspace-downloads)', () => {
