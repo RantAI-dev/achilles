@@ -4,6 +4,7 @@ import { LIMITS, type Metric } from '../metrics/verdict.ts';
 import type { Loopback, RunResult as RigResult, WatchedStep } from '../run/result.ts';
 import { runOnce } from '../run/run.ts';
 import type { CpuUse } from '../stack/stack.ts';
+import { soundsOf } from './pausedSound.ts';
 import type { ContainerUse, Measured, RunOne, RunResult } from './oneRun.ts';
 import type { TimelinePart } from './timeline.ts';
 
@@ -15,6 +16,9 @@ function lipValue(sync: LipSync | null | undefined): Value {
   // A clock that jumped, or a window that did not fit, says nothing about the server.
   return sync.result === 'no-data' || sync.result === 'never' ? null : undefined;
 }
+
+/** Null when the viewer's sound device paused too often to say anything. */
+const steady = (sound: WatchedStep['sound']) => (sound?.unsteady ? null : sound);
 
 function read(metric: Metric, seen: WatchedStep, failed: boolean): Value {
   const recovery = (r: { ms: number; never: boolean } | null | undefined): Value =>
@@ -28,9 +32,9 @@ function read(metric: Metric, seen: WatchedStep, failed: boolean): Value {
       return seen.filledIn.reason === 'no-fields' ? undefined : null;
     case 'goneMs':
       // No melody to compare with: after a failed run the sender never got to publish.
-      return seen.sound ? seen.sound.goneMs : failed ? null : undefined;
+      return seen.sound ? steady(seen.sound)?.goneMs : failed ? null : undefined;
     case 'stretchedMs':
-      return seen.sound?.stretchedMs;
+      return steady(seen.sound)?.stretchedMs;
     case 'lipSyncMs':
       return lipValue(seen.lipSync);
     case 'lipSyncBackMs':
@@ -107,6 +111,7 @@ export function resultOf(result: RigResult, timeline: readonly TimelinePart[]): 
     intrusions: intrusionsOf(result, timeline),
     versions: result.versions,
     failed: result.failed,
+    sound: soundsOf(result, timeline),
     loopbackMs: result.loopback?.medianMs ?? null,
   };
 }

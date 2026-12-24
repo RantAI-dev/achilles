@@ -7,7 +7,7 @@ const watched: WatchedStep = {
   from: 'ben',
   picture: { frozenMs: 4200, longestGapMs: 1300, picturesPerSecond: 7.25, unreadableShare: 0.01 },
   browserFrozenMs: null,
-  sound: { goneMs: 0, longestGapMs: 90, stretchedMs: 40 },
+  sound: { goneMs: 0, longestGapMs: 90, stretchedMs: 40, pausedMs: 210, unsteady: false },
   filledIn: { percent: 3.14 },
   lipSync: { result: 'ok', seconds: [], medianMs: -34.6, p95Ms: 51, worstMs: -80, jumpShare: 0 },
   back: { toTop: { ms: 45_000, never: true }, toPicture: { ms: 200, never: false }, toSound: null },
@@ -46,7 +46,7 @@ describe('the table', () => {
     expect(text).toContain('this browser gives -31 ms');
     expect(text).toContain('not subtracted');
     expect(lineOf(text, 'ana < ben')).toEqual([
-      'ana < ben', 'rate400 40', '4.2', '1.3', 'no source', '7.3', '1.0', '360', '3.1', '0.0', '90', '40',
+      'ana < ben', 'rate400 40', '4.2', '1.3', 'no source', '7.3', '1.0', '360', '3.1', '0.0', '90', '40', '210',
       'never(45.0)', '0.2', '-', '-35', '51', '-80', '0+1',
     ]);
     expect(table({ ...result, loopback: null })).toContain('this browser gives not known');

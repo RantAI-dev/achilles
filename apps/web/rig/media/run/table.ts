@@ -13,7 +13,7 @@ const back = (to: Recovery | null | undefined): string => (!to ? NOTHING : to.ne
 const filled = (value: FilledIn): string => (value.percent === null ? value.reason : value.percent.toFixed(1));
 
 const HEADS = [
-  'watches', 'step', 'frozen s', 'gap s', 'browser s', 'pic/s', 'unread %', 'asked', 'filled %', 'gone s', 'gap ms', 'stretch ms',
+  'watches', 'step', 'frozen s', 'gap s', 'browser s', 'pic/s', 'unread %', 'asked', 'filled %', 'gone s', 'gap ms', 'stretch ms', 'paused ms',
   'top s', 'pic s', 'snd s', 'lip ms', 'p95', 'worst', 'wrong',
 ];
 
@@ -32,7 +32,8 @@ function cells(row: WatchedStep, mark: StepMark): string[] {
     picture.unreadableShare === null ? NOTHING : (picture.unreadableShare * 100).toFixed(1),
     row.askedHeight === null ? NOTHING : String(row.askedHeight),
     filled(row.filledIn),
-    sound ? seconds(sound.goneMs) : NOTHING, whole(sound?.longestGapMs ?? null), whole(sound?.stretchedMs ?? null),
+    ...(sound?.unsteady ? ['clock', 'clock', 'clock'] : [sound ? seconds(sound.goneMs) : NOTHING, whole(sound?.longestGapMs ?? null), whole(sound?.stretchedMs ?? null)]),
+    whole(sound?.pausedMs ?? null),
     back(to?.toTop), back(to?.toPicture), back(to?.toSound),
     ...lip, wrong,
   ];

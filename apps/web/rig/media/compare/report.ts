@@ -5,6 +5,7 @@ import type { BrowserKind } from '../types.ts';
 import type { Identity } from './identity.ts';
 import type { ContainerUse } from './oneRun.ts';
 import { type PairValue, type Row, rowsOf } from './rows.ts';
+import { pauseLines } from './pausedSound.ts';
 import type { PairRecord } from './session.ts';
 import type { FaultStep, TimelinePart } from './timeline.ts';
 
@@ -156,14 +157,19 @@ function valueLines(rows: readonly Row[]): string[] {
 
 function faultLines(pairs: readonly PairRecord[]): string[] {
   const voids = pairs.flatMap((pair) =>
-    pair.voidBecause.map(({ side, reason }) => [attemptName(pair), SIDES[pair.slot.kind][side], pair.sides[side].server, reason]),
+    pair.voidBecause.map(({ side, reason }) =>
+      side === 'both'
+        ? [attemptName(pair), 'both', 'neither to blame', reason]
+        : [attemptName(pair), SIDES[pair.slot.kind][side], pair.sides[side].server, reason],
+    ),
   );
   const count = (candidate: boolean) =>
-    pairs.filter((p) => p.voidBecause.some((v) => (p.slot.kind === 'main' && v.side === 'b') === candidate)).length;
+    pairs.filter((p) => p.voidBecause.some((v) => v.side !== 'both' && (p.slot.kind === 'main' && v.side === 'b') === candidate)).length;
+  const uneven = pairs.filter((p) => p.voidBecause.some((v) => v.side === 'both')).length;
   const lines = ['## Void pairs', ''];
   if (voids.length === 0) lines.push('None.');
   else {
-    lines.push(`Pairs voided by a reference side: ${count(false)}. By the candidate: ${count(true)}.`, '');
+    lines.push(`Pairs voided by a reference side: ${count(false)}. By the candidate: ${count(true)}. By neither, for uneven pauses: ${uneven}.`, '');
     lines.push(...table(['pair', 'side', 'server', 'reason'], voids));
   }
   const happened = pairs.flatMap((pair) =>
@@ -226,6 +232,7 @@ export function reportOf(meta: Meta, pairs: readonly PairRecord[]): { markdown: 
     resultLines(meta, rows),
     lookLines(rows),
     valueLines(rows),
+    pauseLines(pairs, meta.timeline, { table, pairName }),
     faultLines(pairs),
     machineLines(pairs),
     serverLines(meta, pairs),
