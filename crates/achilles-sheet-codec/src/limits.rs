@@ -68,6 +68,17 @@ pub const MAX_NUM_FMT_LEN: usize = 255;
 /// Characters of a font name.
 pub const MAX_FONT_LEN: usize = 64;
 
+/// Conditions of one filter.
+pub const MAX_FILTER_CONDITIONS: usize = 256;
+/// Texts of one filter, those of its lists and of its `if` together.
+pub const MAX_FILTER_TEXTS: usize = 5_000;
+/// UTF-16 units of those texts together.
+pub const MAX_FILTER_TEXTS_UTF16: usize = 131_072;
+/// UTF-16 units of one text of a filter, and of a cell text that a filter compares.
+pub const MAX_FILTER_TEXT_UTF16: usize = 255;
+/// The last day a filter names, as the serial number of a date.
+pub const MAX_DATE_SERIAL: u32 = 2_958_465;
+
 /// Cells the merges of one sheet may cover.
 pub const MAX_MERGED_CELLS: u64 = 1_000_000;
 /// Cells one array formula may cover.

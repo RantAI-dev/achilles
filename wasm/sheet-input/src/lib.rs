@@ -83,6 +83,8 @@ impl Sheet {
             cells: Vec::new(),
             cell_styles: Vec::new(),
             merges: self.merges.into_iter().collect(),
+            // Nothing that runs as WebAssembly reads the filter yet.
+            filter: None,
         }
     }
 }
