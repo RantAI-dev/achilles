@@ -17,6 +17,8 @@ import { frame, KEY, objectName, pathOf, picture, plainLog, RECORDING, seal, sou
 
 export const MARK = 1;
 export const BROKEN = 0xee;
+/** A packet or picture at which the made-up decoder is stopped. */
+export const STOPPED = 0xdd;
 export const CITA = '019b5000-0000-7000-8000-0000000000cc';
 export const cita = { id: CITA, conn: 'PA_cita', name: 'Cita Lestari' };
 export const FORBID = [cita.name, cita.id, cita.conn];
@@ -36,8 +38,10 @@ function drawn(marked: boolean): Picture {
 
 export const fake: Decoder = {
   async video(frames, _width, _height, look) {
-    const good = frames.flatMap((data, i) => (data[10] === BROKEN ? [] : [[i, look(drawn(data[10] === MARK))] as const]));
-    return { seen: new Map(good), errors: good.length === frames.length ? [] : ['invalid data'] };
+    const stop = frames.findIndex((data) => data[10] === STOPPED);
+    const good = frames.flatMap((data, i) =>
+      data[10] === BROKEN || (stop >= 0 && i >= stop) ? [] : [[i, look(drawn(data[10] === MARK))] as const]);
+    return { seen: new Map(good), errors: good.length === frames.length ? [] : ['invalid data'], broken: stop < 0 ? null : 'stopped' };
   },
   async sound(packets) {
     const good = packets.flatMap((data, i) => (data[1] === BROKEN ? [] : [i]));
@@ -46,10 +50,10 @@ export const fake: Decoder = {
       const hz = packets[packet]![1] === MARK ? 1000 : 800;
       for (let i = 0; i < 320; i++) samples[at * 320 + i] = 0.4 * Math.sin((2 * Math.PI * hz * (at * 320 + i)) / RATE);
     });
-    return { channels: [samples], packets: good, errors: good.length === packets.length ? [] : ['invalid data'] };
+    return { channels: [samples], packets: good, errors: good.length === packets.length ? [] : ['invalid data'], broken: null };
   },
-  async file() {
-    return { marked: [], pictures: 1, sounds: [], empty: [], errors: [] };
+  async file(path) {
+    return { marked: [], pictures: path.endsWith('hollow.mp4') ? 0 : 1, sounds: [], empty: [], errors: [] };
   },
 };
 

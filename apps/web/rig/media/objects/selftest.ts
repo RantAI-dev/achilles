@@ -35,7 +35,7 @@ const others: Media[] = [
   { id: BEN, who: person(BEN, 'PA_ben', 'Ben Hartono'), pictures: [], packets: opus(voices(SECONDS, [2])) },
 ];
 
-/** Objects of 5 s, as a recorder writes them, and the keys with their rows. */
+/** Objects of 5 s, and the keys with their rows. */
 async function bucket(name: string, people: Media[]): Promise<{ objects: string; keys: string }> {
   const objects = join(root, name, 'bucket');
   const rows: object[] = [];
@@ -66,11 +66,11 @@ async function bucket(name: string, people: Media[]): Promise<{ objects: string;
 /** One MP4 of 1280x720 and one WebM of 640x360, the mark only in a tile. */
 function files(name: string, mark: (i: number) => boolean, sound: Float32Array): { objects: string } {
   const objects = join(root, name, 'bucket');
-  mkdirSync(join(objects, 'egress'), { recursive: true });
+  mkdirSync(join(objects, 'finished'), { recursive: true });
   const scratch = join(root, name, 'sound.f32');
   const tile: Patch = { x: 1101, y: 611, width: 160, height: 90 };
-  composed(join(objects, 'egress/a.mp4'), 1280, 720, pictures(1280, 720, SECONDS * FPS, tile, mark), sound, scratch);
-  composed(join(objects, 'egress/b.webm'), 640, 360, pictures(640, 360, SECONDS * FPS, { x: 471, y: 301, width: 80, height: 45 }, mark), sound, scratch);
+  composed(join(objects, 'finished/a.mp4'), 1280, 720, pictures(1280, 720, SECONDS * FPS, tile, mark), sound, scratch);
+  composed(join(objects, 'finished/b.webm'), 640, 360, pictures(640, 360, SECONDS * FPS, { x: 471, y: 301, width: 80, height: 45 }, mark), sound, scratch);
   return { objects };
 }
 

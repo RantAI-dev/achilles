@@ -8,6 +8,8 @@ export interface Video<T> {
   /** What `look` made of each decoded frame, by frame number. A frame not in here did not decode. */
   seen: Map<number, T>;
   errors: string[];
+  /** Why the run as a whole can not be trusted: it was stopped, or gave up on its own. */
+  broken: string | null;
 }
 
 export interface Sound {
@@ -15,6 +17,7 @@ export interface Sound {
   /** Numbers of the packets that decoded, in order. */
   packets: number[];
   errors: string[];
+  broken: string | null;
 }
 
 export interface FileMedia {

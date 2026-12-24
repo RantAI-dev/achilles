@@ -47,13 +47,18 @@ function chains(logs: Opened[], results: Map<string, ObjectResult>, mayShow: May
 }
 
 /**
- * A frame that does not decode fails the scan, unless it carries the loss mark, comes directly after
- * one that does, or directly after a frame excused for that.
+ * A frame that does not decode fails the scan, unless it carries the loss mark or comes directly
+ * after one that does. Pictures build on each other, so there the excuse lasts while frames keep
+ * failing, up to the next keyframe. A track that gave nothing at all is never excused.
  */
 function judgeFailed(chain: Item[], decoded: boolean[], findings: Findings): void {
+  if (!chain.some((item, i) => item.own && decoded[i])) {
+    findings.problem(chain[chain.length - 1]!.object.name, `nothing of a ${chain[0]!.frame.kind} track decodes`);
+  }
   let excused = false;
   chain.forEach(({ object, frame, own }, i) => {
-    excused = !decoded[i] && (frame.lostBefore || chain[i - 1]?.frame.lostBefore === true || excused);
+    const carried = excused && frame.kind === 'video' && !frame.keyframe;
+    excused = !decoded[i] && (frame.lostBefore || chain[i - 1]?.frame.lostBefore === true || carried);
     if (decoded[i] || !own) return;
     if (excused) findings.excused.set(object.name, (findings.excused.get(object.name) ?? 0) + 1);
     else findings.problem(object.name, `a ${frame.kind} frame at offset ${frame.offset} does not decode`);
@@ -93,6 +98,7 @@ async function videoChain(chain: Item[], decoder: Decoder, findings: Findings): 
       item.object.pictures++;
       if (marked) findings.hit(item.object.name, 'magenta', `picture at offset ${item.frame.offset}`, { us: item.frame.us, may: item.may });
     }
+    if (got.broken) findings.problem(chain[from]!.object.name, got.broken);
     // An error that cost no frame is one all the same.
     if (got.seen.size === frames.length) for (const why of got.errors) findings.problem(chain[from]!.object.name, why);
   }
@@ -112,6 +118,7 @@ async function soundChain(chain: Item[], decoder: Decoder, findings: Findings): 
     ends.push({ end, item });
     if (item.own) item.object.sounds++;
   }
+  if (got.broken) findings.problem(chain[0]!.object.name, got.broken);
   if (got.packets.length === chain.length) for (const why of got.errors) findings.problem(chain[0]!.object.name, why);
   for (const channel of got.channels) {
     if (channel.length < end - RATE / 50) findings.problem(chain[0]!.object.name, 'less sound came out than the packets hold');
