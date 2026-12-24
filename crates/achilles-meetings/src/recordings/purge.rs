@@ -382,6 +382,13 @@ async fn turn(
             // Another server holds the lock. Ask again on the next turn.
             Ok(report) if report.skipped_locked => {}
             Ok(report) => {
+                tracing::info!(
+                    found = report.found,
+                    armed = report.armed,
+                    held_back = report.held_back,
+                    failed_calls = report.failed_calls,
+                    "recording purge second net finished"
+                );
                 let wait = if report.failed_calls == 0 {
                     timings.second_net_interval
                 } else {

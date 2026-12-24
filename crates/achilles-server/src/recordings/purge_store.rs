@@ -39,7 +39,7 @@ impl RecordingPurgeStore for ObjectStoreRecordingPurgeStore {
                 objects: page
                     .objects
                     .into_iter()
-                    .map(|object| (object.key, None))
+                    .map(|object| (object.key, Some(object.last_modified_ms)))
                     .collect(),
                 next: page.next_continuation_token,
             })
@@ -76,11 +76,12 @@ impl RecordingPurgeStore for ObjectStoreRecordingPurgeStore {
                     .uploads
                     .into_iter()
                     .map(|upload| {
+                        let started_ms = upload.initiated_ms;
                         let upload = OpenUpload {
                             key: upload.key,
                             upload_id: upload.upload_id,
                         };
-                        (upload, None)
+                        (upload, started_ms)
                     })
                     .collect(),
                 next: page.next.map(|marker| OpenUpload {

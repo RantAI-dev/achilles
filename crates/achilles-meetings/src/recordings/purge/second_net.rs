@@ -1,15 +1,19 @@
 //! The second net of the purge, run once a day: it looks in object storage for raw logs and open
 //! uploads of recordings that ended or are gone and that no purge row names, and writes the row.
 //! It deletes and aborts nothing itself. It also covers a database that was restored from an
-//! older dump, which knows nothing of what was written since.
+//! older dump, which knows nothing of what was written since. A recording the database does not
+//! know gets its row only when all of it is old by the store's own times and every listing was
+//! complete.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::lock::run_locked;
 use super::pager::{ObjectPager, UploadPager};
+use super::store::RecordingPurgeStore;
 use super::{PurgeTimings, RecordingPurgeDeps, log_prefix};
 use crate::error::MeetingError;
 use crate::recordings::transitions::write_purge_row;
@@ -30,7 +34,7 @@ pub struct SecondNetReport {
     /// Recordings the database does not know that got no row yet: something of theirs is young or
     /// has no time, or the run did not list everything.
     pub held_back: usize,
-    /// Listings that did not reach their last page.
+    /// Listings that failed before their last page.
     pub failed_calls: usize,
 }
 
@@ -58,77 +62,123 @@ async fn second_net(
     deps: &RecordingPurgeDeps,
     timings: PurgeTimings,
 ) -> Result<SecondNetReport, MeetingError> {
-    let store = deps.store.as_ref();
-    let mut report = SecondNetReport::default();
-    // Organization and recording, as the object names give them.
-    let mut found: BTreeSet<(Uuid, Uuid)> = BTreeSet::new();
-
-    let mut logs = ObjectPager::new(store, LOG_ROOT, timings.store_timeout);
-    loop {
-        match logs.next_page().await {
-            Ok(Some(objects)) => {
-                found.extend(objects.iter().filter_map(|(key, _)| parse_log_key(key)));
-            }
-            Ok(None) => break,
-            Err(_failed) => {
-                report.failed_calls += 1;
-                break;
-            }
-        }
-    }
-
-    let mut log_uploads = UploadPager::new(store, LOG_ROOT, timings.store_timeout);
-    loop {
-        match log_uploads.next_page().await {
-            Ok(Some(uploads)) => {
-                found.extend(
-                    uploads
-                        .iter()
-                        .filter_map(|(upload, _)| parse_log_key(&upload.key)),
-                );
-            }
-            Ok(None) => break,
-            Err(_failed) => {
-                report.failed_calls += 1;
-                break;
-            }
-        }
-    }
-
+    let mut run = Run::new(deps.store.as_ref(), timings);
+    run.objects(LOG_ROOT, parse_log_key).await;
+    run.uploads(LOG_ROOT, parse_log_key).await;
     // The other recorder uploads under this prefix too. Only the name of a compose run counts.
-    let mut output_uploads = UploadPager::new(store, OUTPUT_ROOT, timings.store_timeout);
-    loop {
-        match output_uploads.next_page().await {
-            Ok(Some(uploads)) => found.extend(
-                uploads
-                    .iter()
-                    .filter_map(|(upload, _)| parse_output_key(&upload.key)),
-            ),
-            Ok(None) => break,
-            Err(_failed) => {
-                report.failed_calls += 1;
-                break;
-            }
-        }
-    }
-
-    report.found = found.len();
-    for (org_id, recording_id) in found {
-        if arm_if_unwatched(&deps.pool, org_id, recording_id).await? {
-            report.armed += 1;
-        }
-    }
-    Ok(report)
+    run.uploads(OUTPUT_ROOT, parse_output_key).await;
+    run.arm(&deps.pool).await?;
+    Ok(run.report)
 }
 
-/// Writes the purge row of a recording that is missing, `ready` or `failed` and has none. A
-/// recording that is still being captured or put together keeps its objects, and one that is
+/// Gives the organization and the recording a key names, or `None`.
+type ParseKey = fn(&str) -> Option<(Uuid, Uuid)>;
+
+/// One run of the second net.
+struct Run<'a> {
+    store: &'a dyn RecordingPurgeStore,
+    timings: PurgeTimings,
+    /// Everything of an unknown recording must be from before this time, in milliseconds since
+    /// 1970.
+    cutoff_ms: i64,
+    /// Organization and recording, as the object names give them.
+    found: BTreeSet<(Uuid, Uuid)>,
+    /// Recordings with an object or an open upload that is young or has no time.
+    recent: HashSet<Uuid>,
+    report: SecondNetReport,
+}
+
+impl<'a> Run<'a> {
+    fn new(store: &'a dyn RecordingPurgeStore, timings: PurgeTimings) -> Self {
+        // A clock before 1970 gives 0, and then nothing counts as old.
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |now| i64::try_from(now.as_millis()).unwrap_or(i64::MAX));
+        let min_age_ms = i64::try_from(timings.unknown_min_age.as_millis()).unwrap_or(i64::MAX);
+        Self {
+            store,
+            timings,
+            cutoff_ms: now_ms.saturating_sub(min_age_ms),
+            found: BTreeSet::new(),
+            recent: HashSet::new(),
+            report: SecondNetReport::default(),
+        }
+    }
+
+    fn note(&mut self, ids: Option<(Uuid, Uuid)>, time_ms: Option<i64>) {
+        let Some((org_id, recording_id)) = ids else {
+            return;
+        };
+        self.found.insert((org_id, recording_id));
+        if time_ms.is_none_or(|time_ms| time_ms >= self.cutoff_ms) {
+            self.recent.insert(recording_id);
+        }
+    }
+
+    async fn objects(&mut self, root: &str, parse: ParseKey) {
+        let mut pager = ObjectPager::new(self.store, root, self.timings.store_timeout);
+        while !pager.is_done() {
+            let Ok(page) = pager.next_page().await else {
+                self.report.failed_calls += 1;
+                return;
+            };
+            for (key, modified_ms) in page.into_iter().flatten() {
+                self.note(parse(&key), modified_ms);
+            }
+        }
+    }
+
+    async fn uploads(&mut self, root: &str, parse: ParseKey) {
+        let mut pager = UploadPager::new(self.store, root, self.timings.store_timeout);
+        while !pager.is_done() {
+            let Ok(page) = pager.next_page().await else {
+                self.report.failed_calls += 1;
+                return;
+            };
+            for (upload, started_ms) in page.into_iter().flatten() {
+                self.note(parse(&upload.key), started_ms);
+            }
+        }
+    }
+
+    /// Writes the missing rows. A recording the database knows needs no complete listing.
+    async fn arm(&mut self, pool: &PgPool) -> Result<(), MeetingError> {
+        let found = std::mem::take(&mut self.found);
+        self.report.found = found.len();
+        for (org_id, recording_id) in found {
+            // Without every listing, a young object of this recording may have been missed.
+            let may_arm_unknown =
+                self.report.failed_calls == 0 && !self.recent.contains(&recording_id);
+            match arm_if_unwatched(pool, org_id, recording_id, may_arm_unknown).await? {
+                Armed::Written => self.report.armed += 1,
+                Armed::HeldBack => self.report.held_back += 1,
+                Armed::NotNeeded => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What the second net did with one recording it found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Armed {
+    /// Its purge row is written.
+    Written,
+    /// The database does not know it, and it may not get its row in this run.
+    HeldBack,
+    /// It has a row, or its objects stay.
+    NotNeeded,
+}
+
+/// Writes the purge row of a recording that is missing, `ready` or `failed` and has none. One
+/// that is missing gets it only with `may_arm_unknown`. A recording that is still being captured or put together keeps its objects, and one that is
 /// stored under another organization than its own is left alone.
 async fn arm_if_unwatched(
     pool: &PgPool,
     org_id: Uuid,
     recording_id: Uuid,
-) -> Result<bool, MeetingError> {
+    may_arm_unknown: bool,
+) -> Result<Armed, MeetingError> {
     let mut tx = achilles_db::begin_request(pool).await?;
     let watched: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM meeting_recording_purges WHERE recording_id = $1)",
@@ -137,7 +187,7 @@ async fn arm_if_unwatched(
     .fetch_one(&mut *tx)
     .await?;
     if watched {
-        return Ok(false);
+        return Ok(Armed::NotNeeded);
     }
     let recording: Option<(bool, bool)> = sqlx::query_as(
         "SELECT status IN ('ready', 'failed'), org_id = $2 \
@@ -147,16 +197,16 @@ async fn arm_if_unwatched(
     .bind(org_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let leaves_objects = match recording {
-        None => true,
-        Some((has_ended, is_same_org)) => has_ended && is_same_org,
-    };
-    if !leaves_objects {
-        return Ok(false);
+    match recording {
+        None if !may_arm_unknown => return Ok(Armed::HeldBack),
+        Some((has_ended, is_same_org)) if !(has_ended && is_same_org) => {
+            return Ok(Armed::NotNeeded);
+        }
+        None | Some(_) => {}
     }
     write_purge_row(&mut tx, recording_id, org_id).await?;
     tx.commit().await?;
-    Ok(true)
+    Ok(Armed::Written)
 }
 
 /// The organization and recording of a raw log object, `recording-logs/{org}/{recording}/...`.
