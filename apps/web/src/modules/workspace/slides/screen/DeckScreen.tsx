@@ -28,6 +28,7 @@ import type { Strip } from './strip';
 import { textStays } from './textPress';
 import { Toolbar } from './Toolbar';
 import { useDeckVersion, type Deck } from './useDeck';
+import { useTables } from './table/useTables';
 import type { Send } from './usePresence';
 import { useStrip } from './useStrip';
 
@@ -106,8 +107,12 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
     if (first) chooseSlides([first], list);
   };
 
-  const openText = (place: BodyPlace, at: Open['at']) => {
+  const closeText = () => flushSync(() => setText(null));
+  const tables = useTables({ model, page, selection, select, text, handle, closeText, openText: (place, at) => openText(place, at), editable, say, announce });
+
+  const openText = (to: BodyPlace, at: Open['at']) => {
     if (!editable) return;
+    const place = tables.placeFor(to);
     // Typing needs the first content in the document; looking does not.
     if (!model.body(place)) seedIfEmpty(doc);
     // At once, so that a typed letter lands in the text.
@@ -115,8 +120,8 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
   };
 
   const boxed = text && 'element' in text.place ? text.place.element : null;
-  const latest = useRef({ replay, editable, page, boxed });
-  latest.current = { replay, editable, page, boxed };
+  const latest = useRef({ replay, editable, page, boxed, tables });
+  latest.current = { replay, editable, page, boxed, tables };
   const textModel = useMemo<TextModel>(() => {
     // Nothing more is written to a document that was replaced, or once the right is gone.
     const current = () => session.getSnapshot().doc === doc;
@@ -146,9 +151,9 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
     if (!open) return;
     // A press anywhere else closes the text, and then does what it does.
     const away = (event: PointerEvent) => {
-      const { page, boxed } = latest.current;
+      const { page, boxed, tables } = latest.current;
       const box = page?.elements.find((element) => element.from === page.type && element.id === boxed) ?? null;
-      if (!textStays(event, root.current!, page, box)) setText(null);
+      if (!tables.takes(event, root.current!) && !textStays(event, root.current!, page, box)) setText(null);
     };
     document.addEventListener('pointerdown', away, true);
     return () => document.removeEventListener('pointerdown', away, true);
@@ -278,6 +283,7 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
             editable={editable}
             imageUrl={imageUrl}
             text={boxText}
+            tables={tables}
             tool={editable ? tool : null}
             onDraw={(box) => tool && draw(tool, box)}
             onLeaveTool={() => setArmed(null)}

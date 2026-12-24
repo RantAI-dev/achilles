@@ -11,6 +11,8 @@ import { placeKey } from '../text/textModel';
 import { TextEditor, type TextEditorProps } from '../text/TextEditor';
 import { InsertLayer } from './InsertLayer';
 import type { Drawn, Tool } from './insert';
+import { TableLayer } from './table/TableLayer';
+import type { Tables } from './table/useTables';
 
 export type Zoom = 'fit' | 0.5 | 0.75 | 1 | 1.5 | 2;
 /** Around the slide when it is fitted. */
@@ -45,6 +47,7 @@ interface Props {
   imageUrl: ImageUrl;
   /** The open text of a box of this page. */
   text: Omit<TextEditorProps, 'scale'> | null;
+  tables: Tables;
   overlay: Omit<OverlayProps, 'page' | 'scale' | 'editable' | 'editing'>;
   tool: Tool | null;
   onDraw: (box: Drawn) => void;
@@ -52,7 +55,7 @@ interface Props {
   onPage: (id: string) => void;
 }
 
-export function SlideCanvas({ page, zoom, phone, editable, imageUrl, text, overlay, tool, onDraw, onLeaveTool, onPage }: Props) {
+export function SlideCanvas({ page, zoom, phone, editable, imageUrl, text, tables, overlay, tool, onDraw, onLeaveTool, onPage }: Props) {
   const area = useRef<HTMLDivElement>(null);
   const size = useSize(area);
   const scale = scaleOf(zoom, size, page, phone);
@@ -66,7 +69,7 @@ export function SlideCanvas({ page, zoom, phone, editable, imageUrl, text, overl
   return (
     <div ref={area} data-canvas="" className="min-h-0 flex-1 overflow-auto bg-muted">
       <div className="flex min-h-full w-max min-w-full items-center justify-center" style={{ padding: phone ? 0 : MARGIN / 2 }}>
-        <div data-page="" className="relative shrink-0 shadow-sm" style={{ width: w, height: h }}>
+        <div data-page="" className="relative shrink-0 shadow-sm" style={{ width: w, height: h }} {...tables.handlers}>
           <Stage page={shown} scale={scale} imageUrl={imageUrl} layer={layer} prompts={editable} links={editable ? undefined : 'live'} onPage={onPage} />
           {editable ? (
             // Ids are unique only within a page: no focus and no drag may pass to the next one.
@@ -76,6 +79,7 @@ export function SlideCanvas({ page, zoom, phone, editable, imageUrl, text, overl
               <Peers peers={peers} own={page.elements.filter((element) => element.from === page.type)} css={(emu) => (emu / EMU_PER_PX) * scale} />
             </div>
           )}
+          {editable && <TableLayer tables={tables} page={shown} scale={scale} />}
           {tool && <InsertLayer tool={tool} scale={scale} onDraw={onDraw} onLeave={onLeaveTool} />}
         </div>
       </div>

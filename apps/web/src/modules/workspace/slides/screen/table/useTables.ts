@@ -1,0 +1,83 @@
+// Tables on screen: what is chosen of one, what is done with it, and the keys and presses for that.
+import type { Page, TableBox, TableCell } from '../../deck';
+import type { Refused } from '../../model/actions';
+import type { BodyPlace, DeckModel } from '../../model/deckModel';
+import type { TextEditorHandle, TextEditorProps } from '../../text/TextEditor';
+import { isRefused, REFUSALS } from '../messages';
+import { areaOf, following, shownAt } from './area';
+import { tableGestures } from './gestures';
+import { tableOn, useChoice } from './useChoice';
+
+export interface TableGround {
+  model: DeckModel;
+  page: Page | null;
+  selection: readonly string[];
+  select: (ids: readonly string[]) => void;
+  /** The open text and its editor. */
+  text: { place: BodyPlace } | null;
+  handle: TextEditorHandle | null;
+  /** At once, not at the next render. */
+  closeText: () => void;
+  openText: (place: BodyPlace, at: TextEditorProps['at']) => void;
+  editable: boolean;
+  /** The line that is seen, for a refusal. */
+  say: (words: string) => void;
+  /** Said to a screen reader only. */
+  announce: (words: string) => void;
+}
+
+export function useTables(ground: TableGround) {
+  const { model, page, say, announce } = ground;
+  const choosing = useChoice(ground);
+  const { table, rect, choose } = choosing;
+
+  /** `false` once the refusal is said. */
+  const done = <T>(result: T | Refused): result is T => {
+    if (!isRefused(result)) return true;
+    say(REFUSALS[result.refused]);
+    return false;
+  };
+
+  /** The key of the text of a cell, made first where the cell has none. */
+  const keyOf = (on: string, of: TableBox, cell: TableCell): string | null => {
+    const key = model.actions.cellForTyping(on, of.id, of.rows[cell.row].id, of.cols[cell.col].id);
+    return done(key) ? key : null;
+  };
+
+  const openCell = (of: TableBox, cell: TableCell, at: TextEditorProps['at'] = 'end') => {
+    const key = page && keyOf(page.id, of, cell);
+    if (page && key) ground.openText({ page: page.id, element: of.id, cell: key }, at);
+  };
+
+  /** A table that is opened without a cell is typed into at the chosen one, or the first. */
+  const placeFor = (place: BodyPlace): BodyPlace => {
+    if ('notes' in place || place.cell !== undefined || !ground.editable) return place;
+    const of = tableOn(model.page(place.page), place.element);
+    const cell = of && ((of.id === table?.id ? choosing.focus : undefined) ?? shownAt(of, 0, 0));
+    const key = of && cell && keyOf(place.page, of, cell);
+    return key ? { ...place, cell: key } : place;
+  };
+
+  /**
+   * The cell Tab goes to, over covered ones; past the last one a row is added. `null` before the first.
+   * `before` says what was done on the way.
+   */
+  const tabbed = (of: TableBox, cell: TableCell, step: 1 | -1): { table: TableBox; cell: TableCell; before: string } | null => {
+    const next = following(of, cell, step);
+    if (next) return { table: of, cell: next, before: '' };
+    if (step < 0 || !page || !done(model.actions.insertRows(page.id, of.id, null, 1))) return null;
+    const now = tableOn(model.page(page.id), of.id);
+    const first = now && shownAt(now, now.rows.length - 1, 0);
+    return now && first ? { table: now, cell: first, before: '1 row inserted. ' } : null;
+  };
+
+  /** Takes the words out of the chosen cells, as one step. */
+  const empty = () => {
+    if (page && table && rect && done(model.actions.emptyCells(page.id, table.id, areaOf(table, rect)))) announce('Cell text deleted');
+  };
+
+  const tables = { ...choosing, choose, openCell, placeFor, tabbed, empty };
+  return { ...tables, ...tableGestures(ground, tables) };
+}
+
+export type Tables = ReturnType<typeof useTables>;
