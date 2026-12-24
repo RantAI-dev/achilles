@@ -296,6 +296,18 @@ describe('forgets the answer when the person gives up the join', () => {
     page.stop();
   });
 
+  it('asks for each join by itself', async () => {
+    const page = await noticeBefore('pre_join');
+    const release = page.holdJoin('answer');
+    await page.pressStay();
+    await act(async () => { void page.state().join(); });
+    expect(page.state().phase).toBe('consent');
+    isForgotten(page);
+    await release();
+    await isAskedAndLetIn(page);
+    page.stop();
+  });
+
   it('follows a connection that is already closed', async () => {
     const page = await noticeBefore('pre_join');
     let cameraIsOn = () => {};
