@@ -2,7 +2,7 @@
 import { isApiError } from '../../../../api/errors';
 import type { CommentCache } from '../../../../api/queries/useDocComments';
 import { randomUuid } from '../../../../lib/randomUuid';
-import type { CommentsStore, Named } from './commentsStore';
+import type { CommentsState, Named } from './commentsStore';
 
 export const MAX_BODY_CHARS = 4000;
 
@@ -21,10 +21,10 @@ export const mentionIds = (people: readonly Named[]) => [...new Set(people.map((
 
 const GONE = 'This comment was deleted.';
 
-export function refusal(error: unknown): string {
+export function refusal(error: unknown, noun: 'document' | 'deck' = 'document'): string {
   if (!isApiError(error)) return 'It could not be sent.';
   if (error.status === 404) return GONE;
-  if (error.code === 'asset_trashed') return 'This document is in the trash.';
+  if (error.code === 'asset_trashed') return `This ${noun} is in the trash.`;
   if (error.status === 409) return 'This changed meanwhile. Check it and try again.';
   if (error.status === 403) return 'You may not do this here any more.';
   if (error.status === 400) return 'The server did not accept this. Check the text and the people you mention.';
@@ -33,8 +33,14 @@ export function refusal(error: unknown): string {
 
 const changedUnderneath = (error: unknown) => isApiError(error) && (error.status === 404 || error.status === 409);
 
+/** What sending needs of the store and the cache, whatever the family of the threads. */
+interface Writes {
+  getState: () => Pick<CommentsState<unknown, unknown>, 'noun' | 'drafts' | 'write' | 'discard' | 'say' | 'markGone'>;
+}
+type Reads = Pick<CommentCache<unknown>, 'refresh'>;
+
 /** After a 404 or a 409 the thread on screen is old. */
-async function readAgain(store: CommentsStore, cache: CommentCache, threadId: string) {
+async function readAgain(store: Writes, cache: Reads, threadId: string) {
   try {
     if (!(await cache.refresh(threadId))) store.getState().markGone(threadId);
   } catch {
@@ -43,8 +49,8 @@ async function readAgain(store: CommentsStore, cache: CommentCache, threadId: st
 }
 
 interface Sending<T> {
-  store: CommentsStore;
-  cache: CommentCache;
+  store: Writes;
+  cache: Reads;
   draft: string;
   /** The thread the write is on; none for a new one. */
   threadId?: string;
@@ -65,7 +71,7 @@ export async function sendDraft<T>({ store, cache, draft, threadId, request, run
   try {
     answer = await run(sent.key);
   } catch (error) {
-    store.getState().write(draft, { sending: false, error: refusal(error) });
+    store.getState().write(draft, { sending: false, error: refusal(error, store.getState().noun) });
     if (threadId && changedUnderneath(error)) await readAgain(store, cache, threadId);
     return;
   }
@@ -78,12 +84,12 @@ export async function sendDraft<T>({ store, cache, draft, threadId, request, run
 }
 
 /** A resolve, a reopen or a delete: nothing typed to keep, so what happened is said above the list. */
-export async function change(store: CommentsStore, cache: CommentCache, threadId: string, run: () => Promise<unknown>) {
+export async function change(store: Writes, cache: Reads, threadId: string, run: () => Promise<unknown>) {
   store.getState().say(null);
   try {
     await run();
   } catch (error) {
-    store.getState().say(refusal(error));
+    store.getState().say(refusal(error, store.getState().noun));
     if (changedUnderneath(error)) await readAgain(store, cache, threadId);
   }
 }

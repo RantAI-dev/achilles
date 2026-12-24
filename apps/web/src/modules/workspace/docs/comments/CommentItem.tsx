@@ -1,19 +1,28 @@
 // One comment with what its reader may do to it. Everything a person wrote is drawn as text.
-import React, { useState } from 'react';
-import type { DocCommentResponse } from '../../../../api/clients/docComments';
+import { useState } from 'react';
+import type { StoreApi } from 'zustand/vanilla';
+import type { CommentFamily, DocCommentResponse, PatchDocCommentRequest, CreateDocCommentRequest } from '../../../../api/clients/docComments';
 import type { CommentCache } from '../../../../api/queries/useDocComments';
-import type { CommentWrites } from '../../../../api/queries/useDocCommentWrites';
 import { Button } from '../../../../components/ui/button';
 import { change, mentionIds, namedIn, sendDraft } from './actions';
 import { CommentForm } from './CommentForm';
-import { editDraft, type CommentsStore, type Named } from './commentsStore';
+import { editDraft, type CommentsState, type Named } from './commentsStore';
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-export interface CommentTools {
-  store: CommentsStore;
-  cache: CommentCache;
-  writes: CommentWrites;
+/** The writes a card makes, of either family. */
+export interface CardWrites<Thread> {
+  reply: (threadId: string, body: CreateDocCommentRequest, key: string) => Promise<DocCommentResponse>;
+  edit: (commentId: string, body: PatchDocCommentRequest) => Promise<DocCommentResponse>;
+  remove: (commentId: string) => Promise<void>;
+  resolve: (threadId: string, isResolved: boolean) => Promise<Thread>;
+}
+
+export interface CommentTools<Thread> {
+  family: CommentFamily;
+  store: Pick<StoreApi<CommentsState<Thread, unknown>>, 'getState' | 'getInitialState' | 'subscribe'>;
+  cache: CommentCache<Thread>;
+  writes: CardWrites<Thread>;
 }
 
 /** The ids of an edited comment: a stored one goes only when its `@name` was taken out of the text. */
@@ -24,20 +33,20 @@ function mentionsAfter(comment: DocCommentResponse, body: string, picked: readon
   return mentionIds([...kept, ...namedIn(body, picked)]);
 }
 
-export interface CommentItemProps {
+export interface CommentItemProps<Thread> {
   assetId: string;
   comment: DocCommentResponse;
   /** None while the thread is not chosen or no longer there: then nothing is offered. */
-  tools?: CommentTools;
+  tools?: CommentTools<Thread>;
   /** The first comment: deleting it deletes the thread. */
   root?: boolean;
 }
 
-export const CommentItem: React.FC<CommentItemProps> = ({ assetId, comment, tools, root = false }) => {
+export function CommentItem<Thread>({ assetId, comment, tools, root = false }: CommentItemProps<Thread>) {
   const [mode, setMode] = useState<'read' | 'edit' | 'delete'>('read');
   const threadId = comment.threadId;
 
-  const save = ({ store, cache, writes }: CommentTools, body: string, picked: readonly Named[]) => {
+  const save = ({ store, cache, writes }: CommentTools<Thread>, body: string, picked: readonly Named[]) => {
     const request = { body, mentionUserIds: mentionsAfter(comment, body, picked) };
     void sendDraft({
       store,
@@ -52,7 +61,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({ assetId, comment, tool
       },
     });
   };
-  const remove = ({ store, cache, writes }: CommentTools) => {
+  const remove = ({ store, cache, writes }: CommentTools<Thread>) => {
     setMode('read');
     void change(store, cache, threadId, async () => {
       await writes.remove(comment.id);
@@ -73,6 +82,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({ assetId, comment, tool
       {tools && mode === 'edit' ? (
         <CommentForm
           assetId={assetId}
+          family={tools.family}
           store={tools.store}
           draft={editDraft(comment.id)}
           label="Edit comment"
@@ -117,4 +127,4 @@ export const CommentItem: React.FC<CommentItemProps> = ({ assetId, comment, tool
       )}
     </div>
   );
-};
+}

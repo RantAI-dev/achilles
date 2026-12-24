@@ -1,31 +1,61 @@
-// One thread: its quote, the first comment and, once chosen, the replies and what may be done.
-import React, { useEffect, useRef } from 'react';
-import type { CommentThreadResponse } from '../../../../api/clients/docComments';
-import { useCommentCache, useThreadComments } from '../../../../api/queries/useDocComments';
+// One thread: where it is, the first comment and, once chosen, the replies and what may be done.
+import React, { useEffect, useRef, type ReactNode } from 'react';
+import { useStore } from 'zustand';
+import type { StoreApi } from 'zustand/vanilla';
+import type { CommentFamily, CommentThreadResponse, DocCommentResponse } from '../../../../api/clients/docComments';
+import { useCommentCache, useThreadComments, type CommentCache } from '../../../../api/queries/useDocComments';
 import { useCommentWrites } from '../../../../api/queries/useDocCommentWrites';
 import { Button } from '../../../../components/ui/button';
 import { cn } from '../../../../lib/cn';
 import { change, mentionIds, namedIn, sendDraft } from './actions';
 import type { TextRange } from './anchors';
 import { CommentForm } from './CommentForm';
-import { CommentItem, type CommentTools } from './CommentItem';
-import { replyDraft, type ChosenFrom, type CommentsStore, type Named } from './commentsStore';
-import { useComments } from './useCommentThreads';
+import { CommentItem, type CardWrites, type CommentTools } from './CommentItem';
+import { replyDraft, type ChosenFrom, type CommentsState, type CommentsStore, type Named } from './commentsStore';
 
-export interface ThreadCardProps {
+/** What a card reads of a thread of either family. */
+export interface CardThread {
+  id: string;
+  isResolved: boolean;
+  replyCount: number;
+  rootComment: DocCommentResponse;
+  access: { canResolve: boolean };
+}
+
+/** The routes a card reads and writes with. */
+export interface CardFamily<Thread> {
+  family: CommentFamily;
+  useCommentCache: (assetId: string) => CommentCache<Thread>;
+  useThreadComments: typeof useThreadComments;
+  useCommentWrites: (assetId: string) => CardWrites<Thread>;
+}
+
+type CardStore<Thread> = Pick<StoreApi<CommentsState<Thread, unknown>>, 'getState' | 'getInitialState' | 'subscribe'>;
+
+export interface CardProps<Thread> {
+  of: CardFamily<Thread>;
   assetId: string;
-  store: CommentsStore;
-  thread: CommentThreadResponse;
-  /** Undefined until it is judged, null when the text is gone. */
-  place: TextRange | null | undefined;
+  store: CardStore<Thread>;
+  thread: Thread;
   /** How it was chosen, or null when it is not. */
   chosen: ChosenFrom | null;
   onChoose: () => void;
+  /** What the button that shows its place holds, and how it is named. */
+  about: ReactNode;
+  showLabel: string;
+  aboutClass?: string;
+  /** Why it has no place any more. */
+  note: string | null;
 }
 
-const Replies: React.FC<{ assetId: string; thread: CommentThreadResponse; tools?: CommentTools }> = (props) => {
-  const { assetId, thread, tools } = props;
-  const { comments, isError, isPending, hasNextPage, fetchNextPage, refetch } = useThreadComments(
+function Replies<Thread extends CardThread>(props: {
+  of: CardFamily<Thread>;
+  assetId: string;
+  thread: Thread;
+  tools?: CommentTools<Thread>;
+}) {
+  const { of, assetId, thread, tools } = props;
+  const { comments, isError, isPending, hasNextPage, fetchNextPage, refetch } = of.useThreadComments(
     assetId,
     thread.id,
     tools !== undefined,
@@ -52,14 +82,15 @@ const Replies: React.FC<{ assetId: string; thread: CommentThreadResponse; tools?
       )}
     </div>
   );
-};
+}
 
-export const ThreadCard: React.FC<ThreadCardProps> = ({ assetId, store, thread, place, chosen, onChoose }) => {
+export function Card<Thread extends CardThread>(props: CardProps<Thread>) {
+  const { of, assetId, store, thread, chosen, onChoose, about, showLabel, aboutClass, note } = props;
   const card = useRef<HTMLElement>(null);
-  const cache = useCommentCache(assetId);
-  const writes = useCommentWrites(assetId);
-  const gone = useComments(store).gone.has(thread.id);
-  const tools = chosen && !gone ? { store, cache, writes } : undefined;
+  const cache = of.useCommentCache(assetId);
+  const writes = of.useCommentWrites(assetId);
+  const gone = useStore(store, (state) => state.gone.has(thread.id));
+  const tools = chosen && !gone ? { family: of.family, store, cache, writes } : undefined;
   useEffect(() => {
     // Chosen from its text or from a notification, it may be far down the list.
     if (chosen && chosen !== 'rail') card.current?.scrollIntoView({ block: 'nearest' });
@@ -90,20 +121,23 @@ export const ThreadCard: React.FC<ThreadCardProps> = ({ assetId, store, thread, 
     >
       <button
         type="button"
-        aria-label={`Show “${thread.quotedText}” in the text`}
+        aria-label={showLabel}
         onClick={onChoose}
-        className="line-clamp-2 cursor-pointer rounded-sm border-l-2 border-primary/50 pl-2 text-left text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className={cn(
+          'line-clamp-2 cursor-pointer rounded-sm border-l-2 border-primary/50 pl-2 text-left text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          aboutClass,
+        )}
       >
-        {thread.quotedText}
+        {about}
       </button>
       {gone ? (
         <p className="text-xs text-destructive">This comment was deleted. Your reply was not sent.</p>
       ) : (
-        place === null && <p className="text-xs text-muted-foreground">The text was changed or removed</p>
+        note !== null && <p className="text-xs text-muted-foreground">{note}</p>
       )}
       <CommentItem assetId={assetId} comment={thread.rootComment} tools={tools} root />
       {chosen ? (
-        <Replies assetId={assetId} thread={thread} tools={tools} />
+        <Replies of={of} assetId={assetId} thread={thread} tools={tools} />
       ) : (
         thread.replyCount > 0 && (
           <Button type="button" variant="ghost" size="sm" className="self-start" onClick={onChoose}>
@@ -120,6 +154,7 @@ export const ThreadCard: React.FC<ThreadCardProps> = ({ assetId, store, thread, 
           )}
           <CommentForm
             assetId={assetId}
+            family={of.family}
             store={store}
             draft={replyDraft(thread.id)}
             keep={{ thread }}
@@ -132,11 +167,11 @@ export const ThreadCard: React.FC<ThreadCardProps> = ({ assetId, store, thread, 
       {gone && <DeletedReply store={store} threadId={thread.id} />}
     </article>
   );
-};
+}
 
 /** What was typed into a thread that is gone, to copy or to give up. */
-const DeletedReply: React.FC<{ store: CommentsStore; threadId: string }> = ({ store, threadId }) => {
-  const text = useComments(store).drafts[replyDraft(threadId)]?.text;
+function DeletedReply<Thread>({ store, threadId }: { store: CardStore<Thread>; threadId: string }) {
+  const text = useStore(store, (state) => state.drafts[replyDraft(threadId)]?.text);
   if (!text) return null;
   return (
     <div className="flex flex-col gap-2">
@@ -158,4 +193,27 @@ const DeletedReply: React.FC<{ store: CommentsStore; threadId: string }> = ({ st
       </Button>
     </div>
   );
-};
+}
+
+const DOCS: CardFamily<CommentThreadResponse> = { family: 'docs', useCommentCache, useThreadComments, useCommentWrites };
+
+export interface ThreadCardProps {
+  assetId: string;
+  store: CommentsStore;
+  thread: CommentThreadResponse;
+  /** Undefined until it is judged, null when the text is gone. */
+  place: TextRange | null | undefined;
+  chosen: ChosenFrom | null;
+  onChoose: () => void;
+}
+
+/** The card of a thread on a document's text. */
+export const ThreadCard: React.FC<ThreadCardProps> = ({ place, ...props }) => (
+  <Card
+    of={DOCS}
+    {...props}
+    about={props.thread.quotedText}
+    showLabel={`Show “${props.thread.quotedText}” in the text`}
+    note={place === null ? 'The text was changed or removed' : null}
+  />
+);

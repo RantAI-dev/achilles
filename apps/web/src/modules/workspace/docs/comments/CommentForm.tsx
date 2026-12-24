@@ -1,25 +1,31 @@
 // The field of a new comment, a reply or an edit.
 import React from 'react';
+import { useStore } from 'zustand';
+import type { StoreApi } from 'zustand/vanilla';
+import type { CommentFamily } from '../../../../api/clients/docComments';
 import { Button } from '../../../../components/ui/button';
 import { cn } from '../../../../lib/cn';
 import { MentionTextarea } from '../mentions/MentionTextarea';
 import { bodyLength, canSend, MAX_BODY_CHARS } from './actions';
-import { NO_DRAFT, type CommentsStore, type Draft, type Named } from './commentsStore';
-import { useComments } from './useCommentThreads';
+import { NO_DRAFT, type CommentsState, type Draft, type Named } from './commentsStore';
 
 /** From here on the count shows. */
 const COUNT_FROM = MAX_BODY_CHARS - 400;
 
+/** The drafts of a store, whatever its threads and anchors are. */
+export type DraftStore = Pick<StoreApi<CommentsState<unknown, unknown>>, 'getState' | 'getInitialState' | 'subscribe'>;
+
 export interface CommentFormProps {
   assetId: string;
-  store: CommentsStore;
+  family?: CommentFamily;
+  store: DraftStore;
   draft: string;
   label: string;
   submitLabel: string;
   /** The text before anything is typed: the comment being edited. */
   initial?: Pick<Draft, 'text' | 'mentions'>;
   /** Kept with the draft, so a reply outlives its thread. */
-  keep?: Partial<Draft>;
+  keep?: Partial<Draft<unknown>>;
   autoFocus?: boolean;
   disabled?: boolean;
   onSubmit: (body: string, mentions: readonly Named[]) => void;
@@ -27,8 +33,8 @@ export interface CommentFormProps {
 }
 
 export const CommentForm: React.FC<CommentFormProps> = (props) => {
-  const { assetId, store, draft, label, submitLabel, initial, keep, autoFocus, disabled, onSubmit, onCancel } = props;
-  const value = useComments(store).drafts[draft] ?? { ...NO_DRAFT, ...initial };
+  const { assetId, family, store, draft, label, submitLabel, initial, keep, autoFocus, disabled, onSubmit, onCancel } = props;
+  const value = useStore(store, (state) => state.drafts[draft]) ?? { ...NO_DRAFT, ...initial };
   const { text, mentions, sending, error } = value;
   const length = bodyLength(text);
   const ready = !disabled && !sending && canSend(text);
@@ -44,6 +50,7 @@ export const CommentForm: React.FC<CommentFormProps> = (props) => {
     >
       <MentionTextarea
         assetId={assetId}
+        family={family}
         aria-label={label}
         placeholder={label}
         rows={3}

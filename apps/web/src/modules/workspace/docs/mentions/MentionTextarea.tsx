@@ -1,6 +1,6 @@
 // A text field in which `@` offers the people who can read the comment.
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
-import type { MentionCandidateResponse } from '../../../../api/clients/docComments';
+import type { CommentFamily, MentionCandidateResponse } from '../../../../api/clients/docComments';
 import { useMentionCandidates } from '../../../../api/queries/useMentionCandidates';
 import { mentionAt, worthShowing, type Typed } from './mentionAt';
 import { optionId, useMarked } from '../suggest/listHooks';
@@ -8,12 +8,13 @@ import { MentionList, peopleKey } from './MentionList';
 
 export interface MentionTextareaProps extends Omit<React.ComponentPropsWithoutRef<'textarea'>, 'onChange' | 'value'> {
   assetId: string;
+  family?: CommentFamily;
   value: string;
   /** `picked` comes with the text a chosen name made. */
   onText: (text: string, picked?: { id: string; displayName: string }) => void;
 }
 
-export const MentionTextarea: React.FC<MentionTextareaProps> = ({ assetId, value, onText, onKeyDown, ...rest }) => {
+export const MentionTextarea: React.FC<MentionTextareaProps> = ({ assetId, family, value, onText, onKeyDown, ...rest }) => {
   const listId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
@@ -21,7 +22,7 @@ export const MentionTextarea: React.FC<MentionTextareaProps> = ({ assetId, value
   const closed = useRef<number | null>(null);
   const caret = useRef<number | null>(null);
   const [typed, setTyped] = useState<Typed | null>(null);
-  const { people, loading } = useMentionCandidates(assetId, 'comments', typed?.query ?? null);
+  const { people, loading } = useMentionCandidates(assetId, 'comments', typed?.query ?? null, family);
   const { marked, setMarked } = useMarked(typed?.query ?? null, people.length);
   const open = typed !== null && worthShowing(typed.query, people.length, loading);
 
