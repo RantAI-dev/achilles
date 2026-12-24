@@ -51,8 +51,8 @@ function shown(metric: Metric, value: number | null | undefined): string {
   return metric === 'filledPercent' ? value.toFixed(1) : String(Math.round(value));
 }
 
-/** The difference of a row, so that the reader sees on which side of the limit it lies. */
-function shownDifference({ metric, difference }: Row, limit: number | undefined): string {
+/** A difference, so that the reader sees on which side of the limit it lies. */
+function shownBeside(metric: Metric, difference: number | null | undefined, limit: number | undefined): string {
   const text = shown(metric, difference ?? undefined);
   return typeof difference === 'number' && !Number.isNaN(difference) && limit !== undefined ? besideLimit(text, difference, limit) : text;
 }
@@ -140,13 +140,13 @@ function resultLines(meta: Meta, pairs: readonly PairRecord[], rows: readonly Ro
       nameOf(row, pairs),
       shown(row.metric, row.referenceMedian),
       shown(row.metric, row.candidateMedian),
-      shownDifference(row, limit),
+      shownBeside(row.metric, row.difference, limit),
       limit === undefined ? 'none' : String(limit),
     ];
     if (!meta.quick) {
       line.push(
         verdict?.differences.length
-          ? `${shown(row.metric, Math.min(...verdict.differences))} to ${shown(row.metric, Math.max(...verdict.differences))}`
+          ? [Math.min(...verdict.differences), Math.max(...verdict.differences)].map((d) => shownBeside(row.metric, d, limit)).join(' to ')
           : 'none',
         verdict && verdict.noise !== null ? shown(row.metric, verdict.noise) : 'none',
         verdict ? outcomeOf(verdict) : 'not judged',
