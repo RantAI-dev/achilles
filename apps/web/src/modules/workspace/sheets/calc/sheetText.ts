@@ -11,6 +11,7 @@ export interface TextHandle {
   toStable(text: string, sheet: string): string;
   toA1(stored: string, sheet: string): string;
   retarget(text: string, sheet: string, caret: number, next: string): string;
+  filterCells(condition: string, cells: string): string;
 }
 
 export interface TextOutput {
@@ -44,6 +45,9 @@ export function loadTextOutput(): Promise<TextOutput> {
   });
   return cached;
 }
+
+/** Half a surrogate pair is no text the other side can read: it crosses as the mark for that. */
+const wellFormed = (_key: string, value: unknown) => (typeof value === 'string' ? value.replace(/\p{Cs}/gu, '\uFFFD') : value);
 
 /** How often an instance was dropped: a handle from before is on the old one. */
 let dropped = 0;
@@ -128,7 +132,11 @@ export function createSheetText(loadOutput: () => Promise<TextOutput> = loadText
     toStable: (text, sheet) =>
       ask<ReturnType<SheetText['toStable']>>((handle) => JSON.parse(handle.toStable(text, sheet)), { error: 'syntax' }),
     toA1: (stored, sheet) => ask((handle) => handle.toA1(stored, sheet), stored),
-    filterCells: () => null,
+    filterCells: (condition, cells) =>
+      ask<boolean[] | null>((handle) => {
+        const passed = handle.filterCells(JSON.stringify(condition, wellFormed), JSON.stringify(cells, wellFormed));
+        return Array.from(passed, (one) => one === '1');
+      }, null),
     retarget: (text, sheet, caret, next) =>
       ask<ReturnType<SheetText['retarget']>>((handle) => JSON.parse(handle.retarget(text, sheet, caret, JSON.stringify(next))), { text, caret }),
   };
