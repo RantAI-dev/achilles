@@ -19,14 +19,20 @@ pub enum Address {
     Refused,
 }
 
+/// An address as a browser cleans it before it reads it: no blanks or controls at the ends and no
+/// tab or line break inside.
+#[must_use]
+pub fn cleaned(href: &str) -> String {
+    href.trim_matches(|ch: char| ch <= ' ')
+        .chars()
+        .filter(|ch| !matches!(ch, '\t' | '\n' | '\r'))
+        .collect()
+}
+
 /// The rule is applied here too, so that no writer can forget it.
 #[must_use]
 pub fn address(href: &str) -> Address {
-    let cleaned: String = href
-        .trim_matches(|ch: char| ch <= ' ')
-        .chars()
-        .filter(|ch| !matches!(ch, '\t' | '\n' | '\r'))
-        .collect();
+    let cleaned = cleaned(href);
     if validate_url(&cleaned).is_err() {
         Address::Refused
     } else if cleaned.starts_with(['/', '#']) {
