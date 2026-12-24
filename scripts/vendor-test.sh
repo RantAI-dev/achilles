@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the tests of the copies in vendor/ whose description (vendor/sources/<copy>.toml) says
-# tests = true, each in its own workspace. A copy that is off prints its reason. A copy that fails
-# does not stop the next one, and the script fails at the end.
+# tests = true, each in its own workspace. A copy that is off prints its reason. Then it runs our
+# adapter on top of them with the official test streams. A failure does not stop the next one, and
+# the script fails at the end.
 #
 #   scripts/vendor-test.sh                every copy (normally through: scripts/check.sh --part vendor)
 #   scripts/vendor-test.sh --workspaces   print the workspace and target directory of each copy with
@@ -49,4 +50,12 @@ for copy in "${copies[@]}"; do
     cat "$log"; echo "vendor-test: $copy FAILED ($((SECONDS - start))s)"; failed+=("$copy")
   fi
 done
+start=$SECONDS
+if { scripts/media-vectors.sh \
+    && cargo test --locked -p achilles-media-codecs --features official-vectors; } >"$log" 2>&1; then
+  echo "vendor-test: achilles-media-codecs ok ($((SECONDS - start))s)"
+else
+  cat "$log"; echo "vendor-test: achilles-media-codecs FAILED ($((SECONDS - start))s)"
+  failed+=(achilles-media-codecs)
+fi
 [ "${#failed[@]}" -eq 0 ] || { echo "vendor-test: FAIL (${failed[*]})"; exit 1; }

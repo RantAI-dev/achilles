@@ -24,11 +24,17 @@ cat >"$work/bin/cargo" <<'SH'
 copy="$(basename "$PWD")"
 echo "$copy: $* opt=$CARGO_PROFILE_DEV_OPT_LEVEL overflow=$CARGO_PROFILE_DEV_OVERFLOW_CHECKS,$CARGO_PROFILE_TEST_OVERFLOW_CHECKS target=$CARGO_TARGET_DIR" >>"$CARGO_LOG"
 echo "output of $copy"
-[ "$copy" != broken ]
+[ "$copy" != broken ] && [ "$copy" != "${CARGO_FAILS:-}" ]
 SH
 chmod +x "$work/bin/cargo"
 repo="$work/repo"
-mkdir -p "$repo/vendor/sources"
+mkdir -p "$repo/vendor/sources" "$repo/scripts"
+cat >"$repo/scripts/media-vectors.sh" <<'SH'
+#!/bin/sh
+echo streams >>"$CARGO_LOG"
+[ -z "${NO_STREAMS:-}" ]
+SH
+chmod +x "$repo/scripts/media-vectors.sh"
 git -C "$repo" init -q
 run() { # run [args]: the script in the scratch repository, with the fake cargo
   : >"$work/calls"
@@ -57,8 +63,17 @@ describe quiet $'tests = false\nreason = "needs a network"'
 out="$(run)"; rc=$?
 check "a green copy and one that is off pass" 0 "$rc"
 check "the copy that is off prints its reason" 1 "$(grep -c '^vendor-test: quiet is off: needs a network$' <<<"$out")"
-check "cargo runs once, in the copy, locked, optimised, with overflow checks and its own target directory" \
-  "codec: test --locked --workspace --features a,codec/b opt=3 overflow=true,true target=$work/t/vendor/codec" "$(cat "$work/calls")"
+check "cargo runs in the copy, locked, optimised, with overflow checks and its own target directory" \
+  "codec: test --locked --workspace --features a,codec/b opt=3 overflow=true,true target=$work/t/vendor/codec" "$(head -n 1 "$work/calls")"
+check "then the streams are fetched and our adapter runs with them, in the workspace" \
+  "streams|repo: test --locked -p achilles-media-codecs --features official-vectors opt=3 overflow=true,true target=$work/t" \
+  "$(tail -n +2 "$work/calls" | paste -sd'|')"
+check "the adapter that passed says so" 1 "$(grep -c '^vendor-test: achilles-media-codecs ok' <<<"$out")"
+out="$(CARGO_FAILS=repo run)"; rc=$?
+check "a failing adapter fails the script" "1 vendor-test: FAIL (achilles-media-codecs)" "$rc $(tail -n 1 <<<"$out")"
+out="$(NO_STREAMS=1 run)"; rc=$?
+check "missing streams fail the script" "1 vendor-test: FAIL (achilles-media-codecs)" "$rc $(tail -n 1 <<<"$out")"
+check "missing streams stop the adapter" "codec streams" "$(cut -d: -f1 "$work/calls" | paste -sd' ')"
 
 describe quiet $'tests = true\noptimise = false'
 run >/dev/null
@@ -71,7 +86,7 @@ describe quiet $'tests = false\nreason = "needs a network"'
 describe broken 'tests = true'
 out="$(run)"; rc=$?
 check "a failing copy fails the script" 1 "$rc"
-check "the copy after the failing one still runs" "broken codec" "$(cut -d: -f1 "$work/calls" | paste -sd' ')"
+check "the copies after the failing one and the adapter still run" "broken codec streams repo" "$(cut -d: -f1 "$work/calls" | paste -sd' ')"
 check "the failing copy's output is shown" 1 "$(grep -c '^output of broken$' <<<"$out")"
 check "the last line names the failing copy" "vendor-test: FAIL (broken)" "$(tail -n 1 <<<"$out")"
 check "no feature, no --features" 0 "$(grep '^broken' "$work/calls" | grep -c -- --features)"
