@@ -139,14 +139,14 @@ export function createHistory(doc: Y.Doc, textOrigin: unknown, replayed?: (actio
       if (over) done = { refused: over };
       else {
         const action = items[0].meta.get('action') as number | null;
+        // A step that throws, or of which nothing is left, raises no event of its own.
+        changed();
         for (let left = items.length; left > 0; left--) {
           current = action;
           done = takeOne(manager, kind) || done;
           current = null;
         }
         if (action !== null) replayed?.(action, kind === 'undo' ? -1 : 1);
-        // A step of which nothing is left raises no event of its own.
-        changed();
       }
     }
     return done;
