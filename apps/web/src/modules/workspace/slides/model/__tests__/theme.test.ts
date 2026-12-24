@@ -1,8 +1,9 @@
 // Backgrounds, the theme of a master and the size of a page.
 import { describe, expect, test } from 'bun:test';
+import type * as Y from 'yjs';
 import type { BoxFormat } from '../actions';
 import type { ColorScheme } from '../keyValues';
-import { modelOf } from './modelOf';
+import { modelOf, seededDoc } from './modelOf';
 
 const solid = (c: string) => ({ type: 'solid' as const, color: { c } });
 const COLORS: ColorScheme = {
@@ -10,8 +11,8 @@ const COLORS: ColorScheme = {
   accent3: '#0000AA', accent4: '#AAAA00', accent5: '#00AAAA', accent6: '#AA00AA', hlink: '#123456', folHlink: '#654321',
 };
 
-function started() {
-  const made = modelOf();
+function started(doc = seededDoc()) {
+  const made = modelOf(doc);
   const master = () => made.pages.get('m')!;
   const background = (page = 's1') => made.model.page(page)!.background;
   return { ...made, master, background };
@@ -46,6 +47,61 @@ describe('backgrounds', () => {
     actions.setBackground(['nothing'], null);
     actions.setBackground(['s1'], { type: 'solid', color: { c: 'purple' } } as unknown as BoxFormat['fill'] & object);
     expect([sent.length, background().type]).toEqual([written, 'solid']);
+  });
+});
+
+describe('a picture as a background', () => {
+  const picture = (n = 1) => ({ src: `/v1/blobs/0193b2c4-7a1e-7c3f-9d2a-${String(n).padStart(12, '0')}`, width: 4, height: 3 });
+  const bg = (map: Y.Map<unknown>) => map.get('bg') as { type: string; image: string; mode: string } | undefined;
+
+  test('covers every page named, in one step, and its entry stays when that is undone', () => {
+    const { doc, actions, history, pages, background } = started();
+    actions.setBackgroundPicture(['s1', 'l1', 'nothing'], picture());
+    const images = doc.getMap('images');
+    const [[image, entry]] = [...images];
+    expect([images.size, entry]).toEqual([1, [picture().src, 4, 3]]);
+    expect([bg(pages.get('s1')!), bg(pages.get('l1')!), bg(pages.get('m')!)?.type]).toEqual([
+      { type: 'image', image, mode: 'cover' }, { type: 'image', image, mode: 'cover' }, 'solid',
+    ]);
+    expect(background()).toEqual({ type: 'image', image: { id: image, src: picture().src, width: 4, height: 3 }, mode: 'cover', alpha: 100_000 });
+    history.undo();
+    expect([pages.get('s1')!.has('bg'), pages.get('l1')!.has('bg'), images.size, history.canUndo]).toEqual([false, false, 1, false]);
+    history.redo();
+    expect(bg(pages.get('l1')!)!.image).toBe(image);
+  });
+
+  test('one picture has one entry, also with a box that shows it', () => {
+    const { doc, actions, pages } = started();
+    actions.addImage('s1', picture(), [0, 0, 10, 10]);
+    actions.setBackgroundPicture(['s1'], picture());
+    expect([doc.getMap('images').size, bg(pages.get('s1')!)!.image]).toEqual([1, [...doc.getMap('images').keys()][0]]);
+  });
+
+  test('what is no picture, has no page or is so already writes nothing', () => {
+    const { doc, actions, history, sent } = started();
+    actions.setBackgroundPicture(['s1'], { src: 'https://example.org/a.png', width: 1, height: 1 });
+    actions.setBackgroundPicture(['nothing'], picture());
+    actions.setBackgroundPicture([], picture());
+    expect([sent.length, doc.getMap('images').size]).toEqual([0, 0]);
+    actions.setBackgroundPicture(['s1'], picture());
+    history.cut();
+    const written = sent.length;
+    actions.setBackgroundPicture(['s1'], picture());
+    expect(sent.length).toBe(written);
+  });
+
+  test('a new entry is held to the images limit, one that is there is not', () => {
+    const doc = seededDoc();
+    doc.transact(() => {
+      for (let n = 10; n < 2009; n++) doc.getMap('images').set(`i${n}`, [picture(n).src, 4, 3]);
+    });
+    const { actions, sent, pages } = started(doc);
+    expect(actions.setBackgroundPicture(['s1'], picture(1))).toBeUndefined();
+    const written = sent.length;
+    expect(actions.setBackgroundPicture(['l1'], picture(2))).toEqual({ refused: 'images' });
+    expect([sent.length, pages.get('l1')!.has('bg')]).toEqual([written, false]);
+    expect(actions.setBackgroundPicture(['l1'], picture(10))).toBeUndefined();
+    expect(bg(pages.get('l1')!)!.image).toBe('i10');
   });
 });
 

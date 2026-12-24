@@ -110,6 +110,7 @@ function act(person: Person, pick: Chooser, pressed: Pressed): void {
     () => actions.group(slide, pick.some(own).concat(pick.some(own))),
     () => actions.ungroup(slide, pick.some(own)),
     () => actions.setBackground([pick.one([slide, 'l1', 'm'])!], pick.one([null, { type: 'solid' as const, color: { c: 'accent2' } }])!),
+    () => actions.setBackgroundPicture(pick.some(slides).concat('l1'), { src: BLOB, width: 1 + pick.under(3), height: 1 }),
     () => actions.setThemeColors('m', { accent1: pick.one(['#101010', '#202020'])! }),
     () => actions.setThemeFonts('m', { minor: pick.one(['Arial', 'Georgia'])! }),
     () => actions.setTheme('m', { ...themeOf(person), name: pick.one(['Night', null])! }),
