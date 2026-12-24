@@ -20,14 +20,12 @@ use achilles_sfu::forwarder::{
 use achilles_sfu::packet::MonoNanos;
 use achilles_sfu::videolayerselector::BaseDebugState;
 use common::forwarder::{allocation_value, call, layer_value};
-use common::replay::compare;
+use common::replay::{DUMP_EVERY, compare};
 use common::values::{flag, int, list};
 use common::{go_float, state_after};
 use serde_json::{Value, json};
 
 const PART: &str = "forwarderalloc";
-/// The recorder dumps the state after every 16th step.
-const DUMP_EVERY: usize = 16;
 
 fn keys(value: &Value) -> Vec<&str> {
     let object = value.as_object().expect("an object");
