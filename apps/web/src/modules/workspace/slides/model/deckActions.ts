@@ -30,7 +30,7 @@ export function planSetBackground(view: View, ids: readonly string[], value: Fil
 /** The slide's own background as it is written, or none where it takes that of its layout. */
 export function planCopyBackground(view: View, from: string, ids: readonly string[]): Planned<undefined> {
   if (!view.read.page(from)) return null;
-  const value = pageMap(view, from)!.get('bg') ?? null;
+  const value = fill(pageMap(view, from)!.get('bg'));
   const writes = [...new Set(ids)].flatMap((id) => (id !== from && view.read.page(id) ? put(pageMap(view, id)!, 'bg', value) : []));
   return { result: undefined, writes };
 }
