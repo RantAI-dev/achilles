@@ -52,4 +52,14 @@ describe('words typed and not saved', () => {
       expect([held(view), own()]).toStrictEqual(['', 'Not yet saved']);
     });
   }
+
+  it('are left to "Copy unsaved" when the deck stops being open live', async () => {
+    const view = await mount(room(), 'ada', { touched: unsavedSlideText });
+    await typeUnsaved(view, 'Not yet saved');
+    view.h.room.limit = 'onAuth';
+    await act(async () => void (await view.h.advance(100_000)));
+    await view.settle();
+    const { phase, unsent } = view.session.getSnapshot();
+    expect([phase === 'live', unsent > 0, blocksToText(view.session.unsentCopy()?.blocks ?? []), own()]).toStrictEqual([false, true, 'Not yet saved', null]);
+  });
 });
