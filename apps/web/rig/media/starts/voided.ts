@@ -1,4 +1,4 @@
-/** Whether one start may be thrown away: only for what the server can not cause. */
+/** Whether one start may be thrown away: only for faults of the instrument. A server can bring about those of the kind `load`. */
 import { validity, type Reason } from '../metrics/validity.ts';
 import { SIZES } from '../page/sizes.ts';
 import type { RigEvent, Source } from '../types.ts';
