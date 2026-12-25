@@ -24,23 +24,29 @@ if ! stg_compose exec -T postgres pg_restore --list <"$dump_file" >/dev/null; th
   stg_die "dump validation failed; database and server untouched"
 fi
 
-# ps -q, not ps -a -q: a container that exists but is stopped was not running before, and the
-# restore must leave the server and recorder services exactly as it found them.
+# Check recorder state before stopping anything so an inspect or ps failure leaves server untouched.
 has_server=0
 running_recorder_svcs=()
+rec_rc=0
+stg_recorder_is_running || rec_rc=$?
+if [ "$rec_rc" -eq 2 ]; then
+  stg_die "could not inspect recorder containers; database and server untouched"
+elif [ "$rec_rc" -eq 0 ]; then
+  rec_ps="$(stg_recorder_ctl ps --services --status running 2>/dev/null)" \
+    || stg_die "could not list running recorder services; database and server untouched"
+  while IFS= read -r svc; do
+    [ -n "$svc" ] && running_recorder_svcs+=("$svc")
+  done <<<"$rec_ps"
+fi
+
 if [ -n "$(stg_compose ps -q server 2>/dev/null)" ]; then
   has_server=1
   stg_log "stopping server before restore"
   stg_compose stop server >/dev/null 2>&1 || stg_die "failed to stop server"
 fi
-if stg_recorder_is_running; then
-  while IFS= read -r svc; do
-    [ -n "$svc" ] && running_recorder_svcs+=("$svc")
-  done < <(stg_recorder_compose ps --services --status running 2>/dev/null || true)
-  if [ "${#running_recorder_svcs[@]}" -gt 0 ]; then
-    stg_log "stopping recorder before restore (${running_recorder_svcs[*]})"
-    stg_recorder_compose stop "${running_recorder_svcs[@]}" >/dev/null 2>&1 || stg_die "failed to stop recorder"
-  fi
+if [ "${#running_recorder_svcs[@]}" -gt 0 ]; then
+  stg_log "stopping recorder before restore (${running_recorder_svcs[*]})"
+  stg_recorder_ctl stop "${running_recorder_svcs[@]}" >/dev/null 2>&1 || stg_die "failed to stop recorder"
 fi
 
 psql_db() { # one statement against the postgres maintenance database; output is never needed
@@ -58,7 +64,7 @@ restore_failed() { # drop the scratch, put the server and recorder back the way 
   fi
   if [ "${#running_recorder_svcs[@]}" -gt 0 ]; then
     stg_log "starting recorder again (${running_recorder_svcs[*]})"
-    stg_recorder_compose start "${running_recorder_svcs[@]}" >/dev/null 2>&1 || stg_log "warning: recorder failed to start"
+    stg_recorder_ctl start "${running_recorder_svcs[@]}" >/dev/null 2>&1 || stg_log "warning: recorder failed to start"
   fi
   stg_die "$1"
 }
@@ -93,7 +99,7 @@ if [ "$has_server" -eq 1 ]; then
 fi
 if [ "${#running_recorder_svcs[@]}" -gt 0 ]; then
   stg_log "starting recorder (${running_recorder_svcs[*]})"
-  stg_recorder_compose start "${running_recorder_svcs[@]}" >/dev/null 2>&1 || stg_die "restore succeeded, but recorder failed to start"
+  stg_recorder_ctl start "${running_recorder_svcs[@]}" >/dev/null 2>&1 || stg_die "restore succeeded, but recorder failed to start"
 fi
 
 # This run's $prev_db stays as the way back (rename it to achilles to undo a restore); the ones

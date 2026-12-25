@@ -108,6 +108,11 @@ if [ "\${1:-}" = "compose" ] && [[ "\$args" == *"-p $REC_PROJECT"* ]]; then
     [ -f "$FAKE_DIR/rec-up-fail" ] && exit 1
     exit 0
   fi
+  if [[ "\$args" == *" logs "* ]]; then
+    printf 'rec-logs %s\n' "\$*" >>"$FAKE_DIR/log"
+    cat "$FAKE_DIR/rec-logs" 2>/dev/null || true
+    exit 0
+  fi
   if [[ "\$args" == *" down "* ]]; then
     printf 'rec-down %s\n' "\$*" >>"$FAKE_DIR/log"
     exit 0
@@ -121,6 +126,7 @@ if [ "\${1:-}" = "compose" ] && [[ "\$args" == *"-p $REC_PROJECT"* ]]; then
     exit 0
   fi
   if [[ "\$args" == *" ps --services --status running"* ]]; then
+    [ -f "$FAKE_DIR/rec-ps-fail" ] && exit 1
     cat "$FAKE_DIR/rec-running-svcs" 2>/dev/null || true
     exit 0
   fi
@@ -136,6 +142,7 @@ if [ "\${1:-}" = "network" ] && [ "\${2:-}" = "inspect" ]; then
 fi
 if [ "\${1:-}" = "volume" ] && [ "\${2:-}" = "rm" ]; then
   printf 'volume-rm %s\n' "\${*: -1}" >>"$FAKE_DIR/log"
+  [ -f "$FAKE_DIR/volume-rm-fail" ] && exit 1
   exit 0
 fi
 if [ "\${1:-}" = "image" ] && [ "\${2:-}" = "inspect" ]; then
@@ -144,6 +151,12 @@ if [ "\${1:-}" = "image" ] && [ "\${2:-}" = "inspect" ]; then
 fi
 if [ "\${1:-}" = "ps" ]; then
   if [[ "\$args" == *"com.docker.compose.project=$REC_PROJECT"* ]]; then
+    if [[ "\$args" == *"com.docker.compose.service=recorder-compose"* ]]; then
+      echo "cid-rec-cmp"; exit 0
+    fi
+    if [[ "\$args" == *"com.docker.compose.service=recorder-capture"* ]]; then
+      echo "cid-rec-cap"; exit 0
+    fi
     if [[ "\$args" == *" -q "* ]]; then
       [ -f "$FAKE_DIR/rec-running" ] && echo "cid-rec-cap"
     else
@@ -156,7 +169,13 @@ if [ "\${1:-}" = "ps" ]; then
     echo "cid-postgres"; exit 0
   fi
 fi
-if [ "\${1:-}" = "inspect" ] && [[ "\$args" == *" cid-rec-cap "* ]]; then
+if [ "\${1:-}" = "inspect" ] && [[ "\$args" == *" cid-rec-cap "* || "\$args" == *" cid-rec-cmp "* ]]; then
+  if [[ "\$args" == *"RestartCount"* ]]; then
+    if [ -f "$FAKE_DIR/rec-restarted" ] && [[ "\$args" == *" cid-rec-cap "* ]]; then
+      echo "true 1"; exit 0
+    fi
+    echo "true 0"; exit 0
+  fi
   [ -f "$FAKE_DIR/rec-inspect-fail" ] && exit 1
   if [[ "\$args" == *"com.docker.compose.project"* ]]; then echo "$REC_PROJECT"; exit 0; fi
   if [[ "\$args" == *"{{.Image}}"* ]]; then echo "$REC_IMG_ID"; exit 0; fi
@@ -315,7 +334,7 @@ deployed "$B"; recorder_env; install_docker_wrapper
 echo 2 >"$FAKE_DIR/rust-unfinished-count"
 run recorder.sh up; expect_rc_nonzero; lacks '^rec-up '
 run recorder.sh down; expect_rc_nonzero; lacks '^rec-down '
-run recorder.sh up --force; expect_rc 0
+ACHILLES_RECORDER_SETTLE_SECONDS=0 run recorder.sh up --force; expect_rc 0
 grep -qF "2" "$T/out" || fail "--force did not print count: $(cat "$T/out")"
 grep -qF "$REC_IMG_ID" "$T/out" || fail "up did not print image ID: $(cat "$T/out")"
 vi="$(grep -n '^volume-rm ' "$FAKE_DIR/log" | head -1 | cut -d: -f1)"
@@ -329,22 +348,44 @@ has_re_wait=0; grep -qE '^rec-up .*--wait --wait-timeout 60' "$FAKE_DIR/log" && 
 run recorder.sh down; expect_rc_nonzero; lacks '^rec-down '
 rm -f "$FAKE_DIR/rust-psql-fail"; echo 0 >"$FAKE_DIR/rust-unfinished-count"
 
-# Failed up stops recorder again.
-: >"$FAKE_DIR/rec-up-fail"; : >"$FAKE_DIR/log"
-run recorder.sh up; expect_rc_nonzero
-grep -qE '^rec-down .* -v ' "$FAKE_DIR/log" || fail "failed up did not clean up: $(cat "$FAKE_DIR/log")"
-rm -f "$FAKE_DIR/rec-up-fail"
+# Failed up stops recorder again (without -f/--env-file) and warns if volume removal fails.
+: >"$FAKE_DIR/rec-up-fail"; : >"$FAKE_DIR/volume-rm-fail"; : >"$FAKE_DIR/log"
+ACHILLES_RECORDER_SETTLE_SECONDS=0 run recorder.sh up; expect_rc_nonzero
+grep -qE '^rec-down ' "$FAKE_DIR/log" || fail "failed up did not stop recorder: $(cat "$FAKE_DIR/log")"
+grep -qE '^rec-down .* -f ' "$FAKE_DIR/log" && fail "failed up down passed -f: $(cat "$FAKE_DIR/log")"
+grep -qF "warning: failed to remove scratch volume" "$T/out" || fail "failed up missing volume warning: $(cat "$T/out")"
+rm -f "$FAKE_DIR/rec-up-fail" "$FAKE_DIR/volume-rm-fail"
 
-# down removes containers then scratch volume.
+# Container that restarts during settle triggers failure path and prints tail logs.
+: >"$FAKE_DIR/rec-restarted"
+printf 'line-one-no-secret\nline-two-crash\n' >"$FAKE_DIR/rec-logs"
+: >"$FAKE_DIR/log"
+ACHILLES_RECORDER_SETTLE_SECONDS=0 run recorder.sh up; expect_rc_nonzero
+grep -qF "line-two-crash" "$T/out" || fail "restart failure missing tail log: $(cat "$T/out")"
+grep -qE '^rec-down ' "$FAKE_DIR/log" || fail "restart failure did not stop recorder: $(cat "$FAKE_DIR/log")"
+rm -f "$FAKE_DIR/rec-restarted" "$FAKE_DIR/rec-logs"
+
+# down uses project name only (works without recorder.compose.yaml or image/key env) and removes volume.
+rm -f "$T/home/repo/deploy/staging/recorder.compose.yaml"
+sed -i '/^ACHILLES_RECORDER_IMAGE=/d; /^ACHILLES_RECORDING_LOG_KEY=/d' "$T/etc/staging.env"
 : >"$FAKE_DIR/log"
 run recorder.sh down; expect_rc 0
+grep -qE '^rec-down .*(-f |--env-file)' "$FAKE_DIR/log" && fail "down passed -f or --env-file: $(cat "$FAKE_DIR/log")"
 di="$(grep -n '^rec-down ' "$FAKE_DIR/log" | head -1 | cut -d: -f1)"
 vi="$(grep -n '^volume-rm ' "$FAKE_DIR/log" | head -1 | cut -d: -f1)"
 { [ -n "$di" ] && [ -n "$vi" ] && [ "$di" -lt "$vi" ]; } || fail "down should remove containers before volume"
 
-# status prints services, image ID, and count, never secrets.
+# down fails loudly when scratch volume cannot be removed.
+: >"$FAKE_DIR/volume-rm-fail"
+run recorder.sh down; expect_rc_nonzero
+grep -qF "failed to remove scratch volume" "$T/out" || fail "down missing volume failure message: $(cat "$T/out")"
+rm -f "$FAKE_DIR/volume-rm-fail"
+
+# status prints services, image ID, and count, never secrets (project-only ps).
+recorder_env
 printf 'recorder-capture running\nrecorder-compose running\n' >"$FAKE_DIR/rec-ps-all"
 : >"$FAKE_DIR/rec-running"
+: >"$FAKE_DIR/log"
 run recorder.sh status; expect_rc 0
 grep -qF "recorder-capture running" "$T/out" || fail "status missing service: $(cat "$T/out")"
 grep -qF "$REC_IMG_ID" "$T/out" || fail "status missing image ID: $(cat "$T/out")"
@@ -451,6 +492,13 @@ rm -f "$T/etc/livekit.yaml"
 run install.sh; expect_rc_nonzero
 grep -qF "ACHILLES_RECORDER_UID" "$T/out" || fail "missing UID error: $(cat "$T/out")"
 [ ! -e "$T/etc/livekit.yaml" ] || fail "rendered livekit.yaml despite UID 0"
+sed -i '/^ACHILLES_RECORDER_UID=/d' "$T/etc/staging.env"
+# Failed docker inspect on recorder containers stops install.sh before writing any file.
+: >"$FAKE_DIR/rec-exists"; : >"$FAKE_DIR/rec-inspect-fail"
+run install.sh; expect_rc_nonzero
+grep -qF "could not inspect recorder containers" "$T/out" || fail "missing inspect failure error: $(cat "$T/out")"
+[ ! -e "$T/etc/livekit.yaml" ] || fail "rendered livekit.yaml despite failed recorder inspect"
+rm -f "$FAKE_DIR/rec-exists" "$FAKE_DIR/rec-inspect-fail"
 teardown
 
 # --- 5. install.sh livekit.yaml advertise_internal_ip -----------------------------------------
@@ -491,9 +539,24 @@ grep -qE 'recorder-compose' "$FAKE_DIR/log" && fail "touched recorder-compose wh
 echo restore >"$FAKE_DIR/fail"; : >"$FAKE_DIR/log"
 run restore.sh "$T/dump"; expect_rc_nonzero
 grep -qE '^rec-start .* recorder-capture$' "$FAKE_DIR/log" || fail "failure path did not restart recorder-capture"
+rm -f "$FAKE_DIR/fail"
+# Project-only stop/start: works without recorder.compose.yaml.
+rm -f "$T/home/repo/deploy/staging/recorder.compose.yaml"
+: >"$FAKE_DIR/log"
+run restore.sh "$T/dump"; expect_rc 0
+grep -qE '^rec-(stop|start) .*(-f |--env-file)' "$FAKE_DIR/log" && fail "restore passed -f or --env-file: $(cat "$FAKE_DIR/log")"
+# Failed recorder inspect or ps stops restore before stopping server.
+: >"$FAKE_DIR/rec-inspect-fail"; : >"$FAKE_DIR/log"
+run restore.sh "$T/dump"; expect_rc_nonzero
+lacks '^stop server'
+rm -f "$FAKE_DIR/rec-inspect-fail"
+: >"$FAKE_DIR/rec-ps-fail"; : >"$FAKE_DIR/log"
+run restore.sh "$T/dump"; expect_rc_nonzero
+lacks '^stop server'
+rm -f "$FAKE_DIR/rec-ps-fail"
 teardown
 
-setup "recreate-network.sh refuses while recorder project has containers and names recorder.sh down"
+setup "recreate-network.sh refuses while recorder project has containers (under stg_lock) and names recorder.sh down"
 deployed "$B"; : >"$FAKE_DIR/rec-exists"
 cat >"$FAKE_DIR/live-network.json" <<'JSON'
 [{"IPAM":{"Config":[{"Subnet":"10.203.71.0/24","IPRange":"10.203.71.0/24","Gateway":"10.203.71.1"}]},"Containers":{}}]
@@ -502,6 +565,9 @@ install_docker_wrapper
 cat >"$FAKE_DIR/compose-config.json" <<'JSON'
 {"networks":{"achilles":{"name":"achilles-staging_achilles","ipam":{"config":[{"subnet":"10.203.71.0/24","ip_range":"10.203.71.64/26","gateway":"10.203.71.1"}]}}},"services":{}}
 JSON
+# While the lock is held, recreate-network.sh must wait/time out on the lock rather than checking recorder first.
+flock "$T/lock" bash -c "PATH='$T/fakebin:$PATH' ACHILLES_STAGING_LOCK_WAIT_SECONDS=1 bash '$BIN/recreate-network.sh'" >"$T/out" 2>&1
+grep -qF "timed out waiting for" "$T/out" || fail "recreate-network.sh checked recorder before taking stg_lock: $(cat "$T/out")"
 run recreate-network.sh; expect_rc_nonzero
 grep -qF "recorder.sh down" "$T/out" || fail "missing recorder.sh down hint: $(cat "$T/out")"
 lacks '^down '

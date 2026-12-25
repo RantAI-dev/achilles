@@ -171,11 +171,17 @@ stg_check_recording_config() {
   esac
 }
 
-# Runs docker compose for the standalone recorder project joined to $STG_NETWORK.
+# Runs docker compose for the standalone recorder project joined to $STG_NETWORK (used by up).
 stg_recorder_compose() {
   ACHILLES_STAGING_NETWORK="$STG_NETWORK" \
     docker compose -p "$STG_RECORDER_PROJECT" -f "$STG_RECORDER_COMPOSE_FILE" \
       --env-file "$STG_ENV_FILE" "$@"
+}
+
+# Runs project-only compose commands (ps, stop, start, down, logs) without requiring the compose
+# file or env file, so they still work after a rollback or when env vars are removed.
+stg_recorder_ctl() {
+  docker compose -p "$STG_RECORDER_PROJECT" "$@"
 }
 
 # True when the standalone recorder project has a container matching the ps flags ($1: -q or -aq).
