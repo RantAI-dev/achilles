@@ -378,7 +378,7 @@ run recorder.sh up; expect_rc 0; lacks '^rec-down$'
 rm -f "$FAKE_DIR/insp-count"; : >"$FAKE_DIR/log"
 printf 'true 2\ntrue 0\ntrue 3\ntrue 0\n' >"$FAKE_DIR/cap-state-seq"
 run recorder.sh up; expect_nonzero; lacks '^rec-down$'
-grep -qF "existing recorder was left running" "$T/out" || fail "did not keep existing recorder: $(cat "$T/out")"
+grep -qF "did not stop the existing recorder" "$T/out" || fail "did not keep existing recorder: $(cat "$T/out")"
 
 # New container that already restarted before first note fails and cleans up.
 rm -f "$FAKE_DIR/insp-count" "$FAKE_DIR/rec-exists"; echo "cap-old" >"$FAKE_DIR/cap-cid"; echo "cap-new" >"$FAKE_DIR/up-creates-new"
@@ -645,7 +645,7 @@ rm -f "$FAKE_DIR/rec-cmp-ps-fail-after-up"
 echo "cap-old" >"$FAKE_DIR/cap-cid"; printf 'up-boom\n' >"$FAKE_DIR/up-fail-msg"
 : >"$FAKE_DIR/rec-svc-ps-fail-after-up"; : >"$FAKE_DIR/log"
 run recorder.sh up; expect_nonzero
-grep -qF "existing recorder was left running" "$T/out" && fail "falsely claimed existing recorder left running: $(cat "$T/out")"
+grep -qF "did not stop the existing recorder" "$T/out" && fail "falsely claimed existing recorder was not stopped: $(cat "$T/out")"
 { grep -qF "recorder.sh status" "$T/out" && grep -qF "recorder.sh down" "$T/out"; } \
   || fail "unknown post-fail ps missing guidance: $(cat "$T/out")"
 rm -f "$FAKE_DIR/rec-svc-ps-fail-after-up" "$FAKE_DIR/up-fail-msg" "$FAKE_DIR/rec-exists" "$FAKE_DIR/up-creates-new" "$FAKE_DIR/cap-cid"
