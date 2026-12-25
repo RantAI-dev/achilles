@@ -42,6 +42,8 @@ export interface Stage {
   until(check: string, who: Name, ms: number, look: Look): Promise<void>;
   /** The check has to hold all the time, for this long. */
   stays(check: string, who: Name, ms: number, look: Look): Promise<void>;
+  /** Like `stays`, but counted from now and not from the end of the step: for what came late and must not be taken back. */
+  lasts(check: string, who: Name, ms: number, look: Look): Promise<void>;
   /** Asks a page or the server again and again until the answer is right. */
   asks(check: string, who: Name, ms: number, ask: () => Promise<string[]>): Promise<void>;
   /** Waits inside a step until something was reported. Missing it is no failure of the case. */

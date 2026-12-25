@@ -5,6 +5,8 @@ import { NOBODY } from '../wired.ts';
 const ANNOUNCED = 'ana is told about ben with name, metadata and attributes';
 const LATE_JOINER = 'cleo sees ben with name, metadata and attributes in her join answer';
 const JOIN_MS = 3000;
+/** A server may gather the news of who has no media yet and send them every 3 s, so one beat more is allowed. */
+const NEWS_MS = 6000;
 
 const NAME = 'Ben Example';
 const METADATA = 'role=reviewer';
@@ -36,7 +38,7 @@ export const metadataFromToken: Case = {
   name: 'metadata-from-token',
   says: 'A participant whose token carries name, metadata and attributes is announced with all three even without publishing.',
   people: [],
-  seconds: 8,
+  seconds: 14,
   setup: NOBODY,
   broken: {
     what: 'metadata is missing from ben update to ana',
@@ -48,14 +50,14 @@ export const metadataFromToken: Case = {
       return { ...e, detail: { ...e.detail, participants } };
     },
   },
-  async run({ step, until, stays, wired }) {
+  async run({ step, until, lasts, wired }) {
     await step('ana joins without a browser', () => wired.join('ana').then(() => {}));
     await step('ben joins with name, metadata and attributes and publishes nothing', () =>
       wired.join('ben', {}, {}, 'ben', { name: NAME, metadata: METADATA, attributes: ATTRIBUTES }).then(() => {}));
-    await until(ANNOUNCED, 'ana', JOIN_MS, anaHeard);
-    await stays(ANNOUNCED, 'ana', 3000, anaHeard);
+    await until(ANNOUNCED, 'ana', NEWS_MS, anaHeard);
+    await lasts(ANNOUNCED, 'ana', 3000, anaHeard);
     await step('cleo joins later without a browser', () => wired.join('cleo').then(() => {}));
     await until(LATE_JOINER, 'cleo', JOIN_MS, cleoSaw);
-    await stays(LATE_JOINER, 'cleo', 3000, cleoSaw);
+    await lasts(LATE_JOINER, 'cleo', 3000, cleoSaw);
   },
 };

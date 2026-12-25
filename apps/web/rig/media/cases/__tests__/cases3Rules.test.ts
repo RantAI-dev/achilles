@@ -153,6 +153,35 @@ const ROWS: Row[] = [
     result: 'not-tested',
     checkOrReason: 'ben came back with a new join instead of a resume',
   },
+  {
+    name: 'left-while-away: told that cleo left only before the resume is answered',
+    which: leftWhileAway,
+    wrong: (() => {
+      let answered = false;
+      return {
+        updateBeforeReconnect: true,
+        event(e: RigEvent) {
+          if (e.k !== 'state' || e.who !== 'ben') return e;
+          if (e.name === 'signal.reconnect') answered = true;
+          return answered && e.name === 'signal.update' ? null : e;
+        },
+      };
+    })(),
+    result: 'fail',
+    checkOrReason: LEFT_CHECK,
+  },
+  {
+    name: 'left-while-away: told 3 s after the resume passes',
+    which: leftWhileAway,
+    wrong: (() => {
+      const left = (e: RigEvent) =>
+        e.k === 'state' && e.who === 'ben' && e.name === 'signal.update' && JSON.stringify(e.detail).includes('DISCONNECTED');
+      let held = 0;
+      return { event: (e: RigEvent) => (left(e) && ++held === 1 ? null : e), adds: { after: left, ms: 3000 } };
+    })(),
+    result: 'pass',
+    checkOrReason: '',
+  },
   // last-word
   {
     name: 'last-word: dan missing leave on room delete',
@@ -184,6 +213,21 @@ const ROWS: Row[] = [
     },
     result: 'fail',
     checkOrReason: 'ana is told about ben with name, metadata and attributes',
+  },
+  {
+    name: 'metadata-from-token: news of ben sent on a beat of 3 s passes',
+    which: metadataFromToken,
+    wrong: (() => {
+      const ofBen = (e: RigEvent) =>
+        e.k === 'state' && e.who === 'ana' && e.name === 'signal.update' && JSON.stringify(e.detail).includes('"ben"');
+      let held = 0;
+      return {
+        event: (e: RigEvent) => (ofBen(e) && ++held === 1 ? null : e),
+        adds: { after: ofBen, ms: 3100 },
+      };
+    })(),
+    result: 'pass',
+    checkOrReason: '',
   },
   // room-ends rules + whole-second truncation
   {
