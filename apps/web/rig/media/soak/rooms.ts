@@ -244,7 +244,7 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
     if (deps.isDraining()) return;
     const personNo = CALM_PEOPLE.indexOf(r.who) + 1;
     deps.state.calmReloading = r.who;
-    deps.writeAct({ kind: 'calm-reload-start', room: 'calm', who: r.who, ...(r.comesBack ? { detail: { comesBack: true } } : {}) });
+    deps.writeAct({ kind: 'calm-reload-start', room: 'calm', who: r.who, ...(r.comesBack ? { detail: { comesBack: true, distanceMs: r.distanceMs } } : {}) });
     if (r.comesBack) {
       const lostAt = clockNow();
       let seconds: number | undefined;
