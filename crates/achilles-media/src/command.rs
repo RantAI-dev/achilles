@@ -3,6 +3,11 @@
 //! Every command carries the place for its answer. The engine thread never waits to give it: a
 //! caller that went away simply does not read it.
 //!
+//! A command that decides something about people says when its call was signed (`called_at`), in
+//! seconds since 1970 by the clock of the API server ([`EngineHandle::called_at`]).
+//!
+//! [`EngineHandle::called_at`]: crate::EngineHandle::called_at
+//!
 //! Limits and the recorder's flag are not here yet. They become fields of [`Command::Join`] and
 //! new commands, and new kinds of [`HostError`].
 
@@ -95,6 +100,7 @@ pub(crate) enum Command {
     },
     DeleteRoom {
         room: String,
+        called_at: Option<i64>,
         reply: Reply<()>,
     },
     ListParticipants {
@@ -109,10 +115,12 @@ pub(crate) enum Command {
     RemoveParticipant {
         room: String,
         identity: String,
+        called_at: Option<i64>,
         reply: Reply<()>,
     },
     UpdateParticipant {
         request: Box<pb::UpdateParticipantRequest>,
+        called_at: Option<i64>,
         reply: Reply<pb::ParticipantInfo>,
     },
     MutePublishedTrack {

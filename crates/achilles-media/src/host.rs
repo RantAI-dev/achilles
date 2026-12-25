@@ -24,7 +24,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::command::{Command, Current, HostError, HostStats, JoinCheck};
 use crate::config::HostConfig;
-use crate::decisions::{self, Decisions, Standing};
+use crate::decisions::{self, Decisions, Made, Standing};
 use crate::events::{self, EventReceiver, EventSink};
 use crate::handle::{EngineHandle, Stop};
 use crate::ice_tcp;
@@ -189,6 +189,14 @@ pub(crate) fn engine_config(config: &HostConfig, cert: DtlsCert) -> EngineConfig
         fanout_threshold: usize::MAX,
         participant_store: false,
         allow_pause: false,
+    }
+}
+
+/// A decision that is made now, for a call that was signed at `called_at`.
+fn made(called_at: Option<i64>) -> Made {
+    Made {
+        now: unix_secs(),
+        called_at,
     }
 }
 
@@ -377,10 +385,14 @@ impl Host {
                 let room = self.engine.borrow_mut().create_room(&request, now);
                 let _ = reply.send(Ok(room));
             }
-            Command::DeleteRoom { room, reply } => {
+            Command::DeleteRoom {
+                room,
+                called_at,
+                reply,
+            } => {
                 // Also when the engine does not know the room: its people may be on their way
                 // back with a token.
-                self.decisions.room_deleted(&room, unix_secs());
+                self.decisions.room_deleted(&room, made(called_at));
                 let done = self.engine.borrow_mut().delete_room(&room, now);
                 let _ = reply.send(done.map_err(HostError::from));
             }
@@ -399,17 +411,23 @@ impl Host {
             Command::RemoveParticipant {
                 room,
                 identity,
+                called_at,
                 reply,
             } => {
                 // Also when the person is not there: see above.
-                self.decisions.person_removed(&room, &identity, unix_secs());
+                self.decisions
+                    .person_removed(&room, &identity, made(called_at));
                 let done = self
                     .engine
                     .borrow_mut()
                     .remove_participant(&room, &identity, now);
                 let _ = reply.send(done.map_err(HostError::from));
             }
-            Command::UpdateParticipant { request, reply } => {
+            Command::UpdateParticipant {
+                request,
+                called_at,
+                reply,
+            } => {
                 let info = self.engine.borrow_mut().update_participant(&request, now);
                 if let (Ok(info), Some(_)) = (&info, &request.permission) {
                     let rights = info.permission.clone().unwrap_or_default();
@@ -417,7 +435,7 @@ impl Host {
                         &request.room,
                         &request.identity,
                         rights,
-                        unix_secs(),
+                        made(called_at),
                     );
                 }
                 let _ = reply.send(info.map_err(HostError::from));
@@ -452,7 +470,7 @@ impl Host {
     ///
     /// A resume goes on with the rights the person has. Another token does not change them: that
     /// is what [`Command::UpdateParticipant`] is for.
-    fn check_join(&self, params: &mut JoinParams, check: &JoinCheck) -> Result<(), HostError> {
+    fn check_join(&mut self, params: &mut JoinParams, check: &JoinCheck) -> Result<(), HostError> {
         let identity = params.grants.identity.clone();
         match self
             .decisions
@@ -462,6 +480,8 @@ impl Host {
             Standing::Rights(rights) => decisions::apply(&rights, &mut params.grants),
             Standing::Withdrawn => return Err(HostError::Withdrawn),
         }
+        self.decisions
+            .joins(&params.room, &identity, check.issued_at, unix_secs());
         let Some(sid) = check.participant_sid.as_ref().filter(|_| params.reconnect) else {
             return Ok(());
         };

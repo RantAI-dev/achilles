@@ -129,8 +129,11 @@ the API server. A token that is valid for longer than that lets nobody join. Fro
 there may be six hours and 50 seconds, because the server tolerates ten seconds between the clocks.
 Tokens for the server API have no such limit.
 
-The start of a token comes from the clock of the API server, and this server compares it with its own
-clock, so keep the clocks of both in step.
+A decision counts for every token issued before it was made, also when the clocks differ a little.
+The start of a token comes from the clock of the API server. So a decision has the highest of three
+times: that of this server, that at which the API server signed the call, and the highest one in the
+tokens those people have joined with. The clocks may differ by ten seconds. A token that starts later
+than that is refused as not yet valid, so keep them in step all the same.
 
 The rights of somebody who is in a room change through `UpdateParticipant`. When they come back to
 their session with another token, they keep the rights they have.

@@ -46,6 +46,7 @@ use super::json::{Style, ToJson};
 use super::limits::ShellLimits;
 use super::message::{Unacceptable, participant};
 use super::request::{MAX_NAME_IN_ROOM, bearer};
+use crate::EngineHandle;
 
 /// Names in one request: rooms to list, or receivers of data. As many as the engine takes from a
 /// client, and as many as there can be people here.
@@ -171,8 +172,8 @@ impl Shell {
         let token = headers.get(header::AUTHORIZATION).and_then(bearer);
         let now = (self.config.clock)();
         let verified = token.and_then(|token| self.config.keys.verify(token, now).ok());
-        let grant = verified.ok_or(Failure::NO_TOKEN)?.grants.video;
-        let grant = grant.unwrap_or_default();
+        let verified = verified.ok_or(Failure::NO_TOKEN)?;
+        let grant = verified.grants.video.unwrap_or_default();
         if grant.room_join {
             return Err(Failure::DENIED);
         }
@@ -190,18 +191,20 @@ impl Shell {
             "the content type must be application/json or application/protobuf",
         ))?;
         let body = body(request.into_body(), self.config.limits.api_request).await?;
-        self.run(method, &grant.room, form, body).await
+        let engine = self.engine.called_at(verified.validity.not_before);
+        self.run(&engine, method, &grant.room, form, body).await
     }
 
-    /// `room` is the one the token names.
+    /// `room` is the one the token names, and `engine` knows when the token was signed.
     async fn run(
         &self,
+        engine: &EngineHandle,
         method: Method,
         room: &str,
         form: Form,
         body: Bytes,
     ) -> Result<Response, Failure> {
-        let (engine, limits) = (&self.engine, &self.config.limits);
+        let limits = &self.config.limits;
         Ok(match method {
             Method::CreateRoom => {
                 let request: pb::CreateRoomRequest = form.read(body)?;
