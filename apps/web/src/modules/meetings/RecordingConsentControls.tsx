@@ -12,6 +12,8 @@ const ROOM_CHECK_TEXT: Record<RoomCheckLine, string> = {
   failed: 'Could not check whether this meeting is being recorded, so your device stays off. Please try again.',
   withdrawal_open:
     'Your microphone, camera and screen share stay off until your withdrawal or your Stay has reached the server.',
+  withdrawal_open_at_stop:
+    'Your microphone, camera and screen share stay off until your withdrawal has reached the server or the recording has ended.',
   share_stopped: 'Your screen share was stopped and will need to be started again.',
 };
 

@@ -18,9 +18,13 @@ export function followLiveNotice(params: {
   const { session, consent, next, isSessionActive, setPrompt } = params;
   const before = consent.prompt;
   if (next === before) {
-    // After a cut no press by the person is needed for the devices that a withdrawal keeps off, once that recording is over.
-    const wasCutSince = consent.offSinceWithdrawal !== null && consent.lastReconnectEpoch > consent.withdrawnAtReconnect;
-    if (session && next === null && wasCutSince && !consent.roomCheck.isHolding) void bringDevicesBack(session, consent, isSessionActive);
+    // No press by the person is needed for the devices that a withdrawal keeps off, once that recording is over, after a
+    // cut or after the page said that they wait for the end.
+    const { offSinceWithdrawal } = consent;
+    const isDue =
+      offSinceWithdrawal !== null &&
+      (consent.lastReconnectEpoch > consent.withdrawnAtReconnect || consent.stoppingRecordingId === offSinceWithdrawal);
+    if (session && next === null && isDue && !consent.roomCheck.isHolding) void bringDevicesBack(session, consent, isSessionActive);
     return;
   }
   if (!session || next?.reason !== 'live_start') {

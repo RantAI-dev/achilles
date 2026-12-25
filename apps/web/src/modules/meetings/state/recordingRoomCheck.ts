@@ -7,7 +7,8 @@ export interface DevicesBack {
   camera: boolean;
 }
 
-export type RoomCheckLine = 'checking' | 'retrying' | 'failed' | 'withdrawal_open' | 'share_stopped';
+export type RoomCheckLine =
+  | 'checking' | 'retrying' | 'failed' | 'withdrawal_open' | 'withdrawal_open_at_stop' | 'share_stopped';
 
 /** What the page asks before it publishes; see createRoomAnswers. */
 export interface RoomAnswers {
