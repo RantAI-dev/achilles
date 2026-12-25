@@ -87,6 +87,7 @@ pub struct Pc {
     pub next_timeout: Option<Instant>,
     pub connected: bool,
     pub ever_connected: bool,
+    pub heard: crate::away::Heard,
     /// server-originated offer awaiting the client's answer (subscriber), and
     /// what the client was sent
     pub pending: Option<(SdpPendingOffer, Box<crabkit_proto::SessionDescription>)>,
@@ -165,6 +166,7 @@ impl Pc {
             next_timeout: Some(now),
             connected: false,
             ever_connected: false,
+            heard: crate::away::Heard::new(now),
             pending: None,
             offer_id: 0,
             negotiation_needed: false,

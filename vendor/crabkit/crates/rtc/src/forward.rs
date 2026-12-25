@@ -553,6 +553,7 @@ impl Engine {
             sub_host: None,
             sub_connected: false,
             sub_ever_connected: false,
+            away: Default::default(),
             pending_tracks: Vec::new(),
             unbound: Vec::new(),
             refused: [0; 2],

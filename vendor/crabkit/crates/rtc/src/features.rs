@@ -156,57 +156,75 @@ impl Engine {
         let rooms: Vec<String> = self.rooms.keys().cloned().collect();
         for room in rooms {
             let pids = self.rooms[&room].participants.clone();
-            let mut infos: Vec<(Pid, pb::ConnectionQualityInfo, bool)> = Vec::new();
+            let mut infos: Vec<(Pid, pb::ConnectionQualityInfo)> = Vec::new();
+            let mut changed = false;
             for pid in &pids {
-                let Some(p) = self.parts.get_mut(pid) else { continue };
-                if p.state != crate::state::ParticipantState::Active {
-                    continue;
+                let was = self.parts.get(pid).map(|p| (p.quality, p.quality_sent));
+                let counts = |p: &&mut crate::state::Participant| {
+                    p.state == crate::state::ParticipantState::Active && !p.away.is_lost()
+                };
+                if let Some(p) = self.parts.get_mut(pid).filter(counts) {
+                    let tracks = &self.tracks;
+                    let has_video = p
+                        .published
+                        .iter()
+                        .chain(p.subscribed.iter())
+                        .any(|k| tracks.get(k).is_some_and(|t| t.info.r#type == pb::TrackType::Video as i32));
+                    let w = loss_weight(has_video);
+                    let up = if p.is_publisher { packet_score(p.net.pub_loss, p.net.pub_rtt_ms, w) } else { 100.0 };
+                    let down = packet_score(p.net.sub_loss, p.net.sub_rtt_ms.max(p.net.pub_rtt_ms), w);
+                    p.quality_score = smooth(p.quality_score, up.min(down));
                 }
-                let tracks = &self.tracks;
-                let has_video = p
-                    .published
-                    .iter()
-                    .chain(p.subscribed.iter())
-                    .any(|k| tracks.get(k).is_some_and(|t| t.info.r#type == pb::TrackType::Video as i32));
-                let w = loss_weight(has_video);
-                let up = if p.is_publisher { packet_score(p.net.pub_loss, p.net.pub_rtt_ms, w) } else { 100.0 };
-                let down = packet_score(p.net.sub_loss, p.net.sub_rtt_ms.max(p.net.pub_rtt_ms), w);
-                p.quality_score = smooth(p.quality_score, up.min(down));
-                let q = quality_of(p.quality_score);
-                let mos = mos(p.quality_score);
-                let changed = p.quality != q as i32 || !p.quality_sent;
-                p.quality = q as i32;
-                p.quality_sent = true;
-                infos.push((*pid, pb::ConnectionQualityInfo { participant_sid: p.sid.clone(), quality: q as i32, score: mos }, changed));
+                let Some(info) = self.quality_info(*pid) else { continue };
+                changed |= was != Some((info.quality, true));
+                infos.push((*pid, info));
             }
-            if !infos.iter().any(|(_, _, c)| *c) {
+            if changed {
+                self.send_quality(&room, &infos);
+            }
+        }
+    }
+
+    /// The quality to tell of an active participant, as of the last round.
+    pub(crate) fn quality_info(&mut self, pid: Pid) -> Option<pb::ConnectionQualityInfo> {
+        let p = self.parts.get_mut(&pid).filter(|p| p.state == crate::state::ParticipantState::Active)?;
+        let (quality, score) = if p.away.is_lost() {
+            (pb::ConnectionQuality::Lost, 0.0)
+        } else {
+            (quality_of(p.quality_score), p.quality_score)
+        };
+        p.quality = quality as i32;
+        p.quality_sent = true;
+        Some(pb::ConnectionQualityInfo { participant_sid: p.sid.clone(), quality: quality as i32, score: mos(score) })
+    }
+
+    /// Everybody hears of themselves and of those whose tracks they receive.
+    pub(crate) fn send_quality(&self, room: &str, infos: &[(Pid, pb::ConnectionQualityInfo)]) {
+        let Some(room) = self.rooms.get(room) else { return };
+        let by_pid: std::collections::HashMap<Pid, &pb::ConnectionQualityInfo> = infos.iter().map(|(p, i)| (*p, i)).collect();
+        let mut publishers: Vec<Pid> = Vec::new();
+        for recv in &room.participants {
+            let Some(r) = self.parts.get(recv) else { continue };
+            if !r.ready() || r.protocol() <= 4 {
                 continue;
             }
-            let by_pid: std::collections::HashMap<Pid, usize> = infos.iter().enumerate().map(|(i, (p, _, _))| (*p, i)).collect();
-            let mut publishers: Vec<Pid> = Vec::new();
-            for recv in &pids {
-                let Some(r) = self.parts.get(recv) else { continue };
-                if !r.ready() || r.protocol() <= 4 {
-                    continue;
-                }
-                // self + publishers this receiver subscribes to (deduped)
-                publishers.clear();
-                publishers.push(*recv);
-                publishers.extend(r.subscribed.iter().filter_map(|k| self.tracks.get(k)).map(|t| t.publisher));
-                publishers.sort_unstable();
-                publishers.dedup();
-                let mut updates: Vec<pb::ConnectionQualityInfo> =
-                    publishers.iter().filter_map(|p| by_pid.get(p)).map(|i| infos[*i].1.clone()).collect();
-                if r.protocol() <= 10 {
-                    for u in &mut updates {
-                        if u.quality == pb::ConnectionQuality::Lost as i32 {
-                            u.quality = pb::ConnectionQuality::Poor as i32;
-                        }
+            // self + publishers this receiver subscribes to (deduped)
+            publishers.clear();
+            publishers.push(*recv);
+            publishers.extend(r.subscribed.iter().filter_map(|k| self.tracks.get(k)).map(|t| t.publisher));
+            publishers.sort_unstable();
+            publishers.dedup();
+            let mut updates: Vec<pb::ConnectionQualityInfo> =
+                publishers.iter().filter_map(|p| by_pid.get(p)).map(|i| (*i).clone()).collect();
+            if r.protocol() <= 10 {
+                for u in &mut updates {
+                    if u.quality == pb::ConnectionQuality::Lost as i32 {
+                        u.quality = pb::ConnectionQuality::Poor as i32;
                     }
                 }
-                if !updates.is_empty() {
-                    r.send(Resp::ConnectionQuality(pb::ConnectionQualityUpdate { updates }));
-                }
+            }
+            if !updates.is_empty() {
+                r.send(Resp::ConnectionQuality(pb::ConnectionQualityUpdate { updates }));
             }
         }
     }

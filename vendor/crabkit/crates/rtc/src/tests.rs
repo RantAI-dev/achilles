@@ -20,6 +20,7 @@ use crate::session::JoinParams;
 use crate::state::{Pid, PublishedTrack, TrackKey};
 
 mod assign;
+mod away;
 mod quiet;
 mod resume;
 mod sections;

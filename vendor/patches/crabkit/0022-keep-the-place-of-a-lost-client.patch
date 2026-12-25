@@ -1,0 +1,1182 @@
+diff --git a/crates/rtc/src/away.rs b/crates/rtc/src/away.rs
+new file mode 100644
+index 000000000..fbc5d6267
+--- /dev/null
++++ b/crates/rtc/src/away.rs
+@@ -0,0 +1,209 @@
++//! A person whose network is gone keeps the place for a while, as in LiveKit.
++//!
++//! No socket closes when a network goes away, so the engine counts from the last
++//! packet of the client, for the connection that sends and for the one that
++//! receives:
++//!
++//! 1. [`SILENT_AFTER`]: the others are told that the connection is lost.
++//! 2. [`FAILED_AFTER`]: the client is told to resume and its signal connection
++//!    is closed. The person, the tracks and the subscriptions stay.
++//! 3. [`GONE_AFTER`] later the person is removed.
++//!
++//! Two events stop the clock, and both need the client itself. A STUN check it
++//! signed with the ICE password of this connection: everything goes on by itself.
++//! Or a resume with its token: the connections then have the time of the first two
++//! steps once more to follow, and the person goes in the end if they do not.
++//!
++//! The ICE agent has a rule of its own, `Disconnected` 15 s after the last check.
++//! It does not end a session: a client checks every few seconds, so it comes at
++//! any moment from about 12 s to 15 s after the last packet, and after an ICE
++//! restart not at all.
++
++use std::time::{Duration, Instant};
++
++use crabkit_proto as pb;
++use pb::signal_response::Message as Resp;
++use str0m::media::MediaKind;
++
++use crate::engine::Engine;
++use crate::fanout::{DownTrack, Relay};
++use crate::pc::PcId;
++use crate::state::{ParticipantState, Pid};
++
++/// LiveKit: `iceDisconnectedTimeout`, pkg/rtc/transport.go:83.
++pub(crate) const SILENT_AFTER: Duration = Duration::from_secs(10);
++/// LiveKit: `iceFailedTimeout`, 5 s more (transport.go:84), noticed at the next of
++/// the looks its agent takes every 2 s (`iceKeepaliveInterval`, transport.go:86).
++/// This is the latest of them, so that nobody has less time than there.
++pub(crate) const FAILED_AFTER: Duration = Duration::from_secs(17);
++/// LiveKit: `disconnectCleanupDuration`, pkg/rtc/participant.go:81.
++pub(crate) const GONE_AFTER: Duration = Duration::from_secs(5);
++/// How long the packets after a signed check count as the client's: anybody can
++/// send some with its address. A browser checks at least this often (RFC 7675,
++/// section 5.1: every 5 s, give or take a fifth).
++const CHECKED_FOR: Duration = Duration::from_secs(6);
++
++/// What the engine makes of the silence of a connection.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++pub enum Link {
++    #[default]
++    Up,
++    Silent,
++    Failed,
++}
++
++/// When a connection last heard from its client.
++#[derive(Debug)]
++pub struct Heard {
++    packet: Instant,
++    check: Instant,
++    /// the client resumed: the connection has time to follow
++    resumed: Instant,
++    /// as last reported by [`Heard::look`]
++    link: Link,
++}
++
++impl Heard {
++    pub fn new(now: Instant) -> Self {
++        Self { packet: now, check: now, resumed: now, link: Link::Up }
++    }
++
++    /// Something came from an address of the client. Once the connection is lost,
++    /// only a check brings it back: a packet may be anybody's.
++    pub fn packet(&mut self, now: Instant) {
++        if self.link == Link::Up {
++            self.packet = now;
++        }
++    }
++
++    /// The ICE agent answers a check. It does that only when the signature is right.
++    pub fn check(&mut self, now: Instant) {
++        (self.packet, self.check) = (now, now);
++    }
++
++    pub fn resumed(&mut self, now: Instant) {
++        self.resumed = now;
++    }
++
++    /// The state of the connection, if it is another one than at the last look.
++    pub fn look(&mut self, now: Instant) -> Option<Link> {
++        let last = self.packet.min(self.check + CHECKED_FOR);
++        let link = if now.saturating_duration_since(last) < SILENT_AFTER {
++            Link::Up
++        } else if now.saturating_duration_since(last.max(self.resumed)) < FAILED_AFTER {
++            Link::Silent
++        } else {
++            Link::Failed
++        };
++        (std::mem::replace(&mut self.link, link) != link).then_some(link)
++    }
++}
++
++/// How the two connections of a participant are, on its home shard.
++#[derive(Debug, Default)]
++pub struct Away {
++    publisher: Link,
++    subscriber: Link,
++    /// when the person is removed
++    gone_at: Option<Instant>,
++}
++
++impl Away {
++    pub fn is_lost(&self) -> bool {
++        self.publisher != Link::Up || self.subscriber != Link::Up
++    }
++
++    pub fn is_gone(&self, now: Instant) -> bool {
++        self.gone_at.is_some_and(|at| at <= now)
++    }
++
++    pub fn resumed(&mut self) {
++        self.gone_at = None;
++    }
++}
++
++impl Engine {
++    /// Which connections went silent, and who is away for too long.
++    pub(crate) fn away_tick(&mut self, now: Instant) {
++        let connected = self.pcs.iter_mut().filter(|(_, pc)| pc.ever_connected);
++        let changed: Vec<(PcId, Link)> = connected.filter_map(|(id, pc)| Some((*id, pc.heard.look(now)?))).collect();
++        for (id, link) in changed {
++            self.on_link(id, link, now);
++        }
++        let gone: Vec<Pid> = self.parts.values().filter(|p| !p.closed && p.away.is_gone(now)).map(|p| p.pid).collect();
++        for pid in gone {
++            self.close_participant(pid, pb::DisconnectReason::ConnectionTimeout, true);
++        }
++    }
++
++    /// A connection of this shard went silent, failed or came back.
++    pub(crate) fn on_link(&mut self, id: PcId, link: Link, now: Instant) {
++        tracing::debug!(?id, ?link, "the network of a client");
++        let sub = self.sub_by_pc.get(&id).copied();
++        if link == Link::Up {
++            self.send_key_frames(id, now);
++        }
++        match sub {
++            Some(sub) if id.role() == crate::pc::PcRole::Subscriber => {
++                self.relay(sub.home, Relay::SubLink { sub, link }, now);
++            }
++            _ => self.on_client_link(id.pid(), false, link, now),
++        }
++    }
++
++    /// Home side of [`Engine::on_link`].
++    pub(crate) fn on_client_link(&mut self, pid: Pid, subscriber: bool, link: Link, now: Instant) {
++        let Some(p) = self.parts.get_mut(&pid).filter(|p| !p.closed) else { return };
++        let was_lost = p.away.is_lost();
++        *(if subscriber { &mut p.away.subscriber } else { &mut p.away.publisher }) = link;
++        let is_lost = p.away.is_lost();
++        if !is_lost {
++            p.away.gone_at = None;
++        }
++        if was_lost != is_lost {
++            self.tell_quality(pid);
++        }
++        if link == Link::Failed {
++            self.wait_for_resume(pid, now);
++        }
++    }
++
++    /// LiveKit: `onAnyTransportFailed`, pkg/rtc/participant.go:3049.
++    fn wait_for_resume(&mut self, pid: Pid, now: Instant) {
++        let Some(p) = self.parts.get_mut(&pid) else { return };
++        let reason = pb::DisconnectReason::ConnectionTimeout;
++        if p.one_shot {
++            // there is no signal connection to come back on
++            self.close_participant(pid, reason, false);
++            return;
++        }
++        // an older client would take it for the end
++        if p.protocol() > 12 {
++            p.send(Resp::Leave(crate::session::leave_request(p.protocol(), reason, pb::leave_request::Action::Resume)));
++        }
++        p.signal.close();
++        // the second connection to fail does not give more time
++        p.away.gone_at.get_or_insert(now + GONE_AFTER);
++    }
++
++    /// The client missed pictures and shows none without a key frame. It asks for
++    /// one itself once it has seen the gap, which takes longer.
++    fn send_key_frames(&mut self, id: PcId, now: Instant) {
++        let Some(s) = self.sub_by_pc.get(&id).and_then(|sub| self.subs.get(sub)) else { return };
++        let pictures = s.downtracks.iter().filter(|(_, dt)| dt.meta.kind == MediaKind::Video && !dt.disabled);
++        let layer = |dt: &DownTrack| dt.selector.needs_keyframe().or(dt.selector.current()).unwrap_or(0);
++        let wanted: Vec<_> = pictures.map(|(track, dt)| (*track, layer(dt), dt.codec)).collect();
++        for (track, layer, codec) in wanted {
++            self.want_keyframe(track, layer, codec, now);
++        }
++    }
++
++    /// The others hear at once that somebody is lost or back.
++    fn tell_quality(&mut self, pid: Pid) {
++        let Some(p) = self.parts.get(&pid).filter(|p| p.state == ParticipantState::Active) else { return };
++        let room = p.room.clone();
++        if let Some(info) = self.quality_info(pid) {
++            self.send_quality(&room, &[(pid, info)]);
++        }
++    }
++}
+diff --git a/crates/rtc/src/engine.rs b/crates/rtc/src/engine.rs
+index a67365a6f..d8ea19922 100644
+--- a/crates/rtc/src/engine.rs
++++ b/crates/rtc/src/engine.rs
+@@ -17,7 +17,7 @@ use crabkit_proto as pb;
+ use crabkit_sfu::audio_level::AudioLevelConfig;
+ use std::collections::{HashMap as FxHashMap, HashSet as FxHashSet};
+ use str0m::net::{Protocol, Receive};
+-use str0m::{Event, IceConnectionState, Input, Output};
++use str0m::{Event, Input, Output};
+ 
+ use crate::pc::{Pc, PcId, PcRole, RtcSettings};
+ use crate::queue::Notify;
+@@ -27,6 +27,8 @@ use crate::udp::{TxBatch, stun_server_ufrag};
+ 
+ /// str0m gives a connection that waits for nothing a time in a hundred years.
+ const NEVER: Duration = Duration::from_secs(24 * 60 * 60);
++/// The message type of the answer to a STUN check (RFC 8489, section 5).
++const STUN_BINDING_SUCCESS: [u8; 2] = [1, 1];
+ 
+ /// Static configuration shared by all engines.
+ pub struct EngineConfig {
+@@ -415,6 +417,7 @@ impl Engine {
+             self.addr_map.remove(&source);
+             return;
+         };
++        pc.heard.packet(now);
+         let Ok(contents) = data.try_into() else { return };
+         let input = Input::Receive(
+             now,
+@@ -462,6 +465,7 @@ impl Engine {
+             self.tcp_addr_map.remove(&key);
+             return;
+         };
++        pc.heard.packet(now);
+         let Ok(contents) = data.try_into() else { return };
+         let input = Input::Receive(now, Receive { proto: Protocol::Tcp, source: remote, destination: local, contents });
+         if let Err(e) = pc.rtc.handle_input(input) {
+@@ -542,6 +546,9 @@ impl Engine {
+                     return;
+                 }
+             };
++            if matches!(&out, Output::Transmit(t) if t.contents.starts_with(&STUN_BINDING_SUCCESS)) {
++                pc.heard.check(now);
++            }
+             match out {
+                 Output::Transmit(t) if t.proto != Protocol::Udp => {
+                     tracing::trace!(src = %t.source, dst = %t.destination, proto = ?t.proto, known = self.tcp_conns.contains_key(&(t.source, t.destination)), "ice-tcp transmit");
+@@ -564,9 +571,12 @@ impl Engine {
+                 }
+                 Output::Timeout(t) => {
+                     let alive = pc.rtc.is_alive();
++                    let link = (alive && pc.ever_connected).then(|| pc.heard.look(now)).flatten();
+                     self.set_timer(id, (t < now + NEVER).then_some(t));
+                     if !alive {
+                         self.on_pc_failed(id, now);
++                    } else if let Some(link) = link {
++                        self.on_link(id, link, now);
+                     }
+                     return;
+                 }
+@@ -578,17 +588,8 @@ impl Engine {
+     fn on_event(&mut self, id: PcId, e: Event, now: Instant) {
+         match e {
+             Event::Connected => self.on_pc_connected(id, now),
+-            Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
+-                // before the first connection "disconnected" only means "no pair
+-                // to check yet": ICE-TCP/peer-reflexive pairs appear when the
+-                // client's checks arrive. Never-connected sessions are reaped by
+-                // the join timeout instead.
+-                if self.pcs.get(&id).is_some_and(|pc| pc.ever_connected) {
+-                    self.on_pc_failed(id, now)
+-                } else {
+-                    tracing::debug!(?id, "ice disconnected before first connection; waiting for checks");
+-                }
+-            }
++            // `Disconnected` ends nothing: see `crate::away`, and the join timeout for a
++            // connection that never was
+             Event::IceConnectionStateChange(s) => tracing::debug!(?id, ?s, "ice state"),
+             Event::MediaAdded(m) if id.role() == PcRole::Publisher => {
+                 self.on_media_added(id, m.mid, m.kind, m.direction, now)
+diff --git a/crates/rtc/src/fanout.rs b/crates/rtc/src/fanout.rs
+index 88a11cd28..7c44df0cc 100644
+--- a/crates/rtc/src/fanout.rs
++++ b/crates/rtc/src/fanout.rs
+@@ -111,6 +111,8 @@ pub enum Relay {
+     Signal { sub: SubId, msg: Box<pb::SignalResponse> },
+     KeyframeReq { track: TrackRef, layer: u8, codec: Option<Codec> },
+     SubState { sub: SubId, connected: bool },
++    /// the network of the client went away or came back
++    SubLink { sub: SubId, link: crate::away::Link },
+     SubStats { sub: SubId, loss: f32, rtt_ms: u32 },
+     DownState { sub: SubId, track: TrackRef, state: DownState },
+     // ---- ForwardParticipant (source home ↔ destination home)
+@@ -252,6 +254,7 @@ impl Engine {
+                 if let Some(pc_id) = self.subs.get(&sub).map(|s| s.pc) {
+                     if let Some(pc) = self.pcs.get_mut(&pc_id) {
+                         pc.ice_restart_needed = true;
++                        pc.heard.resumed(now);
+                         if let Some((_, offer)) = &mut pc.pending {
+                             pc.offer_id += 1;
+                             offer.id = pc.offer_id;
+@@ -300,6 +303,7 @@ impl Engine {
+                 self.request_codec_keyframe(track.key, layer, codec, now)
+             }
+             Relay::SubState { sub, connected } => self.on_sub_state(sub.pid, connected, now),
++            Relay::SubLink { sub, link } => self.on_client_link(sub.pid, true, link, now),
+             Relay::SubStats { sub, loss, rtt_ms } => self.on_sub_stats(sub.pid, loss, rtt_ms),
+             Relay::DownState { sub, track, state } => {
+                 // only an existing subscription's state (a late report for a
+@@ -347,7 +351,7 @@ impl Engine {
+         self.relay(track.home, Relay::DownState { sub, track, state }, now);
+     }
+ 
+-    fn want_keyframe(&mut self, track: TrackRef, layer: u8, codec: Option<Codec>, now: Instant) {
++    pub(crate) fn want_keyframe(&mut self, track: TrackRef, layer: u8, codec: Option<Codec>, now: Instant) {
+         self.relay(track.home, Relay::KeyframeReq { track, layer, codec }, now);
+     }
+ 
+diff --git a/crates/rtc/src/features.rs b/crates/rtc/src/features.rs
+index b64ac08c9..b492a92ec 100644
+--- a/crates/rtc/src/features.rs
++++ b/crates/rtc/src/features.rs
+@@ -156,57 +156,75 @@ impl Engine {
+         let rooms: Vec<String> = self.rooms.keys().cloned().collect();
+         for room in rooms {
+             let pids = self.rooms[&room].participants.clone();
+-            let mut infos: Vec<(Pid, pb::ConnectionQualityInfo, bool)> = Vec::new();
++            let mut infos: Vec<(Pid, pb::ConnectionQualityInfo)> = Vec::new();
++            let mut changed = false;
+             for pid in &pids {
+-                let Some(p) = self.parts.get_mut(pid) else { continue };
+-                if p.state != crate::state::ParticipantState::Active {
+-                    continue;
++                let was = self.parts.get(pid).map(|p| (p.quality, p.quality_sent));
++                let counts = |p: &&mut crate::state::Participant| {
++                    p.state == crate::state::ParticipantState::Active && !p.away.is_lost()
++                };
++                if let Some(p) = self.parts.get_mut(pid).filter(counts) {
++                    let tracks = &self.tracks;
++                    let has_video = p
++                        .published
++                        .iter()
++                        .chain(p.subscribed.iter())
++                        .any(|k| tracks.get(k).is_some_and(|t| t.info.r#type == pb::TrackType::Video as i32));
++                    let w = loss_weight(has_video);
++                    let up = if p.is_publisher { packet_score(p.net.pub_loss, p.net.pub_rtt_ms, w) } else { 100.0 };
++                    let down = packet_score(p.net.sub_loss, p.net.sub_rtt_ms.max(p.net.pub_rtt_ms), w);
++                    p.quality_score = smooth(p.quality_score, up.min(down));
+                 }
+-                let tracks = &self.tracks;
+-                let has_video = p
+-                    .published
+-                    .iter()
+-                    .chain(p.subscribed.iter())
+-                    .any(|k| tracks.get(k).is_some_and(|t| t.info.r#type == pb::TrackType::Video as i32));
+-                let w = loss_weight(has_video);
+-                let up = if p.is_publisher { packet_score(p.net.pub_loss, p.net.pub_rtt_ms, w) } else { 100.0 };
+-                let down = packet_score(p.net.sub_loss, p.net.sub_rtt_ms.max(p.net.pub_rtt_ms), w);
+-                p.quality_score = smooth(p.quality_score, up.min(down));
+-                let q = quality_of(p.quality_score);
+-                let mos = mos(p.quality_score);
+-                let changed = p.quality != q as i32 || !p.quality_sent;
+-                p.quality = q as i32;
+-                p.quality_sent = true;
+-                infos.push((*pid, pb::ConnectionQualityInfo { participant_sid: p.sid.clone(), quality: q as i32, score: mos }, changed));
++                let Some(info) = self.quality_info(*pid) else { continue };
++                changed |= was != Some((info.quality, true));
++                infos.push((*pid, info));
+             }
+-            if !infos.iter().any(|(_, _, c)| *c) {
++            if changed {
++                self.send_quality(&room, &infos);
++            }
++        }
++    }
++
++    /// The quality to tell of an active participant, as of the last round.
++    pub(crate) fn quality_info(&mut self, pid: Pid) -> Option<pb::ConnectionQualityInfo> {
++        let p = self.parts.get_mut(&pid).filter(|p| p.state == crate::state::ParticipantState::Active)?;
++        let (quality, score) = if p.away.is_lost() {
++            (pb::ConnectionQuality::Lost, 0.0)
++        } else {
++            (quality_of(p.quality_score), p.quality_score)
++        };
++        p.quality = quality as i32;
++        p.quality_sent = true;
++        Some(pb::ConnectionQualityInfo { participant_sid: p.sid.clone(), quality: quality as i32, score: mos(score) })
++    }
++
++    /// Everybody hears of themselves and of those whose tracks they receive.
++    pub(crate) fn send_quality(&self, room: &str, infos: &[(Pid, pb::ConnectionQualityInfo)]) {
++        let Some(room) = self.rooms.get(room) else { return };
++        let by_pid: std::collections::HashMap<Pid, &pb::ConnectionQualityInfo> = infos.iter().map(|(p, i)| (*p, i)).collect();
++        let mut publishers: Vec<Pid> = Vec::new();
++        for recv in &room.participants {
++            let Some(r) = self.parts.get(recv) else { continue };
++            if !r.ready() || r.protocol() <= 4 {
+                 continue;
+             }
+-            let by_pid: std::collections::HashMap<Pid, usize> = infos.iter().enumerate().map(|(i, (p, _, _))| (*p, i)).collect();
+-            let mut publishers: Vec<Pid> = Vec::new();
+-            for recv in &pids {
+-                let Some(r) = self.parts.get(recv) else { continue };
+-                if !r.ready() || r.protocol() <= 4 {
+-                    continue;
+-                }
+-                // self + publishers this receiver subscribes to (deduped)
+-                publishers.clear();
+-                publishers.push(*recv);
+-                publishers.extend(r.subscribed.iter().filter_map(|k| self.tracks.get(k)).map(|t| t.publisher));
+-                publishers.sort_unstable();
+-                publishers.dedup();
+-                let mut updates: Vec<pb::ConnectionQualityInfo> =
+-                    publishers.iter().filter_map(|p| by_pid.get(p)).map(|i| infos[*i].1.clone()).collect();
+-                if r.protocol() <= 10 {
+-                    for u in &mut updates {
+-                        if u.quality == pb::ConnectionQuality::Lost as i32 {
+-                            u.quality = pb::ConnectionQuality::Poor as i32;
+-                        }
++            // self + publishers this receiver subscribes to (deduped)
++            publishers.clear();
++            publishers.push(*recv);
++            publishers.extend(r.subscribed.iter().filter_map(|k| self.tracks.get(k)).map(|t| t.publisher));
++            publishers.sort_unstable();
++            publishers.dedup();
++            let mut updates: Vec<pb::ConnectionQualityInfo> =
++                publishers.iter().filter_map(|p| by_pid.get(p)).map(|i| (*i).clone()).collect();
++            if r.protocol() <= 10 {
++                for u in &mut updates {
++                    if u.quality == pb::ConnectionQuality::Lost as i32 {
++                        u.quality = pb::ConnectionQuality::Poor as i32;
+                     }
+                 }
+-                if !updates.is_empty() {
+-                    r.send(Resp::ConnectionQuality(pb::ConnectionQualityUpdate { updates }));
+-                }
++            }
++            if !updates.is_empty() {
++                r.send(Resp::ConnectionQuality(pb::ConnectionQualityUpdate { updates }));
+             }
+         }
+     }
+diff --git a/crates/rtc/src/forward.rs b/crates/rtc/src/forward.rs
+index 667922cfa..c41709461 100644
+--- a/crates/rtc/src/forward.rs
++++ b/crates/rtc/src/forward.rs
+@@ -553,6 +553,7 @@ impl Engine {
+             sub_host: None,
+             sub_connected: false,
+             sub_ever_connected: false,
++            away: Default::default(),
+             pending_tracks: Vec::new(),
+             unbound: Vec::new(),
+             refused: [0; 2],
+diff --git a/crates/rtc/src/lib.rs b/crates/rtc/src/lib.rs
+index 4e59a8808..75e1adbe2 100644
+--- a/crates/rtc/src/lib.rs
++++ b/crates/rtc/src/lib.rs
+@@ -20,6 +20,7 @@ pub mod link;
+ pub mod datatrack;
+ pub mod agents;
+ mod assign;
++mod away;
+ mod early_settings;
+ mod engine;
+ pub mod ids;
+diff --git a/crates/rtc/src/pc.rs b/crates/rtc/src/pc.rs
+index 481e85819..02f46793b 100644
+--- a/crates/rtc/src/pc.rs
++++ b/crates/rtc/src/pc.rs
+@@ -87,6 +87,7 @@ pub struct Pc {
+     pub next_timeout: Option<Instant>,
+     pub connected: bool,
+     pub ever_connected: bool,
++    pub heard: crate::away::Heard,
+     /// server-originated offer awaiting the client's answer (subscriber), and
+     /// what the client was sent
+     pub pending: Option<(SdpPendingOffer, Box<crabkit_proto::SessionDescription>)>,
+@@ -165,6 +166,7 @@ impl Pc {
+             next_timeout: Some(now),
+             connected: false,
+             ever_connected: false,
++            heard: crate::away::Heard::new(now),
+             pending: None,
+             offer_id: 0,
+             negotiation_needed: false,
+diff --git a/crates/rtc/src/session.rs b/crates/rtc/src/session.rs
+index 33ca5c7f2..40f36ef94 100644
+--- a/crates/rtc/src/session.rs
++++ b/crates/rtc/src/session.rs
+@@ -336,6 +336,7 @@ impl Engine {
+             sub_host: Some(sub_host),
+             sub_connected: false,
+             sub_ever_connected: false,
++            away: Default::default(),
+             pending_tracks: Vec::new(),
+             unbound: Vec::new(),
+             refused: [0; 2],
+@@ -435,6 +436,7 @@ impl Engine {
+         let signal = LocalQueue::signal();
+         p.signal = signal.clone();
+         p.client = params.client.clone();
++        p.away.resumed();
+         // its offers may now come before the announcements (see `crate::assign`)
+         p.marks = [false; 2];
+         let sid = p.sid.clone();
+@@ -461,8 +463,12 @@ impl Engine {
+         if let Some(info) = room_info {
+             p.send(Resp::RoomUpdate(pb::RoomUpdate { room: Some(info) }));
+         }
++        let (publisher, sub_host) = (p.publisher, p.sub_host.filter(|_| !p.single_pc));
++        if let Some(pc) = self.pcs.get_mut(&publisher) {
++            pc.heard.resumed(now);
++        }
+         // ICE restart on the subscriber PC
+-        if let (Some(host), false) = (p.sub_host, p.single_pc) {
++        if let Some(host) = sub_host {
+             let sub = self.sub_id(pid);
+             self.relay(host, crate::fanout::Relay::IceRestart { sub }, now);
+         }
+@@ -915,6 +921,7 @@ impl Engine {
+             }
+             self.close_participant(pid, pb::DisconnectReason::JoinFailure, true);
+         }
++        self.away_tick(now);
+         self.update_speakers(now);
+         self.update_connection_quality(now);
+         self.rpc_tick(now);
+diff --git a/crates/rtc/src/state.rs b/crates/rtc/src/state.rs
+index eba64944d..e6f9a840f 100644
+--- a/crates/rtc/src/state.rs
++++ b/crates/rtc/src/state.rs
+@@ -67,6 +67,7 @@ pub struct Participant {
+     pub sub_host: Option<u16>,
+     pub sub_connected: bool,
+     pub sub_ever_connected: bool,
++    pub away: crate::away::Away,
+ 
+     /// AddTrackRequests awaiting their media (by client cid)
+     pub pending_tracks: Vec<PendingTrack>,
+diff --git a/crates/rtc/src/tests.rs b/crates/rtc/src/tests.rs
+index 79e625d60..6303a1ff9 100644
+--- a/crates/rtc/src/tests.rs
++++ b/crates/rtc/src/tests.rs
+@@ -20,6 +20,7 @@ use crate::session::JoinParams;
+ use crate::state::{Pid, PublishedTrack, TrackKey};
+ 
+ mod assign;
++mod away;
+ mod quiet;
+ mod resume;
+ mod sections;
+diff --git a/crates/rtc/src/tests/away.rs b/crates/rtc/src/tests/away.rs
+new file mode 100644
+index 000000000..282421789
+--- /dev/null
++++ b/crates/rtc/src/tests/away.rs
+@@ -0,0 +1,485 @@
++//! What happens to a person whose network goes away (see `crate::away`).
++
++use str0m::media::MediaKind::Audio;
++
++use super::wire::{DEWI, DOWN, MAYA, Net, ROOM, UP, call, hears, join_params, nets, resume, s};
++use super::*;
++use crate::away::{FAILED_AFTER, GONE_AFTER, SILENT_AFTER};
++use crate::session::JoinError;
++
++const LOST: pb::ConnectionQuality = pb::ConnectionQuality::Lost;
++
++/// Those with a connection for each direction.
++fn with_two_connections() -> [Net; 2] {
++    [call(Net::new()), call(Net::two_shards())]
++}
++
++/// What the client is told of Maya from `since` on, without repetitions.
++fn told_of_maya(net: &Net, who: usize, since: Instant) -> Vec<(Duration, pb::ConnectionQuality)> {
++    let sid = &net.clients[MAYA].joined.sid;
++    let mut told: Vec<_> =
++        net.clients[who].quality.iter().filter(|(at, of, _)| *at >= since && of == sid).map(|(at, _, q)| (*at - since, *q)).collect();
++    told.dedup_by_key(|(_, q)| *q);
++    told
++}
++
++/// `at` is `wait` after the loss: a little earlier, since the last packet came before it, or as
++/// much later as it takes to notice.
++fn assert_about(at: Duration, wait: Duration) {
++    assert!(at + s(0.05) >= wait && at < wait + s(0.25), "{at:?} instead of {wait:?}");
++}
++
++/// How long after `start` Maya is removed.
++fn until_gone(net: &mut Net, start: Instant) -> Duration {
++    while net.is_there(MAYA) {
++        net.pass(s(0.04));
++        assert!(net.now - start < s(60.0), "nothing ends the session");
++    }
++    net.now - start
++}
++
++fn sids(net: &Net) -> (Vec<String>, Vec<String>) {
++    let p = &net.engines[0].parts[&net.clients[MAYA].joined.pid];
++    let sid = |k: &TrackKey| net.engines[0].tracks[k].info.sid.clone();
++    ([vec![p.sid.clone()], p.published.iter().map(sid).collect()].concat(), p.subscribed.iter().map(sid).collect())
++}
++
++/// The person is back: the same one, with the same tracks and subscriptions, seen and heard in
++/// both directions. Those who `missed` pictures start with a key frame, and nobody in these
++/// tests asks for one.
++fn assert_back(net: &mut Net, before: &(Vec<String>, Vec<String>), since: Instant, missed: &[usize]) {
++    net.talk(s(2.0));
++    assert_eq!(&sids(net), before);
++    assert_eq!((hears(net, DEWI, since), hears(net, MAYA, since)), ([true; 2], [true; 2]));
++    for &who in missed {
++        assert!(net.clients[who].got.iter().any(|g| g.at >= since && g.is_key()), "client {who} has no key frame");
++    }
++    // and nothing is left of the loss
++    let later = net.now;
++    net.pass(FAILED_AFTER + GONE_AFTER + s(1.0));
++    assert!(net.is_there(MAYA));
++    assert!(told_of_maya(net, DEWI, later).iter().all(|(_, q)| *q != LOST));
++    let told = told_of_maya(net, DEWI, since);
++    assert!(told.iter().skip_while(|(_, q)| *q == LOST).all(|(_, q)| *q != LOST), "back and lost again: {told:?}");
++    assert!(net.clients[MAYA].closed.is_none());
++}
++
++/// Maya's network is gone for `time`, then it is back.
++fn lose_for(net: &mut Net, time: Duration) -> Instant {
++    let start = net.now;
++    net.lose(MAYA);
++    net.talk(time);
++    net.restore(MAYA);
++    start
++}
++
++#[test]
++fn three_seconds_change_nothing() {
++    for mut net in nets() {
++        let before = sids(&net);
++        let start = lose_for(&mut net, s(3.0));
++        net.talk(s(6.0));
++        assert_eq!((hears(&net, DEWI, net.now - s(0.5)), hears(&net, MAYA, net.now - s(0.5))), ([true; 2], [true; 2]));
++        assert_eq!(sids(&net), before);
++        assert!(told_of_maya(&net, DEWI, start).iter().all(|(_, q)| *q != LOST));
++        assert!(net.clients[MAYA].closed.is_none() && net.clients[MAYA].leaves.is_empty());
++    }
++}
++
++/// The ICE agent has given the connection up meanwhile, the client has not.
++#[test]
++fn a_connection_that_answers_again_goes_on_by_itself() {
++    for time in [14.0, 16.0] {
++        for mut net in nets() {
++            let before = sids(&net);
++            let start = lose_for(&mut net, s(time));
++            let back = net.now;
++            assert_back(&mut net, &before, back, &[DEWI, MAYA]);
++            assert!(net.clients[MAYA].leaves.is_empty());
++            let told = told_of_maya(&net, DEWI, start);
++            let lost = told.iter().position(|(_, q)| *q == LOST).expect("the others are told");
++            assert_about(told[lost].0, SILENT_AFTER);
++            assert!(told[lost + 1].0 < s(time + 3.0), "{told:?}");
++        }
++    }
++}
++
++#[test]
++fn a_resume_brings_the_person_back_until_the_end() {
++    for time in [14.0, 16.0, 17.0, 18.0, 21.5] {
++        for mut net in nets() {
++            let before = sids(&net);
++            lose_for(&mut net, s(time));
++            let back = net.now;
++            resume(&mut net);
++            assert_back(&mut net, &before, back, &[DEWI, MAYA]);
++        }
++    }
++}
++
++#[test]
++fn a_person_who_stays_away_is_told_to_resume_and_then_removed() {
++    for mut net in nets() {
++        let start = net.now;
++        net.lose(MAYA);
++        // the messages it can not get are looked at here
++        net.clients[MAYA].is_mute = false;
++        net.talk(FAILED_AFTER - s(0.1));
++        assert!(net.clients[MAYA].closed.is_none());
++        net.engines[0].events.clear();
++        net.talk(s(0.5));
++        let (at, leave) = net.clients[MAYA].leaves.pop().expect("a leave");
++        assert_about(at - start, FAILED_AFTER);
++        assert_eq!((leave.action(), leave.reason()), (pb::leave_request::Action::Resume, pb::DisconnectReason::ConnectionTimeout));
++        assert_about(net.clients[MAYA].closed.expect("closed") - start, FAILED_AFTER);
++        let gone = until_gone(&mut net, start);
++        assert_about(gone, FAILED_AFTER + GONE_AFTER);
++        assert!(gone > s(21.7), "earlier than LiveKit, by a measurement");
++        net.talk(s(1.0));
++        let seen = &net.clients[DEWI].others["maya"];
++        assert_eq!((seen.state(), seen.disconnect_reason()), (pb::participant_info::State::Disconnected, pb::DisconnectReason::ConnectionTimeout));
++        let left: Vec<_> = net.engines[0].events.iter().filter_map(|e| match e {
++            crate::engine::ServiceEvent::Webhook(w) if w.participant.is_some() && w.track.is_none() => Some(w),
++            _ => None,
++        }).collect();
++        assert_eq!(left.len(), 1);
++        assert_eq!(left[0].event, "participant_left");
++        assert_eq!(left[0].participant.as_ref().expect("who").disconnect_reason(), pb::DisconnectReason::ConnectionTimeout);
++        net.talk(s(2.0));
++        net.restore(MAYA);
++        assert!(matches!(net.resume(MAYA, ROOM, "maya"), Err(JoinError::StateMismatch(l)) if l.action() == pb::leave_request::Action::Reconnect));
++    }
++}
++
++/// Each of the two connections alone, with the other one well.
++#[test]
++fn one_connection_is_enough_to_be_away() {
++    for (way, missed) in [(UP, [DEWI]), (DOWN, [MAYA])] {
++        for mut net in with_two_connections() {
++            let (start, before) = (net.now, sids(&net));
++            net.cut(MAYA, &[way], true);
++            net.talk(s(14.0));
++            assert!(told_of_maya(&net, DEWI, start).iter().any(|(at, q)| *q == LOST && *at < SILENT_AFTER + s(0.25)));
++            net.cut(MAYA, &[way], false);
++            let back = net.now;
++            assert_back(&mut net, &before, back, &missed);
++
++            net.cut(MAYA, &[way], true);
++            net.talk(FAILED_AFTER + s(0.5));
++            assert!(net.is_there(MAYA) && net.clients[MAYA].closed.is_some());
++            net.cut(MAYA, &[way], false);
++            let back = net.now;
++            resume(&mut net);
++            assert_back(&mut net, &before, back, &missed);
++
++            net.cut(MAYA, &[way], true);
++            net.talk(FAILED_AFTER + GONE_AFTER + s(0.5));
++            assert!(!net.is_there(MAYA));
++        }
++    }
++}
++
++/// The second connection to fail gives no more time than the first.
++#[test]
++fn the_first_connection_to_fail_decides_when_the_person_goes() {
++    for (first, second) in [(UP, DOWN), (DOWN, UP)] {
++        for mut net in with_two_connections() {
++            let start = net.now;
++            net.cut(MAYA, &[first], true);
++            net.talk(s(3.0));
++            net.cut(MAYA, &[second], true);
++            assert_about(until_gone(&mut net, start), FAILED_AFTER + GONE_AFTER);
++        }
++    }
++}
++
++/// The new signal connection comes before the server hears that the old one is closed, or after.
++#[test]
++fn the_old_signal_connection_ends_nobody() {
++    for closed_first in [true, false] {
++        for time in [14.0, 18.0] {
++            for mut net in nets() {
++                let before = sids(&net);
++                let old = net.clients[MAYA].joined.signal.clone();
++                lose_for(&mut net, s(time));
++                let back = net.now;
++                if closed_first {
++                    net.close_signal(MAYA, &old);
++                    net.talk(s(0.5));
++                    resume(&mut net);
++                } else {
++                    resume(&mut net);
++                    net.talk(s(0.5));
++                    net.close_signal(MAYA, &old);
++                }
++                assert_back(&mut net, &before, back, &[DEWI, MAYA]);
++            }
++        }
++    }
++}
++
++/// The signal connection was closed first: that does not make the time longer.
++#[test]
++fn without_a_signal_connection_the_time_is_the_same() {
++    for mut net in nets() {
++        let old = net.clients[MAYA].joined.signal.clone();
++        net.lose(MAYA);
++        net.close_signal(MAYA, &old);
++        net.talk(FAILED_AFTER + GONE_AFTER - s(0.1));
++        assert!(net.is_there(MAYA));
++        net.talk(s(0.4));
++        assert!(!net.is_there(MAYA));
++    }
++}
++
++/// A resume over signalling only, as with a firewall that lets no media through, or that of one
++/// connection.
++#[test]
++fn a_resume_that_no_connection_follows_does_not_last() {
++    let check = |mut net: Net, ways: &[usize]| {
++        net.cut(MAYA, ways, true);
++        net.talk(s(18.0));
++        let resumed = net.now;
++        net.resume(MAYA, ROOM, "maya").expect("resumed");
++        net.talk(FAILED_AFTER - s(0.1));
++        assert!(net.clients[MAYA].closed.is_none());
++        net.talk(s(0.4));
++        assert_about(net.clients[MAYA].closed.expect("closed again") - resumed, FAILED_AFTER);
++        assert!(net.is_there(MAYA));
++        net.talk(GONE_AFTER);
++        assert!(!net.is_there(MAYA));
++    };
++    check(call(Net::single_pc()), &[UP]);
++    for ways in [&[UP][..], &[DOWN], &[UP, DOWN]] {
++        for net in with_two_connections() {
++            check(net, ways);
++        }
++    }
++}
++
++/// The connection is back in the last seconds and no resume follows. That stops the clock, and the
++/// person stays as long as the media goes on.
++#[test]
++fn a_connection_that_comes_back_late_needs_no_resume() {
++    for mut net in nets() {
++        lose_for(&mut net, s(19.0));
++        net.clients[MAYA].is_mute = true;
++        net.talk(s(60.0));
++        assert!(net.is_there(MAYA));
++        let start = net.now;
++        net.lose(MAYA);
++        assert_about(until_gone(&mut net, start), FAILED_AFTER + GONE_AFTER);
++    }
++}
++
++/// Short losses do not add up, and only the client stops the clock.
++#[test]
++fn every_loss_has_its_own_time() {
++    for mut net in nets() {
++        for _ in 0..3 {
++            lose_for(&mut net, s(14.0));
++            net.talk(s(3.0));
++        }
++        assert!(net.is_there(MAYA) && net.clients[MAYA].leaves.is_empty());
++        let start = net.now;
++        net.lose(MAYA);
++        assert_about(until_gone(&mut net, start), FAILED_AFTER + GONE_AFTER);
++    }
++}
++
++/// Packets with the address of the client, and a check without its signature, are not the client.
++#[test]
++fn a_stranger_does_not_keep_the_place() {
++    for mut net in nets() {
++        let ufrags: Vec<Vec<String>> = net.engines.iter().map(|e| e.pcs.values().map(|pc| pc.ufrag.clone()).collect()).collect();
++        let start = net.now;
++        // her signal connection goes on
++        net.cut(MAYA, &[UP, DOWN], true);
++        while net.is_there(MAYA) {
++            net.talk(s(0.5));
++            for way in [UP, DOWN] {
++                net.forge(MAYA, way, &[0x80, 111, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0xf8]);
++                for ufrag in ufrags.iter().flatten() {
++                    net.forge(MAYA, way, &unsigned_check(ufrag));
++                }
++            }
++            assert!(net.now - start < FAILED_AFTER + GONE_AFTER + s(6.5), "kept for a stranger");
++        }
++    }
++}
++
++#[test]
++fn a_stranger_brings_nobody_back() {
++    for mut net in nets() {
++        let start = net.now;
++        net.cut(MAYA, &[UP, DOWN], true);
++        net.talk(s(11.0));
++        for way in [UP, DOWN] {
++            net.forge(MAYA, way, &[0x80, 111, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0xf8]);
++        }
++        net.talk(s(1.0));
++        let told = told_of_maya(&net, DEWI, start);
++        assert_eq!(told.last().map(|(_, q)| *q), Some(LOST));
++        assert_eq!(told.iter().filter(|(_, q)| *q == LOST).count(), 1, "{told:?}");
++    }
++}
++
++fn unsigned_check(ufrag: &str) -> Vec<u8> {
++    let mut name = format!("{ufrag}:abcd").into_bytes();
++    let len = name.len() as u16;
++    name.resize(name.len().next_multiple_of(4), 0);
++    let mut check = vec![0, 1];
++    check.extend((name.len() as u16 + 4 + 8 + 24).to_be_bytes());
++    check.extend([0x21, 0x12, 0xa4, 0x42, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
++    check.extend([&[0, 6][..], &len.to_be_bytes(), &name].concat());
++    check.extend([0, 0x24, 0, 4, 0, 0, 1, 0]); // PRIORITY
++    check.extend([&[0, 8, 0, 20][..], &[7; 20]].concat()); // a MESSAGE-INTEGRITY that is wrong
++    check
++}
++
++#[test]
++fn a_person_who_is_away_has_a_place_in_a_full_room() {
++    for mut net in nets() {
++        net.engines[0].rooms.get_mut(ROOM).expect("room").info.max_participants = 2;
++        let now = net.now;
++        let start = now;
++        let third = |net: &mut Net| {
++            let now = net.now;
++            net.engines[0].join(join_params(ROOM, "raka", 16), now).map(|_| ())
++        };
++        net.lose(MAYA);
++        for at in [11.0, 16.0, 18.0, 21.5] {
++            let wait = s(at) - (net.now - start);
++            net.talk(wait);
++            assert!(matches!(third(&mut net), Err(JoinError::MaxParticipants)), "at {at}");
++            assert_eq!(net.engines[0].stats().participants, 2);
++        }
++        net.talk(s(1.0));
++        assert!(third(&mut net).is_ok());
++    }
++}
++
++/// Whoever ends the session of a person who is away ends it at once and for good.
++#[test]
++fn an_end_on_purpose_does_not_wait() {
++    type End = fn(&mut Net);
++    let leave: End = |net| net.signal(MAYA, Req::Leave(Default::default()));
++    let remove: End = |net| net.engines[0].remove_participant(ROOM, "maya", net.now).expect("removed");
++    let end: End = |net| assert!(net.engines[0].close_room(ROOM, pb::DisconnectReason::RoomDeleted));
++    for end in [leave, remove, end] {
++        for time in [12.0, 19.0] {
++            for mut net in nets() {
++                net.lose(MAYA);
++                net.talk(s(time));
++                assert!(net.is_there(MAYA));
++                end(&mut net);
++                assert!(!net.is_there(MAYA));
++                net.pass(GONE_AFTER);
++            }
++        }
++    }
++}
++
++/// Somebody whose signal connection is closed stays with the media, and can still be removed. Then
++/// nothing they send is passed on, and they receive nothing.
++#[test]
++fn a_person_with_media_and_no_signal_connection_can_be_removed() {
++    for mut net in nets() {
++        let signal = net.clients[MAYA].joined.signal.clone();
++        net.close_signal(MAYA, &signal);
++        net.clients[MAYA].is_mute = true;
++        net.talk(s(40.0));
++        let since = net.now - s(0.5);
++        assert_eq!((hears(&net, DEWI, since), hears(&net, MAYA, since)), ([true; 2], [true; 2]));
++
++        net.engines[0].remove_participant(ROOM, "maya", net.now).expect("removed");
++        let removed = net.now;
++        assert!(!net.is_there(MAYA));
++        net.talk(s(3.0));
++        assert_eq!((hears(&net, DEWI, removed), hears(&net, MAYA, removed)), ([false; 2], [false; 2]));
++    }
++}
++
++#[test]
++fn a_second_join_takes_the_place_at_once() {
++    for time in [12.0, 19.0] {
++        for mut net in nets() {
++            net.lose(MAYA);
++            net.talk(s(time));
++            let again = net.join(ROOM, "maya");
++            assert!(!net.is_there(MAYA) && net.is_there(again));
++            net.publish(again, Audio);
++            net.talk(FAILED_AFTER + GONE_AFTER);
++            assert!(net.is_there(again) && net.clients[again].leaves.is_empty());
++        }
++    }
++}
++
++/// Protocol 10 does not know that a connection can be lost, protocol 12 not that it can be resumed
++/// after a leave.
++#[test]
++fn older_clients_are_told_what_they_know() {
++    for (protocol, quality) in [(10, pb::ConnectionQuality::Poor), (12, LOST)] {
++        let mut net = call(Net::new());
++        let old = net.join_as(join_params(ROOM, "raka", protocol));
++        net.talk(s(6.0));
++        let start = net.now;
++        net.lose(MAYA);
++        net.talk(s(11.0));
++        assert_eq!(told_of_maya(&net, old, start).last().map(|(_, q)| *q), Some(quality), "protocol {protocol}");
++
++        let start = net.now;
++        net.cut(old, &[UP, DOWN], true);
++        net.talk(FAILED_AFTER + s(0.5));
++        assert_about(net.clients[old].closed.expect("closed") - start, FAILED_AFTER);
++        assert!(net.clients[old].leaves.is_empty());
++    }
++}
++
++/// Somebody starts to publish while she is away, and the offer for it does not reach her.
++#[test]
++fn what_happened_meanwhile_is_there_after_the_resume() {
++    for time in [14.0, 19.0] {
++        for mut net in nets() {
++            net.lose(MAYA);
++            net.talk(s(5.0));
++            let raka = net.join(ROOM, "raka");
++            net.publish(raka, Audio);
++            net.talk(s(time - 5.0));
++            net.cut(MAYA, &[UP, DOWN], false);
++            resume(&mut net);
++            net.talk(s(3.0));
++            // only Raka speaks
++            net.cut(DEWI, &[UP], true);
++            net.pass(s(0.5));
++            let since = net.now;
++            net.talk(s(2.0));
++            assert!(hears(&net, MAYA, since)[0], "Raka is not heard after {time} s");
++        }
++    }
++}
++
++/// Without a signal connection to come back on there is nothing to wait for.
++#[test]
++fn a_session_without_signalling_ends_when_its_connection_failed() {
++    let mut net = call(Net::new());
++    let pid = net.clients[MAYA].joined.pid;
++    net.engines[0].parts.get_mut(&pid).expect("maya").one_shot = true;
++    let start = net.now;
++    net.lose(MAYA);
++    assert_about(until_gone(&mut net, start), FAILED_AFTER);
++}
++
++/// A client whose media never arrived has the time to join, as before.
++#[test]
++fn a_connection_that_never_was_is_not_away() {
++    let mut net = Net::new();
++    let who = net.join(ROOM, "maya");
++    net.cut(who, &[UP, DOWN], true);
++    net.publish(who, Audio);
++    net.pass(s(58.0));
++    assert!(net.is_there(who) && net.clients[who].leaves.is_empty());
++    net.pass(s(4.0));
++    assert!(!net.is_there(who));
++    assert_eq!(net.clients[who].leaves[0].1.reason(), pb::DisconnectReason::JoinFailure);
++}
+diff --git a/crates/rtc/src/tests/wire.rs b/crates/rtc/src/tests/wire.rs
+index 2744a2717..134b2d91b 100644
+--- a/crates/rtc/src/tests/wire.rs
++++ b/crates/rtc/src/tests/wire.rs
+@@ -35,6 +35,10 @@ pub struct Got {
+ }
+ 
+ impl Got {
++    pub fn is_key(&self) -> bool {
++        self.kind == MediaKind::Video && Codec::Vp8.is_keyframe(&self.payload)
++    }
++
+     /// Made by the server so that a silent track arrives at all.
+     pub fn is_blank(&self) -> bool {
+         self.payload.len() < 4
+@@ -71,6 +75,14 @@ pub struct Client {
+     pub joined: crate::session::Joined,
+     peers: [Peer; 2],
+     pub got: Vec<Got>,
++    /// what the server says of the quality: (when, participant sid, quality)
++    pub quality: Vec<(Instant, String, pb::ConnectionQuality)>,
++    /// (when, the message)
++    pub leaves: Vec<(Instant, pb::LeaveRequest)>,
++    /// the last state of each participant it was told of
++    pub others: std::collections::HashMap<String, pb::ParticipantInfo>,
++    /// when the server closed the signal connection
++    pub closed: Option<Instant>,
+     /// its signal connection takes nothing and brings nothing
+     pub is_mute: bool,
+     /// one connection for both directions: sections it still has to offer
+@@ -174,6 +186,10 @@ impl Net {
+             joined,
+             peers: [Peer::new(self.now), Peer::new(self.now)],
+             got: Vec::new(),
++            quality: Vec::new(),
++            leaves: Vec::new(),
++            others: Default::default(),
++            closed: None,
+             is_mute: false,
+             sections: Vec::new(),
+             mic: None,
+@@ -189,7 +205,7 @@ impl Net {
+         let params = JoinParams { reconnect: true, single_pc: self.single_pc, ..join_params(room, identity, 16) };
+         let joined = self.engines[0].join(params, self.now)?;
+         let c = &mut self.clients[who];
+-        (c.joined, c.is_mute) = (joined, false);
++        (c.joined, c.closed, c.is_mute) = (joined, None, false);
+         self.settle();
+         Ok(())
+     }
+@@ -246,6 +262,37 @@ impl Net {
+         }
+     }
+ 
++    /// The network of `who` is gone: no packet, no message, and no socket closes.
++    pub fn lose(&mut self, who: usize) {
++        self.cut(who, &[UP, DOWN], true);
++        self.clients[who].is_mute = true;
++    }
++
++    /// The network is back. The old signal connection, if it is still there, brings the client
++    /// what waited in it.
++    pub fn restore(&mut self, who: usize) {
++        self.cut(who, &[UP, DOWN], false);
++        self.clients[who].is_mute = false;
++    }
++
++    /// The signal connection the client has now is closed for the server.
++    pub fn close_signal(&mut self, who: usize, queue: &crate::SignalQueue) {
++        let pid = self.clients[who].joined.pid;
++        self.engines[0].signal_closed(pid, queue, self.now);
++    }
++
++    /// A packet that somebody sends with the address of `who`.
++    pub fn forge(&mut self, who: usize, way: usize, packet: &[u8]) {
++        let from = self.clients[who].peers[way].addr;
++        for e in &mut self.engines {
++            e.on_datagram(self.now, 0, from, packet);
++        }
++    }
++
++    pub fn is_there(&self, who: usize) -> bool {
++        self.engines[0].parts.contains_key(&self.clients[who].joined.pid)
++    }
++
+     /// For `time`, everybody who publishes sends a packet of sound and a picture
+     /// every 40 ms, whether it arrives or not.
+     pub fn talk(&mut self, time: Duration) {
+@@ -360,6 +407,10 @@ impl Net {
+                 moved = true;
+                 self.hear(who, message.into_message().message);
+             }
++            let c = &mut self.clients[who];
++            if c.joined.signal.is_closed() {
++                c.closed.get_or_insert(now);
++            }
+         }
+         if self.clients[who].peers[UP].pending.is_none() && !self.clients[who].sections.is_empty() {
+             moved = true;
+@@ -416,6 +467,7 @@ impl Net {
+     }
+ 
+     fn hear(&mut self, who: usize, message: Option<Resp>) {
++        let now = self.now;
+         let c = &mut self.clients[who];
+         match message {
+             Some(Resp::Answer(a)) => {
+@@ -429,10 +481,15 @@ impl Net {
+                 let sdp = answer.to_sdp_string();
+                 self.signal(who, Req::Answer(pb::SessionDescription { r#type: "answer".into(), sdp, id: o.id, ..Default::default() }));
+             }
++            Some(Resp::ConnectionQuality(q)) => {
++                c.quality.extend(q.updates.into_iter().map(|u| (now, u.participant_sid.clone(), u.quality())));
++            }
++            Some(Resp::Update(u)) => c.others.extend(u.participants.into_iter().map(|p| (p.identity.clone(), p))),
+             Some(Resp::MediaSectionsRequirement(m)) => {
+                 c.sections.extend(std::iter::repeat_n(MediaKind::Audio, m.num_audios as usize));
+                 c.sections.extend(std::iter::repeat_n(MediaKind::Video, m.num_videos as usize));
+             }
++            Some(Resp::Leave(l)) => c.leaves.push((now, l)),
+             _ => {}
+         }
+     }

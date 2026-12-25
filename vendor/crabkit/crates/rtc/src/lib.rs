@@ -20,6 +20,7 @@ pub mod link;
 pub mod datatrack;
 pub mod agents;
 mod assign;
+mod away;
 mod early_settings;
 mod engine;
 pub mod ids;

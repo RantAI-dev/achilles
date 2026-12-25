@@ -35,6 +35,10 @@ pub struct Got {
 }
 
 impl Got {
+    pub fn is_key(&self) -> bool {
+        self.kind == MediaKind::Video && Codec::Vp8.is_keyframe(&self.payload)
+    }
+
     /// Made by the server so that a silent track arrives at all.
     pub fn is_blank(&self) -> bool {
         self.payload.len() < 4
@@ -71,6 +75,14 @@ pub struct Client {
     pub joined: crate::session::Joined,
     peers: [Peer; 2],
     pub got: Vec<Got>,
+    /// what the server says of the quality: (when, participant sid, quality)
+    pub quality: Vec<(Instant, String, pb::ConnectionQuality)>,
+    /// (when, the message)
+    pub leaves: Vec<(Instant, pb::LeaveRequest)>,
+    /// the last state of each participant it was told of
+    pub others: std::collections::HashMap<String, pb::ParticipantInfo>,
+    /// when the server closed the signal connection
+    pub closed: Option<Instant>,
     /// its signal connection takes nothing and brings nothing
     pub is_mute: bool,
     /// one connection for both directions: sections it still has to offer
@@ -174,6 +186,10 @@ impl Net {
             joined,
             peers: [Peer::new(self.now), Peer::new(self.now)],
             got: Vec::new(),
+            quality: Vec::new(),
+            leaves: Vec::new(),
+            others: Default::default(),
+            closed: None,
             is_mute: false,
             sections: Vec::new(),
             mic: None,
@@ -189,7 +205,7 @@ impl Net {
         let params = JoinParams { reconnect: true, single_pc: self.single_pc, ..join_params(room, identity, 16) };
         let joined = self.engines[0].join(params, self.now)?;
         let c = &mut self.clients[who];
-        (c.joined, c.is_mute) = (joined, false);
+        (c.joined, c.closed, c.is_mute) = (joined, None, false);
         self.settle();
         Ok(())
     }
@@ -244,6 +260,37 @@ impl Net {
         for way in ways {
             self.clients[who].peers[*way].cut = cut;
         }
+    }
+
+    /// The network of `who` is gone: no packet, no message, and no socket closes.
+    pub fn lose(&mut self, who: usize) {
+        self.cut(who, &[UP, DOWN], true);
+        self.clients[who].is_mute = true;
+    }
+
+    /// The network is back. The old signal connection, if it is still there, brings the client
+    /// what waited in it.
+    pub fn restore(&mut self, who: usize) {
+        self.cut(who, &[UP, DOWN], false);
+        self.clients[who].is_mute = false;
+    }
+
+    /// The signal connection the client has now is closed for the server.
+    pub fn close_signal(&mut self, who: usize, queue: &crate::SignalQueue) {
+        let pid = self.clients[who].joined.pid;
+        self.engines[0].signal_closed(pid, queue, self.now);
+    }
+
+    /// A packet that somebody sends with the address of `who`.
+    pub fn forge(&mut self, who: usize, way: usize, packet: &[u8]) {
+        let from = self.clients[who].peers[way].addr;
+        for e in &mut self.engines {
+            e.on_datagram(self.now, 0, from, packet);
+        }
+    }
+
+    pub fn is_there(&self, who: usize) -> bool {
+        self.engines[0].parts.contains_key(&self.clients[who].joined.pid)
     }
 
     /// For `time`, everybody who publishes sends a packet of sound and a picture
@@ -360,6 +407,10 @@ impl Net {
                 moved = true;
                 self.hear(who, message.into_message().message);
             }
+            let c = &mut self.clients[who];
+            if c.joined.signal.is_closed() {
+                c.closed.get_or_insert(now);
+            }
         }
         if self.clients[who].peers[UP].pending.is_none() && !self.clients[who].sections.is_empty() {
             moved = true;
@@ -416,6 +467,7 @@ impl Net {
     }
 
     fn hear(&mut self, who: usize, message: Option<Resp>) {
+        let now = self.now;
         let c = &mut self.clients[who];
         match message {
             Some(Resp::Answer(a)) => {
@@ -429,10 +481,15 @@ impl Net {
                 let sdp = answer.to_sdp_string();
                 self.signal(who, Req::Answer(pb::SessionDescription { r#type: "answer".into(), sdp, id: o.id, ..Default::default() }));
             }
+            Some(Resp::ConnectionQuality(q)) => {
+                c.quality.extend(q.updates.into_iter().map(|u| (now, u.participant_sid.clone(), u.quality())));
+            }
+            Some(Resp::Update(u)) => c.others.extend(u.participants.into_iter().map(|p| (p.identity.clone(), p))),
             Some(Resp::MediaSectionsRequirement(m)) => {
                 c.sections.extend(std::iter::repeat_n(MediaKind::Audio, m.num_audios as usize));
                 c.sections.extend(std::iter::repeat_n(MediaKind::Video, m.num_videos as usize));
             }
+            Some(Resp::Leave(l)) => c.leaves.push((now, l)),
             _ => {}
         }
     }

@@ -67,6 +67,7 @@ pub struct Participant {
     pub sub_host: Option<u16>,
     pub sub_connected: bool,
     pub sub_ever_connected: bool,
+    pub away: crate::away::Away,
 
     /// AddTrackRequests awaiting their media (by client cid)
     pub pending_tracks: Vec<PendingTrack>,

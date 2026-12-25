@@ -17,7 +17,7 @@ use crabkit_proto as pb;
 use crabkit_sfu::audio_level::AudioLevelConfig;
 use std::collections::{HashMap as FxHashMap, HashSet as FxHashSet};
 use str0m::net::{Protocol, Receive};
-use str0m::{Event, IceConnectionState, Input, Output};
+use str0m::{Event, Input, Output};
 
 use crate::pc::{Pc, PcId, PcRole, RtcSettings};
 use crate::queue::Notify;
@@ -27,6 +27,8 @@ use crate::udp::{TxBatch, stun_server_ufrag};
 
 /// str0m gives a connection that waits for nothing a time in a hundred years.
 const NEVER: Duration = Duration::from_secs(24 * 60 * 60);
+/// The message type of the answer to a STUN check (RFC 8489, section 5).
+const STUN_BINDING_SUCCESS: [u8; 2] = [1, 1];
 
 /// Static configuration shared by all engines.
 pub struct EngineConfig {
@@ -415,6 +417,7 @@ impl Engine {
             self.addr_map.remove(&source);
             return;
         };
+        pc.heard.packet(now);
         let Ok(contents) = data.try_into() else { return };
         let input = Input::Receive(
             now,
@@ -462,6 +465,7 @@ impl Engine {
             self.tcp_addr_map.remove(&key);
             return;
         };
+        pc.heard.packet(now);
         let Ok(contents) = data.try_into() else { return };
         let input = Input::Receive(now, Receive { proto: Protocol::Tcp, source: remote, destination: local, contents });
         if let Err(e) = pc.rtc.handle_input(input) {
@@ -542,6 +546,9 @@ impl Engine {
                     return;
                 }
             };
+            if matches!(&out, Output::Transmit(t) if t.contents.starts_with(&STUN_BINDING_SUCCESS)) {
+                pc.heard.check(now);
+            }
             match out {
                 Output::Transmit(t) if t.proto != Protocol::Udp => {
                     tracing::trace!(src = %t.source, dst = %t.destination, proto = ?t.proto, known = self.tcp_conns.contains_key(&(t.source, t.destination)), "ice-tcp transmit");
@@ -564,9 +571,12 @@ impl Engine {
                 }
                 Output::Timeout(t) => {
                     let alive = pc.rtc.is_alive();
+                    let link = (alive && pc.ever_connected).then(|| pc.heard.look(now)).flatten();
                     self.set_timer(id, (t < now + NEVER).then_some(t));
                     if !alive {
                         self.on_pc_failed(id, now);
+                    } else if let Some(link) = link {
+                        self.on_link(id, link, now);
                     }
                     return;
                 }
@@ -578,17 +588,8 @@ impl Engine {
     fn on_event(&mut self, id: PcId, e: Event, now: Instant) {
         match e {
             Event::Connected => self.on_pc_connected(id, now),
-            Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
-                // before the first connection "disconnected" only means "no pair
-                // to check yet": ICE-TCP/peer-reflexive pairs appear when the
-                // client's checks arrive. Never-connected sessions are reaped by
-                // the join timeout instead.
-                if self.pcs.get(&id).is_some_and(|pc| pc.ever_connected) {
-                    self.on_pc_failed(id, now)
-                } else {
-                    tracing::debug!(?id, "ice disconnected before first connection; waiting for checks");
-                }
-            }
+            // `Disconnected` ends nothing: see `crate::away`, and the join timeout for a
+            // connection that never was
             Event::IceConnectionStateChange(s) => tracing::debug!(?id, ?s, "ice state"),
             Event::MediaAdded(m) if id.role() == PcRole::Publisher => {
                 self.on_media_added(id, m.mid, m.kind, m.direction, now)
