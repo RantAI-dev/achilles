@@ -16,6 +16,7 @@ const BASELINE_PAUSE_MS = 15_000;
 const REPAUSE_MS = 10_000;
 const HOLD_MS = 2000;
 const MAX_BREAK_MS = 1000;
+const STALL_WAIT_MS = 5000;
 const DELIVERY_MS = 1500;
 const BEFORE_MS = 2000;
 
@@ -58,20 +59,16 @@ const upperPaused = (since: () => number): Look => ({ events }) => {
 
 const lowSending = (since: () => number): Look => ({ events }) => {
   const delta = layerDeltas(events, 'ana', since()).get('q');
-  if (delta === undefined) return ['layer q has fewer than two stats samples'];
-  return delta > 0 ? [] : ['layer q sent no bytes'];
+  return delta !== undefined && delta > 0 ? [] : ['layer q sent no bytes'];
 };
 
-const maxStallOverlapping = (events: readonly RigEvent[], gaps: readonly { from: number; to: number }[]): number => {
+const stallForGap = (events: readonly RigEvent[], gap: { from: number; to: number }): number => {
   const overlapping = events.filter((e): e is StallEvent =>
-    e.k === 'stall' && (e.who === 'ben' || e.who === 'ana')
-    && gaps.some(({ from, to }) => e.t >= from && e.t - e.ms <= to));
-  let best = 0;
-  for (const who of ['ben', 'ana'] as const) {
-    const total = overlapping.filter((e) => e.who === who).reduce((sum, e) => sum + e.ms, 0);
-    if (total > best) best = total;
-  }
-  return best;
+    e.k === 'stall' && (e.who === 'ben' || e.who === 'ana') && e.t >= gap.from && e.t - e.ms <= gap.to);
+  return Math.max(
+    ...(['ben', 'ana'] as const).map((who) =>
+      overlapping.filter((e) => e.who === who).reduce((sum, e) => sum + e.ms, 0)),
+  );
 };
 
 export const unwatchedAfterOffer: Case = {
@@ -129,18 +126,43 @@ export const unwatchedAfterOffer: Case = {
       return hasMic ? [] : ['ana does not list microphone track'];
     });
 
+    let excusedStall = 0;
+    let uncoveredGaps: { from: number; to: number }[] = [];
     const noLongBreak: Look = ({ events, start, by }) => {
       const spans = newPictures(events, camera!)
         .filter(({ saw, t }) => saw === camera!.number && t >= start - BEFORE_MS)
         .map(({ t }) => ({ from: t, to: t }));
       const gaps = longGaps(spans, start, by - DELIVERY_MS, (ms) => ms > MAX_BREAK_MS);
-      if (gaps.length === 0) return [];
-      const stalled = maxStallOverlapping(events, gaps);
-      if (stalled > MAX_BREAK_MS) throw new NotTested(`the page stood still for ${stalled} ms`);
-      return gaps.map(({ from: gFrom, to: gTo }) =>
+      const uncovered: { from: number; to: number }[] = [];
+      for (const gap of gaps) {
+        const stalled = stallForGap(events, gap);
+        if (stalled > MAX_BREAK_MS) {
+          excusedStall = Math.max(excusedStall, stalled);
+        } else {
+          uncovered.push(gap);
+        }
+      }
+      uncoveredGaps = uncovered;
+      return uncovered.map(({ from: gFrom, to: gTo }) =>
         `watched low layer paused for ${((gTo - gFrom) / 1000).toFixed(2)} s`);
     };
-    await stays(WATCHED_RUNS, 'ben', REPAUSE_MS + DELIVERY_MS, noLongBreak);
+    try {
+      await stays(WATCHED_RUNS, 'ben', REPAUSE_MS + DELIVERY_MS, noLongBreak);
+    } catch (error) {
+      if (uncoveredGaps.length === 0) throw error;
+      let coveredMs = 0;
+      const waited = await waitFor(STALL_WAIT_MS, ({ events }) => {
+        const perGap = uncoveredGaps.map((gap) => stallForGap(events, gap));
+        if (perGap.every((ms) => ms > MAX_BREAK_MS)) {
+          coveredMs = Math.max(...perGap);
+          return true;
+        }
+        return false;
+      });
+      if (waited) throw new NotTested(`the page stood still for ${coveredMs} ms`);
+      throw error;
+    }
+    if (excusedStall > 0) throw new NotTested(`the page stood still for ${excusedStall} ms`);
     const pausedAgain: Look = ({ events }) => (['h', 'f'] as const).flatMap((rid) => {
       const samples = events
         .filter((e): e is StatsEvent =>
