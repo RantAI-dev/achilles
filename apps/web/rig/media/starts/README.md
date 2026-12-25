@@ -128,8 +128,8 @@ Rules per row:
 - Noise is the largest difference between two reference block values in the same session.
 - **Value rows (`ms`, `%`)** compare each candidate block with its neighbouring reference block (same
   block number). `not worse` needs the pooled median inside the limit, at least 80% of candidate single
-  starts inside the limit against the reference median (or at least the reference's own share; `never` is
-  outside), and at least `ceil(3/4 * usable)` neighbouring pairs inside the limit (so 3 of 3 when 3 pairs
+  starts inside the limit against the reference median (or at most 10 points
+  less than the reference's own share; `never` is outside), and at least `ceil(3/4 * usable)` neighbouring pairs inside the limit (so 3 of 3 when 3 pairs
   exist, 3 of 4 when 4 exist). `worse` needs the pooled median outside the limit, above the noise, and at
   least `ceil(3/4 * usable)` neighbouring pairs outside the limit.
 - **Count rows (`per 10`)** judge pooled counts only (5 starts per block is too small): `not worse` when
@@ -160,16 +160,23 @@ whose server started counts for each slot.
 
 ### What the simulation says
 
-In a 2000-trial lognormal simulation of `connected, ms` (2000 ms baseline, 500 ms limit; `σ=0.3, drift=0`
-to `σ=0.5, drift=0.2`):
-- A candidate only a little beyond the limit (+600 ms at a 500 ms limit) is still called `not worse` in
-  1.7–14.0% of sessions (5.3–14.0% at 12 starts, 1.7–11.9% at 20, 0.3–8.6% at 40) and `worse` in only
-  13.8–28.9% at 12–20 starts (17.3–42.8% at 40).
-- Twelve starts tell little: at 1 in 10 failed joins, `never connected` is called `worse` in ~34% of
-  sessions at 12 starts (still `not worse` in ~28%), versus ~62% at 20 and ~92% at 40.
-- Even equal servers leave ~38–53% `can not be told` per value row; assuming 17 independent value rows,
-  all passing together happens in under 0.03% of sessions (real rows are correlated, so the true rate sits
-  between that and the single-row rate of ~45–62%).
+2000 invented sessions per case for the row `connected, ms` (median 2000 ms, limit 500 ms). The first number
+is for starts that spread little (σ 0.3), the second for starts that spread more and blocks that drift
+(σ 0.5, drift 0.2).
+
+| candidate | word | 12 starts | 20 starts | 40 starts |
+| --- | --- | --- | --- | --- |
+| equal | `not worse` | 68 / 52 % | 78 / 59 % | 85 / 66 % |
+| 600 ms slower | `not worse` | 10 / 20 % | 6 / 20 % | 2 / 17 % |
+| 600 ms slower | `worse` | 23 / 14 % | 29 / 14 % | 43 / 17 % |
+| 1000 ms slower | `not worse` | 1 / 8 % | 0 / 8 % | 0 / 5 % |
+| 1000 ms slower | `worse` | 56 / 26 % | 71 / 30 % | 92 / 39 % |
+| 1 of 10 joins never connects | `never connected` is `worse` | 34 / 35 % | 62 / 62 % | 92 / 93 % |
+
+- A candidate a little beyond a limit is called `not worse` in up to one session of five.
+- Twelve starts tell little. For a claim about one row take 40.
+- Two equal servers do not often get `all rows not worse`: each row is open in 15 to 45 % of the sessions.
+  Read the rows, and take a row that is open as open.
 
 ### What `versus.ts` can not tell
 
