@@ -13,9 +13,6 @@
 
 mod common;
 
-use std::fmt::Write as _;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
 use achilles_sfu::bwe::remotebwe::channel_observer::{
     ChannelCongestionReason, ChannelObserver, ChannelObserverConfig, ChannelObserverState,
     ChannelTrend,
@@ -28,92 +25,52 @@ use achilles_sfu::bwe::{CongestionState, CongestionStateChange};
 use achilles_sfu::ccutils::trenddetector::{
     TrendDetector, TrendDetectorConfig, TrendDetectorState, TrendDirection,
 };
-use common::{Step, case_files, float, go_float, mismatch, state_after, steps};
+use common::{Step, float, go_float};
 use serde_json::{Value, json};
 
-/// Every field that differs, by its path, so a field one side does not have is named.
-fn differences(go: &Value, rust: &Value, at: &str, found: &mut Vec<String>) {
-    match (go, rust) {
-        (Value::Object(go), Value::Object(rust)) => {
-            for (key, value) in go {
-                let path = format!("{at}.{key}");
-                match rust.get(key) {
-                    Some(other) => differences(value, other, &path, found),
-                    None => found.push(format!("field {path} of the Go dump is missing in Rust")),
-                }
-            }
-            for key in rust.keys().filter(|key| !go.contains_key(*key)) {
-                found.push(format!("field {at}.{key} is not in the Go dump"));
-            }
-        }
-        (Value::Array(go), Value::Array(rust)) if go.len() == rust.len() => {
-            for (index, (value, other)) in go.iter().zip(rust).enumerate() {
-                differences(value, other, &format!("{at}[{index}]"), found);
-            }
-        }
-        _ if go != rust => found.push(format!("{at}: Go {go}, Rust {rust}")),
-        _ => {}
+/// Every profile of a part with its number of cases.
+fn profiles(part: &str) -> &'static [(&'static str, usize)] {
+    match part {
+        "trenddetector" => &[
+            ("collapse_limit", 2),
+            ("configs", 6),
+            ("falling_fast", 2),
+            ("falling_slow", 2),
+            ("random", 4),
+            ("recovery", 2),
+            ("rising", 2),
+            ("seed", 2),
+            ("steady", 2),
+            ("tau_limit", 3),
+            ("validity_limit", 2),
+            ("values", 2),
+            ("wait_limit", 3),
+        ],
+        "nacktracker" => &[
+            ("counters", 2),
+            ("no_window", 5),
+            ("random", 4),
+            ("ratio_limit", 2),
+            ("window_limit", 2),
+        ],
+        "channelobserver" => &[("both", 2), ("estimate", 2), ("loss", 2), ("random", 4)],
+        "remotebwe" => &[
+            ("expected_usage", 7),
+            ("falling_fast", 3),
+            ("falling_slow", 3),
+            ("gaps", 3),
+            ("nack_ratio", 2),
+            ("random", 6),
+            ("recovery", 2),
+            ("reset", 2),
+            ("rising", 2),
+            ("steady", 2),
+            ("time_limits", 3),
+            ("transitions", 3),
+            ("values", 2),
+        ],
+        _ => panic!("no profiles for {part}"),
     }
-}
-
-fn compare(
-    case: &Value,
-    step: &Step<'_>,
-    what: &str,
-    go: &Value,
-    rust: &Value,
-) -> Result<(), String> {
-    if go == rust {
-        return Ok(());
-    }
-    let mut found = Vec::new();
-    differences(go, rust, "", &mut found);
-    Err(format!(
-        "{}\n  {}",
-        mismatch(case, step, what, go, rust),
-        found.join("\n  ")
-    ))
-}
-
-/// A panic of the port or of the replay is the failure of one case, not the end of the run.
-fn guarded<T>(run: impl FnOnce() -> T) -> Result<T, String> {
-    catch_unwind(AssertUnwindSafe(run)).map_err(|cause| {
-        let text = cause
-            .downcast_ref::<&str>()
-            .map(|text| (*text).to_owned())
-            .or_else(|| cause.downcast_ref::<String>().cloned());
-        format!("panic: {}", text.unwrap_or_default())
-    })
-}
-
-/// One case up to its first difference.
-fn replay<T>(
-    case: &Value,
-    new: &impl Fn(&Value) -> T,
-    call: &impl Fn(&mut T, &Step<'_>) -> Vec<Value>,
-    dump: &impl Fn(&T) -> Value,
-) -> Result<(), String> {
-    let id = &case["id"];
-    let mut object =
-        guarded(|| new(&case["init"])).map_err(|e| format!("{id} init {}: {e}", case["init"]))?;
-    let steps = steps(case);
-    let mut dumps = 0;
-    for step in &steps {
-        let go = Value::from(step.outputs.to_vec());
-        let rust = guarded(|| Value::from(call(&mut object, step)))
-            .map_err(|e| mismatch(case, step, "replay", &go, &json!(e)))?;
-        compare(case, step, "output", &go, &rust)?;
-        if let Some(go) = state_after(case, step.number) {
-            dumps += 1;
-            compare(case, step, "state", go, &dump(&object))?;
-        }
-    }
-    let recorded = case["state"].as_array().expect("state is an array").len();
-    if dumps != recorded {
-        return Err(format!("{id}: {dumps} of {recorded} state dumps compared"));
-    }
-    let last = steps.last().ok_or_else(|| format!("{id}: no steps"))?;
-    compare(case, last, "final state", &case["final"], &dump(&object))
 }
 
 fn run_part<T>(
@@ -122,39 +79,7 @@ fn run_part<T>(
     call: impl Fn(&mut T, &Step<'_>) -> Vec<Value>,
     dump: impl Fn(&T) -> Value,
 ) {
-    let (mut passed, mut total) = (0, 0);
-    let mut report = String::new();
-    for file in case_files(part) {
-        let profile = file.path.file_stem().unwrap().to_string_lossy();
-        assert!(
-            file.header["part"] == part && file.header["cases"] == file.cases.len(),
-            "{}: header {} does not fit the file",
-            file.path.display(),
-            file.header
-        );
-        let mut good = 0;
-        let mut failures = String::new();
-        for case in &file.cases {
-            let result = guarded(|| replay(case, &new, &call, &dump))
-                .map_err(|e| format!("{}: {e}", case["id"]))
-                .and_then(|result| result);
-            match result {
-                Ok(()) => good += 1,
-                Err(text) => writeln!(failures, "{text}").unwrap(),
-            }
-        }
-        writeln!(
-            report,
-            "parity {part}/{profile}: {good} of {} cases\n{failures}",
-            file.cases.len()
-        )
-        .unwrap();
-        passed += good;
-        total += file.cases.len();
-    }
-    println!("{report}parity {part}: {passed} of {total} cases");
-    assert!(total > 0, "parity {part}: no cases");
-    assert!(passed == total, "parity {part}: {passed} of {total} cases");
+    common::run_part(part, profiles(part), new, call, dump);
 }
 
 fn int(value: &Value) -> i64 {

@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Rust port of pkg/sfu/bwe/remotebwe/nack_tracker.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-7, and the time is an argument.
+// Rust port of pkg/sfu/bwe/remotebwe/nack_tracker.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences: nothing is logged, and the time is an argument.
 
 //! The share of repeated resend requests (NACKs) in the packets sent, over a window that starts with
 //! the first repeated one.
