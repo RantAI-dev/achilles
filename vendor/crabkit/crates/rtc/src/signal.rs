@@ -28,7 +28,7 @@ impl Engine {
             Req::Answer(sd) => {
                 if let Some(host) = self.parts[&pid].sub_host {
                     let sub = self.sub_id(pid);
-                    self.relay(host, crate::fanout::Relay::Answer { sub, sdp: sd.sdp }, now);
+                    self.relay(host, crate::fanout::Relay::Answer { sub, id: sd.id, sdp: sd.sdp }, now);
                 }
             }
             Req::Trickle(t) => self.on_trickle(pid, t),

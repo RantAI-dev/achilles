@@ -246,6 +246,63 @@ impl<'a> SdpApi<'a> {
         Ok(())
     }
 
+    /// Whether [`SdpApi::accept_answer()`] would take this answer.
+    ///
+    /// `accept_answer()` consumes the pending offer and may have applied a part of the answer
+    /// when it refuses the rest. This changes nothing, so the pending offer is still good for
+    /// another answer. What an answer says of SNAP is not checked.
+    pub fn check_answer(
+        &self,
+        pending: &SdpPendingOffer,
+        answer: &SdpAnswer,
+    ) -> Result<(), RtcError> {
+        let refuse = |why: String| Err(RtcError::RemoteSdp(why));
+
+        if !self.rtc.is_correct_change_id(pending.change_id) {
+            return Err(RtcError::ChangesOutOfOrder);
+        }
+        if self.rtc.ice.ice_lite() && answer.session.ice_lite() {
+            return refuse("Both peers being ICE-Lite not supported".into());
+        }
+        let Some(creds) = answer.ice_creds() else {
+            return refuse("missing a=ice-ufrag/pwd".into());
+        };
+        let known = self.rtc.ice.remote_credentials();
+        if known.is_some_and(|v| *v != creds) && pending.changes.ice_restart().is_none() {
+            return refuse("Ice restart in answer without one in the preceeding offer".into());
+        }
+        if self.rtc.remote_fingerprint.is_none() && answer.fingerprint().is_none() {
+            return refuse("missing a=fingerprint".into());
+        }
+        answer.assert_consistency()?;
+
+        // The same rules as in `sync_medias()`.
+        let session = &self.rtc.session;
+        let mut new_lines = Vec::new();
+        for (idx, m) in answer.media_lines.iter().enumerate() {
+            let known = match m.typ {
+                MediaType::Application => session.app().map(|(_, index)| index),
+                MediaType::Audio | MediaType::Video => {
+                    let media = session.medias.iter().find(|l| l.mid() == m.mid());
+                    if media.is_none() && session.medias.iter().any(|l| l.index() == idx) {
+                        return refuse(format!("Answer recycles m-line: {}", m.mid()));
+                    }
+                    media.map(|l| l.index())
+                }
+                _ => continue,
+            };
+            match known {
+                None => new_lines.push((idx, m)),
+                Some(index) if index == idx => {}
+                Some(_) => return refuse(format!("Changed order for m-line: {}", m.mid())),
+            }
+        }
+        pending
+            .changes
+            .ensure_correct_answer(&new_lines)
+            .map_or(Ok(()), refuse)
+    }
+
     /// Test if any changes have been made.
     ///
     /// If changes have been made, nothing happens until we call [`SdpApi::apply()`].

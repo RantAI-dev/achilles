@@ -159,6 +159,10 @@ pub struct Client {
     pub closed: Option<Instant>,
     /// its signal connection takes nothing and brings nothing
     pub is_mute: bool,
+    /// it does not send its answers, a test does
+    pub keeps_answers: bool,
+    /// to every offer of the server
+    pub answers: Vec<pb::SessionDescription>,
     /// one connection for both directions: sections it still has to offer
     sections: Vec<MediaKind>,
     /// the last description the server gave of what it sends
@@ -270,6 +274,8 @@ impl Net {
             others: Default::default(),
             closed: None,
             is_mute: false,
+            keeps_answers: false,
+            answers: Vec::new(),
             sections: Vec::new(),
             sdp: String::new(),
             mic: None,
@@ -664,7 +670,11 @@ impl Net {
                 let offer = SdpOffer::from_sdp_string(&o.sdp).expect("offer");
                 let answer = c.peers[DOWN].rtc.sdp_api().accept_offer(offer).expect("accept the offer");
                 let sdp = answer.to_sdp_string();
-                self.signal(who, Req::Answer(pb::SessionDescription { r#type: "answer".into(), sdp, id: o.id, ..Default::default() }));
+                let answer = pb::SessionDescription { r#type: "answer".into(), sdp, id: o.id, ..Default::default() };
+                c.answers.push(answer.clone());
+                if !c.keeps_answers {
+                    self.signal(who, Req::Answer(answer));
+                }
             }
             Some(Resp::ConnectionQuality(q)) => {
                 c.quality.extend(q.updates.into_iter().map(|u| (now, u.participant_sid.clone(), u.quality())));
