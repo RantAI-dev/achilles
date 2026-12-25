@@ -11,6 +11,7 @@ import { dockerFor, type ContainerSpec } from './docker.ts';
 import { openDriverLink } from './driverLink.ts';
 import { keepUntilDown } from './lifetime.ts';
 import { fillConfig, type ServerKeys } from './recipe.ts';
+import { sendersContainer } from './senders.ts';
 import { startShaper } from './shaper.ts';
 import { joinToken, serviceToken, type Grants, type ServiceGrant } from './token.ts';
 import { wireOf, type Wire } from './wire.ts';
@@ -49,6 +50,8 @@ export interface Stack {
   join(who: string, grants: Grants, needs?: Partial<Commands['join']['needs']>, as?: string): Promise<Commands['join']['gives']>;
   /** People without a browser, who live in the driver. */
   wire: Wire;
+  /** Starts a container of `livekit-cli` audio publishers in the given room. */
+  senders(room: string, count: number): Promise<void>;
   /** One call to the room service of the server, over HTTP and with a token made for it, as our server does it. */
   service(method: string, body: object, grant: ServiceGrant): Promise<HttpAnswer>;
   /** Waits until the page of this person is there again, after `reload`. */
@@ -142,7 +145,10 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
   const at = (name: string) => join(temp, name);
   for (const folder of ['exchange', 'site', 'wire']) mkdirSync(at(folder));
   const link = openDriverLink(at('exchange'));
-  const stopWatching = docker.watchDeaths((part) => link.end(`the container ${part} stopped by itself`));
+  const stopWatching = docker.watchDeaths((part) => {
+    if (!part.startsWith('senders')) link.end(`the container ${part} stopped by itself`);
+  });
+  let senderCount = 0;
   const parts = browsers.map(({ people }) => people[0] as string);
 
   const cpu = async () => {
@@ -247,6 +253,19 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
         join: (who, grants, needs, as = who) =>
           link.tell(who, 'join', { url: `ws://${ip.server}:${SIGNAL_PORT}`, token: joinToken(keys, as, grants), ...needs }),
         wire: wireOf(link, keys, ip.server),
+        senders: (room, count) => {
+          const index = ++senderCount;
+          if (index > 7) return Promise.reject(new Error('too many sender containers in one stack'));
+          return docker.start(sendersContainer({
+            part: `senders-${index}`,
+            ip: `${prefix}.${12 + index}`,
+            serverUrl: `http://${ip.server}:${SIGNAL_PORT}`,
+            keys,
+            room,
+            count,
+            cores: split.others,
+          }));
+        },
         service: (method, body, grant) => link.post(`/twirp/livekit.RoomService/${method}`, serviceToken(keys, grant), body),
         pageOf,
         begin: (step) => guarded(someShaper().begin(step)),

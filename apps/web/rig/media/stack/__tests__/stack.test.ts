@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { browserContainer } from '../browser.ts';
 import { runArgs, type ContainerSpec } from '../docker.ts';
+import { sendersContainer } from '../senders.ts';
 import { cpuStatPath, parseCpuStat, ServerDidNotStart, serverFault, withStack, type StackOptions } from '../stack.ts';
 import { joinToken, serviceToken } from '../token.ts';
 
@@ -36,6 +37,22 @@ describe('a container', () => {
     expect(args).toContain('--cpuset-cpus 4-7');
     expect(args).toContain('--security-opt seccomp=/s.json');
     expect(args).toContain('--volume /a:/b:ro --volume /c:/d ');
+  });
+
+  test('senders container drops capabilities and keeps credentials in env', () => {
+    const spec = sendersContainer({
+      part: 'senders-1',
+      ip: '10.231.0.13',
+      serverUrl: 'http://10.231.0.10:7880',
+      keys: { key: 'rig', secret: 'made-up-secret' },
+      room: 'many-tracks',
+      count: 200,
+    });
+    const args = runArgs('mrig-1', spec);
+    expect(args.join(' ')).toContain('--cap-drop ALL --security-opt no-new-privileges');
+    expect(args.join(' ')).toContain('--memory 1g --memory-swap 1g --cpus 2 --pids-limit 512');
+    expect(spec.command.join(' ')).not.toContain('made-up-secret');
+    expect(spec.env?.LIVEKIT_API_SECRET).toBe('made-up-secret');
   });
 });
 

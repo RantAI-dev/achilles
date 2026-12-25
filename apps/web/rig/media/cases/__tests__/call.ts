@@ -59,6 +59,8 @@ interface Page {
   heights?: Map<string, number>;
   /** When false, tracks are only subscribed explicitly. */
   autoSubscribe?: boolean;
+  /** Cumulative outbound RTP bytes per layer rid. */
+  layerBytes?: Map<string, number>;
 }
 
 const pageOf = (name: string): Page => ({ name, sid: '', room: null, gets: null, cut: false, rests: 0, tracks: new Map() });
@@ -107,6 +109,23 @@ export function madeUpCall(wrong: Wrong = {}) {
           if (!isPicture(source)) emit({ k: 'tone', ...about, t: now - TICK, hop: 10, symbols: symbols(track) });
           else if (now - 50 >= track.since && now >= from.rests) emit({ k: 'picture', ...about, stamp: (now - 50) % 2 ** 24, saw: track.number, width: height === 180 ? 320 : 640, height });
           if (now % 1000 === 0) emit({ k: 'stats', t: now, who: viewer.name, from: from.name, source, dir: 'in', codec: isPicture(source) ? 'video/VP8' : 'audio/opus', bytes: 1000 });
+        }
+      }
+    }
+    if (now % 1000 === 0) {
+      for (const from of pages.values()) {
+        if (!from.room || !from.tracks.has('camera') || from.cut || (from.wired && !from.browser)) continue;
+        from.layerBytes ??= new Map();
+        const viewers = inside(from.room).filter((v) =>
+          v !== from && !v.unsubscribed?.has(`${from.name}:camera`) && (
+            (!(v.wired && !v.browser) && v.autoSubscribe !== false) || v.heights?.has(`${from.name}:camera`)
+          ));
+        const maxHeight = viewers.reduce((best, v) => Math.max(best, v.heights?.get(`${from.name}:camera`) ?? 720), 0);
+        for (const [rid, minHeight, step] of [['q', 180, 10_000], ['h', 360, 20_000], ['f', 720, 40_000]] as const) {
+          const prev = from.layerBytes.get(rid) ?? 0;
+          const bytes = maxHeight >= minHeight ? prev + step : prev;
+          from.layerBytes.set(rid, bytes);
+          emit({ k: 'stats', t: now, who: from.name, from: from.name, source: 'camera', dir: 'out', codec: 'video/VP8', rid, bytes });
         }
       }
     }
@@ -358,6 +377,23 @@ export function madeUpCall(wrong: Wrong = {}) {
         }
         return Promise.resolve(null);
       },
+    },
+    senders(room: string, count: number) {
+      signalling.opens(room);
+      for (let i = 1; i <= count; i++) {
+        const name = `load-${i}`;
+        const page = pageOf(name);
+        Object.assign(page, {
+          room,
+          gets: room,
+          sid: `PA_${++sids}`,
+          // No browser: senders publish tracks without decoding incoming media in the mock.
+          wired: { address: 'ours', holds: false, rights: { canSubscribe: false, canPublish: true, canPublishData: false }, open: null, again: false, wants: new Set() },
+        });
+        page.tracks.set('microphone', { sid: `TR_load_${i}`, number: 1, since: now, silent: false });
+        pages.set(name, page);
+      }
+      return Promise.resolve();
     },
     service(method: string, body: Record<string, unknown>, grant: { roomList?: true }) {
       const room = body.room as string;
