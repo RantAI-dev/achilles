@@ -52,11 +52,11 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
   return {
     async connect(options): Promise<MediaSession> {
       const lk = await loadLiveKitClient();
-      // VP8 only, so a recording needs one video decoder. It is the backup codec too, so no second one goes out.
-      const publishDefaults = { videoCodec: 'vp8' } as const;
+      // VP8 only, so a recording needs one video decoder. No backup codec, which would go out on a sender of its own.
+      const publishDefaults = { videoCodec: 'vp8', backupCodec: false } as const;
       const room = new lk.Room({ adaptiveStream: true, dynacast: true, disconnectOnPageLeave: false, publishDefaults });
       const kept = createKeptTracks(room, () => emit());
-      const sending = createSendingPause(room, { published: lk.RoomEvent.LocalTrackPublished, resumed: lk.TrackEvent.UpstreamResumed });
+      const { endSending, ...sending } = createSendingPause(room, { published: lk.RoomEvent.LocalTrackPublished, resumed: lk.TrackEvent.UpstreamResumed });
       publishTracksInOrder(room, () => !shouldSuppress(), kept);
       let stopPageLeave = () => {};
 
@@ -556,6 +556,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           if (leftByUser) return;
           leftByUser = true;
           leaving = true;
+          endSending();
           reconnect.end();
           qualityTracker.dispose();
           disconnectGrace.clearAll();

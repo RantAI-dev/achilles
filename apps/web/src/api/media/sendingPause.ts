@@ -82,5 +82,10 @@ export function createSendingPause(room: object, events: { published: string; re
         return start(track);
       }));
     },
+    /** The session is leaving: nothing goes out from here on, whoever ends a pause after this. */
+    endSending(): void {
+      holds.add({});
+      gate.close();
+    },
   };
 }
