@@ -87,8 +87,8 @@ pub struct SendClock {
 #[derive(Debug, Clone, Copy)]
 struct First {
     start_time: MonoNanos,
-    /// 0 until a packet in order went out, as in Go. No timestamp is expected before that.
-    first_time: MonoNanos,
+    /// `None` until a packet in order went out, where Go has 0. No timestamp is expected before that.
+    first_time: Option<MonoNanos>,
     ext_start_sn: u64,
     ext_start_ts: u64,
 }
@@ -97,7 +97,7 @@ struct First {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SentPacket {
     /// The arrival of a packet that is passed on (`downtrack.go:1229`), the time now for one the
-    /// server makes (`:1314`, `:1419`, `:2034`, `:2919`). 0 counts as no time, as in Go.
+    /// server makes (`:1314`, `:1419`, `:2034`, `:2919`).
     pub time: MonoNanos,
     pub ext_sequence_number: u64,
     pub ext_timestamp: u64,
@@ -154,15 +154,15 @@ impl SendClock {
 
         let first = self.first.get_or_insert(First {
             start_time: now,
-            first_time: 0,
+            first_time: None,
             ext_start_sn: packet.ext_sequence_number,
             ext_start_ts: packet.ext_timestamp,
         });
-        if !packet.is_out_of_order && first.first_time == 0 {
+        if !packet.is_out_of_order && first.first_time.is_none() {
             // do not set first packet time if packet is out-of-order,
             // as first packet time is used to calculate expected time stamp,
             // using an out-of-order packet would skew that.
-            first.first_time = packet.time;
+            first.first_time = Some(packet.time);
         }
 
         // Go asks this only for a packet that is not ahead of the highest one, and none before the
@@ -216,10 +216,15 @@ impl SendClock {
 
         let samples_duration = self.rtp_converter.to_duration_ext(samples_diff);
         let first_time = now.wrapping_sub(samples_duration);
-        let adjustment = first.first_time.wrapping_sub(first_time);
+        // Go goes on with 0 when there is no time yet, and changes nothing then either: every time
+        // of its clock is far later than that.
+        let Some(old_first_time) = first.first_time else {
+            return;
+        };
+        let adjustment = old_first_time.wrapping_sub(first_time);
 
-        if first_time < first.first_time && adjustment <= FIRST_PACKET_TIME_ADJUST_THRESHOLD {
-            first.first_time = first_time;
+        if first_time < old_first_time && adjustment <= FIRST_PACKET_TIME_ADJUST_THRESHOLD {
+            first.first_time = Some(first_time);
         }
     }
 
@@ -230,9 +235,9 @@ impl SendClock {
         if self.clock_rate == 0 {
             return None;
         }
-        let first = self.first.filter(|first| first.first_time != 0)?;
+        let first = self.first?;
 
-        let time_diff = at.wrapping_sub(first.first_time);
+        let time_diff = at.wrapping_sub(first.first_time?);
         Some(
             first
                 .ext_start_ts
@@ -246,10 +251,7 @@ impl SendClock {
         SendClockDebugState {
             clock_rate: self.clock_rate,
             start_time: self.first.map(|first| first.start_time),
-            first_time: self
-                .first
-                .map(|first| first.first_time)
-                .filter(|time| *time != 0),
+            first_time: self.first.and_then(|first| first.first_time),
             ext_start_ts: self.first.map(|first| first.ext_start_ts),
         }
     }

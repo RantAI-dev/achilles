@@ -119,6 +119,7 @@ fn a_packet_out_of_order_starts_the_stream_without_a_first_time() {
     let mut clock = new_clock();
     clock.on_packet(NOW, &out_of_order(sent(NOW, SN, 1_000_000)));
     assert_eq!(clock.debug_state().start_time, Some(NOW));
+    assert_eq!(clock.debug_state().first_time, None);
     assert_eq!(clock.debug_state().ext_start_ts, Some(1_000_000));
     assert_eq!(clock.expected_rtp_timestamp(NOW), None);
 
@@ -128,6 +129,18 @@ fn a_packet_out_of_order_starts_the_stream_without_a_first_time() {
     assert_eq!(clock.debug_state().start_time, Some(NOW));
     assert_eq!(clock.debug_state().first_time, Some(later));
     assert_eq!(clock.expected_rtp_timestamp(later), Some(1_000_000));
+}
+
+#[test]
+fn a_clock_may_start_at_0() {
+    let mut clock = new_clock();
+    clock.on_packet(0, &sent(0, SN, 1_000_000));
+    assert_eq!(clock.debug_state().first_time, Some(0));
+    assert_eq!(clock.expected_rtp_timestamp(0), Some(1_000_000));
+
+    clock.on_packet(SECOND, &sent(SECOND, SN + 1, 1_090_000));
+    assert_eq!(clock.debug_state().first_time, Some(0));
+    assert_eq!(clock.expected_rtp_timestamp(SECOND), Some(1_090_000));
 }
 
 #[test]
