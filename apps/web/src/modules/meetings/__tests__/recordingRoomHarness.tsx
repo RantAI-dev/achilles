@@ -325,8 +325,12 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
         await flush();
       });
     },
-    async flag(up: boolean) {
-      await act(async () => { room().isRecording = up; room().emit(RoomEvent.RecordingStatusChanged, up); await flush(); });
+    /** What the media room says about recording. Several values arrive in one go, before the page draws. */
+    async flag(...ups: boolean[]) {
+      await act(async () => {
+        for (const up of ups) { room().isRecording = up; room().emit(RoomEvent.RecordingStatusChanged, up); }
+        await flush();
+      });
     },
     async cut(how: 'resume' | 'restart' = 'restart') {
       await act(async () => {
