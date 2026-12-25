@@ -75,6 +75,9 @@ impl Decisions {
 
     /// What a token that was signed at `issued_at` is worth. Times are whole seconds, so a token
     /// signed in the second of a decision counts as older: the bearer can ask for another one.
+    ///
+    /// `issued_at` comes from the clock of the API server and the time of a decision from the
+    /// clock of this one, so the two have to be in step.
     pub(crate) fn standing(&self, room: &str, identity: &str, issued_at: i64) -> Standing {
         let about = |identity: Option<&str>| {
             self.decided.get(&Subject {
