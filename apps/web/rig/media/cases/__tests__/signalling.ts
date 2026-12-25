@@ -150,8 +150,19 @@ export function madeUpSignalling(call: {
   function offer(member: Member, wired: Wired) {
     wired.open = ++ids;
     wired.again = false;
-    const there = inside(member.room).flatMap(({ tracks }) => [...tracks.values()]).filter(({ sid }) => wired.wants.has(sid));
-    state(member.name, 'signal.offer', { id: ids, midToTrackId: Object.fromEntries(there.map(({ sid }, i) => [String(i + 1), sid])) });
+    const there = inside(member.room)
+      .flatMap(({ tracks }) => [...tracks])
+      .filter(([, { sid }]) => wired.wants.has(sid));
+    const midToTrackId = Object.fromEntries(there.map(([, { sid }], i) => [String(i + 1), sid]));
+    const sdp = [
+      'v=0',
+      ...there.flatMap(([source], i) => [
+        `m=${isPicture(source) ? 'video' : 'audio'} 9 UDP/TLS/RTP/SAVPF 111`,
+        'a=sendrecv',
+        `a=mid:${i + 1}`,
+      ]),
+    ].join('\r\n');
+    state(member.name, 'signal.offer', { id: ids, midToTrackId, sdp: `${sdp}\r\n` });
     if (!wired.holds) answer(member, wired);
   }
   function answer(member: Member, wired: Wired) {

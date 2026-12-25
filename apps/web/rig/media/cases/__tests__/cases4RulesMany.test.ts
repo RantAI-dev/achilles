@@ -18,31 +18,6 @@ interface Row {
 
 const ALL_IN_OFFERS = 'all requested tracks appear in offers within 5 s, stay in later offers, and take at most 10 offers';
 
-const lateOfferWrong = (delayMs: number): Wrong => {
-  let full: Record<string, string> | null = null;
-  return {
-    event(e: RigEvent) {
-      if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer' || full !== null) return e;
-      const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
-      if (Object.keys(map).length !== 200) return e;
-      full = { ...map };
-      const partial: Record<string, string> = {};
-      for (let i = 1; i <= 190; i++) partial[String(i)] = map[String(i)]!;
-      return { ...e, detail: { ...e.detail, midToTrackId: partial } };
-    },
-    adds: {
-      after: (e) => e.who === 'ana' && e.name === 'signal.offer' && full !== null,
-      ms: delayMs,
-      what: {
-        name: 'signal.offer',
-        get detail() {
-          return { id: 99, midToTrackId: full ?? {} };
-        },
-      },
-    },
-  };
-};
-
 const sdpWith = (
   map: Record<string, string>,
   options: { kind?: string; port?: number; sectionDir?: string; sessionDir?: string; badMid?: string } = {},
@@ -59,6 +34,32 @@ const sdpWith = (
     if (dir) lines.push(`a=${dir}`);
   }
   return `${lines.join('\r\n')}\r\n`;
+};
+
+const lateOfferWrong = (delayMs: number): Wrong => {
+  let full: Record<string, string> | null = null;
+  return {
+    event(e: RigEvent) {
+      if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer' || full !== null) return e;
+      const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
+      if (Object.keys(map).length !== 200) return e;
+      full = { ...map };
+      const partial: Record<string, string> = {};
+      for (let i = 1; i <= 190; i++) partial[String(i)] = map[String(i)]!;
+      return { ...e, detail: { ...e.detail, midToTrackId: partial, sdp: sdpWith(partial) } };
+    },
+    adds: {
+      after: (e) => e.who === 'ana' && e.name === 'signal.offer' && full !== null,
+      ms: delayMs,
+      what: {
+        name: 'signal.offer',
+        get detail() {
+          const map = full ?? {};
+          return { id: 99, midToTrackId: map, sdp: sdpWith(map) };
+        },
+      },
+    },
+  };
 };
 
 const sdpOfferWrong = (options: Parameters<typeof sdpWith>[1]): Wrong => ({
@@ -218,6 +219,22 @@ const ROWS: Row[] = [
     noSdpInMessage: true,
   },
   {
+    name: 'many-tracks: offer without sdp fails',
+    which: manyTracks,
+    wrong: {
+      event: (e) => {
+        if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer') return e;
+        const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
+        if (Object.keys(map).length !== 200) return e;
+        const { sdp: _sdp, ...rest } = e.detail ?? {};
+        return { ...e, detail: rest };
+      },
+    },
+    result: 'fail',
+    checkOrReason: ALL_IN_OFFERS,
+    noSdpInMessage: true,
+  },
+  {
     name: 'many-tracks: offer section has port 0 fails',
     which: manyTracks,
     wrong: sdpOfferWrong({ port: 0, sectionDir: 'sendrecv', badMid: '5' }),
@@ -291,7 +308,8 @@ const ROWS: Row[] = [
             who: 'ana',
             name: 'signal.offer',
             get detail() {
-              return { id: 99, midToTrackId: full ?? {} };
+              const map = full ?? {};
+              return { id: 99, midToTrackId: map, sdp: sdpWith(map) };
             },
           },
         },
@@ -320,7 +338,8 @@ const ROWS: Row[] = [
             who: 'ana',
             name: 'signal.offer',
             get detail() {
-              return { id: 99, midToTrackId: full ?? {} };
+              const map = full ?? {};
+              return { id: 99, midToTrackId: map, sdp: sdpWith(map) };
             },
           },
         },
@@ -373,7 +392,7 @@ const ROWS: Row[] = [
         ms: 500,
         what: {
           name: 'signal.offer',
-          detail: { id: 99, midToTrackId: { '1': 'TR_load_1' } },
+          detail: { id: 99, midToTrackId: { '1': 'TR_load_1' }, sdp: sdpWith({ '1': 'TR_load_1' }) },
         },
       },
     },
@@ -408,7 +427,7 @@ const ROWS: Row[] = [
             get detail() {
               const dropped: Record<string, string> = {};
               for (let i = 1; i <= 189; i++) dropped[String(i)] = full![String(i)]!;
-              return { id: 98, midToTrackId: dropped };
+              return { id: 98, midToTrackId: dropped, sdp: sdpWith(dropped) };
             },
           },
         },

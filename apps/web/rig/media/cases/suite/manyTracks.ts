@@ -118,14 +118,13 @@ export function manyTracksWith(loadPerCore: () => number): Case {
               return [`offer ${i + 1} lists ${sid} on multiple mids`];
             }
             seenInOffer.add(sid);
-            if (sections !== null) {
-              const section = sections.get(mid);
-              if (!section) return [`offer ${i + 1} maps mid ${mid} without an a=mid line`];
-              if (section.kind !== 'audio') return [`offer ${i + 1} mid ${mid} has media ${section.kind}`];
-              if (section.port === 0) return [`offer ${i + 1} mid ${mid} has port 0`];
-              if (section.direction !== 'sendonly' && section.direction !== 'sendrecv') {
-                return [`offer ${i + 1} mid ${mid} is ${section.direction}`];
-              }
+            if (!sections) return [`offer ${i + 1} has no readable sdp`];
+            const section = sections.get(mid);
+            if (!section) return [`offer ${i + 1} maps mid ${mid} without an a=mid line`];
+            if (section.kind !== 'audio') return [`offer ${i + 1} mid ${mid} has media ${section.kind}`];
+            if (section.port === 0) return [`offer ${i + 1} mid ${mid} has port 0`];
+            if (section.direction !== 'sendonly' && section.direction !== 'sendrecv') {
+              return [`offer ${i + 1} mid ${mid} is ${section.direction}`];
             }
           }
           for (const sid of everSeen) {
