@@ -215,6 +215,15 @@ export interface LkExit {
   line: string;
 }
 
+/** The silent shares of one way over every minute that could be read. */
+export interface WaySound {
+  way: string;
+  medianShare: number;
+  highestShare: number;
+  badMinutes: number;
+  firstBadAt?: number;
+}
+
 export interface SoakReport {
   pass: boolean;
   headline: string;
@@ -235,6 +244,7 @@ export interface SoakReport {
   lkExits?: LkExit[];
   needs: SoakNeeds;
   calmSummary: CalmComparison;
+  soundByWay?: WaySound[];
 }
 
 export interface Span {

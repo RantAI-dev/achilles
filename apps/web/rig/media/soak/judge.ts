@@ -1,6 +1,6 @@
 /** Pure judge for the ten soak rows. A row that could not be measured is never `holds`. */
 import { browserMemoryOf } from './browserMemory.ts';
-import { hasRigFault, judgeCalmAllTime, judgeCalmOverload } from './calmJudge.ts';
+import { calmSound, hasRigFault, judgeCalmAllTime, judgeCalmOverload } from './calmJudge.ts';
 import { drainReading, judgeFilesAndThreads, judgeMemory, restSamples, toRestReading } from './restJudge.ts';
 import { judgeSession, SESSION_ROW } from './sessionJudge.ts';
 import type { SessionLine } from './sessions.ts';
@@ -401,5 +401,6 @@ export function judgeSoak(given: {
     ...(lkExits.length > 0 ? { lkExits } : {}),
     needs: { ...computeNeeds(samples, diskWrittenBytes), browserMemory: withLimit(browserMemoryOf(samples), config.browserMemory) },
     calmSummary: calmOverload.summary,
+    soundByWay: calmSound(acts, calmMinutes, lastT),
   };
 }

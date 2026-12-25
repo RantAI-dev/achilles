@@ -64,6 +64,13 @@ export function formatReport(report: SoakReport): string {
       ? `- Browser memory: first ${memory.firstMb} MB, highest ${memory.highestMb} MB, last ${memory.lastMb} MB, limit ${memory.limit}`
       : '- Browser memory: unknown',
   );
+  if (report.soundByWay?.length) {
+    lines.push('', '## Sound by way');
+    for (const w of report.soundByWay) {
+      const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
+      lines.push(`- ${w.way}: median ${percent(w.medianShare)} silent, highest ${percent(w.highestShare)}, bad minutes ${w.badMinutes}`);
+    }
+  }
   if (report.gaps.length > 0) {
     lines.push('', '## Sample gaps > 60 s');
     for (const gap of report.gaps) {
