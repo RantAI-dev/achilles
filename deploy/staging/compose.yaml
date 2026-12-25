@@ -313,9 +313,11 @@ services:
     cpus: ${ACHILLES_RECORDER_CAPTURE_CPUS:-1.0}
     mem_limit: ${ACHILLES_RECORDER_CAPTURE_MEM_LIMIT:-384m}
     memswap_limit: ${ACHILLES_RECORDER_CAPTURE_MEM_LIMIT:-384m}
-    # Fits the program's 8 s flush + 1 s room leave and the 40 s SIGTERM test bound.
-    stop_grace_period: 45s
+    # Fits the program's shutdown (measured at 6-7 s) and matches docker-compose.yml.
+    stop_grace_period: 30s
+    pids_limit: 128
     networks: [achilles]
+    # No health check: a stalled loop exits 70 and Docker restarts it.
     restart: unless-stopped
     logging: *logging
     read_only: true
@@ -347,14 +349,16 @@ services:
       ACHILLES_S3_SECRET_ACCESS_KEY: ${ACHILLES_S3_SECRET_ACCESS_KEY}
       ACHILLES_RECORDING_LOG_KEY: ${ACHILLES_RECORDING_LOG_KEY:-}
     volumes:
-      # Matches std::env::temp_dir().join("achilles-recorder") in recorder/src/main.rs.
-      - recorder-compose-scratch:/tmp/achilles-recorder
+      # The program creates /tmp/achilles-recorder (mode 0700), capped at 5 GiB, emptied per job.
+      - recorder-compose-scratch:/tmp
     cpus: ${ACHILLES_RECORDER_COMPOSE_CPUS:-3.0}
     cpu_shares: 256
     mem_limit: ${ACHILLES_RECORDER_COMPOSE_MEM_LIMIT:-1536m}
     memswap_limit: ${ACHILLES_RECORDER_COMPOSE_MEM_LIMIT:-1536m}
-    stop_grace_period: 45s
+    stop_grace_period: 30s
+    pids_limit: 128
     networks: [achilles]
+    # No health check: a stalled loop exits 70 and Docker restarts it.
     restart: unless-stopped
     logging: *logging
     read_only: true
