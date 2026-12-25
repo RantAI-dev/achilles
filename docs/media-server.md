@@ -129,6 +129,9 @@ the API server. A token that is valid for longer than that lets nobody join. Fro
 there may be six hours and 50 seconds, because the server tolerates ten seconds between the clocks.
 Tokens for the server API have no such limit.
 
+The start of a token comes from the clock of the API server, and this server compares it with its own
+clock, so keep the clocks of both in step.
+
 The rights of somebody who is in a room change through `UpdateParticipant`. When they come back to
 their session with another token, they keep the rights they have.
 
@@ -190,7 +193,8 @@ seconds. Docker gives 10 unless it is told otherwise. A second signal ends the p
 | `70` | `media engine panicked, the process stops` | The engine failed. |
 
 Webhooks that are not delivered within their time are lost, and the log says how many. That alone is
-still a complete shutdown. After a second signal nobody counts them.
+still a complete shutdown. That number can be missing after a second signal and when the 15 seconds
+are over.
 
 ## Log
 

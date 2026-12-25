@@ -265,6 +265,9 @@ impl EngineHandle {
     /// Closes every room with the reason "server shutdown", waits at most the configured time
     /// for the last messages and events to be taken, and ends the engine thread. Returns when the
     /// thread no longer takes commands. Commands that still waited are answered `Stopped`.
+    ///
+    /// A second call does not shorten the wait. It is the program that ends at once on a second
+    /// signal.
     pub async fn shutdown(&self) {
         self.stop.ask();
         self.commands.closed().await;
