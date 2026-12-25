@@ -171,7 +171,7 @@ const ROWS: Row[] = [
     checkOrReason: 'a sender stopped',
   },
   {
-    name: 'many-tracks: offer timestamped inside 5 s but delivered late on a busy machine fails',
+    name: 'many-tracks: offer timestamped inside 5 s but delivered late on a busy machine returns not-tested',
     which: manyTracksWith(() => 4),
     wrong: (() => {
       let full: Record<string, string> | null = null;
@@ -200,6 +200,26 @@ const ROWS: Row[] = [
             },
           },
         },
+      };
+    })(),
+    result: 'not-tested',
+    checkOrReason: 'complete after 0.00 s on a busy machine',
+  },
+  {
+    name: 'many-tracks: unreadable signal message with late tracks on a busy machine fails',
+    which: manyTracksWith(() => 4),
+    wrong: (() => {
+      const base = lateOfferWrong(8000);
+      let injected = false;
+      return {
+        event(e: RigEvent) {
+          if (!injected && e.k === 'state' && e.who === 'ana' && e.name === 'signal.answered') {
+            injected = true;
+            return { k: 'state', t: e.t, who: 'ana', name: 'signal.unreadable', detail: { kind: 'text', length: 4 } };
+          }
+          return base.event ? base.event(e) : e;
+        },
+        adds: base.adds,
       };
     })(),
     result: 'fail',

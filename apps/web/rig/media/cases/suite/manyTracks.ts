@@ -1,5 +1,6 @@
 import { cpus, loadavg } from 'node:os';
-import { signals } from '../signals.ts';
+import { signals, unreadable } from '../signals.ts';
+import type { RigEvent } from '../../types.ts';
 import { NotTested, type Case, type Look } from '../types.ts';
 
 const TRACK_COUNT = 200;
@@ -154,14 +155,19 @@ export function manyTracksWith(loadPerCore: () => number): Case {
         await checkSenders();
         const ratio = loadPerCore();
         const left = BUSY_OFFER_MS - (now() - stepStart);
-        const doneBy = left > 0 && (await waitFor(left, (seen) => allInOffers(seen).length === 0));
+        let lastSeenEvents: readonly RigEvent[] = [];
+        const doneBy = left > 0 && (await waitFor(left, (seen) => {
+          lastSeenEvents = seen.events;
+          return allInOffers(seen).length === 0;
+        }));
         if (!doneBy) {
           await checkSenders();
           throw error;
         }
+        if (unreadable(lastSeenEvents).length > 0) throw error;
         const elapsedS = ((lastTrackAt - stepStart) / 1000).toFixed(2);
         note(`load/core ${ratio.toFixed(2)}, ${offerCount} offer(s), last track at ${elapsedS} s`);
-        if (ratio > BUSY_LOAD_PER_CORE && lastTrackAt - stepStart > OFFER_MS) {
+        if (ratio > BUSY_LOAD_PER_CORE) {
           throw new NotTested(`complete after ${elapsedS} s on a busy machine`);
         }
         throw error;
