@@ -1,6 +1,7 @@
 // What the local tracks send can be stopped and started again without turning a device off.
-import { describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, mock } from 'bun:test';
 import { createSendingPause } from '../sendingPause';
+import { installFakeMediaClasses, joinedRoom, rawTrack, type standInForServer } from './publishingClient';
 
 const EVENTS = { published: 'localTrackPublished', resumed: 'upstreamResumed' };
 
@@ -10,6 +11,7 @@ class Track {
   /** Without a sender the client can neither pause nor start a track, and leaves its flag as it is. */
   hasSender = true;
   fails = false;
+  timesStarted = 0;
   private listeners = new Set<() => void>();
   constructor(readonly name: string) {}
   async pauseUpstream() {
@@ -17,6 +19,7 @@ class Track {
     if (this.hasSender) this.isUpstreamPaused = true;
   }
   async resumeUpstream() {
+    this.timesStarted += 1;
     if (!this.isUpstreamPaused || !this.hasSender) return;
     this.isUpstreamPaused = false;
     for (const listener of [...this.listeners]) listener();
@@ -46,7 +49,16 @@ function room(...names: string[]) {
     for (const handler of handlers) handler();
   };
   const settle = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
-  return { ...createSendingPause(fake, EVENTS), tracks, sending, publish, publishAgain, settle };
+  /** The track leaves its connection for good, as a share that has ended. */
+  const unpublish = (track: Track) => {
+    track.hasSender = false;
+    tracks.splice(tracks.indexOf(track), 1);
+  };
+  const made = createSendingPause(fake, EVENTS);
+  const pause: (hold: object) => Promise<void> = made.pauseSending;
+  const resume: (hold: object) => Promise<void> = made.resumeSending;
+  const own = {};
+  return { pauseSending: (hold: object = own) => pause(hold), resumeSending: (hold: object = own) => resume(hold), unpublish, tracks, sending, publish, publishAgain, settle };
 }
 
 describe('a pause of what this person sends', () => {
@@ -130,5 +142,233 @@ describe('a pause of what this person sends', () => {
     expect(r.sending()).toBe('nothing');
     await r.resumeSending();
     expect(r.sending()).toBe('mic camera');
+  });
+
+  it('goes on until the last of two holds has ended, however often the first one ends', async () => {
+    const r = room('mic', 'camera');
+    const [first, second] = [{}, {}];
+    await r.pauseSending(first);
+    await r.pauseSending(second);
+    await r.resumeSending(first);
+    await r.resumeSending(first);
+    await r.settle();
+    expect(r.sending()).toBe('nothing');
+    await r.resumeSending(second);
+    expect(r.sending()).toBe('mic camera');
+  });
+
+  it('is not ended by a hold that ends again after another one has begun', async () => {
+    const r = room('mic');
+    const [first, second] = [{}, {}];
+    await r.pauseSending(first);
+    await r.resumeSending(first);
+    await r.pauseSending(second);
+    await r.resumeSending(first);
+    await r.settle();
+    expect(r.sending()).toBe('nothing');
+  });
+
+  it('leaves a track alone that has left its connection for good', async () => {
+    const r = room('mic', 'share');
+    const share = r.tracks[1]!;
+    await r.pauseSending();
+    r.unpublish(share);
+    await r.resumeSending();
+    const { timesStarted } = share;
+    r.publish('camera');
+    r.publish('share sound');
+    await r.settle();
+    expect([share.timesStarted - timesStarted, r.sending()]).toEqual([0, 'mic camera share sound']);
+  });
+});
+
+// From here on the room, its tracks and what they do with a sender are the real client's. `publish`, the browser's
+// captures and its senders are stand-ins (publishingClient.ts).
+const realClient = { ...(await import('livekit-client')) };
+realClient.setLogLevel('silent');
+
+let client: ReturnType<typeof standInForServer>;
+let clientRoom: InstanceType<typeof realClient.Room>;
+const JoinedRoom = joinedRoom(realClient, (joined, standIns) => { clientRoom = joined; client = standIns; });
+mock.module('livekit-client', () => ({ ...realClient, Room: JoinedRoom }));
+
+const { createLiveKitAdapter } = await import('../livekitSession');
+
+const globals = globalThis as unknown as Record<string, unknown>;
+const ownMediaDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+let removeFakes = (): void => undefined;
+beforeAll(() => {
+  removeFakes = installFakeMediaClasses();
+  let captures = 0;
+  const getUserMedia = async ({ audio, video }: { audio?: { deviceId?: { exact: string } }; video?: { deviceId?: { exact: string } } }) => {
+    captures += 1;
+    const deviceId = (audio || video)?.deviceId?.exact;
+    const track = rawTrack(`capture-${captures}`, audio ? 'audio' : 'video', deviceId);
+    return { getTracks: () => [track] };
+  };
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+});
+afterAll(() => {
+  removeFakes();
+  if (ownMediaDevices) Object.defineProperty(navigator, 'mediaDevices', ownMediaDevices);
+  else delete (navigator as unknown as Record<string, unknown>).mediaDevices;
+  mock.module('livekit-client', () => realClient);
+});
+
+type Source = 'camera' | 'microphone' | 'screen_share';
+
+/** The parts of the client's own track that the tests use as the client does. */
+interface ClientTrack {
+  mediaStreamTrack: MediaStreamTrack;
+  restartTrack(): Promise<void>;
+  replaceTrack(track: MediaStreamTrack): Promise<unknown>;
+  setProcessor(processor: object): Promise<void>;
+  stopProcessor(): Promise<void>;
+}
+
+const settle = () => Bun.sleep(5);
+
+/** In the room with microphone and camera on. */
+async function join() {
+  const session = await createLiveKitAdapter().connect({
+    serverUrl: 'wss://media.test', token: 'token', identity: 'alex-morgan', userId: 'user-1', meetingId: '0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01',
+    micOn: true, cameraOn: true, suppressAutoPublishIfRecording: true, isRecordingConsented: () => true,
+  });
+  client.serverLists('camera', 'microphone');
+  const pause: (hold: object) => Promise<void> = session.pauseSending!;
+  const resume: (hold: object) => Promise<void> = session.resumeSending!;
+  const hold = {};
+  return { session, pause: () => pause(hold), resume: async () => { await resume(hold); await settle(); } };
+}
+
+const track = (source: Source) => client.captured.findLast((each) => each.source === source) as unknown as ClientTrack;
+const carries = (source: Source) => client.sender(source).track?.id ?? null;
+
+/** Everything the sender of a source was given from the pause on. */
+function sincePause(source: Source): () => (string | null)[] {
+  const from = client.sender(source).history.length;
+  return () => client.sender(source).history.slice(from);
+}
+
+/** Pauses, lets `change` happen, and expects no track on the wire for all of that time. The change is there afterwards. */
+async function expectNothingDuring(source: Source, change: (session: Awaited<ReturnType<typeof join>>['session']) => unknown) {
+  const { session, pause, resume } = await join();
+  const given = sincePause(source);
+  await pause();
+  await change(session);
+  await settle();
+  expect([carries(source), given().filter((id) => id !== null)]).toEqual([null, []]);
+  const wanted = track(source).mediaStreamTrack.id;
+  await resume();
+  expect(carries(source)).toBe(wanted);
+  await session.leave();
+  return wanted;
+}
+
+describe('while sending waits, the sender stays empty', () => {
+  it('when the person picks another microphone in the device menu', async () => {
+    const wanted = await expectNothingDuring('microphone', (session) => session.switchDevice!('audioinput', 'mic-2'));
+    expect(wanted).toStartWith('capture-');
+  });
+
+  it('when the person picks another camera in the device menu', async () => {
+    const wanted = await expectNothingDuring('camera', (session) => session.switchDevice!('videoinput', 'camera-2'));
+    expect(wanted).toStartWith('capture-');
+  });
+
+  it('when the client captures the device again', async () => {
+    const wanted = await expectNothingDuring('microphone', () => track('microphone').restartTrack());
+    expect(wanted).toStartWith('capture-');
+  });
+
+  it('when the client is given another capture', async () => {
+    const wanted = await expectNothingDuring('camera', () => track('camera').replaceTrack(rawTrack('window', 'video')));
+    expect(wanted).toBe('window');
+  });
+
+  it('when the browser says that the device gives sound again', async () => {
+    await expectNothingDuring('microphone', () => track('microphone').mediaStreamTrack.dispatchEvent(new Event('unmute')));
+  });
+
+  describe('and the client puts a processor on the track', () => {
+    const page = { document: globals.document, HTMLVideoElement: globals.HTMLVideoElement };
+    beforeAll(() => {
+      Object.assign(globals, { document: { createElement: () => ({ play: async () => undefined }) }, HTMLVideoElement: class {} });
+    });
+    afterAll(() => { Object.assign(globals, page); });
+    const processor = () => ({
+      processedTrack: rawTrack('blurred', 'video'), init: async () => undefined, restart: async () => undefined, destroy: async () => undefined,
+    });
+
+    it('that stays on', async () => {
+      expect(await expectNothingDuring('camera', () => track('camera').setProcessor(processor()))).toBe('blurred');
+    });
+
+    it('that it takes off again', async () => {
+      const wanted = await expectNothingDuring('camera', async () => {
+        await track('camera').setProcessor(processor());
+        await track('camera').stopProcessor();
+      });
+      expect(wanted).toBe('camera-1');
+    });
+  });
+});
+
+describe('a track that is on its way when sending begins to wait', () => {
+  /** The client has made the sender of the share, and the server has not confirmed the track yet. */
+  async function shareOnItsWay() {
+    const joined = await join();
+    const confirmed = Promise.withResolvers<void>();
+    client.confirming.set('screen_share', confirmed.promise);
+    const sharing = joined.session.setScreenShare(true);
+    while (!client.announced.includes('screen_share')) await Bun.sleep(1);
+    expect(carries('screen_share')).toBe(track('screen_share').mediaStreamTrack.id);
+    return { ...joined, given: sincePause('screen_share'), confirm: async () => { confirmed.resolve(); await sharing; await settle(); } };
+  }
+
+  it('leaves its sender at once, and goes out when sending goes on', async () => {
+    const { session, pause, resume, given, confirm } = await shareOnItsWay();
+    await pause();
+    await settle();
+    expect(carries('screen_share')).toBe(null);
+    await confirm();
+    expect([carries('screen_share'), given().filter((id) => id !== null)]).toEqual([null, []]);
+    await resume();
+    expect(carries('screen_share')).toBe(track('screen_share').mediaStreamTrack.id);
+    await session.leave();
+  });
+
+  it('stays off a sender that it has left by the time sending goes on', async () => {
+    const { session, pause, resume, confirm } = await shareOnItsWay();
+    await pause();
+    await confirm();
+    const left = client.sender('screen_share');
+    await session.setScreenShare(false);
+    await resume();
+    expect(left.track === null).toBe(true);
+    await session.leave();
+  });
+});
+
+describe('a sender that is made while sending waits', () => {
+  const engine = () => (clientRoom as unknown as { engine: { emit(event: string, ...args: unknown[]): boolean } }).engine;
+
+  it('is empty from the start on a new connection, and carries the same capture when sending goes on', async () => {
+    const { session, pause, resume } = await join();
+    for (const each of client.captured) (each as unknown as ClientTrack).restartTrack = async () => undefined;
+    await pause();
+    const old = client.sender('microphone');
+    engine().emit('restarting');
+    const participant = { sid: 'PA_2', identity: 'alex-morgan', attributes: {}, tracks: [], version: 1 };
+    engine().emit('signalRestarted', { participant, otherParticipants: [], enabledPublishCodecs: [], room: { sid: 'RM_1', metadata: '', activeRecording: false } }, new AbortController().signal);
+    await Bun.sleep(80);
+    engine().emit('restarted');
+    await Bun.sleep(80);
+    const sender = client.sender('microphone');
+    const capture = track('microphone').mediaStreamTrack.id;
+    expect([sender === old, sender.track, sender.history]).toEqual([false, null, [capture, null]]);
+    await resume();
+    expect([sender.track?.id, old.track]).toEqual([capture, null]);
+    await session.leave();
   });
 });
