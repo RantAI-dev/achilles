@@ -138,10 +138,14 @@ export function createSoakDocker(run: string): SoakDocker {
         return readdirSync(`/proc/${pid}/fd`).length;
       } catch {
         // Container PIDs may belong to another uid; ask docker exec inside its own namespace.
-        const res = await runDocker(['exec', nameOf(part), 'sh', '-c', 'ls -1 /proc/1/fd 2>/dev/null | wc -l']);
-        if (res.code !== 0) return null;
-        const count = Number(res.out.trim());
-        return Number.isFinite(count) && count >= 0 ? count : null;
+        try {
+          const res = await runDocker(['exec', nameOf(part), 'sh', '-c', 'ls -1 /proc/1/fd 2>/dev/null | wc -l']);
+          if (res.code !== 0) return null;
+          const count = Number(res.out.trim());
+          return Number.isFinite(count) && count >= 0 ? count : null;
+        } catch {
+          return null;
+        }
       }
     },
     async readContainerMetrics(part) {
