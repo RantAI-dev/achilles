@@ -224,14 +224,14 @@ export function useMeetingSession(
         !mountedRef.current ||
         activeIdRef.current !== targetMeetingId ||
         epochRef.current !== requestEpoch;
-      const askedSeq = nextRecordingClockSeq();
+      const asked = { atMs: Date.now(), seq: nextRecordingClockSeq() };
       const joined = await joinMeeting(transport, targetMeetingId);
       if (epochRef.current === requestEpoch) {
         void queryClient.invalidateQueries({ queryKey: meetingKeys.list(requestEpoch) });
       }
       if (isStale()) return;
 
-      const joinedActive = isCall ? null : noteJoinAnswer(requestEpoch, targetMeetingId, joined, askedSeq);
+      const joinedActive = isCall ? null : noteJoinAnswer(requestEpoch, targetMeetingId, joined, asked);
       if (joinedActive && !joinedActive.isConsentEnforced && !hasRecordingConsent(joinedActive.id)) {
         setPrompt(
           buildConsentPrompt(joinedActive.id, 'post_join', {
