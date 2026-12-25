@@ -243,12 +243,7 @@ impl Decisions {
         let ahead = self.ahead.iter().filter(|(who, _)| concerned(who));
         let ahead = ahead.map(|(_, at)| *at).max();
         let before = self.decided.get(&subject).and_then(before);
-        let others = [
-            made.called_at,
-            ahead,
-            self.ahead_of_others,
-            before.map(|stamp| stamp.at),
-        ];
+        let others = [ahead, self.ahead_of_others, before.map(|stamp| stamp.at)];
         let at = others.into_iter().flatten().fold(made.at(), i64::max);
         self.last += 1;
         let stamp = Stamp {
