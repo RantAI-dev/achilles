@@ -185,16 +185,21 @@ function judgeOffice(acts: readonly Act[], samples: readonly Sample[], t0: numbe
   const name = 'The office';
   const apiSamples = samples.filter((s) => s.apiRooms !== null);
   const cuts = acts.filter((a) => a.kind === 'office-cut' && a.room);
-  if (cuts.length === 0 || apiSamples.length === 0) {
-    return { name, outcome: 'can-not-tell', detail: cuts.length === 0 ? 'no office cut occurred' : 'no server API samples' };
+  const failedStarts = acts.filter((a) => a.kind === 'office-failed' && a.room);
+  if ((cuts.length === 0 && failedStarts.length === 0) || apiSamples.length === 0) {
+    return { name, outcome: 'can-not-tell', detail: apiSamples.length === 0 ? 'no server API samples' : 'no office cut occurred' };
   }
+  const skipped: string[] = failedStarts.map((f) => f.room!);
+  let checkedReturned = 0;
+  let checkedGone = 0;
   for (const cut of cuts) {
     const room = cut.room!;
     const size = cut.people ?? 15;
     const ret = acts.find((a) => a.kind === 'office-return' && a.room === room && a.t >= cut.t);
     const endAct = acts.find((a) => a.kind === 'office-end' && a.room === room && a.t >= cut.t);
     if (hasRigFault(acts, room, cut.t, endAct?.t ?? cut.t + OFFICE_GONE_MS)) {
-      return { name, outcome: 'can-not-tell', detail: `rig fault touched office "${room}"` };
+      if (!skipped.includes(room)) skipped.push(room);
+      continue;
     }
     if (ret) {
       const deadline = ret.t + OFFICE_RETURN_MS;
@@ -213,6 +218,7 @@ function judgeOffice(acts: readonly Act[], samples: readonly Sample[], t0: numbe
           return { name, outcome: 'fails', firstFailureAt: beforeEnd?.t ?? endAct.t, detail: `office "${room}" had ${count}/${size} at last sample before end` };
         }
       }
+      checkedReturned++;
     } else {
       const deadline = cut.t + OFFICE_GONE_MS;
       const still = apiSamples.find((s) => s.t >= deadline && (s.apiRooms!.find((r) => r.name === room)?.people ?? 0) > 0);
@@ -222,10 +228,15 @@ function judgeOffice(acts: readonly Act[], samples: readonly Sample[], t0: numbe
       }
       const hit = gapTouches(apiGaps, cut.t, deadline);
       if (hit) return { name, outcome: 'can-not-tell', detail: `API silent ${Math.round(hit.ms / 1000)} s during office "${room}" drain` };
+      checkedGone++;
     }
   }
-  if (apiGaps.length > 0) return { name, outcome: 'can-not-tell', detail: `API silent for ${Math.round(apiGaps[0]!.ms / 1000)} s` };
-  return { name, outcome: 'holds', detail: `${cuts.length} office cut(s) matched return/drain rules` };
+  const skippedNote = skipped.length > 0 ? `skipped=${skipped.length} (${skipped.join(', ')})` : 'skipped=0';
+  const summary = `returned=${checkedReturned}, stayedAway=${checkedGone}, ${skippedNote}`;
+  if (skipped.length > 1) return { name, outcome: 'can-not-tell', detail: `too many skipped offices: ${summary}` };
+  if (checkedReturned === 0 || checkedGone === 0) return { name, outcome: 'can-not-tell', detail: `need at least one office of each kind: ${summary}` };
+  if (apiGaps.length > 0) return { name, outcome: 'can-not-tell', detail: `API silent for ${Math.round(apiGaps[0]!.ms / 1000)} s (${summary})` };
+  return { name, outcome: 'holds', detail: summary };
 }
 
 function judgeRun(config: SoakConfig, actualMs: number, stopReason: string | undefined, gaps: readonly SampleGap[]): JudgeRow {
