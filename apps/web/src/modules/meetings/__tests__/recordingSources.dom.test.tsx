@@ -341,6 +341,27 @@ describe('a recording that only a poll has named', () => {
   });
 });
 
+describe('when the media room begins to say that it records between a question of the page and its answer', () => {
+  const ANSWERS: [string, typeof REC_1 | null, string][] = [['names the recording', REC_1, 'rec-1'], ['names none', null, 'unnamed']];
+  for (const [what, says, notice] of ANSWERS) {
+    it(`the notice opens and the devices go off, when the answer ${what}`, async () => {
+      const page = await openPage(null, false);
+      await page.join();
+      expect(page.live()).toBe('mic camera');
+      page.serverSays(says);
+      const answer = page.holdAnswers();
+      await page.cut('resume');
+      await page.back({ recording: false });
+      await page.flag(true);
+      await answer();
+      await page.pass(1_000);
+      expect([page.live(), page.notice()]).toEqual(['nothing', notice]);
+      expect(await press(page)).toBe('nothing');
+      page.stop();
+    });
+  }
+});
+
 describe('a change by the host, when the page has no copy of the meeting', () => {
   it('leaves out what its answer tells about a recording', async () => {
     const page = await openPage(null, false);
