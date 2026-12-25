@@ -221,6 +221,7 @@ impl Client {
                 Some(Resp::Answer(a)) => {
                     let answer = SdpAnswer::from_sdp_string(&a.sdp).expect("answer");
                     let pending = self.pending.take().expect("an offer to answer");
+                    self.rtc.sdp_api().check_answer(&pending, &answer).expect("an answer that fits");
                     self.rtc.sdp_api().accept_answer(pending, answer).expect("accept answer");
                     self.described = a.sdp;
                 }

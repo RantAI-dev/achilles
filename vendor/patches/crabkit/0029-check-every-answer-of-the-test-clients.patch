@@ -1,0 +1,24 @@
+diff --git a/crates/rtc/src/tests/wire.rs b/crates/rtc/src/tests/wire.rs
+index 21f26bcbe..5254da3e2 100644
+--- a/crates/rtc/src/tests/wire.rs
++++ b/crates/rtc/src/tests/wire.rs
+@@ -660,6 +660,7 @@ impl Net {
+                 }
+                 let answer = SdpAnswer::from_sdp_string(&a.sdp).expect("answer");
+                 let pending = c.peers[UP].pending.take().expect("an offer to answer");
++                c.peers[UP].rtc.sdp_api().check_answer(&pending, &answer).expect("an answer that fits");
+                 c.peers[UP].rtc.sdp_api().accept_answer(pending, answer).expect("accept the answer");
+                 // after a restart it has none left
+                 let candidate = Candidate::host(c.peers[UP].addr, "udp").expect("candidate");
+diff --git a/crates/rtc/tests/two_clients_over_udp.rs b/crates/rtc/tests/two_clients_over_udp.rs
+index 19562ad4b..baf68f2ce 100644
+--- a/crates/rtc/tests/two_clients_over_udp.rs
++++ b/crates/rtc/tests/two_clients_over_udp.rs
+@@ -221,6 +221,7 @@ impl Client {
+                 Some(Resp::Answer(a)) => {
+                     let answer = SdpAnswer::from_sdp_string(&a.sdp).expect("answer");
+                     let pending = self.pending.take().expect("an offer to answer");
++                    self.rtc.sdp_api().check_answer(&pending, &answer).expect("an answer that fits");
+                     self.rtc.sdp_api().accept_answer(pending, answer).expect("accept answer");
+                     self.described = a.sdp;
+                 }
