@@ -45,6 +45,14 @@ describe('the plan of a rehearsal of 28 minutes or more', () => {
   });
 });
 
+describe('a folder from before the late page', () => {
+  test('is planned as it was run', () => {
+    const { latePage: _, ...before } = config(28);
+    expect(buildPlan(before).reloads.map((r) => [r.who, r.startMs / 1000, r.comesBack ?? false]))
+      .toEqual([['ana', 395, false], ['ben', 720, false], ['ana', 1080, false], ['cleo', 1440, true]]);
+  });
+});
+
 /** A rehearsal as its folder tells it: `change` makes what the calm room saw wrong. */
 function rehearsal(c: SoakConfig, change?: (m: CalmMinute, late: number) => void) {
   const plan = buildPlan(c);
@@ -91,6 +99,8 @@ describe('the late page', () => {
     const line = 'No late page was tried';
     expect(formatReport(rehearsal(config(28))).includes(line)).toBe(false);
     expect(formatReport(rehearsal(config(20)))).toContain(line);
+    // Only the signalling is lost after 23 minutes here, which loads no page.
+    expect(formatReport(rehearsal(config(27)))).toContain(line);
     const long = buildConfig({ recipeName: 'x', serverMemory: '1g', hours: 8, seed: 1, startedAt: T0 });
     expect(formatReport(judgeSoak({ config: long, acts: [], samples: [], calmMinutes: [] })).includes(line)).toBe(false);
   });
