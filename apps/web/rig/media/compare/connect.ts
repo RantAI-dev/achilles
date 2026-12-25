@@ -4,10 +4,13 @@ import { join } from 'node:path';
 import type { LipSync } from '../metrics/lipsync.ts';
 import { uncheckedLoss } from '../metrics/validity.ts';
 import { LIMITS, type Metric } from '../metrics/verdict.ts';
+import { readEvents } from '../run/events.ts';
 import type { Loopback, RunResult as RigResult, WatchedStep } from '../run/result.ts';
 import { runOnce } from '../run/run.ts';
 import type { CpuUse } from '../stack/stack.ts';
+import type { RigEvent } from '../types.ts';
 import { allocatorSteps } from './allocatorSteps.ts';
+import { lineReactions } from './lineReaction.ts';
 import type { ContainerUse, Measured, RunOne, RunResult, ServerUse } from './oneRun.ts';
 import { soundsOf } from './pausedSound.ts';
 import type { TimelinePart } from './timeline.ts';
@@ -100,8 +103,15 @@ function serverUseOf(result: RigResult, timeline: readonly TimelinePart[]): Serv
   return { ...useOf(result.serverCpu), seconds: result.serverCpu.ms / 1000, share: whole, busiest };
 }
 
-export function resultOf(result: RigResult, timeline: readonly TimelinePart[], serverLog: string | null = null): RunResult {
+export function resultOf(
+  result: RigResult,
+  timeline: readonly TimelinePart[],
+  serverLog: string | null = null,
+  events: readonly RigEvent[] = [],
+): RunResult {
   const containers = Object.fromEntries(Object.entries(result.cpu).map(([name, use]) => [name, useOf(use)]));
+  const senders = result.people.filter((person) => person !== result.shaped);
+  const marks = result.steps.map(({ mark }) => mark);
   return {
     valid: result.validity.valid,
     reasons: result.validity.reasons,
@@ -114,8 +124,9 @@ export function resultOf(result: RigResult, timeline: readonly TimelinePart[], s
     versions: result.versions,
     failed: result.failed,
     sound: soundsOf(result, timeline),
-    allocator: allocatorSteps(serverLog, result.shaped, result.steps.map(({ mark }) => mark), timeline),
-    lossNotChecked: uncheckedLoss(result.steps.map(({ mark }) => mark)).map(({ step, ...loss }) => ({ label: timeline[step]!.label, ...loss })),
+    allocator: allocatorSteps(serverLog, result.shaped, marks, timeline),
+    reaction: lineReactions(events, result.shaped, senders, marks, timeline),
+    lossNotChecked: uncheckedLoss(marks).map(({ step, ...loss }) => ({ label: timeline[step]!.label, ...loss })),
     serverStarted: result.serverStarted,
     loopbackMs: result.loopback?.medianMs ?? null,
   };
@@ -137,6 +148,6 @@ export function rigRuns(say: (line: string) => void, run: typeof runOnce = runOn
       say: (line) => say(`${recipe.name} on ${cores}: ${line}`),
     });
     if (result.loopback && result.loopback.medianMs !== null) loopback ??= result.loopback;
-    return resultOf(result, timeline, serverLogIn(out));
+    return resultOf(result, timeline, serverLogIn(out), readEvents(out));
   };
 }

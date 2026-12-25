@@ -6,6 +6,7 @@ import { alarms, neverStarted } from './alarms.ts';
 import { allocatorLines } from './allocatorSteps.ts';
 import { besideLimit } from './besideLimit.ts';
 import type { Identity } from './identity.ts';
+import { reactionLines } from './lineReaction.ts';
 import { inDoubt, lostTries, whyInDoubt, withoutPasses } from './lostTries.ts';
 import type { ContainerUse } from './oneRun.ts';
 import { type PairValue, type Row, rowsOf } from './rows.ts';
@@ -304,6 +305,7 @@ export function reportOf(meta: Meta, pairs: readonly PairRecord[]): { markdown: 
   const rows = inDoubt(lostTries(pairs)) ? withoutPasses(judged) : judged;
   const markdown = [
     headLines(meta, pairs, rows),
+    reactionLines(pairs, meta.timeline, { table, pairName, sideName }),
     resultLines(meta, pairs, rows),
     lookLines(rows),
     valueLines(rows),
