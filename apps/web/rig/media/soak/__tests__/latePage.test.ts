@@ -35,6 +35,21 @@ describe('the plan of a rehearsal of 28 minutes or more', () => {
     }
   });
 
+  test('the late page has 2 minutes without overload, and the loss is 30 s away from one with the first token over', () => {
+    for (const minutes of [28, 29, 30]) {
+      for (const seed of [1, 7, 42]) {
+        const c = config(minutes, seed);
+        const plan = buildPlan(c);
+        const [, loss, late] = plan.reloads as [(typeof plan.reloads)[0], (typeof plan.reloads)[0], (typeof plan.reloads)[0]];
+        expect(loss.startMs).toBeGreaterThan(c.calmTokenSeconds! * 1000);
+        expect(loss.distanceMs).toBeGreaterThanOrEqual(30_000);
+        expect(late.distanceMs).toBeGreaterThanOrEqual(30_000);
+        const seen = { start: late.startMs, end: late.startMs + 2 * MIN };
+        for (const load of plan.overloads) expect(touches(seen, load)).toBe(false);
+      }
+    }
+  });
+
   test('a shorter rehearsal is planned as before', () => {
     for (const minutes of [20, 27]) {
       const { reloads } = buildPlan(config(minutes));
