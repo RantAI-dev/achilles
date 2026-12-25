@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { judgeCalmAllTime } from '../calmJudge.ts';
+import { judgeCalmAllTime, judgeCalmOverload } from '../calmJudge.ts';
 import { buildPlan } from '../plan.ts';
 import type { CalmMinute } from '../types.ts';
 import { healthyFixture, HOUR, MIN, T0, toldFixture } from './made.ts';
@@ -168,5 +168,18 @@ describe('a folder made with another plan', () => {
     Object.assign(f.calmMinutes.find((m) => m.start <= at && m.end > at)!, { voided: true, voidReason: 'reload' });
     const [, measured, expected] = /(\d+)\/(\d+) measured/.exec(calmOf(f).detail)!;
     expect(measured).toBe(expected);
+  });
+
+  test('counts the minutes beside the overload by the minute in which its reload really was', () => {
+    const f = healthyFixture();
+    const began = f.acts.find((a) => a.who === 'cleo')!.t;
+    for (const a of f.acts) if (a.who === 'cleo') a.t -= 11 * MIN;
+    f.acts.sort((a, b) => a.t - b.t);
+    const minuteAt = (t: number) => f.calmMinutes.find((m) => m.start <= t && m.end > t)!;
+    minuteAt(began).reloading = false;
+    minuteAt(began - 11 * MIN).reloading = true;
+    const { detail } = judgeCalmOverload(f.config, f.acts, f.samples, f.calmMinutes, f.acts.at(-1)!.t, []).row;
+    const [, on, onExpected, off, offExpected] = /on=(\d+)\/(\d+)m off=(\d+)\/(\d+)m/.exec(detail)!;
+    expect([on, off]).toEqual([onExpected, offExpected]);
   });
 });
