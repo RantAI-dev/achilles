@@ -103,6 +103,41 @@ describe('sound that is mostly gone', () => {
     expect(calmOf(gone.f).outcome).toBe('holds');
   });
 
+  test('a folder that does not say who said it leaves the minutes of a reload out', () => {
+    const f = healthyFixture();
+    for (const m of f.calmMinutes.filter((each) => each.reloading)) {
+      m.ways!.find((w) => w.viewer === 'ana' && w.from === 'cleo')!.soundGoneMs = MIN / 2;
+    }
+    expect(f.calmMinutes.filter((each) => each.reloading).length).toBeGreaterThan(MAX_BAD_MINUTES);
+    expect(calmOf(f).outcome).toBe('holds');
+  });
+
+  test('a minute with a step of the clock or a fault of the rig does not count', () => {
+    for (const kind of ['clock-step', 'rig-fault'] as const) {
+      const { f, minutes } = mostlySilent(MAX_BAD_MINUTES + 1);
+      f.acts.push({ t: minutes[0]!.start + 1000, kind, room: kind === 'rig-fault' ? 'calm' : undefined, detail: { deltaMs: 900 } });
+      f.acts.sort((a, b) => a.t - b.t);
+      expect(calmOf(f).outcome).toBe('holds');
+    }
+  });
+
+  test('the report leaves out what has no value and what came after the leaving', () => {
+    const f = healthyFixture();
+    const left = f.acts.find((a) => a.kind === 'calm-leave')!.t;
+    const way = (m: CalmMinute, viewer: string, from: string) => m.ways!.find((w) => w.viewer === viewer && w.from === from)!;
+    for (const m of f.calmMinutes) {
+      way(m, 'ben', 'cleo').soundGoneMs = 0.1 * MIN;
+      Object.assign(way(m, 'cleo', 'ben'), { soundGoneMs: null, soundReason: 'unsteady-clock' });
+    }
+    const after = structuredClone(f.calmMinutes.at(-1)!);
+    way(after, 'ben', 'ana').soundGoneMs = MIN / 2;
+    f.calmMinutes.push({ ...after, start: left, end: left + MIN });
+    const ways = new Map(judgeSoak(f).soundByWay!.map((w) => [w.way, w]));
+    expect(ways.get('ben<-cleo')).toMatchObject({ medianShare: 0.1, highestShare: 0.1, badMinutes: 0 });
+    expect(ways.has('cleo<-ben')).toBe(false);
+    expect(ways.get('ben<-ana')!.badMinutes).toBe(0);
+  });
+
   test('the report says of each way its median, its highest share and its bad minutes', () => {
     const report = judgeSoak(mostlySilent(MAX_BAD_MINUTES).f);
     const share = ((BAD_SOUND_SHARE + 0.1) * 100).toFixed(1);

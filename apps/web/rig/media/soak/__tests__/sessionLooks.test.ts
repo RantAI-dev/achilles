@@ -66,11 +66,11 @@ describe('looks at the person who stays', () => {
     const waiting: (() => void)[] = [];
     const r = looks((who) => new Promise((done) => waiting.push(() => void fine(who).then(done))));
     const first = r.round();
-    await r.round();
+    const beside = r.round();
     expect(r.asked).toHaveLength(2);
     r.end();
     for (const answer of waiting) answer();
-    await first;
+    await Promise.all([first, beside]);
     expect(r.lines).toHaveLength(0);
     await r.round();
     expect(r.asked).toHaveLength(2);

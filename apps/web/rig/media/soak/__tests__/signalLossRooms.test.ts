@@ -176,8 +176,11 @@ describe('losing the signalling', () => {
 
   test('pauses with the pause that ends when the run is stopped', async () => {
     const r = run({ backAfter: 4, linkPause: true });
-    await r.runner.runReload(cleo);
+    const done = r.runner.runReload(cleo);
+    // The pause of the link needs no timer, so the whole wait is over before this turn of the loop ends.
+    await new Promise((next) => setImmediate(next));
     expect(r.pauses).toEqual([2000, 2000]);
+    await done;
   });
 
   test('a later reload that works takes the person back in', async () => {
