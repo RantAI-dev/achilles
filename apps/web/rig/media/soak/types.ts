@@ -258,6 +258,8 @@ export interface PlannedReload {
   who: string;
   /** Loses the signalling and comes back into the same session, without a new page or a new join. */
   comesBack?: true;
+  /** For `comesBack`: how far its window is from the nearest overload, rest or office change. */
+  distanceMs?: number;
   startMs: number;
   endMs: number;
 }

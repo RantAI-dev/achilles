@@ -1,0 +1,46 @@
+/** Finds the minute in which the person who stays loses the signalling. */
+import type { PlannedOffice, SoakConfig, Span } from './types.ts';
+
+const SECOND = 1000;
+const HOUR = 3_600_000;
+/** The session has to be older than this when it is taken up again. */
+export const SESSION_MS = 6 * HOUR;
+const AWAY_MS = 120 * SECOND;
+const AWAY_REHEARSAL_MS = 30 * SECOND;
+
+const gap = (a: Span, b: Span): number => Math.max(b.start - a.end, a.start - b.end, 0);
+const touches = (a: Span, b: Span): boolean => a.start < b.end && a.end > b.start;
+
+/**
+ * The first minute from `from` on that is far enough from every change of load, so that a slow return
+ * is the server's own. A rehearsal is too short for that at times and takes the farthest minute.
+ */
+export function placeSignalLoss(
+  config: SoakConfig,
+  from: number,
+  rests: readonly Span[],
+  overloads: readonly Span[],
+  offices: readonly PlannedOffice[],
+): { startMs: number; distanceMs: number } {
+  const wanted = config.rehearsal ? AWAY_REHEARSAL_MS : AWAY_MS;
+  const moments = offices.flatMap((o) => [o.joinMs, o.cutMs, ...(o.returns ? [o.cutMs + o.returnAfterMs] : []), o.endMs]);
+  const avoid = [...rests, ...overloads, ...moments.map((t) => ({ start: t, end: t }))];
+  let farthest: { startMs: number; distanceMs: number } | null = null;
+  let farthestRank = -Infinity;
+  for (let startMs = from; startMs + config.reloadWindowMs <= config.durationMs; startMs += SECOND) {
+    if (!config.rehearsal && startMs <= SESSION_MS) continue;
+    const window = { start: startMs, end: startMs + config.reloadWindowMs };
+    const loaded = [...rests, ...overloads].some((s) => touches(window, s));
+    if (loaded && !config.rehearsal) continue;
+    const distanceMs = Math.min(...avoid.map((s) => gap(window, s)));
+    if (!loaded && distanceMs >= wanted) return { startMs, distanceMs };
+    // A minute that touches an overload or a rest only counts when there is no other.
+    const rank = loaded ? -1 : distanceMs;
+    if (rank > farthestRank) {
+      farthestRank = rank;
+      farthest = { startMs, distanceMs };
+    }
+  }
+  if (config.rehearsal && farthest) return farthest;
+  throw new Error(`the plan has no place where the signalling can be lost, ${wanted / SECOND} s away from every change of load`);
+}
