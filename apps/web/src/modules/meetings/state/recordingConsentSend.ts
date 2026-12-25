@@ -160,6 +160,7 @@ async function deliverStay(target: ConsentTarget, entry: Entry): Promise<void> {
       if (entry.job !== job) return;
       if (answer.decision === 'stay') return settle(target, entry, 'stored');
       // A newer row on the server says otherwise; this page's newest decision is Stay.
+      if (left(target)) return release(entry);
       if (resends === MAX_RESENDS) return settle(target, entry, 'refused');
       resends += 1;
       failures = 0;

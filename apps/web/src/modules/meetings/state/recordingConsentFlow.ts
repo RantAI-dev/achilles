@@ -91,6 +91,8 @@ export interface SessionConsentState {
   offSinceWithdrawal: string | null;
   /** `lastReconnectEpoch` when that withdrawal turned the devices off, to tell whether the connection was cut since. */
   withdrawnAtReconnect: number;
+  /** The recording that the page last saw stopping. */
+  stoppingRecordingId: string | null;
 }
 
 export function createSessionConsentState(): SessionConsentState {
@@ -107,6 +109,7 @@ export function createSessionConsentState(): SessionConsentState {
     turningOff: null,
     offSinceWithdrawal: null,
     withdrawnAtReconnect: 0,
+    stoppingRecordingId: null,
   };
 }
 
