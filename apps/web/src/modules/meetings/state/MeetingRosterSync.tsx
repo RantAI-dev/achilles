@@ -64,6 +64,8 @@ export function MeetingRosterSync(): null {
   useEffect(() => {
     if (!allowed) return;
     let patchingRecordingDetail = false;
+    // The recording that each cached meeting names, to tell a write that changes it from one that leaves it as it was.
+    const namedIn = new Map<string, string | null>();
 
     const offCache = queryClient.getQueryCache().subscribe((event) => {
       const key = event.query.queryKey;
@@ -79,8 +81,14 @@ export function MeetingRosterSync(): null {
         return;
       }
       const meetingId = key[3];
+      const names = (): boolean => {
+        const named = getActiveRecording(event.query.state.data as WithActiveRecording<MeetingDetail> | undefined)?.id ?? null;
+        const isSame = namedIn.has(meetingId) && namedIn.get(meetingId) === named;
+        namedIn.set(meetingId, named);
+        return !isSame;
+      };
       if (event.type === 'added') {
-        if (event.query.state.status === 'success' && !patchingRecordingDetail) {
+        if (event.query.state.status === 'success' && names() && !patchingRecordingDetail) {
           markDetailSetData(epoch, meetingId);
         }
         return;
@@ -89,8 +97,11 @@ export function MeetingRosterSync(): null {
       if (event.action.type === 'fetch') {
         markDetailFetchStarted(epoch, meetingId);
       } else if (event.action.type === 'success') {
+        const namesAnother = names();
         if (event.action.manual) {
-          if (!patchingRecordingDetail) markDetailSetData(epoch, meetingId);
+          // A write by the page that leaves the recording as it was says nothing about it: the time of the server's
+          // last answer stays. One that changes it has no time at which the server was asked.
+          if (namesAnother && !patchingRecordingDetail) markDetailSetData(epoch, meetingId);
         } else {
           const fetched = event.query.state.data as WithActiveRecording<MeetingDetail> | undefined;
           noteReconnectHold(epoch, meetingId, fetched);
