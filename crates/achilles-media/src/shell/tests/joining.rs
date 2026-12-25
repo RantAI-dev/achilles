@@ -100,6 +100,54 @@ async fn validate_answers_without_joining() {
     server.finish().await;
 }
 
+/// The web app and the server may have different addresses.
+#[tokio::test]
+async fn a_page_of_any_origin_reads_the_answer_of_validate() {
+    let server = Server::start(|_| {}).await;
+    let origin = ("Origin", "https://meet.example.com");
+    let old = v0(&server.token("rina"));
+    let new = v1(&server.token("rina"), &join_request());
+    for (path, status) in [
+        (old.as_str(), 200),
+        (new.as_str(), 200),
+        ("/rtc?access_token=nonsense", 401),
+        ("/rtc/v1?access_token=nonsense", 401),
+    ] {
+        let path = path.replacen('?', "/validate?", 1);
+        let answer = socket::get(server.address, &path, &[origin]).await;
+        assert_eq!(answer.status, status, "{answer:?}");
+        let head = answer.head;
+        assert!(
+            head.contains("access-control-allow-origin: *\r\n"),
+            "{head}"
+        );
+        assert!(!head.contains("access-control-allow-credentials"), "{head}");
+
+        let asks = [
+            origin,
+            ("Access-Control-Request-Method", "GET"),
+            ("Access-Control-Request-Headers", "authorization"),
+        ];
+        let answer = socket::ask(server.address, "OPTIONS", &path, &asks).await;
+        assert_eq!(answer.status, 204, "{answer:?}");
+        for allowed in [
+            "access-control-allow-origin: *\r\n",
+            "access-control-allow-methods: get, head\r\n",
+            "access-control-allow-headers: *, authorization\r\n",
+            "access-control-max-age: 86400\r\n",
+        ] {
+            assert!(answer.head.contains(allowed), "{answer:?}");
+        }
+    }
+    // The server API is for servers.
+    for method in ["OPTIONS", "POST"] {
+        let path = "/twirp/livekit.RoomService/ListRooms";
+        let answer = socket::ask(server.address, method, path, &[origin]).await;
+        assert!(!answer.head.contains("access-control"), "{answer:?}");
+    }
+    server.finish().await;
+}
+
 /// 400 and never 404: the client takes 404 for a server without this route.
 #[tokio::test]
 async fn a_request_that_cannot_be_read_is_a_bad_request() {

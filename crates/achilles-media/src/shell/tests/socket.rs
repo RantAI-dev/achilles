@@ -113,8 +113,18 @@ fn request(method: &str, path: &str, headers: &[(&str, &str)]) -> String {
 
 /// A plain request.
 pub(super) async fn get(address: SocketAddr, path: &str, headers: &[(&str, &str)]) -> Answer {
+    ask(address, "GET", path, headers).await
+}
+
+/// A request without a body.
+pub(super) async fn ask(
+    address: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> Answer {
     let mut stream = TcpStream::connect(address).await.unwrap();
-    let request = request("GET", path, headers) + "\r\n";
+    let request = request(method, path, headers) + "\r\n";
     stream.write_all(request.as_bytes()).await.unwrap();
     let (head, status, stream, buffer) = answer(stream).await;
     refused(head, status, stream, buffer).await
