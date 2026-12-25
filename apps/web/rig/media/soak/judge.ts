@@ -275,6 +275,10 @@ function judgePeople(acts: readonly Act[], samples: readonly Sample[], t0: numbe
     for (const room of rooms) {
       // The overloaded room drops people on purpose, so it is excluded from People.
       if (room === 'overload') continue;
+      const expected = s.expectedPeopleByRoom[room] ?? 0;
+      const actual = listed.get(room) ?? 0;
+      // Hundreds of rooms that ended would make every share of skipped checks look small.
+      if (expected === 0 && actual === 0) continue;
       if (hasRigFault(acts, room, b.from - 95_000, b.to)) {
         skippedFault++;
         continue;
@@ -282,8 +286,6 @@ function judgePeople(acts: readonly Act[], samples: readonly Sample[], t0: numbe
       const last = lastAct.get(room) ?? { t: t0, settleMs: PEOPLE_SETTLE_MS };
       if (b.to - last.t < last.settleMs) continue;
       checked++;
-      const expected = s.expectedPeopleByRoom[room] ?? 0;
-      const actual = listed.get(room) ?? 0;
       if (actual !== expected) {
         return { name, outcome: 'fails', firstFailureAt: s.t, detail: `room "${room}" at ${fmtTime(s.t, t0)}: expected ${expected}, listed ${actual}` };
       }

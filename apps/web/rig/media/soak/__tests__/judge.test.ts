@@ -480,6 +480,14 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(rowOf(judgeSoak(many), 'Rooms').outcome).toBe('fails');
   });
 
+  test('rooms that ended do not hide how many checks of a room with people were skipped', () => {
+    const f = healthyFixture();
+    for (const s of f.samples) for (let i = 0; i < 50; i++) s.expectedPeopleByRoom[`ended-${i}`] = 0;
+    const last = f.samples.at(-1)!.t;
+    for (let t = T0; t < T0 + (last - T0) / 5; t += MIN) f.acts.push({ t, kind: 'rig-fault', room: 'calm', detail: { reason: 'boom' } });
+    expect(rowOf(judgeSoak(f), 'People').outcome).toBe('can-not-tell');
+  });
+
   test('failed overload excludes its minutes until the next overload-start', () => {
     const f = healthyFixture();
     f.acts.push(
