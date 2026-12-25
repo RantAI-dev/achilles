@@ -19,6 +19,8 @@ const NEXT_PING: usize = 5;
 pub struct Handled {
     pub at: MonoNanos,
     pub event: Event,
+    /// The short state after the event before this one.
+    pub before: Value,
     pub calls: Vec<Value>,
     /// The calls of Go's `onStreamStateChange`.
     pub updates: Vec<Value>,
@@ -119,18 +121,18 @@ pub fn update_value(update: &StreamStateUpdate, names: &Names) -> Value {
     json!(["stream_state_change", states])
 }
 
-/// Whether the second ping goes into the record of the first: no call, and nothing else than the
-/// next ping changed. A new event would be in the queue of its `after`.
-fn is_same_ping(first: &Handled, second: &Handled) -> bool {
-    let quiet = |ping: &Handled| {
-        ping.event == Event::PeriodicPing && ping.calls.is_empty() && ping.updates.is_empty()
+/// Whether a ping made no call and changed nothing else than the next ping. A new event would be in
+/// the queue of its `after`. Such pings one after another are one record.
+fn is_quiet_ping(handled: &Handled) -> bool {
+    let without_next = |state: &Value| {
+        let mut state = state.clone();
+        state[NEXT_PING] = Value::Null;
+        state
     };
-    let without_next = |ping: &Handled| {
-        let mut after = ping.after.clone();
-        after[NEXT_PING] = Value::Null;
-        after
-    };
-    quiet(first) && quiet(second) && without_next(first) == without_next(second)
+    handled.event == Event::PeriodicPing
+        && handled.calls.is_empty()
+        && handled.updates.is_empty()
+        && without_next(&handled.before) == without_next(&handled.after)
 }
 
 /// The calls of one event with those of `onStreamStateChange` between them.
@@ -158,7 +160,7 @@ pub fn events(handled: Vec<Handled>, names: &Names, recorded: &Value) -> Value {
     let mut merged: Vec<(Handled, u64)> = Vec::new();
     for next in handled {
         match merged.last_mut() {
-            Some((last, count)) if is_same_ping(last, &next) => {
+            Some((last, count)) if is_quiet_ping(last) && is_quiet_ping(&next) => {
                 *last = next;
                 *count += 1;
             }
@@ -172,6 +174,7 @@ pub fn events(handled: Vec<Handled>, names: &Names, recorded: &Value) -> Value {
             let Handled {
                 at,
                 event,
+                before: _,
                 calls,
                 updates,
                 after,
@@ -185,4 +188,34 @@ pub fn events(handled: Vec<Handled>, names: &Names, recorded: &Value) -> Value {
             })
         })
         .collect()
+}
+
+#[test]
+fn a_ping_that_changes_the_state_has_its_own_record() {
+    let state = |cluster: u32, next_ping: u64| {
+        json!(["deficient", 0, cluster, false, true, next_ping, 100, [], []])
+    };
+    let ping = |at, before, after| Handled {
+        at,
+        event: Event::PeriodicPing,
+        before,
+        calls: Vec::new(),
+        updates: Vec::new(),
+        after,
+    };
+    // the first ends the probe, the other two change nothing
+    let handled = vec![
+        ping(100, state(2, 100), state(0, 200)),
+        ping(200, state(0, 200), state(0, 300)),
+        ping(300, state(0, 300), state(0, 400)),
+    ];
+    let record = |at: u64, count: u64| {
+        json!({
+            "at": at, "event": PING, "in": count, "calls": [], "after": state(0, at + 100),
+        })
+    };
+    assert_eq!(
+        events(handled, &Names::default(), &json!([])),
+        json!([record(100, 1), record(300, 2)])
+    );
 }
