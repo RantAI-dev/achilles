@@ -18,6 +18,7 @@ afterEach(() => { cleanup(); reset(); jest.useRealTimers(); });
 const ALL = 'mic camera share';
 const DEVICES = ['mic', 'camera', 'share'] as const;
 const BOTH_BACK = /Your microphone and camera are on again\./;
+const BACK = 'Your microphone and camera are on again. Your screen share was stopped and will need to be started again.';
 const STAY_OFF = 'Your microphone, camera and screen share stay off until your withdrawal or your Stay has reached the server.';
 const refused = () => { throw new ApiError({ status: 409, code: 'conflict', message: 'refused' }); };
 const unsupported = () => { throw new ApiError({ status: 409, code: 'recording_withdrawal_not_supported', message: 'refused' }); };
@@ -137,6 +138,19 @@ describe('a cut that keeps the connection, between the press on Withdraw and the
       page.stop();
     });
   }
+
+  it('says that the share was stopped with the answer, and not before it', async () => {
+    const page = await agreed();
+    const wait = await waiting(page);
+    await page.cut('resume');
+    await page.back({ recording: true });
+    await page.pass(1_000);
+    expect([page.live(), page.line()]).toEqual(['nothing', '']);
+    await wait.release();
+    await page.pass(1_000);
+    expect([page.live(), page.line()]).toEqual(['mic camera', BACK]);
+    page.stop();
+  });
 
   it('keeps a device off that the person turned off before the answer', async () => {
     const page = await agreed();
