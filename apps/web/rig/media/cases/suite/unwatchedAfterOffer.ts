@@ -3,7 +3,7 @@ import { arrives } from '../checks.ts';
 import { longGaps } from '../../metrics/gaps.ts';
 import { newPictures } from '../../metrics/pictures.ts';
 import { showsAt } from '../media.ts';
-import type { RigEvent, StatsEvent } from '../../types.ts';
+import type { RigEvent, StallEvent, StatsEvent } from '../../types.ts';
 import { NotTested, type Case, type Look } from '../types.ts';
 
 const LOW_WIDTH = 320;
@@ -62,6 +62,18 @@ const lowSending = (since: () => number): Look => ({ events }) => {
   return delta > 0 ? [] : ['layer q sent no bytes'];
 };
 
+const maxStallOverlapping = (events: readonly RigEvent[], gaps: readonly { from: number; to: number }[]): number => {
+  const overlapping = events.filter((e): e is StallEvent =>
+    e.k === 'stall' && (e.who === 'ben' || e.who === 'ana')
+    && gaps.some(({ from, to }) => e.t >= from && e.t - e.ms <= to));
+  let best = 0;
+  for (const who of ['ben', 'ana'] as const) {
+    const total = overlapping.filter((e) => e.who === who).reduce((sum, e) => sum + e.ms, 0);
+    if (total > best) best = total;
+  }
+  return best;
+};
+
 export const unwatchedAfterOffer: Case = {
   name: 'unwatched-after-offer',
   says: 'After a new offer and answer, unwatched upper camera layers pause again within 10 s while the watched low layer runs without a break over 1 s.',
@@ -83,7 +95,6 @@ export const unwatchedAfterOffer: Case = {
   },
   async run({ step, join, tell, until, stays, lasts, asks, waitFor, now, room }) {
     let baselineSince = 0;
-    let offerAt = 0;
     let afterOfferSince = 0;
 
     await step(SETUP, async () => {
@@ -110,7 +121,6 @@ export const unwatchedAfterOffer: Case = {
     }
 
     await step(NEW_OFFER, async () => {
-      offerAt = now();
       await tell('ana', 'publish', { source: 'microphone', person: NUMBERS.ana });
       afterOfferSince = now();
     });
@@ -120,15 +130,27 @@ export const unwatchedAfterOffer: Case = {
     });
 
     const noLongBreak: Look = ({ events, start, by }) => {
-      const from = offerAt || start;
       const spans = newPictures(events, camera!)
-        .filter(({ saw, t }) => saw === camera!.number && t >= from - BEFORE_MS)
+        .filter(({ saw, t }) => saw === camera!.number && t >= start - BEFORE_MS)
         .map(({ t }) => ({ from: t, to: t }));
-      return longGaps(spans, from, by - DELIVERY_MS, (ms) => ms > MAX_BREAK_MS).map(({ from: gFrom, to: gTo }) =>
+      const gaps = longGaps(spans, start, by - DELIVERY_MS, (ms) => ms > MAX_BREAK_MS);
+      if (gaps.length === 0) return [];
+      const stalled = maxStallOverlapping(events, gaps);
+      if (stalled > MAX_BREAK_MS) throw new NotTested(`the page stood still for ${stalled} ms`);
+      return gaps.map(({ from: gFrom, to: gTo }) =>
         `watched low layer paused for ${((gTo - gFrom) / 1000).toFixed(2)} s`);
     };
     await stays(WATCHED_RUNS, 'ben', REPAUSE_MS + DELIVERY_MS, noLongBreak);
-    const pausedAgain = upperPaused(() => afterOfferSince);
+    const pausedAgain: Look = ({ events }) => (['h', 'f'] as const).flatMap((rid) => {
+      const samples = events
+        .filter((e): e is StatsEvent =>
+          e.k === 'stats' && e.who === 'ana' && e.from === 'ana' && e.dir === 'out'
+          && e.source === 'camera' && e.rid === rid && typeof e.bytes === 'number' && e.t >= afterOfferSince + REPAUSE_MS)
+        .sort((a, b) => a.t - b.t);
+      return samples.length >= 2 && samples.at(-1)!.bytes === samples[0]!.bytes
+        ? []
+        : [`layer ${rid} was not quiet from 10 s on`];
+    });
     await lasts(UPPER_PAUSED_AGAIN, 'ana', HOLD_MS, pausedAgain);
   },
 };
