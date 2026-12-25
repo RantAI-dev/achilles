@@ -96,6 +96,23 @@ const ROWS: Row[] = [
     checkOrReason: 'ana has no camera track sid',
   },
   {
+    name: 'subscribe-with-settings: ben starts at 180 then rises to 360 after 2 s',
+    which: subscribeWithSettings,
+    wrong: (() => {
+      let first180At = 0;
+      return {
+        event(e: RigEvent) {
+          if (e.k !== 'picture' || e.viewer !== 'ben' || e.from !== 'ana') return e;
+          if (!first180At && e.height === 180) first180At = e.t;
+          if (first180At && e.t >= first180At + 2000) return { ...e, width: 640, height: 360 };
+          return e;
+        },
+      };
+    })(),
+    result: 'fail',
+    checkOrReason: FITS_SETTINGS,
+  },
+  {
     name: 'subscribe-with-settings: ben gets 360 instead of 180',
     which: subscribeWithSettings,
     wrong: {
@@ -544,6 +561,90 @@ const ROWS: Row[] = [
     })(),
     result: 'fail',
     checkOrReason: UPPER_PAUSED_AGAIN,
+  },
+  {
+    name: 'unwatched-after-offer: h and f restart at 6 s and stay on',
+    which: unwatchedAfterOffer,
+    wrong: (() => {
+      let sawMic = false;
+      let micAt = 0;
+      let hBytes = 0;
+      let fBytes = 0;
+      return {
+        event(e: RigEvent) {
+          if (e.k === 'tone' && e.viewer === 'ben' && e.from === 'ana') {
+            if (!sawMic) micAt = e.t;
+            sawMic = true;
+          }
+          if (sawMic && e.k === 'stats' && e.who === 'ana' && e.dir === 'out' && e.t >= micAt + 6000) {
+            if (e.rid === 'h') {
+              hBytes += 20_000;
+              return { ...e, bytes: hBytes };
+            }
+            if (e.rid === 'f') {
+              fBytes += 40_000;
+              return { ...e, bytes: fBytes };
+            }
+          }
+          return e;
+        },
+      };
+    })(),
+    result: 'fail',
+    checkOrReason: UPPER_PAUSED_AGAIN,
+  },
+  {
+    name: 'unwatched-after-offer: watched layer stops from 5 s to 9 s',
+    which: unwatchedAfterOffer,
+    wrong: (() => {
+      let sawMic = false;
+      let micAt = 0;
+      return {
+        event(e: RigEvent) {
+          if (e.k === 'tone' && e.viewer === 'ben' && e.from === 'ana') {
+            if (!sawMic) micAt = e.t;
+            sawMic = true;
+          }
+          if (sawMic && e.k === 'picture' && e.viewer === 'ben' && e.from === 'ana' && e.t >= micAt + 5000 && e.t <= micAt + 9000) {
+            return null;
+          }
+          return e;
+        },
+      };
+    })(),
+    result: 'fail',
+    checkOrReason: WATCHED_RUNS,
+  },
+  {
+    name: 'unwatched-after-offer: upper layers pause again at 7 s passes',
+    which: unwatchedAfterOffer,
+    wrong: (() => {
+      let sawMic = false;
+      let micAt = 0;
+      let hBytes = 0;
+      let fBytes = 0;
+      return {
+        event(e: RigEvent) {
+          if (e.k === 'tone' && e.viewer === 'ben' && e.from === 'ana') {
+            if (!sawMic) micAt = e.t;
+            sawMic = true;
+          }
+          if (sawMic && e.k === 'stats' && e.who === 'ana' && e.dir === 'out') {
+            if (e.rid === 'h') {
+              if (e.t < micAt + 7000) hBytes += 20_000;
+              return { ...e, bytes: hBytes };
+            }
+            if (e.rid === 'f') {
+              if (e.t < micAt + 7000) fBytes += 40_000;
+              return { ...e, bytes: fBytes };
+            }
+          }
+          return e;
+        },
+      };
+    })(),
+    result: 'pass',
+    checkOrReason: '',
   },
   {
     name: 'unwatched-after-offer: watched low layer has gap over 1 s',
