@@ -370,7 +370,7 @@ export function hasRecordingEnded(epoch: number, meetingId: string, recordingId:
 }
 
 /** An event said that this recording is over, at `seq` or later. */
-function isEndedSince(epoch: number, meetingId: string, recordingId: string | undefined, seq: number): boolean {
+export function isEndedSince(epoch: number, meetingId: string, recordingId: string | undefined, seq: number): boolean {
   return (endedSeqs.get(endedRecordingKey(epoch, meetingId, recordingId ?? '')) ?? -1) >= seq;
 }
 
