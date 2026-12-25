@@ -129,9 +129,13 @@ Rules per row:
 - **Value rows (`ms`, `%`)** compare each candidate block with its neighbouring reference block (same
   block number). `not worse` needs the pooled median inside the limit, at least 80% of candidate single
   starts inside the limit against the reference median (or at most 10 points
-  less than the reference's own share; `never` is outside), and at least `ceil(3/4 * usable)` neighbouring pairs inside the limit (so 3 of 3 when 3 pairs
+  less than the reference's own share; `never` is outside), at most 1 counted candidate start slower than
+  the slowest counted reference start plus the limit (2 or more remove `not worse`, never make `worse`;
+  `never` is slower than every number, and a reference containing `never` has no slowest start), and at least `ceil(3/4 * pairs)` neighbouring pairs inside the limit (so 3 of 3 when 3 pairs
   exist, 3 of 4 when 4 exist). `worse` needs the pooled median outside the limit, above the noise, and at
-  least `ceil(3/4 * usable)` neighbouring pairs outside the limit.
+  least `ceil(3/4 * pairs)` neighbouring pairs outside the limit. A block number where both sides have
+  counted starts but one has no value stays out of `MIN_USABLE_PAIRS`, counts in the pair denominator, and
+  counts as neither inside for `not worse` nor outside for `worse`. All-void or unrun blocks stay out.
 - **Count rows (`per 10`)** judge pooled counts only (5 starts per block is too small): `not worse` when
   candidate minus reference is inside the limit; `worse` when above the limit, above the noise, and the
   candidate has at least 2 more failures than its share of the reference's rate. One failed start above
@@ -147,7 +151,9 @@ Rules per row:
 - Everything else is `can not be told`. On `share`, `not sharp` always stays `shown` (not judged).
 
 The second line of `report.md` and the last line printed on screen begin with `RESULT: all rows not worse`
-or `RESULT: not a pass`, and `values.json` records `"pass": true|false`.
+or `RESULT: not a pass`, and `values.json` records `"pass": true|false`. With much spread a server 600 ms
+slower at a limit of 500 ms passes a row about one time in six, also with 40 starts, so one pass near a
+limit proves little; for our gate a pass counts when two sessions at different hours give it.
 
 Exit codes: `0` when the session finished cleanly and both sides have counted starts (`0` is not a pass);
 `1` for everything else, including `--report` on an unfinished, failed, or interrupted folder or a

@@ -423,6 +423,19 @@ describe('verdict rules', () => {
     ];
     expect(row(judgeStarts(meta, [...ref, ...candOneEmptyOneVoid]), 'ben: filled-in sound 0 to 5 s, %').outcome).toBe('not-worse');
   });
+
+  test('treats higher filled-in sound as worse and lower filled-in sound as not worse', () => {
+    const filledBlocks = (role: Role, percent: number) =>
+      [1, 2, 3, 4].map((b) => makeBlock(role, b, 'join', [1, 2, 3].map((no) => makeStart(no, 'join', {
+        join: joinOf(1000, { heard: [
+          { from: 'ben', soundMs: 1000, pictureMs: 1000, windows: [0, 1, 2].map(() => ({ filledPercent: percent, longestGapMs: 0 })) },
+          { from: 'cleo', soundMs: 1000, pictureMs: 1000, windows: [0, 1, 2].map(() => ({ filledPercent: 0, longestGapMs: 0 })) },
+        ] }),
+      }))));
+    const meta = metaOf('join');
+    expect(row(judgeStarts(meta, [...filledBlocks('reference', 0), ...filledBlocks('candidate', 90)]), 'ben: filled-in sound 0 to 5 s, %').outcome).toBe('worse');
+    expect(row(judgeStarts(meta, [...filledBlocks('reference', 90), ...filledBlocks('candidate', 0)]), 'ben: filled-in sound 0 to 5 s, %').outcome).toBe('not-worse');
+  });
 });
 
 describe('report, values.json, exit codes, and --report', () => {

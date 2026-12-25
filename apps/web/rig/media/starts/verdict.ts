@@ -187,6 +187,7 @@ function specsFor(what: What): MetricSpec[] {
       { kind: 'count', name: `${from}: never heard, per 10`, unit: 'per10', limit: JOIN_LIMITS.neverHeardPer10, failed: (s) => connOrField(s, s.join!.heard[i]!.soundMs) },
       { kind: 'value', name: `${from}: first picture, ms`, unit: 'ms', limit: JOIN_LIMITS.pictureMs, pick: (s) => s.join!.heard[i]!.pictureMs },
       { kind: 'count', name: `${from}: never seen, per 10`, unit: 'per10', limit: JOIN_LIMITS.neverSeenPer10, failed: (s) => connOrField(s, s.join!.heard[i]!.pictureMs) },
+      // Counts concealed samples, so less is better.
       ...WINDOWS.map(([a, b], w): MetricSpec => ({
         kind: 'value', name: `${from}: filled-in sound ${a / 1000} to ${b / 1000} s, %`, unit: 'percent', limit: JOIN_FILLED_LIMITS[w],
         pick: (s) => ofSound(s.join!.heard[i]!, w, 'filledPercent'),
