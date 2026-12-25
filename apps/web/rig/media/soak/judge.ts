@@ -310,7 +310,9 @@ function judgeCalmAllTime(samples: readonly Sample[], calmMinutes: readonly Calm
 
 function judgeCalmOverload(calmMinutes: readonly CalmMinute[], gaps: readonly SampleGap[]): { row: JudgeRow; summary: CalmComparison } {
   const name = 'Calm room beside the overloaded one';
-  const usable = calmMinutes.filter((m) => !m.reloading && m.frozenMs !== null && m.soundGoneMs !== null);
+  const nonReload = calmMinutes.filter((m) => !m.reloading);
+  const voidedCount = nonReload.filter((m) => m.voided).length;
+  const usable = nonReload.filter((m) => !m.voided && m.frozenMs !== null && m.soundGoneMs !== null);
   const on = usable.filter((m) => m.overloadOn);
   const off = usable.filter((m) => !m.overloadOn);
   const summary: CalmComparison = {
@@ -321,15 +323,21 @@ function judgeCalmOverload(calmMinutes: readonly CalmMinute[], gaps: readonly Sa
     onMinutes: on.length,
     offMinutes: off.length,
   };
+  if (nonReload.length > 0 && voidedCount > nonReload.length / 3) {
+    return {
+      row: { name, outcome: 'can-not-tell', detail: `${voidedCount}/${nonReload.length} calm minutes voided due to host load or throttling` },
+      summary,
+    };
+  }
   if (on.length === 0 || off.length === 0) {
     return {
-      row: { name, outcome: 'can-not-tell', detail: `need both overload-on and off minutes (on=${on.length}, off=${off.length})` },
+      row: { name, outcome: 'can-not-tell', detail: `need both overload-on and off minutes (on=${on.length}, off=${off.length}, voided=${voidedCount})` },
       summary,
     };
   }
   const dFrozen = summary.onMedianFrozenMs! - summary.offMedianFrozenMs!;
   const dSound = summary.onMedianSoundGoneMs! - summary.offMedianSoundGoneMs!;
-  const detail = `frozen Δ=${Math.round(dFrozen)} ms (limit ${CALM_FROZEN_DELTA_MS}), sound Δ=${Math.round(dSound)} ms (limit ${CALM_SOUND_DELTA_MS}); on=${on.length}m off=${off.length}m`;
+  const detail = `frozen Δ=${Math.round(dFrozen)} ms (limit ${CALM_FROZEN_DELTA_MS}), sound Δ=${Math.round(dSound)} ms (limit ${CALM_SOUND_DELTA_MS}); on=${on.length}m off=${off.length}m voided=${voidedCount}`;
   if (dFrozen > CALM_FROZEN_DELTA_MS || dSound > CALM_SOUND_DELTA_MS) {
     return { row: { name, outcome: 'fails', detail }, summary };
   }

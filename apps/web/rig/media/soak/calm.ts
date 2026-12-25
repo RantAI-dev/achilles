@@ -3,18 +3,24 @@ import { appendFileSync, closeSync, existsSync, openSync, readSync, statSync } f
 import { join } from 'node:path';
 import { pictureMetrics } from '../metrics/pictures.ts';
 import { soundGone } from '../metrics/sound.ts';
+import { validity } from '../metrics/validity.ts';
 import { soundOf, type Watched } from '../metrics/watch.ts';
 import type { RigEvent, StepMark } from '../types.ts';
 import type { CalmMinute } from './types.ts';
 
 const MINUTE_MS = 60_000;
 const KEEP_MS = 180_000;
+const MAX_THROTTLED = 0.05;
 
 export interface CalmWatcher {
   /** Polls new lines from `events.ndjson` and returns disconnect/reconnect counts since the last call. */
   drainCounters(): { disconnects: number; reconnects: number };
   /** Computes and appends the latest completed calm minute to `calm-minutes.ndjson`. */
-  flushMinutes(now: number, context: (t: number) => { overloadOn: boolean; reloading: boolean }): CalmMinute[];
+  flushMinutes(
+    now: number,
+    context: (t: number) => { overloadOn: boolean; reloading: boolean },
+    browserThrottledShare?: number | null,
+  ): CalmMinute[];
 }
 
 export function openCalmWatcher(outDir: string, people: readonly string[]): CalmWatcher {
@@ -86,7 +92,7 @@ export function openCalmWatcher(outDir: string, people: readonly string[]): Calm
       return out;
     },
 
-    flushMinutes(now, context) {
+    flushMinutes(now, context, browserThrottledShare = null) {
       readNew();
       if (nextMinuteStart === null) return [];
       const written: CalmMinute[] = [];
@@ -112,11 +118,22 @@ export function openCalmWatcher(outDir: string, people: readonly string[]): Calm
           }
         }
         const ctx = context(start + MINUTE_MS / 2);
+        const share = browserThrottledShare ?? 0;
+        const check = validity({
+          events,
+          steps: [mark],
+          senders: people.map((who) => ({ who, source: 'camera', fps: 15 })),
+          throttledShare: { browser: share },
+        });
+        const loadReasons = check.reasons.filter((r) => r.kind === 'load');
+        const voided = !ctx.reloading && (share > MAX_THROTTLED || loadReasons.length > 0);
         const minute: CalmMinute = {
           start,
           end,
           overloadOn: ctx.overloadOn,
           reloading: ctx.reloading,
+          browserThrottledShare,
+          ...(voided ? { voided: true, voidReason: loadReasons[0]?.text ?? `browser throttled ${(share * 100).toFixed(1)}%` } : {}),
           frozenMs: frozenCount > 0 ? Math.round(frozenSum / frozenCount) : null,
           soundGoneMs: soundCount > 0 ? Math.round(soundSum / soundCount) : null,
           disconnects: minuteDisc,

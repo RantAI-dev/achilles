@@ -28,14 +28,17 @@ bun rig/media/soak/soak.ts --report /tmp/soak-rehearsal
 
 ## Needs
 
-- **Memory budget:** designed to stay under 3.5 GB total across all containers on an 8 GB host. (Exact measured peak updated after rehearsal run.)
-- **Disk:** stops itself if free disk drops below 5 GB or free memory drops below 500 MB. Container logs are capped (`max-size=10m`, `max-file=2`).
-- **Images:**
-  - `livekit/livekit-cli:v2.20.1` (181 MB)
-  - `achilles-w3128-shaped-chrome:local` (3.84 GB) — or `selenium/standalone-firefox:latest` (3.27 GB)
-  - `debian:trixie-slim` (120 MB)
-  - Server image from `--recipe` (e.g. `livekit/livekit-server:v1.14.1` 153 MB, or `rust:1.97-slim-bookworm` 1.25 GB)
-- **Processors:** shares cores comfortably on 4+ CPUs; supports `--cores 0-3`.
+- **Memory:** 3 GB ceiling for the sum of all container limits plus the driver (server `1024m`, calm browser `1216m`, driver `128m`, overload host `16m`, shaper sidecars `64m` x 2, overload `192m`, churn `64m` x 3, office `160m` = `3056 MB`). Stops itself below 500 MB free host memory.
+- **Processors:** at most 4 cores total (`--cores 0-3`, and container CPU limits sum to `4.0`).
+- **Disk:** at most 8 GB for images, logs, and results together. Container logs are capped (`max-size=10m`, `max-file=2`). Stops itself when free disk drops below `--keep-free-gb` (default `12` GB) on either the output folder's disk or Docker's root directory (both are checked and printed).
+- **Images (measured on build host):**
+  - `achilles-w3128-shaped-chrome:local` — `3.84 GB` (built locally only; a smaller image such as Debian slim + Chromium + `iproute2` or `chromedp/headless-shell` could reduce disk usage, not changed yet)
+  - `selenium/standalone-firefox:latest` — `3.27 GB` (pullable; optional, only for `--browser firefox`)
+  - `livekit/livekit-cli:v2.20.1` — `181 MB` (pullable)
+  - `livekit/livekit-server:v1.14.1` — `153 MB` (pullable)
+  - `debian:trixie-slim` — `120 MB` (pullable)
+  - `rust:1.97-slim-bookworm` — `1.25 GB` (pullable; used by the `ours-243ebb1e3` binary recipe)
+  - With Chrome + LiveKit: `4.29 GB` total images. With Chrome + `rust:1.97-slim-bookworm`: `5.39 GB` total images (fits in 8 GB with logs/results).
 
 ## Output files
 
