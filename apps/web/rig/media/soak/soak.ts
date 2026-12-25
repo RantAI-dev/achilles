@@ -25,12 +25,12 @@ import { joinToken, serviceToken } from '../stack/token.ts';
 import { openCalmWatcher, type MinuteContext } from './calm.ts';
 import { createSoakDocker } from './docker.ts';
 import { createOverloadController, IpPool, overloadHostSpec } from './drivers.ts';
-import { buildConfig, buildPlan, CALM_PEOPLE } from './plan.ts';
+import { buildConfig, buildPlan, CALM_PEOPLE, minuteContext } from './plan.ts';
 import { reportFolder } from './report.ts';
 import { createRoomRunner } from './rooms.ts';
 import { createSampler, type SamplerState } from './sampler.ts';
 import { teardownSoak } from './teardown.ts';
-import type { Act, OverloadWindowState, SoakConfig } from './types.ts';
+import type { Act, SoakConfig } from './types.ts';
 
 const SIGNAL_PORT = 7880;
 const MIN_FREE_MEM_MB = 500;
@@ -214,16 +214,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     console.log(`soak started: ${config.recipeName}, seed=${config.seed}, duration=${Math.round(config.durationMs / 60_000)}m, drain=${Math.round(config.drainMs / 60_000)}m, keepFreeGb=${config.keepFreeGb}, out=${out}, dockerRoot=${dockerRoot ?? 'unknown'}`);
 
     const plan = buildPlan(config);
-    const contextAt = (start: number, end: number): MinuteContext => {
-      const relStart = start - t0;
-      const relEnd = end - t0;
-      const overlap = (s: { start: number; end: number }) => Math.min(relEnd, s.end) - Math.max(relStart, s.start);
-      const onMs = plan.overloads.reduce((sum, s) => sum + Math.max(0, overlap(s)), 0);
-      const overloadState: OverloadWindowState = onMs >= relEnd - relStart ? 'on' : onMs <= 0 ? 'off' : 'mixed';
-      const resting = plan.rests.some((r) => relStart < r.end && relEnd > r.start);
-      const reloading = plan.reloads.some((r) => relStart < r.endMs && relEnd > r.startMs);
-      return { overloadState, resting, reloading };
-    };
+    const contextAt = (start: number, end: number): MinuteContext => minuteContext(plan, start - t0, end - t0);
 
     const rooms = createRoomRunner({
       t0,

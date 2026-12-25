@@ -1,10 +1,15 @@
 /** Pure judges for the two calm-room rows. */
 import { median } from '../metrics/median.ts';
-import type { Act, CalmComparison, CalmMinute, JudgeRow, Sample, SampleGap } from './types.ts';
+import { buildPlan, minuteContext } from './plan.ts';
+import type { Act, CalmComparison, CalmMinute, JudgeRow, Sample, SampleGap, SoakConfig } from './types.ts';
 
+const MINUTE_MS = 60_000;
 const CALM_FROZEN_DELTA_MS = 500;
 const CALM_SOUND_DELTA_MS = 200;
 const EXPECTED_WAYS = 6;
+const MIN_MEASURED_SHARE = 0.9;
+const MAX_HOLE_MINUTES = 3;
+const MAX_RELOAD_EXCLUSIONS = 2;
 const fmtTime = (t: number, t0: number): string => `+${Math.round((t - t0) / 1000)} s`;
 
 export function hasRigFault(acts: readonly Act[], room: string | undefined, start: number, end: number): Act | undefined {
@@ -15,7 +20,7 @@ export function hasRigFault(acts: readonly Act[], room: string | undefined, star
   });
 }
 
-function minuteFault(m: CalmMinute): string | null {
+function deadWayFault(m: CalmMinute): string | null {
   if (!m.ways || m.ways.length === 0) return null;
   if (m.ways.length < EXPECTED_WAYS) return `only ${m.ways.length}/${EXPECTED_WAYS} ways reported`;
   for (const w of m.ways) {
@@ -29,36 +34,44 @@ function minuteFault(m: CalmMinute): string | null {
   return null;
 }
 
-function minuteUnreadableReason(m: CalmMinute): string | null {
-  if (!m.ways) return null;
-  for (const w of m.ways) {
-    if (w.soundGoneMs === null && w.soundReason !== null) {
-      return `${w.viewer}<-${w.from} sound unreadable (${w.soundReason})`;
+function isMeasuredMinute(m: CalmMinute | undefined, acts: readonly Act[]): boolean {
+  if (!m || m.voided) return false;
+  if (!m.ways || m.ways.length < EXPECTED_WAYS) return false;
+  if (hasRigFault(acts, 'calm', m.start, m.end)) return false;
+  return m.ways.every((w) => w.picturesPerSecond > 0 && w.frozenMs !== null && w.soundGoneMs !== null);
+}
+
+function worstWayText(minutes: readonly CalmMinute[], t0: number): string {
+  let worst: { frozenMs: number; t: number; way: string } | null = null;
+  for (const m of minutes) {
+    for (const w of m.ways ?? []) {
+      if (w.frozenMs === null) continue;
+      if (!worst || w.frozenMs > worst.frozenMs) {
+        worst = { frozenMs: w.frozenMs, t: m.start, way: `${w.viewer}<-${w.from}` };
+      }
     }
   }
-  return null;
+  return worst ? `worst ${worst.frozenMs} ms at ${fmtTime(worst.t, t0)} (${worst.way})` : 'worst unknown';
 }
 
 export function judgeCalmAllTime(
+  config: SoakConfig,
   acts: readonly Act[],
   samples: readonly Sample[],
   calmMinutes: readonly CalmMinute[],
   t0: number,
+  lastT: number,
   gaps: readonly SampleGap[],
 ): JudgeRow {
   const name = 'Calm room, all the time';
-  const leaveAt = acts.find((a) => a.kind === 'calm-leave')?.t ?? Infinity;
+  const leaveAt = acts.find((a) => a.kind === 'calm-leave')?.t ?? lastT;
   const activeMinutes = calmMinutes.filter((m) => m.start < leaveAt);
-  const nonReload = activeMinutes.filter((m) => !m.reloading && !m.voided);
 
   if (activeMinutes.length === 0 && samples.length === 0) {
     return { name, outcome: 'can-not-tell', detail: 'no calm room observations recorded' };
   }
-  const fault = hasRigFault(acts, 'calm', t0, Math.min(leaveAt, samples.at(-1)?.t ?? t0));
-  if (fault) {
-    return { name, outcome: 'can-not-tell', detail: `rig fault on calm room: ${String(fault.detail?.reason ?? 'unknown')}` };
-  }
 
+  // Real failures always take priority over coverage gaps.
   for (const m of activeMinutes) {
     if (m.reloading) continue;
     if (m.disconnects > 0 || m.reconnects > 0) {
@@ -70,18 +83,10 @@ export function judgeCalmAllTime(
       };
     }
     if (!m.voided) {
-      const dead = minuteFault(m);
-      if (dead) {
-        return {
-          name,
-          outcome: 'fails',
-          firstFailureAt: m.start,
-          detail: `at ${fmtTime(m.start, t0)}: ${dead}`,
-        };
-      }
+      const dead = deadWayFault(m);
+      if (dead) return { name, outcome: 'fails', firstFailureAt: m.start, detail: `at ${fmtTime(m.start, t0)}: ${dead}` };
     }
   }
-
   for (const s of samples) {
     if (s.t >= leaveAt || s.calm.reloadActive) continue;
     if (s.calm.disconnects > 0 || s.calm.reconnects > 0) {
@@ -94,21 +99,49 @@ export function judgeCalmAllTime(
     }
   }
 
-  if (activeMinutes.length === 0) {
-    return { name, outcome: 'can-not-tell', detail: 'no calm room minute summaries recorded' };
+  const plan = buildPlan(config);
+  const reloadUsed = new Array<number>(plan.reloads.length).fill(0);
+  const slotCount = Math.max(0, Math.floor((leaveAt - t0) / MINUTE_MS));
+  let expected = 0;
+  let measured = 0;
+  let hole = 0;
+  let longestHole = 0;
+  const measuredMinutes: CalmMinute[] = [];
+
+  for (let i = 0; i < slotCount; i++) {
+    const slotStart = t0 + i * MINUTE_MS;
+    const slotEnd = slotStart + MINUTE_MS;
+    const match = activeMinutes.find((m) => m.start >= slotStart - 10_000 && m.start < slotEnd - 10_000);
+    const relStart = slotStart - t0;
+    const relEnd = slotEnd - t0;
+    const reloadIdx = plan.reloads.findIndex((r) => relStart < r.endMs && relEnd > r.startMs);
+    if (reloadIdx >= 0 && reloadUsed[reloadIdx]! < MAX_RELOAD_EXCLUSIONS) {
+      reloadUsed[reloadIdx]!++;
+      continue;
+    }
+    expected++;
+    if (isMeasuredMinute(match, acts)) {
+      measured++;
+      hole = 0;
+      measuredMinutes.push(match!);
+    } else {
+      hole++;
+      if (hole > longestHole) longestHole = hole;
+    }
   }
-  const unreadable = nonReload.filter((m) => minuteUnreadableReason(m) !== null);
-  if (nonReload.length > 0 && unreadable.length > nonReload.length / 3) {
-    return {
-      name,
-      outcome: 'can-not-tell',
-      detail: `${unreadable.length}/${nonReload.length} calm minutes unreadable (${minuteUnreadableReason(unreadable[0]!)})`,
-    };
+
+  const summary = `${measured}/${expected} measured, longestHole=${longestHole}m, ${worstWayText(measuredMinutes, t0)}`;
+  if (expected === 0) return { name, outcome: 'can-not-tell', detail: 'no expected calm minutes' };
+  if (measured / expected < MIN_MEASURED_SHARE) {
+    return { name, outcome: 'can-not-tell', detail: `coverage below 90%: ${summary}` };
+  }
+  if (longestHole > MAX_HOLE_MINUTES) {
+    return { name, outcome: 'can-not-tell', detail: `unmeasured hole > 3 min: ${summary}` };
   }
   if (gaps.length > 0) {
-    return { name, outcome: 'can-not-tell', detail: `sample gap of ${Math.round(gaps[0]!.ms / 1000)} s` };
+    return { name, outcome: 'can-not-tell', detail: `sample gap of ${Math.round(gaps[0]!.ms / 1000)} s (${summary})` };
   }
-  return { name, outcome: 'holds', detail: `${activeMinutes.length} calm minutes, 0 disconnects/reconnects outside reloads` };
+  return { name, outcome: 'holds', detail: summary };
 }
 
 function overloadDroppedPackets(acts: readonly Act[]): { known: boolean; total: number } {
@@ -144,13 +177,32 @@ function failedOverloadSpans(acts: readonly Act[]): { start: number; end: number
 }
 
 export function judgeCalmOverload(
+  config: SoakConfig,
   acts: readonly Act[],
   calmMinutes: readonly CalmMinute[],
+  lastT: number,
   gaps: readonly SampleGap[],
 ): { row: JudgeRow; summary: CalmComparison } {
   const name = 'Calm room beside the overloaded one';
+  const t0 = config.startedAt;
+  const leaveAt = acts.find((a) => a.kind === 'calm-leave')?.t ?? lastT;
+  const plan = buildPlan(config);
   const badOverloads = failedOverloadSpans(acts);
-  const touchesBadOverload = (m: CalmMinute) => badOverloads.some((s) => m.start < s.end && m.end > s.start);
+  const touchesBadOverload = (m: { start: number; end: number }) => badOverloads.some((s) => m.start < s.end && m.end > s.start);
+
+  let expectedOn = 0;
+  let expectedOff = 0;
+  const slotCount = Math.max(0, Math.floor((leaveAt - t0) / MINUTE_MS));
+  for (let i = 0; i < slotCount; i++) {
+    const relStart = i * MINUTE_MS;
+    const relEnd = relStart + MINUTE_MS;
+    const ctx = minuteContext(plan, relStart, relEnd);
+    if (ctx.reloading || ctx.resting || ctx.overloadState === 'mixed') continue;
+    if (touchesBadOverload({ start: t0 + relStart, end: t0 + relEnd })) continue;
+    if (ctx.overloadState === 'on') expectedOn++;
+    else expectedOff++;
+  }
+
   const excludedOverload = calmMinutes.filter((m) => !m.reloading && !m.resting && touchesBadOverload(m)).length;
   const nonReload = calmMinutes.filter(
     (m) =>
@@ -160,7 +212,7 @@ export function judgeCalmOverload(
       (m.overloadState ?? (m.overloadOn ? 'on' : 'off')) !== 'mixed',
   );
   const voidedCount = nonReload.filter((m) => m.voided).length;
-  const usable = nonReload.filter((m) => !m.voided && m.frozenMs !== null && m.soundGoneMs !== null);
+  const usable = nonReload.filter((m) => !m.voided && m.frozenMs !== null && m.soundGoneMs !== null && Array.isArray(m.ways) && m.ways.length >= EXPECTED_WAYS);
   const on = usable.filter((m) => (m.overloadState ? m.overloadState === 'on' : m.overloadOn));
   const off = usable.filter((m) => (m.overloadState ? m.overloadState === 'off' : !m.overloadOn));
   const summary: CalmComparison = {
@@ -172,12 +224,6 @@ export function judgeCalmOverload(
     offMinutes: off.length,
   };
   const extra = excludedOverload > 0 ? ` excludedOverload=${excludedOverload}` : '';
-  if (nonReload.length > 0 && voidedCount > nonReload.length / 3) {
-    return {
-      row: { name, outcome: 'can-not-tell', detail: `${voidedCount}/${nonReload.length} calm minutes voided due to host load or throttling${extra}` },
-      summary,
-    };
-  }
   const drops = overloadDroppedPackets(acts);
   if (drops.known && drops.total === 0) {
     return {
@@ -185,15 +231,27 @@ export function judgeCalmOverload(
       summary,
     };
   }
-  if (on.length === 0 || off.length === 0) {
+  const minOn = Math.max(2, Math.ceil(expectedOn / 2));
+  const minOff = Math.max(2, Math.ceil(expectedOff / 2));
+  if (nonReload.length > 0 && voidedCount > nonReload.length / 3) {
     return {
-      row: { name, outcome: 'can-not-tell', detail: `need both overload-on and off minutes (on=${on.length}, off=${off.length}, voided=${voidedCount}${extra})` },
+      row: { name, outcome: 'can-not-tell', detail: `${voidedCount}/${nonReload.length} calm minutes voided due to host load or throttling${extra}` },
+      summary,
+    };
+  }
+  if (on.length < minOn || off.length < minOff) {
+    return {
+      row: {
+        name,
+        outcome: 'can-not-tell',
+        detail: `insufficient calm minutes (on=${on.length}/${expectedOn} need >=${minOn}, off=${off.length}/${expectedOff} need >=${minOff}, voided=${voidedCount}${extra})`,
+      },
       summary,
     };
   }
   const dFrozen = summary.onMedianFrozenMs! - summary.offMedianFrozenMs!;
   const dSound = summary.onMedianSoundGoneMs! - summary.offMedianSoundGoneMs!;
-  const detail = `frozen Δ=${Math.round(dFrozen)} ms (limit ${CALM_FROZEN_DELTA_MS}), sound Δ=${Math.round(dSound)} ms (limit ${CALM_SOUND_DELTA_MS}); on=${on.length}m off=${off.length}m voided=${voidedCount}${extra}`;
+  const detail = `frozen Δ=${Math.round(dFrozen)} ms (limit ${CALM_FROZEN_DELTA_MS}), sound Δ=${Math.round(dSound)} ms (limit ${CALM_SOUND_DELTA_MS}); on=${on.length}/${expectedOn}m off=${off.length}/${expectedOff}m voided=${voidedCount}${extra}`;
   if (dFrozen > CALM_FROZEN_DELTA_MS || dSound > CALM_SOUND_DELTA_MS) {
     return { row: { name, outcome: 'fails', detail }, summary };
   }

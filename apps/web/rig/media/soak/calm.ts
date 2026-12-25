@@ -155,6 +155,7 @@ export function openCalmWatcher(outDir: string, people: readonly string[]): Calm
           }
         }
         const ctx = context(start, end);
+        const throttledMissing = browserThrottledShare === null;
         const share = browserThrottledShare ?? 0;
         const check = validity({
           events,
@@ -163,7 +164,10 @@ export function openCalmWatcher(outDir: string, people: readonly string[]): Calm
           throttledShare: { browser: share },
         });
         const loadReasons = check.reasons.filter((r) => r.kind === 'load');
-        const voided = !ctx.reloading && (share > MAX_THROTTLED || loadReasons.length > 0);
+        const voided = !ctx.reloading && (throttledMissing || share > MAX_THROTTLED || loadReasons.length > 0);
+        const voidReason = throttledMissing
+          ? 'browser throttling unreadable'
+          : loadReasons[0]?.text ?? `browser throttled ${(share * 100).toFixed(1)}%`;
         const minute: CalmMinute = {
           start,
           end,
@@ -172,7 +176,7 @@ export function openCalmWatcher(outDir: string, people: readonly string[]): Calm
           resting: ctx.resting,
           reloading: ctx.reloading,
           browserThrottledShare,
-          ...(voided ? { voided: true, voidReason: loadReasons[0]?.text ?? `browser throttled ${(share * 100).toFixed(1)}%` } : {}),
+          ...(voided ? { voided: true, voidReason } : {}),
           frozenMs: frozenCount > 0 ? Math.round(frozenSum / frozenCount) : null,
           soundGoneMs: soundCount > 0 ? Math.round(soundSum / soundCount) : null,
           ways,

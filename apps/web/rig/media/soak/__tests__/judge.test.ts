@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { judgeSoak } from '../judge.ts';
-import { buildConfig, buildPlan } from '../plan.ts';
+import { buildConfig, buildPlan, minuteContext } from '../plan.ts';
 import { formatReport, reportFolder } from '../report.ts';
 import type { Act, CalmMinute, CalmWayMetric, Sample, SoakConfig, SoakReport } from '../types.ts';
 
@@ -70,46 +70,73 @@ function makeSample(offsetMs: number, more: Partial<Sample> = {}): Sample {
   };
 }
 
-/** A clean 8-hour fixture where every single one of the nine rows holds. */
+/** A realistic 8-hour fixture: every minute, rest, reload, and planned office is present. */
 function healthyFixture() {
   const config = baseConfig(false);
+  const plan = buildPlan(config);
   const samples: Sample[] = [];
-  const drainStartAt = 8 * HOUR - 10 * MIN;
-  for (let at = 0; at <= 8 * HOUR; at += 30_000) {
+  const drainStartAt = config.durationMs - config.drainMs;
+  for (let at = 0; at <= config.durationMs; at += 30_000) {
     const apiRooms: { name: string; people: number }[] = [];
     const expectedPeopleByRoom: Record<string, number> = {};
     if (at < drainStartAt) {
       apiRooms.push({ name: 'calm', people: 3 });
       expectedPeopleByRoom.calm = 3;
     }
-    const isOffice = at >= HOUR && at <= HOUR + 12_000;
-    const isOfficeReturned = at >= HOUR + 15_000 && at <= HOUR + 60_000;
-    if (isOfficeReturned || isOffice) {
-      apiRooms.push({ name: 'office-1', people: 15 });
-      expectedPeopleByRoom['office-1'] = 15;
+    for (const o of plan.offices) {
+      if (o.returns) {
+        if (at >= o.joinMs && at <= o.endMs) {
+          apiRooms.push({ name: o.room, people: o.size });
+          expectedPeopleByRoom[o.room] = o.size;
+        }
+      } else if (at >= o.joinMs && at < o.cutMs) {
+        apiRooms.push({ name: o.room, people: o.size });
+        expectedPeopleByRoom[o.room] = o.size;
+      }
     }
     samples.push(makeSample(at, { apiRooms, expectedPeopleByRoom, expectedRooms: apiRooms.map((r) => r.name) }));
   }
 
-  const acts: Act[] = [
-    { t: T0, kind: 'start' },
-    { t: T0 + HOUR, kind: 'office-start', room: 'office-1', people: 15 },
-    { t: T0 + HOUR + 10_000, kind: 'office-cut', room: 'office-1', people: 15 },
-    { t: T0 + HOUR + 22_000, kind: 'office-return', room: 'office-1', people: 15 },
-    { t: T0 + HOUR + 65_000, kind: 'office-end', room: 'office-1', people: 0 },
-    { t: T0 + 2 * HOUR, kind: 'office-start', room: 'office-2', people: 15 },
-    { t: T0 + 2 * HOUR + 10_000, kind: 'office-cut', room: 'office-2', people: 15 },
-    ...buildPlan(config).rests.map((r) => ({ t: T0 + r.end - 5000, kind: 'rest-measure' as const })),
+  const acts: Act[] = [{ t: T0, kind: 'start' }];
+  for (const o of plan.offices) {
+    acts.push({ t: T0 + o.joinMs, kind: 'office-start', room: o.room, people: o.size });
+    acts.push({ t: T0 + o.cutMs, kind: 'office-cut', room: o.room, people: o.size });
+    if (o.returns) {
+      acts.push({ t: T0 + o.cutMs + o.returnAfterMs, kind: 'office-return', room: o.room, people: o.size });
+      acts.push({ t: T0 + o.endMs, kind: 'office-end', room: o.room, people: 0 });
+    }
+  }
+  for (const r of plan.rests) acts.push({ t: T0 + r.end - 5000, kind: 'rest-measure' });
+  acts.push(
     { t: T0 + drainStartAt, kind: 'calm-leave', room: 'calm', people: 0 },
     { t: T0 + drainStartAt, kind: 'drain-start' },
-    { t: T0 + 8 * HOUR, kind: 'drain-end' },
-    { t: T0 + 8 * HOUR, kind: 'end' },
-  ];
+    { t: T0 + config.durationMs, kind: 'drain-end' },
+    { t: T0 + config.durationMs, kind: 'end' },
+  );
+  acts.sort((a, b) => a.t - b.t);
 
-  const calmMinutes: CalmMinute[] = [
-    { start: T0 + 5 * MIN, end: T0 + 6 * MIN, overloadOn: false, overloadState: 'off', reloading: false, frozenMs: 100, soundGoneMs: 20, ways: sixGoodWays(), disconnects: 0, reconnects: 0 },
-    { start: T0 + 15 * MIN, end: T0 + 16 * MIN, overloadOn: true, overloadState: 'on', reloading: false, frozenMs: 250, soundGoneMs: 80, ways: sixGoodWays(), disconnects: 0, reconnects: 0 },
-  ];
+  const calmMinutes: CalmMinute[] = [];
+  const slotCount = Math.floor(drainStartAt / MIN);
+  for (let i = 0; i < slotCount; i++) {
+    const relStart = i * MIN;
+    const relEnd = relStart + MIN;
+    const ctx = minuteContext(plan, relStart, relEnd);
+    const on = ctx.overloadState === 'on';
+    calmMinutes.push({
+      start: T0 + relStart,
+      end: T0 + relEnd,
+      overloadOn: on,
+      overloadState: ctx.overloadState,
+      resting: ctx.resting,
+      reloading: ctx.reloading,
+      browserThrottledShare: 0,
+      frozenMs: on ? 250 : 100,
+      soundGoneMs: on ? 80 : 20,
+      ways: sixGoodWays().map((w) => ({ ...w, frozenMs: on ? 250 : 100, soundGoneMs: on ? 80 : 20 })),
+      disconnects: 0,
+      reconnects: 0,
+    });
+  }
 
   return { config, acts, samples, calmMinutes };
 }
@@ -213,8 +240,9 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(rowOf(judgeSoak(f), 'Rooms').outcome).toBe('fails');
 
     const g = healthyFixture();
-    const lingering = g.samples.find((s) => s.t === T0 + 2 * HOUR + 120_000)!;
-    lingering.apiRooms!.push({ name: 'office-2', people: 0 });
+    const o2 = buildPlan(g.config).offices[1]!;
+    const lingering = g.samples.find((s) => s.t >= T0 + o2.cutMs + 100_000)!;
+    lingering.apiRooms!.push({ name: o2.room, people: 0 });
     expect(rowOf(judgeSoak(g), 'Rooms').outcome).toBe('fails');
 
     const h = healthyFixture();
@@ -239,43 +267,61 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(rowOf(judgeSoak(f), 'Calm room, all the time').outcome).toBe('fails');
 
     const ok = healthyFixture();
-    ok.calmMinutes.push({
-      start: T0 + 60 * MIN, end: T0 + 61 * MIN, overloadOn: false, reloading: true,
-      frozenMs: 5000, soundGoneMs: 2000, disconnects: 1, reconnects: 1,
-    });
+    const rel = buildPlan(ok.config).reloads[0]!;
+    const rm = ok.calmMinutes.find((m) => m.start <= T0 + rel.startMs && m.end > T0 + rel.startMs)!;
+    rm.reloading = true; rm.disconnects = 1; rm.reconnects = 1;
     expect(rowOf(judgeSoak(ok), 'Calm room, all the time').outcome).toBe('holds');
 
     const empty = healthyFixture();
     empty.calmMinutes = [];
     expect(rowOf(judgeSoak(empty), 'Calm room, all the time').outcome).toBe('can-not-tell');
+
+    // P0: only 2 calm minutes in 8h -> both calm rows can-not-tell.
+    const p0 = healthyFixture();
+    p0.calmMinutes = p0.calmMinutes.slice(0, 2);
+    expect(rowOf(judgeSoak(p0), 'Calm room, all the time').outcome).toBe('can-not-tell');
+    expect(rowOf(judgeSoak(p0), 'Calm room beside the overloaded one').outcome).toBe('can-not-tell');
+
+    // Missing ways / null metrics (probe2) -> not measured -> can-not-tell.
+    const p2 = healthyFixture();
+    p2.calmMinutes = p2.calmMinutes.map((m) => ({ ...m, ways: undefined, frozenMs: 100, soundGoneMs: 20 }));
+    expect(rowOf(judgeSoak(p2), 'Calm room, all the time').outcome).toBe('can-not-tell');
+    expect(rowOf(judgeSoak(p2), 'Calm room beside the overloaded one').outcome).toBe('can-not-tell');
+
+    // Hole of 4 consecutive unmeasured minutes (> 3) -> can-not-tell even above 90%.
+    const hole = healthyFixture();
+    hole.calmMinutes = hole.calmMinutes.filter((m, i) => !(i >= 10 && i <= 13 && m.start >= T0));
+    expect(rowOf(judgeSoak(hole), 'Calm room, all the time').outcome).toBe('can-not-tell');
   });
 
   test('Calm room beside the overloaded one: fails over delta limit, can-not-tell without both sides', () => {
     const f = healthyFixture();
-    f.calmMinutes[1]!.frozenMs = 900;
+    for (const m of f.calmMinutes) if (m.overloadState === 'on') m.frozenMs = 900;
     expect(rowOf(judgeSoak(f), 'Calm room beside the overloaded one').outcome).toBe('fails');
 
     const g = healthyFixture();
-    g.calmMinutes[1]!.soundGoneMs = 300;
+    for (const m of g.calmMinutes) if (m.overloadState === 'on') m.soundGoneMs = 300;
     expect(rowOf(judgeSoak(g), 'Calm room beside the overloaded one').outcome).toBe('fails');
 
     const h = healthyFixture();
-    h.calmMinutes = [h.calmMinutes[0]!];
+    h.calmMinutes = h.calmMinutes.filter((m) => m.overloadState !== 'on');
     expect(rowOf(judgeSoak(h), 'Calm room beside the overloaded one').outcome).toBe('can-not-tell');
   });
 
   test('The office: fails when return misses or drain lingers, can-not-tell with no cuts', () => {
     const f = healthyFixture();
+    const o1 = buildPlan(f.config).offices[0]!;
     for (const s of f.samples) {
-      if (s.t >= T0 + HOUR + 22_000 && s.t <= T0 + HOUR + 62_000) {
-        s.apiRooms = [{ name: 'calm', people: 3 }];
+      if (s.t >= T0 + o1.cutMs + o1.returnAfterMs && s.t <= T0 + o1.endMs) {
+        s.apiRooms = s.apiRooms!.filter((r) => r.name !== o1.room);
       }
     }
     expect(rowOf(judgeSoak(f), 'The office').outcome).toBe('fails');
 
     const g = healthyFixture();
-    const still = g.samples.find((s) => s.t === T0 + 2 * HOUR + 120_000)!;
-    still.apiRooms!.push({ name: 'office-2', people: 4 });
+    const o2 = buildPlan(g.config).offices[1]!;
+    const still = g.samples.find((s) => s.t >= T0 + o2.cutMs + 100_000)!;
+    still.apiRooms!.push({ name: o2.room, people: 4 });
     expect(rowOf(judgeSoak(g), 'The office').outcome).toBe('fails');
 
     const h = healthyFixture();
@@ -373,19 +419,22 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
 
   test('rig-fault turns affected rows can-not-tell', () => {
     const f = healthyFixture();
-    f.acts.push({ t: T0 + HOUR + 15_000, kind: 'rig-fault', room: 'office-1', detail: { reason: 'connect failed' } });
+    const o1 = buildPlan(f.config).offices[0]!;
+    f.acts.push({ t: T0 + o1.cutMs + 5000, kind: 'rig-fault', room: o1.room, detail: { reason: 'connect failed' } });
     expect(rowOf(judgeSoak(f), 'The office').outcome).toBe('can-not-tell');
   });
 
-  test('dead calm way fails Calm room, unreadable ways > 1/3 gives can-not-tell, post-leave ignored', () => {
+  test('dead calm way fails Calm room, unmeasured ways > 10% gives can-not-tell, post-leave ignored', () => {
     const f = healthyFixture();
     f.calmMinutes[0]!.ways![0]!.picturesPerSecond = 0;
     f.calmMinutes[0]!.ways![0]!.frozenMs = null;
     expect(rowOf(judgeSoak(f), 'Calm room, all the time').outcome).toBe('fails');
 
     const u = healthyFixture();
-    u.calmMinutes[0]!.ways![0]!.soundGoneMs = null;
-    u.calmMinutes[0]!.ways![0]!.soundReason = 'no-melody';
+    for (let i = 0; i < u.calmMinutes.length; i += 5) {
+      u.calmMinutes[i]!.ways![0]!.soundGoneMs = null;
+      u.calmMinutes[i]!.ways![0]!.soundReason = 'no-melody';
+    }
     expect(rowOf(judgeSoak(u), 'Calm room, all the time').outcome).toBe('can-not-tell');
 
     const afterLeave = healthyFixture();
@@ -420,8 +469,9 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(rowOf(judgeSoak(failAct), 'Rooms').outcome).toBe('fails');
 
     const g = healthyFixture();
-    const beforeEnd = g.samples.find((s) => s.t === T0 + HOUR + 60_000)!;
-    beforeEnd.apiRooms = [{ name: 'calm', people: 3 }, { name: 'office-1', people: 14 }];
+    const o1 = buildPlan(g.config).offices[0]!;
+    const beforeEnd = [...g.samples].reverse().find((s) => s.t >= T0 + o1.cutMs + o1.returnAfterMs && s.t <= T0 + o1.endMs)!;
+    beforeEnd.apiRooms = beforeEnd.apiRooms!.map((r) => (r.name === o1.room ? { ...r, people: 14 } : r));
     expect(rowOf(judgeSoak(g), 'The office').outcome).toBe('fails');
   });
 
@@ -440,14 +490,14 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
 
   test('Calm room beside the overloaded one ignores voided minutes and returns can-not-tell over one third', () => {
     const f = healthyFixture();
-    f.calmMinutes.push(
-      { start: T0 + 20 * MIN, end: T0 + 21 * MIN, overloadOn: true, reloading: false, voided: true, voidReason: 'throttled', frozenMs: 5000, soundGoneMs: 2000, disconnects: 0, reconnects: 0 },
-    );
+    f.calmMinutes[0]!.voided = true;
+    f.calmMinutes[0]!.voidReason = 'throttled';
     expect(rowOf(judgeSoak(f), 'Calm room beside the overloaded one').outcome).toBe('holds');
 
-    f.calmMinutes.push(
-      { start: T0 + 22 * MIN, end: T0 + 23 * MIN, overloadOn: false, reloading: false, voided: true, voidReason: 'throttled', frozenMs: 5000, soundGoneMs: 2000, disconnects: 0, reconnects: 0 },
-    );
+    for (let i = 0; i < f.calmMinutes.length; i += 2) {
+      f.calmMinutes[i]!.voided = true;
+      f.calmMinutes[i]!.voidReason = 'throttled';
+    }
     const row = rowOf(judgeSoak(f), 'Calm room beside the overloaded one');
     expect(row.outcome).toBe('can-not-tell');
     expect(row.detail).toContain('voided');
@@ -479,10 +529,16 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
 
     // Office: last sample straddles office-end (apiTo > office-end), so earlier full sample is used.
     const o = healthyFixture();
-    const lateOffice = o.samples.find((s) => s.t === T0 + HOUR + 60_000)!;
-    lateOffice.apiFrom = T0 + HOUR + 59_000;
-    lateOffice.apiTo = T0 + HOUR + 67_000;
-    lateOffice.apiRooms = [{ name: 'calm', people: 3 }, { name: 'office-1', people: 10 }];
+    const o1 = buildPlan(o.config).offices[0]!;
+    o.samples.push(makeSample(o1.cutMs + o1.returnAfterMs + 10_000, {
+      apiRooms: [{ name: 'calm', people: 3 }, { name: o1.room, people: o1.size }],
+      expectedPeopleByRoom: { calm: 3, [o1.room]: o1.size },
+    }));
+    o.samples.sort((a, b) => a.t - b.t);
+    const lateOffice = [...o.samples].reverse().find((s) => s.t <= T0 + o1.endMs)!;
+    lateOffice.apiFrom = T0 + o1.endMs - 1000;
+    lateOffice.apiTo = T0 + o1.endMs + 2000;
+    lateOffice.apiRooms = lateOffice.apiRooms!.map((r) => (r.name === o1.room ? { ...r, people: 10 } : r));
     expect(rowOf(judgeSoak(o), 'The office').outcome).toBe('holds');
   });
 

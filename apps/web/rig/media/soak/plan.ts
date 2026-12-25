@@ -1,6 +1,6 @@
 /** Pure timeline builder for soak runs: rests, overload cycles, calm reloads, office cuts, and churn. */
 import { createRng } from './rng.ts';
-import type { ExitMode, PlannedChurn, PlannedOffice, PlannedReload, SoakConfig, SoakPlan, Span } from './types.ts';
+import type { ExitMode, OverloadWindowState, PlannedChurn, PlannedOffice, PlannedReload, SoakConfig, SoakPlan, Span } from './types.ts';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -206,4 +206,20 @@ export function buildPlan(config: SoakConfig): SoakPlan {
   const offices = planOffices(activeConfig, rests);
   const churns = planChurn(activeConfig, rests, config.seed);
   return { rests, overloads, reloads, offices, churns };
+}
+
+export interface PlannedMinuteContext {
+  overloadState: OverloadWindowState;
+  resting: boolean;
+  reloading: boolean;
+}
+
+/** Shared by the runner and the judge so both classify every minute identically. */
+export function minuteContext(plan: SoakPlan, relStart: number, relEnd: number): PlannedMinuteContext {
+  const overlap = (s: Span) => Math.min(relEnd, s.end) - Math.max(relStart, s.start);
+  const onMs = plan.overloads.reduce((sum, s) => sum + Math.max(0, overlap(s)), 0);
+  const overloadState: OverloadWindowState = onMs >= relEnd - relStart ? 'on' : onMs <= 0 ? 'off' : 'mixed';
+  const resting = plan.rests.some((r) => relStart < r.end && relEnd > r.start);
+  const reloading = plan.reloads.some((r) => relStart < r.endMs && relEnd > r.startMs);
+  return { overloadState, resting, reloading };
 }
