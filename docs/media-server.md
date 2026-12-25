@@ -190,6 +190,10 @@ any more is closed, see above. A client that answers no ping stays, and so does 
 message for a long time: its media says whether it is there. Somebody whose media has not connected
 within a minute after the join is removed.
 
+A client that comes back with a new signal connection is told who left while it may not have heard
+it, and then who is there. The server remembers the last 128 people who left a room, until everybody
+in it has sent a message later than that.
+
 ### Places
 
 There are 1,024 places for people who have joined. A person gets one when the token has passed, and

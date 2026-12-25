@@ -109,6 +109,8 @@ pub struct Participant {
     /// last reliable data sequence received from this participant
     pub last_reliable_seq: u32,
     pub created: Instant,
+    /// when its last signal message came, or it joined
+    pub heard_at: Instant,
     pub closed: bool,
     pub hidden: bool,
     pub dependent: bool,

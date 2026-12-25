@@ -28,6 +28,7 @@ pub struct Room {
     /// the next batch, by identity (LiveKit `batchedUpdates`)
     pub batched_updates: FxHashMap<String, pb::ParticipantInfo>,
     pub last_batch_flush: Option<Instant>,
+    pub who_left: crate::left::WhoLeft,
     /// participants whose subscriber session is hosted on this shard
     /// (`place_sub`)
     pub local_subs: usize,
@@ -68,6 +69,7 @@ impl Room {
             last_room_update: None,
             batched_updates: FxHashMap::default(),
             last_batch_flush: None,
+            who_left: Default::default(),
             local_subs: 0,
             enable_remote_unmute: false,
             sync_streams: false,
