@@ -64,7 +64,7 @@ async fn an_engine_that_has_ended_is_not_waited_for() {
         let (commands, inbox) = tokio::sync::mpsc::channel(8);
         // One that hangs still has its queue, and takes nothing from it.
         let _queue = hangs.then_some(inbox);
-        let engine = EngineHandle::new(commands, Arc::default(), PATIENCE * 10);
+        let engine = EngineHandle::new(commands, Arc::default(), PATIENCE * 10, PATIENCE);
         let (reports, webhooks) = reports(&product, engine);
         let (events, heard) = budget::channel(8, 1 << 20);
         for event in [webhook("room_started", None), HostEvent::Lost { count: 3 }] {
@@ -84,7 +84,7 @@ async fn an_engine_that_has_ended_is_not_waited_for() {
 async fn somebody_the_engine_reports_late_is_told_once() {
     let product = Product::start(|_, _| TAKEN).await;
     let (commands, mut asked) = tokio::sync::mpsc::channel(8);
-    let engine = EngineHandle::new(commands, Arc::default(), PATIENCE);
+    let engine = EngineHandle::new(commands, Arc::default(), PATIENCE, PATIENCE);
     let (reports, webhooks) = reports(&product, engine);
     let (events, heard) = budget::channel(8, 1 << 20);
     events.try_send(1, || HostEvent::Lost { count: 1 }).unwrap();

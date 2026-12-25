@@ -1,5 +1,7 @@
 //! Who gets in, and how: the two forms of the join, the checks, a resume.
 
+use std::time::Duration;
+
 use achilles_media_token::{Keys, Validity};
 use axum::http::HeaderMap;
 use crabkit_proto as pb;
@@ -240,7 +242,9 @@ fn the_address_of_a_client_is_not_passed_on() {
         query,
     };
     let keys = Keys::from(key());
-    let arrival = request.read(&keys, &ShellLimits::default(), now).unwrap();
+    let minutes = Duration::from_secs(300);
+    let arrival = request.read(&keys, &ShellLimits::default(), minutes, now);
+    let arrival = arrival.unwrap();
     let client = arrival.params.client;
     assert_eq!(
         (client.browser.as_str(), client.address.as_str()),
