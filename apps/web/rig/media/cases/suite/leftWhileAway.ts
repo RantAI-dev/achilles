@@ -52,7 +52,7 @@ export const leftWhileAway: Case = {
     fails: TOLD_LEFT,
     step: LEAVES,
   },
-  async run({ step, enter, join, tell, until, stays, asks, waitFor, host, room }) {
+  async run({ step, enter, join, tell, until, stays, asks, waitFor, host, room, now }) {
     await step('cleo joins and sends, ben joins with a WebSocket spy', async () => {
       await Promise.all([enter(['cleo']), join('ben', { room }, { spySignal: true })]);
     });
@@ -68,15 +68,12 @@ export const leftWhileAway: Case = {
 
     await step(LEAVES, async () => {
       await tell('cleo', 'leave', {});
-      let cleoLeft = false;
-      const gone = await waitFor(LIST_MS, () => {
-        void host.people().then((people) => {
-          if (!people.some(({ identity }) => identity === 'cleo')) cleoLeft = true;
-        });
-        return cleoLeft;
-      });
-      if (!gone && (await host.people()).some(({ identity }) => identity === 'cleo')) {
-        throw new Error(`cleo was still listed after ${LIST_MS} ms`);
+      const deadline = now() + LIST_MS;
+      while (true) {
+        const people = await host.people();
+        if (!people.some(({ identity }) => identity === 'cleo')) return;
+        if (now() >= deadline) throw new Error(`cleo was still listed after ${LIST_MS} ms`);
+        await waitFor(100, () => false);
       }
     });
 

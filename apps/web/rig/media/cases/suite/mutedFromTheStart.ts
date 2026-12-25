@@ -11,6 +11,7 @@ const QUALITY_OK = 'ana connection quality is never poor or lost';
 /** Picture and sound arrive within 5 s after unmuting. */
 const ARRIVE_MS = 5000;
 const CHECK_MS = 3000;
+const HOLD_MS = 2000;
 /** A mute that is done more than 100 ms after the publish does not test the race. */
 const QUICK_MUTE_MAX_MS = 100;
 const VIEWERS: readonly Name[] = ['ben', 'cleo'];
@@ -54,6 +55,23 @@ export const mutedFromTheStart: Case = {
       });
     };
 
+    const noUnmuted = (sources: readonly ('camera' | 'microphone')[], since: number): Look => ({ events }) =>
+      VIEWERS.flatMap((viewer) =>
+        states(events, viewer, 'trackUnmuted')
+          .filter((e) => e.t >= since && e.detail?.person === 'ana' && sources.includes(e.detail?.source as 'camera' | 'microphone'))
+          .map((e) => `${viewer} was told ana ${String(e.detail?.source)} trackUnmuted`));
+
+    const showsAllMuted = async () => [
+      ...(await showsMuted('ana', ['camera', 'microphone'])()),
+      ...(await showsMuted('ben', ['camera', 'microphone'])()),
+      ...(await showsMuted('cleo', ['camera', 'microphone'])()),
+    ];
+    const showsCameraMuted = async () => [
+      ...(await showsMuted('ana', ['camera'])()),
+      ...(await showsMuted('ben', ['camera'])()),
+      ...(await showsMuted('cleo', ['camera'])()),
+    ];
+
     await step('ana joins without publishing', () => enter(['ana'], []));
     await step(PUBLISH_MUTED, async () => {
       await enter(['ben'], []);
@@ -63,12 +81,11 @@ export const mutedFromTheStart: Case = {
       ]);
     });
     await step('cleo joins later', () => enter(['cleo'], []));
-    await asks(MUTED_TO_ALL, 'ben', CHECK_MS, async () => [
-      ...(await showsMuted('ana', ['camera', 'microphone'])()),
-      ...(await showsMuted('ben', ['camera', 'microphone'])()),
-      ...(await showsMuted('cleo', ['camera', 'microphone'])()),
-    ]);
-    await stays('no media leaks while published muted', 'ben', 2000, leaks(allMedia));
+    await asks(MUTED_TO_ALL, 'ben', CHECK_MS, showsAllMuted);
+    const mutedSince = now();
+    await stays(MUTED_TO_ALL, 'ben', HOLD_MS, noUnmuted(['camera', 'microphone'], mutedSince));
+    await stays('no media leaks while published muted', 'ben', HOLD_MS, leaks(allMedia));
+    await asks(MUTED_TO_ALL, 'ben', CHECK_MS, showsAllMuted);
 
     await step('ana unmutes camera and microphone', async () => {
       await Promise.all([
@@ -89,12 +106,11 @@ export const mutedFromTheStart: Case = {
         throw new NotTested(`quick mute took ${delayMs} ms after publish (limit ${QUICK_MUTE_MAX_MS} ms)`);
       }
     });
-    await asks(QUICK_MUTE, 'ben', CHECK_MS, async () => [
-      ...(await showsMuted('ana', ['camera'])()),
-      ...(await showsMuted('ben', ['camera'])()),
-      ...(await showsMuted('cleo', ['camera'])()),
-    ]);
-    await stays('no picture leaks after the quick mute', 'ben', 2000, leaks(VIEWERS.flatMap((v) => expected(v, 'ana', ['camera']))));
+    await asks(QUICK_MUTE, 'ben', CHECK_MS, showsCameraMuted);
+    const quickMutedSince = now();
+    await stays(QUICK_MUTE, 'ben', HOLD_MS, noUnmuted(['camera'], quickMutedSince));
+    await stays('no picture leaks after the quick mute', 'ben', HOLD_MS, leaks(VIEWERS.flatMap((v) => expected(v, 'ana', ['camera']))));
+    await asks(QUICK_MUTE, 'ben', CHECK_MS, showsCameraMuted);
 
     await until(QUALITY_OK, 'ana', 1000, qualityOk);
     await stays(QUALITY_OK, 'ana', 3000, qualityOk);
