@@ -195,6 +195,7 @@ export function madeUpCall(wrong: Wrong = {}) {
   }
   let subscribeCount = 0;
   let cameraPublishCount = 0;
+  let pendingAnnounced = 0;
   function unpublish(page: Page, source: Source) {
     const track = page.tracks.get(source)!;
     page.tracks.delete(source);
@@ -341,6 +342,14 @@ export function madeUpCall(wrong: Wrong = {}) {
       answers: (who: string, on: boolean) => Promise.resolve(signalling.answers(pages.get(who)!, on)),
       subscribe: (who: string, tracks: string[]) => Promise.resolve(signalling.asksFor(pages.get(who)!, tracks)),
       settings: () => Promise.resolve(null),
+      announce: (who: string, cid: string) => {
+        pendingAnnounced++;
+        if (pendingAnnounced <= 20) state(who, 'signal.trackPublished', { cid });
+        else state(who, 'signal.requestResponse', { reason: 'LIMIT_EXCEEDED', addTrack: { cid } });
+        const cleo = pages.get('cleo');
+        if (cleo?.wired) signalling.news(cleo);
+        return Promise.resolve(null);
+      },
       leave(who: string) {
         const page = pages.get(who);
         if (page?.room) {

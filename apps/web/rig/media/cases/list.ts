@@ -1,3 +1,4 @@
+import { announcedNeverSent } from './suite/announcedNeverSent.ts';
 import { data } from './suite/data.ts';
 import { deleteRoom } from './suite/deleteRoom.ts';
 import { deleteTells } from './suite/deleteTells.ts';
@@ -43,5 +44,5 @@ export const CASES: readonly Case[] = [
   join, oneToOne, five, twoRooms, mute, kick, deleteRoom, data, shortCut, resumeAfterCut, resumeAsked,
   fullReconnect, sameName, sameMoment, screenShare, speakers,
   quality, resumePublish, layers, recording, tcpOnly, udpDies, nine, h264,
-  tokenRefused, roomList, deleteTells, joinAnswer, heldNegotiation, resumeFirstWord, leftWhileAway, lastWord, metadataFromToken, roomEnds, subscribeRounds, publishAgain, mutedFromTheStart, subscribeWithSettings, firstMessage, trackFacts,
+  tokenRefused, roomList, deleteTells, joinAnswer, heldNegotiation, resumeFirstWord, leftWhileAway, lastWord, metadataFromToken, roomEnds, subscribeRounds, publishAgain, mutedFromTheStart, subscribeWithSettings, firstMessage, trackFacts, announcedNeverSent,
 ];

@@ -1,8 +1,8 @@
 /** The only file that knows the bytes of the signalling. */
 // Not in package.json: livekit-client depends on it, and the rig has to speak the version that library speaks.
 import {
-  ClientInfo, ClientInfo_SDK, ConnectionSettings, DisconnectReason, JoinRequest, LeaveRequest, LeaveRequest_Action, Ping, protoInt64,
-  SessionDescription, SignalRequest, SignalResponse, UpdateSubscription, UpdateTrackSettings, VideoQuality, WrappedJoinRequest,
+  AddTrackRequest, ClientInfo, ClientInfo_SDK, ConnectionSettings, DisconnectReason, JoinRequest, LeaveRequest, LeaveRequest_Action, Ping, protoInt64,
+  SessionDescription, SignalRequest, SignalResponse, TrackSource, TrackType, UpdateSubscription, UpdateTrackSettings, VideoQuality, WrappedJoinRequest,
 } from '@livekit/protocol';
 
 /** For the tests, which play the server. */
@@ -70,6 +70,18 @@ export const trackSettings = (
       width: settings.width,
       height: settings.height,
       quality: settings.quality ? VideoQuality[settings.quality] : VideoQuality.HIGH,
+    }),
+  });
+
+export const announceTrack = (cid: string, kind: 'audio' | 'video' = 'video', source: 'camera' | 'microphone' = 'camera'): Uint8Array =>
+  bytesOf({
+    case: 'addTrack',
+    value: new AddTrackRequest({
+      cid,
+      type: kind === 'video' ? TrackType.VIDEO : TrackType.AUDIO,
+      source: source === 'camera' ? TrackSource.CAMERA : TrackSource.MICROPHONE,
+      width: kind === 'video' ? 640 : 0,
+      height: kind === 'video' ? 360 : 0,
     }),
   });
 
