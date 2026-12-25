@@ -194,6 +194,13 @@ export interface NdjsonIssue {
   onlyLast: boolean;
 }
 
+export interface LkExit {
+  t: number;
+  part: string;
+  room?: string;
+  line: string;
+}
+
 export interface SoakReport {
   pass: boolean;
   headline: string;
@@ -211,6 +218,7 @@ export interface SoakReport {
   gaps: SampleGap[];
   apiGaps: SampleGap[];
   unreadableFiles?: NdjsonIssue[];
+  lkExits?: LkExit[];
   needs: SoakNeeds;
   calmSummary: CalmComparison;
 }

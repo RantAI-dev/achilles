@@ -7,7 +7,7 @@ import { createRoomRunner } from '../rooms.ts';
 import type { SamplerState } from '../sampler.ts';
 import type { Act } from '../types.ts';
 
-function fakeDocker(onStart: (part: string) => Promise<void>) {
+function fakeDocker(onStart: (part: string) => Promise<void>, logsByPart: Record<string, string> = {}) {
   const removed: string[] = [];
   const started: string[] = [];
   const docker = {
@@ -22,6 +22,7 @@ function fakeDocker(onStart: (part: string) => Promise<void>) {
     },
     disconnect: async () => {},
     connect: async () => {},
+    tailLogs: async (part: string) => logsByPart[part] ?? '',
   } as unknown as SoakDocker;
   return { docker, removed, started };
 }
@@ -127,12 +128,50 @@ describe('failed container starts', () => {
     await runner.stopOverload(); // puts 'overload' into expectedExit because container is already gone
     await runner.startOverload(60);
     const faultsBefore = acts.filter((a) => a.kind === 'rig-fault' && a.room === 'overload').length;
-    runner.onContainerDied('overload');
+    await runner.onContainerDied('overload');
     expect(acts.filter((a) => a.kind === 'rig-fault' && a.room === 'overload').length).toBe(faultsBefore + 1);
 
     // Exiting a tc-* sidecar records a rig-fault on room 'overload'.
-    runner.onContainerDied('tc-server');
+    await runner.onContainerDied('tc-server');
     expect(acts.filter((a) => a.kind === 'rig-fault' && a.room === 'overload').length).toBe(faultsBefore + 2);
+  });
+
+  test('early lk exit records redacted last log line capped at 200 characters', async () => {
+    const acts: Act[] = [];
+    const state = fakeState();
+    const longTail = `fatal secret=topsecret-value ${'x'.repeat(250)}`;
+    const { docker } = fakeDocker(async () => {}, { 'churn-9': `first line\n${longTail}\n   \n` });
+    const runner = createRoomRunner({
+      t0: 1000,
+      now: () => 5000,
+      prefix: '10.0.0',
+      serverIp: '10.0.0.10',
+      keys: { key: 'rig', secret: 'topsecret-value' },
+      docker,
+      link: {} as DriverLink,
+      ips: new IpPool('10.0.0'),
+      overload: {
+        people: 7,
+        start: async () => {},
+        stop: async () => ({ droppedUp: null, droppedDown: null, sentUp: null, sentDown: null }),
+      },
+      state,
+      schedule: () => {},
+      writeAct: (a) => acts.push({ t: 5000, ...a }),
+      joinCalm: async () => {},
+      isDraining: () => false,
+    });
+    await runner.runChurn({
+      group: 'churn-9', room: 'churn-9', startMs: 0, endMs: 30_000,
+      mode: 'leave', returns: false, returnAfterMs: 0, videoPubs: 1, audioPubs: 1, subs: 1,
+    });
+    await runner.onContainerDied('churn-9');
+    const fault = acts.find((a) => a.kind === 'rig-fault' && a.room === 'churn-9');
+    expect(fault?.detail?.lkExit).toBe(true);
+    const lastLog = fault?.detail?.lastLog as string;
+    expect(lastLog).toContain('fatal');
+    expect(lastLog).not.toContain('topsecret-value');
+    expect(lastLog.length).toBeLessThanOrEqual(200);
   });
 
   test('reload retries join up to 2 more times and leaves calmReloading open until success', async () => {

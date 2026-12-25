@@ -33,7 +33,7 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
   const fault = (room: string | undefined, reason: unknown) =>
     deps.writeAct({ kind: 'rig-fault', ...(room ? { room } : {}), detail: { reason: redact(String(reason), [deps.keys.secret]).slice(0, 200) } });
 
-  const onContainerDied = (part: string) => {
+  const onContainerDied = async (part: string) => {
     if (expectedExit.has(part)) {
       expectedExit.delete(part);
       return;
@@ -43,8 +43,23 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
       return;
     }
     const room = activeRoom.get(part);
-    if (room) fault(room, `container ${part} exited unexpectedly`);
-    else if (part === 'server' || part === 'driver' || part === 'ana') fault(undefined, `container ${part} stopped`);
+    if (room) {
+      const at = clockNow();
+      const rawLog = await deps.docker.tailLogs(part, '1970-01-01T00:00:00Z').catch(() => '');
+      const lastRaw = rawLog.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).at(-1) ?? '';
+      const lastLine = redact(lastRaw, [deps.keys.secret]).slice(0, 200);
+      deps.writeAct({
+        t: at,
+        kind: 'rig-fault',
+        room,
+        detail: {
+          reason: lastLine ? `container ${part} exited unexpectedly: ${lastLine}` : `container ${part} exited unexpectedly`,
+          lkExit: true,
+          part,
+          ...(lastLine ? { lastLog: lastLine } : {}),
+        },
+      });
+    } else if (part === 'server' || part === 'driver' || part === 'ana') fault(undefined, `container ${part} stopped`);
   };
 
   const stopAndRm = async (part: string, mode: 'stop' | 'kill' = 'stop') => {

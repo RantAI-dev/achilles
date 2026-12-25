@@ -75,6 +75,15 @@ export function formatReport(report: SoakReport): string {
       lines.push(`- ${u.file}: ${u.unreadable} unreadable line(s)${u.onlyLast ? ' (only the last line)' : ''}`);
     }
   }
+  if (report.lkExits && report.lkExits.length > 0) {
+    lines.push('', `## Early lk exits (${report.lkExits.length})`);
+    for (const exit of report.lkExits.slice(0, 20)) {
+      lines.push(`- ${new Date(exit.t).toISOString()} ${exit.part}${exit.room ? ` (${exit.room})` : ''}: ${exit.line}`);
+    }
+    if (report.lkExits.length > 20) {
+      lines.push(`- and ${report.lkExits.length - 20} more`);
+    }
+  }
   return `${lines.join('\n')}\n`;
 }
 
