@@ -71,14 +71,14 @@ function recordActive(epoch: number, meetingId: string, active: ActiveRecordingR
 }
 
 /** Takes in what the join answer says about the recording. Answers with the one that it names. */
-export function noteJoinAnswer(epoch: number, meetingId: string, joined: object, askedSeq: number): ActiveRecordingResponse | null {
+export function noteJoinAnswer(epoch: number, meetingId: string, joined: object, asked: DetailFetchStamp): ActiveRecordingResponse | null {
   noteReconnectHold(epoch, meetingId, joined);
   const active = getActiveRecording(joined);
   // A server that does not send the field has said nothing.
-  noteJoin(epoch, meetingId, askedSeq, (joined as { activeRecording?: unknown }).activeRecording === null);
+  noteJoin(epoch, meetingId, asked.seq, (joined as { activeRecording?: unknown }).activeRecording === null);
   if (active) {
     recordActive(epoch, meetingId, active);
-    noteNamed(epoch, meetingId, active, askedSeq);
+    noteNamed(epoch, meetingId, active, asked.seq);
   }
   return active;
 }
