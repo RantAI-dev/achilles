@@ -285,12 +285,11 @@ Go: `pkg/sfu/bwe/remotebwe/channel_observer.go`. `init` is `{"now":…,"config":
 |---|---|---|---|
 | `add_estimate` | `AddEstimate(estimate)` | now, estimate | none |
 | `add_nack` | `AddNack(packets, repeatedNacks)` | now, both as `u32` | none |
+| `seed_estimate` | `SeedEstimate(estimate)` | now, estimate. Only in the profile `seed`, LiveKit does not call it | none |
 | `get_trend` | `GetTrend()` | now | `inconclusive`, `clearing` or `congesting`; the reason `none`, `estimate` or `loss` |
 | `get_lowest_estimate`, `get_highest_estimate` | the methods of that name | now | value |
 | `has_enough_estimate_samples` | `HasEnoughEstimateSamples()` | now | boolean |
 | `get_nack_ratio` | `GetNackRatio()` | now | float |
-
-`SeedEstimate` is not recorded, nothing calls it.
 
 Dump: `estimate_trend` as in part `trenddetector`, `nack_tracker` as in part `nacktracker`.
 
@@ -514,8 +513,9 @@ A pause keeps the bytes and the bitrates, and the end of the pause clears them.
 
 Go: `pkg/sfu/streamtrackermanager.go` without the dependency descriptor, with the real trackers of the part before. It is built as a receiver builds it,
 from a `TrackInfo` for VP8 with one stream per layer, and started. Nothing of LiveKit is replaced: the recorder is the listener, and the logger writes nothing.
-`init` is `{"now":…,"source":"camera" or "screen_share","track":{"layers":[…],"muted":…}}`. `track` is what the manager reads of a `TrackInfo`:
-the spatial layers it lists, and whether the track is muted.
+`init` is `{"now":…,"source":"camera", "screen_share" or "unknown","track":{"layers":[…],"muted":…}}`. `track` is what the manager reads of a `TrackInfo`:
+the spatial layers it lists, and whether the track is muted. In the profile `one_stream` it also has `"one_stream":true`: the `TrackInfo` then says that all
+layers are in one stream (`MULTIPLE_SPATIAL_LAYERS_PER_STREAM`).
 
 The first output of a step that can cause calls is their list, as in the part before. The names: `available_layers_changed`,
 `bitrate_available` (Go: `OnBitrateAvailabilityChanged`), `max_published_layer_changed` with the layer, `max_temporal_layer_seen_changed` with the layer,
@@ -533,11 +533,11 @@ The first output of a step that can cause calls is their list, as in the part be
 | `close` | `Close()` | none | none |
 
 Steps that only read and have no list of calls: `get_layered_bitrate` (the available layers, the bitrates), `distance_to_desired`,
-`get_max_published_layer`, `get_max_temporal_layer_seen`. Bitrates are three lists, one per spatial layer, of four numbers, one per temporal layer.
+`get_max_published_layer`, `get_max_temporal_layer_seen`, and `has_tracker` with a layer, which says whether `GetTracker(layer)` gives one. Bitrates are three lists, one per spatial layer, of four numbers, one per temporal layer.
 
 - The manager measures every second from the time it was started. **No two ticks of different layers, or of a layer and the manager, meet in a case.** Go would
   take them in a random order, and here the order can change the outcome. The recorder refuses an input that would let them meet. The two tickers of one layer do meet, with the order of the part before.
-- Layers outside 0 to 2 occur only in `add_tracker`. In the other calls Go would panic and keep its lock, and the receiver never sends them.
+- Layers outside 0 to 2 occur only in `add_tracker` and `has_tracker`. In the other calls Go would panic and keep its lock, and the receiver never sends them.
 - In the dump `trackers` has the dump of each tracker, or `null`.
 
 ```json
@@ -585,7 +585,8 @@ The dump has `throttle` and `last_pli_at`, `null` while no request went out sinc
 
 Go: `pkg/sfu/forwarder.go`, the methods that decide which layer a subscriber gets (lines 889 to 1783 and 2524 to 2641, and the setters they depend on). `init` is
 `{"now":…,"kind":"video" or "audio","codec":"vp8", "opus" or null,"enable_start_at_desired_quality":…}`. With a codec, `DetermineCodec` was called once.
-Without one the selector is the null selector. No packet is forwarded, so the state for that stays as it was at the start and is not in the dump.
+Without one the selector is the null selector. In the profile `not_opportunistic` it also has `"disable_opportunistic_allocation":true`, a flag of `NewForwarder` that LiveKit
+leaves off (`downtrack.go:444`). No packet is forwarded, so the state for that stays as it was at the start and is not in the dump.
 
 Written forms:
 
@@ -660,6 +661,7 @@ Steps that only set up what the allocator will find. They have no outputs unless
 | `set_layers` | track, available layers, rates |
 | `set_nack_stats` | track, total packets, total repeated NACKs |
 | `set_rtt` | seconds as a float, or `null` for none |
+| `set_ssrcs` | track, the SSRC of its media, the SSRC of its resent packets |
 | `set_probe_write` | track, share in percent, packet size: how the down track answers a probe. The answers are in the calls, so a port only plays them back |
 | `forwarder` | track, a step name of part `forwarderalloc`, its inputs. The outputs are those of that step. LiveKit's down track calls the allocator when they say "changed"; here that call is a step of its own |
 
@@ -674,6 +676,7 @@ Entry calls. The outputs are the answer if there is one, then `calls`, what the 
 | `set_allow_pause` | boolean | |
 | `set_channel_capacity` | bits per second | |
 | `on_remb` | bits per second | |
+| `on_remb_all` | bits per second, SSRCs. Every down track that was added calls `OnREMB` with this one report, in the order of adding, as they do in LiveKit. A port that takes a REMB once takes it once here | |
 | `on_available_layers_changed`, `on_bitrate_availability_changed`, `on_max_published_spatial_changed`, `on_max_published_temporal_changed`, `on_subscription_changed`, `on_resume` | track | |
 | `on_subscribed_layer_changed` | track, layer | |
 | `is_subscribe_mutable` | track | boolean |
@@ -731,7 +734,7 @@ Reads of layers and of the forwarder are not recorded, because their number depe
 - `prober`: the dump of part `prober`, and `next_run`, `null` when none is due,
 - `pacer`: `cluster` (what the observer holds), `is_in_probe`, `last_sent_at` (`null` before the first packet).
 
-Not in the dump: the SSRC the allocator tracks for REMB. All fake tracks have the same one.
+Not in the dump: the SSRC the allocator tracks for REMB. All fake tracks have the same one, unless `set_ssrcs` gives them others.
 
 The final dump is that of the whole case.
 
