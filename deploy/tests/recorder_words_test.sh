@@ -30,11 +30,14 @@ setup() {
 a=" $* "
 log() { printf '%s\n' "$*" >>"$FAKE_DIR/log"; }
 flag() { [ -f "$FAKE_DIR/$1" ]; }
-# A Ctrl-C to the script's process group while this call is under way.
+# A signal to the script's process group while this call is under way: the one named in the flag
+# file, Ctrl-C when it is empty.
 interrupt() {
+  local sig
   flag "$1" || return 0
+  sig="$(cat "$FAKE_DIR/$1")"
   rm -f "$FAKE_DIR/$1"
-  kill -INT -- "-$(cat "$FAKE_DIR/pgid")"
+  kill -s "${sig:-INT}" -- "-$(cat "$FAKE_DIR/pgid")"
   sleep 0.5
 }
 nth() { # counts the calls made under name $1
@@ -245,6 +248,10 @@ last_has "recorder up interrupted"; last_has "recorder.sh status"
 : >"$FAKE_DIR/up-fail"; : >"$FAKE_DIR/signal-down"
 run recorder.sh up
 logged rec-down
+last_has "recorder up interrupted"; last_has "recorder.sh status"
+# A terminal that goes away sends HUP.
+echo HUP >"$FAKE_DIR/signal-volume-rm"
+run recorder.sh up
 last_has "recorder up interrupted"; last_has "recorder.sh status"
 teardown
 
