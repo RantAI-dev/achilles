@@ -1,5 +1,6 @@
 //! The list of when each connection next wants a timeout.
 
+use super::wire::{nets, s};
 use super::*;
 use crate::pc::PcId;
 
@@ -84,4 +85,17 @@ fn a_timeout_is_set_again_for_the_same_instant() {
     assert_eq!((e.take_due(at), entries(&e, pc).len()), (None, 0), "due once");
     e.set_timer(pc, Some(at));
     assert_eq!(e.take_due(at), Some(pc), "and due again");
+}
+
+/// The pacer may fill the line with a burst every 5 ms, which takes two rounds. The estimator looks 40
+/// times a second. Nothing asks more often, also when nobody reports and a round trip takes no time.
+#[test]
+fn the_timer_loop_rests_when_a_call_is_quiet() {
+    for mut net in nets() {
+        for second in 0..3 {
+            let rounds = net.rounds(s(1.0));
+            assert!(!rounds.is_empty());
+            assert!(rounds.iter().all(|(_, [paced, other])| *paced < 450 && *other < 100), "second {second}: {rounds:?}");
+        }
+    }
 }

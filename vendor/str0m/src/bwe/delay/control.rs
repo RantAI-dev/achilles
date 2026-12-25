@@ -114,14 +114,11 @@ impl DelayController {
             // We haven't received a TWCC report in a while. The trendline hypothesis can
             // no longer be considered valid. We need another TWCC report before we can update
             // estimates.
-            let next_timeout_in = self
-                .get_smoothed_rtt()
-                .unwrap_or(MAX_TWCC_GAP)
-                .min(UPDATE_INTERVAL);
-
+            //
             // Set this even if we didn't update, otherwise we get stuck in a poll -> handle loop
-            // that starves the run loop.
-            self.next_timeout = now + next_timeout_in;
+            // that starves the run loop. The whole interval, since a report sets the time anew and
+            // a round trip can be so short that the loop hardly rests.
+            self.next_timeout = now + UPDATE_INTERVAL;
             return;
         }
 
@@ -222,5 +219,26 @@ impl DelayController {
                 .map(|rtt| rtt * 2)
                 .unwrap_or(MAX_TWCC_GAP)
                 .min(UPDATE_INTERVAL * 2)
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn it_rests_between_two_timeouts_without_a_report() {
+        for rtt in [Duration::ZERO, Duration::from_micros(300)] {
+            let mut now = Instant::now();
+            let mut controller = DelayController::new(Bitrate::kbps(300));
+            controller.update(&[], None, None, now);
+            controller.update_rtt(rtt);
+            now += Duration::from_secs(1);
+            for _ in 0..3 {
+                controller.handle_timeout(None, now);
+                assert_eq!(controller.poll_timeout(), now + UPDATE_INTERVAL);
+                now = controller.poll_timeout();
+            }
+        }
     }
 }

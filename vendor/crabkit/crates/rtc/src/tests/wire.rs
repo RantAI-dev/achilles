@@ -12,6 +12,7 @@ use str0m::{Candidate, Event, Input, Output, Rtc, RtcConfig};
 
 use super::*;
 use crate::engine::MediaSocket;
+use crate::pc::PcId;
 use crate::udp::{TxBatch, bind_media_socket};
 
 const STEP: Duration = Duration::from_millis(20);
@@ -293,9 +294,37 @@ impl Net {
         }
     }
 
+    /// When the connections of the servers want a timeout, and what for.
+    fn wanted(&self) -> String {
+        let pcs = self.engines.iter().flat_map(|e| &e.pcs);
+        let wanted = pcs.filter_map(|(id, pc)| Some((id, pc.next_timeout?.saturating_duration_since(self.now), pc.rtc.last_timeout_reason())));
+        format!("{:?}", wanted.collect::<Vec<_>>())
+    }
+
+    /// How often each connection is due in `time`, while the clients send nothing: for its pacer, and
+    /// for all else. The clock moves on, and a sleep takes a millisecond at least, as it does with tokio.
+    pub fn rounds(&mut self, time: Duration) -> Vec<(PcId, [usize; 2])> {
+        let (start, end) = (self.now, self.now + time);
+        self.now = end;
+        let count = |e: &mut Engine| {
+            let (mut now, mut rounds) = (start, std::collections::HashMap::<PcId, [usize; 2]>::new());
+            while let Some(at) = e.next_deadline().filter(|at| *at < end) {
+                now = at.max(now + Duration::from_millis(1));
+                for (id, pc) in e.pcs.iter().filter(|(_, pc)| pc.next_timeout.is_some_and(|at| at <= now)) {
+                    let paced = matches!(pc.rtc.last_timeout_reason(), str0m::Reason::Pacer(_));
+                    rounds.entry(*id).or_default()[usize::from(!paced)] += 1;
+                }
+                e.on_timeout(now);
+            }
+            rounds
+        };
+        self.engines.iter_mut().flat_map(count).collect()
+    }
+
     /// Everything that is due now, until nothing moves any more.
     pub fn settle(&mut self) {
-        loop {
+        for round in 0.. {
+            assert!(round < 10_000, "nothing settles: {}", self.wanted());
             let mut moved = false;
             for i in 0..self.clients.len() {
                 moved |= self.step(i);
