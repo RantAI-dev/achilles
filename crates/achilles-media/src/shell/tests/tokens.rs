@@ -9,7 +9,7 @@ use base64ct::{Base64UrlUnpadded, Encoding};
 use crabkit_proto as pb;
 
 use super::{Server, change_rights, creates, grants, join_request, key, read_token, v0, v1};
-use crate::tests::ROOM;
+use crate::tests::{ROOM, quiet_config};
 
 /// Both forms of the join and of the check, with their answers. The client makes the address of the
 /// check from that of the join and keeps every parameter, `join_request` among them.
@@ -145,6 +145,27 @@ async fn a_token_is_good_for_no_longer_than_decisions_are_remembered() {
     let room = r#"{"name":"standup"}"#;
     let call = server.post("CreateRoom", Some(&bearer), "application/json", room);
     assert_eq!(call.await.status, 200);
+    server.finish().await;
+}
+
+/// The engine alone says how long it remembers. Nothing else is set here.
+#[tokio::test]
+async fn an_engine_that_remembers_for_less_takes_shorter_tokens() {
+    let mut engine = quiet_config();
+    engine.limits.command_wait = Duration::from_secs(20);
+    engine.limits.decisions_kept = Duration::from_secs(600);
+    let server = Server::with_engine(engine, |_| {}).await;
+    let token = |life: i64| {
+        let validity = Validity {
+            not_before: server.now(),
+            expires_at: server.now() + life,
+        };
+        key().sign(grants("rina"), validity).unwrap()
+    };
+    let longest = 600 - LEEWAY_SECS;
+    is_refused(&server, "a token for too long", &token(longest + 1)).await;
+    let path = v0(&token(longest)).replace("/rtc?", "/rtc/validate?");
+    assert_eq!(server.get(&path).await.status, 200);
     server.finish().await;
 }
 

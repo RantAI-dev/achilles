@@ -43,6 +43,7 @@ pub struct EngineHandle {
     commands: mpsc::Sender<Command>,
     stop: Arc<Stop>,
     wait: Duration,
+    decisions_kept: Duration,
 }
 
 // The shell shares one handle between all its request handlers.
@@ -52,12 +53,25 @@ const _: fn() = || {
 };
 
 impl EngineHandle {
-    pub(crate) fn new(commands: mpsc::Sender<Command>, stop: Arc<Stop>, wait: Duration) -> Self {
+    pub(crate) fn new(
+        commands: mpsc::Sender<Command>,
+        stop: Arc<Stop>,
+        wait: Duration,
+        decisions_kept: Duration,
+    ) -> Self {
         Self {
             commands,
             stop,
             wait,
+            decisions_kept,
         }
+    }
+
+    /// How long the engine remembers its decisions about people and rooms
+    /// ([`HostLimits::decisions_kept`](crate::HostLimits::decisions_kept)). A token that is good
+    /// for longer can not be compared with all of them.
+    pub fn decisions_kept(&self) -> Duration {
+        self.decisions_kept
     }
 
     /// Sends a command and waits for its answer, for at most the configured time in total. Past
@@ -276,7 +290,7 @@ mod tests {
     fn handle(waiting: usize) -> (EngineHandle, mpsc::Receiver<Command>) {
         let (tx, rx) = mpsc::channel(waiting);
         (
-            EngineHandle::new(tx, Arc::default(), Duration::from_secs(2)),
+            EngineHandle::new(tx, Arc::default(), Duration::from_secs(2), Duration::ZERO),
             rx,
         )
     }

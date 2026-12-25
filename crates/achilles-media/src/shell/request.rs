@@ -155,16 +155,19 @@ pub(crate) struct Request<'a> {
 }
 
 impl Request<'_> {
-    /// Checks the token at the time `now` and reads what the client asks for.
+    /// Checks the token at the time `now` and reads what the client asks for. A token may be good
+    /// for `longest`, the time for which the engine remembers its decisions, so that each one
+    /// that is still good can be compared with them.
     pub(crate) fn read(
         &self,
         keys: &Keys,
         limits: &ShellLimits,
+        longest: Duration,
         now: i64,
     ) -> Result<Arrival, Refusal> {
         let token = self.token().ok_or(Refusal::NO_TOKEN)?;
         let verified = keys.verify(&token, now)?;
-        if !is_short(verified.validity, limits.token_life) {
+        if !is_short(verified.validity, longest) {
             return Err(Refusal::TOO_LONG);
         }
         // Always there: the token was checked with it.

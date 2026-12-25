@@ -99,7 +99,12 @@ pub fn start(config: HostConfig) -> Result<Started, StartError> {
         .map_err(StartError::Thread)?;
     match ready_rx.recv() {
         Ok(Ok(())) => Ok(Started {
-            handle: EngineHandle::new(commands_tx, stop, limits.command_wait),
+            handle: EngineHandle::new(
+                commands_tx,
+                stop,
+                limits.command_wait,
+                limits.decisions_kept,
+            ),
             events,
             thread: EngineThread(thread),
         }),

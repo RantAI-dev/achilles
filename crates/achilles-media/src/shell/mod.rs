@@ -306,7 +306,8 @@ impl Shell {
             query: uri.query().unwrap_or_default(),
         };
         let config = &self.config;
-        request.read(&config.keys, &config.limits, (config.clock)())
+        let longest = self.engine.decisions_kept();
+        request.read(&config.keys, &config.limits, longest, (config.clock)())
     }
 }
 
