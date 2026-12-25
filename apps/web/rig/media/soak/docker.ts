@@ -75,6 +75,8 @@ export interface SoakDocker extends Docker {
   stop(part: string, seconds?: number): Promise<void>;
   kill(part: string, signal?: string): Promise<void>;
   rm(part: string): Promise<void>;
+  /** Starts a container that has exited, with the same settings. */
+  restart(part: string): Promise<void>;
   disconnect(part: string): Promise<void>;
   connect(part: string, ip: string): Promise<void>;
   listParts(): Promise<string[]>;
@@ -112,6 +114,9 @@ export function createSoakDocker(run: string): SoakDocker {
     },
     rm: async (part) => {
       await base.call(['rm', '-fv', nameOf(part)], true).catch(() => {});
+    },
+    restart: async (part) => {
+      await base.call(['start', nameOf(part)]);
     },
     disconnect: async (part) => {
       await base.call(['network', 'disconnect', '-f', run, nameOf(part)]);

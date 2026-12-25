@@ -30,6 +30,8 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
   const clockNow = deps.now ?? (() => Date.now());
   const expectedExit = new Set<string>();
   const activeRoom = new Map<string, string>();
+  /** Once each: a shaper that keeps dying is no single fault. */
+  const restarted = new Set<string>();
   const fault = (room: string | undefined, reason: unknown) =>
     deps.writeAct({ kind: 'rig-fault', ...(room ? { room } : {}), detail: { reason: redact(String(reason), [deps.keys.secret]).slice(0, 200) } });
 
@@ -40,6 +42,11 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
     }
     if (part.startsWith('tc-')) {
       fault('overload', `shaper container ${part} exited unexpectedly`);
+      // The network rules live with the container it shapes, so a restart can take them away before the next period.
+      if (!restarted.has(part)) {
+        restarted.add(part);
+        await deps.docker.restart(part).catch((e) => fault('overload', `restart ${part}: ${e}`));
+      }
       return;
     }
     const room = activeRoom.get(part);
