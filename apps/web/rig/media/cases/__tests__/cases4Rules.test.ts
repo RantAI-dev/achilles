@@ -392,6 +392,38 @@ const ROWS: Row[] = [
     result: 'fail',
     checkOrReason: MATCHES_EXPECTED,
   },
+  {
+    name: 'track-facts: ben sees duplicate camera for ana in early update',
+    which: trackFacts,
+    wrong: {
+      event: (e) => patchParticipants(e, 'ben', 'signal.update', (list) =>
+        list.map((p) => {
+          if (p.identity !== 'ana') return p;
+          const tracks = (p.tracks ?? []) as Record<string, unknown>[];
+          const cam = tracks.find((t) => t.source === 'CAMERA');
+          if (!cam || tracks.length < 2) return p;
+          return { ...p, tracks: [{ ...cam, sid: 'TR_ghost_cam', simulcast: false }, ...tracks] };
+        })),
+    },
+    result: 'fail',
+    checkOrReason: 'ben receives both tracks of ana in updates',
+  },
+  {
+    name: 'track-facts: cleo sees duplicate camera for ana in late join answer',
+    which: trackFacts,
+    wrong: {
+      event: (e) => patchParticipants(e, 'cleo', 'signal.join', (list) =>
+        list.map((p) => {
+          if (p.identity !== 'ana') return p;
+          const tracks = (p.tracks ?? []) as Record<string, unknown>[];
+          const cam = tracks.find((t) => t.source === 'CAMERA');
+          if (!cam || tracks.length < 2) return p;
+          return { ...p, tracks: [{ ...cam, sid: 'TR_ghost_cam', simulcast: false }, ...tracks] };
+        })),
+    },
+    result: 'fail',
+    checkOrReason: 'cleo receives both tracks in her join answer',
+  },
 ];
 
 for (const row of ROWS) {

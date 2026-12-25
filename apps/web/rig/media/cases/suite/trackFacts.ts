@@ -141,8 +141,9 @@ export const trackFacts: Case = {
     let early = new Map<string, ReturnType<typeof normalizeTrack>>();
     const readEarly: Look = (seen) => {
       const updates = newsOf(seen, 'ben', 'ana');
-      const last = updates.at(-1);
-      early = trackMap(last?.tracks ?? []);
+      const raw = updates.at(-1)?.tracks ?? [];
+      if (raw.length > 0 && raw.length !== 2) return [`ben sees ${raw.length} track(s) for ana, expected 2`];
+      early = trackMap(raw);
       return early.has('CAMERA') && early.has('SCREEN_SHARE') ? [] : [`ben has [${[...early.keys()].join(', ')}]`];
     };
     await until('ben receives both tracks of ana in updates', 'ben', ARRIVE_MS, readEarly);
@@ -152,7 +153,9 @@ export const trackFacts: Case = {
     let late = new Map<string, ReturnType<typeof normalizeTrack>>();
     await until('cleo receives both tracks in her join answer', 'cleo', ARRIVE_MS, (seen) => {
       const ana = joinAnswerOf(seen, 'cleo')?.otherParticipants.find((p) => p.identity === 'ana');
-      late = trackMap(ana?.tracks ?? []);
+      const raw = ana?.tracks ?? [];
+      if (raw.length > 0 && raw.length !== 2) return [`cleo sees ${raw.length} track(s) for ana, expected 2`];
+      late = trackMap(raw);
       return late.has('CAMERA') && late.has('SCREEN_SHARE') ? [] : [`cleo has [${[...late.keys()].join(', ')}]`];
     });
 
