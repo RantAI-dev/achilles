@@ -4,9 +4,11 @@
 set -euo pipefail
 # Keep original stderr open on fd 3 so the interrupt trap prints even during redirected commands.
 exec 3>&2
+# A log whose reader has gone (`| tee log` after Ctrl-C) must not end a clean-up half way.
+trap '' PIPE
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
-stg_log() { printf 'achilles-staging: %s\n' "$*" >&3; }
+stg_log() { printf 'achilles-staging: %s\n' "$*" >&3 || true; }
 stg_die() { stg_log "$*"; exit 1; }
 
 SCRATCH_VOLUME="${STG_RECORDER_PROJECT}_recorder-compose-scratch"
@@ -102,11 +104,24 @@ check_unfinished_gate() {
   fi
 }
 
+# Returns non-zero when `down` failed, so the containers may still be there.
 cleanup_failed_up() {
+  local down_rc=0
   stg_recorder_ctl down --remove-orphans >/dev/null 2>&1 \
-    || stg_log "warning: failed to stop recorder after failure"
+    || { down_rc=1; stg_log "warning: failed to stop recorder after failure"; }
   docker volume rm -f "$SCRATCH_VOLUME" >/dev/null 2>&1 \
     || stg_log "warning: failed to remove scratch volume $SCRATCH_VOLUME after failure"
+  return "$down_rc"
+}
+
+# The one end of a failed up. $2 is 1 when this up started or replaced a container and so may
+# remove them. The last line says what was done, never what a container is doing now.
+end_failed_up() {
+  local msg="$1" may_cleanup="$2"
+  [ "$may_cleanup" -eq 1 ] \
+    || stg_die "$msg; recorder.sh did not stop the existing recorder — run recorder.sh status"
+  cleanup_failed_up && stg_die "$msg; recorder was stopped again"
+  stg_die "$msg; the recorder could not be stopped — run recorder.sh status, then recorder.sh down"
 }
 
 # Echoes the first container id for service $1, empty if none, or returns 1 if docker ps failed.
@@ -123,18 +138,14 @@ fail_started() {
     stg_recorder_ctl logs --no-color --tail 20 "$svc" 2>&1 | tail -n 20 \
       | sed "s/^/achilles-staging: $svc: /" >&2 || true
   fi
-  if [ "$may_cleanup" -eq 1 ]; then
-    cleanup_failed_up
-    stg_die "$msg; recorder was stopped again"
-  fi
-  stg_die "$msg; existing recorder was left running"
+  end_failed_up "$msg" "$may_cleanup"
 }
 
 check_started_services() {
   local had_containers="$1" settle_s="${ACHILLES_RECORDER_SETTLE_SECONDS:-5}"
-  local svc cid state running restarts changed=0 first_cleanup=0 may_fail_cleanup=0
+  local svc cid state running restarts restarting changed=0 first_cleanup=0 may_fail_cleanup=0
   [ "$had_containers" -eq 0 ] && first_cleanup=1
-  declare -A note_cid=() note_restarts=()
+  declare -A note_cid=() note_restarts=() now_cid=()
 
   for svc in recorder-capture recorder-compose; do
     may_fail_cleanup="$first_cleanup"
@@ -144,13 +155,13 @@ check_started_services() {
     [ "$cid" != "${PREV_CID[$svc]:-}" ] && changed=1
     may_fail_cleanup="$first_cleanup"
     [ "$changed" -eq 1 ] && may_fail_cleanup=1
-    state="$(docker inspect --format '{{.State.Running}} {{.RestartCount}}' "$cid" 2>/dev/null)" \
+    state="$(docker inspect --format '{{.State.Running}} {{.RestartCount}} {{.State.Restarting}}' "$cid" 2>/dev/null)" \
       || fail_started "$svc" "could not inspect $svc container" "$may_fail_cleanup"
-    running=""; restarts=""
-    read -r running restarts <<<"$state"
+    running=""; restarts=""; restarting=""
+    read -r running restarts restarting <<<"$state"
     [[ "$restarts" =~ ^[0-9]+$ ]] \
       || fail_started "$svc" "$svc reported invalid restart count" "$may_fail_cleanup"
-    if [ "$running" != "true" ]; then
+    if [ "$running" != "true" ] || [ "$restarting" = "true" ]; then
       fail_started "$svc" "$svc is not running after up (state='$state')" "$may_fail_cleanup"
     fi
     if [ "$cid" != "${PREV_CID[$svc]:-}" ] && [ "$restarts" -gt 0 ]; then
@@ -168,18 +179,25 @@ check_started_services() {
   if [ "$had_containers" -eq 0 ] || [ "$changed" -eq 1 ]; then
     may_cleanup=1
   fi
+  # Both ids are read before either is judged: a change in one service lets a failure of the
+  # other clean up too.
   for svc in recorder-capture recorder-compose; do
-    cid="$(service_cid "$svc")" || fail_started "$svc" "could not list $svc container after settle" "$may_cleanup"
+    now_cid[$svc]="$(service_cid "$svc")" \
+      || fail_started "$svc" "could not list $svc container after settle" "$may_cleanup"
+    [ "${now_cid[$svc]}" = "${note_cid[$svc]}" ] || may_cleanup=1
+  done
+  for svc in recorder-capture recorder-compose; do
+    cid="${now_cid[$svc]}"
     [ -n "$cid" ] || fail_started "$svc" "$svc container disappeared after settle" "$may_cleanup"
     [ "$cid" = "${note_cid[$svc]}" ] \
       || fail_started "$svc" "$svc container changed during settle" "$may_cleanup"
-    state="$(docker inspect --format '{{.State.Running}} {{.RestartCount}}' "$cid" 2>/dev/null)" \
+    state="$(docker inspect --format '{{.State.Running}} {{.RestartCount}} {{.State.Restarting}}' "$cid" 2>/dev/null)" \
       || fail_started "$svc" "could not inspect $svc container after settle" "$may_cleanup"
-    running=""; restarts=""
-    read -r running restarts <<<"$state"
+    running=""; restarts=""; restarting=""
+    read -r running restarts restarting <<<"$state"
     [[ "$restarts" =~ ^[0-9]+$ ]] \
       || fail_started "$svc" "$svc reported invalid restart count after settle" "$may_cleanup"
-    if [ "$running" != "true" ] || [ "$restarts" -gt "${note_restarts[$svc]}" ]; then
+    if [ "$running" != "true" ] || [ "$restarting" = "true" ] || [ "$restarts" -gt "${note_restarts[$svc]}" ]; then
       fail_started "$svc" "$svc did not stay up cleanly (state='$state', started with restarts=${note_restarts[$svc]})" "$may_cleanup"
     fi
   done
@@ -201,40 +219,31 @@ cmd_up() {
     cid="$(service_cid "$svc")" || stg_die "could not list existing $svc container"
     PREV_CID[$svc]="$cid"
   done
-  if [ "$had_containers" -eq 0 ]; then
-    docker volume rm -f "$SCRATCH_VOLUME" >/dev/null 2>&1 \
-      || stg_die "could not remove stale scratch volume $SCRATCH_VOLUME; aborting up"
-  fi
   on_up_signal() {
     trap - INT TERM
     stg_die "recorder up interrupted; containers or scratch volume may be left behind — run recorder.sh status, then recorder.sh down"
   }
+  # Set until up ends: the volume removal, up, the settle check and the clean-up of a failed up.
   trap on_up_signal INT TERM
+  if [ "$had_containers" -eq 0 ]; then
+    docker volume rm -f "$SCRATCH_VOLUME" >/dev/null 2>&1 \
+      || stg_die "could not remove stale scratch volume $SCRATCH_VOLUME; aborting up"
+  fi
   up_out="$(mktemp)"
   if ! stg_recorder_compose up -d --wait --wait-timeout 60 >"$up_out" 2>&1; then
     tail -n 20 "$up_out" | sed 's/^/achilles-staging: up: /' >&3 || true
     rm -f "$up_out"
-    trap - INT TERM
-    if [ "$had_containers" -eq 0 ]; then
-      cleanup_failed_up
-      stg_die "recorder failed to start and was stopped again"
+    local may_cleanup=1
+    if [ "$had_containers" -eq 1 ]; then
+      may_cleanup=0
+      for svc in recorder-capture recorder-compose; do
+        cid="$(service_cid "$svc")" \
+          || stg_die "recorder up failed; could not tell which containers changed — run recorder.sh status, then recorder.sh down"
+        [ "$cid" = "${PREV_CID[$svc]:-}" ] || may_cleanup=1
+      done
     fi
-    local any_changed=0 ps_ok=1
-    for svc in recorder-capture recorder-compose; do
-      if ! cid="$(service_cid "$svc")"; then
-        ps_ok=0
-        break
-      fi
-      [ "$cid" != "${PREV_CID[$svc]:-}" ] && any_changed=1
-    done
-    if [ "$ps_ok" -eq 0 ]; then
-      stg_die "recorder up failed; could not tell which containers changed — run recorder.sh status, then recorder.sh down"
-    fi
-    if [ "$any_changed" -eq 1 ]; then
-      cleanup_failed_up
-      stg_die "recorder failed to start and was stopped again"
-    fi
-    stg_die "recorder up failed; existing recorder was left running"
+    [ "$may_cleanup" -eq 0 ] || end_failed_up "recorder failed to start" 1
+    end_failed_up "recorder up failed" 0
   fi
   rm -f "$up_out"
   check_started_services "$had_containers"
