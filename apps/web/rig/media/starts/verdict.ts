@@ -14,6 +14,7 @@ import {
   SHARE_LIMITS,
   SINGLE_STARTS_BESIDE,
   SINGLE_STARTS_INSIDE,
+  SLOWER_THAN_ALL_STARTS,
 } from './limits.ts';
 import type { What } from './records.ts';
 import { SHARER, THIRD } from './stage.ts';
@@ -241,9 +242,12 @@ function judgeValueRow(spec: ValueSpec, refBlocks: readonly BlockRecord[], candB
     let broken = false;
     const all: (number | null)[] = [];
     const byNo = new Map<number, number | null>();
+    const countedNos = new Set<number>();
     for (const block of blocks) {
+      const counted = countedOf(block.session.starts);
+      if (counted.length > 0) countedNos.add(block.no);
       const vals: (number | null)[] = [];
-      for (const s of countedOf(block.session.starts)) {
+      for (const s of counted) {
         const cleaned = cleanValue(spec.pick(s));
         if (cleaned.broken) broken = true;
         else if (cleaned.value !== undefined) vals.push(cleaned.value);
@@ -251,7 +255,7 @@ function judgeValueRow(spec: ValueSpec, refBlocks: readonly BlockRecord[], candB
       if (vals.length > 0) byNo.set(block.no, median(vals) ?? null);
       all.push(...vals);
     }
-    return { all, byNo, broken, med: all.length === 0 ? undefined : median(all) };
+    return { all, byNo, countedNos, broken, med: all.length === 0 ? undefined : median(all) };
   };
   const [ref, cand] = [collect(refBlocks), collect(candBlocks)];
   const broken = ref.broken || cand.broken;
@@ -259,28 +263,38 @@ function judgeValueRow(spec: ValueSpec, refBlocks: readonly BlockRecord[], candB
   const noise = noiseOf([...ref.byNo.values()]);
   const base: RowVerdict = { name: spec.name, unit: spec.unit, limit: spec.limit, reference: ref.med, candidate: cand.med, diff, noise, outcome: 'shown', broken };
   if (spec.limit === undefined) return base;
-  const pairs = [...ref.byNo.entries()].flatMap(([no, r]) => {
-    const c = cand.byNo.get(no);
-    return c === undefined || (r === null && c === null) ? [] : [{ r, c }];
-  });
+  let [usablePairs, totalPairs, pairsInside, pairsOutside] = [0, 0, 0, 0];
+  for (const no of ref.countedNos) {
+    if (!cand.countedNos.has(no)) continue;
+    const [r, c] = [ref.byNo.get(no), cand.byNo.get(no)];
+    if (r === null && c === null) continue;
+    totalPairs++;
+    // A block with counted starts but no value counts against both `not worse` and `worse`, never as a usable pair.
+    if (r === undefined || c === undefined) continue;
+    usablePairs++;
+    if (insideLimit(c, r, spec.limit, spec.unit)) pairsInside++;
+    else pairsOutside++;
+  }
   const enough =
     ref.all.length >= MIN_COUNTED_STARTS && cand.all.length >= MIN_COUNTED_STARTS &&
     ref.byNo.size >= MIN_ACTIVE_BLOCKS && cand.byNo.size >= MIN_ACTIVE_BLOCKS &&
-    pairs.length >= MIN_USABLE_PAIRS;
+    usablePairs >= MIN_USABLE_PAIRS;
   if (ctx.inDoubt || !enough || ref.med === undefined || cand.med === undefined || (ref.med === null && cand.med === null)) {
     return { ...base, outcome: 'can-not-tell' };
   }
   const tol = tolOf(spec.unit);
-  const needed = Math.ceil(pairs.length * NEIGHBOUR_PAIRS_SHARE);
-  const pairsInside = pairs.filter(({ c, r }) => insideLimit(c, r, spec.limit!, spec.unit)).length;
-  const pairsOutside = pairs.length - pairsInside;
+  const needed = Math.ceil(totalPairs * NEIGHBOUR_PAIRS_SHARE);
   if (insideLimit(cand.med, ref.med, spec.limit, spec.unit)) {
     const refMed = ref.med;
     const startInside = (v: number | null) => v !== null && (refMed === null || v - refMed <= spec.limit! + tol);
     const candShare = cand.all.filter(startInside).length / cand.all.length;
     const refShare = ref.all.filter(startInside).length / ref.all.length;
     const startsOk = candShare >= SINGLE_STARTS_INSIDE - 1e-9 || candShare >= refShare - SINGLE_STARTS_BESIDE - 1e-9;
-    return { ...base, outcome: !ctx.candLostMoreLoad && !broken && startsOk && pairsInside >= needed ? 'not-worse' : 'can-not-tell' };
+    const refHasNever = ref.all.some((v) => v === null);
+    const refSlowest = refHasNever ? null : Math.max(...(ref.all as number[]));
+    const slowerThanAll = refSlowest === null ? 0 : cand.all.filter((v) => v === null || v - refSlowest > spec.limit! + tol).length;
+    const tailOk = slowerThanAll < SLOWER_THAN_ALL_STARTS;
+    return { ...base, outcome: !ctx.candLostMoreLoad && !broken && startsOk && tailOk && pairsInside >= needed ? 'not-worse' : 'can-not-tell' };
   }
   const worse = !ctx.refLostMoreLoad && noise !== null && typeof diff === 'number' && diff > noise + tol && pairsOutside >= needed;
   return { ...base, outcome: worse ? 'worse' : 'can-not-tell' };

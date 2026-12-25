@@ -181,8 +181,8 @@ describe('review counter-examples and edge cases', () => {
 describe('verdict rules', () => {
   test('neighbour pairs control both not worse and worse (including null candidate blocks)', () => {
     const ref = joinBlocks('reference', [[1000, 1000, 1000], [1100, 1100, 1100], [1200, 1200, 1200], [1100, 1100, 1100]]);
-    // 3 of 4 candidate blocks inside limit, 10 of 12 starts (83.3%) inside limit -> not-worse.
-    const okCand = joinBlocks('candidate', [[1500, 1500, 1500], [1600, 1600, 1600], [1600, 1600, 1600], [1500, 2000, 2000]]);
+    // 3 of 4 candidate blocks inside limit, 10 of 12 starts (83.3%) inside limit, none past slowest ref (1200) + limit (500) -> not-worse.
+    const okCand = joinBlocks('candidate', [[1500, 1500, 1500], [1600, 1600, 1600], [1600, 1600, 1600], [1500, 1700, 1700]]);
     expect(row(judgeStarts(metaOf('join'), [...ref, ...okCand]), 'connected, ms').outcome).toBe('not-worse');
 
     // Dropping null candidate block medians from pairs would leave 3/3 inside instead of 3/5 (< 4).
@@ -335,6 +335,81 @@ describe('verdict rules', () => {
     expect(r.diff).toBe(Infinity);
     expect(r.outcome).toBe('worse');
     expect(row(judgeStarts(metaOf('join'), [...refNever, ...candNever]), 'connected, ms').outcome).toBe('can-not-tell');
+  });
+
+  test('blocks not worse when at least 2 candidate starts are slower than slowest reference plus limit', () => {
+    const ref = joinBlocks('reference', [1, 2, 3, 4].map(() => [400, 400, 400, 2000, 2000]));
+    const candFiveSlow = joinBlocks('candidate', [
+      [800, 800, 800, 800, 10_000],
+      [800, 800, 800, 800, 10_000],
+      [800, 800, 800, 800, 10_000],
+      [800, 800, 800, 10_000, 10_000],
+    ]);
+    const meta = metaOf('join', { startsPerBlock: 5 });
+    expect(row(judgeStarts(meta, [...ref, ...candFiveSlow]), 'connected, ms').outcome).toBe('can-not-tell');
+
+    const candOneSlow = joinBlocks('candidate', [
+      [800, 800, 800, 800, 10_000],
+      [800, 800, 800, 800, 800],
+      [800, 800, 800, 800, 800],
+      [800, 800, 800, 800, 800],
+    ]);
+    expect(row(judgeStarts(meta, [...ref, ...candOneSlow]), 'connected, ms').outcome).toBe('not-worse');
+
+    const candAtBoundary = joinBlocks('candidate', [
+      [800, 800, 800, 800, 2500],
+      [800, 800, 800, 800, 2500],
+      [800, 800, 800, 800, 800],
+      [800, 800, 800, 800, 800],
+    ]);
+    expect(row(judgeStarts(meta, [...ref, ...candAtBoundary]), 'connected, ms').outcome).toBe('not-worse');
+
+    // Two candidate `never` starts are slower than every finite reference start; a reference with `never` has no slowest start.
+    const candTwoNever = joinBlocks('candidate', [
+      [800, 800, 800, 800, null],
+      [800, 800, 800, 800, null],
+      [800, 800, 800, 800, 800],
+      [800, 800, 800, 800, 800],
+    ]);
+    expect(row(judgeStarts(meta, [...ref, ...candTwoNever]), 'connected, ms').outcome).toBe('can-not-tell');
+    const refWithNever = joinBlocks('reference', [
+      [400, 400, 400, 2000, null],
+      [400, 400, 400, 2000, 2000],
+      [400, 400, 400, 2000, 2000],
+      [400, 400, 400, 2000, 2000],
+    ]);
+    expect(row(judgeStarts(meta, [...refWithNever, ...candFiveSlow]), 'connected, ms').outcome).toBe('not-worse');
+  });
+
+  test('counts a pair with counted starts but no value on one side as outside for not worse and unproven for worse', () => {
+    const filledBlocks = (role: Role, values: (number | null)[][]) =>
+      values.map((vals, i) => makeBlock(role, i + 1, 'join', vals.map((v, j) => makeStart(j + 1, 'join', {
+        join: joinOf(1000, { heard: [
+          { from: 'ben', soundMs: 1000, pictureMs: 1000, windows: [0, 1, 2].map(() => ({ filledPercent: v, longestGapMs: 0 })) },
+          { from: 'cleo', soundMs: 1000, pictureMs: 1000, windows: [0, 1, 2].map(() => ({ filledPercent: 0, longestGapMs: 0 })) },
+        ] }),
+      }))));
+    const meta = metaOf('join', { blocks: 5, startsPerBlock: 4 });
+    const ref = filledBlocks('reference', [1, 2, 3, 4, 5].map(() => [0, 0, 0, 0]));
+
+    // 3 pairs inside, 2 where candidate has counted starts with no filled-in value (needed 4 of 5).
+    const candTwoEmpty = filledBlocks('candidate', [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [null, null, null, null], [null, null, null, null]]);
+    expect(row(judgeStarts(meta, [...ref, ...candTwoEmpty]), 'ben: filled-in sound 0 to 5 s, %').outcome).toBe('can-not-tell');
+
+    // 4 pairs inside, 1 empty (4 of 5 inside, needed 4).
+    const candOneEmpty = filledBlocks('candidate', [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [null, null, null, null]]);
+    expect(row(judgeStarts(meta, [...ref, ...candOneEmpty]), 'ben: filled-in sound 0 to 5 s, %').outcome).toBe('not-worse');
+
+    // 3 pairs outside, 2 empty (needed 4 of 5 outside for worse).
+    const candThreeOutTwoEmpty = filledBlocks('candidate', [[90, 90, 90, 90], [90, 90, 90, 90], [90, 90, 90, 90], [null, null, null, null], [null, null, null, null]]);
+    expect(row(judgeStarts(meta, [...ref, ...candThreeOutTwoEmpty]), 'ben: filled-in sound 0 to 5 s, %').outcome).toBe('can-not-tell');
+
+    // An all-void block (no counted starts) stays out of the pair denominator (3 of 3 inside stays not-worse).
+    const candOneEmptyOneVoid = [
+      ...filledBlocks('candidate', [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [null, null, null, null]]),
+      makeBlock('candidate', 5, 'join', [makeStart(1, 'join', { voidText: 'ana: stalled 300 ms' })]),
+    ];
+    expect(row(judgeStarts(meta, [...ref, ...candOneEmptyOneVoid]), 'ben: filled-in sound 0 to 5 s, %').outcome).toBe('not-worse');
   });
 });
 
