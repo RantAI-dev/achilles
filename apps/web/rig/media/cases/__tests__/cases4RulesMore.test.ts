@@ -21,12 +21,12 @@ const REAL_WORKS = 'a real camera published afterward arrives at ben within 5 s'
 const UPPER_PAUSED_AGAIN = 'within 10 s after the new offer, unwatched upper layers are paused again';
 const WATCHED_RUNS = 'the watched low layer runs without a break over 1 s';
 
-const breakWithStall = (stallWho: 'ben' | 'ana' | null, stallMs: number): Wrong => {
+const breakWithStall = (stallWho: 'ben' | 'ana' | null, stallMs: number, emitAfterMs = 3000): Wrong => {
   let micAt = 0;
   return {
     event(e: RigEvent) {
       if (e.k === 'melody-start' && e.who === 'ana' && !micAt) micAt = e.t;
-      if (micAt && e.k === 'picture' && e.viewer === 'ben' && e.from === 'ana' && e.t >= micAt + 2000 && e.t <= micAt + 3800) {
+      if (micAt && e.k === 'picture' && e.viewer === 'ben' && e.from === 'ana' && e.t >= micAt + 2000 && e.t <= micAt + 2000 + Math.max(1800, stallMs)) {
         return null;
       }
       return e;
@@ -35,11 +35,38 @@ const breakWithStall = (stallWho: 'ben' | 'ana' | null, stallMs: number): Wrong 
       ? {
           adds: {
             after: (e) => e.who === 'ana' && e.name === 'quality' && micAt > 0,
-            ms: 3000,
+            ms: emitAfterMs,
             what: { k: 'stall', t: 0, who: stallWho, ms: stallMs },
           },
         }
       : {}),
+  };
+};
+
+const twoBreaksWithStalls = (stall1Ms: number, stall2Ms: number): Wrong => {
+  let micAt = 0;
+  let emitted1 = false;
+  let emitted2 = false;
+  return {
+    event(e: RigEvent) {
+      if (e.k === 'melody-start' && e.who === 'ana' && !micAt) micAt = e.t;
+      if (!micAt || e.k !== 'picture' || e.viewer !== 'ben' || e.from !== 'ana') return e;
+      if (e.t >= micAt + 2000 && e.t <= micAt + 3800) {
+        if (!emitted1 && stall1Ms > 0 && e.t >= micAt + 3000) {
+          emitted1 = true;
+          return { k: 'stall', t: e.t, who: 'ben', ms: stall1Ms };
+        }
+        return null;
+      }
+      if (e.t >= micAt + 6000 && e.t <= micAt + 7800) {
+        if (!emitted2 && stall2Ms > 0 && e.t >= micAt + 7000) {
+          emitted2 = true;
+          return { k: 'stall', t: e.t, who: 'ben', ms: stall2Ms };
+        }
+        return null;
+      }
+      return e;
+    },
   };
 };
 
@@ -185,6 +212,53 @@ const ROWS: Row[] = [
     })(),
     result: 'not-tested',
     checkOrReason: 'upper camera layers never paused while layer q was sending before the new offer',
+  },
+  {
+    name: 'unwatched-after-offer: layer f never pauses before new offer',
+    which: unwatchedAfterOffer,
+    wrong: (() => {
+      let bytes = 0;
+      return {
+        event(e: RigEvent) {
+          if (e.k === 'stats' && e.who === 'ana' && e.dir === 'out' && e.rid === 'f') {
+            bytes += 40_000;
+            return { ...e, bytes };
+          }
+          return e;
+        },
+      };
+    })(),
+    result: 'not-tested',
+    checkOrReason: 'upper camera layers never paused while layer q was sending before the new offer',
+  },
+  {
+    name: 'unwatched-after-offer: layer f stats missing before new offer',
+    which: unwatchedAfterOffer,
+    wrong: {
+      event: (e) => (e.k === 'stats' && e.who === 'ana' && e.dir === 'out' && e.rid === 'f' ? null : e),
+    },
+    result: 'not-tested',
+    checkOrReason: 'upper camera layers never paused while layer q was sending before the new offer',
+  },
+  {
+    name: 'unwatched-after-offer: layer h resumes sending during hold',
+    which: unwatchedAfterOffer,
+    wrong: (() => {
+      let micAt = 0;
+      let hBytes = 0;
+      return {
+        event(e: RigEvent) {
+          if (e.k === 'melody-start' && e.who === 'ana' && !micAt) micAt = e.t;
+          if (micAt && e.k === 'stats' && e.who === 'ana' && e.dir === 'out' && e.rid === 'h') {
+            hBytes += 20_000;
+            return { ...e, bytes: hBytes };
+          }
+          return e;
+        },
+      };
+    })(),
+    result: 'fail',
+    checkOrReason: UPPER_PAUSED_AGAIN,
   },
   {
     name: 'unwatched-after-offer: layer f resumes sending during hold',
@@ -376,6 +450,20 @@ const ROWS: Row[] = [
     checkOrReason: 'the page stood still for 1500 ms',
   },
   {
+    name: 'unwatched-after-offer: break with a stall of 3 s reported at its end returns not-tested',
+    which: unwatchedAfterOffer,
+    wrong: breakWithStall('ben', 3000, 5000),
+    result: 'not-tested',
+    checkOrReason: 'the page stood still for 3000 ms',
+  },
+  {
+    name: 'unwatched-after-offer: 3 s break with a stall event that never comes fails',
+    which: unwatchedAfterOffer,
+    wrong: breakWithStall(null, 3000),
+    result: 'fail',
+    checkOrReason: WATCHED_RUNS,
+  },
+  {
     name: 'unwatched-after-offer: break without a stall fails',
     which: unwatchedAfterOffer,
     wrong: breakWithStall(null, 0),
@@ -386,6 +474,20 @@ const ROWS: Row[] = [
     name: 'unwatched-after-offer: break with a stall of 0.5 s fails',
     which: unwatchedAfterOffer,
     wrong: breakWithStall('ben', 500),
+    result: 'fail',
+    checkOrReason: WATCHED_RUNS,
+  },
+  {
+    name: 'unwatched-after-offer: stall in first break does not hide second break without stall',
+    which: unwatchedAfterOffer,
+    wrong: twoBreaksWithStalls(1500, 0),
+    result: 'fail',
+    checkOrReason: WATCHED_RUNS,
+  },
+  {
+    name: 'unwatched-after-offer: two 0.6 s stalls in separate breaks do not add up',
+    which: unwatchedAfterOffer,
+    wrong: twoBreaksWithStalls(600, 600),
     result: 'fail',
     checkOrReason: WATCHED_RUNS,
   },
