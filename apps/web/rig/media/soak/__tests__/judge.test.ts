@@ -382,10 +382,26 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
       writeFileSync(join(dir, 'samples.ndjson'), f.samples.map((s) => JSON.stringify(s)).join('\n') + '\n{"t":broken');
       writeFileSync(join(dir, 'calm-minutes.ndjson'), f.calmMinutes.map((m) => JSON.stringify(m)).join('\n') + '\n');
       const { report, markdown } = reportFolder(dir);
-      expect(report.pass).toBe(false);
+      expect(report.pass).toBe(true);
       expect(markdown).toContain('## Unreadable lines');
       expect(markdown).toContain('samples.ndjson: 1 unreadable line(s) (only the last line)');
-      expect(rowOf(report, 'Server').outcome).toBe('can-not-tell');
+      expect(rowOf(report, 'Server').outcome).toBe('holds');
+
+      // One truncated trailing line in calm-minutes.ndjson also leaves rows holding.
+      writeFileSync(join(dir, 'samples.ndjson'), f.samples.map((s) => JSON.stringify(s)).join('\n') + '\n');
+      writeFileSync(join(dir, 'calm-minutes.ndjson'), f.calmMinutes.map((m) => JSON.stringify(m)).join('\n') + '\n{"start":broken');
+      const calmTail = reportFolder(dir);
+      expect(calmTail.markdown).toContain('calm-minutes.ndjson: 1 unreadable line(s) (only the last line)');
+      expect(rowOf(calmTail.report, 'Calm room, all the time').outcome).toBe('holds');
+
+      // A sample with finite t but missing server/calm counts as unreadable instead of throwing.
+      const sampleLines = f.samples.map((s) => JSON.stringify(s));
+      sampleLines[3] = JSON.stringify({ t: T0 + 90_000 });
+      writeFileSync(join(dir, 'calm-minutes.ndjson'), f.calmMinutes.map((m) => JSON.stringify(m)).join('\n') + '\n');
+      writeFileSync(join(dir, 'samples.ndjson'), sampleLines.join('\n') + '\n');
+      const badShape = reportFolder(dir);
+      expect(badShape.markdown).toContain('samples.ndjson: 1 unreadable line(s)');
+      expect(rowOf(badShape.report, 'Server').outcome).toBe('can-not-tell');
 
       // Mid-file torn line (and wrong-shape JSON) in acts.ndjson turns Rooms/People/Office/calm can-not-tell.
       const actLines = f.acts.map((a) => JSON.stringify(a));
@@ -697,6 +713,7 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
       { t: T0 + 10 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
       { t: T0 + 12 * MIN, kind: 'rig-fault', room: 'overload', detail: { reason: 'exited' } },
       { t: T0 + 30 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
+      { t: T0 + 40 * MIN, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: 500, droppedDown: 50 } },
     );
     f.calmMinutes.push(
       {
@@ -749,5 +766,63 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     const later = open.calmMinutes.find((m) => m.start >= T0 + r0.endMs + 2 * MIN)!;
     later.disconnects = 1;
     expect(rowOf(judgeSoak(open), 'Calm room, all the time').outcome).toBe('holds');
+  });
+
+  test('bad overload periods stay in expected counts, missing stop is bad, and unusable minutes are excluded', () => {
+    // a: all but two planned overload periods have unknown drops -> expected still includes them -> can-not-tell.
+    const f = healthyFixture();
+    const overloads = buildPlan(f.config).overloads;
+    overloads.forEach((sp, i) => {
+      f.acts.push({ t: T0 + sp.start, kind: 'overload-start', room: 'overload', people: 7 });
+      if (i < 2) {
+        f.acts.push({ t: T0 + sp.end, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: 100, droppedDown: 10 } });
+      } else {
+        f.acts.push({ t: T0 + sp.end, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: null, droppedDown: null } });
+      }
+    });
+    expect(rowOf(judgeSoak(f), 'Calm room beside the overloaded one').outcome).toBe('can-not-tell');
+
+    // b: last overload period without overload-stop counts as bad.
+    const noStop = healthyFixture();
+    for (let i = 0; i < overloads.length; i++) {
+      const sp = overloads[i]!;
+      noStop.acts.push({ t: T0 + sp.start, kind: 'overload-start', room: 'overload', people: 7 });
+      if (i < 2) {
+        noStop.acts.push({ t: T0 + sp.end, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: 100, droppedDown: 10 } });
+      } else {
+        // leave the last period with no overload-stop at all
+        break;
+      }
+    }
+    const noStopRow = rowOf(judgeSoak(noStop), 'Calm room beside the overloaded one');
+    expect(noStopRow.outcome).toBe('can-not-tell');
+    expect(noStopRow.detail).toContain('excludedOverload=');
+
+    // b: a minute with an unmeasured way (soundGoneMs null) is not usable in judgeCalmOverload.
+    const badWay = healthyFixture();
+    for (const m of badWay.calmMinutes) {
+      if (m.overloadState === 'on') {
+        m.ways = m.ways!.map((w, idx) => (idx === 0 ? { ...w, soundGoneMs: null, soundReason: 'no-melody' } : w));
+      }
+    }
+    expect(rowOf(judgeSoak(badWay), 'Calm room beside the overloaded one').outcome).toBe('can-not-tell');
+  });
+
+  test('dead way in a minute touched by clock-step or calm rig-fault is unmeasured, while disconnect still fails', () => {
+    const f = healthyFixture();
+    const target = f.calmMinutes.find((m) => !m.reloading && !m.resting && m.start > T0 + 2 * HOUR + 10 * MIN)!;
+    target.ways = target.ways!.map((w, idx) => (idx === 0 ? { ...w, picturesPerSecond: 0, frozenMs: null } : w));
+    f.acts.push({ t: target.start + 5000, kind: 'rig-fault', room: 'calm', detail: { reason: 'glitch' } });
+    expect(rowOf(judgeSoak(f), 'Calm room, all the time').outcome).toBe('holds');
+
+    const withStep = healthyFixture();
+    const target2 = withStep.calmMinutes.find((m) => !m.reloading && !m.resting && m.start > T0 + 2 * HOUR + 10 * MIN)!;
+    target2.ways = target2.ways!.map((w, idx) => (idx === 0 ? { ...w, picturesPerSecond: 0, frozenMs: null } : w));
+    withStep.acts.push({ t: target2.start + 5000, kind: 'clock-step', detail: { from: target2.start, to: target2.end, deltaMs: -5000 } });
+    expect(rowOf(judgeSoak(withStep), 'Calm room, all the time').outcome).toBe('holds');
+
+    // A disconnect in that same faulted minute still fails.
+    target.disconnects = 1;
+    expect(rowOf(judgeSoak(f), 'Calm room, all the time').outcome).toBe('fails');
   });
 });

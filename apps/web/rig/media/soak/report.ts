@@ -92,7 +92,7 @@ export function reportFolder(out: string): { report: SoakReport; markdown: strin
   if (!existsSync(configPath)) throw new Error(`missing ${configPath}`);
   const config = JSON.parse(readFileSync(configPath, 'utf8')) as SoakConfig;
   const acts = readNdjsonChecked<Act>(join(out, 'acts.ndjson'), 't');
-  const samples = readNdjsonChecked<Sample>(join(out, 'samples.ndjson'), 't');
+  const samples = readNdjsonChecked<Sample>(join(out, 'samples.ndjson'), 'sample');
   const calmMinutes = readNdjsonChecked<CalmMinute>(join(out, 'calm-minutes.ndjson'), 'span');
   const unreadableFiles: NdjsonIssue[] = [
     ...(acts.unreadable > 0 ? [{ file: 'acts.ndjson', unreadable: acts.unreadable, onlyLast: acts.onlyLast }] : []),
