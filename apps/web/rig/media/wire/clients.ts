@@ -11,13 +11,15 @@ const ANSWER_MS = 5000;
 /** `connect` is another one only in a test. */
 export function openClients(server: string, emit: (event: RigEvent) => void, connect = (url: URL) => new WebSocket(url)) {
   const clients = new Map<string, Client>();
+  const pingIntervals = new Map<string, number>();
 
   const tell = (who: string, name: string, detail: Record<string, unknown>) => emit({ k: 'state', t: Date.now(), who, name, detail });
 
-  async function join(who: string, { address, token, offers, holdsAnswers }: WireCommands['join']['needs']) {
-    clients.get(who)?.leave();
+  async function join(who: string, { address, token, offers, holdsAnswers, reconnect }: WireCommands['join']['needs']) {
+    if (reconnect) clients.get(who)?.drop();
+    else clients.get(who)?.leave();
     const ends = madeUpEnds();
-    const url = addressOf(server, address, 'join', token, offers ? { type: 'offer', sdp: madeUpOffer(ends), id: 1 } : undefined);
+    const url = addressOf(server, address, 'join', token, offers ? { type: 'offer', sdp: madeUpOffer(ends), id: 1 } : undefined, reconnect);
     url.protocol = 'ws:';
     const socket = connect(url);
     socket.binaryType = 'arraybuffer';
@@ -34,15 +36,18 @@ export function openClients(server: string, emit: (event: RigEvent) => void, con
       (name, detail) => tell(who, name, detail),
       ends,
       holdsAnswers,
+      reconnect ? { pingInterval: pingIntervals.get(who) ?? 0 } : undefined,
     );
     socket.onmessage = ({ data }) => client.hear(typeof data === 'string' ? data : new Uint8Array(data as ArrayBuffer));
     socket.onclose = ({ code, reason }) => client.closed(code, reason);
     clients.set(who, client);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, fail) => {
-      timer = setTimeout(() => fail(new Error(`no answer to the join in ${ANSWER_MS / 1000} s`)), ANSWER_MS);
+      timer = setTimeout(() => fail(new Error(`no answer to the ${reconnect ? 'resume' : 'join'} in ${ANSWER_MS / 1000} s`)), ANSWER_MS);
     });
-    return Promise.race([client.joined, late]).finally(() => clearTimeout(timer));
+    const answer = await Promise.race([client.joined, late]).finally(() => clearTimeout(timer));
+    if (!reconnect && Number(answer.pingInterval) > 0) pingIntervals.set(who, Number(answer.pingInterval));
+    return answer;
   }
 
   return async (who: string, call: WireCall): Promise<unknown> => {
@@ -56,6 +61,7 @@ export function openClients(server: string, emit: (event: RigEvent) => void, con
     }
     const client = clients.get(who);
     if (call.do === 'leave') client?.leave();
+    else if (call.do === 'drop') client?.drop();
     else if (!client) throw new Error(`${who} is in no room`);
     else if (call.do === 'answers') client.answers(call.with.on);
     else client.subscribe(call.with.tracks);

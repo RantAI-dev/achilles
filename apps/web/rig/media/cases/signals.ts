@@ -17,6 +17,10 @@ export interface ToldPerson {
   identity: string;
   sid: string;
   state: string;
+  name?: string;
+  metadata?: string;
+  attributes?: Record<string, string>;
+  version?: number;
   tracks: ToldTrack[];
   permission?: { canSubscribe: boolean; canPublish: boolean; canPublishData: boolean };
 }
@@ -45,14 +49,32 @@ export const newsOf = (seen: Seen, who: string, about: string): ToldPerson[] =>
 
 /** Somebody was told to go for this reason, for good, and then the connection was closed. */
 export const sentAway = (who: string, reason: string): Look => (seen) => {
-  const [leave] = signals(seen, who, 'leave');
-  if (!leave) return [`${who} was not told to go`];
-  const { reason: given, action } = leave.detail as { reason: string; action: string };
-  const closed = signals(seen, who, 'closed').some(({ t }) => t >= leave.t);
+  const all = states(seen.events, who).filter(({ t }) => t >= seen.start);
+  const leaveAt = all.findIndex(({ name }) => name === `${SIGNAL}leave`);
+  if (leaveAt < 0) return [`${who} was not told to go`];
+  const { reason: given, action } = all[leaveAt]!.detail as { reason: string; action: string };
+  const closed = all.slice(leaveAt + 1).some(({ name }) => name === `${SIGNAL}closed`);
   return [
     ...(given === reason && action === 'DISCONNECT' ? [] : [`${who} was told ${given}, ${action}`]),
     ...(closed ? [] : [`the connection of ${who} is still open`]),
   ];
+};
+
+/** The signalling events of a person since the last step began, in arrival order. */
+export const signalOrder = (seen: Seen, who: string): StateEvent[] =>
+  states(seen.events, who).filter(({ t, name }) => t >= seen.start && name.startsWith(SIGNAL));
+
+/** The signalling events of a person on the newest connection, after the last close. */
+export const onNewConnection = (events: readonly RigEvent[], who: string): StateEvent[] => {
+  const all = states(events, who).filter(({ name }) => name.startsWith(SIGNAL));
+  let lastClose = -1;
+  for (let i = all.length - 1; i >= 0; i--) {
+    if (all[i]!.name === `${SIGNAL}closed`) {
+      lastClose = i;
+      break;
+    }
+  }
+  return lastClose < 0 ? all : all.slice(lastClose + 1);
 };
 
 /** The candidate in a message of its own, null when it is none. */

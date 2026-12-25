@@ -19,12 +19,20 @@ const signed = (keys: ServerKeys, claims: object): string => {
   return `${body}.${createHmac('sha256', keys.secret).update(body).digest('base64url')}`;
 };
 
+export interface TokenClaims {
+  name?: string;
+  metadata?: string;
+  attributes?: Record<string, string>;
+}
+
 /** A LiveKit access token for one person, signed with the made-up key of this stack. */
-export function joinToken(keys: ServerKeys, who: string, grants: Grants, now = Date.now()): string {
+export function joinToken(keys: ServerKeys, who: string, grants: Grants, now = Date.now(), claims?: TokenClaims): string {
   const seconds = Math.floor(now / 1000);
   return signed(keys, {
     sub: who,
-    name: who,
+    name: claims?.name ?? who,
+    ...(claims?.metadata !== undefined ? { metadata: claims.metadata } : {}),
+    ...(claims?.attributes !== undefined ? { attributes: claims.attributes } : {}),
     nbf: seconds - 10,
     exp: seconds + 3600,
     video: { roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: true, ...grants },

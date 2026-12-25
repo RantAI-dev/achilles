@@ -31,6 +31,7 @@ const { who, emit } = openPageLink({
   look: () => inRoom().look(),
   talk: (needs) => inRoom().talk(needs),
   simulate: (needs) => inRoom().simulate(needs),
+  holdSignal: (needs) => inRoom().holdSignal(needs),
   async leave() {
     await inRoom().leave();
     stay = undefined;

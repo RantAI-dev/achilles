@@ -168,3 +168,24 @@ test('who leaves says goodbye first, and somebody who is out says nothing', () =
   out.client.leave();
   expect([out.cases(), out.line.closes]).toEqual([[], 0]);
 });
+
+test('who drops closes without goodbye and stops pings', () => {
+  const { client, line, cases, timers } = madeUpClient();
+  client.hear(joinAnswer(5));
+  expect(timers.size).toBe(1);
+  client.drop();
+  expect([cases(), line.closes, timers.size]).toEqual([[], 1, 0]);
+  client.drop();
+  expect(line.closes).toBe(1);
+});
+
+test('a resumed client expects reconnect first and restarts pings', async () => {
+  const ok = madeUpClient(false, { pingInterval: 6 });
+  ok.client.hear(said('reconnect', { lastMessageSeq: 2 }));
+  expect((await ok.client.joined).lastMessageSeq).toBe(2);
+  expect([...ok.timers.keys()]).toEqual([6000]);
+
+  const wrong = madeUpClient(false, { pingInterval: 6 });
+  wrong.client.hear(said('update', {}));
+  expect(await why(wrong.client)).toContain('"update" before it answered the reconnect');
+});

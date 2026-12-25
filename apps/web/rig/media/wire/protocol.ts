@@ -20,6 +20,8 @@ export interface WireCommands {
       offers?: boolean;
       /** Offers of the server are not answered until `answers` says so. */
       holdsAnswers?: boolean;
+      /** Resumes a dropped signal connection under this participant sid. */
+      reconnect?: { sid: string };
     };
     /** The answer to the join, without what is secret in it. */
     gives: Record<string, unknown>;
@@ -28,6 +30,8 @@ export interface WireCommands {
   answers: { needs: { on: boolean }; gives: null };
   /** Asks for tracks. A server need not give any by itself to somebody without media. */
   subscribe: { needs: { tracks: string[] }; gives: null };
+  /** Closes the signal socket without saying goodbye, so the server waits for a resume. */
+  drop: { needs: Record<string, never>; gives: null };
   /** Says goodbye and closes. Does nothing for somebody who is out already. */
   leave: { needs: Record<string, never>; gives: null };
 }

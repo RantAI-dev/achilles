@@ -41,12 +41,17 @@ interface Page {
   room: string | null;
   /** The room whose media comes. */
   gets: string | null;
+  displayName?: string;
+  metadata?: string;
+  attributes?: Record<string, string>;
   cut: boolean;
   /** Paints nothing until then. */
   rests: number;
   tracks: Map<Source, Track & { number: PersonNo; since: number; silent: boolean }>;
   /** Somebody without a browser. */
   wired?: Wired;
+  /** True for a browser page using spySignal. */
+  browser?: boolean;
 }
 
 const pageOf = (name: string): Page => ({ name, sid: '', room: null, gets: null, cut: false, rests: 0, tracks: new Map() });
@@ -65,7 +70,8 @@ export function madeUpCall(wrong: Wrong = {}) {
   };
   const at = (ms: number, what: () => void) => void later.push({ at: now + ms, what });
   const state = (who: string, name: string, detail?: Record<string, unknown>) => {
-    if (pages.get(who)?.wired && !name.startsWith('signal.')) return;
+    const page = pages.get(who);
+    if (page?.wired && !page.browser && !name.startsWith('signal.')) return;
     const event: StateEvent = { k: 'state', t: now, who, name, detail };
     emit(event);
     if (!adds?.after(event)) return;
@@ -86,7 +92,7 @@ export function madeUpCall(wrong: Wrong = {}) {
   function media() {
     for (const viewer of pages.values()) {
       for (const from of inside(viewer.gets)) {
-        if (from === viewer || viewer.cut || from.cut || viewer.wired) continue;
+        if (from === viewer || viewer.cut || from.cut || (viewer.wired && !viewer.browser)) continue;
         for (const [source, track] of from.tracks) {
           const about = { t: now, viewer: viewer.name, from: from.name, source };
           if (!isPicture(source)) emit({ k: 'tone', ...about, t: now - TICK, hop: 10, symbols: symbols(track) });
@@ -195,6 +201,11 @@ export function madeUpCall(wrong: Wrong = {}) {
     if (name === 'unpublish') unpublish(page, (needs as Commands['unpublish']['needs']).source);
     if (name === 'fault') page.rests = now + (needs as Commands['fault']['needs']).ms;
     if (name === 'talk') speaks(page, (needs as Commands['talk']['needs']).on);
+    if (name === 'holdSignal') {
+      const { on } = needs as Commands['holdSignal']['needs'];
+      if (on) signalling.dropped(page);
+      else signalling.resumed(page, page.wired!);
+    }
     if (name === 'sendData') {
       const { text, topic, to } = needs as Commands['sendData']['needs'];
       send(page.room, text, topic, to, who);
@@ -238,10 +249,15 @@ export function madeUpCall(wrong: Wrong = {}) {
       await pass(ms);
       return end();
     },
-    join(who: string, { room }: { room: string }, { holdCandidate }: Partial<Commands['join']['needs']> = {}) {
+    join(who: string, { room }: { room: string }, { holdCandidate, spySignal }: Partial<Commands['join']['needs']> = {}) {
       const page = pageOf(who);
+      if (spySignal) {
+        page.browser = true;
+        page.wired = { address: 'ours', holds: false, rights: { canSubscribe: true, canPublish: true, canPublishData: true }, open: null, again: false, wants: new Set() };
+      }
       pages.set(who, page);
       comes(page, room);
+      if (spySignal) signalling.joined(page, page.wired!, others(page));
       if (holdCandidate) {
         state(who, 'held', { what: 'candidate' });
         at(holdCandidate, () => state(who, 'released', { what: 'candidate' }));
@@ -250,9 +266,19 @@ export function madeUpCall(wrong: Wrong = {}) {
     },
     wire: {
       server: SERVER,
-      join(who: string, { room, canSubscribe = true, canPublish = true, canPublishData = true }: Grants, { address, holdsAnswers = false }: WireCommands['join']['needs']) {
+      join(
+        who: string,
+        { room, canSubscribe = true, canPublish = true, canPublishData = true }: Grants,
+        { address, holdsAnswers = false, reconnect }: WireCommands['join']['needs'],
+        _as?: string,
+        claims?: { name?: string; metadata?: string; attributes?: Record<string, string> },
+      ) {
+        if (reconnect) {
+          const existing = pages.get(who)!;
+          return Promise.resolve(signalling.resumed(existing, existing.wired!));
+        }
         const wired: Wired = { address, holds: holdsAnswers, rights: { canSubscribe, canPublish, canPublishData }, open: null, again: false, wants: new Set() };
-        const page = { ...pageOf(who), wired };
+        const page: Page = { ...pageOf(who), displayName: claims?.name, metadata: claims?.metadata, attributes: claims?.attributes, wired };
         const there = inside(room);
         pages.set(who, page);
         comes(page, room);
@@ -261,6 +287,11 @@ export function madeUpCall(wrong: Wrong = {}) {
       knock: (who: string, _: Grants, kind: string, address: Address, door: 'join' | 'check') => Promise.resolve(signalling.knocked(who, kind, address, door)),
       answers: (who: string, on: boolean) => Promise.resolve(signalling.answers(pages.get(who)!, on)),
       subscribe: (who: string, tracks: string[]) => Promise.resolve(signalling.asksFor(pages.get(who)!, tracks)),
+      drop(who: string) {
+        const page = pages.get(who);
+        if (page?.wired) signalling.dropped(page);
+        return Promise.resolve(null);
+      },
       leave(who: string) {
         const page = pages.get(who);
         if (page?.room) {
