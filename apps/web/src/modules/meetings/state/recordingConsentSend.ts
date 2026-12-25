@@ -180,8 +180,9 @@ async function deliverStay(target: ConsentTarget, entry: Entry): Promise<void> {
       failures = 0;
       revision = entry.revision + 1;
     } catch (err) {
-      if (!isTurnedDown(err)) entry.mayBeStored = true;
+      // A delivery that was dropped says nothing about the row of now.
       if (entry.job !== job) return;
+      if (!isTurnedDown(err)) entry.mayBeStored = true;
       if (isRefusal(err)) return settle(target, entry, 'refused');
       if (left(target)) return release(entry);
       failures += 1;
