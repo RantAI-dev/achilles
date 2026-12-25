@@ -13,6 +13,10 @@ function listOf(cores: string): number[] {
   return [...new Set(all)].sort((a, b) => a - b);
 }
 
+/** One CPU for each core of the set, and `unpinned` without a set. */
+export const cpusOfSet = (cores: string | undefined, unpinned: number): number =>
+  cores === undefined ? unpinned : listOf(cores).length;
+
 export interface Split {
   /** As docker writes them, and absent when nothing is pinned. */
   server?: string;
