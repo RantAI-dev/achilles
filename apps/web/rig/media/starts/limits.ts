@@ -6,8 +6,10 @@ export const STARTS_PER_BLOCK_DEFAULT = 5;
 export const MIN_COUNTED_STARTS = 12;
 export const MIN_ACTIVE_BLOCKS = 3;
 export const MIN_USABLE_PAIRS = 3;
-/** Candidate starts that must lie inside the limit against the reference median (or match reference's own share). */
+/** Candidate starts that must lie inside the limit against the reference median. */
 export const SINGLE_STARTS_INSIDE = 0.8;
+/** Or this much less than the reference's own share: without it two equal servers miss that share every other time. */
+export const SINGLE_STARTS_BESIDE = 0.1;
 /** Share of neighbouring block pairs that must agree for `not worse` (inside) or `worse` (outside). */
 export const NEIGHBOUR_PAIRS_SHARE = 3 / 4;
 /** For count rows, `worse` needs at least this many more failed starts than the reference rate implies. */

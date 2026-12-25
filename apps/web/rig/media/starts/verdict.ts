@@ -12,6 +12,7 @@ import {
   MIN_USABLE_PAIRS,
   NEIGHBOUR_PAIRS_SHARE,
   SHARE_LIMITS,
+  SINGLE_STARTS_BESIDE,
   SINGLE_STARTS_INSIDE,
 } from './limits.ts';
 import type { What } from './records.ts';
@@ -278,7 +279,7 @@ function judgeValueRow(spec: ValueSpec, refBlocks: readonly BlockRecord[], candB
     const startInside = (v: number | null) => v !== null && (refMed === null || v - refMed <= spec.limit! + tol);
     const candShare = cand.all.filter(startInside).length / cand.all.length;
     const refShare = ref.all.filter(startInside).length / ref.all.length;
-    const startsOk = candShare >= SINGLE_STARTS_INSIDE - 1e-9 || candShare >= refShare - 1e-9;
+    const startsOk = candShare >= SINGLE_STARTS_INSIDE - 1e-9 || candShare >= refShare - SINGLE_STARTS_BESIDE - 1e-9;
     return { ...base, outcome: !ctx.candLostMoreLoad && !broken && startsOk && pairsInside >= needed ? 'not-worse' : 'can-not-tell' };
   }
   const worse = !ctx.refLostMoreLoad && noise !== null && typeof diff === 'number' && diff > noise + tol && pairsOutside >= needed;

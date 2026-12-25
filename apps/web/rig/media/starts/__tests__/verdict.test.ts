@@ -229,11 +229,17 @@ describe('verdict rules', () => {
     expect(row(discRes, 'ben: never seen, per 10').outcome).toBe('worse');
   });
 
-  test('allows single starts to match reference own share when below 80%', () => {
+  test('below 80% single starts may be up to 10 points less than the share of the reference', () => {
     // Reference spreads widely: 8/12 (66.7%) within 500 of its own median 1000.
     const ref = joinBlocks('reference', [[400, 1000, 2000], [400, 1000, 2000], [400, 1000, 2000], [400, 1000, 2000]]);
     const candSame = joinBlocks('candidate', [[400, 1000, 2000], [400, 1000, 2000], [400, 1000, 2000], [400, 1000, 2000]]);
     expect(row(judgeStarts(metaOf('join'), [...ref, ...candSame]), 'connected, ms').outcome).toBe('not-worse');
+    // 7/12 is 8 points less and passes, 6/12 is 17 points less and does not; median and 3 of 4 pairs hold in both.
+    const usual = [400, 1000, 2000];
+    const outcome = (last: number[]) =>
+      row(judgeStarts(metaOf('join'), [...ref, ...joinBlocks('candidate', [usual, usual, usual, last])]), 'connected, ms').outcome;
+    expect(outcome([400, 2000, 2000])).toBe('not-worse');
+    expect(outcome([2000, 2000, 2000])).toBe('can-not-tell');
   });
 
   test('symmetric 15-point load-void gap removes not worse (+15) or worse (-15)', () => {
