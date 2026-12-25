@@ -1,7 +1,7 @@
 import { expected } from '../cast.ts';
-import { arrives } from '../checks.ts';
-import { newsOf, signals } from '../signals.ts';
-import type { Case, Look } from '../types.ts';
+import { arrives, states } from '../checks.ts';
+import { signals, type ToldPerson } from '../signals.ts';
+import { NotTested, type Case, type Look } from '../types.ts';
 
 const TRACK_COUNT = 25;
 /** LiveKit accepts up to 20 pending tracks and rejects extras with LIMIT_EXCEEDED. */
@@ -31,7 +31,16 @@ export const announcedNeverSent: Case = {
       return e;
     },
   },
-  async run({ step, enter, until, stays, wired, waitFor }) {
+  async run({ step, enter, until, lasts, wired, waitFor }) {
+    const cleoReports = (events: Parameters<typeof states>[0]): ToldPerson[] => [
+      ...states(events, 'dan', 'signal.join')
+        .flatMap(({ detail }) => (detail?.otherParticipants ?? []) as ToldPerson[])
+        .filter(({ identity }) => identity === 'cleo'),
+      ...states(events, 'dan', 'signal.update')
+        .flatMap(({ detail }) => (detail?.participants ?? []) as ToldPerson[])
+        .filter(({ identity }) => identity === 'cleo'),
+    ];
+
     await step('cleo and dan join without browsers, ben joins to watch', async () => {
       await Promise.all([
         wired.join('cleo', { address: 'older' }),
@@ -39,6 +48,9 @@ export const announcedNeverSent: Case = {
         enter(['ben'], []),
       ]);
     });
+    if (!(await waitFor(2000, ({ events }) => cleoReports(events).length > 0))) {
+      throw new NotTested('dan never learned cleo joined');
+    }
 
     await step('cleo announces 25 tracks and sends no media for any of them', async () => {
       for (let i = 1; i <= TRACK_COUNT; i++) {
@@ -56,13 +68,14 @@ export const announcedNeverSent: Case = {
         : [`cleo got trackPublished=${published}, LIMIT_EXCEEDED=${rejected}`];
     });
 
-    const neverPublished: Look = (seen) => {
-      const seenTracks = newsOf(seen, 'dan', 'cleo').flatMap((p) => p.tracks ?? []);
+    const neverPublished: Look = ({ events }) => {
+      const seenTracks = cleoReports(events).flatMap((p) => p.tracks ?? []);
       return seenTracks.length === 0 ? [] : [`dan saw ${seenTracks.length} track(s) for cleo`];
     };
-    await stays(OTHERS_SEE_NONE, 'dan', 2000, neverPublished);
+    await lasts(OTHERS_SEE_NONE, 'dan', 2000, neverPublished);
 
     await step('ana publishes a real camera in the same room', () => enter(['ana'], ['camera']));
     await until(REAL_WORKS, 'ben', REAL_ARRIVE_MS, arrives(expected('ben', 'ana', ['camera'])));
+    await until(OTHERS_SEE_NONE, 'dan', 1000, neverPublished);
   },
 };

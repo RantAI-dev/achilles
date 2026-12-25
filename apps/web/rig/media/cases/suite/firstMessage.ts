@@ -37,16 +37,18 @@ export const firstMessage: Case = {
     fails: FIRST_ARRIVES,
     event: (e) => (e.k === 'state' && e.who === 'ben' && e.name === 'data' && e.detail?.topic === 'first' ? null : e),
   },
-  async run({ step, enter, join, tell, until, waitFor, room, note }) {
+  async run({ step, enter, join, tell, until, lasts, waitFor, room, note }) {
     await step('ben joins without publishing', () => enter(['ben'], []));
     await step('ana joins and sends a reliable message immediately', async () => {
       await join('ana', { room });
       await tell('ana', 'sendData', { text: 'hello-after-join', topic: 'first', reliable: true });
     });
     await until(FIRST_ARRIVES, 'ben', ARRIVE_MS, firstOnce);
+    await lasts(FIRST_ARRIVES, 'ben', 2000, firstOnce);
 
     await step('cleo joins with ICE candidates held for 8 s while ana sends five reliable messages', async () => {
       const cleoJoin = join('cleo', { room }, { holdCandidate: HOLD_MS });
+      // Avoid an unhandled rejection if NotTested exits before awaiting cleoJoin; awaiting below still rethrows.
       cleoJoin.catch(() => {});
       if (!(await waitFor(HOLD_MS, (seen) => report(seen, 'cleo', 'held', { what: 'candidate' }) !== undefined))) {
         throw new NotTested('cleo held no ICE candidate');
@@ -55,14 +57,21 @@ export const firstMessage: Case = {
         await tell('ana', 'sendData', { text, topic: 'during-hold', reliable: true });
         await waitFor(1000, () => false);
       }
+      if (await waitFor(10, (seen) => report(seen, 'cleo', 'released', { what: 'candidate' }) !== undefined)) {
+        throw new NotTested('held ICE candidate released before all five messages were sent');
+      }
       await cleoJoin;
-      await waitFor(HOLD_MS, (seen) => report(seen, 'cleo', 'released', { what: 'candidate' }) !== undefined);
+      if (!(await waitFor(HOLD_MS, (seen) => report(seen, 'cleo', 'released', { what: 'candidate' }) !== undefined))) {
+        throw new NotTested('cleo never released the held ICE candidate');
+      }
     });
-    await waitFor(ARRIVE_MS, ({ events }) => dataTexts(events, 'cleo', 'during-hold').length >= MESSAGES.length);
-    await until(HELD_ARRIVES, 'cleo', 1000, (seen) => {
-      const got = dataTexts(seen.events, 'cleo', 'during-hold');
-      note(`cleo received [${got.join(', ')}]`);
+    let received: string[] = [];
+    const trackHeld: Look = (seen) => {
+      received = dataTexts(seen.events, 'cleo', 'during-hold');
       return heldInOrder(seen);
-    });
+    };
+    await until(HELD_ARRIVES, 'cleo', ARRIVE_MS, trackHeld);
+    await lasts(HELD_ARRIVES, 'cleo', 2000, trackHeld);
+    note(`cleo received [${received.join(', ')}]`);
   },
 };

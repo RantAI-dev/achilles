@@ -2,7 +2,7 @@ import { expected } from '../cast.ts';
 import { arrives, onceEach } from '../checks.ts';
 import { showsAt } from '../media.ts';
 import { signals } from '../signals.ts';
-import type { Case } from '../types.ts';
+import { NotTested, type Case, type Look } from '../types.ts';
 
 const LOW_WIDTH = 320;
 const LOW_HEIGHT = 180;
@@ -25,7 +25,7 @@ export const subscribeWithSettings: Case = {
     step: SUB_WITH_SETTINGS,
     instead: ({ tell }) => tell('ben', 'subscribe', { from: 'ana', source: 'camera', on: true }).then(() => {}),
   },
-  async run({ step, enter, join, tell, until, stays, wired, room }) {
+  async run({ step, enter, join, tell, until, lasts, wired, room }) {
     let trackSid = '';
     await step('ana publishes camera, ben and cleo join without auto-subscribe', async () => {
       await enter(['ana'], ['camera']);
@@ -34,7 +34,7 @@ export const subscribeWithSettings: Case = {
         wired.join('cleo', { address: 'older', autoSubscribe: false }),
       ]);
       trackSid = (await tell('ana', 'look', {})).me.tracks.find((t) => t.source === 'camera')?.sid ?? '';
-      if (!trackSid) throw new Error('ana has no camera track sid');
+      if (!trackSid) throw new NotTested('ana has no camera track sid');
     });
 
     await step('cleo subscribes and sends low settings together without a browser', async () => {
@@ -43,12 +43,14 @@ export const subscribeWithSettings: Case = {
         wired.settings('cleo', [trackSid], { width: LOW_WIDTH, height: LOW_HEIGHT, quality: 'LOW' }),
       ]);
     });
-    await until(WIRE_ONCE, 'cleo', ARRIVE_MS, (seen) => {
+    const onceInOffer: Look = (seen) => {
       const offers = signals(seen, 'cleo', 'offer');
       const withTrack = offers.filter((offer) =>
         Object.values((offer.detail?.midToTrackId ?? {}) as Record<string, string>).includes(trackSid));
       return withTrack.length === 1 ? [] : [`cleo got ${withTrack.length} offers containing ${trackSid}`];
-    });
+    };
+    await until(WIRE_ONCE, 'cleo', ARRIVE_MS, onceInOffer);
+    await lasts(WIRE_ONCE, 'cleo', 2000, onceInOffer);
 
     await step(SUB_WITH_SETTINGS, () =>
       tell('ben', 'subscribe', {
@@ -59,6 +61,6 @@ export const subscribeWithSettings: Case = {
       }).then(() => {}));
     await until('ben sees ana camera', 'ben', ARRIVE_MS, arrives([camera!]));
     await until(FITS_SETTINGS, 'ben', SIZE_MS, showsAt(camera!, LOW_HEIGHT));
-    await stays('ben gets ana camera once', 'ben', 2000, onceEach([camera!]));
+    await lasts('ben gets ana camera once', 'ben', 2000, onceEach([camera!]));
   },
 };

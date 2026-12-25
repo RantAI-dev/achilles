@@ -70,7 +70,6 @@ export const publishAgain: Case = {
       });
     }
 
-    const beforeRace = currentTrack;
     await step('ben stops watching ana camera before the race', () =>
       tell('ben', 'subscribe', { from: 'ana', source: 'camera', on: false }).then(() => {}));
     await until('ben is unsubscribed from ana camera', 'ben', ARRIVE_MS, told('ben', 'trackUnsubscribed', { from: 'ana', source: 'camera' }));
@@ -92,6 +91,6 @@ export const publishAgain: Case = {
       currentTrack = (await tell('ana', 'publish', { source: 'camera', person: NUMBERS.ana })).trackId;
     });
     await until(AFTER_RACE, 'ben', ARRIVE_MS, arrives(cameras));
-    await asks('after the race nobody keeps the old track', 'ben', ARRIVE_MS, onlyCurrent(currentTrack, beforeRace));
+    await asks('after the race nobody keeps the old track', 'ben', ARRIVE_MS, onlyCurrent(currentTrack));
   },
 };
