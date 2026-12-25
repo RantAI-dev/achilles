@@ -137,9 +137,7 @@ export function useRecordingConsentSend(params: {
   };
 
   const isLineHidden = (prompt && !prompt.leftOutUntilStay) || !snapshot;
-  // A write by the page into its copy of the meeting is no answer of the server.
-  const answered = params.detailFetched(meeting, epoch);
-  const line = isLineHidden ? null : roomCheckLine(roomCheck, answered?.fromFetchStart ? answered.atMs : null);
+  const line = isLineHidden ? null : roomCheckLine(roomCheck);
 
   return {
     canWithdraw: enforced && agreed && stored?.withdrawFailure !== 'unsupported',

@@ -102,6 +102,17 @@ function storeAnswer(
   return { meeting: fresh, stamp: { ...asked, fromFetchStart: true } };
 }
 
+/**
+ * "Your device stays off" is said for as long as the page cannot tell what is recorded. After that a device can be on.
+ * The page can tell again by a fetched meeting or an event about a recording, never by a meeting that it wrote itself.
+ * True when the line ends now.
+ */
+export function endFailedCheck(check: RoomCheck): boolean {
+  if (!check.hasFailed || check.answers?.isTooOld()) return false;
+  check.hasFailed = false;
+  return true;
+}
+
 /** True at once while the last answer is recent; otherwise after one more question. */
 async function isAnswerRecent(check: RoomCheck): Promise<boolean> {
   return !check.answers?.isTooOld() || check.answers.askAgain();
@@ -131,7 +142,7 @@ export async function bringDevicesBack(
 
 /** The line asks the person to try again, so nothing turns microphone or camera on later without a press. */
 function forgetWantedAfterFailure(consent: SessionConsentState): void {
-  if (consent.roomCheck.failedAtMs === null || !consent.preReconnectMedia) return;
+  if (!consent.roomCheck.hasFailed || !consent.preReconnectMedia) return;
   consent.preReconnectMedia = { ...consent.preReconnectMedia, micOn: false, cameraOn: false };
 }
 
@@ -408,7 +419,7 @@ export function createRoomAnswers(params: {
     return !isHostRecordingStartPending(meetingId) && isServerNoneTooOld(effective, detailFetched, consent.runTracker);
   };
   const noteFailed = () => {
-    check.failedAtMs = Date.now();
+    check.hasFailed = true;
     notifyRoomCheck(check);
   };
   const askOnce = async (): Promise<boolean> => {
@@ -419,7 +430,7 @@ export function createRoomAnswers(params: {
     // After a cut or on leaving, this answer is no longer the one to go by.
     if (check.question !== question || params.epoch() !== epoch) return false;
     check.renewal = null;
-    check.failedAtMs = null;
+    check.hasFailed = false;
     if (answer) storeAnswer(asking, answer);
     if (!answer || isTooOld()) noteFailed();
     else notifyRoomCheck(check);
@@ -528,8 +539,7 @@ export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void
     consent.preReconnectMedia = decision.nextPreReconnect;
   }
   if (reconnected) check.isChangingDevices = false;
-  // "Your device stays off" is said for as long as the page cannot tell. After that a device can be on.
-  if (check.failedAtMs !== null && !check.answers?.isTooOld()) check.failedAtMs = null;
+  endFailedCheck(check);
   const back = check.devicesBack;
   const now = localFlags(snapshot);
   if (back && ((back.mic && !now?.micOn) || (back.camera && !now?.cameraOn))) clearDevicesBack(check);
