@@ -194,9 +194,11 @@ describe('failed container starts', () => {
     const told: string[] = [];
     const state = fakeState();
     let after = 'connected';
+    let now = 0;
     const { docker } = fakeDocker(async () => {});
     const runner = createRoomRunner({
       t0: 0,
+      now: () => now,
       prefix: '10.0.0',
       serverIp: '10.0.0.10',
       keys: { key: 'rig', secret: 'secret' },
@@ -208,7 +210,8 @@ describe('failed container starts', () => {
       schedule: () => {},
       writeAct: (a) => acts.push({ t: 0, ...a }),
       joinCalm: async () => { told.push('join'); },
-      pause: async () => {},
+      told: () => true,
+      pause: async (ms) => { now += ms; },
       isDraining: () => false,
     });
     const cleo = { who: 'cleo', comesBack: true as const, startMs: 0, endMs: 60_000 };
@@ -223,7 +226,7 @@ describe('failed container starts', () => {
     expect(state.calmReloading).toBeNull();
   });
 
-  test('reload retries full reload-wait-join cycle up to 3 times and leaves calmReloading open if all fail', async () => {
+  test('reload retries full reload-wait-join cycle up to 3 times and ends the excuse if all fail', async () => {
     const acts: Act[] = [];
     const state = fakeState();
     let reloads = 0;
@@ -270,7 +273,7 @@ describe('failed container starts', () => {
     expect(acts.filter((a) => a.kind === 'rig-fault' && a.room === 'calm').length).toBe(2);
     expect(acts.some((a) => a.kind === 'calm-reload-end' && a.who === 'ana')).toBe(true);
 
-    // When all 3 tries fail at waitFor, calmReloading stays open and no calm-reload-end is written.
+    // When all 3 tries fail at waitFor, the excuse ends and no calm-reload-end is written.
     const acts2: Act[] = [];
     const state2 = fakeState();
     let reloads2 = 0;
@@ -298,7 +301,7 @@ describe('failed container starts', () => {
     });
     await runner2.runReload({ who: 'ben', startMs: 0, endMs: 60_000 });
     expect(reloads2).toBe(3);
-    expect(state2.calmReloading).toBe('ben');
+    expect(state2.calmReloading).toBeNull();
     expect(acts2.filter((a) => a.kind === 'rig-fault' && a.room === 'calm').length).toBe(3);
     expect(acts2.some((a) => a.kind === 'calm-reload-end')).toBe(false);
   });

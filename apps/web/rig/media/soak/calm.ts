@@ -23,6 +23,8 @@ export interface CalmWatcher {
   markReady(at: number): void;
   /** Stops counting disconnects/reconnects once the calm room begins leaving. */
   markLeft(at: number): void;
+  /** Whether the client of this person has said `name` at `since` or later. */
+  told(who: string, name: string, since: number): boolean;
   /** Polls new lines from `events.ndjson` and returns disconnect/reconnect counts since the last call. */
   drainCounters(): { disconnects: number; reconnects: number };
   /** Computes and appends completed calm minutes to `calm-minutes.ndjson`. */
@@ -57,6 +59,8 @@ export function openCalmWatcher(
   let nextMinuteStart: number | null = null;
   // Remember each sender's latest melody-start so soundGone keeps working after pruning older events.
   const melodyAnchors = new Map<string, RigEvent>();
+  /** When each client last said each thing about its connection. */
+  const lastSaid = new Map<string, number>();
 
   function readNew() {
     if (!existsSync(eventsPath)) return;
@@ -90,6 +94,7 @@ export function openCalmWatcher(
         continue;
       }
       if (ev.k === 'melody-start') melodyAnchors.set(`${ev.who}:${ev.source}`, ev);
+      if (ev.k === 'state') lastSaid.set(`${ev.who} ${ev.name}`, ev.t);
       if (ev.k === 'state' && (leftAt === null || ev.t < leftAt) && (readyAt === null || ev.t >= readyAt)) {
         if (ev.name === 'disconnected') {
           pendingDisc++;
@@ -120,6 +125,10 @@ export function openCalmWatcher(
     },
     markLeft(at) {
       leftAt = at;
+    },
+    told(who, name, since) {
+      readNew();
+      return (lastSaid.get(`${who} ${name}`) ?? -Infinity) >= since;
     },
     drainCounters() {
       readNew();
