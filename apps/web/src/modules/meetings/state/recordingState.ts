@@ -293,17 +293,21 @@ export function toActiveRecordingResponse(
   };
 }
 
+/** `asked`: the word is a fetched meeting's, which counts from when the question left. */
 export function recordRecordingChange(
   epoch: number,
-  frame: MeetingRecordingChangedFrame
+  frame: MeetingRecordingChangedFrame,
+  asked?: DetailFetchStamp
 ): boolean {
   const key = trackerKey(epoch, frame.meetingId);
   const candidate: MonotonicRecordingEntry = {
     ...frameToMonotonicEntry(frame),
-    receivedAtMs: Date.now(),
-    receivedSeq: nextRecordingClockSeq(),
+    receivedAtMs: asked?.atMs ?? Date.now(),
+    receivedSeq: asked?.seq ?? nextRecordingClockSeq(),
   };
   const existing = monotonicRecordings.get(key);
+  // What an event said after that question stays.
+  if (asked && existing && (existing.receivedSeq ?? 0) >= asked.seq) return false;
   if (existing?.id === candidate.id) candidate.isConsentEnforced ??= existing.isConsentEnforced;
   let unexpectedRecorded = false;
   let endedRecorded = false;
@@ -375,14 +379,18 @@ export function markDetailFetchSucceeded(
   epoch: number,
   meetingId: string,
   asked?: DetailFetchStamp,
-  active: Pick<ActiveRecordingResponse, 'id' | 'isConsentEnforced'> | null = null
+  active: ActiveRecordingResponse | null = null
 ): void {
   const key = trackerKey(epoch, meetingId);
   const started = asked ?? inFlightDetailFetches.get(key);
   if (!asked) inFlightDetailFetches.delete(key);
   const namesActive = active !== null;
   lastDetailFetches.set(key, started ? { ...started, fromFetchStart: true, namesActive } : { atMs: Date.now(), seq: nextRecordingClockSeq() });
-  if (started && active) noteNamed(epoch, meetingId, active, started.seq);
+  if (started && active) {
+    noteNamed(epoch, meetingId, active, started.seq);
+    // Kept as an event about the recording is, so that a later write into the page's copy of the meeting cannot drop it.
+    recordRecordingChange(epoch, { ...active, meetingId, recordingId: active.id, endedAt: null, endReason: null }, started);
+  }
   // A poll that returns the same detail re-renders nothing, yet its stamp can end a lingering REC.
   notify();
 }
