@@ -6,6 +6,7 @@ import type {
   Act,
   CalmMinute,
   JudgeRow,
+  LkExit,
   NdjsonIssue,
   Sample,
   SampleGap,
@@ -269,6 +270,25 @@ function computeNeeds(samples: readonly Sample[], diskWrittenBytes: number | nul
   return { peakContainerMemoryMb, diskWrittenPerHourMb, peakCpuCores };
 }
 
+function collectLkExits(acts: readonly Act[]): LkExit[] {
+  const exits: LkExit[] = [];
+  for (const a of acts) {
+    if (a.kind !== 'rig-fault') continue;
+    const reason = typeof a.detail?.reason === 'string' ? a.detail.reason : '';
+    const match = /^container (\S+) exited unexpectedly(?::\s*(.*))?$/.exec(reason);
+    if (a.detail?.lkExit !== true && !match) continue;
+    const part = typeof a.detail?.part === 'string' ? a.detail.part : (match?.[1] ?? 'unknown');
+    const lastLog = typeof a.detail?.lastLog === 'string' ? a.detail.lastLog : (match?.[2] ?? '');
+    exits.push({
+      t: a.t,
+      part,
+      ...(a.room ? { room: a.room } : {}),
+      line: lastLog || '(no log line)',
+    });
+  }
+  return exits;
+}
+
 /** Evaluates all nine soak rows from recorded files. */
 export function judgeSoak(given: {
   config: SoakConfig;
@@ -330,6 +350,7 @@ export function judgeSoak(given: {
   const exitCode = stopReason === 'interrupted' ? 130 : pass ? 0 : 1;
 
   const rests = restSamples(acts, samples).map(toRestReading);
+  const lkExits = collectLkExits(acts);
   const firstRest = rests.find((r) => r.memoryBytes !== null);
   const lastRest = [...rests].reverse().find((r) => r.memoryBytes !== null);
   const joinsDiff = firstRest && lastRest ? lastRest.joinsSinceStart - firstRest.joinsSinceStart : 0;
@@ -352,6 +373,7 @@ export function judgeSoak(given: {
     gaps,
     apiGaps,
     ...(unreadableFiles.length > 0 ? { unreadableFiles: [...unreadableFiles] } : {}),
+    ...(lkExits.length > 0 ? { lkExits } : {}),
     needs: computeNeeds(samples, diskWrittenBytes),
     calmSummary: calmOverload.summary,
   };

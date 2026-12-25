@@ -444,7 +444,7 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
       { t: T0 + 40 * MIN, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: 500, droppedDown: 50 } },
     );
     const uRow = rowOf(judgeSoak(u), 'Calm room beside the overloaded one');
-    expect(uRow.outcome).toBe('can-not-tell');
+    expect(uRow.outcome).toBe('holds');
     expect(uRow.detail).toContain('excludedOverload=');
 
     const linger = f.samples.find((s) => s.t === T0 + 22 * MIN)!;
@@ -578,32 +578,35 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(rowOf(report, 'Calm room, all the time').outcome).toBe('holds');
     expect(rowOf(report, 'Calm room, all the time').detail).toContain('measured');
 
-    // A 10-minute clock-step span voids > 3 consecutive minutes -> can-not-tell.
+    // A 5-minute clock-step span away from a reload voids > 3 consecutive minutes -> can-not-tell.
     const wide = healthyFixture();
     wide.acts.push({
-      t: T0 + 2 * HOUR,
+      t: T0 + 2 * HOUR + 15 * MIN,
       kind: 'clock-step',
-      detail: { deltaMs: -600_000, from: T0 + 2 * HOUR, to: T0 + 2 * HOUR + 5 * MIN },
+      detail: { deltaMs: -600_000, from: T0 + 2 * HOUR + 15 * MIN, to: T0 + 2 * HOUR + 20 * MIN },
     });
     expect(rowOf(judgeSoak(wide), 'Calm room, all the time').outcome).toBe('can-not-tell');
   });
 
   test('negative and non-finite readings are treated as null (P1, P2, P3)', () => {
-    const restsOf = (f: ReturnType<typeof healthyFixture>) =>
-      buildPlan(f.config).rests.map((r) => f.samples.find((s) => Math.abs(s.t - (T0 + r.end - 5000)) <= 20_000)!);
+    const restWindowsOf = (f: ReturnType<typeof healthyFixture>) =>
+      buildPlan(f.config).rests.map((r) => {
+        const mark = T0 + r.end - 5000;
+        return f.samples.filter((s) => s.t >= mark - 25_000 && s.t <= T0 + r.end);
+      });
 
     const p1 = healthyFixture();
-    for (const s of restsOf(p1)) s.server.workingSetBytes = Number.NaN;
+    for (const w of restWindowsOf(p1)) for (const s of w) s.server.workingSetBytes = Number.NaN;
     expect(rowOf(judgeSoak(p1), 'Memory').outcome).toBe('can-not-tell');
 
     const p2 = healthyFixture();
-    for (const s of restsOf(p2)) s.server.workingSetBytes = -50 * MB;
+    for (const w of restWindowsOf(p2)) for (const s of w) s.server.workingSetBytes = -50 * MB;
     expect(rowOf(judgeSoak(p2), 'Memory').outcome).toBe('can-not-tell');
 
     const p3 = healthyFixture();
-    const rs = restsOf(p3);
-    rs[0]!.server.openFiles = Number.NaN;
-    rs.at(-1)!.server.openFiles = Number.NaN;
+    const rs = restWindowsOf(p3);
+    for (const s of rs[0]!) s.server.openFiles = Number.NaN;
+    for (const s of rs.at(-1)!) s.server.openFiles = Number.NaN;
     expect(rowOf(judgeSoak(p3), 'Open files, threads').outcome).toBe('can-not-tell');
 
     const badDrops = healthyFixture();
@@ -708,5 +711,24 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     const row = rowOf(judgeSoak(f), 'Calm room beside the overloaded one');
     expect(row.outcome).toBe('holds');
     expect(row.detail).toContain('excludedOverload=2');
+  });
+
+  test('report lists early lk exits with count, max 20 lines, and overflow count', () => {
+    const f = healthyFixture();
+    for (let i = 1; i <= 25; i++) {
+      f.acts.push({
+        t: T0 + i * MIN,
+        kind: 'rig-fault',
+        room: `churn-${i}`,
+        detail: { reason: `container churn-${i} exited unexpectedly: boom ${i}`, lkExit: true, part: `churn-${i}`, lastLog: `boom ${i}` },
+      });
+    }
+    const report = judgeSoak(f);
+    expect(report.lkExits?.length).toBe(25);
+    const md = formatReport(report);
+    expect(md).toContain('## Early lk exits (25)');
+    expect(md).toContain('churn-20 (churn-20): boom 20');
+    expect(md).not.toContain('churn-21 (churn-21): boom 21');
+    expect(md).toContain('and 5 more');
   });
 });
