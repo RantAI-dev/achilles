@@ -306,6 +306,13 @@ pub(crate) fn apply(rights: &pb::ParticipantPermission, grants: &mut ClaimGrants
     video.can_publish_sources = source_names(rights);
 }
 
+/// A number that names no source would mean another right in every place that reads the list.
+pub(crate) fn names_known_sources(rights: Option<&pb::ParticipantPermission>) -> bool {
+    let named = rights.map_or(&[][..], |rights| &rights.can_publish_sources);
+    let known = |source: &i32| pb::TrackSource::try_from(*source).is_ok();
+    named.iter().all(known)
+}
+
 /// The names of the sources that may be published, one for each number in the list. An empty list
 /// means every source.
 pub(crate) fn source_names(rights: &pb::ParticipantPermission) -> Vec<String> {
