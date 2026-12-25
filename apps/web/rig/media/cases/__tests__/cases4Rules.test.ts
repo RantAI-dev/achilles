@@ -1,15 +1,12 @@
-/** Table of broken-server rules and proofs for the six cases in cases-4. */
+/** Broken-server rule table (part 1): subscribe-with-settings, first-message, track-facts. */
 import { expect, test } from 'bun:test';
 import type { RigEvent } from '../../types.ts';
 import type { Case } from '../types.ts';
-import { announcedNeverSent } from '../suite/announcedNeverSent.ts';
 import { firstMessage } from '../suite/firstMessage.ts';
-import { manyTracks } from '../suite/manyTracks.ts';
 import { subscribeWithSettings } from '../suite/subscribeWithSettings.ts';
 import { trackFacts } from '../suite/trackFacts.ts';
-import { unwatchedAfterOffer } from '../suite/unwatchedAfterOffer.ts';
 import { play, type Wrong } from './call.ts';
-import { looks, patchParticipants, tells, through } from './wraps.ts';
+import { looks, patchParticipants, tells } from './wraps.ts';
 
 interface Row {
   name: string;
@@ -26,12 +23,6 @@ const FIRST_ARRIVES = 'ben receives the message sent right after join once withi
 const HELD_ARRIVES = 'cleo receives the reliable messages sent while her connection was held, once and in order';
 const SAME_SHAPE = 'early update and late join answer report the same track facts';
 const MATCHES_EXPECTED = 'camera and shared screen match the expected LiveKit track shapes';
-const PENDING_REPLIED = 'server caps pending tracks at 20 and rejects extras with LIMIT_EXCEEDED';
-const OTHERS_SEE_NONE = 'other participants never see the 25 un-sent tracks as published';
-const REAL_WORKS = 'a real camera published afterward arrives at ben within 5 s';
-const ALL_IN_OFFERS = 'all requested tracks appear in offers within 5 s, stay in later offers, and take at most 10 offers';
-const UPPER_PAUSED_AGAIN = 'within 10 s after the new offer, unwatched upper layers are paused again';
-const WATCHED_RUNS = 'the watched low layer runs without a break over 1 s';
 
 const mutateBothTracks = (
   e: RigEvent,
@@ -65,6 +56,34 @@ const ROWS: Row[] = [
     checkOrReason: '',
   },
   {
+    name: 'subscribe-with-settings: second offer about 1 s later has track twice',
+    which: subscribeWithSettings,
+    wrong: (() => {
+      let sid = '';
+      return {
+        event(e: RigEvent) {
+          if (e.k === 'state' && e.who === 'cleo' && e.name === 'signal.offer') {
+            const first = Object.values((e.detail?.midToTrackId ?? {}) as Record<string, string>)[0];
+            if (first) sid = first;
+          }
+          return e;
+        },
+        adds: {
+          after: (e) => e.who === 'cleo' && e.name === 'signal.offer' && sid !== '',
+          ms: 1000,
+          what: {
+            name: 'signal.offer',
+            get detail() {
+              return { id: 99, midToTrackId: { '1': sid, dup: sid } };
+            },
+          },
+        },
+      };
+    })(),
+    result: 'fail',
+    checkOrReason: WIRE_ONCE,
+  },
+  {
     name: 'subscribe-with-settings: offer contains track twice fails',
     which: subscribeWithSettings,
     wrong: {
@@ -94,6 +113,13 @@ const ROWS: Row[] = [
     which: looks(subscribeWithSettings, 'ana', (view) => ({ ...view, me: { ...view.me, tracks: [] } })),
     result: 'not-tested',
     checkOrReason: 'ana has no camera track sid',
+  },
+  {
+    name: 'subscribe-with-settings: ben never subscribes',
+    which: tells(subscribeWithSettings, (tell, who, name, needs) =>
+      who === 'ben' && name === 'subscribe' ? Promise.resolve(null) : tell(who, name, needs)),
+    result: 'fail',
+    checkOrReason: 'ben sees ana camera',
   },
   {
     name: 'subscribe-with-settings: ben starts at 180 then rises to 360 after 2 s',
@@ -229,13 +255,12 @@ const ROWS: Row[] = [
     checkOrReason: 'cleo connects after held offer is released',
   },
   {
-    name: 'first-message: cleo receives duplicate sixth held message during hold',
+    name: 'first-message: cleo receives duplicate over 1 s after five messages',
     which: firstMessage,
     wrong: {
       adds: {
-        after: (e) => e.who === 'cleo' && e.name === 'released',
-        ms: 500,
-        what: { who: 'cleo', name: 'data', detail: { topic: 'during-hold', text: 'm-5' } },
+        after: (e) => e.who === 'cleo' && e.name === 'data' && e.detail?.topic === 'during-hold' && e.detail?.text === 'm-5',
+        ms: 1200,
       },
     },
     result: 'fail',
@@ -250,20 +275,27 @@ const ROWS: Row[] = [
     checkOrReason: '',
   },
   {
+    name: 'track-facts: empty browser name is not tested',
+    which: trackFacts,
+    wrong: {
+      event: (e) => (e.k === 'state' && e.who === 'ana' && e.name === 'page' ? { ...e, detail: { agent: '' } } : e),
+    },
+    result: 'not-tested',
+    checkOrReason: 'browser name was empty',
+  },
+  {
     name: 'track-facts: Firefox is not tested',
     which: trackFacts,
     wrong: {
-      adds: {
-        after: (e) => e.who === 'ben' && e.name === 'signal.join',
-        ms: 0,
-        what: { who: 'ana', name: 'page', detail: { agent: 'Mozilla/5.0 Gecko/20100101 Firefox/162.0' } },
-      },
+      event: (e) => (e.k === 'state' && e.who === 'ana' && e.name === 'page'
+        ? { ...e, detail: { agent: 'Mozilla/5.0 Gecko/20100101 Firefox/162.0' } }
+        : e),
     },
     result: 'not-tested',
     checkOrReason: 'the expected values are those of Chrome, Firefox sends other layers',
   },
   {
-    name: 'track-facts: first update without mid then second complete passes',
+    name: 'track-facts: first update without mid then second complete 1 s later passes',
     which: trackFacts,
     wrong: (() => {
       let sawBoth = false;
@@ -289,7 +321,7 @@ const ROWS: Row[] = [
         },
         adds: {
           after: (e) => e.who === 'ben' && e.name === 'signal.update' && sawBoth && savedComplete !== null,
-          ms: 300,
+          ms: 1000,
           what: {
             who: 'ben',
             name: 'signal.update',
@@ -300,6 +332,22 @@ const ROWS: Row[] = [
         },
       };
     })(),
+    result: 'pass',
+    checkOrReason: '',
+  },
+  {
+    name: 'track-facts: server lists layers high to low passes',
+    which: trackFacts,
+    wrong: {
+      event: (e) => mutateBothTracks(e, (t) => ({
+        ...t,
+        layers: [...((t.layers ?? []) as Record<string, unknown>[])].reverse(),
+        codecs: ((t.codecs ?? []) as Record<string, unknown>[]).map((c) => ({
+          ...c,
+          layers: [...((c.layers ?? []) as Record<string, unknown>[])].reverse(),
+        })),
+      })),
+    },
     result: 'pass',
     checkOrReason: '',
   },
@@ -343,330 +391,6 @@ const ROWS: Row[] = [
     },
     result: 'fail',
     checkOrReason: MATCHES_EXPECTED,
-  },
-
-  // announced-never-sent
-  {
-    name: 'announced-never-sent: good server passes',
-    which: announcedNeverSent,
-    result: 'pass',
-    checkOrReason: '',
-  },
-  {
-    name: 'announced-never-sent: dan never learned cleo joined',
-    which: announcedNeverSent,
-    wrong: {
-      event: (e) => {
-        const dropCleo = (list: Record<string, unknown>[]) => list.filter((p) => p.identity !== 'cleo');
-        return patchParticipants(patchParticipants(e, 'dan', 'signal.join', dropCleo), 'dan', 'signal.update', dropCleo);
-      },
-    },
-    result: 'not-tested',
-    checkOrReason: 'dan never learned cleo joined',
-  },
-  {
-    name: 'announced-never-sent: server omits LIMIT_EXCEEDED replies',
-    which: announcedNeverSent,
-    wrong: {
-      event: (e) => (e.k === 'state' && e.who === 'cleo' && e.name === 'signal.requestResponse' ? null : e),
-    },
-    result: 'fail',
-    checkOrReason: PENDING_REPLIED,
-  },
-  {
-    name: 'announced-never-sent: dan sees ghost track during hold',
-    which: announcedNeverSent,
-    wrong: {
-      adds: {
-        after: (e) => e.who === 'cleo' && e.name === 'signal.requestResponse',
-        ms: 500,
-        what: {
-          who: 'dan',
-          name: 'signal.update',
-          detail: { participants: [{ identity: 'cleo', sid: 'PA_cleo', state: 'ACTIVE', tracks: [{ sid: 'TR_ghost', type: 'VIDEO', source: 'CAMERA', muted: false, mimeType: 'video/VP8' }] }] },
-        },
-      },
-    },
-    result: 'fail',
-    checkOrReason: OTHERS_SEE_NONE,
-  },
-  {
-    name: 'announced-never-sent: dan sees ghost track after real camera',
-    which: announcedNeverSent,
-    wrong: {
-      adds: {
-        after: (e) => e.who === 'ben' && e.name === 'trackSubscribed' && e.detail?.from === 'ana',
-        ms: 100,
-        what: {
-          who: 'dan',
-          name: 'signal.update',
-          detail: { participants: [{ identity: 'cleo', sid: 'PA_cleo', state: 'ACTIVE', tracks: [{ sid: 'TR_ghost', type: 'VIDEO', source: 'CAMERA', muted: false, mimeType: 'video/VP8' }] }] },
-        },
-      },
-    },
-    result: 'fail',
-    checkOrReason: OTHERS_SEE_NONE,
-  },
-  {
-    name: 'announced-never-sent: real camera never arrives',
-    which: announcedNeverSent,
-    wrong: {
-      event: (e) => (e.k === 'picture' && e.viewer === 'ben' && e.from === 'ana' ? null : e),
-    },
-    result: 'fail',
-    checkOrReason: REAL_WORKS,
-  },
-
-  // many-tracks
-  {
-    name: 'many-tracks: good server passes',
-    which: manyTracks,
-    result: 'pass',
-    checkOrReason: '',
-  },
-  {
-    name: 'many-tracks: fewer than 200 tracks published in setup',
-    which: through(manyTracks, (stage) => ({
-      wired: { ...stage.wired, senders: () => Promise.resolve() },
-    })),
-    result: 'not-tested',
-    checkOrReason: 'only 0 of 200 tracks were published within 45 s',
-  },
-  {
-    name: 'many-tracks: server sends 190 then 200 passes',
-    which: manyTracks,
-    wrong: (() => {
-      let full: Record<string, string> | null = null;
-      return {
-        event(e: RigEvent) {
-          if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer' || full !== null) return e;
-          const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
-          if (Object.keys(map).length !== 200) return e;
-          full = { ...map };
-          const partial: Record<string, string> = {};
-          for (let i = 1; i <= 190; i++) partial[String(i)] = map[String(i)]!;
-          return { ...e, detail: { ...e.detail, midToTrackId: partial } };
-        },
-        adds: {
-          after: (e) => e.who === 'ana' && e.name === 'signal.offer' && full !== null,
-          ms: 200,
-          what: {
-            name: 'signal.offer',
-            get detail() {
-              return { id: 99, midToTrackId: full ?? {} };
-            },
-          },
-        },
-      };
-    })(),
-    result: 'pass',
-    checkOrReason: '',
-  },
-  {
-    name: 'many-tracks: server leaves one track out',
-    which: manyTracks,
-    wrong: {
-      event: (e) => {
-        if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer') return e;
-        const map = { ...((e.detail?.midToTrackId ?? {}) as Record<string, string>) };
-        delete map['200'];
-        return { ...e, detail: { ...e.detail, midToTrackId: map } };
-      },
-    },
-    result: 'fail',
-    checkOrReason: ALL_IN_OFFERS,
-  },
-  {
-    name: 'many-tracks: server adds tracks one by one (over 10 offers)',
-    which: manyTracks,
-    wrong: { oneByOneOffers: true },
-    result: 'fail',
-    checkOrReason: ALL_IN_OFFERS,
-  },
-  {
-    name: 'many-tracks: second offer during hold drops one track',
-    which: manyTracks,
-    wrong: {
-      adds: {
-        after: (e) => e.who === 'ana' && e.name === 'signal.offer' && Object.keys((e.detail?.midToTrackId ?? {}) as object).length === 200,
-        ms: 500,
-        what: {
-          name: 'signal.offer',
-          detail: { id: 99, midToTrackId: { '1': 'TR_load_1' } },
-        },
-      },
-    },
-    result: 'fail',
-    checkOrReason: ALL_IN_OFFERS,
-  },
-
-  // unwatched-after-offer
-  {
-    name: 'unwatched-after-offer: good server passes',
-    which: unwatchedAfterOffer,
-    result: 'pass',
-    checkOrReason: '',
-  },
-  {
-    name: 'unwatched-after-offer: broken server fails upper paused again',
-    which: tells(unwatchedAfterOffer, (tell, who, name, needs) => {
-      if (who === 'ana' && name === 'publish' && needs.source === 'microphone') {
-        return tell(who, name, needs).then(async (out) => {
-          await tell('ben', 'subscribe', { from: 'ana', source: 'camera', on: true, settings: { width: 1280, height: 720, quality: 'HIGH' } });
-          return out;
-        });
-      }
-      return tell(who, name, needs);
-    }),
-    result: 'fail',
-    checkOrReason: UPPER_PAUSED_AGAIN,
-  },
-  {
-    name: 'unwatched-after-offer: upper layers never pause before new offer',
-    which: unwatchedAfterOffer,
-    wrong: (() => {
-      let bytes = 0;
-      return {
-        event(e: RigEvent) {
-          if (e.k === 'stats' && e.who === 'ana' && e.dir === 'out' && e.rid === 'h') {
-            bytes += 20_000;
-            return { ...e, bytes };
-          }
-          return e;
-        },
-      };
-    })(),
-    result: 'not-tested',
-    checkOrReason: 'upper camera layers never paused while layer q was sending before the new offer',
-  },
-  {
-    name: 'unwatched-after-offer: layer f resumes sending during hold',
-    which: unwatchedAfterOffer,
-    wrong: (() => {
-      let sawMic = false;
-      let afterMic = 0;
-      let bytes = 0;
-      return {
-        event(e: RigEvent) {
-          if (e.k === 'tone' && e.viewer === 'ben' && e.from === 'ana') sawMic = true;
-          if (sawMic && e.k === 'stats' && e.who === 'ana' && e.dir === 'out' && e.rid === 'f') {
-            if (++afterMic >= 3) {
-              bytes += 40_000;
-              return { ...e, bytes };
-            }
-          }
-          return e;
-        },
-      };
-    })(),
-    result: 'fail',
-    checkOrReason: UPPER_PAUSED_AGAIN,
-  },
-  {
-    name: 'unwatched-after-offer: h and f restart at 6 s and stay on',
-    which: unwatchedAfterOffer,
-    wrong: (() => {
-      let sawMic = false;
-      let micAt = 0;
-      let hBytes = 0;
-      let fBytes = 0;
-      return {
-        event(e: RigEvent) {
-          if (e.k === 'tone' && e.viewer === 'ben' && e.from === 'ana') {
-            if (!sawMic) micAt = e.t;
-            sawMic = true;
-          }
-          if (sawMic && e.k === 'stats' && e.who === 'ana' && e.dir === 'out' && e.t >= micAt + 6000) {
-            if (e.rid === 'h') {
-              hBytes += 20_000;
-              return { ...e, bytes: hBytes };
-            }
-            if (e.rid === 'f') {
-              fBytes += 40_000;
-              return { ...e, bytes: fBytes };
-            }
-          }
-          return e;
-        },
-      };
-    })(),
-    result: 'fail',
-    checkOrReason: UPPER_PAUSED_AGAIN,
-  },
-  {
-    name: 'unwatched-after-offer: watched layer stops from 5 s to 9 s',
-    which: unwatchedAfterOffer,
-    wrong: (() => {
-      let sawMic = false;
-      let micAt = 0;
-      return {
-        event(e: RigEvent) {
-          if (e.k === 'tone' && e.viewer === 'ben' && e.from === 'ana') {
-            if (!sawMic) micAt = e.t;
-            sawMic = true;
-          }
-          if (sawMic && e.k === 'picture' && e.viewer === 'ben' && e.from === 'ana' && e.t >= micAt + 5000 && e.t <= micAt + 9000) {
-            return null;
-          }
-          return e;
-        },
-      };
-    })(),
-    result: 'fail',
-    checkOrReason: WATCHED_RUNS,
-  },
-  {
-    name: 'unwatched-after-offer: upper layers pause again at 7 s passes',
-    which: unwatchedAfterOffer,
-    wrong: (() => {
-      let sawMic = false;
-      let micAt = 0;
-      let hBytes = 0;
-      let fBytes = 0;
-      return {
-        event(e: RigEvent) {
-          if (e.k === 'tone' && e.viewer === 'ben' && e.from === 'ana') {
-            if (!sawMic) micAt = e.t;
-            sawMic = true;
-          }
-          if (sawMic && e.k === 'stats' && e.who === 'ana' && e.dir === 'out') {
-            if (e.rid === 'h') {
-              if (e.t < micAt + 7000) hBytes += 20_000;
-              return { ...e, bytes: hBytes };
-            }
-            if (e.rid === 'f') {
-              if (e.t < micAt + 7000) fBytes += 40_000;
-              return { ...e, bytes: fBytes };
-            }
-          }
-          return e;
-        },
-      };
-    })(),
-    result: 'pass',
-    checkOrReason: '',
-  },
-  {
-    name: 'unwatched-after-offer: watched low layer has gap over 1 s',
-    which: unwatchedAfterOffer,
-    wrong: (() => {
-      let sawMic = false;
-      let micAt = 0;
-      return {
-        event(e: RigEvent) {
-          if (e.k === 'tone' && e.viewer === 'ben' && e.from === 'ana') {
-            if (!sawMic) micAt = e.t;
-            sawMic = true;
-          }
-          if (sawMic && e.k === 'picture' && e.viewer === 'ben' && e.from === 'ana' && e.t >= micAt && e.t <= micAt + 2500) {
-            return null;
-          }
-          return e;
-        },
-      };
-    })(),
-    result: 'fail',
-    checkOrReason: WATCHED_RUNS,
   },
 ];
 
