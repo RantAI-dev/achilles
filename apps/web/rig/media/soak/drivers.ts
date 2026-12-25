@@ -134,23 +134,33 @@ export function createOverloadController(given: {
     async start(durationSec) {
       if (running) return;
       running = true;
-      endShape = await given.shaper.begin('rate400');
-      await given.docker.startCapped(
-        lkSpec({
-          part: 'overload',
-          room: 'overload',
-          identityPrefix: 'ov',
-          serverIp: given.serverIp,
-          keys: given.keys,
-          net: { shareWith: 'overload-host' },
-          ...OVERLOAD_SPEC,
-          durationSec,
-          memory: '192m',
-          cpus: 0.5,
-          pids: 160,
-          cores: given.cores,
-        }),
-      );
+      let shapeEnd: (() => Promise<import('../types.ts').StepMark>) | null = null;
+      try {
+        shapeEnd = await given.shaper.begin('rate400');
+        await given.docker.startCapped(
+          lkSpec({
+            part: 'overload',
+            room: 'overload',
+            identityPrefix: 'ov',
+            serverIp: given.serverIp,
+            keys: given.keys,
+            net: { shareWith: 'overload-host' },
+            ...OVERLOAD_SPEC,
+            durationSec,
+            memory: '192m',
+            cpus: 0.5,
+            pids: 160,
+            cores: given.cores,
+          }),
+        );
+        endShape = shapeEnd;
+      } catch (err) {
+        running = false;
+        endShape = null;
+        await given.docker.rm('overload').catch(() => {});
+        if (shapeEnd) await shapeEnd().catch(() => {});
+        throw err;
+      }
     },
     async stop() {
       const empty: OverloadDrops = { droppedUp: null, droppedDown: null, sentUp: null, sentDown: null };

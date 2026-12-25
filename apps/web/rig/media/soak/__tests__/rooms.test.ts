@@ -1,0 +1,133 @@
+import { describe, expect, test } from 'bun:test';
+import type { DriverLink } from '../../stack/driverLink.ts';
+import type { Shaper } from '../../stack/shaper.ts';
+import type { SoakDocker } from '../docker.ts';
+import { createOverloadController, IpPool } from '../drivers.ts';
+import { createRoomRunner } from '../rooms.ts';
+import type { SamplerState } from '../sampler.ts';
+import type { Act } from '../types.ts';
+
+function fakeDocker(onStart: (part: string) => Promise<void>) {
+  const removed: string[] = [];
+  const started: string[] = [];
+  const docker = {
+    startCapped: async (spec: { part: string }) => {
+      started.push(spec.part);
+      await onStart(spec.part);
+    },
+    stop: async () => {},
+    kill: async () => {},
+    rm: async (part: string) => {
+      removed.push(part);
+    },
+    disconnect: async () => {},
+    connect: async () => {},
+  } as unknown as SoakDocker;
+  return { docker, removed, started };
+}
+
+function fakeState(): SamplerState {
+  return {
+    overloadOn: false,
+    resting: false,
+    calmReloading: null,
+    officeCut: null,
+    expectedPeopleByRoom: {},
+    joinsSinceStart: 0,
+    returnsSinceStart: 0,
+  };
+}
+
+describe('failed container starts', () => {
+  test('overload resets running and ends shaping when start fails, so next period starts', async () => {
+    let starts = 0;
+    let shapesEnded = 0;
+    const { docker, started, removed } = fakeDocker(async () => {
+      starts++;
+      if (starts === 1) throw new Error('docker run failed');
+    });
+    const shaper = {
+      begin: async () => async () => {
+        shapesEnded++;
+        return { step: 'rate400', start: 0, end: 1 };
+      },
+      hold: async () => ({ step: 'rate400', start: 0, end: 1 }),
+    } as unknown as Shaper;
+    const overload = createOverloadController({
+      docker,
+      shaper,
+      serverIp: '10.0.0.10',
+      keys: { key: 'rig', secret: 'secret' },
+    });
+
+    await expect(overload.start(60)).rejects.toThrow('docker run failed');
+    expect(shapesEnded).toBe(1);
+    expect(removed).toContain('overload');
+
+    await overload.start(60);
+    expect(started).toEqual(['overload', 'overload']);
+  });
+
+  test('room runner clears state, removes container, writes failed act, and clears stale expectedExit', async () => {
+    const acts: Act[] = [];
+    const state = fakeState();
+    let fail = true;
+    const { docker, removed } = fakeDocker(async () => {
+      if (fail) throw new Error('docker run failed');
+    });
+    const overload = {
+      people: 7,
+      start: async () => {
+        if (fail) throw new Error('overload start boom');
+      },
+      stop: async () => ({ droppedUp: null, droppedDown: null, sentUp: null, sentDown: null }),
+    };
+    const runner = createRoomRunner({
+      t0: 1000,
+      prefix: '10.0.0',
+      serverIp: '10.0.0.10',
+      keys: { key: 'rig', secret: 'secret' },
+      docker,
+      link: {} as DriverLink,
+      ips: new IpPool('10.0.0'),
+      overload,
+      state,
+      schedule: () => {},
+      writeAct: (a) => acts.push({ t: 1000, ...a }),
+      joinCalm: async () => {},
+      isDraining: () => false,
+    });
+
+    await runner.runChurn({
+      group: 'churn-1', room: 'churn-1', startMs: 0, endMs: 30_000,
+      mode: 'leave', returns: false, returnAfterMs: 0, videoPubs: 1, audioPubs: 1, subs: 1,
+    });
+    expect(state.expectedPeopleByRoom['churn-1']).toBe(0);
+    expect(state.joinsSinceStart).toBe(0);
+    expect(removed).toContain('churn-1');
+    expect(acts.some((a) => a.kind === 'churn-failed' && a.room === 'churn-1')).toBe(true);
+    expect(acts.some((a) => a.kind === 'rig-fault' && a.room === 'churn-1')).toBe(true);
+
+    await runner.runOffice({
+      hour: 1, room: 'office-1', joinMs: 0, cutMs: 15_000, returns: true, returnAfterMs: 12_000, endMs: 72_000, size: 15,
+    });
+    expect(state.expectedPeopleByRoom['office-1']).toBe(0);
+    expect(state.joinsSinceStart).toBe(0);
+    expect(removed).toContain('office-1');
+    expect(acts.some((a) => a.kind === 'office-failed' && a.room === 'office-1')).toBe(true);
+
+    // Failed overload clears state; a subsequent start clears any stale expectedExit from an earlier stop.
+    await runner.startOverload(60);
+    expect(state.overloadOn).toBe(false);
+    expect(state.expectedPeopleByRoom.overload).toBe(0);
+    expect(state.joinsSinceStart).toBe(0);
+
+    fail = false;
+    await runner.startOverload(60);
+    await runner.stopOverload(); // puts 'overload' into expectedExit because container is already gone
+    await runner.startOverload(60);
+    const faultsBefore = acts.filter((a) => a.kind === 'rig-fault' && a.room === 'overload').length;
+    runner.onContainerDied('overload');
+    expect(acts.filter((a) => a.kind === 'rig-fault' && a.room === 'overload').length).toBe(faultsBefore + 1);
+  });
+});

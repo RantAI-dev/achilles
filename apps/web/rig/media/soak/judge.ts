@@ -214,7 +214,7 @@ function judgeRooms(acts: readonly Act[], samples: readonly Sample[], t0: number
     if (!a.room) continue;
     if (a.kind === 'calm-leave' || a.kind === 'churn-leave' || a.kind === 'office-end' || a.kind === 'overload-stop') {
       openEmpty.set(a.room, { at: a.t, limitMs: ROOM_GONE_LEAVE_MS });
-    } else if (a.kind === 'churn-kill' || a.kind === 'churn-cut' || a.kind === 'office-cut') {
+    } else if (a.kind === 'churn-kill' || a.kind === 'churn-cut' || a.kind === 'churn-failed' || a.kind === 'office-cut' || a.kind === 'office-failed') {
       openEmpty.set(a.room, { at: a.t, limitMs: ROOM_GONE_DROP_MS });
     } else if (a.kind === 'churn-start' || a.kind === 'churn-return' || a.kind === 'office-start' || a.kind === 'office-return' || a.kind === 'overload-start') {
       const prev = openEmpty.get(a.room);
@@ -266,7 +266,7 @@ function judgePeople(acts: readonly Act[], samples: readonly Sample[], t0: numbe
     const b = apiBounds(s);
     while (idx < relevant.length && relevant[idx]!.t <= b.to) {
       const a = relevant[idx]!;
-      const drop = a.kind === 'churn-kill' || a.kind === 'churn-cut' || a.kind === 'office-cut';
+      const drop = a.kind === 'churn-kill' || a.kind === 'churn-cut' || a.kind === 'churn-failed' || a.kind === 'office-cut' || a.kind === 'office-failed';
       lastAct.set(a.room!, { t: a.t, settleMs: drop ? PEOPLE_DROP_SETTLE_MS : PEOPLE_SETTLE_MS });
       idx++;
     }
