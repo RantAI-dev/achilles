@@ -61,6 +61,8 @@ mod tests {
         assert_eq!(NtpTime(2).duration(), 0);
         assert_eq!(NtpTime(3).duration(), 1);
         assert_eq!(NtpTime(0xffff_ffff).duration(), 1_000_000_000);
+        // 1 / 1024 s is 976 562.5 ns, and a half goes up
+        assert_eq!(NtpTime(0x40_0000).duration(), 976_563);
     }
 
     #[test]
