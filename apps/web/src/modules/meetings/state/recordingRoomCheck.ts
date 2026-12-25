@@ -13,8 +13,10 @@ export type RoomCheckLine =
 /** What the page asks before it publishes; see createRoomAnswers. */
 export interface RoomAnswers {
   mayPublish: (roomIsRecording?: boolean, afterReconnect?: boolean) => boolean;
-  /** The devices are off for a withdrawal that has no answer, and that recording still runs. */
+  /** A withdrawal has no answer, from the press on, and that recording still runs. */
   isWithdrawalOpen: () => boolean;
+  /** The same, once the devices are off for it. */
+  isOffForWithdrawal: () => boolean;
   /** This recording runs no more, as far as the page knows. */
   isOver: (recordingId: string) => boolean;
   /** The server's last word that nothing is being recorded is too old to publish on. */
@@ -146,7 +148,7 @@ export function waitsForAnswer(check: RoomCheck): boolean {
 export function roomCheckLine(check: RoomCheck, answeredAtMs: number | null): RoomCheckLine | null {
   if (check.isHolding && (check.isAsking || check.refusedDevice)) return check.isRetrying ? 'retrying' : 'checking';
   if (check.renewal) return 'checking';
-  if (check.answers?.isWithdrawalOpen()) return 'withdrawal_open';
+  if (check.answers?.isOffForWithdrawal()) return 'withdrawal_open';
   if (check.failedAtMs !== null && (answeredAtMs ?? 0) <= check.failedAtMs) return 'failed';
   return check.shareStoppedTimer !== null ? 'share_stopped' : null;
 }

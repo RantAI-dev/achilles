@@ -100,10 +100,12 @@ export function useRecordingConsentSend(params: {
     const clickedOn = sessionRef.current;
     if (!clickedOn) return;
     const isSame = () => sessionRef.current === clickedOn;
+    const cutsAtPress = consent.lastReconnectEpoch;
     void withdrawConsent(withdrawTarget, async () => {
       if (isSame()) await turnOffForWithdrawal(clickedOn, consent, withdrawTarget.recordingId);
     }).then((outcome) => {
-      if ((outcome === 'done' || outcome === 'unsupported') && isSame()) bringBackAfterWithdrawal(clickedOn, consent, isSame);
+      if ((outcome !== 'done' && outcome !== 'unsupported') || !isSame()) return;
+      bringBackAfterWithdrawal(clickedOn, consent, isSame, false, consent.lastReconnectEpoch > cutsAtPress);
     });
   }, [withdrawTarget, session, sessionRef, consent]);
   const stay = useCallback(() => {
