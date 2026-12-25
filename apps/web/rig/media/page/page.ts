@@ -29,6 +29,7 @@ const { who, emit } = openPageLink({
   sendData: (needs) => inRoom().sendData(needs),
   show: (needs) => inRoom().show(needs),
   look: () => inRoom().look(),
+  describe: () => inRoom().describe(),
   talk: (needs) => inRoom().talk(needs),
   simulate: (needs) => inRoom().simulate(needs),
   holdSignal: (needs) => inRoom().holdSignal(needs),

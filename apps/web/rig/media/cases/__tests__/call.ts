@@ -53,6 +53,8 @@ interface Page {
   wired?: Wired;
   /** True for a browser page using spySignal. */
   browser?: boolean;
+  /** Tracks this viewer has explicitly unsubscribed from. */
+  unsubscribed?: Set<string>;
 }
 
 const pageOf = (name: string): Page => ({ name, sid: '', room: null, gets: null, cut: false, rests: 0, tracks: new Map() });
@@ -95,6 +97,7 @@ export function madeUpCall(wrong: Wrong = {}) {
       for (const from of inside(viewer.gets)) {
         if (from === viewer || viewer.cut || from.cut || (viewer.wired && !viewer.browser)) continue;
         for (const [source, track] of from.tracks) {
+          if (viewer.unsubscribed?.has(`${from.name}:${source}`)) continue;
           const about = { t: now, viewer: viewer.name, from: from.name, source };
           if (!isPicture(source)) emit({ k: 'tone', ...about, t: now - TICK, hop: 10, symbols: symbols(track) });
           else if (now - 50 >= track.since && now >= from.rests) emit({ k: 'picture', ...about, stamp: (now - 50) % 2 ** 24, saw: track.number, width: 640, height: 360 });
@@ -180,9 +183,13 @@ export function madeUpCall(wrong: Wrong = {}) {
     signalling.news(page);
     return { ms: 0, trackId: sid };
   }
+  let subscribeCount = 0;
   function unpublish(page: Page, source: Source) {
     const track = page.tracks.get(source)!;
     page.tracks.delete(source);
+    for (const other of others(page)) {
+      state(other.name, 'trackUnpublished', { person: page.name, source, track: track.sid });
+    }
     signalling.without(track, page.room);
     signalling.news(page);
   }
@@ -198,6 +205,26 @@ export function madeUpCall(wrong: Wrong = {}) {
     const page = pages.get(who)!;
     if (name === 'publish') return publish(page, needs as Commands['publish']['needs']);
     if (name === 'look') return Promise.resolve({ state: 'connected', recording: false, me: view(page), others: others(page).map(view) });
+    if (name === 'describe') {
+      const extra = wrong.sdpGrows ? subscribeCount : 0;
+      return Promise.resolve({ connection: 'subscriber', sections: 4 + extra, bytes: 1200 + extra * 300 });
+    }
+    if (name === 'subscribe') {
+      const { from, source, on } = needs as Commands['subscribe']['needs'];
+      page.unsubscribed ??= new Set();
+      const key = `${from}:${source}`;
+      if (on) {
+        page.unsubscribed.delete(key);
+        subscribeCount++;
+        const sender = pages.get(from);
+        if (sender?.tracks.has(source)) state(who, 'trackSubscribed', { from, source, sid: sender.sid, track: sender.tracks.get(source)!.sid });
+      } else {
+        page.unsubscribed.add(key);
+        const sender = pages.get(from);
+        state(who, 'trackUnsubscribed', { from, source, sid: sender?.sid });
+      }
+      return Promise.resolve(null);
+    }
     if (name === 'leave') goes(page);
     if (name === 'unpublish') unpublish(page, (needs as Commands['unpublish']['needs']).source);
     if (name === 'fault') page.rests = now + (needs as Commands['fault']['needs']).ms;

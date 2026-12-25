@@ -59,6 +59,15 @@ export async function joinRoom(who: string, given: Needs<'join'>, watching: Watc
   room.on(RoomEvent.ConnectionQualityChanged, (quality, person) => state('quality', { person: person.identity, quality }));
   room.on(RoomEvent.DataReceived, (bytes, person, _kind, topic) =>
     state('data', { from: person?.identity, topic, text: new TextDecoder().decode(bytes) }));
+  room.on(RoomEvent.TrackUnpublished, (publication, person) =>
+    state('trackUnpublished', { person: person.identity, source: sourceOf(publication.source), track: publication.trackSid }));
+  room.on(RoomEvent.ParticipantPermissionsChanged, (_prev, person) =>
+    state('permissionsChanged', {
+      person: person.identity,
+      canPublish: person.permissions?.canPublish ?? false,
+      canSubscribe: person.permissions?.canSubscribe ?? false,
+      canPublishData: person.permissions?.canPublishData ?? false,
+    }));
 
   room.on(RoomEvent.TrackSubscribed, (track, publication, person) => {
     const source = sourceOf(publication.source);
@@ -169,6 +178,7 @@ export async function joinRoom(who: string, given: Needs<'join'>, watching: Watc
       return null;
     },
     look: () => Promise.resolve(lookAt(room)),
+    describe: () => Promise.resolve(session.describe()),
     async talk({ on }: Needs<'talk'>) {
       sending.talk(on);
       return null;
