@@ -475,6 +475,46 @@ expect_rc 0
 grep -qF "recorder-capture" "$T/out" || fail "defer log did not name removed recorder-capture: $(cat "$T/out")"
 teardown
 
+# --- 4b. Early prereq checks, local image check, key format, rollback guard -------------------
+
+media_recorder_setup "early recorder prereq check stops deploy, reconcile, rollback and restore before changes" h_cap h_cmp
+printf 'ACHILLES_RECORDING_BACKEND=rust\n' >>"$T/etc/staging.env"
+
+# deploy.sh: no pull, dump, checkout or migrate.
+: >"$FAKE_DIR/log"
+run deploy.sh
+expect_rc_nonzero
+grep -qF "ACHILLES_RECORDING_LOG_KEY" "$T/out" || fail "deploy.sh missing key error: $(cat "$T/out")"
+lacks '^pull '; lacks '^dump '; lacks '^checkout '; lacks '^migrate '; lacks '^up '
+
+# reconcile: no compose up.
+: >"$FAKE_DIR/log"
+run deploy.sh --reconcile
+expect_rc_nonzero
+grep -qF "ACHILLES_RECORDING_LOG_KEY" "$T/out" || fail "reconcile missing key error: $(cat "$T/out")"
+lacks '^up '
+
+# rollback.sh: no fetch, checkout or up.
+: >"$FAKE_DIR/log"
+run rollback.sh "$A"
+expect_rc_nonzero
+grep -qF "ACHILLES_RECORDING_LOG_KEY" "$T/out" || fail "rollback missing key error: $(cat "$T/out")"
+lacks '^fetch'; lacks '^checkout '; lacks '^up '
+
+# restore.sh: no postgres start, validate, stop server or restore.
+printf 'FAKEDUMP\n' >"$T/dump"
+echo running >"$FAKE_DIR/server-running"
+: >"$FAKE_DIR/log"
+run restore.sh "$T/dump"
+expect_rc_nonzero
+grep -qF "ACHILLES_RECORDING_LOG_KEY" "$T/out" || fail "restore missing key error: $(cat "$T/out")"
+lacks '^up-postgres '; lacks '^validate '; lacks '^stop server'; lacks '^restore '
+
+# Inside stg_up, a failing prereq check returns non-zero instead of exiting so `|| ...` runs.
+handler_ran="$(PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh'; stg_up -d || echo CAUGHT" 2>/dev/null)"
+[ "$handler_ran" = "CAUGHT" ] || fail "stg_up exited instead of returning non-zero: '$handler_ran'"
+teardown
+
 # --- 5. object-backup.sh: state filtering and recording-logs/ exclusion -----------------------
 
 start_s3_stub() {

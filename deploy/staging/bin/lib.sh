@@ -138,28 +138,38 @@ stg_recorder_enabled() {
   [ "$v" = "true" ]
 }
 
-# Checks recorder settings before starting containers. compose.yaml omits `:?` on
-# ACHILLES_RECORDER_IMAGE so stacks with the profile off still render cleanly.
+# Checks recorder settings before starting containers. Returns non-zero with a message instead of
+# exiting so callers of stg_up can still run their error or revert handlers. compose.yaml omits `:?`
+# on ACHILLES_RECORDER_IMAGE so stacks with the profile off still render cleanly.
 stg_check_recorder_prereqs() {
   local backend img key
   if stg_recorder_enabled; then
     img="$(env_get ACHILLES_RECORDER_IMAGE)"
-    [ -n "$img" ] || stg_die "ACHILLES_RECORDER_ENABLED=true requires ACHILLES_RECORDER_IMAGE in $STG_ENV_FILE"
+    if [ -z "$img" ]; then
+      stg_log "ACHILLES_RECORDER_ENABLED=true requires ACHILLES_RECORDER_IMAGE in $STG_ENV_FILE"
+      return 1
+    fi
   fi
   backend="$(env_get ACHILLES_RECORDING_BACKEND)"
   case "$backend" in
     ""|egress) ;;
     rust)
-      stg_recorder_enabled \
-        || stg_die "ACHILLES_RECORDING_BACKEND=rust requires ACHILLES_RECORDER_ENABLED=true in $STG_ENV_FILE"
+      if ! stg_recorder_enabled; then
+        stg_log "ACHILLES_RECORDING_BACKEND=rust requires ACHILLES_RECORDER_ENABLED=true in $STG_ENV_FILE"
+        return 1
+      fi
       stg_xtrace_off
       key="$(env_get ACHILLES_RECORDING_LOG_KEY)"
-      [ -n "$key" ] \
-        || stg_die "ACHILLES_RECORDING_BACKEND=rust requires ACHILLES_RECORDING_LOG_KEY in $STG_ENV_FILE"
+      if [ -z "$key" ]; then
+        stg_xtrace_restore
+        stg_log "ACHILLES_RECORDING_BACKEND=rust requires ACHILLES_RECORDING_LOG_KEY in $STG_ENV_FILE"
+        return 1
+      fi
       stg_xtrace_restore
       ;;
     *)
-      stg_die "invalid ACHILLES_RECORDING_BACKEND in $STG_ENV_FILE: expected empty, egress, or rust"
+      stg_log "invalid ACHILLES_RECORDING_BACKEND in $STG_ENV_FILE: expected empty, egress, or rust"
+      return 1
       ;;
   esac
 }
@@ -260,7 +270,7 @@ stg_save_mail_links() {
 # Wave 1's invite and reset links exist (docs/staging.md, "Invite links"). The up's own output stays
 # discarded, as at every caller, while a failed save still warns on stderr.
 stg_up() {
-  stg_check_recorder_prereqs
+  stg_check_recorder_prereqs || return 1
   stg_save_mail_links
   stg_compose up "$@" >/dev/null 2>&1 || return $?
   # Compose does not treat inactive-profile services as orphans on up --remove-orphans, so

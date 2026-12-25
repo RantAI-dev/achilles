@@ -33,6 +33,7 @@ fi
 
 [ -n "$target_sha" ] || stg_die "no rollback target available"
 [[ "$target_sha" =~ ^[0-9a-fA-F]{7,64}$ ]] || stg_die "invalid rollback sha: $target_sha"
+stg_check_recorder_prereqs || exit 1
 
 if [ ! -d "$STG_REPO/.git" ]; then
   mkdir -p "$(dirname "$STG_REPO")"

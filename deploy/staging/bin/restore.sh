@@ -12,6 +12,7 @@ dump_file="$1"
 [ -s "$dump_file" ] || stg_die "dump file is empty: $dump_file"
 
 stg_lock
+stg_check_recorder_prereqs || exit 1
 
 stg_compose up -d --wait postgres >/dev/null 2>&1 || stg_die "postgres failed to start"
 
