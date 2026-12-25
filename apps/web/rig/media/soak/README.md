@@ -57,6 +57,7 @@ bun rig/media/soak/soak.ts --report /tmp/soak-rehearsal
 
 ## What it can not tell
 
+- A new ICE connection inside the same session leaves the ids as they are and is not seen.
 - A 20-minute rehearsal cannot judge memory growth over hours; the Memory row prints `too short to tell`.
 - Growth in the first hour is treated as warming up and is not judged as a leak.
 - Memory, open files, and threads are judged at rests only, so growth that exists under load and is given back in 90 quiet seconds is not seen.
