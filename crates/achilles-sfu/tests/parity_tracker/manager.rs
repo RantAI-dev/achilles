@@ -43,9 +43,17 @@ fn production_config(source: TrackSource) -> StreamTrackerConfig {
     }
 }
 
-/// A `TrackInfo` for VP8 with one stream per layer.
+/// A `TrackInfo` for VP8 with one stream per layer, or with all layers in one stream.
 fn track_info(source: TrackSource, track: &Value) -> TrackInfo {
-    keys(track, &["layers", "muted"]);
+    let one_stream = track.get("one_stream").is_some_and(flag);
+    keys(
+        track,
+        if one_stream {
+            &["layers", "muted", "one_stream"]
+        } else {
+            &["layers", "muted"]
+        },
+    );
     let layers: Vec<i32> = track["layers"]
         .as_array()
         .expect("the layers")
@@ -58,7 +66,11 @@ fn track_info(source: TrackSource, track: &Value) -> TrackInfo {
         muted: flag(&track["muted"]),
         codecs: vec![TrackCodec {
             mime_type: MIME_TYPE.to_owned(),
-            video_layer_mode: VideoLayerMode::OneSpatialLayerPerStream,
+            video_layer_mode: if one_stream {
+                VideoLayerMode::MultipleSpatialLayersPerStream
+            } else {
+                VideoLayerMode::OneSpatialLayerPerStream
+            },
             layers: layers.clone(),
         }],
         layers,
@@ -96,6 +108,8 @@ pub struct Run {
     /// Go counts its warnings for the whole case, the port per tracker, so the counts of the
     /// trackers that are gone are kept here.
     invalid_of_gone: u64,
+    /// How often a step asked for the tracker of a layer out of range.
+    unexpected: u64,
 }
 
 impl Run {
@@ -105,6 +119,7 @@ impl Run {
         let source = match init["source"].as_str() {
             Some("camera") => TrackSource::Camera,
             Some("screen_share") => TrackSource::ScreenShare,
+            Some("unknown") => TrackSource::Unknown,
             _ => panic!("unknown source {}", init["source"]),
         };
         let track = track_info(source, &init["track"]);
@@ -126,6 +141,7 @@ impl Run {
             manager,
             woken,
             invalid_of_gone: 0,
+            unexpected: 0,
         }
     }
 
@@ -228,6 +244,13 @@ impl Run {
                 let distance = self.both(|manager, _| go_float(manager.distance_to_desired()));
                 return vec![json!(distance)];
             }
+            ("has_tracker", [layer]) => {
+                let layer: i32 = number(layer);
+                self.unexpected += u64::from(!LAYERS.contains(&layer));
+                return vec![json!(
+                    self.both(|manager, _| { manager.get_tracker(layer).is_some() })
+                )];
+            }
             ("get_max_published_layer", []) => {
                 return vec![json!(
                     self.both(|manager, _| manager.get_max_published_layer())
@@ -261,7 +284,7 @@ impl Run {
         } = self.manager.debug_state();
         // no dump has these, so they are compared with what the manager was made from
         assert_eq!(mime_type, MIME_TYPE);
-        assert_eq!(video_layer_mode, VideoLayerMode::OneSpatialLayerPerStream);
+        assert_eq!(video_layer_mode, self.track.codecs[0].video_layer_mode);
         assert_eq!(clock_rate, CLOCK_RATE);
         let expected = production_config(self.source);
         assert_eq!(tracker_config, expected, "the config of the manager");
@@ -290,7 +313,10 @@ impl Run {
             })
             .collect();
         let Counters { unexpected_layer } = self.manager.counters();
-        assert_eq!(unexpected_layer, 0, "a tracker of a layer out of range");
+        assert_eq!(
+            unexpected_layer, self.unexpected,
+            "a tracker of a layer out of range"
+        );
 
         json!({
             "muted": track_info.muted,
