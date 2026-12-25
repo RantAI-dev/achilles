@@ -194,7 +194,8 @@ within a minute after the join is removed.
 
 There are 1,024 places for people who have joined. A person gets one when the token has passed, and
 connections that have not joined do not count. When every place is taken, a join is refused with
-`503`, and so is the question on `/rtc/validate`.
+`503`, and so is the question on `/rtc/validate`. This counts open connections. Somebody who lost
+the network keeps the place in the room.
 
 The server accepts 32 connections more than there are places. They are for short answers: that the
 server is full, health checks and calls of the server API. When every connection is taken, a new one
