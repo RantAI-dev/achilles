@@ -39,6 +39,7 @@ export function buildConfig(given: {
 }): SoakConfig {
   const durationMs = given.minutes !== undefined ? given.minutes * MINUTE : given.hours * HOUR;
   const rehearsal = given.minutes !== undefined || durationMs < 2 * HOUR;
+  const latePage = rehearsal && durationMs >= LATE_PAGE_REHEARSAL_MS;
   return {
     recipeName: given.recipeName,
     serverMemory: given.serverMemory,
@@ -49,8 +50,9 @@ export function buildConfig(given: {
     restEveryMs: rehearsal ? 5 * MINUTE : 30 * MINUTE,
     restSettleMs: 90 * SECOND,
     overloadOnMs: rehearsal ? 2 * MINUTE : 10 * MINUTE,
-    overloadOffMs: rehearsal ? 2 * MINUTE : 10 * MINUTE,
-    officeEveryMs: rehearsal ? 7 * MINUTE : HOUR,
+    // The longer steps leave the minutes after the late page without overload.
+    overloadOffMs: latePage ? 3 * MINUTE : rehearsal ? 2 * MINUTE : 10 * MINUTE,
+    officeEveryMs: latePage ? 9 * MINUTE : rehearsal ? 7 * MINUTE : HOUR,
     officeSize: 15,
     officeReturnWaitMs: 12 * SECOND,
     reloadEveryMs: rehearsal ? 6 * MINUTE : HOUR,
@@ -59,7 +61,7 @@ export function buildConfig(given: {
     keepFreeGb: given.keepFreeGb ?? 12,
     browserMemory: BROWSER_MEMORY,
     calmTokenSeconds: rehearsal ? REHEARSAL_TOKEN_SECONDS : HOUR_TOKEN_SECONDS,
-    ...(rehearsal && durationMs >= LATE_PAGE_REHEARSAL_MS ? { latePage: true } : {}),
+    ...(latePage ? { latePage } : {}),
     ...(given.cores !== undefined ? { cores: given.cores } : {}),
     sampleEveryMs: 10 * SECOND,
     calmPeople: [...CALM_PEOPLE],
