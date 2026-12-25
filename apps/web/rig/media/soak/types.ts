@@ -78,7 +78,7 @@ export interface ServerSample {
   pid: number | null;
   restarts: number | null;
   running: boolean | null;
-  panicLines: number;
+  panicLines: number | null;
   firstPanicAt?: number;
   firstPanicText?: string;
 }
@@ -110,8 +110,8 @@ export interface Sample {
   joinsSinceStart: number;
   returnsSinceStart: number;
   calm: {
-    disconnects: number;
-    reconnects: number;
+    disconnects: number | null;
+    reconnects: number | null;
     reloadActive: boolean;
   };
 }
@@ -140,8 +140,8 @@ export interface CalmMinute {
   frozenMs: number | null;
   soundGoneMs: number | null;
   ways?: CalmWayMetric[];
-  disconnects: number;
-  reconnects: number;
+  disconnects: number | null;
+  reconnects: number | null;
 }
 
 export type RowOutcome = 'holds' | 'fails' | 'can-not-tell';
