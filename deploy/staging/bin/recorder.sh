@@ -92,7 +92,6 @@ check_unfinished_gate() {
   local count
   if ! count="$(stg_rust_recordings_count unfinished)"; then
     count="unknown"
-    status_rc=1
   fi
   if [ "$count" = "unknown" ] || [ "$count" -gt 0 ]; then
     if [ "$force" -eq 1 ]; then
