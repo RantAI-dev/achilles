@@ -2,8 +2,12 @@
 # Operator CLI for the standalone Rust recorder compose project (docs/staging.md).
 # Runs under the same lock as deploy.sh, rollback.sh, restore.sh and backup.sh.
 set -euo pipefail
+# Keep original stderr open on fd 3 so the interrupt trap prints even during redirected commands.
+exec 3>&2
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
+stg_log() { printf 'achilles-staging: %s\n' "$*" >&3; }
+stg_die() { stg_log "$*"; exit 1; }
 
 SCRATCH_VOLUME="${STG_RECORDER_PROJECT}_recorder-compose-scratch"
 
@@ -86,7 +90,10 @@ validate_up() {
 
 check_unfinished_gate() {
   local count
-  count="$(stg_rust_recordings_count unfinished)" || count="unknown"
+  if ! count="$(stg_rust_recordings_count unfinished)"; then
+    count="unknown"
+    status_rc=1
+  fi
   if [ "$count" = "unknown" ] || [ "$count" -gt 0 ]; then
     if [ "$force" -eq 1 ]; then
       stg_log "warning: --force proceeding over $count unfinished rust recording(s)"
@@ -126,22 +133,26 @@ fail_started() {
 
 check_started_services() {
   local had_containers="$1" settle_s="${ACHILLES_RECORDER_SETTLE_SECONDS:-5}"
-  local svc cid state running restarts changed=0 first_cleanup=0
+  local svc cid state running restarts changed=0 first_cleanup=0 may_fail_cleanup=0
   [ "$had_containers" -eq 0 ] && first_cleanup=1
   declare -A note_cid=() note_restarts=()
 
   for svc in recorder-capture recorder-compose; do
-    cid="$(service_cid "$svc")" || fail_started "$svc" "could not list $svc container" "$first_cleanup"
-    [ -n "$cid" ] || fail_started "$svc" "$svc container is missing after up" "$first_cleanup"
+    may_fail_cleanup="$first_cleanup"
+    [ "$changed" -eq 1 ] && may_fail_cleanup=1
+    cid="$(service_cid "$svc")" || fail_started "$svc" "could not list $svc container" "$may_fail_cleanup"
+    [ -n "$cid" ] || fail_started "$svc" "$svc container is missing after up" "$may_fail_cleanup"
     [ "$cid" != "${PREV_CID[$svc]:-}" ] && changed=1
+    may_fail_cleanup="$first_cleanup"
+    [ "$changed" -eq 1 ] && may_fail_cleanup=1
     state="$(docker inspect --format '{{.State.Running}} {{.RestartCount}}' "$cid" 2>/dev/null)" \
-      || fail_started "$svc" "could not inspect $svc container" "$changed"
+      || fail_started "$svc" "could not inspect $svc container" "$may_fail_cleanup"
     running=""; restarts=""
     read -r running restarts <<<"$state"
     [[ "$restarts" =~ ^[0-9]+$ ]] \
-      || fail_started "$svc" "$svc reported invalid restart count" "$changed"
+      || fail_started "$svc" "$svc reported invalid restart count" "$may_fail_cleanup"
     if [ "$running" != "true" ]; then
-      fail_started "$svc" "$svc is not running after up (state='$state')" "$changed"
+      fail_started "$svc" "$svc is not running after up (state='$state')" "$may_fail_cleanup"
     fi
     if [ "$cid" != "${PREV_CID[$svc]:-}" ] && [ "$restarts" -gt 0 ]; then
       fail_started "$svc" "new $svc container already restarted (state='$state')" 1
@@ -150,7 +161,9 @@ check_started_services() {
     note_restarts[$svc]="$restarts"
   done
 
-  sleep "$settle_s"
+  # Close lock fd 9 in sleep so an interrupted up releases the deploy lock immediately.
+  sleep "$settle_s" 9>&- &
+  wait "$!" || true
 
   local may_cleanup=0
   if [ "$had_containers" -eq 0 ] || [ "$changed" -eq 1 ]; then
@@ -193,10 +206,16 @@ cmd_up() {
     docker volume rm -f "$SCRATCH_VOLUME" >/dev/null 2>&1 \
       || stg_die "could not remove stale scratch volume $SCRATCH_VOLUME; aborting up"
   fi
+  on_up_signal() {
+    trap - INT TERM
+    stg_die "recorder up interrupted; containers or scratch volume may be left behind — run recorder.sh status, then recorder.sh down"
+  }
+  trap on_up_signal INT TERM
   up_out="$(mktemp)"
   if ! stg_recorder_compose up -d --wait --wait-timeout 60 >"$up_out" 2>&1; then
-    tail -n 20 "$up_out" | sed 's/^/achilles-staging: up: /' >&2 || true
+    tail -n 20 "$up_out" | sed 's/^/achilles-staging: up: /' >&3 || true
     rm -f "$up_out"
+    trap - INT TERM
     if [ "$had_containers" -eq 0 ]; then
       cleanup_failed_up
       stg_die "recorder failed to start and was stopped again"
@@ -209,7 +228,10 @@ cmd_up() {
       fi
       [ "$cid" != "${PREV_CID[$svc]:-}" ] && any_changed=1
     done
-    if [ "$ps_ok" -eq 1 ] && [ "$any_changed" -eq 1 ]; then
+    if [ "$ps_ok" -eq 0 ]; then
+      stg_die "recorder up failed; could not tell which containers changed — run recorder.sh status, then recorder.sh down"
+    fi
+    if [ "$any_changed" -eq 1 ]; then
       cleanup_failed_up
       stg_die "recorder failed to start and was stopped again"
     fi
@@ -217,6 +239,7 @@ cmd_up() {
   fi
   rm -f "$up_out"
   check_started_services "$had_containers"
+  trap - INT TERM
   printf 'recorder up image=%s\n' "$RECORDER_IMAGE_ID"
 }
 
@@ -230,7 +253,10 @@ cmd_down() {
 
 cmd_status() {
   local count img_id="" cfg_img_id="" svc_out has_rc=0 status_rc=0
-  count="$(stg_rust_recordings_count unfinished)" || count="unknown"
+  if ! count="$(stg_rust_recordings_count unfinished)"; then
+    count="unknown"
+    status_rc=1
+  fi
   if ! svc_out="$(stg_recorder_ctl ps --all --format '{{.Service}} {{.State}}' 2>/dev/null)"; then
     printf 'services=unknown\n'
     status_rc=1
