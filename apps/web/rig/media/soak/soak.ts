@@ -7,7 +7,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpus, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { hostOf } from '../cases/host.ts';
@@ -26,7 +26,7 @@ import { openCalmWatcher, type MinuteContext } from './calm.ts';
 import { createSoakClock } from './clock.ts';
 import { createSoakDocker } from './docker.ts';
 import { createOverloadController, IpPool, overloadHostSpec } from './drivers.ts';
-import { buildConfig, buildPlan, CALM_PEOPLE, minuteContext } from './plan.ts';
+import { buildConfig, buildPlan, CALM_PEOPLE, minuteContext, resolveCores } from './plan.ts';
 import { reportFolder } from './report.ts';
 import { createRoomRunner } from './rooms.ts';
 import { createSampler, type SamplerState } from './sampler.ts';
@@ -215,7 +215,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     calm.markReady(t0);
     writeFileSync(join(out, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
     writeAct({ t: t0, kind: 'start', room: 'calm', people: CALM_PEOPLE.length, detail: { seed: config.seed, rehearsal: config.rehearsal, keepFreeGb: config.keepFreeGb, outDir: out, dockerRoot } });
-    console.log(`soak started: ${config.recipeName}, seed=${config.seed}, duration=${Math.round(config.durationMs / 60_000)}m, drain=${Math.round(config.drainMs / 60_000)}m, keepFreeGb=${config.keepFreeGb}, out=${out}, dockerRoot=${dockerRoot ?? 'unknown'}`);
+    console.log(`soak started: ${config.recipeName}, seed=${config.seed}, duration=${Math.round(config.durationMs / 60_000)}m, drain=${Math.round(config.drainMs / 60_000)}m, cores=${config.cores ?? cores ?? 'unset'}, keepFreeGb=${config.keepFreeGb}, out=${out}, dockerRoot=${dockerRoot ?? 'unknown'}`);
 
     const plan = buildPlan(config);
     const contextAt = (start: number, end: number): MinuteContext => minuteContext(plan, start - t0, end - t0);
@@ -352,6 +352,7 @@ async function main() {
   if (!Number.isFinite(keepFreeGb) || keepFreeGb < 0) throw new Error('--keep-free-gb must be a non-negative number');
   const recipe = readRecipe(values.recipe);
   const seed = values.seed !== undefined ? Number(values.seed) : Math.floor(Math.random() * 1_000_000);
+  const cores = resolveCores(values.cores, cpus().length);
   const config = buildConfig({
     recipeName: recipe.name,
     serverMemory: recipe.memory,
@@ -360,9 +361,10 @@ async function main() {
     seed,
     startedAt: Date.now(),
     keepFreeGb,
+    cores,
     browser: values.browser,
   });
-  process.exit(await runSoak(config, values.recipe, values.out, values.cores));
+  process.exit(await runSoak(config, values.recipe, values.out, cores));
 }
 
 if (import.meta.main) {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { CHURN_SPEC, churnDurationSec, lkPeopleCount, OFFICE_SPEC, OVERLOAD_SPEC } from '../drivers.ts';
-import { buildConfig, buildPlan } from '../plan.ts';
+import { buildConfig, buildPlan, resolveCores } from '../plan.ts';
 
 describe('buildPlan', () => {
   const full = buildConfig({ recipeName: 'lk', serverMemory: '1g', hours: 8, seed: 42, startedAt: 1_000_000 });
@@ -84,5 +84,11 @@ describe('buildPlan', () => {
     expect(churnDurationSec({ startMs: 0, endMs: 30_000, mode: 'cut', returns: false, returnAfterMs: 0 })).toBe(150);
     expect(churnDurationSec({ startMs: 0, endMs: 30_000, mode: 'cut', returns: true, returnAfterMs: 12_000 })).toBe(72);
     expect(churnDurationSec({ startMs: 0, endMs: 30_000, mode: 'leave', returns: false, returnAfterMs: 0 })).toBe(45);
+  });
+
+  test('resolveCores defaults to 0-3 on 4+ CPUs and throws otherwise', () => {
+    expect(resolveCores(undefined, 8)).toBe('0-3');
+    expect(resolveCores('2-5', 8)).toBe('2-5');
+    expect(() => resolveCores(undefined, 2)).toThrow('--cores');
   });
 });
