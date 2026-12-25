@@ -88,7 +88,7 @@ export function MeetingRosterSync(): null {
         return !isSame;
       };
       if (event.type === 'added') {
-        if (event.query.state.status === 'success' && names() && !patchingRecordingDetail) {
+        if (event.query.state.status === 'success' && !patchingRecordingDetail) {
           markDetailSetData(epoch, meetingId);
         }
         return;
