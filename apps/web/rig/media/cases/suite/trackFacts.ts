@@ -1,6 +1,7 @@
 import { NUMBERS } from '../cast.ts';
+import { states } from '../checks.ts';
 import { joinAnswerOf, newsOf, type ToldTrack } from '../signals.ts';
-import type { Case, Look } from '../types.ts';
+import { NotTested, type Case, type Look } from '../types.ts';
 
 const ARRIVE_MS = 8000;
 const SAME_SHAPE = 'early update and late join answer report the same track facts';
@@ -116,7 +117,7 @@ export const trackFacts: Case = {
       return { ...e, detail: { ...e.detail, otherParticipants: others } };
     },
   },
-  async run({ step, join, tell, until, lasts, wired, room }) {
+  async run({ step, join, tell, until, lasts, waitFor, wired, room }) {
     await step('ben joins early without a browser, ana joins and publishes camera and screen', async () => {
       await wired.join('ben', { address: 'older' });
       await join('ana', { room });
@@ -125,6 +126,13 @@ export const trackFacts: Case = {
         tell('ana', 'publish', { source: 'screen_share', person: NUMBERS.ana, size: 'screen' }),
       ]);
     });
+
+    let agent = '';
+    await waitFor(1000, ({ events }) => {
+      agent = String(states(events, 'ana', 'page').at(-1)?.detail?.agent ?? '');
+      return agent !== '';
+    });
+    if (agent.includes('Firefox')) throw new NotTested('the expected values are those of Chrome, Firefox sends other layers');
 
     let early = new Map<string, ReturnType<typeof normalizeTrack>>();
     const readEarly: Look = (seen) => {

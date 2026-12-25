@@ -58,6 +58,7 @@ the case is `NOT TESTED`.
 - `h264-publisher` offers H.264 and nothing else, also when the room says that it does not want it, because
   the client library would change to VP8 by itself. A browser without H.264 gives `NOT TESTED`. A server
   that leaves the offer without an answer fails.
+- `track-facts` compares with what Chrome sends. Firefox gives `NOT TESTED`.
 - `many-tracks` needs the image `livekit/livekit-cli:v2.20.1` on the machine.
 
 ## People without a browser

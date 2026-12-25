@@ -173,7 +173,7 @@ const ROWS: Row[] = [
     wrong: {
       adds: {
         after: (e) => e.who === 'cleo' && e.name === 'held',
-        ms: 200,
+        ms: 7000,
         what: { who: 'cleo', name: 'connected' },
       },
     },
@@ -231,6 +231,19 @@ const ROWS: Row[] = [
     which: trackFacts,
     result: 'pass',
     checkOrReason: '',
+  },
+  {
+    name: 'track-facts: Firefox is not tested',
+    which: trackFacts,
+    wrong: {
+      adds: {
+        after: (e) => e.who === 'ben' && e.name === 'signal.join',
+        ms: 0,
+        what: { who: 'ana', name: 'page', detail: { agent: 'Mozilla/5.0 Gecko/20100101 Firefox/162.0' } },
+      },
+    },
+    result: 'not-tested',
+    checkOrReason: 'the expected values are those of Chrome, Firefox sends other layers',
   },
   {
     name: 'track-facts: first update without mid then second complete passes',
