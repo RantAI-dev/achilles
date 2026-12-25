@@ -15,8 +15,9 @@
  * cannot go down, and a room with no activity baseline at all never stalls. A fresh
  * transport object (full reconnect) starts unproven, so no stale state carries over.
  * The stall is counted in polls, not wall-clock reads: polls are the clock here.
- * Each poll compares the sum with the poll before it, so a sum that falls because a
- * stats entry left or started anew costs one silent poll and nothing more.
+ * Each poll compares the sum with the last sum above zero, so a sum that falls because a
+ * stats entry left or started anew counts as silent polls until it grows again, and never
+ * has to climb back over an old high. A poll without stats keeps the sum it compares with.
  */
 export interface LinkTransport {
   getConnectionState(): string;
@@ -149,7 +150,7 @@ export function createLocalLinkMonitor(options: LocalLinkMonitorOptions): LocalL
           } else {
             state.silentPolls += 1;
           }
-          // The sum at the last poll, not the highest one: a receiver that is used for another
+          // The last sum above zero, not the highest one: a receiver that is used for another
           // track counts from zero again, and the sum must not have to climb back over its old high.
           state.lastTotal = total;
         } else if (state.seenActivity) {
