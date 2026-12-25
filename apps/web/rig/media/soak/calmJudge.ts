@@ -43,6 +43,28 @@ function hasClockStep(acts: readonly Act[], start: number, end: number): boolean
   });
 }
 
+function actualReloadSpans(acts: readonly Act[], leaveAt: number): { start: number; end: number }[] {
+  const sorted = [...acts].sort((a, b) => a.t - b.t);
+  const open = new Map<string, number>();
+  const spans: { start: number; end: number }[] = [];
+  for (const a of sorted) {
+    if (a.kind === 'calm-reload-start' && a.who) open.set(a.who, a.t);
+    else if (a.kind === 'calm-reload-end' && a.who) {
+      const start = open.get(a.who);
+      if (start !== undefined) {
+        spans.push({ start, end: a.t });
+        open.delete(a.who);
+      }
+    }
+  }
+  // A reload that never wrote calm-reload-end stays open until calm-leave/end.
+  for (const start of open.values()) spans.push({ start, end: leaveAt });
+  return spans;
+}
+
+const inSpans = (spans: readonly { start: number; end: number }[], start: number, end: number): boolean =>
+  spans.some((sp) => start < sp.end && end > sp.start);
+
 function isMeasuredMinute(m: CalmMinute | undefined, acts: readonly Act[]): boolean {
   if (!m || m.voided) return false;
   if (!m.ways || m.ways.length < EXPECTED_WAYS) return false;
@@ -75,6 +97,7 @@ export function judgeCalmAllTime(
 ): JudgeRow {
   const name = 'Calm room, all the time';
   const leaveAt = acts.find((a) => a.kind === 'calm-leave')?.t ?? lastT;
+  const reloadSpans = actualReloadSpans(acts, leaveAt);
   const activeMinutes = calmMinutes.filter((m) => m.start < leaveAt);
 
   if (activeMinutes.length === 0 && samples.length === 0) {
@@ -83,7 +106,7 @@ export function judgeCalmAllTime(
 
   // Real failures always take priority over coverage gaps.
   for (const m of activeMinutes) {
-    if (m.reloading) continue;
+    if (m.reloading || inSpans(reloadSpans, m.start, m.end)) continue;
     if (m.disconnects > 0 || m.reconnects > 0) {
       return {
         name,
@@ -98,7 +121,7 @@ export function judgeCalmAllTime(
     }
   }
   for (const s of samples) {
-    if (s.t >= leaveAt || s.calm.reloadActive) continue;
+    if (s.t >= leaveAt || s.calm.reloadActive || inSpans(reloadSpans, s.t, s.t + 1)) continue;
     if (s.calm.disconnects > 0 || s.calm.reconnects > 0) {
       return {
         name,
@@ -188,9 +211,11 @@ export function judgeCalmOverload(
   const name = 'Calm room beside the overloaded one';
   const t0 = config.startedAt;
   const leaveAt = acts.find((a) => a.kind === 'calm-leave')?.t ?? lastT;
+  const reloadSpans = actualReloadSpans(acts, leaveAt);
   const plan = buildPlan(config);
   const badOverloads = failedOverloadSpans(acts);
   const touchesBadOverload = (m: { start: number; end: number }) => badOverloads.some((s) => m.start < s.end && m.end > s.start);
+  const isReloading = (m: CalmMinute) => m.reloading || inSpans(reloadSpans, m.start, m.end);
 
   let expectedOn = 0;
   let expectedOff = 0;
@@ -205,10 +230,10 @@ export function judgeCalmOverload(
     else expectedOff++;
   }
 
-  const excludedOverload = calmMinutes.filter((m) => !m.reloading && !m.resting && touchesBadOverload(m)).length;
+  const excludedOverload = calmMinutes.filter((m) => !isReloading(m) && !m.resting && touchesBadOverload(m)).length;
   const nonReload = calmMinutes.filter(
     (m) =>
-      !m.reloading &&
+      !isReloading(m) &&
       !m.resting &&
       !touchesBadOverload(m) &&
       (m.overloadState ?? (m.overloadOn ? 'on' : 'off')) !== 'mixed',

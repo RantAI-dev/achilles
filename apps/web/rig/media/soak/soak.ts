@@ -218,7 +218,10 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     console.log(`soak started: ${config.recipeName}, seed=${config.seed}, duration=${Math.round(config.durationMs / 60_000)}m, drain=${Math.round(config.drainMs / 60_000)}m, cores=${config.cores ?? cores ?? 'unset'}, keepFreeGb=${config.keepFreeGb}, out=${out}, dockerRoot=${dockerRoot ?? 'unknown'}`);
 
     const plan = buildPlan(config);
-    const contextAt = (start: number, end: number): MinuteContext => minuteContext(plan, start - t0, end - t0);
+    const contextAt = (start: number, end: number): MinuteContext => {
+      const ctx = minuteContext(plan, start - t0, end - t0);
+      return state.calmReloading !== null ? { ...ctx, reloading: true } : ctx;
+    };
 
     const rooms = createRoomRunner({
       t0,
