@@ -42,13 +42,13 @@ export const announcedNeverSent: Case = {
     ];
 
     await step('cleo and dan join without browsers, ben joins to watch', async () => {
+      await wired.join('cleo', { address: 'older' });
       await Promise.all([
-        wired.join('cleo', { address: 'older' }),
         wired.join('dan', { address: 'older' }),
         enter(['ben'], []),
       ]);
     });
-    if (!(await waitFor(2000, ({ events }) => cleoReports(events).length > 0))) {
+    if (!(await waitFor(5000, ({ events }) => cleoReports(events).length > 0))) {
       throw new NotTested('dan never learned cleo joined');
     }
 

@@ -1,8 +1,8 @@
 /** Table of broken-server rules and proofs for eight of the cases. */
 import { expect, test } from 'bun:test';
-import type { Commands, PersonView } from '../../driver/protocol.ts';
+import type { PersonView } from '../../driver/protocol.ts';
 import type { RigEvent } from '../../types.ts';
-import type { Case, Stage } from '../types.ts';
+import type { Case } from '../types.ts';
 import { lastWord } from '../suite/lastWord.ts';
 import { leftWhileAway } from '../suite/leftWhileAway.ts';
 import { metadataFromToken } from '../suite/metadataFromToken.ts';
@@ -12,28 +12,7 @@ import { resumeFirstWord } from '../suite/resumeFirstWord.ts';
 import { roomEnds } from '../suite/roomEnds.ts';
 import { subscribeRounds } from '../suite/subscribeRounds.ts';
 import { play, type Wrong } from './call.ts';
-
-const through = (which: Case, wrap: (stage: Stage) => Partial<Stage>): Case => ({
-  ...which,
-  run: (stage) => which.run({ ...stage, ...wrap(stage) }),
-});
-
-type AnyTell = (who: string, name: string, needs: Record<string, unknown>) => Promise<unknown>;
-
-/** The case with somebody between it and the pages. */
-const tells = (which: Case, instead: (tell: AnyTell, ...asked: Parameters<AnyTell>) => Promise<unknown>): Case =>
-  through(which, (stage) => ({ tell: ((...asked) => instead(stage.tell as AnyTell, ...asked)) as AnyTell as Stage['tell'] }));
-
-type View = Commands['look']['gives'];
-
-/** What this person sees is changed. `nth` counts the looks from 1. */
-const looks = (which: Case, person: string, change: (view: View, nth: number) => View): Case => {
-  let nth = 0;
-  return tells(which, async (tell, who, name, needs) => {
-    const out = await tell(who, name, needs);
-    return who === person && name === 'look' ? change(out as View, ++nth) : out;
-  });
-};
+import { looks, patchParticipants, tells, through, type View } from './wraps.ts';
 
 /** The camera of ana looks unmuted. */
 const unmuted = (view: View): View => ({
@@ -41,19 +20,6 @@ const unmuted = (view: View): View => ({
   others: view.others.map((p) =>
     (p.identity === 'ana' ? { ...p, tracks: p.tracks.map((t) => (t.source === 'camera' ? { ...t, muted: false } : t)) } : p)),
 });
-
-const patchParticipants = (
-  e: RigEvent,
-  who: string,
-  eventName: 'signal.update' | 'signal.join',
-  fn: (list: Record<string, unknown>[]) => Record<string, unknown>[],
-): RigEvent => {
-  if (e.k !== 'state' || e.who !== who || e.name !== eventName) return e;
-  if (eventName === 'signal.update') {
-    return { ...e, detail: { ...e.detail, participants: fn((e.detail?.participants ?? []) as Record<string, unknown>[]) } };
-  }
-  return { ...e, detail: { ...e.detail, otherParticipants: fn((e.detail?.otherParticipants ?? []) as Record<string, unknown>[]) } };
-};
 
 interface Row {
   name: string;
