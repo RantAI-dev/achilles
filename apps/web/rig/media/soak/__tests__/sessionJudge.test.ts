@@ -82,6 +82,11 @@ describe('one session, all the time', () => {
     expect(reloaded('participantDisconnected')).toBe('fails');
   });
 
+  test('a look that answers once the calm room has left is not judged', () => {
+    const row = after((f) => f.sessions.push({ t: f.acts.find((a) => a.kind === 'calm-leave')!.t + 100, k: 'seen', who: 'ana', seen: null }));
+    expect(row.outcome).toBe('holds');
+  });
+
   test('what is said once the calm room is leaving is not judged', () => {
     const row = after((f) => says(f, f.acts.find((a) => a.kind === 'calm-leave')!.t + 100, 'cleo', 'disconnected'));
     expect(row.outcome).toBe('holds');
