@@ -177,6 +177,17 @@ describe('a join answer that names a recording', () => {
     noteJoinAnswer(0, MEETING_ID, { activeRecording: REC_1 }, asked);
     expect([kept()?.id, shown(null)]).toEqual(['rec-2', null]);
   });
+
+  it('has nothing to ask about when an event has ended that recording since the question left', () => {
+    const asked = asks();
+    told('processing', 5);
+    expect(noteJoinAnswer(0, MEETING_ID, { activeRecording: REC_1 }, asked)).toBe(null);
+  });
+
+  it('is asked about when that recording ended before the question left', () => {
+    told('processing', 5);
+    expect(noteJoinAnswer(0, MEETING_ID, { activeRecording: REC_1 }, asks())?.id).toBe('rec-1');
+  });
 });
 
 describe('a fetched meeting that names no recording, while the media room still says that it records', () => {
