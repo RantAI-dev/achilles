@@ -26,6 +26,7 @@ mod early_settings;
 mod engine;
 pub mod ids;
 mod media;
+mod offers;
 pub mod pc;
 pub mod queue;
 mod request_checks;

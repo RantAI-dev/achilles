@@ -112,6 +112,9 @@ pub enum Relay {
     Signal { sub: SubId, msg: Box<pb::SignalResponse> },
     KeyframeReq { track: TrackRef, layer: u8, codec: Option<Codec> },
     SubState { sub: SubId, connected: bool },
+    /// the client had its time to answer an offer for this connection, and why its last
+    /// answer was refused, if one came
+    NoAnswer { sub: SubId, refused: Option<&'static str> },
     /// the network of the client went away or came back
     SubLink { sub: SubId, link: crate::away::Link },
     SubStats { sub: SubId, loss: f32, rtt_ms: u32 },
@@ -259,9 +262,9 @@ impl Engine {
                         pc.ice_restart_needed = true;
                         pc.heard.resumed(now);
                         if let Some(pending) = &mut pc.pending {
-                            pc.offer_id += 1;
-                            pending.offer.id = pc.offer_id;
+                            (pending.waited, pending.refused) = (Duration::ZERO, None);
                         }
+                        pc.renew_offer();
                     }
                     // an offer the client may never have got comes first; its answer
                     // starts the next one (LiveKit: "ice restart pending")
@@ -306,6 +309,7 @@ impl Engine {
                 self.request_codec_keyframe(track.key, layer, codec, now)
             }
             Relay::SubState { sub, connected } => self.on_sub_state(sub.pid, connected, now),
+            Relay::NoAnswer { sub, refused } => self.on_no_answer(sub.pid, refused),
             Relay::SubLink { sub, link } => self.on_client_link(sub.pid, true, link, now),
             Relay::SubStats { sub, loss, rtt_ms } => self.on_sub_stats(sub.pid, loss, rtt_ms),
             Relay::DownState { sub, track, state } => {
@@ -579,7 +583,6 @@ impl Engine {
         let Some((offer, pending)) = api.apply() else { return };
         pc.offer_id += 1;
         let offer_id = pc.offer_id;
-        pc.negotiation_started = Some(now);
         let mid_to_track_id =
             s.downtracks.values().filter_map(|dt| dt.mid.map(|m| (m.to_string(), dt.meta.track_sid.clone()))).collect();
         let offer = pb::SessionDescription {
@@ -588,7 +591,8 @@ impl Engine {
             id: offer_id,
             mid_to_track_id,
         };
-        pc.pending = Some(PendingOffer { change: pending, offer: Box::new(offer), first_id: offer_id });
+        let (first_id, waited, refused) = (offer_id, Duration::ZERO, None);
+        pc.pending = Some(PendingOffer { change: pending, offer: Box::new(offer), first_id, waited, refused });
         if let Some(ufrag) = new_ufrag {
             // keep the previous ufrag routable until the client switches over
             self.add_ufrag(pc_id, ufrag);
@@ -598,7 +602,7 @@ impl Engine {
     }
 
     /// The offer that has no answer yet, if there is one.
-    fn send_offer(&mut self, sub: SubId, pc_id: PcId, now: Instant) {
+    pub(crate) fn send_offer(&mut self, sub: SubId, pc_id: PcId, now: Instant) {
         let Some(pending) = self.pcs.get(&pc_id).and_then(|pc| pc.pending.as_ref()) else { return };
         let offer = Resp::Offer((*pending.offer).clone());
         self.sub_signal(sub, offer, now);
@@ -617,8 +621,13 @@ impl Engine {
     fn sub_answer(&mut self, sub: SubId, id: u32, sdp: &str, now: Instant) {
         let Some(pc_id) = self.subs.get(&sub).map(|s| s.pc) else { return };
         let Some(pc) = self.pcs.get_mut(&pc_id) else { return };
-        if let Err(e) = pc.accept_answer(id, sdp) {
-            tracing::warn!(?sub, "subscriber answer: {e}");
+        if !pc.awaits(id) {
+            tracing::debug!(?sub, id, "an answer to another offer");
+            return;
+        }
+        if let Err(why) = pc.accept_answer(sdp) {
+            tracing::debug!(?sub, why, "an answer is refused");
+            self.answer_refused(sub, pc_id, why, now);
             return;
         }
         let Some(s) = self.subs.get_mut(&sub) else { return };
