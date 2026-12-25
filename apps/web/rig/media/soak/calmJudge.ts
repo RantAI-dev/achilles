@@ -6,6 +6,8 @@ import type { Act, CalmComparison, CalmMinute, JudgeRow, Sample, SampleGap, Soak
 const MINUTE_MS = 60_000;
 const CALM_FROZEN_DELTA_MS = 500;
 const CALM_SOUND_DELTA_MS = 200;
+/** A way that lost this share of the judged time carried no sound at all. */
+const SILENT_SHARE = 0.95;
 const EXPECTED_WAYS = 6;
 const MIN_MEASURED_SHARE = 0.9;
 const MAX_HOLE_MINUTES = 3;
@@ -28,7 +30,8 @@ function deadWayFault(m: CalmMinute): string | null {
     if (w.picturesPerSecond <= 0 || w.frozenMs === null) {
       return `${w.viewer}<-${w.from} showed no new picture`;
     }
-    if (w.soundGoneMs === null && w.soundReason === null) {
+    const silent = w.soundGoneMs !== null && w.soundGoneMs >= SILENT_SHARE * (w.soundJudgedMs ?? m.end - m.start);
+    if (silent || (w.soundGoneMs === null && w.soundReason === null)) {
       return `${w.viewer}<-${w.from} carried no sound`;
     }
   }

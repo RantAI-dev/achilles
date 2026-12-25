@@ -5,12 +5,18 @@ import { pictureMetrics } from '../metrics/pictures.ts';
 import { soundGone } from '../metrics/sound.ts';
 import { validity } from '../metrics/validity.ts';
 import { soundOf, type Watched } from '../metrics/watch.ts';
+import { settledStep } from '../metrics/clock.ts';
 import type { RigEvent, StepMark } from '../types.ts';
 import type { CalmMinute, CalmWayMetric, OverloadWindowState } from './types.ts';
 
 const MINUTE_MS = 60_000;
 const KEEP_MS = 180_000;
 const MAX_THROTTLED = 0.05;
+
+const judgedMs = (events: readonly RigEvent[], from: string, mark: StepMark): number | undefined => {
+  const part = settledStep(events, from, mark);
+  return part ? part.end - part.start : undefined;
+};
 
 export interface MinuteContext {
   overloadState: OverloadWindowState;
@@ -165,6 +171,7 @@ export function openCalmWatcher(
             picturesPerSecond: Number(pic.picturesPerSecond.toFixed(2)),
             soundGoneMs: snd && !snd.unsteady ? snd.goneMs : null,
             soundReason,
+            ...(snd ? { soundJudgedMs: judgedMs(events, watch.from, mark) } : {}),
           });
           if (hasPic) {
             frozenSum += pic.frozenMs;

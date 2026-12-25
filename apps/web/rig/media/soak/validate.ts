@@ -58,6 +58,7 @@ export function sanitizeCalmMinute(m: CalmMinute): CalmMinute {
       ...w,
       frozenMs: nonNeg(w.frozenMs),
       soundGoneMs: nonNeg(w.soundGoneMs),
+      soundJudgedMs: nonNeg(w.soundJudgedMs) ?? undefined,
       picturesPerSecond: nonNeg(w.picturesPerSecond) ?? 0,
     })),
   };
