@@ -13,6 +13,7 @@ import { layers } from './suite/layers.ts';
 import { leftWhileAway } from './suite/leftWhileAway.ts';
 import { metadataFromToken } from './suite/metadataFromToken.ts';
 import { mute } from './suite/mute.ts';
+import { mutedFromTheStart } from './suite/mutedFromTheStart.ts';
 import { nine } from './suite/nine.ts';
 import { oneToOne } from './suite/oneToOne.ts';
 import { publishAgain } from './suite/publishAgain.ts';
@@ -39,5 +40,5 @@ export const CASES: readonly Case[] = [
   join, oneToOne, five, twoRooms, mute, kick, deleteRoom, data, shortCut, resumeAfterCut, resumeAsked,
   fullReconnect, sameName, sameMoment, screenShare, speakers,
   quality, resumePublish, layers, recording, tcpOnly, udpDies, nine, h264,
-  tokenRefused, roomList, deleteTells, joinAnswer, heldNegotiation, resumeFirstWord, leftWhileAway, lastWord, metadataFromToken, roomEnds, subscribeRounds, publishAgain,
+  tokenRefused, roomList, deleteTells, joinAnswer, heldNegotiation, resumeFirstWord, leftWhileAway, lastWord, metadataFromToken, roomEnds, subscribeRounds, publishAgain, mutedFromTheStart,
 ];
