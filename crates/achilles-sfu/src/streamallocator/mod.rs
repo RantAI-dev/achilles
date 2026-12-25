@@ -26,8 +26,8 @@
 //! - The probe mode `media` (`:1339-1354`): LiveKit's default is `padding`.
 //!   [`StreamAllocator::new`] answers with an error for it
 //! - The log lines and the `String` methods, also the sums that only a log line reads
-//! - The mutex and the shadow copy of the track list (`:1436-1441`), which exist for Go's threads.
-//!   The stop flag stays: it keeps the pings, the queue and a second `stop` still
+//! - The mutex and the shadow copy of the track list (`:1384-1389`, `:1436-1441`), which exist for
+//!   Go's threads. The stop flag stays: it keeps the pings, the queue and a second `stop` still
 
 mod allocate;
 #[cfg(test)]
