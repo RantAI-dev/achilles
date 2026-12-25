@@ -426,7 +426,7 @@ export async function resumeAfterStay(params: {
   const { prompt, session, consent, isSessionActive } = params;
   const { reason } = prompt;
   const check = consent.roomCheck;
-  const wasOff = Boolean(consent.withdrawal?.isOff);
+  const wasOff = Boolean(followedWithdrawal(consent)?.areOff);
   consent.withdrawal = null;
   if (prompt.leftOutUntilStay) {
     if (wasOff && !check.isHolding) await bringDevicesBack(session, consent, isSessionActive, true);
