@@ -76,6 +76,8 @@ pub struct Participant {
     /// a refused announcement of sound or pictures: the offers until it no
     /// longer matters (see `crate::assign`)
     pub refused: [u8; 2],
+    /// a new m-line may be marked as that of the refused announcement
+    pub marks: [bool; 2],
     /// single peer connection mode (one PC carries both directions)
     pub single_pc: bool,
     /// backup-codec publications awaiting their m-line: (cid, track)

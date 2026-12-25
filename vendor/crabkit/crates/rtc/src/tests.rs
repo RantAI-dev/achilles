@@ -61,6 +61,15 @@ fn join(e: &mut Engine, room: &str, identity: &str) -> crate::session::Joined {
 }
 
 fn join_with(e: &mut Engine, room: &str, identity: &str, single_pc: bool) -> crate::session::Joined {
+    connect(e, room, identity, single_pc, false)
+}
+
+/// The same participant again, on a new signal connection.
+fn resume(e: &mut Engine, room: &str, identity: &str) -> crate::session::Joined {
+    connect(e, room, identity, false, true)
+}
+
+fn connect(e: &mut Engine, room: &str, identity: &str, single_pc: bool, reconnect: bool) -> crate::session::Joined {
     let grants = ClaimGrants {
         identity: identity.into(),
         video: Some(VideoGrant { room_join: true, room: room.into(), ..Default::default() }),
@@ -73,7 +82,7 @@ fn join_with(e: &mut Engine, room: &str, identity: &str, single_pc: bool) -> cra
         auto_subscribe: false,
         auto_subscribe_data_track: false,
         adaptive_stream: false,
-        reconnect: false,
+        reconnect,
         reconnect_reason: 0,
         disable_ice_lite: false,
         metadata: None,
@@ -1291,7 +1300,7 @@ fn publisher_answer_respects_disable_dtx() {
     }
 }
 
-/// A section no track was announced for: whether it may pause is not known.
+/// A section that is paired with no track: whether it may pause is not known, so it stays as it was.
 #[test]
 fn publisher_answer_leaves_a_section_without_a_track() {
     let mut e = red_engine();

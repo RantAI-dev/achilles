@@ -3,7 +3,9 @@
 //! The rules, for the m-lines that have no track yet and the tracks and backup
 //! codecs that still wait, sound and pictures apart:
 //!
-//! 1. The msid track id that was announced decides.
+//! 1. The msid track id that was announced decides. When two m-lines of an offer
+//!    have the same one, the first gets the track. That only touches the
+//!    sender's own media.
 //! 2. One m-line and one track are left: they belong together.
 //! 3. The m-lines that send a number of layers go with the tracks announced
 //!    with that number, when only one assignment is possible.
@@ -15,14 +17,26 @@
 //! 5. Otherwise nothing is assigned. The log says so once per m-line, and the
 //!    m-line stays as it is in the answer.
 //!
-//! They run when an offer or an announcement arrives: while a client reconnects,
+//! An m-line that has a track by any of the rules 1 to 4 gets the settings of that
+//! track in the answer, pauses in silence and RED included, also when its id was
+//! not announced.
+//!
+//! The rules run when an offer or an announcement arrives: while a client reconnects,
 //! an offer may come before the announcement of its track. What was assigned
 //! stays, only an id overrules it. A track is bound later, once str0m reports
 //! the m-line, which it does when the connection is up (`match_unbound_media`).
 //!
 //! The m-line of a refused announcement looks like that of any other track. So
 //! rules 2 to 4 rest for its kind until the second offer after the refusal: by
-//! then the client has taken the m-line out.
+//! then the client has taken the m-line out. For a client that keeps it, an
+//! m-line that is new while they rest and nothing of its kind waits is marked as
+//! the refused one, and rules 2 to 4 pass it over for as long as it has its id.
+//!
+//! In doubt nothing is marked. After a resume an offer may come before the
+//! announcement of its track, so a resume ends the marking until the next
+//! refusal. What stays open: the m-line of a refused announcement that is offered
+//! first after a resume, before the refusal, or while a track waits is not marked,
+//! and can take a track that waits after the second offer.
 
 use crabkit_proto as pb;
 use crabkit_sfu::Codec;
@@ -44,6 +58,8 @@ pub struct UnboundMedia {
     pub takes: Option<Awaited>,
     /// the log said that its track is not clear
     pub logged: bool,
+    /// it belongs to a refused announcement: only an id gives it a track
+    pub refused: bool,
 }
 
 /// What an [`UnboundMedia`] publishes.
@@ -57,7 +73,7 @@ pub enum Awaited {
 
 impl UnboundMedia {
     pub fn new(mid: Mid, kind: MediaKind, cid: String, layers: usize) -> Self {
-        Self { mid, kind, cid, layers: layers.max(1), reported: false, takes: None, logged: false }
+        Self { mid, kind, cid, layers: layers.max(1), reported: false, takes: None, logged: false, refused: false }
     }
 }
 
@@ -80,9 +96,15 @@ impl Participant {
     /// track. Those that were waiting keep what is known of them and their
     /// place before the new ones.
     pub fn media_offered(&mut self, mut offered: Vec<UnboundMedia>) {
+        // the rest ends with the second offer
+        let rests = |k: usize, kind| self.marks[k] && self.refused[k] > 1 && self.waiting(kind).is_empty();
+        let marks = [rests(0, MediaKind::Audio), rests(1, MediaKind::Video)];
         for m in &mut offered {
             if let Some(old) = self.unbound.iter().find(|old| old.mid == m.mid) {
                 (m.reported, m.takes, m.logged) = (old.reported, old.takes.clone(), old.logged);
+                m.refused = old.refused && old.cid == m.cid;
+            } else {
+                m.refused = marks[usize::from(m.kind == MediaKind::Video)];
             }
         }
         let place = |m: &UnboundMedia| self.unbound.iter().position(|old| old.mid == m.mid).unwrap_or(usize::MAX);
@@ -96,11 +118,12 @@ impl Participant {
 
     /// An announcement of this kind was refused.
     pub fn track_refused(&mut self, typ: pb::TrackType) {
-        match typ {
-            pb::TrackType::Audio => self.refused[0] = 2,
-            pb::TrackType::Video => self.refused[1] = 2,
-            pb::TrackType::Data => {}
-        }
+        let kind = match typ {
+            pb::TrackType::Audio => 0,
+            pb::TrackType::Video => 1,
+            pb::TrackType::Data => return,
+        };
+        (self.refused[kind], self.marks[kind]) = (2, true);
     }
 
     /// str0m reported the m-line `mid`, which sends. `cid` is asked for when no
@@ -129,7 +152,7 @@ impl Participant {
             }
         }
         for (kind, refused) in [(MediaKind::Audio, self.refused[0]), (MediaKind::Video, self.refused[1])] {
-            let open = |i: &usize| taken[*i].is_none() && self.unbound[*i].kind == kind;
+            let open = |i: &usize| taken[*i].is_none() && self.unbound[*i].kind == kind && !self.unbound[*i].refused;
             let lines: Vec<usize> = (0..taken.len()).filter(open).collect();
             let mut waiting = self.waiting(kind);
             waiting.retain(|(t, _)| !taken.iter().flatten().any(|other| other == t));

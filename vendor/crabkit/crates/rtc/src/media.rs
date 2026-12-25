@@ -288,7 +288,9 @@ impl Engine {
     }
 
     /// The client's offer was accepted: note which of its m-lines `offered`
-    /// still need a track, under the track ids this offer gives them. One of
+    /// still need a track, under the track ids this offer gives them. An id that
+    /// nobody announced counts too: a section that is paired with a track gets
+    /// the settings of that track in the answer (see `crate::assign`). One of
     /// `sent_before` that is not waiting already had its track. The client goes
     /// on sending after that was taken down, and str0m does not report it again.
     pub(crate) fn await_offered_media(&mut self, pid: Pid, offered: Vec<UnboundMedia>, sent_before: &HashSet<Mid>) {
