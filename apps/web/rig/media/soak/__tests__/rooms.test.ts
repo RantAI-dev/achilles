@@ -138,10 +138,17 @@ describe('failed container starts', () => {
     // Exiting a tc-* sidecar records a rig-fault on room 'overload'.
     await runner.onContainerDied('tc-server');
     expect(acts.filter((a) => a.kind === 'rig-fault' && a.room === 'overload').length).toBe(faultsBefore + 2);
-    // It is started again so that one fault does not cost every later overload, but only once.
+    // It is started again once per part and overload period.
     expect(restarted).toEqual(['tc-server']);
     await runner.onContainerDied('tc-server');
     expect(restarted).toEqual(['tc-server']);
+    // In the next overload period, the same shaper may be started again once.
+    await runner.stopOverload();
+    await runner.startOverload(60);
+    await runner.onContainerDied('tc-server');
+    expect(restarted).toEqual(['tc-server', 'tc-server']);
+    await runner.onContainerDied('tc-server');
+    expect(restarted).toEqual(['tc-server', 'tc-server']);
   });
 
   test('early lk exit records redacted last log line capped at 200 characters', async () => {
