@@ -220,11 +220,11 @@ cmd_up() {
     PREV_CID[$svc]="$cid"
   done
   on_up_signal() {
-    trap - INT TERM
+    trap - INT TERM HUP
     stg_die "recorder up interrupted; containers or scratch volume may be left behind — run recorder.sh status, then recorder.sh down"
   }
   # Set until up ends: the volume removal, up, the settle check and the clean-up of a failed up.
-  trap on_up_signal INT TERM
+  trap on_up_signal INT TERM HUP
   if [ "$had_containers" -eq 0 ]; then
     docker volume rm -f "$SCRATCH_VOLUME" >/dev/null 2>&1 \
       || stg_die "could not remove stale scratch volume $SCRATCH_VOLUME; aborting up"
@@ -247,7 +247,7 @@ cmd_up() {
   fi
   rm -f "$up_out"
   check_started_services "$had_containers"
-  trap - INT TERM
+  trap - INT TERM HUP
   printf 'recorder up image=%s\n' "$RECORDER_IMAGE_ID"
 }
 
