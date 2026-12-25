@@ -61,12 +61,14 @@ function judgeServer(samples: readonly Sample[], t0: number, lastT: number, gaps
     if (s.server.restarts !== null && s.server.restarts > 0) {
       return { name, outcome: 'fails', firstFailureAt: s.t, detail: `restarts=${s.server.restarts} at ${fmtTime(s.t, t0)}` };
     }
-    if (s.server.panicLines > 0) {
+    if (s.server.panicLines !== null && s.server.panicLines > 0) {
       const at = s.server.firstPanicAt ?? s.t;
       return { name, outcome: 'fails', firstFailureAt: at, detail: `panic line at ${fmtTime(at, t0)}: ${s.server.firstPanicText ?? 'panic'}` };
     }
   }
-  const complete = samples.filter((s) => s.server.pid !== null && s.server.running !== null && s.server.restarts !== null);
+  const complete = samples.filter(
+    (s) => s.server.pid !== null && s.server.running !== null && s.server.restarts !== null && s.server.panicLines !== null,
+  );
   if (samples.length === 0 || complete.length === 0) {
     return { name, outcome: 'can-not-tell', detail: 'no complete server state samples recorded' };
   }
@@ -308,7 +310,7 @@ export function judgeSoak(given: {
   const stopReason = acts.find((a) => a.kind === 'stop-reason')?.detail?.reason as string | undefined;
   const gaps = findGaps(samples, t0, lastT);
   const apiGaps = findGaps(samples.filter((s) => s.apiRooms !== null), t0, lastT);
-  const calmOverload = judgeCalmOverload(config, acts, calmMinutes, lastT, gaps);
+  const calmOverload = judgeCalmOverload(config, acts, samples, calmMinutes, lastT, gaps);
 
   const rawRows: JudgeRow[] = [
     judgeServer(samples, t0, lastT, gaps),

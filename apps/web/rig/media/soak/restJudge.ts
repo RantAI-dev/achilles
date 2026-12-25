@@ -119,7 +119,12 @@ export function judgeMemory(
   const limit = Math.max(m0 * 0.1, 10 * MB);
   const diff = mN - m0;
   const rise = linearSlopeRise(afterHour.map((s) => ({ t: s.t, v: s.server.workingSetBytes! })));
-  const detail = `first ${fmtMb(m0)}, last ${fmtMb(mN)}, diff ${fmtMb(diff)}, trend ${fmtMb(rise)}, limit ${fmtMb(limit)}`;
+  let peak = afterHour[0]!;
+  for (const s of afterHour) {
+    if (s.server.workingSetBytes! > peak.server.workingSetBytes!) peak = s;
+  }
+  const peakMin = Math.round((peak.t - config.startedAt) / 60_000);
+  const detail = `first ${fmtMb(m0)}, last ${fmtMb(mN)}, diff ${fmtMb(diff)}, trend ${fmtMb(rise)}, limit ${fmtMb(limit)}, highest ${fmtMb(peak.server.workingSetBytes!)} at +${peakMin}m`;
   // Only a rise fails; a fall does not.
   if (diff > limit || rise > limit) {
     return { name, outcome: 'fails', firstFailureAt: afterHour[afterHour.length - 1]!.t, detail };

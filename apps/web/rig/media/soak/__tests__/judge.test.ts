@@ -98,6 +98,12 @@ function healthyFixture() {
   }
 
   const acts: Act[] = [{ t: T0, kind: 'start' }];
+  for (const sp of plan.overloads) {
+    acts.push(
+      { t: T0 + sp.start, kind: 'overload-start', room: 'overload', people: 7 },
+      { t: T0 + sp.end, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: 500, droppedDown: 50 } },
+    );
+  }
   for (const o of plan.offices) {
     acts.push({ t: T0 + o.joinMs, kind: 'office-start', room: o.room, people: o.size });
     acts.push({ t: T0 + o.cutMs, kind: 'office-cut', room: o.room, people: o.size });
@@ -440,32 +446,54 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
 
   test('overload is excluded from People, checked in Rooms after overload-stop, and drops checked per period', () => {
     const f = healthyFixture();
+    f.acts = f.acts.filter((a) => a.kind !== 'overload-start' && a.kind !== 'overload-stop');
+    const first = buildPlan(f.config).overloads[0]!;
     f.acts.push(
-      { t: T0 + 10 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
-      { t: T0 + 20 * MIN, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: 0, droppedDown: 0 } },
+      { t: T0 + first.start, kind: 'overload-start', room: 'overload', people: 7 },
+      { t: T0 + first.end, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: 0, droppedDown: 0 } },
     );
-    const mismatch = f.samples.find((s) => s.t === T0 + 15 * MIN)!;
+    const mismatch = f.samples.find((s) => s.t === T0 + first.start + 5 * MIN)!;
     mismatch.expectedPeopleByRoom.overload = 7;
     mismatch.apiRooms!.push({ name: 'overload', people: 5 });
     const r = judgeSoak(f);
     expect(rowOf(r, 'People').outcome).toBe('holds');
     expect(rowOf(r, 'Calm room beside the overloaded one').outcome).toBe('can-not-tell');
 
-    // Unknown drops in one period exclude that period's minutes and report excludedOverload.
+    // Unknown drops in one planned period exclude that period's minutes and report excludedOverload.
     const u = healthyFixture();
-    u.acts.push(
-      { t: T0 + 10 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
-      { t: T0 + 20 * MIN, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: null, droppedDown: null } },
-      { t: T0 + 30 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
-      { t: T0 + 40 * MIN, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: 500, droppedDown: 50 } },
-    );
+    const uStop = u.acts.find((a) => a.kind === 'overload-stop' && a.t === T0 + first.end)!;
+    uStop.detail = { droppedUp: null, droppedDown: null };
     const uRow = rowOf(judgeSoak(u), 'Calm room beside the overloaded one');
     expect(uRow.outcome).toBe('holds');
     expect(uRow.detail).toContain('excludedOverload=');
 
-    const linger = f.samples.find((s) => s.t === T0 + 22 * MIN)!;
+    const linger = f.samples.find((s) => s.t === T0 + first.end + 2 * MIN)!;
     linger.apiRooms!.push({ name: 'overload', people: 0 });
     expect(rowOf(judgeSoak(f), 'Rooms').outcome).toBe('fails');
+  });
+
+  test('overload row returns can-not-tell when acts are missing, starts drift > 30 s, or either drop direction is unknown', () => {
+    const noActs = healthyFixture();
+    noActs.acts = noActs.acts.filter((a) => a.kind !== 'overload-start' && a.kind !== 'overload-stop');
+    expect(rowOf(judgeSoak(noActs), 'Calm room beside the overloaded one').outcome).toBe('can-not-tell');
+
+    const noDown = healthyFixture();
+    for (const a of noDown.acts) {
+      if (a.kind === 'overload-stop') a.detail = { droppedUp: 500, droppedDown: null };
+    }
+    expect(rowOf(judgeSoak(noDown), 'Calm room beside the overloaded one').outcome).toBe('can-not-tell');
+
+    const noUp = healthyFixture();
+    for (const a of noUp.acts) {
+      if (a.kind === 'overload-stop') a.detail = { droppedUp: null, droppedDown: 50 };
+    }
+    expect(rowOf(judgeSoak(noUp), 'Calm room beside the overloaded one').outcome).toBe('can-not-tell');
+
+    const drifted = healthyFixture();
+    for (const a of drifted.acts) {
+      if (a.kind === 'overload-start') a.t += 45_000;
+    }
+    expect(rowOf(judgeSoak(drifted), 'Calm room beside the overloaded one').outcome).toBe('can-not-tell');
   });
 
   test('API silent > 60 s turns room-list rows can-not-tell', () => {
@@ -626,16 +654,16 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(rowOf(judgeSoak(p3), 'Open files, threads').outcome).toBe('can-not-tell');
 
     const badDrops = healthyFixture();
-    badDrops.acts.push(
-      { t: T0 + 10 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
-      { t: T0 + 20 * MIN, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: -5, droppedDown: Number.NaN } },
-    );
+    for (const a of badDrops.acts) {
+      if (a.kind === 'overload-stop') a.detail = { droppedUp: -5, droppedDown: Number.NaN };
+    }
     expect(rowOf(judgeSoak(badDrops), 'Calm room beside the overloaded one').outcome).toBe('can-not-tell');
   });
 
   test('apiFrom/apiTo prevent straddling samples from failing Rooms, People, or Office', () => {
     // Rooms: sample straddles next overload-start (apiTo >= closedUntil).
     const r = healthyFixture();
+    r.acts = r.acts.filter((a) => a.kind !== 'overload-start' && a.kind !== 'overload-stop');
     r.acts.push(
       { t: T0 + 10 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
       { t: T0 + 12 * MIN, kind: 'overload-stop', room: 'overload', people: 0 },
@@ -689,11 +717,14 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
 
     // Fault window over 5% gives can-not-tell, unless a stray room fails first.
     const many = healthyFixture();
-    many.acts.push(
-      { t: T0 + 3 * HOUR, kind: 'churn-start', room: 'c-a', people: 2 },
-      { t: T0 + 3 * HOUR + 10_000, kind: 'churn-leave', room: 'c-a', people: 0 },
-      { t: T0 + 3 * HOUR + 15_000, kind: 'rig-fault', room: 'c-a', detail: { reason: 'boom' } },
-    );
+    for (const [idx, room] of ['c-a', 'c-b'].entries()) {
+      const base = T0 + 3 * HOUR + idx * 3 * MIN;
+      many.acts.push(
+        { t: base, kind: 'churn-start', room, people: 2 },
+        { t: base + 10_000, kind: 'churn-leave', room, people: 0 },
+        { t: base + 15_000, kind: 'rig-fault', room, detail: { reason: 'boom' } },
+      );
+    }
     expect(rowOf(judgeSoak(many), 'Rooms').outcome).toBe('can-not-tell');
     many.samples[5]!.apiRooms!.push({ name: 'stray-room', people: 0 });
     expect(rowOf(judgeSoak(many), 'Rooms').outcome).toBe('fails');
@@ -709,25 +740,14 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
 
   test('failed overload excludes its minutes until the next overload-start', () => {
     const f = healthyFixture();
-    f.acts.push(
-      { t: T0 + 10 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
-      { t: T0 + 12 * MIN, kind: 'rig-fault', room: 'overload', detail: { reason: 'exited' } },
-      { t: T0 + 30 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
-      { t: T0 + 40 * MIN, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: 500, droppedDown: 50 } },
-    );
-    f.calmMinutes.push(
-      {
-        start: T0 + 16 * MIN, end: T0 + 17 * MIN, overloadOn: true, overloadState: 'on',
-        reloading: false, frozenMs: 9000, soundGoneMs: 9000, ways: sixGoodWays(), disconnects: 0, reconnects: 0,
-      },
-      {
-        start: T0 + 35 * MIN, end: T0 + 36 * MIN, overloadOn: true, overloadState: 'on',
-        reloading: false, frozenMs: 250, soundGoneMs: 80, ways: sixGoodWays(), disconnects: 0, reconnects: 0,
-      },
-    );
+    const first = buildPlan(f.config).overloads[0]!;
+    f.acts.push({ t: T0 + first.start + 2 * MIN, kind: 'rig-fault', room: 'overload', detail: { reason: 'exited' } });
+    const badMin = f.calmMinutes.find((m) => m.start >= T0 + first.start + 3 * MIN && m.end <= T0 + first.end)!;
+    badMin.frozenMs = 9000;
+    badMin.soundGoneMs = 9000;
     const row = rowOf(judgeSoak(f), 'Calm room beside the overloaded one');
     expect(row.outcome).toBe('holds');
-    expect(row.detail).toContain('excludedOverload=2');
+    expect(row.detail).toContain('excludedOverload=');
   });
 
   test('report lists early lk exits with count, max 20 lines, and overflow count', () => {
@@ -771,6 +791,7 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
   test('bad overload periods stay in expected counts, missing stop is bad, and unusable minutes are excluded', () => {
     // a: all but two planned overload periods have unknown drops -> expected still includes them -> can-not-tell.
     const f = healthyFixture();
+    f.acts = f.acts.filter((a) => a.kind !== 'overload-start' && a.kind !== 'overload-stop');
     const overloads = buildPlan(f.config).overloads;
     overloads.forEach((sp, i) => {
       f.acts.push({ t: T0 + sp.start, kind: 'overload-start', room: 'overload', people: 7 });
@@ -784,6 +805,7 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
 
     // b: last overload period without overload-stop counts as bad.
     const noStop = healthyFixture();
+    noStop.acts = noStop.acts.filter((a) => a.kind !== 'overload-start' && a.kind !== 'overload-stop');
     for (let i = 0; i < overloads.length; i++) {
       const sp = overloads[i]!;
       noStop.acts.push({ t: T0 + sp.start, kind: 'overload-start', room: 'overload', people: 7 });
@@ -824,5 +846,77 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     // A disconnect in that same faulted minute still fails.
     target.disconnects = 1;
     expect(rowOf(judgeSoak(f), 'Calm room, all the time').outcome).toBe('fails');
+  });
+
+  test('unknown panicLines, calm counters, and api people return can-not-tell in all items and hold in one item', () => {
+    const badValues: (number | null)[] = [Number.NaN, null, -3];
+    for (const bad of badValues) {
+      // panicLines invalid everywhere -> Server can-not-tell; in one sample -> holds.
+      const pAll = healthyFixture();
+      for (const s of pAll.samples) s.server.panicLines = bad;
+      expect(rowOf(judgeSoak(pAll), 'Server').outcome).toBe('can-not-tell');
+      const pOne = healthyFixture();
+      pOne.samples[10]!.server.panicLines = bad;
+      expect(rowOf(judgeSoak(pOne), 'Server').outcome).toBe('holds');
+
+      // calmMinute disconnects/reconnects invalid everywhere -> both calm rows can-not-tell; in one -> hold.
+      for (const field of ['disconnects', 'reconnects'] as const) {
+        const mAll = healthyFixture();
+        for (const m of mAll.calmMinutes) m[field] = bad;
+        const mAllR = judgeSoak(mAll);
+        expect(rowOf(mAllR, 'Calm room, all the time').outcome).toBe('can-not-tell');
+        expect(rowOf(mAllR, 'Calm room beside the overloaded one').outcome).toBe('can-not-tell');
+
+        const mOne = healthyFixture();
+        const mid = mOne.calmMinutes.find((m) => !m.reloading && !m.resting && m.overloadState === 'on')!;
+        mid[field] = bad;
+        const mOneR = judgeSoak(mOne);
+        expect(rowOf(mOneR, 'Calm room, all the time').outcome).toBe('holds');
+        expect(rowOf(mOneR, 'Calm room beside the overloaded one').outcome).toBe('holds');
+
+        // sample calm disconnects/reconnects invalid everywhere -> both calm rows can-not-tell; in one -> hold.
+        const sAll = healthyFixture();
+        for (const s of sAll.samples) s.calm[field] = bad;
+        const sAllR = judgeSoak(sAll);
+        expect(rowOf(sAllR, 'Calm room, all the time').outcome).toBe('can-not-tell');
+        expect(rowOf(sAllR, 'Calm room beside the overloaded one').outcome).toBe('can-not-tell');
+
+        const sOne = healthyFixture();
+        const hit = sOne.samples.find((s) => s.t >= mid.start && s.t < mid.end)!;
+        hit.calm[field] = bad;
+        const sOneR = judgeSoak(sOne);
+        expect(rowOf(sOneR, 'Calm room, all the time').outcome).toBe('holds');
+        expect(rowOf(sOneR, 'Calm room beside the overloaded one').outcome).toBe('holds');
+      }
+
+      // invalid people count on any listed room -> apiRooms null -> room rows can-not-tell everywhere, hold for one sample.
+      const rAll = healthyFixture();
+      for (const s of rAll.samples) {
+        s.apiRooms = [...(s.apiRooms ?? []), { name: 'ghost', people: bad as unknown as number }];
+      }
+      const rAllR = judgeSoak(rAll);
+      expect(rowOf(rAllR, 'Rooms').outcome).toBe('can-not-tell');
+      expect(rowOf(rAllR, 'People').outcome).toBe('can-not-tell');
+      expect(rowOf(rAllR, 'The office').outcome).toBe('can-not-tell');
+
+      const rOne = healthyFixture();
+      rOne.samples[5]!.apiRooms!.push({ name: 'ghost', people: bad as unknown as number });
+      const rOneR = judgeSoak(rOne);
+      expect(rowOf(rOneR, 'Rooms').outcome).toBe('holds');
+      expect(rowOf(rOneR, 'People').outcome).toBe('holds');
+      expect(rowOf(rOneR, 'The office').outcome).toBe('holds');
+    }
+  });
+
+  test('Memory detail names the highest rest and its time while keeping the first-to-last rule', () => {
+    const f = healthyFixture();
+    const afterHr = buildPlan(f.config).rests.filter((r) => T0 + r.end - 5000 >= T0 + HOUR);
+    const spikeRest = afterHr[3]!;
+    const spikeSample = f.samples.find((s) => Math.abs(s.t - (T0 + spikeRest.end - 5000)) <= 20_000)!;
+    spikeSample.server.workingSetBytes = 500 * MB;
+    const peakMin = Math.round((spikeSample.t - T0) / MIN);
+    const row = rowOf(judgeSoak(f), 'Memory');
+    expect(row.outcome).toBe('holds');
+    expect(row.detail).toContain(`highest 500.0 MB at +${peakMin}m`);
   });
 });

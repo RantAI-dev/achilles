@@ -31,12 +31,18 @@ export function sanitizeSample(s: Sample): Sample {
       pid: posInt(s.server.pid),
       restarts: nonNeg(s.server.restarts),
       running: typeof s.server.running === 'boolean' ? s.server.running : null,
-      panicLines: nonNeg(s.server.panicLines) ?? 0,
+      panicLines: nonNeg(s.server.panicLines),
     },
     apiRooms:
-      s.apiRooms === null
+      !Array.isArray(s.apiRooms) ||
+      s.apiRooms.some((r) => typeof r !== 'object' || r === null || typeof r.name !== 'string' || nonNeg(r.people) === null)
         ? null
-        : s.apiRooms.map((r) => ({ ...r, people: nonNeg(r.people) ?? Number.NaN })).filter((r) => Number.isFinite(r.people)),
+        : s.apiRooms.map((r) => ({ ...r, people: nonNeg(r.people)! })),
+    calm: {
+      ...s.calm,
+      disconnects: nonNeg(s.calm.disconnects),
+      reconnects: nonNeg(s.calm.reconnects),
+    },
   };
 }
 
@@ -46,6 +52,8 @@ export function sanitizeCalmMinute(m: CalmMinute): CalmMinute {
     browserThrottledShare: nonNeg(m.browserThrottledShare),
     frozenMs: nonNeg(m.frozenMs),
     soundGoneMs: nonNeg(m.soundGoneMs),
+    disconnects: nonNeg(m.disconnects),
+    reconnects: nonNeg(m.reconnects),
     ways: m.ways?.map((w) => ({
       ...w,
       frozenMs: nonNeg(w.frozenMs),

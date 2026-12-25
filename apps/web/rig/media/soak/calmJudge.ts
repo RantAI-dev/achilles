@@ -10,6 +10,7 @@ const EXPECTED_WAYS = 6;
 const MIN_MEASURED_SHARE = 0.9;
 const MAX_HOLE_MINUTES = 3;
 const MAX_RELOAD_EXCLUSIONS = 2;
+const OVERLOAD_START_TOLERANCE_MS = 30_000;
 const fmtTime = (t: number, t0: number): string => `+${Math.round((t - t0) / 1000)} s`;
 
 export function hasRigFault(acts: readonly Act[], room: string | undefined, start: number, end: number): Act | undefined {
@@ -65,8 +66,16 @@ function actualReloadSpans(acts: readonly Act[], leaveAt: number): { start: numb
 const inSpans = (spans: readonly { start: number; end: number }[], start: number, end: number): boolean =>
   spans.some((sp) => start < sp.end && end > sp.start);
 
-function isMeasuredMinute(m: CalmMinute | undefined, acts: readonly Act[]): boolean {
+function hasBadSampleCalm(samples: readonly Sample[], start: number, end: number): boolean {
+  return samples.some(
+    (s) => s.t >= start && s.t < end && (s.calm.disconnects === null || s.calm.reconnects === null),
+  );
+}
+
+function isMeasuredMinute(m: CalmMinute | undefined, acts: readonly Act[], samples: readonly Sample[]): boolean {
   if (!m || m.voided) return false;
+  if (m.disconnects === null || m.reconnects === null) return false;
+  if (hasBadSampleCalm(samples, m.start, m.end)) return false;
   if (!m.ways || m.ways.length < EXPECTED_WAYS) return false;
   if (hasRigFault(acts, 'calm', m.start, m.end)) return false;
   if (hasClockStep(acts, m.start, m.end)) return false;
@@ -107,7 +116,7 @@ export function judgeCalmAllTime(
   // Real failures always take priority over coverage gaps.
   for (const m of activeMinutes) {
     if (m.reloading || inSpans(reloadSpans, m.start, m.end)) continue;
-    if (m.disconnects > 0 || m.reconnects > 0) {
+    if ((m.disconnects !== null && m.disconnects > 0) || (m.reconnects !== null && m.reconnects > 0)) {
       return {
         name,
         outcome: 'fails',
@@ -122,7 +131,7 @@ export function judgeCalmAllTime(
   }
   for (const s of samples) {
     if (s.t >= leaveAt || s.calm.reloadActive || inSpans(reloadSpans, s.t, s.t + 1)) continue;
-    if (s.calm.disconnects > 0 || s.calm.reconnects > 0) {
+    if ((s.calm.disconnects !== null && s.calm.disconnects > 0) || (s.calm.reconnects !== null && s.calm.reconnects > 0)) {
       return {
         name,
         outcome: 'fails',
@@ -153,7 +162,7 @@ export function judgeCalmAllTime(
       continue;
     }
     expected++;
-    if (isMeasuredMinute(match, acts)) {
+    if (isMeasuredMinute(match, acts, samples)) {
       measured++;
       hole = 0;
       measuredMinutes.push(match!);
@@ -177,25 +186,27 @@ export function judgeCalmAllTime(
   return { name, outcome: 'holds', detail: summary };
 }
 
-/** Spans where an overload failed, crashed, had unknown drops, or dropped zero packets. */
-function failedOverloadSpans(acts: readonly Act[]): { start: number; end: number }[] {
+/** Spans where a planned overload missed its start/stop, faulted, lacked either drop direction, or dropped zero packets. */
+function failedOverloadSpans(config: SoakConfig, acts: readonly Act[]): { start: number; end: number }[] {
+  const t0 = config.startedAt;
+  const planned = buildPlan(config).overloads;
   const sorted = [...acts].sort((a, b) => a.t - b.t);
   const starts = sorted.filter((a) => a.kind === 'overload-start');
   const stops = sorted.filter((a) => a.kind === 'overload-stop');
   const faults = sorted.filter((a) => a.kind === 'rig-fault' && a.room === 'overload');
   const spans: { start: number; end: number }[] = [];
-  for (let i = 0; i < starts.length; i++) {
-    const start = starts[i]!.t;
-    const nextStart = starts[i + 1]?.t ?? Infinity;
-    const hasFault = faults.some((f) => f.t >= start - 5000 && f.t < nextStart);
-    const stop = stops.find((st) => st.t >= start && st.t < nextStart);
-    const up = stop?.detail?.droppedUp;
-    const down = stop?.detail?.droppedDown;
-    const dropsKnown = typeof up === 'number' || typeof down === 'number';
-    const dropsTotal = (typeof up === 'number' ? up : 0) + (typeof down === 'number' ? down : 0);
-    const badStop = stop === undefined || !dropsKnown || dropsTotal === 0;
-    if (hasFault || badStop) {
-      spans.push({ start, end: nextStart });
+  for (let i = 0; i < planned.length; i++) {
+    const pStart = t0 + planned[i]!.start;
+    const nextPStart = i + 1 < planned.length ? t0 + planned[i + 1]!.start : Infinity;
+    const startAct = starts.find((a) => Math.abs(a.t - pStart) <= OVERLOAD_START_TOLERANCE_MS);
+    const hasFault = faults.some((f) => f.t >= pStart - 5000 && f.t < nextPStart);
+    const stopAct = startAct ? stops.find((st) => st.t >= startAct.t && st.t < nextPStart) : undefined;
+    const up = stopAct?.detail?.droppedUp;
+    const down = stopAct?.detail?.droppedDown;
+    const bothKnown = typeof up === 'number' && typeof down === 'number';
+    const good = startAct !== undefined && stopAct !== undefined && !hasFault && bothKnown && up + down > 0;
+    if (!good) {
+      spans.push({ start: pStart, end: nextPStart });
     }
   }
   return spans;
@@ -204,6 +215,7 @@ function failedOverloadSpans(acts: readonly Act[]): { start: number; end: number
 export function judgeCalmOverload(
   config: SoakConfig,
   acts: readonly Act[],
+  samples: readonly Sample[],
   calmMinutes: readonly CalmMinute[],
   lastT: number,
   gaps: readonly SampleGap[],
@@ -213,7 +225,7 @@ export function judgeCalmOverload(
   const leaveAt = acts.find((a) => a.kind === 'calm-leave')?.t ?? lastT;
   const reloadSpans = actualReloadSpans(acts, leaveAt);
   const plan = buildPlan(config);
-  const badOverloads = failedOverloadSpans(acts);
+  const badOverloads = failedOverloadSpans(config, acts);
   const touchesBadOverload = (m: { start: number; end: number }) => badOverloads.some((s) => m.start < s.end && m.end > s.start);
   const isReloading = (m: CalmMinute) => m.reloading || inSpans(reloadSpans, m.start, m.end);
 
@@ -240,7 +252,7 @@ export function judgeCalmOverload(
   );
   const voidedCount = nonReload.filter((m) => m.voided || hasClockStep(acts, m.start, m.end)).length;
   const usable = nonReload.filter(
-    (m) => isMeasuredMinute(m, acts) && m.frozenMs !== null && m.soundGoneMs !== null,
+    (m) => isMeasuredMinute(m, acts, samples) && m.frozenMs !== null && m.soundGoneMs !== null,
   );
   const on = usable.filter((m) => (m.overloadState ? m.overloadState === 'on' : m.overloadOn));
   const off = usable.filter((m) => (m.overloadState ? m.overloadState === 'off' : !m.overloadOn));

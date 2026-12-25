@@ -55,6 +55,7 @@ bun rig/media/soak/soak.ts --report /tmp/soak-rehearsal
 - A 20-minute rehearsal cannot judge memory growth over hours; the Memory row prints `too short to tell`.
 - Growth in the first hour is treated as warming up and is not judged as a leak.
 - Memory, open files, and threads are judged at rests only, so growth that exists under load and is given back in 90 quiet seconds is not seen.
+- Memory is judged from the first rest after the first hour to the last and their trend; one higher rest between is named in the row detail and does not fail.
 - An `lk` container that ends early counts as a fault of the rig up to 5%; the report names the count and redacted last log lines under `## Early lk exits` (up to 20, then `and n more`).
 - The panic search misses lines that `docker logs` could not return.
 - After `kill -9` of the runner, containers and the run network stay behind. Find and remove them by label:
