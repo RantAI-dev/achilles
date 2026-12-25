@@ -81,6 +81,24 @@ describe('a fetched meeting that names a recording', () => {
     expect([kept()?.id, shown(null)]).toEqual(['rec-1', 'rec-1']);
   });
 
+  it('does not replace a later recording that an event has named since the question left', () => {
+    markDetailFetchStarted(0, MEETING_ID);
+    told('recording', 20, REC_2);
+    markDetailFetchSucceeded(0, MEETING_ID, undefined, REC_1);
+    expect([kept()?.id, shown(REC_1)]).toEqual(['rec-2', 'rec-2']);
+  });
+
+  it('does not bring back a recording that an event has ended a second time since the question left', () => {
+    told('processing', 5);
+    const again = { ...REC_1, updatedAt: minute(6) };
+    fetched(again);
+    expect(shown(again)).toBe('rec-1');
+    told('processing', 7);
+    told('recording', 20, REC_2);
+    told('processing', 25, REC_2);
+    expect(shown(again)).toBe(null);
+  });
+
   describe('when events have ended that recording and the one after it since the question left', () => {
     beforeEach(() => {
       markDetailFetchStarted(0, MEETING_ID);

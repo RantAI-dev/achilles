@@ -285,8 +285,6 @@ function settle(params: RoomSnapshotParams, answer: Awaited<ReturnType<typeof as
     !isHostRecordingStartPending(meeting.id) &&
     isUnconsentedRecording(effective, consent.livekitToken, meeting.id, epoch, runTracker.runId, runTracker.boundByRun);
   if (isUnagreed) {
-    // The page may draw before it has read the answer, and must then find this recording and not the one before it.
-    if (!roomIsRecording && effective.activeRecording) recordActive(epoch, meeting.id, effective.activeRecording, stamp);
     askThePerson(params, effective.recordingId);
     return;
   }
