@@ -49,6 +49,9 @@ The signalling routes answer in plain text, as LiveKit's do. They are not part o
 | `429` | Too many connections from one address. | Tries again. |
 | `503` | The server is full, busy or going away, or the room is full. | Tries again. |
 
+A page of any origin may read the answers of the two `validate` routes, a refusal included, as with
+LiveKit. No other route allows that.
+
 There is never a `404` on these routes. The client takes it for a server without `/rtc/v1`.
 
 ## Server API

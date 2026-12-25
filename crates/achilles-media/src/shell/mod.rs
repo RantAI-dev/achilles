@@ -46,7 +46,7 @@ use axum::extract::ws::{Message, WebSocketUpgrade, close_code};
 use axum::extract::{ConnectInfo, Request as HttpRequest, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get};
+use axum::routing::{MethodRouter, any, get};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -230,8 +230,8 @@ fn router(shell: Arc<Shell>) -> Router {
     Router::new()
         .route("/rtc", get(open))
         .route("/rtc/v1", get(open))
-        .route("/rtc/validate", get(validate))
-        .route("/rtc/v1/validate", get(validate))
+        .route("/rtc/validate", for_any_origin(get(validate)))
+        .route("/rtc/v1/validate", for_any_origin(get(validate)))
         .route("/twirp/{*method}", any(api::call))
         .route("/healthz", get(health::health))
         .route("/health", get(health::health))
@@ -241,6 +241,39 @@ fn router(shell: Arc<Shell>) -> Router {
         .method_not_allowed_fallback(wrong_method)
         .layer(axum::middleware::map_response(one_request))
         .with_state(shell)
+}
+
+/// Lets a page of any origin read the answer, a refusal included, as LiveKit does. The web app and
+/// this server can have different addresses, and the browser would hide the reason from the client.
+/// There are no cookies here: whoever asks has to show a token.
+///
+/// The server API has none of this, because no browser ever calls it.
+fn for_any_origin(route: MethodRouter<Arc<Shell>>) -> MethodRouter<Arc<Shell>> {
+    route
+        .options(preflight)
+        .layer(axum::middleware::map_response(readable))
+}
+
+async fn readable(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    for name in [
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+    ] {
+        headers.insert(name, HeaderValue::from_static("*"));
+    }
+    response
+}
+
+/// The client asks with nothing but an address, and then the browser sends no such question first.
+/// It does for a token in the header, whose name the star does not cover.
+async fn preflight() -> Response {
+    let headers = [
+        (header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD"),
+        (header::ACCESS_CONTROL_ALLOW_HEADERS, "*, Authorization"),
+        (header::ACCESS_CONTROL_MAX_AGE, "86400"),
+    ];
+    (StatusCode::NO_CONTENT, headers).into_response()
 }
 
 /// A path that is not here. Our API server takes every 404 for something that is gone already, so
