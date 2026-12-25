@@ -1,6 +1,7 @@
 /** Pure judge for the nine soak rows. A row that could not be measured is never `holds`. */
 import { hasRigFault, judgeCalmAllTime, judgeCalmOverload } from './calmJudge.ts';
 import { buildPlan } from './plan.ts';
+import { sanitizeAct, sanitizeCalmMinute, sanitizeSample } from './validate.ts';
 import type {
   Act,
   CalmMinute,
@@ -391,7 +392,10 @@ export function judgeSoak(given: {
   calmMinutes: readonly CalmMinute[];
   diskWrittenBytes?: number | null;
 }): SoakReport {
-  const { config, acts, samples, calmMinutes, diskWrittenBytes = null } = given;
+  const { config, diskWrittenBytes = null } = given;
+  const acts = given.acts.map(sanitizeAct);
+  const samples = given.samples.map(sanitizeSample);
+  const calmMinutes = given.calmMinutes.map(sanitizeCalmMinute);
   const t0 = config.startedAt;
   const lastT = Math.max(t0, samples.at(-1)?.t ?? t0, acts.at(-1)?.t ?? t0);
   const actualMs = lastT - t0;

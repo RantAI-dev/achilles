@@ -503,6 +503,32 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(row.detail).toContain('voided');
   });
 
+  test('negative and non-finite readings are treated as null (P1, P2, P3)', () => {
+    const restsOf = (f: ReturnType<typeof healthyFixture>) =>
+      buildPlan(f.config).rests.map((r) => f.samples.find((s) => Math.abs(s.t - (T0 + r.end - 5000)) <= 20_000)!);
+
+    const p1 = healthyFixture();
+    for (const s of restsOf(p1)) s.server.workingSetBytes = Number.NaN;
+    expect(rowOf(judgeSoak(p1), 'Memory').outcome).toBe('can-not-tell');
+
+    const p2 = healthyFixture();
+    for (const s of restsOf(p2)) s.server.workingSetBytes = -50 * MB;
+    expect(rowOf(judgeSoak(p2), 'Memory').outcome).toBe('can-not-tell');
+
+    const p3 = healthyFixture();
+    const rs = restsOf(p3);
+    rs[0]!.server.openFiles = Number.NaN;
+    rs.at(-1)!.server.openFiles = Number.NaN;
+    expect(rowOf(judgeSoak(p3), 'Open files, threads').outcome).toBe('can-not-tell');
+
+    const badDrops = healthyFixture();
+    badDrops.acts.push(
+      { t: T0 + 10 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
+      { t: T0 + 20 * MIN, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: -5, droppedDown: Number.NaN } },
+    );
+    expect(rowOf(judgeSoak(badDrops), 'Calm room beside the overloaded one').outcome).toBe('holds');
+  });
+
   test('apiFrom/apiTo prevent straddling samples from failing Rooms, People, or Office', () => {
     // Rooms: sample straddles next overload-start (apiTo >= closedUntil).
     const r = healthyFixture();

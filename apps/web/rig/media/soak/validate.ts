@@ -1,0 +1,65 @@
+/** Treats negative or non-finite readings as null so bad values can never pass a row. */
+import type { Act, CalmMinute, Sample } from './types.ts';
+
+export const nonNeg = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+
+export const posInt = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 1 ? value : null;
+
+export function sanitizeSample(s: Sample): Sample {
+  const cleanThrottle: Record<string, number> = {};
+  for (const [k, v] of Object.entries(s.throttledByContainer ?? {})) {
+    const ok = nonNeg(v);
+    if (ok !== null) cleanThrottle[k] = ok;
+  }
+  return {
+    ...s,
+    totalContainerMemoryMb: nonNeg(s.totalContainerMemoryMb),
+    totalContainerCpuMs: nonNeg(s.totalContainerCpuMs),
+    browserThrottledShare: nonNeg(s.browserThrottledShare),
+    serverThrottledShare: nonNeg(s.serverThrottledShare),
+    throttledByContainer: cleanThrottle,
+    server: {
+      ...s.server,
+      memoryBytes: nonNeg(s.server.memoryBytes),
+      fileCacheBytes: nonNeg(s.server.fileCacheBytes),
+      workingSetBytes: nonNeg(s.server.workingSetBytes),
+      cpuMs: nonNeg(s.server.cpuMs),
+      openFiles: nonNeg(s.server.openFiles),
+      threads: nonNeg(s.server.threads),
+      pid: posInt(s.server.pid),
+      restarts: nonNeg(s.server.restarts),
+      running: typeof s.server.running === 'boolean' ? s.server.running : null,
+      panicLines: nonNeg(s.server.panicLines) ?? 0,
+    },
+    apiRooms:
+      s.apiRooms === null
+        ? null
+        : s.apiRooms.map((r) => ({ ...r, people: nonNeg(r.people) ?? Number.NaN })).filter((r) => Number.isFinite(r.people)),
+  };
+}
+
+export function sanitizeCalmMinute(m: CalmMinute): CalmMinute {
+  return {
+    ...m,
+    browserThrottledShare: nonNeg(m.browserThrottledShare),
+    frozenMs: nonNeg(m.frozenMs),
+    soundGoneMs: nonNeg(m.soundGoneMs),
+    ways: m.ways?.map((w) => ({
+      ...w,
+      frozenMs: nonNeg(w.frozenMs),
+      soundGoneMs: nonNeg(w.soundGoneMs),
+      picturesPerSecond: nonNeg(w.picturesPerSecond) ?? 0,
+    })),
+  };
+}
+
+export function sanitizeAct(a: Act): Act {
+  if (!a.detail) return a.people === undefined ? a : { ...a, people: nonNeg(a.people) ?? undefined };
+  const detail = { ...a.detail };
+  for (const key of ['droppedUp', 'droppedDown', 'sentUp', 'sentDown'] as const) {
+    if (key in detail) detail[key] = nonNeg(detail[key]);
+  }
+  return { ...a, ...(a.people !== undefined ? { people: nonNeg(a.people) ?? undefined } : {}), detail };
+}
