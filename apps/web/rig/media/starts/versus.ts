@@ -1,8 +1,9 @@
 /**
  * Runs repeated starts for a reference and a candidate in turn and judges them against fixed limits:
  *
- *   bun rig/media/starts/versus.ts --reference rig/media/recipes/livekit.json --candidate <recipe> \
- *     --browser chrome --what join|share --shape rate400 [--blocks 4] [--starts 5] --out <folder>
+ *   flock -o ~/.cache/achilles-heavy.lock timeout -k 30 35m \
+ *     bun rig/media/starts/versus.ts --reference rig/media/recipes/livekit.json --candidate <recipe> \
+ *       --browser chrome --what join|share --shape rate400 [--blocks 4] [--starts 5] --out <folder>
  *   bun rig/media/starts/versus.ts --report <folder>
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -17,10 +18,13 @@ import { joinCongestion } from './judged.ts';
 import { BLOCKS_DEFAULT, STARTS_PER_BLOCK_DEFAULT } from './limits.ts';
 import type { What } from './records.ts';
 import { versusReport } from './report.ts';
+import { runVersusSession, type BlockRunner } from './session.ts';
 import { runStarts } from './starts.ts';
+import { blocksReplacer, validateSession } from './validate.ts';
 import { blockSchedule, judgeStarts, versusExitCode, type BlockRecord, type Role, type VersusMeta } from './verdict.ts';
 
 const RIG = resolve(import.meta.dir, '..');
+const SIGNALS = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
 const recipeAt = (path: string) => readRecipe(existsSync(path) ? resolve(path) : join(RIG, path));
 
 /** A reader, or a kill, never sees half a file. */
@@ -29,23 +33,21 @@ function writeAtomic(path: string, text: string) {
   renameSync(`${path}.part`, path);
 }
 
-function save(out: string, meta: VersusMeta, blocks: readonly BlockRecord[]): ReturnType<typeof judgeStarts> {
+function save(out: string, meta: VersusMeta, blocks: readonly BlockRecord[]) {
   const result = judgeStarts(meta, blocks);
-  const { markdown, values } = versusReport(meta, blocks, result);
-  writeAtomic(join(out, 'blocks.json'), `${JSON.stringify({ meta, blocks }, null, 2)}\n`);
-  writeAtomic(join(out, 'values.json'), values);
-  writeAtomic(join(out, 'report.md'), markdown);
-  return result;
+  const report = versusReport(meta, blocks, result);
+  writeAtomic(join(out, 'blocks.json'), `${JSON.stringify({ meta, blocks }, blocksReplacer, 2)}\n`);
+  writeAtomic(join(out, 'values.json'), report.values);
+  writeAtomic(join(out, 'report.md'), report.markdown);
+  return { result, report };
 }
 
-function attachReferenceAllocator(block: BlockRecord, what: What) {
-  if (block.role !== 'reference' || what !== 'join') return;
-  const log = join(block.session.out, 'logs', 'server.log');
+function attachReferenceAllocator(role: Role, what: What, session: BlockRecord['session']) {
+  if (role !== 'reference' || what !== 'join') return;
+  const log = join(session.out, 'logs', 'server.log');
   if (!existsSync(log)) return;
   const changes = stateChanges(readFileSync(log, 'utf8'));
-  for (const start of block.session.starts) {
-    start.allocator = joinCongestion(changes, start, block.session.liveKit);
-  }
+  for (const start of session.starts) start.allocator = joinCongestion(changes, start, session.liveKit);
 }
 
 function estimateMinutes(what: What, blocksPerServer: number, startsPerBlock: number): number {
@@ -77,12 +79,19 @@ async function runCli() {
 
   if (given.report !== undefined) {
     const out = resolve(given.report);
-    const saved = JSON.parse(readFileSync(join(out, 'blocks.json'), 'utf8')) as { meta: VersusMeta; blocks: BlockRecord[] };
+    let saved: { meta: VersusMeta; blocks: BlockRecord[] };
+    try {
+      saved = validateSession(JSON.parse(readFileSync(join(out, 'blocks.json'), 'utf8')));
+    } catch (error) {
+      console.error(`refused ${join(out, 'blocks.json')}: ${(error as Error).message}`);
+      process.exitCode = 1;
+      return;
+    }
     const result = judgeStarts(saved.meta, saved.blocks);
-    const { markdown, values } = versusReport(saved.meta, saved.blocks, result);
-    writeAtomic(join(out, 'values.json'), values);
-    writeAtomic(join(out, 'report.md'), markdown);
-    console.log(markdown);
+    const report = versusReport(saved.meta, saved.blocks, result);
+    writeAtomic(join(out, 'values.json'), report.values);
+    writeAtomic(join(out, 'report.md'), report.markdown);
+    console.log(`${report.markdown}\n${report.summary}`);
     process.exitCode = versusExitCode(saved.meta, result, false);
     return;
   }
@@ -103,8 +112,7 @@ async function runCli() {
   if (existsSync(join(out, 'blocks.json'))) throw new Error(`${out} already holds a versus session`);
   mkdirSync(out, { recursive: true });
 
-  const slots = blockSchedule(blocksPerServer);
-  const order = slots.map((s) => `${s.role === 'reference' ? 'R' : 'C'}${s.no}`).join(', ');
+  const order = blockSchedule(blocksPerServer).map((s) => `${s.role === 'reference' ? 'R' : 'C'}${s.no}`).join(', ');
   console.log(
     `plan: ${what} on ${shape} (${browser}), ${blocksPerServer} blocks per server x ${startsPerBlock} starts (${order}), ` +
     `about ${estimateMinutes(what, blocksPerServer, startsPerBlock)} min, out ${out}`,
@@ -115,43 +123,30 @@ async function runCli() {
     servers: { reference: recipes.reference.name, candidate: recipes.candidate.name },
     state: 'running', stopReason: null,
   };
-  const blocks: BlockRecord[] = [];
-  let stopped = false;
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+  let signalCode: number | null = null;
+  let latest: readonly BlockRecord[] = [];
+  for (const [signal, code] of Object.entries(SIGNALS)) {
     process.on(signal, () => {
-      stopped = true;
+      signalCode = code;
       meta.state = 'interrupted';
-      save(out, meta, blocks);
+      save(out, meta, latest);
     });
   }
-  save(out, meta, blocks);
 
-  for (const slot of slots) {
-    if (stopped) break;
-    const recipe = recipes[slot.role];
-    for (let attempt = 1; attempt <= 2 && !stopped; attempt++) {
-      const folder = join(out, `${slot.role}-${slot.no}${attempt > 1 ? `-again${attempt - 1}` : ''}`);
-      console.log(`block ${slot.role} ${slot.no} (try ${attempt}): ${recipe.name}`);
-      const { session, serverStarted } = await runStarts({
-        recipe, browser, what, shape, wanted: startsPerBlock, out: folder,
-      });
-      const record: BlockRecord = { role: slot.role, no: slot.no, attempt, serverStarted, session };
-      attachReferenceAllocator(record, what);
-      blocks.push(record);
-      save(out, meta, blocks);
-      if (serverStarted) break;
-      if (attempt === 2) {
-        meta.state = 'failed';
-        meta.stopReason = `${slot.role} ${recipe.name} failed to start its server twice in block ${slot.no}: ${session.failed ?? 'unknown'}`;
-      }
-    }
-    if (meta.state === 'failed') break;
-  }
-
-  if (meta.state === 'running') meta.state = stopped ? 'interrupted' : 'finished';
-  const result = save(out, meta, blocks);
-  console.log(`\n${versusReport(meta, blocks, result).markdown}`);
-  process.exitCode = versusExitCode(meta, result, stopped);
+  const runBlock: BlockRunner = async ({ recipe, wanted, out: folder, role }) => {
+    const res = await runStarts({ recipe, browser, what, shape, wanted, out: folder });
+    attachReferenceAllocator(role, what, res.session);
+    return res;
+  };
+  const finished = await runVersusSession({
+    meta, recipes, out, runBlock,
+    stopped: () => signalCode !== null,
+    onSave: (m, b) => { latest = b; save(out, m, b); },
+    say: (line) => console.log(line),
+  });
+  const { result, report } = save(out, finished.meta, finished.blocks);
+  console.log(`\n${report.markdown}\n${report.summary}`);
+  process.exitCode = versusExitCode(finished.meta, result, signalCode !== null, signalCode ?? 130);
 }
 
 await runCli();

@@ -1,10 +1,11 @@
 /** Renders a repeated-starts comparison as `report.md` and `values.json`. */
-import { redact } from '../driver/redact.ts';
 import { besideLimit } from '../compare/besideLimit.ts';
+import { redact } from '../driver/redact.ts';
 import { WATCH_MS } from './driveShare.ts';
 import type { JudgedStart } from './judged.ts';
 import { SHARER, THIRD } from './stage.ts';
-import type { BlockRecord, Role, RowVerdict, Unit, VersusMeta, VersusResult } from './verdict.ts';
+import { isBroken, valuesReplacer } from './validate.ts';
+import { isPass, type BlockRecord, type Role, type RowVerdict, type Unit, type VersusMeta, type VersusResult } from './verdict.ts';
 
 const OUTCOMES = { 'not-worse': 'not worse', worse: 'worse', 'can-not-tell': 'can not be told', shown: 'shown' } as const;
 const NEVER_S = `> ${WATCH_MS / 1000} s`;
@@ -16,7 +17,8 @@ const mdTable = (head: readonly string[], body: readonly (readonly string[])[]) 
 ];
 
 const fmt = (value: number | null | undefined, unit: Unit): string => {
-  if (value === undefined || Number.isNaN(value)) return 'not measured';
+  if (isBroken(value)) return 'broken';
+  if (value === undefined) return 'not measured';
   if (value === null) return 'never';
   if (!Number.isFinite(value)) return value > 0 ? 'never' : '-never';
   return unit === 'ms' ? String(Math.round(value)) : value.toFixed(1);
@@ -47,30 +49,31 @@ function firstLine(meta: VersusMeta, blocks: readonly BlockRecord[]): string {
   return `# ${browser}, ${meta.shape}, ${meta.servers.reference} (${versionsOf(blocks, 'reference')}) vs ${meta.servers.candidate} (${versionsOf(blocks, 'candidate')})`;
 }
 
-function secondLine(meta: VersusMeta, result: VersusResult): string {
+export function resultLine(meta: VersusMeta, result: VersusResult): string {
   const judged = result.rows.filter((r) => r.outcome !== 'shown');
   const count = (o: RowVerdict['outcome']) => judged.filter((r) => r.outcome === o).length;
   const [notWorse, worse, open] = [count('not-worse'), count('worse'), count('can-not-tell')];
-  const pass = meta.state === 'finished' && meta.stopReason === null && judged.length > 0 && notWorse === judged.length;
+  const pass = isPass(meta, result);
+  const prefix = pass ? 'RESULT: all rows not worse' : 'RESULT: not a pass';
+  const loadPct = `${(Math.abs(result.loadShareDiff) * 100).toFixed(1)} pts`;
   const notes = [
-    ...(pass ? [] : ['This is not a pass.']),
     ...(meta.stopReason ? [`Stopped: ${meta.stopReason}.`] : []),
     ...(meta.state === 'interrupted' ? ['Interrupted.'] : []),
     ...(meta.state === 'running' ? ['Still running.'] : []),
     ...result.sessionInDoubt.map((r) => `${r}.`),
-    ...(result.loadSurplus ? [`Candidate lost ${result.stats.candidate.voidForLoad - result.stats.reference.voidForLoad} more starts to load than reference.`] : []),
+    ...(result.candLostMoreLoad ? [`Candidate lost ${loadPct} more starts to load than reference.`] : []),
+    ...(result.refLostMoreLoad ? [`Reference lost ${loadPct} more starts to load than candidate.`] : []),
   ];
-  return `${notWorse} rows not worse, ${worse} worse, ${open} open.${notes.length ? ` ${notes.join(' ')}` : ''}`;
+  return `${prefix} (${notWorse} not worse, ${worse} worse, ${open} open).${notes.length ? ` ${notes.join(' ')}` : ''}`;
 }
 
-const sec = (ms: number | null) => (ms === null ? NEVER_S : (ms / 1000).toFixed(1));
-const whole = (ms: number | null) => (ms === null ? 'never' : String(Math.round(ms)));
-const pct = (v: number | null) => (v === null ? '-' : v.toFixed(1));
+const sec = (ms: unknown) => (isBroken(ms) ? 'broken' : ms === null ? NEVER_S : ((ms as number) / 1000).toFixed(1));
+const whole = (ms: unknown) => (isBroken(ms) ? 'broken' : ms === null ? 'never' : String(Math.round(ms as number)));
+const pct = (v: unknown) => (isBroken(v) ? 'broken' : v === null ? '-' : (v as number).toFixed(1));
 const stateOf = (s: JudgedStart) => (s.void.length > 0 ? 'VOID' : s.failed ? 'failed' : 'ok');
 
 function startsTable(meta: VersusMeta, role: Role, blocks: readonly BlockRecord[]): string[] {
   const mine = blocks.filter((b) => b.role === role);
-  const stats = meta.servers[role];
   const ref = role === 'reference';
   const head = meta.what === 'share'
     ? ['block', '#', 'load', 'first pic s', 'sharp s', 'not sharp s', 'frozen s', ...(ref ? ['began', 'DEFICIENT s'] : []), 'state']
@@ -91,7 +94,7 @@ function startsTable(meta: VersusMeta, role: Role, blocks: readonly BlockRecord[
       ...j.heard.flatMap(({ soundMs, pictureMs, windows }) => [
         whole(soundMs), whole(pictureMs),
         windows.map((w) => pct(w.filledPercent)).join('/'),
-        windows.map((w) => (w.longestGapMs === null ? '-' : String(Math.round(w.longestGapMs)))).join('/'),
+        windows.map((w) => (isBroken(w.longestGapMs) ? 'broken' : w.longestGapMs === null ? '-' : String(Math.round(w.longestGapMs)))).join('/'),
       ]),
       ...began, stateOf(s),
     ];
@@ -101,22 +104,23 @@ function startsTable(meta: VersusMeta, role: Role, blocks: readonly BlockRecord[
     ...b.session.starts.filter((s) => s.void.length > 0).map((s) => `Block ${b.no} VOID ${s.no}: ${s.void.join('; ')}`),
     ...b.session.starts.filter((s) => s.failed).map((s) => `Block ${b.no} FAILED ${s.no}: ${s.failed}`),
   ]);
-  const counted = mine.flatMap((b) => b.session.starts).filter((s) => s.void.length === 0).length;
-  const driven = mine.flatMap((b) => b.session.starts).length;
-  const loadVoid = mine.flatMap((b) => b.session.starts).filter((s) => s.voidForLoad).length;
+  const starts = mine.flatMap((b) => b.session.starts);
+  const counted = starts.filter((s) => s.void.length === 0).length;
+  const loadVoid = starts.filter((s) => s.voidForLoad).length;
   return [
-    `## ${role}: ${stats}`,
+    `## ${role}: ${meta.servers[role]}`,
     '',
-    `Starts: ${driven} driven, ${driven - counted} void (${loadVoid} for load), ${counted} counted.`,
+    `Starts: ${starts.length} driven, ${starts.length - counted} void (${loadVoid} for load), ${counted} counted.`,
     '',
     ...(body.length > 0 ? mdTable(head, body) : ['No start was finished.']),
     ...(notes.length > 0 ? ['', ...notes.map((line) => `- ${cell(line)}`)] : []),
   ];
 }
 
-export function versusReport(meta: VersusMeta, blocks: readonly BlockRecord[], result: VersusResult): { markdown: string; values: string } {
+export function versusReport(meta: VersusMeta, blocks: readonly BlockRecord[], result: VersusResult): { markdown: string; values: string; summary: string } {
+  const summary = resultLine(meta, result);
   const verdictRows = result.rows.map((row) => [
-    row.name,
+    row.name + (row.broken ? ' (broken)' : ''),
     fmtSide(row, row.reference, 'reference'),
     fmtSide(row, row.candidate, 'candidate'),
     fmtDiff(row),
@@ -126,7 +130,7 @@ export function versusReport(meta: VersusMeta, blocks: readonly BlockRecord[], r
   ]);
   const markdown = [
     firstLine(meta, blocks),
-    secondLine(meta, result),
+    summary,
     '',
     ...mdTable(['metric', 'reference', 'candidate', 'diff', 'limit', 'noise', 'outcome'], verdictRows),
     '',
@@ -135,5 +139,6 @@ export function versusReport(meta: VersusMeta, blocks: readonly BlockRecord[], r
     ...startsTable(meta, 'candidate', blocks),
     '',
   ].join('\n');
-  return { markdown, values: `${JSON.stringify({ meta, result }, null, 2)}\n` };
+  const pass = isPass(meta, result);
+  return { markdown, values: `${JSON.stringify({ pass, meta, result }, valuesReplacer, 2)}\n`, summary };
 }

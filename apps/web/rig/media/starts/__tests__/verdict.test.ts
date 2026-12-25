@@ -9,7 +9,8 @@ import { JOIN_LIMITS, SHARE_LIMITS } from '../limits';
 import { versusReport } from '../report';
 import type { ShareNumbers } from '../shareNumbers';
 import type { Session } from '../table';
-import { blockSchedule, judgeStarts, versusExitCode, type BlockRecord, type Role, type VersusMeta } from '../verdict';
+import { blocksReplacer } from '../validate';
+import { blockSchedule, isPass, judgeStarts, versusExitCode, type BlockRecord, type Role, type VersusMeta } from '../verdict';
 
 const T0 = 1_784_000_000_000;
 
@@ -64,175 +65,232 @@ const joinBlocks = (role: Role, perBlock: (number | null)[][]): BlockRecord[] =>
 
 const row = (result: ReturnType<typeof judgeStarts>, name: string) => result.rows.find((r) => r.name === name)!;
 
-describe('block schedule', () => {
+describe('block schedule and fixed limits', () => {
   test('alternates reference, candidate, candidate, reference', () => {
     expect(blockSchedule(4).map((s) => `${s.role[0]}${s.no}`)).toEqual(['r1', 'c1', 'c2', 'r2', 'r3', 'c3', 'c4', 'r4']);
     expect(blockSchedule(1).map((s) => `${s.role[0]}${s.no}`)).toEqual(['r1', 'c1']);
   });
-});
 
-describe('fixed limits', () => {
-  test('match the agreed join and share limits', () => {
+  test('matches the agreed join and share limits', () => {
     expect(JOIN_LIMITS).toEqual({
       connectedMs: 500, soundMs: 500, pictureMs: 1000,
       filled0To5: 5, filled5To10: 10, filled10To20: 2,
       gap0To5Ms: 500, gap5To10Ms: 500, gap10To20Ms: 500,
+      neverConnectedPer10: 0, neverHeardPer10: 0, neverSeenPer10: 1,
     });
     expect(SHARE_LIMITS).toEqual({ firstPictureMs: 1000, sharpMs: 3000, frozenMs: 2000, neverSharpPer10: 1 });
   });
 });
 
-describe('verdict rules', () => {
-  test('says not worse inside the limit when noise is within the limit', () => {
-    const blocks = [
-      ...joinBlocks('reference', [[1000, 1000, 1000], [1100, 1100, 1100], [1200, 1200, 1200], [1100, 1100, 1100]]),
-      ...joinBlocks('candidate', [[1500, 1500, 1500], [1500, 1500, 1500], [1600, 1600, 1600], [2500, 2500, 2500]]),
-    ];
-    const conn = row(judgeStarts(metaOf('join'), blocks), 'connected, ms');
-    expect(conn.noise).toBe(200);
-    expect(conn.diff).toBe(450);
-    expect(conn.outcome).toBe('not-worse');
-  });
-
-  test('says worse when outside both limit and noise', () => {
-    const blocks = [
-      ...joinBlocks('reference', [[1000, 1000, 1000], [1100, 1100, 1100], [1200, 1200, 1200], [1100, 1100, 1100]]),
-      ...joinBlocks('candidate', [[1800, 1800, 1800], [1800, 1800, 1800], [1900, 1900, 1900], [1900, 1900, 1900]]),
-    ];
-    const conn = row(judgeStarts(metaOf('join'), blocks), 'connected, ms');
-    expect(conn.diff).toBe(750);
-    expect(conn.noise).toBe(200);
-    expect(conn.outcome).toBe('worse');
-  });
-
-  test('says can not be told when outside the limit but inside the noise', () => {
-    const blocks = [
-      ...joinBlocks('reference', [[1000, 1000, 1000], [1000, 1000, 1000], [1800, 1800, 1800], [1800, 1800, 1800]]),
-      ...joinBlocks('candidate', [[2000, 2000, 2000], [2000, 2000, 2000], [2000, 2000, 2000], [2000, 2000, 2000]]),
-    ];
-    const conn = row(judgeStarts(metaOf('join'), blocks), 'connected, ms');
-    expect(conn.diff).toBe(600);
-    expect(conn.noise).toBe(800);
-    expect(conn.outcome).toBe('can-not-tell');
-  });
-
-  test('requires 3 of 4 candidate block medians inside the limit when noise exceeds it', () => {
-    const ref = joinBlocks('reference', [[1000, 1000, 1000], [1000, 1000, 1000], [1600, 1600, 1600], [1600, 1600, 1600]]);
-    // Noise is 600 (> 500). Overall candidate median is 1500 (diff 200 <= 500).
-    const threeIn = joinBlocks('candidate', [[1500, 1500, 1500], [1500, 1500, 1500], [1500, 1500, 1500], [2000, 2000, 2000]]);
-    const twoIn = joinBlocks('candidate', [[1500, 1500, 1500], [1500, 1500, 1500], [2000, 2000, 2000], [2000, 2000, 2000]]);
-    expect(row(judgeStarts(metaOf('join'), [...ref, ...threeIn]), 'connected, ms').outcome).toBe('not-worse');
-    expect(row(judgeStarts(metaOf('join'), [...ref, ...twoIn]), 'connected, ms').outcome).toBe('can-not-tell');
-  });
-
-  test('treats never as the worst value for medians, worse, and both-never', () => {
-    const refFinite = joinBlocks('reference', [[1000, 1000, 1000], [1000, 1000, 1000], [1100, 1100, 1100], [1100, 1100, 1100]]);
-    const candNever = joinBlocks('candidate', [[null, null, 1000], [null, null, 1000], [null, null, 1000], [null, null, 1000]]);
-    const r1 = row(judgeStarts(metaOf('join'), [...refFinite, ...candNever]), 'connected, ms');
-    expect(r1.candidate).toBeNull();
-    expect(r1.diff).toBe(Infinity);
-    expect(r1.outcome).toBe('worse');
-
-    const refNever = joinBlocks('reference', [[null, null, null], [null, null, null], [null, null, null], [null, null, null]]);
-    const r2 = row(judgeStarts(metaOf('join'), [...refNever, ...candNever]), 'connected, ms');
-    expect(r2.diff).toBeNull();
-    expect(r2.outcome).toBe('can-not-tell');
-  });
-
-  test('forces can not be told when fewer than 12 counted starts or fewer than 3 active blocks', () => {
-    const ref12 = joinBlocks('reference', [[1000, 1000, 1000], [1000, 1000, 1000], [1000, 1000, 1000], [1000, 1000, 1000]]);
-    const cand11 = joinBlocks('candidate', [[2000, 2000, 2000], [2000, 2000, 2000], [2000, 2000, 2000], [2000, 2000]]);
-    const tooFew = judgeStarts(metaOf('join'), [...ref12, ...cand11]);
-    expect(tooFew.rows.every((r) => r.outcome === 'can-not-tell')).toBe(true);
-
-    const candTwoBlocks = joinBlocks('candidate', [[2000, 2000, 2000, 2000, 2000, 2000], [2000, 2000, 2000, 2000, 2000, 2000], [], []]);
-    const tooFewBlocks = judgeStarts(metaOf('join'), [...ref12, ...candTwoBlocks]);
-    expect(tooFewBlocks.rows.every((r) => r.outcome === 'can-not-tell')).toBe(true);
-  });
-
-  test('forces can not be told when a server has more than 2 of 7 starts void for load', () => {
+describe('review counter-examples and edge cases', () => {
+  test('CE1: minority never (4/12) fails join count rows and is not a pass', () => {
     const ref = joinBlocks('reference', [[1000, 1000, 1000], [1000, 1000, 1000], [1000, 1000, 1000], [1000, 1000, 1000]]);
-    // 12 counted + 5 void for load = 17 driven; 5 * 7 = 35 > 17 * 2 = 34.
-    const candStarts = (n: number) => Array.from({ length: n }, (_, i) => makeStart(i + 1, 'join', { conn: 2000 }));
-    const voidStarts = (n: number) => Array.from({ length: n }, (_, i) => makeStart(i + 10, 'join', { conn: 2000, voidForLoad: true }));
-    const cand = [
-      makeBlock('candidate', 1, 'join', [...candStarts(4), ...voidStarts(2)]),
-      makeBlock('candidate', 2, 'join', [...candStarts(4), ...voidStarts(2)]),
-      makeBlock('candidate', 3, 'join', [...candStarts(4), ...voidStarts(1)]),
-    ];
-    const res = judgeStarts(metaOf('join'), [...ref, ...cand]);
-    expect(res.stats.candidate.tooManyForLoad).toBe(true);
-    expect(res.rows.every((r) => r.outcome === 'can-not-tell')).toBe(true);
-  });
-
-  test('strips not worse while keeping worse when candidate loses 3+ more starts to load', () => {
-    const ref = joinBlocks('reference', [[1000, 1000, 1000], [1000, 1000, 1000], [1000, 1000, 1000], [1000, 1000, 1000]]);
-    // 12 counted + 3 void for load = 15 driven; 3 * 7 = 21 <= 15 * 2 = 30 (not over 2/7), but surplus is 3.
-    const voidOne = (b: number, soundMs: number) => makeBlock('candidate', b, 'join', [
-      ...Array.from({ length: 4 }, (_, i) => makeStart(i + 1, 'join', { join: joinOf(1000, { heard: [
-        { from: 'ben', soundMs, pictureMs: 1000, windows: [0, 1, 2].map(() => ({ filledPercent: 0, longestGapMs: 0 })) },
-        { from: 'cleo', soundMs: 1000, pictureMs: 1000, windows: [0, 1, 2].map(() => ({ filledPercent: 0, longestGapMs: 0 })) },
-      ] }) })),
-      makeStart(5, 'join', { conn: 1000, voidForLoad: true }),
-    ]);
-    const res = judgeStarts(metaOf('join'), [...ref, voidOne(1, 2000), voidOne(2, 2000), voidOne(3, 2000)]);
-    expect(res.stats.candidate.tooManyForLoad).toBe(false);
-    expect(res.loadSurplus).toBe(true);
+    const cand = joinBlocks('candidate', [[null, 1000, 1400], [null, 1000, 1400], [null, 1000, 1400], [null, 1000, 1400]]);
+    const meta = metaOf('join');
+    const res = judgeStarts(meta, [...ref, ...cand]);
     expect(row(res, 'connected, ms').outcome).toBe('can-not-tell');
-    expect(row(res, 'ben: first sound, ms').outcome).toBe('worse');
+    expect(row(res, 'never connected, per 10').outcome).toBe('worse');
+    expect(row(res, 'ben: never heard, per 10').outcome).toBe('worse');
+    expect(row(res, 'cleo: never seen, per 10').outcome).toBe('worse');
+    expect(isPass(meta, res)).toBe(false);
+    expect(versusReport(meta, [...ref, ...cand], res).summary).toContain('RESULT: not a pass');
   });
 
-  test('scales never sharp to the count and keeps not sharp shown only', () => {
+  test('CE2: catastrophic tail block (10000 ms) is blocked by single-starts 80% rule', () => {
+    const ref = joinBlocks('reference', [[1000, 1000, 1000], [1000, 1000, 1000], [1000, 1000, 1000], [1000, 1000, 1000]]);
+    const cand = joinBlocks('candidate', [[1500, 1500, 1500], [1500, 1500, 1500], [1500, 1500, 1500], [10_000, 10_000, 10_000]]);
+    expect(row(judgeStarts(metaOf('join'), [...ref, ...cand]), 'connected, ms').outcome).toBe('can-not-tell');
+  });
+
+  test('CE4: drift with unequal block sizes fails neighbour pairing', () => {
+    const ref = joinBlocks('reference', [[1000, 1000, 1000], [1000, 1000, 1000], [1000, 1000, 1000], [4000, 4000, 4000, 4000, 4000, 4000, 4000, 4000, 4000]]);
+    const cand = joinBlocks('candidate', [[1600, 1600, 1600], [1600, 1600, 1600], [1600, 1600, 1600], [4000, 4000, 4000]]);
+    const r = row(judgeStarts(metaOf('join'), [...ref, ...cand]), 'connected, ms');
+    expect(r.diff).toBe(-900);
+    expect(r.outcome).toBe('can-not-tell');
+  });
+
+  test('CE5: 2 of 20 void for load (10 pts < 15 pts) stays not worse', () => {
+    const ref = joinBlocks('reference', [1, 2, 3, 4].map(() => [1000, 1000, 1000, 1000, 1000]));
+    const cand = [1, 2, 3, 4].map((b) => makeBlock('candidate', b, 'join', [
+      makeStart(1, 'join', { conn: 1400 }), makeStart(2, 'join', { conn: 1400 }),
+      makeStart(3, 'join', { conn: 1400 }), makeStart(4, 'join', { conn: 1400 }),
+      b <= 2 ? makeStart(5, 'join', { conn: 5000, voidForLoad: true }) : makeStart(5, 'join', { conn: 1400 }),
+    ]));
+    const res = judgeStarts(metaOf('join', { startsPerBlock: 5 }), [...ref, ...cand]);
+    expect(res.candLostMoreLoad).toBe(false);
+    expect(row(res, 'connected, ms').outcome).toBe('not-worse');
+  });
+
+  test('CE7: row defined in only 1 of 4 blocks is can not be told', () => {
+    const ref = joinBlocks('reference', [1, 2, 3, 4].map(() => [1000, 1000, 1000]));
+    const cand = [1, 2, 3, 4].map((b) => makeBlock('candidate', b, 'join', [1, 2, 3].map((no) => makeStart(no, 'join', {
+      join: joinOf(1000, { heard: [
+        { from: 'ben', soundMs: 1000, pictureMs: 1000, windows: [0, 1, 2].map(() => ({ filledPercent: b === 1 ? 0 : null, longestGapMs: 0 })) },
+        { from: 'cleo', soundMs: 1000, pictureMs: 1000, windows: [0, 1, 2].map(() => ({ filledPercent: 0, longestGapMs: 0 })) },
+      ] }),
+    }))));
+    expect(row(judgeStarts(metaOf('join'), [...ref, ...cand]), 'ben: filled-in sound 0 to 5 s, %').outcome).toBe('can-not-tell');
+
+    // 3 active blocks on each side with 12 values each, but only 2 overlapping block numbers -> usable pairs < 3.
+    const filled = (role: Role, active: readonly number[]) => [1, 2, 3, 4].map((b) => makeBlock(role, b, 'join', [1, 2, 3, 4].map((no) => makeStart(no, 'join', {
+      join: joinOf(1000, { heard: [
+        { from: 'ben', soundMs: 1000, pictureMs: 1000, windows: [0, 1, 2].map(() => ({ filledPercent: active.includes(b) ? 0 : null, longestGapMs: 0 })) },
+        { from: 'cleo', soundMs: 1000, pictureMs: 1000, windows: [0, 1, 2].map(() => ({ filledPercent: 0, longestGapMs: 0 })) },
+      ] }),
+    }))));
+    const nonOverlap = judgeStarts(metaOf('join', { startsPerBlock: 4 }), [...filled('reference', [1, 2, 3]), ...filled('candidate', [1, 2, 4])]);
+    expect(row(nonOverlap, 'ben: filled-in sound 0 to 5 s, %').outcome).toBe('can-not-tell');
+  });
+
+  test('E1 and R1b: exit 1 for one-sided zero and unfinished sessions', () => {
+    const ref = joinBlocks('reference', [1, 2, 3, 4].map(() => [1000, 1000, 1000]));
+    const candEmpty = joinBlocks('candidate', [[], [], [], []]);
+    expect(versusExitCode(metaOf('join'), judgeStarts(metaOf('join'), [...ref, ...candEmpty]), false)).toBe(1);
+
+    const cand = joinBlocks('candidate', [1, 2, 3, 4].map(() => [1000, 1000, 1000]));
+    const runningMeta = metaOf('join', { state: 'running' });
+    const runningRes = judgeStarts(runningMeta, [...ref, ...cand]);
+    expect(versusExitCode(runningMeta, runningRes, false)).toBe(1);
+    expect(isPass(runningMeta, runningRes)).toBe(false);
+    expect(versusReport(runningMeta, [...ref, ...cand], runningRes).summary).toContain('RESULT: not a pass');
+  });
+
+  test('NaN is broken live and after blocks.json round-trip, never turning into worse', () => {
+    const ref = joinBlocks('reference', [1, 2, 3, 4].map(() => [1000, 1000, 1000]));
+    const candNaN = joinBlocks('candidate', [[NaN, NaN, 1000], [NaN, NaN, 1000], [NaN, NaN, 1000], [NaN, 1000, 1000]]);
+    const live = row(judgeStarts(metaOf('join'), [...ref, ...candNaN]), 'connected, ms');
+    const roundTripped = JSON.parse(JSON.stringify([...ref, ...candNaN], blocksReplacer)) as BlockRecord[];
+    const reloaded = row(judgeStarts(metaOf('join'), roundTripped), 'connected, ms');
+    expect(live.broken).toBe(true);
+    expect(reloaded.broken).toBe(true);
+    expect(live.outcome).toBe('can-not-tell');
+    expect(reloaded.outcome).toBe('can-not-tell');
+
+    // One broken start alongside 12 clean starts still removes not-worse.
+    const candOneNaN = [
+      makeBlock('candidate', 1, 'join', [1, 2, 3, 4].map((no) => makeStart(no, 'join', { conn: no === 4 ? NaN : 1000 }))),
+      ...joinBlocks('candidate', [[1000, 1000, 1000], [1000, 1000, 1000], [1000, 1000, 1000]]).map((b, i) => ({ ...b, no: i + 2 })),
+    ];
+    const r = row(judgeStarts(metaOf('join'), [...ref, ...candOneNaN]), 'connected, ms');
+    expect(r.broken).toBe(true);
+    expect(r.outcome).toBe('can-not-tell');
+  });
+});
+
+describe('verdict rules', () => {
+  test('neighbour pairs control both not worse and worse (including null candidate blocks)', () => {
+    const ref = joinBlocks('reference', [[1000, 1000, 1000], [1100, 1100, 1100], [1200, 1200, 1200], [1100, 1100, 1100]]);
+    // 3 of 4 candidate blocks inside limit, 10 of 12 starts (83.3%) inside limit -> not-worse.
+    const okCand = joinBlocks('candidate', [[1500, 1500, 1500], [1600, 1600, 1600], [1600, 1600, 1600], [1500, 2000, 2000]]);
+    expect(row(judgeStarts(metaOf('join'), [...ref, ...okCand]), 'connected, ms').outcome).toBe('not-worse');
+
+    // Dropping null candidate block medians from pairs would leave 3/3 inside instead of 3/5 (< 4).
+    const ref5 = joinBlocks('reference', [1, 2, 3, 4, 5].map(() => [1000, 1000, 1000]));
+    const cand5 = joinBlocks('candidate', [[1000, 1000, 1000, 1000, 1000], [1000, 1000, 1000, 1000, 1000], [1000, 1000, 1000, 1000, 1000], [null], [null]]);
+    expect(row(judgeStarts(metaOf('join', { blocks: 5, startsPerBlock: 5 }), [...ref5, ...cand5]), 'connected, ms').outcome).toBe('can-not-tell');
+
+    // Worse needs >= 3/4 pairs outside limit AND diff > noise.
+    const allBad = joinBlocks('candidate', [[1800, 1800, 1800], [1800, 1800, 1800], [1900, 1900, 1900], [1900, 1900, 1900]]);
+    expect(row(judgeStarts(metaOf('join'), [...ref, ...allBad]), 'connected, ms').outcome).toBe('worse');
+
+    // Outside limit and noise, but only 2/4 pairs outside -> can-not-tell.
+    const refFlat = joinBlocks('reference', [1, 2, 3, 4].map(() => [1000, 1000, 1000]));
+    const twoBad = joinBlocks('candidate', [[1000], [1000], [2000, 2000, 2000, 2000, 2000], [2000, 2000, 2000, 2000, 2000]]);
+    const twoBadRow = row(judgeStarts(metaOf('join', { startsPerBlock: 5 }), [...refFlat, ...twoBad]), 'connected, ms');
+    expect(twoBadRow.diff).toBe(1000);
+    expect(twoBadRow.noise).toBe(0);
+    expect(twoBadRow.outcome).toBe('can-not-tell');
+  });
+
+  test('count rows require 2 extra failures for worse and treat never connected as never heard/seen', () => {
+    const ref = joinBlocks('reference', [1, 2, 3, 4].map(() => [1000, 1000, 1000]));
+    // 1 failed join of 12: above limit 0 (not pass) but below 2 extra (not worse) -> can-not-tell.
+    const oneBad = joinBlocks('candidate', [[null, 1000, 1000], [1000, 1000, 1000], [1000, 1000, 1000], [1000, 1000, 1000]]);
+    const oneRes = judgeStarts(metaOf('join'), [...ref, ...oneBad]);
+    expect(row(oneRes, 'never connected, per 10').outcome).toBe('can-not-tell');
+    expect(row(oneRes, 'ben: never heard, per 10').outcome).toBe('can-not-tell');
+    expect(row(oneRes, 'ben: never seen, per 10').outcome).toBe('not-worse');
+
+    // Never connected counts as never heard even if heard.soundMs is finite.
+    const disconnected = joinBlocks('candidate', [1, 2, 3, 4].map((b) => [
+      b <= 2 ? null : 1000, 1000, 1000,
+    ]));
+    disconnected[0]!.session.starts[0]!.join = joinOf(null, { heard: [
+      { from: 'ben', soundMs: 900, pictureMs: 900, windows: [0, 1, 2].map(() => ({ filledPercent: 0, longestGapMs: 0 })) },
+      { from: 'cleo', soundMs: 900, pictureMs: 900, windows: [0, 1, 2].map(() => ({ filledPercent: 0, longestGapMs: 0 })) },
+    ] });
+    const discRes = judgeStarts(metaOf('join'), [...ref, ...disconnected]);
+    expect(row(discRes, 'never connected, per 10').counts!.candidate).toEqual([2, 12]);
+    expect(row(discRes, 'ben: never heard, per 10').counts!.candidate).toEqual([2, 12]);
+    expect(row(discRes, 'never connected, per 10').outcome).toBe('worse');
+
+    // Single never seen (1/12 = 0.83/10 <= 1) passes; 2/12 (>1, excess 2) is worse.
+    expect(row(discRes, 'ben: never seen, per 10').outcome).toBe('worse');
+  });
+
+  test('allows single starts to match reference own share when below 80%', () => {
+    // Reference spreads widely: 8/12 (66.7%) within 500 of its own median 1000.
+    const ref = joinBlocks('reference', [[400, 1000, 2000], [400, 1000, 2000], [400, 1000, 2000], [400, 1000, 2000]]);
+    const candSame = joinBlocks('candidate', [[400, 1000, 2000], [400, 1000, 2000], [400, 1000, 2000], [400, 1000, 2000]]);
+    expect(row(judgeStarts(metaOf('join'), [...ref, ...candSame]), 'connected, ms').outcome).toBe('not-worse');
+  });
+
+  test('symmetric 15-point load-void gap removes not worse (+15) or worse (-15)', () => {
+    const mk = (role: Role, voidCount: number, conn: number) =>
+      [0, 1, 2, 3].map((b) => makeBlock(role, b + 1, 'join', [
+        ...Array.from({ length: 5 }, (_, i) => makeStart(i + 1, 'join', { conn, voidForLoad: b * 5 + i < voidCount })),
+      ]));
+    // Candidate loses 3/20 (15 pts) more: connected (inside) loses not-worse; ben sound stays worse.
+    const candMore = [...mk('reference', 0, 1000), ...mk('candidate', 3, 1000)];
+    candMore.slice(4).forEach((b) => b.session.starts.forEach((s) => { s.join!.heard[0]!.soundMs = 2000; }));
+    const res1 = judgeStarts(metaOf('join', { startsPerBlock: 5 }), candMore);
+    expect(res1.candLostMoreLoad).toBe(true);
+    expect(row(res1, 'connected, ms').outcome).toBe('can-not-tell');
+    expect(row(res1, 'never connected, per 10').outcome).toBe('can-not-tell');
+    expect(row(res1, 'ben: first sound, ms').outcome).toBe('worse');
+
+    // Reference loses 3/20 (15 pts) more: ben sound (outside) loses worse; connected stays not-worse.
+    const refMore = [...mk('reference', 3, 1000), ...mk('candidate', 0, 1000)];
+    refMore.slice(4).forEach((b) => b.session.starts.forEach((s) => { s.join!.heard[0]!.soundMs = 2000; }));
+    const res2 = judgeStarts(metaOf('join', { startsPerBlock: 5 }), refMore);
+    expect(res2.refLostMoreLoad).toBe(true);
+    expect(row(res2, 'connected, ms').outcome).toBe('not-worse');
+    expect(row(res2, 'ben: first sound, ms').outcome).toBe('can-not-tell');
+  });
+
+  test('enforces minimum starts, active blocks, and 2-of-7 load limit', () => {
+    const ref = joinBlocks('reference', [1, 2, 3, 4].map(() => [1000, 1000, 1000]));
+    const cand11 = joinBlocks('candidate', [[2000, 2000, 2000], [2000, 2000, 2000], [2000, 2000, 2000], [2000, 2000]]);
+    expect(judgeStarts(metaOf('join'), [...ref, ...cand11]).rows.every((r) => r.outcome === 'can-not-tell')).toBe(true);
+
+    const twoBlocks = joinBlocks('candidate', [[2000, 2000, 2000, 2000, 2000, 2000], [2000, 2000, 2000, 2000, 2000, 2000], [], []]);
+    expect(judgeStarts(metaOf('join'), [...ref, ...twoBlocks]).rows.every((r) => r.outcome === 'can-not-tell')).toBe(true);
+
+    const candHeavy = [
+      makeBlock('candidate', 1, 'join', [1, 2, 3, 4].map((n) => makeStart(n, 'join', { conn: 2000 })).concat([5, 6].map((n) => makeStart(n, 'join', { voidForLoad: true })))),
+      makeBlock('candidate', 2, 'join', [1, 2, 3, 4].map((n) => makeStart(n, 'join', { conn: 2000 })).concat([5, 6].map((n) => makeStart(n, 'join', { voidForLoad: true })))),
+      makeBlock('candidate', 3, 'join', [1, 2, 3, 4].map((n) => makeStart(n, 'join', { conn: 2000 })).concat([makeStart(5, 'join', { voidForLoad: true })])),
+    ];
+    expect(judgeStarts(metaOf('join'), [...ref, ...candHeavy]).rows.every((r) => r.outcome === 'can-not-tell')).toBe(true);
+  });
+
+  test('never sharp uses pooled count rules and keeps not sharp shown only', () => {
     const shareBlock = (role: Role, no: number, sharpFlags: (number | null)[], notSharp = 0) =>
       makeBlock(role, no, 'share', sharpFlags.map((sharp, i) => makeStart(i + 1, 'share', { sharp, notSharp })));
-    // Reference: 2 of 20 never sharp (1.0/10); candidate: 3 of 15 never sharp (2.0/10) -> diff 1.0, inside limit 1.0.
-    const ref = [0, 1, 2, 3].map((i) => shareBlock('reference', i + 1, i < 2 ? [null, 2000, 2000, 2000, 2000] : [2000, 2000, 2000, 2000, 2000]));
-    const candOk = [0, 1, 2].map((i) => shareBlock('candidate', i + 1, [null, 2000, 2000, 2000, 2000], 9000));
-    const okRes = judgeStarts(metaOf('share'), [...ref, ...candOk]);
-    expect(row(okRes, 'never sharp, per 10').outcome).toBe('not-worse');
-    expect(row(okRes, 'not sharp, ms').outcome).toBe('shown');
-
-    // Candidate: 4 of 15 never sharp (2.67/10) -> diff 1.67 > limit 1.0 and > noise 2.0? Raise noise check:
-    const refSteady = [0, 1, 2, 3].map((i) => shareBlock('reference', i + 1, [2000, 2000, 2000, 2000, 2000]));
-    const candBad = [0, 1, 2].map((i) => shareBlock('candidate', i + 1, [null, 2000, 2000, 2000, 2000]));
-    expect(row(judgeStarts(metaOf('share'), [...refSteady, ...candBad]), 'never sharp, per 10').outcome).toBe('worse');
-
-    // Reference: 6 of 20 never sharp (3.0/10); candidate: 8 of 20 never sharp (4.0/10) -> diff 1.0, exact boundary.
-    const twenty = (role: Role, neverPerBlock: number[]) =>
-      neverPerBlock.map((n, b) => shareBlock(role, b + 1, Array.from({ length: 5 }, (_, i) => (i < n ? null : 2000))));
-    const eqRes = judgeStarts(metaOf('share'), [
-      ...twenty('reference', [2, 2, 1, 1]),
-      ...twenty('candidate', [2, 2, 2, 2]),
-    ]);
-    expect(row(eqRes, 'never sharp, per 10').outcome).toBe('not-worse');
-
-    // Exact IEEE 754 boundary: ref 4/12 vs cand 13/30 differs by exactly 1/10 (float gives 1.0000000000000009).
-    // Candidate has 3 of 4 blocks inside the limit (3/7, 3/7, 2/6 vs 4/12), so the float boundary decides it.
     const mk = (n: number, len: number) => Array.from({ length: len }, (_, i) => (i < n ? null : 2000));
+    // ref 4/12 vs cand 13/30: exact diff 1/10 (IEEE float gives 1.0000000000000009).
     const fpRes = judgeStarts(metaOf('share'), [
-      shareBlock('reference', 1, mk(2, 4)),
-      shareBlock('reference', 2, mk(1, 4)),
-      shareBlock('reference', 3, mk(1, 4)),
-      shareBlock('candidate', 1, mk(5, 10)),
-      shareBlock('candidate', 2, mk(3, 7)),
-      shareBlock('candidate', 3, mk(3, 7)),
-      shareBlock('candidate', 4, mk(2, 6)),
+      shareBlock('reference', 1, mk(2, 4)), shareBlock('reference', 2, mk(1, 4)), shareBlock('reference', 3, mk(1, 4)),
+      shareBlock('candidate', 1, mk(5, 10)), shareBlock('candidate', 2, mk(3, 7)),
+      shareBlock('candidate', 3, mk(3, 7)), shareBlock('candidate', 4, mk(2, 6)),
     ]);
     expect(row(fpRes, 'never sharp, per 10').outcome).toBe('not-worse');
-  });
+    expect(row(fpRes, 'not sharp, ms').outcome).toBe('shown');
 
-  test('judges ref-never/cand-finite as not worse and finite-noise-with-never as can not be told', () => {
-    const refAllNever = joinBlocks('reference', [[null, null, null], [null, null, null], [null, null, null], [null, null, null]]);
-    const candFinite = joinBlocks('candidate', [[1000, 1000, 1000], [1000, 1000, 1000], [1000, 1000, 1000], [1000, 1000, 1000]]);
-    const rBetter = row(judgeStarts(metaOf('join'), [...refAllNever, ...candFinite]), 'connected, ms');
-    expect(rBetter.diff).toBe(-Infinity);
-    expect(rBetter.outcome).toBe('not-worse');
-
-    const refOneNever = joinBlocks('reference', [[1000, 1000, 1000], [1000, 1000, 1000], [1000, 1000, 1000], [null, null, null]]);
-    const candNever = joinBlocks('candidate', [[null, null, null], [null, null, null], [null, null, null], [null, null, null]]);
-    const rNoiseInf = row(judgeStarts(metaOf('join'), [...refOneNever, ...candNever]), 'connected, ms');
-    expect(rNoiseInf.noise).toBe(Infinity);
-    expect(rNoiseInf.outcome).toBe('can-not-tell');
+    const ref0 = [1, 2, 3, 4].map((b) => shareBlock('reference', b, [2000, 2000, 2000]));
+    const cand2 = [1, 2, 3, 4].map((b) => shareBlock('candidate', b, b <= 2 ? [null, 2000, 2000] : [2000, 2000, 2000]));
+    expect(row(judgeStarts(metaOf('share'), [...ref0, ...cand2]), 'never sharp, per 10').outcome).toBe('worse');
   });
 
   test('counts a sender never heard as never in its share and gap', () => {
@@ -249,72 +307,64 @@ describe('verdict rules', () => {
     expect(row(res, 'cleo: filled-in sound 0 to 5 s, %').outcome).toBe('not-worse');
   });
 
-  test('uses per-window filled-in and gap limits for join and skips undefined windows', () => {
-    const withWin = (role: Role, filled: number[], gap: number[]) =>
-      [0, 1, 2, 3].map((b) => makeBlock(role, b + 1, 'join', [0, 1, 2].map((i) => makeStart(i + 1, 'join', {
-        join: joinOf(1000, { heard: [
-          { from: 'ben', soundMs: 1000, pictureMs: 1000, windows: [0, 1, 2].map((w) => ({ filledPercent: filled[w]!, longestGapMs: gap[w]! })) },
-          { from: 'cleo', soundMs: 1000, pictureMs: 1000, windows: [0, 1, 2].map(() => ({ filledPercent: null, longestGapMs: null })) },
-        ] }),
-      }))));
-    const res = judgeStarts(metaOf('join'), [
-      ...withWin('reference', [0, 0, 0], [0, 0, 0]),
-      ...withWin('candidate', [5, 10, 2.5], [500, 501, 0]),
-    ]);
-    expect(row(res, 'ben: filled-in sound 0 to 5 s, %').outcome).toBe('not-worse');
-    expect(row(res, 'ben: filled-in sound 5 to 10 s, %').outcome).toBe('not-worse');
-    expect(row(res, 'ben: filled-in sound 10 to 20 s, %').outcome).toBe('worse');
-    expect(row(res, 'ben: longest gap 0 to 5 s, ms').outcome).toBe('not-worse');
-    expect(row(res, 'ben: longest gap 5 to 10 s, ms').outcome).toBe('worse');
-    expect(row(res, 'cleo: filled-in sound 0 to 5 s, %').outcome).toBe('can-not-tell');
+  test('handles ref-never/cand-finite, cand-never/ref-finite, and both-never', () => {
+    const refNever = joinBlocks('reference', [1, 2, 3, 4].map(() => [null, null, null]));
+    const candFinite = joinBlocks('candidate', [1, 2, 3, 4].map(() => [1000, 1000, 1000]));
+    expect(row(judgeStarts(metaOf('join'), [...refNever, ...candFinite]), 'connected, ms').outcome).toBe('not-worse');
+
+    const refFinite = joinBlocks('reference', [1, 2, 3, 4].map(() => [1000, 1000, 1000]));
+    const candNever = joinBlocks('candidate', [1, 2, 3, 4].map(() => [null, null, null]));
+    const r = row(judgeStarts(metaOf('join'), [...refFinite, ...candNever]), 'connected, ms');
+    expect(r.diff).toBe(Infinity);
+    expect(r.outcome).toBe('worse');
+    expect(row(judgeStarts(metaOf('join'), [...refNever, ...candNever]), 'connected, ms').outcome).toBe('can-not-tell');
   });
 });
 
-describe('report, exit codes, and --report', () => {
-  test('puts browser, shape, names, versions on line 1, counts on line 2, and allocator state only on reference', () => {
-    const ref = [makeBlock('reference', 1, 'share', [
-      makeStart(1, 'share', { allocator: { began: 'DEFICIENT', turnedAfterMs: null, deficientMs: 1000, stayed: true } }),
-      makeStart(2, 'share', { allocator: null }),
-    ])];
-    const cand = [makeBlock('candidate', 1, 'share', [makeStart(1, 'share', {})])];
-    const meta = metaOf('share');
-    const result = judgeStarts(meta, [...ref, ...cand]);
-    const { markdown } = versusReport(meta, [...ref, ...cand], result);
-    const lines = markdown.split('\n');
-    expect(lines[0]).toBe('# Chrome, jitter40, ref-srv (server 1.14.1, viewer Chrome/154, senders Chrome/154, client 2.25.0) vs cand-srv (server 0.2.0, viewer Chrome/154, senders Chrome/154, client 2.25.0)');
-    expect(lines[1]).toBe('0 rows not worse, 0 worse, 4 open. This is not a pass. reference has 2 counted starts (needs 12). reference has 1 blocks with a counted start (needs 3). candidate has 1 counted starts (needs 12). candidate has 1 blocks with a counted start (needs 3).');
-    expect(markdown).toContain('| 1 | 1 | 5.0 | 1.0 | 2.0 | 0.0 | 0.0 | DEFICIENT | 1.0 | ok |');
-    expect(markdown).toContain('| 1 | 2 | 5.0 | 1.0 | 2.0 | 0.0 | 0.0 | not logged | - | ok |');
-    const candSection = markdown.split('## candidate:')[1]!;
-    expect(candSection).not.toContain('began');
+describe('report, values.json, exit codes, and --report', () => {
+  test('emits exact RESULT lines and pass boolean', () => {
+    const ref = joinBlocks('reference', [1, 2, 3, 4].map(() => [1000, 1000, 1000]));
+    const cand = joinBlocks('candidate', [1, 2, 3, 4].map(() => [1000, 1000, 1000]));
+    const meta = metaOf('join');
+    const passRes = judgeStarts(meta, [...ref, ...cand]);
+    const passReport = versusReport(meta, [...ref, ...cand], passRes);
+    expect(passReport.markdown.split('\n')[1]!.startsWith('RESULT: all rows not worse')).toBe(true);
+    expect(passReport.summary.startsWith('RESULT: all rows not worse')).toBe(true);
+    expect(JSON.parse(passReport.values).pass).toBe(true);
 
-    const joinRef = [makeBlock('reference', 1, 'join', [makeStart(1, 'join', { allocator: { began: 'STABLE', turnedAfterMs: null, deficientMs: 0, stayed: false } })])];
-    const joinMd = versusReport(metaOf('join'), joinRef, judgeStarts(metaOf('join'), joinRef)).markdown;
-    expect(joinMd).toContain('| began | DEFICIENT s | state |');
-    expect(joinMd).toContain('| STABLE | 0.0 | ok |');
+    const runningReport = versusReport(metaOf('join', { state: 'running' }), [...ref, ...cand], passRes);
+    expect(runningReport.markdown.split('\n')[1]!.startsWith('RESULT: not a pass')).toBe(true);
+    expect(JSON.parse(runningReport.values).pass).toBe(false);
   });
 
-  test('matches compare exit codes', () => {
-    const empty = judgeStarts(metaOf('join'), []);
-    expect(versusExitCode(metaOf('join'), empty, false)).toBe(1);
-    expect(versusExitCode(metaOf('join'), empty, true)).toBe(130);
-    expect(versusExitCode(metaOf('join', { state: 'failed', stopReason: 'boom' }), empty, false)).toBe(1);
-    const blocks = [...joinBlocks('reference', [[1000]]), ...joinBlocks('candidate', [[1000]])];
-    expect(versusExitCode(metaOf('join'), judgeStarts(metaOf('join'), blocks), false)).toBe(0);
+  test('writes Infinity as never in values.json and allocator columns only on reference', () => {
+    const ref = joinBlocks('reference', [1, 2, 3, 4].map(() => [1000, 1000, 1000]));
+    ref[0]!.session.starts[0]!.allocator = { began: 'DEFICIENT', turnedAfterMs: null, deficientMs: 1000, stayed: true };
+    const cand = joinBlocks('candidate', [1, 2, 3, 4].map(() => [null, null, null]));
+    const report = versusReport(metaOf('join'), [...ref, ...cand], judgeStarts(metaOf('join'), [...ref, ...cand]));
+    const parsed = JSON.parse(report.values) as { result: { rows: { name: string; diff: unknown }[] } };
+    expect(parsed.result.rows.find((r) => r.name === 'connected, ms')!.diff).toBe('never');
+    expect(report.markdown).toContain('| began | DEFICIENT s | state |');
+    expect(report.markdown).toContain('| DEFICIENT | 1.0 | ok |');
+    expect(report.markdown.split('## candidate:')[1]!).not.toContain('began');
   });
 
-  test('re-judges a saved folder with --report without running anything', () => {
+  test('matches exit code rules and re-judges a saved folder with --report', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mrig-versus-test-'));
     try {
       const blocks = [...joinBlocks('reference', [[1000, 1000]]), ...joinBlocks('candidate', [[1100, 1100]])];
-      const meta = metaOf('join', { blocks: 1, startsPerBlock: 2 });
+      const meta = metaOf('join', { blocks: 4, startsPerBlock: 2, state: 'finished' });
+      blocks.forEach((b) => { b.session.wanted = 2; });
       writeFileSync(join(dir, 'blocks.json'), JSON.stringify({ meta, blocks }));
       const script = resolve(import.meta.dir, '..', 'versus.ts');
       const run = Bun.spawnSync(['bun', script, '--report', dir]);
       expect(run.exitCode).toBe(0);
+      const outLines = run.stdout.toString().trimEnd().split('\n');
+      expect(outLines.at(-1)!.startsWith('RESULT: not a pass')).toBe(true);
       const report = readFileSync(join(dir, 'report.md'), 'utf8');
-      expect(report).toContain('0 rows not worse, 0 worse, 17 open. This is not a pass.');
-      expect(report).toContain('can not be told');
+      expect(report.split('\n')[1]!.startsWith('RESULT: not a pass')).toBe(true);
+      expect(versusExitCode(meta, judgeStarts(meta, blocks), true, 143)).toBe(143);
+      expect(versusExitCode(meta, judgeStarts(meta, blocks), true, 129)).toBe(129);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
