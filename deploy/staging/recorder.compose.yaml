@@ -1,0 +1,70 @@
+# Standalone Compose project for the Rust recorder (docs/staging.md). Always run through
+# deploy/staging/bin/recorder.sh (project `achilles-staging-recorder`), never merged into the app's
+# compose.yaml, so app deploys, rollbacks and reconciles never touch or wait on these containers.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-recorder: &recorder
+  image: ${ACHILLES_RECORDER_IMAGE:?set ACHILLES_RECORDER_IMAGE in /etc/achilles-staging/staging.env}
+  pull_policy: never
+  user: "${ACHILLES_RECORDER_UID:-10005}:${ACHILLES_RECORDER_UID:-10005}"
+  stop_grace_period: 30s
+  pids_limit: 128
+  networks: [achilles]
+  # No health check: a stalled loop exits 70 and Docker restarts it.
+  restart: unless-stopped
+  logging: *logging
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  ulimits:
+    # 1 byte, not 0: the kernel ignores 0 when core dumps are piped to a program.
+    core: 1
+
+x-recorder-env: &recorder-env
+  ACHILLES_ENV: staging
+  DATABASE_URL: postgres://achilles:${POSTGRES_PASSWORD}@postgres:5432/achilles
+  ACHILLES_S3_ENDPOINT: ${ACHILLES_S3_ENDPOINT:-http://seaweedfs:8333}
+  ACHILLES_S3_BUCKET: ${ACHILLES_S3_BUCKET:-achilles-staging}
+  ACHILLES_S3_REGION: ${ACHILLES_S3_REGION:-us-east-1}
+  ACHILLES_S3_ACCESS_KEY_ID: ${ACHILLES_S3_ACCESS_KEY_ID}
+  ACHILLES_S3_SECRET_ACCESS_KEY: ${ACHILLES_S3_SECRET_ACCESS_KEY}
+  ACHILLES_RECORDING_LOG_KEY: ${ACHILLES_RECORDING_LOG_KEY:?set ACHILLES_RECORDING_LOG_KEY in /etc/achilles-staging/staging.env}
+
+services:
+  recorder-capture:
+    <<: *recorder
+    command: ["capture"]
+    environment:
+      <<: *recorder-env
+      ACHILLES_MEDIA_PLANE: livekit
+      ACHILLES_LIVEKIT_URL: http://livekit:7880
+      ACHILLES_LIVEKIT_API_KEY: ${ACHILLES_LIVEKIT_API_KEY:-}
+      ACHILLES_LIVEKIT_API_SECRET: ${ACHILLES_LIVEKIT_API_SECRET:-}
+    cpus: ${ACHILLES_RECORDER_CAPTURE_CPUS:-1.0}
+    mem_limit: ${ACHILLES_RECORDER_CAPTURE_MEM_LIMIT:-384m}
+    memswap_limit: ${ACHILLES_RECORDER_CAPTURE_MEM_LIMIT:-384m}
+
+  recorder-compose:
+    <<: *recorder
+    command: ["compose"]
+    environment: *recorder-env
+    volumes:
+      # The program creates /tmp/achilles-recorder (mode 0700), capped at 5 GiB, emptied per job.
+      - recorder-compose-scratch:/tmp
+    cpus: ${ACHILLES_RECORDER_COMPOSE_CPUS:-3.0}
+    cpu_shares: 256
+    mem_limit: ${ACHILLES_RECORDER_COMPOSE_MEM_LIMIT:-1536m}
+    memswap_limit: ${ACHILLES_RECORDER_COMPOSE_MEM_LIMIT:-1536m}
+
+networks:
+  achilles:
+    external: true
+    name: ${ACHILLES_STAGING_NETWORK:-achilles-staging_achilles}
+
+volumes:
+  recorder-compose-scratch:

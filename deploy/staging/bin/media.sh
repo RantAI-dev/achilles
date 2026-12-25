@@ -4,8 +4,6 @@
 # shellcheck disable=SC2034 # STG_MEDIA_SERVICES is read by callers and tests
 
 STG_MEDIA_SERVICES=(caddy livekit egress valkey seaweedfs)
-# Kept separate from STG_MEDIA_SERVICES so the protected check in deploy/staging/tests/media_wait_test.sh stays unchanged.
-STG_RECORDER_SERVICES=(recorder-capture recorder-compose)
 STG_CADDY_DEFAULT_IMAGE="caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
 
 stg_compose_service_image() {
@@ -35,7 +33,7 @@ stg_media_wait_clear() {
 stg_media_services_inspect() {
   local target_sha="$1" mode="${2:-names}"
   local svc cid running_svcs=() running_cids=()
-  for svc in "${STG_MEDIA_SERVICES[@]}" "${STG_RECORDER_SERVICES[@]}"; do
+  for svc in "${STG_MEDIA_SERVICES[@]}"; do
     cid="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
       --filter="label=com.docker.compose.service=$svc" 2>/dev/null | head -n1)"
     if [ -n "$cid" ]; then
@@ -64,9 +62,6 @@ stg_media_services_inspect() {
   printf 'ACHILLES_IMAGE_TAG=sha-%s\n' "$target_sha" >"$tmp_release"
   if stg_egress_enabled; then
     extra+=(--profile egress)
-  fi
-  if stg_recorder_enabled; then
-    extra+=(--profile recorder)
   fi
   if ! stg_external_s3_enabled; then
     extra+=(--profile seaweedfs)
@@ -174,31 +169,27 @@ PY
       "${twirp_url}/twirp/livekit.${service_path}" 2>/dev/null
 )
 
-# Prints the count of active rust recordings (starting, recording, stopping) from PostgreSQL,
-# covering hidden recorder participants and starting/stopping/takeover windows that
-# RoomService/ListRooms may not count. Returns non-zero when PostgreSQL cannot answer.
-stg_active_rust_recordings() {
-  local pg_cid out
-  pg_cid="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
-    --filter="label=com.docker.compose.service=postgres" 2>/dev/null | head -n1)"
-  [ -n "$pg_cid" ] || return 1
-  out="$(stg_compose exec -T postgres psql -X -A -t -v ON_ERROR_STOP=1 -U achilles -d achilles \
-    -c "SELECT count(*) FROM meeting_recordings WHERE recorder_backend = 'rust' AND status IN ('starting', 'recording', 'stopping');" \
-    </dev/null 2>/dev/null | tr -d '[:space:]')" || return 1
-  [[ "$out" =~ ^[0-9]+$ ]] || return 1
-  printf '%s\n' "$out"
-}
-
 # Prints total active LiveKit participants plus active/ending Egress jobs and active rust
 # recordings, or "unknown" on error.
 # Reads LiveKit credentials directly from $STG_ENV_FILE inside python3 and sends the JWT via
 # curl -K - stdin so no secret or token ever rides a process argv.
 stg_live_media_sessions() {
-  local cid state running health twirp_url lk_ip rooms_json room_sessions egress_json egress_sessions recorder_cid recorder_svc rust_sessions
+  local cid state running health twirp_url lk_ip rooms_json room_sessions egress_json egress_sessions rust_sessions backend
+  # Count active rust recordings before checking LiveKit health so a broken LiveKit cannot hide
+  # an active rust recording or mask a database outage.
+  rust_sessions=0
+  backend="$(env_get ACHILLES_RECORDING_BACKEND)"
+  if [ "$backend" = "rust" ] || stg_recorder_is_running; then
+    rust_sessions="$(stg_rust_recordings_count active)" || {
+      printf 'unknown\n'
+      return 0
+    }
+  fi
+
   cid="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
     --filter="label=com.docker.compose.service=livekit" 2>/dev/null | head -n1)"
   if [ -z "$cid" ]; then
-    printf '0\n'
+    printf '%d\n' "$((10#$rust_sessions))"
     return 0
   fi
 
@@ -209,7 +200,7 @@ stg_live_media_sessions() {
   fi
   read -r running health <<<"$state"
   if [ "$running" != "true" ] || [ "$health" = "unhealthy" ]; then
-    printf '0\n'
+    printf '%d\n' "$((10#$rust_sessions))"
     return 0
   fi
 
@@ -244,29 +235,6 @@ stg_live_media_sessions() {
       return 0
     }
     [[ "$egress_sessions" =~ ^[0-9]+$ ]] || { printf 'unknown\n'; return 0; }
-  fi
-
-  rust_sessions=0
-  if stg_recorder_enabled; then
-    rust_sessions="$(stg_active_rust_recordings)" || {
-      printf 'unknown\n'
-      return 0
-    }
-    [[ "$rust_sessions" =~ ^[0-9]+$ ]] || { printf 'unknown\n'; return 0; }
-  else
-    recorder_cid="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
-      --filter="label=com.docker.compose.service=recorder-capture" 2>/dev/null | head -n1)"
-    if [ -n "$recorder_cid" ]; then
-      # Confirm the container label in case a caller's docker ps stub ignores --filter.
-      recorder_svc="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.service" }}' "$recorder_cid" 2>/dev/null || true)"
-      if [ "$recorder_svc" = "recorder-capture" ]; then
-        rust_sessions="$(stg_active_rust_recordings)" || {
-          printf 'unknown\n'
-          return 0
-        }
-        [[ "$rust_sessions" =~ ^[0-9]+$ ]] || { printf 'unknown\n'; return 0; }
-      fi
-    fi
   fi
 
   printf '%d\n' "$((10#$room_sessions + 10#$egress_sessions + 10#$rust_sessions))"

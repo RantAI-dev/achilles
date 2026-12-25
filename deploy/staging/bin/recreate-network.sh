@@ -114,6 +114,9 @@ case "$mode" in
     ;;
 esac
 
+if stg_recorder_has_containers; then
+  stg_die "refusing to recreate network $net while recorder project $STG_RECORDER_PROJECT has containers; run recorder.sh down first"
+fi
 stg_lock
 stg_save_mail_links
 stg_log "taking the stack down so the next deploy creates $net from compose.yaml (volumes stay)"

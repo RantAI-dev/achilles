@@ -280,94 +280,6 @@ services:
       retries: 20
       start_period: 5s
 
-  recorder-capture:
-    # Built and loaded on the host, never pulled and never tied to ACHILLES_IMAGE_TAG so routine
-    # app deploys do not recreate a live capture. No `:?` so stacks with the profile off still
-    # render; install.sh and stg_up check that ACHILLES_RECORDER_IMAGE is set when enabled.
-    image: ${ACHILLES_RECORDER_IMAGE:-achilles-recorder:unset}
-    pull_policy: never
-    profiles: [recorder]
-    user: "${ACHILLES_RECORDER_UID:-10005}:${ACHILLES_RECORDER_UID:-10005}"
-    command: ["capture"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-      livekit:
-        condition: service_healthy
-      seaweedfs-init:
-        condition: service_completed_successfully
-        required: false
-    environment:
-      ACHILLES_ENV: staging
-      DATABASE_URL: postgres://achilles:${POSTGRES_PASSWORD}@postgres:5432/achilles
-      ACHILLES_S3_ENDPOINT: ${ACHILLES_S3_ENDPOINT:-http://seaweedfs:8333}
-      ACHILLES_S3_BUCKET: ${ACHILLES_S3_BUCKET:-achilles-staging}
-      ACHILLES_S3_REGION: ${ACHILLES_S3_REGION:-us-east-1}
-      ACHILLES_S3_ACCESS_KEY_ID: ${ACHILLES_S3_ACCESS_KEY_ID}
-      ACHILLES_S3_SECRET_ACCESS_KEY: ${ACHILLES_S3_SECRET_ACCESS_KEY}
-      ACHILLES_RECORDING_LOG_KEY: ${ACHILLES_RECORDING_LOG_KEY:-}
-      ACHILLES_MEDIA_PLANE: livekit
-      ACHILLES_LIVEKIT_URL: http://livekit:7880
-      ACHILLES_LIVEKIT_API_KEY: ${ACHILLES_LIVEKIT_API_KEY:-}
-      ACHILLES_LIVEKIT_API_SECRET: ${ACHILLES_LIVEKIT_API_SECRET:-}
-    cpus: ${ACHILLES_RECORDER_CAPTURE_CPUS:-1.0}
-    mem_limit: ${ACHILLES_RECORDER_CAPTURE_MEM_LIMIT:-384m}
-    memswap_limit: ${ACHILLES_RECORDER_CAPTURE_MEM_LIMIT:-384m}
-    # Fits the program's shutdown (measured at 6-7 s) and matches docker-compose.yml.
-    stop_grace_period: 30s
-    pids_limit: 128
-    networks: [achilles]
-    # No health check: a stalled loop exits 70 and Docker restarts it.
-    restart: unless-stopped
-    logging: *logging
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    ulimits:
-      # 1 byte, not 0: the kernel ignores 0 when core dumps are piped to a program.
-      core: 1
-
-  recorder-compose:
-    image: ${ACHILLES_RECORDER_IMAGE:-achilles-recorder:unset}
-    pull_policy: never
-    profiles: [recorder]
-    user: "${ACHILLES_RECORDER_UID:-10005}:${ACHILLES_RECORDER_UID:-10005}"
-    command: ["compose"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-      seaweedfs-init:
-        condition: service_completed_successfully
-        required: false
-    environment:
-      ACHILLES_ENV: staging
-      DATABASE_URL: postgres://achilles:${POSTGRES_PASSWORD}@postgres:5432/achilles
-      ACHILLES_S3_ENDPOINT: ${ACHILLES_S3_ENDPOINT:-http://seaweedfs:8333}
-      ACHILLES_S3_BUCKET: ${ACHILLES_S3_BUCKET:-achilles-staging}
-      ACHILLES_S3_REGION: ${ACHILLES_S3_REGION:-us-east-1}
-      ACHILLES_S3_ACCESS_KEY_ID: ${ACHILLES_S3_ACCESS_KEY_ID}
-      ACHILLES_S3_SECRET_ACCESS_KEY: ${ACHILLES_S3_SECRET_ACCESS_KEY}
-      ACHILLES_RECORDING_LOG_KEY: ${ACHILLES_RECORDING_LOG_KEY:-}
-    volumes:
-      # The program creates /tmp/achilles-recorder (mode 0700), capped at 5 GiB, emptied per job.
-      - recorder-compose-scratch:/tmp
-    cpus: ${ACHILLES_RECORDER_COMPOSE_CPUS:-3.0}
-    cpu_shares: 256
-    mem_limit: ${ACHILLES_RECORDER_COMPOSE_MEM_LIMIT:-1536m}
-    memswap_limit: ${ACHILLES_RECORDER_COMPOSE_MEM_LIMIT:-1536m}
-    stop_grace_period: 30s
-    pids_limit: 128
-    networks: [achilles]
-    # No health check: a stalled loop exits 70 and Docker restarts it.
-    restart: unless-stopped
-    logging: *logging
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    ulimits:
-      # 1 byte, not 0: the kernel ignores 0 when core dumps are piped to a program.
-      core: 1
-
 # Address plan (docs/staging.md, "Address plan"): gateway .1; static block .0/27 (.2 to .31) for the
 # containers the host or a config reaches by IP, today Caddy .10 (ACHILLES_TRUSTED_PROXIES and the
 # firewall) and LiveKit .11 (the firewall); dynamic pool ip_range .64/26 for every other container;
@@ -387,4 +299,3 @@ volumes:
   seaweedfs-data:
   caddy-data:
   caddy-config:
-  recorder-compose-scratch:

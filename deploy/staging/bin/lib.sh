@@ -26,6 +26,8 @@ STG_MAIL_LINKS="$STG_STATE/mail-links.log"
 # for 7 days (INVITE_TTL_SECONDS in crates/achilles-auth/src/service.rs), resets for 1 hour.
 STG_MAIL_LINKS_TTL_DAYS=7
 STG_COMPOSE_FILE="$STG_REPO/deploy/staging/compose.yaml"
+STG_RECORDER_PROJECT="${ACHILLES_RECORDER_PROJECT:-${STG_PROJECT}-recorder}"
+STG_RECORDER_COMPOSE_FILE="$STG_REPO/deploy/staging/recorder.compose.yaml"
 STG_SERVER_IMAGE="$STG_REGISTRY/achilles-server"
 STG_WEB_IMAGE="$STG_REGISTRY/achilles-web"
 STG_MOVING_TAG="${ACHILLES_MOVING_TAG:-staging}"
@@ -130,14 +132,6 @@ stg_egress_enabled() {
   [ "$v" = "true" ]
 }
 
-# True when optional Rust recorder services are enabled in $STG_ENV_FILE.
-stg_recorder_enabled() {
-  [ -r "$STG_ENV_FILE" ] || return 1
-  local v
-  v="$(env_get ACHILLES_RECORDER_ENABLED)"
-  [ "$v" = "true" ]
-}
-
 # Checks ACHILLES_RECORDING_LOG_KEY in $STG_ENV_FILE using a bash pattern only (never an external
 # command line) and with xtrace off. When $1 is "required", an empty or missing key also fails.
 # Valid form: 42 chars of A-Za-z0-9+/, one canonical char of AEIMQUYcgkosw048, then '=' (32 bytes).
@@ -158,32 +152,16 @@ stg_check_recording_log_key() {
   return "$rc"
 }
 
-# Checks recorder settings before starting containers. Returns non-zero with a message instead of
-# exiting so callers of stg_up can still run their error or revert handlers. compose.yaml omits `:?`
-# on ACHILLES_RECORDER_IMAGE so stacks with the profile off still render cleanly.
-stg_check_recorder_prereqs() {
-  local backend img
-  if stg_recorder_enabled; then
-    img="$(env_get ACHILLES_RECORDER_IMAGE)"
-    if [ -z "$img" ]; then
-      stg_log "ACHILLES_RECORDER_ENABLED=true requires ACHILLES_RECORDER_IMAGE in $STG_ENV_FILE"
-      return 1
-    fi
-    if ! docker image inspect "$img" >/dev/null 2>&1; then
-      stg_log "recorder image $img is not loaded locally (pull_policy: never); load it with docker load"
-      return 1
-    fi
-  fi
+# Checks app-side recording settings (backend value and log key format) without touching or
+# requiring the standalone recorder project. Returns non-zero with a message instead of exiting.
+stg_check_recording_config() {
+  local backend
   backend="$(env_get ACHILLES_RECORDING_BACKEND)"
   case "$backend" in
     ""|egress)
       stg_check_recording_log_key || return 1
       ;;
     rust)
-      if ! stg_recorder_enabled; then
-        stg_log "ACHILLES_RECORDING_BACKEND=rust requires ACHILLES_RECORDER_ENABLED=true in $STG_ENV_FILE"
-        return 1
-      fi
       stg_check_recording_log_key required || return 1
       ;;
     *)
@@ -191,6 +169,41 @@ stg_check_recorder_prereqs() {
       return 1
       ;;
   esac
+}
+
+# Runs docker compose for the standalone recorder project joined to $STG_NETWORK.
+stg_recorder_compose() {
+  ACHILLES_STAGING_NETWORK="$STG_NETWORK" \
+    docker compose -p "$STG_RECORDER_PROJECT" -f "$STG_RECORDER_COMPOSE_FILE" \
+      --env-file "$STG_ENV_FILE" "$@"
+}
+
+# True when the standalone recorder project has a container matching the ps flags ($1: -q or -aq).
+# Verifies the compose project label so test stubs that ignore --filter cannot give false positives.
+stg_recorder_project_has() {
+  local flag="$1" cid proj
+  cid="$(docker ps "$flag" --filter "label=com.docker.compose.project=$STG_RECORDER_PROJECT" 2>/dev/null | head -n1)"
+  [ -n "$cid" ] || return 1
+  proj="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$cid" 2>/dev/null || true)"
+  [ "$proj" = "$STG_RECORDER_PROJECT" ]
+}
+
+stg_recorder_is_running() { stg_recorder_project_has -q; }
+stg_recorder_has_containers() { stg_recorder_project_has -aq; }
+
+# Counts rust recordings in PostgreSQL. Mode "active" counts starting/recording/stopping; default
+# counts every unfinished row (not ready or failed). Fails when PostgreSQL cannot answer.
+stg_rust_recordings_count() {
+  local where="status NOT IN ('ready', 'failed')" pg_cid out
+  [ "${1:-}" = "active" ] && where="status IN ('starting', 'recording', 'stopping')"
+  pg_cid="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
+    --filter="label=com.docker.compose.service=postgres" 2>/dev/null | head -n1)"
+  [ -n "$pg_cid" ] || return 1
+  out="$(stg_compose exec -T postgres psql -X -A -t -v ON_ERROR_STOP=1 -U achilles -d achilles \
+    -c "SELECT count(*) FROM meeting_recordings WHERE recorder_backend = 'rust' AND ${where};" \
+    </dev/null 2>/dev/null | tr -d '[:space:]')" || return 1
+  [[ "$out" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$out"
 }
 
 # Runs docker compose with the project, file, and caller-supplied profile/env flags.
@@ -207,9 +220,6 @@ stg_compose() {
   if stg_egress_enabled; then
     extra+=(--profile egress)
   fi
-  if stg_recorder_enabled; then
-    extra+=(--profile recorder)
-  fi
   # Local SeaweedFS runs only in local S3 mode; external S3 (R2) leaves the profile off so
   # seaweedfs and seaweedfs-init never start and the server never waits on them.
   if ! stg_external_s3_enabled; then
@@ -221,7 +231,7 @@ stg_compose() {
 # Like stg_compose, but includes optional profiles so down/rm also reaches containers left
 # behind after a feature flag was turned off.
 stg_compose_all_profiles() {
-  stg_compose_raw --profile egress --profile recorder --profile seaweedfs --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
+  stg_compose_raw --profile egress --profile seaweedfs --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
 }
 
 # The compose network every service joins (compose.yaml, networks.achilles).
@@ -289,16 +299,12 @@ stg_save_mail_links() {
 # Wave 1's invite and reset links exist (docs/staging.md, "Invite links"). The up's own output stays
 # discarded, as at every caller, while a failed save still warns on stderr.
 stg_up() {
-  stg_check_recorder_prereqs || return 1
   stg_save_mail_links
   stg_compose up "$@" >/dev/null 2>&1 || return $?
   # Compose does not treat inactive-profile services as orphans on up --remove-orphans, so
   # remove leftover egress/valkey containers when the flag is turned off.
   if ! stg_egress_enabled && grep -Eq '^  (egress|valkey):' "$STG_COMPOSE_FILE" 2>/dev/null; then
     stg_compose_all_profiles rm -sf egress valkey >/dev/null 2>&1 || true
-  fi
-  if ! stg_recorder_enabled && grep -Eq '^  (recorder-capture|recorder-compose):' "$STG_COMPOSE_FILE" 2>/dev/null; then
-    stg_compose_all_profiles rm -sf recorder-capture recorder-compose >/dev/null 2>&1 || true
   fi
   # Same leftover removal for SeaweedFS after the switch to external S3.
   if stg_external_s3_enabled && grep -Eq '^  (seaweedfs|seaweedfs-init):' "$STG_COMPOSE_FILE" 2>/dev/null; then
