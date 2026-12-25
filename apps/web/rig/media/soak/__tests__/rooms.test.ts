@@ -174,10 +174,12 @@ describe('failed container starts', () => {
     expect(lastLog.length).toBeLessThanOrEqual(200);
   });
 
-  test('reload retries join up to 2 more times and leaves calmReloading open until success', async () => {
+  test('reload retries full reload-wait-join cycle up to 3 times and leaves calmReloading open if all fail', async () => {
     const acts: Act[] = [];
     const state = fakeState();
-    let tries = 0;
+    let reloads = 0;
+    let waits = 0;
+    let joins = 0;
     const { docker } = fakeDocker(async () => {});
     const runner = createRoomRunner({
       t0: 0,
@@ -185,7 +187,16 @@ describe('failed container starts', () => {
       serverIp: '10.0.0.10',
       keys: { key: 'rig', secret: 'secret' },
       docker,
-      link: { tell: async () => null, waitFor: async () => {} } as unknown as DriverLink,
+      link: {
+        tell: async (_who: string, cmd: string) => {
+          if (cmd === 'reload') reloads++;
+          return null;
+        },
+        waitFor: async () => {
+          waits++;
+          if (waits === 1) throw new Error('page timed out');
+        },
+      } as unknown as DriverLink,
       ips: new IpPool('10.0.0'),
       overload: {
         people: 7,
@@ -196,28 +207,34 @@ describe('failed container starts', () => {
       schedule: () => {},
       writeAct: (a) => acts.push({ t: 0, ...a }),
       joinCalm: async () => {
-        tries++;
-        if (tries < 3) throw new Error(`join boom ${tries}`);
+        joins++;
+        if (joins === 1) throw new Error('join boom 1');
       },
       isDraining: () => false,
     });
 
     await runner.runReload({ who: 'ana', startMs: 0, endMs: 60_000 });
-    expect(tries).toBe(3);
+    expect(reloads).toBe(3);
+    expect(waits).toBe(3);
+    expect(joins).toBe(2);
     expect(state.calmReloading).toBeNull();
     expect(acts.filter((a) => a.kind === 'rig-fault' && a.room === 'calm').length).toBe(2);
     expect(acts.some((a) => a.kind === 'calm-reload-end' && a.who === 'ana')).toBe(true);
 
-    // When all 3 tries fail, calmReloading stays open and no calm-reload-end is written.
+    // When all 3 tries fail at waitFor, calmReloading stays open and no calm-reload-end is written.
     const acts2: Act[] = [];
     const state2 = fakeState();
+    let reloads2 = 0;
     const runner2 = createRoomRunner({
       t0: 0,
       prefix: '10.0.0',
       serverIp: '10.0.0.10',
       keys: { key: 'rig', secret: 'secret' },
       docker,
-      link: { tell: async () => null, waitFor: async () => {} } as unknown as DriverLink,
+      link: {
+        tell: async () => { reloads2++; return null; },
+        waitFor: async () => { throw new Error('page never came up'); },
+      } as unknown as DriverLink,
       ips: new IpPool('10.0.0'),
       overload: {
         people: 7,
@@ -227,10 +244,11 @@ describe('failed container starts', () => {
       state: state2,
       schedule: () => {},
       writeAct: (a) => acts2.push({ t: 0, ...a }),
-      joinCalm: async () => { throw new Error('still failing'); },
+      joinCalm: async () => {},
       isDraining: () => false,
     });
     await runner2.runReload({ who: 'ben', startMs: 0, endMs: 60_000 });
+    expect(reloads2).toBe(3);
     expect(state2.calmReloading).toBe('ben');
     expect(acts2.filter((a) => a.kind === 'rig-fault' && a.room === 'calm').length).toBe(3);
     expect(acts2.some((a) => a.kind === 'calm-reload-end')).toBe(false);

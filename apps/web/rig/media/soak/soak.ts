@@ -99,7 +99,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
   const service = (method: string, body: object, grant: Parameters<typeof serviceToken>[1]) =>
     link.post(`/twirp/livekit.RoomService/${method}`, serviceToken(keys, grant), body);
   const host = hostOf(service, 'calm');
-  const dockerRoot = await docker.dockerRootDir();
+  const dockerRoot = await docker.dockerRootDir().catch(() => null);
   const sampler = createSampler({
     outDir: out,
     dockerRoot,
@@ -273,32 +273,44 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
       await sampler();
     });
 
-    let lastSample = await sampler();
-    let maxBrowserThrottled: number | null = lastSample.browserThrottledShare;
+    const safeSample = async () => {
+      try {
+        return await sampler();
+      } catch (err) {
+        writeAct({ kind: 'rig-fault', detail: { reason: redact(`sample failed: ${err}`, [keys.secret]).slice(0, 200) } });
+        return null;
+      }
+    };
+    let lastSample = await safeSample();
+    let maxBrowserThrottled: number | null = lastSample?.browserThrottledShare ?? null;
     const endAt = t0 + config.durationMs;
     while (clock.now() < endAt && !stoppedEarly) {
       const sample = lastSample;
-      if (sample.browserThrottledShare !== null) {
-        maxBrowserThrottled = Math.max(maxBrowserThrottled ?? 0, sample.browserThrottledShare);
-      }
-      if (calm.flushMinutes(clock.now(), contextAt, maxBrowserThrottled).length > 0) maxBrowserThrottled = null;
-      if (sample.freeDiskGb < config.keepFreeGb) {
-        stoppedEarly = `free disk on ${out} is ${sample.freeDiskGb} GB below ${config.keepFreeGb} GB`;
-        writeAct({ kind: 'stop-reason', detail: { reason: stoppedEarly } });
-        break;
-      }
-      if (sample.dockerFreeDiskGb !== null && sample.dockerFreeDiskGb < config.keepFreeGb) {
-        stoppedEarly = `free disk on ${dockerRoot ?? 'docker'} is ${sample.dockerFreeDiskGb} GB below ${config.keepFreeGb} GB`;
-        writeAct({ kind: 'stop-reason', detail: { reason: stoppedEarly } });
-        break;
-      }
-      if (sample.freeMemoryMb < MIN_FREE_MEM_MB) {
-        stoppedEarly = `free memory ${sample.freeMemoryMb} MB below ${MIN_FREE_MEM_MB} MB`;
-        writeAct({ kind: 'stop-reason', detail: { reason: stoppedEarly } });
-        break;
+      if (sample) {
+        if (sample.browserThrottledShare !== null) {
+          maxBrowserThrottled = Math.max(maxBrowserThrottled ?? 0, sample.browserThrottledShare);
+        }
+        if (calm.flushMinutes(clock.now(), contextAt, maxBrowserThrottled).length > 0) maxBrowserThrottled = null;
+        if (sample.freeDiskGb < config.keepFreeGb) {
+          stoppedEarly = `free disk on ${out} is ${sample.freeDiskGb} GB below ${config.keepFreeGb} GB`;
+          writeAct({ kind: 'stop-reason', detail: { reason: stoppedEarly } });
+          break;
+        }
+        if (sample.dockerFreeDiskGb !== null && sample.dockerFreeDiskGb < config.keepFreeGb) {
+          stoppedEarly = `free disk on ${dockerRoot ?? 'docker'} is ${sample.dockerFreeDiskGb} GB below ${config.keepFreeGb} GB`;
+          writeAct({ kind: 'stop-reason', detail: { reason: stoppedEarly } });
+          break;
+        }
+        if (sample.freeMemoryMb < MIN_FREE_MEM_MB) {
+          stoppedEarly = `free memory ${sample.freeMemoryMb} MB below ${MIN_FREE_MEM_MB} MB`;
+          writeAct({ kind: 'stop-reason', detail: { reason: stoppedEarly } });
+          break;
+        }
+      } else {
+        if (calm.flushMinutes(clock.now(), contextAt, maxBrowserThrottled).length > 0) maxBrowserThrottled = null;
       }
       await link.pause(Math.min(config.sampleEveryMs, Math.max(250, endAt - clock.now())));
-      lastSample = await sampler();
+      lastSample = await safeSample();
     }
 
     if (!stoppedEarly) {
@@ -309,8 +321,8 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
         writeAct({ kind: 'calm-leave', room: 'calm', people: 0 });
       }
       writeAct({ kind: 'drain-end' });
-      const finalSample = await sampler();
-      if (finalSample.browserThrottledShare !== null) {
+      const finalSample = await safeSample();
+      if (finalSample && finalSample.browserThrottledShare !== null) {
         maxBrowserThrottled = Math.max(maxBrowserThrottled ?? 0, finalSample.browserThrottledShare);
       }
       calm.flushMinutes(clock.now(), contextAt, maxBrowserThrottled);

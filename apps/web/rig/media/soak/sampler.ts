@@ -89,8 +89,13 @@ export function createSampler(given: {
     const state: SamplerState = { ...rawState, expectedPeopleByRoom: { ...rawState.expectedPeopleByRoom } };
     await scanPanics(now);
 
-    const serverMeta = await given.docker.readContainerMetrics('server');
-    const openFiles = serverMeta.pid !== null ? await given.docker.readOpenFiles('server', serverMeta.pid) : null;
+    const emptyMetrics = {
+      pid: null, running: null, restarts: null,
+      memoryBytes: null, fileCacheBytes: null, workingSetBytes: null,
+      cpuMs: null, cpuPeriods: null, cpuThrottled: null, threads: null,
+    };
+    const serverMeta = await given.docker.readContainerMetrics('server').catch(() => emptyMetrics);
+    const openFiles = serverMeta.pid !== null ? await given.docker.readOpenFiles('server', serverMeta.pid).catch(() => null) : null;
     const server: ServerSample = {
       ...serverMeta,
       openFiles,
@@ -98,14 +103,15 @@ export function createSampler(given: {
       ...(firstPanicAt !== undefined ? { firstPanicAt, firstPanicText } : {}),
     };
 
-    const parts = await given.docker.listParts();
+    const parts = await given.docker.listParts().catch(() => null);
     const throttledByContainer: Record<string, number> = {};
     let totalMemBytes = 0;
     let totalCpuMs = 0;
     let memCount = 0;
     let cpuCount = 0;
-    for (const part of parts) {
-      const m = part === 'server' ? serverMeta : await given.docker.readContainerMetrics(part);
+    for (const part of parts ?? []) {
+      const m = part === 'server' ? serverMeta : await given.docker.readContainerMetrics(part).catch(() => null);
+      if (!m) continue;
       if (m.workingSetBytes !== null) {
         totalMemBytes += m.workingSetBytes;
         memCount++;
