@@ -22,6 +22,8 @@ export interface SoakConfig {
   browserMemory?: string;
   /** How long the join token of a person of the calm room lasts. */
   calmTokenSeconds?: number;
+  /** A rehearsal long enough to load a page again after 23 minutes. A folder without it had no such plan. */
+  latePage?: boolean;
   cores?: string;
   sampleEveryMs: number;
   calmPeople: string[];
@@ -247,6 +249,8 @@ export interface SoakReport {
   needs: SoakNeeds;
   calmSummary: CalmComparison;
   soundByWay?: WaySound[];
+  /** A page was loaded again after `LATE_PAGE_MS`, as the acts tell it. */
+  latePageTried?: boolean;
 }
 
 export interface Span {
