@@ -1,6 +1,6 @@
 import {
-  AudioPresets, DisconnectReason, Room, RoomEvent, TrackEvent, VideoPreset, type LocalTrackPublication, type RemoteParticipant, type RemoteTrackPublication,
-  type TrackPublishOptions,
+  AudioPresets, DisconnectReason, LocalAudioTrack, LocalVideoTrack, Room, RoomEvent, TrackEvent, VideoPreset,
+  type LocalTrackPublication, type RemoteParticipant, type RemoteTrackPublication, type TrackPublishOptions,
 } from 'livekit-client';
 import type { Commands } from '../driver/protocol.ts';
 import type { Source } from '../types.ts';
@@ -143,7 +143,14 @@ export async function joinRoom(who: string, given: Needs<'join'>, watching: Watc
       if (needs.holdOffer) hold('offer', needs.holdOffer);
       const done = needs.insist ? offerOnlyH264(room, (name, codecs) => state(name, { codecs })) : undefined;
       try {
-        const publication = await room.localParticipant.publishTrack(sending.start(needs), {
+        const raw = sending.start(needs);
+        let track: MediaStreamTrack | LocalVideoTrack | LocalAudioTrack = raw;
+        if (needs.muted) {
+          const local = isPicture(needs.source) ? new LocalVideoTrack(raw) : new LocalAudioTrack(raw);
+          await local.mute();
+          track = local;
+        }
+        const publication = await room.localParticipant.publishTrack(track, {
           source: trackSource(needs.source),
           ...publishOptions(needs),
         });

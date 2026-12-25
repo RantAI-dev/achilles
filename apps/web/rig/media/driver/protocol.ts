@@ -60,6 +60,8 @@ export interface Commands {
       dtx?: boolean;
       /** The person of the marker case: plain magenta, and 1000 Hz half a second on and off, no strip and no melody. */
       marker?: boolean;
+      /** Mutes the local track before publishing so it starts muted. */
+      muted?: boolean;
     };
     gives: { ms: number; trackId: string };
   };
