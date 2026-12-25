@@ -2,7 +2,7 @@
 import type { MediaSession } from '../../../api/media/mediaSession';
 import { resolveReconnectMediaBase, type RecordingConsentPrompt, type SessionConsentState } from './recordingConsentFlow';
 import { turnDevicesOff } from './recordingNoticeDevices';
-import { bringDevicesBack, keepWanted, leaveDevicesOff } from './recordingRoomAnswer';
+import { bringDevicesBack, followedWithdrawal, keepWanted, leaveDevicesOff } from './recordingRoomAnswer';
 
 /**
  * Moves the page to `next`. The devices go off as a notice opens that keeps them off. They come back when it closes
@@ -17,15 +17,17 @@ export function followLiveNotice(params: {
 }): void {
   const { session, consent, next, isSessionActive, setPrompt } = params;
   const before = consent.prompt;
+  const followed = followedWithdrawal(consent);
   // No press by the person is needed for the devices that a withdrawal keeps off, once that recording is over, after a
   // cut or after the page said that they wait for the end.
-  const { offSinceWithdrawal } = consent;
-  const isDue =
-    offSinceWithdrawal !== null &&
-    (consent.lastReconnectEpoch > consent.withdrawnAtReconnect || consent.stoppingRecordingId === offSinceWithdrawal);
-  // A notice that keeps the devices off until Stay names what Stay turns on, so it goes by what was on.
-  const namesDevices = next !== null && !next.leftOutUntilStay;
-  if (offSinceWithdrawal !== null && !isDue && !namesDevices && consent.roomCheck.answers?.isOver(offSinceWithdrawal)) leaveDevicesOff(consent);
+  const isDue = Boolean(followed?.isOver && followed.isDueAtEnd);
+  if (followed?.isOver) {
+    // A notice that keeps the devices off until Stay names what Stay turns on, so it goes by what was on.
+    const namesDevices = next !== null && !next.leftOutUntilStay;
+    if (!followed.areOff || namesDevices) consent.withdrawal = null;
+    // Any other notice names no device, so its Stay turns none on.
+    else if (next !== null || !isDue) leaveDevicesOff(consent);
+  }
   if (next === before) {
     if (session && next === null && isDue && !consent.roomCheck.isHolding) void bringDevicesBack(session, consent, isSessionActive);
     return;
