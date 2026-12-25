@@ -138,6 +138,36 @@ describe('createLocalLinkMonitor', () => {
     expect(monitor.isDown()).toBe(false);
   });
 
+  it('stays up when the sum falls once and then grows again', async () => {
+    const transport = new FakeTransport();
+    transport.packetsReceived = 9000;
+    const { monitor, onDown } = monitorWith([transport]);
+    await monitor.pollOnce();
+    // A receiver was given to another track: its count starts from zero.
+    transport.packetsReceived = 40;
+    for (let poll = 0; poll < 20; poll += 1) {
+      await monitor.pollOnce();
+      transport.packetsReceived += 50;
+    }
+    expect(onDown).not.toHaveBeenCalled();
+    expect(monitor.isDown()).toBe(false);
+  });
+
+  it('still goes down after the stall window when the sum falls and then stands still', async () => {
+    const transport = new FakeTransport();
+    transport.packetsReceived = 9000;
+    const { monitor, onDown } = monitorWith([transport]);
+    await monitor.pollOnce();
+    transport.packetsReceived = 40;
+    const silentPolls = LINK_STALL_MS / 1000 - 1;
+    for (let poll = 0; poll < silentPolls; poll += 1) {
+      await monitor.pollOnce();
+    }
+    expect(onDown).not.toHaveBeenCalled();
+    await monitor.pollOnce();
+    expect(onDown).toHaveBeenCalledTimes(1);
+  });
+
   it('starts unproven for a replacement transport object', async () => {
     const first = new FakeTransport();
     const transports = [first];
