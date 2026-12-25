@@ -194,7 +194,7 @@ stg_active_rust_recordings() {
 # Reads LiveKit credentials directly from $STG_ENV_FILE inside python3 and sends the JWT via
 # curl -K - stdin so no secret or token ever rides a process argv.
 stg_live_media_sessions() {
-  local cid state running health twirp_url lk_ip rooms_json room_sessions egress_json egress_sessions recorder_cid rust_sessions
+  local cid state running health twirp_url lk_ip rooms_json room_sessions egress_json egress_sessions recorder_cid recorder_svc rust_sessions
   cid="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
     --filter="label=com.docker.compose.service=livekit" 2>/dev/null | head -n1)"
   if [ -z "$cid" ]; then
@@ -247,14 +247,26 @@ stg_live_media_sessions() {
   fi
 
   rust_sessions=0
-  recorder_cid="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
-    --filter="label=com.docker.compose.service=recorder-capture" 2>/dev/null | head -n1)"
-  if stg_recorder_enabled || [ -n "$recorder_cid" ]; then
+  if stg_recorder_enabled; then
     rust_sessions="$(stg_active_rust_recordings)" || {
       printf 'unknown\n'
       return 0
     }
     [[ "$rust_sessions" =~ ^[0-9]+$ ]] || { printf 'unknown\n'; return 0; }
+  else
+    recorder_cid="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
+      --filter="label=com.docker.compose.service=recorder-capture" 2>/dev/null | head -n1)"
+    if [ -n "$recorder_cid" ]; then
+      # Confirm the container label in case a caller's docker ps stub ignores --filter.
+      recorder_svc="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.service" }}' "$recorder_cid" 2>/dev/null || true)"
+      if [ "$recorder_svc" = "recorder-capture" ]; then
+        rust_sessions="$(stg_active_rust_recordings)" || {
+          printf 'unknown\n'
+          return 0
+        }
+        [[ "$rust_sessions" =~ ^[0-9]+$ ]] || { printf 'unknown\n'; return 0; }
+      fi
+    fi
   fi
 
   printf '%d\n' "$((10#$room_sessions + 10#$egress_sessions + 10#$rust_sessions))"
