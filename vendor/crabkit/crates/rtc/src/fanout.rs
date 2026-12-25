@@ -205,7 +205,8 @@ pub struct SubSession {
     pub downtracks: FxHashMap<TrackRef, DownTrack>,
     /// single-PC: client recv-only m-lines not yet carrying a downtrack
     pub free_mids: Vec<(Mid, MediaKind)>,
-    /// single-PC: m-lines whose downtrack ended. They are never handed to another
+    /// single-PC: m-lines whose downtrack ended. The answers say that nothing is
+    /// sent there any more. They are never handed to another
     /// track: the m-line keeps receiving, so the browser raises no `track` event
     /// for the new msid and the client would never attach it. Only m-lines of the
     /// latest offer are kept.

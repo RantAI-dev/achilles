@@ -148,6 +148,9 @@ impl Engine {
         if !msids.is_empty() {
             sdp = crate::pc::rewrite_msids(&sdp, &msids);
         }
+        if let Some(s) = self.subs.get(&self.sub_id(pid)).filter(|s| s.single_pc && !s.retired_mids.is_empty()) {
+            sdp = crate::pc::end_sections(&sdp, &s.retired_mids);
+        }
         let infos: Vec<(Mid, &pb::TrackInfo)> =
             audio.iter().filter_map(|mid| Some((*mid, self.offered_track_info(p, *mid)?))).collect();
         let mids_of = |wants: fn(&pb::TrackInfo) -> bool| -> Vec<String> {

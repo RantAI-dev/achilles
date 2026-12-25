@@ -542,6 +542,29 @@ pub fn rewrite_msids(sdp: &str, msids: &[(String, String, String)]) -> String {
     out
 }
 
+/// An answer that sends nothing in the sections `ended`: their track is gone. As
+/// LiveKit does it: the direction without our half, and no msid. str0m answers
+/// every section that the client receives on as `sendonly`, with an msid of its own.
+pub fn end_sections(sdp: &str, ended: &std::collections::HashSet<Mid>) -> String {
+    let mut out = String::with_capacity(sdp.len());
+    let mut in_ended = false;
+    for line in sdp.split_inclusive('\n') {
+        let l = line.trim_end_matches(['\r', '\n']);
+        if l.starts_with("m=") {
+            in_ended = false;
+        } else if let Some(mid) = l.strip_prefix("a=mid:") {
+            in_ended = ended.contains(&Mid::from(mid));
+        }
+        match l {
+            "a=sendonly" if in_ended => out.push_str("a=inactive\r\n"),
+            "a=sendrecv" if in_ended => out.push_str("a=recvonly\r\n"),
+            _ if in_ended && ["a=msid:", "a=ssrc:", "a=ssrc-group:"].iter().any(|a| l.starts_with(a)) => {}
+            _ => out.push_str(line),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,6 +581,18 @@ mod tests {
     fn mids_of_an_offer_whatever_the_direction() {
         let sdp = "v=0\r\nm=audio 9 X 111\r\na=mid:0\r\na=recvonly\r\nm=video 9 X 96\r\na=mid:1\r\na=inactive\r\nm=video 0 X 96\r\na=mid:2\r\n";
         assert_eq!(offered_mids(sdp), std::collections::HashSet::from(["0", "1", "2"].map(Mid::from)));
+    }
+
+    #[test]
+    fn an_ended_section_sends_nothing() {
+        let section = |mid: u8, way: &str| {
+            format!("m=video 9 UDP 96 97\r\na=mid:{mid}\r\na=extmap:1 x\r\na={way}\r\na=msid:x y\r\na=rtcp-mux\r\na=ssrc:5 cname:c\r\na=ssrc-group:FID 5 6\r\n")
+        };
+        let after = |mid: u8, way: &str| format!("m=video 9 UDP 96 97\r\na=mid:{mid}\r\na=extmap:1 x\r\na={way}\r\na=rtcp-mux\r\n");
+        let sdp = format!("v=0\r\n{}{}{}{}", section(0, "sendonly"), section(1, "sendonly"), section(2, "sendrecv"), section(3, "inactive"));
+        let ended = [0, 2, 3].map(|m: u8| Mid::from(&*m.to_string())).into();
+        let expected = format!("v=0\r\n{}{}{}{}", after(0, "inactive"), section(1, "sendonly"), after(2, "recvonly"), after(3, "inactive"));
+        assert_eq!(end_sections(&sdp, &ended), expected);
     }
 
     #[test]
