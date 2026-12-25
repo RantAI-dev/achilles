@@ -97,8 +97,12 @@ async fn a_room_is_opened_once_and_closed_once() {
 async fn a_host_sees_who_is_there_and_removes_somebody() {
     let server = Server::start(|_| {}).await;
     let room = json!({ "room": ROOM });
-    let nobody = server.call("ListParticipants", admin(ROOM), &room).await;
-    failed(&nobody, 404, "not_found");
+    // nobody is in a room that is not there, but a person in it is asked for in vain
+    let nobody = done(&server.call("ListParticipants", admin(ROOM), &room).await);
+    assert_eq!(nobody, json!({ "participants": [] }));
+    let rina = json!({ "room": ROOM, "identity": "rina" });
+    let gone = server.call("GetParticipant", admin(ROOM), &rina).await;
+    failed(&gone, 404, "not_found");
 
     let (mut rina, _) = server.join("rina").await;
     let (_bayu, _) = server.join("bayu").await;
