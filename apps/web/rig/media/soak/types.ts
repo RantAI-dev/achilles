@@ -20,6 +20,8 @@ export interface SoakConfig {
   keepFreeGb: number;
   /** The limit of the browser container. */
   browserMemory?: string;
+  /** How long the join token of a person of the calm room lasts. */
+  calmTokenSeconds?: number;
   cores?: string;
   sampleEveryMs: number;
   calmPeople: string[];

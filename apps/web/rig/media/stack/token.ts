@@ -26,7 +26,9 @@ export interface TokenClaims {
 }
 
 /** A LiveKit access token for one person, signed with the made-up key of this stack. */
-export function joinToken(keys: ServerKeys, who: string, grants: Grants, now = Date.now(), claims?: TokenClaims): string {
+export function joinToken(
+  keys: ServerKeys, who: string, grants: Grants, now = Date.now(), claims?: TokenClaims, lifeSeconds = 3600,
+): string {
   const seconds = Math.floor(now / 1000);
   return signed(keys, {
     sub: who,
@@ -34,7 +36,7 @@ export function joinToken(keys: ServerKeys, who: string, grants: Grants, now = D
     ...(claims?.metadata !== undefined ? { metadata: claims.metadata } : {}),
     ...(claims?.attributes !== undefined ? { attributes: claims.attributes } : {}),
     nbf: seconds - 10,
-    exp: seconds + 3600,
+    exp: seconds + lifeSeconds,
     video: { roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: true, ...grants },
   });
 }
