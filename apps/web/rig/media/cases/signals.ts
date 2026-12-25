@@ -4,6 +4,23 @@ import { SIGNAL, UNREADABLE } from '../wire/protocol.ts';
 import { states } from './checks.ts';
 import type { Look, Seen } from './types.ts';
 
+export interface ToldLayer {
+  quality: string;
+  width: number;
+  height: number;
+  bitrate: number;
+  spatialLayer?: number;
+  rid?: string;
+}
+
+export interface ToldCodec {
+  mimeType: string;
+  mid: string;
+  cid: string;
+  layers?: ToldLayer[];
+  videoLayerMode?: string;
+}
+
 /** A track in a message of the server, by the names the protocol gives. */
 export interface ToldTrack {
   sid: string;
@@ -11,6 +28,13 @@ export interface ToldTrack {
   source: string;
   muted: boolean;
   mimeType: string;
+  width?: number;
+  height?: number;
+  simulcast?: boolean;
+  layers?: ToldLayer[];
+  codecs?: ToldCodec[];
+  mid?: string;
+  stream?: string;
 }
 
 export interface ToldPerson {

@@ -73,6 +73,52 @@ export interface WrongSignals {
   roomEndsAfterMs?: number;
 }
 
+const EXPECTED_CAMERA = {
+  width: 1280,
+  height: 720,
+  simulcast: true,
+  mid: '1',
+  stream: 'camera',
+  layers: [
+    { quality: 'LOW', width: 320, height: 180, bitrate: 160000, spatialLayer: 0, rid: 'q' },
+    { quality: 'MEDIUM', width: 640, height: 360, bitrate: 450000, spatialLayer: 1, rid: 'h' },
+    { quality: 'HIGH', width: 1280, height: 720, bitrate: 1700000, spatialLayer: 2, rid: 'f' },
+  ],
+  codecs: [{
+    mimeType: 'video/VP8',
+    mid: '1',
+    cid: 'cam',
+    videoLayerMode: 'ONE_SPATIAL_LAYER_PER_STREAM',
+    layers: [
+      { quality: 'LOW', width: 320, height: 180, bitrate: 160000, spatialLayer: 0, rid: 'q' },
+      { quality: 'MEDIUM', width: 640, height: 360, bitrate: 450000, spatialLayer: 1, rid: 'h' },
+      { quality: 'HIGH', width: 1280, height: 720, bitrate: 1700000, spatialLayer: 2, rid: 'f' },
+    ],
+  }],
+};
+
+const EXPECTED_SCREEN = {
+  width: 1920,
+  height: 1080,
+  simulcast: true,
+  mid: '2',
+  stream: 'screen',
+  layers: [
+    { quality: 'LOW', width: 960, height: 540, bitrate: 625000, spatialLayer: 0, rid: 'q' },
+    { quality: 'MEDIUM', width: 1920, height: 1080, bitrate: 2500000, spatialLayer: 1, rid: 'h' },
+  ],
+  codecs: [{
+    mimeType: 'video/VP8',
+    mid: '2',
+    cid: 'scr',
+    videoLayerMode: 'ONE_SPATIAL_LAYER_PER_STREAM',
+    layers: [
+      { quality: 'LOW', width: 960, height: 540, bitrate: 625000, spatialLayer: 0, rid: 'q' },
+      { quality: 'MEDIUM', width: 1920, height: 1080, bitrate: 2500000, spatialLayer: 1, rid: 'h' },
+    ],
+  }],
+};
+
 export function madeUpSignalling(call: {
   wrong: WrongSignals;
   inside(room: string | null): Member[];
@@ -88,7 +134,13 @@ export function madeUpSignalling(call: {
     name: displayName ?? identity ?? name, metadata: metadata ?? '', attributes: attributes ?? {},
     tracks: [...tracks].map(([source, track]) => ({
       sid: track.sid, source: source.toUpperCase(), muted: track.muted ?? false,
-      ...(isPicture(source) ? { type: 'VIDEO', mimeType: 'video/VP8' } : { type: 'AUDIO', mimeType: 'audio/opus' }),
+      ...(source === 'camera'
+        ? { type: 'VIDEO', mimeType: 'video/VP8', ...EXPECTED_CAMERA }
+        : source === 'screen_share'
+          ? { type: 'VIDEO', mimeType: 'video/VP8', ...EXPECTED_SCREEN }
+          : isPicture(source)
+            ? { type: 'VIDEO', mimeType: 'video/VP8' }
+            : { type: 'AUDIO', mimeType: 'audio/opus' }),
     })),
   });
 
