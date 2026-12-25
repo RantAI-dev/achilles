@@ -21,9 +21,10 @@ import { keepUntilDown } from '../stack/lifetime.ts';
 import { fillConfig, readRecipe, type ServerKeys } from '../stack/recipe.ts';
 import { startShaper } from '../stack/shaper.ts';
 import { serverContainer } from '../stack/stack.ts';
-import { joinToken, serviceToken } from '../stack/token.ts';
+import { serviceToken } from '../stack/token.ts';
 import { BROWSER_MEMORY, noteBrowserMemory } from './browserMemory.ts';
 import { openCalmWatcher, type MinuteContext } from './calm.ts';
+import { calmToken } from './calmToken.ts';
 import { createSoakClock } from './clock.ts';
 import { createSoakDocker } from './docker.ts';
 import { createOverloadController, IpPool, overloadHostSpec } from './drivers.ts';
@@ -209,7 +210,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
 
     await Promise.all(CALM_PEOPLE.map((who) => link.waitFor(`page of ${who}`, 60_000)));
     const joinCalm = async (who: string, person: number) => {
-      await link.tell(who, 'join', { url: `ws://${ip.server}:${SIGNAL_PORT}`, token: joinToken(keys, who, { room: 'calm' }) });
+      await link.tell(who, 'join', { url: `ws://${ip.server}:${SIGNAL_PORT}`, token: calmToken(keys, who, config) });
       await link.tell(who, 'publish', { source: 'camera', person, size: 'small' });
       await link.tell(who, 'publish', { source: 'microphone', person });
       state.joinsSinceStart += 1;

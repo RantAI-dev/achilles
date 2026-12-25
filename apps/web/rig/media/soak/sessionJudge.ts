@@ -1,4 +1,5 @@
 /** Pure judge for the row that asks whether one person stayed in one session from the first look to the leaving. */
+import { HOUR_TOKEN_SECONDS } from './calmToken.ts';
 import { CLOCK_SLACK_MS, LEAVING_MS } from './clock.ts';
 import { buildPlan } from './plan.ts';
 import { reloadSpans } from './reloads.ts';
@@ -71,16 +72,25 @@ export function judgeSession(config: SoakConfig, acts: readonly Act[], lines: re
     inRun.find((l) => l.k === 'said' && l.who === stays && l.name === what && l.t >= from && l.t <= until);
   const planned = buildPlan(config).reloads.some((r) => r.comesBack);
   let lossMs: number | null = null;
+  /** How old the first token was when the signalling was lost. */
+  let tokenAgeMs = 0;
   for (const span of spans.filter((s) => s.who === stays && s.comesBack)) {
     const lost = said('signalReconnecting', span.start - CLOCK_SLACK_MS, span.end + CLOCK_SLACK_MS);
     const back = lost && said('reconnected', lost.t, span.end + CLOCK_SLACK_MS);
-    if (lost && back) lossMs = back.t - lost.t;
+    if (!lost || !back) continue;
+    lossMs = back.t - lost.t;
+    tokenAgeMs = span.start - t0;
   }
   if (planned && lossMs === null) return notShown('the planned loss of signalling was not seen');
+  const tokenMs = (config.calmTokenSeconds ?? HOUR_TOKEN_SECONDS) * 1000;
+  if (lossMs !== null && tokenAgeMs <= tokenMs) return notShown('the first token was still good');
   const error = acts.find((a) => a.kind === 'calm-error' && a.who === stays);
   if (error) return notShown(`calm-error of ${stays} at ${fmtTime(error.t, t0)}`);
   const length = inRun.filter((l) => l.k === 'self' && l.me).at(-1)!.t - t0;
   if (!config.rehearsal && length < SESSION_MS) return notShown(`only ${fmtLength(length)} in one session`);
-  const loss = lossMs === null ? 'no loss of signalling planned' : `signalling lost and back after ${(lossMs / 1000).toFixed(1)} s`;
+  const loss = lossMs === null
+    ? 'no loss of signalling planned'
+    : `signalling lost and back after ${(lossMs / 1000).toFixed(1)} s, ` +
+      `token of ${Math.round(tokenMs / MINUTE)} min, ${Math.floor(tokenAgeMs / MINUTE)} min old`;
   return { name, outcome: 'holds', detail: `one session for ${fmtLength(length)}, ${loss}` };
 }

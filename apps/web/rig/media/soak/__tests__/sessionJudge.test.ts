@@ -34,7 +34,7 @@ describe('one session, all the time', () => {
     expect(whole.pass).toBe(true);
     const row = rowOf(whole, ROW);
     expect(row.outcome).toBe('holds');
-    expect(row.detail).toBe('one session for 7 h 49 min, signalling lost and back after 1.5 s');
+    expect(row.detail).toBe('one session for 7 h 49 min, signalling lost and back after 1.5 s, token of 60 min, 432 min old');
   });
 
   test('one such look fails the whole run', () => {
@@ -169,6 +169,25 @@ describe('one session, all the time', () => {
       f.acts.sort((a, b) => a.t - b.t);
     };
     notShown(short, 'in one session');
+  });
+
+  test('a loss that came while the first token was still good shows nothing', () => {
+    const lost = 14 * MIN;
+    const rowWith = (calmTokenSeconds: number | undefined) =>
+      rowOf(judgeSoak({
+        config: { ...baseConfig(true), calmTokenSeconds }, samples: [], calmMinutes: [],
+        acts: [
+          { t: T0 + lost, kind: 'calm-reload-start', room: 'calm', who: 'cleo', detail: { comesBack: true } },
+          { t: T0 + lost + 4000, kind: 'calm-reload-end', room: 'calm', who: 'cleo', detail: { comesBack: true } },
+          { t: T0 + 18 * MIN, kind: 'calm-leave' },
+        ],
+        sessions: sessionLines(18 * MIN, lost),
+      }), ROW);
+    expect(rowWith(600).outcome).toBe('holds');
+    expect(rowWith(600).detail).toContain('token of 10 min, 14 min old');
+    for (const seconds of [3600, undefined]) {
+      expect(rowWith(seconds)).toMatchObject({ outcome: 'can-not-tell', detail: 'not shown: the first token was still good' });
+    }
   });
 
   test('a short rehearsal with no loss planned holds', () => {
