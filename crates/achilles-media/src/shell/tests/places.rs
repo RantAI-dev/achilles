@@ -125,6 +125,91 @@ async fn somebody_who_joined_never_makes_way() {
     server.finish().await;
 }
 
+/// Every step finds each connection taken by one that has not joined. Behind a proxy that is trusted
+/// no address has a limit until a request names it.
+#[tokio::test]
+async fn a_joined_person_gets_a_place_before_a_connection_that_has_not_joined() {
+    for proxied in [false, true] {
+        let server = Server::start(|config| {
+            small(config);
+            config.limits.connections = 2;
+            config.limits.spare_connections = 1;
+            if proxied {
+                let proxy = achilles_core::ip_cidr::IpCidr::host([127, 0, 0, 1].into());
+                config.trusted_proxies = vec![proxy];
+            }
+        })
+        .await;
+        let client = [("X-Forwarded-For", "192.0.2.1")];
+        let mut silent = Vec::new();
+        // They are accepted in this order, and before whatever is asked next.
+        let mut fill = async || {
+            for _ in 0..3 {
+                silent.push(connected(&server).await);
+            }
+        };
+        fill().await;
+        server.stats_until("every place is taken", full).await;
+
+        let path = v0(&server.token("rina"));
+        let validate = path.replacen('?', "/validate?", 1);
+        let answer = socket::get(server.address, &validate, &client).await;
+        assert_eq!(answer.status, 200, "{answer:?}");
+
+        fill().await;
+        let opened = Client::open(server.address, &path, &client).await;
+        let mut rina = opened.client();
+        let Resp::Join(join) = rina.message().await else {
+            panic!("the answer to the join comes first")
+        };
+
+        fill().await;
+        let resume = format!("{path}&reconnect=1&sid={}", join.participant.unwrap().sid);
+        let opened = Client::open(server.address, &resume, &client).await;
+        let mut again = opened.client();
+        assert!(matches!(again.message().await, Resp::Reconnect(_)));
+
+        fill().await;
+        removes_rina(&server).await;
+        assert_eq!(server.serving.stats().refused, 0);
+        drop((rina, again, silent));
+        server.finish().await;
+    }
+}
+
+/// The engine is not asked, so the second join does not end the first one of the same person.
+#[tokio::test]
+async fn with_every_place_joined_the_next_join_changes_nothing_and_a_call_works() {
+    let server = Server::start(small).await;
+    let (mut rina, _) = server.join("rina").await;
+    for identity in ["bayu", "rina"] {
+        let path = v0(&server.token(identity));
+        assert_eq!(server.open(&path).await.refused().status, 503);
+        let validate = path.replacen('?', "/validate?", 1);
+        assert_eq!(server.get(&validate).await.status, 503);
+        is_served(&mut rina).await;
+    }
+    let room = json!({ "room": ROOM });
+    let list = server.call("ListParticipants", admin(ROOM), &room).await;
+    assert_eq!(list.status, 200, "{list:?}");
+    assert_eq!(list.json()["participants"].as_array().unwrap().len(), 1);
+    drop(rina);
+    server.finish().await;
+}
+
+/// The connection of the first is still open, for the client to read why it was closed.
+#[tokio::test]
+async fn somebody_who_has_left_counts_for_nobody() {
+    let server = Server::start(small).await;
+    let (mut rina, _) = server.join("rina").await;
+    removes_rina(&server).await;
+    rina.end().await;
+    let (mut bayu, _) = server.join("bayu").await;
+    is_served(&mut bayu).await;
+    drop((rina, bayu));
+    server.finish().await;
+}
+
 /// With every place kept there is none to be had, and the newcomer is the one who goes.
 #[tokio::test]
 async fn a_call_under_way_never_makes_way() {
