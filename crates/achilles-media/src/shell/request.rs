@@ -18,6 +18,7 @@ use super::limits::ShellLimits;
 use super::message::{Unacceptable, participant};
 use super::unpack::{Unreadable, from_base64, join_request};
 use crate::JoinCheck;
+use crate::attributes::merged;
 
 /// Bytes of an identity and of a room name, as in LiveKit. Ours are UUIDs.
 pub(super) const MAX_NAME_IN_ROOM: usize = 256;
@@ -379,6 +380,9 @@ fn own_details(
         ));
     }
     participant("", &metadata, &attributes, limits)?;
+    // The engine adds them to those of the token, so it is the sum that has to fit.
+    let there = params.grants.attributes.clone().unwrap_or_default();
+    participant("", "", &merged(there, &attributes), limits)?;
     params.metadata = Some(metadata).filter(|metadata| !metadata.is_empty());
     params.attributes = Some(attributes).filter(|attributes| !attributes.is_empty());
     Ok(())
