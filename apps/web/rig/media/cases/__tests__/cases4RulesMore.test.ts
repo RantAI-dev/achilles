@@ -445,14 +445,14 @@ const ROWS: Row[] = [
   {
     name: 'unwatched-after-offer: break with a stall of 1.5 s returns not-tested',
     which: unwatchedAfterOffer,
-    wrong: breakWithStall('ben', 1500),
+    wrong: breakWithStall('ben', 1500, 3400),
     result: 'not-tested',
     checkOrReason: 'the page stood still for 1500 ms',
   },
   {
     name: 'unwatched-after-offer: break with a stall of 3 s reported at its end returns not-tested',
     which: unwatchedAfterOffer,
-    wrong: breakWithStall('ben', 3000, 5000),
+    wrong: breakWithStall('ben', 3000, 4900),
     result: 'not-tested',
     checkOrReason: 'the page stood still for 3000 ms',
   },
