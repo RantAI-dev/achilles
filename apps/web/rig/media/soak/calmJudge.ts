@@ -1,6 +1,7 @@
 /** Pure judges for the two calm-room rows. */
 import { median } from '../metrics/median.ts';
 import { buildPlan, minuteContext } from './plan.ts';
+import { absences, lostReloads, reloadSpans } from './reloads.ts';
 import type { Act, CalmComparison, CalmMinute, JudgeRow, Sample, SampleGap, SoakConfig } from './types.ts';
 
 const MINUTE_MS = 60_000;
@@ -23,10 +24,11 @@ export function hasRigFault(acts: readonly Act[], room: string | undefined, star
   });
 }
 
-function deadWayFault(m: CalmMinute): string | null {
+function deadWayFault(m: CalmMinute, away: ReadonlySet<string>): string | null {
   if (!m.ways || m.ways.length === 0) return null;
   if (m.ways.length < EXPECTED_WAYS) return `only ${m.ways.length}/${EXPECTED_WAYS} ways reported`;
   for (const w of m.ways) {
+    if (away.has(w.viewer) || away.has(w.from)) continue;
     if (w.picturesPerSecond <= 0 || w.frozenMs === null) {
       return `${w.viewer}<-${w.from} showed no new picture`;
     }
@@ -45,25 +47,6 @@ function hasClockStep(acts: readonly Act[], start: number, end: number): boolean
     const to = typeof a.detail?.to === 'number' ? a.detail.to : a.t;
     return from < end && to > start;
   });
-}
-
-function actualReloadSpans(acts: readonly Act[], leaveAt: number): { start: number; end: number }[] {
-  const sorted = [...acts].sort((a, b) => a.t - b.t);
-  const open = new Map<string, number>();
-  const spans: { start: number; end: number }[] = [];
-  for (const a of sorted) {
-    if (a.kind === 'calm-reload-start' && a.who) open.set(a.who, a.t);
-    else if (a.kind === 'calm-reload-end' && a.who) {
-      const start = open.get(a.who);
-      if (start !== undefined) {
-        spans.push({ start, end: a.t });
-        open.delete(a.who);
-      }
-    }
-  }
-  // A reload that never wrote calm-reload-end stays open until calm-leave/end.
-  for (const start of open.values()) spans.push({ start, end: leaveAt });
-  return spans;
 }
 
 const inSpans = (spans: readonly { start: number; end: number }[], start: number, end: number): boolean =>
@@ -109,7 +92,8 @@ export function judgeCalmAllTime(
 ): JudgeRow {
   const name = 'Calm room, all the time';
   const leaveAt = acts.find((a) => a.kind === 'calm-leave')?.t ?? lastT;
-  const reloadSpans = actualReloadSpans(acts, leaveAt);
+  const spans = reloadSpans(acts, leaveAt);
+  const away = absences(spans);
   const activeMinutes = calmMinutes.filter((m) => m.start < leaveAt);
 
   if (activeMinutes.length === 0 && samples.length === 0) {
@@ -118,30 +102,43 @@ export function judgeCalmAllTime(
 
   // Real failures always take priority over coverage gaps.
   for (const m of activeMinutes) {
-    if (m.reloading || inSpans(reloadSpans, m.start, m.end)) continue;
-    if ((m.disconnects !== null && m.disconnects > 0) || (m.reconnects !== null && m.reconnects > 0)) {
+    // A folder that does not say who said what excuses the whole minute of a reload.
+    const tells = m.strayDisconnects !== undefined;
+    if (!tells && (m.reloading || inSpans(spans, m.start, m.end))) continue;
+    const disconnects = tells ? m.strayDisconnects! : m.disconnects;
+    const reconnects = tells ? m.strayReconnects! : m.reconnects;
+    if ((disconnects !== null && disconnects > 0) || (reconnects !== null && reconnects! > 0)) {
       return {
         name,
         outcome: 'fails',
         firstFailureAt: m.start,
-        detail: `outside reload at ${fmtTime(m.start, t0)}: disconnects=${m.disconnects}, reconnects=${m.reconnects}`,
+        detail: `outside reload at ${fmtTime(m.start, t0)}: disconnects=${disconnects}, reconnects=${reconnects}`,
       };
     }
     if (!m.voided && !hasClockStep(acts, m.start, m.end) && !hasRigFault(acts, 'calm', m.start, m.end)) {
-      const dead = deadWayFault(m);
+      const absent = new Set(away.filter((a) => a.start < m.end && a.end > m.start).map((a) => a.who));
+      const dead = deadWayFault(m, absent);
       if (dead) return { name, outcome: 'fails', firstFailureAt: m.start, detail: `at ${fmtTime(m.start, t0)}: ${dead}` };
     }
   }
   for (const s of samples) {
-    if (s.t >= leaveAt || s.calm.reloadActive || inSpans(reloadSpans, s.t, s.t + 1)) continue;
-    if ((s.calm.disconnects !== null && s.calm.disconnects > 0) || (s.calm.reconnects !== null && s.calm.reconnects > 0)) {
+    const tells = s.calm.strayDisconnects !== undefined;
+    if (s.t >= leaveAt || (!tells && (s.calm.reloadActive || inSpans(spans, s.t, s.t + 1)))) continue;
+    const disconnects = tells ? s.calm.strayDisconnects! : s.calm.disconnects;
+    const reconnects = tells ? s.calm.strayReconnects! : s.calm.reconnects;
+    if ((disconnects !== null && disconnects > 0) || (reconnects !== null && reconnects! > 0)) {
       return {
         name,
         outcome: 'fails',
         firstFailureAt: s.t,
-        detail: `outside reload at ${fmtTime(s.t, t0)}: disconnects=${s.calm.disconnects}, reconnects=${s.calm.reconnects}`,
+        detail: `outside reload at ${fmtTime(s.t, t0)}: disconnects=${disconnects}, reconnects=${reconnects}`,
       };
     }
+  }
+  const lost = lostReloads(acts)[0];
+  if (lost) {
+    const text = String(lost.detail?.error ?? 'no text');
+    return { name, outcome: 'can-not-tell', detail: `calm-error of ${lost.who} at ${fmtTime(lost.t, t0)}: ${text}` };
   }
 
   const plan = buildPlan(config);
@@ -226,11 +223,11 @@ export function judgeCalmOverload(
   const name = 'Calm room beside the overloaded one';
   const t0 = config.startedAt;
   const leaveAt = acts.find((a) => a.kind === 'calm-leave')?.t ?? lastT;
-  const reloadSpans = actualReloadSpans(acts, leaveAt);
+  const spans = reloadSpans(acts, leaveAt);
   const plan = buildPlan(config);
   const badOverloads = failedOverloadSpans(config, acts);
   const touchesBadOverload = (m: { start: number; end: number }) => badOverloads.some((s) => m.start < s.end && m.end > s.start);
-  const isReloading = (m: CalmMinute) => m.reloading || inSpans(reloadSpans, m.start, m.end);
+  const isReloading = (m: CalmMinute) => m.reloading || inSpans(spans, m.start, m.end);
 
   let expectedOn = 0;
   let expectedOff = 0;

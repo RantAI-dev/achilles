@@ -147,3 +147,17 @@ export const rowOf = (report: SoakReport, name: string) => {
   if (!found) throw new Error(`missing row ${name}`);
   return found;
 };
+
+/** The same run as a program that tells who said what records it, with the reload acts of the plan. */
+export function toldFixture() {
+  const f = healthyFixture();
+  for (const m of f.calmMinutes) Object.assign(m, { strayDisconnects: 0, strayReconnects: 0 });
+  for (const s of f.samples) Object.assign(s.calm, { strayDisconnects: 0, strayReconnects: 0 });
+  for (const r of buildPlan(f.config).reloads) {
+    const detail = r.comesBack ? { detail: { comesBack: true } } : {};
+    f.acts.push({ t: T0 + r.startMs, kind: 'calm-reload-start', room: 'calm', who: r.who, ...detail });
+    f.acts.push({ t: T0 + r.startMs + 5000, kind: 'calm-reload-end', room: 'calm', who: r.who, ...detail });
+  }
+  f.acts.sort((a, b) => a.t - b.t);
+  return f;
+}

@@ -7,11 +7,14 @@ import { validity } from '../metrics/validity.ts';
 import { soundOf, type Watched } from '../metrics/watch.ts';
 import { settledStep } from '../metrics/clock.ts';
 import type { RigEvent, StepMark } from '../types.ts';
-import type { CalmMinute, CalmWayMetric, OverloadWindowState } from './types.ts';
+import { absences, reloadSpans } from './reloads.ts';
+import type { Act, CalmMinute, CalmWayMetric, OverloadWindowState } from './types.ts';
 
 const MINUTE_MS = 60_000;
 const KEEP_MS = 180_000;
 const MAX_THROTTLED = 0.05;
+/** The clocks of a page and of the runner differ a little. */
+const CLOCK_SLACK_MS = 1000;
 
 const judgedMs = (events: readonly RigEvent[], from: string, mark: StepMark): number | undefined => {
   const part = settledStep(events, from, mark);
@@ -29,10 +32,12 @@ export interface CalmWatcher {
   markReady(at: number): void;
   /** Stops counting disconnects/reconnects once the calm room begins leaving. */
   markLeft(at: number): void;
+  /** Takes note of the reload acts, to know whose words about a lost connection are excused. */
+  noteAct(act: Act): void;
   /** Whether the client of this person has said `name` at `since` or later. */
   told(who: string, name: string, since: number): boolean;
   /** Polls new lines from `events.ndjson` and returns disconnect/reconnect counts since the last call. */
-  drainCounters(): { disconnects: number; reconnects: number };
+  drainCounters(): { disconnects: number; reconnects: number; strayDisconnects: number; strayReconnects: number };
   /** Computes and appends completed calm minutes to `calm-minutes.ndjson`. */
   flushMinutes(
     now: number,
@@ -59,6 +64,11 @@ export function openCalmWatcher(
   let pendingRec = 0;
   let minuteDisc = 0;
   let minuteRec = 0;
+  let pendingStray = { disc: 0, rec: 0 };
+  let minuteStray = { disc: 0, rec: 0 };
+  const reloadActs: Act[] = [];
+  const reloading = (who: string, t: number) =>
+    reloadSpans(reloadActs, Infinity).some((s) => s.who === who && t >= s.start - CLOCK_SLACK_MS && t < s.end);
   let minuteUnreadable = 0;
   let readyAt: number | null = null;
   let leftAt: number | null = null;
@@ -102,12 +112,17 @@ export function openCalmWatcher(
       if (ev.k === 'melody-start') melodyAnchors.set(`${ev.who}:${ev.source}`, ev);
       if (ev.k === 'state') lastSaid.set(`${ev.who} ${ev.name}`, ev.t);
       if (ev.k === 'state' && (leftAt === null || ev.t < leftAt) && (readyAt === null || ev.t >= readyAt)) {
+        const stray = reloading(ev.who, ev.t) ? 0 : 1;
         if (ev.name === 'disconnected') {
           pendingDisc++;
           minuteDisc++;
+          pendingStray.disc += stray;
+          minuteStray.disc += stray;
         } else if (ev.name === 'reconnecting' || ev.name === 'signalReconnecting' || ev.name === 'reconnected') {
           pendingRec++;
           minuteRec++;
+          pendingStray.rec += stray;
+          minuteStray.rec += stray;
         }
       }
       if (
@@ -132,15 +147,24 @@ export function openCalmWatcher(
     markLeft(at) {
       leftAt = at;
     },
+    noteAct(act) {
+      if (act.kind.startsWith('calm-reload-')) reloadActs.push(act);
+    },
     told(who, name, since) {
       readNew();
       return (lastSaid.get(`${who} ${name}`) ?? -Infinity) >= since;
     },
     drainCounters() {
       readNew();
-      const out = { disconnects: pendingDisc, reconnects: pendingRec };
+      const out = {
+        disconnects: pendingDisc,
+        reconnects: pendingRec,
+        strayDisconnects: pendingStray.disc,
+        strayReconnects: pendingStray.rec,
+      };
       pendingDisc = 0;
       pendingRec = 0;
+      pendingStray = { disc: 0, rec: 0 };
       return out;
     },
 
@@ -183,12 +207,14 @@ export function openCalmWatcher(
           }
         }
         const ctx = context(start, end);
+        // A page that never came back paints nothing, which would void every minute after it.
+        const gone = absences(reloadSpans(reloadActs, Infinity)).filter((a) => a.end === Infinity && a.start < start);
         const throttledMissing = browserThrottledShare === null;
         const share = browserThrottledShare ?? 0;
         const check = validity({
           events,
           steps: [mark],
-          senders: people.map((who) => ({ who, source: 'camera', fps: 15 })),
+          senders: people.filter((who) => !gone.some((a) => a.who === who)).map((who) => ({ who, source: 'camera', fps: 15 })),
           throttledShare: { browser: share },
         });
         const loadReasons = check.reasons.filter((r) => r.kind === 'load');
@@ -212,9 +238,12 @@ export function openCalmWatcher(
           ways,
           disconnects: minuteDisc,
           reconnects: minuteRec,
+          strayDisconnects: minuteStray.disc,
+          strayReconnects: minuteStray.rec,
         };
         minuteDisc = 0;
         minuteRec = 0;
+        minuteStray = { disc: 0, rec: 0 };
         minuteUnreadable = 0;
         appendFileSync(minutesPath, `${JSON.stringify(minute)}\n`);
         written.push(minute);

@@ -194,8 +194,7 @@ export function createSampler(given: {
       joinsSinceStart: state.joinsSinceStart,
       returnsSinceStart: state.returnsSinceStart,
       calm: {
-        disconnects: calmCounters.disconnects,
-        reconnects: calmCounters.reconnects,
+        ...calmCounters,
         reloadActive: state.calmReloading !== null,
       },
     };

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { judgeSoak } from '../judge.ts';
-import { healthyFixture, HOUR, MIN, rowOf, T0 } from './made.ts';
+import { buildPlan } from '../plan.ts';
+import type { CalmMinute } from '../types.ts';
+import { healthyFixture, HOUR, MIN, rowOf, T0, toldFixture } from './made.ts';
 
 const CALM = 'Calm room, all the time';
 
@@ -42,5 +44,107 @@ describe('sound that is gone altogether', () => {
     way.soundGoneMs = 30_000;
     way.soundJudgedMs = 31_000;
     expect(rowOf(judgeSoak(f), CALM).outcome).toBe('fails');
+  });
+});
+
+/** The minute of the calm room in which this reload of the plan begins. */
+function reloadMinute(f: ReturnType<typeof toldFixture>, who: string): CalmMinute {
+  const at = T0 + buildPlan(f.config).reloads.find((r) => r.who === who)!.startMs;
+  return f.calmMinutes.find((m) => m.start <= at && m.end > at)!;
+}
+const dead = (m: CalmMinute, viewer: string, from: string) => {
+  const way = m.ways!.find((w) => w.viewer === viewer && w.from === from)!;
+  way.picturesPerSecond = 0;
+  way.frozenMs = null;
+};
+const calmOf = (f: ReturnType<typeof toldFixture>) => rowOf(judgeSoak(f), CALM);
+
+describe('an excuse belongs to one person', () => {
+  test('a run in which only the reloading person was away holds', () => {
+    const f = toldFixture();
+    const m = reloadMinute(f, 'ana');
+    dead(m, 'ben', 'ana');
+    dead(m, 'ana', 'cleo');
+    m.disconnects = 1;
+    expect(calmOf(f).outcome).toBe('holds');
+  });
+
+  test('what another person says in the minute of a reload counts', () => {
+    const f = toldFixture();
+    reloadMinute(f, 'ana').strayDisconnects = 1;
+    expect(calmOf(f).outcome).toBe('fails');
+    const g = toldFixture();
+    const at = T0 + buildPlan(g.config).reloads[0]!.startMs;
+    g.samples.find((s) => s.t >= at)!.calm = { disconnects: 0, reconnects: 1, strayDisconnects: 0, strayReconnects: 1, reloadActive: true };
+    expect(calmOf(g).outcome).toBe('fails');
+  });
+
+  test('a way between the two others has to carry picture and sound in that minute too', () => {
+    const f = toldFixture();
+    dead(reloadMinute(f, 'ana'), 'ben', 'cleo');
+    expect(calmOf(f).detail).toContain('ben<-cleo showed no new picture');
+    const g = toldFixture();
+    const way = reloadMinute(g, 'ana').ways!.find((w) => w.viewer === 'cleo' && w.from === 'ben')!;
+    way.soundGoneMs = MIN;
+    expect(calmOf(g).detail).toContain('cleo<-ben carried no sound');
+  });
+
+  test('while only the signalling is lost all six ways go on', () => {
+    for (const [viewer, from] of [['ana', 'cleo'], ['cleo', 'ben']] as const) {
+      const f = toldFixture();
+      dead(reloadMinute(f, 'cleo'), viewer, from);
+      expect(calmOf(f).outcome).toBe('fails');
+    }
+  });
+
+  test('a folder that does not say who said it is judged as before', () => {
+    const f = healthyFixture();
+    const at = T0 + buildPlan(f.config).reloads[0]!.startMs;
+    const m = f.calmMinutes.find((c) => c.start <= at && c.end > at)!;
+    dead(m, 'ben', 'cleo');
+    m.disconnects = 1;
+    expect(calmOf(f).outcome).toBe('holds');
+  });
+
+  test('after a reload that failed for good only the ways of that person are excused', () => {
+    const gone = () => {
+      const f = toldFixture();
+      const end = f.acts.find((a) => a.kind === 'calm-reload-end' && a.who === 'ana')!;
+      end.kind = 'calm-reload-failed';
+      f.acts.push({ t: end.t, kind: 'calm-error', room: 'calm', who: 'ana', detail: { attempt: 3, error: 'no page' } });
+      // Every reload of this person after it failed as well.
+      f.acts = f.acts.filter((a) => !(a.who === 'ana' && a.t > end.t));
+      for (const m of f.calmMinutes) if (m.start > end.t) for (const [v, o] of [['ben', 'ana'], ['ana', 'ben']] as const) dead(m, v, o);
+      return { f, later: f.calmMinutes.find((m) => m.start >= T0 + 4 * HOUR + 10 * MIN)! };
+    };
+    expect(calmOf(gone().f).outcome).toBe('can-not-tell');
+    const picture = gone();
+    dead(picture.later, 'ben', 'cleo');
+    expect(calmOf(picture.f).outcome).toBe('fails');
+    const told = gone();
+    told.later.strayReconnects = 1;
+    expect(calmOf(told.f).outcome).toBe('fails');
+  });
+});
+
+describe('an error of the calm room is read', () => {
+  const failed = (f: ReturnType<typeof toldFixture>, who: string, after: number) => {
+    const at = T0 + buildPlan(f.config).reloads.find((r) => r.who === who)!.startMs + after;
+    f.acts.push({ t: at, kind: 'calm-error', room: 'calm', who, detail: { error: 'simulate refused' } });
+    f.acts.sort((a, b) => a.t - b.t);
+    return calmOf(f);
+  };
+
+  test('with no later success of that reload the row can not tell, and names it', () => {
+    const row = failed(toldFixture(), 'cleo', 1000);
+    expect(row.outcome).toBe('can-not-tell');
+    expect(row.detail).toContain('simulate refused');
+    const old = healthyFixture();
+    old.acts.push({ t: T0 + HOUR, kind: 'calm-error', room: 'calm', who: 'ana', detail: { error: 'join boom' } });
+    expect(calmOf(old).outcome).toBe('can-not-tell');
+  });
+
+  test('a later try that worked takes the error away', () => {
+    expect(failed(toldFixture(), 'ana', 1000).outcome).toBe('holds');
   });
 });
