@@ -531,26 +531,40 @@ the `pg_dump` exclusion for `public.meeting_recording_log_keys`.
 | `ACHILLES_RECORDER_COMPOSE_CPUS` / `_MEM_LIMIT` | `3.0` / `1536m` | Limits for `recorder-compose` (`cpu_shares: 256`, no swap, `/tmp` scratch volume). |
 
 - **Image build:** `docker build -f recorder/Dockerfile -t achilles-recorder:local .` (WebM default).
-  `--build-arg RECORDER_FORM=mp4` builds the MP4 form, on the machine that runs it.
+  `--build-arg RECORDER_FORM=mp4` builds the MP4 form, on the machine that runs it. Both
+  containers set `ACHILLES_DB_MAX_CONNECTIONS: "4"`.
 - **Turning on:**
-  1. Add `ACHILLES_RECORDING_LOG_KEY` (generated with `openssl rand -base64 32`) to
-     `/etc/achilles-staging/staging.env`.
-  2. Load the image with `sudo docker load -i achilles-recorder.tar` and set
-     `ACHILLES_RECORDER_IMAGE` in `staging.env`.
-  3. Run `sudo /opt/achilles-staging/bin/recorder.sh up`. It checks the key, image, limits, UID,
+  1. Ensure the deployed staging release already includes the recorder support itself
+     (`deploy/staging/bin/recorder.sh` and `deploy/staging/recorder.compose.yaml`), the server
+     support for `ACHILLES_RECORDING_BACKEND` (an older server ignores `rust`), migrations
+     `20270211090000_meeting_recording_composing` and `20270211100000_meeting_recording_consents`,
+     and the `pg_dump` exclusion for `public.meeting_recording_log_keys`.
+  2. Add `ACHILLES_RECORDING_LOG_KEY` (generated with `openssl rand -base64 32`) to
+     `/etc/achilles-staging/staging.env` (an empty `ACHILLES_RECORDING_LOG_KEY=` line is filled in
+     by `sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh`).
+  3. Load the image with `sudo docker load -i achilles-recorder.tar` and set
+     `ACHILLES_RECORDER_IMAGE` in `/etc/achilles-staging/staging.env`.
+  4. Run `sudo /opt/achilles-staging/bin/recorder.sh up`. It checks the key, image, limits, UID,
      network, PostgreSQL and `meeting_recording_consents`, starts both containers, and prints the
      image ID. On failure it stops the project again.
-  4. If Egress is off, run `install.sh` (adds `rtc.advertise_internal_ip: true` to `livekit.yaml`)
-     and restart `achilles-staging-livekit-1` when `sessions=0`.
-  5. While no recording is being made, set `ACHILLES_RECORDING_BACKEND=rust` in `staging.env` and
-     run `sudo /opt/achilles-staging/bin/deploy.sh --reconcile`.
-- **Turning off:** set `ACHILLES_RECORDING_BACKEND=egress` and run `deploy.sh --reconcile`. Wait
-  until `SELECT count(*) FROM meeting_recordings WHERE recorder_backend = 'rust' AND status NOT IN ('ready', 'failed');`
-  returns `0` (`recorder.sh status` prints it; unlike `stg_rust_recordings_count active`, this also
-  covers `composing` and `processing`). Then run `sudo /opt/achilles-staging/bin/recorder.sh down`,
-  which removes the containers and the scratch volume.
-- **New image:** load it with `docker load`, wait for count `0` (or pass `--force`), and run
-  `sudo /opt/achilles-staging/bin/recorder.sh up`.
+  5. If Egress is off, run `sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh` (adds
+     `rtc.advertise_internal_ip: true` to `livekit.yaml`), confirm `sessions=0` with
+     `sudo /opt/achilles-staging/bin/deploy.sh --media-status`, and restart
+     `sudo docker restart achilles-staging-livekit-1`.
+  6. While no recording is being made, set `ACHILLES_RECORDING_BACKEND=rust` in
+     `/etc/achilles-staging/staging.env` and run
+     `sudo /opt/achilles-staging/bin/deploy.sh --reconcile`.
+  7. Run one short test recording (start, stop, wait until ready, play and delete it) to confirm
+     capture, compose and storage end to end.
+- **Turning off:** set `ACHILLES_RECORDING_BACKEND=egress` and run
+  `sudo /opt/achilles-staging/bin/deploy.sh --reconcile`. Wait until
+  `SELECT count(*) FROM meeting_recordings WHERE recorder_backend = 'rust' AND status NOT IN ('ready', 'failed');`
+  returns `0` (`sudo /opt/achilles-staging/bin/recorder.sh status` prints it; unlike
+  `stg_rust_recordings_count active`, this also covers `composing` and `processing`). Then run
+  `sudo /opt/achilles-staging/bin/recorder.sh down`, which removes the containers and the scratch
+  volume.
+- **New image:** load it with `sudo docker load -i achilles-recorder.tar`, wait for count `0` (or
+  pass `--force`), and run `sudo /opt/achilles-staging/bin/recorder.sh up`.
 - **Stopping during a recording:** stopping `recorder-capture` leaves the recording open until a
   new process takes over after its lease, leaving a gap (up to ~20 s plus start time); after a hard
   kill, data not yet uploaded is lost too. Stopping `recorder-compose` loses no data; the next
