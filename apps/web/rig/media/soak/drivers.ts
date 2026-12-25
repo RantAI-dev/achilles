@@ -7,6 +7,15 @@ import type { SoakDocker } from './docker.ts';
 export const LK_CLI_IMAGE = 'livekit/livekit-cli:v2.20.1';
 const SIGNAL_PORT = 7880;
 
+export const OVERLOAD_SPEC = { videoPubs: 3, audioPubs: 3, subs: 4 } as const;
+export const OFFICE_SPEC = { videoPubs: 5, audioPubs: 5, subs: 10 } as const;
+export const CHURN_SPEC = { videoPubs: 1, audioPubs: 1, subs: 1 } as const;
+
+/** `lk load-test` pairs each video and audio publisher index into one participant (`pub_0`). */
+export function lkPeopleCount(videoPubs: number, audioPubs: number, subs: number): number {
+  return Math.max(videoPubs, audioPubs) + subs;
+}
+
 export function lkSpec(given: {
   part: string;
   room: string;
@@ -61,7 +70,7 @@ export function overloadHostSpec(ip: string, cores?: string): ContainerSpec {
     command: ['infinity'],
     net: { ip },
     memory: '16m',
-    cpus: 0.05,
+    cpus: 0.1,
     pids: 16,
     cores,
   };
@@ -88,9 +97,16 @@ export class IpPool {
   }
 }
 
+export interface OverloadDrops {
+  droppedUp: number | null;
+  droppedDown: number | null;
+  sentUp: number | null;
+  sentDown: number | null;
+}
+
 export interface OverloadController {
   start(durationSec: number): Promise<void>;
-  stop(): Promise<void>;
+  stop(): Promise<OverloadDrops>;
   readonly people: number;
 }
 
@@ -101,9 +117,9 @@ export function createOverloadController(given: {
   keys: ServerKeys;
   cores?: string;
 }): OverloadController {
-  let endShape: (() => Promise<unknown>) | null = null;
+  let endShape: (() => Promise<import('../types.ts').StepMark>) | null = null;
   let running = false;
-  const people = 10;
+  const people = lkPeopleCount(OVERLOAD_SPEC.videoPubs, OVERLOAD_SPEC.audioPubs, OVERLOAD_SPEC.subs);
   return {
     people,
     async start(durationSec) {
@@ -118,26 +134,32 @@ export function createOverloadController(given: {
           serverIp: given.serverIp,
           keys: given.keys,
           net: { shareWith: 'overload-host' },
-          videoPubs: 3,
-          audioPubs: 3,
-          subs: 4,
+          ...OVERLOAD_SPEC,
           durationSec,
           memory: '192m',
-          cpus: 0.25,
+          cpus: 0.5,
           pids: 160,
           cores: given.cores,
         }),
       );
     },
     async stop() {
-      if (!running) return;
+      const empty: OverloadDrops = { droppedUp: null, droppedDown: null, sentUp: null, sentDown: null };
+      if (!running) return empty;
       running = false;
       await given.docker.stop('overload', 5);
       await given.docker.rm('overload');
-      if (endShape) {
-        await endShape().catch(() => {});
-        endShape = null;
-      }
+      if (!endShape) return empty;
+      const fn = endShape;
+      endShape = null;
+      const mark = await fn().catch(() => null);
+      if (!mark?.shaped) return empty;
+      return {
+        droppedUp: mark.shaped.up.droppedPackets,
+        droppedDown: mark.shaped.down.droppedPackets,
+        sentUp: mark.shaped.up.sentPackets,
+        sentDown: mark.shaped.down.sentPackets,
+      };
     },
   };
 }

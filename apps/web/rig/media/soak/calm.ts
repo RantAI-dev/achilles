@@ -1,4 +1,4 @@
-/** Incremental calm-room reader: tracks disconnects/reconnects and builds per-minute frozen/sound stats. */
+/** Incremental calm-room reader: tracks disconnects/reconnects and builds per-way minute stats. */
 import { appendFileSync, closeSync, existsSync, openSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pictureMetrics } from '../metrics/pictures.ts';
@@ -6,19 +6,29 @@ import { soundGone } from '../metrics/sound.ts';
 import { validity } from '../metrics/validity.ts';
 import { soundOf, type Watched } from '../metrics/watch.ts';
 import type { RigEvent, StepMark } from '../types.ts';
-import type { CalmMinute } from './types.ts';
+import type { CalmMinute, CalmWayMetric, OverloadWindowState } from './types.ts';
 
 const MINUTE_MS = 60_000;
 const KEEP_MS = 180_000;
 const MAX_THROTTLED = 0.05;
 
+export interface MinuteContext {
+  overloadState: OverloadWindowState;
+  resting: boolean;
+  reloading: boolean;
+}
+
 export interface CalmWatcher {
+  /** Starts judging calm minutes once all three people have joined and published. */
+  markReady(at: number): void;
+  /** Stops counting disconnects/reconnects once the calm room begins leaving. */
+  markLeft(at: number): void;
   /** Polls new lines from `events.ndjson` and returns disconnect/reconnect counts since the last call. */
   drainCounters(): { disconnects: number; reconnects: number };
-  /** Computes and appends the latest completed calm minute to `calm-minutes.ndjson`. */
+  /** Computes and appends completed calm minutes to `calm-minutes.ndjson`. */
   flushMinutes(
     now: number,
-    context: (t: number) => { overloadOn: boolean; reloading: boolean },
+    context: (start: number, end: number) => MinuteContext,
     browserThrottledShare?: number | null,
   ): CalmMinute[];
 }
@@ -37,6 +47,8 @@ export function openCalmWatcher(outDir: string, people: readonly string[]): Calm
   let pendingRec = 0;
   let minuteDisc = 0;
   let minuteRec = 0;
+  let readyAt: number | null = null;
+  let leftAt: number | null = null;
   let nextMinuteStart: number | null = null;
   // Remember each sender's latest melody-start so soundGone keeps working after pruning older events.
   const melodyAnchors = new Map<string, RigEvent>();
@@ -65,9 +77,8 @@ export function openCalmWatcher(outDir: string, people: readonly string[]): Calm
       } catch {
         continue;
       }
-      if (nextMinuteStart === null) nextMinuteStart = ev.t;
       if (ev.k === 'melody-start') melodyAnchors.set(`${ev.who}:${ev.source}`, ev);
-      if (ev.k === 'state') {
+      if (ev.k === 'state' && (leftAt === null || ev.t < leftAt) && (readyAt === null || ev.t >= readyAt)) {
         if (ev.name === 'disconnected') {
           pendingDisc++;
           minuteDisc++;
@@ -76,14 +87,28 @@ export function openCalmWatcher(outDir: string, people: readonly string[]): Calm
           minuteRec++;
         }
       }
-      // Keep only events needed for picture/sound metrics in the rolling window.
-      if (ev.k === 'picture' || ev.k === 'tone' || ev.k === 'clock' || ev.k === 'melody-start' || ev.k === 'stats') {
+      if (
+        ev.k === 'picture' ||
+        ev.k === 'tone' ||
+        ev.k === 'clock' ||
+        ev.k === 'melody-start' ||
+        ev.k === 'stats' ||
+        ev.k === 'painted' ||
+        ev.k === 'stall'
+      ) {
         recent.push(ev);
       }
     }
   }
 
   return {
+    markReady(at) {
+      readyAt = at;
+      nextMinuteStart = at;
+    },
+    markLeft(at) {
+      leftAt = at;
+    },
     drainCounters() {
       readNew();
       const out = { disconnects: pendingDisc, reconnects: pendingRec };
@@ -95,29 +120,41 @@ export function openCalmWatcher(outDir: string, people: readonly string[]): Calm
     flushMinutes(now, context, browserThrottledShare = null) {
       readNew();
       if (nextMinuteStart === null) return [];
+      const limitEnd = leftAt !== null ? Math.min(now - 2000, leftAt) : now - 2000;
       const written: CalmMinute[] = [];
-      while (nextMinuteStart !== null && nextMinuteStart + MINUTE_MS <= now - 2000) {
+      while (nextMinuteStart !== null && nextMinuteStart + MINUTE_MS <= limitEnd) {
         const start: number = nextMinuteStart;
         const end = start + MINUTE_MS;
         const mark: StepMark = { step: 'clean', start, end };
         const events = [...melodyAnchors.values(), ...recent];
+        const ways: CalmWayMetric[] = [];
         let frozenSum = 0;
         let frozenCount = 0;
         let soundSum = 0;
         let soundCount = 0;
         for (const watch of watches) {
           const pic = pictureMetrics(events, watch, mark);
-          if (pic.picturesPerSecond > 0 || pic.frozenMs > 0) {
+          const hasPic = pic.picturesPerSecond > 0;
+          const snd = soundGone(events, soundOf(watch), mark);
+          const soundReason = snd === null ? 'no-melody' : snd.unsteady ? 'unsteady-clock' : null;
+          ways.push({
+            viewer: watch.viewer,
+            from: watch.from,
+            frozenMs: hasPic ? pic.frozenMs : null,
+            picturesPerSecond: Number(pic.picturesPerSecond.toFixed(2)),
+            soundGoneMs: snd && !snd.unsteady ? snd.goneMs : null,
+            soundReason,
+          });
+          if (hasPic) {
             frozenSum += pic.frozenMs;
             frozenCount++;
           }
-          const snd = soundGone(events, soundOf(watch), mark);
           if (snd && !snd.unsteady) {
             soundSum += snd.goneMs;
             soundCount++;
           }
         }
-        const ctx = context(start + MINUTE_MS / 2);
+        const ctx = context(start, end);
         const share = browserThrottledShare ?? 0;
         const check = validity({
           events,
@@ -130,12 +167,15 @@ export function openCalmWatcher(outDir: string, people: readonly string[]): Calm
         const minute: CalmMinute = {
           start,
           end,
-          overloadOn: ctx.overloadOn,
+          overloadOn: ctx.overloadState === 'on',
+          overloadState: ctx.overloadState,
+          resting: ctx.resting,
           reloading: ctx.reloading,
           browserThrottledShare,
           ...(voided ? { voided: true, voidReason: loadReasons[0]?.text ?? `browser throttled ${(share * 100).toFixed(1)}%` } : {}),
           frozenMs: frozenCount > 0 ? Math.round(frozenSum / frozenCount) : null,
           soundGoneMs: soundCount > 0 ? Math.round(soundSum / soundCount) : null,
+          ways,
           disconnects: minuteDisc,
           reconnects: minuteRec,
         };

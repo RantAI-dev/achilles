@@ -1,8 +1,8 @@
 /** Pure judge for the nine soak rows. A row that could not be measured is never `holds`. */
-import { median } from '../metrics/median.ts';
+import { hasRigFault, judgeCalmAllTime, judgeCalmOverload } from './calmJudge.ts';
+import { buildPlan } from './plan.ts';
 import type {
   Act,
-  CalmComparison,
   CalmMinute,
   DrainReading,
   JudgeRow,
@@ -20,20 +20,25 @@ const GAP_LIMIT_MS = 60_000;
 const ROOM_GONE_LEAVE_MS = 60_000;
 const ROOM_GONE_DROP_MS = 90_000;
 const PEOPLE_SETTLE_MS = 40_000;
+const PEOPLE_DROP_SETTLE_MS = 90_000;
 const OFFICE_RETURN_MS = 30_000;
 const OFFICE_GONE_MS = 90_000;
-const CALM_FROZEN_DELTA_MS = 500;
-const CALM_SOUND_DELTA_MS = 200;
 const HANDLE_THREAD_DRIFT = 5;
 
 const fmtMb = (bytes: number): string => `${(bytes / MB).toFixed(1)} MB`;
 const fmtTime = (t: number, t0: number): string => `+${Math.round((t - t0) / 1000)} s`;
 
-export function findGaps(samples: readonly Sample[]): SampleGap[] {
+export function findGaps(samples: readonly { t: number }[], t0?: number, endAt?: number): SampleGap[] {
   const gaps: SampleGap[] = [];
+  if (t0 !== undefined && samples.length > 0 && samples[0]!.t - t0 > GAP_LIMIT_MS) {
+    gaps.push({ from: t0, to: samples[0]!.t, ms: samples[0]!.t - t0 });
+  }
   for (let i = 1; i < samples.length; i++) {
     const ms = samples[i]!.t - samples[i - 1]!.t;
     if (ms > GAP_LIMIT_MS) gaps.push({ from: samples[i - 1]!.t, to: samples[i]!.t, ms });
+  }
+  if (endAt !== undefined && samples.length > 0 && endAt - samples.at(-1)!.t > GAP_LIMIT_MS) {
+    gaps.push({ from: samples.at(-1)!.t, to: endAt, ms: endAt - samples.at(-1)!.t });
   }
   return gaps;
 }
@@ -91,10 +96,7 @@ function drainReading(acts: readonly Act[], samples: readonly Sample[]): DrainRe
   const endAct = acts.find((a) => a.kind === 'drain-end');
   const start = startAct ? nearestSample(samples, startAct.t) : undefined;
   const end = endAct ? nearestSample(samples, endAct.t) : undefined;
-  return {
-    start: start ? toRestReading(start) : null,
-    end: end ? toRestReading(end) : null,
-  };
+  return { start: start ? toRestReading(start) : null, end: end ? toRestReading(end) : null };
 }
 
 function judgeServer(samples: readonly Sample[], t0: number, gaps: readonly SampleGap[]): JudgeRow {
@@ -119,9 +121,7 @@ function judgeServer(samples: readonly Sample[], t0: number, gaps: readonly Samp
       return { name, outcome: 'fails', firstFailureAt: at, detail: `panic line at ${fmtTime(at, t0)}: ${s.server.firstPanicText ?? 'panic'}` };
     }
   }
-  if (gaps.length > 0) {
-    return { name, outcome: 'can-not-tell', detail: `sample gap of ${Math.round(gaps[0]!.ms / 1000)} s` };
-  }
+  if (gaps.length > 0) return { name, outcome: 'can-not-tell', detail: `sample gap of ${Math.round(gaps[0]!.ms / 1000)} s` };
   return { name, outcome: 'holds', detail: `same pid ${firstPid}, 0 restarts, 0 panic lines` };
 }
 
@@ -137,20 +137,31 @@ function judgeMemory(
     const shown = rests.map((s) => fmtMb(s.server.workingSetBytes!)).join(', ');
     return { name, outcome: 'can-not-tell', detail: `too short to tell (rehearsal; rests: ${shown || 'none'})` };
   }
+  const planned = buildPlan(config).rests.filter((r) => config.startedAt + r.end - 5000 >= config.startedAt + HOUR);
   const afterHour = rests.filter((s) => s.t >= config.startedAt + HOUR);
   if (afterHour.length < 2) {
     return { name, outcome: 'can-not-tell', detail: `need at least 2 rests after the first hour, got ${afterHour.length}` };
   }
-  if (gaps.length > 0) {
-    return { name, outcome: 'can-not-tell', detail: `sample gap of ${Math.round(gaps[0]!.ms / 1000)} s` };
+  if (planned.length > 0 && afterHour.length < planned.length) {
+    const lastPlannedAt = config.startedAt + planned.at(-1)!.end - 5000;
+    const hasLast = afterHour.some((s) => Math.abs(s.t - lastPlannedAt) <= 20_000);
+    return {
+      name,
+      outcome: 'can-not-tell',
+      detail: hasLast
+        ? `missing rest reading (${afterHour.length}/${planned.length} recorded)`
+        : `last planned rest reading missing (${afterHour.length}/${planned.length} recorded)`,
+    };
   }
+  if (gaps.length > 0) return { name, outcome: 'can-not-tell', detail: `sample gap of ${Math.round(gaps[0]!.ms / 1000)} s` };
   const m0 = afterHour[0]!.server.workingSetBytes!;
   const mN = afterHour[afterHour.length - 1]!.server.workingSetBytes!;
   const limit = Math.max(m0 * 0.1, 10 * MB);
   const diff = mN - m0;
   const rise = linearSlopeRise(afterHour.map((s) => ({ t: s.t, v: s.server.workingSetBytes! })));
   const detail = `first ${fmtMb(m0)}, last ${fmtMb(mN)}, diff ${fmtMb(diff)}, trend ${fmtMb(rise)}, limit ${fmtMb(limit)}`;
-  if (Math.abs(diff) > limit || rise > limit) {
+  // Only a rise fails; a fall does not.
+  if (diff > limit || rise > limit) {
     return { name, outcome: 'fails', firstFailureAt: afterHour[afterHour.length - 1]!.t, detail };
   }
   return { name, outcome: 'holds', detail };
@@ -179,173 +190,96 @@ function judgeFilesAndThreads(
   if (fdDiff > HANDLE_THREAD_DRIFT || thDiff > HANDLE_THREAD_DRIFT) {
     return { name, outcome: 'fails', firstFailureAt: last.t, detail };
   }
-  if (gaps.length > 0) {
-    return { name, outcome: 'can-not-tell', detail: `sample gap of ${Math.round(gaps[0]!.ms / 1000)} s (${detail})` };
-  }
+  if (gaps.length > 0) return { name, outcome: 'can-not-tell', detail: `sample gap of ${Math.round(gaps[0]!.ms / 1000)} s (${detail})` };
   return { name, outcome: 'holds', detail };
 }
 
-function judgeRooms(acts: readonly Act[], samples: readonly Sample[], t0: number, gaps: readonly SampleGap[]): JudgeRow {
+function judgeRooms(acts: readonly Act[], samples: readonly Sample[], t0: number, apiGaps: readonly SampleGap[]): JudgeRow {
   const name = 'Rooms';
   const apiSamples = samples.filter((s) => s.apiRooms !== null);
-  if (apiSamples.length === 0) {
-    return { name, outcome: 'can-not-tell', detail: 'no room list samples from the server API' };
-  }
-  const known = new Set<string>(['calm']);
+  if (apiSamples.length === 0) return { name, outcome: 'can-not-tell', detail: 'no room list samples from the server API' };
+  const known = new Set<string>(['calm', 'overload']);
   for (const a of acts) if (a.room) known.add(a.room);
   for (const s of apiSamples) {
     for (const r of s.apiRooms!) {
-      if (!known.has(r.name)) {
-        return { name, outcome: 'fails', firstFailureAt: s.t, detail: `unexpected room "${r.name}" at ${fmtTime(s.t, t0)}` };
-      }
+      if (!known.has(r.name)) return { name, outcome: 'fails', firstFailureAt: s.t, detail: `unexpected room "${r.name}" at ${fmtTime(s.t, t0)}` };
     }
   }
   const windows: { room: string; at: number; limitMs: number; closedUntil: number }[] = [];
   const openEmpty = new Map<string, { at: number; limitMs: number }>();
   for (const a of acts) {
     if (!a.room) continue;
-    if (a.kind === 'calm-leave' || a.kind === 'churn-leave' || a.kind === 'office-end') {
+    if (a.kind === 'calm-leave' || a.kind === 'churn-leave' || a.kind === 'office-end' || a.kind === 'overload-stop') {
       openEmpty.set(a.room, { at: a.t, limitMs: ROOM_GONE_LEAVE_MS });
     } else if (a.kind === 'churn-kill' || a.kind === 'churn-cut' || a.kind === 'office-cut') {
       openEmpty.set(a.room, { at: a.t, limitMs: ROOM_GONE_DROP_MS });
-    } else if (a.kind === 'churn-start' || a.kind === 'churn-return' || a.kind === 'office-start' || a.kind === 'office-return') {
+    } else if (a.kind === 'churn-start' || a.kind === 'churn-return' || a.kind === 'office-start' || a.kind === 'office-return' || a.kind === 'overload-start') {
       const prev = openEmpty.get(a.room);
       if (prev) windows.push({ room: a.room, ...prev, closedUntil: a.t });
       openEmpty.delete(a.room);
     }
   }
   const endAll = Math.max(t0, apiSamples.at(-1)?.t ?? t0);
-  for (const [room, prev] of openEmpty) {
-    windows.push({ room, ...prev, closedUntil: endAll + 1 });
-  }
+  for (const [room, prev] of openEmpty) windows.push({ room, ...prev, closedUntil: endAll + 1 });
   for (const { room, at, limitMs, closedUntil } of windows) {
     const startCheck = at + limitMs;
     if (closedUntil <= startCheck) continue;
-    const hit = gapTouches(gaps, at, Math.min(closedUntil, startCheck + 15_000));
+    if (hasRigFault(acts, room, at, closedUntil)) {
+      return { name, outcome: 'can-not-tell', detail: `rig fault touched room "${room}"` };
+    }
     const late = apiSamples.find((s) => s.t >= startCheck && s.t < closedUntil && s.apiRooms!.some((r) => r.name === room));
-    if (late) {
-      return { name, outcome: 'fails', firstFailureAt: late.t, detail: `room "${room}" still listed ${Math.round((late.t - at) / 1000)} s after emptying` };
-    }
-    if (hit) {
-      return { name, outcome: 'can-not-tell', detail: `sample gap touched room "${room}" close window` };
-    }
+    if (late) return { name, outcome: 'fails', firstFailureAt: late.t, detail: `room "${room}" still listed ${Math.round((late.t - at) / 1000)} s after emptying` };
+    const hit = gapTouches(apiGaps, at, Math.min(closedUntil, startCheck + 15_000));
+    if (hit) return { name, outcome: 'can-not-tell', detail: `API silent ${Math.round(hit.ms / 1000)} s during room "${room}" close window` };
   }
-  if (gaps.length > 0) {
-    return { name, outcome: 'can-not-tell', detail: `sample gap of ${Math.round(gaps[0]!.ms / 1000)} s` };
-  }
+  if (apiGaps.length > 0) return { name, outcome: 'can-not-tell', detail: `API silent for ${Math.round(apiGaps[0]!.ms / 1000)} s` };
   return { name, outcome: 'holds', detail: `no stray rooms; ${windows.length} closed room(s) cleared on time` };
 }
 
-function judgePeople(acts: readonly Act[], samples: readonly Sample[], t0: number, gaps: readonly SampleGap[]): JudgeRow {
+function judgePeople(acts: readonly Act[], samples: readonly Sample[], t0: number, apiGaps: readonly SampleGap[]): JudgeRow {
   const name = 'People';
   const apiSamples = samples.filter((s) => s.apiRooms !== null);
-  if (apiSamples.length === 0) {
-    return { name, outcome: 'can-not-tell', detail: 'no room list samples from the server API' };
-  }
-  const lastActByRoom = new Map<string, number>();
-  const relevant = acts.filter((a) => a.room && a.kind !== 'rest-start' && a.kind !== 'rest-end');
+  if (apiSamples.length === 0) return { name, outcome: 'can-not-tell', detail: 'no room list samples from the server API' };
+  const lastAct = new Map<string, { t: number; settleMs: number }>();
+  const relevant = acts
+    .filter((a) => a.room && a.room !== 'overload' && a.kind !== 'rest-start' && a.kind !== 'rest-end')
+    .sort((a, b) => a.t - b.t);
   let idx = 0;
   let checked = 0;
+  let skippedFault = 0;
   for (const s of apiSamples) {
     while (idx < relevant.length && relevant[idx]!.t <= s.t) {
-      lastActByRoom.set(relevant[idx]!.room!, relevant[idx]!.t);
+      const a = relevant[idx]!;
+      const drop = a.kind === 'churn-kill' || a.kind === 'churn-cut' || a.kind === 'office-cut';
+      lastAct.set(a.room!, { t: a.t, settleMs: drop ? PEOPLE_DROP_SETTLE_MS : PEOPLE_SETTLE_MS });
       idx++;
     }
     const listed = new Map(s.apiRooms!.map((r) => [r.name, r.people]));
     const rooms = new Set([...Object.keys(s.expectedPeopleByRoom), ...listed.keys()]);
     for (const room of rooms) {
-      const last = lastActByRoom.get(room) ?? t0;
-      if (s.t - last < PEOPLE_SETTLE_MS) continue;
+      // The overloaded room drops people on purpose, so it is excluded from People.
+      if (room === 'overload') continue;
+      if (hasRigFault(acts, room, s.t - 95_000, s.t)) {
+        skippedFault++;
+        continue;
+      }
+      const last = lastAct.get(room) ?? { t: t0, settleMs: PEOPLE_SETTLE_MS };
+      if (s.t - last.t < last.settleMs) continue;
       checked++;
       const expected = s.expectedPeopleByRoom[room] ?? 0;
       const actual = listed.get(room) ?? 0;
       if (actual !== expected) {
-        return {
-          name,
-          outcome: 'fails',
-          firstFailureAt: s.t,
-          detail: `room "${room}" at ${fmtTime(s.t, t0)}: expected ${expected}, listed ${actual}`,
-        };
+        return { name, outcome: 'fails', firstFailureAt: s.t, detail: `room "${room}" at ${fmtTime(s.t, t0)}: expected ${expected}, listed ${actual}` };
       }
     }
   }
+  if (skippedFault > 0 && checked === 0) return { name, outcome: 'can-not-tell', detail: 'rig faults touched all settled room checks' };
   if (checked === 0) return { name, outcome: 'can-not-tell', detail: 'no settled samples to compare participant counts' };
-  if (gaps.length > 0) return { name, outcome: 'can-not-tell', detail: `sample gap of ${Math.round(gaps[0]!.ms / 1000)} s` };
-  return { name, outcome: 'holds', detail: `${checked} settled room count checks matched` };
+  if (apiGaps.length > 0) return { name, outcome: 'can-not-tell', detail: `API silent for ${Math.round(apiGaps[0]!.ms / 1000)} s` };
+  return { name, outcome: 'holds', detail: `${checked} settled room count checks matched (overload excluded)` };
 }
 
-function judgeCalmAllTime(samples: readonly Sample[], calmMinutes: readonly CalmMinute[], t0: number, gaps: readonly SampleGap[]): JudgeRow {
-  const name = 'Calm room, all the time';
-  if (calmMinutes.length === 0 && samples.length === 0) {
-    return { name, outcome: 'can-not-tell', detail: 'no calm room observations recorded' };
-  }
-  for (const m of calmMinutes) {
-    if (m.reloading) continue;
-    if (m.disconnects > 0 || m.reconnects > 0) {
-      return {
-        name,
-        outcome: 'fails',
-        firstFailureAt: m.start,
-        detail: `outside reload at ${fmtTime(m.start, t0)}: disconnects=${m.disconnects}, reconnects=${m.reconnects}`,
-      };
-    }
-  }
-  for (const s of samples) {
-    if (s.calm.reloadActive) continue;
-    if (s.calm.disconnects > 0 || s.calm.reconnects > 0) {
-      return {
-        name,
-        outcome: 'fails',
-        firstFailureAt: s.t,
-        detail: `outside reload at ${fmtTime(s.t, t0)}: disconnects=${s.calm.disconnects}, reconnects=${s.calm.reconnects}`,
-      };
-    }
-  }
-  if (calmMinutes.length === 0) {
-    return { name, outcome: 'can-not-tell', detail: 'no calm room minute summaries recorded' };
-  }
-  if (gaps.length > 0) return { name, outcome: 'can-not-tell', detail: `sample gap of ${Math.round(gaps[0]!.ms / 1000)} s` };
-  return { name, outcome: 'holds', detail: `${calmMinutes.length} calm minutes, 0 disconnects/reconnects outside reloads` };
-}
-
-function judgeCalmOverload(calmMinutes: readonly CalmMinute[], gaps: readonly SampleGap[]): { row: JudgeRow; summary: CalmComparison } {
-  const name = 'Calm room beside the overloaded one';
-  const nonReload = calmMinutes.filter((m) => !m.reloading);
-  const voidedCount = nonReload.filter((m) => m.voided).length;
-  const usable = nonReload.filter((m) => !m.voided && m.frozenMs !== null && m.soundGoneMs !== null);
-  const on = usable.filter((m) => m.overloadOn);
-  const off = usable.filter((m) => !m.overloadOn);
-  const summary: CalmComparison = {
-    onMedianFrozenMs: median(on.map((m) => m.frozenMs!)) ?? null,
-    offMedianFrozenMs: median(off.map((m) => m.frozenMs!)) ?? null,
-    onMedianSoundGoneMs: median(on.map((m) => m.soundGoneMs!)) ?? null,
-    offMedianSoundGoneMs: median(off.map((m) => m.soundGoneMs!)) ?? null,
-    onMinutes: on.length,
-    offMinutes: off.length,
-  };
-  if (nonReload.length > 0 && voidedCount > nonReload.length / 3) {
-    return {
-      row: { name, outcome: 'can-not-tell', detail: `${voidedCount}/${nonReload.length} calm minutes voided due to host load or throttling` },
-      summary,
-    };
-  }
-  if (on.length === 0 || off.length === 0) {
-    return {
-      row: { name, outcome: 'can-not-tell', detail: `need both overload-on and off minutes (on=${on.length}, off=${off.length}, voided=${voidedCount})` },
-      summary,
-    };
-  }
-  const dFrozen = summary.onMedianFrozenMs! - summary.offMedianFrozenMs!;
-  const dSound = summary.onMedianSoundGoneMs! - summary.offMedianSoundGoneMs!;
-  const detail = `frozen Δ=${Math.round(dFrozen)} ms (limit ${CALM_FROZEN_DELTA_MS}), sound Δ=${Math.round(dSound)} ms (limit ${CALM_SOUND_DELTA_MS}); on=${on.length}m off=${off.length}m voided=${voidedCount}`;
-  if (dFrozen > CALM_FROZEN_DELTA_MS || dSound > CALM_SOUND_DELTA_MS) {
-    return { row: { name, outcome: 'fails', detail }, summary };
-  }
-  if (gaps.length > 0) return { row: { name, outcome: 'can-not-tell', detail: `sample gap (${detail})` }, summary };
-  return { row: { name, outcome: 'holds', detail }, summary };
-}
-
-function judgeOffice(acts: readonly Act[], samples: readonly Sample[], t0: number, gaps: readonly SampleGap[]): JudgeRow {
+function judgeOffice(acts: readonly Act[], samples: readonly Sample[], t0: number, apiGaps: readonly SampleGap[]): JudgeRow {
   const name = 'The office';
   const apiSamples = samples.filter((s) => s.apiRooms !== null);
   const cuts = acts.filter((a) => a.kind === 'office-cut' && a.room);
@@ -356,41 +290,46 @@ function judgeOffice(acts: readonly Act[], samples: readonly Sample[], t0: numbe
     const room = cut.room!;
     const size = cut.people ?? 15;
     const ret = acts.find((a) => a.kind === 'office-return' && a.room === room && a.t >= cut.t);
+    const endAct = acts.find((a) => a.kind === 'office-end' && a.room === room && a.t >= cut.t);
+    if (hasRigFault(acts, room, cut.t, endAct?.t ?? cut.t + OFFICE_GONE_MS)) {
+      return { name, outcome: 'can-not-tell', detail: `rig fault touched office "${room}"` };
+    }
     if (ret) {
       const deadline = ret.t + OFFICE_RETURN_MS;
       const seen = apiSamples.some(
         (s) => s.t >= ret.t && s.t <= deadline + 10_000 && (s.apiRooms!.find((r) => r.name === room)?.people ?? 0) >= size,
       );
       if (!seen) {
-        const hit = gapTouches(gaps, ret.t, deadline);
-        if (hit) return { name, outcome: 'can-not-tell', detail: `sample gap during office "${room}" return` };
+        const hit = gapTouches(apiGaps, ret.t, deadline);
+        if (hit) return { name, outcome: 'can-not-tell', detail: `API silent ${Math.round(hit.ms / 1000)} s during office "${room}" return` };
         return { name, outcome: 'fails', firstFailureAt: deadline, detail: `office "${room}" did not reach ${size} within 30 s of return (${fmtTime(ret.t, t0)})` };
+      }
+      if (endAct) {
+        const beforeEnd = [...apiSamples].reverse().find((s) => s.t >= ret.t && s.t <= endAct.t);
+        const count = beforeEnd?.apiRooms!.find((r) => r.name === room)?.people ?? 0;
+        if (!beforeEnd || count < size) {
+          return { name, outcome: 'fails', firstFailureAt: beforeEnd?.t ?? endAct.t, detail: `office "${room}" had ${count}/${size} at last sample before end` };
+        }
       }
     } else {
       const deadline = cut.t + OFFICE_GONE_MS;
-      const still = apiSamples.find(
-        (s) => s.t >= deadline && (s.apiRooms!.find((r) => r.name === room)?.people ?? 0) > 0,
-      );
+      const still = apiSamples.find((s) => s.t >= deadline && (s.apiRooms!.find((r) => r.name === room)?.people ?? 0) > 0);
       if (still) {
         const count = still.apiRooms!.find((r) => r.name === room)?.people ?? 0;
         return { name, outcome: 'fails', firstFailureAt: still.t, detail: `office "${room}" still had ${count} people 90 s after cut` };
       }
-      if (gapTouches(gaps, cut.t, deadline)) {
-        return { name, outcome: 'can-not-tell', detail: `sample gap during office "${room}" drain` };
-      }
+      const hit = gapTouches(apiGaps, cut.t, deadline);
+      if (hit) return { name, outcome: 'can-not-tell', detail: `API silent ${Math.round(hit.ms / 1000)} s during office "${room}" drain` };
     }
   }
+  if (apiGaps.length > 0) return { name, outcome: 'can-not-tell', detail: `API silent for ${Math.round(apiGaps[0]!.ms / 1000)} s` };
   return { name, outcome: 'holds', detail: `${cuts.length} office cut(s) matched return/drain rules` };
 }
 
 function judgeRun(config: SoakConfig, actualMs: number, stopReason: string | undefined, gaps: readonly SampleGap[]): JudgeRow {
   const name = 'The run';
-  if (stopReason) {
-    return { name, outcome: 'fails', detail: `stopped early after ${Math.round(actualMs / 60_000)} min: ${stopReason}` };
-  }
-  if (actualMs < config.durationMs - 15_000) {
-    return { name, outcome: 'fails', detail: `ran ${Math.round(actualMs / 1000)} s of ${Math.round(config.durationMs / 1000)} s asked` };
-  }
+  if (stopReason) return { name, outcome: 'fails', detail: `stopped early after ${Math.round(actualMs / 60_000)} min: ${stopReason}` };
+  if (actualMs < config.durationMs - 15_000) return { name, outcome: 'fails', detail: `ran ${Math.round(actualMs / 1000)} s of ${Math.round(config.durationMs / 1000)} s asked` };
   if (gaps.length > 0) {
     const worst = Math.max(...gaps.map((g) => g.ms));
     return { name, outcome: 'can-not-tell', detail: `${gaps.length} sample gap(s) > 60 s (longest ${Math.round(worst / 1000)} s)` };
@@ -413,9 +352,7 @@ function computeNeeds(samples: readonly Sample[], diskWrittenBytes: number | nul
   }
   const actualMs = samples.length >= 2 ? samples[samples.length - 1]!.t - samples[0]!.t : 0;
   const diskWrittenPerHourMb =
-    diskWrittenBytes !== null && actualMs > 0
-      ? Number(((diskWrittenBytes / MB) * (HOUR / actualMs)).toFixed(1))
-      : null;
+    diskWrittenBytes !== null && actualMs > 0 ? Number(((diskWrittenBytes / MB) * (HOUR / actualMs)).toFixed(1)) : null;
   return { peakContainerMemoryMb, diskWrittenPerHourMb, peakCpuCores };
 }
 
@@ -429,39 +366,43 @@ export function judgeSoak(given: {
 }): SoakReport {
   const { config, acts, samples, calmMinutes, diskWrittenBytes = null } = given;
   const t0 = config.startedAt;
-  const lastT = Math.max(
-    t0,
-    samples.at(-1)?.t ?? t0,
-    acts.at(-1)?.t ?? t0,
-  );
+  const lastT = Math.max(t0, samples.at(-1)?.t ?? t0, acts.at(-1)?.t ?? t0);
   const actualMs = lastT - t0;
   const stopReason = acts.find((a) => a.kind === 'stop-reason')?.detail?.reason as string | undefined;
-  const gaps = findGaps(samples);
-  const calmOverload = judgeCalmOverload(calmMinutes, gaps);
+  const gaps = findGaps(samples, t0, lastT);
+  const apiGaps = findGaps(samples.filter((s) => s.apiRooms !== null), t0, lastT);
+  const calmOverload = judgeCalmOverload(acts, calmMinutes, gaps);
 
   const rows: JudgeRow[] = [
     judgeServer(samples, t0, gaps),
     judgeMemory(config, acts, samples, gaps),
     judgeFilesAndThreads(config, acts, samples, gaps),
-    judgeRooms(acts, samples, t0, gaps),
-    judgePeople(acts, samples, t0, gaps),
-    judgeCalmAllTime(samples, calmMinutes, t0, gaps),
+    judgeRooms(acts, samples, t0, apiGaps),
+    judgePeople(acts, samples, t0, apiGaps),
+    judgeCalmAllTime(acts, samples, calmMinutes, t0, gaps),
     calmOverload.row,
-    judgeOffice(acts, samples, t0, gaps),
+    judgeOffice(acts, samples, t0, apiGaps),
     judgeRun(config, actualMs, stopReason, gaps),
   ];
+
+  const anyFail = rows.some((r) => r.outcome === 'fails');
+  const allHold = rows.every((r) => r.outcome === 'holds');
+  const pass = config.rehearsal ? !anyFail : allHold;
+  const headline = config.rehearsal
+    ? anyFail ? 'REHEARSAL, FAIL' : 'REHEARSAL, all rows that can be told hold'
+    : allHold ? 'PASS' : 'FAIL';
+  const exitCode = stopReason === 'interrupted' ? 130 : pass ? 0 : 1;
 
   const rests = restSamples(acts, samples).map(toRestReading);
   const firstRest = rests.find((r) => r.memoryBytes !== null);
   const lastRest = [...rests].reverse().find((r) => r.memoryBytes !== null);
   const joinsDiff = firstRest && lastRest ? lastRest.joinsSinceStart - firstRest.joinsSinceStart : 0;
-  const memoryPerJoinBytes =
-    firstRest && lastRest && joinsDiff > 0
-      ? (lastRest.memoryBytes! - firstRest.memoryBytes!) / joinsDiff
-      : null;
+  const memoryPerJoinBytes = firstRest && lastRest && joinsDiff > 0 ? (lastRest.memoryBytes! - firstRest.memoryBytes!) / joinsDiff : null;
 
   return {
-    pass: rows.every((r) => r.outcome === 'holds'),
+    pass,
+    headline,
+    exitCode,
     recipeName: config.recipeName,
     rehearsal: config.rehearsal,
     seed: config.seed,
@@ -473,6 +414,7 @@ export function judgeSoak(given: {
     memoryPerJoinBytes,
     drain: drainReading(acts, samples),
     gaps,
+    apiGaps,
     needs: computeNeeds(samples, diskWrittenBytes),
     calmSummary: calmOverload.summary,
   };

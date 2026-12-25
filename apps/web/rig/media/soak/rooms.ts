@@ -1,0 +1,237 @@
+/** Room act runners extracted from `soak.ts`: churn, office, overload, and calm reload. */
+import { redact } from '../driver/redact.ts';
+import type { DriverLink } from '../stack/driverLink.ts';
+import type { ServerKeys } from '../stack/recipe.ts';
+import type { SoakDocker } from './docker.ts';
+import { CHURN_SPEC, IpPool, lkPeopleCount, lkSpec, OFFICE_SPEC, type OverloadController } from './drivers.ts';
+import { CALM_PEOPLE } from './plan.ts';
+import type { SamplerState } from './sampler.ts';
+import type { Act, PlannedChurn, PlannedOffice, PlannedReload } from './types.ts';
+
+export interface RoomRunnerDeps {
+  t0: number;
+  prefix: string;
+  serverIp: string;
+  keys: ServerKeys;
+  othersCores?: string;
+  docker: SoakDocker;
+  link: DriverLink;
+  ips: IpPool;
+  overload: OverloadController;
+  state: SamplerState;
+  schedule: (ms: number, fn: () => Promise<void> | void) => void;
+  writeAct: (act: Omit<Act, 't'> & { t?: number }) => void;
+  joinCalm: (who: string, person: number) => Promise<void>;
+  isDraining: () => boolean;
+}
+
+export function createRoomRunner(deps: RoomRunnerDeps) {
+  const expectedExit = new Set<string>();
+  const activeRoom = new Map<string, string>();
+  const fault = (room: string | undefined, reason: unknown) =>
+    deps.writeAct({ kind: 'rig-fault', ...(room ? { room } : {}), detail: { reason: redact(String(reason), [deps.keys.secret]).slice(0, 200) } });
+
+  const onContainerDied = (part: string) => {
+    if (expectedExit.has(part)) {
+      expectedExit.delete(part);
+      return;
+    }
+    const room = activeRoom.get(part);
+    if (room) fault(room, `container ${part} exited unexpectedly`);
+    else if (part === 'server' || part === 'driver' || part === 'ana') fault(undefined, `container ${part} stopped`);
+  };
+
+  const stopAndRm = async (part: string, mode: 'stop' | 'kill' = 'stop') => {
+    expectedExit.add(part);
+    if (mode === 'kill') await deps.docker.kill(part, 'SIGKILL').catch((e) => fault(activeRoom.get(part), e));
+    else await deps.docker.stop(part, 5).catch((e) => fault(activeRoom.get(part), e));
+    await deps.docker.rm(part).catch((e) => fault(activeRoom.get(part), e));
+    activeRoom.delete(part);
+  };
+
+  const runChurn = async (c: PlannedChurn) => {
+    if (deps.isDraining()) return;
+    const myIp = deps.ips.take();
+    const total = lkPeopleCount(CHURN_SPEC.videoPubs, CHURN_SPEC.audioPubs, CHURN_SPEC.subs);
+    activeRoom.set(c.group, c.room);
+    deps.writeAct({ kind: 'churn-start', room: c.room, group: c.group, people: total, detail: { mode: c.mode, returns: c.returns } });
+    deps.state.expectedPeopleByRoom[c.room] = total;
+    deps.state.joinsSinceStart += total;
+    try {
+      await deps.docker.startCapped(
+        lkSpec({
+          part: c.group,
+          room: c.room,
+          identityPrefix: c.group,
+          serverIp: deps.serverIp,
+          keys: deps.keys,
+          net: { ip: myIp },
+          ...CHURN_SPEC,
+          durationSec: Math.ceil((c.endMs - c.startMs) / 1000) + (c.returns ? c.returnAfterMs / 1000 + 30 : 15),
+          memory: '64m',
+          cpus: 0.3,
+          pids: 96,
+          cores: deps.othersCores,
+        }),
+      );
+    } catch (err) {
+      fault(c.room, err);
+      deps.ips.release(myIp);
+      activeRoom.delete(c.group);
+      return;
+    }
+
+    deps.schedule(deps.t0 + c.endMs - Date.now(), async () => {
+      if (c.mode === 'leave') {
+        deps.writeAct({ kind: 'churn-leave', room: c.room, group: c.group, people: 0 });
+        deps.state.expectedPeopleByRoom[c.room] = 0;
+        await stopAndRm(c.group, 'stop');
+        deps.ips.release(myIp);
+      } else if (c.mode === 'kill') {
+        deps.writeAct({ kind: 'churn-kill', room: c.room, group: c.group, people: 0 });
+        deps.state.expectedPeopleByRoom[c.room] = 0;
+        await stopAndRm(c.group, 'kill');
+        deps.ips.release(myIp);
+      } else {
+        deps.writeAct({ kind: 'churn-cut', room: c.room, group: c.group, people: 0 });
+        deps.state.expectedPeopleByRoom[c.room] = 0;
+        await deps.docker.disconnect(c.group).catch((e) => fault(c.room, `disconnect ${c.group}: ${e}`));
+        if (c.returns && !deps.isDraining()) {
+          deps.schedule(c.returnAfterMs, async () => {
+            if (deps.isDraining()) {
+              await stopAndRm(c.group, 'stop');
+              deps.ips.release(myIp);
+              return;
+            }
+            try {
+              await deps.docker.connect(c.group, myIp);
+              deps.writeAct({ kind: 'churn-return', room: c.room, group: c.group, people: total });
+              deps.state.expectedPeopleByRoom[c.room] = total;
+              deps.state.returnsSinceStart += total;
+            } catch (e) {
+              fault(c.room, `connect ${c.group}: ${e}`);
+            }
+            deps.schedule(15_000, async () => {
+              deps.writeAct({ kind: 'churn-leave', room: c.room, group: c.group, people: 0 });
+              deps.state.expectedPeopleByRoom[c.room] = 0;
+              await stopAndRm(c.group, 'stop');
+              deps.ips.release(myIp);
+            });
+          });
+        } else {
+          deps.schedule(95_000, async () => {
+            await stopAndRm(c.group, 'stop');
+            deps.ips.release(myIp);
+          });
+        }
+      }
+    });
+  };
+
+  const runOffice = async (o: PlannedOffice) => {
+    if (deps.isDraining()) return;
+    const myIp = `${deps.prefix}.${30 + (o.hour % 15)}`;
+    const part = `office-${o.hour}`;
+    const size = lkPeopleCount(OFFICE_SPEC.videoPubs, OFFICE_SPEC.audioPubs, OFFICE_SPEC.subs);
+    activeRoom.set(part, o.room);
+    deps.writeAct({ kind: 'office-start', room: o.room, people: size, detail: { returns: o.returns } });
+    deps.state.expectedPeopleByRoom[o.room] = size;
+    deps.state.joinsSinceStart += size;
+    try {
+      await deps.docker.startCapped(
+        lkSpec({
+          part,
+          room: o.room,
+          identityPrefix: part,
+          serverIp: deps.serverIp,
+          keys: deps.keys,
+          net: { ip: myIp },
+          ...OFFICE_SPEC,
+          durationSec: Math.ceil((o.endMs - o.joinMs) / 1000) + 30,
+          memory: '160m',
+          cpus: 0.5,
+          pids: 192,
+          cores: deps.othersCores,
+        }),
+      );
+    } catch (err) {
+      fault(o.room, err);
+      activeRoom.delete(part);
+      return;
+    }
+
+    deps.schedule(deps.t0 + o.cutMs - Date.now(), async () => {
+      deps.state.officeCut = o.room;
+      deps.state.expectedPeopleByRoom[o.room] = 0;
+      deps.writeAct({ kind: 'office-cut', room: o.room, people: size });
+      await deps.docker.disconnect(part).catch((e) => fault(o.room, `disconnect ${part}: ${e}`));
+      if (o.returns) {
+        deps.schedule(o.returnAfterMs, async () => {
+          try {
+            await deps.docker.connect(part, myIp);
+            deps.state.officeCut = null;
+            deps.state.expectedPeopleByRoom[o.room] = size;
+            deps.state.returnsSinceStart += size;
+            deps.writeAct({ kind: 'office-return', room: o.room, people: size });
+          } catch (e) {
+            fault(o.room, `connect ${part}: ${e}`);
+          }
+          deps.schedule(Math.max(5000, deps.t0 + o.endMs - Date.now()), async () => {
+            deps.state.expectedPeopleByRoom[o.room] = 0;
+            deps.writeAct({ kind: 'office-end', room: o.room, people: 0 });
+            await stopAndRm(part, 'stop');
+          });
+        });
+      } else {
+        deps.schedule(Math.max(5000, deps.t0 + o.endMs - Date.now()), async () => {
+          deps.state.officeCut = null;
+          await stopAndRm(part, 'stop');
+        });
+      }
+    });
+  };
+
+  const runReload = async (r: PlannedReload) => {
+    if (deps.isDraining()) return;
+    const personNo = CALM_PEOPLE.indexOf(r.who) + 1;
+    deps.state.calmReloading = r.who;
+    deps.writeAct({ kind: 'calm-reload-start', room: 'calm', who: r.who });
+    try {
+      await deps.link.tell(r.who, 'reload', {});
+      await deps.link.waitFor(`page of ${r.who}`, 60_000);
+      await deps.joinCalm(r.who, personNo);
+    } catch (err) {
+      fault('calm', `reload ${r.who}: ${err}`);
+      deps.writeAct({ kind: 'calm-error', room: 'calm', who: r.who, detail: { error: redact(String(err), [deps.keys.secret]) } });
+    }
+    deps.schedule(Math.max(0, deps.t0 + r.endMs - Date.now()), () => {
+      if (deps.state.calmReloading === r.who) deps.state.calmReloading = null;
+      deps.writeAct({ kind: 'calm-reload-end', room: 'calm', who: r.who });
+    });
+  };
+
+  const startOverload = async (durationSec: number) => {
+    deps.state.overloadOn = true;
+    deps.state.expectedPeopleByRoom.overload = deps.overload.people;
+    deps.state.joinsSinceStart += deps.overload.people;
+    activeRoom.set('overload', 'overload');
+    deps.writeAct({ kind: 'overload-start', room: 'overload', people: deps.overload.people });
+    try {
+      await deps.overload.start(durationSec);
+    } catch (err) {
+      fault('overload', err);
+      activeRoom.delete('overload');
+    }
+  };
+
+  const stopOverload = async () => {
+    expectedExit.add('overload');
+    deps.state.overloadOn = false;
+    deps.state.expectedPeopleByRoom.overload = 0;
+    const drops = await deps.overload.stop();
+    activeRoom.delete('overload');
+    deps.writeAct({ kind: 'overload-stop', room: 'overload', people: 0, detail: { ...drops } });
+  };
+
+  return { runChurn, runOffice, runReload, startOverload, stopOverload, onContainerDied, fault };
+}

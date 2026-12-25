@@ -46,7 +46,8 @@ export type ActKind =
   | 'calm-leave'
   | 'drain-start'
   | 'drain-end'
-  | 'calm-error';
+  | 'calm-error'
+  | 'rig-fault';
 
 export interface Act {
   t: number;
@@ -109,16 +110,30 @@ export interface Sample {
   };
 }
 
+export interface CalmWayMetric {
+  viewer: string;
+  from: string;
+  frozenMs: number | null;
+  picturesPerSecond: number;
+  soundGoneMs: number | null;
+  soundReason: string | null;
+}
+
+export type OverloadWindowState = 'on' | 'off' | 'mixed';
+
 export interface CalmMinute {
   start: number;
   end: number;
   overloadOn: boolean;
+  overloadState?: OverloadWindowState;
+  resting?: boolean;
   reloading: boolean;
   browserThrottledShare?: number | null;
   voided?: boolean;
   voidReason?: string;
   frozenMs: number | null;
   soundGoneMs: number | null;
+  ways?: CalmWayMetric[];
   disconnects: number;
   reconnects: number;
 }
@@ -169,6 +184,8 @@ export interface DrainReading {
 
 export interface SoakReport {
   pass: boolean;
+  headline: string;
+  exitCode: number;
   recipeName: string;
   rehearsal: boolean;
   seed: number;
@@ -180,6 +197,7 @@ export interface SoakReport {
   memoryPerJoinBytes: number | null;
   drain: DrainReading;
   gaps: SampleGap[];
+  apiGaps: SampleGap[];
   needs: SoakNeeds;
   calmSummary: CalmComparison;
 }
