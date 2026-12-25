@@ -235,6 +235,20 @@ describe('verdict rules', () => {
     expect(rNoiseInf.outcome).toBe('can-not-tell');
   });
 
+  test('counts a sender never heard as never in its share and gap', () => {
+    const silent = { from: 'ben', soundMs: null, pictureMs: 1000, windows: [0, 1, 2].map(() => ({ filledPercent: null, longestGapMs: null })) };
+    const good = joinOf(1000);
+    const blocks = [
+      ...joinBlocks('reference', [1, 2, 3, 4].map(() => [1000, 1000, 1000])),
+      ...[1, 2, 3, 4].map((b) => makeBlock('candidate', b, 'join', [1, 2, 3].map((no) =>
+        makeStart(no, 'join', { join: no === 1 ? good : { ...good, heard: [silent, good.heard[1]!] } })))),
+    ];
+    const res = judgeStarts(metaOf('join'), blocks);
+    expect(row(res, 'ben: filled-in sound 0 to 5 s, %').outcome).toBe('worse');
+    expect(row(res, 'ben: longest gap 10 to 20 s, ms').outcome).toBe('worse');
+    expect(row(res, 'cleo: filled-in sound 0 to 5 s, %').outcome).toBe('not-worse');
+  });
+
   test('uses per-window filled-in and gap limits for join and skips undefined windows', () => {
     const withWin = (role: Role, filled: number[], gap: number[]) =>
       [0, 1, 2, 3].map((b) => makeBlock(role, b + 1, 'join', [0, 1, 2].map((i) => makeStart(i + 1, 'join', {
@@ -269,15 +283,15 @@ describe('report, exit codes, and --report', () => {
     const lines = markdown.split('\n');
     expect(lines[0]).toBe('# Chrome, jitter40, ref-srv (server 1.14.1, viewer Chrome/154, senders Chrome/154, client 2.25.0) vs cand-srv (server 0.2.0, viewer Chrome/154, senders Chrome/154, client 2.25.0)');
     expect(lines[1]).toBe('0 rows not worse, 0 worse, 4 open. This is not a pass. reference has 2 counted starts (needs 12). reference has 1 blocks with a counted start (needs 3). candidate has 1 counted starts (needs 12). candidate has 1 blocks with a counted start (needs 3).');
-    expect(markdown).toContain('| 1 | 1 | 5.0 | 1.0 | 2.0 | 0.0 | 0.0 | DEFICIENT | ok |');
-    expect(markdown).toContain('| 1 | 2 | 5.0 | 1.0 | 2.0 | 0.0 | 0.0 |  | ok |');
+    expect(markdown).toContain('| 1 | 1 | 5.0 | 1.0 | 2.0 | 0.0 | 0.0 | DEFICIENT | 1.0 | ok |');
+    expect(markdown).toContain('| 1 | 2 | 5.0 | 1.0 | 2.0 | 0.0 | 0.0 | not logged | - | ok |');
     const candSection = markdown.split('## candidate:')[1]!;
     expect(candSection).not.toContain('began');
 
     const joinRef = [makeBlock('reference', 1, 'join', [makeStart(1, 'join', { allocator: { began: 'STABLE', turnedAfterMs: null, deficientMs: 0, stayed: false } })])];
     const joinMd = versusReport(metaOf('join'), joinRef, judgeStarts(metaOf('join'), joinRef)).markdown;
-    expect(joinMd).toContain('| began | state |');
-    expect(joinMd).toContain('| STABLE | ok |');
+    expect(joinMd).toContain('| began | DEFICIENT s | state |');
+    expect(joinMd).toContain('| STABLE | 0.0 | ok |');
   });
 
   test('matches compare exit codes', () => {

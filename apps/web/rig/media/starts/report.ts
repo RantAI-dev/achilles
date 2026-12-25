@@ -73,13 +73,13 @@ function startsTable(meta: VersusMeta, role: Role, blocks: readonly BlockRecord[
   const stats = meta.servers[role];
   const ref = role === 'reference';
   const head = meta.what === 'share'
-    ? ['block', '#', 'load', 'first pic s', 'sharp s', 'not sharp s', 'frozen s', ...(ref ? ['began'] : []), 'state']
+    ? ['block', '#', 'load', 'first pic s', 'sharp s', 'not sharp s', 'frozen s', ...(ref ? ['began', 'DEFICIENT s'] : []), 'state']
     : ['block', '#', 'load', 'conn ms', 'dropped up/down',
         ...[SHARER, THIRD].flatMap((who) => [`${who} snd ms`, 'pic ms', 'filled % 0-5/5-10/10-20', 'gap ms']),
-        ...(ref ? ['began'] : []), 'state'];
+        ...(ref ? ['began', 'DEFICIENT s'] : []), 'state'];
   const body = mine.flatMap((block) => block.session.starts.map((s) => {
     const label = block.attempt > 1 ? `${block.no} try ${block.attempt}` : String(block.no);
-    const began = ref ? [s.allocator?.began ?? ''] : [];
+    const began = ref ? [s.allocator?.began ?? 'not logged', s.allocator ? (s.allocator.deficientMs / 1000).toFixed(1) : '-'] : [];
     if (meta.what === 'share') {
       const sh = s.share!;
       return [label, String(s.no), s.load.toFixed(1), sec(sh.firstPictureMs), sec(sh.sharpMs), sec(sh.notSharpMs), sec(sh.frozenMs), ...began, stateOf(s)];
