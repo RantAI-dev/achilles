@@ -33,7 +33,11 @@ export interface CalmWatcher {
   ): CalmMinute[];
 }
 
-export function openCalmWatcher(outDir: string, people: readonly string[]): CalmWatcher {
+export function openCalmWatcher(
+  outDir: string,
+  people: readonly string[],
+  getWallOffset: () => number = () => 0,
+): CalmWatcher {
   const eventsPath = join(outDir, 'events.ndjson');
   const minutesPath = join(outDir, 'calm-minutes.ndjson');
   const watches: Watched[] = people.flatMap((viewer) =>
@@ -79,6 +83,8 @@ export function openCalmWatcher(outDir: string, people: readonly string[]): Calm
           minuteUnreadable++;
           continue;
         }
+        // Align page-stamped Date.now() timestamps onto the runner's monotonic clock.
+        ev = { ...ev, t: ev.t - getWallOffset() };
       } catch {
         minuteUnreadable++;
         continue;

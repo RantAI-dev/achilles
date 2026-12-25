@@ -49,6 +49,7 @@ export type ActKind =
   | 'drain-start'
   | 'drain-end'
   | 'calm-error'
+  | 'clock-step'
   | 'rig-fault';
 
 export interface Act {

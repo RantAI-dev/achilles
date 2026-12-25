@@ -23,6 +23,7 @@ import { startShaper } from '../stack/shaper.ts';
 import { serverContainer } from '../stack/stack.ts';
 import { joinToken, serviceToken } from '../stack/token.ts';
 import { openCalmWatcher, type MinuteContext } from './calm.ts';
+import { createSoakClock } from './clock.ts';
 import { createSoakDocker } from './docker.ts';
 import { createOverloadController, IpPool, overloadHostSpec } from './drivers.ts';
 import { buildConfig, buildPlan, CALM_PEOPLE, minuteContext } from './plan.ts';
@@ -55,8 +56,9 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
   writeFileSync(join(out, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
 
   const actsPath = join(out, 'acts.ndjson');
+  const clock = createSoakClock();
   const writeAct = (act: Omit<Act, 't'> & { t?: number }) => {
-    const line: Act = { t: act.t ?? Date.now(), ...act };
+    const line: Act = { t: act.t ?? clock.now(), ...act };
     appendFileSync(actsPath, `${JSON.stringify(line)}\n`);
   };
 
@@ -93,7 +95,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     timers.push(id);
   };
 
-  const calm = openCalmWatcher(out, CALM_PEOPLE);
+  const calm = openCalmWatcher(out, CALM_PEOPLE, () => clock.wallOffset());
   const service = (method: string, body: object, grant: Parameters<typeof serviceToken>[1]) =>
     link.post(`/twirp/livekit.RoomService/${method}`, serviceToken(keys, grant), body);
   const host = hostOf(service, 'calm');
@@ -104,6 +106,8 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     docker,
     host,
     calm,
+    clock,
+    writeAct,
     browserPart: CALM_PEOPLE[0],
     secrets: [keys.secret],
     getState: () => state,
@@ -206,7 +210,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     await Promise.all(CALM_PEOPLE.map((who, i) => joinCalm(who, i + 1)));
     state.expectedPeopleByRoom.calm = CALM_PEOPLE.length;
 
-    const t0 = Date.now();
+    const t0 = clock.now();
     config.startedAt = t0;
     calm.markReady(t0);
     writeFileSync(join(out, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
@@ -218,6 +222,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
 
     const rooms = createRoomRunner({
       t0,
+      now: () => clock.now(),
       prefix,
       serverIp: ip.server,
       keys,
@@ -256,7 +261,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     const drainAt = config.durationMs - config.drainMs;
     schedule(drainAt, async () => {
       calmLeft = true;
-      calm.markLeft(Date.now());
+      calm.markLeft(clock.now());
       writeAct({ kind: 'calm-leave', room: 'calm', people: 0 });
       writeAct({ kind: 'drain-start' });
       for (const room of Object.keys(state.expectedPeopleByRoom)) state.expectedPeopleByRoom[room] = 0;
@@ -268,12 +273,12 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     let lastSample = await sampler();
     let maxBrowserThrottled: number | null = lastSample.browserThrottledShare;
     const endAt = t0 + config.durationMs;
-    while (Date.now() < endAt && !stoppedEarly) {
+    while (clock.now() < endAt && !stoppedEarly) {
       const sample = lastSample;
       if (sample.browserThrottledShare !== null) {
         maxBrowserThrottled = Math.max(maxBrowserThrottled ?? 0, sample.browserThrottledShare);
       }
-      if (calm.flushMinutes(Date.now(), contextAt, maxBrowserThrottled).length > 0) maxBrowserThrottled = null;
+      if (calm.flushMinutes(clock.now(), contextAt, maxBrowserThrottled).length > 0) maxBrowserThrottled = null;
       if (sample.freeDiskGb < config.keepFreeGb) {
         stoppedEarly = `free disk on ${out} is ${sample.freeDiskGb} GB below ${config.keepFreeGb} GB`;
         writeAct({ kind: 'stop-reason', detail: { reason: stoppedEarly } });
@@ -289,14 +294,14 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
         writeAct({ kind: 'stop-reason', detail: { reason: stoppedEarly } });
         break;
       }
-      await link.pause(Math.min(config.sampleEveryMs, Math.max(250, endAt - Date.now())));
+      await link.pause(Math.min(config.sampleEveryMs, Math.max(250, endAt - clock.now())));
       lastSample = await sampler();
     }
 
     if (!stoppedEarly) {
       if (!calmLeft) {
         calmLeft = true;
-        calm.markLeft(Date.now());
+        calm.markLeft(clock.now());
         for (const who of CALM_PEOPLE) await link.tell(who, 'leave', {}).catch(() => {});
         writeAct({ kind: 'calm-leave', room: 'calm', people: 0 });
       }
@@ -305,7 +310,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
       if (finalSample.browserThrottledShare !== null) {
         maxBrowserThrottled = Math.max(maxBrowserThrottled ?? 0, finalSample.browserThrottledShare);
       }
-      calm.flushMinutes(Date.now(), contextAt, maxBrowserThrottled);
+      calm.flushMinutes(clock.now(), contextAt, maxBrowserThrottled);
       writeAct({ kind: 'end' });
     }
   } catch (err) {

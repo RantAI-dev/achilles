@@ -10,6 +10,7 @@ import type { Act, PlannedChurn, PlannedOffice, PlannedReload } from './types.ts
 
 export interface RoomRunnerDeps {
   t0: number;
+  now?: () => number;
   prefix: string;
   serverIp: string;
   keys: ServerKeys;
@@ -26,6 +27,7 @@ export interface RoomRunnerDeps {
 }
 
 export function createRoomRunner(deps: RoomRunnerDeps) {
+  const clockNow = deps.now ?? (() => Date.now());
   const expectedExit = new Set<string>();
   const activeRoom = new Map<string, string>();
   const fault = (room: string | undefined, reason: unknown) =>
@@ -90,7 +92,7 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
       return;
     }
 
-    deps.schedule(deps.t0 + c.endMs - Date.now(), async () => {
+    deps.schedule(deps.t0 + c.endMs - clockNow(), async () => {
       if (c.mode === 'leave') {
         deps.writeAct({ kind: 'churn-leave', room: c.room, group: c.group, people: 0 });
         deps.state.expectedPeopleByRoom[c.room] = 0;
@@ -176,7 +178,7 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
       return;
     }
 
-    deps.schedule(deps.t0 + o.cutMs - Date.now(), async () => {
+    deps.schedule(deps.t0 + o.cutMs - clockNow(), async () => {
       deps.state.officeCut = o.room;
       deps.state.expectedPeopleByRoom[o.room] = 0;
       deps.writeAct({ kind: 'office-cut', room: o.room, people: size });
@@ -192,7 +194,7 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
           } catch (e) {
             fault(o.room, `connect ${part}: ${e}`);
           }
-          deps.schedule(Math.max(5000, deps.t0 + o.endMs - Date.now()), async () => {
+          deps.schedule(Math.max(5000, deps.t0 + o.endMs - clockNow()), async () => {
             deps.state.expectedPeopleByRoom[o.room] = 0;
             deps.writeAct({ kind: 'office-end', room: o.room, people: 0 });
             await stopAndRm(part, 'stop');
@@ -201,7 +203,7 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
       } else {
         // After a cut without return, natural container exit is expected.
         expectedExit.add(part);
-        deps.schedule(Math.max(5000, deps.t0 + o.endMs - Date.now()), async () => {
+        deps.schedule(Math.max(5000, deps.t0 + o.endMs - clockNow()), async () => {
           deps.state.officeCut = null;
           await stopAndRm(part, 'stop');
         });
@@ -222,7 +224,7 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
       fault('calm', `reload ${r.who}: ${err}`);
       deps.writeAct({ kind: 'calm-error', room: 'calm', who: r.who, detail: { error: redact(String(err), [deps.keys.secret]) } });
     }
-    deps.schedule(Math.max(0, deps.t0 + r.endMs - Date.now()), () => {
+    deps.schedule(Math.max(0, deps.t0 + r.endMs - clockNow()), () => {
       if (deps.state.calmReloading === r.who) deps.state.calmReloading = null;
       deps.writeAct({ kind: 'calm-reload-end', room: 'calm', who: r.who });
     });
