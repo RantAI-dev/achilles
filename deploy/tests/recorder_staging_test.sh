@@ -560,6 +560,20 @@ printf 'ACHILLES_RECORDING_LOG_KEY=%s\n' "$SAMPLE_KEY" >>"$T/etc/staging.env"
 PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh' && stg_check_recording_log_key" || fail "valid SAMPLE_KEY rejected"
 teardown
 
+media_recorder_setup "rollback refuses a pre-recorder commit when ACHILLES_RECORDER_ENABLED=true and restores running release" h_cap h_cmp
+printf 'services:\n  caddy:\n  livekit:\n  seaweedfs:\n' >"$T/home/repo/deploy/staging/compose.yaml"
+: >"$FAKE_DIR/log"
+run rollback.sh "$A"
+expect_rc_nonzero
+lacks '^up '
+[ "$(state current-sha)" = "$B" ] || fail "current-sha changed to '$(state current-sha)'"
+[ "$(sed -n 's/^ACHILLES_IMAGE_TAG=sha-//p' "$T/home/state/release.env")" = "$B" ] || fail "release.env was not restored to $B"
+[ "$(cat "$FAKE_DIR/checkout" 2>/dev/null)" = "$B" ] || fail "checkout was not restored to $B"
+grep -qF "ACHILLES_RECORDING_BACKEND=egress" "$T/out" || fail "missing backend reset instruction: $(cat "$T/out")"
+grep -qF "ACHILLES_RECORDER_ENABLED=false" "$T/out" || fail "missing disable instruction: $(cat "$T/out")"
+grep -qF "install.sh" "$T/out" || fail "missing install.sh instruction: $(cat "$T/out")"
+teardown
+
 # --- 5. object-backup.sh: state filtering and recording-logs/ exclusion -----------------------
 
 start_s3_stub() {

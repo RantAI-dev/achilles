@@ -95,6 +95,10 @@ if stg_egress_enabled && ! grep -Eq '^  valkey:' "$STG_COMPOSE_FILE" 2>/dev/null
   restore_checkout_and_release "${running_sha:-$current_sha}"
   stg_die "refusing rollback to $target_sha: ACHILLES_LIVEKIT_EGRESS_ENABLED=true in $STG_ENV_FILE, but $target_sha has no valkey service in $STG_COMPOSE_FILE; first set ACHILLES_LIVEKIT_EGRESS_ENABLED=false in $STG_ENV_FILE, run install.sh, restart $restart_targets, stop egress and valkey, and then retry rollback.sh"
 fi
+if stg_recorder_enabled && ! grep -Eq '^  recorder-capture:' "$STG_COMPOSE_FILE" 2>/dev/null; then
+  restore_checkout_and_release "${running_sha:-$current_sha}"
+  stg_die "refusing rollback to $target_sha: ACHILLES_RECORDER_ENABLED=true in $STG_ENV_FILE, but $target_sha has no recorder-capture service in $STG_COMPOSE_FILE; first set ACHILLES_RECORDING_BACKEND=egress, wait until no rust recording is unfinished, set ACHILLES_RECORDER_ENABLED=false in $STG_ENV_FILE, run install.sh, and then retry rollback.sh"
+fi
 if ! stg_up -d --wait --remove-orphans; then
   revert_to_running
   stg_die "compose up failed rolling back to $target_sha"
