@@ -190,7 +190,7 @@ describe('a server that changes what it asks for during the cut', () => {
   for (const [name, says, left] of [
     ['true', enforced(REC_1), 'mic camera'], ['false', REC_1, 'nothing'],
   ] as const) {
-    it(`gets the devices off at the reconnect when a recording started during the cut (consentEnforced ${name})`, async () => {
+    it(`publishes nothing when a recording started during the cut (consentEnforced ${name})`, async () => {
       const page = await joined(false);
       const answer = page.holdAnswers();
       await page.cut();
@@ -198,13 +198,24 @@ describe('a server that changes what it asks for during the cut', () => {
       page.serverSays(says);
       page.serverHolds(true);
       await back(page, true);
-      expect([FakeRoom.published, page.liveAtReport()]).toEqual([['mic camera'], 'nothing']);
+      expect([FakeRoom.published, page.liveAtReport()]).toEqual([['nothing'], 'nothing']);
       expect([page.live(), page.notice()]).toEqual(['nothing', 'unnamed']);
       await answer();
       expect([page.live(), page.notice()]).toEqual([left, 'rec-1']);
       page.stop();
     });
   }
+
+  it('keeps a device off that the person turned off during the cut when a recording started in it', async () => {
+    const page = await joined(false);
+    await page.cut();
+    await page.turn('camera', false);
+    page.serverSays(enforced(REC_1));
+    page.serverHolds(true);
+    await back(page, true);
+    expect([FakeRoom.published, page.live(), page.notice(), page.line()]).toEqual([['nothing'], 'mic', 'rec-1', 'Your microphone is on again.']);
+    page.stop();
+  });
 
   it('gets the devices off at the reconnect when it now asks for a hold, and back with the answer', async () => {
     const page = await joined(false);

@@ -17,6 +17,9 @@ export const clock = { advance: (_ms: number): void => {} };
 
 let connectionCount = 0;
 
+const FLAGS = { microphone: 'isMicrophoneEnabled', camera: 'isCameraEnabled', screen_share: 'isScreenShareEnabled' } as const;
+type Source = keyof typeof FLAGS;
+
 class FakeLocalParticipant {
   identity = 'user-1-id';
   sid = '';
@@ -44,6 +47,23 @@ class FakeLocalParticipant {
     return [this.isMicrophoneEnabled && 'mic', this.isCameraEnabled && 'camera', this.isScreenShareEnabled && 'share'].filter(Boolean).join(' ') || 'nothing';
   }
   async publishData() {}
+  /** Where every track goes out. The media session puts its own question in front of it. */
+  publish = async (track: { source: string }): Promise<{ trackSid: string } | undefined> => ({ trackSid: track.source });
+  /** As in the kit: each device leaves the old connection and is published on the new one; a refused one stays off. */
+  async republish() {
+    const on = (Object.keys(FLAGS) as Source[]).filter((source) => this[FLAGS[source]]);
+    for (const source of on) {
+      this[FLAGS[source]] = false;
+      this.room.emit(RoomEvent.LocalTrackUnpublished);
+    }
+    await Promise.all(on.map(async (source) => {
+      const kind = source === 'microphone' ? 'audio' : 'video';
+      const track = { source, kind, mediaStreamTrack: { id: source, readyState: 'live' }, isMuted: false, stop() {} };
+      if (!(await this.publish(track))) return;
+      this[FLAGS[source]] = true;
+      this.room.emit(RoomEvent.LocalTrackPublished);
+    }));
+  }
 }
 
 export class FakeRoom {
@@ -65,6 +85,8 @@ export class FakeRoom {
   state: string = ConnectionState.Disconnected;
   isRecording = FakeRoom.recordingAtConnect;
   localParticipant = new FakeLocalParticipant(this);
+  /** The offer names every track at once, so no track waits for the one before it. */
+  engine = { pcManager: { publisher: { getLocalDescription: () => ({ sdp: Object.keys(FLAGS).join(' ') }) } } };
   remoteParticipants = new Map();
   activeSpeakers: unknown[] = [];
   private handlers = new Map<string, ((...args: unknown[]) => void)[]>();
@@ -354,7 +376,14 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
       await act(async () => {
         room().isRecording = opts.recording;
         if (opts.newConnection) room().localParticipant.sid = `PA_${++connectionCount}`;
-        if (room().state === ConnectionState.Reconnecting) FakeRoom.published.push(room().localParticipant.live());
+        if (room().state === ConnectionState.Reconnecting) {
+          const again = room().localParticipant.republish();
+          await flush();
+          // A refused track keeps the kit for a moment.
+          clock.advance(50);
+          await again;
+          FakeRoom.published.push(room().localParticipant.live());
+        }
         room().to(ConnectionState.Connected);
         room().emit(RoomEvent.Reconnected);
         await flush();
