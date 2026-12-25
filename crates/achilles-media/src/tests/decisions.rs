@@ -9,7 +9,9 @@ use crabkit_proto as pb;
 use pb::signal_response::Message as Resp;
 
 use super::{ROOM, decoded, ended, join_params, quiet_config, started};
-use crate::{EngineHandle, HostError, JoinCheck, JoinError, JoinParams, Session, Started};
+use crate::{
+    ApiError, EngineHandle, HostError, JoinCheck, JoinError, JoinParams, Session, Started,
+};
 
 fn now() -> i64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
@@ -111,6 +113,33 @@ async fn an_older_token_gets_the_rights_of_now() {
         "{ended_session:?}"
     );
 
+    handle.shutdown().await;
+    ended(thread);
+}
+
+/// Whoever asks: the server API is one of several callers.
+#[tokio::test]
+async fn an_update_with_an_unknown_source_changes_nothing() {
+    let Started { handle, thread, .. } = started(quiet_config());
+    let session = join(&handle, "rina", now()).await.unwrap();
+    let before = handle.current(session.id).await.unwrap();
+    let update = pb::UpdateParticipantRequest {
+        room: ROOM.into(),
+        identity: "rina".into(),
+        name: "Rina H.".into(),
+        permission: Some(pb::ParticipantPermission {
+            can_publish: true,
+            can_publish_sources: vec![pb::TrackSource::Camera as i32, 999],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let refused = handle.update_participant(update).await;
+    assert!(
+        matches!(refused, Err(HostError::Api(ApiError::InvalidArgument(_)))),
+        "{refused:?}"
+    );
+    assert_eq!(handle.current(session.id).await.unwrap(), before);
     handle.shutdown().await;
     ended(thread);
 }

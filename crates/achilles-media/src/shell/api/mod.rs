@@ -272,7 +272,6 @@ impl Shell {
                     &request.attributes,
                     limits,
                 )?;
-                sources(request.permission.as_ref())?;
                 form.write(&engine.update_participant(request).await?)
             }
             Method::SendData => {
@@ -323,16 +322,6 @@ fn identity(identity: &str) -> Result<(), Failure> {
         0 => Err(Failure::invalid("identity cannot be empty")),
         _ => Err(Failure::invalid("identity length exceeds limits")),
     }
-}
-
-/// A number that names no source would mean another right in every place that reads the list.
-fn sources(rights: Option<&pb::ParticipantPermission>) -> Result<(), Failure> {
-    let named = rights.map_or(&[][..], |rights| &rights.can_publish_sources);
-    let known = |source: &i32| pb::TrackSource::try_from(*source).is_ok();
-    if !named.iter().all(known) {
-        return Err(Failure::invalid("unknown track source"));
-    }
-    Ok(())
 }
 
 fn few(names: usize) -> Result<(), Failure> {

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crabkit_proto as pb;
 use crabkit_rtc::pc::RtcSettings;
-use crabkit_rtc::{Engine, EngineConfig, JoinError, JoinParams, ServiceEvent, Shard};
+use crabkit_rtc::{ApiError, Engine, EngineConfig, JoinError, JoinParams, ServiceEvent, Shard};
 use str0m::config::DtlsCert;
 use tokio::sync::mpsc;
 use tokio::task::LocalSet;
@@ -436,7 +436,11 @@ impl Host {
                 called_at,
                 reply,
             } => {
-                let done = self.engine.borrow_mut().update_participant(&request, now);
+                let done = if decisions::names_known_sources(request.permission.as_ref()) {
+                    self.engine.borrow_mut().update_participant(&request, now)
+                } else {
+                    Err(ApiError::InvalidArgument("unknown track source".into()))
+                };
                 let info = done.map_err(HostError::from);
                 if let (Ok(info), Some(_)) = (&info, &request.permission) {
                     let rights = info.permission.clone().unwrap_or_default();
