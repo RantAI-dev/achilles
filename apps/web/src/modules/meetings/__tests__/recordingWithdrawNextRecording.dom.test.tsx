@@ -20,6 +20,7 @@ const UNTIL_ANSWER = 'Your microphone, camera and screen share stay off until yo
 const UNTIL_END =
   'Your microphone, camera and screen share stay off until your withdrawal has reached the server or the recording has ended.';
 const COULD_NOT_ASK = 'Could not check whether this meeting is being recorded, so your device stays off. Please try again.';
+const SHARE_STOPPED = 'Your screen share was stopped and will need to be started again.';
 const refused = () => { throw new ApiError({ status: 409, code: 'conflict', message: 'refused' }); };
 const unreachable = () => { throw new Error('offline'); };
 
@@ -264,6 +265,10 @@ describe('when the server cannot be asked as the end of the recording is about t
     await page.event('rec-1', 'processing', 30, true);
     await page.pass(1_000);
     expect([page.live(), page.line()]).toEqual(['nothing', COULD_NOT_ASK]);
+    // A meeting that the page writes into its own copy is no answer of the server.
+    await page.written(enforced(REC_1));
+    await page.pass(1_000);
+    expect([page.live(), page.line()]).toEqual(['nothing', COULD_NOT_ASK]);
 
     page.serverFails(false);
     page.serverSays(null);
@@ -271,6 +276,85 @@ describe('when the server cannot be asked as the end of the recording is about t
     expect(page.live()).toBe('nothing');
     await page.turn('mic', true);
     expect(page.live()).toBe('mic');
+    page.stop();
+  });
+});
+
+describe('when the page asks the server as the end of the recording is about to give the devices back', () => {
+  /** A withdrawal with no answer, and a cut that turned the devices off. */
+  async function withdrawnAndCut() {
+    const { page } = await withdrawnFromFirst('has no answer');
+    await cut(page, true);
+    expect(page.live()).toBe('nothing');
+    return page;
+  }
+
+  it('and the answer names a next recording, the Stay of its notice turns on what was on', async () => {
+    const page = await withdrawnAndCut();
+    // The page has the answer before it draws the meeting of that answer, and so before the notice opens.
+    const draw = page.drawsLate();
+    page.serverSays(REC_2);
+    await page.event('rec-1', 'processing', 30, true);
+    await page.pass(1_000);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'none']);
+    await draw();
+    expect([page.live(), page.notice(), page.line()]).toEqual(['nothing', 'rec-2', '']);
+    await page.stay();
+    await page.pass(1_000);
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+    page.stop();
+  });
+
+  it('and a notice for a next recording opens before that question fails, its Stay turns on what was on', async () => {
+    const page = await withdrawnAndCut();
+    const answer = page.holdAnswers();
+    page.serverFails(true);
+    await page.event('rec-1', 'processing', 30, true);
+    page.serverFails(false);
+    page.serverSays(REC_2);
+    await page.event('rec-2', 'recording', 31, false);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
+    await answer();
+    await page.pass(1_000);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
+    await page.stay();
+    await page.pass(1_000);
+    expect([page.live(), page.notice(), page.line()]).toEqual(['mic camera', 'none', SHARE_STOPPED]);
+    page.stop();
+  });
+});
+
+describe('the line that a device stays off because the server could not be asked', () => {
+  it('goes when the media room no longer says that it records and the person turns a device on', async () => {
+    const { page } = await withdrawnFromFirst('has no answer');
+    await cut(page, true);
+    page.serverFails(true);
+    await page.event('rec-1', 'processing', 30, true);
+    await page.pass(1_000);
+    expect([page.live(), page.line()]).toEqual(['nothing', COULD_NOT_ASK]);
+
+    await page.flag(false);
+    await page.turn('mic', true);
+    expect([page.live(), page.line()]).toEqual(['mic', SHARE_STOPPED]);
+    page.stop();
+  });
+});
+
+describe('Stay on a notice from the moment the page connected, when the server cannot be asked', () => {
+  it('leaves the devices off as the line says, also after a later cut', async () => {
+    const page = await openPage(null, true);
+    await page.join();
+    expect(page.notice()).toBe('unnamed');
+    await page.event('rec-1', 'recording', 5);
+    await page.event('rec-1', 'processing', 30);
+    page.serverFails(true);
+    await page.stay();
+    await page.pass(1_000);
+    expect([page.live(), page.notice(), page.line()]).toEqual(['nothing', 'none', COULD_NOT_ASK]);
+
+    page.serverFails(false);
+    await cut(page, false);
+    expect(page.live()).toBe('nothing');
     page.stop();
   });
 });
