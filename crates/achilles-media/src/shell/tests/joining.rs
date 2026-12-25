@@ -307,6 +307,45 @@ async fn a_resume_goes_on_with_the_same_participant() {
     server.finish().await;
 }
 
+/// Both forms, as for a join.
+#[tokio::test]
+async fn a_client_resumes_with_no_attribute_that_is_kept_for_servers() {
+    let server = Server::start(|_| {}).await;
+    let mut grants = grants("rina");
+    grants.video.as_mut().unwrap().can_update_own_metadata = Some(true);
+    let token = key().sign(grants, valid(&server)).unwrap();
+    let mut client = server.open(&v0(&token)).await.client();
+    let Resp::Join(join) = client.message().await else {
+        panic!("the answer to the join comes first")
+    };
+    let sid = join.participant.unwrap().sid;
+    // Without a connection and without media her session would end.
+    let mut clients = vec![client];
+    for (name, resumes) in [("lk.rtc.two", false), ("lk.two", true)] {
+        let own = HashMap::from([(name.to_owned(), "b".to_owned())]);
+        let json = Base64UrlUnpadded::encode_string(&serde_json::to_vec(&own).unwrap());
+        let old = format!("{}&reconnect=1&sid={sid}&attributes={json}", v0(&token));
+        let request = pb::JoinRequest {
+            reconnect: true,
+            participant_sid: sid.clone(),
+            participant_attributes: own,
+            ..join_request()
+        };
+        for path in [old, v1(&token, &request)] {
+            let opened = server.open(&path).await;
+            if resumes {
+                let mut client = opened.client();
+                let answer = client.message().await;
+                assert!(matches!(answer, Resp::Reconnect(_)), "{name}: {answer:?}");
+                clients.push(client);
+            } else {
+                assert_eq!(opened.refused().status, 401, "{name}");
+            }
+        }
+    }
+    server.finish().await;
+}
+
 /// The client reads this from the WebSocket only, and then joins anew.
 #[tokio::test]
 async fn a_resume_that_is_not_possible_asks_for_a_new_join() {
