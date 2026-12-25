@@ -7,17 +7,23 @@
 //! The list lives in memory, bounded by age and by number.
 //!
 //! **Two clocks.** A token says when it was signed by the clock of the API server, and a decision
-//! falls on this server, whose clock can differ a little. A decision counts for every token that
-//! was signed before it was made, so its time is the highest of three: our own clock, the time at
-//! which the call that asked for it was signed, and the highest time in the tokens that the people
-//! it is about have joined with. The second covers tokens that nobody has shown here yet, because
-//! the API server signs a call at the moment it makes it. The third covers a call that comes from
-//! another API server than the token. Rejected: a fixed number of seconds on top of every
-//! decision, which would keep out somebody who is invited again at once.
+//! falls on this server, whose clock can differ a little. A decision is to count for the tokens that
+//! were signed before it, so its time is the highest of three: our own clock when the call arrived,
+//! the time at which the call was signed, and the highest time in the tokens that the people it is
+//! about have joined with. The second covers tokens that nobody has shown here yet, because the API
+//! server signs a call at the moment it makes it. Rejected: a fixed number of seconds on top of
+//! every decision, which would keep out somebody who is invited again at once.
+//!
+//! **A late call.** A call can take long, or come a second time. Whoever was invited after it was
+//! signed is not meant by it, so our own clock counts only as far as the clocks may differ.
+//!
+//! This holds for tokens and calls that one server signs, or servers whose clocks agree, and as long
+//! as this server runs.
 
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
+use achilles_media_token::LEEWAY_SECS;
 use crabkit_auth::ClaimGrants;
 use crabkit_proto as pb;
 
@@ -35,6 +41,17 @@ pub(crate) struct Made {
     pub(crate) now: i64,
     /// By the clock of the API server: when it signed the call. `None` when no call asked for it.
     pub(crate) called_at: Option<i64>,
+}
+
+impl Made {
+    /// Up to when it counts for tokens by itself. When it was called for long ago, a token that was
+    /// signed since then is newer than the decision.
+    fn at(self) -> i64 {
+        match self.called_at {
+            Some(called) => called.max(self.now.min(called.saturating_add(LEEWAY_SECS))),
+            None => self.now,
+        }
+    }
 }
 
 /// The time up to which a decision counts for tokens, and its own number.
@@ -68,8 +85,8 @@ pub(crate) struct Decisions {
     /// some seconds out of order, and then one waits here for the one in front of it.
     order: VecDeque<(Stamp, Subject)>,
     /// The highest time in the tokens of a person that lies ahead of our clock. Once our clock has
-    /// passed it, every later decision is higher anyway. So an entry is kept only until then, which
-    /// is as long as a token may be early.
+    /// passed it, every later decision is higher anyway, or its call was signed before the token. So
+    /// an entry is kept only until then, which is as long as a token may be early.
     ahead: HashMap<Subject, i64>,
     /// The highest of the times that had no place in `ahead`, for everybody. It is forgotten like
     /// them. Rejected: forgetting the oldest entry, because a decision would then miss a token.
@@ -187,7 +204,7 @@ impl Decisions {
             self.ahead_of_others,
             before.map(|stamp| stamp.at),
         ];
-        let at = others.into_iter().flatten().fold(made.now, i64::max);
+        let at = others.into_iter().flatten().fold(made.at(), i64::max);
         self.last += 1;
         let stamp = Stamp {
             at,
@@ -202,6 +219,10 @@ impl Decisions {
     /// when tokens were signed that it has to be compared with.
     fn forget(&mut self, now: i64) {
         while let Some((oldest, _)) = self.order.front() {
+            // The one that is being made stays, however long ago it was called for.
+            if oldest.number == self.last {
+                break;
+            }
             let old = oldest.at.saturating_add(self.keep_secs) < now;
             if !old && self.order.len() <= self.max {
                 break;
@@ -368,6 +389,47 @@ mod tests {
             decisions.standing(ROOM, "sari", NOW + 1),
             Standing::AsSigned
         );
+    }
+
+    /// The one of our clock is `NOW` when the call arrives.
+    #[test]
+    fn a_late_call_counts_for_no_token_signed_since_then() {
+        for (called_at, highest) in [
+            // It took 100 s, or the clock of the API server is behind or ahead of ours by 9 s.
+            (NOW - 100, NOW - 100 + LEEWAY_SECS),
+            (NOW - 9, NOW),
+            (NOW + 9, NOW + 9),
+        ] {
+            let mut decisions = decisions();
+            // The second time is the same call again.
+            for now in [NOW, NOW + 30] {
+                decisions.person_removed(ROOM, "rina", called(now, called_at));
+                decisions.rights_changed(ROOM, "bayu", silent(), called(now, called_at));
+                decisions.room_deleted("standup", called(now, called_at));
+                let highest = highest.max(now.min(called_at + LEEWAY_SECS));
+                let standing = |room, identity, at| decisions.standing(room, identity, at);
+                assert_eq!(standing(ROOM, "rina", highest), Standing::Withdrawn);
+                assert_eq!(standing("standup", "sari", highest), Standing::Withdrawn);
+                assert_eq!(standing(ROOM, "bayu", highest), Standing::Rights(silent()));
+                for (room, identity) in [(ROOM, "rina"), (ROOM, "bayu"), ("standup", "sari")] {
+                    assert_eq!(standing(room, identity, highest + 1), Standing::AsSigned);
+                }
+            }
+        }
+    }
+
+    /// It is about our memory, so the time of the call plays no part in it.
+    #[test]
+    fn a_decision_is_forgotten_by_our_own_clock() {
+        let mut decisions = decisions();
+        decisions.person_removed(ROOM, "rina", called(NOW, NOW));
+        decisions.person_removed(ROOM, "bayu", called(NOW + 601, NOW - 60));
+        let standing = |identity, at| decisions.standing(ROOM, identity, at);
+        assert_eq!(standing("rina", NOW), Standing::AsSigned);
+        // The other one stays although its call is that old, and it goes with the next.
+        assert_eq!(standing("bayu", NOW - 60), Standing::Withdrawn);
+        decisions.person_removed(ROOM, "sari", at(NOW + 602));
+        assert_eq!(decisions.len(), (1, 1));
     }
 
     /// The call comes from an API server whose clock is behind that of the one that signed the token.
