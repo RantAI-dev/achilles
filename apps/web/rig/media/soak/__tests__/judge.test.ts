@@ -731,4 +731,23 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(md).not.toContain('churn-21 (churn-21): boom 21');
     expect(md).toContain('and 5 more');
   });
+
+  test('calm minutes follow actual reload spans, including spilled and open reloads', () => {
+    const spilled = healthyFixture();
+    const r0 = buildPlan(spilled.config).reloads[0]!;
+    spilled.acts.push(
+      { t: T0 + r0.startMs, kind: 'calm-reload-start', room: 'calm', who: r0.who },
+      { t: T0 + r0.endMs + 45_000, kind: 'calm-reload-end', room: 'calm', who: r0.who },
+    );
+    const nextMin = spilled.calmMinutes.find((m) => m.start >= T0 + r0.endMs && m.start < T0 + r0.endMs + 45_000)!;
+    nextMin.disconnects = 1;
+    expect(rowOf(judgeSoak(spilled), 'Calm room, all the time').outcome).toBe('holds');
+
+    // A reload that never writes calm-reload-end stays open instead of failing later disconnects.
+    const open = healthyFixture();
+    open.acts.push({ t: T0 + r0.startMs, kind: 'calm-reload-start', room: 'calm', who: r0.who });
+    const later = open.calmMinutes.find((m) => m.start >= T0 + r0.endMs + 2 * MIN)!;
+    later.disconnects = 1;
+    expect(rowOf(judgeSoak(open), 'Calm room, all the time').outcome).toBe('holds');
+  });
 });
