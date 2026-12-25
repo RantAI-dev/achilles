@@ -23,7 +23,7 @@ export interface Wrong extends WrongSignals {
   /** Changes or drops what the pages tell, as a server with a fault would. */
   event?(event: RigEvent): RigEvent | null;
   /** Something is told that did not happen, `ms` after an event. The same event again when `what` is absent. */
-  adds?: { after(event: StateEvent): boolean; ms: number; what?: Partial<StateEvent> };
+  adds?: { after(event: StateEvent): boolean; ms: number; what?: Partial<StateEvent> | RigEvent };
   /** The server never answers the offer for H.264. */
   noAnswer?: boolean;
   /** Who was removed goes on getting everything. */
@@ -80,7 +80,7 @@ export function madeUpCall(wrong: Wrong = {}) {
     if (!adds?.after(event)) return;
     const { ms, what } = adds;
     adds = undefined;
-    at(ms, () => emit({ ...event, ...what, t: now }));
+    at(ms, () => emit({ ...event, ...what, t: now } as RigEvent));
   };
   const inside = (room: string | null) => [...pages.values()].filter((page) => room !== null && page.room === room);
   const others = (page: Page) => inside(page.room).filter((each) => each !== page);

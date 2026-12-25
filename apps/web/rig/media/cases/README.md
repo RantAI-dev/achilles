@@ -24,7 +24,8 @@ A case is one file in `suite/`, listed in `list.ts`: the people, the steps, and 
   moment the network was free again.
 - `until` waits for a check to hold, `stays` wants it to hold the whole time, and `asks` puts a question
   to a page or the server until the answer is right. None of them sleeps to be safe: `until` goes on as
-  soon as it can. What counts is when something happened, not when word of it came.
+  soon as it can. What counts is when something happened, not when word of it came. `lasts` is `stays`
+  counted from now: after an `until`, it asks that what came is not taken back.
 - `broken` names one way to break the case and the check that has to fail then. A step is replaced, or
   events are changed. `--break` passes only when that check fails, and no other did before it.
 - A check that something does not happen also holds when nothing happens at all. So something else in the
