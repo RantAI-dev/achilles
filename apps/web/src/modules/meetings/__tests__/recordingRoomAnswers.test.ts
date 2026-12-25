@@ -167,4 +167,12 @@ describe('a new visit to the meeting', () => {
     resetLiveSessionConsent(consent);
     expect(consent.stoppingRecordingId === null).toBe(true);
   });
+
+  it('starts without the wait of sending from the visit before it, and leaves that session as it is', () => {
+    const consent = createSessionConsentState();
+    let timesEnded = 0;
+    consent.sendingHold = { connectionId: 'PA_1', recordingId: 'rec-1', release: async () => { timesEnded += 1; } };
+    resetLiveSessionConsent(consent);
+    expect([consent.sendingHold === null, timesEnded]).toEqual([true, 0]);
+  });
 });
