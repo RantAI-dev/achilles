@@ -131,6 +131,9 @@ if [ "\${1:-}" = "ps" ]; then
     exit 0
   fi
 fi
+if [ "\${1:-}" = "inspect" ] && [[ "\$args" == *"com.docker.compose.service"* ]] && [[ "\$args" == *" cid-rec-cap "* ]]; then
+  echo "recorder-capture"; exit 0
+fi
 if [[ "\$args" == *" psql "* ]] && [[ "\$args" == *"meeting_recordings"* ]]; then
   printf 'psql-rust-active\n' >>"$FAKE_DIR/log"
   [ -f "$FAKE_DIR/rust-psql-fail" ] && exit 1
