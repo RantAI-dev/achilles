@@ -4,9 +4,52 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Host } from '../../cases/host.ts';
 import type { CalmWatcher } from '../calm.ts';
+import { createSoakClock } from '../clock.ts';
 import type { SoakDocker } from '../docker.ts';
 import { createSampler } from '../sampler.ts';
 import type { Sample } from '../types.ts';
+
+function fakeLogDocker(lines: { atWallMs: number; text: string }[], shouldFail: () => boolean = () => false) {
+  let requestedTimestamps: boolean | undefined;
+  const docker = {
+    tailLogs: async (_part: string, sinceIso: string, timestamps?: boolean) => {
+      requestedTimestamps = timestamps;
+      if (shouldFail()) throw new Error('docker logs failed');
+      const sinceMs = Date.parse(sinceIso);
+      return lines
+        .filter((l) => l.atWallMs >= sinceMs)
+        .map((l) => (timestamps ? `${new Date(l.atWallMs).toISOString()} ${l.text}` : l.text))
+        .join('\n');
+    },
+    readContainerMetrics: async () => ({
+      pid: 123,
+      running: true,
+      restarts: 0,
+      memoryBytes: 100 * 1024 * 1024,
+      fileCacheBytes: 10 * 1024 * 1024,
+      workingSetBytes: 90 * 1024 * 1024,
+      cpuMs: 500,
+      cpuPeriods: 100,
+      cpuThrottled: 0,
+      threads: 8,
+    }),
+    readOpenFiles: async () => 25,
+    listParts: async () => ['server'],
+  } as unknown as SoakDocker;
+  return { docker, sawTimestamps: () => requestedTimestamps };
+}
+
+function minimalState() {
+  return {
+    overloadOn: false,
+    resting: false,
+    calmReloading: null,
+    officeCut: null,
+    expectedPeopleByRoom: { calm: 3 },
+    joinsSinceStart: 3,
+    returnsSinceStart: 0,
+  };
+}
 
 describe('sampler resilience', () => {
   test('writes sample with nulls when listParts or readOpenFiles times out once, then recovers', async () => {
@@ -73,6 +116,129 @@ describe('sampler resilience', () => {
       expect(parsed[1]!.server.openFiles).toBe(25);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('catches panics across forward, backward, and multi-step wall-clock jumps and deduplicates', async () => {
+    const host = { roomSizes: async () => [{ name: 'calm', people: 3 }] } as unknown as Host;
+    const calm = { drainCounters: () => ({ disconnects: 0, reconnects: 0 }) } as unknown as CalmWatcher;
+    const MIN = 60_000;
+    const BASE = 1_700_000_000_000;
+
+    // 1. Panic just before a +10 min wall-clock step.
+    {
+      const dir = mkdtempSync(join(tmpdir(), 'soak-panic-fwd-'));
+      try {
+        let mono = 0;
+        let wall = BASE;
+        const logs: { atWallMs: number; text: string }[] = [];
+        const { docker, sawTimestamps } = fakeLogDocker(logs);
+        const take = createSampler({
+          outDir: dir, docker, host, calm,
+          clock: createSoakClock({ nowMono: () => mono, nowWall: () => wall }),
+          getState: minimalState,
+        });
+        mono += 10_000; wall += 10_000;
+        expect((await take()).server.panicLines).toBe(0);
+        expect(sawTimestamps()).toBe(true);
+        // Panic occurs before the forward step.
+        logs.push({ atWallMs: wall + 5000, text: 'panic: before forward step' });
+        mono += 10_000; wall += 10_000 + 10 * MIN;
+        const s = await take();
+        expect(s.server.panicLines).toBe(1);
+        expect(s.server.firstPanicText).toBe('panic: before forward step');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    // 2. Panic just after a -10 min wall-clock step.
+    {
+      const dir = mkdtempSync(join(tmpdir(), 'soak-panic-back-'));
+      try {
+        let mono = 0;
+        let wall = BASE;
+        const logs: { atWallMs: number; text: string }[] = [];
+        const { docker } = fakeLogDocker(logs);
+        const take = createSampler({
+          outDir: dir, docker, host, calm,
+          clock: createSoakClock({ nowMono: () => mono, nowWall: () => wall }),
+          getState: minimalState,
+        });
+        mono += 10_000; wall += 10_000;
+        expect((await take()).server.panicLines).toBe(0);
+        // Backward step happens, then panic logs with the earlier wall time.
+        wall -= 10 * MIN;
+        logs.push({ atWallMs: wall + 5000, text: 'panic: after backward step' });
+        mono += 10_000; wall += 10_000;
+        const s = await take();
+        expect(s.server.panicLines).toBe(1);
+        expect(s.server.firstPanicText).toBe('panic: after backward step');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    // 3. Two steps between two working reads with a failed read in between.
+    {
+      const dir = mkdtempSync(join(tmpdir(), 'soak-panic-multi-'));
+      try {
+        let mono = 0;
+        let wall = BASE;
+        let failRead = false;
+        const logs: { atWallMs: number; text: string }[] = [];
+        const { docker } = fakeLogDocker(logs, () => failRead);
+        const take = createSampler({
+          outDir: dir, docker, host, calm,
+          clock: createSoakClock({ nowMono: () => mono, nowWall: () => wall }),
+          getState: minimalState,
+        });
+        mono += 10_000; wall += 10_000;
+        expect((await take()).server.panicLines).toBe(0);
+        // Step back -10 min, panic A, failed read.
+        wall -= 10 * MIN;
+        logs.push({ atWallMs: wall + 5000, text: 'panic: first during outage' });
+        failRead = true;
+        mono += 10_000; wall += 10_000;
+        expect((await take()).server.panicLines).toBe(0);
+        // Step forward +15 min, panic B, working read recovers both.
+        wall += 15 * MIN;
+        logs.push({ atWallMs: wall + 5000, text: 'panic: second after forward step' });
+        failRead = false;
+        mono += 10_000; wall += 10_000;
+        const s = await take();
+        expect(s.server.panicLines).toBe(2);
+        expect(s.server.firstPanicText).toBe('panic: first during outage');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    // 4. One panic returned twice inside the overlap window counts once, without timestamp prefix.
+    {
+      const dir = mkdtempSync(join(tmpdir(), 'soak-panic-dup-'));
+      try {
+        let mono = 0;
+        let wall = BASE;
+        const logs: { atWallMs: number; text: string }[] = [
+          { atWallMs: BASE + 5000, text: 'panicked at worker.rs:42' },
+        ];
+        const { docker } = fakeLogDocker(logs);
+        const take = createSampler({
+          outDir: dir, docker, host, calm,
+          clock: createSoakClock({ nowMono: () => mono, nowWall: () => wall }),
+          getState: minimalState,
+        });
+        mono += 10_000; wall += 10_000;
+        const s1 = await take();
+        mono += 10_000; wall += 10_000;
+        const s2 = await take();
+        expect(s1.server.panicLines).toBe(1);
+        expect(s2.server.panicLines).toBe(1);
+        expect(s1.server.firstPanicText).toBe('panicked at worker.rs:42');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     }
   });
 });
