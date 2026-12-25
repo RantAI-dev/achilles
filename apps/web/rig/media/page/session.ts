@@ -1,5 +1,5 @@
 import type { Room } from 'livekit-client';
-import { agreement, type AgreedSection } from './sdp.ts';
+import { agreement, sectionsOf, type AgreedSection } from './sdp.ts';
 import { chosenPair } from './stats.ts';
 
 /** The part of the client's peer connections that is read. It has no public way to them. */
@@ -18,6 +18,16 @@ export function reportSession(room: Room, report: (detail: Record<string, unknow
   return {
     /** The codec this page sends a track with, by name, once it is agreed. */
     sentCodec: (track: MediaStreamTrack): string | undefined => sent.get(track.id),
+    /** Section count and UTF-8 byte length of the active remote SDP (subscriber preferred in dual-PC mode). */
+    describe(): { connection: 'subscriber' | 'publisher' | 'none'; sections: number; bytes: number } {
+      for (const name of ['subscriber', 'publisher'] as const) {
+        const sdp = engine?.pcManager?.[name]?.getRemoteDescription()?.sdp;
+        if (sdp) {
+          return { connection: name, sections: sectionsOf(sdp).length, bytes: new TextEncoder().encode(sdp).byteLength };
+        }
+      }
+      return { connection: 'none', sections: 0, bytes: 0 };
+    },
     async look() {
       for (const name of ['publisher', 'subscriber'] as const) {
         const transport = engine?.pcManager?.[name];
