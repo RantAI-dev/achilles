@@ -398,7 +398,7 @@ export function judgeSoak(given: {
   const stopReason = acts.find((a) => a.kind === 'stop-reason')?.detail?.reason as string | undefined;
   const gaps = findGaps(samples, t0, lastT);
   const apiGaps = findGaps(samples.filter((s) => s.apiRooms !== null), t0, lastT);
-  const calmOverload = judgeCalmOverload(acts, calmMinutes, gaps);
+  const calmOverload = judgeCalmOverload(config, acts, calmMinutes, lastT, gaps);
 
   const rows: JudgeRow[] = [
     judgeServer(samples, t0, lastT, gaps),
@@ -406,7 +406,7 @@ export function judgeSoak(given: {
     judgeFilesAndThreads(config, acts, samples, gaps),
     judgeRooms(acts, samples, t0, apiGaps),
     judgePeople(acts, samples, t0, apiGaps),
-    judgeCalmAllTime(acts, samples, calmMinutes, t0, gaps),
+    judgeCalmAllTime(config, acts, samples, calmMinutes, t0, lastT, gaps),
     calmOverload.row,
     judgeOffice(acts, samples, t0, apiGaps),
     judgeRun(config, actualMs, stopReason, gaps),
