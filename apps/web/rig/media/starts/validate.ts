@@ -1,5 +1,7 @@
 /** Checks a saved `blocks.json` against its metadata and schedule, and encodes non-finite numbers safely. */
 import { parseSteps } from '../run/steps.ts';
+import { WINDOWS } from './joinNumbers.ts';
+import { SHARER, THIRD } from './stage.ts';
 import { blockSchedule, type BlockRecord, type VersusMeta } from './verdict.ts';
 
 /** True for NaN, Infinity, -Infinity, or their JSON form `"broken"`. `null` means "never" and is not broken. */
@@ -44,7 +46,39 @@ function checkMeta(raw: unknown): VersusMeta {
   return raw as unknown as VersusMeta;
 }
 
-function checkBlock(raw: unknown, index: number, meta: VersusMeta, allowedSlots: ReadonlySet<string>, seenAttempts: Set<string>) {
+function checkStart(raw: unknown, index: number, blockLabel: string, slotKey: string, what: VersusMeta['what']) {
+  const startNo = isRecord(raw) && raw.no !== undefined ? String(raw.no) : String(index);
+  const where = `${blockLabel} (${slotKey}) start ${startNo}`;
+  if (!isRecord(raw)) throw new Error(`${where}: must be an object`);
+  if (what === 'share') {
+    if (!isRecord(raw.share)) throw new Error(`${where}: missing share`);
+    return;
+  }
+  if (!isRecord(raw.join)) throw new Error(`${where}: missing join`);
+  if (!Array.isArray(raw.join.heard) || raw.join.heard.length !== 2) {
+    throw new Error(`${where}: join.heard must hold both senders`);
+  }
+  const senders = new Set<string>();
+  raw.join.heard.forEach((entry, h) => {
+    if (!isRecord(entry) || !isNonEmpty(entry.from)) throw new Error(`${where}: join.heard[${h}] must name a sender`);
+    senders.add(entry.from);
+    if (!Array.isArray(entry.windows) || entry.windows.length !== WINDOWS.length) {
+      throw new Error(`${where}: join.heard[${h}].windows must hold ${WINDOWS.length} windows`);
+    }
+  });
+  if (!senders.has(SHARER) || !senders.has(THIRD)) {
+    throw new Error(`${where}: join.heard must hold both ${SHARER} and ${THIRD}`);
+  }
+}
+
+function checkBlock(
+  raw: unknown,
+  index: number,
+  meta: VersusMeta,
+  allowedSlots: ReadonlySet<string>,
+  seenAttempts: Set<string>,
+  startedSlots: Set<string>,
+) {
   const label = `block[${index}]`;
   if (!isRecord(raw)) throw new Error(`${label} must be an object`);
   if (raw.role !== 'reference' && raw.role !== 'candidate') throw new Error(`${label}: invalid role ${String(raw.role)}`);
@@ -56,6 +90,10 @@ function checkBlock(raw: unknown, index: number, meta: VersusMeta, allowedSlots:
   const attemptKey = `${slotKey}:${raw.attempt}`;
   if (seenAttempts.has(attemptKey)) throw new Error(`${label}: duplicate slot attempt ${attemptKey}`);
   seenAttempts.add(attemptKey);
+  if (raw.serverStarted) {
+    if (startedSlots.has(slotKey)) throw new Error(`${label}: slot ${slotKey} already has a started attempt`);
+    startedSlots.add(slotKey);
+  }
 
   const session = raw.session;
   if (!isRecord(session)) throw new Error(`${label}: session must be an object`);
@@ -74,6 +112,7 @@ function checkBlock(raw: unknown, index: number, meta: VersusMeta, allowedSlots:
   if (!raw.serverStarted && session.starts.length > 0) {
     throw new Error(`${label} (${slotKey}): server did not start but holds ${session.starts.length} starts`);
   }
+  session.starts.forEach((start, s) => checkStart(start, s, label, slotKey, meta.what));
 }
 
 /** Validates a loaded `blocks.json` before anything is judged. Throws naming the bad field or block. */
@@ -83,6 +122,7 @@ export function validateSession(raw: unknown): { meta: VersusMeta; blocks: Block
   if (!Array.isArray(raw.blocks)) throw new Error('blocks must be an array');
   const allowedSlots = new Set(blockSchedule(meta.blocks).map((s) => `${s.role}:${s.no}`));
   const seenAttempts = new Set<string>();
-  raw.blocks.forEach((block, i) => checkBlock(block, i, meta, allowedSlots, seenAttempts));
+  const startedSlots = new Set<string>();
+  raw.blocks.forEach((block, i) => checkBlock(block, i, meta, allowedSlots, seenAttempts, startedSlots));
   return { meta, blocks: raw.blocks as BlockRecord[] };
 }

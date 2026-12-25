@@ -121,18 +121,59 @@ describe('validateSession and JSON encoding', () => {
 
   test('accepts valid blocks and selects only the last started attempt per slot', () => {
     const meta = makeMeta({ blocks: 1, state: 'finished' });
+    // Valid folder: failed first attempt followed by one started attempt for reference:1, and one started attempt for candidate:1.
     const raw = {
       meta,
       blocks: [
         validBlock('reference', 1, 1, { serverStarted: false, session: makeSession('reference', []) }),
         validBlock('reference', 1, 2),
         validBlock('candidate', 1, 1),
-        validBlock('candidate', 1, 2, { session: makeSession('candidate', [makeStart(1), makeStart(2)]) }),
       ],
     };
     const checked = validateSession(raw);
-    const chosen = selectedBlocks(checked.blocks);
-    expect(chosen.map((b) => `${b.role}:${b.no}:${b.attempt}`)).toEqual(['reference:1:2', 'candidate:1:2']);
+    expect(selectedBlocks(checked.blocks).map((b) => `${b.role}:${b.no}:${b.attempt}`)).toEqual(['reference:1:2', 'candidate:1:1']);
+    // selectedBlocks itself still picks the last started attempt if given two directly.
+    const twoStarted = [
+      validBlock('candidate', 1, 1),
+      validBlock('candidate', 1, 2, { session: makeSession('candidate', [makeStart(1), makeStart(2)]) }),
+    ];
+    expect(selectedBlocks(twoStarted).map((b) => `${b.role}:${b.no}:${b.attempt}`)).toEqual(['candidate:1:2']);
+  });
+
+  test('refuses two started attempts for one slot and starts missing their join or share parts', () => {
+    const meta = makeMeta({ blocks: 1, state: 'finished' });
+    expect(() => validateSession({
+      meta,
+      blocks: [validBlock('candidate', 1, 1), validBlock('candidate', 1, 2)],
+    })).toThrow(/candidate:1.*started/);
+
+    const badJoinMissing = { ...makeStart(2), join: undefined };
+    expect(() => validateSession({
+      meta,
+      blocks: [validBlock('reference', 1, 1, { session: makeSession('reference', [badJoinMissing as unknown as JudgedStart]) })],
+    })).toThrow(/block\[0\].*start 2.*join/);
+
+    const badJoinOneSender = { ...makeStart(3), join: { connectedMs: 1000, heard: [makeStart(3).join!.heard[0]!] } };
+    expect(() => validateSession({
+      meta,
+      blocks: [validBlock('reference', 1, 1, { session: makeSession('reference', [badJoinOneSender as unknown as JudgedStart]) })],
+    })).toThrow(/block\[0\].*start 3.*heard/);
+
+    const badJoinWindows = {
+      ...makeStart(4),
+      join: { connectedMs: 1000, heard: makeStart(4).join!.heard.map((h, i) => (i === 1 ? { ...h, windows: h.windows.slice(0, 2) } : h)) },
+    };
+    expect(() => validateSession({
+      meta,
+      blocks: [validBlock('reference', 1, 1, { session: makeSession('reference', [badJoinWindows as unknown as JudgedStart]) })],
+    })).toThrow(/block\[0\].*start 4.*windows/);
+
+    const shareMeta = makeMeta({ what: 'share', shape: 'jitter40', blocks: 1, state: 'finished' });
+    const badShare = { no: 5, asked: T0, end: T0 + 1000, load: 5, throttled: {}, void: [], voidForLoad: false };
+    expect(() => validateSession({
+      meta: shareMeta,
+      blocks: [validBlock('reference', 1, 1, { session: makeSession('reference', [badShare as unknown as JudgedStart], { what: 'share', shape: 'jitter40' }) })],
+    })).toThrow(/block\[0\].*start 5.*share/);
   });
 
   test('refuses mismatched metadata, unknown what, bad slots, duplicates, and oversized blocks', () => {
@@ -153,16 +194,19 @@ describe('validateSession and JSON encoding', () => {
     }
   });
 
-  test('refuses invalid blocks.json on --report with exit 1 without writing report.md', () => {
+  test('refuses invalid blocks.json on --report with exit 1 and removes stale report.md and values.json', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mrig-versus-bad-'));
     try {
       const meta = makeMeta({ blocks: 1, state: 'finished' });
       writeFileSync(join(dir, 'blocks.json'), JSON.stringify({ meta: { ...meta, what: 'banana' }, blocks: [] }));
+      writeFileSync(join(dir, 'report.md'), 'stale report\n');
+      writeFileSync(join(dir, 'values.json'), '{"stale":true}\n');
       const script = resolve(import.meta.dir, '..', 'versus.ts');
       const run = Bun.spawnSync(['bun', script, '--report', dir]);
       expect(run.exitCode).toBe(1);
       expect(run.stderr.toString()).toContain('refused');
       expect(() => readFileSync(join(dir, 'report.md'))).toThrow();
+      expect(() => readFileSync(join(dir, 'values.json'))).toThrow();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -176,6 +176,18 @@ describe('review counter-examples and edge cases', () => {
     expect(r.broken).toBe(true);
     expect(r.outcome).toBe('can-not-tell');
   });
+
+  test('treats undefined as broken in a count row while keeping it not measured in a value row', () => {
+    const ref = joinBlocks('reference', [1, 2, 3, 4].map(() => [1000, 1000, 1000]));
+    const cand = joinBlocks('candidate', [1, 2, 3, 4].map(() => [1000, 1000, 1000]));
+    (cand[0]!.session.starts[0]!.join as { connectedMs: number | undefined }).connectedMs = undefined;
+    const res = judgeStarts(metaOf('join'), [...ref, ...cand]);
+    const neverConn = row(res, 'never connected, per 10');
+    expect(neverConn.broken).toBe(true);
+    expect(neverConn.outcome).toBe('can-not-tell');
+    const conn = row(res, 'connected, ms');
+    expect(conn.broken).toBe(false);
+  });
 });
 
 describe('verdict rules', () => {

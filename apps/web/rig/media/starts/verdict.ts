@@ -163,7 +163,7 @@ type MetricSpec = ValueSpec | CountSpec;
 const JOIN_FILLED_LIMITS = [JOIN_LIMITS.filled0To5, JOIN_LIMITS.filled5To10, JOIN_LIMITS.filled10To20] as const;
 const JOIN_GAP_LIMITS = [JOIN_LIMITS.gap0To5Ms, JOIN_LIMITS.gap5To10Ms, JOIN_LIMITS.gap10To20Ms] as const;
 
-const checkNull = (raw: unknown): boolean | 'broken' => (isBroken(raw) ? 'broken' : raw === null);
+const checkNull = (raw: unknown): boolean | 'broken' => (raw === undefined || isBroken(raw) ? 'broken' : raw === null);
 const connOrField = (s: JudgedStart, field: unknown): boolean | 'broken' => {
   const c = checkNull(s.join!.connectedMs);
   return c === true ? true : c === 'broken' ? 'broken' : checkNull(field);
