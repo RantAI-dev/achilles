@@ -296,6 +296,8 @@ impl Bench {
             .stream_state_updates
             .extend(output.stream_state_updates);
         self.output.state_changes.extend(output.state_changes);
+        // a call left there would be heard at the wrong time
+        assert!(!self.alloc.prober.has_events());
     }
 
     /// Goes to `to`, with a stop at every wake-up.

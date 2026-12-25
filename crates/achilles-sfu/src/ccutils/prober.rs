@@ -200,6 +200,12 @@ impl Prober {
         !self.clusters.is_empty()
     }
 
+    /// Whether a call to the listener waits for [`Prober::process`].
+    #[cfg(test)]
+    pub(crate) fn has_events(&self) -> bool {
+        !self.events.is_empty()
+    }
+
     // prober.go:171-182
     pub fn reset(&mut self, info: &ProbeClusterInfo, now: MonoNanos) {
         self.wake_up_until(now);
