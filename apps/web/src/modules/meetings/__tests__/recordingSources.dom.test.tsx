@@ -134,6 +134,32 @@ const SOURCES: Source[] = [
     act: async (page) => { page.serverSays(null); await page.poll(); page.serverSays(FIRST); await page.event('rec-1', 'recording', 6, true); },
   },
   {
+    source: 'a reconnect whose answer names it, and a poll that left after that question, names none and arrives last',
+    tells: 'that it is over',
+    act: async (page) => {
+      const answer = page.holdAnswers();
+      await page.cut('resume');
+      await page.back({ recording: false });
+      page.serverSays(null);
+      const arrive = await page.pollLeaves();
+      await answer();
+      await arrive();
+    },
+    givesBack: true,
+  },
+  {
+    source: 'a poll that names it and arrives after events have ended it and the recording after it',
+    tells: 'that it is over',
+    act: async (page) => {
+      const arrive = await page.pollLeaves();
+      page.serverSays(null);
+      await page.event('rec-1', 'processing', 30, true);
+      await page.event('rec-2', 'recording', 31, true);
+      await page.event('rec-2', 'processing', 32, true);
+      await arrive();
+    },
+  },
+  {
     source: 'a poll that names another recording',
     tells: 'that another one runs',
     act: async (page) => { page.serverSays(REC_2); await page.poll(); },
