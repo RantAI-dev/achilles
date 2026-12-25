@@ -11,7 +11,7 @@ import type { useMeetingSession } from '../state/useMeetingSession';
 import { besideCall, createHarness, makeActiveRec, makeMeeting, MEETING_ID, USER_ID, wsRec, type ConsentCall } from './recordingConsentHarness';
 
 export const realLivekitClient = { ...(await import('livekit-client')) };
-const { ConnectionState, RoomEvent } = realLivekitClient;
+const { ConnectionState, RoomEvent, TrackEvent } = realLivekitClient;
 
 export const clock = { advance: (_ms: number): void => {} };
 
@@ -20,38 +20,64 @@ let connectionCount = 0;
 const FLAGS = { microphone: 'isMicrophoneEnabled', camera: 'isCameraEnabled', screen_share: 'isScreenShareEnabled' } as const;
 type Source = keyof typeof FLAGS;
 
+/** A local track as the kit keeps it: its sending can be stopped while the device stays on. */
+class FakeTrack {
+  isUpstreamPaused = false;
+  private resumed = new Set<() => void>();
+  async pauseUpstream() { this.isUpstreamPaused = true; }
+  async resumeUpstream() {
+    if (!this.isUpstreamPaused) return;
+    this.isUpstreamPaused = false;
+    for (const fn of [...this.resumed]) fn();
+  }
+  on(event: string, fn: () => void) { if (event === TrackEvent.UpstreamResumed) this.resumed.add(fn); return this; }
+  off(event: string, fn: () => void) { if (event === TrackEvent.UpstreamResumed) this.resumed.delete(fn); return this; }
+}
+
+const NAMES = { microphone: 'mic', camera: 'camera', screen_share: 'share' } as const;
+
 class FakeLocalParticipant {
   identity = 'user-1-id';
   sid = '';
   isMicrophoneEnabled = false;
   isCameraEnabled = false;
   isScreenShareEnabled = false;
+  /** As in the kit: microphone and camera keep their track while they are off, a share gets a new one each time. */
+  private tracks: Partial<Record<Source, FakeTrack>> = {};
+  trackPublications = { values: () => Object.values(this.tracks).map((track) => ({ track })) };
   constructor(private readonly room: FakeRoom) {}
-  private changed(on: boolean) {
+  private changed(source: Source, on: boolean) {
     if (!on) FakeRoom.timesOff += 1;
+    if (on) this.tracks[source] ??= new FakeTrack();
+    else if (source === 'screen_share') delete this.tracks[source];
     this.room.emit(on ? RoomEvent.LocalTrackPublished : RoomEvent.LocalTrackUnpublished);
   }
   async setMicrophoneEnabled(on: boolean) {
     if (on) await FakeRoom.micOn;
     this.isMicrophoneEnabled = on;
-    this.changed(on);
+    this.changed('microphone', on);
   }
   async setCameraEnabled(on: boolean) {
     await (on ? FakeRoom.cameraOn : FakeRoom.cameraOff);
     this.isCameraEnabled = on;
-    this.changed(on);
+    this.changed('camera', on);
   }
-  async setScreenShareEnabled(on: boolean) { this.isScreenShareEnabled = on; this.changed(on); }
+  async setScreenShareEnabled(on: boolean) { this.isScreenShareEnabled = on; this.changed('screen_share', on); }
   getTrackPublication() { return undefined; }
-  live() {
-    return [this.isMicrophoneEnabled && 'mic', this.isCameraEnabled && 'camera', this.isScreenShareEnabled && 'share'].filter(Boolean).join(' ') || 'nothing';
+  private names(isIn: (source: Source) => boolean) {
+    return (Object.keys(FLAGS) as Source[]).filter((source) => this[FLAGS[source]] && isIn(source)).map((source) => NAMES[source]).join(' ') || 'nothing';
   }
+  live() { return this.names(() => true); }
+  /** The devices that are on and whose track goes out. */
+  sending() { return this.names((source) => this.tracks[source]?.isUpstreamPaused === false); }
   async publishData() {}
   /** Where every track goes out. The media session puts its own question in front of it. */
   publish = async (track: { source: string }): Promise<{ trackSid: string } | undefined> => ({ trackSid: track.source });
   publishTrack = async (track: { source: string }): Promise<void> => {
     if (!(await this.publish(track))) return;
-    this[FLAGS[track.source as Source]] = true;
+    const source = track.source as Source;
+    this[FLAGS[source]] = true;
+    this.tracks[source] ??= new FakeTrack();
     this.room.emit(RoomEvent.LocalTrackPublished);
   };
   /** As in the kit: each device leaves the old connection and is published on the new one; a refused one stays off. */
@@ -401,6 +427,8 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
       }),
     /** What the media room carries from this page. */
     live: () => room().localParticipant.live(),
+    /** What of that goes out to the others. */
+    sending: () => room().localParticipant.sending(),
     notice: () => (state.consentPrompt ? (state.consentPrompt.recordingId ?? 'unnamed') : 'none'),
     line: () => screen.queryByTestId('recording-check')?.textContent ?? '',
     /** The same line as a screen reader gets it. */
