@@ -2,8 +2,8 @@
  * Long-running soak runner for a LiveKit-compatible media server:
  *
  *   bun rig/media/soak/soak.ts --recipe rig/media/recipes/livekit.json --hours 8 --out /tmp/soak
- *   bun rig/media/soak/soak.ts --recipe ~/.cache/ours.json --hours 8 --minutes 20 --seed 42 --out /tmp/rehearsal
- *   bun rig/media/soak/soak.ts --report /tmp/rehearsal
+ *   bun rig/media/soak/soak.ts --recipe ~/.cache/ours.json --hours 8 --minutes 8 --seed 42 --out /tmp/part
+ *   bun rig/media/soak/soak.ts --report /tmp/part
  */
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -22,13 +22,14 @@ import { fillConfig, readRecipe, type ServerKeys } from '../stack/recipe.ts';
 import { startShaper } from '../stack/shaper.ts';
 import { serverContainer } from '../stack/stack.ts';
 import { joinToken, serviceToken } from '../stack/token.ts';
-import { openCalmWatcher } from './calm.ts';
+import { openCalmWatcher, type MinuteContext } from './calm.ts';
 import { createSoakDocker } from './docker.ts';
-import { createOverloadController, IpPool, lkSpec, overloadHostSpec } from './drivers.ts';
+import { createOverloadController, IpPool, overloadHostSpec } from './drivers.ts';
 import { buildConfig, buildPlan, CALM_PEOPLE } from './plan.ts';
 import { reportFolder } from './report.ts';
+import { createRoomRunner } from './rooms.ts';
 import { createSampler, type SamplerState } from './sampler.ts';
-import type { Act, PlannedChurn, PlannedOffice, PlannedReload, SoakConfig } from './types.ts';
+import type { Act, OverloadWindowState, SoakConfig } from './types.ts';
 
 const SIGNAL_PORT = 7880;
 const MIN_FREE_MEM_MB = 500;
@@ -41,7 +42,7 @@ async function bundlePage(scripts: Record<string, string>, outdir: string) {
   }
 }
 
-async function runSoak(config: SoakConfig, recipePath: string, outDir: string, cores?: string) {
+async function runSoak(config: SoakConfig, recipePath: string, outDir: string, cores?: string): Promise<number> {
   const recipe = readRecipe(recipePath);
   const split = splitCores(cores);
   const run = `mrig-${randomBytes(4).toString('hex')}`;
@@ -62,10 +63,10 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
   const at = (name: string) => join(temp, name);
   for (const folder of ['exchange', 'site', 'wire']) mkdirSync(at(folder));
   const link = openDriverLink(at('exchange'));
+  let dieHandler: ((part: string) => void) | null = null;
   const stopWatching = docker.watchDeaths((part) => {
-    if (part === 'server' || part === 'driver' || part === 'ana') {
-      link.end(`container ${part} stopped`);
-    }
+    dieHandler?.(part);
+    if (part === 'server' || part === 'driver' || part === 'ana') link.end(`container ${part} stopped`);
   });
 
   const state: SamplerState = {
@@ -79,16 +80,15 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
   };
   let stoppedEarly: string | undefined;
   let calmLeft = false;
+  let exitCode = 1;
   const timers: ReturnType<typeof setTimeout>[] = [];
-  const activeTimers = new Set<ReturnType<typeof setTimeout>>();
   const schedule = (ms: number, fn: () => Promise<void> | void) => {
-    const delay = Math.max(0, ms);
     const id = setTimeout(() => {
-      activeTimers.delete(id);
       if (stoppedEarly) return;
-      Promise.resolve(fn()).catch((err) => console.error(`soak step error: ${redact(String(err), [keys.secret])}`));
-    }, delay);
-    activeTimers.add(id);
+      Promise.resolve(fn()).catch((err) => {
+        writeAct({ kind: 'rig-fault', detail: { reason: redact(String(err), [keys.secret]).slice(0, 200) } });
+      });
+    }, Math.max(0, ms));
     timers.push(id);
   };
 
@@ -110,7 +110,6 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
 
   const lifetime = keepUntilDown(async (interrupted) => {
     for (const id of timers) clearTimeout(id);
-    activeTimers.clear();
     if (interrupted) {
       stoppedEarly ??= 'interrupted';
       writeAct({ kind: 'stop-reason', detail: { reason: stoppedEarly } });
@@ -127,7 +126,8 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     } finally {
       await docker.sweep();
       rmSync(temp, { recursive: true, force: true });
-      const { markdown } = reportFolder(out);
+      const { report, markdown } = reportFolder(out);
+      exitCode = report.exitCode;
       console.log(`\n${markdown}`);
     }
   });
@@ -173,7 +173,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     });
     await link.waitFor('server', 30_000);
 
-    // Limits across all containers together stay at 3056 MB (< 3 GB) and 4.0 CPUs.
+    // Total container memory limits stay at 3056 MB (< 3 GB); --cores 0-3 enforces 4 cores overall.
     const browserSpec = browserContainer(config.browser, {
       people: CALM_PEOPLE,
       ip: ip.browser,
@@ -182,7 +182,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     });
     browserSpec.memory = '1216m';
     browserSpec.shm = '256m';
-    browserSpec.cpus = 1.2;
+    browserSpec.cpus = 2;
     await docker.startCapped(browserSpec);
 
     await docker.startCapped(overloadHostSpec(ip.overload, split.others));
@@ -201,191 +201,66 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
 
     const t0 = Date.now();
     config.startedAt = t0;
+    calm.markReady(t0);
     writeFileSync(join(out, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
     writeAct({ t: t0, kind: 'start', room: 'calm', people: CALM_PEOPLE.length, detail: { seed: config.seed, rehearsal: config.rehearsal, keepFreeGb: config.keepFreeGb, outDir: out, dockerRoot } });
     console.log(`soak started: ${config.recipeName}, seed=${config.seed}, duration=${Math.round(config.durationMs / 60_000)}m, drain=${Math.round(config.drainMs / 60_000)}m, keepFreeGb=${config.keepFreeGb}, out=${out}, dockerRoot=${dockerRoot ?? 'unknown'}`);
 
     const plan = buildPlan(config);
-    const contextAt = (t: number) => {
-      const rel = t - t0;
-      const overloadOn = plan.overloads.some((s) => rel >= s.start && rel < s.end);
-      const reloading = plan.reloads.some((r) => rel >= r.startMs && rel < r.endMs);
-      return { overloadOn, reloading };
+    const contextAt = (start: number, end: number): MinuteContext => {
+      const relStart = start - t0;
+      const relEnd = end - t0;
+      const overlap = (s: { start: number; end: number }) => Math.min(relEnd, s.end) - Math.max(relStart, s.start);
+      const onMs = plan.overloads.reduce((sum, s) => sum + Math.max(0, overlap(s)), 0);
+      const overloadState: OverloadWindowState = onMs >= relEnd - relStart ? 'on' : onMs <= 0 ? 'off' : 'mixed';
+      const resting = plan.rests.some((r) => relStart < r.end && relEnd > r.start);
+      const reloading = plan.reloads.some((r) => relStart < r.endMs && relEnd > r.startMs);
+      return { overloadState, resting, reloading };
     };
 
-    const runChurn = async (c: PlannedChurn) => {
-      const myIp = ips.take();
-      const total = c.videoPubs + c.audioPubs + c.subs;
-      writeAct({ kind: 'churn-start', room: c.room, group: c.group, people: total, detail: { mode: c.mode, returns: c.returns } });
-      state.expectedPeopleByRoom[c.room] = total;
-      state.joinsSinceStart += total;
-      await docker.startCapped(
-        lkSpec({
-          part: c.group,
-          room: c.room,
-          identityPrefix: c.group,
-          serverIp: ip.server,
-          keys,
-          net: { ip: myIp },
-          videoPubs: c.videoPubs,
-          audioPubs: c.audioPubs,
-          subs: c.subs,
-          durationSec: Math.ceil((c.endMs - c.startMs) / 1000) + 15,
-          memory: '64m',
-          cpus: 0.05,
-          pids: 96,
-          cores: split.others,
-        }),
-      );
-      schedule(t0 + c.endMs - Date.now(), async () => {
-        if (c.mode === 'leave') {
-          writeAct({ kind: 'churn-leave', room: c.room, group: c.group, people: 0 });
-          state.expectedPeopleByRoom[c.room] = 0;
-          await docker.stop(c.group, 5);
-          await docker.rm(c.group);
-          ips.release(myIp);
-        } else if (c.mode === 'kill') {
-          writeAct({ kind: 'churn-kill', room: c.room, group: c.group, people: 0 });
-          state.expectedPeopleByRoom[c.room] = 0;
-          await docker.kill(c.group, 'SIGKILL');
-          await docker.rm(c.group);
-          ips.release(myIp);
-        } else {
-          writeAct({ kind: 'churn-cut', room: c.room, group: c.group, people: 0 });
-          state.expectedPeopleByRoom[c.room] = 0;
-          await docker.disconnect(c.group).catch(() => {});
-          if (c.returns) {
-            schedule(c.returnAfterMs, async () => {
-              await docker.connect(c.group, myIp).catch(() => {});
-              writeAct({ kind: 'churn-return', room: c.room, group: c.group, people: total });
-              state.expectedPeopleByRoom[c.room] = total;
-              state.returnsSinceStart += total;
-              schedule(15_000, async () => {
-                writeAct({ kind: 'churn-leave', room: c.room, group: c.group, people: 0 });
-                state.expectedPeopleByRoom[c.room] = 0;
-                await docker.stop(c.group, 5);
-                await docker.rm(c.group);
-                ips.release(myIp);
-              });
-            });
-          } else {
-            schedule(95_000, async () => {
-              await docker.rm(c.group);
-              ips.release(myIp);
-            });
-          }
-        }
-      });
-    };
-
-    const runOffice = async (o: PlannedOffice) => {
-      const myIp = `${prefix}.${30 + (o.hour % 15)}`;
-      const part = `office-${o.hour}`;
-      writeAct({ kind: 'office-start', room: o.room, people: o.size, detail: { returns: o.returns } });
-      state.expectedPeopleByRoom[o.room] = o.size;
-      state.joinsSinceStart += o.size;
-      await docker.startCapped(
-        lkSpec({
-          part,
-          room: o.room,
-          identityPrefix: part,
-          serverIp: ip.server,
-          keys,
-          net: { ip: myIp },
-          videoPubs: 3,
-          audioPubs: 6,
-          subs: 6,
-          durationSec: Math.ceil((o.endMs - o.joinMs) / 1000) + 30,
-          memory: '160m',
-          cpus: 0.15,
-          pids: 192,
-          cores: split.others,
-        }),
-      );
-      schedule(t0 + o.cutMs - Date.now(), async () => {
-        state.officeCut = o.room;
-        state.expectedPeopleByRoom[o.room] = 0;
-        writeAct({ kind: 'office-cut', room: o.room, people: o.size });
-        await docker.disconnect(part).catch(() => {});
-        if (o.returns) {
-          schedule(o.returnAfterMs, async () => {
-            await docker.connect(part, myIp).catch(() => {});
-            state.officeCut = null;
-            state.expectedPeopleByRoom[o.room] = o.size;
-            state.returnsSinceStart += o.size;
-            writeAct({ kind: 'office-return', room: o.room, people: o.size });
-            schedule(Math.max(5000, t0 + o.endMs - Date.now()), async () => {
-              state.expectedPeopleByRoom[o.room] = 0;
-              writeAct({ kind: 'office-end', room: o.room, people: 0 });
-              await docker.stop(part, 5);
-              await docker.rm(part);
-            });
-          });
-        } else {
-          schedule(Math.max(5000, t0 + o.endMs - Date.now()), async () => {
-            state.officeCut = null;
-            await docker.rm(part);
-          });
-        }
-      });
-    };
-
-    const runReload = async (r: PlannedReload) => {
-      const personNo = CALM_PEOPLE.indexOf(r.who) + 1;
-      state.calmReloading = r.who;
-      writeAct({ kind: 'calm-reload-start', room: 'calm', who: r.who });
-      try {
-        await link.tell(r.who, 'reload', {});
-        await link.waitFor(`page of ${r.who}`, 60_000);
-        await joinCalm(r.who, personNo);
-      } catch (err) {
-        writeAct({ kind: 'calm-error', room: 'calm', who: r.who, detail: { error: redact(String(err), [keys.secret]) } });
-      }
-      schedule(Math.max(0, t0 + r.endMs - Date.now()), () => {
-        if (state.calmReloading === r.who) state.calmReloading = null;
-        writeAct({ kind: 'calm-reload-end', room: 'calm', who: r.who });
-      });
-    };
+    const rooms = createRoomRunner({
+      t0,
+      prefix,
+      serverIp: ip.server,
+      keys,
+      othersCores: split.others,
+      docker,
+      link,
+      ips,
+      overload,
+      state,
+      schedule,
+      writeAct,
+      joinCalm,
+      isDraining: () => calmLeft,
+    });
+    dieHandler = rooms.onContainerDied;
 
     for (const s of plan.overloads) {
-      schedule(s.start, async () => {
-        state.overloadOn = true;
-        state.expectedPeopleByRoom.overload = overload.people;
-        state.joinsSinceStart += overload.people;
-        writeAct({ kind: 'overload-start', room: 'overload', people: overload.people });
-        await overload.start(Math.ceil((s.end - s.start) / 1000));
-      });
-      schedule(s.end, async () => {
-        state.overloadOn = false;
-        state.expectedPeopleByRoom.overload = 0;
-        writeAct({ kind: 'overload-stop', room: 'overload', people: 0 });
-        await overload.stop();
-      });
+      schedule(s.start, () => rooms.startOverload(Math.ceil((s.end - s.start) / 1000)));
+      schedule(s.end, () => rooms.stopOverload());
     }
     for (const rest of plan.rests) {
       schedule(rest.start, () => {
         state.resting = true;
         writeAct({ kind: 'rest-start' });
       });
-      schedule(rest.end - 5000, () => {
-        writeAct({ kind: 'rest-measure' });
-      });
+      schedule(rest.end - 5000, () => writeAct({ kind: 'rest-measure' }));
       schedule(rest.end, () => {
         state.resting = false;
         writeAct({ kind: 'rest-end' });
       });
     }
-    for (const r of plan.reloads) schedule(r.startMs, () => runReload(r));
-    for (const o of plan.offices) schedule(o.joinMs, () => runOffice(o));
-    for (const c of plan.churns) schedule(c.startMs, () => runChurn(c));
+    for (const r of plan.reloads) schedule(r.startMs, () => rooms.runReload(r));
+    for (const o of plan.offices) schedule(o.joinMs, () => rooms.runOffice(o));
+    for (const c of plan.churns) schedule(c.startMs, () => rooms.runChurn(c));
 
-    // Final empty drain: everybody leaves, including the calm room.
     const drainAt = config.durationMs - config.drainMs;
     schedule(drainAt, async () => {
-      await overload.stop();
-      state.overloadOn = false;
-      for (const who of CALM_PEOPLE) await link.tell(who, 'leave', {}).catch(() => {});
       calmLeft = true;
+      calm.markLeft(Date.now());
+      await rooms.stopOverload();
+      for (const who of CALM_PEOPLE) await link.tell(who, 'leave', {}).catch(() => {});
       for (const room of Object.keys(state.expectedPeopleByRoom)) state.expectedPeopleByRoom[room] = 0;
       writeAct({ kind: 'calm-leave', room: 'calm', people: 0 });
       writeAct({ kind: 'drain-start' });
@@ -400,8 +275,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
       if (sample.browserThrottledShare !== null) {
         maxBrowserThrottled = Math.max(maxBrowserThrottled ?? 0, sample.browserThrottledShare);
       }
-      const flushed = calm.flushMinutes(Date.now(), contextAt, maxBrowserThrottled);
-      if (flushed.length > 0) maxBrowserThrottled = null;
+      if (calm.flushMinutes(Date.now(), contextAt, maxBrowserThrottled).length > 0) maxBrowserThrottled = null;
       if (sample.freeDiskGb < config.keepFreeGb) {
         stoppedEarly = `free disk on ${out} is ${sample.freeDiskGb} GB below ${config.keepFreeGb} GB`;
         writeAct({ kind: 'stop-reason', detail: { reason: stoppedEarly } });
@@ -423,6 +297,8 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
 
     if (!stoppedEarly) {
       if (!calmLeft) {
+        calmLeft = true;
+        calm.markLeft(Date.now());
         for (const who of CALM_PEOPLE) await link.tell(who, 'leave', {}).catch(() => {});
         writeAct({ kind: 'calm-leave', room: 'calm', people: 0 });
       }
@@ -441,9 +317,10 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
   } finally {
     await lifetime.down();
   }
+  return exitCode;
 }
 
-function main() {
+async function main() {
   const { values } = parseArgs({
     options: {
       recipe: { type: 'string' },
@@ -458,9 +335,9 @@ function main() {
     },
   });
   if (values.report) {
-    const { markdown } = reportFolder(resolve(values.report));
+    const { report, markdown } = reportFolder(resolve(values.report));
     console.log(markdown);
-    return;
+    process.exit(report.exitCode);
   }
   if (!values.recipe || !values.out) {
     throw new Error('usage: soak.ts --recipe <file> --hours 8 --out <folder> [--minutes 20] [--seed n] [--keep-free-gb 12]');
@@ -482,7 +359,7 @@ function main() {
     keepFreeGb,
     browser: values.browser,
   });
-  return runSoak(config, values.recipe, values.out, values.cores);
+  process.exit(await runSoak(config, values.recipe, values.out, values.cores));
 }
 
 if (import.meta.main) {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { CHURN_SPEC, lkPeopleCount, OFFICE_SPEC, OVERLOAD_SPEC } from '../drivers.ts';
 import { buildConfig, buildPlan } from '../plan.ts';
 
 describe('buildPlan', () => {
@@ -67,5 +68,15 @@ describe('buildPlan', () => {
     for (const o of plan.overloads) expect(o.end).toBeLessThanOrEqual(activeEnd);
     for (const c of plan.churns) expect(c.endMs).toBeLessThanOrEqual(activeEnd);
     for (const o of plan.offices) expect(o.endMs).toBeLessThanOrEqual(activeEnd);
+  });
+
+  test('computes lk load-test participant counts with paired audio/video publishers', () => {
+    expect(lkPeopleCount(1, 1, 1)).toBe(2);
+    expect(lkPeopleCount(3, 3, 4)).toBe(7);
+    expect(lkPeopleCount(5, 5, 10)).toBe(15);
+    expect(lkPeopleCount(3, 1, 2)).toBe(5);
+    expect(lkPeopleCount(CHURN_SPEC.videoPubs, CHURN_SPEC.audioPubs, CHURN_SPEC.subs)).toBe(2);
+    expect(lkPeopleCount(OVERLOAD_SPEC.videoPubs, OVERLOAD_SPEC.audioPubs, OVERLOAD_SPEC.subs)).toBe(7);
+    expect(lkPeopleCount(OFFICE_SPEC.videoPubs, OFFICE_SPEC.audioPubs, OFFICE_SPEC.subs)).toBe(15);
   });
 });

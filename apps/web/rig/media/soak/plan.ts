@@ -159,7 +159,8 @@ function planChurn(config: SoakConfig, rests: readonly Span[], seed: number): Pl
 
     const nextRest = rests.find((r) => r.start > startMs);
     const hardLimit = Math.min(config.durationMs, nextRest ? nextRest.start - 5 * SECOND : config.durationMs);
-    const stayMs = Math.min(rng.int(minStayMs, maxStayMs), hardLimit - startMs);
+    const maxReturnTail = 40 * SECOND;
+    const stayMs = Math.min(rng.int(minStayMs, maxStayMs), hardLimit - startMs - maxReturnTail);
     if (stayMs < minStayMs) {
       nextAt[lane] = nextRest ? nextRest.end + rng.int(2, 10) * SECOND : config.durationMs;
       continue;

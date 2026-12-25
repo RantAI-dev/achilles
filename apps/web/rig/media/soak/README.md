@@ -29,7 +29,8 @@ bun rig/media/soak/soak.ts --report /tmp/soak-rehearsal
 ## Needs
 
 - **Memory:** 3 GB ceiling for the sum of all container limits plus the driver (server `1024m`, calm browser `1216m`, driver `128m`, overload host `16m`, shaper sidecars `64m` x 2, overload `192m`, churn `64m` x 3, office `160m` = `3056 MB`). Stops itself below 500 MB free host memory.
-- **Processors:** at most 4 cores total (`--cores 0-3`, and container CPU limits sum to `4.0`).
+- **Processors:** at most 4 cores total enforced by `--cores 0-3`. Individual container CPU caps may sum above 4 (browser `2.0`, server `1.0`, overload `0.5`, office `0.5`, churn `0.3` each, driver `0.2`, overload host `0.1`) so bursts during joins do not starve a container.
+- **Overloaded room:** intentionally drops participants under `rate400`, so it is excluded from the `People` row (it is still checked in `Rooms` after `overload-stop`).
 - **Disk:** at most 8 GB for images, logs, and results together. Container logs are capped (`max-size=10m`, `max-file=2`). Stops itself when free disk drops below `--keep-free-gb` (default `12` GB) on either the output folder's disk or Docker's root directory (both are checked and printed).
 - **Images (measured on build host):**
   - `achilles-w3128-shaped-chrome:local` — `3.84 GB` (built locally only; a smaller image such as Debian slim + Chromium + `iproute2` or `chromedp/headless-shell` could reduce disk usage, not changed yet)

@@ -41,9 +41,8 @@ function folderBytes(dir: string): number {
 }
 
 export function formatReport(report: SoakReport): string {
-  const head = report.pass ? 'PASS' : 'FAIL';
   const lines = [
-    head,
+    report.headline,
     '',
     `Recipe: ${report.recipeName} | Mode: ${report.rehearsal ? 'rehearsal' : 'soak'} | Seed: ${report.seed} | Ran: ${Math.round(report.actualMs / 60_000)}/${Math.round(report.durationMs / 60_000)} min`,
     '',
@@ -76,6 +75,12 @@ export function formatReport(report: SoakReport): string {
   if (report.gaps.length > 0) {
     lines.push('', '## Sample gaps > 60 s');
     for (const gap of report.gaps) {
+      lines.push(`- ${new Date(gap.from).toISOString()} to ${new Date(gap.to).toISOString()} (${Math.round(gap.ms / 1000)} s)`);
+    }
+  }
+  if (report.apiGaps.length > 0) {
+    lines.push('', '## API silent > 60 s');
+    for (const gap of report.apiGaps) {
       lines.push(`- ${new Date(gap.from).toISOString()} to ${new Date(gap.to).toISOString()} (${Math.round(gap.ms / 1000)} s)`);
     }
   }
