@@ -43,7 +43,7 @@ export const mutedFromTheStart: Case = {
       await tell('ana', 'publish', { source: 'microphone', person: NUMBERS.ana, muted: true });
     },
   },
-  async run({ step, enter, tell, until, stays, asks, now, note }) {
+  async run({ step, enter, tell, until, stays, lasts, asks, now, note }) {
     const showsMuted = (who: Name, sources: readonly ('camera' | 'microphone')[]) => async () => {
       const view = await tell(who, 'look', {});
       const person = who === 'ana' ? view.me : view.others.find((p) => p.identity === 'ana');
@@ -83,7 +83,7 @@ export const mutedFromTheStart: Case = {
     await step('cleo joins later', () => enter(['cleo'], []));
     await asks(MUTED_TO_ALL, 'ben', CHECK_MS, showsAllMuted);
     const mutedSince = now();
-    await stays(MUTED_TO_ALL, 'ben', HOLD_MS, noUnmuted(['camera', 'microphone'], mutedSince));
+    await lasts(MUTED_TO_ALL, 'ben', HOLD_MS, noUnmuted(['camera', 'microphone'], mutedSince));
     await stays('no media leaks while published muted', 'ben', HOLD_MS, leaks(allMedia));
     await asks(MUTED_TO_ALL, 'ben', CHECK_MS, showsAllMuted);
 
@@ -108,11 +108,11 @@ export const mutedFromTheStart: Case = {
     });
     await asks(QUICK_MUTE, 'ben', CHECK_MS, showsCameraMuted);
     const quickMutedSince = now();
-    await stays(QUICK_MUTE, 'ben', HOLD_MS, noUnmuted(['camera'], quickMutedSince));
+    await lasts(QUICK_MUTE, 'ben', HOLD_MS, noUnmuted(['camera'], quickMutedSince));
     await stays('no picture leaks after the quick mute', 'ben', HOLD_MS, leaks(VIEWERS.flatMap((v) => expected(v, 'ana', ['camera']))));
     await asks(QUICK_MUTE, 'ben', CHECK_MS, showsCameraMuted);
 
     await until(QUALITY_OK, 'ana', 1000, qualityOk);
-    await stays(QUALITY_OK, 'ana', 3000, qualityOk);
+    await lasts(QUALITY_OK, 'ana', 3000, qualityOk);
   },
 };

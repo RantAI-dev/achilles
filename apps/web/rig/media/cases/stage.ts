@@ -70,6 +70,15 @@ export function openStage(given: { room: string; stack: Stack; log: Log; clock: 
   /** Following a melody costs time. The machine belongs to the browsers, so most of it is left to them. */
   const rest = (looked: number) => clock.pause(Math.max(LOOK_MS, 3 * (clock.now() - looked)));
 
+  async function holdsUntil(by: number, check: string, who: Name, ms: number, look: Look) {
+    while (true) {
+      const now = clock.now();
+      const wrong = readable(look(seenBy(Math.min(by, now))));
+      if (wrong.length > 0) fail(check, who, ms, wrong);
+      if (now > by + DELIVERY_MS) return;
+      await rest(now);
+    }
+  }
   const stage: Stage = {
     room,
     tell: stack.tell,
@@ -117,16 +126,8 @@ export function openStage(given: { room: string; stack: Stack; log: Log; clock: 
         await rest(now);
       }
     },
-    async stays(check, who, ms, look) {
-      const by = steps.at(-1)!.end + ms;
-      while (true) {
-        const now = clock.now();
-        const wrong = readable(look(seenBy(Math.min(by, now))));
-        if (wrong.length > 0) fail(check, who, ms, wrong);
-        if (now > by + DELIVERY_MS) return;
-        await rest(now);
-      }
-    },
+    stays: (check, who, ms, look) => holdsUntil(steps.at(-1)!.end + ms, check, who, ms, look),
+    lasts: (check, who, ms, look) => holdsUntil(clock.now() + ms, check, who, ms, look),
     async asks(check, who, ms, ask) {
       const by = steps.at(-1)!.end + ms;
       while (true) {

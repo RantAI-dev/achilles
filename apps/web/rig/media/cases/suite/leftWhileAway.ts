@@ -52,7 +52,7 @@ export const leftWhileAway: Case = {
     fails: TOLD_LEFT,
     step: LEAVES,
   },
-  async run({ step, enter, join, tell, until, stays, asks, waitFor, host, room, now }) {
+  async run({ step, enter, join, tell, until, lasts, asks, waitFor, host, room, now }) {
     await step('cleo joins and sends, ben joins with a WebSocket spy', async () => {
       await Promise.all([enter(['cleo']), join('ben', { room }, { spySignal: true })]);
     });
@@ -98,7 +98,7 @@ export const leftWhileAway: Case = {
       return [];
     });
     await until(TOLD_LEFT, 'ben', TOLD_MS, cleoGone);
-    await stays(TOLD_LEFT, 'ben', 1000, cleoGone);
+    await lasts(TOLD_LEFT, 'ben', 1000, cleoGone);
     await asks('ben room view no longer lists cleo', 'ben', 2000, async () => {
       const { others } = await tell('ben', 'look', {});
       return others.some(({ identity }) => identity === 'cleo') ? ['cleo is still in ben look().others'] : [];

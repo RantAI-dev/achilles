@@ -70,7 +70,7 @@ export const resumeFirstWord: Case = {
       return e;
     },
   },
-  async run({ step, enter, join, tell, until, stays, asks, wired, host, room, note }) {
+  async run({ step, enter, join, tell, until, lasts, asks, wired, host, room, note }) {
     await step('ana joins and sends, ben joins with a WebSocket spy', async () => {
       await Promise.all([enter(['ana']), join('ben', { room }, { spySignal: true })]);
     });
@@ -97,7 +97,7 @@ export const resumeFirstWord: Case = {
     await step(RESUME, () => tell('ben', 'holdSignal', { on: false }).then(() => {}));
     await until(FIRST, 'ben', SYNC_MS, firstWord);
     await until(CHANGES, 'ben', SYNC_MS, changesFollow);
-    await stays(CHANGES, 'ben', HOLD_MS, changesFollow);
+    await lasts(CHANGES, 'ben', HOLD_MS, changesFollow);
     await until('record update counts after resume', 'ben', 1000, ({ events }) => {
       const msgs = onNewConnection(events, 'ben');
       const reconAt = msgs.findIndex(({ name }) => name === 'signal.reconnect');
