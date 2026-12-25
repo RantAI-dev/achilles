@@ -1,9 +1,11 @@
 //! Who gets in, and how: the two forms of the join, the checks, a resume.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use achilles_media_token::{Keys, Validity};
 use axum::http::HeaderMap;
+use base64ct::{Base64UrlUnpadded, Encoding};
 use crabkit_proto as pb;
 use pb::signal_response::Message as Resp;
 
@@ -138,6 +140,45 @@ async fn a_client_brings_its_own_details_only_with_the_right_to() {
         panic!("the answer to the join comes first")
     };
     assert_eq!(join.participant.unwrap().metadata, "mine");
+    server.finish().await;
+}
+
+/// Those of the token and those of the client are each within the limit.
+#[tokio::test]
+async fn the_attributes_of_the_token_and_of_the_client_have_one_limit_together() {
+    let server = Server::start(|_| {}).await;
+    let most = ShellLimits::default().attributes - "one".len();
+    let mut grants = grants("rina");
+    grants.video.as_mut().unwrap().can_update_own_metadata = Some(true);
+    grants.attributes = [("one".to_owned(), "a".repeat(most))].into();
+    let token = key().sign(grants, valid(&server)).unwrap();
+    let status = async |attributes: &[(&str, &str)]| {
+        let own = attributes.iter();
+        let own = own.map(|(key, value)| ((*key).to_owned(), (*value).to_owned()));
+        let json = serde_json::to_vec(&own.clone().collect::<HashMap<_, _>>()).unwrap();
+        let old = format!(
+            "{}&attributes={}",
+            v0(&token),
+            Base64UrlUnpadded::encode_string(&json)
+        );
+        let request = pb::JoinRequest {
+            participant_attributes: own.collect(),
+            ..join_request()
+        };
+        let paths = [old, v1(&token, &request)];
+        let mut statuses = Vec::new();
+        for path in paths {
+            let validate = path.replacen('?', "/validate?", 1);
+            statuses.push(server.get(&validate).await.status);
+        }
+        assert_eq!(statuses[0], statuses[1], "both forms of the join");
+        statuses[0]
+    };
+    assert_eq!(status(&[]).await, 200);
+    assert_eq!(status(&[("two", "b")]).await, 400);
+    // What goes away makes room, and what is replaced counts once.
+    assert_eq!(status(&[("one", ""), ("two", "b")]).await, 200);
+    assert_eq!(status(&[("one", "b")]).await, 200);
     server.finish().await;
 }
 
