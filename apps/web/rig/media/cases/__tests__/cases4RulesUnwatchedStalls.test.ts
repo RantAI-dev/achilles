@@ -3,9 +3,12 @@ import { expect, test } from 'bun:test';
 import type { RigEvent } from '../../types.ts';
 import { unwatchedAfterOffer } from '../suite/unwatchedAfterOffer.ts';
 import { play, type Wrong } from './call.ts';
+import { through, type AnyTell } from './wraps.ts';
+import type { Stage } from '../types.ts';
 
 interface Row {
   name: string;
+  which?: typeof unwatchedAfterOffer;
   wrong: Wrong;
   result: 'fail' | 'not-tested';
   checkOrReason: string;
@@ -77,6 +80,14 @@ const freezeWithStalls = (options: {
     },
   };
 };
+
+/** The new offer takes a second, so its step begins that long before its end. */
+const slowOffer = through(unwatchedAfterOffer, (stage) => ({
+  tell: (async (who, name, needs) => {
+    if (name === 'publish' && needs.source === 'microphone') await stage.waitFor(1000, () => false);
+    return (stage.tell as AnyTell)(who, name, needs);
+  }) as AnyTell as Stage['tell'],
+}));
 
 const ROWS: Row[] = [
   {
@@ -257,11 +268,59 @@ const ROWS: Row[] = [
     result: 'fail',
     checkOrReason: UPPER_PAUSED_AGAIN,
   },
+  {
+    name: 'unwatched-after-offer: after a slow offer the picture that stops for good 9.5 s after its begin fails',
+    which: slowOffer,
+    wrong: freezeWithStalls({ freezes: [[8500, 60_000]], stalls: [] }),
+    result: 'fail',
+    checkOrReason: WATCHED_RUNS,
+  },
+  {
+    name: 'unwatched-after-offer: after a slow offer an excused freeze does not hide that the picture stops for good',
+    which: slowOffer,
+    wrong: freezeWithStalls({
+      freezes: [[2000, 5000], [8500, 60_000]],
+      stalls: [{ who: 'ben', atOffsetMs: 5000, ms: 3000 }],
+    }),
+    result: 'fail',
+    checkOrReason: WATCHED_RUNS,
+  },
+  {
+    name: 'unwatched-after-offer: a break that is gone at the second look, with no stall for it, fails',
+    wrong: (() => {
+      const base = freezeWithStalls({ freezes: [[2000, 3500]], stalls: [] });
+      let micAt = 0;
+      let told = false;
+      return {
+        event(e: RigEvent) {
+          if (e.k === 'melody-start' && e.who === 'ana' && !micAt) micAt = e.t;
+          // A picture from the middle of the break is told 3 s late.
+          if (micAt && !told && e.k === 'picture' && e.viewer === 'ben' && e.t >= micAt + 6000) {
+            told = true;
+            return { ...e, t: micAt + 2700 };
+          }
+          return base.event!(e);
+        },
+      };
+    })(),
+    result: 'fail',
+    checkOrReason: WATCHED_RUNS,
+  },
+  {
+    name: 'unwatched-after-offer: too few upper samples with a stall of ben only fails',
+    wrong: freezeWithStalls({
+      freezes: [],
+      dropUpperAfterOffsetMs: 10_000,
+      stalls: [{ who: 'ben', atOffsetMs: 13_000, ms: 3000 }],
+    }),
+    result: 'fail',
+    checkOrReason: UPPER_PAUSED_AGAIN,
+  },
 ];
 
 for (const row of ROWS) {
   test(row.name, async () => {
-    const out = await play(unwatchedAfterOffer, row.wrong);
+    const out = await play(row.which ?? unwatchedAfterOffer, row.wrong);
     expect(out.result).toBe(row.result);
     if (row.result === 'fail') expect(out.check).toBe(row.checkOrReason);
     if (row.result === 'not-tested') expect(out.reason).toBe(row.checkOrReason);
