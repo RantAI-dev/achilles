@@ -61,16 +61,17 @@ export const firstMessage: Case = {
       if (await waitFor(10, (seen) => report(seen, 'cleo', 'released', { what: 'offer' }) !== undefined)) {
         throw new NotTested('held offer released before all five messages were sent');
       }
-      if (await waitFor(10, (seen) => report(seen, 'cleo', 'connected') !== undefined)) {
-        throw new NotTested('cleo connected before held offer was released');
-      }
-      if (await waitFor(10, ({ events }) => dataTexts(events, 'cleo', 'during-hold').length > 0)) {
-        throw new NotTested('cleo received data before held offer was released');
-      }
       await cleoJoin;
       if (!(await waitFor(HOLD_MS, (seen) => report(seen, 'cleo', 'released', { what: 'offer' }) !== undefined))) {
         throw new NotTested('cleo never released the held offer');
       }
+      // Looked at afterwards, so that the whole time of the hold is covered.
+      const duringHold = (name: string, about = {}) => waitFor(10, (seen) => {
+        const event = report(seen, 'cleo', name, about);
+        return event !== undefined && event.t < report(seen, 'cleo', 'released')!.t;
+      });
+      if (await duringHold('connected')) throw new NotTested('cleo connected before held offer was released');
+      if (await duringHold('data', { topic: 'during-hold' })) throw new NotTested('cleo received data before held offer was released');
     });
     await until(HELD_CONNECTED, 'cleo', ARRIVE_MS, ({ events, start }) =>
       states(events, 'cleo', 'connected').some((e) => e.t >= start) ? [] : ['cleo never connected']);
