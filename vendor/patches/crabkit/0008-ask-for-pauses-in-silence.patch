@@ -1,8 +1,8 @@
 diff --git a/crates/rtc/src/pc.rs b/crates/rtc/src/pc.rs
-index 3191798e3..37b415c6f 100644
+index 71e05f101..c8c8d67e7 100644
 --- a/crates/rtc/src/pc.rs
 +++ b/crates/rtc/src/pc.rs
-@@ -447,6 +447,40 @@ pub fn demote_red(sdp: &str, mids: &[String]) -> String {
+@@ -452,6 +452,40 @@ pub fn demote_red(sdp: &str, mids: &[String]) -> String {
      out
  }
  
@@ -43,7 +43,7 @@ index 3191798e3..37b415c6f 100644
  /// Rewrite `a=msid` for the given m-sections (by mid) in an SDP string.
  ///
  /// Used in single-PC mode, where downtracks ride on m-lines the client
-@@ -537,6 +571,48 @@ mod tests {
+@@ -548,6 +582,48 @@ mod tests {
          assert_eq!(demote_red(sdp, &[]), sdp);
      }
  
@@ -93,7 +93,7 @@ index 3191798e3..37b415c6f 100644
      /// sent in that window (e.g. a PerformRpc request right after the
      /// subscriber PC connects) must be queued, not dropped.
 diff --git a/crates/rtc/src/signal.rs b/crates/rtc/src/signal.rs
-index e770ecc0b..f924926da 100644
+index 3286935a1..270071d9f 100644
 --- a/crates/rtc/src/signal.rs
 +++ b/crates/rtc/src/signal.rs
 @@ -142,17 +142,22 @@ impl Engine {
@@ -128,10 +128,10 @@ index e770ecc0b..f924926da 100644
              r#type: "answer".into(),
              sdp,
 diff --git a/crates/rtc/src/tests.rs b/crates/rtc/src/tests.rs
-index f76eb09c1..65b80bfe9 100644
+index 8b7caf453..e5d256ae1 100644
 --- a/crates/rtc/src/tests.rs
 +++ b/crates/rtc/src/tests.rs
-@@ -1068,49 +1068,41 @@ a=fmtp:63 111/111\r\n\
+@@ -1108,49 +1108,41 @@ a=fmtp:63 111/111\r\n\
  a=ssrc:1111 cname:pub\r\n\
  a=ssrc:1111 msid:stream mic\r\n";
  
@@ -209,7 +209,7 @@ index f76eb09c1..65b80bfe9 100644
      let pts = answer
          .lines()
          .find_map(|l| l.strip_prefix("m=audio "))
-@@ -1188,3 +1180,58 @@ fn publisher_answer_prefers_red_only_when_the_track_wants_it() {
+@@ -1250,3 +1242,58 @@ fn publisher_answer_prefers_red_only_when_the_track_wants_it() {
          "disable_red: Opus first, got {pts:?}"
      );
  }
@@ -260,7 +260,7 @@ index f76eb09c1..65b80bfe9 100644
 +    }
 +}
 +
-+/// A section no track was announced for: whether it may pause is not known.
++/// A section that is paired with no track: whether it may pause is not known, so it stays as it was.
 +#[test]
 +fn publisher_answer_leaves_a_section_without_a_track() {
 +    let mut e = red_engine();

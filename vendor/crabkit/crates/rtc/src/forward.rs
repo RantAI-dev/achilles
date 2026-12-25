@@ -556,6 +556,7 @@ impl Engine {
             pending_tracks: Vec::new(),
             unbound: Vec::new(),
             refused: [0; 2],
+            marks: [false; 2],
             single_pc: false,
             pending_backups: Vec::new(),
             published: Vec::new(),

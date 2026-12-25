@@ -380,8 +380,9 @@ pub fn offered_mids(sdp: &str) -> std::collections::HashSet<Mid> {
     sdp.lines().filter_map(|l| l.trim_end().strip_prefix("a=mid:")).map(Mid::from).collect()
 }
 
-/// The audio and video m-sections of a client offer that send media (the msid
-/// track id is the AddTrackRequest's cid).
+/// The audio and video m-sections of a client offer that send media. The msid
+/// track id is the AddTrackRequest's cid, or one that nobody announced when the
+/// client replaced the track since: `crate::assign` finds the track of both.
 pub fn offered_tracks(sdp: &str) -> Vec<UnboundMedia> {
     let mut out = Vec::new();
     for section in sdp.split("\nm=").skip(1) {
