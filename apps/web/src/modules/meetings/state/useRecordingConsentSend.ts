@@ -105,7 +105,7 @@ export function useRecordingConsentSend(params: {
     // A withdrawal is under way, and its answer lets the devices send again.
     if (consent.sendingHold) return;
     const { recordingId } = withdrawTarget;
-    const sending = holdSending(clickedOn, consent, withdrawTarget.connectionId);
+    const sending = holdSending(clickedOn, consent, withdrawTarget);
     followWithdrawal(consent, recordingId);
     void withdrawConsent(withdrawTarget, async () => {
       if (isSame()) await turnOffForWithdrawal(clickedOn, consent, recordingId);
