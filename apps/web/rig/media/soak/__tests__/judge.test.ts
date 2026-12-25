@@ -230,8 +230,34 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(rowOf(judgeSoak(f), 'Open files, threads').outcome).toBe('fails');
 
     const g = healthyFixture();
-    g.samples.find((s) => Math.abs(s.t - (T0 + lastPlanned.end - 5000)) <= 20_000)!.server.threads = null;
+    for (const s of g.samples) {
+      if (s.t >= T0 + lastPlanned.end - 30_000 && s.t <= T0 + lastPlanned.end) s.server.threads = null;
+    }
     expect(rowOf(judgeSoak(g), 'Open files, threads').outcome).toBe('can-not-tell');
+
+    // P4: intermediate rests missing openFiles -> can-not-tell (must have all planned rests).
+    const p4 = healthyFixture();
+    const afterHr = buildPlan(p4.config).rests.filter((r) => T0 + r.end - 5000 >= T0 + HOUR);
+    for (const r of afterHr.slice(1, -1)) {
+      for (const s of p4.samples) {
+        if (s.t >= T0 + r.end - 30_000 && s.t <= T0 + r.end) s.server.openFiles = null;
+      }
+    }
+    expect(rowOf(judgeSoak(p4), 'Open files, threads').outcome).toBe('can-not-tell');
+
+    // P12: two consecutive rests above +5 fails; a single spike holds and names the spike.
+    const two = healthyFixture();
+    for (const r of afterHr.slice(2, 4)) {
+      const s = two.samples.find((x) => Math.abs(x.t - (T0 + r.end - 5000)) <= 20_000)!;
+      s.server.openFiles = 60;
+    }
+    expect(rowOf(judgeSoak(two), 'Open files, threads').outcome).toBe('fails');
+
+    const one = healthyFixture();
+    one.samples.find((x) => Math.abs(x.t - (T0 + afterHr[2]!.end - 5000)) <= 20_000)!.server.openFiles = 60;
+    const oneRow = rowOf(judgeSoak(one), 'Open files, threads');
+    expect(oneRow.outcome).toBe('holds');
+    expect(oneRow.detail).toContain('spike(s):');
   });
 
   test('Rooms: fails on stray or lingering room, can-not-tell without API', () => {
