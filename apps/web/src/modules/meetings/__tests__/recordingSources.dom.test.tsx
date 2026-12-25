@@ -1,0 +1,245 @@
+// Everything that can change what the page takes to be recorded, while a withdrawal has no answer of the server:
+// what goes out then, and what a press on a device does. A new source gets a row here.
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { cleanup, screen } from '@testing-library/react';
+import { ApiError } from '../../../api/errors';
+import { resetRecordingConsentSend } from '../state/recordingConsentSend';
+import { resetRecordingConsent } from '../state/recordingState';
+import { makeActiveRec, MEETING_ID } from './recordingConsentHarness';
+import { clock, enforced, fakeLivekitClient, openPage, realLivekitClient, REC_1, REC_2, type Page } from './recordingRoomHarness';
+
+mock.module('livekit-client', fakeLivekitClient);
+afterAll(() => { mock.module('livekit-client', () => realLivekitClient); });
+
+const reset = () => { resetRecordingConsent(); resetRecordingConsentSend(); };
+beforeEach(() => { jest.useFakeTimers(); clock.advance = (ms) => { jest.advanceTimersByTime(ms); }; reset(); });
+afterEach(() => { cleanup(); reset(); jest.useRealTimers(); });
+
+const UNTIL_ANSWER = 'Your microphone, camera and screen share stay off until your withdrawal or your Stay has reached the server.';
+const refused = () => { throw new ApiError({ status: 409, code: 'conflict', message: 'refused' }); };
+const minute = (n: number) => `2026-12-14T10:${String(n).padStart(2, '0')}:00.000Z`;
+const event = (type: string, data: object) => ({
+  type: 'event',
+  event: { id: `ev-${type}-${JSON.stringify(data).length}`, type, occurredAt: minute(40), tenantId: 'org-1', data: { meetingId: MEETING_ID, ...data } },
+});
+const chatSetting = (isChatEnabled: boolean) => event('meeting.settings_changed', { isChatEnabled });
+const meetingStatus = (at: number) =>
+  event('meeting.status_changed', { status: 'live', startedAt: minute(0), endedAt: null, endReason: null, updatedAt: minute(at) });
+
+/** The recording that the person agrees to and withdraws from. Its value is true, so the page offers the withdrawal. */
+const FIRST = enforced(REC_1);
+
+/** How the page came to know the recording that the person withdraws from. */
+type Known = 'the meeting it fetched names it' | 'only the join answer names it';
+const KNOWN: Known[] = ['the meeting it fetched names it', 'only the join answer names it'];
+
+/** Agreed to rec-1 with microphone and camera on, then a withdrawal that the server did not store. */
+async function withdrawalOpen(known: Known): Promise<Page> {
+  const fetched = known === 'the meeting it fetched names it';
+  // Otherwise the page fetched the meeting before the recording began, and the media room does not say that it records.
+  const page = await openPage(fetched ? FIRST : null, fetched);
+  page.serverSays(FIRST);
+  await page.join();
+  await page.stay();
+  // A visible page has asked for the meeting again since the join.
+  if (fetched) await page.poll();
+  expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+  page.withdrawalAnswer(refused);
+  await page.withdraw();
+  expect([page.live(), page.line()]).toEqual(['nothing', UNTIL_ANSWER]);
+  return page;
+}
+
+async function cut(page: Page, recording: boolean) {
+  await page.cut('resume');
+  await page.back({ recording });
+  await page.pass(1_000);
+}
+
+async function press(page: Page): Promise<string> {
+  await page.turn('mic', true);
+  await page.turn('camera', true);
+  await page.pass(1_000);
+  return page.live();
+}
+
+/** What the source tells about the recording of the withdrawal. */
+type Tells = 'nothing' | 'that it runs' | 'that it is over' | 'that another one runs';
+
+interface Source {
+  source: string;
+  tells: Tells;
+  act: (page: Page) => Promise<void>;
+  /** The end comes with the answer after a cut, which gives back what was on as after any cut. */
+  givesBack?: true;
+}
+const BACK = 'Your microphone and camera are on again.';
+
+const SOURCES: Source[] = [
+  // What the page writes into its own copy of the meeting.
+  { source: 'an event about the chat setting', tells: 'nothing', act: (page) => page.frame(chatSetting(false)) },
+  { source: 'an event about the status of the meeting', tells: 'nothing', act: (page) => page.frame(meetingStatus(40)) },
+  { source: 'a change by the host whose answer names no recording', tells: 'nothing', act: (page) => page.written(null) },
+  { source: 'a change by the host whose answer leaves the recording out', tells: 'nothing', act: (page) => page.written(undefined) },
+  { source: 'a change by the host whose answer names it', tells: 'that it runs', act: (page) => page.written(FIRST) },
+  // The media room.
+  { source: 'the media room no longer saying that it records', tells: 'nothing', act: (page) => page.flag(false) },
+  {
+    source: 'the media room saying again that it records',
+    tells: 'nothing',
+    act: async (page) => { await page.flag(false); await page.flag(true); },
+  },
+  // The server.
+  { source: 'a poll that names it', tells: 'that it runs', act: (page) => page.poll() },
+  { source: 'an event that names it', tells: 'that it runs', act: (page) => page.event('rec-1', 'recording', 5, true) },
+  { source: 'a reconnect whose answer names it', tells: 'that it runs', act: (page) => cut(page, true) },
+  {
+    source: 'a poll that names none',
+    tells: 'that it is over',
+    act: async (page) => { page.serverSays(null); await page.poll(); },
+  },
+  {
+    source: 'an event that ends it',
+    tells: 'that it is over',
+    act: async (page) => { page.serverSays(null); await page.event('rec-1', 'processing', 30, true); },
+  },
+  {
+    source: 'a reconnect whose answer names none',
+    tells: 'that it is over',
+    act: async (page) => { page.serverSays(null); await cut(page, false); },
+    givesBack: true,
+  },
+  {
+    source: 'a poll that names none, and then an event about the chat setting',
+    tells: 'that it is over',
+    act: async (page) => { page.serverSays(null); await page.poll(); await page.frame(chatSetting(false)); },
+  },
+  {
+    source: 'a poll that names none, and then one that names it again',
+    tells: 'that it runs',
+    act: async (page) => { page.serverSays(null); await page.poll(); page.serverSays(FIRST); await page.poll(); },
+  },
+  {
+    source: 'a poll that names none, and then an event that names it again',
+    tells: 'that it runs',
+    act: async (page) => { page.serverSays(null); await page.poll(); page.serverSays(FIRST); await page.event('rec-1', 'recording', 6, true); },
+  },
+  {
+    source: 'a poll that names another recording',
+    tells: 'that another one runs',
+    act: async (page) => { page.serverSays(REC_2); await page.poll(); },
+  },
+  {
+    source: 'an event that names another recording',
+    tells: 'that another one runs',
+    act: async (page) => { page.serverSays(REC_2); await page.event('rec-2', 'recording', 31); },
+  },
+];
+
+describe('while a withdrawal has no answer of the server', () => {
+  for (const known of KNOWN) {
+    for (const { source, tells, act, givesBack } of SOURCES) {
+      const stillRuns = tells === 'nothing' || tells === 'that it runs';
+      const outcome = stillRuns ? 'nothing goes out, also after a press' : tells === 'that it is over' ? 'a press turns a device on' : 'the next notice asks';
+      it(`and ${known}, ${source} tells ${tells}: ${outcome}`, async () => {
+        const page = await withdrawalOpen(known);
+        await act(page);
+        await page.pass(1_000);
+        if (stillRuns) {
+          expect([page.live(), page.notice()]).toEqual(['nothing', 'none']);
+          expect([await press(page), page.line()]).toEqual(['nothing', UNTIL_ANSWER]);
+          expect(screen.getByTestId('effective-id').textContent).toBe('rec-1');
+        } else if (tells === 'that it is over') {
+          expect([page.live(), page.notice()]).toEqual([givesBack ? 'mic camera' : 'nothing', 'none']);
+          expect([await press(page), page.line()]).toEqual(['mic camera', givesBack ? BACK : '']);
+          expect(screen.getByTestId('effective-active').textContent).toBe('false');
+        } else {
+          expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
+          expect(await press(page)).toBe('nothing');
+          await page.stay();
+          await page.pass(1_000);
+          expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+        }
+        page.stop();
+      });
+    }
+  }
+});
+
+describe('a meeting that the page fetched before the recording began', () => {
+  it('ends no recording when it arrives after the events that named it, nor when the page writes into it later', async () => {
+    const page = await openPage(null, false);
+    await page.join();
+    const arrive = await page.pollLeaves();
+    page.serverSays(FIRST);
+    await page.event('rec-1', 'recording', 5, true);
+    expect(page.notice()).toBe('rec-1');
+    await page.stay();
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+    page.withdrawalAnswer(refused);
+    await page.withdraw();
+    expect(page.live()).toBe('nothing');
+
+    // The host stops the recording, and the page says that the devices wait for its end.
+    page.serverSays(enforced(makeActiveRec('rec-1', 'stopping', minute(9))));
+    await page.event('rec-1', 'stopping', 9, true);
+    await arrive();
+    expect(page.live()).toBe('nothing');
+    await page.frame(chatSetting(false));
+    await page.frame(meetingStatus(41));
+    await page.pass(1_000);
+    expect([page.live(), await press(page)]).toEqual(['nothing', 'nothing']);
+    expect(screen.getByTestId('effective-id').textContent).toBe('rec-1');
+    page.stop();
+  });
+
+  it('keeps the devices off when the server and the media room name the recording after such a write', async () => {
+    const page = await withdrawalOpen('only the join answer names it');
+    await page.frame(chatSetting(false));
+    await page.poll();
+    await page.flag(true);
+    await page.pass(1_000);
+    await page.turn('share', true);
+    expect([await press(page), page.line()]).toEqual(['nothing', UNTIL_ANSWER]);
+    page.stop();
+  });
+});
+
+describe('a recording that the server names again after an answer that named none', () => {
+  it('turns off what came back at that answer, and brings it back when the Stay is stored', async () => {
+    const page = await withdrawalOpen('the meeting it fetched names it');
+    await cut(page, true);
+    page.serverSays(null);
+    await page.poll();
+    await page.flag(false);
+    await page.pass(1_000);
+    expect(page.live()).toBe('mic camera');
+
+    page.serverSays(FIRST);
+    await page.poll();
+    await page.pass(1_000);
+    expect([page.live(), page.line()]).toEqual(['nothing', UNTIL_ANSWER]);
+    expect([await press(page), page.state().consentControls.canStay]).toEqual(['nothing', true]);
+    page.stop();
+  });
+
+  it('turns the devices off while the withdrawal has no answer, and the answer brings them back', async () => {
+    const page = await openPage(FIRST, true);
+    await page.join();
+    await page.stay();
+    const answer = page.holdWithdrawal();
+    await page.withdraw();
+    page.serverSays(null);
+    await page.poll();
+    expect(page.live()).toBe('mic camera');
+
+    page.serverSays(FIRST);
+    await page.poll();
+    await page.pass(1_000);
+    expect([page.live(), await press(page), page.line()]).toEqual(['nothing', 'nothing', UNTIL_ANSWER]);
+    await answer();
+    await page.pass(1_000);
+    expect(page.live()).toBe('mic camera');
+    page.stop();
+  });
+});

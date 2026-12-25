@@ -239,6 +239,31 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
       return async () => { gate = null; release(); await settle(); };
     },
     poll: () => during(fetchDetail),
+    /** A poll leaves now with the server's answer of now. It arrives when the returned function is called. */
+    async pollLeaves() {
+      const answer = server;
+      let arrive = () => {};
+      const held = new Promise<void>((resolve) => { arrive = resolve; });
+      let fetching!: Promise<unknown>;
+      await act(async () => {
+        fetching = h.qc.fetchQuery({ queryKey, queryFn: async () => { await held; return answer; }, staleTime: 0 });
+        await flush();
+      });
+      return () => during(async () => { arrive(); await fetching; });
+    },
+    /** An event on the live socket about the meeting itself. */
+    async frame(frame: unknown) {
+      await during(() => h.receiveWs(frame));
+      await settle();
+    },
+    /** The page writes a meeting into its own copy, as after a change that the host made. `undefined` leaves the field out. */
+    async written(says: ServerSays | undefined) {
+      await act(async () => {
+        const { activeRecording: _left, ...rest } = meetingWith(null);
+        h.qc.setQueryData(queryKey, says === undefined ? rest : meetingWith(says));
+        await flush();
+      });
+    },
     async event(id: string, status: Parameters<typeof wsRec>[2], at: number, isConsentEnforced?: boolean | null) {
       await during(() => h.receiveWs(wsRec(`ev-${id}-${status}-${at}`, id, status, minute(at), {
         startedAt: id === 'rec-2' ? minute(20) : undefined, isConsentEnforced,
