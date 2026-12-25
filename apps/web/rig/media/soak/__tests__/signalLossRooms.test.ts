@@ -25,6 +25,7 @@ function run(script: Script) {
   let now = 0;
   const acts: Act[] = [];
   const asked: { cmd: string; needs: unknown }[] = [];
+  const limits: (number | undefined)[] = [];
   const pauses: number[] = [];
   const state: SamplerState = {
     overloadOn: false, resting: false, calmReloading: null, officeCut: null,
@@ -44,10 +45,11 @@ function run(script: Script) {
     docker: {} as SoakDocker,
     link: {
       waitFor: async () => {},
-      tell: async (_who: string, cmd: string, needs: unknown) => {
+      tell: async (_who: string, cmd: string, needs: unknown, limitMs?: number) => {
         asked.push({ cmd, needs });
+        if (cmd === 'look') limits.push(limitMs);
         if (cmd === 'simulate') script.simulate?.();
-        return { state: script.state?.() ?? 'connected' };
+        return { state: cmd === 'look' ? script.state?.() ?? 'connected' : 'connected' };
       },
       pause,
     } as unknown as DriverLink,
@@ -65,7 +67,7 @@ function run(script: Script) {
     ...(script.linkPause ? {} : { pause }),
     isDraining: () => false,
   });
-  return { runner, acts, asked, pauses, state };
+  return { runner, acts, asked, limits, pauses, state };
 }
 
 const kinds = (acts: Act[]) => acts.map((a) => a.kind);
@@ -133,6 +135,34 @@ describe('losing the signalling', () => {
     const error = String(r.acts[1]!.detail!.error);
     expect(error).toContain('refused');
     expect(error).not.toContain('topsecret-value');
+    // A loss that could not even be asked for is an error at once.
+    expect(r.pauses).toEqual([]);
+  });
+
+  test('one failed look does not end the wait', async () => {
+    let looks = 0;
+    const r = run({ backAfter: 4, state: () => { if (++looks === 1) throw new Error('page is busy'); return 'connected'; } });
+    await r.runner.runReload(cleo);
+    expect(kinds(r.acts)).toEqual(['calm-reload-start', 'calm-reload-end']);
+    expect(r.acts.at(-1)!.detail).toEqual({ comesBack: true, seconds: 4 });
+  });
+
+  test('looks that fail to the end are an error after 60 s, with the last of them in its text', async () => {
+    let looks = 0;
+    const r = run({ state: () => { throw new Error(`no answer ${++looks} topsecret-value`); } });
+    await r.runner.runReload(cleo);
+    expect(kinds(r.acts)).toEqual(['calm-reload-start', 'calm-error', 'calm-reload-end']);
+    expect(r.acts[1]!.t).toBe(60_000);
+    const error = String(r.acts[1]!.detail!.error);
+    expect(error).toContain(`no answer ${looks}`);
+    expect(error).not.toContain('topsecret-value');
+  });
+
+  test('a look that hangs gets 5 s at most, and never more than is left of the 60 s', async () => {
+    const r = run({});
+    await r.runner.runReload(cleo);
+    expect(r.limits[0]).toBe(5000);
+    expect(r.limits.slice(-3)).toEqual([5000, 4000, 2000]);
   });
 
   test('takes away only its own mark', async () => {
