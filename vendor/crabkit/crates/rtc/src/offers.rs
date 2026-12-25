@@ -37,15 +37,16 @@ impl Engine {
         }
     }
 
-    /// Tick: which clients had their time. It passes while the connection is up. The first one
-    /// can not come up without a good answer.
+    /// Tick: which clients had their time. It passes while the client is heard: [`crate::away`]
+    /// sees a loss much later. One that never came up is not heard, and needs a good answer for it.
     pub(crate) fn offers_tick(&mut self, passed: Duration, now: Instant) {
         let mut late = Vec::new();
         for (id, pc) in &mut self.pcs {
             let Some(p) = pc.pending.as_mut().filter(|p| pc.connected || p.refused.is_some()) else { continue };
-            if pc.heard.is_up() {
-                p.waited += passed;
+            if pc.ever_connected && !pc.heard.is_recent(now) {
+                continue;
             }
+            p.waited += passed;
             if p.waited >= ANSWER_WITHIN {
                 p.waited = Duration::ZERO;
                 late.extend(self.sub_by_pc.get(id).map(|sub| (*sub, p.refused)));

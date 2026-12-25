@@ -93,13 +93,18 @@ impl Heard {
         self.resumed = now;
     }
 
-    pub fn is_up(&self) -> bool {
-        self.link == Link::Up
+    /// Whether the client was there a moment ago: one that only listens sends the checks alone.
+    pub fn is_recent(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.last()) <= CHECKED_FOR
+    }
+
+    fn last(&self) -> Instant {
+        self.packet.min(self.check + CHECKED_FOR)
     }
 
     /// The state of the connection, if it is another one than at the last look.
     pub fn look(&mut self, now: Instant) -> Option<Link> {
-        let last = self.packet.min(self.check + CHECKED_FOR);
+        let last = self.last();
         let link = if now.saturating_duration_since(last) < SILENT_AFTER {
             Link::Up
         } else if now.saturating_duration_since(last.max(self.resumed)) < FAILED_AFTER {
