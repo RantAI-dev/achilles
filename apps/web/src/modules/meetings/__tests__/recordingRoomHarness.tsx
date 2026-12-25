@@ -212,6 +212,17 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
     withdrawalAnswer(answer?: (call: ConsentCall) => unknown) {
       answerConsent = (call) => (call.decision === 'withdraw' && answer ? answer(call) : storeAsSent(call));
     },
+    /** Holds back the answer to a withdrawal until the returned function is called. Without a function the server then stores it. */
+    holdWithdrawal(answer?: (call: ConsentCall) => unknown) {
+      let release = () => {};
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      answerConsent = async (call) => {
+        if (call.decision !== 'withdraw') return storeAsSent(call);
+        await held;
+        return answer ? answer(call) : storeAsSent(call);
+      };
+      return async () => { release(); await settle(); };
+    },
     /** How the server answers a Stay from now on; without a function it stores it. */
     stayAnswer(answer?: (call: ConsentCall) => unknown) {
       answerConsent = (call) => (call.decision === 'stay' && answer ? answer(call) : storeAsSent(call));
