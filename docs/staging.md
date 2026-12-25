@@ -410,9 +410,9 @@ LiveKit (`livekit/livekit-server`, pinned in `compose.yaml`) runs as uid `ACHILL
 (10003) at `10.203.71.11` and reads `/etc/achilles-staging/livekit.yaml` read-only. `install.sh`
 renders that file from `staging.env`: the API key and secret, `rtc.node_ip` set to the staging host
 address, media on TCP 7881 and UDP 7882, and the webhook `http://server:8080/internal/webhooks/livekit`.
-When Egress or the recorder is on it also sets `rtc.advertise_internal_ip`, so LiveKit advertises
-its compose address as well as the host address (see Optional Egress & Valkey and Optional recorder
-services).
+When Egress is on, or when `ACHILLES_RECORDING_BACKEND=rust` or the recorder project has
+containers, it also sets `rtc.advertise_internal_ip`, so LiveKit advertises its compose address as
+well as the host address (see Optional Egress & Valkey and Optional recorder services).
 Only the LiveKit server runs by default: no egress, ingress, TURN or Redis. At idle it uses about 15 to 35 MiB.
 The server verifies LiveKit's signed webhook on `POST /internal/webhooks/livekit` using
 `ACHILLES_LIVEKIT_API_KEY` and `ACHILLES_LIVEKIT_API_SECRET`, returning `204` once recorded (or `503`
@@ -502,94 +502,68 @@ padding, of exactly 32 random bytes. The server reads it from its environment. U
 white space, the server starts as usual, unless `ACHILLES_RECORDING_BACKEND` is `rust`. A value with
 white space around a key, or any value that is not the base64 of exactly 32 bytes, stops the start,
 and the message names the variable and never the value. `compose.yaml` passes
-`ACHILLES_RECORDING_BACKEND` and `ACHILLES_RECORDING_LOG_KEY` to `server` (empty when unset), and
-passes `ACHILLES_RECORDING_LOG_KEY` only to `server`, `recorder-capture` and `recorder-compose`.
-The key is a secret: never put it on a command line, in the database or in a backup. The daily dump
-and the dump before a deploy leave out the rows of `meeting_recording_log_keys`, the table meant for
-the per-recording data these keys are derived from, so a deleted key does not come back from a dump.
+`ACHILLES_RECORDING_BACKEND` and `ACHILLES_RECORDING_LOG_KEY` to `server` (empty when unset);
+`recorder.compose.yaml` passes `ACHILLES_RECORDING_LOG_KEY` to `recorder-capture` and
+`recorder-compose`. The key is a secret: never put it on a command line, in the database or in a
+backup. The daily dump and the dump before a deploy leave out the rows of
+`meeting_recording_log_keys`, so a deleted key does not come back from a dump.
 
 ### Optional recorder services
 
-The `recorder-capture` and `recorder-compose` services run the `achilles-recorder-app` program
-(`capture` and `compose`) behind the `recorder` compose profile, gated by
-`ACHILLES_RECORDER_ENABLED=true` in `/etc/achilles-staging/staging.env` (off by default when unset
-or `false`). Neither service publishes a port or defines a health check (each program watches its
-own loop and exits with code `70` on a stall so Docker restarts it). Both run with a read-only root
-filesystem, `cap_drop: [ALL]`, `no-new-privileges:true`, a non-root user (`ACHILLES_RECORDER_UID`,
-default `10005`), `pids_limit: 128`, `ulimits: core: 1` (1 byte, not 0: the kernel ignores 0 when
-piping core dumps to a handler), `restart: unless-stopped`, and `stop_grace_period: 30s`.
+The Rust recorder (`recorder-capture` and `recorder-compose`) runs in its own Compose project
+(`achilles-staging-recorder`, [recorder.compose.yaml](../deploy/staging/recorder.compose.yaml))
+joined to the app network as `external: true`. Routine app deploys, rollbacks and reconciles never
+touch, wait for or fail because of those containers. Manage them only with
+`sudo /opt/achilles-staging/bin/recorder.sh up|down|status [--force]`, which shares the deploy lock.
+
+Requirements before turning it on: the server release that reads `ACHILLES_RECORDING_BACKEND`
+(an older server ignores `rust` and keeps using Egress), migrations
+`20270211090000_meeting_recording_composing` and `20270211100000_meeting_recording_consents`, and
+the `pg_dump` exclusion for `public.meeting_recording_log_keys`.
 
 | `staging.env` key | Default | Meaning |
 | :--- | :--- | :--- |
-| `ACHILLES_RECORDER_ENABLED` | `false` | `true` enables the `recorder` compose profile (`recorder-capture` and `recorder-compose`). |
-| `ACHILLES_RECORDER_IMAGE` | (required when enabled) | Local image reference for both recorder services (`pull_policy: never`; never tied to `ACHILLES_IMAGE_TAG`). |
-| `ACHILLES_RECORDING_BACKEND` | `egress` | Passed to `server`: `egress` (or empty) uses Egress; `rust` uses the recorder services and requires `ACHILLES_RECORDER_ENABLED=true` and `ACHILLES_RECORDING_LOG_KEY`. |
-| `ACHILLES_RECORDING_LOG_KEY` | generated when enabled | Standard base64 with padding of 32 random bytes, generated once by `install.sh` and never replaced or printed. |
-| `ACHILLES_RECORDER_UID` | `10005` | Non-root uid and gid for both recorder services and owner of `recorder-compose-scratch`. |
-| `ACHILLES_RECORDER_CAPTURE_CPUS` | `1.0` | CPU limit for `recorder-capture`. |
-| `ACHILLES_RECORDER_CAPTURE_MEM_LIMIT` | `384m` | Memory limit (with equal swap limit, so no swap) for `recorder-capture`. |
-| `ACHILLES_RECORDER_COMPOSE_CPUS` | `3.0` | CPU limit for `recorder-compose` (`cpu_shares: 256`). |
-| `ACHILLES_RECORDER_COMPOSE_MEM_LIMIT` | `1536m` | Memory limit (with equal swap limit, so no swap) for `recorder-compose`. |
+| `ACHILLES_RECORDER_IMAGE` | required by `recorder.sh` | Local image reference (`pull_policy: never`). |
+| `ACHILLES_RECORDING_BACKEND` | `egress` | Passed to `server`: `egress` (or empty) or `rust`. |
+| `ACHILLES_RECORDING_LOG_KEY` | unset | Canonical padded base64 of 32 random bytes; checked before deploys, rollbacks, restores and `recorder.sh up`. |
+| `ACHILLES_RECORDER_UID` | `10005` | Non-zero uid and gid for both containers. |
+| `ACHILLES_RECORDER_CAPTURE_CPUS` / `_MEM_LIMIT` | `1.0` / `384m` | Limits for `recorder-capture` (no swap). |
+| `ACHILLES_RECORDER_COMPOSE_CPUS` / `_MEM_LIMIT` | `3.0` / `1536m` | Limits for `recorder-compose` (`cpu_shares: 256`, no swap, `/tmp` scratch volume). |
 
-- **Image build and loading:** build the image from the repository root (WebM is the default):
-  `docker build -f recorder/Dockerfile -t achilles-recorder:local .`
-  `--build-arg RECORDER_FORM=mp4` builds the MP4 form, on the machine that runs it. Load the built
-  image on the VM (for example `sudo docker load -i achilles-recorder.tar`). Both services set
-  `pull_policy: never`, so routine deploys never pull or recreate them. `compose.yaml` omits `:?` on
-  `ACHILLES_RECORDER_IMAGE` so stacks with the profile off still render; `install.sh` refuses a
-  missing image name, and `stg_check_recorder_prereqs` (called before deploys, reconciles, rollbacks,
-  restores, and `stg_up`) verifies the image is loaded locally and `ACHILLES_RECORDING_LOG_KEY` is
-  canonical padded base64 of 32 bytes whenever non-empty.
-- **Differences from local `docker-compose.yml`:** staging uses `pull_policy: never` without a
-  `build:` block (images are built elsewhere and loaded), sets `ACHILLES_ENV: staging`, exposes the
-  resource limits and `ACHILLES_RECORDER_UID` as `staging.env` variables, marks `seaweedfs-init`
-  `required: false` for external S3 mode, adds `livekit: service_healthy` on `recorder-capture`, and
-  pre-owns `recorder-compose-scratch` as `10005:10005` mode `700` in `install.sh`.
-- **Live-media deploys:** `recorder-capture` and `recorder-compose` are checked with the media
-  services during deploys, so they are only recreated while `sessions=0`. When the recorder is
-  enabled or `recorder-capture` is running, `stg_live_media_sessions` also counts active `rust`
-  recordings (`starting`, `recording`, `stopping`) from PostgreSQL, covering hidden participants
-  and takeover windows that LiveKit room counts can omit. A recreate of `recorder-compose` only
-  repeats a compose job.
-- **Scratch volume:** `recorder-compose` mounts `recorder-compose-scratch` at `/tmp` (the program
-  creates `/tmp/achilles-recorder` with mode `0700`, stops at 5 GiB, and empties it after each job),
-  owned by `ACHILLES_RECORDER_UID` with mode `700`.
-- **Enabling order:**
-  1. Ensure the staging release already includes the `pg_dump` exclusion for
-     `public.meeting_recording_log_keys` and the `meeting_recording_composing` migration.
-  2. Load the recorder image on the VM with `docker load`.
-  3. Set `ACHILLES_RECORDER_ENABLED=true` and `ACHILLES_RECORDER_IMAGE=<image>` in
-     `/etc/achilles-staging/staging.env`, then run
-     `sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh`. This generates
-     `ACHILLES_RECORDING_LOG_KEY` (if absent), ensures `recorder-compose-scratch`, and renders
-     `livekit.yaml` with `rtc.advertise_internal_ip: true` (without `redis` when Egress is off).
-  4. Confirm `sessions=0` with `sudo /opt/achilles-staging/bin/deploy.sh --media-status`, restart
-     `achilles-staging-livekit-1` so it reloads `livekit.yaml`, and run
-     `sudo /opt/achilles-staging/bin/deploy.sh --reconcile` (or wait for the next deploy) to start
-     the recorder services.
-  5. Switch the backend only while no recording is being made: set
-     `ACHILLES_RECORDING_BACKEND=rust` in `/etc/achilles-staging/staging.env` and run
-     `sudo /opt/achilles-staging/bin/deploy.sh --reconcile`.
-- **Going back to Egress:** switch the backend only while no recording is being made.
-  1. Set `ACHILLES_RECORDING_BACKEND=egress` (or remove the line) in
-     `/etc/achilles-staging/staging.env` and run
-     `sudo /opt/achilles-staging/bin/deploy.sh --reconcile`.
-  2. Keep the recorder services running until no `rust` recording remains unfinished:
-     `SELECT count(*) FROM meeting_recordings WHERE recorder_backend = 'rust' AND status NOT IN ('ready', 'failed');`
-     must return `0` (unlike `stg_active_rust_recordings`, this also covers `composing` and
-     `processing` so compose stays up until every unfinished recording has its finished file).
-  3. Set `ACHILLES_RECORDER_ENABLED=false` in `/etc/achilles-staging/staging.env`, run
-     `sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh` (which removes
-     `rtc.advertise_internal_ip` from `livekit.yaml` when Egress is also off), confirm
-     `sessions=0`, restart `achilles-staging-livekit-1` if Egress is also off, and run
-     `sudo /opt/achilles-staging/bin/deploy.sh --reconcile`, which removes the recorder containers.
-- **Lost or changed key:** each recording's log key is derived from `ACHILLES_RECORDING_LOG_KEY`
-  and the row's salt in `meeting_recording_log_keys`, tagged with the master key's id. If the
-  master key is lost or changed while recordings are not finished, their raw logs cannot be
-  decrypted: a capture worker cannot continue with a mismatched key, and a compose worker leaves
-  the recording waiting until its 72-hour deadline passes, after which it becomes `failed` and its
-  raw logs are purged. Change `ACHILLES_RECORDING_LOG_KEY` only while `meeting_recording_log_keys`
-  is empty.
+- **Image build:** `docker build -f recorder/Dockerfile -t achilles-recorder:local .` (WebM default).
+  `--build-arg RECORDER_FORM=mp4` builds the MP4 form, on the machine that runs it.
+- **Turning on:**
+  1. Add `ACHILLES_RECORDING_LOG_KEY` (generated with `openssl rand -base64 32`) to
+     `/etc/achilles-staging/staging.env`.
+  2. Load the image with `sudo docker load -i achilles-recorder.tar` and set
+     `ACHILLES_RECORDER_IMAGE` in `staging.env`.
+  3. Run `sudo /opt/achilles-staging/bin/recorder.sh up`. It checks the key, image, limits, UID,
+     network, PostgreSQL and `meeting_recording_consents`, starts both containers, and prints the
+     image ID. On failure it stops the project again.
+  4. If Egress is off, run `install.sh` (adds `rtc.advertise_internal_ip: true` to `livekit.yaml`)
+     and restart `achilles-staging-livekit-1` when `sessions=0`.
+  5. While no recording is being made, set `ACHILLES_RECORDING_BACKEND=rust` in `staging.env` and
+     run `sudo /opt/achilles-staging/bin/deploy.sh --reconcile`.
+- **Turning off:** set `ACHILLES_RECORDING_BACKEND=egress` and run `deploy.sh --reconcile`. Wait
+  until `SELECT count(*) FROM meeting_recordings WHERE recorder_backend = 'rust' AND status NOT IN ('ready', 'failed');`
+  returns `0` (`recorder.sh status` prints it; unlike `stg_rust_recordings_count active`, this also
+  covers `composing` and `processing`). Then run `sudo /opt/achilles-staging/bin/recorder.sh down`,
+  which removes the containers and the scratch volume.
+- **New image:** load it with `docker load`, wait for count `0` (or pass `--force`), and run
+  `sudo /opt/achilles-staging/bin/recorder.sh up`.
+- **Stopping during a recording:** stopping `recorder-capture` leaves the recording open until a
+  new process takes over after its lease, leaving a gap (up to ~20 s plus start time); after a hard
+  kill, data not yet uploaded is lost too. Stopping `recorder-compose` loses no data; the next
+  process repeats the compose job. `up` and `down` refuse while any `rust` recording is unfinished
+  (or the count is `unknown`) unless `--force` is given.
+- **Interactions:** `stg_live_media_sessions` counts active `rust` recordings when
+  `ACHILLES_RECORDING_BACKEND=rust` or the recorder project is running, before checking LiveKit
+  health, so LiveKit changes defer. `restore.sh` stops running recorder services with `server` and
+  restarts only what ran before (on failure too). `recreate-network.sh` refuses while the recorder
+  project has containers until `recorder.sh down` is run.
+- **Lost or changed key:** unfinished recordings cannot be decrypted and fail after the 72-hour
+  compose deadline, when their raw logs are purged. Change the key only when
+  `meeting_recording_log_keys` is empty.
 
 `ACHILLES_BLOB_MAX_SIZE_BYTES` in `staging.env` sets the largest single-upload blob the server
 accepts (range 1 to 104857600 bytes, default 26214400). Empty means the default; `compose.yaml`
