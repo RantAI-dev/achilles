@@ -6,7 +6,7 @@ const HOUR = 60 * MIN;
 const BASE = 1_700_000_000_000;
 
 describe('monotonic soak clock', () => {
-  test('stays monotonic when wall clock jumps back 10 m for an hour and forward again (P9)', () => {
+  test('stays monotonic when wall clock jumps back 10 m for an hour and forward again', () => {
     let mono = 1000;
     let wallShift = 0;
     const clock = createSoakClock({
@@ -32,7 +32,7 @@ describe('monotonic soak clock', () => {
     expect(clock.wallOffset()).toBe(0);
   });
 
-  test('stays monotonic when wall clock steps back 10 m until the end (P9b)', () => {
+  test('stays monotonic when wall clock steps back 10 m until the end', () => {
     let mono = 0;
     let wallShift = 0;
     const clock = createSoakClock({
