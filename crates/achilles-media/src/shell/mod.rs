@@ -290,11 +290,7 @@ impl Shell {
         }
         let forwarded = headers.get_all("x-forwarded-for");
         let forwarded: Vec<&str> = forwarded.iter().filter_map(|v| v.to_str().ok()).collect();
-        let place = peer.place().claim(&forwarded.join(","));
-        place.map_err(|full| match full {
-            Full::Server => Refusal::FULL,
-            Full::Address => Refusal::ADDRESS,
-        })?;
+        peer.place().claim(&forwarded.join(","))?;
         let version = if uri.path().starts_with("/rtc/v1") {
             Version::RtcV1
         } else {
@@ -308,6 +304,15 @@ impl Shell {
         let config = &self.config;
         let longest = self.engine.decisions_kept();
         request.read(&config.keys, &config.limits, longest, (config.clock)())
+    }
+}
+
+impl From<Full> for Refusal {
+    fn from(full: Full) -> Self {
+        match full {
+            Full::Server => Self::FULL,
+            Full::Address => Self::ADDRESS,
+        }
     }
 }
 
@@ -330,6 +335,7 @@ async fn validate(
     headers: HeaderMap,
 ) -> Result<Response, Refusal> {
     let arrival = shell.check(&peer, &uri, &headers)?;
+    peer.place().may_join()?;
     let (room, identity) = (arrival.params.room, arrival.params.grants.identity);
     let issued_at = arrival.check.issued_at;
     let allowed = shell.engine.may_join(room, identity, issued_at).await;
@@ -345,13 +351,14 @@ async fn open(
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
     headers: HeaderMap,
 ) -> Result<Response, Refusal> {
-    let arrival = shell.check(&peer, &uri, &headers).inspect_err(|refusal| {
+    let refused = |refusal: &Refusal| {
         tracing::info!(
             status = refusal.status.as_u16(),
             reason = refusal.text,
             "join refused"
         );
-    })?;
+    };
+    let arrival = shell.check(&peer, &uri, &headers).inspect_err(refused)?;
     let upgrade = upgrade.map_err(|_| Refusal::NO_WEBSOCKET)?;
     let frame = shell.config.limits.frame();
     let upgrade = upgrade
@@ -364,13 +371,14 @@ async fn open(
     let protocol = params.client.protocol;
     let offer_with_join = params.publisher_offer.is_some();
     let resumed = params.reconnect;
+    // Before the engine is asked. A person without a place changes nothing in the room, and nobody
+    // else gets the place while the engine answers.
+    let place = peer.place().join().map_err(Refusal::from);
+    place.inspect_err(refused)?;
     // Before the join, so that no change falls between the two.
     let hearing = shell.changes.listen(&room, &params.grants.identity);
     let joined = shell.engine.join_with_token(params, check).await;
     match joined {
-        // Somebody else got the place while the engine was asked. Dropping the session tells the
-        // engine that the connection has closed.
-        Ok(_) if !peer.place().keep() => Err(Refusal::FULL),
         Ok(session) => {
             tracing::info!(?room, participant = %session.participant_sid, resumed, "joined");
             let talk = Talk {

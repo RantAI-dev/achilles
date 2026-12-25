@@ -257,7 +257,7 @@ impl AsyncWrite for Connection {
 /// A socket that is closed with unread bytes resets the connection, and the client then loses
 /// the reason it was just sent. So a connection with a reason ends its own half first, and reads
 /// and forgets what the client still sends, for a short time and a bounded number of bytes, or
-/// until somebody else needs the place.
+/// until somebody else needs the place. Nobody is joined with it any more, so that is allowed.
 impl Drop for Connection {
     fn drop(&mut self) {
         if !self.shared.explained.load(Ordering::Acquire) {
@@ -268,6 +268,7 @@ impl Drop for Connection {
         else {
             return;
         };
+        self.shared.place.over();
         let (shared, times) = (self.shared.clone(), self.times);
         runtime.spawn(async move {
             let until = Instant::now() + times.linger;
@@ -352,14 +353,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_connection_that_is_ending_makes_way() {
+    async fn a_connection_that_is_ending_makes_way_whoever_had_it() {
+        for joined in [false, true] {
+            is_ending_and_makes_way(joined).await;
+        }
+    }
+
+    async fn is_ending_and_makes_way(joined: bool) {
         let limits = ShellLimits {
             linger: PATIENCE * 10,
             ..Default::default()
         };
         let (doors, connection, _client) = one_place(limits).await;
         let shared = Arc::downgrade(&connection.shared);
-        Peer(connection.shared.clone()).explained();
+        let peer = Peer(connection.shared.clone());
+        if joined {
+            assert_eq!(peer.place().join(), Ok(()));
+        } else {
+            assert!(peer.place().keep(), "as a call of the server API");
+        }
+        peer.explained();
+        drop(peer);
         drop(connection);
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(shared.upgrade().is_some(), "it still waits for the client");

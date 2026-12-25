@@ -61,11 +61,12 @@ pub struct ShellLimits {
     ///
     /// The browser gives up on the join after 15 seconds. Ten leave it time to hear a reason.
     pub accept_to_join: Duration,
-    /// Open connections in total. Past it a client is told to come back later. When the spare
-    /// ones are taken as well, a new connection gets the place of the oldest one that has not
+    /// People who have joined, each with one connection. Past it a client is told to come back
+    /// later. Connections that have not joined do not count. When there are as many in total as
+    /// this and the spare ones together, a new one gets the place of the oldest one that has not
     /// joined and carries no call of the server API.
     ///
-    /// One person has one. The memory a connection can hold is one message being read, one being
+    /// The memory a connection can hold is one message being read, one being
     /// written and the messages that wait for it (4 MiB): a few GiB if all 1,024 try hard.
     pub connections: usize,
     /// Connections past `connections` that are still accepted, to be told so, to answer health

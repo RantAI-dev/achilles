@@ -5,9 +5,9 @@
 //! which room the request is about: that is compared as soon as it has been read, before anything
 //! else is looked at.
 //!
-//! **Places.** A call does not ask for a place as a join does ([`super::doors`]). It uses the
-//! connections past the limit, which are there for short answers, and when those are taken as
-//! well it gets the place of one that nothing depends on. From the moment its token has passed, no
+//! **Places.** A call does not ask for a place as a join does ([`super::doors`]), because it is no
+//! person. There are more connections than places for people, and when those are taken as well a
+//! call gets the place of one that nothing depends on. From the moment its token has passed, no
 //! other connection gets its own. So a host can remove somebody while the server is full of
 //! clients. A connection carries one call and closes: our server makes
 //! a few calls a minute, and connections kept open for the next one would take up the few that are
