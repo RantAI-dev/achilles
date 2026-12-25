@@ -41,6 +41,8 @@ import { createPresenceHints } from './roomPresence';
 
 const REACTION_TTL_MS = 4000;
 const MAX_REACTIONS = 20;
+/** Longest wait for the devices to go off before a reconnect is reported. */
+const DEVICES_OFF_CAP_MS = 1000;
 
 const encoder = new TextEncoder();
 
@@ -171,12 +173,13 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         emit();
       }
 
+      // The room's own word: `isRecording` follows only once a new connection is complete.
       const shouldSuppress = (): boolean =>
         Boolean(
           options.suppressAutoPublishIfRecording &&
             !(options.isRecordingConsented
-              ? options.isRecordingConsented(isRecording)
-              : !isRecording)
+              ? options.isRecordingConsented(Boolean(room.isRecording))
+              : !room.isRecording)
         );
 
       const disableLocalMicrophone = async (bestEffort = false): Promise<void> => {
@@ -241,8 +244,11 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           reconnectEpoch += 1;
           emit();
         };
+        // A device the browser still asks about sends nothing, and the client looks for its track for ten seconds.
+        // The page asks the server without waiting for that. Turned on again, the device waits (deviceSwitches.ts).
+        const cap = () => new Promise<void>((resolve) => { setTimeout(resolve, DEVICES_OFF_CAP_MS); });
         if (mayPublishAfterCut()) report();
-        else void disableLocalMediaTracks().then(report);
+        else void Promise.race([disableLocalMediaTracks(), cap()]).then(report);
       };
 
       room.on(lk.RoomEvent.ConnectionStateChanged, (state) => {
@@ -261,7 +267,8 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         }
         // In this order: the page notes what was on at the cut before it is asked and before anything goes off.
         emit();
-        // The client publishes the local tracks again before it reports `Reconnected`.
+        // The client publishes the local tracks again before it reports `Reconnected`. A second restart during the same
+        // cut changes no state and is not asked about here: `shouldSuppress` is asked before every track goes out.
         const restarts = state === lk.ConnectionState.Reconnecting && !leftByUser;
         if (restarts && !mayPublishAfterCut()) void disableLocalMediaTracks().then(emit);
       });

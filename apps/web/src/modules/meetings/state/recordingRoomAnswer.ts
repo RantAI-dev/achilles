@@ -534,8 +534,9 @@ export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void
   const wasChangingDevices = check.isChangingDevices || check.renewal !== null;
   if (check.isHolding && !cut && !reconnected && !wasChangingDevices) {
     consent.preReconnectMedia = followHeldDevices(check, consent.preReconnectMedia, localFlags(snapshot));
-  } else if (!check.isHolding && !wasChangingDevices && !consent.withdrawal) {
-    // While the page follows a withdrawal, what was on at the press stays what the person wants on.
+  } else if (!check.isHolding && !wasChangingDevices && !consent.withdrawal && !(check.awaitingAnswer && !check.isAsking)) {
+    // Not while the page follows a withdrawal, nor between a cut and its report: a device can be off then without a
+    // press. Presses are noted by themselves.
     consent.preReconnectMedia = decision.nextPreReconnect;
   }
   if (reconnected) check.isChangingDevices = false;
