@@ -36,6 +36,10 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
       expectedExit.delete(part);
       return;
     }
+    if (part.startsWith('tc-')) {
+      fault('overload', `shaper container ${part} exited unexpectedly`);
+      return;
+    }
     const room = activeRoom.get(part);
     if (room) fault(room, `container ${part} exited unexpectedly`);
     else if (part === 'server' || part === 'driver' || part === 'ana') fault(undefined, `container ${part} stopped`);

@@ -144,32 +144,24 @@ export function judgeCalmAllTime(
   return { name, outcome: 'holds', detail: summary };
 }
 
-function overloadDroppedPackets(acts: readonly Act[]): { known: boolean; total: number } {
-  const stops = acts.filter((a) => a.kind === 'overload-stop');
-  if (stops.length === 0) return { known: false, total: 0 };
-  let known = false;
-  let total = 0;
-  for (const s of stops) {
-    const up = s.detail?.droppedUp;
-    const down = s.detail?.droppedDown;
-    if (typeof up === 'number' || typeof down === 'number') {
-      known = true;
-      total += (typeof up === 'number' ? up : 0) + (typeof down === 'number' ? down : 0);
-    }
-  }
-  return { known, total };
-}
-
-/** Spans where an overload failed to start or exited early, running until the next overload-start. */
+/** Spans where an overload failed, crashed, had unknown drops, or dropped zero packets. */
 function failedOverloadSpans(acts: readonly Act[]): { start: number; end: number }[] {
   const sorted = [...acts].sort((a, b) => a.t - b.t);
   const starts = sorted.filter((a) => a.kind === 'overload-start');
+  const stops = sorted.filter((a) => a.kind === 'overload-stop');
   const faults = sorted.filter((a) => a.kind === 'rig-fault' && a.room === 'overload');
   const spans: { start: number; end: number }[] = [];
   for (let i = 0; i < starts.length; i++) {
     const start = starts[i]!.t;
     const nextStart = starts[i + 1]?.t ?? Infinity;
-    if (faults.some((f) => f.t >= start - 5000 && f.t < nextStart)) {
+    const hasFault = faults.some((f) => f.t >= start - 5000 && f.t < nextStart);
+    const stop = stops.find((st) => st.t >= start && st.t < nextStart);
+    const up = stop?.detail?.droppedUp;
+    const down = stop?.detail?.droppedDown;
+    const dropsKnown = typeof up === 'number' || typeof down === 'number';
+    const dropsTotal = (typeof up === 'number' ? up : 0) + (typeof down === 'number' ? down : 0);
+    const badStop = stop !== undefined && (!dropsKnown || dropsTotal === 0);
+    if (hasFault || badStop) {
       spans.push({ start, end: nextStart });
     }
   }
@@ -224,13 +216,6 @@ export function judgeCalmOverload(
     offMinutes: off.length,
   };
   const extra = excludedOverload > 0 ? ` excludedOverload=${excludedOverload}` : '';
-  const drops = overloadDroppedPackets(acts);
-  if (drops.known && drops.total === 0) {
-    return {
-      row: { name, outcome: 'can-not-tell', detail: `no overload period dropped any packet on the shaped server link${extra}` },
-      summary,
-    };
-  }
   const minOn = Math.max(2, Math.ceil(expectedOn / 2));
   const minOff = Math.max(2, Math.ceil(expectedOff / 2));
   if (nonReload.length > 0 && voidedCount > nonReload.length / 3) {

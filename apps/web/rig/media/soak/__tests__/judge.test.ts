@@ -412,7 +412,7 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(report.drain.end).not.toBeNull();
   });
 
-  test('overload is excluded from People, checked in Rooms after overload-stop, and needs dropped packets', () => {
+  test('overload is excluded from People, checked in Rooms after overload-stop, and drops checked per period', () => {
     const f = healthyFixture();
     f.acts.push(
       { t: T0 + 10 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
@@ -424,6 +424,18 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     const r = judgeSoak(f);
     expect(rowOf(r, 'People').outcome).toBe('holds');
     expect(rowOf(r, 'Calm room beside the overloaded one').outcome).toBe('can-not-tell');
+
+    // Unknown drops (P13a) in one period exclude that period's minutes and report excludedOverload.
+    const u = healthyFixture();
+    u.acts.push(
+      { t: T0 + 10 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
+      { t: T0 + 20 * MIN, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: null, droppedDown: null } },
+      { t: T0 + 30 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
+      { t: T0 + 40 * MIN, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: 500, droppedDown: 50 } },
+    );
+    const uRow = rowOf(judgeSoak(u), 'Calm room beside the overloaded one');
+    expect(uRow.outcome).toBe('can-not-tell');
+    expect(uRow.detail).toContain('excludedOverload=');
 
     const linger = f.samples.find((s) => s.t === T0 + 22 * MIN)!;
     linger.apiRooms!.push({ name: 'overload', people: 0 });
@@ -552,7 +564,7 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
       { t: T0 + 10 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
       { t: T0 + 20 * MIN, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: -5, droppedDown: Number.NaN } },
     );
-    expect(rowOf(judgeSoak(badDrops), 'Calm room beside the overloaded one').outcome).toBe('holds');
+    expect(rowOf(judgeSoak(badDrops), 'Calm room beside the overloaded one').outcome).toBe('can-not-tell');
   });
 
   test('apiFrom/apiTo prevent straddling samples from failing Rooms, People, or Office', () => {
