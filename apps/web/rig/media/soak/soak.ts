@@ -29,6 +29,7 @@ import { buildConfig, buildPlan, CALM_PEOPLE } from './plan.ts';
 import { reportFolder } from './report.ts';
 import { createRoomRunner } from './rooms.ts';
 import { createSampler, type SamplerState } from './sampler.ts';
+import { teardownSoak } from './teardown.ts';
 import type { Act, OverloadWindowState, SoakConfig } from './types.ts';
 
 const SIGNAL_PORT = 7880;
@@ -115,21 +116,27 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
       writeAct({ kind: 'stop-reason', detail: { reason: stoppedEarly } });
       link.end(stoppedEarly);
     }
-    await link.finish().catch(() => {});
-    link.close();
-    stopWatching();
-    await docker.close();
-    try {
-      for (const { part, text } of await docker.logs()) {
-        writeFileSync(join(out, 'logs', `${part}.log`), redact(text, [keys.secret]));
-      }
-    } finally {
-      await docker.sweep();
-      rmSync(temp, { recursive: true, force: true });
-      const { report, markdown } = reportFolder(out);
-      exitCode = report.exitCode;
-      console.log(`\n${markdown}`);
-    }
+    exitCode = await teardownSoak({
+      run,
+      outDir: out,
+      finish: async () => {
+        await link.finish().catch(() => {});
+        link.close();
+        stopWatching();
+        await docker.close();
+      },
+      saveLogs: async () => {
+        for (const { part, text } of await docker.logs()) {
+          writeFileSync(join(out, 'logs', `${part}.log`), redact(text, [keys.secret]));
+        }
+      },
+      writeReport: () => {
+        const { report, markdown } = reportFolder(out);
+        return { exitCode: report.exitCode, markdown };
+      },
+      sweep: () => docker.sweep(),
+      cleanupTemp: () => rmSync(temp, { recursive: true, force: true }),
+    });
   });
 
   try {
