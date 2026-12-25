@@ -134,6 +134,7 @@ reconcile_stack() {
   reconcile_host="$(env_get ACHILLES_STAGING_HOST)"
   reconcile_port="$(env_get ACHILLES_APP_PORT)"; reconcile_port="${reconcile_port:-8443}"
   [ -n "$reconcile_host" ] || stg_die "reconcile: ACHILLES_STAGING_HOST is not set in $STG_ENV_FILE"
+  stg_check_recorder_prereqs || exit 1
 
   egress_on=0
   stg_egress_enabled && egress_on=1
@@ -268,6 +269,7 @@ app_port="${app_port:-8443}"
 max_wait="$(env_get ACHILLES_MEDIA_WAIT_MINUTES)"
 max_wait="${max_wait:-120}"
 [[ "$max_wait" =~ ^(0|[1-9][0-9]{0,5})$ ]] || stg_die "invalid ACHILLES_MEDIA_WAIT_MINUTES in $STG_ENV_FILE: $max_wait"
+stg_check_recorder_prereqs || exit 1
 
 stg_log "checking $STG_SERVER_IMAGE:$STG_MOVING_TAG"
 if ! docker pull "$STG_SERVER_IMAGE:$STG_MOVING_TAG" >/dev/null; then
