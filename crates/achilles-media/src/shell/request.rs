@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use crabkit_auth::{ClaimGrants, VideoGrant};
 use crabkit_proto as pb;
 use crabkit_proto::Message as _;
-use crabkit_rtc::JoinParams;
+use crabkit_rtc::{JoinParams, is_kept_for_servers};
 use pb::client_info::Sdk;
 use percent_encoding::percent_decode_str;
 
@@ -50,6 +50,8 @@ impl Refusal {
     pub(crate) const NO_ROOM: Self = Self::denied("requested room does not exist");
     const NO_TOKEN: Self = Self::denied("no permissions to access the room");
     const NO_JOIN: Self = Self::denied("permissions denied");
+    const NOT_FOR_CLIENTS: Self =
+        Self::denied("permissions denied: an attribute of this name is kept for servers");
     const TOO_LONG: Self = Self::denied("invalid token: valid for too long");
 
     const fn later(text: &'static str) -> Self {
@@ -378,6 +380,9 @@ fn own_details(
         return Err(Refusal::denied(
             "permissions denied: cannot update metadata",
         ));
+    }
+    if attributes.keys().any(|key| is_kept_for_servers(key)) {
+        return Err(Refusal::NOT_FOR_CLIENTS);
     }
     participant("", &metadata, &attributes, limits)?;
     // The engine adds them to those of the token, so it is the sum that has to fit.

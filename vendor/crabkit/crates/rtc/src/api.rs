@@ -9,6 +9,7 @@ use pb::signal_response::Message as Resp;
 
 use crate::engine::{Engine, ServiceEvent};
 use crate::pc::ChannelKind;
+use crate::request_checks::attributes_fit;
 
 /// API failure, mapped to Twirp codes by the service layer.
 #[derive(Debug, thiserror::Error)]
@@ -126,6 +127,9 @@ impl Engine {
         }
         if lim.max_participant_name_length > 0 && req.name.len() > lim.max_participant_name_length {
             return Err(ApiError::InvalidArgument("name exceeds limits".into()));
+        }
+        if !attributes_fit(lim, &self.parts[&pid].attributes, &req.attributes) {
+            return Err(ApiError::InvalidArgument("attributes exceed limits".into()));
         }
         let p = self.parts.get_mut(&pid).unwrap();
         if !req.metadata.is_empty() {

@@ -10,6 +10,7 @@ use crate::engine::{Engine, ServiceEvent, unix_ms};
 use crate::ids;
 use crate::pc::{Pc, PcId, PcRole};
 use crate::queue::LocalQueue;
+use crate::request_checks::attributes_fit;
 use crate::room::Room;
 use crate::state::{Participant, ParticipantState, Pid};
 
@@ -62,6 +63,8 @@ pub enum JoinError {
     MaxParticipants,
     #[error("requested room does not exist")]
     RoomNotFound,
+    #[error("attributes exceed limits")]
+    AttributesTooLarge,
     #[error("could not resume participant: state mismatch")]
     StateMismatch(pb::LeaveRequest),
 }
@@ -71,6 +74,7 @@ impl JoinError {
         match self {
             Self::RoomNotFound => 404,
             Self::MaxParticipants => 503,
+            Self::AttributesTooLarge => 400,
             Self::RoomClosed | Self::StateMismatch(_) => 500,
         }
     }
@@ -235,6 +239,11 @@ impl Engine {
                 }
             }
         }
+        // those of the client are added to those of its token, below
+        let brought = params.grants.attributes.clone().unwrap_or_default();
+        if !attributes_fit(&self.cfg.limit, &brought, &params.attributes.clone().unwrap_or_default()) {
+            return Err(JoinError::AttributesTooLarge);
+        }
         if let Some(old) = existing {
             self.close_participant(old, pb::DisconnectReason::DuplicateIdentity, true);
         }
@@ -282,7 +291,7 @@ impl Engine {
         // subscriber session: home shard for small rooms, spread when large
         let sub_host = if single_pc { self.shard } else { self.place_sub(&params.room) };
 
-        let mut attributes = params.grants.attributes.clone().unwrap_or_default();
+        let mut attributes = brought;
         if let Some(a) = &params.attributes {
             for (k, v) in a {
                 if v.is_empty() {
