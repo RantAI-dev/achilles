@@ -1,6 +1,6 @@
 /** Table of broken-server rules and proofs for eight of the cases. */
 import { expect, test } from 'bun:test';
-import type { Commands } from '../../driver/protocol.ts';
+import type { Commands, PersonView } from '../../driver/protocol.ts';
 import type { RigEvent } from '../../types.ts';
 import type { Case, Stage } from '../types.ts';
 import { lastWord } from '../suite/lastWord.ts';
@@ -339,6 +339,33 @@ const ROWS: Row[] = [
       others: view.others.map((p) =>
         (p.identity === 'ana' ? { ...p, tracks: [...p.tracks, { source: 'camera', sid: 'TR_old', muted: false }] } : p)),
     })),
+    result: 'fail',
+    checkOrReason: 'round 1: nobody keeps the old track and ana sid is unchanged',
+  },
+  {
+    name: 'publish-again: old track kept after the race',
+    which: looks(publishAgain, 'ben', (view, nth) => (nth <= 5 ? view : {
+      ...view,
+      others: view.others.map((p) =>
+        (p.identity === 'ana' ? { ...p, tracks: [...p.tracks, { source: 'camera', sid: 'TR_old', muted: false }] } : p)),
+    })),
+    result: 'fail',
+    checkOrReason: 'after the race nobody keeps the old track',
+  },
+  {
+    name: 'publish-again: the camera keeps its track id',
+    which: tells(publishAgain, async (tell, who, name, needs) => {
+      const out = await tell(who, name, needs);
+      if (name === 'publish' && needs.source === 'camera') return { ...(out as object), trackId: 'TR_same' };
+      if (name !== 'look') return out;
+      const same = (p: PersonView) => ({ ...p, tracks: p.tracks.map((t) => (t.source === 'camera' ? { ...t, sid: 'TR_same' } : t)) });
+      const view = out as View;
+      return { ...view, me: same(view.me), others: view.others.map(same) };
+    }),
+    wrong: {
+      event: (e) => (e.k === 'state' && e.name === 'trackSubscribed' && e.detail?.source === 'camera'
+        ? { ...e, detail: { ...e.detail, track: 'TR_same' } } : e),
+    },
     result: 'fail',
     checkOrReason: 'round 1: nobody keeps the old track and ana sid is unchanged',
   },
