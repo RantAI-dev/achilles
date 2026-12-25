@@ -89,6 +89,10 @@ impl Settings {
                 .ok_or(error(name, "must be the IP address that clients reach"))
         };
         let node = reached(NODE_IP, &required(NODE_IP)?)?;
+        // Such a socket takes no packet from an IPv6 address, so nobody would hear or see anything.
+        if node.is_ipv6() && host.is_ipv4() {
+            return Err(error(NODE_IP, "must be IPv4 as ACHILLES_HOST is"));
+        }
         let internal_ip = match read(INTERNAL_IP) {
             Some(value) => {
                 let inner = reached(INTERNAL_IP, &value)?;
@@ -301,13 +305,24 @@ mod tests {
         for (host, node, inner, named) in [
             ("::", v4.0, v6.1, NODE_IP),
             ("::", v6.0, v4.1, NODE_IP),
-            ("", v6.0, v6.1, HOST),
-            ("::ffff:0.0.0.0", v6.0, v6.1, HOST),
             ("::", v4.0, v4.1, HOST),
         ] {
             let refusal = given(host, node, inner).unwrap_err();
             assert_eq!(refusal.variable, INTERNAL_IP);
             assert!(refusal.message.contains(named), "{refusal}");
+        }
+    }
+
+    #[test]
+    fn an_ipv6_address_needs_a_host_that_carries_it() {
+        for inner in ["", "fd00::11"] {
+            let given = |host, node| load(&[(HOST, host), (NODE_IP, node), (INTERNAL_IP, inner)]);
+            for host in ["", "127.0.0.1", "::ffff:0.0.0.0"] {
+                let refusal = given(host, "2001:db8::10").err().expect("a refusal");
+                assert_eq!(refusal.variable, NODE_IP, "{host}");
+                assert!(refusal.message.contains(HOST), "{refusal}");
+            }
+            assert!(given("::", "2001:db8::10").is_ok());
         }
     }
 
