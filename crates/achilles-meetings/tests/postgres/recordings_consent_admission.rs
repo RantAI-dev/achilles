@@ -620,3 +620,100 @@ async fn a_start_with_a_connection_is_refused_when_the_caller_stops_being_the_ho
     assert!(egress.calls().is_empty(), "the media server was asked");
     db.finish().await;
 }
+
+/// The host with a service that can start a recording, and the media server it would ask.
+async fn host_who_can_start(
+    pool: &PgPool,
+    fix: &RecordingFixture,
+) -> (
+    Person,
+    achilles_meetings::RecordingService,
+    Arc<FakeEgressPlane>,
+) {
+    let egress = FakeEgressPlane::new();
+    let svc = make_recording_service(
+        pool.clone(),
+        Some(Arc::clone(&egress) as Arc<dyn EgressPlane>),
+        &default_recording_config(),
+        RecordingWakes::new(None),
+    );
+    (host(pool, fix).await, svc, egress)
+}
+
+#[tokio::test]
+async fn a_start_that_waits_for_a_deactivation_of_its_caller_is_refused() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let (host, svc, egress) = host_who_can_start(&db.pool, &fix).await;
+
+    // The order of the admin's deactivation: the membership, then what depends on it.
+    let mut admin = db.pool.begin().await.unwrap();
+    let admin_pid = backend_pid(&mut admin).await;
+    sqlx::query(
+        "UPDATE org_members SET deactivated_at = now(), updated_at = now() \
+         WHERE org_id = $1 AND user_id = $2",
+    )
+    .bind(fix.org_id)
+    .bind(fix.host_id)
+    .execute(&mut *admin)
+    .await
+    .unwrap();
+    let (who, meeting_id) = (host.caller.clone(), fix.meeting_id);
+    let start = tokio::spawn(async move {
+        svc.start_from_connection(&who, meeting_id, Some("PA_host"))
+            .await
+    });
+    waiter_on(&db.pool, &[admin_pid], &start, "the start").await;
+    MeetingsMembershipHook::default()
+        .membership_changed(&mut admin, fix.org_id, fix.host_id, false)
+        .await
+        .unwrap();
+    admin.commit().await.unwrap();
+
+    let refused = end_of(start, "the start").await;
+    assert!(refused.is_err(), "the recording started: {refused:?}");
+    assert_err_code(refused, ErrorCode::NotFound, 404);
+    assert_eq!(rows_in(&db.pool, "meeting_recordings").await, 0);
+    assert_eq!(rows_in(&db.pool, "meeting_recording_consents").await, 0);
+    assert!(egress.calls().is_empty(), "the media server was asked");
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_deactivation_waits_for_a_start_of_that_person_that_came_first() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let scene = Scene::new(&db.pool, &fix).await;
+    let gates = second_pool(&db.pool).await;
+    let (host, svc, _egress) = host_who_can_start(&db.pool, &fix).await;
+
+    // The start has checked the membership when it waits for the organization.
+    let mut gate = gates.begin().await.unwrap();
+    let gate_pid = backend_pid(&mut gate).await;
+    sqlx::query("SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE")
+        .bind(fix.org_id)
+        .fetch_one(&mut *gate)
+        .await
+        .unwrap();
+    let (who, meeting_id) = (host.caller.clone(), fix.meeting_id);
+    let start = tokio::spawn(async move {
+        svc.start_from_connection(&who, meeting_id, Some("PA_host"))
+            .await
+    });
+    let start_pid = waiter_on(&gates, &[gate_pid], &start, "the start").await;
+    let deactivation = tokio::spawn(scene.remove(
+        db.pool.clone(),
+        Removal::Deactivation,
+        fix.host_id,
+        Vec::new(),
+    ));
+    waiter_on(&gates, &[start_pid], &deactivation, "the deactivation").await;
+    gate.commit().await.unwrap();
+
+    end_of(start, "the start").await.unwrap();
+    end_of(deactivation, "the deactivation").await;
+    assert_eq!(rows_in(&db.pool, "meeting_recordings").await, 1);
+    assert_eq!(rows_in(&db.pool, "meeting_recording_consents").await, 1);
+    gates.close().await;
+    db.finish().await;
+}
