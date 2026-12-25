@@ -269,6 +269,9 @@ describe('when the server cannot be asked as the end of the recording is about t
     await page.hostChange(enforced(REC_1));
     await page.pass(1_000);
     expect([page.live(), page.line()]).toEqual(['nothing', COULD_NOT_ASK]);
+    // Another event about the recording that is over does not tell what is recorded now.
+    await page.event('rec-1', 'processing', 31, true);
+    expect([page.live(), page.line()]).toEqual(['nothing', COULD_NOT_ASK]);
 
     page.serverFails(false);
     page.serverSays(null);
