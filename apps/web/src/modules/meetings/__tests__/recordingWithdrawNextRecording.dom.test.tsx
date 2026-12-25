@@ -291,12 +291,12 @@ describe('when the page asks the server as the end of the recording is about to 
 
   it('and the answer names a next recording, the Stay of its notice turns on what was on', async () => {
     const page = await withdrawnAndCut();
-    // The page has the answer before it draws the meeting of that answer, and so before the notice opens.
+    // The notice opens with the answer that names the next recording, before the page draws the meeting of that answer.
     const draw = page.drawsLate();
     page.serverSays(REC_2);
     await page.event('rec-1', 'processing', 30, true);
     await page.pass(1_000);
-    expect([page.live(), page.notice()]).toEqual(['nothing', 'none']);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
     await draw();
     expect([page.live(), page.notice(), page.line()]).toEqual(['nothing', 'rec-2', '']);
     await page.stay();
