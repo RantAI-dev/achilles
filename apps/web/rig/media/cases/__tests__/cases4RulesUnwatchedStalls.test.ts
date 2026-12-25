@@ -211,6 +211,31 @@ const ROWS: Row[] = [
     checkOrReason: UPPER_PAUSED_AGAIN,
   },
   {
+    name: 'unwatched-after-offer: an unreadable message fails, also with too few samples and a stall of ana',
+    wrong: (() => {
+      const base = freezeWithStalls({
+        freezes: [],
+        dropUpperAfterOffsetMs: 10_000,
+        stalls: [{ who: 'ana', atOffsetMs: 13_000, ms: 3000 }],
+      });
+      let micAt = 0;
+      let told = false;
+      return {
+        event(e: RigEvent) {
+          if (e.k === 'melody-start' && e.who === 'ana' && !micAt) micAt = e.t;
+          // The upper layers were looked at before, and this comes while the case waits after the stall.
+          if (micAt && !told && e.k === 'picture' && e.t >= micAt + 14_000) {
+            told = true;
+            return { k: 'state', t: e.t, who: 'ana', name: 'signal.unreadable', detail: { kind: 'text', length: 4 } };
+          }
+          return base.event!(e);
+        },
+      };
+    })(),
+    result: 'fail',
+    checkOrReason: UPPER_PAUSED_AGAIN,
+  },
+  {
     name: 'unwatched-after-offer: late stall reported after watched window ends returns not-tested',
     wrong: freezeWithStalls({
       freezes: [[8000, 10_000]],

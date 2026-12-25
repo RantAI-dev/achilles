@@ -3,6 +3,7 @@ import { arrives } from '../checks.ts';
 import { longGaps } from '../../metrics/gaps.ts';
 import { newPictures } from '../../metrics/pictures.ts';
 import { showsAt } from '../media.ts';
+import { unreadable } from '../signals.ts';
 import type { RigEvent, StallEvent, StatsEvent } from '../../types.ts';
 import { NotTested, type Case, type Look } from '../types.ts';
 
@@ -169,11 +170,9 @@ export const unwatchedAfterOffer: Case = {
       const waitSamples = afterOfferSince + REPAUSE_MS + 2500 - now();
       if (waitSamples > 0) await waitFor(waitSamples, () => false);
     }
-    let onlyTooFewSamples = false;
     let grewBytes = false;
     const pausedAgain: Look = ({ events }) => {
       const problems: string[] = [];
-      let tooFew = 0;
       let grew = 0;
       for (const rid of ['h', 'f'] as const) {
         const samples = events
@@ -182,21 +181,18 @@ export const unwatchedAfterOffer: Case = {
             && e.source === 'camera' && e.rid === rid && typeof e.bytes === 'number' && e.t >= afterOfferSince + REPAUSE_MS)
           .sort((a, b) => a.t - b.t);
         if (samples.length < 2) {
-          tooFew++;
           problems.push(`layer ${rid} has fewer than two stats samples from 10 s on`);
         } else if (samples.at(-1)!.bytes !== samples[0]!.bytes) {
           grew++;
           problems.push(`layer ${rid} was not quiet from 10 s on`);
         }
       }
-      onlyTooFewSamples = tooFew > 0 && grew === 0;
       grewBytes = grew > 0;
       return problems;
     };
     try {
       await lasts(UPPER_PAUSED_AGAIN, 'ana', HOLD_MS, pausedAgain);
     } catch (error) {
-      if (!onlyTooFewSamples) throw error;
       const since = afterOfferSince + REPAUSE_MS;
       let overlapMs = 0;
       const waited = await waitFor(STALL_WAIT_MS, ({ events, by }) => {
@@ -205,11 +201,12 @@ export const unwatchedAfterOffer: Case = {
       });
       if (!waited) throw error;
       await waitFor(2500, () => false);
-      const recheck = await waitFor(1, (seen) => {
+      // Only missing samples are excused. A layer that sent or a message that nobody can read is a fault.
+      const onlySamplesMissing = await waitFor(1000, (seen) => {
         pausedAgain(seen);
-        return !grewBytes;
+        return !grewBytes && unreadable(seen.events).length === 0;
       });
-      if (!recheck) throw error;
+      if (!onlySamplesMissing) throw error;
       throw new NotTested(`ana stood still for ${overlapMs} ms`);
     }
     if (excusedStall > 0) throw new NotTested(`the page stood still for ${excusedStall} ms`);

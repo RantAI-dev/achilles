@@ -1,9 +1,10 @@
 import { cpus, loadavg } from 'node:os';
 import { signals, unreadable } from '../signals.ts';
-import type { RigEvent } from '../../types.ts';
 import { NotTested, type Case, type Look } from '../types.ts';
 
 const TRACK_COUNT = 200;
+/** Enough for one look on a busy machine. */
+const ONE_LOOK_MS = 1000;
 const PUBLISH_MS = 45_000;
 /** All requested tracks must appear in offers within 5 s (20 s when busy), stay in later offers, and take at most 10 offers. */
 const OFFER_MS = 5000;
@@ -144,7 +145,10 @@ export function manyTracksWith(loadPerCore: () => number): Case {
         return [];
       };
 
+      /** `waitFor` and what is asked here do not look at messages that nobody can read. They always fail. */
+      const allReadable = () => waitFor(ONE_LOOK_MS, ({ events }) => unreadable(events).length === 0);
       const checkSenders = async () => {
+        if (!(await allReadable())) return;
         const there = new Set((await host.people()).flatMap((p) => (p.tracks ?? []).map((t) => t.sid)));
         if (trackSids.some((sid) => !there.has(sid))) throw new NotTested('a sender stopped');
       };
@@ -155,16 +159,12 @@ export function manyTracksWith(loadPerCore: () => number): Case {
         await checkSenders();
         const ratio = loadPerCore();
         const left = BUSY_OFFER_MS - (now() - stepStart);
-        let lastSeenEvents: readonly RigEvent[] = [];
-        const doneBy = left > 0 && (await waitFor(left, (seen) => {
-          lastSeenEvents = seen.events;
-          return allInOffers(seen).length === 0;
-        }));
+        const doneBy = left > 0 && (await waitFor(left, (seen) => allInOffers(seen).length === 0));
         if (!doneBy) {
           await checkSenders();
           throw error;
         }
-        if (unreadable(lastSeenEvents).length > 0) throw error;
+        if (!(await allReadable())) throw error;
         const elapsedS = ((lastTrackAt - stepStart) / 1000).toFixed(2);
         note(`load/core ${ratio.toFixed(2)}, ${offerCount} offer(s), last track at ${elapsedS} s`);
         if (ratio > BUSY_LOAD_PER_CORE) {
