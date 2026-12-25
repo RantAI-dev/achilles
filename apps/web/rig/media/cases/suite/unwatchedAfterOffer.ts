@@ -159,12 +159,13 @@ export const unwatchedAfterOffer: Case = {
       await stays(WATCHED_RUNS, 'ben', REPAUSE_MS + DELIVERY_MS, noLongBreak);
     } catch (error) {
       if (uncoveredGaps.length === 0) throw error;
-      const windowEnd = watchedStart + REPAUSE_MS + DELIVERY_MS;
+      const windowEnd = afterOfferSince + REPAUSE_MS + DELIVERY_MS;
       const left = windowEnd - now();
       if (left > 0) await waitFor(left, () => false);
       const covered = await waitFor(STALL_WAIT_MS, (seen) =>
         noLongBreak({ ...seen, start: watchedStart, by: Math.min(windowEnd, seen.by) }).length === 0);
-      if (!covered) throw error;
+      // Something failed, so from here on the case ends as failed or, with a stall, as not tested.
+      if (!covered || excusedStall === 0) throw error;
     }
     if (excusedStall > 0) {
       const waitSamples = afterOfferSince + REPAUSE_MS + 2500 - now();
