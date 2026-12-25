@@ -46,7 +46,7 @@ export function wrapSessionMediaControls(
       const mayPublish = await answers.askAgain();
       if (!isSessionActive() || latest[track] !== click) return;
       if (!mayPublish) {
-        if (check.failedAtMs !== null) recordIntent(track, false);
+        if (check.hasFailed) recordIntent(track, false);
         return;
       }
     }
