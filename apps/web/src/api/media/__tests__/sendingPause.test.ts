@@ -7,7 +7,7 @@ const EVENTS = { published: 'localTrackPublished', resumed: 'upstreamResumed' };
 /** A local track as the client keeps it: paused or not, and it says when it sends again. */
 class Track {
   isUpstreamPaused = false;
-  /** Without a sender the client cannot pause a track, and leaves its flag as it is. */
+  /** Without a sender the client can neither pause nor start a track, and leaves its flag as it is. */
   hasSender = true;
   fails = false;
   private listeners = new Set<() => void>();
@@ -17,7 +17,7 @@ class Track {
     if (this.hasSender) this.isUpstreamPaused = true;
   }
   async resumeUpstream() {
-    if (!this.isUpstreamPaused) return;
+    if (!this.isUpstreamPaused || !this.hasSender) return;
     this.isUpstreamPaused = false;
     for (const listener of [...this.listeners]) listener();
   }
@@ -40,8 +40,13 @@ function room(...names: string[]) {
     for (const handler of handlers) handler();
     return track;
   };
+  /** A track that left its connection is published on the next one. */
+  const publishAgain = (track: Track) => {
+    track.hasSender = true;
+    for (const handler of handlers) handler();
+  };
   const settle = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
-  return { ...createSendingPause(fake, EVENTS), tracks, sending, publish, settle };
+  return { ...createSendingPause(fake, EVENTS), tracks, sending, publish, publishAgain, settle };
 }
 
 describe('a pause of what this person sends', () => {
@@ -108,5 +113,22 @@ describe('a pause of what this person sends', () => {
     await r.resumeSending();
     await r.resumeSending();
     expect(r.sending()).toBe('mic');
+  });
+
+  it('starts a track once it is published again, when it was on no connection as the pause ended', async () => {
+    const r = room('mic', 'camera');
+    const camera = r.tracks[1]!;
+    await r.pauseSending();
+    camera.hasSender = false;
+    await r.resumeSending();
+    expect(r.sending()).toBe('mic');
+    r.publishAgain(camera);
+    await r.settle();
+    expect(r.sending()).toBe('mic camera');
+    // The next pause stops it like every other track.
+    await r.pauseSending();
+    expect(r.sending()).toBe('nothing');
+    await r.resumeSending();
+    expect(r.sending()).toBe('mic camera');
   });
 });
