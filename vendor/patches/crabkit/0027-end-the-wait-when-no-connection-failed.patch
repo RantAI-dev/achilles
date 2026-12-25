@@ -1,0 +1,82 @@
+diff --git a/crates/rtc/src/away.rs b/crates/rtc/src/away.rs
+index a1ac1eb09..2b08d2a65 100644
+--- a/crates/rtc/src/away.rs
++++ b/crates/rtc/src/away.rs
+@@ -138,6 +138,10 @@ impl Away {
+         self.publisher != Link::Up || self.subscriber != Link::Up
+     }
+ 
++    fn has_failed(&self) -> bool {
++        self.publisher == Link::Failed || self.subscriber == Link::Failed
++    }
++
+     pub fn is_gone(&self, now: Instant) -> bool {
+         self.gone_at.is_some_and(|at| at <= now)
+     }
+@@ -185,7 +189,8 @@ impl Engine {
+         let was_lost = p.away.is_lost();
+         *(if subscriber { &mut p.away.subscriber } else { &mut p.away.publisher }) = link;
+         let is_lost = p.away.is_lost();
+-        if !is_lost {
++        // a connection that is only silent has its own time, which starts when it fails
++        if !p.away.has_failed() {
+             p.away.gone_at = None;
+         }
+         if was_lost != is_lost {
+diff --git a/crates/rtc/src/tests/away.rs b/crates/rtc/src/tests/away.rs
+index 282421789..79d7c80e6 100644
+--- a/crates/rtc/src/tests/away.rs
++++ b/crates/rtc/src/tests/away.rs
+@@ -193,6 +193,52 @@ fn the_first_connection_to_fail_decides_when_the_person_goes() {
+     }
+ }
+ 
++/// The first connection to fail comes back while the other one is silent: the person goes only
++/// when that one has failed too.
++#[test]
++fn a_silent_connection_has_its_own_time_after_the_failed_one_is_back() {
++    for (first, second) in [(UP, DOWN), (DOWN, UP)] {
++        for mut net in with_two_connections() {
++            let before = sids(&net);
++            for comes_back in [true, false] {
++                net.cut(MAYA, &[first], true);
++                net.talk(s(9.0));
++                let start = net.now;
++                net.cut(MAYA, &[second], true);
++                net.talk(s(8.5));
++                let p = &net.engines[0].parts[&net.clients[MAYA].joined.pid];
++                assert!(p.signal.is_closed(), "the first one has failed");
++                net.cut(MAYA, &[first], false);
++                if comes_back {
++                    net.talk(s(7.0));
++                    net.cut(MAYA, &[second], false);
++                    let back = net.now;
++                    resume(&mut net);
++                    assert_back(&mut net, &before, back, &[]);
++                } else {
++                    assert_about(until_gone(&mut net, start), FAILED_AFTER + GONE_AFTER);
++                }
++            }
++        }
++    }
++}
++
++/// The connection that comes back is not the one that failed: no more time.
++#[test]
++fn a_failed_connection_gets_no_time_from_the_other_one() {
++    for (first, second) in [(UP, DOWN), (DOWN, UP)] {
++        for mut net in with_two_connections() {
++            let start = net.now;
++            net.cut(MAYA, &[first], true);
++            net.talk(s(6.0));
++            net.cut(MAYA, &[second], true);
++            net.talk(s(12.0));
++            net.cut(MAYA, &[second], false);
++            assert_about(until_gone(&mut net, start), FAILED_AFTER + GONE_AFTER);
++        }
++    }
++}
++
+ /// The new signal connection comes before the server hears that the old one is closed, or after.
+ #[test]
+ fn the_old_signal_connection_ends_nobody() {

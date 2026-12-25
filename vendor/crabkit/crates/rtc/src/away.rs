@@ -138,6 +138,10 @@ impl Away {
         self.publisher != Link::Up || self.subscriber != Link::Up
     }
 
+    fn has_failed(&self) -> bool {
+        self.publisher == Link::Failed || self.subscriber == Link::Failed
+    }
+
     pub fn is_gone(&self, now: Instant) -> bool {
         self.gone_at.is_some_and(|at| at <= now)
     }
@@ -185,7 +189,8 @@ impl Engine {
         let was_lost = p.away.is_lost();
         *(if subscriber { &mut p.away.subscriber } else { &mut p.away.publisher }) = link;
         let is_lost = p.away.is_lost();
-        if !is_lost {
+        // a connection that is only silent has its own time, which starts when it fails
+        if !p.away.has_failed() {
             p.away.gone_at = None;
         }
         if was_lost != is_lost {
