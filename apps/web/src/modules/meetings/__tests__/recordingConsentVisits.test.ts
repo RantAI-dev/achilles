@@ -121,6 +121,21 @@ describe('a withdrawal under way on a connection that the page has left', () => 
   }
 });
 
+describe('the page is back on the connection of a withdrawal under way', () => {
+  it('sends the new Stay once that withdrawal has its answer', async () => {
+    const { sent, target, withdrawalsOf } = await withdrawingOnFirst();
+    await render(null);
+    agree();
+    await render(target('PA_1'));
+    expect(sent.slice(2)).toEqual([]);
+    withdrawalsOf('PA_1', stored);
+    await pass(1_000);
+    await render(target('PA_1'));
+    expect(sent.slice(2)).toEqual(['PA_1 withdraw:2', 'PA_1 stay:3']);
+    expect(hasRecordingConsent('rec-1')).toBe(true);
+  });
+});
+
 describe('staying after a withdrawal that was not stored', () => {
   it('goes by the withdrawal of its own connection', async () => {
     const { sent, target, withdrawalsOf } = await withdrawingOnFirst();

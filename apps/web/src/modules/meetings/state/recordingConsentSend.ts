@@ -47,13 +47,22 @@ interface Entry extends ConnectionConsent {
   beforeWithdrawal: Pick<Entry, 'status' | 'notStored' | 'mayBeStored'> | null;
 }
 
+interface OpenWithdrawal {
+  meetingId: string;
+  recordingId: string;
+  connectionId: string;
+  failed: boolean;
+  /** The meeting has had another connection, or none, since: how it ends says nothing about the connection of now. */
+  isLeft: boolean;
+}
+
 const MAX_STAY_REVISION = 1_000_000;
 const RETRY_WAITS_MS = [1000, 4000];
 const MAX_RESENDS = 3;
 
 const entries = new Map<string, Entry>();
-// Recordings with a withdrawal under way or not stored: no Stay goes out for them.
-const blocked = new Map<string, { meetingId: string; connectionId: string; failed: boolean }>();
+// By `keyOf`: withdrawals under way or not stored. No Stay goes out for that connection.
+const blocked = new Map<string, OpenWithdrawal>();
 const withdrawn = new Set<string>();
 const listeners = new Set<() => void>();
 let version = 0;
@@ -102,8 +111,9 @@ export function getConnectionConsent(recordingId: string, connectionId: string):
 /** True once this page has withdrawn from the recording, for the text of the next notice. */
 export const hasWithdrawn = (recordingId: string): boolean => withdrawn.has(recordingId);
 
-/** The person withdrew, and the server has stored neither that nor a Stay since. */
-export const hasOpenWithdrawal = (recordingId: string): boolean => blocked.has(recordingId);
+/** The person withdrew on the connection of now, and the server has stored neither that nor a Stay since. */
+export const hasOpenWithdrawal = (recordingId: string): boolean =>
+  [...blocked.values()].some((block) => block.recordingId === recordingId && !block.isLeft);
 
 function cancel(entry: Entry): void {
   entry.job += 1;
@@ -195,8 +205,8 @@ function startStay(target: ConsentTarget, entry: Entry): Promise<void> {
   return deliverStay(target, entry);
 }
 
-function mayStay(recordingId: string): boolean {
-  return hasRecordingConsent(recordingId) && !blocked.has(recordingId);
+function mayStay({ recordingId, connectionId }: ConsentTarget): boolean {
+  return hasRecordingConsent(recordingId) && !blocked.has(keyOf(recordingId, connectionId));
 }
 
 /**
@@ -211,7 +221,7 @@ export function syncConsent(meetingId: string, target: ConsentTarget | null, rec
     const previous = entries.get(before);
     if (previous?.status === 'sending' && previous.endWait !== null) release(previous);
   }
-  if (!target || !mayStay(target.recordingId)) return;
+  if (!target || !mayStay(target)) return;
   const entry = entryOf(target.recordingId, target.connectionId);
   if (entry.status === 'idle' || (entry.status === 'failed' && reconnectEpoch > entry.failedEpoch)) {
     void startStay(target, entry);
@@ -221,7 +231,7 @@ export function syncConsent(meetingId: string, target: ConsentTarget | null, rec
 /** The person asks to store a refused or failed Stay once more. */
 export function retryStay(target: ConsentTarget): void {
   const entry = entryOf(target.recordingId, target.connectionId);
-  if (!mayStay(target.recordingId) || entry.status === 'sending') return;
+  if (!mayStay(target) || entry.status === 'sending') return;
   if (entry.revision >= MAX_STAY_REVISION) return;
   current.set(target.meetingId, {
     key: keyOf(target.recordingId, target.connectionId), epoch: current.get(target.meetingId)?.epoch ?? 0,
@@ -232,13 +242,14 @@ export function retryStay(target: ConsentTarget): void {
 /** The person stays after a withdrawal that was not stored. True when the server has stored that Stay. */
 export async function stayAfterWithdrawal(target: ConsentTarget): Promise<boolean> {
   const { recordingId, connectionId } = target;
+  const key = keyOf(recordingId, connectionId);
   const entry = entryOf(recordingId, connectionId);
-  const block = blocked.get(recordingId);
+  const block = blocked.get(key);
   if (!entry.isStopped || !block?.failed || entry.status === 'sending') return false;
   await startStay(target, entry);
   // A new connection asks in the notice, and a withdrawal pressed since goes first.
-  if (entry.status !== 'stored' || blocked.get(recordingId) !== block) return false;
-  blocked.delete(recordingId);
+  if (entry.status !== 'stored' || blocked.get(key) !== block) return false;
+  blocked.delete(key);
   entry.isStopped = false;
   entry.withdrawFailure = null;
   notify();
@@ -289,6 +300,7 @@ async function deliverWithdraw(
  */
 export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () => Promise<void>): Promise<'done' | WithdrawFailure | null> {
   const { meetingId, recordingId, connectionId } = target;
+  const key = keyOf(recordingId, connectionId);
   const entry = entryOf(recordingId, connectionId);
   if (entry.isWithdrawing) return null;
   if (!entry.isStopped) {
@@ -301,41 +313,53 @@ export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () =
   entry.withdrawFailure = null;
   // What became of a Stay before it no longer matters.
   if (entry.isStopped) entry.notStored = false;
-  blocked.set(recordingId, { meetingId, connectionId, failed: false });
+  const block: OpenWithdrawal = { meetingId, recordingId, connectionId, failed: false, isLeft: false };
+  blocked.set(key, block);
   notify();
 
-  const outcome = await deliverWithdraw(target, entry, turnOffTracks);
+  const turnOffOwnTracks = async () => { if (!block.isLeft) await turnOffTracks(); };
+  const outcome = await deliverWithdraw(target, entry, turnOffOwnTracks);
   // A reset drops the entry: the answer then belongs to nobody.
-  if (outcome === null || entries.get(keyOf(recordingId, connectionId)) !== entry) return null;
-  if (outcome === 'failed') await turnOffTracks();
+  if (outcome === null || entries.get(key) !== entry) return null;
+  if (outcome === 'failed') await turnOffOwnTracks();
   entry.isWithdrawing = false;
+  if (outcome === 'done') withdrawn.add(recordingId);
+  if (block.isLeft) {
+    // The person has been asked again since, and that answer stands.
+    blocked.delete(key);
+    notify();
+    return null;
+  }
   if (outcome === 'done') {
     entry.notStored = false;
     entry.isStopped = false;
-    blocked.delete(recordingId);
-    withdrawn.add(recordingId);
+    blocked.delete(key);
     forgetRecordingConsent(recordingId);
   } else {
     entry.withdrawFailure = outcome;
     if (outcome === 'unsupported') {
       Object.assign(entry, entry.beforeWithdrawal);
       entry.isStopped = false;
-      blocked.delete(recordingId);
+      blocked.delete(key);
     } else {
       entry.isStopped = true;
-      blocked.set(recordingId, { meetingId, connectionId, failed: true });
+      block.failed = true;
     }
   }
   notify();
   return outcome;
 }
 
-/** After a withdrawal that was not stored, a new or lost connection makes the notice ask again. */
+/**
+ * A new or lost connection makes the notice ask again after a withdrawal that was not stored or has no answer yet, so
+ * the next connection sends no Stay by itself. A delivery under way goes on.
+ */
 export function observeConnection(meetingId: string, connectionId: string | null): void {
-  for (const [recordingId, block] of [...blocked]) {
-    if (block.meetingId !== meetingId || !block.failed || block.connectionId === connectionId) continue;
-    blocked.delete(recordingId);
-    forgetRecordingConsent(recordingId);
+  for (const [key, block] of [...blocked]) {
+    if (block.meetingId !== meetingId || block.isLeft || block.connectionId === connectionId) continue;
+    block.isLeft = true;
+    if (block.failed) blocked.delete(key);
+    forgetRecordingConsent(block.recordingId);
     notify();
   }
 }
