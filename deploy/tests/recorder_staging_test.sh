@@ -157,8 +157,12 @@ if [ "\${1:-}" = "ps" ]; then
   fi
 fi
 if [ "\${1:-}" = "inspect" ] && [[ "\$args" == *" cid-rec-cap "* ]]; then
+  [ -f "$FAKE_DIR/rec-inspect-fail" ] && exit 1
   if [[ "\$args" == *"com.docker.compose.project"* ]]; then echo "$REC_PROJECT"; exit 0; fi
   if [[ "\$args" == *"{{.Image}}"* ]]; then echo "$REC_IMG_ID"; exit 0; fi
+fi
+if [ "\${1:-}" = "ps" ] && [ -f "$FAKE_DIR/lk-missing" ] && [[ "\$args" == *"com.docker.compose.service=livekit"* ]]; then
+  exit 0
 fi
 if [[ "\$args" == *" psql "* ]]; then
   if [[ "\$args" == *"meeting_recording_consents"* ]]; then
@@ -169,10 +173,20 @@ if [[ "\$args" == *" psql "* ]]; then
   if [[ "\$args" == *"meeting_recordings"* ]]; then
     printf 'psql-rust-count\n' >>"$FAKE_DIR/log"
     [ -f "$FAKE_DIR/rust-psql-fail" ] && exit 1
+    # Pin both the backend predicate and the exact status sets so narrower queries fail.
+    if [[ "\$args" != *"recorder_backend = 'rust'"* ]]; then
+      printf 'BAD-QUERY missing recorder_backend\n' >>"$FAKE_DIR/log"
+      exit 1
+    fi
     if [[ "\$args" == *"status IN ('starting', 'recording', 'stopping')"* ]]; then
+      printf 'psql-rust-active\n' >>"$FAKE_DIR/log"
       cat "$FAKE_DIR/rust-active-count" 2>/dev/null || echo 0
-    else
+    elif [[ "\$args" == *"status NOT IN ('ready', 'failed')"* ]]; then
+      printf 'psql-rust-unfinished\n' >>"$FAKE_DIR/log"
       cat "$FAKE_DIR/rust-unfinished-count" 2>/dev/null || echo 0
+    else
+      printf 'BAD-QUERY unexpected status predicate\n' >>"$FAKE_DIR/log"
+      exit 1
     fi
     exit 0
   fi
@@ -235,6 +249,7 @@ jq -e --arg key "$SAMPLE_KEY" '
    ($cap | has("healthcheck") | not) and (($cap.ports // []) | length == 0) and
    $cap.restart == "unless-stopped" and $cap.stop_grace_period == "30s" and
    $cap.environment.ACHILLES_RECORDING_LOG_KEY == $key and
+   $cap.environment.ACHILLES_DB_MAX_CONNECTIONS == "4" and
    ($cap.environment | has("ACHILLES_RECORDING_BACKEND") | not) and
 
    $cmp.image == "achilles-recorder:local" and $cmp.pull_policy == "never" and
@@ -248,6 +263,7 @@ jq -e --arg key "$SAMPLE_KEY" '
    $cmp.restart == "unless-stopped" and $cmp.stop_grace_period == "30s" and
    ($cmp.volumes | map(.source == "recorder-compose-scratch" and .target == "/tmp") | any) and
    $cmp.environment.ACHILLES_RECORDING_LOG_KEY == $key and
+   $cmp.environment.ACHILLES_DB_MAX_CONNECTIONS == "4" and
    ($cmp.environment | has("ACHILLES_RECORDING_BACKEND") | not) and
 
    ([.services | to_entries[] | select((.value.environment // {}) | keys | any(startswith("RFF_") or startswith("RS_H264_") or startswith("RUSTY_")))] | length == 0)
@@ -382,13 +398,22 @@ teardown
 
 # --- 4. Live sessions count active rust recordings even when LiveKit is unhealthy -------------
 
-setup "stg_live_media_sessions counts active rust recordings before unhealthy LiveKit return"
+setup "stg_live_media_sessions counts active rust recordings when LiveKit is missing, stopped or unhealthy, and fails closed on inspect errors"
 deployed "$B" "$A"; install_docker_wrapper
-echo "true unhealthy" >"$FAKE_DIR/livekit-state"
-: >"$FAKE_DIR/livekit-running"
 echo 1 >"$FAKE_DIR/rust-active-count"
-# When backend is rust:
 printf 'ACHILLES_RECORDING_BACKEND=rust\n' >>"$T/etc/staging.env"
+# Missing LiveKit container:
+: >"$FAKE_DIR/lk-missing"; : >"$FAKE_DIR/log"
+got="$(PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh'; . '$BIN/media.sh'; stg_live_media_sessions")"
+[ "$got" = "1" ] || fail "expected 1 with backend=rust and missing LiveKit, got '$got'"
+has 'psql-rust-active'
+rm -f "$FAKE_DIR/lk-missing"
+# Stopped LiveKit container:
+: >"$FAKE_DIR/livekit-running"; echo "false none" >"$FAKE_DIR/livekit-state"
+got="$(PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh'; . '$BIN/media.sh'; stg_live_media_sessions")"
+[ "$got" = "1" ] || fail "expected 1 with backend=rust and stopped LiveKit, got '$got'"
+# Unhealthy LiveKit container:
+echo "true unhealthy" >"$FAKE_DIR/livekit-state"
 got="$(PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh'; . '$BIN/media.sh'; stg_live_media_sessions")"
 [ "$got" = "1" ] || fail "expected 1 with backend=rust and unhealthy LiveKit, got '$got'"
 # Database outage gives unknown even when LiveKit is unhealthy:
@@ -396,11 +421,36 @@ got="$(PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh'; . '$BIN/media.sh'; stg_
 got="$(PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh'; . '$BIN/media.sh'; stg_live_media_sessions")"
 [ "$got" = "unknown" ] || fail "expected unknown on postgres failure, got '$got'"
 rm -f "$FAKE_DIR/rust-psql-fail"
-# When backend is unset/egress but recorder project is running:
+# When backend is unset/egress and recorder project is running:
 sed -i '/^ACHILLES_RECORDING_BACKEND=/d' "$T/etc/staging.env"
 : >"$FAKE_DIR/rec-running"
 got="$(PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh'; . '$BIN/media.sh'; stg_live_media_sessions")"
 [ "$got" = "1" ] || fail "expected 1 with recorder running and unhealthy LiveKit, got '$got'"
+# Failed docker inspect on recorder container gives unknown, never 0:
+: >"$FAKE_DIR/rec-inspect-fail"
+got="$(PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh'; . '$BIN/media.sh'; stg_live_media_sessions")"
+[ "$got" = "unknown" ] || fail "expected unknown when recorder docker inspect fails, got '$got'"
+rm -f "$FAKE_DIR/rec-inspect-fail"
+teardown
+
+setup "install.sh fills empty ACHILLES_RECORDING_LOG_KEY= without printing it and refuses UID 0"
+install_docker_wrapper
+printf 'ACHILLES_RECORDING_LOG_KEY=\n' >>"$T/etc/staging.env"
+PATH="$T/fakebin:$PATH" bash -x "$BIN/install.sh" >"$T/out" 2>&1; echo $? >"$T/rc"
+expect_rc 0
+gen_key="$(PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh' && env_get ACHILLES_RECORDING_LOG_KEY")"
+PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh' && stg_check_recording_log_key required" || fail "generated key failed validation"
+grep -qF -- "$gen_key" "$T/out" && fail "install.sh leaked generated key under bash -x"
+# Re-running keeps the generated key unchanged.
+run install.sh; expect_rc 0
+gen_key2="$(PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh' && env_get ACHILLES_RECORDING_LOG_KEY")"
+[ "$gen_key" = "$gen_key2" ] || fail "install.sh replaced existing key"
+# UID 0 is refused before rendering.
+printf 'ACHILLES_RECORDER_UID=0\n' >>"$T/etc/staging.env"
+rm -f "$T/etc/livekit.yaml"
+run install.sh; expect_rc_nonzero
+grep -qF "ACHILLES_RECORDER_UID" "$T/out" || fail "missing UID error: $(cat "$T/out")"
+[ ! -e "$T/etc/livekit.yaml" ] || fail "rendered livekit.yaml despite UID 0"
 teardown
 
 # --- 5. install.sh livekit.yaml advertise_internal_ip -----------------------------------------

@@ -28,6 +28,7 @@ x-recorder: &recorder
 x-recorder-env: &recorder-env
   ACHILLES_ENV: staging
   DATABASE_URL: postgres://achilles:${POSTGRES_PASSWORD}@postgres:5432/achilles
+  ACHILLES_DB_MAX_CONNECTIONS: "4"
   ACHILLES_S3_ENDPOINT: ${ACHILLES_S3_ENDPOINT:-http://seaweedfs:8333}
   ACHILLES_S3_BUCKET: ${ACHILLES_S3_BUCKET:-achilles-staging}
   ACHILLES_S3_REGION: ${ACHILLES_S3_REGION:-us-east-1}

@@ -179,23 +179,32 @@ stg_recorder_compose() {
 }
 
 # True when the standalone recorder project has a container matching the ps flags ($1: -q or -aq).
-# Verifies the compose project label so test stubs that ignore --filter cannot give false positives.
+# Returns 0 when found, 1 when absent (or a test stub returned a different project's container),
+# and 2 when docker inspect itself failed so callers fail closed instead of assuming absent.
 stg_recorder_project_has() {
   local flag="$1" cid proj
   cid="$(docker ps "$flag" --filter "label=com.docker.compose.project=$STG_RECORDER_PROJECT" 2>/dev/null | head -n1)"
   [ -n "$cid" ] || return 1
-  proj="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$cid" 2>/dev/null || true)"
+  if ! proj="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$cid" 2>/dev/null)"; then
+    return 2
+  fi
   [ "$proj" = "$STG_RECORDER_PROJECT" ]
 }
 
 stg_recorder_is_running() { stg_recorder_project_has -q; }
 stg_recorder_has_containers() { stg_recorder_project_has -aq; }
 
-# Counts rust recordings in PostgreSQL. Mode "active" counts starting/recording/stopping; default
-# counts every unfinished row (not ready or failed). Fails when PostgreSQL cannot answer.
+# Counts rust recordings in PostgreSQL. Mode "active" counts starting/recording/stopping; mode
+# "unfinished" (default) counts everything not ready or failed (including composing and processing).
+# Fails when PostgreSQL cannot answer.
 stg_rust_recordings_count() {
-  local where="status NOT IN ('ready', 'failed')" pg_cid out
-  [ "${1:-}" = "active" ] && where="status IN ('starting', 'recording', 'stopping')"
+  local where
+  case "${1:-unfinished}" in
+    active) where="status IN ('starting', 'recording', 'stopping')" ;;
+    unfinished) where="status NOT IN ('ready', 'failed')" ;;
+    *) stg_log "unknown stg_rust_recordings_count mode: ${1:-}"; return 1 ;;
+  esac
+  local pg_cid out
   pg_cid="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
     --filter="label=com.docker.compose.service=postgres" 2>/dev/null | head -n1)"
   [ -n "$pg_cid" ] || return 1
