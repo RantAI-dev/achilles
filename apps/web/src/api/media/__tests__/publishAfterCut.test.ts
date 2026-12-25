@@ -196,6 +196,24 @@ describe('until a full reconnect is decided', () => {
     await session.leave();
   });
 
+  it('publishes a track again whose publication the next cut has ended', async () => {
+    const session = await joinWithShare();
+    cut();
+    await signalBack(false);
+    // The client takes an announcement back when the connection that carried it is closed.
+    const announcing = Promise.withResolvers<void>();
+    client.measuring.set('microphone', announcing.promise);
+    await complete();
+    cut();
+    announcing.reject(new Error('Cancelled publication by calling unpublish'));
+    client.measuring.clear();
+    client.carried.length = 0;
+    await back(false);
+    expect(client.carried).toContain('microphone');
+    expect([shown(session).micOn, live().toSorted()]).toEqual([true, ALL]);
+    await session.leave();
+  });
+
   it('stops the kept tracks when they may not go out after it', async () => {
     const session = await joinWithShare();
     cut();
