@@ -286,7 +286,9 @@ impl StreamAllocator {
 
     // streamallocator.go:321-344
     /// Only for a video track, Go drops others here. The answer is the probe cluster the packets of
-    /// the track belong to from now on, `SetProbeClusterId` of the down track (`:341`).
+    /// the track belong to from now on, `SetProbeClusterId` of the down track (`:341`). The caller
+    /// sets it on the down track at once, before the next [`Self::process`]. Later it could overwrite
+    /// a newer id that `process` has set.
     ///
     /// Call [`Self::process`] first when [`Self::next_wake_up`] is not after the time of this call,
     /// and again after it, to handle what this call put in the queue.
@@ -363,6 +365,9 @@ impl StreamAllocator {
     /// Go differs: every down track calls it for the same REMB, and its lock on one SSRC lets one of
     /// those calls through. With that lock Go also drops a REMB with an empty list of SSRCs, and one
     /// locked to an SSRC that is not of the video tracks. The port has no input for these two.
+    ///
+    /// The caller calls [`Self::process`] after each datagram that led to a call of this, because the
+    /// queue grows until then.
     ///
     /// Call [`Self::process`] first when [`Self::next_wake_up`] is not after the time of this call,
     /// and again after it, to handle what this call put in the queue.

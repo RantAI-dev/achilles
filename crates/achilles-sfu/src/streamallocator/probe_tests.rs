@@ -22,6 +22,13 @@ fn probing() -> (Bench, MonoNanos) {
 
 /// The same with a capacity from 300 up to what 1/2 needs.
 fn probing_at(capacity: i64) -> (Bench, MonoNanos) {
+    let (mut bench, start) = before_the_probe(capacity);
+    bench.advance(start);
+    (bench, start)
+}
+
+/// The same before the ping, and the time of that ping.
+fn before_the_probe(capacity: i64) -> (Bench, MonoNanos) {
     let mut bench = Bench::cameras(1, false);
     let congested_at = bench.congest(SECOND, capacity);
     assert_eq!(bench.targets(), [layer(1, 1)]);
@@ -35,9 +42,7 @@ fn probing_at(capacity: i64) -> (Bench, MonoNanos) {
     assert_eq!(bench.state().active_probe_cluster_id, ProbeClusterId(0));
     bench.forget();
 
-    let start = congested_at + SECOND + PING_SHORT;
-    bench.advance(start);
-    (bench, start)
+    (bench, congested_at + SECOND + PING_SHORT)
 }
 
 fn cluster_switch(events: &[Event]) -> ProbeClusterGoal {
@@ -79,6 +84,18 @@ fn a_ping_starts_a_probe_and_the_prober_runs_at_once() {
     assert_eq!(state.active_probe_cluster_id, ProbeClusterId(1));
     assert_eq!(state.prober.clusters[0].probe_bytes_sent, 1100);
     assert_eq!(bench.alloc.next_wake_up(), Some(start + 10 * MS));
+}
+
+#[test]
+fn a_next_layer_that_needs_no_more_bits_is_probed_too() {
+    let (mut bench, start) = before_the_probe(300 * K);
+    // 1/2 went down from 400 to the 300 of 1/1 since the last allocation
+    bench.engine.track(key(1)).layers.bitrates[1][2] = 300 * K;
+    bench.advance(start);
+    // :1360-1365. Only less than 0 is skipped. 0 gets the 200 that a probe asks for at least
+    let goal = cluster_switch(&bench.events());
+    assert_eq!(goal.expected_usage_bps, 300 * K);
+    assert_eq!(goal.desired_bps, 500 * K);
 }
 
 #[test]
