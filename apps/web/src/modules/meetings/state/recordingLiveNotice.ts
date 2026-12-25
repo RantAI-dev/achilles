@@ -2,7 +2,7 @@
 import type { MediaSession } from '../../../api/media/mediaSession';
 import { resolveReconnectMediaBase, type RecordingConsentPrompt, type SessionConsentState } from './recordingConsentFlow';
 import { turnDevicesOff } from './recordingNoticeDevices';
-import { bringDevicesBack, keepWanted } from './recordingRoomAnswer';
+import { bringDevicesBack, keepWanted, leaveDevicesOff } from './recordingRoomAnswer';
 
 /**
  * Moves the page to `next`. The devices go off as a notice opens that keeps them off. They come back when it closes
@@ -17,13 +17,16 @@ export function followLiveNotice(params: {
 }): void {
   const { session, consent, next, isSessionActive, setPrompt } = params;
   const before = consent.prompt;
+  // No press by the person is needed for the devices that a withdrawal keeps off, once that recording is over, after a
+  // cut or after the page said that they wait for the end.
+  const { offSinceWithdrawal } = consent;
+  const isDue =
+    offSinceWithdrawal !== null &&
+    (consent.lastReconnectEpoch > consent.withdrawnAtReconnect || consent.stoppingRecordingId === offSinceWithdrawal);
+  // A notice that keeps the devices off until Stay names what Stay turns on, so it goes by what was on.
+  const namesDevices = next !== null && !next.leftOutUntilStay;
+  if (offSinceWithdrawal !== null && !isDue && !namesDevices && consent.roomCheck.answers?.isOver(offSinceWithdrawal)) leaveDevicesOff(consent);
   if (next === before) {
-    // No press by the person is needed for the devices that a withdrawal keeps off, once that recording is over, after a
-    // cut or after the page said that they wait for the end.
-    const { offSinceWithdrawal } = consent;
-    const isDue =
-      offSinceWithdrawal !== null &&
-      (consent.lastReconnectEpoch > consent.withdrawnAtReconnect || consent.stoppingRecordingId === offSinceWithdrawal);
     if (session && next === null && isDue && !consent.roomCheck.isHolding) void bringDevicesBack(session, consent, isSessionActive);
     return;
   }
