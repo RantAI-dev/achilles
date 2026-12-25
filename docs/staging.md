@@ -63,8 +63,8 @@ the `web` SPA container (`achilles-web`).
 - **Media-changing deploys (`caddy`, `livekit` or `media`, `egress`, `valkey`, `seaweedfs`):** before dumping or
   migrating, `deploy.sh` inspects each running media service's `com.docker.compose.config-hash`
   against the target commit's `compose.yaml` without mutating `repo/` or `state/release.env`. If a
-  running media service would restart or be removed while LiveKit has active participants or
-  active/ending Egress jobs (or `unknown` if LiveKit Twirp cannot be reached), `deploy.sh` records
+  running media service would restart or be removed while the media server has active participants,
+  or while an Egress job or a recording runs (or `unknown` if that cannot be read), `deploy.sh` records
   `state/media-wait-since` (`<epoch> <current-sha>`) and defers (`state/last-deploy` ends in
   `deferred-media`) up to `ACHILLES_MEDIA_WAIT_MINUTES` in `staging.env` (default `120`; `0`
   disables waiting). Once the window expires, the deploy proceeds with a warning and records
@@ -786,8 +786,8 @@ waits for running meetings, as it does for LiveKit (see "Live-media deploys and 
 ### What does not work on our server
 
 - Recording through LiveKit Egress. The server answers `501` to every Egress call. `install.sh`,
-  `deploy.sh`, `rollback.sh` and the switch refuse `achilles` together with
-  `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`.
+  `deploy.sh`, `rollback.sh`, `restore.sh`, `recreate-network.sh` and the switch refuse `achilles`
+  together with `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`.
 - Events for the server that still wait when our server stops are lost after 5 s.
 - Rooms with 25 people and rooms that last for hours were not measured. The limits, 1 GiB of memory
   and two CPUs, are far above what small rooms used.
