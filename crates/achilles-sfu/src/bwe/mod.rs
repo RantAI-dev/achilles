@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Rust port of pkg/sfu/bwe/bwe.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-7, and see the table below.
+// Rust port of pkg/sfu/bwe/bwe.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences: nothing is logged, and see the table below.
 
 //! What the estimators of a subscriber's bandwidth share.
 //!
