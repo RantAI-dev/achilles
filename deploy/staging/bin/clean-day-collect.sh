@@ -50,19 +50,10 @@ fi
 [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || stg_die "invalid date (want YYYY-MM-DD): $day"
 date -u -d "${day}T00:00:00Z" +%Y-%m-%d >/dev/null 2>&1 || stg_die "invalid calendar date: $day"
 
-valid_name() {
-  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]
-}
-
-for c in "${containers[@]}"; do
-  valid_name "$c" || stg_die "invalid container name: $c"
-done
-if [ -n "$api_container" ]; then
-  valid_name "$api_container" || stg_die "invalid api container name: $api_container"
-fi
-if [ -n "$pg_container" ]; then
-  valid_name "$pg_container" || stg_die "invalid pg container name: $pg_container"
-fi
+valid_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; }
+for c in "${containers[@]}"; do valid_name "$c" || stg_die "invalid container name: $c"; done
+[ -z "$api_container" ] || valid_name "$api_container" || stg_die "invalid api container name: $api_container"
+[ -z "$pg_container" ] || valid_name "$pg_container" || stg_die "invalid pg container name: $pg_container"
 valid_name "$pg_user" || stg_die "invalid pg user: $pg_user"
 valid_name "$pg_db" || stg_die "invalid pg db: $pg_db"
 
@@ -79,6 +70,7 @@ mkdir -p "$out_abs"
 day_start="${day}T00:00:00Z"
 next_day="$(date -u -d "${day}T00:00:00Z +1 day" +%Y-%m-%d)"
 day_end="${next_day}T00:00:00Z"
+collected_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 day_dir="$out_abs/$day"
 mkdir -p "$day_dir"
@@ -125,6 +117,17 @@ SELECT json_build_object(
     WHERE started_at >= '${day_start}'::timestamptz AND started_at < '${day_end}'::timestamptz
       AND status = 'failed'
   ), 0),
+  'recordingsOpen', COALESCE((
+    SELECT COUNT(*) FROM meeting_recordings
+    WHERE started_at >= '${day_start}'::timestamptz AND started_at < '${day_end}'::timestamptz
+      AND status NOT IN ('ready', 'failed')
+  ), 0),
+  'recordingsOpenStale', COALESCE((
+    SELECT COUNT(*) FROM meeting_recordings
+    WHERE started_at >= '${day_start}'::timestamptz AND started_at < '${day_end}'::timestamptz
+      AND status NOT IN ('ready', 'failed')
+      AND started_at < ('${collected_at}'::timestamptz - interval '6 hours')
+  ), 0),
   'recordingsWithoutFile', COALESCE((
     SELECT COUNT(*) FROM meeting_recordings r
     LEFT JOIN blobs b ON b.org_id = r.org_id AND b.id = r.blob_id
@@ -143,6 +146,8 @@ SELECT json_build_object(
         COUNT(*) AS started,
         COUNT(*) FILTER (WHERE r.status = 'ready') AS ready,
         COUNT(*) FILTER (WHERE r.status = 'failed') AS failed,
+        COUNT(*) FILTER (WHERE r.status NOT IN ('ready', 'failed')) AS open,
+        COUNT(*) FILTER (WHERE r.status NOT IN ('ready', 'failed') AND r.started_at < ('${collected_at}'::timestamptz - interval '6 hours')) AS "openStale",
         COUNT(*) FILTER (WHERE r.status = 'ready' AND (r.blob_id IS NULL OR b.id IS NULL OR r.size_bytes IS NULL OR r.size_bytes <= 0 OR b.status <> 'ready')) AS "withoutFile",
         COALESCE(MAX(r.duration_seconds), 0) AS "longestDurationSeconds"
       FROM meeting_recordings r
@@ -171,8 +176,19 @@ cat >"$day_tmp/reduce_logs.py" <<'PY'
 import json, re, sys
 from datetime import datetime, timezone
 
-patterns_path, day_start_s, day_end_s, is_api_s = sys.argv[1:5]
+patterns_path, is_api_s, mode = sys.argv[1:4]
 is_api = is_api_s == "1"
+
+PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\s+(.*)$")
+SECRET_RE = re.compile(
+    r"(?i)(?:bearer\s+[A-Za-z0-9._~+/=-]+|"
+    r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*|"
+    r"https?://\S+|"
+    r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|"
+    r"\b\d{1,3}(?:\.\d{1,3}){3}\b|"
+    r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|"
+    r"\b[A-Za-z0-9+/=_-]{24,}\b)"
+)
 
 def parse_ts(s):
     if not s or not isinstance(s, str):
@@ -184,36 +200,42 @@ def parse_ts(s):
         s = s[:-1] + "+00:00"
     m = re.match(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?([+-]\d{2}:\d{2})$", s)
     if m:
-        frac = (m.group(2) or "")[:7]
-        s = m.group(1) + frac + m.group(3)
+        s = m.group(1) + (m.group(2) or "")[:7] + m.group(3)
     try:
         dt = datetime.fromisoformat(s)
     except ValueError:
         return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
 
 def fmt_ts(dt):
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
-SECRET_RE = re.compile(
-    r"(?i)(?:bearer\s+[A-Za-z0-9._~+/=-]+|"
-    r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*|"
-    r"https?://\S+|"
-    r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|"
-    r"\b\d{1,3}(?:\.\d{1,3}){3}\b|"
-    r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|"
-    r"\b[A-Za-z0-9+/=_-]{24,}\b)"
-)
+if mode == "first-ts":
+    # Read only the timestamp of the first retained line in Docker's log file.
+    first = None
+    for raw in sys.stdin:
+        line = raw.rstrip("\r\n")
+        if not line:
+            continue
+        pm = PREFIX_RE.match(line)
+        first = parse_ts(pm.group(1)) if pm else None
+        if first is None:
+            stripped = line.lstrip()
+            if stripped.startswith("{") and stripped.endswith("}"):
+                try:
+                    first = parse_ts(json.loads(stripped).get("ts"))
+                except ValueError:
+                    first = None
+        break
+    print(fmt_ts(first) if first else "")
+    raise SystemExit(0)
 
 def sanitize_reason(text):
     if not isinstance(text, str):
         return ""
     cleaned = SECRET_RE.sub("[redacted]", text)
     cleaned = re.sub(r"[^A-Za-z0-9 :.,_/\-\[\]()]", " ", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    return cleaned[:80]
+    return re.sub(r"\s+", " ", cleaned).strip()[:80]
 
 patterns = []
 with open(patterns_path, "r", encoding="utf-8") as fh:
@@ -222,51 +244,42 @@ with open(patterns_path, "r", encoding="utf-8") as fh:
         if not raw or raw.startswith("#"):
             continue
         parts = raw.split("\t")
-        if len(parts) < 6:
+        if len(parts) < 8:
             continue
-        pid, cat, field, match_kind, pat, reason = parts[:6]
+        pid, cat, field, match_kind, pat, _kind, reason = parts[:7]
         compiled = re.compile(pat) if match_kind == "regex" else None
         patterns.append((pid, cat, field, match_kind, pat, reason, compiled))
 
-known_refusal_reasons = {
+table_refusals = {
     pat for (_, cat, field, match_kind, pat, _, _) in patterns
     if cat == "refusal" and field == "reason" and match_kind == "exact"
 }
 
-events = []
-gaps = []
-first_ts = None
-last_ts = None
-prev_ts = None
+events, gaps = [], []
+first_ts = last_ts = prev_ts = None
 line_count = 0
 http_refusals = {"401": 0, "403": 0}
-PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\s+(.*)$")
 
 for raw in sys.stdin:
     line = raw.rstrip("\r\n")
     if not line:
         continue
     line_count += 1
-    docker_ts = None
-    body = line
+    docker_ts, body = None, line
     pm = PREFIX_RE.match(line)
     if pm:
-        docker_ts = parse_ts(pm.group(1))
-        body = pm.group(2)
+        docker_ts, body = parse_ts(pm.group(1)), pm.group(2)
 
     obj = None
     stripped = body.lstrip()
     if stripped.startswith("{") and stripped.endswith("}"):
         try:
             parsed = json.loads(stripped)
-            if isinstance(parsed, dict):
-                obj = parsed
+            obj = parsed if isinstance(parsed, dict) else None
         except ValueError:
             obj = None
 
-    ts = parse_ts(obj.get("ts")) if obj else None
-    if ts is None:
-        ts = docker_ts
+    ts = (parse_ts(obj.get("ts")) if obj else None) or docker_ts
     if ts is not None:
         if first_ts is None or ts < first_ts:
             first_ts = ts
@@ -290,49 +303,23 @@ for raw in sys.stdin:
         continue
 
     ts_out = fmt_ts(ts) if ts is not None else None
-    matched_event = False
-
     if obj and msg in ("join refused", "API call refused"):
         raw_reason = reason_val if isinstance(reason_val, str) else ""
-        if raw_reason in known_refusal_reasons:
-            events.append({"ts": ts_out, "category": "refusal", "known": True, "reason": raw_reason})
-        else:
-            events.append({
-                "ts": ts_out,
-                "category": "refusal",
-                "known": False,
-                "reason": sanitize_reason(raw_reason) or "empty",
-            })
-        matched_event = True
-    elif obj and msg == "join refused by the engine":
+        # Write table text as-is; sanitize anything else. Judge classifies expected/fault/unknown.
+        out_reason = raw_reason if raw_reason in table_refusals else (sanitize_reason(raw_reason) or "empty")
+        events.append({"ts": ts_out, "category": "refusal", "reason": out_reason})
+        continue
+    if obj and msg == "join refused by the engine":
         raw_err = error_val if isinstance(error_val, str) else ""
-        if raw_err in known_refusal_reasons:
-            events.append({"ts": ts_out, "category": "refusal", "known": True, "reason": raw_err})
-        else:
-            events.append({
-                "ts": ts_out,
-                "category": "refusal",
-                "known": False,
-                "reason": sanitize_reason(raw_err) or "engine error",
-            })
-        matched_event = True
-
-    if matched_event:
+        out_reason = raw_err if raw_err in table_refusals else (sanitize_reason(raw_err) or "engine error")
+        events.append({"ts": ts_out, "category": "refusal", "reason": out_reason})
         continue
 
     for pid, cat, field, match_kind, pat, reason, compiled in patterns:
         if cat == "refusal":
             continue
-        if field == "msg":
-            hay = msg
-        elif field == "reason":
-            hay = str(reason_val or "")
-        elif field == "error":
-            hay = str(error_val or "")
-        else:
-            hay = body
-        hit = (hay == pat) if match_kind == "exact" else bool(compiled.search(hay))
-        if hit:
+        hay = msg if field == "msg" else (str(reason_val or "") if field == "reason" else (str(error_val or "") if field == "error" else body))
+        if (hay == pat) if match_kind == "exact" else bool(compiled.search(hay)):
             events.append({"ts": ts_out, "category": cat, "patternId": pid, "reason": reason})
             break
 
@@ -347,11 +334,11 @@ print(json.dumps({
 }, sort_keys=True))
 PY
 
-collect_one_with_reducer() {
+collect_one() {
   local name="$1" out_file="$2" is_api="${3:-0}"
   local insp_file="$day_tmp/${name}.inspect.json"
   local digest_file="$day_tmp/${name}.digests.json"
-  local log_rc=0
+  local log_rc=0 oldest_ts=""
 
   if ! docker inspect "$name" >"$insp_file" 2>/dev/null; then
     CLEAN_NAME="$name" python3 -I - <<'PY' >"$out_file"
@@ -375,19 +362,28 @@ PY
     printf '[]\n' >"$digest_file"
   fi
 
+  # Capture only the timestamp of the oldest retained line (no --since). SIGPIPE (141) is normal.
   set +e
+  docker logs --timestamps "$name" 2>&1 \
+    | python3 -I "$day_tmp/reduce_logs.py" "$patterns_file" "$is_api" first-ts >"$day_tmp/oldest.ts"
+  local oldest_rcs=("${PIPESTATUS[@]}")
+  if { [ "${oldest_rcs[0]:-1}" -eq 0 ] || [ "${oldest_rcs[0]:-1}" -eq 141 ]; } && [ "${oldest_rcs[1]:-1}" -eq 0 ]; then
+    oldest_ts="$(tr -d '\r\n' <"$day_tmp/oldest.ts")"
+  else
+    oldest_ts=""
+  fi
   docker logs --timestamps --since "$day_start" --until "$day_end" "$name" 2>&1 \
-    | python3 -I "$day_tmp/reduce_logs.py" "$patterns_file" "$day_start" "$day_end" "$is_api" >"$day_tmp/${name}.logs.json"
+    | python3 -I "$day_tmp/reduce_logs.py" "$patterns_file" "$is_api" day >"$day_tmp/${name}.logs.json"
   local pipe_rcs=("${PIPESTATUS[@]}")
   set -e
   if [ "${pipe_rcs[0]:-1}" -ne 0 ] || [ "${pipe_rcs[1]:-1}" -ne 0 ]; then
     log_rc=1
   fi
 
-  python3 -I - "$name" "$insp_file" "$digest_file" "$day_tmp/${name}.logs.json" "$log_rc" <<'PY' >"$out_file"
+  python3 -I - "$name" "$insp_file" "$digest_file" "$day_tmp/${name}.logs.json" "$log_rc" "$oldest_ts" <<'PY' >"$out_file"
 import json, sys
 
-name, insp_path, digest_path, logs_path, log_rc = sys.argv[1:6]
+name, insp_path, digest_path, logs_path, log_rc, oldest_ts = sys.argv[1:7]
 data = json.load(open(insp_path, "r", encoding="utf-8"))
 item = data[0] if isinstance(data, list) and data else data
 state = item.get("State") or {}
@@ -399,29 +395,24 @@ try:
 except Exception:
     repo_digests = []
 
-image_id = item.get("Image") or ""
 digest = ""
 for d in repo_digests:
     if isinstance(d, str) and "@sha256:" in d:
         digest = d.split("@", 1)[1]
         break
 if not digest:
-    digest = image_id
+    digest = item.get("Image") or ""
 
 if log_rc == "0":
     logs = json.load(open(logs_path, "r", encoding="utf-8"))
+    logs["oldestTs"] = oldest_ts or None
 else:
     logs = {
-        "readable": False,
-        "lineCount": 0,
-        "firstTs": None,
-        "lastTs": None,
-        "gaps": [],
-        "events": [],
-        "httpRefusals": {"401": 0, "403": 0},
+        "readable": False, "lineCount": 0, "oldestTs": None, "firstTs": None, "lastTs": None,
+        "gaps": [], "events": [], "httpRefusals": {"401": 0, "403": 0},
     }
 
-out = {
+print(json.dumps({
     "name": name,
     "present": True,
     "imageDigest": digest,
@@ -434,31 +425,24 @@ out = {
     "startedAt": state.get("StartedAt") or "",
     "finishedAt": state.get("FinishedAt") or "",
     "logs": logs,
-}
-print(json.dumps(out, sort_keys=True))
+}, sort_keys=True))
 PY
 }
 
 mkdir -p "$day_tmp/media"
-for c in "${containers[@]}"; do
-  collect_one_with_reducer "$c" "$day_tmp/media/${c}.json" 0
-done
-
-api_json="$day_tmp/api.json"
+for c in "${containers[@]}"; do collect_one "$c" "$day_tmp/media/${c}.json" 0; done
 if [ -n "$api_container" ]; then
-  collect_one_with_reducer "$api_container" "$api_json" 1
+  collect_one "$api_container" "$day_tmp/api.json" 1
 else
-  printf 'null\n' >"$api_json"
+  printf 'null\n' >"$day_tmp/api.json"
 fi
-
 read_db_json
 
-# Assemble final day.json, reading only safe deploy trace fields (never dump contents or secrets).
-python3 -I - "$day" "$day_start" "$day_end" "$day_tmp/media" "$api_json" "$day_tmp/db.json" "$deploy_state_dir" "$backups_dir" <<'PY' >"$day_tmp/day.json"
+python3 -I - "$day" "$day_start" "$day_end" "$collected_at" "$day_tmp/media" "$day_tmp/api.json" "$day_tmp/db.json" "$deploy_state_dir" "$backups_dir" <<'PY' >"$day_tmp/day.json"
 import json, os, re, sys
 from datetime import datetime, timezone
 
-day, day_start, day_end, media_dir, api_path, db_path, state_dir, backups_dir = sys.argv[1:9]
+day, day_start, day_end, collected_at, media_dir, api_path, db_path, state_dir, backups_dir = sys.argv[1:10]
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 DUMP_RE = re.compile(r"^pre-deploy-(\d{8}T\d{6}Z)-([0-9a-fA-F]{7,64})\.dump$")
 
@@ -469,68 +453,47 @@ def read_line(path):
     except OSError:
         return ""
 
-media = []
-for fn in sorted(os.listdir(media_dir)):
-    if fn.endswith(".json"):
-        with open(os.path.join(media_dir, fn), "r", encoding="utf-8") as fh:
-            media.append(json.load(fh))
-
-with open(api_path, "r", encoding="utf-8") as fh:
-    api_obj = json.load(fh)
-with open(db_path, "r", encoding="utf-8") as fh:
-    db_obj = json.load(fh)
+media = [json.load(open(os.path.join(media_dir, fn), "r", encoding="utf-8")) for fn in sorted(os.listdir(media_dir)) if fn.endswith(".json")]
+api_obj = json.load(open(api_path, "r", encoding="utf-8"))
+db_obj = json.load(open(db_path, "r", encoding="utf-8"))
 
 events = []
 last_deploy_raw = read_line(os.path.join(state_dir, "last-deploy"))
 if last_deploy_raw:
     parts = last_deploy_raw.split()
-    if len(parts) >= 3 and SHA_RE.match(parts[1]):
-        ts_s, sha, status = parts[0], parts[1], parts[2]
-        media_timeout = len(parts) >= 4 and parts[3] == "media-wait-timeout"
-        if ts_s.startswith(day):
-            events.append({
-                "source": "last-deploy",
-                "ts": ts_s,
-                "sha": sha,
-                "status": status,
-                "mediaWaitTimeout": media_timeout,
-            })
+    if len(parts) >= 3 and SHA_RE.match(parts[1]) and parts[0].startswith(day):
+        events.append({
+            "source": "last-deploy",
+            "ts": parts[0],
+            "sha": parts[1],
+            "status": parts[2],
+            "mediaWaitTimeout": len(parts) >= 4 and parts[3] == "media-wait-timeout",
+        })
 
 if os.path.isdir(backups_dir):
     for fn in sorted(os.listdir(backups_dir)):
         m = DUMP_RE.match(fn)
         if not m:
             continue
-        raw_ts, sha = m.group(1), m.group(2)
         try:
-            dt = datetime.strptime(raw_ts, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+            dt = datetime.strptime(m.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
         except ValueError:
             continue
         ts_s = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         if ts_s.startswith(day):
-            events.append({
-                "source": "pre-deploy-dump",
-                "ts": ts_s,
-                "sha": sha,
-                "status": "ok",
-                "mediaWaitTimeout": False,
-            })
+            events.append({"source": "pre-deploy-dump", "ts": ts_s, "sha": m.group(2), "status": "ok", "mediaWaitTimeout": False})
 
-release_sha = ""
-release_mtime = None
+release_sha, release_mtime = "", None
 release_path = os.path.join(state_dir, "release.env")
 if os.path.isfile(release_path):
     try:
-        with open(release_path, "r", encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if line.startswith("ACHILLES_IMAGE_TAG=sha-"):
-                    cand = line[len("ACHILLES_IMAGE_TAG=sha-"):]
-                    if SHA_RE.match(cand):
-                        release_sha = cand
-                    break
-        st = os.stat(release_path)
-        release_mtime = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for line in open(release_path, "r", encoding="utf-8"):
+            line = line.strip()
+            if line.startswith("ACHILLES_IMAGE_TAG=sha-"):
+                cand = line[len("ACHILLES_IMAGE_TAG=sha-"):]
+                release_sha = cand if SHA_RE.match(cand) else ""
+                break
+        release_mtime = datetime.fromtimestamp(os.stat(release_path).st_mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     except OSError:
         pass
 
@@ -538,24 +501,24 @@ cur_sha = read_line(os.path.join(state_dir, "current-sha"))
 prev_sha = read_line(os.path.join(state_dir, "previous-sha"))
 pinned_sha = read_line(os.path.join(state_dir, "pinned"))
 
-doc = {
+print(json.dumps({
     "schemaVersion": 1,
     "date": day,
+    "collectedAt": collected_at,
     "windowStart": day_start,
     "windowEnd": day_end,
     "mediaContainers": media,
     "apiContainer": api_obj,
     "database": db_obj,
     "deploys": {
-        "releaseSha": release_sha if SHA_RE.match(release_sha) else "",
+        "releaseSha": release_sha,
         "releaseUpdatedAt": release_mtime,
         "currentSha": cur_sha if SHA_RE.match(cur_sha) else "",
         "previousSha": prev_sha if SHA_RE.match(prev_sha) else "",
         "pinnedSha": pinned_sha if SHA_RE.match(pinned_sha) else "",
         "events": events,
     },
-}
-print(json.dumps(doc, indent=2, sort_keys=True))
+}, indent=2, sort_keys=True))
 PY
 
 chmod 600 "$day_tmp/day.json"
