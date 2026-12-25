@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ServerRecipe } from '../../types.ts';
-import { splitCores } from '../cores.ts';
+import { cpusOfSet, splitCores } from '../cores.ts';
 import { runArgs } from '../docker.ts';
 import { serverContainer } from '../stack.ts';
 
@@ -27,4 +27,10 @@ test('the server container is held to its own cores and to as many CPUs', () => 
   expect(args('4-7')).toContain('--cpuset-cpus 7 ');
   expect(args()).toContain('--cpus 2 ');
   expect(args().includes('--cpuset-cpus')).toBe(false);
+});
+
+test('a container limited by its cores alone gets one CPU for each', () => {
+  expect(cpusOfSet(splitCores('0-7').others, 2)).toBe(7);
+  expect(cpusOfSet('0-1,4', 2)).toBe(3);
+  expect(cpusOfSet(splitCores(undefined).others, 2)).toBe(2);
 });

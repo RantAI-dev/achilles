@@ -15,7 +15,7 @@ import { PORT } from '../driver/protocol.ts';
 import { redact } from '../driver/redact.ts';
 import { SCRIPTS } from '../run/room.ts';
 import { browserContainer } from '../stack/browser.ts';
-import { splitCores } from '../stack/cores.ts';
+import { cpusOfSet, splitCores } from '../stack/cores.ts';
 import { openDriverLink } from '../stack/driverLink.ts';
 import { keepUntilDown } from '../stack/lifetime.ts';
 import { fillConfig, readRecipe, type ServerKeys } from '../stack/recipe.ts';
@@ -199,7 +199,8 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     });
     browserSpec.memory = BROWSER_MEMORY;
     browserSpec.shm = '256m';
-    browserSpec.cpus = 2;
+    // Only its cores limit it: a smaller quota throttles the pictures, and a throttled minute is not measured.
+    browserSpec.cpus = cpusOfSet(split.others, 2);
     await docker.startCapped(browserSpec);
 
     await docker.startCapped(overloadHostSpec(ip.overload, split.others));
