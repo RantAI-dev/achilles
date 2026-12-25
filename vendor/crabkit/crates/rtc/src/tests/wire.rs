@@ -660,6 +660,7 @@ impl Net {
                 }
                 let answer = SdpAnswer::from_sdp_string(&a.sdp).expect("answer");
                 let pending = c.peers[UP].pending.take().expect("an offer to answer");
+                c.peers[UP].rtc.sdp_api().check_answer(&pending, &answer).expect("an answer that fits");
                 c.peers[UP].rtc.sdp_api().accept_answer(pending, answer).expect("accept the answer");
                 // after a restart it has none left
                 let candidate = Candidate::host(c.peers[UP].addr, "udp").expect("candidate");

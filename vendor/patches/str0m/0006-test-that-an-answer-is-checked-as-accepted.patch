@@ -1,0 +1,90 @@
+diff --git a/src/change/sdp.rs b/src/change/sdp.rs
+index 0d212af84..15fa7fe0e 100644
+--- a/src/change/sdp.rs
++++ b/src/change/sdp.rs
+@@ -1953,6 +1953,85 @@ mod test {
+         }
+     }
+ 
++    /// `check_answer()` and `accept_answer()` have the same rules.
++    #[test]
++    fn an_answer_is_checked_as_it_is_accepted() {
++        crate::init_crypto_default();
++        let now = Instant::now();
++
++        fn without(sdp: &str, start: &str) -> String {
++            let lines = sdp.split_inclusive("\r\n");
++            lines.filter(|line| !line.starts_with(start)).collect()
++        }
++        fn in_other_order(sdp: &str) -> String {
++            let group = sdp.lines().find(|l| l.starts_with("a=group:BUNDLE"));
++            let group = group.expect("a group");
++            let mut mids: Vec<_> = group.split(' ').collect();
++            mids.swap(1, 2);
++            let mut parts: Vec<_> = sdp.split("\r\nm=").map(str::trim_end).collect();
++            parts.swap(1, 2);
++            let sdp = parts.join("\r\nm=") + "\r\n";
++            sdp.replace(group, &mids.join(" "))
++        }
++        let last = |sdp: &str| sdp.rfind("m=video").expect("a last section");
++        let in_last = |sdp: &str, a: &str, b: &str| {
++            let (before, section) = sdp.split_at(last(sdp));
++            format!("{before}{}", section.replacen(a, b, 1))
++        };
++        type Alter<'a> = &'a dyn Fn(&str) -> String;
++        let cases: [(&str, Alter); 12] = [
++            ("nothing changed", &|s| s.into()),
++            ("no credentials", &|s| without(s, "a=ice-ufrag:")),
++            ("new credentials", &|s| {
++                s.replace("a=ice-ufrag:", "a=ice-ufrag:new")
++            }),
++            ("no fingerprint", &|s| without(s, "a=fingerprint:")),
++            ("no setup", &|s| without(s, "a=setup:")),
++            ("ice lite", &|s| s.replacen("m=", "a=ice-lite\r\nm=", 1)),
++            ("no group", &|s| without(s, "a=group:")),
++            ("a section less", &|s| s[..last(s)].into()),
++            ("a section twice", &|s| format!("{s}{}", &s[last(s)..])),
++            ("another section", &|s| in_last(s, "a=mid:", "a=mid:x")),
++            ("another kind", &|s| in_last(s, "m=video", "m=audio")),
++            ("another order", &in_other_order),
++        ];
++
++        let mut seen = [0; 2];
++        for round in ["first", "later", "ICE restart"] {
++            for (what, alter) in &cases {
++                let mut offerer = Rtc::builder().set_ice_lite(true).build(now);
++                let mut answerer = Rtc::new(now);
++                let mut change = offerer.sdp_api();
++                change.add_channel("data".into());
++                change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
++                if round != "first" {
++                    let (offer, pending) = change.apply().unwrap();
++                    let answer = answerer.sdp_api().accept_offer(offer).unwrap();
++                    offerer.sdp_api().accept_answer(pending, answer).unwrap();
++                    change = offerer.sdp_api();
++                }
++                if round == "ICE restart" {
++                    change.ice_restart(true);
++                }
++                change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
++                let (offer, pending) = change.apply().unwrap();
++                let answer = answerer.sdp_api().accept_offer(offer).unwrap();
++                let answer = alter(&answer.to_sdp_string());
++                let answer = SdpAnswer::from_sdp_string(&answer).expect(what);
++
++                let checked = offerer.sdp_api().check_answer(&pending, &answer);
++                let accepted = offerer.sdp_api().accept_answer(pending, answer);
++                assert_eq!(
++                    checked.is_ok(),
++                    accepted.is_ok(),
++                    "{round}, {what}: {checked:?}, {accepted:?}"
++                );
++                seen[usize::from(checked.is_ok())] += 1;
++            }
++        }
++        assert!(seen[0] >= 12 && seen[1] >= 6, "refused and taken: {seen:?}");
++    }
++
+     fn resolve_pt(m_line: &MediaLine, needle: Pt) -> RtpMap {
+         m_line
+             .attrs
