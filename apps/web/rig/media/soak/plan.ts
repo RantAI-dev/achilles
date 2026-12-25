@@ -1,0 +1,206 @@
+/** Pure timeline builder for soak runs: rests, overload cycles, calm reloads, office cuts, and churn. */
+import { createRng } from './rng.ts';
+import type { ExitMode, PlannedChurn, PlannedOffice, PlannedReload, SoakConfig, SoakPlan, Span } from './types.ts';
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const SECOND = 1000;
+
+export const CALM_PEOPLE = ['ana', 'ben', 'cleo'];
+
+/** Builds default timing parameters for an 8-hour run or a shorter rehearsal. */
+export function buildConfig(given: {
+  recipeName: string;
+  serverMemory: string;
+  hours: number;
+  minutes?: number;
+  seed: number;
+  startedAt: number;
+  browser?: 'chrome' | 'firefox';
+}): SoakConfig {
+  const durationMs = given.minutes !== undefined ? given.minutes * MINUTE : given.hours * HOUR;
+  const rehearsal = given.minutes !== undefined || durationMs < 2 * HOUR;
+  return {
+    recipeName: given.recipeName,
+    serverMemory: given.serverMemory,
+    durationMs,
+    rehearsal,
+    seed: given.seed,
+    startedAt: given.startedAt,
+    restEveryMs: rehearsal ? 5 * MINUTE : 30 * MINUTE,
+    restSettleMs: 90 * SECOND,
+    overloadOnMs: rehearsal ? 2 * MINUTE : 10 * MINUTE,
+    overloadOffMs: rehearsal ? 2 * MINUTE : 10 * MINUTE,
+    officeEveryMs: rehearsal ? 7 * MINUTE : HOUR,
+    officeSize: 15,
+    officeReturnWaitMs: 12 * SECOND,
+    reloadEveryMs: rehearsal ? 6 * MINUTE : HOUR,
+    reloadWindowMs: MINUTE,
+    drainMs: rehearsal ? 2 * MINUTE : 10 * MINUTE,
+    sampleEveryMs: 10 * SECOND,
+    calmPeople: [...CALM_PEOPLE],
+    browser: given.browser ?? 'chrome',
+  };
+}
+
+function overlapsAny(span: Span, blocks: readonly Span[], padMs = 0): boolean {
+  return blocks.some((b) => span.start < b.end + padMs && span.end > b.start - padMs);
+}
+
+/** Splits a span so none of its pieces overlap any blocked window. */
+function subtractBlocks(span: Span, blocks: readonly Span[]): Span[] {
+  let pieces: Span[] = [span];
+  for (const block of blocks) {
+    pieces = pieces.flatMap((p) => {
+      if (p.end <= block.start || p.start >= block.end) return [p];
+      const out: Span[] = [];
+      if (p.start < block.start) out.push({ start: p.start, end: block.start });
+      if (p.end > block.end) out.push({ start: block.end, end: p.end });
+      return out;
+    });
+  }
+  return pieces;
+}
+
+function planRests(config: SoakConfig): Span[] {
+  const rests: Span[] = [];
+  for (let at = config.restEveryMs; at + config.restSettleMs <= config.durationMs; at += config.restEveryMs) {
+    rests.push({ start: at, end: at + config.restSettleMs });
+  }
+  return rests;
+}
+
+function planOverloads(config: SoakConfig, rests: readonly Span[]): Span[] {
+  const raw: Span[] = [];
+  const step = config.overloadOnMs + config.overloadOffMs;
+  for (let start = 0; start < config.durationMs; start += step) {
+    raw.push({ start, end: Math.min(config.durationMs, start + config.overloadOnMs) });
+  }
+  return raw.flatMap((s) => subtractBlocks(s, rests)).filter((s) => s.end - s.start >= 30 * SECOND);
+}
+
+function planReloads(config: SoakConfig, rests: readonly Span[]): PlannedReload[] {
+  const reloads: PlannedReload[] = [];
+  let index = 0;
+  for (let at = config.reloadEveryMs; at + config.reloadWindowMs <= config.durationMs; at += config.reloadEveryMs) {
+    let startMs = at;
+    // Shift past a rest window if a reload would interrupt a quiet reading.
+    for (const rest of rests) {
+      if (startMs < rest.end && startMs + config.reloadWindowMs > rest.start) {
+        startMs = rest.end + 5 * SECOND;
+      }
+    }
+    if (startMs + config.reloadWindowMs > config.durationMs) break;
+    const who = config.calmPeople[index % config.calmPeople.length]!;
+    reloads.push({ who, startMs, endMs: startMs + config.reloadWindowMs });
+    index++;
+  }
+  return reloads;
+}
+
+function planOffices(config: SoakConfig, rests: readonly Span[]): PlannedOffice[] {
+  const offices: PlannedOffice[] = [];
+  const joinLeadMs = 15 * SECOND;
+  const tailMs = 95 * SECOND;
+  let hour = 1;
+  for (let cutBase = config.officeEveryMs; cutBase + tailMs <= config.durationMs; cutBase += config.officeEveryMs) {
+    let cutMs = cutBase;
+    for (const rest of rests) {
+      if (cutMs - joinLeadMs < rest.end && cutMs + tailMs > rest.start) {
+        cutMs = rest.end + joinLeadMs + 5 * SECOND;
+      }
+    }
+    const returns = hour % 2 === 1;
+    const returnAfterMs = config.officeReturnWaitMs;
+    const endMs = cutMs + (returns ? returnAfterMs + 45 * SECOND : 95 * SECOND);
+    if (endMs <= config.durationMs && !overlapsAny({ start: cutMs - joinLeadMs, end: endMs }, rests)) {
+      offices.push({
+        hour,
+        room: `office-${hour}`,
+        joinMs: cutMs - joinLeadMs,
+        cutMs,
+        returns,
+        returnAfterMs,
+        endMs,
+        size: config.officeSize,
+      });
+    }
+    hour++;
+  }
+  return offices;
+}
+
+function planChurn(config: SoakConfig, rests: readonly Span[], seed: number): PlannedChurn[] {
+  const rng = createRng(seed);
+  const churns: PlannedChurn[] = [];
+  const lanes = 3;
+  // Stagger lanes so 2 to 3 churn rooms overlap most of the active time.
+  const nextAt = [5 * SECOND, 18 * SECOND, 32 * SECOND];
+  let seq = 1;
+  const MODES: readonly ExitMode[] = ['leave', 'kill', 'cut'];
+  const minStayMs = 20 * SECOND;
+  const maxStayMs = 90 * SECOND;
+
+  while (true) {
+    let lane = 0;
+    for (let i = 1; i < lanes; i++) {
+      if (nextAt[i]! < nextAt[lane]!) lane = i;
+    }
+    let startMs = nextAt[lane]!;
+    if (startMs + minStayMs >= config.durationMs) break;
+
+    const restHit = rests.find((r) => startMs < r.end && startMs + minStayMs > r.start - 5 * SECOND);
+    if (restHit) {
+      nextAt[lane] = restHit.end + rng.int(2, 10) * SECOND;
+      continue;
+    }
+
+    const nextRest = rests.find((r) => r.start > startMs);
+    const hardLimit = Math.min(config.durationMs, nextRest ? nextRest.start - 5 * SECOND : config.durationMs);
+    const stayMs = Math.min(rng.int(minStayMs, maxStayMs), hardLimit - startMs);
+    if (stayMs < minStayMs) {
+      nextAt[lane] = nextRest ? nextRest.end + rng.int(2, 10) * SECOND : config.durationMs;
+      continue;
+    }
+
+    // Occasionally keep only 2 active rooms instead of 3.
+    if (lane === 2 && rng.chance(0.35)) {
+      nextAt[lane] = startMs + rng.int(15, 40) * SECOND;
+      continue;
+    }
+
+    const mode = rng.pick(MODES);
+    const returns = mode === 'cut' && rng.chance(0.5);
+    const returnAfterMs = returns ? rng.int(5, 20) * SECOND : 0;
+    const endMs = startMs + stayMs;
+    const group = `churn-${seq}`;
+    churns.push({
+      group,
+      room: group,
+      startMs,
+      endMs,
+      mode,
+      returns,
+      returnAfterMs,
+      videoPubs: 1,
+      audioPubs: 1,
+      subs: 1,
+    });
+    seq++;
+    nextAt[lane] = endMs + (returns ? returnAfterMs + 15 * SECOND : rng.int(5, 15) * SECOND);
+  }
+
+  return churns.sort((a, b) => a.startMs - b.startMs);
+}
+
+/** Builds the complete deterministic soak plan from config and seed, leaving `drainMs` empty at the end. */
+export function buildPlan(config: SoakConfig): SoakPlan {
+  const activeMs = Math.max(0, config.durationMs - config.drainMs);
+  const activeConfig: SoakConfig = { ...config, durationMs: activeMs };
+  const rests = planRests(activeConfig);
+  const overloads = planOverloads(activeConfig, rests);
+  const reloads = planReloads(activeConfig, rests);
+  const offices = planOffices(activeConfig, rests);
+  const churns = planChurn(activeConfig, rests, config.seed);
+  return { rests, overloads, reloads, offices, churns };
+}
