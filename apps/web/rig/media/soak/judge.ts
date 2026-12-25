@@ -102,18 +102,15 @@ function drainReading(acts: readonly Act[], samples: readonly Sample[]): DrainRe
   return { start: start ? toRestReading(start) : null, end: end ? toRestReading(end) : null };
 }
 
-function judgeServer(samples: readonly Sample[], t0: number, gaps: readonly SampleGap[]): JudgeRow {
+function judgeServer(samples: readonly Sample[], t0: number, lastT: number, gaps: readonly SampleGap[]): JudgeRow {
   const name = 'Server';
   const pids = samples.map((s) => s.server.pid).filter((v): v is number => v !== null);
-  if (samples.length === 0 || pids.length === 0) {
-    return { name, outcome: 'can-not-tell', detail: 'no server process samples recorded' };
-  }
-  const firstPid = pids[0]!;
+  const firstPid = pids[0];
   for (const s of samples) {
     if (s.server.running === false) {
       return { name, outcome: 'fails', firstFailureAt: s.t, detail: `server stopped at ${fmtTime(s.t, t0)}` };
     }
-    if (s.server.pid !== null && s.server.pid !== firstPid) {
+    if (firstPid !== undefined && s.server.pid !== null && s.server.pid !== firstPid) {
       return { name, outcome: 'fails', firstFailureAt: s.t, detail: `pid changed ${firstPid} -> ${s.server.pid} at ${fmtTime(s.t, t0)}` };
     }
     if (s.server.restarts !== null && s.server.restarts > 0) {
@@ -123,6 +120,15 @@ function judgeServer(samples: readonly Sample[], t0: number, gaps: readonly Samp
       const at = s.server.firstPanicAt ?? s.t;
       return { name, outcome: 'fails', firstFailureAt: at, detail: `panic line at ${fmtTime(at, t0)}: ${s.server.firstPanicText ?? 'panic'}` };
     }
+  }
+  const complete = samples.filter((s) => s.server.pid !== null && s.server.running !== null && s.server.restarts !== null);
+  if (samples.length === 0 || complete.length === 0) {
+    return { name, outcome: 'can-not-tell', detail: 'no complete server state samples recorded' };
+  }
+  const serverGaps = findGaps(complete, t0, lastT);
+  if (serverGaps.length > 0) {
+    const g = serverGaps[0]!;
+    return { name, outcome: 'can-not-tell', detail: `server unmeasured from ${fmtTime(g.from, t0)} for ${Math.round(g.ms / 1000)} s` };
   }
   if (gaps.length > 0) return { name, outcome: 'can-not-tell', detail: `sample gap of ${Math.round(gaps[0]!.ms / 1000)} s` };
   return { name, outcome: 'holds', detail: `same pid ${firstPid}, 0 restarts, 0 panic lines` };
@@ -395,7 +401,7 @@ export function judgeSoak(given: {
   const calmOverload = judgeCalmOverload(acts, calmMinutes, gaps);
 
   const rows: JudgeRow[] = [
-    judgeServer(samples, t0, gaps),
+    judgeServer(samples, t0, lastT, gaps),
     judgeMemory(config, acts, samples, gaps),
     judgeFilesAndThreads(config, acts, samples, gaps),
     judgeRooms(acts, samples, t0, apiGaps),
