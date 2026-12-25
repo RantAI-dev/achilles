@@ -32,18 +32,18 @@ import { createCameraQualityRule } from './cameraQualityRule';
 import { createConnectionQualityTracker } from './connectionQuality';
 import { createDevicesGoingOff } from './devicesGoingOff';
 import { createDisconnectGrace } from './disconnectGrace';
+import { createKeptTracks } from './keptTracks';
 import { sayLeaveGoodbye } from './leaveGoodbye';
 import { createLocalLinkMonitor } from './localLinkMonitor';
 import { disconnectOnPageHide } from './pageLeave';
 import { publishTracksInOrder } from './publishOrder';
+import { createReconnectDecision } from './reconnectDecision';
 import { setScreenShareWithAudio } from './screenShareConfig';
 import { askForRaisedHands, sendRaisedHand } from './raisedHand';
 import { createPresenceHints } from './roomPresence';
 
 const REACTION_TTL_MS = 4000;
 const MAX_REACTIONS = 20;
-/** Longest wait for the devices to go off before a reconnect is reported. */
-const DEVICES_OFF_CAP_MS = 1000;
 
 const encoder = new TextEncoder();
 
@@ -54,7 +54,8 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       // VP8 only, so a recording needs one video decoder. It is the backup codec too, so no second one goes out.
       const publishDefaults = { videoCodec: 'vp8' } as const;
       const room = new lk.Room({ adaptiveStream: true, dynacast: true, disconnectOnPageLeave: false, publishDefaults });
-      publishTracksInOrder(room, () => !shouldSuppress());
+      const kept = createKeptTracks(room, () => emit());
+      publishTracksInOrder(room, () => !shouldSuppress(), kept);
       let stopPageLeave = () => {};
 
       const listeners = new Set<() => void>();
@@ -78,13 +79,12 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       let leftByUser = false;
       let isRecording = Boolean(room.isRecording);
       let reconnectEpoch = 0;
-      let sawReconnecting = false;
       let localLinkDown = false;
 
       function buildSnapshot(): MediaSessionSnapshot {
         const activeSpeakers = new Set((room.activeSpeakers ?? []).map((p) => p.identity));
         const participants: MediaParticipantState[] = [
-          goingOff.apply(participantState(
+          goingOff.apply(kept.apply(participantState(
             lk,
             room.localParticipant,
             true,
@@ -92,7 +92,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             activeSpeakers,
             handRaisedByIdentity,
             qualityTracker.get(room.localParticipant.identity)
-          )),
+          ))),
         ];
         for (const remote of room.remoteParticipants.values()) {
           if (isRecorderParticipant(lk, remote)) continue;
@@ -205,10 +205,16 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         ]);
       };
 
-      const mayPublishAfterCut = (): boolean =>
-        options.isRecordingConsented
-          ? options.isRecordingConsented(isRecording, true)
-          : !(isRecording && options.suppressAutoPublishIfRecording);
+      const reconnect = createReconnectDecision({
+        kept,
+        mayPublish: () =>
+          options.isRecordingConsented
+            ? options.isRecordingConsented(isRecording, true)
+            : !(isRecording && options.suppressAutoPublishIfRecording),
+        turnDevicesOff: disableLocalMediaTracks,
+        onBack: () => handleReconnected(),
+        report: () => { reconnectEpoch += 1; emit(); },
+      });
 
       // A dead link carries no quality update, so your own lost mark comes from your own
       // state: the room reconnecting, or the transport monitor below seeing ICE go silent.
@@ -236,44 +242,28 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       });
 
       const handleReconnected = (): void => {
-        sawReconnecting = false;
+        if (leaving || leftByUser) return;
         localLinkDown = false;
         qualityTracker.clearAll();
         [room.localParticipant, ...room.remoteParticipants.values()].forEach(feedLastQuality);
         if (handRaisedByIdentity.has(options.identity)) sendRaisedHand(room.localParticipant);
         isRecording = Boolean(room.isRecording);
-        const report = (): void => {
-          reconnectEpoch += 1;
-          emit();
-        };
-        // A device the browser still asks about sends nothing, and the client looks for its track for ten seconds.
-        // The page asks the server without waiting for that. Turned on again, the device waits (deviceSwitches.ts).
-        // The same holds for a short reconnect without a new connection.
-        const cap = () => new Promise<void>((resolve) => { setTimeout(resolve, DEVICES_OFF_CAP_MS); });
-        if (mayPublishAfterCut()) report();
-        else void Promise.race([disableLocalMediaTracks(), cap()]).then(report);
+        reconnect.decide();
       };
 
       room.on(lk.RoomEvent.ConnectionStateChanged, (state) => {
         connection = mapConnectionState(lk, state);
-        if (
-          state === lk.ConnectionState.Reconnecting ||
-          state === lk.ConnectionState.SignalReconnecting
-        ) {
-          sawReconnecting = true;
+        const isFull = state === lk.ConnectionState.Reconnecting;
+        if (isFull || state === lk.ConnectionState.SignalReconnecting) {
+          reconnect.begin(isFull);
           markLocalLost();
-        } else if (state === lk.ConnectionState.Connected && sawReconnecting) {
-          // Fallback if a full restart emits ConnectionStateChanged(Connected) without Reconnected.
-          queueMicrotask(() => {
-            if (sawReconnecting && !leaving && !leftByUser) handleReconnected();
-          });
+        } else if (state === lk.ConnectionState.Connected) {
+          reconnect.expectBack();
         }
         // In this order: the page notes what was on at the cut before it is asked and before anything goes off.
+        // A second restart during the same cut changes no state: until the decision no track goes out (keptTracks.ts).
         emit();
-        // The client publishes the local tracks again before it reports `Reconnected`. A second restart during the same
-        // cut changes no state and is not asked about here: `shouldSuppress` is asked before every track goes out.
-        const restarts = state === lk.ConnectionState.Reconnecting && !leftByUser;
-        if (restarts && !mayPublishAfterCut()) void disableLocalMediaTracks();
+        if (isFull && !leftByUser) reconnect.turnOffIfDue();
       });
 
       room.on(lk.RoomEvent.ConnectionQualityChanged, (quality, participant) => {
@@ -285,7 +275,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
 
       room.on(lk.RoomEvent.Disconnected, (reason) => {
         stopPageLeave();
-        sawReconnecting = false;
+        reconnect.end();
         // Disconnected state first (clear, not dispose: the room may connect again), so clearing emits no still-connected snapshot.
         connection = 'disconnected';
         disconnectReason = mapDisconnectReason(lk, reason, leftByUser);
@@ -300,7 +290,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       const reconnectingEvent = (lk.RoomEvent as Partial<typeof lk.RoomEvent>).Reconnecting;
       if (reconnectingEvent) {
         room.on(reconnectingEvent, () => {
-          sawReconnecting = true;
+          reconnect.begin(true);
           markLocalLost();
           emit();
         });
@@ -563,6 +553,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           if (leftByUser) return;
           leftByUser = true;
           leaving = true;
+          reconnect.end();
           qualityTracker.dispose();
           disconnectGrace.clearAll();
           linkMonitor.stop();
