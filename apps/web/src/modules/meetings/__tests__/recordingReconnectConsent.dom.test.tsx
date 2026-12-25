@@ -15,6 +15,7 @@ import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvide
 import { API_ONLY } from '../../../auth/__tests__/fakeServer';
 import { applyInitialConnectRecordingGate, createSessionConsentState, evaluateReconnectConsent } from '../state/recordingConsentFlow';
 import { resetRecordingConsent } from '../state/recordingState';
+import { MeetingRosterSync } from '../state/MeetingRosterSync';
 import { useMeetingSession } from '../state/useMeetingSession';
 
 const USER_ID = 'user-1';
@@ -589,7 +590,7 @@ describe('query-cache-bound reconnect recording verification', () => {
     render(
       <QueryClientProvider client={qc}>
         <AccessProvider config={API_ONLY} capabilities={['meetings']}>
-          <RuntimeProvider runtime={runtime}><RepublishProbe /></RuntimeProvider>
+          <RuntimeProvider runtime={runtime}><MeetingRosterSync /><RepublishProbe /></RuntimeProvider>
         </AccessProvider>
       </QueryClientProvider>
     );
@@ -616,7 +617,7 @@ describe('query-cache-bound reconnect recording verification', () => {
 
     // Case A2: republishAllTracks unpublishes while reconnecting with NO prompt open, recording arrives between unpublish and republish.
     detailRes = makeMeeting(null, T1);
-    await act(async () => { qc.setQueryData(meetingKeys.detail(0, MEETING_ID), detailRes); await tick(); });
+    await act(async () => { await qc.refetchQueries({ queryKey: meetingKeys.detail(0, MEETING_ID) }); await tick(); });
     await user.click(screen.getByRole('button', { name: 'Join' }));
     await waitFor(() => expect(screen.getByTestId('rp-phase').textContent).toBe('connected'));
     const s1 = sessions[1]!;
@@ -642,7 +643,7 @@ describe('query-cache-bound reconnect recording verification', () => {
 
     // Case B: live_start is ALREADY open when reconnecting + republishAllTracks transient false fires (and republishes before Reconnected).
     detailRes = makeMeeting(null, T1);
-    await act(async () => { qc.setQueryData(meetingKeys.detail(0, MEETING_ID), detailRes); await tick(); });
+    await act(async () => { await qc.refetchQueries({ queryKey: meetingKeys.detail(0, MEETING_ID) }); await tick(); });
     await user.click(screen.getByRole('button', { name: 'Join' }));
     await waitFor(() => expect(screen.getByTestId('rp-phase').textContent).toBe('connected'));
     const s2 = sessions[2]!;
