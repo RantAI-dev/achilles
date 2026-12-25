@@ -143,6 +143,31 @@ const ROWS: Row[] = [
     checkOrReason: 'a sender stopped',
   },
   {
+    name: 'many-tracks: an unreadable message during the hold fails, also when a sender stopped',
+    which: through(manyTracks, (stage) => {
+      let calls = 0;
+      return {
+        host: {
+          ...stage.host,
+          people: async () => {
+            const list = await stage.host.people();
+            calls++;
+            return calls >= 2 ? list.slice(0, 150) : list;
+          },
+        },
+      };
+    }),
+    wrong: {
+      adds: {
+        after: (e) => e.who === 'ana' && e.name === 'signal.offer',
+        ms: 500,
+        what: { name: 'signal.unreadable', detail: { kind: 'text', length: 4 } },
+      },
+    },
+    result: 'fail',
+    checkOrReason: ALL_IN_OFFERS,
+  },
+  {
     name: 'many-tracks: a sender stops during hold after all tracks offered',
     which: through(manyTracks, (stage) => {
       let calls = 0;
