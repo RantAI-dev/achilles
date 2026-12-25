@@ -222,6 +222,7 @@ impl Run {
             ..
         } = self;
         let now = engine.now;
+        let mut before = after(&alloc.debug_state(), names);
         let output = alloc.process_observed(engine, now, &mut |alloc, at, event| {
             let after_event = alloc.debug_state();
             let AllocatorOutput {
@@ -235,15 +236,17 @@ impl Run {
                 *state_changes += 1;
             }
             assert_eq!(*state, after_event.state, "the last change of the state");
+            let after = after(&after_event, names);
             handled.push(Handled {
                 at,
                 event: *event,
+                before: std::mem::replace(&mut before, after.clone()),
                 calls: calls.take(),
                 updates: all_updates[updates..]
                     .iter()
                     .map(|update| update_value(update, names))
                     .collect(),
-                after: after(&after_event, names),
+                after,
             });
             (updates, changes) = (all_updates.len(), all_changes.len());
         });
