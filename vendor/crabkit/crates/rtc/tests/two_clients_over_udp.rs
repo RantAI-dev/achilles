@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crabkit_auth::{ClaimGrants, VideoGrant};
 use crabkit_proto as pb;
 use crabkit_rtc::pc::RtcSettings;
-use crabkit_rtc::{Engine, EngineConfig, JoinParams, Pid, Shard, SignalQueue};
+use crabkit_rtc::{Engine, EngineConfig, JoinParams, MediaSocket, Pid, Shard, SignalQueue, udp};
 use pb::participant_info::State;
 use pb::signal_request::Message as Req;
 use pb::signal_response::Message as Resp;
@@ -292,8 +292,9 @@ async fn until(what: &str, a: &mut Client, b: &mut Client, mut done: impl FnMut(
 }
 
 fn shard() -> Shard {
-    // take a free port, because the engine advertises the one it is told to bind
-    let addr = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    // bound once: the engine advertises the port that the system gave this socket
+    let socket = udp::bind_media_socket("127.0.0.1:0".parse().unwrap(), false).expect("bind");
+    let addr = socket.local_addr().unwrap();
     let cert = str0m::crypto::from_feature_flags().dtls_provider.generate_certificate().expect("certificate");
     let cfg = EngineConfig {
         node_id: "ND_test".into(),
@@ -317,8 +318,10 @@ fn shard() -> Shard {
         participant_store: false,
         allow_pause: false,
     };
-    let (shard, sockets) = Shard::new(Rc::new(cfg), &[(addr, addr)]).expect("shard");
-    shard.spawn(sockets).expect("spawn");
+    let received = vec![socket.try_clone().unwrap()];
+    let sent = vec![MediaSocket { advertised: addr, tx: udp::TxBatch::new(socket) }];
+    let shard = Shard { engine: Rc::new(RefCell::new(Engine::new(Rc::new(cfg), sent).expect("engine"))) };
+    shard.spawn(received).expect("spawn");
     shard
 }
 
