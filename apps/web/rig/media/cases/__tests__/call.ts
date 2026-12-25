@@ -97,7 +97,7 @@ export function madeUpCall(wrong: Wrong = {}) {
       for (const from of inside(viewer.gets)) {
         if (from === viewer || viewer.cut || from.cut || (viewer.wired && !viewer.browser)) continue;
         for (const [source, track] of from.tracks) {
-          if (viewer.unsubscribed?.has(`${from.name}:${source}`)) continue;
+          if (track.muted || viewer.unsubscribed?.has(`${from.name}:${source}`)) continue;
           const about = { t: now, viewer: viewer.name, from: from.name, source };
           if (!isPicture(source)) emit({ k: 'tone', ...about, t: now - TICK, hop: 10, symbols: symbols(track) });
           else if (now - 50 >= track.since && now >= from.rests) emit({ k: 'picture', ...about, stamp: (now - 50) % 2 ** 24, saw: track.number, width: 640, height: 360 });
@@ -164,7 +164,7 @@ export function madeUpCall(wrong: Wrong = {}) {
       await pass(TICK);
     }
   }
-  async function publish(page: Page, { source, person, insist, loseSignal, holdOffer }: Commands['publish']['needs']) {
+  async function publish(page: Page, { source, person, insist, loseSignal, holdOffer, muted }: Commands['publish']['needs']) {
     if (holdOffer) await held(page, 'offer', holdOffer);
     if (insist) {
       state(page.name, 'offers', { codecs: ['h264'] });
@@ -177,7 +177,7 @@ export function madeUpCall(wrong: Wrong = {}) {
     }
     const number = numberOf(person, source);
     const sid = `TR_${++sids}`;
-    page.tracks.set(source, { sid, number, since: now, silent: false });
+    page.tracks.set(source, { sid, number, since: now, silent: false, muted: muted ?? false });
     if (!isPicture(source)) emit({ k: 'melody-start', t: now, who: page.name, source, person: number, ctx: now / 1000 });
     emit({ k: 'clock', t: now, who: page.name, ctx: now / 1000 });
     for (const other of others(page)) gives(other, page, source);
@@ -227,6 +227,16 @@ export function madeUpCall(wrong: Wrong = {}) {
       return Promise.resolve(null);
     }
     if (name === 'leave') goes(page);
+    if (name === 'mute') {
+      const { source, muted } = needs as Commands['mute']['needs'];
+      const track = page.tracks.get(source);
+      if (track) {
+        track.muted = muted;
+        for (const each of inside(page.room)) state(each.name, muted ? 'trackMuted' : 'trackUnmuted', { person: page.name, source });
+        signalling.news(page);
+      }
+      return Promise.resolve(null);
+    }
     if (name === 'unpublish') unpublish(page, (needs as Commands['unpublish']['needs']).source);
     if (name === 'fault') page.rests = now + (needs as Commands['fault']['needs']).ms;
     if (name === 'talk') speaks(page, (needs as Commands['talk']['needs']).on);
