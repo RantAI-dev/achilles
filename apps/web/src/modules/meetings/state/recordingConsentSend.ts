@@ -151,11 +151,14 @@ const wait = (entry: Entry, ms: number): Promise<void> =>
   });
 
 async function put(target: ConsentTarget, entry: Entry, decision: RecordingConsentDecision, revision: number) {
+  const { job } = entry;
   entry.revision = Math.max(entry.revision, revision);
   const row = { connectionId: target.connectionId, decision, revision };
   const answer = await withAnswerTimeout((signal) =>
     putRecordingConsent(target.transport, target.meetingId, target.recordingId, row, signal)
   );
+  // A delivery that was dropped says nothing about the row of now, whatever its answer is.
+  if (entry.job !== job) return answer;
   entry.revision = Math.max(entry.revision, answer.revision);
   // The answer is the row as it is stored now.
   entry.mayBeStored = false;
