@@ -17,10 +17,11 @@ use crate::state::{Participant, Pid};
 impl Engine {
     /// Handle one request from a participant's signaling connection.
     pub fn on_signal(&mut self, pid: Pid, req: pb::SignalRequest, now: Instant) {
-        let Some(p) = self.parts.get(&pid) else { return };
+        let Some(p) = self.parts.get_mut(&pid) else { return };
         if p.closed {
             return;
         }
+        p.heard_at = now;
         let Some(msg) = req.message else { return };
         match msg {
             Req::Offer(sd) => self.on_publisher_offer(pid, sd, now),

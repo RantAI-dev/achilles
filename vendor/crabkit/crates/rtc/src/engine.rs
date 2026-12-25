@@ -171,6 +171,8 @@ pub struct Engine {
     tcp_conns: FxHashMap<(SocketAddr, SocketAddr), crate::queue::LocalQueue<Vec<u8>>>,
     tcp_addr_map: FxHashMap<(SocketAddr, SocketAddr), PcId>,
     pub(crate) last_quality: Instant,
+    /// when the last tick was: the time where none is passed on
+    pub(crate) last_tick: Instant,
     /// server-initiated RPCs awaiting a response, by request id
     pub(crate) rpc_pending: FxHashMap<String, crate::features::PendingRpc>,
 }
@@ -229,6 +231,7 @@ impl Engine {
             tcp_conns: FxHashMap::default(),
             tcp_addr_map: FxHashMap::default(),
             last_quality: Instant::now(),
+            last_tick: Instant::now(),
             rpc_pending: FxHashMap::default(),
         })
     }

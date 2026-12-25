@@ -354,6 +354,7 @@ impl Engine {
             data_tokens: (crate::data::DATA_BURST_BYTES, now),
             last_reliable_seq: 0,
             created: now,
+            heard_at: now,
             closed: false,
             net: Default::default(),
             quality: pb::ConnectionQuality::Excellent as i32,
@@ -447,7 +448,11 @@ impl Engine {
             server_info: Some(server_info),
             last_message_seq: last_seq,
         }));
-        let room = p.room.clone();
+        let (room, protocol) = (p.room.clone(), p.protocol());
+        let left = self.who_left(pid);
+        if protocol > 8 && !left.is_empty() {
+            self.parts[&pid].send(Resp::Update(pb::ParticipantUpdate { participants: left }));
+        }
         let mut all = Vec::new();
         if let Some(r) = self.rooms.get(&room) {
             for other in &r.participants {
@@ -637,11 +642,12 @@ impl Engine {
     /// Send `infos` to every ready participant of `room`, in chunks of about
     /// [`UPDATE_BATCH_TARGET_SIZE`] (each chunk is built once and shared by
     /// every receiver, so it is also encoded once).
-    pub(crate) fn send_participant_updates(&self, room: &str, infos: Vec<pb::ParticipantInfo>) {
+    pub(crate) fn send_participant_updates(&mut self, room: &str, infos: Vec<pb::ParticipantInfo>) {
         if infos.is_empty() {
             return;
         }
-        let Some(r) = self.rooms.get(room) else { return };
+        let Some(r) = self.rooms.get_mut(room) else { return };
+        r.who_left.note(&infos, self.last_tick);
         let mut chunks: Vec<Vec<pb::ParticipantInfo>> = Vec::new();
         let mut size = 0;
         for i in infos {
@@ -886,6 +892,7 @@ impl Engine {
     /// Periodic housekeeping (call ~every 100 ms): idle rooms, speakers,
     /// room updates, signal ping timeouts.
     pub fn tick(&mut self, now: Instant) {
+        self.last_tick = now;
         // idle rooms
         let to_close: Vec<String> = self
             .rooms
@@ -939,6 +946,7 @@ impl Engine {
             }
         }
         self.flush_batched_updates(now);
+        self.forget_who_left();
         // participant counts: at most every ROOM_UPDATE_INTERVAL per room
         let pending: Vec<String> = self
             .rooms
