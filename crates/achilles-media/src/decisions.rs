@@ -69,8 +69,11 @@ pub(crate) struct Decisions {
     order: VecDeque<(Stamp, Subject)>,
     /// The highest time in the tokens of a person that lies ahead of our clock. Once our clock has
     /// passed it, every later decision is higher anyway. So an entry is kept only until then, which
-    /// is as long as a token may be early, and the list stays small by itself.
+    /// is as long as a token may be early.
     ahead: HashMap<Subject, i64>,
+    /// The highest of the times that had no place in `ahead`, for everybody. It is forgotten like
+    /// them. Rejected: forgetting the oldest entry, because a decision would then miss a token.
+    ahead_of_others: Option<i64>,
     last: u64,
     keep_secs: i64,
     max: usize,
@@ -82,6 +85,7 @@ impl Decisions {
             decided: HashMap::new(),
             order: VecDeque::new(),
             ahead: HashMap::new(),
+            ahead_of_others: None,
             last: 0,
             keep_secs: i64::try_from(keep.as_secs()).unwrap_or(i64::MAX),
             max: max.max(1),
@@ -90,15 +94,26 @@ impl Decisions {
 
     /// Somebody joins with a token that was signed at `issued_at`.
     pub(crate) fn joins(&mut self, room: &str, identity: &str, issued_at: i64, now: i64) {
-        self.ahead.retain(|_, at| *at > now);
-        if issued_at > now {
-            let subject = Subject {
-                room: room.into(),
-                identity: Some(identity.into()),
-            };
+        self.forget_passed(now);
+        if issued_at <= now {
+            return;
+        }
+        let subject = Subject {
+            room: room.into(),
+            identity: Some(identity.into()),
+        };
+        if self.ahead.len() < self.max || self.ahead.contains_key(&subject) {
             let highest = self.ahead.entry(subject).or_insert(issued_at);
             *highest = issued_at.max(*highest);
+        } else {
+            self.ahead_of_others = self.ahead_of_others.max(Some(issued_at));
         }
+    }
+
+    /// Forgets the times of tokens that our clock has passed, and none that is still ahead.
+    fn forget_passed(&mut self, now: i64) {
+        self.ahead.retain(|_, at| *at > now);
+        self.ahead_of_others = self.ahead_of_others.filter(|at| *at > now);
     }
 
     pub(crate) fn person_removed(&mut self, room: &str, identity: &str, made: Made) {
@@ -153,6 +168,7 @@ impl Decisions {
         made: Made,
         before: impl Fn(&Decided) -> Option<Stamp>,
     ) -> (Stamp, &mut Decided) {
+        self.forget_passed(made.now);
         let subject = Subject {
             room: room.into(),
             identity: identity.map(Into::into),
@@ -165,7 +181,12 @@ impl Decisions {
         let ahead = self.ahead.iter().filter(|(who, _)| concerned(who));
         let ahead = ahead.map(|(_, at)| *at).max();
         let before = self.decided.get(&subject).and_then(before);
-        let others = [made.called_at, ahead, before.map(|stamp| stamp.at)];
+        let others = [
+            made.called_at,
+            ahead,
+            self.ahead_of_others,
+            before.map(|stamp| stamp.at),
+        ];
         let at = others.into_iter().flatten().fold(made.now, i64::max);
         self.last += 1;
         let stamp = Stamp {
@@ -387,6 +408,61 @@ mod tests {
             decisions.standing(ROOM, "rina", NOW + 5),
             Standing::Withdrawn
         );
+    }
+
+    #[test]
+    fn a_decision_forgets_the_times_our_clock_has_passed() {
+        let mut decisions = Decisions::new(Duration::from_secs(600), 2);
+        for (identity, ahead) in [("rina", 5), ("bayu", 9), ("sari", 5)] {
+            decisions.joins(ROOM, identity, NOW + ahead, NOW);
+        }
+        assert_eq!(decisions.ahead_of_others, Some(NOW + 5));
+        decisions.person_removed("standup", "maya", at(NOW + 4));
+        assert_eq!(decisions.ahead.len(), 2, "both are still ahead");
+        assert_eq!(decisions.ahead_of_others, Some(NOW + 5));
+        decisions.person_removed("standup", "maya", at(NOW + 5));
+        assert_eq!(decisions.ahead.len(), 1);
+        assert_eq!(decisions.ahead_of_others, None);
+        decisions.person_removed(ROOM, "bayu", at(NOW + 5));
+        assert_eq!(
+            decisions.standing(ROOM, "bayu", NOW + 9),
+            Standing::Withdrawn
+        );
+    }
+
+    /// The list holds two here, and four people join. What has no place in it counts for everybody.
+    #[test]
+    fn no_time_is_lost_when_there_are_too_many() {
+        let mut decisions = Decisions::new(Duration::from_secs(600), 2);
+        for (identity, ahead) in [("rina", 2), ("bayu", 3), ("sari", 8), ("maya", 6)] {
+            decisions.joins(ROOM, identity, NOW + ahead, NOW);
+        }
+        // Somebody in the list stays there.
+        decisions.joins(ROOM, "rina", NOW + 9, NOW);
+        assert_eq!(decisions.ahead.len(), 2);
+        assert_eq!(decisions.ahead_of_others, Some(NOW + 8));
+        for (identity, highest) in [("rina", 9), ("bayu", 8), ("sari", 8), ("maya", 8)] {
+            let mut decided = |kind: &str, now: i64| {
+                match kind {
+                    "removed" => decisions.person_removed(ROOM, identity, at(now)),
+                    _ => decisions.rights_changed(ROOM, identity, silent(), at(now)),
+                }
+                [highest, highest + 1].map(|at| decisions.standing(ROOM, identity, NOW + at))
+            };
+            let rights = Standing::Rights(silent());
+            assert_eq!(decided("changed", NOW), [rights, Standing::AsSigned]);
+            assert_eq!(
+                decided("removed", NOW),
+                [Standing::Withdrawn, Standing::AsSigned]
+            );
+        }
+        // Once our clock has passed it, it counts for nobody.
+        decisions.person_removed("standup", "sari", at(NOW + 8));
+        assert_eq!(
+            decisions.standing("standup", "sari", NOW + 9),
+            Standing::AsSigned
+        );
+        assert_eq!(decisions.ahead_of_others, None);
     }
 
     #[test]
