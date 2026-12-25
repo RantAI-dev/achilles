@@ -25,6 +25,10 @@ pub(crate) struct RtxCache {
 pub(crate) struct CachedPacket {
     pub packet: RtpPacket,
     pub last_resend: Option<Instant>,
+    /// How often it was sent again for a NACK.
+    pub resends: u8,
+    /// A resend is queued.
+    pub is_queued: bool,
 }
 
 impl RtxCache {
@@ -85,6 +89,8 @@ impl CachedPacket {
         Self {
             packet,
             last_resend: None,
+            resends: 0,
+            is_queued: false,
         }
     }
 }

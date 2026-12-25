@@ -24,9 +24,11 @@ use std::time::{Duration, Instant};
 use crabkit_proto as pb;
 use pb::signal_response::Message as Resp;
 use str0m::media::MediaKind;
+use str0m::rtp::SeqNo;
 
 use crate::engine::Engine;
-use crate::fanout::{DownTrack, Relay};
+use crate::fanout::{DownTrack, Relay, TrackRef};
+use crate::media::KEYFRAME_THROTTLE;
 use crate::pc::PcId;
 use crate::state::{ParticipantState, Pid};
 
@@ -42,6 +44,12 @@ pub(crate) const GONE_AFTER: Duration = Duration::from_secs(5);
 /// send some with its address. A browser checks at least this often (RFC 7675,
 /// section 5.1: every 5 s, give or take a fifth).
 const CHECKED_FOR: Duration = Duration::from_secs(6);
+
+/// How long the pictures of a client that came back get key frames without any sign that
+/// it receives something. A browser that receives sound reports it within 7.5 s (every 5 s,
+/// give or take a half: RFC 3550, section 6.2) and pictures sooner, so later there is nothing
+/// to wait for. When the client comes back once more, all this starts again.
+const ASK_FOR: Duration = SILENT_AFTER;
 
 /// What the engine makes of the silence of a connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -99,6 +107,23 @@ impl Heard {
     }
 }
 
+/// A connection whose client was away and came back. Its pictures start with a key frame.
+///
+/// That the client is heard does not say that it hears us: after an ICE restart its checks
+/// come some time before it has chosen the new path, and until then everything goes to the old
+/// one. So key frames are asked for until each picture had one after the client reported that
+/// it received something new.
+#[derive(Debug)]
+pub struct Return {
+    pc: PcId,
+    /// of each track, the last packet before the return
+    old: Vec<(TrackRef, SeqNo)>,
+    /// when the client had received a later one: all tracks take the same path
+    heard_us: Option<Instant>,
+    ask_at: Instant,
+    until: Instant,
+}
+
 /// How the two connections of a participant are, on its home shard.
 #[derive(Debug, Default)]
 pub struct Away {
@@ -134,14 +159,17 @@ impl Engine {
         for pid in gone {
             self.close_participant(pid, pb::DisconnectReason::ConnectionTimeout, true);
         }
+        self.send_key_frames(now);
     }
 
     /// A connection of this shard went silent, failed or came back.
     pub(crate) fn on_link(&mut self, id: PcId, link: Link, now: Instant) {
         tracing::debug!(?id, ?link, "the network of a client");
         let sub = self.sub_by_pc.get(&id).copied();
+        self.returns.retain(|r| r.pc != id);
         if link == Link::Up {
-            self.send_key_frames(id, now);
+            self.returns.push(Return { pc: id, old: Vec::new(), heard_us: None, ask_at: now, until: now + ASK_FOR });
+            self.send_key_frames(now);
         }
         match sub {
             Some(sub) if id.role() == crate::pc::PcRole::Subscriber => {
@@ -186,16 +214,49 @@ impl Engine {
         p.away.gone_at.get_or_insert(now + GONE_AFTER);
     }
 
-    /// The client missed pictures and shows none without a key frame. It asks for
-    /// one itself once it has seen the gap, which takes longer.
-    fn send_key_frames(&mut self, id: PcId, now: Instant) {
-        let Some(s) = self.sub_by_pc.get(&id).and_then(|sub| self.subs.get(sub)) else { return };
-        let pictures = s.downtracks.iter().filter(|(_, dt)| dt.meta.kind == MediaKind::Video && !dt.disabled);
-        let layer = |dt: &DownTrack| dt.selector.needs_keyframe().or(dt.selector.current()).unwrap_or(0);
-        let wanted: Vec<_> = pictures.map(|(track, dt)| (*track, layer(dt), dt.codec)).collect();
-        for (track, layer, codec) in wanted {
-            self.want_keyframe(track, layer, codec, now);
+    /// A client that missed pictures shows none without a key frame. It asks for one itself
+    /// once it has seen the gap, which takes longer.
+    fn send_key_frames(&mut self, now: Instant) {
+        let mut returns = std::mem::take(&mut self.returns);
+        returns.retain_mut(|r| now < r.until && self.send_key_frames_to(r, now));
+        self.returns = returns;
+    }
+
+    /// Whether a picture still needs one.
+    fn send_key_frames_to(&mut self, r: &mut Return, now: Instant) -> bool {
+        let Some(s) = self.sub_by_pc.get(&r.pc).and_then(|sub| self.subs.get(sub)) else { return false };
+        let Some(pc) = self.pcs.get_mut(&r.pc) else { return false };
+        if r.heard_us.is_none() {
+            let mut api = pc.rtc.direct_api();
+            for (track, dt) in &s.downtracks {
+                let Some(mid) = dt.mid.filter(|_| dt.negotiated) else { continue };
+                let Some(tx) = api.stream_tx_by_mid(mid, None) else { continue };
+                let known = r.old.iter().find(|(t, _)| t == track).map(|(_, old)| *old);
+                let old = known.unwrap_or_else(|| {
+                    r.old.push((*track, tx.last_sent()));
+                    tx.last_sent()
+                });
+                if tx.received().is_some_and(|seq| seq > old) {
+                    r.heard_us = Some(now);
+                    r.ask_at = now;
+                }
+            }
         }
+        let needs_one = |dt: &DownTrack| {
+            let is_shown = dt.meta.kind == MediaKind::Video && dt.negotiated && !dt.selector.is_paused();
+            is_shown && !r.heard_us.is_some_and(|heard| dt.last_key.is_some_and(|(_, at)| at >= heard))
+        };
+        let layer = |dt: &DownTrack| dt.selector.needs_keyframe().or(dt.selector.current()).unwrap_or(0);
+        let wanted = s.downtracks.iter().filter(|(_, dt)| needs_one(dt));
+        let wanted: Vec<_> = wanted.map(|(track, dt)| (*track, layer(dt), dt.codec)).collect();
+        let is_waiting = r.heard_us.is_none() || !wanted.is_empty();
+        if now >= r.ask_at {
+            r.ask_at = now + KEYFRAME_THROTTLE;
+            for (track, layer, codec) in wanted {
+                self.want_keyframe(track, layer, codec, now);
+            }
+        }
+        is_waiting
     }
 
     /// The others hear at once that somebody is lost or back.

@@ -34,6 +34,9 @@ pub struct Got {
     pub kind: MediaKind,
     pub payload: Vec<u8>,
     pub mid: Mid,
+    pub seq: u64,
+    /// the last packet of a picture
+    pub marker: bool,
 }
 
 impl Got {
@@ -88,6 +91,10 @@ pub struct Peer {
     pub thin: usize,
     media: usize,
     inbox: VecDeque<(Instant, SocketAddr, Vec<u8>)>,
+    /// the port it had before the last ICE restart, which nobody reads any more
+    old: Option<UdpSocket>,
+    /// when media was sent to the old port
+    pub to_old: Vec<Instant>,
 }
 
 fn client_socket() -> (UdpSocket, SocketAddr) {
@@ -131,6 +138,8 @@ impl Peer {
             thin: 0,
             media: 0,
             inbox: VecDeque::new(),
+            old: None,
+            to_old: Vec::new(),
         }
     }
 }
@@ -339,6 +348,19 @@ impl Net {
         let size = |rid: Option<Rid>| Size { rid, keyframe: true, is_off: false, seq: 1, keys: Vec::new() };
         let sizes = if rids.is_empty() { vec![size(None)] } else { rids.iter().map(|r| size(Some(Rid::from(*r)))).collect() };
         self.clients[who].cams.push(Cam { cid: cid.into(), mid: mid.expect("added"), sid: String::new(), sizes });
+    }
+
+    /// New ICE credentials and a new port for the connection it sends on, as in a browser.
+    /// Nobody reads the old port any more.
+    pub fn restart_ice_elsewhere(&mut self, who: usize) {
+        let (socket, addr) = client_socket();
+        let up = &mut self.clients[who].peers[UP];
+        up.old = Some(std::mem::replace(&mut up.socket, socket));
+        up.addr = addr;
+        up.inbox.clear();
+        self.offer(who, |api| {
+            api.ice_restart(false);
+        });
     }
 
     /// New ICE credentials for the connection it sends on.
@@ -555,6 +577,11 @@ impl Net {
         let c = &mut self.clients[who];
         for peer in &mut c.peers {
             let mut buffer = [0; 2048];
+            while peer.old.as_ref().is_some_and(|old| old.recv_from(&mut buffer).is_ok()) {
+                if is_media(&buffer) && !peer.cut_in {
+                    peer.to_old.push(now);
+                }
+            }
             loop {
                 while let Ok((n, source)) = peer.socket.recv_from(&mut buffer) {
                     moved = true;
@@ -597,6 +624,8 @@ impl Net {
                                 kind,
                                 payload: p.payload.to_vec(),
                                 mid,
+                                seq: *p.seq_no,
+                                marker: p.header.marker,
                             });
                         }
                         Output::Event(Event::KeyframeRequest(r)) => {

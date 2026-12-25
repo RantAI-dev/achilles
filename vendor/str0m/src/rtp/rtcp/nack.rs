@@ -60,6 +60,21 @@ impl WordSized for NackEntry {
     }
 }
 
+impl Nack {
+    /// The entries of `packet` that did not fit in the list of `self`, the first one.
+    /// A receiver that missed many packets asks for all of them in one RTCP packet.
+    pub(crate) fn rest(&self, packet: &[u8]) -> Vec<Nack> {
+        let rest = packet.get(12 + 4 * self.reports.len()..);
+        let entries = rest.unwrap_or_default().chunks_exact(4);
+        let entries = entries.map(|b| NackEntry {
+            pid: u16::from_be_bytes([b[0], b[1]]),
+            blp: u16::from_be_bytes([b[2], b[3]]),
+        });
+        let lists = ReportList::lists_from_iter(entries).into_iter();
+        lists.map(|reports| Nack { reports, ..*self }).collect()
+    }
+}
+
 impl<'a> TryFrom<&'a [u8]> for Nack {
     type Error = &'static str;
 

@@ -1,0 +1,555 @@
+diff --git a/crates/rtc/src/away.rs b/crates/rtc/src/away.rs
+index fbc5d6267..a1ac1eb09 100644
+--- a/crates/rtc/src/away.rs
++++ b/crates/rtc/src/away.rs
+@@ -24,9 +24,11 @@ use std::time::{Duration, Instant};
+ use crabkit_proto as pb;
+ use pb::signal_response::Message as Resp;
+ use str0m::media::MediaKind;
++use str0m::rtp::SeqNo;
+ 
+ use crate::engine::Engine;
+-use crate::fanout::{DownTrack, Relay};
++use crate::fanout::{DownTrack, Relay, TrackRef};
++use crate::media::KEYFRAME_THROTTLE;
+ use crate::pc::PcId;
+ use crate::state::{ParticipantState, Pid};
+ 
+@@ -43,6 +45,12 @@ pub(crate) const GONE_AFTER: Duration = Duration::from_secs(5);
+ /// section 5.1: every 5 s, give or take a fifth).
+ const CHECKED_FOR: Duration = Duration::from_secs(6);
+ 
++/// How long the pictures of a client that came back get key frames without any sign that
++/// it receives something. A browser that receives sound reports it within 7.5 s (every 5 s,
++/// give or take a half: RFC 3550, section 6.2) and pictures sooner, so later there is nothing
++/// to wait for. When the client comes back once more, all this starts again.
++const ASK_FOR: Duration = SILENT_AFTER;
++
+ /// What the engine makes of the silence of a connection.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+ pub enum Link {
+@@ -99,6 +107,23 @@ impl Heard {
+     }
+ }
+ 
++/// A connection whose client was away and came back. Its pictures start with a key frame.
++///
++/// That the client is heard does not say that it hears us: after an ICE restart its checks
++/// come some time before it has chosen the new path, and until then everything goes to the old
++/// one. So key frames are asked for until each picture had one after the client reported that
++/// it received something new.
++#[derive(Debug)]
++pub struct Return {
++    pc: PcId,
++    /// of each track, the last packet before the return
++    old: Vec<(TrackRef, SeqNo)>,
++    /// when the client had received a later one: all tracks take the same path
++    heard_us: Option<Instant>,
++    ask_at: Instant,
++    until: Instant,
++}
++
+ /// How the two connections of a participant are, on its home shard.
+ #[derive(Debug, Default)]
+ pub struct Away {
+@@ -134,14 +159,17 @@ impl Engine {
+         for pid in gone {
+             self.close_participant(pid, pb::DisconnectReason::ConnectionTimeout, true);
+         }
++        self.send_key_frames(now);
+     }
+ 
+     /// A connection of this shard went silent, failed or came back.
+     pub(crate) fn on_link(&mut self, id: PcId, link: Link, now: Instant) {
+         tracing::debug!(?id, ?link, "the network of a client");
+         let sub = self.sub_by_pc.get(&id).copied();
++        self.returns.retain(|r| r.pc != id);
+         if link == Link::Up {
+-            self.send_key_frames(id, now);
++            self.returns.push(Return { pc: id, old: Vec::new(), heard_us: None, ask_at: now, until: now + ASK_FOR });
++            self.send_key_frames(now);
+         }
+         match sub {
+             Some(sub) if id.role() == crate::pc::PcRole::Subscriber => {
+@@ -186,16 +214,49 @@ impl Engine {
+         p.away.gone_at.get_or_insert(now + GONE_AFTER);
+     }
+ 
+-    /// The client missed pictures and shows none without a key frame. It asks for
+-    /// one itself once it has seen the gap, which takes longer.
+-    fn send_key_frames(&mut self, id: PcId, now: Instant) {
+-        let Some(s) = self.sub_by_pc.get(&id).and_then(|sub| self.subs.get(sub)) else { return };
+-        let pictures = s.downtracks.iter().filter(|(_, dt)| dt.meta.kind == MediaKind::Video && !dt.disabled);
++    /// A client that missed pictures shows none without a key frame. It asks for one itself
++    /// once it has seen the gap, which takes longer.
++    fn send_key_frames(&mut self, now: Instant) {
++        let mut returns = std::mem::take(&mut self.returns);
++        returns.retain_mut(|r| now < r.until && self.send_key_frames_to(r, now));
++        self.returns = returns;
++    }
++
++    /// Whether a picture still needs one.
++    fn send_key_frames_to(&mut self, r: &mut Return, now: Instant) -> bool {
++        let Some(s) = self.sub_by_pc.get(&r.pc).and_then(|sub| self.subs.get(sub)) else { return false };
++        let Some(pc) = self.pcs.get_mut(&r.pc) else { return false };
++        if r.heard_us.is_none() {
++            let mut api = pc.rtc.direct_api();
++            for (track, dt) in &s.downtracks {
++                let Some(mid) = dt.mid.filter(|_| dt.negotiated) else { continue };
++                let Some(tx) = api.stream_tx_by_mid(mid, None) else { continue };
++                let known = r.old.iter().find(|(t, _)| t == track).map(|(_, old)| *old);
++                let old = known.unwrap_or_else(|| {
++                    r.old.push((*track, tx.last_sent()));
++                    tx.last_sent()
++                });
++                if tx.received().is_some_and(|seq| seq > old) {
++                    r.heard_us = Some(now);
++                    r.ask_at = now;
++                }
++            }
++        }
++        let needs_one = |dt: &DownTrack| {
++            let is_shown = dt.meta.kind == MediaKind::Video && dt.negotiated && !dt.selector.is_paused();
++            is_shown && !r.heard_us.is_some_and(|heard| dt.last_key.is_some_and(|(_, at)| at >= heard))
++        };
+         let layer = |dt: &DownTrack| dt.selector.needs_keyframe().or(dt.selector.current()).unwrap_or(0);
+-        let wanted: Vec<_> = pictures.map(|(track, dt)| (*track, layer(dt), dt.codec)).collect();
+-        for (track, layer, codec) in wanted {
+-            self.want_keyframe(track, layer, codec, now);
++        let wanted = s.downtracks.iter().filter(|(_, dt)| needs_one(dt));
++        let wanted: Vec<_> = wanted.map(|(track, dt)| (*track, layer(dt), dt.codec)).collect();
++        let is_waiting = r.heard_us.is_none() || !wanted.is_empty();
++        if now >= r.ask_at {
++            r.ask_at = now + KEYFRAME_THROTTLE;
++            for (track, layer, codec) in wanted {
++                self.want_keyframe(track, layer, codec, now);
++            }
+         }
++        is_waiting
+     }
+ 
+     /// The others hear at once that somebody is lost or back.
+diff --git a/crates/rtc/src/engine.rs b/crates/rtc/src/engine.rs
+index 4c8f95894..890341581 100644
+--- a/crates/rtc/src/engine.rs
++++ b/crates/rtc/src/engine.rs
+@@ -128,6 +128,8 @@ pub struct Engine {
+     pub(crate) settings_dirty: Vec<Pid>,
+     /// requests for a key frame that came too soon after the last one
+     pub(crate) kept_keyframes: FxHashSet<(TrackKey, u8, Codec)>,
++    /// connections that came back and may not have a key frame of each picture yet
++    pub(crate) returns: Vec<crate::away::Return>,
+     pub(crate) started: Instant,
+     /// simulated speaker updates to turn off: (room, sid) → when (one per participant)
+     pub(crate) simulated_speaker_off: FxHashMap<(String, String), Instant>,
+@@ -201,6 +203,7 @@ impl Engine {
+             info_changed: Vec::new(),
+             settings_dirty: Vec::new(),
+             kept_keyframes: Default::default(),
++            returns: Vec::new(),
+             started: Instant::now(),
+             simulated_speaker_off: FxHashMap::default(),
+             tls_fallback: FxHashMap::default(),
+diff --git a/crates/rtc/src/fanout.rs b/crates/rtc/src/fanout.rs
+index 7c44df0cc..30df2a11f 100644
+--- a/crates/rtc/src/fanout.rs
++++ b/crates/rtc/src/fanout.rs
+@@ -181,6 +181,8 @@ pub struct DownTrack {
+     pub selector: LayerSelector,
+     pub munger: RtpMunger,
+     pub last_forward: Option<Instant>,
++    /// timestamp of the last key frame that was sent, and when its first packet was
++    pub last_key: Option<(u32, Instant)>,
+     pub disabled: bool,
+     /// paused by the bandwidth allocator (`allow_pause`)
+     pub bw_paused: bool,
+@@ -451,6 +453,7 @@ impl Engine {
+                 selector,
+                 munger: RtpMunger::new(),
+                 last_forward: None,
++                last_key: None,
+                 disabled: false,
+                 bw_paused: false,
+                 media_started: false,
+@@ -862,6 +865,9 @@ impl Engine {
+                 continue;
+             };
+             dt.last_forward = Some(now);
++            if pkt.keyframe && dt.last_key.is_none_or(|(ts, _)| ts != out.ts) {
++                dt.last_key = Some((out.ts, now));
++            }
+             let mut api = pc.rtc.direct_api();
+             let Some(tx) = api.stream_tx_by_mid(mid, None) else {
+                 tracing::trace!(?track, %mid, "no send stream");
+diff --git a/crates/rtc/src/tests.rs b/crates/rtc/src/tests.rs
+index 65328c005..2c0647789 100644
+--- a/crates/rtc/src/tests.rs
++++ b/crates/rtc/src/tests.rs
+@@ -26,6 +26,7 @@ mod quiet;
+ mod resume;
+ mod sections;
+ mod shard;
++mod slow_cameras;
+ mod timers;
+ mod wire;
+ 
+diff --git a/crates/rtc/src/tests/slow_cameras.rs b/crates/rtc/src/tests/slow_cameras.rs
+new file mode 100644
+index 000000000..201ee1c74
+--- /dev/null
++++ b/crates/rtc/src/tests/slow_cameras.rs
+@@ -0,0 +1,279 @@
++//! How long a person who was away for a while waits for the cameras of the others.
++//!
++//! A browser shows nothing until it has a whole key frame. Left alone, it asks for one 3 s after
++//! its last picture. The clients of this net ask only where a test says so: what is measured is
++//! what the server does by itself.
++
++use super::wire::{DOWN, Got, MAYA, Net, ROOM, UP, s};
++use super::*;
++
++const PEOPLE: [&str; 4] = ["maya", "dewi", "bima", "sari"];
++/// From the first packet of a camera to its picture. LiveKit takes less than a second in all.
++const WAIT: f32 = 0.6;
++
++fn nets(nacks: bool) -> impl Iterator<Item = (&'static str, Net)> {
++    [("two connections", Net::new()), ("two shards", Net::two_shards()), ("one connection", Net::single_pc())]
++        .into_iter()
++        .map(move |(name, mut net)| {
++            net.nacks = nacks;
++            (name, meeting(net))
++        })
++}
++
++/// The connection Maya receives on.
++fn way(net: &Net) -> usize {
++    if net.single_pc { UP } else { DOWN }
++}
++
++/// Maya and three people with cameras, which everybody shows in the middle size.
++fn meeting(mut net: Net) -> Net {
++    for (who, name) in PEOPLE.iter().enumerate() {
++        assert_eq!(net.join(ROOM, name), who);
++        net.publish(who, MediaKind::Audio);
++        net.pass(s(0.5));
++        if who != MAYA {
++            net.show(who, "cam", &["q", "h", "f"]);
++            net.pass(s(0.5));
++        }
++    }
++    net.talk(s(2.0));
++    for viewer in 0..PEOPLE.len() {
++        let track_sids = net.clients.iter().flat_map(|c| &c.cams).map(|cam| cam.sid.clone()).collect();
++        let quality = pb::VideoQuality::Medium as i32;
++        net.signal(viewer, Req::TrackSetting(pb::UpdateTrackSettings { track_sids, quality, ..Default::default() }));
++    }
++    net.talk(s(8.0));
++    assert_eq!(pictures(&net, net.now - s(0.5)).len(), 3, "she sees three cameras");
++    for who in 1..PEOPLE.len() {
++        let off: Vec<bool> = net.clients[who].cams[0].sizes.iter().map(|size| size.is_off).collect();
++        assert_eq!(off[1..], [false, true], "the middle size is sent, the large one is not");
++    }
++    net
++}
++
++/// What Maya gets of pictures since, and when the first packet of each came.
++fn pictures(net: &Net, since: Instant) -> Vec<(Mid, Instant)> {
++    let mut found: Vec<(Mid, Instant)> = Vec::new();
++    for g in net.clients[MAYA].got.iter().filter(|g| g.at >= since && g.kind == MediaKind::Video && !g.is_blank()) {
++        if !found.iter().any(|(mid, _)| *mid == g.mid) {
++            found.push((g.mid, g.at));
++        }
++    }
++    found
++}
++
++/// When a decoder has a picture again: a key frame is whole and nothing is missing after it.
++fn shown(net: &Net, mid: Mid, since: Instant) -> Option<Instant> {
++    let mut have = std::collections::BTreeMap::<u64, &Got>::new();
++    for g in net.clients[MAYA].got.iter().filter(|g| g.at >= since && g.mid == mid && !g.is_blank()) {
++        have.insert(g.seq, g);
++        let Some(key) = have.iter().rev().find(|(_, g)| g.is_key()).map(|(seq, _)| *seq) else { continue };
++        let is_whole = have.range(key..).zip(key..).all(|((seq, _), n)| *seq == n);
++        if is_whole && have.range(key..).any(|(_, g)| g.marker) {
++            return Some(g.at);
++        }
++    }
++    None
++}
++
++/// Maya is away for 17 s, and one of the others starts to share the screen meanwhile.
++fn away(net: &mut Net) {
++    net.lose(MAYA);
++    net.talk(s(9.0));
++    net.show(1, "screen", &[]);
++    net.talk(s(8.0));
++}
++
++/// The way of a browser: a new signal connection, new credentials and a new port.
++/// A packet from the server takes `late`, or does not come at all.
++fn come_back(net: &mut Net, late: Option<f32>) -> Instant {
++    net.restore(MAYA);
++    let way = way(net);
++    net.clients[MAYA].peers[way].late = s(late.unwrap_or_default());
++    net.clients[MAYA].peers[way].cut_in = late.is_none();
++    net.resume(MAYA, ROOM, "maya").expect("the person is still there");
++    net.restart_ice_elsewhere(MAYA);
++    net.now
++}
++
++/// Every camera has a picture [`WAIT`] after its first packet. `problems` gets those that do not.
++fn check(net: &Net, title: &str, back: Instant, problems: &mut Vec<String>) {
++    let ms = |at: Instant| (at - back).as_millis();
++    let seen = pictures(net, back);
++    if seen.len() != 4 {
++        problems.push(format!("{title}: {} pictures of 4", seen.len()));
++    }
++    for (mid, first) in seen {
++        let shown = shown(net, mid, back);
++        if shown.is_none_or(|at| at > first + s(WAIT)) {
++            let old = net.clients[MAYA].peers[way(net)].to_old.len();
++            let shown = shown.map(ms);
++            problems.push(format!("{title}: first packet after {} ms, picture after {shown:?}, {old} packets to the old port", ms(first)));
++        }
++    }
++}
++
++fn none(problems: Vec<String>) {
++    assert!(problems.is_empty(), "without a picture in time:\n{}", problems.join("\n"));
++}
++
++/// The first signed check comes before the client can hear the server on its new port: until it
++/// has chosen that pair, everything goes to the old one.
++#[test]
++fn a_key_frame_follows_the_client_to_its_new_port() {
++    let mut problems = Vec::new();
++    for (name, mut net) in nets(false) {
++        away(&mut net);
++        let back = come_back(&mut net, Some(0.06));
++        net.talk(s(3.0));
++        check(&net, name, back, &mut problems);
++    }
++    none(problems);
++}
++
++/// The server hears the client a while before the client hears the server.
++#[test]
++fn a_key_frame_comes_when_the_way_to_the_client_opens_later() {
++    let mut problems = Vec::new();
++    for (name, mut net) in nets(false) {
++        away(&mut net);
++        let way = way(&net);
++        let back = come_back(&mut net, None);
++        net.talk(s(0.7));
++        net.clients[MAYA].peers[way].cut_in = false;
++        net.talk(s(3.0));
++        check(&net, name, back, &mut problems);
++    }
++    none(problems);
++}
++
++/// Every second packet is lost in the first moments. The client asks for each that it misses,
++/// those of the 17 s before too.
++#[test]
++fn a_key_frame_with_holes_is_made_whole() {
++    let mut problems = Vec::new();
++    for (name, mut net) in nets(true) {
++        away(&mut net);
++        let way = way(&net);
++        net.clients[MAYA].peers[way].thin = 2;
++        let back = come_back(&mut net, Some(0.0));
++        net.talk(s(0.2));
++        net.clients[MAYA].peers[way].thin = 0;
++        net.talk(s(3.0));
++        check(&net, name, back, &mut problems);
++    }
++    none(problems);
++}
++
++/// The estimate fell meanwhile, so another size is wanted than the one that was sent.
++#[test]
++fn a_fallen_estimate_does_not_hold_the_cameras_up() {
++    let mut problems = Vec::new();
++    for (name, mut net) in nets(false).take(2) {
++        away(&mut net);
++        let mut fell = 0;
++        for e in &mut net.engines {
++            for pc in e.sub_by_pc.keys().copied().collect::<Vec<_>>() {
++                e.on_sub_bwe(pc, 100_000);
++            }
++            let tracks = e.subs.values().flat_map(|s| s.downtracks.values());
++            fell += tracks.filter(|dt| dt.selector.current() == Some(1) && dt.selector.target() == Some(0)).count();
++        }
++        assert!(fell >= 3, "the estimate changed nothing");
++        let back = come_back(&mut net, Some(0.0));
++        net.talk(s(3.0));
++        check(&net, name, back, &mut problems);
++    }
++    none(problems);
++}
++
++/// The senders are asked until the client says that it receives something: at once when it asks
++/// for what it missed, later when it only reports, and for 10 s when it never says anything.
++#[test]
++fn asking_for_key_frames_ends() {
++    for (says, nacks, end, kinds) in [("asks", true, 1.1, 3), ("reports", false, 1.6, 1), ("nothing", true, 10.6, 1)] {
++        for (name, mut net) in nets(nacks).take(kinds) {
++            away(&mut net);
++            let back = come_back(&mut net, (says != "nothing").then_some(0.0));
++            net.talk(s(if says == "nothing" { 12.0 } else { 3.0 }));
++            for c in &net.clients[1..] {
++                let keys = c.cams[0].sizes[1].keys.iter().filter(|at| **at >= back);
++                let keys: Vec<f32> = keys.map(|at| (*at - back).as_secs_f32()).collect();
++                let title = format!("{name}, the client {says}: {keys:?}");
++                assert!(!keys.is_empty() && keys.iter().all(|at| *at < end), "{title}");
++                assert!(says != "nothing" || keys[keys.len() - 1] > 9.0, "{title}");
++            }
++        }
++    }
++}
++
++/// Nobody makes key frames of a picture that she does not look at.
++#[test]
++fn a_hidden_camera_makes_no_key_frame() {
++    for (name, mut net) in nets(true).take(1) {
++        let track_sids = vec![net.clients[1].cams[0].sid.clone()];
++        net.signal(MAYA, Req::TrackSetting(pb::UpdateTrackSettings { track_sids, disabled: true, ..Default::default() }));
++        net.talk(s(1.0));
++        away(&mut net);
++        let back = come_back(&mut net, Some(0.0));
++        net.talk(s(3.0));
++        let sizes = |who: usize| net.clients[who].cams[0].sizes.iter();
++        let keys = |who: usize| sizes(who).flat_map(|size| &size.keys).filter(|at| **at >= back).count();
++        assert_eq!((keys(1), keys(2) > 0), (0, true), "{name}");
++    }
++}
++
++/// A call that never stopped, over a network that loses 2 % and then 5 % of the media.
++#[test]
++fn what_a_poor_network_loses_is_sent_again() {
++    for (name, mut net) in nets(true) {
++        // primes, or the loss falls into step with the pictures
++        for every in [53, 19] {
++            let way = way(&net);
++            net.clients[MAYA].peers[way].thin = every;
++            let start = net.now;
++            net.talk(s(5.0));
++            net.clients[MAYA].peers[way].thin = 0;
++            net.talk(s(1.0));
++            let mut again = 0;
++            for (mid, _) in pictures(&net, start) {
++                let got = || net.clients[MAYA].got.iter().filter(|g| g.mid == mid);
++                let before = got().filter(|g| g.at <= start).map(|g| g.seq).max();
++                let mut seqs: Vec<u64> = got().map(|g| g.seq).filter(|seq| Some(*seq) > before).collect();
++                again += seqs.windows(2).filter(|w| w[1] < w[0]).count();
++                seqs.sort_unstable();
++                seqs.dedup();
++                let all = seqs[seqs.len() - 1] - seqs[0] + 1;
++                assert_eq!(seqs.len() as u64, all, "{name}, one of {every} lost: some never came");
++            }
++            assert!(again > 5, "{name}, one of {every} lost: {again} came later");
++        }
++    }
++}
++
++/// The browser is told for each picture on which stream lost packets come again.
++#[test]
++fn each_picture_has_a_stream_for_what_is_sent_again() {
++    let told = |net: &Net| {
++        let sdp = &net.clients[MAYA].sdp;
++        let sections = sdp.split("\r\nm=").filter(|m| m.starts_with("video") && !m.contains("a=inactive") && !m.contains("a=recvonly"));
++        let sections: Vec<&str> = sections.collect();
++        for section in &sections {
++            assert!(section.contains("a=rtpmap:96 VP8/90000"), "{section}");
++            assert!(section.contains("a=rtpmap:97 rtx/90000") && section.contains("a=fmtp:97 apt=96"), "{section}");
++            assert!(section.contains("a=rtcp-fb:96 nack\r\n"), "{section}");
++            let pair = section.split_once("a=ssrc-group:FID ").expect("a pair of streams").1.lines().next().expect("a line");
++            let pair: Vec<&str> = pair.split(' ').collect();
++            assert_eq!(pair.len(), 2);
++            assert!(pair.iter().all(|ssrc| section.contains(&format!("a=ssrc:{ssrc} "))), "{section}");
++        }
++        sections.len()
++    };
++    for (name, mut net) in nets(true) {
++        assert_eq!(told(&net), 3, "{name}");
++        away(&mut net);
++        come_back(&mut net, Some(0.0));
++        net.talk(s(2.0));
++        assert_eq!(told(&net), 4, "{name}, after the restart");
++    }
++}
+diff --git a/crates/rtc/src/tests/wire.rs b/crates/rtc/src/tests/wire.rs
+index b94e838ed..deb21de12 100644
+--- a/crates/rtc/src/tests/wire.rs
++++ b/crates/rtc/src/tests/wire.rs
+@@ -34,6 +34,9 @@ pub struct Got {
+     pub kind: MediaKind,
+     pub payload: Vec<u8>,
+     pub mid: Mid,
++    pub seq: u64,
++    /// the last packet of a picture
++    pub marker: bool,
+ }
+ 
+ impl Got {
+@@ -88,6 +91,10 @@ pub struct Peer {
+     pub thin: usize,
+     media: usize,
+     inbox: VecDeque<(Instant, SocketAddr, Vec<u8>)>,
++    /// the port it had before the last ICE restart, which nobody reads any more
++    old: Option<UdpSocket>,
++    /// when media was sent to the old port
++    pub to_old: Vec<Instant>,
+ }
+ 
+ fn client_socket() -> (UdpSocket, SocketAddr) {
+@@ -131,6 +138,8 @@ impl Peer {
+             thin: 0,
+             media: 0,
+             inbox: VecDeque::new(),
++            old: None,
++            to_old: Vec::new(),
+         }
+     }
+ }
+@@ -341,6 +350,19 @@ impl Net {
+         self.clients[who].cams.push(Cam { cid: cid.into(), mid: mid.expect("added"), sid: String::new(), sizes });
+     }
+ 
++    /// New ICE credentials and a new port for the connection it sends on, as in a browser.
++    /// Nobody reads the old port any more.
++    pub fn restart_ice_elsewhere(&mut self, who: usize) {
++        let (socket, addr) = client_socket();
++        let up = &mut self.clients[who].peers[UP];
++        up.old = Some(std::mem::replace(&mut up.socket, socket));
++        up.addr = addr;
++        up.inbox.clear();
++        self.offer(who, |api| {
++            api.ice_restart(false);
++        });
++    }
++
+     /// New ICE credentials for the connection it sends on.
+     pub fn restart_ice(&mut self, who: usize) {
+         self.offer(who, |api| {
+@@ -555,6 +577,11 @@ impl Net {
+         let c = &mut self.clients[who];
+         for peer in &mut c.peers {
+             let mut buffer = [0; 2048];
++            while peer.old.as_ref().is_some_and(|old| old.recv_from(&mut buffer).is_ok()) {
++                if is_media(&buffer) && !peer.cut_in {
++                    peer.to_old.push(now);
++                }
++            }
+             loop {
+                 while let Ok((n, source)) = peer.socket.recv_from(&mut buffer) {
+                     moved = true;
+@@ -597,6 +624,8 @@ impl Net {
+                                 kind,
+                                 payload: p.payload.to_vec(),
+                                 mid,
++                                seq: *p.seq_no,
++                                marker: p.header.marker,
+                             });
+                         }
+                         Output::Event(Event::KeyframeRequest(r)) => {
