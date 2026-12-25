@@ -84,6 +84,8 @@ restore_failed() { # drop the scratch, put the server and recorder back the way 
 
 on_signal() {
   trap - INT TERM HUP
+  psql_db "DROP DATABASE IF EXISTS $SCRATCH_DB WITH (FORCE);" \
+    || stg_log "warning: failed to drop $SCRATCH_DB"
   restore_services || true
   stg_die "restore interrupted"
 }
@@ -116,13 +118,19 @@ psql_db "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 
 # The name goes into ALTER DATABASE unquoted below, so PostgreSQL stores it folded to lowercase:
 # build it lowercase here, or the cleanup loop's comparison would miss it and drop this run's copy.
 prev_db="achilles_prev_$(date -u +%Y%m%dt%H%M%Sz)"
-psql_db "ALTER DATABASE achilles RENAME TO $prev_db;" || restore_failed "failed to rename achilles to $prev_db"
+trap '' INT TERM HUP
+psql_db "ALTER DATABASE achilles RENAME TO $prev_db;" || {
+  trap on_signal INT TERM HUP
+  restore_failed "failed to rename achilles to $prev_db"
+}
 if ! psql_db "ALTER DATABASE $SCRATCH_DB RENAME TO achilles;"; then
   # The live data is in $prev_db now; put it back under its own name before failing.
   psql_db "ALTER DATABASE $prev_db RENAME TO achilles;" \
     || stg_log "warning: renaming back failed; the pre-restore data is still in $prev_db"
+  trap on_signal INT TERM HUP
   restore_failed "failed to rename $SCRATCH_DB to achilles"
 fi
+trap on_signal INT TERM HUP
 
 restore_services || { trap - INT TERM HUP; stg_die "restore succeeded, but one or more services failed to start"; }
 trap - INT TERM HUP
