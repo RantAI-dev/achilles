@@ -242,14 +242,72 @@ const ROWS: Row[] = [
     checkOrReason: ALL_IN_OFFERS,
   },
   {
-    name: 'many-tracks: midToTrackId key missing from mids list fails',
-    which: manyTracks,
+    name: 'many-tracks: first offer at 8 s with all 200, busy returns not-tested',
+    which: manyTracksWith(() => 4),
+    wrong: (() => {
+      let full: Record<string, string> | null = null;
+      return {
+        event(e: RigEvent) {
+          if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer' || full !== null) return e;
+          const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
+          if (Object.keys(map).length !== 200) return e;
+          full = { ...map };
+          return null;
+        },
+        adds: {
+          after: (e) => e.who === 'ana' && e.name === 'signal.answered',
+          ms: 8000,
+          what: {
+            who: 'ana',
+            name: 'signal.offer',
+            get detail() {
+              return { id: 99, midToTrackId: full ?? {} };
+            },
+          },
+        },
+      };
+    })(),
+    result: 'not-tested',
+    checkOrReason: 'complete after 8.00 s on a busy machine',
+  },
+  {
+    name: 'many-tracks: first offer at 8 s with all 200, calm fails',
+    which: manyTracksWith(() => 1),
+    wrong: (() => {
+      let full: Record<string, string> | null = null;
+      return {
+        event(e: RigEvent) {
+          if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer' || full !== null) return e;
+          const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
+          if (Object.keys(map).length !== 200) return e;
+          full = { ...map };
+          return null;
+        },
+        adds: {
+          after: (e) => e.who === 'ana' && e.name === 'signal.answered',
+          ms: 8000,
+          what: {
+            who: 'ana',
+            name: 'signal.offer',
+            get detail() {
+              return { id: 99, midToTrackId: full ?? {} };
+            },
+          },
+        },
+      };
+    })(),
+    result: 'fail',
+    checkOrReason: ALL_IN_OFFERS,
+  },
+  {
+    name: 'many-tracks: never an offer, busy fails',
+    which: manyTracksWith(() => 4),
     wrong: {
       event: (e) => {
         if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer') return e;
         const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
-        if (Object.keys(map).length !== 200) return e;
-        return { ...e, detail: { ...e.detail, mids: ['1'] } };
+        if (Object.keys(map).length === 200) return null;
+        return e;
       },
     },
     result: 'fail',
