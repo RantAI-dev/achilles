@@ -5,7 +5,7 @@ import { ApiError } from '../../../api/errors';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
 import { alsoBesideCall } from './recordingConsentHarness';
-import { clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, REC_2, type Page } from './recordingRoomHarness';
+import { clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, REC_2, settle, type Page } from './recordingRoomHarness';
 
 mock.module('livekit-client', fakeLivekitClient);
 afterAll(() => { mock.module('livekit-client', () => realLivekitClient); });
@@ -179,6 +179,45 @@ describe('a recording that ends between the press on Withdraw and the answer', (
     expect([page.live(), page.sending()]).toEqual([ALL, 'nothing']);
     await wait.release();
     expect([page.live(), page.sending(), page.notice()]).toEqual([ALL, ALL, 'rec-2']);
+    page.stop();
+  });
+});
+
+describe('a withdrawal from the next recording while the one before is still open', () => {
+  /** The first withdrawal waits, its recording ends, and the person agrees to the next one. */
+  async function nextRecording(page: Page) {
+    page.serverSays(enforced(REC_2));
+    await page.event('rec-2', 'recording', 31, true);
+    await page.stay();
+  }
+
+  it('is not ended by the late answer to the one before', async () => {
+    const page = await agreed();
+    const first = await waiting(page);
+    await nextRecording(page);
+    const second = await waiting(page);
+    await first.release();
+    expect([page.live(), page.sending()]).toEqual([ALL, 'nothing']);
+    await second.release();
+    expect([page.live(), page.sending()]).toEqual([ALL, ALL]);
+    page.stop();
+  });
+
+  it('keeps every sender empty, also when the senders are slow', async () => {
+    const page = await agreed();
+    let isReady = () => {};
+    FakeRoom.senderReady = new Promise<void>((resolve) => { isReady = resolve; });
+    const first = await waiting(page);
+    await nextRecording(page);
+    const second = await waiting(page);
+    isReady();
+    await settle();
+    expect(page.sending()).toBe('nothing');
+    await first.release();
+    await page.pass(3_000);
+    expect(page.sending()).toBe('nothing');
+    await second.release();
+    expect([page.live(), page.sending()]).toEqual([ALL, ALL]);
     page.stop();
   });
 });
