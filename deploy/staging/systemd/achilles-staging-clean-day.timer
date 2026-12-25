@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Achilles Staging Clean-Day Report
+
+[Timer]
+OnCalendar=*-*-* 00:15:00 UTC
+Persistent=true
+Unit=achilles-staging-clean-day.service
+
+[Install]
+WantedBy=timers.target

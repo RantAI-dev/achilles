@@ -1,0 +1,63 @@
+# Log patterns for clean-day judging.
+# Columns (tab-separated):
+#   id	category	field	match	pattern	reason	sample
+#
+# category: panic | lost_work | refusal
+# field:    msg | reason | error | line
+# match:    exact | regex
+#
+# Media server lines are verified against crates/achilles-media/src on origin/main:
+#   - panic_exit.rs (PANIC_EXIT_CODE=70)
+#   - shell/reports.rs
+#   - shell/webhook/deliver.rs
+#   - shell/ending.rs (CUT_OFF_EXIT_CODE=3)
+#   - shell/mod.rs, shell/request.rs
+#   - shell/api/mod.rs, shell/api/error.rs
+media_engine_panic	panic	msg	exact	media engine panicked, the process stops	media engine panicked	{"ts":"2026-12-25T10:00:00.000Z","level":"error","msg":"media engine panicked, the process stops","file":"src/host.rs","line":42,"column":5}
+go_runtime_panic	panic	line	regex	(panic:|fatal error:)	runtime panic	2026-12-25T10:00:00.000000000Z panic: runtime error: invalid memory address
+room_end_not_told	lost_work	msg	exact	the end of a room was not told	the end of a room was not told	{"ts":"2026-12-25T10:00:00.000Z","level":"error","msg":"the end of a room was not told","event":"room_finished","why":"too many events wait for the API server","lost":1}
+engine_events_lost	lost_work	msg	exact	events of the media engine were lost	events of the media engine were lost	{"ts":"2026-12-25T10:00:00.000Z","level":"warn","msg":"events of the media engine were lost","count":3}
+event_not_told	lost_work	msg	exact	an event was not told	an event was not told	{"ts":"2026-12-25T10:00:00.000Z","level":"warn","msg":"an event was not told","event":"participant_left","why":"the API server refused it","lost":1}
+shutdown_events_left	lost_work	msg	exact	the process ends with events the API server has not taken	process ended with undelivered events	{"ts":"2026-12-25T10:00:00.000Z","level":"error","msg":"the process ends with events the API server has not taken","events":2,"ends_of_rooms":1}
+shutdown_cut_off	lost_work	msg	exact	the shutdown was cut off	the shutdown was cut off	{"ts":"2026-12-25T10:00:00.000Z","level":"error","msg":"the shutdown was cut off","why":"TimeUp"}
+refuse_server_full	refusal	reason	exact	the server has no room for another connection	the server has no room for another connection	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":503,"reason":"the server has no room for another connection"}
+refuse_server_stopping	refusal	reason	exact	the server is going away	the server is going away	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":503,"reason":"the server is going away"}
+refuse_server_busy	refusal	reason	exact	the server is busy	the server is busy	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":503,"reason":"the server is busy"}
+refuse_room_full	refusal	reason	exact	room has exceeded its max participants	room has exceeded its max participants	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":503,"reason":"room has exceeded its max participants"}
+refuse_room_closed	refusal	reason	exact	room has already closed	room has already closed	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":503,"reason":"room has already closed"}
+refuse_too_many_addr	refusal	reason	exact	too many connections from this address	too many connections from this address	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":429,"reason":"too many connections from this address"}
+refuse_no_websocket	refusal	reason	exact	this address needs a WebSocket upgrade	this address needs a WebSocket upgrade	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":400,"reason":"this address needs a WebSocket upgrade"}
+refuse_token_inactive	refusal	reason	exact	the token no longer lets anybody in	the token no longer lets anybody in	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":401,"reason":"the token no longer lets anybody in"}
+refuse_no_room	refusal	reason	exact	requested room does not exist	requested room does not exist	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":401,"reason":"requested room does not exist"}
+refuse_no_token	refusal	reason	exact	no permissions to access the room	no permissions to access the room	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":401,"reason":"no permissions to access the room"}
+refuse_denied	refusal	reason	exact	permissions denied	permissions denied	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":401,"reason":"permissions denied"}
+refuse_reserved_attr	refusal	reason	exact	permissions denied: an attribute of this name is kept for servers	permissions denied: an attribute of this name is kept for servers	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":401,"reason":"permissions denied: an attribute of this name is kept for servers"}
+refuse_token_too_long	refusal	reason	exact	invalid token: valid for too long	invalid token: valid for too long	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":401,"reason":"invalid token: valid for too long"}
+refuse_token_expired	refusal	reason	exact	invalid token: expired	invalid token: expired	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":401,"reason":"invalid token: expired"}
+refuse_token_not_yet	refusal	reason	exact	invalid token: not valid yet	invalid token: not valid yet	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":401,"reason":"invalid token: not valid yet"}
+refuse_invalid_token	refusal	reason	exact	invalid token	invalid token	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":401,"reason":"invalid token"}
+refuse_name_len	refusal	reason	exact	name length exceeds limits	name length exceeds limits	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":400,"reason":"name length exceeds limits"}
+refuse_meta_size	refusal	reason	exact	metadata size exceeds limits	metadata size exceeds limits	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":400,"reason":"metadata size exceeds limits"}
+refuse_attr_size	refusal	reason	exact	attributes size exceeds limits	attributes size exceeds limits	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":400,"reason":"attributes size exceeds limits"}
+refuse_join_limits	refusal	reason	exact	join request exceeds limits	join request exceeds limits	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":400,"reason":"join request exceeds limits"}
+refuse_join_malformed	refusal	reason	exact	cannot read join request	cannot read join request	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":400,"reason":"cannot read join request"}
+refuse_join_too_large	refusal	reason	exact	join request too large	join request too large	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":400,"reason":"join request too large"}
+refuse_bad_attrs	refusal	reason	exact	cannot read attributes	cannot read attributes	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":400,"reason":"cannot read attributes"}
+refuse_missing_join_req	refusal	reason	exact	join_request is required	join_request is required	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":400,"reason":"join_request is required"}
+refuse_api_no_place	refusal	reason	exact	the server has no room for the call	the server has no room for the call	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"Unavailable","reason":"the server has no room for the call"}
+refuse_api_unimplemented	refusal	reason	exact	this server does not have this method	this server does not have this method	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"Unimplemented","reason":"this server does not have this method"}
+refuse_api_content_type	refusal	reason	exact	the content type must be application/json or application/protobuf	the content type must be application/json or application/protobuf	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"Malformed","reason":"the content type must be application/json or application/protobuf"}
+refuse_api_no_egress	refusal	reason	exact	this server starts no recordings and no agents with a room	this server starts no recordings and no agents with a room	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"Unimplemented","reason":"this server starts no recordings and no agents with a room"}
+refuse_api_engine_arg	refusal	reason	exact	the engine does not accept the request	the engine does not accept the request	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"InvalidArgument","reason":"the engine does not accept the request"}
+refuse_api_internal	refusal	reason	exact	internal error	internal error	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"Internal","reason":"internal error"}
+refuse_api_malformed	refusal	reason	exact	cannot read the request	cannot read the request	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"Malformed","reason":"cannot read the request"}
+refuse_api_too_large	refusal	reason	exact	the request is too large	the request is too large	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"Malformed","reason":"the request is too large"}
+refuse_api_room_empty	refusal	reason	exact	room name cannot be empty	room name cannot be empty	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"InvalidArgument","reason":"room name cannot be empty"}
+refuse_api_room_len	refusal	reason	exact	room name length exceeds limits	room name length exceeds limits	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"InvalidArgument","reason":"room name length exceeds limits"}
+refuse_api_id_empty	refusal	reason	exact	identity cannot be empty	identity cannot be empty	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"InvalidArgument","reason":"identity cannot be empty"}
+refuse_api_id_len	refusal	reason	exact	identity length exceeds limits	identity length exceeds limits	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"InvalidArgument","reason":"identity length exceeds limits"}
+refuse_api_too_many_names	refusal	reason	exact	too many names	too many names	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"InvalidArgument","reason":"too many names"}
+refuse_api_data_size	refusal	reason	exact	data size exceeds limits	data size exceeds limits	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"InvalidArgument","reason":"data size exceeds limits"}
+refuse_api_topic_len	refusal	reason	exact	topic length exceeds limits	topic length exceeds limits	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"InvalidArgument","reason":"topic length exceeds limits"}
+refuse_api_nonce_len	refusal	reason	exact	a nonce has 16 bytes	a nonce has 16 bytes	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"InvalidArgument","reason":"a nonce has 16 bytes"}
+refuse_api_limits	refusal	reason	exact	the request exceeds limits	the request exceeds limits	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"API call refused","code":"InvalidArgument","reason":"the request exceeds limits"}
