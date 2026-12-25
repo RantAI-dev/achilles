@@ -22,6 +22,8 @@ export interface SamplerState {
   overloadOn: boolean;
   resting: boolean;
   calmReloading: string | null;
+  /** People whose page did not come back from a reload. */
+  calmGone?: string[];
   officeCut: string | null;
   expectedPeopleByRoom: Record<string, number>;
   joinsSinceStart: number;

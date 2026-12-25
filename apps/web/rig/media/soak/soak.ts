@@ -238,6 +238,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
       schedule,
       writeAct,
       joinCalm,
+      told: calm.told,
       isDraining: () => calmLeft,
     });
     dieHandler = rooms.onContainerDied;

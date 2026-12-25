@@ -46,6 +46,7 @@ export type ActKind =
   | 'rest-end'
   | 'calm-reload-start'
   | 'calm-reload-end'
+  | 'calm-reload-failed'
   | 'calm-leave'
   | 'drain-start'
   | 'drain-end'

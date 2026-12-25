@@ -1,5 +1,4 @@
 /** Room act runners extracted from `soak.ts`: churn, office, overload, and calm reload. */
-import { setTimeout as sleep } from 'node:timers/promises';
 import { redact } from '../driver/redact.ts';
 import type { DriverLink } from '../stack/driverLink.ts';
 import type { ServerKeys } from '../stack/recipe.ts';
@@ -9,8 +8,9 @@ import { CALM_PEOPLE } from './plan.ts';
 import type { SamplerState } from './sampler.ts';
 import type { Act, PlannedChurn, PlannedOffice, PlannedReload } from './types.ts';
 
-/** How long a person has to be back after the signalling was lost. */
-const COME_BACK_MS = 15_000;
+/** How long a person has to be back after the signalling was lost, and how often the client is asked. */
+const COME_BACK_MS = 60_000;
+const ASK_MS = 2000;
 
 export interface RoomRunnerDeps {
   t0: number;
@@ -27,6 +27,8 @@ export interface RoomRunnerDeps {
   schedule: (ms: number, fn: () => Promise<void> | void) => void;
   writeAct: (act: Omit<Act, 't'> & { t?: number }) => void;
   joinCalm: (who: string, person: number) => Promise<void>;
+  /** Whether the client of this person has said `name` since then. */
+  told: (who: string, name: string, since: number) => boolean;
   pause?: (ms: number) => Promise<void>;
   isDraining: () => boolean;
 }
@@ -244,17 +246,28 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
     deps.state.calmReloading = r.who;
     deps.writeAct({ kind: 'calm-reload-start', room: 'calm', who: r.who, ...(r.comesBack ? { detail: { comesBack: true } } : {}) });
     if (r.comesBack) {
+      const lostAt = clockNow();
+      let seconds: number | undefined;
       try {
         await deps.link.tell(r.who, 'simulate', { scenario: 'signal-reconnect' });
-        await (deps.pause ?? sleep)(COME_BACK_MS);
-        const { state } = await deps.link.tell(r.who, 'look', {});
-        if (state !== 'connected') throw new Error(`${r.who} is ${state} after losing the signalling`);
+        let state = 'not asked';
+        while (seconds === undefined) {
+          if (clockNow() - lostAt >= COME_BACK_MS) {
+            throw new Error(`${r.who} is not back ${COME_BACK_MS / 1000} s after losing the signalling, state ${state}`);
+          }
+          await (deps.pause ?? deps.link.pause)(ASK_MS);
+          ({ state } = await deps.link.tell(r.who, 'look', {}));
+          // The client still says `connected` right after the loss. A second is left for the clocks of page and runner.
+          if (state === 'connected' && deps.told(r.who, 'reconnected', lostAt - 1000)) {
+            seconds = Math.round((clockNow() - lostAt) / 1000);
+          }
+        }
       } catch (err) {
         deps.writeAct({ kind: 'calm-error', room: 'calm', who: r.who, detail: { error: redact(String(err), [deps.keys.secret]) } });
       }
       // Ends here in any case, so that a person who did not come back fails the calm room.
-      deps.state.calmReloading = null;
-      deps.writeAct({ kind: 'calm-reload-end', room: 'calm', who: r.who });
+      if (deps.state.calmReloading === r.who) deps.state.calmReloading = null;
+      deps.writeAct({ kind: 'calm-reload-end', room: 'calm', who: r.who, detail: { comesBack: true, ...(seconds === undefined ? {} : { seconds }) } });
       return;
     }
     // Each attempt runs the whole reload -> page -> join -> publish sequence fresh.
@@ -264,6 +277,7 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
         await deps.link.waitFor(`page of ${r.who}`, 60_000);
         await deps.joinCalm(r.who, personNo);
         if (deps.state.calmReloading === r.who) deps.state.calmReloading = null;
+        deps.state.calmGone = deps.state.calmGone?.filter((who) => who !== r.who);
         deps.writeAct({ kind: 'calm-reload-end', room: 'calm', who: r.who });
         return;
       } catch (err) {
@@ -271,6 +285,10 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
         deps.writeAct({ kind: 'calm-error', room: 'calm', who: r.who, detail: { attempt, error: redact(String(err), [deps.keys.secret]) } });
       }
     }
+    // Nothing is excused from here on, except the ways of a person who is not there.
+    if (deps.state.calmReloading === r.who) deps.state.calmReloading = null;
+    deps.state.calmGone = [...(deps.state.calmGone ?? []), r.who];
+    deps.writeAct({ kind: 'calm-reload-failed', room: 'calm', who: r.who });
   };
 
   let overloadActive = false;

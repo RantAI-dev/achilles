@@ -1,0 +1,138 @@
+import { describe, expect, test } from 'bun:test';
+import type { DriverLink } from '../../stack/driverLink.ts';
+import type { SoakDocker } from '../docker.ts';
+import { IpPool } from '../drivers.ts';
+import { createRoomRunner } from '../rooms.ts';
+import type { SamplerState } from '../sampler.ts';
+import type { Act } from '../types.ts';
+
+const cleo = { who: 'cleo', comesBack: true as const, startMs: 0, endMs: 60_000 };
+
+interface Script {
+  /** Seconds after the loss at which the client says `reconnected`; never when absent. */
+  backAfter?: number;
+  state?: () => string;
+  simulate?: () => void;
+  onPause?: (state: SamplerState) => void;
+  linkPause?: boolean;
+}
+
+function run(script: Script) {
+  let now = 0;
+  const acts: Act[] = [];
+  const asked: { cmd: string; needs: unknown }[] = [];
+  const pauses: number[] = [];
+  const state: SamplerState = {
+    overloadOn: false, resting: false, calmReloading: null, officeCut: null,
+    expectedPeopleByRoom: {}, joinsSinceStart: 0, returnsSinceStart: 0,
+  };
+  const pause = async (ms: number) => {
+    pauses.push(ms);
+    now += ms;
+    script.onPause?.(state);
+  };
+  const runner = createRoomRunner({
+    t0: 0,
+    now: () => now,
+    prefix: '10.0.0',
+    serverIp: '10.0.0.10',
+    keys: { key: 'rig', secret: 'topsecret-value' },
+    docker: {} as SoakDocker,
+    link: {
+      tell: async (_who: string, cmd: string, needs: unknown) => {
+        asked.push({ cmd, needs });
+        if (cmd === 'simulate') script.simulate?.();
+        return { state: script.state?.() ?? 'connected' };
+      },
+      pause,
+    } as unknown as DriverLink,
+    ips: new IpPool('10.0.0'),
+    overload: { people: 7, start: async () => {}, stop: async () => ({ droppedUp: null, droppedDown: null, sentUp: null, sentDown: null }) },
+    state,
+    schedule: () => {},
+    writeAct: (a) => acts.push({ t: now, ...a }),
+    joinCalm: async () => {},
+    told: (who, name, since) =>
+      who === 'cleo' && name === 'reconnected' && script.backAfter !== undefined &&
+      now >= script.backAfter * 1000 && script.backAfter * 1000 >= since,
+    ...(script.linkPause ? {} : { pause }),
+    isDraining: () => false,
+  });
+  return { runner, acts, asked, pauses, state };
+}
+
+const kinds = (acts: Act[]) => acts.map((a) => a.kind);
+
+describe('losing the signalling', () => {
+  test('only the signalling is lost, and the act says that the person comes back', async () => {
+    const r = run({ backAfter: 2 });
+    await r.runner.runReload(cleo);
+    expect(r.asked[0]).toEqual({ cmd: 'simulate', needs: { scenario: 'signal-reconnect' } });
+    expect(r.acts[0]!.detail).toEqual({ comesBack: true });
+  });
+
+  test('waits, asking every 2 s, until the client is connected and has said that it is back', async () => {
+    const r = run({ backAfter: 16 });
+    await r.runner.runReload(cleo);
+    expect(r.pauses).toEqual([2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000]);
+    expect(r.asked.filter((a) => a.cmd === 'look')).toHaveLength(8);
+    expect(kinds(r.acts)).toEqual(['calm-reload-start', 'calm-reload-end']);
+    expect(r.acts.at(-1)!.detail).toEqual({ comesBack: true, seconds: 16 });
+  });
+
+  test('connected without having said so is not back, and after 60 s that is an error', async () => {
+    const r = run({});
+    await r.runner.runReload(cleo);
+    expect(kinds(r.acts)).toEqual(['calm-reload-start', 'calm-error', 'calm-reload-end']);
+    expect(r.acts[1]!.t).toBe(60_000);
+    expect(r.acts.at(-1)!.detail).toEqual({ comesBack: true });
+  });
+
+  test('back but not connected is an error', async () => {
+    const r = run({ backAfter: 2, state: () => 'reconnecting' });
+    await r.runner.runReload(cleo);
+    expect(kinds(r.acts)).toContain('calm-error');
+  });
+
+  test('an error is written without secrets', async () => {
+    const r = run({ simulate: () => { throw new Error('refused topsecret-value'); } });
+    await r.runner.runReload(cleo);
+    const error = String(r.acts[1]!.detail!.error);
+    expect(error).toContain('refused');
+    expect(error).not.toContain('topsecret-value');
+  });
+
+  test('takes away only its own mark', async () => {
+    const r = run({ backAfter: 2, onPause: (state) => (state.calmReloading = 'ana') });
+    await r.runner.runReload(cleo);
+    expect(r.state.calmReloading).toBe('ana');
+    const alone = run({ backAfter: 2 });
+    await alone.runner.runReload(cleo);
+    expect(alone.state.calmReloading).toBeNull();
+  });
+
+  test('pauses with the pause that ends when the run is stopped', async () => {
+    const r = run({ backAfter: 4, linkPause: true });
+    await r.runner.runReload(cleo);
+    expect(r.pauses).toEqual([2000, 2000]);
+  });
+
+  test('after the third failed try nothing is excused, and the person is marked as gone', async () => {
+    const r = run({ simulate: () => {} });
+    const acts = r.acts;
+    const failing = createRoomRunner({
+      t0: 0, prefix: '10.0.0', serverIp: '10.0.0.10', keys: { key: 'rig', secret: 'secret' },
+      docker: {} as SoakDocker,
+      link: { tell: async () => null, waitFor: async () => { throw new Error('page never came up'); } } as unknown as DriverLink,
+      ips: new IpPool('10.0.0'),
+      overload: { people: 7, start: async () => {}, stop: async () => ({ droppedUp: null, droppedDown: null, sentUp: null, sentDown: null }) },
+      state: r.state, schedule: () => {}, writeAct: (a) => acts.push({ t: 0, ...a }),
+      joinCalm: async () => {}, told: () => false, isDraining: () => false,
+    });
+    await failing.runReload({ who: 'ben', startMs: 0, endMs: 60_000 });
+    expect(kinds(acts).at(-1)).toBe('calm-reload-failed');
+    expect(acts.at(-1)!.who).toBe('ben');
+    expect(r.state.calmReloading).toBeNull();
+    expect(r.state.calmGone).toEqual(['ben']);
+  });
+});
