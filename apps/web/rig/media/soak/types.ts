@@ -124,6 +124,8 @@ export interface CalmWayMetric {
   picturesPerSecond: number;
   soundGoneMs: number | null;
   soundReason: string | null;
+  /** The part of the minute the sound was judged in; the whole minute when absent. */
+  soundJudgedMs?: number;
 }
 
 export type OverloadWindowState = 'on' | 'off' | 'mixed';

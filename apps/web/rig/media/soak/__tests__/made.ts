@@ -1,0 +1,149 @@
+/** A healthy 8-hour run, made up, for the tests of the judges. */
+import { buildConfig, buildPlan, minuteContext } from '../plan.ts';
+import type { Act, CalmMinute, CalmWayMetric, Sample, SoakConfig, SoakReport } from '../types.ts';
+
+export const sixGoodWays = (): CalmWayMetric[] =>
+  [
+    ['ana', 'ben'], ['ana', 'cleo'], ['ben', 'ana'], ['ben', 'cleo'], ['cleo', 'ana'], ['cleo', 'ben'],
+  ].map(([viewer, from]) => ({
+    viewer: viewer!,
+    from: from!,
+    frozenMs: 100,
+    picturesPerSecond: 14,
+    soundGoneMs: 20,
+    soundReason: null,
+  }));
+
+export const MB = 1024 * 1024;
+export const MIN = 60_000;
+export const HOUR = 60 * MIN;
+export const T0 = 1_700_000_000_000;
+
+export function baseConfig(rehearsal = false): SoakConfig {
+  return buildConfig({
+    recipeName: 'test-server',
+    serverMemory: '1g',
+    hours: 8,
+    minutes: rehearsal ? 20 : undefined,
+    seed: 1,
+    startedAt: T0,
+  });
+}
+
+export function makeSample(offsetMs: number, more: Partial<Sample> = {}): Sample {
+  return {
+    t: T0 + offsetMs,
+    phase: { overloadOn: false, resting: false, calmReloading: null, officeCut: null },
+    load1: 1.5,
+    freeMemoryMb: 3500,
+    freeDiskGb: 30,
+    dockerFreeDiskGb: 30,
+    totalContainerMemoryMb: 900,
+    totalContainerCpuMs: Math.round(offsetMs * 0.5),
+    browserThrottledShare: 0,
+    serverThrottledShare: 0,
+    throttledByContainer: { ana: 0, server: 0 },
+    server: {
+      memoryBytes: 120 * MB,
+      fileCacheBytes: 20 * MB,
+      workingSetBytes: 100 * MB,
+      cpuMs: Math.round(offsetMs * 0.2),
+      openFiles: 40,
+      threads: 18,
+      pid: 123,
+      restarts: 0,
+      running: true,
+      panicLines: 0,
+    },
+    apiRooms: [{ name: 'calm', people: 3 }],
+    expectedRooms: ['calm'],
+    expectedPeopleByRoom: { calm: 3 },
+    joinsSinceStart: Math.floor(offsetMs / MIN),
+    returnsSinceStart: Math.floor(offsetMs / (10 * MIN)),
+    calm: { disconnects: 0, reconnects: 0, reloadActive: false },
+    ...more,
+  };
+}
+
+/** A realistic 8-hour fixture: every minute, rest, reload, and planned office is present. */
+export function healthyFixture() {
+  const config = baseConfig(false);
+  const plan = buildPlan(config);
+  const samples: Sample[] = [];
+  const drainStartAt = config.durationMs - config.drainMs;
+  for (let at = 0; at <= config.durationMs; at += 30_000) {
+    const apiRooms: { name: string; people: number }[] = [];
+    const expectedPeopleByRoom: Record<string, number> = {};
+    if (at < drainStartAt) {
+      apiRooms.push({ name: 'calm', people: 3 });
+      expectedPeopleByRoom.calm = 3;
+    }
+    for (const o of plan.offices) {
+      if (o.returns) {
+        if (at >= o.joinMs && at <= o.endMs) {
+          apiRooms.push({ name: o.room, people: o.size });
+          expectedPeopleByRoom[o.room] = o.size;
+        }
+      } else if (at >= o.joinMs && at < o.cutMs) {
+        apiRooms.push({ name: o.room, people: o.size });
+        expectedPeopleByRoom[o.room] = o.size;
+      }
+    }
+    samples.push(makeSample(at, { apiRooms, expectedPeopleByRoom, expectedRooms: apiRooms.map((r) => r.name) }));
+  }
+
+  const acts: Act[] = [{ t: T0, kind: 'start' }];
+  for (const sp of plan.overloads) {
+    acts.push(
+      { t: T0 + sp.start, kind: 'overload-start', room: 'overload', people: 7 },
+      { t: T0 + sp.end, kind: 'overload-stop', room: 'overload', people: 0, detail: { droppedUp: 500, droppedDown: 50 } },
+    );
+  }
+  for (const o of plan.offices) {
+    acts.push({ t: T0 + o.joinMs, kind: 'office-start', room: o.room, people: o.size });
+    acts.push({ t: T0 + o.cutMs, kind: 'office-cut', room: o.room, people: o.size });
+    if (o.returns) {
+      acts.push({ t: T0 + o.cutMs + o.returnAfterMs, kind: 'office-return', room: o.room, people: o.size });
+      acts.push({ t: T0 + o.endMs, kind: 'office-end', room: o.room, people: 0 });
+    }
+  }
+  for (const r of plan.rests) acts.push({ t: T0 + r.end - 5000, kind: 'rest-measure' });
+  acts.push(
+    { t: T0 + drainStartAt, kind: 'calm-leave', room: 'calm', people: 0 },
+    { t: T0 + drainStartAt, kind: 'drain-start' },
+    { t: T0 + config.durationMs, kind: 'drain-end' },
+    { t: T0 + config.durationMs, kind: 'end' },
+  );
+  acts.sort((a, b) => a.t - b.t);
+
+  const calmMinutes: CalmMinute[] = [];
+  const slotCount = Math.floor(drainStartAt / MIN);
+  for (let i = 0; i < slotCount; i++) {
+    const relStart = i * MIN;
+    const relEnd = relStart + MIN;
+    const ctx = minuteContext(plan, relStart, relEnd);
+    const on = ctx.overloadState === 'on';
+    calmMinutes.push({
+      start: T0 + relStart,
+      end: T0 + relEnd,
+      overloadOn: on,
+      overloadState: ctx.overloadState,
+      resting: ctx.resting,
+      reloading: ctx.reloading,
+      browserThrottledShare: 0,
+      frozenMs: on ? 250 : 100,
+      soundGoneMs: on ? 80 : 20,
+      ways: sixGoodWays().map((w) => ({ ...w, frozenMs: on ? 250 : 100, soundGoneMs: on ? 80 : 20 })),
+      disconnects: 0,
+      reconnects: 0,
+    });
+  }
+
+  return { config, acts, samples, calmMinutes };
+}
+
+export const rowOf = (report: SoakReport, name: string) => {
+  const found = report.rows.find((r) => r.name === name);
+  if (!found) throw new Error(`missing row ${name}`);
+  return found;
+};
