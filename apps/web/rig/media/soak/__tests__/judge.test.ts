@@ -373,7 +373,7 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(report.pass).toBe(false);
   });
 
-  test('reportFolder reads a folder with a truncated trailing line', () => {
+  test('reportFolder reports a truncated trailing line and turns mid-file torn acts can-not-tell (P18)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'soak-report-'));
     try {
       const f = healthyFixture();
@@ -382,11 +382,21 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
       writeFileSync(join(dir, 'samples.ndjson'), f.samples.map((s) => JSON.stringify(s)).join('\n') + '\n{"t":broken');
       writeFileSync(join(dir, 'calm-minutes.ndjson'), f.calmMinutes.map((m) => JSON.stringify(m)).join('\n') + '\n');
       const { report, markdown } = reportFolder(dir);
-      expect(report.pass).toBe(true);
-      expect(markdown.startsWith('PASS\n')).toBe(true);
-      expect(markdown).toContain('## Rests');
-      expect(markdown).toContain('Memory per join');
-      expect(markdown).toContain('## Empty drain');
+      expect(report.pass).toBe(false);
+      expect(markdown).toContain('## Unreadable lines');
+      expect(markdown).toContain('samples.ndjson: 1 unreadable line(s) (only the last line)');
+      expect(rowOf(report, 'Server').outcome).toBe('can-not-tell');
+
+      // Mid-file torn line (and wrong-shape JSON) in acts.ndjson turns Rooms/People/Office/calm can-not-tell.
+      const actLines = f.acts.map((a) => JSON.stringify(a));
+      actLines[2] = '{"notATimestamp":1}';
+      writeFileSync(join(dir, 'samples.ndjson'), f.samples.map((s) => JSON.stringify(s)).join('\n') + '\n');
+      writeFileSync(join(dir, 'acts.ndjson'), actLines.join('\n') + '\n');
+      const torn = reportFolder(dir).report;
+      expect(rowOf(torn, 'Rooms').outcome).toBe('can-not-tell');
+      expect(rowOf(torn, 'People').outcome).toBe('can-not-tell');
+      expect(rowOf(torn, 'The office').outcome).toBe('can-not-tell');
+      expect(rowOf(torn, 'Calm room, all the time').outcome).toBe('can-not-tell');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

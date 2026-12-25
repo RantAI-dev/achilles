@@ -186,6 +186,12 @@ export interface DrainReading {
   end: RestReading | null;
 }
 
+export interface NdjsonIssue {
+  file: string;
+  unreadable: number;
+  onlyLast: boolean;
+}
+
 export interface SoakReport {
   pass: boolean;
   headline: string;
@@ -202,6 +208,7 @@ export interface SoakReport {
   drain: DrainReading;
   gaps: SampleGap[];
   apiGaps: SampleGap[];
+  unreadableFiles?: NdjsonIssue[];
   needs: SoakNeeds;
   calmSummary: CalmComparison;
 }
