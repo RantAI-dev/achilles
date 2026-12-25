@@ -330,13 +330,33 @@ sudo /opt/achilles-staging/bin/restore.sh /var/backups/achilles-staging/<file>.d
 `restore.sh` first checks the dump with `pg_restore --list` inside the postgres container; if it is
 not a readable dump, it aborts and the database and server are untouched. `--list` reads only the
 dump's header and table of contents, so a truncated file can pass it — the real restore therefore
-runs into a scratch database first. The script stops the server, restores the dump into
-`achilles_restore` with `--exit-on-error`, and only when that succeeds renames the live `achilles`
-to `achilles_prev_<time>`, renames `achilles_restore` to `achilles`, and starts the server again.
-If any step fails, the scratch database is dropped, the server starts again, and the live
-`achilles` is exactly as it was. The newest `achilles_prev_<time>` is kept — rename it back to
-`achilles` to undo a restore — and pre-restore databases from earlier runs are dropped. Restoring a
-pre-deploy dump after a rollback puts the schema back to what the older server expects.
+runs into a scratch database first. The script stops the server (and any running or restarting
+recorder services), restores the dump into `achilles_restore` with `--exit-on-error`, and only when
+that succeeds runs both renames in a single `psql -c` (one implicit transaction): `achilles` to
+`achilles_prev_<time>` and `achilles_restore` to `achilles`, then starts the stopped services
+again.
+
+If a step before the swap fails or is interrupted, `achilles_restore` is dropped, the stopped
+services start again, and the live `achilles` is untouched. If the swap command exits non-zero,
+`restore.sh` does not trust the exit code: it queries `pg_database` for `achilles`,
+`achilles_prev_<time>` and `achilles_restore`. If `achilles` and `achilles_prev_<time>` exist and
+`achilles_restore` does not, the swap committed and `restore.sh` proceeds and reports that the
+restored data is live. If `achilles` exists and `achilles_prev_<time>` does not, the swap did not
+happen, `achilles_restore` is dropped, services start again, and `achilles` is untouched. If
+`pg_database` cannot be read after retries (or after a machine crash mid-restore), `restore.sh`
+drops nothing, does not start services, and names `achilles`, `achilles_prev_<time>` and
+`achilles_restore` to inspect:
+
+```sql
+SELECT datname FROM pg_database WHERE datname LIKE 'achilles%';
+-- If achilles is missing or you need the previous data back:
+ALTER DATABASE achilles RENAME TO achilles_bad;
+ALTER DATABASE achilles_prev_<time> RENAME TO achilles;
+```
+
+The newest `achilles_prev_<time>` is kept — rename it back to `achilles` to undo a restore — and
+pre-restore databases from earlier runs are dropped. Restoring a pre-deploy dump after a rollback
+puts the schema back to what the older server expects.
 
 ## Network
 
@@ -538,7 +558,9 @@ the `pg_dump` exclusion for `public.meeting_recording_log_keys`.
      (`deploy/staging/bin/recorder.sh` and `deploy/staging/recorder.compose.yaml`), the server
      support for `ACHILLES_RECORDING_BACKEND` (an older server ignores `rust`), migrations
      `20270211090000_meeting_recording_composing` and `20270211100000_meeting_recording_consents`,
-     and the `pg_dump` exclusion for `public.meeting_recording_log_keys`.
+     and the `pg_dump` exclusion for `public.meeting_recording_log_keys`. On the first deploy of
+     that release, the `server` container is recreated once because it receives the two new empty
+     environment variables (`ACHILLES_RECORDING_BACKEND` and `ACHILLES_RECORDING_LOG_KEY`).
   2. Add `ACHILLES_RECORDING_LOG_KEY` (generated with `openssl rand -base64 32`) to
      `/etc/achilles-staging/staging.env` (or add an empty `ACHILLES_RECORDING_LOG_KEY=` line for
      `install.sh` to fill in).
