@@ -191,6 +191,44 @@ async fn a_client_brings_its_own_details_only_with_the_right_to() {
     server.finish().await;
 }
 
+/// What `validate` says to a client that brings these attributes, in both forms of the join.
+async fn asked_with(server: &Server, token: &str, attributes: &[(&str, &str)]) -> u16 {
+    let own = attributes.iter();
+    let own = own.map(|(key, value)| ((*key).to_owned(), (*value).to_owned()));
+    let json = serde_json::to_vec(&own.clone().collect::<HashMap<_, _>>()).unwrap();
+    let old = format!(
+        "{}&attributes={}",
+        v0(token),
+        Base64UrlUnpadded::encode_string(&json)
+    );
+    let request = pb::JoinRequest {
+        participant_attributes: own.collect(),
+        ..join_request()
+    };
+    let mut statuses = Vec::new();
+    for path in [old, v1(token, &request)] {
+        let validate = path.replacen('?', "/validate?", 1);
+        statuses.push(server.get(&validate).await.status);
+    }
+    assert_eq!(statuses[0], statuses[1], "both forms of the join");
+    statuses[0]
+}
+
+/// A token may bring one. The client may not, and it takes none away.
+#[tokio::test]
+async fn a_client_joins_with_no_attribute_that_is_kept_for_servers() {
+    let server = Server::start(|_| {}).await;
+    let mut grants = grants("rina");
+    grants.video.as_mut().unwrap().can_update_own_metadata = Some(true);
+    grants.attributes = [("lk.rtc.one".to_owned(), "a".to_owned())].into();
+    let token = key().sign(grants, valid(&server)).unwrap();
+    let status = async |own: &[(&str, &str)]| asked_with(&server, &token, own).await;
+    assert_eq!(status(&[("two", "b"), ("lk.two", "b")]).await, 200);
+    assert_eq!(status(&[("two", "b"), ("lk.rtc.two", "b")]).await, 401);
+    assert_eq!(status(&[("lk.rtc.one", "")]).await, 401);
+    server.finish().await;
+}
+
 /// Those of the token and those of the client are each within the limit.
 #[tokio::test]
 async fn the_attributes_of_the_token_and_of_the_client_have_one_limit_together() {
@@ -200,28 +238,7 @@ async fn the_attributes_of_the_token_and_of_the_client_have_one_limit_together()
     grants.video.as_mut().unwrap().can_update_own_metadata = Some(true);
     grants.attributes = [("one".to_owned(), "a".repeat(most))].into();
     let token = key().sign(grants, valid(&server)).unwrap();
-    let status = async |attributes: &[(&str, &str)]| {
-        let own = attributes.iter();
-        let own = own.map(|(key, value)| ((*key).to_owned(), (*value).to_owned()));
-        let json = serde_json::to_vec(&own.clone().collect::<HashMap<_, _>>()).unwrap();
-        let old = format!(
-            "{}&attributes={}",
-            v0(&token),
-            Base64UrlUnpadded::encode_string(&json)
-        );
-        let request = pb::JoinRequest {
-            participant_attributes: own.collect(),
-            ..join_request()
-        };
-        let paths = [old, v1(&token, &request)];
-        let mut statuses = Vec::new();
-        for path in paths {
-            let validate = path.replacen('?', "/validate?", 1);
-            statuses.push(server.get(&validate).await.status);
-        }
-        assert_eq!(statuses[0], statuses[1], "both forms of the join");
-        statuses[0]
-    };
+    let status = async |own: &[(&str, &str)]| asked_with(&server, &token, own).await;
     assert_eq!(status(&[]).await, 200);
     assert_eq!(status(&[("two", "b")]).await, 400);
     // What goes away makes room, and what is replaced counts once.

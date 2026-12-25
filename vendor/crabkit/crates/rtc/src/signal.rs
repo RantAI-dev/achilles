@@ -11,6 +11,7 @@ use str0m::media::{MediaKind, Mid};
 use crate::assign::Awaited;
 use crate::engine::{Engine, ServiceEvent, unix_ms};
 use crate::pc::PcRole;
+use crate::request_checks::{attributes_fit, is_kept_for_servers};
 use crate::state::{Participant, Pid};
 
 impl Engine {
@@ -282,8 +283,8 @@ impl Engine {
 
     fn on_update_metadata(&mut self, pid: Pid, u: pb::UpdateParticipantMetadata) {
         let max_meta = self.cfg.limit.max_metadata_size as usize;
-        let max_attr = self.cfg.limit.max_attributes_size as usize;
         let max_name = self.cfg.limit.max_participant_name_length;
+        let attributes_fit = attributes_fit(&self.cfg.limit, &self.parts[&pid].attributes, &u.attributes);
         let p = self.parts.get_mut(&pid).unwrap();
         let respond = |p: &crate::state::Participant, reason: pb::request_response::Reason, msg: &str| {
             if reason != pb::request_response::Reason::Ok || p.protocol() > 14 {
@@ -299,6 +300,10 @@ impl Engine {
             respond(p, pb::request_response::Reason::NotAllowed, "does not have permission to update own metadata");
             return;
         }
+        if u.attributes.keys().any(|key| is_kept_for_servers(key)) {
+            respond(p, pb::request_response::Reason::NotAllowed, "an attribute of this name is kept for servers");
+            return;
+        }
         // LiveKit checks the attributes as they would be after the update
         if max_name > 0 && u.name.len() > max_name {
             respond(p, pb::request_response::Reason::LimitExceeded, "exceeds name length limit");
@@ -308,7 +313,7 @@ impl Engine {
             respond(p, pb::request_response::Reason::LimitExceeded, "exceeds metadata size limit");
             return;
         }
-        if max_attr > 0 && merged_attributes_size(&p.attributes, &u.attributes) > max_attr {
+        if !attributes_fit {
             respond(p, pb::request_response::Reason::LimitExceeded, "exceeds attributes size limit");
             return;
         }
@@ -336,18 +341,6 @@ impl Engine {
 const SIMULATE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 /// SimulateScenario speaker updates: longest simulated speaking time.
 const SIMULATE_MAX_SECS: u64 = 3600;
-
-/// Size (LiveKit: key + value bytes of non-`lk.` keys) of `current` after
-/// applying `update` (empty value = delete).
-pub(crate) fn merged_attributes_size(
-    current: &std::collections::HashMap<String, String>,
-    update: &std::collections::HashMap<String, String>,
-) -> usize {
-    let size = |k: &str, v: &str| if k.starts_with("lk.") { 0 } else { k.len() + v.len() };
-    let mut total: usize = current.iter().filter(|(k, _)| !update.contains_key(*k)).map(|(k, v)| size(k, v)).sum();
-    total += update.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| size(k, v)).sum::<usize>();
-    total
-}
 
 impl Engine {
     /// `SimulateScenario` (used by SDK test suites and chaos testing).

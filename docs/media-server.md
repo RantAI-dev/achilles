@@ -165,6 +165,10 @@ number.
 | People who have joined | 1,024 | `503` |
 | Connections from one address (IPv6: one /64) | 256 | `429`, or closed when no proxy is in between |
 
+The limit on attributes counts every one a participant has, those of the token among them, whatever
+its name is. Names that begin with `lk.rtc.` are for servers. A client that sets or removes one
+itself is refused: with `401` at the join, and later with an answer that says so and changes nothing.
+
 The other close codes are 1003 for a text frame, 1002 for a message that is not in the protocol,
 1013 when the engine is busy, 1001 at a shutdown, and 1000 when the session has ended.
 
