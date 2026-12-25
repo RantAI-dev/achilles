@@ -9,9 +9,12 @@
  *
  * A new connection publishes every track through a new sender, whatever the client remembers about a
  * pause. The question before each publish (publishOrder.ts) keeps those tracks back, not this file.
+ * The client cannot start a track that is on no connection, so such a track is started when it is
+ * published again. Otherwise the client would take the next pause of it for done already.
  */
 
 interface PausableTrack {
+  isUpstreamPaused?: boolean;
   pauseUpstream(): Promise<void>;
   resumeUpstream(): Promise<void>;
   on(event: string, listener: () => void): unknown;
@@ -47,7 +50,17 @@ export function createSendingPause(room: object, events: { published: string; re
     const tracks = [...(localParticipant.trackPublications?.values() ?? [])].map((publication) => publication.track);
     await Promise.all(tracks.filter(isPausable).map(hold));
   };
-  (room as PausingRoom).on(events.published, () => { if (isPaused) void holdAll(); });
+  /** Tracks that were on no connection when the pause ended. */
+  const unstarted = new Set<PausableTrack>();
+  const start = async (track: PausableTrack): Promise<void> => {
+    await track.resumeUpstream().catch(() => undefined);
+    if (track.isUpstreamPaused) unstarted.add(track);
+    else unstarted.delete(track);
+  };
+  (room as PausingRoom).on(events.published, () => {
+    if (isPaused) void holdAll();
+    else for (const track of [...unstarted]) void start(track);
+  });
 
   return {
     async pauseSending(): Promise<void> {
@@ -61,7 +74,7 @@ export function createSendingPause(room: object, events: { published: string; re
       held.clear();
       await Promise.all(tracks.map(([track, forget]) => {
         forget();
-        return track.resumeUpstream().catch(() => undefined);
+        return start(track);
       }));
     },
   };
