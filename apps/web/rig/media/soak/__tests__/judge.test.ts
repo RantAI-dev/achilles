@@ -465,11 +465,25 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(rowOf(r, 'Rooms').detail).toContain('API silent');
   });
 
-  test('rig-fault turns affected rows can-not-tell', () => {
-    const f = healthyFixture();
-    const o1 = buildPlan(f.config).offices[0]!;
-    f.acts.push({ t: T0 + o1.cutMs + 5000, kind: 'rig-fault', room: o1.room, detail: { reason: 'connect failed' } });
-    expect(rowOf(judgeSoak(f), 'The office').outcome).toBe('can-not-tell');
+  test('The office skips one faulted or failed-start office, rejects two skipped, and requires both kinds', () => {
+    const one = healthyFixture();
+    const o1 = buildPlan(one.config).offices[0]!;
+    one.acts.push({ t: T0 + o1.cutMs + 5000, kind: 'rig-fault', room: o1.room, detail: { reason: 'connect failed' } });
+    const row1 = rowOf(judgeSoak(one), 'The office');
+    expect(row1.outcome).toBe('holds');
+    expect(row1.detail).toContain(`skipped=1 (${o1.room})`);
+
+    const two = healthyFixture();
+    const o2 = buildPlan(two.config).offices[1]!;
+    two.acts.push(
+      { t: T0 + o1.cutMs + 5000, kind: 'rig-fault', room: o1.room, detail: { reason: 'connect failed' } },
+      { t: T0 + o2.joinMs, kind: 'office-failed', room: 'office-extra', people: 0 },
+    );
+    expect(rowOf(judgeSoak(two), 'The office').outcome).toBe('can-not-tell');
+
+    const onlyReturned = healthyFixture();
+    onlyReturned.acts = onlyReturned.acts.filter((a) => !['office-2', 'office-4', 'office-6'].includes(a.room ?? ''));
+    expect(rowOf(judgeSoak(onlyReturned), 'The office').outcome).toBe('can-not-tell');
   });
 
   test('dead calm way fails Calm room, unmeasured ways > 10% gives can-not-tell, post-leave ignored', () => {
