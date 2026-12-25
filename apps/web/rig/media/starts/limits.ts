@@ -10,6 +10,8 @@ export const MIN_USABLE_PAIRS = 3;
 export const SINGLE_STARTS_INSIDE = 0.8;
 /** Or this much less than the reference's own share: without it two equal servers miss that share every other time. */
 export const SINGLE_STARTS_BESIDE = 0.1;
+/** Candidate starts slower than the slowest reference start plus the limit that remove `not worse`: catches a hidden tail. */
+export const SLOWER_THAN_ALL_STARTS = 2;
 /** Share of neighbouring block pairs that must agree for `not worse` (inside) or `worse` (outside). */
 export const NEIGHBOUR_PAIRS_SHARE = 3 / 4;
 /** For count rows, `worse` needs at least this many more failed starts than the reference rate implies. */
