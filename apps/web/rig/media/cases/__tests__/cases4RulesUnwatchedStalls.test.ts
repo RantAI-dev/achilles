@@ -73,7 +73,7 @@ const ROWS: Row[] = [
     name: 'unwatched-after-offer: first freeze excused by late stall, second freeze without stall fails',
     wrong: freezeWithStalls({
       freezes: [[2000, 5000], [6000, 7800]],
-      stalls: [{ who: 'ben', atOffsetMs: 5000, ms: 3000, emitAtOffsetMs: 5200 }],
+      stalls: [{ who: 'ben', atOffsetMs: 4900, ms: 3000, emitAtOffsetMs: 5100 }],
     }),
     result: 'fail',
     checkOrReason: WATCHED_RUNS,
