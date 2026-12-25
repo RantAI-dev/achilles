@@ -75,6 +75,14 @@ describe('one session, all the time', () => {
     expect(reloaded('participantDisconnected')).toBe('fails');
   });
 
+  test('a page whose clock is some seconds behind still lost the signalling when asked', () => {
+    const row = after((f) => {
+      const lost = f.sessions.find((l) => l.k === 'said' && l.name === 'signalReconnecting')!;
+      lost.t = startOf(f, 'cleo') - 3000;
+    });
+    expect(row.outcome).toBe('holds');
+  });
+
   test('signalling that nobody took away fails', () => {
     const row = after((f) => says(f, T0 + 3 * HOUR, 'cleo', 'signalReconnecting'));
     expect([row.pass, row.outcome]).toEqual([false, 'fails']);
@@ -179,6 +187,13 @@ describe('a folder that did not record what was said', () => {
     ]);
     expect(row.outcome).toBe('can-not-tell');
     expect(row.detail).toContain('not shown');
+  });
+
+  test('takes what is said in the last seconds before the leaving for the leaving itself', () => {
+    const left = (ms: number) => rowFor([leave], [state(T0 + 10 * MIN - ms, 'ana', 'trackUnsubscribed', { from: 'cleo' })]).outcome;
+    expect(left(150)).toBe('can-not-tell');
+    expect(left(4000)).toBe('can-not-tell');
+    expect(left(6000)).toBe('fails');
   });
 
   test('sets the time of a page back onto the clock of the run', () => {
