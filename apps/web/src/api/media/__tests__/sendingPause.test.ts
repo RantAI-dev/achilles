@@ -168,6 +168,17 @@ describe('a pause of what this person sends', () => {
     expect(r.sending()).toBe('nothing');
   });
 
+  it('leaves a track paused that the client has paused by itself', async () => {
+    const r = room('mic', 'camera');
+    await r.pauseSending();
+    await r.resumeSending();
+    // As when a device has given nothing for a while.
+    await r.tracks[0]!.pauseUpstream();
+    r.publish('share');
+    await r.settle();
+    expect(r.sending()).toBe('camera share');
+  });
+
   it('leaves a track alone that has left its connection for good', async () => {
     const r = room('mic', 'share');
     const share = r.tracks[1]!;
@@ -228,11 +239,15 @@ interface ClientTrack {
 
 const settle = () => Bun.sleep(5);
 
+/** What the page answers to the question before a track goes out. */
+let mayPublish = true;
+
 /** In the room with microphone and camera on. */
 async function join() {
+  mayPublish = true;
   const session = await createLiveKitAdapter().connect({
     serverUrl: 'wss://media.test', token: 'token', identity: 'alex-morgan', userId: 'user-1', meetingId: '0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01',
-    micOn: true, cameraOn: true, suppressAutoPublishIfRecording: true, isRecordingConsented: () => true,
+    micOn: true, cameraOn: true, suppressAutoPublishIfRecording: true, isRecordingConsented: () => mayPublish,
   });
   client.serverLists('camera', 'microphone');
   const pause: (hold: object) => Promise<void> = session.pauseSending!;
@@ -351,6 +366,24 @@ describe('a track that is on its way when sending begins to wait', () => {
 });
 
 describe('a sender that is made while sending waits', () => {
+  it('stays empty when sending goes on, if its track may not go out', async () => {
+    const { session, pause, resume } = await join();
+    const [measured, confirmed] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    client.measuring.set('screen_share', measured.promise);
+    client.confirming.set('screen_share', confirmed.promise);
+    const sharing = session.setScreenShare(true);
+    await settle();
+    await pause();
+    mayPublish = false;
+    measured.resolve();
+    await settle();
+    await resume();
+    expect(client.sender('screen_share').history.slice(1).filter((id) => id !== null)).toEqual([]);
+    confirmed.resolve();
+    await sharing;
+    await session.leave();
+  });
+
   const engine = () => (clientRoom as unknown as { engine: { emit(event: string, ...args: unknown[]): boolean } }).engine;
 
   it('is empty from the start on a new connection, and carries the same capture when sending goes on', async () => {
