@@ -17,6 +17,7 @@ import {
 } from './recordingConsentSend';
 import { bringBackAfterWithdrawal, followWithdrawal, turnOffForWithdrawal } from './recordingRoomAnswer';
 import { roomCheckLine, subscribeRoomCheck, type DevicesBack, type RoomCheckLine } from './recordingRoomCheck';
+import { endSendingHoldOf, holdSending } from './recordingSendingWait';
 import type { RecordingConsentPrompt, resolveDetailFetchedStamp, SessionConsentState } from './recordingConsentFlow';
 import { getEffectiveActiveRecording, hasRecordingConsent } from './recordingState';
 
@@ -84,6 +85,7 @@ export function useRecordingConsentSend(params: {
   useEffect(() => {
     if (visitedId === null) return;
     observeConnection(visitedId, connectionId);
+    endSendingHoldOf(consent, connectionId);
     syncConsent(visitedId, target, snapshot?.reconnectEpoch ?? 0);
     if (isStopping) consent.stoppingRecordingId = effective.recordingId;
   });
@@ -100,14 +102,22 @@ export function useRecordingConsentSend(params: {
     const clickedOn = sessionRef.current;
     if (!clickedOn) return;
     const isSame = () => sessionRef.current === clickedOn;
+    // A withdrawal is under way, and its answer lets the devices send again.
+    if (consent.sendingHold) return;
     const { recordingId } = withdrawTarget;
+    const sending = holdSending(clickedOn, consent, withdrawTarget.connectionId);
     followWithdrawal(consent, recordingId);
     void withdrawConsent(withdrawTarget, async () => {
       if (isSame()) await turnOffForWithdrawal(clickedOn, consent, recordingId);
+      // The devices are off, so nothing stays stopped behind them.
+      await sending.release();
     }).then((outcome) => {
-      if ((outcome !== 'done' && outcome !== 'unsupported') || !isSame()) return;
-      bringBackAfterWithdrawal(clickedOn, consent, isSame, recordingId);
-    });
+      // In the same step as the answer, so that what the person wants on is still what it was at the press.
+      if ((outcome === 'done' || outcome === 'unsupported') && isSame()) {
+        bringBackAfterWithdrawal(clickedOn, consent, isSame, recordingId);
+      }
+      return sending.release();
+    }, () => sending.release());
   }, [withdrawTarget, session, sessionRef, consent]);
   const stay = useCallback(() => {
     const clickedOn = sessionRef.current;

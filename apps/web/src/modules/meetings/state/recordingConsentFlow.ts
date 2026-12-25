@@ -23,6 +23,7 @@ import {
 import { disableLocalSessionTracks } from './consentSessionTracks';
 import { fitNoticeToRecorder, leavesOutInRoom, leavesOutUntilStay } from './recordingNoticeDevices';
 import { createRoomCheck, resetRoomCheck, waitsForAnswer, type RoomCheck } from './recordingRoomCheck';
+import type { SendingHold } from './recordingSendingWait';
 
 export {
   advanceLivekitRun,
@@ -91,6 +92,8 @@ export interface SessionConsentState {
   withdrawal: FollowedWithdrawal | null;
   /** The recording that the page last saw stopping. */
   stoppingRecordingId: string | null;
+  /** Set from a press on Withdraw until the server's answer: nothing of the person goes out meanwhile. */
+  sendingHold: SendingHold | null;
 }
 
 export interface FollowedWithdrawal {
@@ -115,6 +118,7 @@ export function createSessionConsentState(): SessionConsentState {
     turningOff: null,
     withdrawal: null,
     stoppingRecordingId: null,
+    sendingHold: null,
   };
 }
 
