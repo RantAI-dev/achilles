@@ -25,7 +25,8 @@
 //! two tickers, and then the reporter. `OnMaxPublishedLayerChanged` is on a goroutine of its own in
 //! Go (`:323`). Here it comes where the layer is added. A second [`StreamTrackerManager::start`]
 //! changes nothing, where Go would start a second reporter. Mime types are compared without regard
-//! to ASCII case, which is what Go's normalisation does for the types it knows.
+//! to ASCII case, which is what Go's normalisation does for the types it knows. Two types it does not
+//! know differ here when their text differs, where Go treats all of them as one unknown type.
 //!
 //! An index out of range ends the Go process. Here it is [`Invalid`] and nothing changes.
 //!
@@ -387,12 +388,11 @@ impl StreamTrackerManager {
     // streamtrackermanager.go:333-342
     /// The layer stays in the available layers, as in Go.
     pub fn remove_tracker(&mut self, layer: i32, now: MonoNanos) -> Result<(), Invalid> {
+        // before the wake-up, so that an invalid call does not run the ticks that are due
+        let at = index(layer).ok_or(Invalid)?;
         self.wake_up_until(now);
 
-        let slot = index(layer)
-            .and_then(|at| self.trackers.get_mut(at))
-            .ok_or(Invalid)?;
-        if let Some(mut tracker) = slot.take() {
+        if let Some(mut tracker) = self.trackers.get_mut(at).and_then(Option::take) {
             tracker.stop(now);
         }
         Ok(())
@@ -475,10 +475,14 @@ impl StreamTrackerManager {
         layer: i32,
         now: MonoNanos,
     ) -> Result<i32, Invalid> {
+        // the first and the last index of Go's loop, before the wake-up as in `remove_tracker`
+        let prev = self.max_expected_layer;
+        if layer > prev && (index(prev.wrapping_add(1)).is_none() || index(layer).is_none()) {
+            return Err(Invalid);
+        }
         self.wake_up_until(now);
 
-        let prev = self.max_expected_layer;
-        if layer <= self.max_expected_layer {
+        if layer <= prev {
             // some higher layer(s) expected to stop, nothing else to do
             self.max_expected_layer = layer;
             return Ok(prev);
@@ -490,10 +494,6 @@ impl StreamTrackerManager {
         // resetting tracker will declare layer available afresh. That's fine as it will be
         // a no-op in available layers handling.
         //
-        // the first and the last index of Go's loop
-        if index(prev.wrapping_add(1)).is_none() || index(layer).is_none() {
-            return Err(Invalid);
-        }
         self.max_expected_layer = layer;
 
         for (at, spatial) in SPATIAL.into_iter().enumerate() {

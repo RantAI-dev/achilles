@@ -99,7 +99,8 @@ impl KeyFrameRequester {
 
     // downtrack.go:969-982, postKeyFrameRequestEvent
     /// Something changed that can change the lock: wake up at once. Events that come before the
-    /// wake-up are one, as in Go's channel of one.
+    /// wake-up are one, as in Go's channel of one. An event that comes when the timer is already due
+    /// is one wake-up here with that timer. In Go it can be two, when the timer is taken first.
     pub fn post_event(&mut self, now: MonoNanos) {
         if !self.closed {
             self.next_wake_up = Some(self.next_wake_up.map_or(now, |at| at.min(now)));
@@ -209,7 +210,9 @@ pub struct PliThrottle {
     /// Nanoseconds.
     pli_throttle: i64,
     /// Go holds this time twice, in the buffer and in its statistics, and checks both. The two are
-    /// set together, so they differ only by the time between Go's two readings of the clock.
+    /// set together, so they differ only by the time between Go's two readings of the clock. Here
+    /// there is one time and one reading, so at the very end of an interval Go's second check can
+    /// refuse a request that passes here.
     last_pli_at: MonoNanos,
 }
 

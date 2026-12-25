@@ -277,6 +277,26 @@ fn removing_a_tracker_leaves_its_layer_available() {
 }
 
 #[test]
+fn a_layer_out_of_range_does_not_run_the_ticks_that_are_due() {
+    let mut m = manager();
+    start_layers(&mut m, 0, &[0]);
+    let _ = m.process(0);
+    let before = m.debug_state();
+    assert!(m.next_wake_up().is_some_and(|at| at < 5 * SECOND));
+
+    assert_eq!(m.remove_tracker(99, 5 * SECOND), Err(Invalid));
+    assert_eq!(
+        m.set_max_expected_spatial_layer(99, 5 * SECOND),
+        Err(Invalid)
+    );
+    assert_eq!(m.debug_state(), before);
+    assert_eq!(m.get_layered_bitrate().0, [0]);
+    // no event was queued, and the ticks still come at their time
+    assert_eq!(m.process(0), []);
+    assert!(!m.process(5 * SECOND).is_empty());
+}
+
+#[test]
 fn removing_all_trackers_clears_the_layers_without_a_word() {
     let mut m = manager();
     start_layers(&mut m, 0, &[0, 1]);
