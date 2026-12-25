@@ -12,6 +12,9 @@ interface ListedRoom {
 interface Listed {
   identity: string;
   sid: string;
+  name?: string;
+  metadata?: string;
+  attributes?: Record<string, string>;
   tracks?: { sid: string; type?: string | number; source?: string | number; muted?: boolean }[];
 }
 
@@ -40,6 +43,8 @@ export function hostOf(service: Stack['service'], room: string) {
     roomSizes: async (): Promise<{ name: string; sid: string; people: number }[]> =>
       (await rooms()).map(({ name, sid, ...more }) => ({ name, sid, people: more.num_participants ?? more.numParticipants ?? 0 })),
     remove: (identity: string) => call<unknown>('RemoveParticipant', { room, identity }, admin),
+    update: (identity: string, change: { metadata?: string; name?: string; permission?: Record<string, boolean> }) =>
+      call<unknown>('UpdateParticipant', { room, identity, ...change }, admin),
     deleteRoom: () => call<unknown>('DeleteRoom', { room }, { roomCreate: true }),
     /** Mutes the microphone. The sound of a shared screen stays, as in our product. */
     async mute(identity: string) {

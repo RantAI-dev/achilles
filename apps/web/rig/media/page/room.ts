@@ -11,6 +11,7 @@ import { loseSignalWhilePublishing } from './interrupt.ts';
 import { lookAt } from './look.ts';
 import { reportSession } from './session.ts';
 import type { Sending } from './sending.ts';
+import { startSignalSpy } from './signalSpy.ts';
 import { isPicture } from '../signal/people.ts';
 import { sourceOf, trackSource } from './sources.ts';
 import { mediaRows } from './stats.ts';
@@ -33,9 +34,10 @@ function publishOptions({ source, size = 'small', codec = 'vp8', dtx = false }: 
 
 /** One stay in a room, with the options of our product unless the command says otherwise. */
 export async function joinRoom(who: string, given: Needs<'join'>, watching: Watching, sending: Sending, emit: Emit) {
-  const { url, token, autoSubscribe = true, adaptiveStream = true, dynacast = true, holdCandidate } = given;
+  const { url, token, autoSubscribe = true, adaptiveStream = true, dynacast = true, holdCandidate, spySignal } = given;
   const room = new Room({ adaptiveStream, dynacast, disconnectOnPageLeave: false });
   const state = (name: string, detail?: Record<string, unknown>) => emit({ k: 'state', t: Date.now(), who, name, detail });
+  const spy = spySignal ? startSignalSpy(state) : null;
   const away = new Map<RemoteTrackPublication, () => void>();
   const asked = new Map<RemoteTrackPublication, { width: number; height: number; visible: boolean }>();
 
@@ -175,10 +177,16 @@ export async function joinRoom(who: string, given: Needs<'join'>, watching: Watc
       await room.simulateScenario(scenario);
       return null;
     },
+    async holdSignal({ on }: Needs<'holdSignal'>) {
+      if (!spy) throw new Error(`${who} did not join with spySignal`);
+      spy.hold(room, on);
+      return null;
+    },
     async leave() {
       clearInterval(timer);
       sending.stopAll();
       await room.disconnect();
+      spy?.stop();
       return null;
     },
   };

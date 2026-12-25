@@ -18,7 +18,13 @@ export type Tell = (name: string, detail: Record<string, unknown>) => void;
  * One person without a browser, on a connection that is open. Everything the server says is told, and
  * the only things said without being asked are pings and answers.
  */
-export function openClient(line: Line, tell: Tell, ends: Ends, holdsAnswers = false) {
+export function openClient(
+  line: Line,
+  tell: Tell,
+  ends: Ends,
+  holdsAnswers = false,
+  resume?: { pingInterval?: number },
+) {
   let holds = holdsAnswers;
   let open = true;
   /** The server said that it is over. It closes the connection, and nothing is said to it any more. */
@@ -29,8 +35,13 @@ export function openClient(line: Line, tell: Tell, ends: Ends, holdsAnswers = fa
   let refused: (error: Error) => void;
   const join = new Promise<Record<string, unknown>>((done, fail) => ([joined, refused] = [done, fail]));
   join.catch(() => {});
+  const expected = resume ? 'reconnect' : 'join';
 
   const say = (bytes: Uint8Array) => void (over || line.send(bytes));
+  const startPings = (seconds: number) => {
+    stopPings();
+    if (seconds > 0 && !over) stopPings = line.every(seconds * 1000, () => pings(line.now()).forEach(say));
+  };
   const answerHeld = () => {
     if (!held || over) return;
     say(describe({ type: 'answer', sdp: madeUpAnswer(held.sdp, ends), id: held.id }));
@@ -39,7 +50,7 @@ export function openClient(line: Line, tell: Tell, ends: Ends, holdsAnswers = fa
   };
 
   return {
-    /** The answer to the join. */
+    /** The answer to the join or resume. */
     joined: join,
     hear(frame: Uint8Array | string) {
       let message: Told;
@@ -55,10 +66,11 @@ export function openClient(line: Line, tell: Tell, ends: Ends, holdsAnswers = fa
       const { name, detail } = message;
       const shown = withoutSecrets(message);
       tell(`${SIGNAL}${name}`, shown);
-      if (name === 'join') {
-        const seconds = Number(detail.pingInterval);
-        stopPings();
-        if (seconds > 0 && !over) stopPings = line.every(seconds * 1000, () => pings(line.now()).forEach(say));
+      if (name === 'join' && !resume) {
+        startPings(Number(detail.pingInterval));
+        joined(shown);
+      } else if (name === 'reconnect' && resume) {
+        startPings(resume.pingInterval ?? 0);
         joined(shown);
       } else if (name === 'leave') {
         refused(new Error(`the server said goodbye: ${String(detail.reason)}`));
@@ -70,8 +82,8 @@ export function openClient(line: Line, tell: Tell, ends: Ends, holdsAnswers = fa
         held = { sdp: String(detail.sdp), id: Number(detail.id) };
         if (!holds) answerHeld();
       }
-      // The client library gives up a join that is answered with something else. Late, this changes nothing.
-      if (name !== 'join') refused(new Error(`the server said "${name}" before it answered the join`));
+      // The client library gives up a join or resume that is answered with something else. Late, this changes nothing.
+      if (name !== expected) refused(new Error(`the server said "${name}" before it answered the ${expected}`));
     },
     closed(code: number, reason: string) {
       open = false;
@@ -84,6 +96,12 @@ export function openClient(line: Line, tell: Tell, ends: Ends, holdsAnswers = fa
       if (on) answerHeld();
     },
     subscribe: (tracks: string[]) => say(subscribeTo(tracks)),
+    drop() {
+      if (!open) return;
+      open = false;
+      stopPings();
+      line.close();
+    },
     leave() {
       if (!open) return;
       say(goodbye());
