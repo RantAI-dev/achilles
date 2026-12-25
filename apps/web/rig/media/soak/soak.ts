@@ -259,11 +259,11 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     schedule(drainAt, async () => {
       calmLeft = true;
       calm.markLeft(Date.now());
-      await rooms.stopOverload();
-      for (const who of CALM_PEOPLE) await link.tell(who, 'leave', {}).catch(() => {});
-      for (const room of Object.keys(state.expectedPeopleByRoom)) state.expectedPeopleByRoom[room] = 0;
       writeAct({ kind: 'calm-leave', room: 'calm', people: 0 });
       writeAct({ kind: 'drain-start' });
+      for (const room of Object.keys(state.expectedPeopleByRoom)) state.expectedPeopleByRoom[room] = 0;
+      await rooms.stopOverload();
+      for (const who of CALM_PEOPLE) await link.tell(who, 'leave', {}).catch(() => {});
       await sampler();
     });
 
