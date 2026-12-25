@@ -17,6 +17,7 @@ afterEach(() => { cleanup(); reset(); jest.useRealTimers(); });
 
 const CHECKING = /Checking whether this meeting is being recorded/;
 const BOTH = 'Your microphone and camera are on again.';
+const SHARE_STOPPED = 'Your screen share was stopped and will need to be started again.';
 
 /** In a meeting without a recording, with microphone and camera on, and the share as well if asked. */
 async function joined(hold?: boolean, share = false): Promise<Page> {
@@ -100,6 +101,33 @@ describe('a person who agreed to the recording that still runs', () => {
     stop();
     page.stop();
   });
+});
+
+describe('a person who pressed Withdraw and has no answer yet when the cut begins', () => {
+  for (const newConnection of [true, false]) {
+    it(`has nothing published until the withdrawal or the notice lets it (${newConnection ? 'new' : 'same'} connection)`, async () => {
+      const page = await openPage(enforced(REC_1), true);
+      await page.join();
+      await page.stay();
+      await page.turn('share', true);
+      const store = page.holdWithdrawal();
+      await page.withdraw();
+      expect(page.live()).toBe('mic camera share');
+      const answer = page.holdAnswers();
+      await page.cut();
+      expect(page.live()).toBe('nothing');
+      await page.back({ recording: true, newConnection });
+      expect([FakeRoom.published, page.liveAtReport(), page.live()]).toEqual([['nothing'], 'nothing', 'nothing']);
+      await answer();
+      await page.pass(1_000);
+      // A new connection is asked again, and the recorder leaves it out until Stay. The same one waits for the answer.
+      expect([page.live(), page.notice()]).toEqual(newConnection ? ['mic camera', 'rec-1'] : ['nothing', 'none']);
+      await store();
+      await page.pass(1_000);
+      expect([page.live(), page.notice(), page.line()]).toEqual(['mic camera', 'rec-1', `${BOTH} ${SHARE_STOPPED}`]);
+      page.stop();
+    });
+  }
 });
 
 describe('a person who has not agreed', () => {
