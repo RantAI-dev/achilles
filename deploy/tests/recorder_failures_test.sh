@@ -89,6 +89,11 @@ if [ "\${1:-}" = "compose" ] && [[ "\$args" == *"-p $REC_PROJECT"* ]]; then
   if [[ "\$args" == *" up "* ]]; then
     printf 'rec-up\n' >>"$FAKE_DIR/log"
     [ -f "$FAKE_DIR/up-creates-new" ] && { cp "$FAKE_DIR/up-creates-new" "$FAKE_DIR/cap-cid"; }
+    if [ -f "$FAKE_DIR/signal-during-rec-up" ]; then
+      rm -f "$FAKE_DIR/signal-during-rec-up"
+      kill -TERM "\$PPID" 2>/dev/null || true
+      sleep 1
+    fi
     if [ -f "$FAKE_DIR/up-fail-msg" ]; then cat "$FAKE_DIR/up-fail-msg" >&2; exit 1; fi
     exit 0
   fi
@@ -98,7 +103,9 @@ if [ "\${1:-}" = "compose" ] && [[ "\$args" == *"-p $REC_PROJECT"* ]]; then
     exit 0
   fi
   if [[ "\$args" == *" logs "* ]]; then
-    printf 'rec-logs\n' >>"$FAKE_DIR/log"; cat "$FAKE_DIR/rec-logs" 2>/dev/null || true; exit 0
+    printf 'rec-logs\n' >>"$FAKE_DIR/log"
+    [ -f "$FAKE_DIR/rec-logs-fail" ] && exit 1
+    cat "$FAKE_DIR/rec-logs" 2>/dev/null || true; exit 0
   fi
   if [[ "\$args" == *" ps --services --status running --status restarting"* ]]; then
     printf 'rec-ps-running-restarting\n' >>"$FAKE_DIR/log"
@@ -128,11 +135,24 @@ if [ "\${1:-}" = "compose" ] && [[ "\$args" == *" ps -q server "* ]]; then
 fi
 if [ "\${1:-}" = "compose" ] && [[ "\$args" == *" stop server "* ]]; then
   printf 'stop server\n' >>"$FAKE_DIR/log"
+  if [ -f "$FAKE_DIR/signal-during-stop-server" ]; then
+    rm -f "$FAKE_DIR/signal-during-stop-server"
+    kill -TERM "\$PPID" 2>/dev/null || true
+    sleep 1
+  fi
   [ -f "$FAKE_DIR/server-stop-fail" ] && exit 1
   exit 0
 fi
 if [ "\${1:-}" = "compose" ] && [[ "\$args" == *" up -d --wait server "* ]]; then
   printf 'up server\n' >>"$FAKE_DIR/log"
+  if [ -f "$FAKE_DIR/signal-during-recovery" ] && [ -f "$FAKE_DIR/restore-pgid" ]; then
+    rm -f "$FAKE_DIR/signal-during-recovery"
+    rpgid="\$(cat "$FAKE_DIR/restore-pgid")"
+    mypgid="\$(ps -o pgid= -p \$\$ | tr -d ' ')"
+    [ "\$mypgid" != "\$rpgid" ] && printf 'recovery-isolated-pgroup\n' >>"$FAKE_DIR/log"
+    kill -TERM "-\$rpgid" 2>/dev/null || true
+    sleep 1
+  fi
   [ -f "$FAKE_DIR/server-up-fail" ] && exit 1
   exit 0
 fi
@@ -154,10 +174,17 @@ if [ "\${1:-}" = "ps" ]; then
   if [[ "\$args" == *"com.docker.compose.project=$REC_PROJECT"* ]]; then
     [ -f "$FAKE_DIR/rec-docker-ps-fail" ] && exit 1
     if [[ "\$args" == *"com.docker.compose.service=recorder-capture"* ]]; then
+      if [ -f "$FAKE_DIR/rec-svc-ps-fail-before-up" ] && ! grep -qx 'rec-up' "$FAKE_DIR/log"; then exit 1; fi
       if [ -f "$FAKE_DIR/rec-svc-ps-fail-after-up" ] && grep -qx 'rec-up' "$FAKE_DIR/log"; then exit 1; fi
+      if [ -f "$FAKE_DIR/cap-change-during-settle" ] && grep -qx 'rec-up' "$FAKE_DIR/log"; then
+        scf="$FAKE_DIR/cap-ps-after-up"; sn=0; [ -f "\$scf" ] && sn="\$(cat "\$scf")"
+        sn=\$((sn + 1)); echo "\$sn" >"\$scf"
+        [ "\$sn" -ge 2 ] && { echo "cap-changed-settle"; exit 0; }
+      fi
       cat "$FAKE_DIR/cap-cid" 2>/dev/null || true; exit 0
     fi
     if [[ "\$args" == *"com.docker.compose.service=recorder-compose"* ]]; then
+      if [ -f "$FAKE_DIR/rec-cmp-ps-fail-after-up" ] && grep -qx 'rec-up' "$FAKE_DIR/log"; then exit 1; fi
       cat "$FAKE_DIR/cmp-cid" 2>/dev/null || true; exit 0
     fi
     [ -f "$FAKE_DIR/rec-exists" ] || [ -f "$FAKE_DIR/rec-running" ] && echo "cid-rec-cap"
@@ -204,6 +231,52 @@ if [[ "\$args" == *" psql "* ]]; then
     printf 'psql-drop-scratch\n' >>"$FAKE_DIR/log"
     exit 0
   fi
+  if [[ "\$args" == *"SELECT datname FROM pg_database WHERE datname IN"* ]]; then
+    printf 'psql-inspect-swap\n' >>"$FAKE_DIR/log"
+    [ -f "$FAKE_DIR/swap-inspect-fail" ] && exit 1
+    if [ -f "$FAKE_DIR/swap-prev-name" ]; then
+      pv="\$(cat "$FAKE_DIR/swap-prev-name")"
+      if [ -f "$FAKE_DIR/swap-did-rename" ]; then
+        printf 'achilles\n%s\n' "\$pv"
+      else
+        printf 'achilles\nachilles_restore\n'
+      fi
+    fi
+    exit 0
+  fi
+  if [[ "\$args" == *"SELECT datname FROM pg_database WHERE datname LIKE"* ]]; then
+    if [ -f "$FAKE_DIR/signal-during-old-prevs" ]; then
+      rm -f "$FAKE_DIR/signal-during-old-prevs"
+      if [ -f "$FAKE_DIR/restore-pgid" ]; then
+        kill -TERM "-\$(cat "$FAKE_DIR/restore-pgid")" 2>/dev/null || true
+      else
+        kill -TERM "\$PPID" 2>/dev/null || true
+      fi
+      sleep 1
+    fi
+    exit 0
+  fi
+  if [[ "\$args" == *"ALTER DATABASE achilles RENAME TO "*"ALTER DATABASE achilles_restore RENAME TO achilles"* ]]; then
+    printf 'psql-atomic-swap\n' >>"$FAKE_DIR/log"
+    pv="\$(printf '%s' "\$args" | "$REAL_SED" -n 's/.*ALTER DATABASE achilles RENAME TO \([a-z0-9_]*\).*/\1/p')"
+    [ -n "\$pv" ] && printf '%s\n' "\$pv" >"$FAKE_DIR/swap-prev-name"
+    if [ -f "$FAKE_DIR/swap-exit-130-after" ]; then
+      : >"$FAKE_DIR/swap-did-rename"; : >"$FAKE_DIR/db-achilles-exists"; exit 130
+    fi
+    if [ -f "$FAKE_DIR/swap-exit-130-before" ]; then
+      rm -f "$FAKE_DIR/swap-did-rename"; : >"$FAKE_DIR/db-achilles-exists"; exit 130
+    fi
+    if [ -f "$FAKE_DIR/swap-fail-unknown" ]; then
+      rm -f "$FAKE_DIR/db-achilles-exists"; exit 1
+    fi
+    : >"$FAKE_DIR/swap-did-rename"; : >"$FAKE_DIR/db-achilles-exists"
+    if [ -f "$FAKE_DIR/signal-during-swap" ] && [ -f "$FAKE_DIR/restore-pgid" ]; then
+      rm -f "$FAKE_DIR/signal-during-swap"
+      kill -TERM "-\$(cat "$FAKE_DIR/restore-pgid")" 2>/dev/null || true
+      sleep 1
+    fi
+    exit 0
+  fi
   if [[ "\$args" == *"ALTER DATABASE achilles RENAME TO "* ]]; then
     printf 'psql-rename-achilles-away\n' >>"$FAKE_DIR/log"
     rm -f "$FAKE_DIR/db-achilles-exists"
@@ -230,7 +303,11 @@ if [[ "\$args" == *" psql "* ]]; then
 fi
 if [[ "\$args" == *" pg_restore --exit-on-error "* ]] && [ -f "$FAKE_DIR/signal-during-restore" ]; then
   rm -f "$FAKE_DIR/signal-during-restore"
-  kill -TERM "\$PPID" 2>/dev/null || true
+  if [ -f "$FAKE_DIR/restore-pgid" ]; then
+    kill -TERM "-\$(cat "$FAKE_DIR/restore-pgid")" 2>/dev/null || true
+  else
+    kill -TERM "\$PPID" 2>/dev/null || true
+  fi
   sleep 2
   exit 1
 fi
@@ -407,12 +484,72 @@ has_re '^up server$'
 has_re '^rec-start .* recorder-capture$'
 
 # Signal during the first rename of the swap -> ignored until swap finishes; achilles exists and services run.
-: >"$FAKE_DIR/db-achilles-exists"; : >"$FAKE_DIR/signal-during-rename1"; : >"$FAKE_DIR/log"
-run restore.sh "$T/dump"; expect_rc 0
-[ -f "$FAKE_DIR/db-achilles-exists" ] || fail "achilles database missing after SIGTERM during first rename"
-has_re '^psql-rename-to-achilles$'
+: >"$FAKE_DIR/db-achilles-exists"; : >"$FAKE_DIR/signal-during-swap"; : >"$FAKE_DIR/log"
+setsid bash -c "echo \$\$ >'$FAKE_DIR/restore-pgid'; PATH='$T/fakebin:$PATH' exec bash '$BIN/restore.sh' '$T/dump'" >"$T/out" 2>&1; echo $? >"$T/rc"
+rm -f "$FAKE_DIR/restore-pgid"
+expect_rc 0
+[ -f "$FAKE_DIR/db-achilles-exists" ] || fail "achilles database missing after SIGTERM during swap"
+has_re '^psql-atomic-swap$'
 has_re '^up server$'
 has_re '^rec-start .* recorder-capture$'
+grep -qF "restored data is live" "$T/out" || fail "missing 'restored data is live': $(cat "$T/out")"
+
+# Swap renamed both DBs then exited 130 -> inspects pg_database, drops nothing, starts services, says live.
+: >"$FAKE_DIR/swap-exit-130-after"; : >"$FAKE_DIR/log"; rm -f "$FAKE_DIR/swap-prev-name"
+run restore.sh "$T/dump"; expect_rc 0
+has_re '^psql-inspect-swap$'
+! grep -q '^psql-drop-scratch$' < <(sed -n '/^psql-atomic-swap$/,$p' "$FAKE_DIR/log") \
+  || fail "dropped scratch DB after swap succeeded"
+has_re '^up server$'
+has_re '^rec-start .* recorder-capture$'
+grep -qF "restored data is live" "$T/out" || fail "130-after missing 'restored data is live': $(cat "$T/out")"
+rm -f "$FAKE_DIR/swap-exit-130-after"
+
+# Swap exited 130 without renaming -> inspects pg_database, drops scratch, restarts services, exits 1.
+: >"$FAKE_DIR/swap-exit-130-before"; : >"$FAKE_DIR/log"; rm -f "$FAKE_DIR/swap-prev-name"
+run restore.sh "$T/dump"; expect_nonzero
+has_re '^psql-inspect-swap$'
+grep -q '^psql-drop-scratch$' < <(sed -n '/^psql-atomic-swap$/,$p' "$FAKE_DIR/log") \
+  || fail "did not drop scratch DB when swap did not happen"
+has_re '^up server$'
+grep -qF "untouched" "$T/out" || fail "130-before missing untouched message: $(cat "$T/out")"
+rm -f "$FAKE_DIR/swap-exit-130-before"
+
+# Swap failed and pg_database cannot be read -> drops nothing, names exact DBs on last line, exits 1.
+: >"$FAKE_DIR/swap-fail-unknown"; : >"$FAKE_DIR/swap-inspect-fail"; : >"$FAKE_DIR/log"; rm -f "$FAKE_DIR/swap-prev-name"
+run restore.sh "$T/dump"; expect_nonzero
+! grep -q '^psql-drop-scratch$' < <(sed -n '/^psql-atomic-swap$/,$p' "$FAKE_DIR/log") \
+  || fail "dropped scratch DB when swap outcome is unknown"
+lacks '^up server$'
+last_line="$(tail -n 1 "$T/out")"
+for dbn in achilles achilles_prev_ achilles_restore; do
+  grep -qF "$dbn" <<<"$last_line" || fail "unknown swap last line missing '$dbn': $last_line"
+done
+rm -f "$FAKE_DIR/swap-fail-unknown" "$FAKE_DIR/swap-inspect-fail"
+
+# Double SIGTERM to whole process group (during pg_restore, then during up server recovery).
+: >"$FAKE_DIR/signal-during-restore"; : >"$FAKE_DIR/signal-during-recovery"; : >"$FAKE_DIR/log"
+setsid bash -c "echo \$\$ >'$FAKE_DIR/restore-pgid'; PATH='$T/fakebin:$PATH' exec bash '$BIN/restore.sh' '$T/dump'" >"$T/out" 2>&1; echo $? >"$T/rc"
+rm -f "$FAKE_DIR/restore-pgid"
+expect_nonzero
+has_re '^recovery-isolated-pgroup$'
+has_re '^up server$'
+has_re '^rec-start .* recorder-capture$'
+grep -qF "restore interrupted" "$T/out" || fail "missing interrupted message on double TERM: $(cat "$T/out")"
+
+# Signal during redirected `stop server >/dev/null 2>&1` still prints on original stderr (fd 3).
+: >"$FAKE_DIR/signal-during-stop-server"; : >"$FAKE_DIR/log"
+run restore.sh "$T/dump"; expect_nonzero
+grep -qF "restore interrupted" "$T/out" || fail "signal during redirected stop server was silent: $(cat "$T/out")"
+
+# Signal after swap (during old_prevs cleanup) says restored data is live and drops nothing.
+: >"$FAKE_DIR/signal-during-old-prevs"; : >"$FAKE_DIR/log"
+setsid bash -c "echo \$\$ >'$FAKE_DIR/restore-pgid'; PATH='$T/fakebin:$PATH' exec bash '$BIN/restore.sh' '$T/dump'" >"$T/out" 2>&1; echo $? >"$T/rc"
+rm -f "$FAKE_DIR/restore-pgid"
+expect_nonzero
+! grep -q '^psql-drop-scratch$' < <(sed -n '/^psql-atomic-swap$/,$p' "$FAKE_DIR/log") \
+  || fail "dropped scratch DB on signal after swap"
+grep -qF "restored data is live" "$T/out" || fail "post-swap signal missing 'restored data is live': $(cat "$T/out")"
 teardown
 
 # --- Point 6, 9, 12: install.sh xtrace, recorder.sh status & lock, reconcile/install config ---
@@ -458,6 +595,74 @@ for sub in up down status; do
   flock "$T/lock" bash -c "PATH='$T/fakebin:$PATH' ACHILLES_STAGING_LOCK_WAIT_SECONDS=1 bash '$BIN/recorder.sh' $sub" >"$T/out" 2>&1
   grep -qF "timed out waiting for" "$T/out" || fail "recorder.sh $sub did not wait on stg_lock: $(cat "$T/out")"
 done
+
+# status exits 1 when unfinished count is unknown (Round 4 point 6).
+: >"$FAKE_DIR/rust-psql-fail"
+run recorder.sh status; expect_nonzero
+grep -qF "unfinished_rust_recordings=unknown" "$T/out" || fail "status missing unknown count: $(cat "$T/out")"
+rm -f "$FAKE_DIR/rust-psql-fail"
+
+# status exits 1 and prints image=unknown when has_rc=2 (Round 4 point 7).
+: >"$FAKE_DIR/rec-docker-ps-fail"
+run recorder.sh status; expect_nonzero
+grep -qF "image=unknown" "$T/out" || fail "status missing image=unknown on has_rc=2: $(cat "$T/out")"
+rm -f "$FAKE_DIR/rec-docker-ps-fail"
+teardown
+
+setup "recorder.sh up handles signals, earlier-service changed, unknown post-fail ps, logs failure and settle change"
+# service_cid failing before up aborts without touching volume (recorder.sh:189).
+: >"$FAKE_DIR/rec-svc-ps-fail-before-up"; : >"$FAKE_DIR/log"
+run recorder.sh up; expect_nonzero; lacks '^volume-rm$'; lacks '^rec-up$'
+rm -f "$FAKE_DIR/rec-svc-ps-fail-before-up"
+
+# recorder.sh up interrupted during up -> prints status/down guidance, no cleanup (Round 4 point 4).
+: >"$FAKE_DIR/signal-during-rec-up"; : >"$FAKE_DIR/log"
+run recorder.sh up; expect_nonzero; lacks '^rec-down$'
+{ grep -qF "recorder.sh status" "$T/out" && grep -qF "recorder.sh down" "$T/out"; } \
+  || fail "interrupted up missing guidance: $(cat "$T/out")"
+
+# recorder.sh up interrupted during settle wait -> prints status/down guidance, no cleanup (Round 4 point 4).
+echo "cap-new" >"$FAKE_DIR/up-creates-new"; echo "cmp-1" >"$FAKE_DIR/cmp-cid"; : >"$FAKE_DIR/log"
+PATH="$T/fakebin:$PATH" ACHILLES_RECORDER_SETTLE_SECONDS=5 bash "$BIN/recorder.sh" up >"$T/out" 2>&1 &
+rpid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  grep -qx 'rec-up' "$FAKE_DIR/log" && break; sleep 0.1
+done
+sleep 0.3; kill -TERM "$rpid" 2>/dev/null || true
+wait "$rpid"; echo $? >"$T/rc"
+expect_nonzero; lacks '^rec-down$'
+{ grep -qF "recorder.sh status" "$T/out" && grep -qF "recorder.sh down" "$T/out"; } \
+  || fail "interrupted settle missing guidance: $(cat "$T/out")"
+rm -f "$FAKE_DIR/up-creates-new" "$FAKE_DIR/cap-cid" "$FAKE_DIR/cmp-cid"
+
+# capture replaced (changed=1) then compose service_cid fails -> cleans up (recorder.sh:134, Round 4 point 5).
+: >"$FAKE_DIR/rec-exists"; echo "cap-old" >"$FAKE_DIR/cap-cid"; echo "cap-new" >"$FAKE_DIR/up-creates-new"
+: >"$FAKE_DIR/rec-cmp-ps-fail-after-up"; : >"$FAKE_DIR/log"
+run recorder.sh up; expect_nonzero; has_re '^rec-down$'
+rm -f "$FAKE_DIR/rec-cmp-ps-fail-after-up"
+
+# up fails after capture replaced, then service_cid fails -> does not say left running (recorder.sh:206, Round 4 point 5).
+echo "cap-old" >"$FAKE_DIR/cap-cid"; printf 'up-boom\n' >"$FAKE_DIR/up-fail-msg"
+: >"$FAKE_DIR/rec-svc-ps-fail-after-up"; : >"$FAKE_DIR/log"
+run recorder.sh up; expect_nonzero
+grep -qF "existing recorder was left running" "$T/out" && fail "falsely claimed existing recorder left running: $(cat "$T/out")"
+{ grep -qF "recorder.sh status" "$T/out" && grep -qF "recorder.sh down" "$T/out"; } \
+  || fail "unknown post-fail ps missing guidance: $(cat "$T/out")"
+rm -f "$FAKE_DIR/rec-svc-ps-fail-after-up" "$FAKE_DIR/up-fail-msg" "$FAKE_DIR/rec-exists" "$FAKE_DIR/up-creates-new" "$FAKE_DIR/cap-cid"
+
+# fail_started tolerates failing logs (|| true) and still cleans up with primary message (Round 4 point 7).
+echo "cap-new" >"$FAKE_DIR/up-creates-new"; echo "cmp-1" >"$FAKE_DIR/cmp-cid"
+: >"$FAKE_DIR/cap-inspect-fail"; : >"$FAKE_DIR/rec-logs-fail"; : >"$FAKE_DIR/log"
+run recorder.sh up; expect_nonzero; has_re '^rec-logs$'; has_re '^rec-down$'
+grep -qF "could not inspect recorder-capture container" "$T/out" || fail "logs failure hid primary error: $(cat "$T/out")"
+rm -f "$FAKE_DIR/cap-inspect-fail" "$FAKE_DIR/rec-logs-fail"
+
+# Container changed during settle wait -> cleans up with message (recorder.sh:162, Round 4 point 7).
+rm -f "$FAKE_DIR/cap-cid" "$FAKE_DIR/cap-ps-after-up"
+: >"$FAKE_DIR/cap-change-during-settle"; : >"$FAKE_DIR/log"
+run recorder.sh up; expect_nonzero; has_re '^rec-down$'
+grep -qF "container changed during settle" "$T/out" || fail "missing settle change message: $(cat "$T/out")"
+rm -f "$FAKE_DIR/cap-change-during-settle" "$FAKE_DIR/up-creates-new" "$FAKE_DIR/cap-cid" "$FAKE_DIR/cmp-cid"
 teardown
 
 echo "recorder_failures_test: $passed passed, $failures failed"
