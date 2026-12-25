@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Rust port of pkg/sfu/bwe/remotebwe/probe_controller.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-7, and the time is an argument.
+// Rust port of pkg/sfu/bwe/remotebwe/probe_controller.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences: nothing is logged, and the time is an argument.
 
 //! Which part of a probe the estimator is in: none, probing, or the time after the last probe packet
 //! in which its effect on the estimates still arrives.

@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Rust port of pkg/sfu/ccutils/prober.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-7, the time is an argument, the caller drives the prober instead of a goroutine, the listener's calls are returned, no lock, one runner (see below). The clusters are in prober_cluster.rs.
+// Rust port of pkg/sfu/ccutils/prober.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences: nothing is logged, the time is an argument, the caller drives the prober instead of a goroutine, the listener's calls are returned, no lock, one runner (see below). The clusters are in prober_cluster.rs.
 
 //! Says when to send how many probe bytes, to find out whether a link carries more than it does now.
 //!
