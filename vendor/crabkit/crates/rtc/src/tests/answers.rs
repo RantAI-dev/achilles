@@ -79,6 +79,26 @@ fn an_answer_without_an_id_is_for_the_offer_that_waits() {
     }
 }
 
+/// The same client, whose offer went out again after a resume. Its second answer has the credentials
+/// of before, so it is none to the ICE restart, which goes out once more.
+#[test]
+fn an_answer_without_an_id_does_not_end_the_ice_restart() {
+    for mut net in with_offers() {
+        raka_speaks(&mut net);
+        resume(&mut net);
+        net.settle();
+        for from_last in [1, 1, 1, 0] {
+            net.clients[MAYA].answers.iter_mut().for_each(|a| a.id = 0);
+            answer(&mut net, from_last);
+            net.pass(s(0.2));
+        }
+        assert_eq!(waiting(&net), None);
+        net.clients[MAYA].keeps_answers = false;
+        assert_hears_raka(&mut net);
+        assert!(!has_to_start_anew(&net));
+    }
+}
+
 /// The lines of `sdp` that start with `start` get another end.
 fn with_other(sdp: &str, start: &str, end: &str) -> String {
     sdp.lines().map(|l| if l.starts_with(start) { format!("{start}{end}\r\n") } else { format!("{l}\r\n") }).collect()
