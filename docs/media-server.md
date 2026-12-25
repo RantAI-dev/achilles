@@ -18,7 +18,7 @@ the process does not start, and it says which one without its value.
 |---|---|---|
 | `ACHILLES_LIVEKIT_API_KEY` | required | The key id. The same value as for the API server, which signs the join tokens. |
 | `ACHILLES_LIVEKIT_API_SECRET` | required | The secret for that key, at least 32 bytes. The same value as for the API server. |
-| `ACHILLES_MEDIA_NODE_IP` | required | New. The IP address at which clients reach the two media ports. Behind 1:1 NAT it is the outer address. |
+| `ACHILLES_MEDIA_NODE_IP` | required | New. The IP address at which clients reach the two media ports. Behind 1:1 NAT it is the outer address. An IPv6 address needs an IPv6 address in `ACHILLES_HOST` as well. |
 | `ACHILLES_MEDIA_INTERNAL_IP` | empty | New. A second IP address at which the same two media ports are reached, for clients in the same container network that cannot use the outer address. It is offered after `ACHILLES_MEDIA_NODE_IP`. Both are IPv4 or both are IPv6, and so is `ACHILLES_HOST`. Every client is told this address. Empty, or the same address as `ACHILLES_MEDIA_NODE_IP`, offers one address only. |
 | `ACHILLES_MEDIA_SIGNAL_PORT` | `7880` | New. TCP port of the signalling WebSocket and the health routes. |
 | `ACHILLES_MEDIA_TCP_PORT` | `7881` | New. TCP port for media, for networks that drop UDP. Clients must reach it under the same number. |
