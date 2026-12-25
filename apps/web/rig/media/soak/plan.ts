@@ -1,5 +1,6 @@
 /** Pure timeline builder for soak runs: rests, overload cycles, calm reloads, office cuts, and churn. */
 import { createRng } from './rng.ts';
+import { placeSignalLoss } from './signalLoss.ts';
 import type { ExitMode, OverloadWindowState, PlannedChurn, PlannedOffice, PlannedReload, SoakConfig, SoakPlan, Span } from './types.ts';
 
 const MINUTE = 60_000;
@@ -89,8 +90,14 @@ function planOverloads(config: SoakConfig, rests: readonly Span[]): Span[] {
   return raw.flatMap((s) => subtractBlocks(s, rests)).filter((s) => s.end - s.start >= 30 * SECOND);
 }
 
-function planReloads(config: SoakConfig, rests: readonly Span[]): PlannedReload[] {
-  // One person never joins again, so an 8-hour run holds a session that outlives every token and timer of 6 hours.
+function planReloads(
+  config: SoakConfig,
+  rests: readonly Span[],
+  overloads: readonly Span[],
+  offices: readonly PlannedOffice[],
+): PlannedReload[] {
+  // One person never joins again. A join token lasts one hour, so losing the signalling after six hours shows
+  // that the server gave a fresh token in time and still knows the session.
   const stays = config.calmPeople.at(-1)!;
   const others = config.calmPeople.slice(0, -1);
   const reloads: PlannedReload[] = [];
@@ -109,7 +116,10 @@ function planReloads(config: SoakConfig, rests: readonly Span[]): PlannedReload[
     index++;
   }
   // With one reload only, everybody would keep the first session and no reload would be tried.
-  if (reloads.length > 1) reloads.push({ ...reloads.pop()!, who: stays, comesBack: true });
+  if (reloads.length > 1) {
+    const { startMs, distanceMs } = placeSignalLoss(config, reloads.pop()!.startMs, rests, overloads, offices);
+    reloads.push({ who: stays, comesBack: true, startMs, endMs: startMs + config.reloadWindowMs, distanceMs });
+  }
   return reloads;
 }
 
@@ -215,8 +225,8 @@ export function buildPlan(config: SoakConfig): SoakPlan {
   const activeConfig: SoakConfig = { ...config, durationMs: activeMs };
   const rests = planRests(activeConfig);
   const overloads = planOverloads(activeConfig, rests);
-  const reloads = planReloads(activeConfig, rests);
   const offices = planOffices(activeConfig, rests);
+  const reloads = planReloads(activeConfig, rests, overloads, offices);
   const churns = planChurn(activeConfig, rests, config.seed);
   return { rests, overloads, reloads, offices, churns };
 }
