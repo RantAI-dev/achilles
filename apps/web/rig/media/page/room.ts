@@ -34,8 +34,9 @@ function publishOptions({ source, size = 'small', codec = 'vp8', dtx = false }: 
 
 /** One stay in a room, with the options of our product unless the command says otherwise. */
 export async function joinRoom(who: string, given: Needs<'join'>, watching: Watching, sending: Sending, emit: Emit) {
-  const { url, token, autoSubscribe = true, adaptiveStream = true, dynacast = true, holdCandidate, spySignal } = given;
-  const room = new Room({ adaptiveStream, dynacast, disconnectOnPageLeave: false });
+  const { url, token, autoSubscribe = true, adaptiveStream = true, dynacast = true, holdCandidate, holdOffer, spySignal } = given;
+  // On the default single-PC join the initial offer rides in the join URL, bypassing sendOffer.
+  const room = new Room({ adaptiveStream, dynacast, disconnectOnPageLeave: false, singlePeerConnection: !holdOffer });
   const state = (name: string, detail?: Record<string, unknown>) => emit({ k: 'state', t: Date.now(), who, name, detail });
   const spy = spySignal ? startSignalSpy(state) : null;
   const away = new Map<RemoteTrackPublication, () => void>();
@@ -97,6 +98,10 @@ export async function joinRoom(who: string, given: Needs<'join'>, watching: Watc
   const hold = (what: Held, ms: number) =>
     holdBack((room as unknown as { engine: { client: Signalling } }).engine.client, what, ms, (name) => state(name, { what }));
   if (holdCandidate) hold('candidate', holdCandidate);
+  if (holdOffer) {
+    hold('offer', holdOffer);
+    hold('answer', holdOffer);
+  }
 
   const began = performance.now();
   await room.connect(url, token, { autoSubscribe });

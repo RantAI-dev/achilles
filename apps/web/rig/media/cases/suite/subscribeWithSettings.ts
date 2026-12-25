@@ -10,7 +10,7 @@ const ARRIVE_MS = 5000;
 const SIZE_MS = 5000;
 const SUB_WITH_SETTINGS = 'ben subscribes to ana camera with low size settings at the same moment';
 const FITS_SETTINGS = 'ben receives ana camera at 180 lines';
-const WIRE_ONCE = 'cleo gets ana camera once in an offer after subscribing with settings';
+const WIRE_ONCE = 'cleo gets ana camera once per offer after subscribing with settings';
 
 const [camera] = expected('ben', 'ana', ['camera']);
 
@@ -43,14 +43,16 @@ export const subscribeWithSettings: Case = {
         wired.settings('cleo', [trackSid], { width: LOW_WIDTH, height: LOW_HEIGHT, quality: 'LOW' }),
       ]);
     });
-    const onceInOffer: Look = (seen) => {
+    const oncePerOffer: Look = (seen) => {
       const offers = signals(seen, 'cleo', 'offer');
-      const withTrack = offers.filter((offer) =>
-        Object.values((offer.detail?.midToTrackId ?? {}) as Record<string, string>).includes(trackSid));
-      return withTrack.length === 1 ? [] : [`cleo got ${withTrack.length} offers containing ${trackSid}`];
+      const counts = offers.map((offer) =>
+        Object.values((offer.detail?.midToTrackId ?? {}) as Record<string, string>).filter((sid) => sid === trackSid).length);
+      const duplicateAt = counts.findIndex((n) => n > 1);
+      if (duplicateAt >= 0) return [`offer ${duplicateAt + 1} contains ${trackSid} ${counts[duplicateAt]} times`];
+      return counts.some((n) => n >= 1) ? [] : [`cleo got no offer containing ${trackSid}`];
     };
-    await until(WIRE_ONCE, 'cleo', ARRIVE_MS, onceInOffer);
-    await lasts(WIRE_ONCE, 'cleo', 2000, onceInOffer);
+    await until(WIRE_ONCE, 'cleo', ARRIVE_MS, oncePerOffer);
+    await lasts(WIRE_ONCE, 'cleo', 2000, oncePerOffer);
 
     await step(SUB_WITH_SETTINGS, () =>
       tell('ben', 'subscribe', {

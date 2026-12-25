@@ -38,6 +38,8 @@ export interface Commands {
       places?: number;
       /** Holds the first ICE candidate of this page back for so many milliseconds, and those behind it. */
       holdCandidate?: number;
+      /** Holds the first offer of this page back for so many milliseconds, and those behind it. */
+      holdOffer?: number;
       /** Records every raw signalling message on the WebSocket and allows holding reconnect. */
       spySignal?: boolean;
     };

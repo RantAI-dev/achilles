@@ -144,15 +144,18 @@ export function dockerFor(run: string, opts?: DockerOptions) {
       throw new Error('no free subnet in 10.231.0.0/16');
     },
 
-    /** Calls back with the name of each container of this run that stops by itself. */
-    watchDeaths(told: (part: string) => void) {
+    /** Calls back with the name and exit code of each container of this run that stops by itself. */
+    watchDeaths(told: (part: string, exitCode?: string) => void) {
       const child = spawn(
         'docker',
-        ['events', '--filter', `label=${LABEL}=${run}`, '--filter', 'event=die', '--format', '{{.Actor.Attributes.name}}'],
+        ['events', '--filter', `label=${LABEL}=${run}`, '--filter', 'event=die', '--format', '{{.Actor.Attributes.name}} {{.Actor.Attributes.exitCode}}'],
         { detached: true, stdio: ['ignore', 'pipe', 'ignore'] },
       );
       child.stdout.on('data', (chunk: Buffer) => {
-        for (const name of chunk.toString().split('\n').filter(Boolean)) told(name.slice(run.length + 1));
+        for (const line of chunk.toString().split('\n').filter(Boolean)) {
+          const [name = '', exitCode] = line.split(' ');
+          told(name.slice(run.length + 1), exitCode);
+        }
       });
       return () => void child.kill();
     },

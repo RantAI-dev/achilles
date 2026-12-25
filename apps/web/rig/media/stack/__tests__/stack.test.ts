@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { browserContainer } from '../browser.ts';
 import { runArgs, type ContainerSpec } from '../docker.ts';
 import { sendersContainer } from '../senders.ts';
-import { cpuStatPath, parseCpuStat, ServerDidNotStart, serverFault, withStack, type StackOptions } from '../stack.ts';
+import { cpuStatPath, deathStopsRun, parseCpuStat, ServerDidNotStart, serverFault, withStack, type StackOptions } from '../stack.ts';
 import { joinToken, serviceToken } from '../token.ts';
 
 const spec: ContainerSpec = { part: 'ana', image: 'i', command: ['go'], net: { ip: '10.231.0.20' }, memory: '1g', cpus: 2, pids: 64 };
@@ -87,6 +87,14 @@ test('only what the server itself did counts as a server that did not start', ()
   expect(its('docker run failed: no such image')).toBe(true);
   expect(its('the container driver stopped by itself')).toBe(false);
   expect(its('interrupted')).toBe(false);
+});
+
+test('a sender container is ignored only when it exited with code 0', () => {
+  expect(deathStopsRun('senders-1', '0')).toBe(false);
+  expect(deathStopsRun('senders-1', '1')).toBe(true);
+  expect(deathStopsRun('senders-1', '137')).toBe(true);
+  expect(deathStopsRun('senders-1', undefined)).toBe(true);
+  expect(deathStopsRun('server', '0')).toBe(true);
 });
 
 test('the token of a person carries the grants and the right signature', () => {

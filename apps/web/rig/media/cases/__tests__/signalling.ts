@@ -71,6 +71,8 @@ export interface WrongSignals {
   noQuality?: boolean;
   /** Overrides how long an empty room stays listed (in ms). */
   roomEndsAfterMs?: number;
+  /** Splits a bulk subscription across more than 10 offers. */
+  oneByOneOffers?: boolean;
 }
 
 const EXPECTED_CAMERA = {
@@ -246,6 +248,15 @@ export function madeUpSignalling(call: {
       if (on) answer(member, member.wired!);
     },
     asksFor(member: Member, sids: string[]) {
+      if (wrong.oneByOneOffers && sids.length > 10) {
+        for (let i = 0; i < 10; i++) {
+          member.wired!.wants.add(sids[i]!);
+          offer(member, member.wired!);
+        }
+        for (const sid of sids) member.wired!.wants.add(sid);
+        offer(member, member.wired!);
+        return;
+      }
       for (const sid of sids) member.wired!.wants.add(sid);
       changed(member, member.wired!);
     },
