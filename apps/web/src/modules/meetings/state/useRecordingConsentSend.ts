@@ -109,8 +109,6 @@ export function useRecordingConsentSend(params: {
     followWithdrawal(consent, recordingId);
     void withdrawConsent(withdrawTarget, async () => {
       if (isSame()) await turnOffForWithdrawal(clickedOn, consent, recordingId);
-      // The devices are off, so nothing stays stopped behind them.
-      await sending.release();
     }).then((outcome) => {
       // In the same step as the answer, so that what the person wants on is still what it was at the press.
       if ((outcome === 'done' || outcome === 'unsupported') && isSame()) {
