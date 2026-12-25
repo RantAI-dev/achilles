@@ -46,6 +46,7 @@ const GONE_CALLS = 'GetParticipant and ListParticipants return LiveKit status an
 const SUB_ROUNDS_SIGNAL = 'ben kept the signal connection through all 50 rounds';
 const SUB_ROUNDS_PERM = 'after rapid rounds a permission change arrives';
 const MUTED_ALL = 'ben and late joiner cleo both see ana camera and microphone as muted';
+const QUICK_MUTE = 'a mute sent immediately after publishing is not lost';
 
 const ROWS: Row[] = [
   // resume-first-word rules + Proof B
@@ -385,10 +386,36 @@ const ROWS: Row[] = [
     name: 'muted-from-the-start: quick mute over 100 ms returns not-tested',
     which: through(mutedFromTheStart, (stage) => {
       let ticks = 0;
-      return { now: () => (ticks++ === 0 ? 1000 : 1200) };
+      return { now: () => (ticks++ <= 1 ? 1000 : 1200) };
     }),
     result: 'not-tested',
     checkOrReason: 'quick mute took 200 ms after publish (limit 100 ms)',
+  },
+  {
+    name: 'muted-from-the-start (F): viewer told trackUnmuted 800 ms after quick mute',
+    which: mutedFromTheStart,
+    wrong: {
+      adds: {
+        after: (e) => e.who === 'ben' && e.name === 'trackMuted' && e.detail?.person === 'ana' && e.detail?.source === 'camera',
+        ms: 800,
+        what: { who: 'ben', name: 'trackUnmuted', detail: { person: 'ana', source: 'camera' } },
+      },
+    },
+    result: 'fail',
+    checkOrReason: QUICK_MUTE,
+  },
+  {
+    name: 'muted-from-the-start: viewer told trackUnmuted 800 ms after publish muted',
+    which: mutedFromTheStart,
+    wrong: {
+      adds: {
+        after: (e) => e.who === 'ana' && e.name === 'participantConnected' && e.detail?.person === 'cleo',
+        ms: 800,
+        what: { who: 'ben', name: 'trackUnmuted', detail: { person: 'ana', source: 'camera' } },
+      },
+    },
+    result: 'fail',
+    checkOrReason: MUTED_ALL,
   },
 ];
 
