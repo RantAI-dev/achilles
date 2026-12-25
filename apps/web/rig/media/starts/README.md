@@ -88,3 +88,49 @@ A start whose command failed is counted, and what it never reached, a connection
   estimate of its upload is still climbing, and it sends the large layer late.
 - A difference of a few hundred milliseconds between two runs on a busy machine is noise: the load stands
   next to every start.
+
+## Verdict between two servers (`versus.ts`)
+
+Runs a reference and a candidate in turn (reference, candidate, candidate, reference, and so on), each
+block in its own fresh stack using the same code as `starts.ts`, and judges every number against fixed
+limits in `limits.ts`. Files (`blocks.json`, `values.json`, `report.md`) are written after every block, so
+a stopped session can be judged again without a run.
+
+```sh
+bun rig/media/starts/versus.ts --reference rig/media/recipes/livekit.json --candidate <recipe> \
+  --browser chrome --what join|share --shape <step> [--blocks 4] [--starts 5] --out <folder>
+bun rig/media/starts/versus.ts --report <folder>
+```
+
+`--blocks` counts per server (4 by default, 5 starts each; 8 blocks total fits in 35 minutes). A block
+whose server failed to start is run again once; if it fails again the session stops as no pass with the
+reason.
+
+| Join on a narrow link | Limit | Share on a jittery link | Limit |
+|---|---|---|---|
+| connected | 500 ms | first picture | 1 s |
+| first sound (ben, cleo) | 500 ms | first sharp picture | 3 s |
+| first picture (ben, cleo) | 1 s | frozen in the 20 s | 2 s |
+| filled-in sound 0 to 5 s | 5 points | shares never sharp | 1 more in 10 (scaled to count) |
+| filled-in sound 5 to 10 s | 10 points | not sharp | shown, not judged |
+| filled-in sound 10 to 20 s | 2 points | | |
+| longest gap 0 to 5, 5 to 10, 10 to 20 s | 500 ms each | | |
+
+Each server's value is the median over all its counted starts (`never` is the worst value). Noise is the
+largest difference between two reference block medians in the same session. A row is `not worse` when the
+difference is inside the limit and either noise is not above the limit or three of four candidate block
+medians are inside the limit too. It is `worse` when outside both the limit and the noise. Everything else
+is `can not be told`, and every row is `can not be told` when either server has fewer than 12 counted
+starts, fewer than 3 blocks with a counted start, or more than 2 of 7 driven starts void for load. When
+the candidate has 3 or more starts void for load more than the reference, `not worse` is removed while
+`worse` stays. An open row makes the session no pass.
+
+Exit codes match `compare/`: `0` when the session ran and judged, `1` when stopped by a second server
+start failure or nothing counted, `130` when interrupted.
+
+### What `versus.ts` can not tell
+
+- Blocks run one after another, not side by side, so a sudden spike on the machine hits one block at a time.
+- Fewer than 12 counted starts or 3 active blocks on either server gives no verdict on any row.
+- Allocator state shown next to reference starts (`began`) is informational only and changes no outcome.
+- Passing means "not worse than the reference within these limits", not equality.

@@ -18,7 +18,10 @@ export interface Session extends Judged {
 }
 
 /** The comparison bears two of its seven tries (`compare/lostTries.ts`), and here no second server stands beside it. */
-const BORNE = { voided: 2, of: 7 } as const;
+export const BORNE = { voided: 2, of: 7 } as const;
+
+export const tooManyVoidForLoad = (starts: readonly JudgedStart[]): boolean =>
+  starts.filter((start) => start.voidForLoad).length * BORNE.of > starts.length * BORNE.voided;
 
 const NOTHING = '-';
 const NEVER = `> ${WATCH_MS / 1000} s`;
