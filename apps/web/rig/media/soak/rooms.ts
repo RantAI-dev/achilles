@@ -30,7 +30,7 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
   const clockNow = deps.now ?? (() => Date.now());
   const expectedExit = new Set<string>();
   const activeRoom = new Map<string, string>();
-  /** Once each: a shaper that keeps dying is no single fault. */
+  /** Once each per overload period: a shaper that keeps dying is no single fault. */
   const restarted = new Set<string>();
   const fault = (room: string | undefined, reason: unknown) =>
     deps.writeAct({ kind: 'rig-fault', ...(room ? { room } : {}), detail: { reason: redact(String(reason), [deps.keys.secret]).slice(0, 200) } });
@@ -259,6 +259,7 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
   const startOverload = async (durationSec: number) => {
     if (overloadActive) return;
     overloadActive = true;
+    restarted.clear();
     expectedExit.delete('overload');
     deps.state.overloadOn = true;
     deps.state.expectedPeopleByRoom.overload = deps.overload.people;
