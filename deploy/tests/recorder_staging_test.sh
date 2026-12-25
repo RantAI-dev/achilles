@@ -539,6 +539,10 @@ for rendered in absent '{"rtc":{}}' '{"rtc":{"advertise_internal_ip":false}}' 'n
   warned || fail "no warning with livekit.yaml '$rendered': $(cat "$T/out")"
   grep -q '^recorder up image=' "$T/out" || fail "did not report the image with livekit.yaml '$rendered'"
 done
+echo ACHILLES_MEDIA_SERVER=achilles >>"$T/etc/staging.env"
+ACHILLES_RECORDER_SETTLE_SECONDS=0 run recorder.sh up; expect_rc 0
+! warned || fail "warned about livekit.yaml with our own media server: $(cat "$T/out")"
+sed -i '/^ACHILLES_MEDIA_SERVER=/d' "$T/etc/staging.env"
 : >"$FAKE_DIR/rec-exists"
 run install.sh; expect_rc 0
 ACHILLES_RECORDER_SETTLE_SECONDS=0 run recorder.sh up; expect_rc 0

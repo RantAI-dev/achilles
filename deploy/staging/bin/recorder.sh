@@ -197,7 +197,9 @@ check_started_services() {
 
 # LiveKit reads this file only when it starts, and install.sh writes the address into it only once
 # recorder containers exist, so on a first up this is a next step and not a failure.
+# Our own media server gets the address from compose.yaml.
 warn_internal_address() {
+  [ "$(stg_media_server 2>/dev/null)" != achilles ] || return 0
   jq -e '.rtc.advertise_internal_ip == true' "$STG_ETC/livekit.yaml" >/dev/null 2>&1 \
     || stg_log "warning: $STG_ETC/livekit.yaml does not advertise the internal address, so recordings would have no media; run install.sh again, then restart LiveKit while no meeting runs"
 }
