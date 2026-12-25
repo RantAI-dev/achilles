@@ -17,8 +17,10 @@ export interface RoomAnswers {
   isWithdrawalOpen: () => boolean;
   /** The same, once the devices are off for it. */
   isOffForWithdrawal: () => boolean;
-  /** This recording runs no more, as far as the page knows. */
+  /** This recording runs no more, as far as the page knows. Once true, it stays true. */
   isOver: (recordingId: string) => boolean;
+  /** Asks that now for every withdrawal, when nothing else does. */
+  lookForEnds: () => void;
   /** The server's last word that nothing is being recorded is too old to publish on. */
   isTooOld: () => boolean;
   /** Asks the server once and answers whether a device may be published. */

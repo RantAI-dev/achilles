@@ -339,11 +339,21 @@ export function createRoomAnswers(params: {
     const meeting = queryClient.getQueryData<MeetingDetail>(meetingKeys.detail(epoch, meetingId)) ?? params.meeting();
     return { epoch, meeting, detailFetched: params.detailFetched(meeting, epoch) };
   };
+  // An end that the page saw once stays seen: a later recording can run before the server has named it.
+  const seenOver = new Set<string>();
   const isOver = (recordingId: string) => {
+    if (seenOver.has(recordingId)) return true;
     const { epoch, meeting, detailFetched } = known();
-    if (hasRecordingEnded(epoch, meetingId, recordingId)) return true;
     const running = getRoomRecording(meeting, epoch, consent.runTracker.prevRecording, detailFetched, consent.runTracker);
-    return !running.isActive || (running.recordingId !== null && running.recordingId !== recordingId);
+    const isSeen =
+      hasRecordingEnded(epoch, meetingId, recordingId) || !running.isActive ||
+      (running.recordingId !== null && running.recordingId !== recordingId);
+    if (isSeen) seenOver.add(recordingId);
+    return isSeen;
+  };
+  const lookForEnds = () => {
+    for (const recordingId of openWithdrawals(meetingId)) isOver(recordingId);
+    if (consent.withdrawal) isOver(consent.withdrawal.recordingId);
   };
   // From the press on, and for any recording that still runs, whatever became of a withdrawal from one before it.
   const isWithdrawalOpen = () => openWithdrawals(meetingId).some((recordingId) => !isOver(recordingId));
@@ -403,7 +413,7 @@ export function createRoomAnswers(params: {
     notifyRoomCheck(check);
     return check.renewal;
   };
-  return { mayPublish, isWithdrawalOpen, isOffForWithdrawal, isOver, isTooOld, askAgain, noteFailed };
+  return { mayPublish, isWithdrawalOpen, isOffForWithdrawal, isOver, lookForEnds, isTooOld, askAgain, noteFailed };
 }
 
 /** After Stay on a notice inside the room. Answers with the devices it turned on, or null. */
@@ -463,6 +473,8 @@ export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void
   const roomWasRecording = runTracker.prevRecording;
   const cut = snapshot.connection === 'reconnecting' && !runTracker.prevReconnecting;
   const knows = knowsRecording(consent, { epoch, meeting, detailFetched, roomIsRecording });
+  // Before the room's flag is taken in: once it is up for a later recording, the page no longer sees that one ended.
+  check.answers?.lookForEnds();
   const runId = advanceLivekitRun(runTracker, snapshot);
   const reconnectEpoch = snapshot.reconnectEpoch ?? 0;
   const reconnected = reconnectEpoch > consent.lastReconnectEpoch;
