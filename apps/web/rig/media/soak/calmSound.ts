@@ -3,7 +3,7 @@ import { median } from '../metrics/median.ts';
 import type { CalmMinute, WaySound } from './types.ts';
 
 /** A measured minute is bad for a way when more than this share of its judged time was silent. */
-export const BAD_SOUND_SHARE = 0.2;
+export const BAD_SOUND_SHARE = 0.1;
 /** A way fails when it has more bad minutes than this in the whole run. */
 export const MAX_BAD_MINUTES = 3;
 

@@ -126,14 +126,14 @@ describe('sound that is mostly gone', () => {
     const left = f.acts.find((a) => a.kind === 'calm-leave')!.t;
     const way = (m: CalmMinute, viewer: string, from: string) => m.ways!.find((w) => w.viewer === viewer && w.from === from)!;
     for (const m of f.calmMinutes) {
-      way(m, 'ben', 'cleo').soundGoneMs = 0.1 * MIN;
+      way(m, 'ben', 'cleo').soundGoneMs = 0.05 * MIN;
       Object.assign(way(m, 'cleo', 'ben'), { soundGoneMs: null, soundReason: 'unsteady-clock' });
     }
     const after = structuredClone(f.calmMinutes.at(-1)!);
     way(after, 'ben', 'ana').soundGoneMs = MIN / 2;
     f.calmMinutes.push({ ...after, start: left, end: left + MIN });
     const ways = new Map(judgeSoak(f).soundByWay!.map((w) => [w.way, w]));
-    expect(ways.get('ben<-cleo')).toMatchObject({ medianShare: 0.1, highestShare: 0.1, badMinutes: 0 });
+    expect(ways.get('ben<-cleo')).toMatchObject({ medianShare: 0.05, highestShare: 0.05, badMinutes: 0 });
     expect(ways.has('cleo<-ben')).toBe(false);
     expect(ways.get('ben<-ana')!.badMinutes).toBe(0);
   });
