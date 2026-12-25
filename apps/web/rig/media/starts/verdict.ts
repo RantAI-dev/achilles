@@ -1,7 +1,7 @@
 /** Judges repeated starts of a reference and a candidate using fixed limits. */
 import { median } from '../metrics/median.ts';
 import type { BrowserKind, StepName } from '../types.ts';
-import { WINDOWS } from './joinNumbers.ts';
+import { WINDOWS, type Heard, type HeardWindow } from './joinNumbers.ts';
 import type { JudgedStart } from './judged.ts';
 import {
   CANDIDATE_BLOCKS_INSIDE,
@@ -136,6 +136,10 @@ interface MetricSpec {
 const medianOf = (pick: (s: JudgedStart) => number | null | undefined) => (starts: readonly JudgedStart[]) =>
   starts.length === 0 ? undefined : median(starts.map(pick));
 
+/** Without any sound its share and its gap are as bad as can be. With sound, a missing value is one the instrument did not get. */
+const ofSound = ({ soundMs, windows }: Heard, w: number, value: keyof HeardWindow) =>
+  soundMs === null ? null : (windows[w]![value] ?? undefined);
+
 const JOIN_FILLED_LIMITS = [JOIN_LIMITS.filled0To5, JOIN_LIMITS.filled5To10, JOIN_LIMITS.filled10To20] as const;
 const JOIN_GAP_LIMITS = [JOIN_LIMITS.gap0To5Ms, JOIN_LIMITS.gap5To10Ms, JOIN_LIMITS.gap10To20Ms] as const;
 
@@ -165,13 +169,13 @@ function specsFor(what: What): MetricSpec[] {
         name: `${from}: filled-in sound ${a / 1000} to ${b / 1000} s, %`,
         unit: 'percent',
         limit: JOIN_FILLED_LIMITS[w],
-        valueOf: medianOf((s) => s.join!.heard[i]!.windows[w]!.filledPercent ?? undefined),
+        valueOf: medianOf((s) => ofSound(s.join!.heard[i]!, w, 'filledPercent')),
       })),
       ...WINDOWS.map(([a, b], w): MetricSpec => ({
         name: `${from}: longest gap ${a / 1000} to ${b / 1000} s, ms`,
         unit: 'ms',
         limit: JOIN_GAP_LIMITS[w],
-        valueOf: medianOf((s) => s.join!.heard[i]!.windows[w]!.longestGapMs ?? undefined),
+        valueOf: medianOf((s) => ofSound(s.join!.heard[i]!, w, 'longestGapMs')),
       })),
     ]),
   ];

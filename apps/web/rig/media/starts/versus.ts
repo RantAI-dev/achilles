@@ -9,14 +9,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFile
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { congestion, stateChanges } from '../metrics/allocator.ts';
+import { stateChanges } from '../metrics/allocator.ts';
 import { browserFrom } from '../run/arguments.ts';
 import { parseSteps } from '../run/steps.ts';
 import { readRecipe } from '../stack/recipe.ts';
+import { joinCongestion } from './judged.ts';
 import { BLOCKS_DEFAULT, STARTS_PER_BLOCK_DEFAULT } from './limits.ts';
 import type { What } from './records.ts';
 import { versusReport } from './report.ts';
-import { VIEWER } from './stage.ts';
 import { runStarts } from './starts.ts';
 import { blockSchedule, judgeStarts, versusExitCode, type BlockRecord, type Role, type VersusMeta } from './verdict.ts';
 
@@ -44,7 +44,7 @@ function attachReferenceAllocator(block: BlockRecord, what: What) {
   if (!existsSync(log)) return;
   const changes = stateChanges(readFileSync(log, 'utf8'));
   for (const start of block.session.starts) {
-    start.allocator = congestion(changes, VIEWER, start.asked, start.end);
+    start.allocator = joinCongestion(changes, start, block.session.liveKit);
   }
 }
 

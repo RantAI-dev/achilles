@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { RigEvent, TcCounters } from '../../types';
-import { judged } from '../judged';
+import { joinCongestion, judged } from '../judged';
 import type { Driven, Start } from '../records';
 import { spread, table } from '../table';
 import { screen, start, T0 } from './made';
@@ -112,5 +112,18 @@ describe('the medians of a session that lost starts to load', () => {
     const around = table(session('', driven(starts(7, 0), { ...counters, bypassedPackets: 3 })));
     expect(around).toContain('7 void, 0 counted\nVoid for load: 0 of 7 driven');
     expect(around).not.toContain(warning);
+  });
+});
+
+describe("the reference's own view of a join", () => {
+  const stay = start(30_000, 50_000);
+  const change = (at: number, from: string, to: string) => ({ t: T0 + at, participant: 'ana', from, to });
+  const before = change(10_000, 'STABLE', 'DEFICIENT');
+
+  test('does not begin in the state the stay before ended in', () => {
+    const during = [change(35_000, 'STABLE', 'DEFICIENT'), change(39_000, 'DEFICIENT', 'STABLE')];
+    expect(joinCongestion([before, ...during], stay, true)).toEqual({ began: 'STABLE', turnedAfterMs: 5000, deficientMs: 4000, stayed: false });
+    expect(joinCongestion([before], stay, true)?.deficientMs).toBe(0);
+    expect(joinCongestion([before], stay, false) === null).toBe(true);
   });
 });

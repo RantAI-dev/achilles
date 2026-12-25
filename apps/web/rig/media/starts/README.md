@@ -116,7 +116,7 @@ reason.
 | filled-in sound 10 to 20 s | 2 points | | |
 | longest gap 0 to 5, 5 to 10, 10 to 20 s | 500 ms each | | |
 
-Each server's value is the median over all its counted starts (`never` is the worst value). Noise is the
+Each server's value is the median over all its counted starts (`never` is the worst value, and a sender never heard is `never` in its sound rows too). Noise is the
 largest difference between two reference block medians in the same session. A row is `not worse` when the
 difference is inside the limit and either noise is not above the limit or three of four candidate block
 medians are inside the limit too. It is `worse` when outside both the limit and the noise. Everything else
@@ -132,5 +132,5 @@ start failure or nothing counted, `130` when interrupted.
 
 - Blocks run one after another, not side by side, so a sudden spike on the machine hits one block at a time.
 - Fewer than 12 counted starts or 3 active blocks on either server gives no verdict on any row.
-- Allocator state shown next to reference starts (`began`) is informational only and changes no outcome.
+- Allocator state shown next to reference starts (`began`, `DEFICIENT s`) is informational only and changes no outcome.
 - Passing means "not worse than the reference within these limits", not equality.
