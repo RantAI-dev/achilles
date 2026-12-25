@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { buildConfig, buildPlan } from '../plan.ts';
+import { placeSignalLoss } from '../signalLoss.ts';
 import type { SoakConfig, SoakPlan, Span } from '../types.ts';
 
 const MIN = 60_000;
@@ -26,6 +27,14 @@ describe('where the signalling is lost', () => {
     expect(distance(plan, windowOf(loss))).toBeGreaterThanOrEqual(2 * MIN);
     expect(loss.distanceMs).toBe(distance(plan, windowOf(loss)));
     expect(loss.endMs).toBeLessThanOrEqual(full.durationMs - full.drainMs);
+  });
+
+  test('keeps away from every moment of an office', () => {
+    // Three minutes between two moments hold no minute that is 2 minutes away from both.
+    const at = (minutes: number) => 6 * HOUR + minutes * MIN;
+    const office = { joinMs: at(1), cutMs: at(4), returns: true, returnAfterMs: 3 * MIN, endMs: at(10) };
+    const offices = [{ ...office, room: 'office', size: 15 }];
+    expect(placeSignalLoss(full, 6 * HOUR, [], [], offices)).toEqual({ startMs: at(12), distanceMs: 2 * MIN });
   });
 
   test('a run that has no such place is not planned', () => {

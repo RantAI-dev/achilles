@@ -79,6 +79,13 @@ describe('an excuse belongs to one person', () => {
     expect(calmOf(g).outcome).toBe('fails');
   });
 
+  test('what the reloading person says stays out of the samples', () => {
+    const f = toldFixture();
+    const at = T0 + buildPlan(f.config).reloads[0]!.startMs;
+    f.samples.find((s) => s.t >= at)!.calm = { disconnects: 1, reconnects: 1, strayDisconnects: 0, strayReconnects: 0, reloadActive: true };
+    expect(calmOf(f).outcome).toBe('holds');
+  });
+
   test('a way between the two others has to carry picture and sound in that minute too', () => {
     const f = toldFixture();
     dead(reloadMinute(f, 'ana'), 'ben', 'cleo');
@@ -103,6 +110,7 @@ describe('an excuse belongs to one person', () => {
     const m = f.calmMinutes.find((c) => c.start <= at && c.end > at)!;
     dead(m, 'ben', 'cleo');
     m.disconnects = 1;
+    f.samples.find((s) => s.t >= at)!.calm = { disconnects: 1, reconnects: 1, reloadActive: true };
     expect(calmOf(f).outcome).toBe('holds');
   });
 
