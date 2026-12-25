@@ -29,7 +29,7 @@ use str0m::Candidate;
 
 use crate::engine::Engine;
 use crate::media::{red_pt_of, resolve_codec};
-use crate::pc::{ChannelKind, Pc, PcId, PcRole};
+use crate::pc::{ChannelKind, Pc, PcId, PcRole, PendingOffer};
 use crate::state::{Pid, TrackKey};
 
 /// How long to send blank frames on a silent new downtrack (LiveKit: 5 s).
@@ -98,7 +98,8 @@ pub enum Relay {
     AddDown { sub: SubId, track: TrackRef, meta: Box<DownMeta> },
     RemoveDown { sub: SubId, track: TrackRef },
     Settings { sub: SubId, track: TrackRef, disabled: bool, desired_max: Option<u8> },
-    Answer { sub: SubId, sdp: String },
+    /// `id` says which offer it answers
+    Answer { sub: SubId, id: u32, sdp: String },
     Trickle { sub: SubId, candidate: String },
     IceRestart { sub: SubId },
     Data { sub: SubId, kind: ChannelKind, payload: Bytes },
@@ -250,16 +251,16 @@ impl Engine {
             Relay::Settings { sub, track, disabled, desired_max } => {
                 self.sub_settings(sub, track, disabled, desired_max, now)
             }
-            Relay::Answer { sub, sdp } => self.sub_answer(sub, &sdp, now),
+            Relay::Answer { sub, id, sdp } => self.sub_answer(sub, id, &sdp, now),
             Relay::Trickle { sub, candidate } => self.sub_trickle(sub, &candidate),
             Relay::IceRestart { sub } => {
                 if let Some(pc_id) = self.subs.get(&sub).map(|s| s.pc) {
                     if let Some(pc) = self.pcs.get_mut(&pc_id) {
                         pc.ice_restart_needed = true;
                         pc.heard.resumed(now);
-                        if let Some((_, offer)) = &mut pc.pending {
+                        if let Some(pending) = &mut pc.pending {
                             pc.offer_id += 1;
-                            offer.id = pc.offer_id;
+                            pending.offer.id = pc.offer_id;
                         }
                     }
                     // an offer the client may never have got comes first; its answer
@@ -587,7 +588,7 @@ impl Engine {
             id: offer_id,
             mid_to_track_id,
         };
-        pc.pending = Some((pending, Box::new(offer)));
+        pc.pending = Some(PendingOffer { change: pending, offer: Box::new(offer), first_id: offer_id });
         if let Some(ufrag) = new_ufrag {
             // keep the previous ufrag routable until the client switches over
             self.add_ufrag(pc_id, ufrag);
@@ -598,8 +599,8 @@ impl Engine {
 
     /// The offer that has no answer yet, if there is one.
     fn send_offer(&mut self, sub: SubId, pc_id: PcId, now: Instant) {
-        let Some((_, offer)) = self.pcs.get(&pc_id).and_then(|pc| pc.pending.as_ref()) else { return };
-        let offer = Resp::Offer((**offer).clone());
+        let Some(pending) = self.pcs.get(&pc_id).and_then(|pc| pc.pending.as_ref()) else { return };
+        let offer = Resp::Offer((*pending.offer).clone());
         self.sub_signal(sub, offer, now);
         let cands = self.pcs.get(&pc_id).map(|pc| pc.local_candidates_json()).unwrap_or_default();
         let n = cands.len();
@@ -613,10 +614,10 @@ impl Engine {
         }
     }
 
-    fn sub_answer(&mut self, sub: SubId, sdp: &str, now: Instant) {
+    fn sub_answer(&mut self, sub: SubId, id: u32, sdp: &str, now: Instant) {
         let Some(pc_id) = self.subs.get(&sub).map(|s| s.pc) else { return };
         let Some(pc) = self.pcs.get_mut(&pc_id) else { return };
-        if let Err(e) = pc.accept_answer(sdp) {
+        if let Err(e) = pc.accept_answer(id, sdp) {
             tracing::warn!(?sub, "subscriber answer: {e}");
             return;
         }

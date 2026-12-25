@@ -79,6 +79,15 @@ pub struct RtcSettings {
     pub ice_lite: bool,
 }
 
+/// An offer the client has not answered yet.
+pub struct PendingOffer {
+    pub change: SdpPendingOffer,
+    /// what the client was sent last
+    pub offer: Box<crabkit_proto::SessionDescription>,
+    /// it was sent under every id from this one to the one in `offer`
+    pub first_id: u32,
+}
+
 pub struct Pc {
     pub rtc: Rtc,
     pub role: PcRole,
@@ -88,9 +97,8 @@ pub struct Pc {
     pub connected: bool,
     pub ever_connected: bool,
     pub heard: crate::away::Heard,
-    /// server-originated offer awaiting the client's answer (subscriber), and
-    /// what the client was sent
-    pub pending: Option<(SdpPendingOffer, Box<crabkit_proto::SessionDescription>)>,
+    /// server-originated offer awaiting the client's answer (subscriber)
+    pub pending: Option<PendingOffer>,
     pub offer_id: u32,
     /// something changed that requires a new server offer
     pub negotiation_needed: bool,
@@ -237,15 +245,24 @@ impl Pc {
         self.rtc.media(mid).is_some_and(|m| m.direction().is_receiving())
     }
 
-    /// Accept the client's answer to our pending offer.
-    pub fn accept_answer(&mut self, sdp: &str) -> Result<(), String> {
-        let Some((pending, _)) = self.pending.take() else {
-            return Err("no pending offer".into());
-        };
+    /// Accept the client's answer to our pending offer. `id` is the id of the offer it
+    /// answers, 0 from a client that does not say.
+    ///
+    /// An answer to another offer changes nothing (LiveKit logs it and goes on,
+    /// pkg/rtc/transport.go:3160). Nor does one that can not be read or applied: the offer
+    /// stays and goes out again when the client resumes. A new offer would not do, because
+    /// the client may have the sections of this one already.
+    pub fn accept_answer(&mut self, id: u32, sdp: &str) -> Result<(), String> {
+        let Some(pending) = &self.pending else { return Err("no pending offer".into()) };
+        let ids = pending.first_id..=pending.offer.id;
+        if id != 0 && !ids.contains(&id) {
+            return Err(format!("the answer is for offer {id}, not for {ids:?}"));
+        }
         let answer = SdpAnswer::from_sdp_string(sdp).map_err(|e| format!("bad answer: {e}"))?;
-        self.rtc
-            .sdp_api()
-            .accept_answer(pending, answer)
+        let api = self.rtc.sdp_api();
+        api.check_answer(&pending.change, &answer).map_err(|e| format!("wrong answer: {e}"))?;
+        let Some(pending) = self.pending.take() else { return Err("no pending offer".into()) };
+        api.accept_answer(pending.change, answer)
             .map_err(|e| format!("accept answer: {e}"))?;
         self.negotiation_started = None;
         Ok(())
