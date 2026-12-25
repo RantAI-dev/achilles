@@ -129,5 +129,9 @@ describe('failed container starts', () => {
     const faultsBefore = acts.filter((a) => a.kind === 'rig-fault' && a.room === 'overload').length;
     runner.onContainerDied('overload');
     expect(acts.filter((a) => a.kind === 'rig-fault' && a.room === 'overload').length).toBe(faultsBefore + 1);
+
+    // Exiting a tc-* sidecar records a rig-fault on room 'overload'.
+    runner.onContainerDied('tc-server');
+    expect(acts.filter((a) => a.kind === 'rig-fault' && a.room === 'overload').length).toBe(faultsBefore + 2);
   });
 });
