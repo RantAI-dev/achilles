@@ -30,6 +30,8 @@ export interface Stage {
   host: Host;
   /** People without a browser. They leave by themselves when the case is over. */
   wired: Wired;
+  /** Current clock time of the stage (real time on a stack, simulated in unit tests). */
+  now(): number;
   /** Something a reader of the result has to know, printed behind the case. */
   note(text: string): void;
   /** Does something. A step that shapes the network answers with its mark, whose end is then what counts. */

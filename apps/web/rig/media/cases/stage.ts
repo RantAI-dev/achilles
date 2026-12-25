@@ -86,6 +86,7 @@ export function openStage(given: { room: string; stack: Stack; log: Log; clock: 
     pageOf: stack.pageOf,
     host: hostOf(stack.service, room),
     wired: wiredOf(stack, room),
+    now: () => clock.now(),
     note: (text) => void notes.push(text),
     join(who, ...more) {
       inside.add(who as Name);
