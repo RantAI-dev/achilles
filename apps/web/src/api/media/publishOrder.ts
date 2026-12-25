@@ -134,7 +134,10 @@ export function publishTracksInOrder(room: object, mayPublish: () => boolean, ke
     } catch (error) {
       own.failed = true;
       announce(own);
-      throw error;
+      // A cut ends a publication that the server has not confirmed. The track goes out after the reconnect instead.
+      if (!kept?.isWaiting() || !mayStay(track)) throw error;
+      kept.keep(track, rest[0]);
+      return undefined;
     }
   };
 }
