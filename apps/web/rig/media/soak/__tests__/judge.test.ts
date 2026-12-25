@@ -419,4 +419,86 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(row.outcome).toBe('can-not-tell');
     expect(row.detail).toContain('voided');
   });
+
+  test('apiFrom/apiTo prevent straddling samples from failing Rooms, People, or Office', () => {
+    // Rooms: sample straddles next overload-start (apiTo >= closedUntil).
+    const r = healthyFixture();
+    r.acts.push(
+      { t: T0 + 10 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
+      { t: T0 + 12 * MIN, kind: 'overload-stop', room: 'overload', people: 0 },
+      { t: T0 + 14 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
+    );
+    const straddle = r.samples.find((s) => s.t === T0 + 13 * MIN + 30_000)!;
+    straddle.apiFrom = T0 + 13 * MIN + 58_000;
+    straddle.apiTo = T0 + 14 * MIN + 2000;
+    straddle.apiRooms!.push({ name: 'overload', people: 1 });
+    expect(rowOf(judgeSoak(r), 'Rooms').outcome).toBe('holds');
+
+    // People: act happens between apiFrom and apiTo, so room is not settled.
+    const p = healthyFixture();
+    p.acts.push({ t: T0 + 4 * HOUR + 1000, kind: 'churn-leave', room: 'churn-x', people: 0 });
+    const mid = p.samples.find((s) => s.t === T0 + 4 * HOUR)!;
+    mid.apiFrom = T0 + 4 * HOUR - 1000;
+    mid.apiTo = T0 + 4 * HOUR + 3000;
+    mid.apiRooms!.push({ name: 'churn-x', people: 2 });
+    mid.expectedPeopleByRoom['churn-x'] = 0;
+    expect(rowOf(judgeSoak(p), 'People').outcome).toBe('holds');
+
+    // Office: last sample straddles office-end (apiTo > office-end), so earlier full sample is used.
+    const o = healthyFixture();
+    const lateOffice = o.samples.find((s) => s.t === T0 + HOUR + 60_000)!;
+    lateOffice.apiFrom = T0 + HOUR + 59_000;
+    lateOffice.apiTo = T0 + HOUR + 67_000;
+    lateOffice.apiRooms = [{ name: 'calm', people: 3 }, { name: 'office-1', people: 10 }];
+    expect(rowOf(judgeSoak(o), 'The office').outcome).toBe('holds');
+  });
+
+  test('Rooms and People skip isolated rig faults within 5% and fail can-not-tell over 5%', () => {
+    const f = healthyFixture();
+    for (let i = 1; i <= 25; i++) {
+      f.acts.push(
+        { t: T0 + (3 * HOUR) + i * 2 * MIN, kind: 'churn-start', room: `c-${i}`, people: 2 },
+        { t: T0 + (3 * HOUR) + i * 2 * MIN + 10_000, kind: 'churn-leave', room: `c-${i}`, people: 0 },
+      );
+    }
+    f.acts.push({ t: T0 + 3 * HOUR + 2 * MIN + 15_000, kind: 'rig-fault', room: 'c-1', detail: { reason: 'boom' } });
+    const ok = judgeSoak(f);
+    expect(rowOf(ok, 'Rooms').outcome).toBe('holds');
+    expect(rowOf(ok, 'Rooms').detail).toContain('skipped=1');
+    expect(rowOf(ok, 'People').outcome).toBe('holds');
+    expect(rowOf(ok, 'People').detail).toContain('skipped=');
+
+    // Fault window over 5% gives can-not-tell, unless a stray room fails first.
+    const many = healthyFixture();
+    many.acts.push(
+      { t: T0 + 3 * HOUR, kind: 'churn-start', room: 'c-a', people: 2 },
+      { t: T0 + 3 * HOUR + 10_000, kind: 'churn-leave', room: 'c-a', people: 0 },
+      { t: T0 + 3 * HOUR + 15_000, kind: 'rig-fault', room: 'c-a', detail: { reason: 'boom' } },
+    );
+    expect(rowOf(judgeSoak(many), 'Rooms').outcome).toBe('can-not-tell');
+    many.samples[5]!.apiRooms!.push({ name: 'stray-room', people: 0 });
+    expect(rowOf(judgeSoak(many), 'Rooms').outcome).toBe('fails');
+  });
+
+  test('failed overload excludes its minutes until the next overload-start', () => {
+    const f = healthyFixture();
+    f.acts.push(
+      { t: T0 + 10 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
+      { t: T0 + 12 * MIN, kind: 'rig-fault', room: 'overload', detail: { reason: 'exited' } },
+      { t: T0 + 30 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
+    );
+    f.calmMinutes.push(
+      {
+        start: T0 + 16 * MIN, end: T0 + 17 * MIN, overloadOn: true, overloadState: 'on',
+        reloading: false, frozenMs: 9000, soundGoneMs: 9000, ways: sixGoodWays(), disconnects: 0, reconnects: 0,
+      },
+      {
+        start: T0 + 35 * MIN, end: T0 + 36 * MIN, overloadOn: true, overloadState: 'on',
+        reloading: false, frozenMs: 250, soundGoneMs: 80, ways: sixGoodWays(), disconnects: 0, reconnects: 0,
+      },
+    );
+    const row = rowOf(judgeSoak(f), 'Calm room beside the overloaded one');
+    expect(row.outcome).toBe('holds');
+    expect(row.detail).toContain('excludedOverload=2');
+  });
 });

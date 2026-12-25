@@ -3,6 +3,7 @@ import type { ContainerSpec } from '../stack/docker.ts';
 import type { ServerKeys } from '../stack/recipe.ts';
 import type { Shaper } from '../stack/shaper.ts';
 import type { SoakDocker } from './docker.ts';
+import type { PlannedChurn } from './types.ts';
 
 export const LK_CLI_IMAGE = 'livekit/livekit-cli:v2.20.1';
 const SIGNAL_PORT = 7880;
@@ -14,6 +15,14 @@ export const CHURN_SPEC = { videoPubs: 1, audioPubs: 1, subs: 1 } as const;
 /** `lk load-test` pairs each video and audio publisher index into one participant (`pub_0`). */
 export function lkPeopleCount(videoPubs: number, audioPubs: number, subs: number): number {
   return Math.max(videoPubs, audioPubs) + subs;
+}
+
+/** Keeps `lk` running past cut/return waits so containers do not exit before teardown. */
+export function churnDurationSec(c: Pick<PlannedChurn, 'startMs' | 'endMs' | 'mode' | 'returns' | 'returnAfterMs'>): number {
+  const staySec = Math.ceil((c.endMs - c.startMs) / 1000);
+  if (c.mode === 'cut' && !c.returns) return staySec + 120;
+  if (c.mode === 'cut' && c.returns) return staySec + Math.ceil(c.returnAfterMs / 1000) + 30;
+  return staySec + 15;
 }
 
 export function lkSpec(given: {

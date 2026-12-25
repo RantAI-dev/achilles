@@ -111,12 +111,17 @@ export function createSampler(given: {
 
     let apiRooms: ListedRoom[] | null = null;
     let apiError: string | undefined;
+    // Re-snapshot expected state immediately around the room-list call so concurrent acts do not race.
+    const apiFrom = Date.now();
+    const apiRawState = given.getState();
+    const expectedAtApi = { ...apiRawState.expectedPeopleByRoom };
     try {
       const sizes = await given.host.roomSizes();
       apiRooms = sizes.map(({ name, people }) => ({ name, people }));
     } catch (error) {
       apiError = String(error).slice(0, 200);
     }
+    const apiTo = Date.now();
 
     const calmCounters = given.calm.drainCounters();
     const sample: Sample = {
@@ -137,10 +142,12 @@ export function createSampler(given: {
       serverThrottledShare: throttledByContainer.server ?? null,
       throttledByContainer,
       server,
+      apiFrom,
+      apiTo,
       apiRooms,
       ...(apiError ? { apiError } : {}),
-      expectedRooms: Object.keys(state.expectedPeopleByRoom).filter((k) => state.expectedPeopleByRoom[k]! > 0),
-      expectedPeopleByRoom: { ...state.expectedPeopleByRoom },
+      expectedRooms: Object.keys(expectedAtApi).filter((k) => expectedAtApi[k]! > 0),
+      expectedPeopleByRoom: expectedAtApi,
       joinsSinceStart: state.joinsSinceStart,
       returnsSinceStart: state.returnsSinceStart,
       calm: {

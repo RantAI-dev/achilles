@@ -3,7 +3,7 @@ import { redact } from '../driver/redact.ts';
 import type { DriverLink } from '../stack/driverLink.ts';
 import type { ServerKeys } from '../stack/recipe.ts';
 import type { SoakDocker } from './docker.ts';
-import { CHURN_SPEC, IpPool, lkPeopleCount, lkSpec, OFFICE_SPEC, type OverloadController } from './drivers.ts';
+import { CHURN_SPEC, churnDurationSec, IpPool, lkPeopleCount, lkSpec, OFFICE_SPEC, type OverloadController } from './drivers.ts';
 import { CALM_PEOPLE } from './plan.ts';
 import type { SamplerState } from './sampler.ts';
 import type { Act, PlannedChurn, PlannedOffice, PlannedReload } from './types.ts';
@@ -67,7 +67,7 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
           keys: deps.keys,
           net: { ip: myIp },
           ...CHURN_SPEC,
-          durationSec: Math.ceil((c.endMs - c.startMs) / 1000) + (c.returns ? c.returnAfterMs / 1000 + 30 : 15),
+          durationSec: churnDurationSec(c),
           memory: '64m',
           cpus: 0.3,
           pids: 96,
@@ -119,6 +119,8 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
             });
           });
         } else {
+          // After a cut without return, natural container exit is expected.
+          expectedExit.add(c.group);
           deps.schedule(95_000, async () => {
             await stopAndRm(c.group, 'stop');
             deps.ips.release(myIp);
@@ -183,6 +185,8 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
           });
         });
       } else {
+        // After a cut without return, natural container exit is expected.
+        expectedExit.add(part);
         deps.schedule(Math.max(5000, deps.t0 + o.endMs - Date.now()), async () => {
           deps.state.officeCut = null;
           await stopAndRm(part, 'stop');

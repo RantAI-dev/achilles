@@ -30,7 +30,12 @@ bun rig/media/soak/soak.ts --report /tmp/soak-rehearsal
 
 - **Memory:** 3 GB ceiling for the sum of all container limits plus the driver (server `1024m`, calm browser `1216m`, driver `128m`, overload host `16m`, shaper sidecars `64m` x 2, overload `192m`, churn `64m` x 3, office `160m` = `3056 MB`). Stops itself below 500 MB free host memory.
 - **Processors:** at most 4 cores total enforced by `--cores 0-3`. Individual container CPU caps may sum above 4 (browser `2.0`, server `1.0`, overload `0.5`, office `0.5`, churn `0.3` each, driver `0.2`, overload host `0.1`) so bursts during joins do not starve a container.
-- **Overloaded room:** intentionally drops participants under `rate400`, so it is excluded from the `People` row (it is still checked in `Rooms` after `overload-stop`).
+- **Overloaded room:** intentionally drops participants under `rate400`, so it is excluded from `People` (it is still checked in `Rooms` after `overload-stop`). If `overload` fails to start or exits early, minutes from that `overload-start` until the next `overload-start` are excluded from both sides of the calm comparison and counted.
+- **Rooms and People timing/faults:** samples record `apiFrom`/`apiTo` around the room-list call and re-snapshot expected counts at `apiFrom`. `People` treats a room with an act up to `apiTo` as unsettled; `Rooms` requires `apiFrom >= startCheck` and `apiTo < closedUntil` to flag a lingering room; `The office` requires `apiTo <= office-end` for its final sample. Rig faults affecting a closed room window (up to `min(closedUntil, startCheck + 15 s)`) or a `People` check are skipped and counted; either row turns `can-not-tell` if more than 5% are skipped.
+- **Measured trial peaks (short runs only, 4 min LiveKit / 8 min `ours-243ebb1e3`):**
+  - Peak container memory: `486 MB` (LiveKit) / `419 MB` (ours)
+  - Disk written per hour: `50.4 MB/h` (LiveKit) / `65.2 MB/h` (ours)
+  - Peak CPU used: `1.34` cores (LiveKit) / `1.42` cores (ours)
 - **Disk:** at most 8 GB for images, logs, and results together. Container logs are capped (`max-size=10m`, `max-file=2`). Stops itself when free disk drops below `--keep-free-gb` (default `12` GB) on either the output folder's disk or Docker's root directory (both are checked and printed).
 - **Images (measured on build host):**
   - `achilles-w3128-shaped-chrome:local` — `3.84 GB` (built locally only; a smaller image such as Debian slim + Chromium + `iproute2` or `chromedp/headless-shell` could reduce disk usage, not changed yet)
