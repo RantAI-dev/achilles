@@ -6,6 +6,7 @@ import type { SoakDocker } from './docker.ts';
 import { CHURN_SPEC, churnDurationSec, IpPool, lkPeopleCount, lkSpec, OFFICE_SPEC, type OverloadController } from './drivers.ts';
 import { CALM_PEOPLE } from './plan.ts';
 import { CLOCK_SLACK_MS } from './clock.ts';
+import { LOOK_LIMIT_MS } from './sessions.ts';
 import type { SamplerState } from './sampler.ts';
 import type { Act, PlannedChurn, PlannedOffice, PlannedReload } from './types.ts';
 
@@ -254,12 +255,20 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
       try {
         await deps.link.tell(r.who, 'simulate', { scenario: 'signal-reconnect' });
         let state = 'not asked';
+        let lastFailure = '';
         while (seconds === undefined) {
-          if (clockNow() - lostAt >= COME_BACK_MS) {
-            throw new Error(`${r.who} is not back ${COME_BACK_MS / 1000} s after losing the signalling, state ${state}`);
-          }
           await (deps.pause ?? deps.link.pause)(ASK_MS);
-          ({ state } = await deps.link.tell(r.who, 'look', {}));
+          const left = lostAt + COME_BACK_MS - clockNow();
+          if (left <= 0) {
+            throw new Error(`${r.who} is not back ${COME_BACK_MS / 1000} s after losing the signalling, state ${state}${lastFailure}`);
+          }
+          try {
+            ({ state } = await deps.link.tell(r.who, 'look', {}, Math.min(LOOK_LIMIT_MS, left)));
+          } catch (err) {
+            // A busy page may not answer. Only the end of the time is an error.
+            lastFailure = `, last look: ${err}`;
+            continue;
+          }
           // The client still says `connected` right after the loss, so it also has to have said that it is back.
           const back = deps.saidAt(r.who, 'reconnected');
           if (state === 'connected' && back > before && back >= lostAt - CLOCK_SLACK_MS) {

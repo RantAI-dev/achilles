@@ -11,7 +11,7 @@ export const SESSIONS = 'sessions.ndjson';
 /** The first look waits until everybody has been told of everybody. */
 export const LOOK_FIRST_MS = 10_000;
 export const LOOK_EVERY_MS = 60_000;
-const LOOK_LIMIT_MS = 5000;
+export const LOOK_LIMIT_MS = 5000;
 const PIECE = 1 << 20;
 
 /** The ids of a test room, never a token or an address. */
