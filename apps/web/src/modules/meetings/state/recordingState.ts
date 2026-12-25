@@ -307,10 +307,8 @@ export function recordRecordingChange(
     receivedSeq: asked?.seq ?? nextRecordingClockSeq(),
   };
   const existing = monotonicRecordings.get(key);
-  // What an event said after that question stays, about this recording or about one that runs. An event about another
-  // recording that is over says nothing of this one.
-  const isToldSince =
-    asked && existing && (existing.receivedSeq ?? 0) >= asked.seq && (existing.id === candidate.id || isActiveRecordingStatus(existing.status));
+  // What an event said about this recording after that question stays. One about another recording is ordered below.
+  const isToldSince = asked && existing?.id === candidate.id && (existing.receivedSeq ?? 0) >= asked.seq;
   if (asked && (isToldSince || isEndedSince(epoch, frame.meetingId, candidate.id, asked.seq))) return false;
   if (existing?.id === candidate.id) candidate.isConsentEnforced ??= existing.isConsentEnforced;
   let unexpectedRecorded = false;
