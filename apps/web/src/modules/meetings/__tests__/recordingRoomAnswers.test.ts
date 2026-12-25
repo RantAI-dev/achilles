@@ -8,8 +8,10 @@ import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/medi
 import { meetingKeys } from '../../../api/queries/meetingKeys';
 import { buildConsentPrompt, createSessionConsentState, resetLiveSessionConsent } from '../state/recordingConsentFlow';
 import { resetRecordingConsentSend, withdrawConsent } from '../state/recordingConsentSend';
-import { createRoomAnswers, handleConnectedSnapshotConsent, resumeAfterStay } from '../state/recordingRoomAnswer';
-import { resetRecordingConsent } from '../state/recordingState';
+import { createRoomAnswers, followedWithdrawal, handleConnectedSnapshotConsent, resumeAfterStay } from '../state/recordingRoomAnswer';
+import {
+  getDetailFetchedStamp, markDetailFetchStarted, markDetailFetchSucceeded, markDetailSetData, resetRecordingConsent,
+} from '../state/recordingState';
 
 const MEETING_ID = 'meeting-1';
 const AT = '2026-12-14T10:00:00.000Z';
@@ -48,13 +50,24 @@ function inMeeting(says: ActiveRecordingResponse | null) {
   queryClient.setQueryData(queryKey, meetingWith(says));
   const meeting = () => queryClient.getQueryData<MeetingDetail>(queryKey)!;
   const answers = createRoomAnswers({
-    transport: silent, queryClient, consent, meetingId: MEETING_ID, epoch: () => 0, meeting, detailFetched: () => null,
+    transport: silent, queryClient, consent, meetingId: MEETING_ID, epoch: () => 0, meeting,
+    detailFetched: () => getDetailFetchedStamp(0, MEETING_ID),
   });
   consent.roomCheck.answers = answers;
   const media = fakeSession();
   return {
     consent, answers, media,
-    serverSays(next: ActiveRecordingResponse | null) { queryClient.setQueryData(queryKey, meetingWith(next)); },
+    /** The page asks for the meeting and gets this answer. */
+    serverSays(next: ActiveRecordingResponse | null) {
+      markDetailFetchStarted(0, MEETING_ID);
+      queryClient.setQueryData(queryKey, meetingWith(next));
+      markDetailFetchSucceeded(0, MEETING_ID, undefined, next);
+    },
+    /** The page writes the meeting into its own copy, as after a change that the host made. */
+    writes(next: ActiveRecordingResponse | null) {
+      queryClient.setQueryData(queryKey, meetingWith(next));
+      markDetailSetData(0, MEETING_ID);
+    },
     /** The media room reports its state, as after every change of it. */
     roomReports() {
       handleConnectedSnapshotConsent({
@@ -81,12 +94,45 @@ describe('a withdrawal that has no answer, from a recording that nobody asks abo
     expect(page.answers.isWithdrawalOpen()).toBe(false);
   });
 
+  it('counts on when the page writes a meeting that names no recording into its own copy', () => {
+    const page = inMeeting(REC_1);
+    void withdrawConsent({ transport: silent, meetingId: MEETING_ID, recordingId: 'rec-1', connectionId: 'PA_1' }, async () => {});
+    page.writes(null);
+    page.roomReports();
+    expect(page.answers.isWithdrawalOpen()).toBe(true);
+    page.media.records(true);
+    page.roomReports();
+    expect(page.answers.isWithdrawalOpen()).toBe(true);
+  });
+
+  it('counts again once the server names that recording after an answer that named none', () => {
+    const page = inMeeting(REC_1);
+    void withdrawConsent({ transport: silent, meetingId: MEETING_ID, recordingId: 'rec-1', connectionId: 'PA_1' }, async () => {});
+    page.serverSays(null);
+    expect(page.answers.isWithdrawalOpen()).toBe(false);
+    page.serverSays(REC_1);
+    expect(page.answers.isWithdrawalOpen()).toBe(true);
+  });
+
   it('counts for as long as the server names that recording', () => {
     const page = inMeeting(REC_1);
     void withdrawConsent({ transport: silent, meetingId: MEETING_ID, recordingId: 'rec-1', connectionId: 'PA_1' }, async () => {});
     page.media.records(true);
     page.roomReports();
     expect(page.answers.isWithdrawalOpen()).toBe(true);
+  });
+});
+
+describe('the withdrawal that the page follows, when its connection has ended and nobody asks about its recording', () => {
+  it('is over once the media room records again before the server has named that recording', () => {
+    const page = inMeeting(REC_1);
+    page.consent.withdrawal = { recordingId: 'rec-1', atReconnect: 0, isOff: true };
+    expect(followedWithdrawal(page.consent)?.isOver).toBe(false);
+
+    page.serverSays(null);
+    page.media.records(true);
+    page.roomReports();
+    expect(followedWithdrawal(page.consent)?.isOver).toBe(true);
   });
 });
 
