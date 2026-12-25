@@ -111,6 +111,8 @@ pub enum Relay {
     Signal { sub: SubId, msg: Box<pb::SignalResponse> },
     KeyframeReq { track: TrackRef, layer: u8, codec: Option<Codec> },
     SubState { sub: SubId, connected: bool },
+    /// the network of the client went away or came back
+    SubLink { sub: SubId, link: crate::away::Link },
     SubStats { sub: SubId, loss: f32, rtt_ms: u32 },
     DownState { sub: SubId, track: TrackRef, state: DownState },
     // ---- ForwardParticipant (source home ↔ destination home)
@@ -252,6 +254,7 @@ impl Engine {
                 if let Some(pc_id) = self.subs.get(&sub).map(|s| s.pc) {
                     if let Some(pc) = self.pcs.get_mut(&pc_id) {
                         pc.ice_restart_needed = true;
+                        pc.heard.resumed(now);
                         if let Some((_, offer)) = &mut pc.pending {
                             pc.offer_id += 1;
                             offer.id = pc.offer_id;
@@ -300,6 +303,7 @@ impl Engine {
                 self.request_codec_keyframe(track.key, layer, codec, now)
             }
             Relay::SubState { sub, connected } => self.on_sub_state(sub.pid, connected, now),
+            Relay::SubLink { sub, link } => self.on_client_link(sub.pid, true, link, now),
             Relay::SubStats { sub, loss, rtt_ms } => self.on_sub_stats(sub.pid, loss, rtt_ms),
             Relay::DownState { sub, track, state } => {
                 // only an existing subscription's state (a late report for a
@@ -347,7 +351,7 @@ impl Engine {
         self.relay(track.home, Relay::DownState { sub, track, state }, now);
     }
 
-    fn want_keyframe(&mut self, track: TrackRef, layer: u8, codec: Option<Codec>, now: Instant) {
+    pub(crate) fn want_keyframe(&mut self, track: TrackRef, layer: u8, codec: Option<Codec>, now: Instant) {
         self.relay(track.home, Relay::KeyframeReq { track, layer, codec }, now);
     }
 
