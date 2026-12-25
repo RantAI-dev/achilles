@@ -19,6 +19,7 @@ const ALL = 'mic camera share';
 const UNTIL_ANSWER = 'Your microphone, camera and screen share stay off until your withdrawal or your Stay has reached the server.';
 const UNTIL_END =
   'Your microphone, camera and screen share stay off until your withdrawal has reached the server or the recording has ended.';
+const COULD_NOT_ASK = 'Could not check whether this meeting is being recorded, so your device stays off. Please try again.';
 const refused = () => { throw new ApiError({ status: 409, code: 'conflict', message: 'refused' }); };
 const unreachable = () => { throw new Error('offline'); };
 
@@ -180,6 +181,68 @@ describe('when a recording ends and the withdrawal from it', () => {
   }
 });
 
+/** How the page learns that the first recording is over. */
+type End = 'an event said that it ended' | 'a poll named no recording' | 'another recording took its place';
+const ENDS: End[] = ['an event said that it ended', 'a poll named no recording', 'another recording took its place'];
+const OPEN: Withdrawal[] = ['has no answer', 'waits for its next try', 'was not stored'];
+const LATER_AT = '2026-12-14T10:40:00.000Z';
+
+/** Nothing records any more, and the person has microphone and camera on. */
+async function firstIsOver(page: Page, end: End) {
+  if (end === 'an event said that it ended') await firstEnds(page, NONE);
+  if (end === 'another recording took its place') {
+    await firstEnds(page, TRUE);
+    await page.stay();
+    await page.pass(1_000);
+  }
+  if (end !== 'an event said that it ended') {
+    page.serverSays(null);
+    await page.flag(false);
+    await page.poll();
+    await page.pass(1_000);
+  }
+  await page.turn('share', false);
+  await page.turn('mic', true);
+  await page.turn('camera', true);
+  expect([page.live(), page.notice(), page.line()]).toEqual(['mic camera', 'none', '']);
+}
+
+describe('when a later recording runs before the server has named it', () => {
+  for (const withdrawal of OPEN) {
+    for (const end of ENDS) {
+      const name = `and the withdrawal from the first ${withdrawal}, after ${end}`;
+      it(`${name}: Stay turns on what was on, the buttons work and no line stands`, async () => {
+        const { page, answer } = await withdrawnFromFirst(withdrawal);
+        await firstIsOver(page, end);
+
+        await page.flag(true);
+        await page.pass(1_000);
+        expect([page.live(), page.notice()]).toEqual(['nothing', 'unnamed']);
+        await page.stay();
+        await page.pass(1_000);
+        expect([page.live(), page.notice(), page.line()]).toEqual(['mic camera', 'none', '']);
+        await page.turn('camera', false);
+        await page.turn('camera', true);
+        expect(page.live()).toBe('mic camera');
+
+        // What the server says about the first withdrawal is about a recording that is over.
+        await answer('rec-1', withdrawal === 'has no answer' ? refused : undefined);
+        await page.pass(1_000);
+        expect([page.live(), page.line()]).toEqual(['mic camera', '']);
+
+        const later = end === 'another recording took its place' ? 'rec-3' : 'rec-2';
+        page.serverSays({ ...makeActiveRec(later, 'recording', LATER_AT), sessionNumber: 3, startedAt: LATER_AT });
+        await page.poll();
+        await page.pass(1_000);
+        await page.turn('camera', false);
+        await page.turn('camera', true);
+        expect([page.live(), page.notice(), page.line()]).toEqual(['mic camera', 'none', '']);
+        page.stop();
+      });
+    }
+  }
+});
+
 describe('when the page hears of the end before the media room does, and the withdrawal has no answer', () => {
   it('a cut right after it brings back what was on', async () => {
     const { page } = await withdrawnFromFirst('has no answer');
@@ -188,6 +251,26 @@ describe('when the page hears of the end before the media room does, and the wit
     expect([page.live(), page.notice()]).toEqual([ALL, 'none']);
     await cut(page, false);
     expect(page.live()).toBe('mic camera');
+    page.stop();
+  });
+});
+
+describe('when the server cannot be asked as the end of the recording is about to give the devices back', () => {
+  it('they stay off as the line says, also after a later cut, until the person turns them on', async () => {
+    const { page } = await withdrawnFromFirst('has no answer');
+    await cut(page, true);
+    expect(page.live()).toBe('nothing');
+    page.serverFails(true);
+    await page.event('rec-1', 'processing', 30, true);
+    await page.pass(1_000);
+    expect([page.live(), page.line()]).toEqual(['nothing', COULD_NOT_ASK]);
+
+    page.serverFails(false);
+    page.serverSays(null);
+    await cut(page, false);
+    expect(page.live()).toBe('nothing');
+    await page.turn('mic', true);
+    expect(page.live()).toBe('mic');
     page.stop();
   });
 });
