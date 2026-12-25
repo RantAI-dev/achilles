@@ -1,10 +1,16 @@
 // What a fetched meeting tells about a recording, and how old the word that nothing runs may be.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { QueryClient } from '@tanstack/react-query';
 import type { ActiveRecordingResponse } from '../../../api/clients/meetingRecordings';
+import type { MeetingDetail } from '../../../api/clients/meetings';
+import type { Transport } from '../../../api/http';
+import { meetingKeys } from '../../../api/queries/meetingKeys';
+import { createSessionConsentState } from '../state/recordingConsentFlow';
 import { createLivekitRunTracker, isServerNoneTooOld } from '../state/recordingConsentRunTracker';
+import { createRoomAnswers, noteJoinAnswer } from '../state/recordingRoomAnswer';
 import {
   getDetailFetchedStamp, getEffectiveActiveRecording, getMonotonicRecording, markDetailFetchStarted, markDetailFetchSucceeded,
-  markDetailSetData, recordRecordingChange, resetRecordingConsent,
+  markDetailSetData, nextRecordingClockSeq, recordRecordingChange, resetRecordingConsent,
 } from '../state/recordingState';
 
 const MEETING_ID = 'meeting-1';
@@ -23,11 +29,14 @@ function fetched(says: ActiveRecordingResponse | null) {
   return getDetailFetchedStamp(0, MEETING_ID)!;
 }
 /** An event about the recording arrives. */
-const told = (status: 'recording' | 'processing', at: number) =>
+const told = (status: 'recording' | 'processing', at: number, recording = REC_1) =>
   recordRecordingChange(0, {
-    ...REC_1, meetingId: MEETING_ID, recordingId: REC_1.id, status, updatedAt: minute(at),
+    ...recording, meetingId: MEETING_ID, recordingId: recording.id, status, updatedAt: minute(at),
     endedAt: status === 'processing' ? minute(at) : null, endReason: status === 'processing' ? 'stopped' : null,
   });
+/** The recording before rec-1, and the one after it. */
+const REC_0: ActiveRecordingResponse = { ...REC_1, id: 'rec-0', startedAt: '2026-12-14T09:00:00.000Z', updatedAt: '2026-12-14T09:00:00.000Z' };
+const REC_2: ActiveRecordingResponse = { ...REC_1, id: 'rec-2', sessionNumber: 2, startedAt: minute(20), updatedAt: minute(20) };
 const kept = () => getMonotonicRecording(0, MEETING_ID);
 /** The recording that the page shows when its copy of the meeting names `named`. */
 const shown = (named: ActiveRecordingResponse | null) =>
@@ -63,6 +72,110 @@ describe('a fetched meeting that names a recording', () => {
     told('processing', 5);
     markDetailFetchSucceeded(0, MEETING_ID, undefined, REC_1);
     expect([kept()?.status, shown(REC_1)]).toEqual(['processing', null]);
+  });
+
+  it('is kept when an event about a recording that is over came after the question had left', () => {
+    markDetailFetchStarted(0, MEETING_ID);
+    told('processing', 1, REC_0);
+    markDetailFetchSucceeded(0, MEETING_ID, undefined, REC_1);
+    expect([kept()?.id, shown(null)]).toEqual(['rec-1', 'rec-1']);
+  });
+
+  describe('when events have ended that recording and the one after it since the question left', () => {
+    beforeEach(() => {
+      markDetailFetchStarted(0, MEETING_ID);
+      told('processing', 5);
+      told('recording', 20, REC_2);
+      told('processing', 25, REC_2);
+      markDetailFetchSucceeded(0, MEETING_ID, undefined, REC_1);
+    });
+
+    it('does not bring it back', () => {
+      expect([kept()?.id, shown(REC_1)]).toEqual(['rec-2', null]);
+    });
+
+    it('does not bring it back from a copy of the meeting that was written by hand', () => {
+      markDetailSetData(0, MEETING_ID);
+      expect(shown(REC_1)).toBe(null);
+    });
+
+    it('shows it again when a meeting that was asked for after those events names it', () => {
+      fetched(REC_1);
+      expect(shown(REC_1)).toBe('rec-1');
+    });
+  });
+});
+
+const NOT_ENFORCED = { ...REC_1, isConsentEnforced: false };
+
+describe('a meeting that the page asked for by itself and that names a recording', () => {
+  /** The page asks for the meeting now. The answer arrives when the returned function is called. */
+  function asks() {
+    let arrive: (meeting: MeetingDetail) => void = () => {};
+    const transport = { request: () => new Promise((resolve) => { arrive = resolve; }) } as unknown as Transport;
+    const queryClient = new QueryClient();
+    const consent = createSessionConsentState();
+    const meeting = () => queryClient.getQueryData<MeetingDetail>(meetingKeys.detail(0, MEETING_ID));
+    const answers = createRoomAnswers({
+      transport, queryClient, consent, meetingId: MEETING_ID, epoch: () => 0, meeting,
+      detailFetched: () => getDetailFetchedStamp(0, MEETING_ID),
+    });
+    consent.roomCheck.answers = answers;
+    const asking = answers.askAgain();
+    return async (says: ActiveRecordingResponse) => {
+      arrive({ id: MEETING_ID, kind: 'instant', updatedAt: minute(0), participants: [], activeRecording: says } as unknown as MeetingDetail);
+      await asking;
+    };
+  }
+
+  it('ends with a poll that left after that question and names none, also when the poll arrives after the answer', async () => {
+    const answer = asks();
+    markDetailFetchStarted(0, MEETING_ID);
+    await answer(REC_1);
+    expect(shown(REC_1)).toBe('rec-1');
+    markDetailFetchSucceeded(0, MEETING_ID, undefined, null);
+    expect(shown(null)).toBe(null);
+  });
+
+  it('leaves alone what an event said about that recording after the question had left', async () => {
+    const answer = asks();
+    told('recording', 0);
+    await answer(NOT_ENFORCED);
+    expect(kept()?.isConsentEnforced).toBe(true);
+  });
+});
+
+describe('a join answer that names a recording', () => {
+  const asks = () => ({ atMs: Date.now(), seq: nextRecordingClockSeq() });
+
+  it('is kept from the time it was asked for', () => {
+    const asked = asks();
+    nextRecordingClockSeq();
+    noteJoinAnswer(0, MEETING_ID, { activeRecording: REC_1 }, asked);
+    expect([kept()?.id, kept()?.receivedSeq]).toEqual(['rec-1', asked.seq]);
+  });
+
+  it('leaves alone what an event said about that recording after the question had left', () => {
+    const asked = asks();
+    told('recording', 0);
+    noteJoinAnswer(0, MEETING_ID, { activeRecording: NOT_ENFORCED }, asked);
+    expect(kept()?.isConsentEnforced).toBe(true);
+  });
+
+  it('is kept when an event about a recording that is over came after the question had left', () => {
+    const asked = asks();
+    told('processing', 1, REC_0);
+    noteJoinAnswer(0, MEETING_ID, { activeRecording: REC_1 }, asked);
+    expect(kept()?.id).toBe('rec-1');
+  });
+
+  it('does not bring back a recording that events have ended, with the one after it, since the question left', () => {
+    const asked = asks();
+    told('processing', 5);
+    told('recording', 20, REC_2);
+    told('processing', 25, REC_2);
+    noteJoinAnswer(0, MEETING_ID, { activeRecording: REC_1 }, asked);
+    expect([kept()?.id, shown(null)]).toEqual(['rec-2', null]);
   });
 });
 
