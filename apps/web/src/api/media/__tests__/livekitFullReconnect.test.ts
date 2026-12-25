@@ -204,7 +204,7 @@ describe('when a full reconnect begins', () => {
   });
 
   for (const [slow, source, rest] of [
-    ['microphone', Microphone, 'mic'], ['camera', Camera, 'camera'], ['shared screen', ScreenShare, 'share sound'],
+    ['microphone', Microphone, [Microphone]], ['camera', Camera, [Camera]], ['shared screen', ScreenShare, [ScreenShare, ScreenShareAudio]],
   ] as const) {
     it(`does not wait for the ${slow} to turn the others off`, async () => {
       const { session, room, local, page, devices } = await allOn();
@@ -213,10 +213,11 @@ describe('when a full reconnect begins', () => {
       page.mayPublish = false;
       room.beginRestart();
       await settle();
-      expect(devices()).toBe(rest);
+      // It counts as off for the page while its track is still there.
+      expect([local.live(), devices()]).toEqual([[...rest], 'nothing']);
       held.open();
       await settle();
-      expect(devices()).toBe('nothing');
+      expect([local.live(), devices()]).toEqual([[], 'nothing']);
       await session.leave();
     });
   }

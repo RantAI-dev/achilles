@@ -1,7 +1,7 @@
 // What the page publishes through a full reconnect, in which the media kit publishes the devices again before the
 // page hears that the connection is back.
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
-import { cleanup } from '@testing-library/react';
+import { act, cleanup } from '@testing-library/react';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
 import {
@@ -228,6 +228,85 @@ describe('a server that changes what it asks for during the cut', () => {
     expect(page.line()).toMatch(CHECKING);
     await answer();
     expect([page.live(), page.line()]).toEqual(['mic camera', BOTH]);
+    page.stop();
+  });
+});
+
+describe('a camera that takes longer to go off than the page waits', () => {
+  const shown = (page: Page) => page.state().session!.getSnapshot().participants.find((p) => p.isLocal)!.cameraOn;
+
+  for (const how of ['restart', 'resume'] as const) {
+    /** The connection is back and reported, and the camera is still on its way off. */
+    async function reportedEarly() {
+      const page = await joined(true);
+      let cameraIsOff = () => {};
+      FakeRoom.cameraOff = new Promise<void>((resolve) => { cameraIsOff = resolve; });
+      const answer = page.holdAnswers();
+      await page.cut(how);
+      await back(page, false);
+      await page.pass(1000);
+      expect(page.line()).toMatch(CHECKING);
+      return { page, answer, lands: async () => { cameraIsOff(); FakeRoom.cameraOff = null; await settle(); } };
+    }
+
+    it(`comes back with the answer (${how})`, async () => {
+      const { page, answer, lands } = await reportedEarly();
+      await lands();
+      expect(page.live()).toBe('nothing');
+      await answer();
+      expect([page.live(), page.line()]).toEqual(['mic camera', BOTH]);
+      page.stop();
+    });
+
+    it(`comes back when the answer is there first (${how})`, async () => {
+      const { page, answer, lands } = await reportedEarly();
+      await answer();
+      await lands();
+      expect([page.live(), page.line()]).toEqual(['mic camera', BOTH]);
+      page.stop();
+    });
+
+    for (const [last, live] of [['on', 'mic camera'], ['off', 'mic']] as const) {
+      it(`follows the last press of the person before the answer (${last}, ${how})`, async () => {
+        const { page, answer, lands } = await reportedEarly();
+        const press = async (on: boolean) => { await act(async () => { void page.state().session!.setCamera(on); await Promise.resolve(); }); };
+        await press(false);
+        if (last === 'on') await press(true);
+        await lands();
+        await answer();
+        expect(page.live()).toBe(live);
+        page.stop();
+      });
+    }
+  }
+
+  it('shows as off at once, and as on again when it could not be turned off', async () => {
+    const page = await joined(true);
+    let fails = () => {};
+    FakeRoom.cameraOff = new Promise<void>((_, reject) => { fails = () => reject(new Error('busy')); });
+    page.holdAnswers();
+    await page.cut('resume');
+    await back(page, false);
+    await page.pass(1000);
+    expect(shown(page)).toBe(false);
+    fails();
+    await settle();
+    expect([page.live(), shown(page)]).toEqual(['camera', true]);
+    page.stop();
+  });
+
+  it('shows as on until a press of the person has turned it off', async () => {
+    const page = await joined(true);
+    let cameraIsOff = () => {};
+    FakeRoom.cameraOff = new Promise<void>((resolve) => { cameraIsOff = resolve; });
+    const pressed = page.state().session!.setCamera(false);
+    await page.flag(false);
+    expect(shown(page)).toBe(true);
+    cameraIsOff();
+    await act(() => pressed);
+    expect(shown(page)).toBe(false);
+    await page.turn('camera', true);
+    expect([shown(page), page.live()]).toEqual([true, 'mic camera']);
     page.stop();
   });
 });
