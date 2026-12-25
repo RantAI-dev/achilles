@@ -131,6 +131,9 @@ if [ "\${1:-}" = "ps" ]; then
     exit 0
   fi
 fi
+if [ "\${1:-}" = "image" ] && [ "\${2:-}" = "inspect" ]; then
+  [ -f "$FAKE_DIR/recorder-image-missing" ] && [[ "\$args" == *" achilles-recorder:"* ]] && exit 1
+fi
 if [ "\${1:-}" = "inspect" ] && [[ "\$args" == *"com.docker.compose.service"* ]] && [[ "\$args" == *" cid-rec-cap "* ]]; then
   echo "recorder-capture"; exit 0
 fi
@@ -513,6 +516,17 @@ lacks '^up-postgres '; lacks '^validate '; lacks '^stop server'; lacks '^restore
 # Inside stg_up, a failing prereq check returns non-zero instead of exiting so `|| ...` runs.
 handler_ran="$(PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh'; stg_up -d || echo CAUGHT" 2>/dev/null)"
 [ "$handler_ran" = "CAUGHT" ] || fail "stg_up exited instead of returning non-zero: '$handler_ran'"
+teardown
+
+media_recorder_setup "missing local recorder image stops deploy and stg_up with docker load hint" h_cap h_cmp
+: >"$FAKE_DIR/recorder-image-missing"
+: >"$FAKE_DIR/log"
+run deploy.sh
+expect_rc_nonzero
+grep -qF "docker load" "$T/out" || fail "missing docker load hint: $(cat "$T/out")"
+lacks '^pull '; lacks '^dump '; lacks '^migrate '; lacks '^up '
+PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh'; stg_up -d" >"$T/out" 2>&1 && fail "stg_up succeeded with missing recorder image"
+grep -qF "docker load" "$T/out" || fail "stg_up missing docker load hint: $(cat "$T/out")"
 teardown
 
 # --- 5. object-backup.sh: state filtering and recording-logs/ exclusion -----------------------
