@@ -245,6 +245,8 @@ impl EngineHandle {
         .await
     }
 
+    /// The attributes in the request are added to those the person has. When all of them together
+    /// are over the limit of the engine, nothing is changed.
     pub async fn update_participant(
         &self,
         request: pb::UpdateParticipantRequest,

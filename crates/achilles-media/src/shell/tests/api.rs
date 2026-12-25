@@ -205,6 +205,74 @@ async fn a_change_of_somebody_reaches_them_and_the_sum_of_attributes_has_a_limit
     server.finish().await;
 }
 
+/// They are asked for at the same moment, and each of them fits alone.
+#[tokio::test]
+async fn of_two_updates_at_once_only_one_gets_the_room_that_is_left() {
+    let server = Server::start(|_| {}).await;
+    let (_rina, _) = server.join("rina").await;
+    let most = server.serving.shell.config.limits.attributes;
+    let update = |key: &str| {
+        let more = "a".repeat(most * 2 / 3);
+        let request = json!({ "room": ROOM, "identity": "rina", "attributes": { key: more } });
+        let server = &server;
+        async move {
+            let call = server.call("UpdateParticipant", admin(ROOM), &request);
+            call.await
+        }
+    };
+    for round in 0..10 {
+        let (one, two) = tokio::join!(update("one"), update("two"));
+        let (done, refused) = if one.status == 200 {
+            (one, two)
+        } else {
+            (two, one)
+        };
+        assert_eq!(done.status, 200, "round {round}: {done:?}");
+        failed(&refused, 400, "invalid_argument");
+        let none = json!({ "one": "", "two": "" });
+        let none = json!({ "room": ROOM, "identity": "rina", "attributes": none });
+        let empty = server.call("UpdateParticipant", admin(ROOM), &none).await;
+        assert_eq!(empty.status, 200, "{empty:?}");
+    }
+    server.finish().await;
+}
+
+/// The list says what may be published, and an empty one means everything.
+#[tokio::test]
+async fn a_source_that_nobody_knows_is_refused_in_both_forms() {
+    let server = Server::start(|_| {}).await;
+    let (_rina, _) = server.join("rina").await;
+    let request = |sources: Vec<i32>| pb::UpdateParticipantRequest {
+        room: ROOM.into(),
+        identity: "rina".into(),
+        permission: Some(pb::ParticipantPermission {
+            can_publish: true,
+            can_publish_sources: sources,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let bearer = format!("Bearer {}", server.api_token(admin(ROOM)));
+    let known = pb::TrackSource::Microphone as i32;
+    for (sources, status) in [(vec![known, 999], 400), (vec![-1], 400), (vec![known], 200)] {
+        let permission = json!({ "canPublish": true, "canPublishSources": sources });
+        let json = json!({ "room": ROOM, "identity": "rina", "permission": permission });
+        let answer = server.call("UpdateParticipant", admin(ROOM), &json).await;
+        assert_eq!(answer.status, status, "{answer:?}");
+        if status == 400 {
+            failed(&answer, 400, "invalid_argument");
+        }
+        let body = request(sources).encode_to_vec();
+        let answer = server.post("UpdateParticipant", Some(&bearer), PROTOBUF, body);
+        let answer = answer.await;
+        assert_eq!(answer.status, status, "{answer:?}");
+        if status == 400 {
+            failed(&answer, 400, "invalid_argument");
+        }
+    }
+    server.finish().await;
+}
+
 #[tokio::test]
 async fn data_goes_to_a_room_that_is_there() {
     let server = Server::start(|_| {}).await;
