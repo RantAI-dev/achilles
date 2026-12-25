@@ -401,7 +401,7 @@ rm -f "$FAKE_DIR/server-stop-fail"
 # Signal mid-restore -> scratch DB is dropped and both server and recorder are started back up.
 : >"$FAKE_DIR/signal-during-restore"; : >"$FAKE_DIR/log"
 run restore.sh "$T/dump"; expect_nonzero
-grep -q '^psql-drop-scratch$' < <(sed -n '/^restore /,$p' "$FAKE_DIR/log") \
+grep -q '^psql-drop-scratch$' < <(sed -n '/^create-database achilles_restore$/,$p' "$FAKE_DIR/log") \
   || fail "on_signal did not drop scratch DB after restore: $(tr '\n' '|' <"$FAKE_DIR/log")"
 has_re '^up server$'
 has_re '^rec-start .* recorder-capture$'
