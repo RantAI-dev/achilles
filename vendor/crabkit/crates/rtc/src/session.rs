@@ -922,6 +922,7 @@ impl Engine {
             self.close_participant(pid, pb::DisconnectReason::JoinFailure, true);
         }
         self.away_tick(now);
+        self.ask_for_kept_keyframes(now);
         self.update_speakers(now);
         self.update_connection_quality(now);
         self.rpc_tick(now);

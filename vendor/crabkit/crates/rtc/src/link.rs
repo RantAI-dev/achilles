@@ -750,15 +750,9 @@ impl Engine {
     }
 
     /// Keyframe request for a proxy track (false: not one).
-    pub(crate) fn proxy_keyframe(&mut self, key: TrackKey, layer: u8, codec: Option<Codec>, now: Instant) -> bool {
-        let Some(t) = self.tracks.get_mut(&key) else { return false };
+    pub(crate) fn proxy_keyframe(&mut self, key: TrackKey, layer: u8, codec: Option<Codec>) -> bool {
+        let Some(t) = self.tracks.get(&key) else { return false };
         let Some((link, remote)) = t.proxy else { return false };
-        if let Some(enc) = t.encodings.iter_mut().find(|e| e.layer == layer && codec.is_none_or(|c| c == e.codec)) {
-            if enc.last_keyframe_request.is_some_and(|at| now.duration_since(at) < crate::media::KEYFRAME_THROTTLE) {
-                return true;
-            }
-            enc.last_keyframe_request = Some(now);
-        }
         self.link_send(link, frame::Msg::Keyframe(Keyframe { key: remote, layer: u32::from(layer), codec: codec.map(codec_code) }));
         true
     }
