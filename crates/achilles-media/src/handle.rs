@@ -44,6 +44,7 @@ pub struct EngineHandle {
     stop: Arc<Stop>,
     wait: Duration,
     decisions_kept: Duration,
+    called_at: Option<i64>,
 }
 
 // The shell shares one handle between all its request handlers.
@@ -64,6 +65,17 @@ impl EngineHandle {
             stop,
             wait,
             decisions_kept,
+            called_at: None,
+        }
+    }
+
+    /// A handle for one call of the server API, whose token was signed at `issued_at` (its `nbf`).
+    /// What the call decides about people counts for every token signed up to then, also when the
+    /// clock of the API server is ahead of ours.
+    pub fn called_at(&self, issued_at: i64) -> Self {
+        Self {
+            called_at: Some(issued_at),
+            ..self.clone()
         }
     }
 
@@ -188,7 +200,13 @@ impl EngineHandle {
     }
 
     pub async fn delete_room(&self, room: String) -> Result<(), HostError> {
-        self.call(|reply| Command::DeleteRoom { room, reply }).await
+        let called_at = self.called_at;
+        self.call(|reply| Command::DeleteRoom {
+            room,
+            called_at,
+            reply,
+        })
+        .await
     }
 
     pub async fn list_participants(
@@ -217,9 +235,11 @@ impl EngineHandle {
         room: String,
         identity: String,
     ) -> Result<(), HostError> {
+        let called_at = self.called_at;
         self.call(|reply| Command::RemoveParticipant {
             room,
             identity,
+            called_at,
             reply,
         })
         .await
@@ -230,8 +250,13 @@ impl EngineHandle {
         request: pb::UpdateParticipantRequest,
     ) -> Result<pb::ParticipantInfo, HostError> {
         let request = Box::new(request);
-        self.call(|reply| Command::UpdateParticipant { request, reply })
-            .await
+        let called_at = self.called_at;
+        self.call(|reply| Command::UpdateParticipant {
+            request,
+            called_at,
+            reply,
+        })
+        .await
     }
 
     pub async fn mute_published_track(
@@ -356,7 +381,7 @@ mod tests {
             panic!("the first command")
         };
         reply.send(Ok(HostStats::default())).unwrap();
-        let Some(Command::DeleteRoom { room, reply }) = commands.recv().await else {
+        let Some(Command::DeleteRoom { room, reply, .. }) = commands.recv().await else {
             panic!("the second")
         };
         assert_eq!(room, "weekly-sync");

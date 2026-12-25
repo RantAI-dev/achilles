@@ -5,6 +5,15 @@
 //! changed, and compares that with the age of the token at every join.
 //!
 //! The list lives in memory, bounded by age and by number.
+//!
+//! **Two clocks.** A token says when it was signed by the clock of the API server, and a decision
+//! falls on this server, whose clock can differ a little. A decision counts for every token that
+//! was signed before it was made, so its time is the highest of three: our own clock, the time at
+//! which the call that asked for it was signed, and the highest time in the tokens that the people
+//! it is about have joined with. The second covers tokens that nobody has shown here yet, because
+//! the API server signs a call at the moment it makes it. The third covers a call that comes from
+//! another API server than the token. Rejected: a fixed number of seconds on top of every
+//! decision, which would keep out somebody who is invited again at once.
 
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
@@ -19,11 +28,27 @@ struct Subject {
     identity: Option<String>,
 }
 
-/// The latest decisions about one subject, with their time in seconds since 1970.
+/// When a decision is made, in seconds since 1970.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Made {
+    /// By our own clock.
+    pub(crate) now: i64,
+    /// By the clock of the API server: when it signed the call. `None` when no call asked for it.
+    pub(crate) called_at: Option<i64>,
+}
+
+/// The time up to which a decision counts for tokens, and its own number.
+#[derive(Debug, Clone, Copy)]
+struct Stamp {
+    at: i64,
+    number: u64,
+}
+
+/// The latest decisions about one subject.
 #[derive(Default)]
 struct Decided {
-    removed: Option<i64>,
-    rights: Option<(i64, pb::ParticipantPermission)>,
+    removed: Option<Stamp>,
+    rights: Option<(Stamp, pb::ParticipantPermission)>,
 }
 
 /// What a token is worth now.
@@ -39,8 +64,14 @@ pub(crate) enum Standing {
 
 pub(crate) struct Decisions {
     decided: HashMap<Subject, Decided>,
-    /// Every decision in the order it was made, to forget the oldest first.
-    order: VecDeque<(i64, Subject)>,
+    /// Every decision in the order it was made, to forget the oldest first. Their times can be
+    /// some seconds out of order, and then one waits here for the one in front of it.
+    order: VecDeque<(Stamp, Subject)>,
+    /// The highest time in the tokens of a person that lies ahead of our clock. Once our clock has
+    /// passed it, every later decision is higher anyway. So an entry is kept only until then, which
+    /// is as long as a token may be early, and the list stays small by itself.
+    ahead: HashMap<Subject, i64>,
+    last: u64,
     keep_secs: i64,
     max: usize,
 }
@@ -50,17 +81,34 @@ impl Decisions {
         Self {
             decided: HashMap::new(),
             order: VecDeque::new(),
+            ahead: HashMap::new(),
+            last: 0,
             keep_secs: i64::try_from(keep.as_secs()).unwrap_or(i64::MAX),
             max: max.max(1),
         }
     }
 
-    pub(crate) fn person_removed(&mut self, room: &str, identity: &str, now: i64) {
-        self.note(room, Some(identity), now).removed = Some(now);
+    /// Somebody joins with a token that was signed at `issued_at`.
+    pub(crate) fn joins(&mut self, room: &str, identity: &str, issued_at: i64, now: i64) {
+        self.ahead.retain(|_, at| *at > now);
+        if issued_at > now {
+            let subject = Subject {
+                room: room.into(),
+                identity: Some(identity.into()),
+            };
+            let highest = self.ahead.entry(subject).or_insert(issued_at);
+            *highest = issued_at.max(*highest);
+        }
     }
 
-    pub(crate) fn room_deleted(&mut self, room: &str, now: i64) {
-        self.note(room, None, now).removed = Some(now);
+    pub(crate) fn person_removed(&mut self, room: &str, identity: &str, made: Made) {
+        let (stamp, decided) = self.note(room, Some(identity), made, |about| about.removed);
+        decided.removed = Some(stamp);
+    }
+
+    pub(crate) fn room_deleted(&mut self, room: &str, made: Made) {
+        let (stamp, decided) = self.note(room, None, made, |about| about.removed);
+        decided.removed = Some(stamp);
     }
 
     pub(crate) fn rights_changed(
@@ -68,16 +116,15 @@ impl Decisions {
         room: &str,
         identity: &str,
         rights: pb::ParticipantPermission,
-        now: i64,
+        made: Made,
     ) {
-        self.note(room, Some(identity), now).rights = Some((now, rights));
+        let before = |about: &Decided| about.rights.as_ref().map(|(stamp, _)| *stamp);
+        let (stamp, decided) = self.note(room, Some(identity), made, before);
+        decided.rights = Some((stamp, rights));
     }
 
     /// What a token that was signed at `issued_at` is worth. Times are whole seconds, so a token
     /// signed in the second of a decision counts as older: the bearer can ask for another one.
-    ///
-    /// `issued_at` comes from the clock of the API server and the time of a decision from the
-    /// clock of this one, so the two have to be in step.
     pub(crate) fn standing(&self, room: &str, identity: &str, issued_at: i64) -> Standing {
         let about = |identity: Option<&str>| {
             self.decided.get(&Subject {
@@ -85,42 +132,69 @@ impl Decisions {
                 identity: identity.map(Into::into),
             })
         };
-        let withdrawn = |decided: &Decided| decided.removed.is_some_and(|at| issued_at <= at);
+        let withdrawn =
+            |decided: &Decided| decided.removed.is_some_and(|stamp| issued_at <= stamp.at);
         let person = about(Some(identity));
         if about(None).is_some_and(withdrawn) || person.is_some_and(withdrawn) {
             return Standing::Withdrawn;
         }
         match person.and_then(|person| person.rights.as_ref()) {
-            Some((at, rights)) if issued_at <= *at => Standing::Rights(rights.clone()),
+            Some((stamp, rights)) if issued_at <= stamp.at => Standing::Rights(rights.clone()),
             _ => Standing::AsSigned,
         }
     }
 
-    fn note(&mut self, room: &str, identity: Option<&str>, now: i64) -> &mut Decided {
+    /// Gives a decision its time and its place in the order. `before` is the last one of the same
+    /// kind about the same subject: a new one replaces it, so it counts for no fewer tokens.
+    fn note(
+        &mut self,
+        room: &str,
+        identity: Option<&str>,
+        made: Made,
+        before: impl Fn(&Decided) -> Option<Stamp>,
+    ) -> (Stamp, &mut Decided) {
         let subject = Subject {
             room: room.into(),
             identity: identity.map(Into::into),
         };
-        self.order.push_back((now, subject.clone()));
-        self.forget(now);
-        self.decided.entry(subject).or_default()
+        // For a room, everybody in it.
+        let concerned = |who: &Subject| match identity {
+            Some(_) => *who == subject,
+            None => who.room == room,
+        };
+        let ahead = self.ahead.iter().filter(|(who, _)| concerned(who));
+        let ahead = ahead.map(|(_, at)| *at).max();
+        let before = self.decided.get(&subject).and_then(before);
+        let others = [made.called_at, ahead, before.map(|stamp| stamp.at)];
+        let at = others.into_iter().flatten().fold(made.now, i64::max);
+        self.last += 1;
+        let stamp = Stamp {
+            at,
+            number: self.last,
+        };
+        self.order.push_back((stamp, subject.clone()));
+        self.forget(made.now);
+        (stamp, self.decided.entry(subject).or_default())
     }
 
+    /// `now` is our own clock. The age of a decision counts from its time, because that is up to
+    /// when tokens were signed that it has to be compared with.
     fn forget(&mut self, now: i64) {
-        while let Some((at, _)) = self.order.front() {
-            let old = at.saturating_add(self.keep_secs) < now;
+        while let Some((oldest, _)) = self.order.front() {
+            let old = oldest.at.saturating_add(self.keep_secs) < now;
             if !old && self.order.len() <= self.max {
                 break;
             }
-            let Some((at, subject)) = self.order.pop_front() else {
+            let Some((oldest, subject)) = self.order.pop_front() else {
                 break;
             };
             let Some(decided) = self.decided.get_mut(&subject) else {
                 continue;
             };
             // A later decision about the same subject has its own place in the order.
-            decided.removed = decided.removed.filter(|removed| *removed > at);
-            decided.rights = decided.rights.take().filter(|(changed, _)| *changed > at);
+            let later = |stamp: &Stamp| stamp.number > oldest.number;
+            decided.removed = decided.removed.filter(later);
+            decided.rights = decided.rights.take().filter(|(stamp, _)| later(stamp));
             if decided.removed.is_none() && decided.rights.is_none() {
                 self.decided.remove(&subject);
             }
@@ -163,6 +237,22 @@ mod tests {
         Decisions::new(Duration::from_secs(600), 100)
     }
 
+    /// By our own clock alone.
+    fn at(now: i64) -> Made {
+        Made {
+            now,
+            called_at: None,
+        }
+    }
+
+    /// Asked for with a call that was signed at `called_at`.
+    fn called(now: i64, called_at: i64) -> Made {
+        Made {
+            now,
+            called_at: Some(called_at),
+        }
+    }
+
     fn silent() -> pb::ParticipantPermission {
         pb::ParticipantPermission {
             can_subscribe: true,
@@ -173,7 +263,7 @@ mod tests {
     #[test]
     fn a_removal_counts_for_older_tokens_of_that_person_only() {
         let mut decisions = decisions();
-        decisions.person_removed(ROOM, "rina", NOW);
+        decisions.person_removed(ROOM, "rina", at(NOW));
         let standing = |room, identity, at| decisions.standing(room, identity, at);
         assert_eq!(standing(ROOM, "rina", NOW - 60), Standing::Withdrawn);
         assert_eq!(standing(ROOM, "rina", NOW), Standing::Withdrawn);
@@ -185,7 +275,7 @@ mod tests {
     #[test]
     fn a_deleted_room_counts_for_everybody() {
         let mut decisions = decisions();
-        decisions.room_deleted(ROOM, NOW);
+        decisions.room_deleted(ROOM, at(NOW));
         assert_eq!(decisions.standing(ROOM, "rina", NOW), Standing::Withdrawn);
         assert_eq!(
             decisions.standing(ROOM, "rina", NOW + 1),
@@ -196,8 +286,8 @@ mod tests {
     #[test]
     fn changed_rights_replace_those_of_an_older_token() {
         let mut decisions = decisions();
-        decisions.person_removed(ROOM, "rina", NOW);
-        decisions.rights_changed(ROOM, "rina", silent(), NOW + 50);
+        decisions.person_removed(ROOM, "rina", at(NOW));
+        decisions.rights_changed(ROOM, "rina", silent(), at(NOW + 50));
         let standing = |at| decisions.standing(ROOM, "rina", at);
         assert_eq!(standing(NOW), Standing::Withdrawn);
         assert_eq!(standing(NOW + 1), Standing::Rights(silent()));
@@ -208,17 +298,17 @@ mod tests {
     #[test]
     fn decisions_are_forgotten_when_no_token_is_that_old() {
         let mut decisions = decisions();
-        decisions.person_removed(ROOM, "rina", NOW);
-        decisions.rights_changed(ROOM, "rina", silent(), NOW + 300);
-        decisions.person_removed(ROOM, "bayu", NOW + 600);
+        decisions.person_removed(ROOM, "rina", at(NOW));
+        decisions.rights_changed(ROOM, "rina", silent(), at(NOW + 300));
+        decisions.person_removed(ROOM, "bayu", at(NOW + 600));
         assert_eq!(decisions.standing(ROOM, "rina", NOW), Standing::Withdrawn);
         // The removal is too old now, and the change of rights is not.
-        decisions.person_removed(ROOM, "sari", NOW + 601);
+        decisions.person_removed(ROOM, "sari", at(NOW + 601));
         assert_eq!(
             decisions.standing(ROOM, "rina", NOW),
             Standing::Rights(silent())
         );
-        decisions.person_removed(ROOM, "sari", NOW + 5000);
+        decisions.person_removed(ROOM, "sari", at(NOW + 5000));
         assert_eq!(decisions.len(), (1, 1));
     }
 
@@ -226,13 +316,111 @@ mod tests {
     fn the_list_has_a_limit_and_the_oldest_goes_first() {
         let mut decisions = decisions();
         for number in 0..250 {
-            decisions.person_removed(ROOM, &format!("guest-{number}"), NOW);
+            decisions.person_removed(ROOM, &format!("guest-{number}"), at(NOW));
         }
         assert_eq!(decisions.len(), (100, 100));
         let standing = |identity| decisions.standing(ROOM, identity, NOW);
         assert_eq!(standing("guest-149"), Standing::AsSigned);
         assert_eq!(standing("guest-150"), Standing::Withdrawn);
         assert_eq!(standing("guest-249"), Standing::Withdrawn);
+    }
+
+    /// The API server is five seconds ahead here. Each kind of decision, with the token of the call.
+    #[test]
+    fn a_decision_counts_for_every_token_signed_before_the_call() {
+        let mut decisions = decisions();
+        decisions.person_removed(ROOM, "rina", called(NOW, NOW + 5));
+        decisions.rights_changed(ROOM, "bayu", silent(), called(NOW, NOW + 5));
+        decisions.room_deleted("standup", called(NOW, NOW + 5));
+        for (at, removed, changed) in [
+            (NOW + 5, Standing::Withdrawn, Standing::Rights(silent())),
+            (NOW + 6, Standing::AsSigned, Standing::AsSigned),
+        ] {
+            assert_eq!(decisions.standing(ROOM, "rina", at), removed);
+            assert_eq!(decisions.standing("standup", "sari", at), removed);
+            assert_eq!(decisions.standing(ROOM, "bayu", at), changed);
+        }
+        // Our own clock is the later one.
+        decisions.person_removed(ROOM, "sari", called(NOW, NOW - 5));
+        assert_eq!(decisions.standing(ROOM, "sari", NOW), Standing::Withdrawn);
+        assert_eq!(
+            decisions.standing(ROOM, "sari", NOW + 1),
+            Standing::AsSigned
+        );
+    }
+
+    /// The call comes from an API server whose clock is behind that of the one that signed the token.
+    #[test]
+    fn a_decision_counts_for_the_tokens_its_people_have_joined_with() {
+        let mut decisions = decisions();
+        decisions.joins(ROOM, "rina", NOW + 7, NOW);
+        decisions.joins(ROOM, "rina", NOW + 4, NOW);
+        decisions.joins(ROOM, "bayu", NOW + 9, NOW);
+        decisions.joins("standup", "rina", NOW + 10, NOW);
+        let standing = |decisions: &Decisions, identity, at| decisions.standing(ROOM, identity, at);
+
+        decisions.rights_changed(ROOM, "rina", silent(), called(NOW, NOW));
+        let rights = Standing::Rights(silent());
+        assert_eq!(standing(&decisions, "rina", NOW + 7), rights);
+        assert_eq!(standing(&decisions, "rina", NOW + 8), Standing::AsSigned);
+        decisions.person_removed(ROOM, "rina", called(NOW, NOW));
+        assert_eq!(standing(&decisions, "rina", NOW + 7), Standing::Withdrawn);
+        assert_eq!(standing(&decisions, "rina", NOW + 8), Standing::AsSigned);
+        // Anybody in the room, and nobody in another one.
+        decisions.room_deleted(ROOM, called(NOW, NOW));
+        assert_eq!(standing(&decisions, "sari", NOW + 9), Standing::Withdrawn);
+        assert_eq!(standing(&decisions, "sari", NOW + 10), Standing::AsSigned);
+    }
+
+    #[test]
+    fn the_time_of_a_token_is_kept_until_our_clock_has_passed_it() {
+        let mut decisions = decisions();
+        decisions.joins(ROOM, "sari", NOW, NOW);
+        assert!(decisions.ahead.is_empty(), "our clock is not behind it");
+        decisions.joins(ROOM, "rina", NOW + 5, NOW);
+        decisions.joins(ROOM, "bayu", NOW + 5, NOW + 4);
+        assert_eq!(decisions.ahead.len(), 2);
+        decisions.joins(ROOM, "sari", NOW, NOW + 5);
+        assert!(decisions.ahead.is_empty());
+        decisions.person_removed(ROOM, "rina", at(NOW + 5));
+        assert_eq!(
+            decisions.standing(ROOM, "rina", NOW + 5),
+            Standing::Withdrawn
+        );
+    }
+
+    #[test]
+    fn a_decision_replaces_an_earlier_one_for_all_its_tokens() {
+        let mut decisions = decisions();
+        decisions.rights_changed(ROOM, "rina", Default::default(), called(NOW, NOW + 8));
+        decisions.rights_changed(ROOM, "rina", silent(), at(NOW + 1));
+        decisions.person_removed(ROOM, "bayu", called(NOW, NOW + 8));
+        decisions.person_removed(ROOM, "bayu", at(NOW + 1));
+        let standing = |identity| decisions.standing(ROOM, identity, NOW + 8);
+        assert_eq!(standing("rina"), Standing::Rights(silent()));
+        assert_eq!(standing("bayu"), Standing::Withdrawn);
+    }
+
+    /// Their times are not in order here, and the list holds two.
+    #[test]
+    fn a_decision_ahead_of_our_clock_makes_no_other_one_forgotten_earlier() {
+        let mut decisions = Decisions::new(Duration::from_secs(600), 2);
+        decisions.person_removed(ROOM, "rina", at(NOW));
+        decisions.person_removed(ROOM, "bayu", called(NOW + 600, NOW + 610));
+        assert_eq!(decisions.standing(ROOM, "rina", NOW), Standing::Withdrawn);
+        // The first is too old now. The second counts from its own time.
+        decisions.person_removed(ROOM, "sari", at(NOW + 1210));
+        let standing = |identity, at| decisions.standing(ROOM, identity, at);
+        assert_eq!(standing("rina", NOW), Standing::AsSigned);
+        assert_eq!(standing("bayu", NOW + 610), Standing::Withdrawn);
+        assert_eq!(standing("sari", NOW + 1210), Standing::Withdrawn);
+        // The later of two about one person stays when the list is full, also when both have one time.
+        decisions.person_removed(ROOM, "sari", at(NOW + 1210));
+        decisions.person_removed(ROOM, "bayu", at(NOW + 1210));
+        assert_eq!(
+            decisions.standing(ROOM, "sari", NOW + 1210),
+            Standing::Withdrawn
+        );
     }
 
     #[test]
