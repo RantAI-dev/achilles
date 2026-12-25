@@ -1,8 +1,9 @@
 /** Pure judges for the two calm-room rows. */
 import { median } from '../metrics/median.ts';
+import { BAD_SOUND_SHARE, MAX_BAD_MINUTES, soundByWay, type ReadMinute } from './calmSound.ts';
 import { buildPlan, minuteContext, planAsRun } from './plan.ts';
 import { absences, lostReloads, reloadSpans } from './reloads.ts';
-import type { Act, CalmComparison, CalmMinute, JudgeRow, Sample, SampleGap, SoakConfig } from './types.ts';
+import type { Act, CalmComparison, CalmMinute, JudgeRow, Sample, SampleGap, SoakConfig, WaySound } from './types.ts';
 
 const MINUTE_MS = 60_000;
 const CALM_FROZEN_DELTA_MS = 500;
@@ -52,6 +53,22 @@ function hasClockStep(acts: readonly Act[], start: number, end: number): boolean
 const inSpans = (spans: readonly { start: number; end: number }[], start: number, end: number): boolean =>
   spans.some((sp) => start < sp.end && end > sp.start);
 
+/** The minutes before the leaving whose ways say something. */
+function readMinutes(acts: readonly Act[], minutes: readonly CalmMinute[], leaveAt: number): ReadMinute[] {
+  const spans = reloadSpans(acts, leaveAt);
+  const away = absences(spans);
+  return minutes.flatMap((m) => {
+    if (m.start >= leaveAt || m.voided || hasClockStep(acts, m.start, m.end) || hasRigFault(acts, 'calm', m.start, m.end)) return [];
+    // A folder that does not say who said what excuses the whole minute of a reload.
+    if (m.strayDisconnects === undefined && (m.reloading || inSpans(spans, m.start, m.end))) return [];
+    return [{ minute: m, absent: new Set(away.filter((a) => a.start < m.end && a.end > m.start).map((a) => a.who)) }];
+  });
+}
+
+export function calmSound(acts: readonly Act[], minutes: readonly CalmMinute[], lastT: number): WaySound[] {
+  return soundByWay(readMinutes(acts, minutes, acts.find((a) => a.kind === 'calm-leave')?.t ?? lastT));
+}
+
 function hasBadSampleCalm(samples: readonly Sample[], start: number, end: number): boolean {
   return samples.some(
     (s) => s.t >= start && s.t < end && (s.calm.disconnects === null || s.calm.reconnects === null),
@@ -93,8 +110,9 @@ export function judgeCalmAllTime(
   const name = 'Calm room, all the time';
   const leaveAt = acts.find((a) => a.kind === 'calm-leave')?.t ?? lastT;
   const spans = reloadSpans(acts, leaveAt);
-  const away = absences(spans);
   const activeMinutes = calmMinutes.filter((m) => m.start < leaveAt);
+  const read = readMinutes(acts, activeMinutes, leaveAt);
+  const absentIn = new Map(read.map((r) => [r.minute, r.absent]));
 
   if (activeMinutes.length === 0 && samples.length === 0) {
     return { name, outcome: 'can-not-tell', detail: 'no calm room observations recorded' };
@@ -115,8 +133,8 @@ export function judgeCalmAllTime(
         detail: `outside reload at ${fmtTime(m.start, t0)}: disconnects=${disconnects}, reconnects=${reconnects}`,
       };
     }
-    if (!m.voided && !hasClockStep(acts, m.start, m.end) && !hasRigFault(acts, 'calm', m.start, m.end)) {
-      const absent = new Set(away.filter((a) => a.start < m.end && a.end > m.start).map((a) => a.who));
+    const absent = absentIn.get(m);
+    if (absent) {
       const dead = deadWayFault(m, absent);
       if (dead) return { name, outcome: 'fails', firstFailureAt: m.start, detail: `at ${fmtTime(m.start, t0)}: ${dead}` };
     }
@@ -134,6 +152,17 @@ export function judgeCalmAllTime(
         detail: `outside reload at ${fmtTime(s.t, t0)}: disconnects=${disconnects}, reconnects=${reconnects}`,
       };
     }
+  }
+  const worst = soundByWay(read).sort((a, b) => b.badMinutes - a.badMinutes)[0];
+  if (worst && worst.badMinutes > MAX_BAD_MINUTES) {
+    const percent = (share: number) => `${Math.round(share * 100)}%`;
+    return {
+      name,
+      outcome: 'fails',
+      firstFailureAt: worst.firstBadAt,
+      detail: `${worst.way} was silent for more than ${percent(BAD_SOUND_SHARE)} of ${worst.badMinutes} minutes, ` +
+        `the first at ${fmtTime(worst.firstBadAt!, t0)}, at most ${percent(worst.highestShare)}`,
+    };
   }
   const lost = lostReloads(acts)[0];
   if (lost) {

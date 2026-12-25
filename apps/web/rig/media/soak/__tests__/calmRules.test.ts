@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { judgeCalmAllTime, judgeCalmOverload } from '../calmJudge.ts';
+import { BAD_SOUND_SHARE, MAX_BAD_MINUTES } from '../calmSound.ts';
+import { judgeSoak } from '../judge.ts';
 import { buildPlan } from '../plan.ts';
+import { formatReport } from '../report.ts';
 import type { CalmMinute } from '../types.ts';
 import { healthyFixture, HOUR, MIN, T0, toldFixture } from './made.ts';
 
@@ -31,8 +34,10 @@ describe('sound that is gone altogether', () => {
     expect(silence(7 * HOUR, 0.96 * MIN).outcome).toBe('fails');
   });
 
-  test('40 s of a minute gone is not this fault', () => {
-    expect(silence(6 * HOUR, 40_000).outcome).toBe('holds');
+  test('40 s of one minute gone is not this fault', () => {
+    const f = healthyFixture();
+    f.calmMinutes.at(-3)!.ways![0]!.soundGoneMs = 40_000;
+    expect(calmOf(f).outcome).toBe('holds');
   });
 
   test('a minute whose sound device was unsteady says nothing', () => {
@@ -46,6 +51,63 @@ describe('sound that is gone altogether', () => {
     way.soundGoneMs = 30_000;
     way.soundJudgedMs = 31_000;
     expect(calmOf(f).outcome).toBe('fails');
+  });
+});
+
+/** A healthy run in which `ana` hears `cleo` silent for `share` of each of `count` measured minutes. */
+function mostlySilent(count: number, share = BAD_SOUND_SHARE + 0.1, f: ReturnType<typeof healthyFixture> = healthyFixture()) {
+  const minutes = f.calmMinutes.filter((m) => !m.reloading).filter((_, i) => i % 20 === 0).slice(0, count);
+  for (const m of minutes) m.ways!.find((w) => w.viewer === 'ana' && w.from === 'cleo')!.soundGoneMs = share * MIN;
+  return { f, minutes };
+}
+
+describe('sound that is mostly gone', () => {
+  test('one bad minute more than allowed fails, and the detail names them', () => {
+    const { f, minutes } = mostlySilent(MAX_BAD_MINUTES + 1);
+    minutes.at(-1)!.ways![1]!.soundGoneMs = 0.9 * MIN;
+    const row = calmOf(f);
+    expect(row.outcome).toBe('fails');
+    expect(row.firstFailureAt).toBe(minutes[0]!.start);
+    expect(row.detail).toContain(`ana<-cleo was silent for more than ${Math.round(BAD_SOUND_SHARE * 100)}% of ${MAX_BAD_MINUTES + 1} minutes`);
+    expect(row.detail).toContain('at most 90%');
+  });
+
+  test('as many bad minutes as allowed hold, and so does a share that is not above the limit', () => {
+    expect(calmOf(mostlySilent(MAX_BAD_MINUTES).f).outcome).toBe('holds');
+    expect(calmOf(mostlySilent(MAX_BAD_MINUTES + 5, BAD_SOUND_SHARE).f).outcome).toBe('holds');
+  });
+
+  test('the share is taken of the part of the minute that was judged', () => {
+    const { f, minutes } = mostlySilent(MAX_BAD_MINUTES + 1, BAD_SOUND_SHARE / 2);
+    for (const m of minutes) m.ways!.find((w) => w.viewer === 'ana' && w.from === 'cleo')!.soundJudgedMs = MIN / 4;
+    expect(calmOf(f).outcome).toBe('fails');
+  });
+
+  test('a voided minute, a minute without a value and the way of an absent person do not count', () => {
+    const voided = mostlySilent(MAX_BAD_MINUTES + 1);
+    voided.minutes[0]!.voided = true;
+    expect(calmOf(voided.f).outcome).toBe('holds');
+    const unsteady = mostlySilent(MAX_BAD_MINUTES + 1);
+    const way = unsteady.minutes[0]!.ways!.find((w) => w.viewer === 'ana' && w.from === 'cleo')!;
+    Object.assign(way, { soundGoneMs: null, soundReason: 'unsteady-clock' });
+    expect(calmOf(unsteady.f).outcome).toBe('holds');
+    const gone = mostlySilent(MAX_BAD_MINUTES + 1, BAD_SOUND_SHARE + 0.1, toldFixture());
+    const lost = gone.minutes[0]!;
+    gone.f.acts.push(
+      { t: lost.start - 2000, kind: 'calm-reload-start', room: 'calm', who: 'cleo' },
+      { t: lost.start - 1000, kind: 'calm-reload-failed', room: 'calm', who: 'cleo' },
+      { t: lost.start + 90_000, kind: 'calm-reload-start', room: 'calm', who: 'cleo' },
+      { t: lost.start + 100_000, kind: 'calm-reload-end', room: 'calm', who: 'cleo' },
+    );
+    gone.f.acts.sort((a, b) => a.t - b.t);
+    expect(calmOf(gone.f).outcome).toBe('holds');
+  });
+
+  test('the report says of each way its median, its highest share and its bad minutes', () => {
+    const report = judgeSoak(mostlySilent(MAX_BAD_MINUTES).f);
+    const share = ((BAD_SOUND_SHARE + 0.1) * 100).toFixed(1);
+    expect(formatReport(report)).toContain(`- ana<-cleo: median 0.0% silent, highest ${share}%, bad minutes ${MAX_BAD_MINUTES}`);
+    expect(formatReport(report)).toContain('- ben<-ana: median 0.0% silent, highest 0.1%, bad minutes 0');
   });
 });
 
