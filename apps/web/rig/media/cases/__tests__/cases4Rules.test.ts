@@ -296,6 +296,13 @@ const ROWS: Row[] = [
     checkOrReason: HELD_ARRIVES,
   },
   {
+    name: 'first-message: cleo never receives the last held message',
+    which: firstMessage,
+    wrong: { event: (e) => (e.k === 'state' && e.who === 'cleo' && e.name === 'data' && e.detail?.text === 'm-5' ? null : e) },
+    result: 'fail',
+    checkOrReason: HELD_ARRIVES,
+  },
+  {
     name: 'first-message: cleo receives duplicate over 1 s after five messages',
     which: firstMessage,
     wrong: {
