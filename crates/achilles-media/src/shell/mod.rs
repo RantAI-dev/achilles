@@ -47,12 +47,13 @@ use axum::extract::{ConnectInfo, Request as HttpRequest, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, any, get};
+use crabkit_rtc::JoinParams;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use self::connection::{Door, Peer};
-use self::doors::{Doors, Full};
+use self::doors::{Doors, Full, Place};
 pub use self::ending::{CUT_OFF_EXIT_CODE, Ending, end};
 use self::fresh::Changes;
 use self::limits::ShellLimits;
@@ -62,7 +63,7 @@ use self::reports::Reports;
 use self::request::{Arrival, Refusal, Request, Version};
 use self::talk::Talk;
 use self::webhook::{Deliverer, WebhookConfig};
-use crate::{EngineHandle, EventReceiver, HostError, JoinError};
+use crate::{EngineHandle, EventReceiver, HostError, JoinCheck, JoinError, Session};
 
 /// The clock tokens are checked and signed with, in seconds since 1970.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
@@ -339,6 +340,21 @@ impl Shell {
         let longest = self.engine.decisions_kept();
         request.read(&config.keys, &config.limits, longest, (config.clock)())
     }
+
+    /// Asks the engine for somebody who has `place`. Whoever is refused gives it back here, before
+    /// the answer goes out: how long that takes is up to the client.
+    async fn join(
+        &self,
+        place: &Place,
+        params: JoinParams,
+        check: JoinCheck,
+    ) -> Result<Session, HostError> {
+        let joined = self.engine.join_with_token(params, check).await;
+        if joined.is_err() {
+            place.over();
+        }
+        joined
+    }
 }
 
 impl From<Full> for Refusal {
@@ -412,7 +428,7 @@ async fn open(
     place.inspect_err(refused)?;
     // Before the join, so that no change falls between the two.
     let hearing = shell.changes.listen(&room, &params.grants.identity);
-    let joined = shell.engine.join_with_token(params, check).await;
+    let joined = shell.join(peer.place(), params, check).await;
     match joined {
         Ok(session) => {
             tracing::info!(?room, participant = %session.participant_sid, resumed, "joined");
