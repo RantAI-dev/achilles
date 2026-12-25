@@ -83,8 +83,8 @@ pub struct Pc {
     pub rtc: Rtc,
     pub role: PcRole,
     pub ufrag: String,
-    /// when str0m next wants `handle_input(Timeout)`
-    pub next_timeout: Instant,
+    /// when str0m next wants `handle_input(Timeout)`, set by [`Engine::set_timer`](crate::Engine)
+    pub next_timeout: Option<Instant>,
     pub connected: bool,
     pub ever_connected: bool,
     /// server-originated offer awaiting the client's answer (subscriber)
@@ -161,7 +161,7 @@ impl Pc {
             rtc,
             role,
             ufrag,
-            next_timeout: now,
+            next_timeout: Some(now),
             connected: false,
             ever_connected: false,
             pending: None,

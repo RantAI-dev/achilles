@@ -6,8 +6,7 @@
 //! subscriber connections; those are marked dirty and drained before the
 //! batched UDP transmit is flushed, so a fan-out burst becomes one `sendmmsg`.
 
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,6 +24,9 @@ use crate::queue::Notify;
 use crate::room::Room;
 use crate::state::{Participant, ParticipantState, Pid, PublishedTrack, TrackKey};
 use crate::udp::{TxBatch, stun_server_ufrag};
+
+/// str0m gives a connection that waits for nothing a time in a hundred years.
+const NEVER: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Static configuration shared by all engines.
 pub struct EngineConfig {
@@ -105,7 +107,9 @@ pub struct Engine {
     pub(crate) ssrc_map: FxHashMap<(PcId, u32), (TrackKey, u8, crabkit_sfu::Codec)>,
     addr_map: FxHashMap<SocketAddr, PcId>,
     pub(crate) ufrag_map: FxHashMap<String, PcId>,
-    timers: BinaryHeap<Reverse<(Instant, PcId)>>,
+    /// when the connections next want a timeout: at most one entry for each, and none
+    /// for one that waits for nothing (see [`Engine::set_timer`])
+    pub(crate) timers: BTreeSet<(Instant, PcId)>,
     /// one socket per advertised candidate address
     pub(crate) sockets: Vec<MediaSocket>,
     pub(crate) dirty: Vec<PcId>,
@@ -181,7 +185,7 @@ impl Engine {
             ssrc_map: FxHashMap::default(),
             addr_map: FxHashMap::default(),
             ufrag_map: FxHashMap::default(),
-            timers: BinaryHeap::new(),
+            timers: BTreeSet::new(),
             sockets,
             dirty: Vec::new(),
             dirty_set: FxHashSet::default(),
@@ -276,8 +280,9 @@ impl Engine {
     pub(crate) fn add_pc(&mut self, id: PcId, mut pc: Pc) {
         self.ufrag_map.insert(pc.ufrag.clone(), id);
         pc.ufrags = vec![pc.ufrag.clone()];
-        self.timers.push(Reverse((pc.next_timeout, id)));
+        let first = pc.next_timeout.take();
         self.pcs.insert(id, pc);
+        self.set_timer(id, first);
         self.mark_dirty(id);
     }
 
@@ -286,6 +291,9 @@ impl Engine {
     pub(crate) fn remove_pc(&mut self, id: PcId) {
         if let Some(mut pc) = self.pcs.remove(&id) {
             pc.rtc.disconnect();
+            if let Some(t) = pc.next_timeout {
+                self.timers.remove(&(t, id));
+            }
             for u in &pc.ufrags {
                 if self.ufrag_map.get(u) == Some(&id) {
                     self.ufrag_map.remove(u);
@@ -343,16 +351,38 @@ impl Engine {
     }
 
     /// Earliest time any connection wants a timeout.
-    pub fn next_deadline(&mut self) -> Option<Instant> {
-        while let Some(Reverse((t, id))) = self.timers.peek().copied() {
-            match self.pcs.get(&id) {
-                Some(pc) if pc.next_timeout == t => return Some(t),
-                _ => {
-                    self.timers.pop();
-                }
-            }
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.timers.first().map(|(t, _)| *t)
+    }
+
+    /// Set when connection `id` next wants a timeout, `None` for never.
+    pub(crate) fn set_timer(&mut self, id: PcId, at: Option<Instant>) {
+        let Some(pc) = self.pcs.get_mut(&id) else { return };
+        let before = std::mem::replace(&mut pc.next_timeout, at);
+        if before == at {
+            return;
         }
-        None
+        if let Some(t) = before {
+            self.timers.remove(&(t, id));
+        }
+        let Some(t) = at else { return };
+        self.timers.insert((t, id));
+        // wake the timer task iff it sleeps past this deadline
+        if self.armed_deadline.is_none_or(|armed| t < armed) {
+            self.armed_deadline = Some(t);
+            self.timer_notify.notify();
+        }
+    }
+
+    /// The next connection whose timeout is due. Its entry is taken out, so that the
+    /// next one is set even when it is for the same instant.
+    pub(crate) fn take_due(&mut self, now: Instant) -> Option<PcId> {
+        self.timers.first().filter(|(t, _)| *t <= now)?;
+        let (_, id) = self.timers.pop_first()?;
+        if let Some(pc) = self.pcs.get_mut(&id) {
+            pc.next_timeout = None;
+        }
+        Some(id)
     }
 
     /// Network input received on socket `sock` (index into the shard's sockets).
@@ -443,15 +473,8 @@ impl Engine {
 
     /// Fire every due connection timeout.
     pub fn on_timeout(&mut self, now: Instant) {
-        while let Some(Reverse((t, id))) = self.timers.peek().copied() {
-            if t > now {
-                break;
-            }
-            self.timers.pop();
+        while let Some(id) = self.take_due(now) {
             let Some(pc) = self.pcs.get_mut(&id) else { continue };
-            if pc.next_timeout != t {
-                continue;
-            }
             if let Err(e) = pc.rtc.handle_input(Input::Timeout(now)) {
                 tracing::debug!(?id, "rtc timeout error: {e}");
             }
@@ -540,17 +563,9 @@ impl Engine {
                     }
                 }
                 Output::Timeout(t) => {
-                    if pc.next_timeout != t {
-                        // wake the timer task iff it sleeps past this deadline
-                        let earlier = self.armed_deadline.is_none_or(|armed| t < armed);
-                        pc.next_timeout = t;
-                        self.timers.push(Reverse((t, id)));
-                        if earlier {
-                            self.armed_deadline = Some(t);
-                            self.timer_notify.notify();
-                        }
-                    }
-                    if !pc.rtc.is_alive() {
+                    let alive = pc.rtc.is_alive();
+                    self.set_timer(id, (t < now + NEVER).then_some(t));
+                    if !alive {
                         self.on_pc_failed(id, now);
                     }
                     return;
