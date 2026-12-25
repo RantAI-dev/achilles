@@ -129,6 +129,12 @@ export async function bringDevicesBack(
   if (check.question === question) check.isChangingDevices = false;
 }
 
+/** The line asks the person to try again, so nothing turns microphone or camera on later without a press. */
+function forgetWantedAfterFailure(consent: SessionConsentState): void {
+  if (consent.roomCheck.failedAtMs === null || !consent.preReconnectMedia) return;
+  consent.preReconnectMedia = { ...consent.preReconnectMedia, micOn: false, cameraOn: false };
+}
+
 async function turnWantedOn(
   session: MediaSession, consent: SessionConsentState, isStillValid: () => boolean, isPress: boolean
 ): Promise<void> {
@@ -143,10 +149,7 @@ async function turnWantedOn(
   }
   if (!(wanted.micOn && !now.micOn) && !(wanted.cameraOn && !now.cameraOn)) return;
   if (!(await isAnswerRecent(check))) {
-    // The line asks the person to try again, so nothing turns these on later without a press.
-    if (isStillValid() && check.failedAtMs !== null && consent.preReconnectMedia) {
-      consent.preReconnectMedia = { ...consent.preReconnectMedia, micOn: false, cameraOn: false };
-    }
+    if (isStillValid()) forgetWantedAfterFailure(consent);
     return;
   }
   await restoreSessionTracks(
@@ -465,7 +468,10 @@ export async function resumeAfterStay(params: {
   if (check.answers?.isTooOld()) {
     // A notice that opens with the answer turns these on after its own Stay.
     consent.preReconnectMedia = { ...restore, screenSharing: false };
-    if (!(await check.answers.askAgain())) return null;
+    if (!(await check.answers.askAgain())) {
+      if (isSessionActive()) forgetWantedAfterFailure(consent);
+      return null;
+    }
   }
   return (await restoreSessionTracks(session, restore, isSessionActive)) ? restore : null;
 }
@@ -522,6 +528,8 @@ export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void
     consent.preReconnectMedia = decision.nextPreReconnect;
   }
   if (reconnected) check.isChangingDevices = false;
+  // "Your device stays off" is said for as long as the page cannot tell. After that a device can be on.
+  if (check.failedAtMs !== null && !check.answers?.isTooOld()) check.failedAtMs = null;
   const back = check.devicesBack;
   const now = localFlags(snapshot);
   if (back && ((back.mic && !now?.micOn) || (back.camera && !now?.cameraOn))) clearDevicesBack(check);
