@@ -329,6 +329,29 @@ describe('while sending waits, the sender stays empty', () => {
   });
 });
 
+describe('a session that is leaving', () => {
+  it('sends nothing again, also when a wait ends meanwhile', async () => {
+    const { session, pause, resume } = await join();
+    await pause();
+    const given = sincePause('microphone');
+    const leaving = session.leave();
+    await resume();
+    expect([carries('microphone'), carries('camera'), given().filter((id) => id !== null)]).toEqual([null, null, []]);
+    await leaving;
+  });
+
+  it('sends nothing from the press on, also when a wait begins and ends after it', async () => {
+    const { session, pause, resume } = await join();
+    const leaving = session.leave();
+    await settle();
+    expect([carries('microphone'), carries('camera')]).toEqual([null, null]);
+    await pause();
+    await resume();
+    expect([carries('microphone'), carries('camera')]).toEqual([null, null]);
+    await leaving;
+  });
+});
+
 describe('a track that is on its way when sending begins to wait', () => {
   /** The client has made the sender of the share, and the server has not confirmed the track yet. */
   async function shareOnItsWay() {

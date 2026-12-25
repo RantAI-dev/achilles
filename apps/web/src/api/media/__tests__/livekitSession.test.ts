@@ -290,7 +290,7 @@ describe('createLiveKitAdapter', () => {
       adaptiveStream: true,
       dynacast: true,
       disconnectOnPageLeave: false,
-      publishDefaults: { videoCodec: 'vp8' },
+      publishDefaults: { videoCodec: 'vp8', backupCodec: false },
     });
     expect(room.connectCalls).toEqual([
       { serverUrl: baseOptions.serverUrl, token: baseOptions.token },
@@ -312,9 +312,9 @@ describe('createLiveKitAdapter', () => {
     await session.leave();
   });
 
-  it('publishes video as VP8 only', async () => {
+  it('publishes video as VP8 only, on one sender', async () => {
     const session = await createLiveKitAdapter().connect(baseOptions);
-    expect(FakeRoom.lastInstance!.options).toMatchObject({ publishDefaults: { videoCodec: 'vp8' } });
+    expect(FakeRoom.lastInstance!.options).toMatchObject({ publishDefaults: { videoCodec: 'vp8', backupCodec: false } });
     await session.leave();
   });
 
