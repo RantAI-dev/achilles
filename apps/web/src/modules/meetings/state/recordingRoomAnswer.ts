@@ -196,9 +196,8 @@ export function followedWithdrawal(consent: SessionConsentState) {
 export async function turnOffForWithdrawal(session: MediaSession, consent: SessionConsentState, recordingId: string): Promise<void> {
   // A try that fails after the recording has ended keeps nobody out of anything.
   if (consent.roomCheck.answers?.isOver(recordingId)) return;
-  const followed = followWithdrawal(consent, recordingId);
-  if (!followed.isOff) keepWanted(consent, session);
-  followed.isOff = true;
+  keepWanted(consent, session);
+  followWithdrawal(consent, recordingId).isOff = true;
   turnDevicesOff(session, consent);
   notifyRoomCheck(consent.roomCheck);
   await consent.turningOff;
