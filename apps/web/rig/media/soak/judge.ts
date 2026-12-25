@@ -1,4 +1,5 @@
 /** Pure judge for the ten soak rows. A row that could not be measured is never `holds`. */
+import { browserMemoryOf } from './browserMemory.ts';
 import { hasRigFault, judgeCalmAllTime, judgeCalmOverload } from './calmJudge.ts';
 import { drainReading, judgeFilesAndThreads, judgeMemory, restSamples, toRestReading } from './restJudge.ts';
 import { judgeSession, SESSION_ROW } from './sessionJudge.ts';
@@ -244,8 +245,19 @@ function judgeOffice(acts: readonly Act[], samples: readonly Sample[], t0: numbe
   return { name, outcome: 'holds', detail: summary };
 }
 
-function judgeRun(config: SoakConfig, actualMs: number, stopReason: string | undefined, gaps: readonly SampleGap[]): JudgeRow {
+function judgeRun(
+  config: SoakConfig,
+  acts: readonly Act[],
+  actualMs: number,
+  stopReason: string | undefined,
+  gaps: readonly SampleGap[],
+): JudgeRow {
   const name = 'The run';
+  const memory = acts.find((a) => a.kind === 'rig-fault' && a.detail?.browserMemory === true);
+  if (memory) {
+    const detail = `fault of the rig: ${String(memory.detail!.reason)} (ran ${Math.round(actualMs / 60_000)} min)`;
+    return { name, outcome: 'can-not-tell', detail };
+  }
   if (stopReason) return { name, outcome: 'fails', detail: `stopped early after ${Math.round(actualMs / 60_000)} min: ${stopReason}` };
   if (actualMs < config.durationMs - 15_000) return { name, outcome: 'fails', detail: `ran ${Math.round(actualMs / 1000)} s of ${Math.round(config.durationMs / 1000)} s asked` };
   if (gaps.length > 0) {
@@ -273,6 +285,9 @@ function computeNeeds(samples: readonly Sample[], diskWrittenBytes: number | nul
     diskWrittenBytes !== null && actualMs > 0 ? Number(((diskWrittenBytes / MB) * (HOUR / actualMs)).toFixed(1)) : null;
   return { peakContainerMemoryMb, diskWrittenPerHourMb, peakCpuCores };
 }
+
+const withLimit = (read: ReturnType<typeof browserMemoryOf>, limit: string | undefined) =>
+  read ? { ...read, limit: limit ?? 'unknown' } : null;
 
 function collectLkExits(acts: readonly Act[]): LkExit[] {
   const exits: LkExit[] = [];
@@ -325,7 +340,7 @@ export function judgeSoak(given: {
     judgeSession(config, acts, given.sessions ?? [], lastT),
     calmOverload.row,
     judgeOffice(acts, samples, t0, apiGaps),
-    judgeRun(config, actualMs, stopReason, gaps),
+    judgeRun(config, acts, actualMs, stopReason, gaps),
   ];
 
   const actsCorrupt = unreadableFiles.find((u) => u.file === 'acts.ndjson' && !u.onlyLast);
@@ -384,7 +399,7 @@ export function judgeSoak(given: {
     apiGaps,
     ...(unreadableFiles.length > 0 ? { unreadableFiles: [...unreadableFiles] } : {}),
     ...(lkExits.length > 0 ? { lkExits } : {}),
-    needs: computeNeeds(samples, diskWrittenBytes),
+    needs: { ...computeNeeds(samples, diskWrittenBytes), browserMemory: withLimit(browserMemoryOf(samples), config.browserMemory) },
     calmSummary: calmOverload.summary,
   };
 }

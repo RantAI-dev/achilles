@@ -22,6 +22,7 @@ import { fillConfig, readRecipe, type ServerKeys } from '../stack/recipe.ts';
 import { startShaper } from '../stack/shaper.ts';
 import { serverContainer } from '../stack/stack.ts';
 import { joinToken, serviceToken } from '../stack/token.ts';
+import { BROWSER_MEMORY, noteBrowserMemory } from './browserMemory.ts';
 import { openCalmWatcher, type MinuteContext } from './calm.ts';
 import { createSoakClock } from './clock.ts';
 import { createSoakDocker } from './docker.ts';
@@ -122,6 +123,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
       writeAct({ kind: 'stop-reason', detail: { reason: stoppedEarly } });
       link.end(stoppedEarly);
     }
+    await noteBrowserMemory(docker.inspect, CALM_PEOPLE[0]!, writeAct);
     exitCode = await teardownSoak({
       run,
       outDir: out,
@@ -195,7 +197,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
       driver: `${ip.driver}:${PORT}`,
       cores: split.others,
     });
-    browserSpec.memory = '1216m';
+    browserSpec.memory = BROWSER_MEMORY;
     browserSpec.shm = '256m';
     browserSpec.cpus = 2;
     await docker.startCapped(browserSpec);

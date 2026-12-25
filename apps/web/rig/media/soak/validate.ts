@@ -24,6 +24,7 @@ export function sanitizeSample(s: Sample): Sample {
     totalContainerMemoryMb: nonNeg(s.totalContainerMemoryMb),
     totalContainerCpuMs: nonNeg(s.totalContainerCpuMs),
     browserThrottledShare: nonNeg(s.browserThrottledShare),
+    browserMemoryBytes: nonNeg(s.browserMemoryBytes),
     serverThrottledShare: nonNeg(s.serverThrottledShare),
     throttledByContainer: cleanThrottle,
     server: {

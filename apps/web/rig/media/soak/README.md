@@ -19,7 +19,9 @@ bun rig/media/soak/soak.ts --report /tmp/soak-rehearsal
 
 ## What runs
 
-- **Calm room:** three people (`ana`, `ben`, `cleo`) in one browser container (640x360 camera + mic). Every hour (rehearsal: every 6 min) `ana` or `ben` reloads in turn; that minute is marked and not judged. `cleo` never joins again: in the last of these minutes (after 7 h in an 8-hour run) only the signalling is lost, and the same session has to come back.
+- **Calm room:** three people (`ana`, `ben`, `cleo`) in one browser container (640x360 camera + mic). Every hour (rehearsal: every 6 min) `ana` or `ben` reloads in turn. An excuse belongs to that person: what the two others say about their connection counts, and the ways between them have to carry picture and sound. The numbers of such a minute stay out of the comparison. After a third failed try nothing is excused except the ways of that person, and the calm room is `can-not-tell` at best, as it is after any `calm-error` that no later try took back.
+- **The one who stays:** `cleo` never joins again. In the last reload slot, after more than 6 hours, only the signalling is lost, in a minute without overload and 2 minutes away from an overload, a rest and the joining, cut, return and end of an office. The client has 60 s to be connected and to say `reconnected`. A rehearsal keeps 30 s away and, when it can not, takes the farthest minute. `calm-reload-start` says how far it was (`distanceMs`). `ben` is not reloaded in the rehearsal: it is the same code as for `ana`, and a third marked minute would take one of fifteen from the calm room.
+- **One session, all the time:** once a minute `cleo` looks at its own session and track ids, and `ana` or `ben` at what they see of `cleo`. It fails on another id at any look, on `cleo` saying `disconnected` or `reconnecting`, on signalling lost that nobody took away, and on anybody being told that `cleo` left, came or ended a track, also inside an excused minute. Who loads the page again may be told that `cleo` came. It says "not shown" without ids, after more than 5 minutes without a look, when the planned loss was not seen, after a `calm-error` of `cleo`, and, in a run that is no rehearsal, for less than 6 hours in one session.
 - **Overloaded room:** `livekit/livekit-cli:v2.20.1` (`lk load-test`, credentials via environment variables only) through a `rate400` shaping sidecar, alternating on/off (10 min in 8 h run, 2 min in rehearsal).
 - **Churn:** two to three short rooms at a time staying 20–90 s, leaving via SIGTERM, SIGKILL, or `docker network disconnect` (half of cuts return after 5–20 s).
 - **Office cut:** 15 people in one room cut off together once per hour (rehearsal: every 7 min). Odd rounds return after 12 s; even rounds stay gone.
@@ -45,10 +47,11 @@ bun rig/media/soak/soak.ts --report /tmp/soak-rehearsal
 ## Output files
 
 - `config.json`: run settings and seed
+- `sessions.ndjson`: the looks at the ids of the one who stays, and what the clients said about its connection. `--report` on a folder without it reads `events.ndjson` instead, which shows faults but no ids
 - `acts.ndjson`: every join, leave, kill, cut, return, rest, reload, drain, and stop reason
 - `samples.ndjson`: one snapshot after each 10 s pause plus the time one sample takes (load, free memory, free disk, server memory/CPU/files/threads/pid/restarts/panics, API rooms vs expected, joins/returns so far)
 - `calm-minutes.ndjson`: per-minute calm-room frozen time, sound gone, disconnects, reconnects
-- `report.md`: `PASS`/`FAIL`, all nine judged rows, rest table with memory per join, empty drain reading, and resource needs
+- `report.md`: `PASS`/`FAIL`, all ten judged rows, rest table with memory per join, empty drain reading, resource needs, and the memory of the browser container (first, highest, last, limit; it decides nothing)
 
 ## What it can not tell
 
@@ -66,4 +69,5 @@ bun rig/media/soak/soak.ts --report /tmp/soak-rehearsal
   ```
 - `lk load-test` generates synthetic media and does not exercise browser decode/encode paths in churn, overload, or office rooms.
 - If the host cannot read `/proc/<pid>/fd` and the server image lacks `sh`, open files are reported as `unknown` and the row is `can-not-tell` (never `holds`).
+- A browser container that was killed for memory is named as a fault of the rig, and `The run` is `can-not-tell`.
 - Does not measure lip sync or multi-server comparison ratios (use `run/one.ts` and `compare/` for those).
