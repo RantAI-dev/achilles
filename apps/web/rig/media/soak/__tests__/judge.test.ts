@@ -170,7 +170,7 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     h.samples = [];
     expect(rowOf(judgeSoak(h), 'Server').outcome).toBe('can-not-tell');
 
-    // P5: nulls mid-run for 1 h -> can-not-tell naming from and length.
+    // nulls mid-run for 1 h -> can-not-tell naming from and length.
     const p5 = healthyFixture();
     for (const s of p5.samples) {
       if (s.t > T0 + 4 * HOUR && s.t < T0 + 5 * HOUR) {
@@ -181,12 +181,12 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(r5.outcome).toBe('can-not-tell');
     expect(r5.detail).toContain('server unmeasured');
 
-    // P6: running null everywhere -> can-not-tell.
+    // running null everywhere -> can-not-tell.
     const p6 = healthyFixture();
     for (const s of p6.samples) s.server.running = null;
     expect(rowOf(judgeSoak(p6), 'Server').outcome).toBe('can-not-tell');
 
-    // P15: nulls from hour 7 to end -> can-not-tell.
+    // nulls from hour 7 to end -> can-not-tell.
     const p15 = healthyFixture();
     for (const s of p15.samples) {
       if (s.t >= T0 + 7 * HOUR) {
@@ -235,7 +235,7 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     }
     expect(rowOf(judgeSoak(g), 'Open files, threads').outcome).toBe('can-not-tell');
 
-    // P4: intermediate rests missing openFiles -> can-not-tell (must have all planned rests).
+    // intermediate rests missing openFiles -> can-not-tell (must have all planned rests).
     const p4 = healthyFixture();
     const afterHr = buildPlan(p4.config).rests.filter((r) => T0 + r.end - 5000 >= T0 + HOUR);
     for (const r of afterHr.slice(1, -1)) {
@@ -245,7 +245,7 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     }
     expect(rowOf(judgeSoak(p4), 'Open files, threads').outcome).toBe('can-not-tell');
 
-    // P12: two consecutive rests above +5 fails; a single spike holds and names the spike.
+    // two consecutive rests above +5 fails; a single spike holds and names the spike.
     const two = healthyFixture();
     for (const r of afterHr.slice(2, 4)) {
       const s = two.samples.find((x) => Math.abs(x.t - (T0 + r.end - 5000)) <= 20_000)!;
@@ -302,7 +302,7 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     empty.calmMinutes = [];
     expect(rowOf(judgeSoak(empty), 'Calm room, all the time').outcome).toBe('can-not-tell');
 
-    // P0: only 2 calm minutes in 8h -> both calm rows can-not-tell.
+    // only 2 calm minutes in 8h -> both calm rows can-not-tell.
     const p0 = healthyFixture();
     p0.calmMinutes = p0.calmMinutes.slice(0, 2);
     expect(rowOf(judgeSoak(p0), 'Calm room, all the time').outcome).toBe('can-not-tell');
@@ -373,7 +373,7 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(report.pass).toBe(false);
   });
 
-  test('reportFolder reports a truncated trailing line and turns mid-file torn acts can-not-tell (P18)', () => {
+  test('reportFolder reports a truncated trailing line and turns mid-file torn acts can-not-tell', () => {
     const dir = mkdtempSync(join(tmpdir(), 'soak-report-'));
     try {
       const f = healthyFixture();
@@ -451,7 +451,7 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(rowOf(r, 'People').outcome).toBe('holds');
     expect(rowOf(r, 'Calm room beside the overloaded one').outcome).toBe('can-not-tell');
 
-    // Unknown drops (P13a) in one period exclude that period's minutes and report excludedOverload.
+    // Unknown drops in one period exclude that period's minutes and report excludedOverload.
     const u = healthyFixture();
     u.acts.push(
       { t: T0 + 10 * MIN, kind: 'overload-start', room: 'overload', people: 7 },
@@ -604,7 +604,7 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(rowOf(judgeSoak(wide), 'Calm room, all the time').outcome).toBe('can-not-tell');
   });
 
-  test('negative and non-finite readings are treated as null (P1, P2, P3)', () => {
+  test('negative and non-finite readings are treated as null', () => {
     const restWindowsOf = (f: ReturnType<typeof healthyFixture>) =>
       buildPlan(f.config).rests.map((r) => {
         const mark = T0 + r.end - 5000;
