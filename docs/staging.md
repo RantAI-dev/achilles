@@ -60,7 +60,7 @@ the `web` SPA container (`achilles-web`).
   `migrate`, recreates only `server` and `web`, and runs `caddy reload` over `127.0.0.1:2019`
   (`lb_try_duration 20s` bridges brief upstream restarts; `stream_close_delay` allows `4h` on
   `/rtc` and `1h` on `/v1/*`). Live meetings and Egress recordings keep running with zero audio gap.
-- **Media-changing deploys (`caddy`, `livekit`, `egress`, `valkey`, `seaweedfs`):** before dumping or
+- **Media-changing deploys (`caddy`, `livekit` or `media`, `egress`, `valkey`, `seaweedfs`):** before dumping or
   migrating, `deploy.sh` inspects each running media service's `com.docker.compose.config-hash`
   against the target commit's `compose.yaml` without mutating `repo/` or `state/release.env`. If a
   running media service would restart or be removed while LiveKit has active participants or
@@ -257,6 +257,10 @@ If `ACHILLES_LIVEKIT_EGRESS_ENABLED=true` is set in `/etc/achilles-staging/stagi
 missing). Disable Egress first (see "Optional Egress & Valkey") before rolling back to a
 pre-Egress commit.
 
+If `ACHILLES_MEDIA_SERVER=achilles` is set, `rollback.sh` and `deploy.sh` refuse a commit whose
+`compose.yaml` has no `media` service. Run `sudo /opt/achilles-staging/bin/media-server.sh use livekit`
+first (see "Our own media server").
+
 ## Backups and the restore test
 
 `achilles-staging-backup.timer` runs `backup.sh` daily at 02:30 VM time. It dumps the database to
@@ -443,11 +447,11 @@ Docker's DNS depends on, one dynamic pool for everything else, and the rest left
 | `10.203.71.1` | Gateway (the host's bridge) | Fixed by `gateway` in `compose.yaml`. |
 | `10.203.71.2` to `.31` (`.0/27`) | Static block | Never handed out by Docker: it lies outside `ip_range`. |
 | `10.203.71.10` | Caddy | Static. `ACHILLES_TRUSTED_PROXIES` trusts `X-Forwarded-For` only from this address, and the firewall jumps match it as the destination after Docker's DNAT. |
-| `10.203.71.11` | LiveKit | Static. The firewall jumps for media ports 7881 and 7882 match it as the destination after Docker's DNAT. LiveKit advertises the host address (`rtc.node_ip`), and also this address when Egress is on (`rtc.advertise_internal_ip`, see Optional Egress & Valkey). |
+| `10.203.71.11` | LiveKit, or our own media server in its place | Static. The firewall jumps for media ports 7881 and 7882 match it as the destination after Docker's DNAT. LiveKit advertises the host address (`rtc.node_ip`), and also this address when Egress is on (`rtc.advertise_internal_ip`, see Optional Egress & Valkey). |
 | `10.203.71.64` to `.127` (`.64/26`) | Dynamic pool (`ip_range`) | PostgreSQL, SeaweedFS, `seaweedfs-init`, the server, optional Valkey and Egress (when enabled), and one-off `compose run` containers such as `migrate`. Containers reach each other by service name, so these addresses may change on every recreate. |
 | `.32` to `.63`, `.128` to `.254` | Free | Room to grow the block or the pool. |
 
-Only Caddy and LiveKit have a static address. Nothing else is reached by IP: the server dials
+Only Caddy and the media server have a static address. Nothing else is reached by IP: the server dials
 `postgres`, `seaweedfs` and `livekit` by service name, and Caddy proxies to `server` and `livekit` by
 name. `deploy/staging/tests/deploy_test.sh` fails when a static address leaves the block, falls inside
 the pool, or no longer matches `firewall.sh` or `ACHILLES_TRUSTED_PROXIES`.
@@ -703,6 +707,96 @@ about 20 seconds after the clients leave.
 To change a LiveKit setting, change `install.sh` and run it again (see below); `compose.yaml` only
 mounts the file. Confirm `sessions=0` via `deploy.sh --media-status`; a changed `livekit.yaml`
 takes effect after `sudo docker restart achilles-staging-livekit-1`.
+
+## Our own media server
+
+Staging can run our own media server, `achilles-media`, instead of LiveKit. One of the two runs at a
+time. Both use the address `10.203.71.11`, the name `livekit` on the compose network and the ports TCP
+7881 and UDP 7882, so Caddy, the server, the recorder, the firewall and the web app work with either.
+
+| `staging.env` key | Default | Meaning |
+| :--- | :--- | :--- |
+| `ACHILLES_MEDIA_SERVER` | `livekit` | `livekit` (or empty) or `achilles`. Written by `media-server.sh`; do not edit it by hand. |
+| `ACHILLES_MEDIA_IMAGE` | needed for `achilles` | Local image reference. The image is built elsewhere and loaded by hand, never pulled. |
+
+`lib.sh` turns the setting into a compose profile: `livekit` starts the service `livekit`, `achilles`
+starts the service `media`. `install.sh`, `deploy.sh`, `rollback.sh`, `restore.sh`,
+`recreate-network.sh` and `media-server.sh use` refuse any other value before they change anything.
+Our server uses the key and secret LiveKit uses
+(`ACHILLES_LIVEKIT_API_KEY`, `ACHILLES_LIVEKIT_API_SECRET`), and the server container is not
+recreated by a switch.
+
+**Install the scripts right after this change is merged**, with
+`sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh` from a checkout that has it. A deploy
+with the older scripts leaves the running LiveKit container as it is, but it takes LiveKit for a
+service that goes away: it waits for running meetings at every deploy, it does not apply a change to
+LiveKit in `compose.yaml`, and it does not start LiveKit where no container exists.
+
+### Switch to our own server
+
+1. Egress must be off, because it records only on LiveKit: `ACHILLES_LIVEKIT_EGRESS_ENABLED` is empty
+   or `false` (see "Optional Egress & Valkey"). The Rust recorder works with both servers.
+2. Load the image with `sudo docker load -i achilles-media.tar` and set `ACHILLES_MEDIA_IMAGE` in
+   `/etc/achilles-staging/staging.env`.
+3. Choose a time without meetings and run:
+
+   ```bash
+   sudo /opt/achilles-staging/bin/media-server.sh use achilles
+   ```
+
+   It takes the deploy lock and refuses while people are in a meeting or a recording runs, or when it
+   cannot tell. It stops LiveKit, starts our server, waits up to 60 s until it is healthy, and only
+   then writes `ACHILLES_MEDIA_SERVER=achilles`. If our server does not get healthy, or you press
+   Ctrl-C, it starts LiveKit again and `staging.env` stays as it was. The last line says which server
+   runs.
+4. Hold a short test meeting with two people. `smoke-livekit.sh` reads LiveKit's log and works only
+   with LiveKit.
+
+### Switch back to LiveKit
+
+```bash
+sudo /opt/achilles-staging/bin/media-server.sh use livekit
+```
+
+It follows the same steps the other way round. Egress can be turned on again after it.
+
+### Look which one runs
+
+`sudo /opt/achilles-staging/bin/media-server.sh status` prints the setting, the state of both servers
+and the number of live media sessions, and ends with a sentence on which one runs. It changes nothing
+and does not wait for the deploy lock. It exits 1 when something could not be read or the setting is
+invalid.
+
+- **The switch refuses because it cannot tell whether a meeting runs.** Try again after a moment. If
+  the server itself is broken, stop it by hand, which ends every meeting on it, and run the switch
+  again: `sudo docker stop achilles-staging-media-1` or `sudo docker stop achilles-staging-livekit-1`.
+- **The machine went down, or the script was killed with `kill -9`, during a switch.** `staging.env`
+  still names the old server. Run `media-server.sh use` with the server you want.
+
+### What people in a meeting notice
+
+A switch only starts while no meeting runs, so it cuts nobody off. Until the new server is healthy, a
+few seconds and a minute at most, nobody can join a meeting. When the new server fails, the time until
+LiveKit is back is added to that.
+
+A restart of our server ends every room, because rooms are only in memory. The clients connect again
+by themselves, after a break whose length was not measured. So a deploy that would restart our server
+waits for running meetings, as it does for LiveKit (see "Live-media deploys and edge reloads").
+
+### What does not work on our server
+
+- Recording through LiveKit Egress. The server answers `501` to every Egress call. `install.sh`,
+  `deploy.sh`, `rollback.sh` and the switch refuse `achilles` together with
+  `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`.
+- Events for the server that still wait when our server stops are lost after 5 s.
+- Rooms with 25 people and rooms that last for hours were not measured. The limits, 1 GiB of memory
+  and two CPUs, are far above what small rooms used.
+
+### A new image of our server
+
+Load it, set `ACHILLES_MEDIA_IMAGE` if the name changed, and run
+`sudo /opt/achilles-staging/bin/deploy.sh --reconcile`. It exits 75 without a change while a meeting
+runs. The next deploy would also recreate the container, and waits for running meetings too.
 
 ## External S3 (Cloudflare R2)
 
