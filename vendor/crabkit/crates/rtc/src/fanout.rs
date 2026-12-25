@@ -181,6 +181,8 @@ pub struct DownTrack {
     pub selector: LayerSelector,
     pub munger: RtpMunger,
     pub last_forward: Option<Instant>,
+    /// timestamp of the last key frame that was sent, and when its first packet was
+    pub last_key: Option<(u32, Instant)>,
     pub disabled: bool,
     /// paused by the bandwidth allocator (`allow_pause`)
     pub bw_paused: bool,
@@ -451,6 +453,7 @@ impl Engine {
                 selector,
                 munger: RtpMunger::new(),
                 last_forward: None,
+                last_key: None,
                 disabled: false,
                 bw_paused: false,
                 media_started: false,
@@ -862,6 +865,9 @@ impl Engine {
                 continue;
             };
             dt.last_forward = Some(now);
+            if pkt.keyframe && dt.last_key.is_none_or(|(ts, _)| ts != out.ts) {
+                dt.last_key = Some((out.ts, now));
+            }
             let mut api = pc.rtc.direct_api();
             let Some(tx) = api.stream_tx_by_mid(mid, None) else {
                 tracing::trace!(?track, %mid, "no send stream");

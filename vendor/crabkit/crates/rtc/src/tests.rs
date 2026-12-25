@@ -26,6 +26,7 @@ mod quiet;
 mod resume;
 mod sections;
 mod shard;
+mod slow_cameras;
 mod timers;
 mod wire;
 
