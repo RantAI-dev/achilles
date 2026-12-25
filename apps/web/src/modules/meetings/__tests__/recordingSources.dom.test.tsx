@@ -5,7 +5,7 @@ import { cleanup, screen } from '@testing-library/react';
 import { ApiError } from '../../../api/errors';
 import { meetingKeys } from '../../../api/queries/meetingKeys';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
-import { resetRecordingConsent } from '../state/recordingState';
+import { getDetailFetchedStamp, resetRecordingConsent } from '../state/recordingState';
 import { makeActiveRec, MEETING_ID } from './recordingConsentHarness';
 import { clock, enforced, fakeLivekitClient, openPage, realLivekitClient, REC_1, REC_2, type Page } from './recordingRoomHarness';
 
@@ -272,6 +272,9 @@ describe('a recording that only a poll has named', () => {
     await page.hostChange(null);
     await page.pass(1_000);
     expect([page.live(), page.notice(), shown()]).toEqual(['nothing', 'rec-1', 'rec-1']);
+    // The page's copy names the recording as before, and the last fetched meeting is still its last answer.
+    const copy = page.h.qc.getQueryData<{ activeRecording?: { id: string } | null }>(meetingKeys.detail(0, MEETING_ID));
+    expect([copy?.activeRecording?.id, getDetailFetchedStamp(0, MEETING_ID)?.fromFetchStart]).toEqual(['rec-1', true]);
     expect(await press(page)).toBe('nothing');
     page.stop();
   });
