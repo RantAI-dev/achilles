@@ -16,7 +16,7 @@ export const OFFER = [
 export const ENDS = { user: 'ours', password: 'our-password', fingerprint: 'AA:BB' };
 
 /** A client on a line that only remembers. `tick` lets the time between two pings pass. */
-export function madeUpClient(holdsAnswers = false, resume?: { pingInterval?: number }) {
+export function madeUpClient(holdsAnswers = false) {
   const sent: SignalRequest['message'][] = [];
   const told: { name: string; detail: Record<string, unknown> }[] = [];
   const timers = new Map<number, () => void>();
@@ -30,6 +30,6 @@ export function madeUpClient(holdsAnswers = false, resume?: { pingInterval?: num
     },
     now: () => 1234,
   };
-  const client = openClient(line, (name, detail) => void told.push({ name, detail }), ENDS, holdsAnswers, resume);
+  const client = openClient(line, (name, detail) => void told.push({ name, detail }), ENDS, holdsAnswers);
   return { client, line, sent, told, timers, cases: () => sent.map((message) => message.case) };
 }

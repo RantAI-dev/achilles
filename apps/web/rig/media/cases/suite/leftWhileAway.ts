@@ -5,7 +5,7 @@ import type { Case, Look } from '../types.ts';
 
 const LEAVES = 'cleo leaves while ben is away';
 const TOLD_LEFT = 'after resume ben is told cleo left and nobody who left stays in the list';
-/** Brief limit: after resume the peer must hear of the departure within 5 s. */
+/** After the resume the other person has to hear of the departure within 5 s. */
 const TOLD_MS = 5000;
 const LIST_MS = 5000;
 
@@ -64,6 +64,7 @@ export const leftWhileAway: Case = {
         if (!(await host.people()).some(({ identity }) => identity === 'cleo')) return;
         await new Promise((done) => setTimeout(done, 100));
       }
+      throw new Error(`cleo was still listed after ${LIST_MS} ms`);
     });
     await step('ben resumes', () => tell('ben', 'holdSignal', { on: false }).then(() => {}));
     await until(TOLD_LEFT, 'ben', TOLD_MS, cleoGone);

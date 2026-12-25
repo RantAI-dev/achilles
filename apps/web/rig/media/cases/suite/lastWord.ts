@@ -5,7 +5,7 @@ import { NOBODY } from '../wired.ts';
 const REMOVED_TOLD = 'the removed client gets leave with PARTICIPANT_REMOVED and DISCONNECT before close';
 const DUPLICATE_TOLD = 'the replaced client gets leave with DUPLICATE_IDENTITY and DISCONNECT before close';
 const DELETED_TOLD = 'the client in a deleted room gets leave with ROOM_DELETED and DISCONNECT before close';
-/** Brief asks that leave arrives promptly before socket close. */
+/** The leave has to arrive soon, and before the socket closes. */
 const LEAVE_MS = 2000;
 const LIST_MS = 3000;
 

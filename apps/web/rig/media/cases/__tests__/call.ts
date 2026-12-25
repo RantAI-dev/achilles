@@ -177,14 +177,17 @@ export function madeUpCall(wrong: Wrong = {}) {
     }
     const number = numberOf(person, source);
     const sid = `TR_${++sids}`;
+    if (source === 'camera') cameraPublishCount++;
     page.tracks.set(source, { sid, number, since: now, silent: false, muted: muted ?? false });
     if (!isPicture(source)) emit({ k: 'melody-start', t: now, who: page.name, source, person: number, ctx: now / 1000 });
     emit({ k: 'clock', t: now, who: page.name, ctx: now / 1000 });
+    if (!wrong.noQuality) state(page.name, 'quality', { person: page.name, quality: 'excellent' });
     for (const other of others(page)) gives(other, page, source);
     signalling.news(page);
     return { ms: 0, trackId: sid };
   }
   let subscribeCount = 0;
+  let cameraPublishCount = 0;
   function unpublish(page: Page, source: Source) {
     const track = page.tracks.get(source)!;
     page.tracks.delete(source);
@@ -208,7 +211,8 @@ export function madeUpCall(wrong: Wrong = {}) {
     if (name === 'look') return Promise.resolve({ state: 'connected', recording: false, me: view(page), others: others(page).map(view) });
     if (name === 'describe') {
       const extra = wrong.sdpGrows ? subscribeCount : 0;
-      return Promise.resolve({ connection: 'subscriber', sections: 4 + extra, bytes: 1200 + extra * 300 });
+      const bytes = 1200 + extra * 300 + (wrong.sdpBytesPerRound ?? 0) * subscribeCount;
+      return Promise.resolve({ connection: 'subscriber', sections: 4 + extra, bytes });
     }
     if (name === 'subscribe') {
       const { from, source, on } = needs as Commands['subscribe']['needs'];
@@ -222,7 +226,7 @@ export function madeUpCall(wrong: Wrong = {}) {
       } else {
         page.unsubscribed.add(key);
         const sender = pages.get(from);
-        state(who, 'trackUnsubscribed', { from, source, sid: sender?.sid });
+        if (!wrong.dropUnsubscribe) state(who, 'trackUnsubscribed', { from, source, sid: sender?.sid });
       }
       return Promise.resolve(null);
     }
@@ -230,7 +234,7 @@ export function madeUpCall(wrong: Wrong = {}) {
     if (name === 'mute') {
       const { source, muted } = needs as Commands['mute']['needs'];
       const track = page.tracks.get(source);
-      if (track) {
+      if (track && !(wrong.losesQuickMute && muted && source === 'camera' && cameraPublishCount >= 2)) {
         track.muted = muted;
         for (const each of inside(page.room)) state(each.name, muted ? 'trackMuted' : 'trackUnmuted', { person: page.name, source });
         signalling.news(page);
@@ -308,14 +312,10 @@ export function madeUpCall(wrong: Wrong = {}) {
       join(
         who: string,
         { room, canSubscribe = true, canPublish = true, canPublishData = true }: Grants,
-        { address, holdsAnswers = false, reconnect }: WireCommands['join']['needs'],
+        { address, holdsAnswers = false }: WireCommands['join']['needs'],
         as?: string,
         claims?: { name?: string; metadata?: string; attributes?: Record<string, string> },
       ) {
-        if (reconnect) {
-          const existing = pages.get(who)!;
-          return Promise.resolve(signalling.resumed(existing, existing.wired!));
-        }
         const identity = as ?? who;
         for (const existing of inside(room)) {
           if ((existing.identity ?? existing.name) === identity) goes(existing, 'DUPLICATE_IDENTITY');
@@ -330,11 +330,6 @@ export function madeUpCall(wrong: Wrong = {}) {
       knock: (who: string, _: Grants, kind: string, address: Address, door: 'join' | 'check') => Promise.resolve(signalling.knocked(who, kind, address, door)),
       answers: (who: string, on: boolean) => Promise.resolve(signalling.answers(pages.get(who)!, on)),
       subscribe: (who: string, tracks: string[]) => Promise.resolve(signalling.asksFor(pages.get(who)!, tracks)),
-      drop(who: string) {
-        const page = pages.get(who);
-        if (page?.wired) signalling.dropped(page);
-        return Promise.resolve(null);
-      },
       leave(who: string) {
         const page = pages.get(who);
         if (page?.room) {
