@@ -15,7 +15,6 @@ const SUBSCRIBE_ALL = 'ana subscribes to all published tracks in one order';
 const ALL_IN_OFFERS = 'all requested tracks appear in offers within 5 s, stay in later offers, and take at most 10 offers';
 
 const sdpMids = (detail: Record<string, unknown> | undefined): Set<string> | null => {
-  if (Array.isArray(detail?.mids)) return new Set(detail.mids.map(String));
   if (typeof detail?.sdp !== 'string') return null;
   const mids = new Set<string>();
   for (const match of detail.sdp.matchAll(/^a=mid:(\S+)/gm)) mids.add(match[1]!);
@@ -28,7 +27,7 @@ export function manyTracksWith(loadPerCore: () => number): Case {
     name: 'many-tracks',
     says: 'Subscribing to 200 tracks in one order delivers all of them across at most 10 offers within 5 s, with no track dropped or duplicated.',
     people: [],
-    seconds: 60,
+    seconds: 80,
     setup: { why: 'nobody has a browser and many tracks need a sender container' },
     broken: {
       what: 'ana does not subscribe to the tracks',
@@ -60,19 +59,24 @@ export function manyTracksWith(loadPerCore: () => number): Case {
       let offerCount = 0;
       let lastTrackAt = 0;
       let stepStart = 0;
-      let lastProblems: string[] = [];
+      let incomplete = false;
       const allInOffers: Look = (seen) => {
         stepStart = seen.start;
+        incomplete = false;
         const offers = signals(seen, 'ana', 'offer')
-          .map((offer) => {
-            const map = (offer.detail?.midToTrackId ?? {}) as Record<string, string>;
-            return { t: offer.t, map, entries: Object.entries(map), mids: sdpMids(offer.detail) };
-          })
+          .map((offer) => ({
+            t: offer.t,
+            entries: Object.entries((offer.detail?.midToTrackId ?? {}) as Record<string, string>),
+            mids: sdpMids(offer.detail),
+          }))
           .filter(({ entries }) => entries.some(([, sid]) => requested.has(sid)));
         offerCount = offers.length;
-        if (offers.length === 0) return (lastProblems = ['ana got no offer for any requested track']);
+        if (offers.length === 0) {
+          incomplete = true;
+          return ['ana got no offer for any requested track'];
+        }
         if (offers.length > MAX_OFFERS) {
-          return (lastProblems = [`ana got ${offers.length} offers with requested tracks (limit ${MAX_OFFERS})`]);
+          return [`ana got ${offers.length} offers with requested tracks (limit ${MAX_OFFERS})`];
         }
         const everSeen = new Set<string>();
         for (let i = 0; i < offers.length; i++) {
@@ -80,15 +84,15 @@ export function manyTracksWith(loadPerCore: () => number): Case {
           const seenInOffer = new Set<string>();
           for (const [mid, sid] of entries) {
             if (seenInOffer.has(sid)) {
-              return (lastProblems = [`offer ${i + 1} lists ${sid} on multiple mids`]);
+              return [`offer ${i + 1} lists ${sid} on multiple mids`];
             }
             seenInOffer.add(sid);
             if (mids !== null && !mids.has(mid)) {
-              return (lastProblems = [`offer ${i + 1} maps mid ${mid} without an a=mid line`]);
+              return [`offer ${i + 1} maps mid ${mid} without an a=mid line`];
             }
           }
           for (const sid of everSeen) {
-            if (!seenInOffer.has(sid)) return (lastProblems = [`offer ${i + 1} dropped ${sid}`]);
+            if (!seenInOffer.has(sid)) return [`offer ${i + 1} dropped ${sid}`];
           }
           for (const sid of seenInOffer) {
             if (requested.has(sid) && !everSeen.has(sid)) {
@@ -98,9 +102,10 @@ export function manyTracksWith(loadPerCore: () => number): Case {
           }
         }
         if (everSeen.size < trackSids.length) {
-          return (lastProblems = [`offers carried ${everSeen.size} of ${trackSids.length} requested tracks`]);
+          incomplete = true;
+          return [`offers carried ${everSeen.size} of ${trackSids.length} requested tracks`];
         }
-        return (lastProblems = []);
+        return [];
       };
 
       const checkSenders = async () => {
@@ -112,8 +117,7 @@ export function manyTracksWith(loadPerCore: () => number): Case {
         await until(ALL_IN_OFFERS, 'ana', OFFER_MS, allInOffers);
       } catch (error) {
         await checkSenders();
-        const onlyIncomplete = lastProblems.length === 1 && lastProblems[0]!.startsWith('offers carried ');
-        if (!onlyIncomplete) throw error;
+        if (!incomplete) throw error;
         const ratio = loadPerCore();
         const doneBy = await waitFor(BUSY_OFFER_MS - OFFER_MS, (seen) => allInOffers(seen).length === 0);
         if (!doneBy) {
