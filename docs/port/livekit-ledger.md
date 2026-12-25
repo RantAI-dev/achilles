@@ -88,5 +88,7 @@ each file: 614 cases in 20 folders.
 | `streamallocator/streamallocator.go:321-324`, `downtrack.go:970-972`: the check that the track is video | `add_track` and the key frame throttle are given no kind of track. The caller uses them for video tracks only |
 | `downtrack.go:2147-2160`: a subscriber's own PLI | The caller asks the throttle itself |
 | `buffer/buffer_base.go:1824-1895`: `seedKeyFrame` | Left out, no reason given |
+| `rtpstats/rtpstats_sender.go`: the counts and the snapshots | The send clock is only asked for the expected RTP time. What reads the rest, the sender report built there, connection quality, playout delay and the exported statistics, is not in the crate |
+| `utils/rtputil/rtpconverter.go` of `protocol`: the 32-bit forms `ToDuration` and `ToRTP` | Nothing in `pkg/sfu` calls them. `send_clock.rs` works with extended timestamps |
 | Key frame request statistics | A closed buffer is one the caller no longer has |
 | Log lines, `String` and `MarshalLogObject` methods | Only log lines use them |
