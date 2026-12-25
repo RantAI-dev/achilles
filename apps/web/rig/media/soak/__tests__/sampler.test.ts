@@ -242,3 +242,23 @@ describe('sampler resilience', () => {
     }
   });
 });
+
+describe('what a sample keeps', () => {
+  test('who said it goes into the sample', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'soak-stray-'));
+    try {
+      const { docker } = fakeLogDocker([]);
+      const told = { disconnects: 2, reconnects: 3, strayDisconnects: 1, strayReconnects: 0 };
+      const sample = await createSampler({
+        outDir: dir,
+        docker,
+        host: { roomSizes: async () => [] } as unknown as Host,
+        calm: { drainCounters: () => told } as unknown as CalmWatcher,
+        getState: minimalState,
+      })();
+      expect(sample.calm).toEqual({ ...told, reloadActive: false });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -57,8 +57,10 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
 
   const actsPath = join(out, 'acts.ndjson');
   const clock = createSoakClock();
+  const calm = openCalmWatcher(out, CALM_PEOPLE, () => clock.wallOffset());
   const writeAct = (act: Omit<Act, 't'> & { t?: number }) => {
     const line: Act = { t: act.t ?? clock.now(), ...act };
+    calm.noteAct(line);
     appendFileSync(actsPath, `${JSON.stringify(line)}\n`);
   };
 
@@ -95,7 +97,6 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     timers.push(id);
   };
 
-  const calm = openCalmWatcher(out, CALM_PEOPLE, () => clock.wallOffset());
   const service = (method: string, body: object, grant: Parameters<typeof serviceToken>[1]) =>
     link.post(`/twirp/livekit.RoomService/${method}`, serviceToken(keys, grant), body);
   const host = hostOf(service, 'calm');

@@ -113,6 +113,9 @@ export interface Sample {
   calm: {
     disconnects: number | null;
     reconnects: number | null;
+    /** Of those, what somebody said who was not reloading then. Absent in folders that do not tell. */
+    strayDisconnects?: number;
+    strayReconnects?: number;
     reloadActive: boolean;
   };
 }
@@ -145,6 +148,9 @@ export interface CalmMinute {
   ways?: CalmWayMetric[];
   disconnects: number | null;
   reconnects: number | null;
+  /** Of those, what somebody said who was not reloading then. Absent in folders that do not tell. */
+  strayDisconnects?: number;
+  strayReconnects?: number;
 }
 
 export type RowOutcome = 'holds' | 'fails' | 'can-not-tell';
