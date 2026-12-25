@@ -202,6 +202,8 @@ export function madeUpSignalling(call: {
           news(one);
           return { status: 200, body: person(one) };
         }
+        if (method === 'GetParticipant' && !one) return { status: 404, body: { code: 'not_found' } };
+        if (method === 'ListParticipants' && !rooms.has(body.room as string)) return { status: 200, body: { participants: [] } };
         return { status: 200, body: method === 'GetParticipant' ? person(one!) : { participants: members.map((each) => person(each)) } };
       };
       return wrong.service?.(method, reply(), body) ?? reply();
