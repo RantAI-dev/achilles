@@ -118,6 +118,19 @@ const ROWS: Row[] = [
     result: 'fail',
     checkOrReason: WATCHED_RUNS,
   },
+  {
+    // The first freeze is excused, then two are left at the end of the window and a late stall covers only one.
+    name: 'unwatched-after-offer: a late stall for one of two freezes left at the end fails',
+    wrong: freezeWithStalls({
+      freezes: [[2000, 3500], [6000, 7500], [9000, 10_500]],
+      stalls: [
+        { who: 'ben', atOffsetMs: 3500, ms: 1500, emitAtOffsetMs: 5000 },
+        { who: 'ben', atOffsetMs: 7500, ms: 1500, emitAtOffsetMs: 14_500 },
+      ],
+    }),
+    result: 'fail',
+    checkOrReason: WATCHED_RUNS,
+  },
 ];
 
 for (const row of ROWS) {
