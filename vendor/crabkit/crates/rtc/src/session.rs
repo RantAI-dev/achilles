@@ -352,7 +352,6 @@ impl Engine {
             last_simulate: None,
             data_tokens: (crate::data::DATA_BURST_BYTES, now),
             last_reliable_seq: 0,
-            last_signal: now,
             created: now,
             closed: false,
             net: Default::default(),
@@ -436,7 +435,6 @@ impl Engine {
         let signal = LocalQueue::signal();
         p.signal = signal.clone();
         p.client = params.client.clone();
-        p.last_signal = now;
         // its offers may now come before the announcements (see `crate::assign`)
         p.marks = [false; 2];
         let sid = p.sid.clone();
@@ -895,16 +893,15 @@ impl Engine {
         for name in to_close {
             self.close_room(&name, pb::DisconnectReason::RoomClosed);
         }
-        // participants whose signal connection went silent and never
-        // connected media, or that cannot keep up with their signalling
+        // participants that never connected media, or that cannot keep up with
+        // their signalling. Silence ends nobody: the media goes on without a
+        // message, and its connection says when it is gone
         let stale: Vec<Pid> = self
             .parts
             .values()
             .filter(|p| {
                 !p.closed
-                    && ((p.state < ParticipantState::Active
-                        && now.duration_since(p.created).as_secs() > 60)
-                        || (!p.one_shot && now.duration_since(p.last_signal).as_secs() > (PING_TIMEOUT_S as u64) * 2)
+                    && ((p.state < ParticipantState::Active && now.duration_since(p.created).as_secs() > 60)
                         || p.signal.overflowed())
             })
             .map(|p| p.pid)
@@ -916,12 +913,7 @@ impl Engine {
                 self.close_participant(pid, pb::DisconnectReason::SignalClose, false);
                 continue;
             }
-            let reason = if p.state < ParticipantState::Active {
-                pb::DisconnectReason::JoinFailure
-            } else {
-                pb::DisconnectReason::SignalClose
-            };
-            self.close_participant(pid, reason, true);
+            self.close_participant(pid, pb::DisconnectReason::JoinFailure, true);
         }
         self.update_speakers(now);
         self.update_connection_quality(now);

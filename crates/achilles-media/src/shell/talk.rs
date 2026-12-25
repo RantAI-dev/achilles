@@ -15,7 +15,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, close_code};
 use crabkit_proto as pb;
 use crabkit_proto::Message as _;
 use tokio::sync::watch;
-use tokio::time::Instant;
+use tokio::time::{Instant, MissedTickBehavior};
 
 use super::Shell;
 use super::connection::Peer;
@@ -27,6 +27,13 @@ use crate::{HostError, Session, SignalEnd};
 /// The browser sets up the handlers for the answer to its offer only after it has seen that it
 /// joined. When the offer came with the join, both messages are ready at the same moment.
 const AFTER_JOIN: Duration = Duration::from_millis(10);
+
+/// How often a ping goes out on the WebSocket, as in LiveKit. A connection that takes no ping any
+/// more is given up like one that takes no message.
+///
+/// A missing pong ends nothing: the client watches its signalling itself and comes back when it
+/// hears nothing, and its media goes on meanwhile.
+pub(super) const PING_INTERVAL: Duration = Duration::from_secs(10);
 
 /// A WebSocket close reason has at most 123 bytes. All of ours are fixed and shorter.
 struct End {
@@ -114,6 +121,10 @@ impl Talk {
         // The first one goes out now: the token of the join may have seconds left.
         let refresh = tokio::time::sleep(Duration::ZERO);
         tokio::pin!(refresh);
+        let every = self.shell.config.ping_interval;
+        let mut pings = tokio::time::interval_at(Instant::now() + every, every);
+        // One is enough after a write that took long.
+        pings.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 received = socket.recv() => self.received(received, &mut pace).await?,
@@ -128,6 +139,7 @@ impl Talk {
                 () = self.hearing.change() => {
                     refresh.as_mut().reset(Instant::now());
                 }
+                _ = pings.tick() => ping(socket).await?,
                 () = stopped(&mut stopping) => {
                     send(socket, self.going_away()).await?;
                     return Err(End::new(close_code::AWAY, "the server is going away").into());
@@ -249,6 +261,11 @@ async fn stopped(stopping: &mut watch::Receiver<bool>) {
 
 async fn send(socket: &mut WebSocket, message: Bytes) -> Result<(), Over> {
     let sent = socket.send(Message::Binary(message)).await;
+    sent.map_err(|_| Over::Gone)
+}
+
+async fn ping(socket: &mut WebSocket) -> Result<(), Over> {
+    let sent = socket.send(Message::Ping(Bytes::new())).await;
     sent.map_err(|_| Over::Gone)
 }
 

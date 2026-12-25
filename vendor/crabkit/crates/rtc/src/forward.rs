@@ -569,7 +569,6 @@ impl Engine {
             last_simulate: None,
             data_tokens: (crate::data::DATA_BURST_BYTES, now),
             last_reliable_seq: 0,
-            last_signal: now,
             created: now,
             closed: false,
             hidden: false,

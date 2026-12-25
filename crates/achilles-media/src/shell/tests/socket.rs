@@ -59,6 +59,7 @@ impl Opened {
 pub(super) enum Frame {
     Binary(Vec<u8>),
     Close(u16, String),
+    Ping,
     Pong(Vec<u8>),
     /// The server ended the connection.
     End,
@@ -219,7 +220,17 @@ impl Client {
         self.send_frame(CLOSE, &1000_u16.to_be_bytes()).await;
     }
 
+    /// The next frame that is not a ping. A ping gets no answer.
     pub(super) async fn frame(&mut self) -> Frame {
+        loop {
+            match self.frame_or_ping().await {
+                Frame::Ping => {}
+                frame => return frame,
+            }
+        }
+    }
+
+    pub(super) async fn frame_or_ping(&mut self) -> Frame {
         tokio::time::timeout(PATIENCE, self.next_frame())
             .await
             .expect("a frame in time")
@@ -244,6 +255,7 @@ impl Client {
         let payload = self.take(length).await.unwrap();
         match head[0] & 0x0f {
             BINARY => Frame::Binary(payload),
+            PING => Frame::Ping,
             PONG => Frame::Pong(payload),
             CLOSE if payload.len() < 2 => Frame::Close(0, String::new()),
             CLOSE => {
@@ -298,7 +310,7 @@ impl Client {
                     }
                 }
                 Frame::Close(code, reason) => close = Some((code, reason)),
-                Frame::Pong(_) => {}
+                Frame::Ping | Frame::Pong(_) => {}
                 Frame::End => return (leave, close),
             }
         }

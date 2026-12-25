@@ -83,6 +83,8 @@ pub struct ShellConfig {
     /// How long a fresh token is valid, and how often one is sent.
     pub fresh_lifetime: Duration,
     pub fresh_interval: Duration,
+    /// How often the server pings each WebSocket.
+    pub ping_interval: Duration,
     /// Where the API server hears what happens in the rooms. `None` tells nobody.
     pub webhooks: Option<WebhookConfig>,
     /// Lets clients ask for the faults that the test suites of the client libraries use. For
@@ -99,6 +101,7 @@ impl ShellConfig {
             trusted_proxies: Vec::new(),
             fresh_lifetime: fresh::LIFETIME,
             fresh_interval: fresh::INTERVAL,
+            ping_interval: talk::PING_INTERVAL,
             webhooks: None,
             simulate: false,
             clock: Arc::new(|| {
