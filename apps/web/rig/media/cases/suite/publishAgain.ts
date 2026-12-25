@@ -1,6 +1,6 @@
 import { expected, NUMBERS, type Name } from '../cast.ts';
-import { arrives, states } from '../checks.ts';
-import type { Case, Look } from '../types.ts';
+import { arrives, told } from '../checks.ts';
+import { NotTested, type Case } from '../types.ts';
 
 const ROUNDS = 5;
 /** Each republished picture must arrive within 5 s. */
@@ -10,14 +10,6 @@ const cameras = VIEWERS.flatMap((viewer) => expected(viewer, 'ana', ['camera']))
 
 const RACE = 'ben subscribes as ana unpublishes, then ana publishes again';
 const AFTER_RACE = 'after publishing again both viewers see ana camera';
-
-const announced = (sid: string): Look => ({ events, start }) =>
-  VIEWERS.flatMap((viewer) => {
-    const found = states(events, viewer, 'trackSubscribed').some(
-      (e) => e.t >= start && e.detail?.from === 'ana' && e.detail?.source === 'camera' && e.detail?.track === sid,
-    );
-    return found ? [] : [`${viewer} was not told about camera ${sid}`];
-  });
 
 export const publishAgain: Case = {
   name: 'publish-again',
@@ -31,7 +23,9 @@ export const publishAgain: Case = {
     async instead({ tell }) {
       await Promise.all([
         tell('ana', 'unpublish', { source: 'camera' }),
-        tell('ben', 'subscribe', { from: 'ana', source: 'camera', on: true }).catch(() => null),
+        tell('ben', 'subscribe', { from: 'ana', source: 'camera', on: true }).catch((error: Error) => {
+          if (!/does not publish camera/.test(error.message)) throw error;
+        }),
       ]);
     },
   },
@@ -65,7 +59,8 @@ export const publishAgain: Case = {
         const published = await tell('ana', 'publish', { source: 'camera', person: NUMBERS.ana });
         currentTrack = published.trackId;
       });
-      await until(`round ${round}: new track is announced to both viewers`, 'ben', ARRIVE_MS, announced(currentTrack));
+      await until(`round ${round}: new track is announced to both viewers`, 'ben', ARRIVE_MS, (seen) =>
+        VIEWERS.flatMap((viewer) => told(viewer, 'trackSubscribed', { from: 'ana', source: 'camera', track: currentTrack })(seen)));
       await until(`round ${round}: new picture comes to both viewers`, 'ben', ARRIVE_MS, arrives(cameras));
       await asks(`round ${round}: nobody keeps the old track and ana sid is unchanged`, 'ben', ARRIVE_MS, async () => {
         const problems = await onlyCurrent(currentTrack, oldSid)();
@@ -78,16 +73,22 @@ export const publishAgain: Case = {
     const beforeRace = currentTrack;
     await step('ben stops watching ana camera before the race', () =>
       tell('ben', 'subscribe', { from: 'ana', source: 'camera', on: false }).then(() => {}));
-    await until('ben is unsubscribed from ana camera', 'ben', ARRIVE_MS, ({ events, start }) =>
-      states(events, 'ben', 'trackUnsubscribed').some((e) => e.t >= start && e.detail?.from === 'ana' && e.detail?.source === 'camera')
-        ? []
-        : ['ben got no trackUnsubscribed for ana camera']);
+    await until('ben is unsubscribed from ana camera', 'ben', ARRIVE_MS, told('ben', 'trackUnsubscribed', { from: 'ana', source: 'camera' }));
     await step(RACE, async () => {
+      let subscribed = false;
+      let missing = false;
       await Promise.all([
         tell('ana', 'unpublish', { source: 'camera' }),
-        // Either ordering of the race is valid; missing track errors are expected if unpublish wins.
-        tell('ben', 'subscribe', { from: 'ana', source: 'camera', on: true }).catch(() => null),
+        tell('ben', 'subscribe', { from: 'ana', source: 'camera', on: true }).then(
+          () => { subscribed = true; },
+          (error: Error) => {
+            if (/does not publish camera/.test(error.message)) missing = true;
+            else throw error;
+          },
+        ),
       ]);
+      if (missing) throw new NotTested('ben subscribe reached the page after ana unpublished camera');
+      if (!subscribed) throw new NotTested('ben subscribe did not take part in the race');
       currentTrack = (await tell('ana', 'publish', { source: 'camera', person: NUMBERS.ana })).trackId;
     });
     await until(AFTER_RACE, 'ben', ARRIVE_MS, arrives(cameras));

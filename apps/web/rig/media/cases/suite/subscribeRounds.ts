@@ -1,6 +1,6 @@
 import { expected } from '../cast.ts';
-import { arrives, notTold, states } from '../checks.ts';
-import type { Case } from '../types.ts';
+import { arrives, notTold, states, told } from '../checks.ts';
+import type { Case, Stage } from '../types.ts';
 
 const ROUNDS = 50;
 const MEASURE_AT = 10;
@@ -20,6 +20,29 @@ const TRACK_END = 'after rapid rounds the end of the camera track arrives';
 const PERMISSION_CHANGE = 'after rapid rounds a permission change arrives';
 const UNPUBLISH = 'ana unpublishes her camera';
 
+const countOf = (events: Parameters<typeof states>[0], eventName: 'trackUnsubscribed' | 'trackSubscribed') =>
+  states(events, 'ben', eventName).filter((e) => e.detail?.from === 'ana' && e.detail?.source === 'camera').length;
+
+async function runRounds({ tell, until, waitFor }: Stage, fromRound: number, toRound: number) {
+  for (let round = fromRound; round <= toRound; round++) {
+    let unsubs = 0;
+    let subs = 0;
+    await until(`round ${round}: read current counts`, 'ben', 1000, ({ events }) => {
+      unsubs = countOf(events, 'trackUnsubscribed');
+      subs = countOf(events, 'trackSubscribed');
+      return [];
+    });
+    await tell('ben', 'subscribe', { from: 'ana', source: 'camera', on: false });
+    if (!(await waitFor(WAIT_MS, ({ events }) => countOf(events, 'trackUnsubscribed') > unsubs))) {
+      throw new Error(`round ${round}: trackUnsubscribed did not arrive within ${WAIT_MS} ms`);
+    }
+    await tell('ben', 'subscribe', { from: 'ana', source: 'camera', on: true });
+    if (!(await waitFor(WAIT_MS, ({ events }) => countOf(events, 'trackSubscribed') > subs))) {
+      throw new Error(`round ${round}: trackSubscribed did not arrive within ${WAIT_MS} ms`);
+    }
+  }
+}
+
 export const subscribeRounds: Case = {
   name: 'subscribe-rounds',
   says: 'Repeated unsubscribe/subscribe rounds do not grow the SDP, keep signalling alive, and still deliver track end and permission updates.',
@@ -30,39 +53,27 @@ export const subscribeRounds: Case = {
     fails: TRACK_END,
     step: UNPUBLISH,
   },
-  async run({ step, enter, tell, until, waitFor, host, note }) {
-    let atMeasure: { sections: number; bytes: number } = { sections: 0, bytes: 0 };
-    let atEnd: { sections: number; bytes: number } = { sections: 0, bytes: 0 };
+  async run(stage) {
+    const { step, enter, tell, until, host, note } = stage;
     const camera = expected('ben', 'ana', ['camera']);
 
     await step('ana publishes camera, ben joins and watches', () =>
       Promise.all([enter(['ana'], ['camera']), enter(['ben'], [])]).then(() => {}));
     await until('ben sees ana camera', 'ben', PICTURE_MS, arrives(camera));
 
-    await step('50 rounds of unsubscribe and subscribe, waiting each round', async () => {
-      for (let round = 1; round <= ROUNDS; round++) {
-        let unsubs = 0;
-        let subs = 0;
-        await waitFor(0, ({ events }) => {
-          unsubs = states(events, 'ben', 'trackUnsubscribed').filter((e) => e.detail?.from === 'ana' && e.detail?.source === 'camera').length;
-          subs = states(events, 'ben', 'trackSubscribed').filter((e) => e.detail?.from === 'ana' && e.detail?.source === 'camera').length;
-          return true;
-        });
-        await tell('ben', 'subscribe', { from: 'ana', source: 'camera', on: false });
-        if (!(await waitFor(WAIT_MS, ({ events }) =>
-          states(events, 'ben', 'trackUnsubscribed').filter((e) => e.detail?.from === 'ana' && e.detail?.source === 'camera').length > unsubs))) {
-          throw new Error(`round ${round}: trackUnsubscribed did not arrive within ${WAIT_MS} ms`);
-        }
-        await tell('ben', 'subscribe', { from: 'ana', source: 'camera', on: true });
-        if (!(await waitFor(WAIT_MS, ({ events }) =>
-          states(events, 'ben', 'trackSubscribed').filter((e) => e.detail?.from === 'ana' && e.detail?.source === 'camera').length > subs))) {
-          throw new Error(`round ${round}: trackSubscribed did not arrive within ${WAIT_MS} ms`);
-        }
-        if (round === MEASURE_AT) atMeasure = await tell('ben', 'describe', {});
-        if (round === ROUNDS) atEnd = await tell('ben', 'describe', {});
-      }
-      note(`round ${MEASURE_AT}: ${atMeasure.sections} sections, ${atMeasure.bytes} bytes; round ${ROUNDS}: ${atEnd.sections} sections, ${atEnd.bytes} bytes`);
+    let firstRoundStart = 0;
+    await step(`rounds 1 to ${MEASURE_AT} of unsubscribe and subscribe`, async () => {
+      firstRoundStart = stage.now();
+      await runRounds(stage, 1, MEASURE_AT);
     });
+    await until(`round ${MEASURE_AT}: picture arrives before reading SDP`, 'ben', PICTURE_MS, arrives(camera));
+    const atMeasure = await tell('ben', 'describe', {});
+
+    await step(`rounds ${MEASURE_AT + 1} to ${ROUNDS} of unsubscribe and subscribe`, () =>
+      runRounds(stage, MEASURE_AT + 1, ROUNDS));
+    await until(`round ${ROUNDS}: picture arrives before reading SDP`, 'ben', PICTURE_MS, arrives(camera));
+    const atEnd = await tell('ben', 'describe', {});
+    note(`round ${MEASURE_AT}: ${atMeasure.sections} sections, ${atMeasure.bytes} bytes; round ${ROUNDS}: ${atEnd.sections} sections, ${atEnd.bytes} bytes`);
 
     await until(SDP_STEADY, 'ben', 1000, () => {
       const problems: string[] = [];
@@ -78,7 +89,8 @@ export const subscribeRounds: Case = {
       }
       return problems;
     });
-    await until(SIGNAL_STAYED, 'ben', 1000, notTold('ben', ['reconnecting', 'signalReconnecting', 'disconnected']));
+    await until(SIGNAL_STAYED, 'ben', 1000, (seen) =>
+      notTold('ben', ['reconnecting', 'signalReconnecting', 'disconnected'])({ ...seen, start: firstRoundStart }));
     await until('picture runs at the end of 50 rounds', 'ben', PICTURE_MS, arrives(camera));
 
     await step('20 rounds of unsubscribe and subscribe without waiting', async () => {
@@ -87,17 +99,13 @@ export const subscribeRounds: Case = {
         await tell('ben', 'subscribe', { from: 'ana', source: 'camera', on: true });
       }
     });
+    await until('ben still receives ana camera after rapid rounds', 'ben', PICTURE_MS, arrives(camera));
+
     await step(UNPUBLISH, () => tell('ana', 'unpublish', { source: 'camera' }).then(() => {}));
-    await until(TRACK_END, 'ben', WAIT_MS, (seen) =>
-      states(seen.events, 'ben', 'trackUnpublished').some((e) => e.t >= seen.start && e.detail?.person === 'ana' && e.detail?.source === 'camera')
-        ? []
-        : ['ben got no trackUnpublished for ana camera']);
+    await until(TRACK_END, 'ben', WAIT_MS, told('ben', 'trackUnpublished', { person: 'ana', source: 'camera' }));
 
     await step('the host changes ben permissions', () =>
       host.update('ben', { permission: { canSubscribe: true, canPublish: false, canPublishData: false } }).then(() => {}));
-    await until(PERMISSION_CHANGE, 'ben', WAIT_MS, (seen) =>
-      states(seen.events, 'ben', 'permissionsChanged').some((e) => e.t >= seen.start && e.detail?.person === 'ben' && e.detail?.canPublish === false)
-        ? []
-        : ['ben got no permissionsChanged with canPublish: false']);
+    await until(PERMISSION_CHANGE, 'ben', WAIT_MS, told('ben', 'permissionsChanged', { person: 'ben', canPublish: false }));
   },
 };

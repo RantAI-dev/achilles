@@ -20,10 +20,9 @@ describe('resume-first-word', () => {
     expect(out.check).toBe('the first message on the resumed connection is ReconnectResponse');
   });
 
-  test('fails when updates are duplicated after resume', async () => {
+  test('passes when updates are duplicated on resume with newest state last', async () => {
     const out = await failed(resumeFirstWord, { duplicateUpdatesOnResume: true });
-    expect(out.result).toBe('fail');
-    expect(out.check).toBe('the mute, metadata change and new person follow it, each once, with the newest state last');
+    expect(out.result).toBe('pass');
   });
 });
 

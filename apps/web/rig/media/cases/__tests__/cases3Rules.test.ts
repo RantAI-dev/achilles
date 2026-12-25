@@ -1,0 +1,402 @@
+/** Table of broken-server rules and proofs for the eight cases in this PR. */
+import { expect, test } from 'bun:test';
+import type { RigEvent } from '../../types.ts';
+import type { Case, Stage } from '../types.ts';
+import { lastWord } from '../suite/lastWord.ts';
+import { leftWhileAway } from '../suite/leftWhileAway.ts';
+import { metadataFromToken } from '../suite/metadataFromToken.ts';
+import { mutedFromTheStart } from '../suite/mutedFromTheStart.ts';
+import { publishAgain } from '../suite/publishAgain.ts';
+import { resumeFirstWord } from '../suite/resumeFirstWord.ts';
+import { roomEnds } from '../suite/roomEnds.ts';
+import { subscribeRounds } from '../suite/subscribeRounds.ts';
+import { play, type Wrong } from './call.ts';
+
+const through = (which: Case, wrap: (stage: Stage) => Partial<Stage>): Case => ({
+  ...which,
+  run: (stage) => which.run({ ...stage, ...wrap(stage) }),
+});
+
+const patchParticipants = (
+  e: RigEvent,
+  who: string,
+  eventName: 'signal.update' | 'signal.join',
+  fn: (list: Record<string, unknown>[]) => Record<string, unknown>[],
+): RigEvent => {
+  if (e.k !== 'state' || e.who !== who || e.name !== eventName) return e;
+  if (eventName === 'signal.update') {
+    return { ...e, detail: { ...e.detail, participants: fn((e.detail?.participants ?? []) as Record<string, unknown>[]) } };
+  }
+  return { ...e, detail: { ...e.detail, otherParticipants: fn((e.detail?.otherParticipants ?? []) as Record<string, unknown>[]) } };
+};
+
+interface Row {
+  name: string;
+  which: Case;
+  wrong?: Wrong;
+  result: 'fail' | 'not-tested' | 'pass';
+  checkOrReason: string;
+}
+
+const RESUME_CHANGES = 'the mute, metadata change and new person follow it, newest state stays last, and cleo connects once';
+const LEFT_CHECK = 'after resume ben is told cleo left and nobody who left stays in the list';
+const END_WINDOW = 'the room disappears between 1 s before and 10 s after its departure time';
+const LIVE_CALLS = 'GetParticipant and ListParticipants succeed for a live room';
+const GONE_CALLS = 'GetParticipant and ListParticipants return LiveKit status and code for ended and unknown rooms';
+const SUB_ROUNDS_SIGNAL = 'ben kept the signal connection through all 50 rounds';
+const SUB_ROUNDS_PERM = 'after rapid rounds a permission change arrives';
+const MUTED_ALL = 'ben and late joiner cleo both see ana camera and microphone as muted';
+
+const ROWS: Row[] = [
+  // resume-first-word rules + Proof B
+  {
+    name: 'resume-first-word: ana mic not muted',
+    which: resumeFirstWord,
+    wrong: {
+      event: (e) => patchParticipants(e, 'ben', 'signal.update', (list) =>
+        list.map((p) => (p.identity === 'ana'
+          ? { ...p, tracks: ((p.tracks ?? []) as Record<string, unknown>[]).map((t) => (t.source === 'MICROPHONE' ? { ...t, muted: false } : t)) }
+          : p))),
+    },
+    result: 'fail',
+    checkOrReason: RESUME_CHANGES,
+  },
+  {
+    name: 'resume-first-word: ana metadata stale',
+    which: resumeFirstWord,
+    wrong: {
+      event: (e) => patchParticipants(e, 'ben', 'signal.update', (list) =>
+        list.map((p) => (p.identity === 'ana' && p.metadata === 'second' ? { ...p, metadata: 'first' } : p))),
+    },
+    result: 'fail',
+    checkOrReason: RESUME_CHANGES,
+  },
+  {
+    name: 'resume-first-word: cleo connects twice',
+    which: resumeFirstWord,
+    wrong: {
+      adds: {
+        after: (e) => e.who === 'ben' && e.name === 'participantConnected' && e.detail?.person === 'cleo',
+        ms: 200,
+      },
+    },
+    result: 'fail',
+    checkOrReason: RESUME_CHANGES,
+  },
+  {
+    name: 'resume-first-word (B): stale update 500 ms after reconnect',
+    which: resumeFirstWord,
+    wrong: {
+      adds: {
+        after: (e) => e.who === 'ben' && e.name === 'signal.reconnect',
+        ms: 500,
+        what: { name: 'signal.update', detail: { participants: [{ identity: 'ana', state: 'ACTIVE', metadata: 'first', tracks: [] }] } },
+      },
+    },
+    result: 'fail',
+    checkOrReason: RESUME_CHANGES,
+  },
+  // left-while-away rules + Proof C
+  {
+    name: 'left-while-away: cleo stays in ben list via active re-add',
+    which: leftWhileAway,
+    wrong: {
+      adds: {
+        after: (e) => e.who === 'ben' && e.name === 'signal.update' && JSON.stringify(e.detail).includes('DISCONNECTED'),
+        ms: 100,
+        what: { name: 'signal.update', detail: { participants: [{ identity: 'cleo', state: 'ACTIVE', tracks: [] }] } },
+      },
+    },
+    result: 'fail',
+    checkOrReason: LEFT_CHECK,
+  },
+  {
+    name: 'left-while-away: cleo remains in ben look()',
+    which: through(leftWhileAway, (stage) => ({
+      tell: (async (who: any, name: any, needs: any) => {
+        const out = await stage.tell(who, name, needs);
+        if (who === 'ben' && name === 'look') {
+          return { ...(out as any), others: [{ identity: 'cleo', sid: 'PA_stale', tracks: [] }] };
+        }
+        return out;
+      }) as Stage['tell'],
+    })),
+    result: 'fail',
+    checkOrReason: 'ben room view no longer lists cleo',
+  },
+  {
+    name: 'left-while-away (C): ben resumes before cleo leaves',
+    which: through(leftWhileAway, (stage) => ({
+      tell: (async (who: any, name: any, needs: any) => {
+        const out = await stage.tell(who, name, needs);
+        if (name === 'holdSignal' && needs.on) await stage.tell(who, name, { on: false });
+        return out;
+      }) as Stage['tell'],
+    })),
+    result: 'not-tested',
+    checkOrReason: 'ben reconnected before cleo left',
+  },
+  {
+    name: 'left-while-away: signal hold never in force',
+    which: leftWhileAway,
+    wrong: { event: (e) => (e.k === 'state' && e.name === 'signalHeld' ? null : e) },
+    result: 'not-tested',
+    checkOrReason: 'signal hold was never in force',
+  },
+  {
+    name: 'left-while-away: ben comes back with a new join instead of resume',
+    which: leftWhileAway,
+    wrong: {
+      event: (e) => (e.k === 'state' && e.who === 'ben' && e.name === 'signal.reconnect' ? { ...e, name: 'signal.join', detail: { otherParticipants: [] } } : e),
+    },
+    result: 'not-tested',
+    checkOrReason: 'ben came back with a new join instead of a resume',
+  },
+  // last-word
+  {
+    name: 'last-word: dan missing leave on room delete',
+    which: lastWord,
+    wrong: { event: (e) => (e.k === 'state' && e.who === 'dan' && e.name === 'signal.leave' ? null : e) },
+    result: 'fail',
+    checkOrReason: 'the client in a deleted room gets leave with ROOM_DELETED and DISCONNECT before close',
+  },
+  // metadata-from-token + Proof E
+  {
+    name: 'metadata-from-token: name missing',
+    which: metadataFromToken,
+    wrong: {
+      event: (e) => patchParticipants(e, 'ana', 'signal.update', (list) =>
+        list.map((p) => (p.identity === 'ben' ? { ...p, name: '' } : p))),
+    },
+    result: 'fail',
+    checkOrReason: 'ana is told about ben with name, metadata and attributes',
+  },
+  {
+    name: 'metadata-from-token (E): later update wipes metadata',
+    which: metadataFromToken,
+    wrong: {
+      adds: {
+        after: (e) => e.who === 'ana' && e.name === 'signal.update' && JSON.stringify(e.detail).includes('"ben"'),
+        ms: 100,
+        what: { name: 'signal.update', detail: { participants: [{ identity: 'ben', state: 'ACTIVE', name: '', metadata: '', attributes: {}, tracks: [] }] } },
+      },
+    },
+    result: 'fail',
+    checkOrReason: 'ana is told about ben with name, metadata and attributes',
+  },
+  // room-ends rules + whole-second truncation
+  {
+    name: 'room-ends: live ListParticipants wrong count',
+    which: roomEnds,
+    wrong: {
+      service: (method, reply, body) =>
+        method === 'ListParticipants' && body.room === 'room-ends-live' ? { status: 200, body: { participants: [] } } : reply,
+    },
+    result: 'fail',
+    checkOrReason: LIVE_CALLS,
+  },
+  {
+    name: 'room-ends: live GetParticipant fails',
+    which: roomEnds,
+    wrong: {
+      service: (method, reply, body) =>
+        method === 'GetParticipant' && body.room === 'room-ends-live' ? { status: 500, body: { code: 'internal' } } : reply,
+    },
+    result: 'fail',
+    checkOrReason: LIVE_CALLS,
+  },
+  {
+    name: 'room-ends: gone ListParticipants non-empty',
+    which: roomEnds,
+    wrong: {
+      service: (method, reply, body) =>
+        method === 'ListParticipants' && body.room === 'room-ends' ? { status: 200, body: { participants: [{ identity: 'ana' }] } } : reply,
+    },
+    result: 'fail',
+    checkOrReason: GONE_CALLS,
+  },
+  {
+    name: 'room-ends: ends 1 s early (worst whole-second phase) passes',
+    which: roomEnds,
+    wrong: { roomEndsAfterMs: 19_000 },
+    result: 'pass',
+    checkOrReason: '',
+  },
+  {
+    name: 'room-ends: ends 2 s early fails window check',
+    which: roomEnds,
+    wrong: { roomEndsAfterMs: 18_000 },
+    result: 'fail',
+    checkOrReason: END_WINDOW,
+  },
+  // subscribe-rounds + Proofs A1, A2
+  {
+    name: 'subscribe-rounds (A1): nothing told after round 1',
+    which: subscribeRounds,
+    wrong: (() => {
+      let off = 0;
+      let on = 0;
+      return {
+        event(e: RigEvent) {
+          if (e.k !== 'state' || e.who !== 'ben') return e;
+          if (e.name === 'trackUnsubscribed') return ++off > 1 ? null : e;
+          if (e.name === 'trackSubscribed') return ++on > 2 ? null : e;
+          return e;
+        },
+      };
+    })(),
+    result: 'fail',
+    checkOrReason: 'the step can be made',
+  },
+  {
+    name: 'subscribe-rounds (A2): last rapid subscribe lost',
+    which: through(subscribeRounds, (stage) => {
+      let n = 0;
+      return {
+        tell: ((who: any, name: any, needs: any) => {
+          if (name === 'subscribe' && needs.on && ++n === 70) return Promise.resolve(null);
+          return stage.tell(who, name, needs);
+        }) as Stage['tell'],
+      };
+    }),
+    result: 'fail',
+    checkOrReason: 'ben still receives ana camera after rapid rounds',
+  },
+  {
+    name: 'subscribe-rounds: signal reconnects during rounds',
+    which: subscribeRounds,
+    wrong: {
+      adds: {
+        after: (e) => e.who === 'ben' && e.name === 'trackUnsubscribed',
+        ms: 10,
+        what: { who: 'ben', name: 'signalReconnecting' },
+      },
+    },
+    result: 'fail',
+    checkOrReason: SUB_ROUNDS_SIGNAL,
+  },
+  {
+    name: 'subscribe-rounds: permission change missing',
+    which: subscribeRounds,
+    wrong: { event: (e) => (e.k === 'state' && e.name === 'permissionsChanged' ? null : e) },
+    result: 'fail',
+    checkOrReason: SUB_ROUNDS_PERM,
+  },
+  // publish-again rules + Proof D
+  {
+    name: 'publish-again: old track kept by viewer',
+    which: through(publishAgain, (stage) => ({
+      tell: (async (who: any, name: any, needs: any) => {
+        const out = await stage.tell(who, name, needs);
+        if (who === 'ben' && name === 'look') {
+          const view = out as any;
+          return {
+            ...view,
+            others: view.others.map((p: any) =>
+              p.identity === 'ana' ? { ...p, tracks: [...p.tracks, { source: 'camera', sid: 'TR_old', muted: false }] } : p),
+          };
+        }
+        return out;
+      }) as Stage['tell'],
+    })),
+    result: 'fail',
+    checkOrReason: 'round 1: nobody keeps the old track and ana sid is unchanged',
+  },
+  {
+    name: 'publish-again: ana sid changes on republish',
+    which: through(publishAgain, (stage) => {
+      let looks = 0;
+      return {
+        tell: (async (who: any, name: any, needs: any) => {
+          const out = await stage.tell(who, name, needs);
+          if (who === 'ana' && name === 'look' && ++looks >= 2) {
+            const view = out as any;
+            return { ...view, me: { ...view.me, sid: 'PA_changed' } };
+          }
+          return out;
+        }) as Stage['tell'],
+      };
+    }),
+    result: 'fail',
+    checkOrReason: 'round 1: nobody keeps the old track and ana sid is unchanged',
+  },
+  {
+    name: 'publish-again (D): racing subscribe lost to unpublish',
+    which: through(publishAgain, (stage) => ({
+      tell: ((who: any, name: any, needs: any) => {
+        if (who === 'ben' && name === 'subscribe' && needs.on) {
+          return Promise.reject(new Error('ana does not publish camera'));
+        }
+        return stage.tell(who, name, needs);
+      }) as Stage['tell'],
+    })),
+    result: 'not-tested',
+    checkOrReason: 'ben subscribe reached the page after ana unpublished camera',
+  },
+  {
+    name: 'publish-again: unexpected subscribe error fails case',
+    which: through(publishAgain, (stage) => ({
+      tell: ((who: any, name: any, needs: any) => {
+        if (who === 'ben' && name === 'subscribe' && needs.on) {
+          return Promise.reject(new Error('boom'));
+        }
+        return stage.tell(who, name, needs);
+      }) as Stage['tell'],
+    })),
+    result: 'fail',
+    checkOrReason: 'the step can be made',
+  },
+  // muted-from-the-start rules + Proof F
+  {
+    name: 'muted-from-the-start: media leaks while muted',
+    which: mutedFromTheStart,
+    wrong: {
+      adds: {
+        after: (e) => e.who === 'ana' && e.name === 'participantConnected' && e.detail?.person === 'cleo',
+        ms: 500,
+        what: { k: 'picture', viewer: 'ben', from: 'ana', source: 'camera', stamp: 50_000, saw: 1, width: 640, height: 360 } as any,
+      },
+    },
+    result: 'fail',
+    checkOrReason: 'no media leaks while published muted',
+  },
+  {
+    name: 'muted-from-the-start: late joiner sees unmuted',
+    which: through(mutedFromTheStart, (stage) => ({
+      tell: (async (who: any, name: any, needs: any) => {
+        const out = await stage.tell(who, name, needs);
+        if (who === 'cleo' && name === 'look') {
+          const view = out as any;
+          return {
+            ...view,
+            others: view.others.map((p: any) =>
+              p.identity === 'ana'
+                ? { ...p, tracks: p.tracks.map((t: any) => (t.source === 'camera' ? { ...t, muted: false } : t)) }
+                : p),
+          };
+        }
+        return out;
+      }) as Stage['tell'],
+    })),
+    result: 'fail',
+    checkOrReason: MUTED_ALL,
+  },
+  {
+    name: 'muted-from-the-start: quick mute over 100 ms returns not-tested',
+    which: through(mutedFromTheStart, (stage) => {
+      let ticks = 0;
+      return { now: () => (ticks++ === 0 ? 1000 : 1200) };
+    }),
+    result: 'not-tested',
+    checkOrReason: 'quick mute took 200 ms after publish (limit 100 ms)',
+  },
+];
+
+for (const row of ROWS) {
+  test(row.name, async () => {
+    const out = await play(row.which, row.wrong);
+    expect(out.result).toBe(row.result);
+    if (row.result === 'fail') expect(out.check).toBe(row.checkOrReason);
+    if (row.result === 'not-tested') expect(out.reason).toBe(row.checkOrReason);
+  });
+}

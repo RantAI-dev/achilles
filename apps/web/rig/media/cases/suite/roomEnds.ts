@@ -59,12 +59,15 @@ export const roomEnds: Case = {
       ];
     });
 
-    await step(LEAVES, () => wired.leave('ana').then(() => {}));
-    const leftAt = now();
+    let leftAt = 0;
+    await step(LEAVES, async () => {
+      leftAt = now();
+      await wired.leave('ana');
+    });
     let endedTooEarly: string | null = null;
     await asks(ENDED_IN_WINDOW, 'ana', staysForMs + LATE_MS, async () => {
-      const elapsed = now() - leftAt;
       const present = (await host.rooms()).includes(room);
+      const elapsed = now() - leftAt;
       if (present) return [`${room} is still listed after ${(elapsed / 1000).toFixed(1)} s`];
       if (elapsed < staysForMs - EARLY_MS) {
         endedTooEarly = `${room} ended too early: ${(elapsed / 1000).toFixed(1)} s (departure ${staysForMs / 1000} s)`;
@@ -90,6 +93,7 @@ export const roomEnds: Case = {
       return problems;
     });
 
+    const summary: string[] = [];
     await asks(GONE_CALLS, 'ana', 2000, async () => {
       const admin = (target: string) => ({ roomAdmin: true, room: target }) as const;
       const [endedGet, endedList, unknownGet, unknownList] = await Promise.all([
@@ -98,22 +102,24 @@ export const roomEnds: Case = {
         host.ask('GetParticipant', { room: unknownRoom, identity: 'ana' }, admin(unknownRoom)),
         host.ask('ListParticipants', { room: unknownRoom }, admin(unknownRoom)),
       ]);
+      summary.length = 0;
       const problems: string[] = [];
       for (const [label, answer] of [['ended GetParticipant', endedGet], ['unknown GetParticipant', unknownGet]] as const) {
         const code = codeOf(answer.body);
-        note(`${label}: ${answer.status} ${code ?? 'none'}`);
+        summary.push(`${label}: ${answer.status} ${code ?? 'none'}`);
         if (answer.status !== GET_MISSING_STATUS || code !== GET_MISSING_CODE) {
           problems.push(`${label} returned ${answer.status} ${code ?? 'none'}, expected ${GET_MISSING_STATUS} ${GET_MISSING_CODE}`);
         }
       }
       for (const [label, answer] of [['ended ListParticipants', endedList], ['unknown ListParticipants', unknownList]] as const) {
         const count = listOf(answer.body).length;
-        note(`${label}: ${answer.status} (${count})`);
+        summary.push(`${label}: ${answer.status} (${count})`);
         if (answer.status !== LIST_MISSING_STATUS || count !== 0) {
           problems.push(`${label} returned ${answer.status} with ${count} people, expected ${LIST_MISSING_STATUS} with 0`);
         }
       }
       return problems;
     });
+    for (const line of summary) note(line);
   },
 };
