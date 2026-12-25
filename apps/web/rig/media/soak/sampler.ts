@@ -67,6 +67,9 @@ export function createSampler(given: {
 
   return async function takeSample(): Promise<Sample> {
     const now = Date.now();
+    // Snapshot expected state at the sample timestamp before async Docker/API calls.
+    const rawState = given.getState();
+    const state: SamplerState = { ...rawState, expectedPeopleByRoom: { ...rawState.expectedPeopleByRoom } };
     await scanPanics(now);
 
     const serverMeta = await given.docker.readContainerMetrics('server');
@@ -115,7 +118,6 @@ export function createSampler(given: {
       apiError = String(error).slice(0, 200);
     }
 
-    const state = given.getState();
     const calmCounters = given.calm.drainCounters();
     const sample: Sample = {
       t: now,

@@ -210,7 +210,11 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
     });
   };
 
+  let overloadActive = false;
+
   const startOverload = async (durationSec: number) => {
+    if (overloadActive) return;
+    overloadActive = true;
     deps.state.overloadOn = true;
     deps.state.expectedPeopleByRoom.overload = deps.overload.people;
     deps.state.joinsSinceStart += deps.overload.people;
@@ -219,12 +223,15 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
     try {
       await deps.overload.start(durationSec);
     } catch (err) {
+      overloadActive = false;
       fault('overload', err);
       activeRoom.delete('overload');
     }
   };
 
   const stopOverload = async () => {
+    if (!overloadActive) return;
+    overloadActive = false;
     expectedExit.add('overload');
     deps.state.overloadOn = false;
     deps.state.expectedPeopleByRoom.overload = 0;
