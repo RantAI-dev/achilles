@@ -116,7 +116,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Whether the run is over its time limit. Asked only while there is work left.
+    /// Whether the listings are over their time limit. Asked only while there is one left.
     fn is_out_of_time(&mut self) -> bool {
         if self.started.elapsed() > self.timings.second_net_limit {
             self.report.out_of_time = true;
@@ -172,15 +172,17 @@ impl<'a> Run<'a> {
     async fn arm(&mut self, pool: &PgPool) -> Result<(), MeetingError> {
         let found = std::mem::take(&mut self.found);
         self.report.found = found.len();
+        // The listings are over: the time it takes to write the rows makes none of them incomplete.
+        let listed_everything = self.report.listed_everything();
         let started = Instant::now();
         for (index, (org_id, recording_id)) in found.into_iter().enumerate() {
-            if self.is_out_of_time() && started.elapsed() > self.timings.second_net_limit {
+            if started.elapsed() > self.timings.second_net_limit {
+                self.report.out_of_time = true;
                 self.report.held_back += self.report.found - index;
                 break;
             }
             // Without every listing, a young object of this recording may have been missed.
-            let may_arm_unknown =
-                self.report.listed_everything() && !self.recent.contains(&recording_id);
+            let may_arm_unknown = listed_everything && !self.recent.contains(&recording_id);
             match arm_if_unwatched(pool, org_id, recording_id, may_arm_unknown).await? {
                 Armed::Written => self.report.armed += 1,
                 Armed::HeldBack => self.report.held_back += 1,
