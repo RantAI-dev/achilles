@@ -13,7 +13,8 @@
 // limitations under the License.
 
 // Rust port of pkg/sfu/forwarder.go:907-1121 and 1509-1774 at LiveKit v1.14.1 (8a74bad9). Changed:
-// translated to Rust; differences D-6, D-7, D-8, D-9.
+// translated to Rust; differences: an error where Go panics, nothing is logged, the time is an
+// argument, VP8 and Opus only.
 
 use super::distance::{
     bitrate_at, get_bandwidth_needed, get_distance_to_desired, get_optimal_bandwidth_needed,
@@ -549,7 +550,7 @@ impl Forwarder {
     }
 
     // forwarder.go:1750-1774. Go first sets the target's temporal layer to 0 for H.264, a codec
-    // this port does not have (D-9). The reason it takes is only logged.
+    // this port does not have. The reason it takes is only logged.
     pub(super) fn update_allocation(&mut self, alloc: VideoAllocation) -> VideoAllocation {
         self.last_allocation = alloc;
 
