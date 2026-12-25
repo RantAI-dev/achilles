@@ -2,12 +2,16 @@
 //! does not count sound at all.
 
 /// What a REMB leaves for video, in bits per second: its bitrate less a constant reserve for every
-/// subscribed sound track, never below 0. The engine calls it before
+/// subscribed sound track, never below 0. A negative reserve counts as 0. The engine calls it before
 /// [`crate::streamallocator::StreamAllocator::on_remb`].
 #[must_use]
 pub fn video_budget(remb_bitrate: i64, sound_tracks: u32, reserve_per_sound_track: i64) -> i64 {
     remb_bitrate
-        .saturating_sub(reserve_per_sound_track.saturating_mul(i64::from(sound_tracks)))
+        .saturating_sub(
+            reserve_per_sound_track
+                .max(0)
+                .saturating_mul(i64::from(sound_tracks)),
+        )
         .max(0)
 }
 
@@ -20,6 +24,7 @@ mod tests {
         assert_eq!(video_budget(1_000_000, 0, 40_000), 1_000_000);
         assert_eq!(video_budget(1_000_000, 1, 40_000), 960_000);
         assert_eq!(video_budget(1_000_000, 3, 40_000), 880_000);
+        assert_eq!(video_budget(1_000_000, 3, -40_000), 1_000_000);
     }
 
     #[test]
