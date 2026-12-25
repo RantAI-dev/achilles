@@ -182,6 +182,33 @@ describe('delivery of one connection answer', () => {
     expect([state().notStored, state().mayBeStored]).toEqual([true, false]);
   });
 
+  it('keeps what a later Stay left open when the answer to a Stay that was dropped comes late', async () => {
+    let answerFirst = (_row: unknown): void => {};
+    const sent: Row[] = [];
+    const transport: Transport = {
+      request<T>(req: TransportRequest): Promise<T> {
+        const row = req.body as Row;
+        sent.push(row);
+        if (sent.length === 1) return new Promise<T>((resolve) => { answerFirst = resolve as (row: unknown) => void; });
+        if (row.decision === 'stay') return Promise.reject(new Error('offline'));
+        return Promise.resolve({ ...row, decidedAt: '2026-12-14T10:00:00.000Z' } as T);
+      },
+    };
+    syncConsent('m-1', target(transport), 0);
+    await flush();
+    void withdrawConsent(target(transport), async () => {});
+    await flush();
+    markRecordingConsented('rec-1', 'm-1');
+    retryStay(target(transport));
+    // One wait after the other, because each try sets the next one.
+    for (const ms of [0, 1_000, 4_000]) await advance(ms);
+    expect(sent.map((r) => `${r.decision}:${r.revision}`)).toEqual(['stay:1', 'withdraw:2', 'stay:3', 'stay:3', 'stay:3']);
+    expect([state().notStored, state().mayBeStored]).toEqual([true, true]);
+    answerFirst({ connectionId: 'PA_1', decision: 'withdraw', revision: 2, decidedAt: '2026-12-14T10:00:00.000Z' });
+    await flush();
+    expect([state().notStored, state().mayBeStored]).toEqual([true, true]);
+  });
+
   it('drops a waiting retry when the page leaves the connection', async () => {
     const f = fakeTransport(() => new Error('offline'));
     syncConsent('m-1', target(f.transport), 0);
