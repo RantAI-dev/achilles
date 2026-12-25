@@ -243,6 +243,9 @@ fn read_sent_packet(inputs: &[Value]) -> SentPacket {
 fn read_layer_mode(value: &Value) -> VideoLayerMode {
     match value.as_str() {
         Some("unused") => VideoLayerMode::Unused,
+        Some("multiple_spatial_layers_per_stream") => {
+            VideoLayerMode::MultipleSpatialLayersPerStream
+        }
         Some("one_spatial_layer_per_stream") => VideoLayerMode::OneSpatialLayerPerStream,
         Some("one_spatial_layer_per_stream_incomplete_rtcp_sr") => {
             VideoLayerMode::OneSpatialLayerPerStreamIncompleteRtcpSr

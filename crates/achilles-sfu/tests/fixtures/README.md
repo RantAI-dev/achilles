@@ -763,6 +763,9 @@ All steps of part `forwarderalloc` but `set_current` are steps here too, with th
 | `get_sn_ts_for_blank_frames` | frame rate, number of packets, seed | start numbers, error, `[[sequence number, RTP time],…]`, frame end needed. After an error none of the last two |
 | `get_padding` | frame end needed | error, bytes. The null munger of `opus` gives `null, ""` |
 | `filter_rtx` | sequence numbers | for each of the three layers whether it is not allowed. The first result of `FilterRTX` is always its input |
+| `is_muted`, `is_pub_muted`, `is_any_muted` | none | the value |
+| `max_layer`, `current_layer`, `target_layer` | none | layer |
+| `get_max_subscribed_spatial` | none | number |
 | `restart` | none | none |
 | `determine_codec` | layer mode | none. `DetermineCodec` with the codec of `init`, as `ReceiverRestart` calls it after `restart` (`downtrack.go:1914`) |
 | `stats_update` | time of the packet, extended sequence number, extended RTP time, marker, header size, payload size, padding size, is out of order | none |
@@ -780,7 +783,7 @@ All steps of part `forwarderalloc` but `set_current` are steps here too, with th
   its own numbers to the munger (`forwarder.go:1928`), so its step has no start numbers.
 - The order is `contiguous`, `out_of_order`, `gap` or `duplicate`. It is `contiguous` with the numbers 0 when the munger was not asked or refused the packet.
 - Errors: `padding_not_on_frame_boundary`, `not_vp8`.
-- Layer modes: `unused`, `one_spatial_layer_per_stream`, `one_spatial_layer_per_stream_incomplete_rtcp_sr`.
+- Layer modes: `unused`, `one_spatial_layer_per_stream`, `multiple_spatial_layers_per_stream`, `one_spatial_layer_per_stream_incomplete_rtcp_sr`.
 
 `stats_update` is `RTPStatsSender.Update` and stands behind each packet that leaves, with the values the down track gives:
 
