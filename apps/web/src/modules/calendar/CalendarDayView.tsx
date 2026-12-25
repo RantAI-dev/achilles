@@ -12,7 +12,7 @@ import type { FocusRequest } from './useGridScroll';
 import { useSlotKeys } from './useSlotKeys';
 import { HourLabels, HourSlots } from './CalendarHourGrid';
 import { openNowHour, type FoldEdge } from './hourScale';
-import { QuickCreateDraft, startQuickDraft, type QuickCreateContext } from './QuickCreateDraft';
+import { QuickCreateDraft, startQuickDraft, useDropQuickDraftOnLeave, type QuickCreateContext } from './QuickCreateDraft';
 import { useHourGrid } from './useHourGrid';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
@@ -93,6 +93,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
   quickCreate,
   onEditEvent,
 }) => {
+  useDropQuickDraftOnLeave();
   const { gridScroll, scale, toggleFold } = useHourGrid({
     workStartHour,
     workEndHour,

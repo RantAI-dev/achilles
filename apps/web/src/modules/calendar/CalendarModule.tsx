@@ -210,10 +210,8 @@ export const CalendarModule: React.FC = () => {
       (effectiveViewMode === 'day' || effectiveViewMode === 'week'),
   });
 
-  const quickDraftOpen = useCalendarUiStore((st) => st.quickDraft !== null);
   const roomTimelineQuery = useRoomTimeline(viewWindow, {
-    // A quick-create draft lists the rooms free at its time, so it needs the bookings too.
-    enabled: !isGuest && (effectiveViewMode === 'rooms' || quickDraftOpen),
+    enabled: !isGuest && effectiveViewMode === 'rooms',
   });
 
   const mappedEvents = useMemo(
@@ -252,7 +250,7 @@ export const CalendarModule: React.FC = () => {
     return mapRoomTimelineToBookings(roomTimelineQuery.data, ianaTimeZone);
   }, [isGuest, roomTimelineQuery.data, ianaTimeZone]);
 
-  const quickCreate = { timeZone: ianaTimeZone, rooms, roomBookings, callerTeams, onSaved: setSelectedDate };
+  const quickCreate = { timeZone: ianaTimeZone, callerTeams, calSettings, holidayByDate, onSaved: setSelectedDate };
 
   const viewModeOptions = useMemo<SegmentedControlOption<CalendarViewMode>[]>(() => {
     const base: SegmentedControlOption<CalendarViewMode>[] = [
