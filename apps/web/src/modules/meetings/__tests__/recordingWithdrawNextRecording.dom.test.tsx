@@ -275,6 +275,50 @@ describe('when the server cannot be asked as the end of the recording is about t
   });
 });
 
+describe('when the page asks the server as the end of the recording is about to give the devices back', () => {
+  /** A withdrawal with no answer, and a cut that turned the devices off. */
+  async function withdrawnAndCut() {
+    const { page } = await withdrawnFromFirst('has no answer');
+    await cut(page, true);
+    expect(page.live()).toBe('nothing');
+    return page;
+  }
+
+  it('and the answer names a next recording, the Stay of its notice turns on what was on', async () => {
+    const page = await withdrawnAndCut();
+    // The page has the answer before it draws the meeting of that answer, and so before the notice opens.
+    const draw = page.drawsLate();
+    page.serverSays(REC_2);
+    await page.event('rec-1', 'processing', 30, true);
+    await page.pass(1_000);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'none']);
+    await draw();
+    expect([page.live(), page.notice(), page.line()]).toEqual(['nothing', 'rec-2', '']);
+    await page.stay();
+    await page.pass(1_000);
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+    page.stop();
+  });
+
+  it('and a notice for a next recording opens before that question fails, its Stay turns on what was on', async () => {
+    const page = await withdrawnAndCut();
+    const answer = page.holdAnswers();
+    page.serverFails(true);
+    await page.event('rec-1', 'processing', 30, true);
+    page.serverFails(false);
+    page.serverSays(REC_2);
+    await page.event('rec-2', 'recording', 31, false);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
+    await answer();
+    await page.pass(1_000);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
+    await page.stay();
+    await page.pass(1_000);
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+    page.stop();
+  });
+});
+
 describe('when the page has said that the devices wait for the end of the recording', () => {
   /** A withdrawal that was not stored, and then the host stops the recording. */
   async function waitsForTheEnd() {
