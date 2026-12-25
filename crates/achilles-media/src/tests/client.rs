@@ -177,6 +177,14 @@ impl Link {
     }
 }
 
+/// `sdp` without the candidates this machine does not listen on: a client has no way to them.
+fn reachable(sdp: &str) -> String {
+    let elsewhere = |line: &&str| line.starts_with("a=candidate:") && !line.contains(" 127.0.0.1 ");
+    sdp.split_inclusive('\n')
+        .filter(|line| !elsewhere(line))
+        .collect()
+}
+
 pub(crate) struct Client {
     handle: EngineHandle,
     pub(crate) session: Session,
@@ -288,7 +296,8 @@ impl Client {
         while let Some(message) = self.session.signals.try_recv() {
             match decoded(&message) {
                 Some(Resp::Answer(answer)) => {
-                    let answer = SdpAnswer::from_sdp_string(&answer.sdp).expect("answer");
+                    let answer =
+                        SdpAnswer::from_sdp_string(&reachable(&answer.sdp)).expect("answer");
                     let pending = self.pending.take().expect("an offer to answer");
                     self.rtc
                         .sdp_api()

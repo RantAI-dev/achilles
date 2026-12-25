@@ -24,7 +24,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::attributes;
 use crate::command::{Command, Current, HostError, HostStats, JoinCheck};
-use crate::config::HostConfig;
+use crate::config::{HostConfig, Listen};
 use crate::decisions::{self, Decisions, Made, Standing};
 use crate::events::{self, EventReceiver, EventSink};
 use crate::handle::{EngineHandle, Stop};
@@ -162,14 +162,22 @@ pub(crate) fn certificate() -> Result<DtlsCert, StartError> {
 
 /// The engine's settings for `config`.
 pub(crate) fn engine_config(config: &HostConfig, cert: DtlsCert) -> EngineConfig {
+    let offered = |listen: &[Listen]| -> Vec<SocketAddr> {
+        let outer = listen.iter().map(|l| l.advertised);
+        let inner = config.internal_ip.into_iter().flat_map(|ip| {
+            let ports = listen.iter().map(|l| l.advertised.port());
+            ports.map(move |port| SocketAddr::new(ip, port))
+        });
+        outer.chain(inner).collect()
+    };
     EngineConfig {
         node_id: config.node_id.clone(),
         region: config.region.clone(),
         server_version: config.server_version.clone(),
         rtc: RtcSettings {
             cert,
-            candidates: config.udp.iter().map(|l| l.advertised).collect(),
-            tcp_candidates: config.ice_tcp.listen.iter().map(|l| l.advertised).collect(),
+            candidates: offered(&config.udp),
+            tcp_candidates: offered(&config.ice_tcp.listen),
             enabled_codecs: config
                 .room
                 .enabled_codecs

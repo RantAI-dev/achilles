@@ -1,6 +1,6 @@
 //! What the host is started with. Every limit has a default and the reason for its number.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use crabkit_config::{LimitConfig, RoomConfig};
@@ -39,6 +39,10 @@ pub struct HostConfig {
     /// One UDP media socket per entry.
     pub udp: Vec<Listen>,
     pub ice_tcp: IceTcpConfig,
+    /// A second address at which the same media ports are reached, for clients of the same network.
+    /// It is offered after the `advertised` ones and opens no socket. The engine takes a packet for
+    /// one that came to `advertised`, and sends the answer from the socket it came to.
+    pub internal_ip: Option<IpAddr>,
     pub limits: HostLimits,
 }
 

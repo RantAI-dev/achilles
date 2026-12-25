@@ -98,6 +98,16 @@ pub(crate) fn listening_config() -> HostConfig {
     config
 }
 
+/// The same behind an outer address that nobody here can reach. The sockets are at the second one.
+pub(crate) fn two_addresses() -> HostConfig {
+    let mut config = listening_config();
+    for listen in config.udp.iter_mut().chain(&mut config.ice_tcp.listen) {
+        listen.advertised.set_ip([192, 0, 2, 10].into());
+    }
+    config.internal_ip = Some([127, 0, 0, 1].into());
+    config
+}
+
 /// An engine without sockets and without its loops, for tests that call it themselves.
 pub(crate) fn engine(config: &HostConfig) -> Rc<RefCell<Engine>> {
     let settings = engine_config(config, certificate().unwrap());

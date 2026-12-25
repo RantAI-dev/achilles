@@ -13,8 +13,8 @@ use str0m::format::Codec;
 use str0m::media::Mid;
 
 use super::client::{Client, Publication, Wire, audio, until, video};
-use super::{ROOM, ended, listening_config, started, stats_until};
-use crate::{HostStats, Started};
+use super::{ROOM, ended, listening_config, started, stats_until, two_addresses};
+use crate::{HostConfig, HostStats, Started};
 
 /// Maya talks until Tom has half a second of sound and pictures, all of it as it was sent.
 async fn tom_hears_and_sees(maya: &mut Client, tom: &mut Client, publication: &mut Publication) {
@@ -65,12 +65,12 @@ async fn maya_leaves(maya: &mut Client, tom: &mut Client) {
 }
 
 /// The numbers of the engine when the meeting is over and only Tom is left.
-async fn maya_publishes_leaves_and_comes_back(wire: Wire) -> HostStats {
+async fn maya_publishes_leaves_and_comes_back(config: HostConfig, wire: Wire) -> HostStats {
     let Started {
         handle,
         events,
         thread,
-    } = started(listening_config());
+    } = started(config);
     drop(events);
     let mut tom = Client::join(&handle, "tom", wire).await;
     // Tom only listens: his connection starts with the data channel alone.
@@ -119,7 +119,7 @@ async fn maya_publishes_leaves_and_comes_back(wire: Wire) -> HostStats {
 
 #[tokio::test]
 async fn over_udp() {
-    let stats = maya_publishes_leaves_and_comes_back(Wire::Udp).await;
+    let stats = maya_publishes_leaves_and_comes_back(listening_config(), Wire::Udp).await;
     assert!(stats.engine.udp_sent_packets > 0);
     assert_eq!(
         (stats.tcp_opened, stats.tcp_connections),
@@ -132,7 +132,7 @@ async fn over_udp() {
 /// use it either.
 #[tokio::test]
 async fn over_tcp_alone() {
-    let stats = maya_publishes_leaves_and_comes_back(Wire::Tcp).await;
+    let stats = maya_publishes_leaves_and_comes_back(listening_config(), Wire::Tcp).await;
     assert_eq!(
         stats.engine.udp_sent_packets, 0,
         "the engine sent no UDP packet"
@@ -144,4 +144,13 @@ async fn over_tcp_alone() {
         (3, 2, 1)
     );
     assert_eq!(stats.tcp_refused, 0);
+}
+
+/// The clients have no way to the outer address, like those in the network of the containers.
+#[tokio::test]
+async fn over_the_second_address_alone() {
+    for (wire, tcp) in [(Wire::Udp, 0), (Wire::Tcp, 3)] {
+        let stats = maya_publishes_leaves_and_comes_back(two_addresses(), wire).await;
+        assert_eq!(stats.tcp_opened, tcp, "{wire:?}");
+    }
 }
