@@ -19,11 +19,23 @@ const freezeWithStalls = (options: {
   freezes?: [number, number][];
   upperActive?: boolean;
   dropUpperAfterOffsetMs?: number;
+  dropUpperUntilOffsetMs?: number;
   dropOnlyRid?: 'h' | 'f';
   upperGrowsRid?: 'h' | 'f';
+  upperGrowsAfterOffsetMs?: number;
   looksEvery?: number;
 }): Wrong => {
-  const { stalls, freezes = [[2000, 3500]], upperActive = false, dropUpperAfterOffsetMs, dropOnlyRid, upperGrowsRid, looksEvery } = options;
+  const {
+    stalls,
+    freezes = [[2000, 3500]],
+    upperActive = false,
+    dropUpperAfterOffsetMs,
+    dropUpperUntilOffsetMs,
+    dropOnlyRid,
+    upperGrowsRid,
+    upperGrowsAfterOffsetMs = 0,
+    looksEvery,
+  } = options;
   let micAt = 0;
   let hBytes = 0;
   let fBytes = 0;
@@ -35,9 +47,11 @@ const freezeWithStalls = (options: {
       if (!micAt) return e;
       if (e.k === 'stats' && e.who === 'ana' && e.dir === 'out') {
         if (dropUpperAfterOffsetMs !== undefined && e.t >= micAt + dropUpperAfterOffsetMs) {
-          if (dropOnlyRid ? e.rid === dropOnlyRid : (e.rid === 'h' || e.rid === 'f')) return null;
+          const isDropRid = dropOnlyRid ? e.rid === dropOnlyRid : (e.rid === 'h' || e.rid === 'f');
+          const beforeUntil = dropUpperUntilOffsetMs === undefined || e.t < micAt + dropUpperUntilOffsetMs;
+          if (isDropRid && beforeUntil) return null;
         }
-        if ((upperActive && (e.rid === 'h' || e.rid === 'f')) || e.rid === upperGrowsRid) {
+        if ((upperActive && (e.rid === 'h' || e.rid === 'f')) || (e.rid === upperGrowsRid && e.t >= micAt + upperGrowsAfterOffsetMs)) {
           if (e.rid === 'h') {
             hBytes += 20_000;
             return { ...e, bytes: hBytes };
@@ -191,6 +205,28 @@ const ROWS: Row[] = [
       dropUpperAfterOffsetMs: 10_000,
       dropOnlyRid: 'h',
       upperGrowsRid: 'f',
+      stalls: [{ who: 'ana', atOffsetMs: 13_000, ms: 3000 }],
+    }),
+    result: 'fail',
+    checkOrReason: UPPER_PAUSED_AGAIN,
+  },
+  {
+    name: 'unwatched-after-offer: late stall reported after watched window ends returns not-tested',
+    wrong: freezeWithStalls({
+      freezes: [[8000, 10_000]],
+      stalls: [{ who: 'ben', atOffsetMs: 10_000, ms: 2000, emitAtOffsetMs: 13_000 }],
+    }),
+    result: 'not-tested',
+    checkOrReason: 'the page stood still for 2000 ms',
+  },
+  {
+    name: 'unwatched-after-offer: too few upper samples with stall then f grows during wait fails',
+    wrong: freezeWithStalls({
+      freezes: [],
+      dropUpperAfterOffsetMs: 10_000,
+      dropUpperUntilOffsetMs: 14_000,
+      upperGrowsRid: 'f',
+      upperGrowsAfterOffsetMs: 14_000,
       stalls: [{ who: 'ana', atOffsetMs: 13_000, ms: 3000 }],
     }),
     result: 'fail',
