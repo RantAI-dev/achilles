@@ -26,7 +26,7 @@ import { namedAt, noteJoin, noteNamed } from './recordingNaming';
 import { holdsAfterReconnect, noteReconnectHold } from './recordingReconnectHold';
 import {
   getDetailFetchedStamp, getEffectiveActiveRecording, getTerminalRecordingSeq,
-  hasRecordingEnded, isHostRecordingStartPending, markDetailFetchSucceeded, nextRecordingClockSeq, recordRecordingChange,
+  hasRecordingEnded, isEndedSince, isHostRecordingStartPending, markDetailFetchSucceeded, nextRecordingClockSeq, recordRecordingChange,
   type DetailFetchStamp,
 } from './recordingState';
 
@@ -71,16 +71,15 @@ function recordActive(epoch: number, meetingId: string, active: ActiveRecordingR
   recordRecordingChange(epoch, { ...active, meetingId, recordingId: active.id, endedAt: null, endReason: null }, asked);
 }
 
-/** Takes in what the join answer says about the recording. Answers with the one that it names. */
+/** Takes in what the join answer says about the recording. Answers with the one that it names, unless that has ended since. */
 export function noteJoinAnswer(epoch: number, meetingId: string, joined: object, asked: DetailFetchStamp): ActiveRecordingResponse | null {
   noteReconnectHold(epoch, meetingId, joined);
   const active = getActiveRecording(joined);
   // A server that does not send the field has said nothing.
   noteJoin(epoch, meetingId, asked.seq, (joined as { activeRecording?: unknown }).activeRecording === null);
-  if (active) {
-    recordActive(epoch, meetingId, active, asked);
-    noteNamed(epoch, meetingId, active, asked.seq);
-  }
+  if (!active || isEndedSince(epoch, meetingId, active.id, asked.seq)) return null;
+  recordActive(epoch, meetingId, active, asked);
+  noteNamed(epoch, meetingId, active, asked.seq);
   return active;
 }
 
