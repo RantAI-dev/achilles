@@ -463,14 +463,21 @@ impl Engine {
         }
         let Some(s) = self.subs.get_mut(&sub) else { return };
         let Some(dt) = s.downtracks.remove(&track) else { return };
-        if let Some(mid) = dt.mid {
-            if s.single_pc {
-                s.retired_mids.insert(mid);
-            } else if let Some(pc) = self.pcs.get_mut(&s.pc) {
-                pc.pending_stops.push(mid);
-                pc.negotiation_needed = true;
-                self.neg_queue.push(s.pc);
-            }
+        let Some(mid) = dt.mid else { return };
+        if s.single_pc {
+            s.retired_mids.insert(mid);
+        }
+        let Some(pc) = self.pcs.get_mut(&s.pc) else { return };
+        // The stream keeps its last packets for a client that asks for one again. Nothing
+        // of a track is sent after its end, also while the offer that says so has to wait.
+        let mut api = pc.rtc.direct_api();
+        if let Some(ssrc) = api.stream_tx_by_mid(mid, None).map(|tx| tx.ssrc()) {
+            api.remove_stream_tx(ssrc);
+        }
+        if !s.single_pc {
+            pc.pending_stops.push(mid);
+            pc.negotiation_needed = true;
+            self.neg_queue.push(s.pc);
         }
     }
 
