@@ -30,8 +30,12 @@ function makeSample(offsetMs: number, more: Partial<Sample> = {}): Sample {
     load1: 1.5,
     freeMemoryMb: 3500,
     freeDiskGb: 30,
+    dockerFreeDiskGb: 30,
     totalContainerMemoryMb: 900,
     totalContainerCpuMs: Math.round(offsetMs * 0.5),
+    browserThrottledShare: 0,
+    serverThrottledShare: 0,
+    throttledByContainer: { ana: 0, server: 0 },
     server: {
       memoryBytes: 120 * MB,
       fileCacheBytes: 20 * MB,
@@ -281,5 +285,20 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(report.memoryPerJoinBytes).toBeCloseTo((4 * MB) / 240, 1);
     expect(report.drain.start).not.toBeNull();
     expect(report.drain.end).not.toBeNull();
+  });
+
+  test('Calm room beside the overloaded one ignores voided minutes and returns can-not-tell over one third', () => {
+    const f = healthyFixture();
+    f.calmMinutes.push(
+      { start: T0 + 20 * MIN, end: T0 + 21 * MIN, overloadOn: true, reloading: false, voided: true, voidReason: 'throttled', frozenMs: 5000, soundGoneMs: 2000, disconnects: 0, reconnects: 0 },
+    );
+    expect(rowOf(judgeSoak(f), 'Calm room beside the overloaded one').outcome).toBe('holds');
+
+    f.calmMinutes.push(
+      { start: T0 + 22 * MIN, end: T0 + 23 * MIN, overloadOn: false, reloading: false, voided: true, voidReason: 'throttled', frozenMs: 5000, soundGoneMs: 2000, disconnects: 0, reconnects: 0 },
+    );
+    const row = rowOf(judgeSoak(f), 'Calm room beside the overloaded one');
+    expect(row.outcome).toBe('can-not-tell');
+    expect(row.detail).toContain('voided');
   });
 });

@@ -81,6 +81,7 @@ export interface SoakDocker extends Docker {
   disconnect(part: string): Promise<void>;
   connect(part: string, ip: string): Promise<void>;
   listParts(): Promise<string[]>;
+  dockerRootDir(): Promise<string | null>;
   tailLogs(part: string, sinceIso: string): Promise<string>;
   readOpenFiles(part: string, pid: number): Promise<number | null>;
   readContainerMetrics(part: string): Promise<{
@@ -91,6 +92,8 @@ export interface SoakDocker extends Docker {
     fileCacheBytes: number | null;
     workingSetBytes: number | null;
     cpuMs: number | null;
+    cpuPeriods: number | null;
+    cpuThrottled: number | null;
     threads: number | null;
   }>;
 }
@@ -142,6 +145,12 @@ export function createSoakDocker(run: string): SoakDocker {
       const names = await lines(['ps', '--format', '{{.Names}}', '--filter', `label=${LABEL}=${run}`]);
       return names.filter((n) => n.startsWith(`${run}-`)).map((n) => n.slice(run.length + 1));
     },
+    dockerRootDir: async () => {
+      const res = await runDocker(['info', '--format', '{{.DockerRootDir}}']);
+      if (res.code !== 0) return null;
+      const dir = res.out.trim();
+      return dir || null;
+    },
     tailLogs: async (part, sinceIso) => {
       const result = await runDocker(['logs', '--since', sinceIso, nameOf(part)]);
       return result.out + result.err;
@@ -166,7 +175,11 @@ export function createSoakDocker(run: string): SoakDocker {
         const restarts = Number(restStr);
         const validPid = Number.isFinite(pid) && pid > 0 ? pid : null;
         if (!validPid) {
-          return { pid: null, running, restarts: Number.isFinite(restarts) ? restarts : null, memoryBytes: null, fileCacheBytes: null, workingSetBytes: null, cpuMs: null, threads: null };
+          return {
+            pid: null, running, restarts: Number.isFinite(restarts) ? restarts : null,
+            memoryBytes: null, fileCacheBytes: null, workingSetBytes: null,
+            cpuMs: null, cpuPeriods: null, cpuThrottled: null, threads: null,
+          };
         }
         const cgroup = cgroupDirOf(readFileSync(`/proc/${validPid}/cgroup`, 'utf8'));
         const mem = cgroup ? readCgroupMemory(cgroup) : null;
@@ -185,10 +198,16 @@ export function createSoakDocker(run: string): SoakDocker {
           fileCacheBytes: mem?.fileCacheBytes ?? null,
           workingSetBytes: mem?.workingSetBytes ?? null,
           cpuMs: cpu?.usedMs ?? null,
+          cpuPeriods: cpu?.periods ?? null,
+          cpuThrottled: cpu?.throttled ?? null,
           threads,
         };
       } catch {
-        return { pid: null, running: null, restarts: null, memoryBytes: null, fileCacheBytes: null, workingSetBytes: null, cpuMs: null, threads: null };
+        return {
+          pid: null, running: null, restarts: null,
+          memoryBytes: null, fileCacheBytes: null, workingSetBytes: null,
+          cpuMs: null, cpuPeriods: null, cpuThrottled: null, threads: null,
+        };
       }
     },
     async network(first = Math.floor(Math.random() * 256)): Promise<string> {

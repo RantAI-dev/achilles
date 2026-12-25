@@ -17,6 +17,7 @@ export interface SoakConfig {
   reloadEveryMs: number;
   reloadWindowMs: number;
   drainMs: number;
+  keepFreeGb: number;
   sampleEveryMs: number;
   calmPeople: string[];
   browser: 'chrome' | 'firefox';
@@ -88,8 +89,12 @@ export interface Sample {
   load1: number;
   freeMemoryMb: number;
   freeDiskGb: number;
+  dockerFreeDiskGb: number | null;
   totalContainerMemoryMb: number | null;
   totalContainerCpuMs: number | null;
+  browserThrottledShare: number | null;
+  serverThrottledShare: number | null;
+  throttledByContainer: Record<string, number>;
   server: ServerSample;
   apiRooms: ListedRoom[] | null;
   apiError?: string;
@@ -109,6 +114,9 @@ export interface CalmMinute {
   end: number;
   overloadOn: boolean;
   reloading: boolean;
+  browserThrottledShare?: number | null;
+  voided?: boolean;
+  voidReason?: string;
   frozenMs: number | null;
   soundGoneMs: number | null;
   disconnects: number;

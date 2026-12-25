@@ -31,7 +31,6 @@ import { createSampler, type SamplerState } from './sampler.ts';
 import type { Act, PlannedChurn, PlannedOffice, PlannedReload, SoakConfig } from './types.ts';
 
 const SIGNAL_PORT = 7880;
-const MIN_FREE_DISK_GB = 5;
 const MIN_FREE_MEM_MB = 500;
 const RIG = resolve(import.meta.dir, '..');
 
@@ -97,7 +96,17 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
   const service = (method: string, body: object, grant: Parameters<typeof serviceToken>[1]) =>
     link.post(`/twirp/livekit.RoomService/${method}`, serviceToken(keys, grant), body);
   const host = hostOf(service, 'calm');
-  const sampler = createSampler({ outDir: out, docker, host, calm, secrets: [keys.secret], getState: () => state });
+  const dockerRoot = await docker.dockerRootDir();
+  const sampler = createSampler({
+    outDir: out,
+    dockerRoot,
+    docker,
+    host,
+    calm,
+    browserPart: CALM_PEOPLE[0],
+    secrets: [keys.secret],
+    getState: () => state,
+  });
 
   const lifetime = keepUntilDown(async (interrupted) => {
     for (const id of timers) clearTimeout(id);
@@ -139,15 +148,16 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     writeFileSync(at('server.yaml'), fillConfig(recipe.config, ip.server, keys));
 
     const serverSpec = serverContainer(recipe, ip.server, at('server.yaml'), split);
-    serverSpec.memory = '1g';
+    serverSpec.memory = '1024m';
+    serverSpec.cpus = 1;
     await docker.startCapped(serverSpec);
     await docker.startCapped({
       part: 'driver',
       image: 'debian:trixie-slim',
       command: ['/bun', '/rig/driver/driver.ts'],
       net: { ip: ip.driver },
-      memory: '256m',
-      cpus: 1,
+      memory: '128m',
+      cpus: 0.2,
       pids: 64,
       cores: split.others,
       user: `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`,
@@ -163,16 +173,16 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     });
     await link.waitFor('server', 30_000);
 
-    // One browser container shared by all three calm-room people keeps memory under the 3.5 GB budget.
+    // Limits across all containers together stay at 3056 MB (< 3 GB) and 4.0 CPUs.
     const browserSpec = browserContainer(config.browser, {
       people: CALM_PEOPLE,
       ip: ip.browser,
       driver: `${ip.driver}:${PORT}`,
       cores: split.others,
     });
-    browserSpec.memory = '1536m';
+    browserSpec.memory = '1216m';
     browserSpec.shm = '256m';
-    browserSpec.cpus = 2;
+    browserSpec.cpus = 1.2;
     await docker.startCapped(browserSpec);
 
     await docker.startCapped(overloadHostSpec(ip.overload, split.others));
@@ -192,8 +202,8 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     const t0 = Date.now();
     config.startedAt = t0;
     writeFileSync(join(out, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
-    writeAct({ t: t0, kind: 'start', room: 'calm', people: CALM_PEOPLE.length, detail: { seed: config.seed, rehearsal: config.rehearsal } });
-    console.log(`soak started: ${config.recipeName}, seed=${config.seed}, duration=${Math.round(config.durationMs / 60_000)}m, drain=${Math.round(config.drainMs / 60_000)}m`);
+    writeAct({ t: t0, kind: 'start', room: 'calm', people: CALM_PEOPLE.length, detail: { seed: config.seed, rehearsal: config.rehearsal, keepFreeGb: config.keepFreeGb, outDir: out, dockerRoot } });
+    console.log(`soak started: ${config.recipeName}, seed=${config.seed}, duration=${Math.round(config.durationMs / 60_000)}m, drain=${Math.round(config.drainMs / 60_000)}m, keepFreeGb=${config.keepFreeGb}, out=${out}, dockerRoot=${dockerRoot ?? 'unknown'}`);
 
     const plan = buildPlan(config);
     const contextAt = (t: number) => {
@@ -221,8 +231,8 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
           audioPubs: c.audioPubs,
           subs: c.subs,
           durationSec: Math.ceil((c.endMs - c.startMs) / 1000) + 15,
-          memory: '128m',
-          cpus: 0.5,
+          memory: '64m',
+          cpus: 0.05,
           pids: 96,
           cores: split.others,
         }),
@@ -286,8 +296,8 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
           audioPubs: 6,
           subs: 6,
           durationSec: Math.ceil((o.endMs - o.joinMs) / 1000) + 30,
-          memory: '256m',
-          cpus: 1,
+          memory: '160m',
+          cpus: 0.15,
           pids: 192,
           cores: split.others,
         }),
@@ -382,12 +392,23 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
       await sampler();
     });
 
+    let lastSample = await sampler();
+    let maxBrowserThrottled: number | null = lastSample.browserThrottledShare;
     const endAt = t0 + config.durationMs;
     while (Date.now() < endAt && !stoppedEarly) {
-      const sample = await sampler();
-      calm.flushMinutes(Date.now(), contextAt);
-      if (sample.freeDiskGb < MIN_FREE_DISK_GB) {
-        stoppedEarly = `free disk ${sample.freeDiskGb} GB below ${MIN_FREE_DISK_GB} GB`;
+      const sample = lastSample;
+      if (sample.browserThrottledShare !== null) {
+        maxBrowserThrottled = Math.max(maxBrowserThrottled ?? 0, sample.browserThrottledShare);
+      }
+      const flushed = calm.flushMinutes(Date.now(), contextAt, maxBrowserThrottled);
+      if (flushed.length > 0) maxBrowserThrottled = null;
+      if (sample.freeDiskGb < config.keepFreeGb) {
+        stoppedEarly = `free disk on ${out} is ${sample.freeDiskGb} GB below ${config.keepFreeGb} GB`;
+        writeAct({ kind: 'stop-reason', detail: { reason: stoppedEarly } });
+        break;
+      }
+      if (sample.dockerFreeDiskGb !== null && sample.dockerFreeDiskGb < config.keepFreeGb) {
+        stoppedEarly = `free disk on ${dockerRoot ?? 'docker'} is ${sample.dockerFreeDiskGb} GB below ${config.keepFreeGb} GB`;
         writeAct({ kind: 'stop-reason', detail: { reason: stoppedEarly } });
         break;
       }
@@ -397,6 +418,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
         break;
       }
       await link.pause(Math.min(config.sampleEveryMs, Math.max(250, endAt - Date.now())));
+      lastSample = await sampler();
     }
 
     if (!stoppedEarly) {
@@ -405,8 +427,11 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
         writeAct({ kind: 'calm-leave', room: 'calm', people: 0 });
       }
       writeAct({ kind: 'drain-end' });
-      await sampler();
-      calm.flushMinutes(Date.now(), contextAt);
+      const finalSample = await sampler();
+      if (finalSample.browserThrottledShare !== null) {
+        maxBrowserThrottled = Math.max(maxBrowserThrottled ?? 0, finalSample.browserThrottledShare);
+      }
+      calm.flushMinutes(Date.now(), contextAt, maxBrowserThrottled);
       writeAct({ kind: 'end' });
     }
   } catch (err) {
@@ -429,6 +454,7 @@ function main() {
       report: { type: 'string' },
       browser: { type: 'string', default: 'chrome' },
       cores: { type: 'string' },
+      'keep-free-gb': { type: 'string', default: '12' },
     },
   });
   if (values.report) {
@@ -437,11 +463,13 @@ function main() {
     return;
   }
   if (!values.recipe || !values.out) {
-    throw new Error('usage: soak.ts --recipe <file> --hours 8 --out <folder> [--minutes 20] [--seed n]');
+    throw new Error('usage: soak.ts --recipe <file> --hours 8 --out <folder> [--minutes 20] [--seed n] [--keep-free-gb 12]');
   }
   if (values.browser !== 'chrome' && values.browser !== 'firefox') {
     throw new Error('--browser must be chrome or firefox');
   }
+  const keepFreeGb = Number(values['keep-free-gb']);
+  if (!Number.isFinite(keepFreeGb) || keepFreeGb < 0) throw new Error('--keep-free-gb must be a non-negative number');
   const recipe = readRecipe(values.recipe);
   const seed = values.seed !== undefined ? Number(values.seed) : Math.floor(Math.random() * 1_000_000);
   const config = buildConfig({
@@ -451,6 +479,7 @@ function main() {
     minutes: values.minutes !== undefined ? Number(values.minutes) : undefined,
     seed,
     startedAt: Date.now(),
+    keepFreeGb,
     browser: values.browser,
   });
   return runSoak(config, values.recipe, values.out, values.cores);

@@ -16,6 +16,7 @@ export function buildConfig(given: {
   minutes?: number;
   seed: number;
   startedAt: number;
+  keepFreeGb?: number;
   browser?: 'chrome' | 'firefox';
 }): SoakConfig {
   const durationMs = given.minutes !== undefined ? given.minutes * MINUTE : given.hours * HOUR;
@@ -37,6 +38,7 @@ export function buildConfig(given: {
     reloadEveryMs: rehearsal ? 6 * MINUTE : HOUR,
     reloadWindowMs: MINUTE,
     drainMs: rehearsal ? 2 * MINUTE : 10 * MINUTE,
+    keepFreeGb: given.keepFreeGb ?? 12,
     sampleEveryMs: 10 * SECOND,
     calmPeople: [...CALM_PEOPLE],
     browser: given.browser ?? 'chrome',

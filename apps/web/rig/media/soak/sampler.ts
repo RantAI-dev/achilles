@@ -22,17 +22,31 @@ export interface SamplerState {
 
 export function createSampler(given: {
   outDir: string;
+  dockerRoot?: string | null;
   docker: SoakDocker;
   host: Host;
   calm: CalmWatcher;
+  browserPart?: string;
   secrets?: readonly string[];
   getState: () => SamplerState;
 }) {
   const samplesPath = join(given.outDir, 'samples.ndjson');
+  const browserPart = given.browserPart ?? 'ana';
+  const prevCpu = new Map<string, { periods: number; throttled: number }>();
   let lastPanicCheckIso = new Date().toISOString();
   let panicLines = 0;
   let firstPanicAt: number | undefined;
   let firstPanicText: string | undefined;
+
+  const throttledShareOf = (part: string, periods: number | null, throttled: number | null): number | null => {
+    if (periods === null || throttled === null) return null;
+    const prev = prevCpu.get(part);
+    prevCpu.set(part, { periods, throttled });
+    const dPeriods = prev ? periods - prev.periods : periods;
+    const dThrottled = prev ? throttled - prev.throttled : throttled;
+    if (dPeriods <= 0) return null;
+    return Number((Math.max(0, dThrottled) / dPeriods).toFixed(4));
+  };
 
   async function scanPanics(now: number) {
     try {
@@ -65,6 +79,7 @@ export function createSampler(given: {
     };
 
     const parts = await given.docker.listParts();
+    const throttledByContainer: Record<string, number> = {};
     let totalMemBytes = 0;
     let totalCpuMs = 0;
     let memCount = 0;
@@ -78,6 +93,16 @@ export function createSampler(given: {
       if (m.cpuMs !== null) {
         totalCpuMs += m.cpuMs;
         cpuCount++;
+      }
+      const share = throttledShareOf(part, m.cpuPeriods, m.cpuThrottled);
+      if (share !== null) throttledByContainer[part] = share;
+    }
+    let dockerFreeDiskGb: number | null = null;
+    if (given.dockerRoot) {
+      try {
+        dockerFreeDiskGb = freeDiskGb(given.dockerRoot);
+      } catch {
+        dockerFreeDiskGb = null;
       }
     }
 
@@ -103,8 +128,12 @@ export function createSampler(given: {
       load1: Number(loadavg()[0]!.toFixed(2)),
       freeMemoryMb: Math.round(freemem() / (1024 * 1024)),
       freeDiskGb: freeDiskGb(given.outDir),
+      dockerFreeDiskGb,
       totalContainerMemoryMb: memCount > 0 ? Math.round(totalMemBytes / (1024 * 1024)) : null,
       totalContainerCpuMs: cpuCount > 0 ? Math.round(totalCpuMs) : null,
+      browserThrottledShare: throttledByContainer[browserPart] ?? null,
+      serverThrottledShare: throttledByContainer.server ?? null,
+      throttledByContainer,
       server,
       apiRooms,
       ...(apiError ? { apiError } : {}),
