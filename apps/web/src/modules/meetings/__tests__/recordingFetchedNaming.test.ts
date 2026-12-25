@@ -88,6 +88,18 @@ describe('a fetched meeting that names a recording', () => {
     expect([kept()?.id, shown(REC_1)]).toEqual(['rec-2', 'rec-2']);
   });
 
+  // The times come from the server's clock, which can stand still for two of them or go back.
+  it.each([['the same start', minute(0)], ['an earlier start', '2026-12-14T09:59:00.000Z']])(
+    'does not replace a recording with %s that an event has named since the question left',
+    (_start, startedAt) => {
+      const other = { ...REC_2, startedAt, updatedAt: startedAt };
+      markDetailFetchStarted(0, MEETING_ID);
+      recordRecordingChange(0, { ...other, meetingId: MEETING_ID, recordingId: other.id, endedAt: null, endReason: null });
+      markDetailFetchSucceeded(0, MEETING_ID, undefined, REC_1);
+      expect(kept()?.id).toBe('rec-2');
+    }
+  );
+
   it('does not bring back a recording that an event has ended a second time since the question left', () => {
     told('processing', 5);
     const again = { ...REC_1, updatedAt: minute(6) };
