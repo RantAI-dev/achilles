@@ -21,6 +21,7 @@ use crate::state::{Pid, PublishedTrack, TrackKey};
 
 mod assign;
 mod sections;
+mod shard;
 mod timers;
 
 fn config(limit: crabkit_config::LimitConfig) -> Rc<EngineConfig> {
