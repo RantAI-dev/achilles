@@ -148,3 +148,16 @@ describe('an error of the calm room is read', () => {
     expect(failed(toldFixture(), 'ana', 1000).outcome).toBe('holds');
   });
 });
+
+describe('a folder made with another plan', () => {
+  test('is excused in the minute in which its reload really was', () => {
+    const f = healthyFixture();
+    const moved = 11 * MIN;
+    for (const a of f.acts) if (a.who === 'cleo') a.t -= moved;
+    f.acts.sort((a, b) => a.t - b.t);
+    const at = f.acts.find((a) => a.who === 'cleo')!.t;
+    Object.assign(f.calmMinutes.find((m) => m.start <= at && m.end > at)!, { voided: true, voidReason: 'reload' });
+    const [, measured, expected] = /(\d+)\/(\d+) measured/.exec(calmOf(f as ReturnType<typeof toldFixture>).detail)!;
+    expect(measured).toBe(expected);
+  });
+});

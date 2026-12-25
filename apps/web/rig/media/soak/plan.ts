@@ -2,7 +2,7 @@
 import { BROWSER_MEMORY } from './browserMemory.ts';
 import { createRng } from './rng.ts';
 import { placeSignalLoss } from './signalLoss.ts';
-import type { ExitMode, OverloadWindowState, PlannedChurn, PlannedOffice, PlannedReload, SoakConfig, SoakPlan, Span } from './types.ts';
+import type { Act, ExitMode, OverloadWindowState, PlannedChurn, PlannedOffice, PlannedReload, SoakConfig, SoakPlan, Span } from './types.ts';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -231,6 +231,20 @@ export function buildPlan(config: SoakConfig): SoakPlan {
   const reloads = planReloads(activeConfig, rests, overloads, offices);
   const churns = planChurn(activeConfig, rests, config.seed);
   return { rests, overloads, reloads, offices, churns };
+}
+
+/**
+ * The plan of a finished run. A folder can be from a program that placed the reload of the person who stays
+ * elsewhere, so its own act says where it was.
+ */
+export function planAsRun(config: SoakConfig, acts: readonly Act[]): SoakPlan {
+  const plan = buildPlan(config);
+  const stays = config.calmPeople.at(-1);
+  const began = acts.filter((a) => a.kind === 'calm-reload-start' && a.who === stays).at(-1);
+  if (!began) return plan;
+  const startMs = began.t - config.startedAt;
+  const moved = (r: PlannedReload) => (r.who === stays ? { ...r, startMs, endMs: startMs + config.reloadWindowMs } : r);
+  return { ...plan, reloads: plan.reloads.map(moved) };
 }
 
 export interface PlannedMinuteContext {

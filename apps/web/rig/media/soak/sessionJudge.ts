@@ -28,7 +28,8 @@ export function judgeSession(config: SoakConfig, acts: readonly Act[], lines: re
     spans.filter((s) => s.who === who && s.comesBack === comesBack && t >= s.start - CLOCK_SLACK_MS && t <= s.end + CLOCK_SLACK_MS);
 
   // What a person who stays looks like: by its own word, or else by the first who saw it.
-  const first = viewIn(inRun.find((l) => l.k === 'self' && l.me) ?? inRun.find((l) => viewIn(l)) ?? { t: 0, k: 'self', who: stays });
+  const earliest = inRun.find((l) => l.k === 'self' && l.me) ?? inRun.find((l) => viewIn(l));
+  const first = earliest && viewIn(earliest);
   const faultOf = (line: SessionLine): string | null => {
     if (line.k === 'said') {
       if (line.who === stays) {

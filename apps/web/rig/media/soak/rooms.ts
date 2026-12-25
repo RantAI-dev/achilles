@@ -265,7 +265,7 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
       } catch (err) {
         deps.writeAct({ kind: 'calm-error', room: 'calm', who: r.who, detail: { error: redact(String(err), [deps.keys.secret]) } });
       }
-      // Ends here in any case, so that a person who did not come back fails the calm room.
+      // Ends here in any case, so that what a person who did not come back says from now on counts.
       if (deps.state.calmReloading === r.who) deps.state.calmReloading = null;
       deps.writeAct({ kind: 'calm-reload-end', room: 'calm', who: r.who, detail: { comesBack: true, ...(seconds === undefined ? {} : { seconds }) } });
       return;
