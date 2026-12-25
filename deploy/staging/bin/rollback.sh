@@ -34,6 +34,8 @@ fi
 [ -n "$target_sha" ] || stg_die "no rollback target available"
 [[ "$target_sha" =~ ^[0-9a-fA-F]{7,64}$ ]] || stg_die "invalid rollback sha: $target_sha"
 stg_check_recording_config || exit 1
+stg_check_media_server || exit 1
+stg_check_media_image || exit 1
 
 if [ ! -d "$STG_REPO/.git" ]; then
   mkdir -p "$(dirname "$STG_REPO")"
@@ -43,6 +45,8 @@ fi
 if ! git -C "$STG_REPO" cat-file -e "${target_sha}^{commit}" 2>/dev/null; then
   git -C "$STG_REPO" fetch origin "$target_sha" >/dev/null 2>&1 || stg_die "git fetch $target_sha failed"
 fi
+
+stg_check_media_release "$target_sha" "rollback to" || exit 1
 
 pull_or_local "$STG_SERVER_IMAGE:sha-$target_sha"
 pull_or_local "$STG_WEB_IMAGE:sha-$target_sha"

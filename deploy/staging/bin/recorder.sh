@@ -2,14 +2,9 @@
 # Operator CLI for the standalone Rust recorder compose project (docs/staging.md).
 # Runs under the same lock as deploy.sh, rollback.sh, restore.sh and backup.sh.
 set -euo pipefail
-# Keep original stderr open on fd 3 so the interrupt trap prints even during redirected commands.
-exec 3>&2
-# A log whose reader has gone (`| tee log` after Ctrl-C) must not end a clean-up half way.
-trap '' PIPE
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
-stg_log() { printf 'achilles-staging: %s\n' "$*" >&3 || true; }
-stg_die() { stg_log "$*"; exit 1; }
+stg_keep_log
 
 SCRATCH_VOLUME="${STG_RECORDER_PROJECT}_recorder-compose-scratch"
 
@@ -41,17 +36,14 @@ done
 [ -r "$STG_ENV_FILE" ] || stg_die "missing env file: $STG_ENV_FILE"
 
 validate_up() {
-  local img rec_uid mem_var mem_val cpu_var cpu_val cores pg_out pg_cid has_consents settle_s
+  local rec_uid mem_var mem_val cpu_var cpu_val cores pg_out pg_cid has_consents settle_s
   stg_check_recording_log_key required || exit 1
 
   settle_s="${ACHILLES_RECORDER_SETTLE_SECONDS:-5}"
   [[ "$settle_s" =~ ^(0|[1-9][0-9]?)$ ]] && [ "$((10#$settle_s))" -le 60 ] \
     || stg_die "invalid ACHILLES_RECORDER_SETTLE_SECONDS: expected a whole number from 0 to 60"
 
-  img="$(env_get ACHILLES_RECORDER_IMAGE)"
-  [ -n "$img" ] || stg_die "ACHILLES_RECORDER_IMAGE is not set in $STG_ENV_FILE"
-  RECORDER_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$img" 2>/dev/null || true)"
-  [ -n "$RECORDER_IMAGE_ID" ] || stg_die "recorder image $img is not loaded locally; load it with docker load"
+  RECORDER_IMAGE_ID="$(stg_local_image_id ACHILLES_RECORDER_IMAGE recorder)" || exit 1
 
   for mem_var in ACHILLES_RECORDER_CAPTURE_MEM_LIMIT ACHILLES_RECORDER_COMPOSE_MEM_LIMIT; do
     mem_val="$(env_get "$mem_var")"

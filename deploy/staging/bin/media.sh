@@ -3,7 +3,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # STG_MEDIA_SERVICES is read by callers and tests
 
-STG_MEDIA_SERVICES=(caddy livekit egress valkey seaweedfs)
+STG_MEDIA_SERVICES=(caddy livekit media egress valkey seaweedfs)
 STG_CADDY_DEFAULT_IMAGE="caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
 
 stg_compose_service_image() {
@@ -43,7 +43,7 @@ stg_media_services_inspect() {
   done
   [ "${#running_svcs[@]}" -gt 0 ] || return 0
 
-  local tmp_dir tmp_compose tmp_release extra=() active_services i target_hash running_hash
+  local tmp_dir tmp_compose tmp_release STG_PROFILE_ARGS active_services i target_hash running_hash
   tmp_dir="$(mktemp -d)"
   tmp_compose="$tmp_dir/compose.yaml"
   tmp_release="$tmp_dir/release.env"
@@ -60,16 +60,11 @@ stg_media_services_inspect() {
   fi
 
   printf 'ACHILLES_IMAGE_TAG=sha-%s\n' "$target_sha" >"$tmp_release"
-  if stg_egress_enabled; then
-    extra+=(--profile egress)
-  fi
-  if ! stg_external_s3_enabled; then
-    extra+=(--profile seaweedfs)
-  fi
+  stg_set_profile_args
 
   active_services="$(ACHILLES_STAGING_ETC="$STG_ETC" ACHILLES_REGISTRY="$STG_REGISTRY" \
     docker compose -p "$STG_PROJECT" -f "$tmp_compose" --project-directory "$STG_REPO/deploy/staging" \
-      "${extra[@]}" --env-file "$STG_ENV_FILE" --env-file "$tmp_release" config --services 2>/dev/null || true)"
+      "${STG_PROFILE_ARGS[@]}" --env-file "$STG_ENV_FILE" --env-file "$tmp_release" config --services 2>/dev/null || true)"
   if [ -z "$active_services" ]; then
     rm -rf "$tmp_dir"
     for svc in "${running_svcs[@]}"; do
@@ -99,8 +94,15 @@ stg_media_services_inspect() {
 
     target_hash="$(ACHILLES_STAGING_ETC="$STG_ETC" ACHILLES_REGISTRY="$STG_REGISTRY" \
       docker compose -p "$STG_PROJECT" -f "$tmp_compose" --project-directory "$STG_REPO/deploy/staging" \
-        "${extra[@]}" --env-file "$STG_ENV_FILE" --env-file "$tmp_release" config --hash "$svc" 2>/dev/null \
+        "${STG_PROFILE_ARGS[@]}" --env-file "$STG_ENV_FILE" --env-file "$tmp_release" config --hash "$svc" 2>/dev/null \
       | awk -v s="$svc" '$1 == s { print $2; exit }')"
+
+    # An up also recreates a container when the tag now names another image, and the hash does not
+    # show it. Only the media image is loaded by hand under a tag that can stay the same.
+    if [ "$svc" = media ] && [ -n "$running_hash" ] && [ "$running_hash" = "$target_hash" ] \
+      && ! stg_runs_media_image "$cid"; then
+      running_hash="$running_hash(other-image)"
+    fi
 
     if [ -z "$running_hash" ] || [ -z "$target_hash" ] || [ "$running_hash" != "$target_hash" ]; then
       if [ "$mode" = diff ]; then
@@ -114,6 +116,46 @@ stg_media_services_inspect() {
   rm -rf "$tmp_dir"
 }
 
+# True when container $1 runs the image that ACHILLES_MEDIA_IMAGE names now.
+stg_runs_media_image() {
+  local want got
+  want="$(stg_local_image_id ACHILLES_MEDIA_IMAGE "media server")" || return 1
+  got="$(docker inspect --format '{{.Image}}' "$1" 2>/dev/null)" || return 1
+  [ "$got" = "$want" ]
+}
+
+# Fails when $STG_ENV_FILE chooses our own media server and its image is not on this host.
+stg_check_media_image() {
+  [ "$(stg_media_server)" = achilles ] || return 0
+  stg_local_image_id ACHILLES_MEDIA_IMAGE "media server" >/dev/null
+}
+
+# Fails when $STG_ENV_FILE chooses our own media server and commit $1 cannot run it: its compose.yaml
+# has no media service, so it would start LiveKit next to ours. $2 names the action in the message.
+stg_check_media_release() {
+  local target_compose
+  [ "$(stg_media_server)" = achilles ] || return 0
+  target_compose="$(git -C "$STG_REPO" show "$1:deploy/staging/compose.yaml" 2>/dev/null || true)"
+  grep -Eq '^  media:' <<<"$target_compose" && return 0
+  stg_log "refusing $2 $1 while ACHILLES_MEDIA_SERVER=achilles in $STG_ENV_FILE: its compose.yaml has no media service; switch back first with media-server.sh use livekit, then retry"
+  return 1
+}
+
+# Prints what Docker says about container $1: stopped, restarting, starting, healthy, unhealthy, or
+# unknown when it gave no answer. While Docker waits to restart a container, State.Running is true.
+stg_container_state() {
+  local state running="" health="" restarting=""
+  state="$(docker inspect --format '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.State.Restarting}}' "$1" 2>/dev/null || true)"
+  read -r running health restarting <<<"$state" || true
+  case "$restarting $running $health" in
+    true\ *) printf 'restarting\n' ;;
+    *" false "*) printf 'stopped\n' ;;
+    *" true healthy"|*" true unhealthy") printf '%s\n' "$health" ;;
+    *" true "?*) printf 'starting\n' ;;
+    *) printf 'unknown\n' ;;
+  esac
+}
+
 stg_media_services_changing() {
   stg_media_services_inspect "$1" names
 }
@@ -122,7 +164,7 @@ stg_media_services_diff() {
   stg_media_services_inspect "$1" diff
 }
 
-# One Twirp POST to LiveKit with a short-lived token minted from the key and secret in $STG_ENV_FILE;
+# One Twirp POST to the media server with a short-lived token minted from the key and secret in $STG_ENV_FILE;
 # prints the response body. The token is a bearer credential. The function body is a subshell, so
 # its xtrace-off cannot leak into the caller, and bash -x prints neither token nor key.
 stg_livekit_twirp() (
@@ -169,14 +211,14 @@ PY
       "${twirp_url}/twirp/livekit.${service_path}" 2>/dev/null
 )
 
-# Prints total active LiveKit participants plus active/ending Egress jobs and active rust
+# Prints the total of people in rooms on the media server that runs, plus active/ending Egress jobs and active rust
 # recordings, or "unknown" on error.
 # Reads LiveKit credentials directly from $STG_ENV_FILE inside python3 and sends the JWT via
 # curl -K - stdin so no secret or token ever rides a process argv.
 stg_live_media_sessions() {
-  local cid lk_out state running health twirp_url lk_ip rooms_json room_sessions egress_json egress_sessions rust_sessions backend rec_rc
-  # Count active rust recordings before checking LiveKit presence or health so a missing, stopped
-  # or unhealthy LiveKit cannot hide an active rust recording or mask a database/inspect failure.
+  local svc cid="" lk_out twirp_url lk_ip rooms_json room_sessions egress_json egress_sessions rust_sessions backend rec_rc
+  # Count active rust recordings before checking the media server's presence or health so a missing,
+  # stopped or unhealthy one cannot hide an active rust recording or mask a database/inspect failure.
   rust_sessions=0
   backend="$(env_get ACHILLES_RECORDING_BACKEND)"
   if [ "$backend" = "rust" ]; then
@@ -198,24 +240,22 @@ stg_live_media_sessions() {
     fi
   fi
 
-  if ! lk_out="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
-    --filter="label=com.docker.compose.service=livekit" 2>/dev/null)"; then
-    printf 'unknown\n'
-    return 0
-  fi
-  cid="$(head -n1 <<<"$lk_out")"
+  # Whichever media server runs now, also when staging.env already names the other one.
+  for svc in livekit media; do
+    if ! lk_out="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
+      --filter="label=com.docker.compose.service=$svc" 2>/dev/null)"; then
+      printf 'unknown\n'
+      return 0
+    fi
+    cid="$(head -n1 <<<"$lk_out")"
+    [ -n "$cid" ] || continue
+    case "$(stg_container_state "$cid")" in
+      healthy|starting) break ;;
+      unknown) printf 'unknown\n'; return 0 ;;
+    esac
+    cid=""
+  done
   if [ -z "$cid" ]; then
-    printf '%d\n' "$((10#$rust_sessions))"
-    return 0
-  fi
-
-  state="$(docker inspect --format '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid" 2>/dev/null || true)"
-  if [ -z "$state" ]; then
-    printf 'unknown\n'
-    return 0
-  fi
-  read -r running health <<<"$state"
-  if [ "$running" != "true" ] || [ "$health" = "unhealthy" ]; then
     printf '%d\n' "$((10#$rust_sessions))"
     return 0
   fi
@@ -239,8 +279,9 @@ stg_live_media_sessions() {
   }
   [[ "$room_sessions" =~ ^[0-9]+$ ]] || { printf 'unknown\n'; return 0; }
 
+  # Our own server has no Egress jobs and answers 501 to the question.
   egress_sessions=0
-  if stg_egress_enabled; then
+  if [ "$svc" = livekit ] && stg_egress_enabled; then
     egress_json="$(stg_livekit_twirp Egress/ListEgress '{"active":true}' "$twirp_url")" || {
       printf 'unknown\n'
       return 0

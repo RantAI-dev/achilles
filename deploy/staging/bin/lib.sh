@@ -35,8 +35,28 @@ STG_REVISION_LABEL="org.opencontainers.image.revision"
 # Where Caddy keeps its local CA inside the caddy container; the probe trusts this root.
 STG_CADDY_ROOT_IN_CONTAINER="/var/lib/caddy/data/caddy/pki/authorities/local/root.crt"
 
-stg_log() { printf 'achilles-staging: %s\n' "$*" >&2; }
+stg_log() { printf 'achilles-staging: %s\n' "$*" >&"${STG_LOG_FD:-2}" || true; }
 stg_die() { stg_log "$*"; exit 1; }
+
+# For a script that has to finish what it began. From here on its log lines go to the stderr it was
+# started with (fd 3), also while a command's own output is redirected. A log whose reader has gone
+# (`2>&1 | tee log` after Ctrl-C ends tee first) no longer ends the script halfway.
+stg_keep_log() {
+  exec 3>&2
+  trap '' PIPE
+  STG_LOG_FD=3
+}
+
+# While STG_DOCKER_OWN_GROUP is 1, docker runs in a process group of its own, so a Ctrl-C in the
+# terminal, which goes to the script's group, cannot kill the client halfway: a killed `compose stop`
+# leaves Docker still stopping, so a start that follows it does nothing.
+docker() {
+  if [ "${STG_DOCKER_OWN_GROUP:-0}" -eq 1 ]; then
+    setsid --wait docker "$@"
+  else
+    command docker "$@"
+  fi
+}
 
 # Takes the one lock shared by deploy, rollback, restore and backup. `stg_lock` waits up to
 # ACHILLES_STAGING_LOCK_WAIT_SECONDS (default 3600); `stg_lock --try` returns 1 at once when busy.
@@ -130,6 +150,48 @@ stg_egress_enabled() {
   local v
   v="$(sed -n 's/^ACHILLES_LIVEKIT_EGRESS_ENABLED=//p' "$STG_ENV_FILE" | head -n1 | tr -d '\r')"
   [ "$v" = "true" ]
+}
+
+# Prints the media server that ACHILLES_MEDIA_SERVER in $STG_ENV_FILE names: livekit (also when it is
+# empty) or achilles. Returns 1 and prints nothing for any other value.
+stg_media_server() {
+  case "$(env_get ACHILLES_MEDIA_SERVER)" in
+    ""|livekit) printf 'livekit\n' ;;
+    achilles) printf 'achilles\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+# The compose service of media server $1, which is also the name of its profile.
+stg_media_service() {
+  case "$1" in achilles) printf 'media\n' ;; *) printf 'livekit\n' ;; esac
+}
+
+# Checks that media server $1 (default: the one in $STG_ENV_FILE) can be the one that runs. Returns 1
+# with a message, so a caller can refuse before it touches anything.
+stg_check_media_server() {
+  local server="${1:-}"
+  if [ -z "$server" ]; then
+    server="$(stg_media_server)" || {
+      stg_log "invalid ACHILLES_MEDIA_SERVER in $STG_ENV_FILE: expected empty, livekit, or achilles"
+      return 1
+    }
+  fi
+  if [ "$server" = achilles ] && stg_egress_enabled; then
+    stg_log "ACHILLES_LIVEKIT_EGRESS_ENABLED=true in $STG_ENV_FILE needs LiveKit: Egress cannot record on our own media server. Turn Egress off (docs/staging.md, Optional Egress & Valkey) or run media-server.sh use livekit"
+    return 1
+  fi
+}
+
+# Prints the id of the local image that variable $1 names in $STG_ENV_FILE; $2 is what to call it in
+# a message. For images that are built elsewhere and loaded by hand, never pulled.
+stg_local_image_id() {
+  local img id
+  img="$(env_get "$1")"
+  [ -n "$img" ] || { stg_log "$1 is not set in $STG_ENV_FILE"; return 1; }
+  id="$(docker image inspect --format '{{.Id}}' "$img" 2>/dev/null || true)"
+  [ -n "$id" ] || { stg_log "$2 image $img is not loaded locally; load it with docker load"; return 1; }
+  printf '%s\n' "$id"
 }
 
 # Checks ACHILLES_RECORDING_LOG_KEY in $STG_ENV_FILE using a bash pattern only (never an external
@@ -230,25 +292,38 @@ stg_compose_raw() {
     docker compose -p "$STG_PROJECT" -f "$STG_COMPOSE_FILE" "$@"
 }
 
-# Every Compose call goes through here, so manual commands and scripts use the same project,
-# file, secrets and deployed tag.
-stg_compose() {
-  local extra=()
-  if stg_egress_enabled; then
-    extra+=(--profile egress)
-  fi
+# Sets STG_PROFILE_ARGS to the --profile flags that $STG_ENV_FILE asks for.
+stg_set_profile_args() {
+  STG_PROFILE_ARGS=()
+  # One media server at a time. An invalid setting turns on neither, so commands that need no media
+  # server (the backup, the logs) still work; stg_check_media_server refuses it before an up.
+  case "$(stg_media_server || true)" in
+    achilles) STG_PROFILE_ARGS+=(--profile media) ;;
+    livekit)
+      STG_PROFILE_ARGS+=(--profile livekit)
+      # Egress records only on LiveKit.
+      if stg_egress_enabled; then STG_PROFILE_ARGS+=(--profile egress); fi
+      ;;
+  esac
   # Local SeaweedFS runs only in local S3 mode; external S3 (R2) leaves the profile off so
   # seaweedfs and seaweedfs-init never start and the server never waits on them.
   if ! stg_external_s3_enabled; then
-    extra+=(--profile seaweedfs)
+    STG_PROFILE_ARGS+=(--profile seaweedfs)
   fi
-  stg_compose_raw "${extra[@]}" --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
 }
 
-# Like stg_compose, but includes optional profiles so down/rm also reaches containers left
-# behind after a feature flag was turned off.
+# Every Compose call goes through here, so manual commands and scripts use the same project,
+# file, secrets and deployed tag.
+stg_compose() {
+  local STG_PROFILE_ARGS
+  stg_set_profile_args
+  stg_compose_raw "${STG_PROFILE_ARGS[@]}" --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
+}
+
+# Like stg_compose, but includes every profile so down/rm also reaches containers left behind after a
+# setting changed. Never for an up without a service name: it would start both media servers.
 stg_compose_all_profiles() {
-  stg_compose_raw --profile egress --profile seaweedfs --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
+  stg_compose_raw --profile egress --profile seaweedfs --profile livekit --profile media --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
 }
 
 # The compose network every service joins (compose.yaml, networks.achilles).
@@ -311,12 +386,41 @@ stg_save_mail_links() {
   rm -f "$tmp"
 }
 
+# Removes the media server that $STG_ENV_FILE does not choose. Both use the same address and ports, so
+# the chosen one could not start next to it, and Compose never takes a service whose profile is off
+# for an orphan.
+stg_remove_other_media_server() {
+  local other=media out
+  if [ "$(stg_media_server)" = achilles ]; then
+    other=livekit
+    if ! grep -Eq '^  media:' "$STG_COMPOSE_FILE" 2>/dev/null; then
+      stg_log "ACHILLES_MEDIA_SERVER=achilles in $STG_ENV_FILE, but $STG_COMPOSE_FILE has no media service; run media-server.sh use livekit"
+      return 1
+    fi
+  fi
+  grep -Eq "^  $other:" "$STG_COMPOSE_FILE" 2>/dev/null || return 0
+  out="$(docker ps -aq --filter "label=com.docker.compose.project=$STG_PROJECT" \
+    --filter="label=com.docker.compose.service=$other" 2>/dev/null)" \
+    || { stg_log "could not tell whether a $other container is left"; return 1; }
+  [ -n "$out" ] || return 0
+  stg_log "removing the $other container: ACHILLES_MEDIA_SERVER in $STG_ENV_FILE chooses the other media server"
+  stg_compose_all_profiles rm -sf "$other" >/dev/null 2>&1 \
+    || { stg_log "could not remove the $other container"; return 1; }
+}
+
 # Brings containers up after saving the server's mail lines: an `up` recreates the server container
 # whenever its configuration changed, and Docker drops a recreated container's log, which is where
 # Wave 1's invite and reset links exist (docs/staging.md, "Invite links"). The up's own output stays
 # discarded, as at every caller, while a failed save still warns on stderr.
 stg_up() {
+  local arg whole=1
+  stg_check_media_server || return 1
+  for arg in "$@"; do
+    case "$arg" in -*) ;; *) whole=0 ;; esac
+  done
   stg_save_mail_links
+  # An up of named services (restore.sh starts only the server) leaves the media servers alone.
+  if [ "$whole" -eq 1 ]; then stg_remove_other_media_server || return 1; fi
   stg_compose up "$@" >/dev/null 2>&1 || return $?
   # Compose does not treat inactive-profile services as orphans on up --remove-orphans, so
   # remove leftover egress/valkey containers when the flag is turned off.
