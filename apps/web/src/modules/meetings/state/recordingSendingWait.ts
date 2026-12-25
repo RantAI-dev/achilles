@@ -37,7 +37,6 @@ export function holdSending(
   consent.sendingHold = hold;
   void session.pauseSending?.(hold).catch(() => undefined);
   setTimeout(() => {
-    if (consent.sendingHold !== hold) return;
     hold.isLong = true;
     notifyRoomCheck(consent.roomCheck);
   }, NAMED_AFTER_MS);
