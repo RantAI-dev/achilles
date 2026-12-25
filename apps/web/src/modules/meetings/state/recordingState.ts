@@ -92,8 +92,9 @@ const pendingHostStarts = new Map<string, number>();
 const monotonicRecordings = new Map<string, MonotonicRecordingEntry>();
 const latestUnexpectedEnds = new Map<string, MonotonicRecordingEntry>();
 const terminalEventSeqs = new Map<string, number>();
-// Recording ids the server reported in a non-active state. A recording id never becomes active again.
-const endedRecordingKeys = new Set<string>();
+// When an event last said that a recording is over, on the shared clock. A fetched meeting or a join answer brings
+// that recording back only if it was asked for after that event.
+const endedSeqs = new Map<string, number>();
 // `${meetingId}:${recordingId}` the server confirmed deleted over the live socket. A confirmed
 // delete outranks a list refetch: the refetch can fail (503) while the deletion is already fact.
 const remotelyDeletedRecordingKeys = new Set<string>();
@@ -182,7 +183,7 @@ export function resetRecordingConsent(): void {
   monotonicRecordings.clear();
   latestUnexpectedEnds.clear();
   terminalEventSeqs.clear();
-  endedRecordingKeys.clear();
+  endedSeqs.clear();
   remotelyDeletedRecordingKeys.clear();
   inFlightDetailFetches.clear();
   lastDetailFetches.clear();
@@ -306,18 +307,19 @@ export function recordRecordingChange(
     receivedSeq: asked?.seq ?? nextRecordingClockSeq(),
   };
   const existing = monotonicRecordings.get(key);
-  // What an event said after that question stays.
-  if (asked && existing && (existing.receivedSeq ?? 0) >= asked.seq) return false;
+  // What an event said after that question stays, about this recording or about one that runs. An event about another
+  // recording that is over says nothing of this one.
+  const isToldSince =
+    asked && existing && (existing.receivedSeq ?? 0) >= asked.seq && (existing.id === candidate.id || isActiveRecordingStatus(existing.status));
+  if (asked && (isToldSince || isEndedSince(epoch, frame.meetingId, candidate.id, asked.seq))) return false;
   if (existing?.id === candidate.id) candidate.isConsentEnforced ??= existing.isConsentEnforced;
   let unexpectedRecorded = false;
   let endedRecorded = false;
 
   if (!isActiveRecordingStatus(candidate.status)) {
     const endedKey = endedRecordingKey(epoch, frame.meetingId, candidate.id);
-    if (!endedRecordingKeys.has(endedKey)) {
-      endedRecordingKeys.add(endedKey);
-      endedRecorded = true;
-    }
+    endedRecorded = !endedSeqs.has(endedKey);
+    endedSeqs.set(endedKey, candidate.receivedSeq!);
     if (!existing || !isActiveRecordingStatus(existing.status) || existing.id === candidate.id) {
       terminalEventSeqs.set(key, (terminalEventSeqs.get(key) ?? 0) + 1);
     }
@@ -364,7 +366,12 @@ function endedRecordingKey(epoch: number, meetingId: string, recordingId: string
 
 // True once the server has reported this recording in a non-active state, even if LiveKit still reports isRecording.
 export function hasRecordingEnded(epoch: number, meetingId: string, recordingId: string): boolean {
-  return endedRecordingKeys.has(endedRecordingKey(epoch, meetingId, recordingId));
+  return endedSeqs.has(endedRecordingKey(epoch, meetingId, recordingId));
+}
+
+/** An event said that this recording is over, at `seq` or later. */
+function isEndedSince(epoch: number, meetingId: string, recordingId: string | undefined, seq: number): boolean {
+  return (endedSeqs.get(endedRecordingKey(epoch, meetingId, recordingId ?? '')) ?? -1) >= seq;
 }
 
 export function markDetailFetchStarted(epoch: number, meetingId: string): void {
@@ -536,8 +543,10 @@ export function getEffectiveActiveRecording(
   // The page writes into its copy of the meeting too. Only a fetch says when the server was asked, and so whether a
   // meeting that names no recording is newer than what an event or the join answer named.
   const answered = detailFetched?.fromFetchStart === true ? detailFetched : null;
+  // A copy that was not fetched has no such time, and then names no recording that an event has ended.
+  const isOver = isOverSinceJoin(epoch, meeting.id, detailActive?.id) || isEndedSince(epoch, meeting.id, detailActive?.id, answered?.seq ?? 0);
   return reconcileActiveRecording({
-    detailActive: isOverSinceJoin(epoch, meeting.id, detailActive?.id) ? null : detailActive,
+    detailActive: isOver ? null : detailActive,
     // An event about the meeting's status raises `updatedAt` in the copy, so it is no time of an answer.
     detailUpdatedAt: null,
     detailFetchedAtMs: answered?.atMs ?? null,
