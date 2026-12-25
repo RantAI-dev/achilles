@@ -601,6 +601,45 @@ async fn writing_the_rows_has_a_time_limit_of_its_own_and_the_next_run_does_the_
 }
 
 #[tokio::test]
+async fn a_listing_that_ended_in_time_stays_complete_while_the_rows_are_written() {
+    let db = TestDb::new().await;
+    let store = FakePurgeStore::new();
+    let deps = purge_deps(&db.pool, &store);
+    // Two recordings the database does not know, old by the store's times.
+    let org_id = Uuid::now_v7();
+    for _ in 0..2 {
+        store.put_at(&log_key(org_id, Uuid::now_v7(), 1, 0), long_ago());
+    }
+
+    // The three listings take half of the limit. The first row then waits for this lock until
+    // the run as a whole is over the limit, with most of its own time for the rows left.
+    store.delay_lists(Duration::from_millis(500));
+    let mut blocker = db.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE meeting_recording_purges IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let limit = Duration::from_secs(3);
+    let timings = PurgeTimings {
+        second_net_limit: limit,
+        ..PurgeTimings::DEFAULT
+    };
+    let running =
+        tokio::spawn(async move { purge_second_net_once_with(&deps, timings).await.unwrap() });
+    tokio::time::sleep(limit + Duration::from_millis(500)).await;
+    blocker.commit().await.unwrap();
+
+    let all_armed = SecondNetReport {
+        found: 2,
+        armed: 2,
+        ..SecondNetReport::default()
+    };
+    assert_eq!(running.await.unwrap(), all_armed);
+
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn after_a_run_over_its_time_limit_the_passes_go_on_and_the_next_run_comes_after_the_retry() {
     let db = TestDb::new().await;
     let fix = setup_live_meeting(&db.pool, false).await;
