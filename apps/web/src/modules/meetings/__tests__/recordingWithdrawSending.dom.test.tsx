@@ -1,6 +1,6 @@
 // From the press on Withdraw until the server's answer nothing of the person goes out, and no device is turned off for it.
 import { afterAll, afterEach, beforeEach, describe, expect, it as test, jest, mock } from 'bun:test';
-import { cleanup } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { ApiError } from '../../../api/errors';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
@@ -38,6 +38,89 @@ async function waiting(page: Page, answer?: () => unknown) {
   await page.withdraw();
   return { release, timesOff: () => FakeRoom.timesOff - before };
 }
+
+const WAITING = 'Your withdrawal is being stored. Nothing is sent until then.';
+const STILL_HEARD = /The others in the meeting can still hear and see you\./;
+const isStillHeard = () => screen.queryByText(STILL_HEARD) !== null;
+const button = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Withdraw consent' });
+const press = async () => { fireEvent.click(button()); await settle(); };
+
+describe('what the page says from the press on Withdraw until the answer', () => {
+  it('names the wait from one second on, also to a screen reader, and stops with the answer', async () => {
+    const page = await agreed();
+    const wait = await waiting(page);
+    await page.pass(999);
+    expect([page.line(), page.announced()]).toEqual(['', '']);
+    await page.pass(1);
+    expect([page.line(), page.announced()]).toEqual([WAITING, WAITING]);
+    await page.pass(5_000);
+    expect([page.line(), page.sending()]).toEqual([WAITING, 'nothing']);
+    await wait.release();
+    expect([page.line(), page.announced()]).toEqual(['', '']);
+    await page.pass(2_000);
+    expect(page.line()).toBe('');
+    page.stop();
+  });
+
+  it('says nothing when the answer comes within a second', async () => {
+    const page = await agreed();
+    const wait = await waiting(page);
+    await page.pass(500);
+    await wait.release();
+    await page.pass(3_000);
+    expect(page.line()).toBe('');
+    page.stop();
+  });
+
+  it('stops naming the wait when the recording has ended', async () => {
+    const page = await agreed();
+    const wait = await waiting(page);
+    await page.pass(1_000);
+    expect(page.line()).toBe(WAITING);
+    page.serverSays(null);
+    await page.event('rec-1', 'processing', 30, true);
+    expect([page.line(), page.sending()]).toEqual(['', ALL]);
+    await wait.release();
+    page.stop();
+  });
+
+  it('names the devices that are off once the first try has failed', async () => {
+    const page = await agreed();
+    const wait = await waiting(page, unreachable);
+    await page.pass(1_000);
+    expect(page.line()).toBe(WAITING);
+    await wait.release();
+    expect(page.line()).toMatch(/^Your microphone, camera and screen share stay off until/);
+    page.stop();
+  });
+
+  it('no longer says from the press on that the others hear and see the person', async () => {
+    const page = await agreed();
+    expect(isStillHeard()).toBe(true);
+    const wait = await waiting(page);
+    expect(isStillHeard()).toBe(false);
+    expect(screen.queryByText(/What was recorded before you withdraw stays in the recording\./) !== null).toBe(true);
+    await wait.release();
+    page.stop();
+  });
+
+  it('leaves the focus on the button, which does nothing when it is pressed again', async () => {
+    const page = await agreed();
+    const wait = await waiting(page);
+    await wait.release();
+    await page.stay();
+    const next = page.holdWithdrawal();
+    const before = page.sent().length;
+    button().focus();
+    await press();
+    // A button that is disabled for real loses the focus in a browser.
+    expect([button().hasAttribute('disabled'), button().getAttribute('aria-disabled'), document.activeElement === button()]).toEqual([false, 'true', true]);
+    await press();
+    expect([page.sent().length - before, page.sending()]).toEqual([1, 'nothing']);
+    await next();
+    page.stop();
+  });
+});
 
 describe('from the press on Withdraw until the answer', () => {
   it('nothing goes out, no device is turned off, and everything goes on with the answer', async () => {
