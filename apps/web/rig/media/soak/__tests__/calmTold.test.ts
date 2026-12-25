@@ -22,6 +22,7 @@ function watched(run: (watcher: ReturnType<typeof openCalmWatcher>, say: (line: 
 }
 
 const act = (kind: Act['kind'], who: string, at: number): Act => ({ t: T + at, kind, room: 'calm', who });
+const context = () => ({ overloadState: 'off' as const, resting: false, reloading: false });
 
 describe('who said it', () => {
   test('only what the person who is reloading says is excused', () => {
@@ -43,6 +44,29 @@ describe('who said it', () => {
       watcher.noteAct(act('calm-reload-failed', 'ben', 40_000));
       say(said('ben', 'disconnected', 41_000));
       expect(watcher.drainCounters().strayDisconnects).toBe(1);
+      const [minute] = watcher.flushMinutes(T + 63_000, context, 0);
+      expect(minute!.strayDisconnects).toBe(1);
+    });
+  });
+
+  test('a page that never came back does not void the minutes after it', () => {
+    watched((watcher, say) => {
+      watcher.noteAct(act('calm-reload-start', 'ben', -30_000));
+      watcher.noteAct(act('calm-reload-failed', 'ben', -10_000));
+      for (let at = 0; at <= 60_000; at += 50) {
+        for (const who of ['ana', 'cleo']) say(`${JSON.stringify({ k: 'painted', t: T + at, who, source: 'camera', stamp: 0 })}\n`);
+      }
+      const [minute] = watcher.flushMinutes(T + 63_000, context, 0);
+      expect(minute!.voidReason).toBeUndefined();
+    });
+  });
+
+  test('a minute says how long a part of each sound it judged', () => {
+    watched((watcher, say) => {
+      say(`${JSON.stringify({ k: 'melody-start', t: T + 1000, who: 'ben', source: 'microphone', person: 2, ctx: 0 })}\n`);
+      const [minute] = watcher.flushMinutes(T + 63_000, context, 0);
+      const way = minute!.ways!.find((w) => w.viewer === 'ana' && w.from === 'ben')!;
+      expect([way.soundGoneMs, way.soundJudgedMs]).toEqual([56_000, 56_000]);
     });
   });
 

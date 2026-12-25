@@ -248,6 +248,9 @@ describe('what a sample keeps', () => {
     const dir = mkdtempSync(join(tmpdir(), 'soak-stray-'));
     try {
       const { docker } = fakeLogDocker([]);
+      const read = docker.readContainerMetrics.bind(docker);
+      docker.listParts = async () => ['server', 'ana'];
+      docker.readContainerMetrics = async (part) => ({ ...(await read(part)), ...(part === 'ana' ? { workingSetBytes: 7_000_000 } : {}) });
       const told = { disconnects: 2, reconnects: 3, strayDisconnects: 1, strayReconnects: 0 };
       const sample = await createSampler({
         outDir: dir,
@@ -257,6 +260,7 @@ describe('what a sample keeps', () => {
         getState: minimalState,
       })();
       expect(sample.calm).toEqual({ ...told, reloadActive: false });
+      expect(sample.browserMemoryBytes).toBe(7_000_000);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

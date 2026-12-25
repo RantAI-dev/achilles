@@ -31,7 +31,6 @@ export function placeSignalLoss(
     if (!config.rehearsal && startMs <= SESSION_MS) continue;
     const window = { start: startMs, end: startMs + config.reloadWindowMs };
     const loaded = [...rests, ...overloads].some((s) => touches(window, s));
-    if (loaded && !config.rehearsal) continue;
     const distanceMs = Math.min(...avoid.map((s) => gap(window, s)));
     if (!loaded && distanceMs >= wanted) return { startMs, distanceMs };
     // A minute that touches an overload or a rest only counts when there is no other.

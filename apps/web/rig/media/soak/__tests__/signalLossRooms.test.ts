@@ -39,6 +39,7 @@ function run(script: Script) {
     keys: { key: 'rig', secret: 'topsecret-value' },
     docker: {} as SoakDocker,
     link: {
+      waitFor: async () => {},
       tell: async (_who: string, cmd: string, needs: unknown) => {
         asked.push({ cmd, needs });
         if (cmd === 'simulate') script.simulate?.();
@@ -115,6 +116,14 @@ describe('losing the signalling', () => {
     const r = run({ backAfter: 4, linkPause: true });
     await r.runner.runReload(cleo);
     expect(r.pauses).toEqual([2000, 2000]);
+  });
+
+  test('a later reload that works takes the person back in', async () => {
+    const r = run({});
+    r.state.calmGone = ['ben', 'ana'];
+    await r.runner.runReload({ who: 'ben', startMs: 0, endMs: 60_000 });
+    expect(kinds(r.acts)).toEqual(['calm-reload-start', 'calm-reload-end']);
+    expect(r.state.calmGone).toEqual(['ana']);
   });
 
   test('after the third failed try nothing is excused, and the person is marked as gone', async () => {

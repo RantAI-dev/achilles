@@ -75,6 +75,11 @@ describe('one session, all the time', () => {
     expect(reloaded('participantDisconnected')).toBe('fails');
   });
 
+  test('what is said once the calm room is leaving is not judged', () => {
+    const row = after((f) => says(f, f.acts.find((a) => a.kind === 'calm-leave')!.t + 100, 'cleo', 'disconnected'));
+    expect(row.outcome).toBe('holds');
+  });
+
   test('a page whose clock is some seconds behind still lost the signalling when asked', () => {
     const row = after((f) => {
       const lost = f.sessions.find((l) => l.k === 'said' && l.name === 'signalReconnecting')!;
@@ -198,12 +203,12 @@ describe('a folder that did not record what was said', () => {
 
   test('sets the time of a page back onto the clock of the run', () => {
     const acts = [
-      { t: T0 + MIN, kind: 'clock-step', detail: { deltaMs: 600_000 } },
+      { t: T0 + MIN, kind: 'clock-step', detail: { deltaMs: 120_000 } },
       { t: T0 + 2 * MIN, kind: 'calm-reload-start', room: 'calm', who: 'ana' },
       { t: T0 + 2 * MIN + 5000, kind: 'calm-reload-end', room: 'calm', who: 'ana' },
       leave,
     ];
-    const met = state(T0 + 12 * MIN + 2000, 'ana', 'participantConnected', { person: 'cleo' });
+    const met = state(T0 + 4 * MIN + 2000, 'ana', 'participantConnected', { person: 'cleo' });
     expect(rowFor(acts, [met]).outcome).toBe('can-not-tell');
   });
 
