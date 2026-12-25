@@ -84,6 +84,7 @@ export const mutedFromTheStart: Case = {
     await asks(MUTED_TO_ALL, 'ben', CHECK_MS, showsAllMuted);
     const mutedSince = now();
     await lasts(MUTED_TO_ALL, 'ben', HOLD_MS, noUnmuted(['camera', 'microphone'], mutedSince));
+    // A muted sender has nothing to send, so these two look at the client and the rig. The server is asked by the rest.
     await stays('no media leaks while published muted', 'ben', HOLD_MS, leaks(allMedia));
     await asks(MUTED_TO_ALL, 'ben', CHECK_MS, showsAllMuted);
 

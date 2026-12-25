@@ -31,7 +31,8 @@ const anaHeard: Look = (seen) => {
 
 const cleoSaw: Look = (seen) => {
   const ben = joinAnswerOf(seen, 'cleo')?.otherParticipants.find(({ identity }) => identity === 'ben');
-  return matchesClaims(ben);
+  // What cleo is told later must not take it back.
+  return matchesClaims(newsOf(seen, 'cleo', 'ben').at(-1) ?? ben);
 };
 
 export const metadataFromToken: Case = {

@@ -35,6 +35,13 @@ const looks = (which: Case, person: string, change: (view: View, nth: number) =>
   });
 };
 
+/** The camera of ana looks unmuted. */
+const unmuted = (view: View): View => ({
+  ...view,
+  others: view.others.map((p) =>
+    (p.identity === 'ana' ? { ...p, tracks: p.tracks.map((t) => (t.source === 'camera' ? { ...t, muted: false } : t)) } : p)),
+});
+
 const patchParticipants = (
   e: RigEvent,
   who: string,
@@ -87,6 +94,13 @@ const ROWS: Row[] = [
       event: (e) => patchParticipants(e, 'ben', 'signal.update', (list) =>
         list.map((p) => (p.identity === 'ana' && p.metadata === 'second' ? { ...p, metadata: 'first' } : p))),
     },
+    result: 'fail',
+    checkOrReason: RESUME_CHANGES,
+  },
+  {
+    name: 'resume-first-word: cleo is not announced after the resume',
+    which: resumeFirstWord,
+    wrong: { event: (e) => patchParticipants(e, 'ben', 'signal.update', (list) => list.filter((p) => p.identity !== 'cleo')) },
     result: 'fail',
     checkOrReason: RESUME_CHANGES,
   },
@@ -221,6 +235,19 @@ const ROWS: Row[] = [
     },
     result: 'fail',
     checkOrReason: 'ana is told about ben with name, metadata and attributes',
+  },
+  {
+    name: 'metadata-from-token: later update to the late joiner wipes metadata',
+    which: metadataFromToken,
+    wrong: {
+      adds: {
+        after: (e) => e.who === 'cleo' && e.name === 'signal.join',
+        ms: 1000,
+        what: { name: 'signal.update', detail: { participants: [{ identity: 'ben', state: 'ACTIVE', name: '', metadata: '', attributes: {}, tracks: [] }] } },
+      },
+    },
+    result: 'fail',
+    checkOrReason: 'cleo sees ben with name, metadata and attributes in her join answer',
   },
   {
     name: 'metadata-from-token: news of ben sent on a beat of 3 s passes',
@@ -405,13 +432,34 @@ const ROWS: Row[] = [
   },
   {
     name: 'muted-from-the-start: late joiner sees unmuted',
-    which: looks(mutedFromTheStart, 'cleo', (view) => ({
-      ...view,
-      others: view.others.map((p) =>
-        (p.identity === 'ana' ? { ...p, tracks: p.tracks.map((t) => (t.source === 'camera' ? { ...t, muted: false } : t)) } : p)),
-    })),
+    which: looks(mutedFromTheStart, 'cleo', unmuted),
     result: 'fail',
     checkOrReason: MUTED_ALL,
+  },
+  {
+    name: 'muted-from-the-start: published muted is taken back without a word',
+    which: looks(mutedFromTheStart, 'ben', (view, nth) => (nth < 2 ? view : unmuted(view))),
+    result: 'fail',
+    checkOrReason: MUTED_ALL,
+  },
+  {
+    name: 'muted-from-the-start: quick mute is taken back without a word',
+    which: looks(mutedFromTheStart, 'ben', (view, nth) => (nth < 4 ? view : unmuted(view))),
+    result: 'fail',
+    checkOrReason: QUICK_MUTE,
+  },
+  {
+    name: 'muted-from-the-start: quality turns poor some seconds after the quick mute',
+    which: mutedFromTheStart,
+    wrong: {
+      adds: {
+        after: (e) => e.who === 'ben' && e.name === 'trackMuted' && e.detail?.person === 'ana' && e.detail?.source === 'camera',
+        ms: 3500,
+        what: { name: 'quality', detail: { person: 'ana', quality: 'poor' } },
+      },
+    },
+    result: 'fail',
+    checkOrReason: 'ana connection quality is never poor or lost',
   },
   {
     name: 'muted-from-the-start: quick mute over 100 ms returns not-tested',
