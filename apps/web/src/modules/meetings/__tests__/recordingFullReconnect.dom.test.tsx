@@ -5,7 +5,7 @@ import { act, cleanup } from '@testing-library/react';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
 import {
-  agreedToRec1, clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, settle, type Page, type ServerSays,
+  agreedToRec1, clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, REC_2, settle, type Page, type ServerSays,
 } from './recordingRoomHarness';
 
 mock.module('livekit-client', fakeLivekitClient);
@@ -126,14 +126,57 @@ describe('a person who has not agreed', () => {
   });
 });
 
-describe('devices that stay on through a full reconnect', () => {
+describe('a recording that starts during the cut, after an agreed one has ended', () => {
+  it('has nothing published before its own notice is answered', async () => {
+    const page = await openPage(REC_1, true, false);
+    await page.join();
+    await page.stay();
+    page.serverSays(null);
+    await page.event('rec-1', 'processing', 5);
+    await page.flag(false);
+    await page.poll();
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+    await page.cut();
+    page.serverSays(REC_2);
+    await back(page, true);
+    expect([FakeRoom.published, page.liveAtReport(), page.live(), page.notice()]).toEqual([['nothing'], 'nothing', 'nothing', 'rec-2']);
+    await page.stay();
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+    page.stop();
+  });
+});
+
+describe('a second cut before the first reconnect is reported', () => {
+  it('has its own question to the server, and nothing is published before that answer', async () => {
+    const page = await joined(true);
+    let cameraIsOff = () => {};
+    FakeRoom.cameraOff = new Promise<void>((resolve) => { cameraIsOff = resolve; });
+    await page.cut();
+    await back(page, false);
+    const before = page.asked();
+    await page.cut();
+    cameraIsOff();
+    FakeRoom.cameraOff = null;
+    await settle();
+    expect([page.asked() - before, page.live()]).toEqual([0, 'nothing']);
+    page.serverSays(REC_1);
+    const answer = page.holdAnswers();
+    await back(page, true);
+    expect([FakeRoom.published, page.asked() - before, page.live()]).toEqual([['nothing', 'nothing'], 1, 'nothing']);
+    await answer();
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-1']);
+    page.stop();
+  });
+});
+
+describe('devices that are on again right after a full reconnect', () => {
   it('are those of a meeting without a recording when the server asks for no hold', async () => {
     const page = await joined(false, true);
     const answer = page.holdAnswers();
     await page.cut();
     await back(page, false);
     await answer();
-    expect([FakeRoom.published, page.live(), page.line()]).toEqual([['mic camera share'], 'mic camera share', '']);
+    expect([FakeRoom.published, page.live(), page.line()]).toEqual([['nothing'], 'mic camera share', '']);
     expect(FakeRoom.timesOff).toBe(0);
     page.stop();
   });
@@ -145,7 +188,7 @@ describe('devices that stay on through a full reconnect', () => {
       await page.turn('share', true);
       await page.cut();
       await back(page, says !== null);
-      expect([FakeRoom.published, page.live(), page.notice()]).toEqual([['mic camera share'], 'mic camera share', 'none']);
+      expect([FakeRoom.published, page.live(), page.notice()]).toEqual([['nothing'], 'mic camera share', 'none']);
       expect(FakeRoom.timesOff).toBe(0);
       page.stop();
     });
@@ -224,7 +267,7 @@ describe('a server that changes what it asks for during the cut', () => {
     await page.poll();
     const answer = page.holdAnswers();
     await back(page, false);
-    expect([FakeRoom.published, page.liveAtReport(), page.live()]).toEqual([['mic camera'], 'nothing', 'nothing']);
+    expect([FakeRoom.published, page.liveAtReport(), page.live()]).toEqual([['nothing'], 'nothing', 'nothing']);
     expect(page.line()).toMatch(CHECKING);
     await answer();
     expect([page.live(), page.line()]).toEqual(['mic camera', BOTH]);

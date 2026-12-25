@@ -14,7 +14,10 @@ function gate() {
   return { wait, open };
 }
 
-interface FakeTrack { source: string; isMuted: boolean; processor?: { name: string }; getProcessor(): unknown }
+interface FakeTrack {
+  source: string; isMuted: boolean; processor?: { name: string }; getProcessor(): unknown;
+  kind: string; mediaStreamTrack: { id: string; readyState: string }; stop(): void;
+}
 
 class FakeLocalParticipant {
   identity = 'alex-morgan';
@@ -41,7 +44,11 @@ class FakeLocalParticipant {
 
   private addLive(source: string) {
     const processor = source === Camera ? this.processor : undefined;
-    this.tracks.set(source, { source, isMuted: false, processor, getProcessor: () => processor });
+    const mediaStreamTrack = { id: source, readyState: 'live' };
+    this.tracks.set(source, {
+      source, isMuted: false, processor, getProcessor: () => processor, mediaStreamTrack,
+      kind: source === Camera || source === ScreenShare ? 'video' : 'audio', stop: () => { mediaStreamTrack.readyState = 'ended'; },
+    });
     this.room.emit(RoomEvent.LocalTrackPublished, { source }, this);
   }
   private async turnOn(source: string, until: Promise<void> | null = null) {
@@ -84,8 +91,20 @@ class FakeLocalParticipant {
   }
   async unpublishTrack(track: FakeTrack) { this.tracks.delete(track.source); }
   async publishData() {}
-  /** The kit publishes every track it still has, and a muted one without media. */
-  async republishAllTracks() { this.room.published.push(this.live()); }
+  /** Where every track goes out. The media session puts its own question in front of it. */
+  publish = async (track: FakeTrack): Promise<{ trackSid: string } | undefined> => {
+    this.tracks.set(track.source, track);
+    this.room.emit(RoomEvent.LocalTrackPublished, { source: track.source }, this);
+    return { trackSid: track.source };
+  };
+  publishTrack = (track: FakeTrack) => this.publish(track);
+  /** The kit takes every track it still has from the old connection and publishes it on the new one. */
+  async republishAllTracks() {
+    const tracks = [...this.tracks.values()];
+    this.tracks.clear();
+    await Promise.all(tracks.map((track) => this.publish(track)));
+    this.room.published.push(this.live());
+  }
 }
 
 interface RoomParticipant { republishAllTracks(): Promise<void>; publishData(...args: unknown[]): Promise<void> }
@@ -100,6 +119,8 @@ class FakeRoom {
   /** For each time the kit published the local tracks again: the ones that went out with media. */
   published: string[][] = [];
   localParticipant: RoomParticipant = FakeRoom.makeLocal(this);
+  /** The offer names every track at once, so no track waits for the one before it. */
+  engine = { pcManager: { publisher: { getLocalDescription: () => ({ sdp: 'microphone camera screen_share screen_share_audio mic sound' }) } } };
   private handlers = new Map<string, ((...args: unknown[]) => void)[]>();
   constructor() { FakeRoom.last = this; }
   on(event: string, fn: (...args: unknown[]) => void) {
@@ -227,7 +248,8 @@ describe('when a full reconnect begins', () => {
     room.beginRestart();
     await settle();
     await room.endRestart();
-    expect([local.calls, room.published]).toEqual([[], [[Microphone, Camera, ScreenShare, ScreenShareAudio]]]);
+    await settle();
+    expect([local.calls, room.published, local.live()]).toEqual([[], [[]], [Microphone, Camera, ScreenShare, ScreenShareAudio]]);
     expect(log.filter((entry) => entry === 'asked')).toHaveLength(2);
     await session.leave();
   });
@@ -271,6 +293,7 @@ describe('when a full reconnect begins', () => {
     room.beginRestart();
     await settle();
     await room.endRestart();
+    await settle();
     expect([local.tracks.get(Camera)?.isMuted, room.published]).toEqual([true, [[]]]);
     await session.leave();
   });
@@ -306,6 +329,80 @@ describe('until the page has answered', () => {
     expect(local.tracks.get(Camera)?.isMuted).toBe(true);
     await room.endRestart();
     expect(room.published).toEqual([[]]);
+    await session.leave();
+  });
+});
+
+describe('the report of a reconnect', () => {
+  /** The connection is back, and the camera is still on its way off. */
+  async function goingOff() {
+    const joined = await allOn();
+    const camera = gate();
+    joined.local.offGates.set(Camera, camera.wait);
+    joined.page.mayPublish = false;
+    joined.room.beginRestart();
+    await joined.room.endRestart();
+    await settle();
+    expect(joined.session.getSnapshot().reconnectEpoch).toBe(0);
+    return { ...joined, camera };
+  }
+
+  for (const state of [ConnectionState.Reconnecting, ConnectionState.SignalReconnecting]) {
+    it(`does not come once the next cut has begun (${state})`, async () => {
+      const { session, room, camera } = await goingOff();
+      room.to(state);
+      camera.open();
+      await settle();
+      expect(session.getSnapshot()).toMatchObject({ connection: 'reconnecting', reconnectEpoch: 0 });
+      await room.endRestart();
+      await settle();
+      expect(session.getSnapshot()).toMatchObject({ connection: 'connected', reconnectEpoch: 1 });
+      await session.leave();
+    });
+  }
+
+  for (const how of ['leave', 'disconnect'] as const) {
+    it(`does not come once the session has ended (${how})`, async () => {
+      const { session, room, camera } = await goingOff();
+      const leaving = how === 'leave' ? session.leave() : room.disconnect();
+      camera.open();
+      await leaving;
+      await settle();
+      expect(session.getSnapshot()).toMatchObject({ connection: 'disconnected', reconnectEpoch: 0 });
+      await session.leave();
+    });
+  }
+
+  it('does not come for a connection that is back after leaving', async () => {
+    const { session, room, log } = await allOn();
+    room.beginRestart();
+    const leaving = session.leave();
+    log.length = 0;
+    room.emit(RoomEvent.Reconnected);
+    await leaving;
+    expect([log.includes('asked'), session.getSnapshot().reconnectEpoch]).toEqual([false, 0]);
+  });
+
+  it('leaves no timer behind when the devices are off in time', async () => {
+    const { session, room, page } = await allOn();
+    page.mayPublish = false;
+    const running = new Set<unknown>();
+    const { setTimeout: set, clearTimeout: clear } = globalThis;
+    try {
+      globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+        const timer = set(fn, ms);
+        if (ms === 1000) running.add(timer);
+        return timer;
+      }) as typeof set;
+      globalThis.clearTimeout = ((timer: Parameters<typeof clear>[0]) => { running.delete(timer); clear(timer); }) as typeof clear;
+      room.beginRestart();
+      await room.endRestart();
+      expect(running.size).toBe(1);
+      await settle();
+      expect([session.getSnapshot().reconnectEpoch, running.size]).toEqual([1, 0]);
+    } finally {
+      Object.assign(globalThis, { setTimeout: set, clearTimeout: clear });
+    }
     await session.leave();
   });
 });
@@ -359,8 +456,8 @@ class BrowserTrack extends EventTarget {
 // Real here: the local participant of a kit room with setMicrophoneEnabled, setCameraEnabled, setScreenShareEnabled,
 // unpublishTrack and republishAllTracks, the tracks with mute(), and their publications.
 // Stubbed: the browser's MediaStreamTrack and MediaStream, the room around the participant (that one never connects),
-// publishData, restartTrack (it would open the device), and publishOrRepublishTrack (it needs WebRTC), which records
-// what it is given and keeps the publication.
+// publishData, restartTrack (it would open the device), and publish (it needs WebRTC), which records what it is given
+// and keeps the publication.
 describe('with the local participant and tracks of livekit-client', () => {
   const globals = globalThis as Record<string, unknown>;
 
@@ -379,6 +476,7 @@ describe('with the local participant and tracks of livekit-client', () => {
       type Kit = typeof LocalTrackPublication.prototype;
       const inside = local as unknown as {
         addTrackPublication(publication: Kit): void;
+        publish(track: NonNullable<Kit['track']>): Promise<Kit>;
         publishOrRepublishTrack(track: NonNullable<Kit['track']>): Promise<Kit>;
       };
       const add = (track: NonNullable<Kit['track']>) => {
@@ -387,7 +485,8 @@ describe('with the local participant and tracks of livekit-client', () => {
         inside.addTrackPublication(publication);
         return publication;
       };
-      inside.publishOrRepublishTrack = async (track) => {
+      inside.publishOrRepublishTrack = (track) => inside.publish(track);
+      inside.publish = async (track) => {
         published.push(`${track.source} ${track.isMuted ? 'muted' : 'with media'}`);
         return add(track);
       };
@@ -428,17 +527,20 @@ describe('with the local participant and tracks of livekit-client', () => {
       await settle();
       expect([devices(), camera.readyState]).toEqual(['nothing', 'ended']);
       await room.endRestart();
-      expect(published.toSorted()).toEqual(['camera muted', 'microphone muted']);
       await settle();
+      expect(published.toSorted()).toEqual(['camera muted', 'microphone muted']);
       expect(devices()).toBe('nothing');
     });
   });
 
-  it('publishes every track again with media when the page allows it', async () => {
+  it('publishes every track again with media after the reconnect when the page allows it', async () => {
     await joinWithKit(async ({ room, published }) => {
       room.beginRestart();
       await settle();
+      await room.localParticipant.republishAllTracks();
+      expect(published).toEqual([]);
       await room.endRestart();
+      await settle();
       expect(published.toSorted()).toEqual([
         'camera with media', 'microphone with media', 'screen_share with media', 'screen_share_audio with media',
       ]);

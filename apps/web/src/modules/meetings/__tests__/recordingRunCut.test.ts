@@ -11,6 +11,28 @@ const meeting: MeetingDetail = {
   isLocked: false, startedAt: AT, endedAt: null, endReason: null, createdAt: AT, updatedAt: AT, participants: [],
 };
 
+describe('an agreement without a recording id and the next recording of the room', () => {
+  beforeEach(() => { resetRecordingConsent(); });
+  afterEach(() => { resetRecordingConsent(); });
+
+  for (const how of ['a run', 'a token'] as const) {
+    it(`does not last for a recording that the page has not counted yet (${how})`, () => {
+      const tracker = createLivekitRunTracker();
+      const snapshot = (isRecording: boolean) => advanceLivekitRun(tracker, { isRecording, reconnectEpoch: 0, connection: 'connected' });
+      snapshot(true);
+      if (how === 'a run') tracker.boundByRun.set(tracker.runId, 'rec-1');
+      const livekitToken = how === 'a run' ? null : {
+        meetingId: MEETING_ID, epoch: 0, livekitRunId: tracker.runId, bound: false,
+        createdAtTerminalSeq: getTerminalRecordingSeq(0, MEETING_ID),
+      };
+      const allowed = () => isRoomRecordingConsented({ meeting, meetingId: MEETING_ID, epoch: 0, roomIsRecording: true, livekitToken, tracker });
+      expect(allowed()).toBe(true);
+      snapshot(false);
+      expect(allowed()).toBe(false);
+    });
+  }
+});
+
 describe('an agreement without a recording id and a cut in the connection', () => {
   beforeEach(() => { resetRecordingConsent(); });
   afterEach(() => { resetRecordingConsent(); });

@@ -228,11 +228,13 @@ describe('a request that fails after a reconnect', () => {
 
 describe('a server that asks for no hold', () => {
   for (const how of HOWS) {
-    it(`leaves the devices on after a ${how}, without waiting for a request`, async () => {
+    it(`has the devices on after a ${how}, without waiting for a request`, async () => {
       const page = await allOn(null, false);
       const answer = page.holdAnswers();
       await cutAndBack(page, how, false);
-      expect([page.liveAtReport(), page.live(), page.notice(), page.line()]).toEqual(['mic camera share', 'mic camera share', 'none', '']);
+      // A new connection gets them right after the report.
+      expect([page.liveAtReport(), page.live(), page.notice(), page.line()])
+        .toEqual([how === 'restart' ? 'nothing' : 'mic camera share', 'mic camera share', 'none', '']);
       await page.turn('camera', false);
       await page.turn('camera', true);
       expect(page.live()).toBe('mic camera share');
