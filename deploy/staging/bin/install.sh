@@ -57,9 +57,8 @@ fi
 # as before. Validated below, before any file is touched.
 external_s3=0
 
-# Validate ACHILLES_LIVEKIT_EGRESS_ENABLED, ACHILLES_RECORDER_ENABLED, and ACHILLES_RECORDING_BACKEND before touching any directory or file.
+# Validate ACHILLES_LIVEKIT_EGRESS_ENABLED and app-side recording settings before touching any directory or file.
 egress_enabled=""
-recorder_enabled=""
 recording_backend=""
 if [ -f "$STG_ENV_FILE" ]; then
   [ -r "$STG_ENV_FILE" ] || stg_die "$STG_ENV_FILE is unreadable"
@@ -68,44 +67,8 @@ if [ -f "$STG_ENV_FILE" ]; then
     ""|false|true) ;;
     *) stg_die "invalid ACHILLES_LIVEKIT_EGRESS_ENABLED in $STG_ENV_FILE: expected empty, false, or true" ;;
   esac
-  recorder_enabled="$(env_get ACHILLES_RECORDER_ENABLED)"
-  case "$recorder_enabled" in
-    ""|false|true) ;;
-    *) stg_die "invalid ACHILLES_RECORDER_ENABLED in $STG_ENV_FILE: expected empty, false, or true" ;;
-  esac
   recording_backend="$(env_get ACHILLES_RECORDING_BACKEND)"
-  case "$recording_backend" in
-    ""|egress|rust) ;;
-    *) stg_die "invalid ACHILLES_RECORDING_BACKEND in $STG_ENV_FILE: expected empty, egress, or rust" ;;
-  esac
-  if [ "$recorder_enabled" = "true" ]; then
-    [ -n "$(env_get ACHILLES_RECORDER_IMAGE)" ] \
-      || stg_die "ACHILLES_RECORDER_ENABLED=true requires ACHILLES_RECORDER_IMAGE in $STG_ENV_FILE"
-    for rec_var in ACHILLES_RECORDER_CAPTURE_CPUS ACHILLES_RECORDER_COMPOSE_CPUS; do
-      rec_val="$(env_get "$rec_var")"
-      [ -n "$rec_val" ] || continue
-      { [[ "$rec_val" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v v="$rec_val" 'BEGIN { exit !(v > 0) }'; } \
-        || stg_die "invalid $rec_var in $STG_ENV_FILE: $rec_val"
-    done
-    for rec_var in ACHILLES_RECORDER_CAPTURE_MEM_LIMIT ACHILLES_RECORDER_COMPOSE_MEM_LIMIT; do
-      rec_val="$(env_get "$rec_var")"
-      [ -n "$rec_val" ] || continue
-      [[ "$rec_val" =~ ^[1-9][0-9]*[bBkKmMgG]?$ ]] \
-        || stg_die "invalid $rec_var in $STG_ENV_FILE: $rec_val"
-    done
-    rec_uid_check="$(env_get ACHILLES_RECORDER_UID)"
-    if [ -n "$rec_uid_check" ]; then
-      [[ "$rec_uid_check" =~ ^[0-9]+$ ]] \
-        || stg_die "invalid ACHILLES_RECORDER_UID in $STG_ENV_FILE: $rec_uid_check"
-    fi
-  fi
-  if [ "$recording_backend" = "rust" ]; then
-    [ "$recorder_enabled" = "true" ] \
-      || stg_die "ACHILLES_RECORDING_BACKEND=rust requires ACHILLES_RECORDER_ENABLED=true in $STG_ENV_FILE"
-    stg_check_recording_log_key required || exit 1
-  else
-    stg_check_recording_log_key || exit 1
-  fi
+  stg_check_recording_config || exit 1
   # Validate egress tuning now, before any file is rendered below: an invalid value must
   # exit without leaving partially rendered config behind (empty means the render default).
   for egress_var in ACHILLES_EGRESS_CPUS ACHILLES_EGRESS_ENCODER_THREADS ACHILLES_EGRESS_MAX_MEMORY; do
@@ -196,12 +159,6 @@ ensure_env_defaults() {
       ACHILLES_EGRESS_UID
     )
   fi
-  if [ "$recorder_enabled" = "true" ]; then
-    names+=(
-      ACHILLES_RECORDING_LOG_KEY
-      ACHILLES_RECORDER_UID
-    )
-  fi
   local missing=() name val
   if [ ! -r "$STG_ENV_FILE" ]; then
     if [ "$dry_run" -eq 1 ]; then
@@ -247,8 +204,6 @@ ensure_env_defaults() {
           ACHILLES_EGRESS_S3_SECRET_ACCESS_KEY)
             if [ "$external_s3" -eq 1 ]; then val="$(env_get ACHILLES_S3_SECRET_ACCESS_KEY)"; else val="$(openssl rand -hex 32)"; fi ;;
           ACHILLES_EGRESS_UID) val="1001" ;;
-          ACHILLES_RECORDING_LOG_KEY) val="$(openssl rand -base64 32 | tr -d '\n')" ;;
-          ACHILLES_RECORDER_UID) val="10005" ;;
         esac
         printf '%s=%s\n' "$name" "$val"
       done
@@ -302,7 +257,6 @@ sw_uid="10002"
 lk_uid="10003"
 vk_uid="10004"
 eg_uid="1001"
-rec_uid="10005"
 
 if [ -f "$STG_ENV_FILE" ]; then
   stg_log "env file already present at $STG_ENV_FILE (keeping existing secrets and config)"
@@ -315,7 +269,6 @@ if [ -f "$STG_ENV_FILE" ]; then
   lk_uid="$(env_get ACHILLES_LIVEKIT_UID)"; lk_uid="${lk_uid:-10003}"
   vk_uid="$(env_get ACHILLES_VALKEY_UID)"; vk_uid="${vk_uid:-10004}"
   eg_uid="$(env_get ACHILLES_EGRESS_UID)"; eg_uid="${eg_uid:-1001}"
-  rec_uid="$(env_get ACHILLES_RECORDER_UID)"; rec_uid="${rec_uid:-10005}"
 else
   [ -n "$host" ] || stg_die "could not determine host IPv4 address; pass --host <ip>"
   [ -n "$lan_cidr" ] || stg_die "could not determine LAN CIDR; pass --lan-cidr <cidr>"
@@ -477,7 +430,7 @@ else
           password: env.VK_PASS
         }
       }' >"$lk_cfg_file.tmp"
-    elif [ "$recorder_enabled" = "true" ]; then
+    elif [ "$recording_backend" = "rust" ] || stg_recorder_has_containers; then
       LK_HOST="$lk_host" LK_KEY="$lk_key" LK_SECRET="$lk_secret" jq -n '{
         port: 7880,
         rtc: {
@@ -664,9 +617,6 @@ else
 fi
 stg_ensure_owned_volume caddy-data "${caddy_uid}:${caddy_uid}" "$caddy_image" "$dry_run"
 stg_ensure_owned_volume caddy-config "${caddy_uid}:${caddy_uid}" "$caddy_image" "$dry_run"
-if [ "$recorder_enabled" = "true" ]; then
-  stg_ensure_owned_volume recorder-compose-scratch "${rec_uid}:${rec_uid}" "$caddy_image" "$dry_run"
-fi
 
 # 6. Install scripts from current repo's deploy/staging/bin/, then the units that run them. Every
 # step that can fail on bad config (staging.env, the rendered files, the volume) has already run, so

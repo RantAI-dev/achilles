@@ -12,7 +12,7 @@ dump_file="$1"
 [ -s "$dump_file" ] || stg_die "dump file is empty: $dump_file"
 
 stg_lock
-stg_check_recorder_prereqs || exit 1
+stg_check_recording_config || exit 1
 
 stg_compose up -d --wait postgres >/dev/null 2>&1 || stg_die "postgres failed to start"
 
@@ -25,12 +25,22 @@ if ! stg_compose exec -T postgres pg_restore --list <"$dump_file" >/dev/null; th
 fi
 
 # ps -q, not ps -a -q: a container that exists but is stopped was not running before, and the
-# restore must leave the server exactly as it found it.
+# restore must leave the server and recorder services exactly as it found them.
 has_server=0
+running_recorder_svcs=()
 if [ -n "$(stg_compose ps -q server 2>/dev/null)" ]; then
   has_server=1
   stg_log "stopping server before restore"
   stg_compose stop server >/dev/null 2>&1 || stg_die "failed to stop server"
+fi
+if stg_recorder_is_running; then
+  while IFS= read -r svc; do
+    [ -n "$svc" ] && running_recorder_svcs+=("$svc")
+  done < <(stg_recorder_compose ps --services --status running 2>/dev/null || true)
+  if [ "${#running_recorder_svcs[@]}" -gt 0 ]; then
+    stg_log "stopping recorder before restore (${running_recorder_svcs[*]})"
+    stg_recorder_compose stop "${running_recorder_svcs[@]}" >/dev/null 2>&1 || stg_die "failed to stop recorder"
+  fi
 fi
 
 psql_db() { # one statement against the postgres maintenance database; output is never needed
@@ -39,12 +49,16 @@ psql_db() { # one statement against the postgres maintenance database; output is
 
 # Everything before the swap restores into the scratch database, so the live achilles stays whole
 # however the restore fails.
-restore_failed() { # drop the scratch, put the server back the way it was, then fail
+restore_failed() { # drop the scratch, put the server and recorder back the way they were, then fail
   psql_db "DROP DATABASE IF EXISTS $SCRATCH_DB WITH (FORCE);" \
     || stg_log "warning: failed to drop $SCRATCH_DB"
   if [ "$has_server" -eq 1 ]; then
     stg_log "starting server again"
     stg_up -d --wait server || stg_log "warning: server failed to start"
+  fi
+  if [ "${#running_recorder_svcs[@]}" -gt 0 ]; then
+    stg_log "starting recorder again (${running_recorder_svcs[*]})"
+    stg_recorder_compose start "${running_recorder_svcs[@]}" >/dev/null 2>&1 || stg_log "warning: recorder failed to start"
   fi
   stg_die "$1"
 }
@@ -76,6 +90,10 @@ fi
 if [ "$has_server" -eq 1 ]; then
   stg_log "starting server"
   stg_up -d --wait server || stg_die "restore succeeded, but server failed to start"
+fi
+if [ "${#running_recorder_svcs[@]}" -gt 0 ]; then
+  stg_log "starting recorder (${running_recorder_svcs[*]})"
+  stg_recorder_compose start "${running_recorder_svcs[@]}" >/dev/null 2>&1 || stg_die "restore succeeded, but recorder failed to start"
 fi
 
 # This run's $prev_db stays as the way back (rename it to achilles to undo a restore); the ones
