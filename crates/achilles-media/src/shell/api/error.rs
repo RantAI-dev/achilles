@@ -91,6 +91,7 @@ impl From<HostError> for Failure {
             HostError::Api(ApiError::FailedPrecondition(what)) => {
                 Self::new(Code::FailedPrecondition, what)
             }
+            HostError::Attributes => Self::invalid("attributes size exceeds limits"),
             HostError::Api(ApiError::InvalidArgument(_)) => {
                 Self::invalid("the engine does not accept the request")
             }

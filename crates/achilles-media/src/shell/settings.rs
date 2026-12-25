@@ -124,7 +124,8 @@ impl Settings {
             },
             ..Default::default()
         };
-        // The engine checks them again when the server API changes a participant.
+        // They count on the engine thread too, when a client or the server API changes a participant.
+        // The sum of the attributes is checked only there.
         let bytes = |size: usize| u32::try_from(size).unwrap_or(u32::MAX);
         config.limit.max_metadata_size = bytes(shell.limits.metadata);
         config.limit.max_attributes_size = bytes(shell.limits.attributes);

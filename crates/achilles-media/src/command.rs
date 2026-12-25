@@ -37,6 +37,9 @@ pub enum HostError {
     /// The person was removed or the room was deleted after the token had been signed.
     #[error("the token no longer lets anybody in")]
     Withdrawn,
+    /// The attributes of the person would be larger than allowed after the update.
+    #[error("the attributes are too large")]
+    Attributes,
     /// The engine refused the join.
     #[error(transparent)]
     Join(#[from] JoinError),
