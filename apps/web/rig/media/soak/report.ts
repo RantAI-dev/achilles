@@ -36,6 +36,9 @@ export function formatReport(report: SoakReport): string {
   for (const row of report.rows) {
     lines.push(`- ${row.name}: ${row.outcome} — ${row.detail}`);
   }
+  if (report.rehearsal && report.latePageTried === false) {
+    lines.push('', 'No late page was tried: nobody loaded the page again after 23 minutes.');
+  }
   lines.push('', '## Rests');
   if (report.rests.length === 0) {
     lines.push('- none recorded');

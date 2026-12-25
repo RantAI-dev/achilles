@@ -2,7 +2,7 @@
 import { BROWSER_MEMORY } from './browserMemory.ts';
 import { HOUR_TOKEN_SECONDS, REHEARSAL_TOKEN_SECONDS } from './calmToken.ts';
 import { createRng } from './rng.ts';
-import { noPlace, placeSignalLoss } from './signalLoss.ts';
+import { noPlace, placeApart } from './signalLoss.ts';
 import type { Act, ExitMode, OverloadWindowState, PlannedChurn, PlannedOffice, PlannedReload, SoakConfig, SoakPlan, Span } from './types.ts';
 
 const MINUTE = 60_000;
@@ -10,6 +10,14 @@ const HOUR = 60 * MINUTE;
 const SECOND = 1000;
 
 export const CALM_PEOPLE = ['ana', 'ben', 'cleo'];
+
+/** A microphone has sent more than 65,536 packets by then, so a page that loads now joins old tracks. */
+export const LATE_PAGE_MS = 23 * MINUTE;
+const LATE_PAGE_REHEARSAL_MS = 28 * MINUTE;
+/** The reload's own minute is the first of them. */
+const AFTER_LATE_PAGE_MS = 3 * MINUTE;
+/** A join token of a rehearsal is over by then. */
+const LATE_PAGE_LOSS_MS = 11 * MINUTE;
 
 export function resolveCores(given: string | undefined, cpuCount: number): string {
   if (given !== undefined && given !== '') return given;
@@ -51,6 +59,7 @@ export function buildConfig(given: {
     keepFreeGb: given.keepFreeGb ?? 12,
     browserMemory: BROWSER_MEMORY,
     calmTokenSeconds: rehearsal ? REHEARSAL_TOKEN_SECONDS : HOUR_TOKEN_SECONDS,
+    ...(rehearsal && durationMs >= LATE_PAGE_REHEARSAL_MS ? { latePage: true } : {}),
     ...(given.cores !== undefined ? { cores: given.cores } : {}),
     sampleEveryMs: 10 * SECOND,
     calmPeople: [...CALM_PEOPLE],
@@ -119,10 +128,19 @@ function planReloads(
     reloads.push({ who, startMs, endMs: startMs + config.reloadWindowMs });
     index++;
   }
+  const placed = (who: string, from: number, until?: number) => {
+    const { startMs, distanceMs } = placeApart(config, from, rests, overloads, offices, until);
+    return { who, startMs, endMs: startMs + config.reloadWindowMs, distanceMs };
+  };
+  if (config.latePage) {
+    // One early page only: every further reload takes a minute from the calm room.
+    const late = placed(others[0]!, LATE_PAGE_MS, config.durationMs - AFTER_LATE_PAGE_MS);
+    const loss = placed(stays, LATE_PAGE_LOSS_MS, late.startMs - config.reloadWindowMs);
+    return [reloads[0]!, { ...loss, comesBack: true }, late];
+  }
   // With one reload only, everybody would keep the first session and no reload would be tried.
   if (reloads.length > 1) {
-    const { startMs, distanceMs } = placeSignalLoss(config, reloads.pop()!.startMs, rests, overloads, offices);
-    reloads.push({ who: stays, comesBack: true, startMs, endMs: startMs + config.reloadWindowMs, distanceMs });
+    reloads.push({ ...placed(stays, reloads.pop()!.startMs), comesBack: true });
   } else if (!config.rehearsal) {
     throw noPlace(config);
   }
