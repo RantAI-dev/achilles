@@ -19,7 +19,7 @@ interface Row {
   checkOrReason: string;
 }
 
-const WIRE_ONCE = 'cleo gets ana camera once in an offer after subscribing with settings';
+const WIRE_ONCE = 'cleo gets ana camera once per offer after subscribing with settings';
 const FITS_SETTINGS = 'ben receives ana camera at 180 lines';
 const BEN_ONCE = 'ben gets ana camera once';
 const FIRST_ARRIVES = 'ben receives the message sent right after join once within 5 s';
@@ -29,7 +29,7 @@ const MATCHES_EXPECTED = 'camera and shared screen match the expected LiveKit tr
 const PENDING_REPLIED = 'server caps pending tracks at 20 and rejects extras with LIMIT_EXCEEDED';
 const OTHERS_SEE_NONE = 'other participants never see the 25 un-sent tracks as published';
 const REAL_WORKS = 'a real camera published afterward arrives at ben within 5 s';
-const ALL_IN_OFFER = 'the first offer contains all requested tracks within 5 s and none arrive late';
+const ALL_IN_OFFERS = 'all requested tracks appear in offers within 5 s, stay in later offers, and take at most 10 offers';
 const UPPER_PAUSED_AGAIN = 'within 10 s after the new offer, unwatched upper layers are paused again';
 const WATCHED_RUNS = 'the watched low layer runs without a break over 1 s';
 
@@ -53,12 +53,26 @@ const ROWS: Row[] = [
     checkOrReason: '',
   },
   {
-    name: 'subscribe-with-settings: cleo gets duplicate offer containing track',
+    name: 'subscribe-with-settings: second offer with same track once passes',
     which: subscribeWithSettings,
     wrong: {
       adds: {
         after: (e) => e.who === 'cleo' && e.name === 'signal.offer' && Object.keys((e.detail?.midToTrackId ?? {}) as object).length > 0,
         ms: 500,
+      },
+    },
+    result: 'pass',
+    checkOrReason: '',
+  },
+  {
+    name: 'subscribe-with-settings: offer contains track twice fails',
+    which: subscribeWithSettings,
+    wrong: {
+      event: (e) => {
+        if (e.k !== 'state' || e.who !== 'cleo' || e.name !== 'signal.offer') return e;
+        const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
+        const firstSid = Object.values(map)[0];
+        return firstSid ? { ...e, detail: { ...e.detail, midToTrackId: { ...map, dup: firstSid } } } : e;
       },
     },
     result: 'fail',
@@ -132,35 +146,70 @@ const ROWS: Row[] = [
     checkOrReason: FIRST_ARRIVES,
   },
   {
-    name: 'first-message: cleo held no ICE candidate',
+    name: 'first-message: cleo held no offer',
     which: firstMessage,
     wrong: {
       event: (e) => (e.k === 'state' && e.who === 'cleo' && e.name === 'held' ? null : e),
     },
     result: 'not-tested',
-    checkOrReason: 'cleo held no ICE candidate',
+    checkOrReason: 'cleo held no offer',
   },
   {
-    name: 'first-message: cleo candidate released before all five sent',
+    name: 'first-message: cleo offer released before all five sent',
     which: firstMessage,
     wrong: {
       adds: {
         after: (e) => e.who === 'cleo' && e.name === 'held',
         ms: 200,
-        what: { who: 'cleo', name: 'released', detail: { what: 'candidate' } },
+        what: { who: 'cleo', name: 'released', detail: { what: 'offer' } },
       },
     },
     result: 'not-tested',
-    checkOrReason: 'held ICE candidate released before all five messages were sent',
+    checkOrReason: 'held offer released before all five messages were sent',
   },
   {
-    name: 'first-message: cleo candidate never released',
+    name: 'first-message: cleo connected before held offer was released',
+    which: firstMessage,
+    wrong: {
+      adds: {
+        after: (e) => e.who === 'cleo' && e.name === 'held',
+        ms: 200,
+        what: { who: 'cleo', name: 'connected' },
+      },
+    },
+    result: 'not-tested',
+    checkOrReason: 'cleo connected before held offer was released',
+  },
+  {
+    name: 'first-message: cleo received data before held offer was released',
+    which: firstMessage,
+    wrong: {
+      adds: {
+        after: (e) => e.who === 'cleo' && e.name === 'held',
+        ms: 200,
+        what: { who: 'cleo', name: 'data', detail: { topic: 'during-hold', text: 'm-1' } },
+      },
+    },
+    result: 'not-tested',
+    checkOrReason: 'cleo received data before held offer was released',
+  },
+  {
+    name: 'first-message: cleo offer never released',
     which: firstMessage,
     wrong: {
       event: (e) => (e.k === 'state' && e.who === 'cleo' && e.name === 'released' ? null : e),
     },
     result: 'not-tested',
-    checkOrReason: 'cleo never released the held ICE candidate',
+    checkOrReason: 'cleo never released the held offer',
+  },
+  {
+    name: 'first-message: cleo never connected after offer release',
+    which: firstMessage,
+    wrong: {
+      event: (e) => (e.k === 'state' && e.who === 'cleo' && e.name === 'connected' ? null : e),
+    },
+    result: 'fail',
+    checkOrReason: 'cleo connects after held offer is released',
   },
   {
     name: 'first-message: cleo receives duplicate sixth held message during hold',
@@ -180,6 +229,47 @@ const ROWS: Row[] = [
   {
     name: 'track-facts: good server passes',
     which: trackFacts,
+    result: 'pass',
+    checkOrReason: '',
+  },
+  {
+    name: 'track-facts: first update without mid then second complete passes',
+    which: trackFacts,
+    wrong: (() => {
+      let sawBoth = false;
+      let savedComplete: Record<string, unknown>[] | null = null;
+      return {
+        event(e: RigEvent) {
+          if (e.k !== 'state' || e.who !== 'ben' || e.name !== 'signal.update') return e;
+          const ps = (e.detail?.participants ?? []) as { identity: string; tracks: Record<string, unknown>[] }[];
+          const ana = ps.find((p) => p.identity === 'ana');
+          if (sawBoth || !ana || ana.tracks.length < 2) return e;
+          sawBoth = true;
+          savedComplete = ana.tracks;
+          return {
+            ...e,
+            detail: {
+              ...e.detail,
+              participants: ps.map((p) =>
+                p.identity === 'ana'
+                  ? { ...p, tracks: p.tracks.map((t) => ({ ...t, mid: '' })) }
+                  : p),
+            },
+          };
+        },
+        adds: {
+          after: (e) => e.who === 'ben' && e.name === 'signal.update' && sawBoth && savedComplete !== null,
+          ms: 300,
+          what: {
+            who: 'ben',
+            name: 'signal.update',
+            get detail() {
+              return { participants: [{ identity: 'ana', sid: 'PA_ana', state: 'ACTIVE', tracks: savedComplete ?? [] }] };
+            },
+          },
+        },
+      };
+    })(),
     result: 'pass',
     checkOrReason: '',
   },
@@ -313,7 +403,37 @@ const ROWS: Row[] = [
     checkOrReason: 'only 0 of 200 tracks were published within 45 s',
   },
   {
-    name: 'many-tracks: first offer misses one track',
+    name: 'many-tracks: server sends 190 then 200 passes',
+    which: manyTracks,
+    wrong: (() => {
+      let full: Record<string, string> | null = null;
+      return {
+        event(e: RigEvent) {
+          if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer' || full !== null) return e;
+          const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
+          if (Object.keys(map).length !== 200) return e;
+          full = { ...map };
+          const partial: Record<string, string> = {};
+          for (let i = 1; i <= 190; i++) partial[String(i)] = map[String(i)]!;
+          return { ...e, detail: { ...e.detail, midToTrackId: partial } };
+        },
+        adds: {
+          after: (e) => e.who === 'ana' && e.name === 'signal.offer' && full !== null,
+          ms: 200,
+          what: {
+            name: 'signal.offer',
+            get detail() {
+              return { id: 99, midToTrackId: full ?? {} };
+            },
+          },
+        },
+      };
+    })(),
+    result: 'pass',
+    checkOrReason: '',
+  },
+  {
+    name: 'many-tracks: server leaves one track out',
     which: manyTracks,
     wrong: {
       event: (e) => {
@@ -324,7 +444,14 @@ const ROWS: Row[] = [
       },
     },
     result: 'fail',
-    checkOrReason: ALL_IN_OFFER,
+    checkOrReason: ALL_IN_OFFERS,
+  },
+  {
+    name: 'many-tracks: server adds tracks one by one (over 10 offers)',
+    which: manyTracks,
+    wrong: { oneByOneOffers: true },
+    result: 'fail',
+    checkOrReason: ALL_IN_OFFERS,
   },
   {
     name: 'many-tracks: second offer during hold drops one track',
@@ -340,7 +467,7 @@ const ROWS: Row[] = [
       },
     },
     result: 'fail',
-    checkOrReason: ALL_IN_OFFER,
+    checkOrReason: ALL_IN_OFFERS,
   },
 
   // unwatched-after-offer

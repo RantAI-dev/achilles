@@ -6,6 +6,7 @@ const ARRIVE_MS = 5000;
 const MESSAGES = ['m-1', 'm-2', 'm-3', 'm-4', 'm-5'] as const;
 
 const FIRST_ARRIVES = 'ben receives the message sent right after join once within 5 s';
+const HELD_CONNECTED = 'cleo connects after held offer is released';
 const HELD_ARRIVES = 'cleo receives the reliable messages sent while her connection was held, once and in order';
 
 const dataTexts = (events: Parameters<typeof states>[0], who: string, topic: string): string[] =>
@@ -29,9 +30,9 @@ const heldInOrder: Look = ({ events }) => {
 
 export const firstMessage: Case = {
   name: 'first-message',
-  says: 'Reliable data sent right after join arrives once in 5 s, and messages sent while a join candidate is held arrive once and in order.',
+  says: 'Reliable data sent right after join arrives once in 5 s, and messages sent while a joining peer connection is held arrive once and in order.',
   people: ['ana', 'ben', 'cleo'],
-  seconds: 22,
+  seconds: 25,
   broken: {
     what: 'the message sent right after join is dropped before ben sees it',
     fails: FIRST_ARRIVES,
@@ -46,25 +47,34 @@ export const firstMessage: Case = {
     await until(FIRST_ARRIVES, 'ben', ARRIVE_MS, firstOnce);
     await lasts(FIRST_ARRIVES, 'ben', 2000, firstOnce);
 
-    await step('cleo joins with ICE candidates held for 8 s while ana sends five reliable messages', async () => {
-      const cleoJoin = join('cleo', { room }, { holdCandidate: HOLD_MS });
+    await step('cleo joins with offer and answer held for 8 s while ana sends five reliable messages', async () => {
+      const cleoJoin = join('cleo', { room }, { holdOffer: HOLD_MS });
       // Avoid an unhandled rejection if NotTested exits before awaiting cleoJoin; awaiting below still rethrows.
       cleoJoin.catch(() => {});
-      if (!(await waitFor(HOLD_MS, (seen) => report(seen, 'cleo', 'held', { what: 'candidate' }) !== undefined))) {
-        throw new NotTested('cleo held no ICE candidate');
+      if (!(await waitFor(HOLD_MS, (seen) => report(seen, 'cleo', 'held', { what: 'offer' }) !== undefined))) {
+        throw new NotTested('cleo held no offer');
       }
       for (const text of MESSAGES) {
         await tell('ana', 'sendData', { text, topic: 'during-hold', reliable: true });
         await waitFor(1000, () => false);
       }
-      if (await waitFor(10, (seen) => report(seen, 'cleo', 'released', { what: 'candidate' }) !== undefined)) {
-        throw new NotTested('held ICE candidate released before all five messages were sent');
+      if (await waitFor(10, (seen) => report(seen, 'cleo', 'released', { what: 'offer' }) !== undefined)) {
+        throw new NotTested('held offer released before all five messages were sent');
+      }
+      if (await waitFor(10, (seen) => report(seen, 'cleo', 'connected') !== undefined)) {
+        throw new NotTested('cleo connected before held offer was released');
+      }
+      if (await waitFor(10, ({ events }) => dataTexts(events, 'cleo', 'during-hold').length > 0)) {
+        throw new NotTested('cleo received data before held offer was released');
       }
       await cleoJoin;
-      if (!(await waitFor(HOLD_MS, (seen) => report(seen, 'cleo', 'released', { what: 'candidate' }) !== undefined))) {
-        throw new NotTested('cleo never released the held ICE candidate');
+      if (!(await waitFor(HOLD_MS, (seen) => report(seen, 'cleo', 'released', { what: 'offer' }) !== undefined))) {
+        throw new NotTested('cleo never released the held offer');
       }
     });
+    await until(HELD_CONNECTED, 'cleo', ARRIVE_MS, ({ events, start }) =>
+      states(events, 'cleo', 'connected').some((e) => e.t >= start) ? [] : ['cleo never connected']);
+
     let received: string[] = [];
     const trackHeld: Look = (seen) => {
       received = dataTexts(seen.events, 'cleo', 'during-hold');

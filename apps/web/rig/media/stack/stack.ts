@@ -93,6 +93,10 @@ function check({ browsers, shaped, cores, serverCores }: StackOptions): Split {
 /** The server was started and never answered. Later faults are those of a server that did start. */
 export class ServerDidNotStart extends Error {}
 
+/** A sender container that finishes cleanly with code 0 ends on purpose; any other death stops the stack. */
+export const deathStopsRun = (part: string, exitCode?: string): boolean =>
+  !(part.startsWith('senders') && exitCode === '0');
+
 /** Tells a server that stopped or stayed silent from a rig that broke while waiting for it. */
 export function serverFault(error: Error): Error {
   return /^(the container server stopped|the start of the server took|docker run failed)/.test(error.message)
@@ -145,8 +149,8 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
   const at = (name: string) => join(temp, name);
   for (const folder of ['exchange', 'site', 'wire']) mkdirSync(at(folder));
   const link = openDriverLink(at('exchange'));
-  const stopWatching = docker.watchDeaths((part) => {
-    if (!part.startsWith('senders')) link.end(`the container ${part} stopped by itself`);
+  const stopWatching = docker.watchDeaths((part, exitCode) => {
+    if (deathStopsRun(part, exitCode)) link.end(`the container ${part} stopped by itself`);
   });
   let senderCount = 0;
   const parts = browsers.map(({ people }) => people[0] as string);

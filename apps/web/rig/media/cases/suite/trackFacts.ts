@@ -116,7 +116,7 @@ export const trackFacts: Case = {
       return { ...e, detail: { ...e.detail, otherParticipants: others } };
     },
   },
-  async run({ step, join, tell, until, wired, room }) {
+  async run({ step, join, tell, until, lasts, wired, room }) {
     await step('ben joins early without a browser, ana joins and publishes camera and screen', async () => {
       await wired.join('ben', { address: 'older' });
       await join('ana', { room });
@@ -127,12 +127,14 @@ export const trackFacts: Case = {
     });
 
     let early = new Map<string, ReturnType<typeof normalizeTrack>>();
-    await until('ben receives both tracks of ana in updates', 'ben', ARRIVE_MS, (seen) => {
+    const readEarly: Look = (seen) => {
       const updates = newsOf(seen, 'ben', 'ana');
       const last = updates.at(-1);
       early = trackMap(last?.tracks ?? []);
       return early.has('CAMERA') && early.has('SCREEN_SHARE') ? [] : [`ben has [${[...early.keys()].join(', ')}]`];
-    });
+    };
+    await until('ben receives both tracks of ana in updates', 'ben', ARRIVE_MS, readEarly);
+    await lasts('ben track updates settle for 2 s', 'ben', 2000, readEarly);
 
     await step('cleo joins late without a browser', () => wired.join('cleo', { address: 'older' }).then(() => {}));
     let late = new Map<string, ReturnType<typeof normalizeTrack>>();

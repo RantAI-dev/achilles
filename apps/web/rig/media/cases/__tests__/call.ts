@@ -61,6 +61,8 @@ interface Page {
   autoSubscribe?: boolean;
   /** Cumulative outbound RTP bytes per layer rid. */
   layerBytes?: Map<string, number>;
+  /** Data messages buffered while a joining peer connection offer is held. */
+  bufferedData?: { from?: string; topic?: string; text: string }[];
 }
 
 const pageOf = (name: string): Page => ({ name, sid: '', room: null, gets: null, cut: false, rests: 0, tracks: new Map() });
@@ -229,7 +231,11 @@ export function madeUpCall(wrong: Wrong = {}) {
     at(300, () => inside(page.room).forEach(({ name }) => state(name, 'activeSpeakers', { people: on ? [page.name] : [] })));
   };
   const send = (room: string | null, text: string, topic: string | undefined, to: readonly string[] = [], from?: string) => {
-    for (const { name } of inside(room)) if (name !== from && (to.length === 0 || to.includes(name))) state(name, 'data', { from, topic, text });
+    for (const member of inside(room)) {
+      if (member.name === from || (to.length > 0 && !to.includes(member.name))) continue;
+      if (member.bufferedData) member.bufferedData.push({ from, topic, text });
+      else state(member.name, 'data', { from, topic, text });
+    }
   };
 
   function tell(who: string, name: string, needs: unknown): Promise<unknown> {
@@ -321,7 +327,7 @@ export function madeUpCall(wrong: Wrong = {}) {
       await pass(ms);
       return end();
     },
-    join(who: string, { room }: { room: string }, { holdCandidate, spySignal, autoSubscribe }: Partial<Commands['join']['needs']> = {}) {
+    join(who: string, { room }: { room: string }, { holdCandidate, holdOffer, spySignal, autoSubscribe }: Partial<Commands['join']['needs']> = {}) {
       const page = pageOf(who);
       page.autoSubscribe = autoSubscribe;
       if (spySignal) {
@@ -331,9 +337,20 @@ export function madeUpCall(wrong: Wrong = {}) {
       pages.set(who, page);
       comes(page, room);
       if (spySignal) signalling.joined(page, page.wired!, others(page));
-      if (holdCandidate) {
-        state(who, 'held', { what: 'candidate' });
-        at(holdCandidate, () => state(who, 'released', { what: 'candidate' }));
+      const holdKind = holdOffer ? 'offer' : holdCandidate ? 'candidate' : null;
+      const holdMs = holdOffer ?? holdCandidate;
+      if (holdKind && holdMs) {
+        if (holdKind === 'offer') page.bufferedData = [];
+        state(who, 'held', { what: holdKind });
+        at(holdMs, () => {
+          state(who, 'released', { what: holdKind });
+          if (holdKind === 'offer') {
+            state(who, 'connected');
+            const flushed = page.bufferedData ?? [];
+            page.bufferedData = undefined;
+            for (const msg of flushed) state(who, 'data', msg);
+          }
+        });
       }
       return Promise.resolve({ ms: 0, identity: who });
     },
