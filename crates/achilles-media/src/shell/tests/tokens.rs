@@ -7,8 +7,9 @@ use std::time::Duration;
 use achilles_media_token::{Grants, Key, LEEWAY_SECS, Validity, VideoGrant};
 use base64ct::{Base64UrlUnpadded, Encoding};
 use crabkit_proto as pb;
+use serde_json::json;
 
-use super::{Server, change_rights, creates, grants, join_request, key, read_token, v0, v1};
+use super::{Server, admin, change_rights, creates, grants, join_request, key, read_token, v0, v1};
 use crate::tests::{ROOM, quiet_config};
 
 /// Both forms of the join and of the check, with their answers. The client makes the address of the
@@ -277,6 +278,92 @@ async fn a_removed_person_comes_back_with_none_of_the_tokens_they_had() {
     server.put_forward(2);
     server.join("rina").await;
     server.finish().await;
+}
+
+/// The clock of the API server is some seconds ahead of ours, and it signs the tokens and the call.
+/// Rina has joined with hers, Bayu has not shown his yet.
+#[tokio::test]
+async fn a_decision_counts_for_the_tokens_of_an_api_server_that_is_ahead() {
+    const AHEAD: i64 = 9;
+    let rights = json!({ "canSubscribe": true });
+    let calls = [
+        ("RemoveParticipant", admin(ROOM), json!({})),
+        ("DeleteRoom", creates(), json!({})),
+        (
+            "UpdateParticipant",
+            admin(ROOM),
+            json!({ "permission": rights }),
+        ),
+    ];
+    for (method, grant, body) in calls {
+        let server = Server::start(|_| {}).await;
+        let now = server.now() + AHEAD;
+        let signed = |grants: Grants, not_before: i64| {
+            let validity = Validity {
+                not_before,
+                expires_at: not_before + 60,
+            };
+            key().sign(grants, validity).unwrap()
+        };
+        let shown = v0(&signed(grants("rina"), now));
+        let mut rina = server.open(&shown).await.client();
+        let _first = rina.fresh_token().await;
+        let unseen = v0(&signed(grants("bayu"), now));
+
+        let api = Grants {
+            video: Some(grant),
+            ..Default::default()
+        };
+        let bearer = format!("Bearer {}", signed(api, now));
+        for identity in ["rina", "bayu"] {
+            let mut body = body.clone();
+            body["room"] = ROOM.into();
+            body["identity"] = identity.into();
+            let call = server.post(method, Some(&bearer), "application/json", body.to_string());
+            // Bayu is not there, and what is decided about him counts all the same.
+            assert!(matches!(call.await.status, 200 | 404), "{method}");
+        }
+        if method == "UpdateParticipant" {
+            // Rights change for somebody who is there.
+            let mut again = server.open(&shown).await.client();
+            let fresh = read_token(&again.fresh_token().await, server.now());
+            assert_eq!(fresh.grants.video.unwrap().can_publish, Some(false));
+        } else {
+            for path in [&shown, &unseen] {
+                assert_eq!(server.open(path).await.refused().status, 401, "{method}");
+            }
+        }
+        let later = v0(&signed(grants("rina"), now + 1));
+        let mut invited = server.open(&later).await.client();
+        let fresh = read_token(&invited.fresh_token().await, server.now());
+        let video = fresh.grants.video.unwrap();
+        assert_eq!(video.can_publish, Some(true), "{method}");
+        server.finish().await;
+    }
+}
+
+/// This call has no time of its own that would help: another API server signed the token.
+#[tokio::test]
+async fn a_decision_counts_for_a_token_somebody_has_joined_with() {
+    for deletes in [false, true] {
+        let server = Server::start(|_| {}).await;
+        let validity = Validity {
+            not_before: server.now() + 5,
+            expires_at: server.now() + 65,
+        };
+        let path = v0(&key().sign(grants("rina"), validity).unwrap());
+        let mut client = server.open(&path).await.client();
+        let _first = client.fresh_token().await;
+        let engine = &server.engine;
+        if deletes {
+            engine.delete_room(ROOM.into()).await.unwrap();
+        } else {
+            let removed = engine.remove_participant(ROOM.into(), "rina".into());
+            removed.await.unwrap();
+        }
+        assert_eq!(server.open(&path).await.refused().status, 401);
+        server.finish().await;
+    }
 }
 
 #[derive(Clone, Default)]
