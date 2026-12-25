@@ -113,7 +113,7 @@ pub(crate) fn participant(
     attributes: &HashMap<String, String>,
     limits: &ShellLimits,
 ) -> Result<(), Unacceptable> {
-    let size: usize = attributes.iter().map(|(k, v)| k.len() + v.len()).sum();
+    let size = crate::attributes::size(attributes);
     if name.len() > limits.name {
         Err(Unacceptable::Name)
     } else if metadata.len() > limits.metadata {

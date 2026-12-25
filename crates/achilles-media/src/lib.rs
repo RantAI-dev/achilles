@@ -17,6 +17,7 @@
 //!   when the shell falls behind.
 //! - **A panic** on the engine thread ends the process ([`PANIC_EXIT_CODE`]).
 
+mod attributes;
 mod budget;
 mod command;
 pub mod config;
