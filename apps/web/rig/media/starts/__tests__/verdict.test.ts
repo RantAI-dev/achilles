@@ -242,6 +242,17 @@ describe('verdict rules', () => {
     expect(outcome([2000, 2000, 2000])).toBe('can-not-tell');
   });
 
+  test('the report says never, not broken, when one side never got there', () => {
+    const [good, never] = [[1000, 1000, 1000], [null, null, null]];
+    const all = (role: Role, starts: (number | null)[]) => joinBlocks(role, [starts, starts, starts, starts]);
+    const line = (blocks: BlockRecord[]) => {
+      const meta = metaOf('join');
+      return versusReport(meta, blocks, judgeStarts(meta, blocks)).markdown.split('\n').find((l) => l.startsWith('| connected, ms'));
+    };
+    expect(line([...all('reference', never), ...all('candidate', good)])).toStartWith('| connected, ms | never | 1000 | -never |');
+    expect(line([...all('reference', good), ...all('candidate', never)])).toStartWith('| connected, ms | 1000 | never | never |');
+  });
+
   test('symmetric 15-point load-void gap removes not worse (+15) or worse (-15)', () => {
     const mk = (role: Role, voidCount: number, conn: number) =>
       [0, 1, 2, 3].map((b) => makeBlock(role, b + 1, 'join', [

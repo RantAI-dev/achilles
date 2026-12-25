@@ -17,10 +17,11 @@ const mdTable = (head: readonly string[], body: readonly (readonly string[])[]) 
 ];
 
 const fmt = (value: number | null | undefined, unit: Unit): string => {
-  if (isBroken(value)) return 'broken';
   if (value === undefined) return 'not measured';
   if (value === null) return 'never';
-  if (!Number.isFinite(value)) return value > 0 ? 'never' : '-never';
+  // A difference to a side that is never. A broken value of a start does not get here as a number.
+  if (Math.abs(value) === Infinity) return value > 0 ? 'never' : '-never';
+  if (isBroken(value)) return 'broken';
   return unit === 'ms' ? String(Math.round(value)) : value.toFixed(1);
 };
 
