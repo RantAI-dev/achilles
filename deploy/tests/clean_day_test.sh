@@ -486,6 +486,14 @@ judge_case --prev "$T/days/2026-12-24"
 assert_row "same program" "can not be told" "container missing"
 teardown
 
+setup "one of two containers missing keeps the count"
+write_day "$T/days/2026-12-24" 2026-12-24
+printf '%s\n' '{"date":"2026-12-24","verdict":"CLEAN","streakDigestKey":"m-1=sha256:11;m-2=sha256:22","streakDays":5,"totalMeetings":12,"totalRecordings":10}' >"$T/days/2026-12-24/verdict.json"
+write_day "$T/days/2026-12-25" 2026-12-25 '{"mediaContainers":[{"name":"m-1","present":true,"running":true,"imageDigest":"sha256:11"},{"name":"m-2","present":false}]}'
+judge_case --prev "$T/days/2026-12-24"
+grep -q 'streak=5 meetings=12 recordings=10' "$T/line" || fail "count was not kept: $(cat "$T/line")"
+teardown
+
 # 11. Pattern table self-check (8 columns, valid kind, matches sample).
 setup "every pattern in the table has valid kind and matches its sample line"
 python3 -I - "$PATTERNS" <<'PY' || fail "pattern table check failed"
