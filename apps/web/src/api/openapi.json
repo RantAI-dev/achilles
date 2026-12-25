@@ -20512,15 +20512,15 @@
           "startedBy",
           "startedAt",
           "updatedAt",
-          "consentEnforced"
+          "isConsentEnforced"
         ],
         "properties": {
-          "consentEnforced": {
-            "type": "boolean",
-            "description": "Whether the recorder supports taking consent back during the recording."
-          },
           "id": {
             "type": "string"
+          },
+          "isConsentEnforced": {
+            "type": "boolean",
+            "description": "Whether the recorder supports taking consent back during the recording."
           },
           "sessionNumber": {
             "type": "integer",
@@ -24360,7 +24360,7 @@
           "identity",
           "expiresAt",
           "activeRecording",
-          "holdDevicesAfterReconnect"
+          "isDeviceHoldRequired"
         ],
         "properties": {
           "activeRecording": {
@@ -24376,12 +24376,12 @@
           "expiresAt": {
             "type": "string"
           },
-          "holdDevicesAfterReconnect": {
-            "type": "boolean",
-            "description": "Whether the page keeps its devices off after a reconnect until it has asked again."
-          },
           "identity": {
             "type": "string"
+          },
+          "isDeviceHoldRequired": {
+            "type": "boolean",
+            "description": "Whether the page keeps its devices off after a reconnect until it has asked again."
           },
           "roomName": {
             "type": "string"
@@ -24564,7 +24564,7 @@
           "endedAt",
           "endReason",
           "activeRecording",
-          "holdDevicesAfterReconnect",
+          "isDeviceHoldRequired",
           "createdAt",
           "updatedAt",
           "participants"
@@ -24617,10 +24617,6 @@
               "null"
             ]
           },
-          "holdDevicesAfterReconnect": {
-            "type": "boolean",
-            "description": "Whether the page keeps its devices off after a reconnect until it has asked again."
-          },
           "hostId": {
             "type": "string"
           },
@@ -24629,6 +24625,10 @@
           },
           "isChatEnabled": {
             "type": "boolean"
+          },
+          "isDeviceHoldRequired": {
+            "type": "boolean",
+            "description": "Whether the page keeps its devices off after a reconnect until it has asked again."
           },
           "isLobbyEnabled": {
             "type": "boolean"

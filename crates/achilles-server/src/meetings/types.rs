@@ -10,7 +10,7 @@ use achilles_meetings::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::hold_devices::hold_devices_after_reconnect;
+use super::hold_devices::is_device_hold_required;
 use super::recordings::ActiveRecordingResponse;
 
 /// Request body for `POST /v1/meetings`.
@@ -354,7 +354,7 @@ pub(crate) struct MeetingDetailResponse {
     #[schema(required = true)]
     pub active_recording: Option<ActiveRecordingResponse>,
     /// Whether the page keeps its devices off after a reconnect until it has asked again.
-    pub hold_devices_after_reconnect: bool,
+    pub is_device_hold_required: bool,
     pub created_at: String,
     pub updated_at: String,
     pub participants: Vec<MeetingParticipantResponse>,
@@ -379,7 +379,7 @@ impl MeetingDetailResponse {
             end_reason: m.end_reason.map(EndReasonResponse::from),
             schedule_state: m.schedule_state.map(MeetingScheduleStateResponse::from),
             expires_at: m.expires_at,
-            hold_devices_after_reconnect: hold_devices_after_reconnect(
+            is_device_hold_required: is_device_hold_required(
                 recording_switched_on,
                 m.active_recording.is_some(),
             ),
@@ -425,7 +425,7 @@ pub(crate) struct JoinMeetingResponseSchema {
     #[schema(required = true)]
     pub active_recording: Option<ActiveRecordingResponse>,
     /// Whether the page keeps its devices off after a reconnect until it has asked again.
-    pub hold_devices_after_reconnect: bool,
+    pub is_device_hold_required: bool,
 }
 
 impl JoinMeetingResponseSchema {
@@ -436,7 +436,7 @@ impl JoinMeetingResponseSchema {
             room_name: res.room_name,
             identity: res.identity,
             expires_at: res.expires_at,
-            hold_devices_after_reconnect: hold_devices_after_reconnect(
+            is_device_hold_required: is_device_hold_required(
                 recording_switched_on,
                 res.active_recording.is_some(),
             ),

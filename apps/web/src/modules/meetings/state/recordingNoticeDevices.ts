@@ -9,7 +9,7 @@ import type { EffectiveActiveRecording } from './recordingState';
 
 /** Only a recording that the server names has the value; the room's flag alone does not. */
 export function leavesOutUntilStay(effective: EffectiveActiveRecording): boolean {
-  return effective.recordingId !== null && effective.activeRecording?.consentEnforced === true;
+  return effective.recordingId !== null && effective.activeRecording?.isConsentEnforced === true;
 }
 
 /** The same inside the room. Once the room records again, only a word newer than its last stop counts. */

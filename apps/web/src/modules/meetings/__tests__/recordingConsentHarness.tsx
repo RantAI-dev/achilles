@@ -53,13 +53,13 @@ export function makeMeeting(overrides: Partial<WithActiveRecording<MeetingDetail
       { userId: USER_ID, role: 'participant', admissionState: 'admitted', isConnected: false, participantId: 'participant-user-1' },
     ],
     activeRecording: null,
-    holdDevicesAfterReconnect: true,
+    isDeviceHoldRequired: true,
     ...overrides,
   };
 }
 
 export function makeActiveRec(id = 'rec-1', status: ActiveRecordingResponse['status'] = 'recording', updatedAt = T2): ActiveRecordingResponse {
-  return { id, sessionNumber: 1, status, startedBy: HOST_ID, startedAt: T2, updatedAt, consentEnforced: false };
+  return { id, sessionNumber: 1, status, startedBy: HOST_ID, startedAt: T2, updatedAt, isConsentEnforced: false };
 }
 
 export function wsRec(
@@ -73,7 +73,7 @@ export function wsRec(
     endReason?: MeetingRecordingResponse['endReason'];
     sessionNumber?: number;
     /** `null` leaves the field out of the frame. */
-    consentEnforced?: boolean | null;
+    isConsentEnforced?: boolean | null;
   } = {}
 ) {
   return {
@@ -93,7 +93,7 @@ export function wsRec(
         endedAt: opts.endedAt ?? null,
         endReason: opts.endReason ?? null,
         updatedAt,
-        ...(opts.consentEnforced === null ? {} : { consentEnforced: opts.consentEnforced ?? false }),
+        ...(opts.isConsentEnforced === null ? {} : { isConsentEnforced: opts.isConsentEnforced ?? false }),
       },
     },
   };

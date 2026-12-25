@@ -151,7 +151,7 @@ describe('a word without the value after the room stopped and records again', ()
     const page = await noticeOpen();
     await page.flag(false);
     await page.flag(true);
-    page.serverSays({ ...REC_1!, consentEnforced: undefined as unknown as boolean });
+    page.serverSays({ ...REC_1!, isConsentEnforced: undefined as unknown as boolean });
     await page.poll();
     expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-1']);
     page.serverSays(enforced(REC_1));

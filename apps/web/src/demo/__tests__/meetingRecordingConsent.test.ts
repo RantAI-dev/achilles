@@ -150,8 +150,8 @@ describe('demo recording consent', () => {
     expect(await answer.json()).toMatchObject(row(1, 'PA_host'));
     expect(storedRecordingConsents(recording)).toHaveLength(1);
     const detail = (await (await t.call(t.host, 'GET', `/v1/meetings/${t.meetingId}`)).json()) as {
-      activeRecording: { consentEnforced: boolean };
+      activeRecording: { isConsentEnforced: boolean };
     };
-    expect(detail.activeRecording.consentEnforced).toBe(false);
+    expect(detail.activeRecording.isConsentEnforced).toBe(false);
   });
 });
