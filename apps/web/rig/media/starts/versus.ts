@@ -6,7 +6,7 @@
  *       --browser chrome --what join|share --shape rate400 [--blocks 4] [--starts 5] --out <folder>
  *   bun rig/media/starts/versus.ts --report <folder>
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -79,6 +79,7 @@ async function runCli() {
 
   if (given.report !== undefined) {
     const out = resolve(given.report);
+    for (const stale of ['report.md', 'values.json']) rmSync(join(out, stale), { force: true });
     let saved: { meta: VersusMeta; blocks: BlockRecord[] };
     try {
       saved = validateSession(JSON.parse(readFileSync(join(out, 'blocks.json'), 'utf8')));
