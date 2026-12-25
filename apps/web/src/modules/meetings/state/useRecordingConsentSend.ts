@@ -145,7 +145,7 @@ export function useRecordingConsentSend(params: {
   };
 
   const isLineHidden = (prompt && !prompt.leftOutUntilStay) || !snapshot;
-  const line = isLineHidden ? null : roomCheckLine(roomCheck);
+  const line = isLineHidden ? null : roomCheckLine(roomCheck, consent.sendingHold?.isLong === true);
 
   return {
     canWithdraw: enforced && agreed && stored?.withdrawFailure !== 'unsupported',
