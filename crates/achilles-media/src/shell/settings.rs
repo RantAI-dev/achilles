@@ -124,7 +124,6 @@ impl Settings {
             },
             ..Default::default()
         };
-        shell.limits.token_life = config.limits.decisions_kept;
         // The engine checks them again when the server API changes a participant.
         let bytes = |size: usize| u32::try_from(size).unwrap_or(u32::MAX);
         config.limit.max_metadata_size = bytes(shell.limits.metadata);
