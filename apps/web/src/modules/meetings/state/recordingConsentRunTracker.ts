@@ -104,7 +104,9 @@ export function isServerNoneTooOld(
   // that one recording ended, can come long after that, and tells nothing about the next one.
   if (!detailFetched?.fromFetchStart || detailFetched.namesActive) return true;
   if (!isStampAfterRose(detailFetched.seq, detailFetched.atMs, tracker?.roseSeq, tracker?.roseAtMs)) return true;
-  return Date.now() - (detailFetched.atMs ?? 0) > RECENT_ANSWER_MS;
+  // An answer from after now means that the computer's clock has gone back, so its age is not known.
+  const age = Date.now() - (detailFetched.atMs ?? 0);
+  return age < 0 || age > RECENT_ANSWER_MS;
 }
 
 export function bindConsentedRecordingToRun(
