@@ -73,12 +73,16 @@ fn resume(e: &mut Engine, room: &str, identity: &str) -> crate::session::Joined 
 }
 
 fn connect(e: &mut Engine, room: &str, identity: &str, single_pc: bool, reconnect: bool) -> crate::session::Joined {
+    e.join(join_params(room, identity, single_pc, reconnect), Instant::now()).expect("join")
+}
+
+fn join_params(room: &str, identity: &str, single_pc: bool, reconnect: bool) -> JoinParams {
     let grants = ClaimGrants {
         identity: identity.into(),
         video: Some(VideoGrant { room_join: true, room: room.into(), ..Default::default() }),
         ..Default::default()
     };
-    let params = JoinParams {
+    JoinParams {
         room: room.into(),
         grants,
         client: pb::ClientInfo { protocol: 16, ..Default::default() },
@@ -95,8 +99,7 @@ fn connect(e: &mut Engine, room: &str, identity: &str, single_pc: bool, reconnec
         add_track_requests: Vec::new(),
         publisher_offer: None,
         ice_servers: Vec::new(),
-    };
-    e.join(params, Instant::now()).expect("join")
+    }
 }
 
 /// A published track without media (the publisher's m-line is never needed).
@@ -649,16 +652,6 @@ fn too_many_tracks_rejected() {
 // ------------------------------------------------------------- metadata
 
 #[test]
-fn merged_attribute_size() {
-    use std::collections::HashMap;
-    let cur: HashMap<String, String> = [("a".into(), "1234".into()), ("lk.x".into(), "zzzz".into())].into();
-    let upd: HashMap<String, String> = [("a".into(), String::new()), ("b".into(), "12".into())].into();
-    assert_eq!(crate::signal::merged_attributes_size(&cur, &upd), 3);
-    let upd: HashMap<String, String> = [("c".into(), "1".into())].into();
-    assert_eq!(crate::signal::merged_attributes_size(&cur, &upd), 5 + 2);
-}
-
-#[test]
 fn attributes_limit_checks_merged_total() {
     let limit = crabkit_config::LimitConfig { max_attributes_size: 16, ..Default::default() };
     let mut e = engine_with(limit);
@@ -672,7 +665,62 @@ fn attributes_limit_checks_merged_total() {
     };
     e.on_signal(a.pid, upd("k1"), Instant::now()); // 9 bytes
     e.on_signal(a.pid, upd("k2"), Instant::now()); // 18 merged: refused
+    e.on_signal(a.pid, upd("lk.k"), Instant::now()); // a name of LiveKit's counts too
     assert_eq!(e.parts[&a.pid].attributes.len(), 1);
+
+    // the same for the server API
+    let mut by_api = |k: &str| {
+        let attributes = [(k.to_owned(), "0123".to_owned())].into();
+        let req = pb::UpdateParticipantRequest { room: "r".into(), identity: "a".into(), attributes, ..Default::default() };
+        e.update_participant(&req, Instant::now()).map(|p| p.attributes.len())
+    };
+    assert!(matches!(by_api("lk.k"), Err(crate::api::ApiError::InvalidArgument(_))));
+    assert_eq!(by_api("k2").ok(), Some(2));
+}
+
+/// The names that begin with `lk.rtc.` are for servers, also to take one away.
+#[test]
+fn a_client_writes_no_attribute_that_is_kept_for_servers() {
+    let mut e = engine();
+    let a = join(&mut e, "r", "a");
+    e.parts.get_mut(&a.pid).unwrap().permission.can_update_metadata = true;
+    let by_api = pb::UpdateParticipantRequest {
+        room: "r".into(),
+        identity: "a".into(),
+        attributes: [("lk.rtc.k".to_owned(), "server".to_owned())].into(),
+        ..Default::default()
+    };
+    assert!(e.update_participant(&by_api, Instant::now()).is_ok());
+    let _ = a.signal.take_all();
+    for value in ["mine", ""] {
+        let attributes = [("lk.rtc.k", value), ("k", "0")].map(|(k, v)| (k.to_owned(), v.to_owned())).into();
+        let update = pb::UpdateParticipantMetadata { name: "Maya".into(), attributes, ..Default::default() };
+        e.on_signal(a.pid, pb::SignalRequest { message: Some(Req::UpdateMetadata(update)) }, Instant::now());
+        let p = &e.parts[&a.pid];
+        assert!(p.attributes == by_api.attributes && p.name != "Maya", "nothing of it is done");
+        let refused = a.signal.take_all().into_iter().any(|m| {
+            matches!(m.into_message().message, Some(Resp::RequestResponse(r)) if r.reason == pb::request_response::Reason::NotAllowed as i32)
+        });
+        assert!(refused);
+    }
+}
+
+#[test]
+fn a_join_brings_attributes_within_the_limit() {
+    let limit = crabkit_config::LimitConfig { max_attributes_size: 16, ..Default::default() };
+    let mut e = engine_with(limit);
+    let first = join(&mut e, "r", "a");
+    let mut join_with_attributes = |own: &str| {
+        let mut params = join_params("r", "a", false, false);
+        params.grants.attributes = Some([("role".to_owned(), "guest".to_owned())].into());
+        params.attributes = Some([("lk.k".to_owned(), own.to_owned())].into());
+        let joined = e.join(params, Instant::now()).map(|j| j.pid);
+        (joined, e.parts.get(&first.pid).is_some_and(|p| !p.closed))
+    };
+    let (refused, there) = join_with_attributes("0123"); // 9 of the token, 8 of the client
+    assert!(matches!(refused, Err(crate::session::JoinError::AttributesTooLarge)));
+    assert!(there, "a refused join ends no session");
+    assert!(join_with_attributes("012").0.is_ok());
 }
 
 // --------------------------------------------------------- data packets

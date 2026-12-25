@@ -22,7 +22,6 @@ use tokio::sync::mpsc;
 use tokio::task::LocalSet;
 use tokio::time::MissedTickBehavior;
 
-use crate::attributes;
 use crate::command::{Command, Current, HostError, HostStats, JoinCheck};
 use crate::config::{HostConfig, Listen};
 use crate::decisions::{self, Decisions, Made, Standing};
@@ -224,8 +223,6 @@ struct Host {
     events: EventSink,
     tcp: Rc<ice_tcp::Registry>,
     drain: Duration,
-    /// Bytes of all attributes of one person. Zero is no limit, as in the engine.
-    most_attributes: usize,
     /// The list the engine's events are swapped into, kept for its memory.
     taken: Vec<ServiceEvent>,
     #[cfg(test)]
@@ -276,8 +273,6 @@ impl Host {
             events,
             tcp,
             drain: config.limits.shutdown_drain,
-            most_attributes: usize::try_from(config.limit.max_attributes_size)
-                .unwrap_or(usize::MAX),
             taken: Vec::new(),
             #[cfg(test)]
             faults: Faults {
@@ -441,7 +436,8 @@ impl Host {
                 called_at,
                 reply,
             } => {
-                let info = self.update(&request, now);
+                let done = self.engine.borrow_mut().update_participant(&request, now);
+                let info = done.map_err(HostError::from);
                 if let (Ok(info), Some(_)) = (&info, &request.permission) {
                     let rights = info.permission.clone().unwrap_or_default();
                     self.decisions.rights_changed(
@@ -476,24 +472,6 @@ impl Host {
             #[cfg(test)]
             Command::Fault { .. } => {}
         }
-    }
-
-    /// The check and the change are one step, so that two updates cannot both fit into the same room
-    /// that is left. The engine itself does not look at the attributes here.
-    fn update(
-        &self,
-        request: &pb::UpdateParticipantRequest,
-        now: Instant,
-    ) -> Result<pb::ParticipantInfo, HostError> {
-        let mut engine = self.engine.borrow_mut();
-        if !request.attributes.is_empty() {
-            let there = engine.get_participant(&request.room, &request.identity)?;
-            let after = attributes::merged(there.attributes, &request.attributes);
-            if self.most_attributes > 0 && attributes::size(&after) > self.most_attributes {
-                return Err(HostError::Attributes);
-            }
-        }
-        Ok(engine.update_participant(request, now)?)
     }
 
     /// Compares a join with what was decided since its token was signed, and a resume with the

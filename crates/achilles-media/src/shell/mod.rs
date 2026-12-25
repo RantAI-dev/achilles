@@ -56,6 +56,7 @@ use self::doors::{Doors, Full};
 pub use self::ending::{CUT_OFF_EXIT_CODE, Ending, end};
 use self::fresh::Changes;
 use self::limits::ShellLimits;
+use self::message::Unacceptable;
 pub use self::reports::Outgoing;
 use self::reports::Reports;
 use self::request::{Arrival, Refusal, Request, Version};
@@ -356,6 +357,7 @@ fn refusal(error: &HostError) -> Refusal {
         HostError::Join(JoinError::MaxParticipants) => Refusal::ROOM_FULL,
         HostError::Join(JoinError::RoomClosed) => Refusal::ROOM_CLOSED,
         HostError::Join(JoinError::RoomNotFound) => Refusal::NO_ROOM,
+        HostError::Join(JoinError::AttributesTooLarge) => Unacceptable::Attributes.into(),
         HostError::Stopped => Refusal::STOPPING,
         _ => Refusal::BUSY,
     }
