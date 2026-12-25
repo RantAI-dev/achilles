@@ -152,7 +152,7 @@ Rules per row:
 
 The second line of `report.md` and the last line printed on screen begin with `RESULT: all rows not worse`
 or `RESULT: not a pass`, and `values.json` records `"pass": true|false`. With much spread a server 600 ms
-slower at a limit of 500 ms passes a row about one time in six, also with 40 starts, so one pass near a
+slower at a limit of 500 ms passes a row about one time in six, and one time in eight with 40 starts, so one pass near a
 limit proves little; for our gate a pass counts when two sessions at different hours give it.
 
 Exit codes: `0` when the session finished cleanly and both sides have counted starts (`0` is not a pass);
@@ -172,16 +172,16 @@ is for starts that spread little (σ 0.3), the second for starts that spread mor
 
 | candidate | word | 12 starts | 20 starts | 40 starts |
 | --- | --- | --- | --- | --- |
-| equal | `not worse` | 68 / 52 % | 78 / 59 % | 85 / 66 % |
-| 600 ms slower | `not worse` | 10 / 20 % | 6 / 20 % | 2 / 17 % |
+| equal | `not worse` | 66 / 49 % | 75 / 54 % | 81 / 58 % |
+| 600 ms slower | `not worse` | 9 / 17 % | 4 / 15 % | 2 / 13 % |
 | 600 ms slower | `worse` | 23 / 14 % | 29 / 14 % | 43 / 17 % |
-| 1000 ms slower | `not worse` | 1 / 8 % | 0 / 8 % | 0 / 5 % |
+| 1000 ms slower | `not worse` | 1 / 6 % | 0 / 6 % | 0 / 3 % |
 | 1000 ms slower | `worse` | 56 / 26 % | 71 / 30 % | 92 / 39 % |
 | 1 of 10 joins never connects | `never connected` is `worse` | 34 / 35 % | 62 / 62 % | 92 / 93 % |
 
-- A candidate a little beyond a limit is called `not worse` in up to one session of five.
+- A candidate a little beyond a limit is called `not worse` in up to one session of six.
 - Twelve starts tell little. For a claim about one row take 40.
-- Two equal servers do not often get `all rows not worse`: each row is open in 15 to 45 % of the sessions.
+- Two equal servers do not often get `all rows not worse`: each row is open in 19 to 48 % of the sessions.
   Read the rows, and take a row that is open as open.
 
 ### What `versus.ts` can not tell

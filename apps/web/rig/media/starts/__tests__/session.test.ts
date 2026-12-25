@@ -159,6 +159,12 @@ describe('validateSession and JSON encoding', () => {
       blocks: [validBlock('reference', 1, 1, { session: makeSession('reference', [badJoinOneSender as unknown as JudgedStart]) })],
     })).toThrow(/block\[0\].*start 3.*heard/);
 
+    const swapped = { ...makeStart(6), join: { connectedMs: 1000, heard: makeStart(6).join!.heard.toReversed() } };
+    expect(() => validateSession({
+      meta,
+      blocks: [validBlock('reference', 1, 1, { session: makeSession('reference', [swapped as unknown as JudgedStart]) })],
+    })).toThrow(/start 6.*heard\[0\] must be ben/);
+
     const badJoinWindows = {
       ...makeStart(4),
       join: { connectedMs: 1000, heard: makeStart(4).join!.heard.map((h, i) => (i === 1 ? { ...h, windows: h.windows.slice(0, 2) } : h)) },
