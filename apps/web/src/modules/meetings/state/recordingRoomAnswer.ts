@@ -22,7 +22,7 @@ import {
   clearDevicesBack, endHold, followHeldDevices, noteDevicesBack, noteShareStopped, notifyRoomCheck, startRoomCheck, waitsForAnswer, type RoomAnswers, type RoomCheck,
 } from './recordingRoomCheck';
 import { hasOpenWithdrawal, openWithdrawals } from './recordingConsentSend';
-import { noteJoin, noteNamed } from './recordingNaming';
+import { namedAt, noteJoin, noteNamed } from './recordingNaming';
 import { holdsAfterReconnect, noteReconnectHold } from './recordingReconnectHold';
 import {
   getDetailFetchedStamp, getEffectiveActiveRecording, getMonotonicRecording, getTerminalRecordingSeq,
@@ -345,21 +345,30 @@ export function createRoomAnswers(params: {
     const meeting = queryClient.getQueryData<MeetingDetail>(meetingKeys.detail(epoch, meetingId)) ?? params.meeting();
     return { epoch, meeting, detailFetched: params.detailFetched(meeting, epoch) };
   };
-  // An end that the page saw once stays seen: a later recording can run before the server has named it.
-  const seenOver = new Set<string>();
+  // An end is written down on a word of the server: an event that ends the recording, another recording by name, or
+  // an answer that was asked after this one was last named and does not name it. The room and the page's own writes
+  // are no such word.
+  // It holds until the server names the recording again: a later one can run before the server has named it.
+  const seenOver = new Map<string, number>();
+  const runsAgain = new Set<string>();
   const isOver = (recordingId: string) => {
-    if (seenOver.has(recordingId)) return true;
     const { epoch, meeting, detailFetched } = known();
-    const running = getRoomRecording(meeting, epoch, consent.runTracker.prevRecording, detailFetched, consent.runTracker);
-    const isSeen =
-      hasRecordingEnded(epoch, meetingId, recordingId) || !running.isActive ||
-      (running.recordingId !== null && running.recordingId !== recordingId);
-    if (isSeen) seenOver.add(recordingId);
-    return isSeen;
+    if (hasRecordingEnded(epoch, meetingId, recordingId)) return true;
+    const named = namedAt(epoch, meetingId, recordingId);
+    if (seenOver.get(recordingId) === named) return true;
+    if (seenOver.delete(recordingId)) runsAgain.add(recordingId);
+    const running = getRoomRecording(meeting, epoch, false, detailFetched, consent.runTracker);
+    const isSaidOver =
+      (running.recordingId !== null && running.recordingId !== recordingId) ||
+      (detailFetched?.fromFetchStart === true && (detailFetched.seq ?? 0) > named);
+    if (isSaidOver) seenOver.set(recordingId, named);
+    return isSaidOver;
   };
-  const lookForEnds = () => {
-    for (const recordingId of openWithdrawals(meetingId)) isOver(recordingId);
-    if (consent.withdrawal) isOver(consent.withdrawal.recordingId);
+  const namedAgain = () => {
+    const open = openWithdrawals(meetingId);
+    const again = open.filter((recordingId) => !isOver(recordingId) && runsAgain.has(recordingId));
+    runsAgain.clear();
+    return again;
   };
   // From the press on, and for any recording that still runs, whatever became of a withdrawal from one before it.
   const isWithdrawalOpen = () => openWithdrawals(meetingId).some((recordingId) => !isOver(recordingId));
@@ -419,7 +428,7 @@ export function createRoomAnswers(params: {
     notifyRoomCheck(check);
     return check.renewal;
   };
-  return { mayPublish, isWithdrawalOpen, isOffForWithdrawal, isOver, lookForEnds, isTooOld, askAgain, noteFailed };
+  return { mayPublish, isWithdrawalOpen, isOffForWithdrawal, isOver, namedAgain, isTooOld, askAgain, noteFailed };
 }
 
 /** After Stay on a notice inside the room. Answers with the devices it turned on, or null. */
@@ -479,8 +488,6 @@ export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void
   const roomWasRecording = runTracker.prevRecording;
   const cut = snapshot.connection === 'reconnecting' && !runTracker.prevReconnecting;
   const knows = knowsRecording(consent, { epoch, meeting, detailFetched, roomIsRecording });
-  // Before the room's flag is taken in: once it is up for a later recording, the page no longer sees that one ended.
-  check.answers?.lookForEnds();
   const runId = advanceLivekitRun(runTracker, snapshot);
   const reconnectEpoch = snapshot.reconnectEpoch ?? 0;
   const reconnected = reconnectEpoch > consent.lastReconnectEpoch;
