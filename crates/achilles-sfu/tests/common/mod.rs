@@ -17,6 +17,9 @@ use serde_json::{Value, json};
 /// Names a folder of case files to use instead of the committed ones.
 pub const CASES_ENV: &str = "ACHILLES_SFU_CASES";
 
+/// The recorder dumps the state after every 16th step.
+pub const DUMP_EVERY: usize = 16;
+
 /// One `.jsonl` file: the header of line 1 and one case per line after it.
 pub struct CaseFile {
     pub path: PathBuf,
@@ -188,7 +191,10 @@ pub fn run_part<T>(
         let (Some(profile), Ok(file)) = (profile, file) else {
             continue;
         };
-        if file.header["part"] != part || file.header["cases"] != file.cases.len() {
+        if file.header["part"] != part
+            || file.header["profile"] != profile
+            || file.header["cases"] != file.cases.len()
+        {
             wrong.push(format!(
                 "{}: header {} does not fit the file",
                 path.display(),
@@ -284,10 +290,25 @@ fn replay<T>(
     dump: &impl Fn(&T) -> Value,
 ) -> Result<(), String> {
     let id = &case["id"];
+    keys(case, &["id", "init", "steps", "state", "final"]);
+    let steps = steps(case);
+    // A dump at a step the replay never reaches, or one that is not there, would go uncompared.
+    // A part without inner state has neither a dump nor a final state.
+    let dumped: Vec<Option<u64>> = list(&case["state"])
+        .iter()
+        .map(|entry| entry[0].as_u64())
+        .collect();
+    let expected: Vec<Option<u64>> = (1..=steps.len() / DUMP_EVERY)
+        .map(|nth| u64::try_from(nth * DUMP_EVERY).ok())
+        .collect();
+    let stateless = dumped.is_empty() && case["final"] == json!({});
+    if !stateless && dumped != expected {
+        return Err(format!(
+            "{id}: dumps at the steps {dumped:?}, expected at {expected:?}"
+        ));
+    }
     let mut object =
         guarded(|| new(&case["init"])).map_err(|e| format!("{id} init {}: {e}", case["init"]))?;
-    let steps = steps(case);
-    let mut dumps = 0;
     for step in &steps {
         let go = Value::from(step.outputs.to_vec());
         // After `invalid` (Go panicked) the port must not have changed.
@@ -299,14 +320,29 @@ fn replay<T>(
             compare(case, step, "state after invalid", &before, &dump(&object))?;
         }
         if let Some(go) = state_after(case, step.number) {
-            dumps += 1;
-            compare(case, step, "state", go, &dump(&object))?;
+            let rust = guarded(|| dump(&object))
+                .map_err(|e| mismatch(case, step, "state", go, &json!(e)))?;
+            compare(case, step, "state", go, &rust)?;
         }
     }
-    let recorded = case["state"].as_array().expect("state is an array").len();
-    if dumps != recorded {
-        return Err(format!("{id}: {dumps} of {recorded} state dumps compared"));
-    }
     let last = steps.last().ok_or_else(|| format!("{id}: no steps"))?;
-    compare(case, last, "final state", &case["final"], &dump(&object))
+    let go = &case["final"];
+    let rust = guarded(|| dump(&object))
+        .map_err(|e| mismatch(case, last, "final state", go, &json!(e)))?;
+    compare(case, last, "final state", go, &rust)
+}
+
+/// An object with exactly these keys.
+fn keys(value: &Value, expected: &[&str]) {
+    let object = value.as_object().expect("an object");
+    assert!(
+        object.len() == expected.len() && expected.iter().all(|key| object.contains_key(*key)),
+        "unknown keys in {value}"
+    );
+}
+
+fn list(value: &Value) -> &[Value] {
+    value
+        .as_array()
+        .unwrap_or_else(|| panic!("{value} is no list"))
 }
