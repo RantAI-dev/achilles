@@ -1,6 +1,6 @@
 // The devices between the press on Withdraw and the server's answer to it.
 import { afterAll, afterEach, beforeEach, describe, expect, it as test, jest, mock } from 'bun:test';
-import { cleanup } from '@testing-library/react';
+import { act, cleanup } from '@testing-library/react';
 import { ApiError } from '../../../api/errors';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
@@ -75,6 +75,17 @@ describe('the device buttons from the press on Withdraw until the answer', () =>
     expect(page.live()).toBe('camera share');
     await wait.release();
     expect(page.live()).toBe('camera share');
+    page.stop();
+  });
+
+  it('leave off with the answer what went off meanwhile without a press', async () => {
+    const page = await agreed();
+    const wait = await waiting(page);
+    await act(async () => { await FakeRoom.last.localParticipant.setMicrophoneEnabled(false); });
+    expect(page.live()).toBe('camera share');
+    await wait.release();
+    await page.pass(1_000);
+    expect([page.live(), page.line()]).toEqual(['camera share', '']);
     page.stop();
   });
 
