@@ -612,7 +612,8 @@ the `pg_dump` exclusion for `public.meeting_recording_log_keys`.
      `ACHILLES_RECORDING_LOG_KEY=` line is filled in.
   5. Run `sudo /opt/achilles-staging/bin/recorder.sh up`. It checks the key, image, limits, UID,
      network, PostgreSQL and `meeting_recording_consents`, starts both containers, waits 5 s to
-     confirm neither restarted, and prints the image ID.
+     confirm neither restarted, and prints the image ID. It warns when `livekit.yaml` does not
+     advertise the internal address yet, which step 6 changes.
   6. If Egress is off, run `sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh` again
      (now that the recorder containers exist, it adds `rtc.advertise_internal_ip: true` to
      `livekit.yaml`), confirm `sessions=0` with
