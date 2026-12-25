@@ -14,8 +14,8 @@ means it is not in `src/` yet.
 
 Go paths are relative to `pkg/sfu/` unless they name `mediatransportutil`. New paths are relative to
 `crates/achilles-sfu/src/`, case folders to `tests/fixtures/` and test files to `tests/`. The numbers in the
-last column are those of [the list of differences](livekit-differences.md), as the file headers name them. A
-difference in a signature only has no number and is written out.
+last column are those of [the list of differences](livekit-differences.md). A file header gives such a
+difference by its number or in words. A difference in a signature only has no number and is written out.
 
 | Module (old path) | New path | Depends on | Case file | Cases | Status | Differences |
 |---|---|---|---|---|---|---|
@@ -80,7 +80,9 @@ each file: 598 cases in 19 folders.
 | `streamallocator/streamallocator.go:579-597`: `IsBWEEnabled`, `BWEType` | The engine decides which header extensions to write |
 | `streamallocator/streamallocator.go:1339-1354`: probe mode `media` | LiveKit's default is `padding` |
 | `streamallocator/streamallocator.go:1436-1441`: the mutex and the copy of the track list | They exist for Go's threads |
+| `streamallocator/track.go:104-106`: `Track.Priority` | Nothing calls it. `debug_state` has the priority of each track |
 | `streamallocator/track.go:133-135`: `WritePaddingRTP` | Nothing calls it |
+| `streamallocator/streamallocator.go:321-324`, `downtrack.go:970-972`: the check that the track is video | `add_track` and the key frame throttle are given no kind of track. The caller uses them for video tracks only |
 | `downtrack.go:2147-2160`: a subscriber's own PLI | The caller asks the throttle itself |
 | `buffer/buffer_base.go:1824-1895`: `seedKeyFrame` | Left out, no reason given |
 | Key frame request statistics | A closed buffer is one the caller no longer has |
