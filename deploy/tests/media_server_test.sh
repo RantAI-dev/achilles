@@ -10,7 +10,7 @@ FAKEBIN="$REPO_ROOT/deploy/staging/tests/fakebin/fake"
 ORIG_PATH="$PATH"
 
 failures=0; passed=0; case_name=""; case_ok=1
-fail() { echo "FAIL [$case_name] line ${BASH_LINENO[1]}: $*"; failures=$((failures + 1)); case_ok=0; }
+fail() { echo "FAIL [$case_name] line ${BASH_LINENO[-2]}: $*"; failures=$((failures + 1)); case_ok=0; }
 
 setup() {
   case_name="$1"; case_ok=1
@@ -293,7 +293,11 @@ teardown
 
 setup "a setting that cannot be written turns the switch back"
 runs livekit; cp "$ENV_FILE" "$T/env"
-printf '#!/usr/bin/env bash\ncase "${*: -1}" in */staging.env) exit 1 ;; esac\nexec /bin/mv "$@"\n' >"$T/bin/mv"
+cat >"$T/bin/mv" <<'FAKE'
+#!/usr/bin/env bash
+case "${*: -1}" in */staging.env) exit 1 ;; esac
+exec /bin/mv "$@"
+FAKE
 chmod +x "$T/bin/mv"
 run media-server.sh use achilles; expect_rc 1; only_runs livekit; env_is "$T/env"
 last "could not write $ENV_FILE; went back to livekit; livekit runs and is healthy; staging.env chooses livekit"
@@ -407,8 +411,11 @@ stack_setup() {
   done
   # The shared fake does not know our image.
   mkdir "$T/shared"; mv "$T/bin/docker" "$T/shared/docker"
-  printf '#!/usr/bin/env bash\n[ "$*" != "image inspect --format {{.Id}} achilles-media:local" ] || { echo sha256:own; exit; }\nexec "%s" "$@"\n' \
-    "$T/shared/docker" >"$T/bin/docker"
+  cat >"$T/bin/docker" <<'FAKE'
+#!/usr/bin/env bash
+[ "$*" != "image inspect --format {{.Id}} achilles-media:local" ] || { echo sha256:own; exit; }
+exec "$(dirname "$0")/../shared/docker" "$@"
+FAKE
   chmod +x "$T/bin/docker"
   sed -i '/^ACHILLES_S3_ENDPOINT=/d' "$ENV_FILE"
   setting achilles
@@ -448,8 +455,9 @@ if docker compose version >/dev/null 2>&1; then
       ACHILLES_S3_PUBLIC_ENDPOINT=https://192.0.2.10:8444 ACHILLES_S3_ACCESS_KEY_ID=x ACHILLES_S3_SECRET_ACCESS_KEY=x \
       POSTGRES_PASSWORD=x docker compose -f "$REPO_ROOT/deploy/staging/compose.yaml" "$@" config --format json
   }
-  config >"$T/none.json" && config --profile livekit >"$T/lk.json" && config --profile media >"$T/own.json" \
-    || fail "compose config failed"
+  config >"$T/none.json" || fail "compose config failed"
+  config --profile livekit >"$T/lk.json" || fail "compose config failed with profile livekit"
+  config --profile media >"$T/own.json" || fail "compose config failed with profile media"
   jq -e '.services | has("livekit") or has("media") | not' "$T/none.json" >/dev/null || fail "a media server has no profile"
   jq -e '.services | has("livekit") and (has("media") | not)' "$T/lk.json" >/dev/null || fail "profile livekit"
   jq -e '.services | has("media") and (has("livekit") | not)' "$T/own.json" >/dev/null || fail "profile media"
