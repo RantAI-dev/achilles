@@ -31,14 +31,14 @@ export const announcedNeverSent: Case = {
       return e;
     },
   },
-  async run({ step, enter, until, lasts, wired, waitFor }) {
-    const cleoReports = (events: Parameters<typeof states>[0]): ToldPerson[] => [
+  async run({ step, enter, until, wired, waitFor }) {
+    const reportsAbout = (events: Parameters<typeof states>[0], identity: string): ToldPerson[] => [
       ...states(events, 'dan', 'signal.join')
         .flatMap(({ detail }) => (detail?.otherParticipants ?? []) as ToldPerson[])
-        .filter(({ identity }) => identity === 'cleo'),
+        .filter((p) => p.identity === identity),
       ...states(events, 'dan', 'signal.update')
         .flatMap(({ detail }) => (detail?.participants ?? []) as ToldPerson[])
-        .filter(({ identity }) => identity === 'cleo'),
+        .filter((p) => p.identity === identity),
     ];
 
     await step('cleo and dan join without browsers, ben joins to watch', async () => {
@@ -48,7 +48,7 @@ export const announcedNeverSent: Case = {
         enter(['ben'], []),
       ]);
     });
-    if (!(await waitFor(5000, ({ events }) => cleoReports(events).length > 0))) {
+    if (!(await waitFor(5000, ({ events }) => reportsAbout(events, 'cleo').length > 0))) {
       throw new NotTested('dan never learned cleo joined');
     }
 
@@ -68,14 +68,15 @@ export const announcedNeverSent: Case = {
         : [`cleo got trackPublished=${published}, LIMIT_EXCEEDED=${rejected}`];
     });
 
-    const neverPublished: Look = ({ events }) => {
-      const seenTracks = cleoReports(events).flatMap((p) => p.tracks ?? []);
-      return seenTracks.length === 0 ? [] : [`dan saw ${seenTracks.length} track(s) for cleo`];
-    };
-    await lasts(OTHERS_SEE_NONE, 'dan', 2000, neverPublished);
-
     await step('ana publishes a real camera in the same room', () => enter(['ana'], ['camera']));
     await until(REAL_WORKS, 'ben', REAL_ARRIVE_MS, arrives(expected('ben', 'ana', ['camera'])));
+    if (!(await waitFor(5000, ({ events }) => reportsAbout(events, 'ana').some((p) => (p.tracks ?? []).some((t) => t.source === 'CAMERA'))))) {
+      throw new NotTested('dan was told nothing');
+    }
+    const neverPublished: Look = ({ events }) => {
+      const seenTracks = reportsAbout(events, 'cleo').flatMap((p) => p.tracks ?? []);
+      return seenTracks.length === 0 ? [] : [`dan saw ${seenTracks.length} track(s) for cleo`];
+    };
     await until(OTHERS_SEE_NONE, 'dan', 1000, neverPublished);
   },
 };

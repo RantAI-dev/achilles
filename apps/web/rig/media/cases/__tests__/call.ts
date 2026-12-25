@@ -59,6 +59,8 @@ interface Page {
   heights?: Map<string, number>;
   /** When false, tracks are only subscribed explicitly. */
   autoSubscribe?: boolean;
+  /** Tracks this viewer has explicitly subscribed to. */
+  subscribed?: Set<string>;
   /** Cumulative outbound RTP bytes per layer rid. */
   layerBytes?: Map<string, number>;
   /** Data messages buffered while a joining peer connection offer is held. */
@@ -106,6 +108,7 @@ export function madeUpCall(wrong: Wrong = {}) {
         if (from === viewer || viewer.cut || from.cut || (viewer.wired && !viewer.browser)) continue;
         for (const [source, track] of from.tracks) {
           if (track.muted || viewer.unsubscribed?.has(`${from.name}:${source}`)) continue;
+          if (viewer.autoSubscribe === false && !viewer.subscribed?.has(`${from.name}:${source}`)) continue;
           const about = { t: now, viewer: viewer.name, from: from.name, source };
           const height = viewer.heights?.get(`${from.name}:${source}`) ?? 360;
           if (!isPicture(source)) emit({ k: 'tone', ...about, t: now - TICK, hop: 10, symbols: symbols(track) });
@@ -250,22 +253,26 @@ export function madeUpCall(wrong: Wrong = {}) {
     if (name === 'subscribe') {
       const { from, source, on, settings } = needs as Commands['subscribe']['needs'];
       page.unsubscribed ??= new Set();
+      page.subscribed ??= new Set();
       page.heights ??= new Map();
       const key = `${from}:${source}`;
       if (on) {
         page.unsubscribed.delete(key);
+        page.subscribed.add(key);
         if (settings) page.heights.set(key, settings.height);
         subscribeCount++;
         const sender = pages.get(from);
         if (sender?.tracks.has(source)) state(who, 'trackSubscribed', { from, source, sid: sender.sid, track: sender.tracks.get(source)!.sid });
       } else {
         page.unsubscribed.add(key);
+        page.subscribed.delete(key);
         const sender = pages.get(from);
         if (!wrong.dropUnsubscribe) state(who, 'trackUnsubscribed', { from, source, sid: sender?.sid });
       }
       return Promise.resolve(null);
     }
     if (name === 'leave') goes(page);
+    if (name === 'reload') state(who, 'page', { agent: 'HeadlessChrome/154.0.0.0' });
     if (name === 'mute') {
       const { source, muted } = needs as Commands['mute']['needs'];
       const track = page.tracks.get(source);

@@ -75,6 +75,7 @@ export interface WrongSignals {
   oneByOneOffers?: boolean;
 }
 
+// Duplicated intentionally from trackFacts.ts so a mistake in the case does not mend its own test.
 const EXPECTED_CAMERA = {
   width: 1280,
   height: 720,

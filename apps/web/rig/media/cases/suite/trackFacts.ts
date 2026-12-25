@@ -7,27 +7,27 @@ const ARRIVE_MS = 8000;
 const SAME_SHAPE = 'early update and late join answer report the same track facts';
 const MATCHES_EXPECTED = 'camera and shared screen match the expected LiveKit track shapes';
 
-/** Strip run-dependent identifiers so early updates and late join answers can be compared. */
-export function normalizeTrack(track: ToldTrack) {
-  const layers = (track.layers ?? []).map(({ quality, width, height, bitrate, spatialLayer, rid }) => ({
-    quality,
-    width,
-    height,
-    bitrate,
-    spatialLayer: spatialLayer ?? 0,
-    rid: rid ?? '',
-  }));
-  const codecs = (track.codecs ?? []).map(({ mimeType, videoLayerMode, layers: codecLayers }) => ({
-    mimeType: mimeType.toLowerCase(),
-    videoLayerMode: videoLayerMode ?? '',
-    layers: (codecLayers ?? []).map(({ quality, width, height, bitrate, spatialLayer, rid }) => ({
+const QUALITY_ORDER: Record<string, number> = { LOW: 0, MEDIUM: 1, HIGH: 2 };
+
+const sortLayers = (layers: readonly { quality: string; width: number; height: number; bitrate: number; spatialLayer?: number; rid?: string }[]) =>
+  layers
+    .map(({ quality, width, height, bitrate, spatialLayer, rid }) => ({
       quality,
       width,
       height,
       bitrate,
       spatialLayer: spatialLayer ?? 0,
       rid: rid ?? '',
-    })),
+    }))
+    .sort((a, b) => (QUALITY_ORDER[a.quality] ?? 99) - (QUALITY_ORDER[b.quality] ?? 99) || a.quality.localeCompare(b.quality));
+
+/** Strip run-dependent identifiers so early updates and late join answers can be compared. */
+export function normalizeTrack(track: ToldTrack) {
+  const layers = sortLayers(track.layers ?? []);
+  const codecs = (track.codecs ?? []).map(({ mimeType, videoLayerMode, layers: codecLayers }) => ({
+    mimeType: mimeType.toLowerCase(),
+    videoLayerMode: videoLayerMode ?? '',
+    layers: sortLayers(codecLayers ?? []),
   }));
   return {
     type: track.type,
@@ -135,6 +135,7 @@ export const trackFacts: Case = {
       agent = String(states(events, 'ana', 'page').at(-1)?.detail?.agent ?? '');
       return agent !== '';
     });
+    if (!agent) throw new NotTested('browser name was empty');
     if (agent.includes('Firefox')) throw new NotTested('the expected values are those of Chrome, Firefox sends other layers');
 
     let early = new Map<string, ReturnType<typeof normalizeTrack>>();
