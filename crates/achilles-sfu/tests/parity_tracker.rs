@@ -21,12 +21,28 @@ mod runner;
 #[path = "parity_tracker/tracker.rs"]
 mod tracker;
 
-use runner::run_part;
+use std::cell::RefCell;
+
+use common::run_part;
 
 #[test]
 fn streamtracker() {
     run_part(
         "streamtracker",
+        &[
+            ("bitrate_layers", 4),
+            ("bitrate_limits", 1),
+            ("comes_back", 1),
+            ("configs", 2),
+            ("ignored", 1),
+            ("pause", 1),
+            ("random", 1),
+            ("reset", 1),
+            ("screen_share", 1),
+            ("slow_layer", 1),
+            ("start_stop", 1),
+            ("ticks", 1),
+        ],
         tracker::Run::new,
         tracker::Run::call,
         tracker::Run::dump,
@@ -37,9 +53,18 @@ fn streamtracker() {
 fn trackermanager() {
     run_part(
         "trackermanager",
-        manager::Run::new,
-        manager::Run::call,
-        manager::Run::dump,
+        &[
+            ("gaps", 1),
+            ("random", 1),
+            ("remove", 1),
+            ("screen_share", 1),
+            ("start", 1),
+            ("track_info", 1),
+        ],
+        // the manager hands out a tracker by `&mut` only, and its dump asks for each of them
+        |init| RefCell::new(manager::Run::new(init)),
+        |run, step| run.get_mut().call(step),
+        |run| run.borrow_mut().dump(),
     );
 }
 
@@ -47,6 +72,15 @@ fn trackermanager() {
 fn keyframelimit() {
     run_part(
         "keyframelimit",
+        &[
+            ("requester_events", 2),
+            ("requester_lock", 1),
+            ("requester_random", 1),
+            ("requester_rtt", 1),
+            ("throttle_force", 1),
+            ("throttle_limits", 4),
+            ("throttle_random", 1),
+        ],
         keyframe::Run::new,
         keyframe::Run::call,
         keyframe::Run::dump,

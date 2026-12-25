@@ -150,7 +150,7 @@ impl Run {
         }
     }
 
-    pub fn dump(&mut self) -> Value {
+    pub fn dump(&self) -> Value {
         match &self.object {
             Object::Requester(run) => {
                 let KeyFrameRequesterState {

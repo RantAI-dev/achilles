@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Rust port of parts of pkg/sfu/downtrack.go, pkg/sfu/buffer/buffer_base.go, pkg/sfu/receiver_base.go and pkg/sfu/rtpstats/rtpstats_base_lite.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-7, the time is an argument, the caller drives the requester instead of a goroutine, what it does is returned, no lock.
+// Rust port of parts of pkg/sfu/downtrack.go, pkg/sfu/buffer/buffer_base.go, pkg/sfu/receiver_base.go and pkg/sfu/rtpstats/rtpstats_base_lite.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences: nothing is logged, the time is an argument, the caller drives the requester instead of a goroutine, what it does is returned, no lock.
 
 //! How often the server may ask a publisher for a key frame.
 //!
