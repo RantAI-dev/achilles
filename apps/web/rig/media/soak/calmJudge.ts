@@ -127,13 +127,38 @@ function overloadDroppedPackets(acts: readonly Act[]): { known: boolean; total: 
   return { known, total };
 }
 
+/** Spans where an overload failed to start or exited early, running until the next overload-start. */
+function failedOverloadSpans(acts: readonly Act[]): { start: number; end: number }[] {
+  const sorted = [...acts].sort((a, b) => a.t - b.t);
+  const starts = sorted.filter((a) => a.kind === 'overload-start');
+  const faults = sorted.filter((a) => a.kind === 'rig-fault' && a.room === 'overload');
+  const spans: { start: number; end: number }[] = [];
+  for (let i = 0; i < starts.length; i++) {
+    const start = starts[i]!.t;
+    const nextStart = starts[i + 1]?.t ?? Infinity;
+    if (faults.some((f) => f.t >= start - 5000 && f.t < nextStart)) {
+      spans.push({ start, end: nextStart });
+    }
+  }
+  return spans;
+}
+
 export function judgeCalmOverload(
   acts: readonly Act[],
   calmMinutes: readonly CalmMinute[],
   gaps: readonly SampleGap[],
 ): { row: JudgeRow; summary: CalmComparison } {
   const name = 'Calm room beside the overloaded one';
-  const nonReload = calmMinutes.filter((m) => !m.reloading && !m.resting && (m.overloadState ?? (m.overloadOn ? 'on' : 'off')) !== 'mixed');
+  const badOverloads = failedOverloadSpans(acts);
+  const touchesBadOverload = (m: CalmMinute) => badOverloads.some((s) => m.start < s.end && m.end > s.start);
+  const excludedOverload = calmMinutes.filter((m) => !m.reloading && !m.resting && touchesBadOverload(m)).length;
+  const nonReload = calmMinutes.filter(
+    (m) =>
+      !m.reloading &&
+      !m.resting &&
+      !touchesBadOverload(m) &&
+      (m.overloadState ?? (m.overloadOn ? 'on' : 'off')) !== 'mixed',
+  );
   const voidedCount = nonReload.filter((m) => m.voided).length;
   const usable = nonReload.filter((m) => !m.voided && m.frozenMs !== null && m.soundGoneMs !== null);
   const on = usable.filter((m) => (m.overloadState ? m.overloadState === 'on' : m.overloadOn));
@@ -146,28 +171,29 @@ export function judgeCalmOverload(
     onMinutes: on.length,
     offMinutes: off.length,
   };
+  const extra = excludedOverload > 0 ? ` excludedOverload=${excludedOverload}` : '';
   if (nonReload.length > 0 && voidedCount > nonReload.length / 3) {
     return {
-      row: { name, outcome: 'can-not-tell', detail: `${voidedCount}/${nonReload.length} calm minutes voided due to host load or throttling` },
+      row: { name, outcome: 'can-not-tell', detail: `${voidedCount}/${nonReload.length} calm minutes voided due to host load or throttling${extra}` },
       summary,
     };
   }
   const drops = overloadDroppedPackets(acts);
   if (drops.known && drops.total === 0) {
     return {
-      row: { name, outcome: 'can-not-tell', detail: 'no overload period dropped any packet on the shaped server link' },
+      row: { name, outcome: 'can-not-tell', detail: `no overload period dropped any packet on the shaped server link${extra}` },
       summary,
     };
   }
   if (on.length === 0 || off.length === 0) {
     return {
-      row: { name, outcome: 'can-not-tell', detail: `need both overload-on and off minutes (on=${on.length}, off=${off.length}, voided=${voidedCount})` },
+      row: { name, outcome: 'can-not-tell', detail: `need both overload-on and off minutes (on=${on.length}, off=${off.length}, voided=${voidedCount}${extra})` },
       summary,
     };
   }
   const dFrozen = summary.onMedianFrozenMs! - summary.offMedianFrozenMs!;
   const dSound = summary.onMedianSoundGoneMs! - summary.offMedianSoundGoneMs!;
-  const detail = `frozen Δ=${Math.round(dFrozen)} ms (limit ${CALM_FROZEN_DELTA_MS}), sound Δ=${Math.round(dSound)} ms (limit ${CALM_SOUND_DELTA_MS}); on=${on.length}m off=${off.length}m voided=${voidedCount}`;
+  const detail = `frozen Δ=${Math.round(dFrozen)} ms (limit ${CALM_FROZEN_DELTA_MS}), sound Δ=${Math.round(dSound)} ms (limit ${CALM_SOUND_DELTA_MS}); on=${on.length}m off=${off.length}m voided=${voidedCount}${extra}`;
   if (dFrozen > CALM_FROZEN_DELTA_MS || dSound > CALM_SOUND_DELTA_MS) {
     return { row: { name, outcome: 'fails', detail }, summary };
   }

@@ -97,6 +97,8 @@ export interface Sample {
   serverThrottledShare: number | null;
   throttledByContainer: Record<string, number>;
   server: ServerSample;
+  apiFrom?: number;
+  apiTo?: number;
   apiRooms: ListedRoom[] | null;
   apiError?: string;
   expectedRooms: string[];

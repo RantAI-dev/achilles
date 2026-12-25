@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CHURN_SPEC, lkPeopleCount, OFFICE_SPEC, OVERLOAD_SPEC } from '../drivers.ts';
+import { CHURN_SPEC, churnDurationSec, lkPeopleCount, OFFICE_SPEC, OVERLOAD_SPEC } from '../drivers.ts';
 import { buildConfig, buildPlan } from '../plan.ts';
 
 describe('buildPlan', () => {
@@ -78,5 +78,11 @@ describe('buildPlan', () => {
     expect(lkPeopleCount(CHURN_SPEC.videoPubs, CHURN_SPEC.audioPubs, CHURN_SPEC.subs)).toBe(2);
     expect(lkPeopleCount(OVERLOAD_SPEC.videoPubs, OVERLOAD_SPEC.audioPubs, OVERLOAD_SPEC.subs)).toBe(7);
     expect(lkPeopleCount(OFFICE_SPEC.videoPubs, OFFICE_SPEC.audioPubs, OFFICE_SPEC.subs)).toBe(15);
+  });
+
+  test('churnDurationSec covers the 95 s keep-alive after a cut without return', () => {
+    expect(churnDurationSec({ startMs: 0, endMs: 30_000, mode: 'cut', returns: false, returnAfterMs: 0 })).toBe(150);
+    expect(churnDurationSec({ startMs: 0, endMs: 30_000, mode: 'cut', returns: true, returnAfterMs: 12_000 })).toBe(72);
+    expect(churnDurationSec({ startMs: 0, endMs: 30_000, mode: 'leave', returns: false, returnAfterMs: 0 })).toBe(45);
   });
 });

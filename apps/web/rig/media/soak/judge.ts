@@ -24,6 +24,9 @@ const PEOPLE_DROP_SETTLE_MS = 90_000;
 const OFFICE_RETURN_MS = 30_000;
 const OFFICE_GONE_MS = 90_000;
 const HANDLE_THREAD_DRIFT = 5;
+const MAX_SKIPPED_FAULT_SHARE = 0.05;
+
+const apiBounds = (s: Sample) => ({ from: s.apiFrom ?? s.t, to: s.apiTo ?? s.t });
 
 const fmtMb = (bytes: number): string => `${(bytes / MB).toFixed(1)} MB`;
 const fmtTime = (t: number, t0: number): string => `+${Math.round((t - t0) / 1000)} s`;
@@ -221,19 +224,31 @@ function judgeRooms(acts: readonly Act[], samples: readonly Sample[], t0: number
   }
   const endAll = Math.max(t0, apiSamples.at(-1)?.t ?? t0);
   for (const [room, prev] of openEmpty) windows.push({ room, ...prev, closedUntil: endAll + 1 });
+  let checkedWindows = 0;
+  let skippedWindows = 0;
   for (const { room, at, limitMs, closedUntil } of windows) {
     const startCheck = at + limitMs;
     if (closedUntil <= startCheck) continue;
-    if (hasRigFault(acts, room, at, closedUntil)) {
-      return { name, outcome: 'can-not-tell', detail: `rig fault touched room "${room}"` };
+    const windowEnd = Math.min(closedUntil, startCheck + 15_000);
+    if (hasRigFault(acts, room, at, windowEnd)) {
+      skippedWindows++;
+      continue;
     }
-    const late = apiSamples.find((s) => s.t >= startCheck && s.t < closedUntil && s.apiRooms!.some((r) => r.name === room));
+    checkedWindows++;
+    const late = apiSamples.find((s) => {
+      const b = apiBounds(s);
+      return b.from >= startCheck && b.to < closedUntil && s.apiRooms!.some((r) => r.name === room);
+    });
     if (late) return { name, outcome: 'fails', firstFailureAt: late.t, detail: `room "${room}" still listed ${Math.round((late.t - at) / 1000)} s after emptying` };
-    const hit = gapTouches(apiGaps, at, Math.min(closedUntil, startCheck + 15_000));
+    const hit = gapTouches(apiGaps, at, windowEnd);
     if (hit) return { name, outcome: 'can-not-tell', detail: `API silent ${Math.round(hit.ms / 1000)} s during room "${room}" close window` };
   }
-  if (apiGaps.length > 0) return { name, outcome: 'can-not-tell', detail: `API silent for ${Math.round(apiGaps[0]!.ms / 1000)} s` };
-  return { name, outcome: 'holds', detail: `no stray rooms; ${windows.length} closed room(s) cleared on time` };
+  const totalWindows = checkedWindows + skippedWindows;
+  if (totalWindows > 0 && skippedWindows / totalWindows > MAX_SKIPPED_FAULT_SHARE) {
+    return { name, outcome: 'can-not-tell', detail: `skipped=${skippedWindows}/${totalWindows} closed room window(s) due to rig faults (> 5%)` };
+  }
+  if (apiGaps.length > 0) return { name, outcome: 'can-not-tell', detail: `API silent for ${Math.round(apiGaps[0]!.ms / 1000)} s (skipped=${skippedWindows})` };
+  return { name, outcome: 'holds', detail: `no stray rooms; ${checkedWindows} closed room(s) cleared on time (skipped=${skippedWindows})` };
 }
 
 function judgePeople(acts: readonly Act[], samples: readonly Sample[], t0: number, apiGaps: readonly SampleGap[]): JudgeRow {
@@ -248,7 +263,8 @@ function judgePeople(acts: readonly Act[], samples: readonly Sample[], t0: numbe
   let checked = 0;
   let skippedFault = 0;
   for (const s of apiSamples) {
-    while (idx < relevant.length && relevant[idx]!.t <= s.t) {
+    const b = apiBounds(s);
+    while (idx < relevant.length && relevant[idx]!.t <= b.to) {
       const a = relevant[idx]!;
       const drop = a.kind === 'churn-kill' || a.kind === 'churn-cut' || a.kind === 'office-cut';
       lastAct.set(a.room!, { t: a.t, settleMs: drop ? PEOPLE_DROP_SETTLE_MS : PEOPLE_SETTLE_MS });
@@ -259,12 +275,12 @@ function judgePeople(acts: readonly Act[], samples: readonly Sample[], t0: numbe
     for (const room of rooms) {
       // The overloaded room drops people on purpose, so it is excluded from People.
       if (room === 'overload') continue;
-      if (hasRigFault(acts, room, s.t - 95_000, s.t)) {
+      if (hasRigFault(acts, room, b.from - 95_000, b.to)) {
         skippedFault++;
         continue;
       }
       const last = lastAct.get(room) ?? { t: t0, settleMs: PEOPLE_SETTLE_MS };
-      if (s.t - last.t < last.settleMs) continue;
+      if (b.to - last.t < last.settleMs) continue;
       checked++;
       const expected = s.expectedPeopleByRoom[room] ?? 0;
       const actual = listed.get(room) ?? 0;
@@ -273,10 +289,13 @@ function judgePeople(acts: readonly Act[], samples: readonly Sample[], t0: numbe
       }
     }
   }
-  if (skippedFault > 0 && checked === 0) return { name, outcome: 'can-not-tell', detail: 'rig faults touched all settled room checks' };
-  if (checked === 0) return { name, outcome: 'can-not-tell', detail: 'no settled samples to compare participant counts' };
-  if (apiGaps.length > 0) return { name, outcome: 'can-not-tell', detail: `API silent for ${Math.round(apiGaps[0]!.ms / 1000)} s` };
-  return { name, outcome: 'holds', detail: `${checked} settled room count checks matched (overload excluded)` };
+  const total = checked + skippedFault;
+  if (total > 0 && skippedFault / total > MAX_SKIPPED_FAULT_SHARE) {
+    return { name, outcome: 'can-not-tell', detail: `skipped=${skippedFault}/${total} room check(s) due to rig faults (> 5%)` };
+  }
+  if (checked === 0) return { name, outcome: 'can-not-tell', detail: `no settled samples to compare participant counts (skipped=${skippedFault})` };
+  if (apiGaps.length > 0) return { name, outcome: 'can-not-tell', detail: `API silent for ${Math.round(apiGaps[0]!.ms / 1000)} s (skipped=${skippedFault})` };
+  return { name, outcome: 'holds', detail: `${checked} settled room count checks matched (overload excluded, skipped=${skippedFault})` };
 }
 
 function judgeOffice(acts: readonly Act[], samples: readonly Sample[], t0: number, apiGaps: readonly SampleGap[]): JudgeRow {
@@ -305,7 +324,7 @@ function judgeOffice(acts: readonly Act[], samples: readonly Sample[], t0: numbe
         return { name, outcome: 'fails', firstFailureAt: deadline, detail: `office "${room}" did not reach ${size} within 30 s of return (${fmtTime(ret.t, t0)})` };
       }
       if (endAct) {
-        const beforeEnd = [...apiSamples].reverse().find((s) => s.t >= ret.t && s.t <= endAct.t);
+        const beforeEnd = [...apiSamples].reverse().find((s) => apiBounds(s).from >= ret.t && apiBounds(s).to <= endAct.t);
         const count = beforeEnd?.apiRooms!.find((r) => r.name === room)?.people ?? 0;
         if (!beforeEnd || count < size) {
           return { name, outcome: 'fails', firstFailureAt: beforeEnd?.t ?? endAct.t, detail: `office "${room}" had ${count}/${size} at last sample before end` };
