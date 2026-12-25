@@ -25,6 +25,8 @@ export function wiredOf(stack: Stack, room: string) {
     subscribe: (who: Name, tracks: string[]) => stack.wire.subscribe(who, tracks),
     settings: (who: Name, tracks: string[], size: { width: number; height: number; quality?: 'LOW' | 'MEDIUM' | 'HIGH' }) =>
       stack.wire.settings(who, tracks, size),
+    announce: (who: Name, cid: string, kind?: 'audio' | 'video', source?: 'camera' | 'microphone') =>
+      stack.wire.announce(who, cid, kind, source),
     leave: (who: Name) => stack.wire.leave(who),
     /** Address of the server on the closed network. */
     server: () => stack.wire.server,

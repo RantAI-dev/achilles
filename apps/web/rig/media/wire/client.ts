@@ -1,4 +1,4 @@
-import { describe, goodbye, pings, read, subscribeTo, trackSettings, type Told } from './messages.ts';
+import { announceTrack, describe, goodbye, pings, read, subscribeTo, trackSettings, type Told } from './messages.ts';
 import { CLOSED, SIGNAL, UNREADABLE } from './protocol.ts';
 import { madeUpAnswer, type Ends } from './sdp.ts';
 import { cutText, withoutSecrets } from './secrets.ts';
@@ -86,6 +86,8 @@ export function openClient(line: Line, tell: Tell, ends: Ends, holdsAnswers = fa
     subscribe: (tracks: string[]) => say(subscribeTo(tracks)),
     settings: (tracks: string[], size: { width: number; height: number; quality?: 'LOW' | 'MEDIUM' | 'HIGH' }) =>
       say(trackSettings(tracks, size)),
+    announce: (cid: string, kind: 'audio' | 'video' = 'video', source: 'camera' | 'microphone' = 'camera') =>
+      say(announceTrack(cid, kind, source)),
     leave() {
       if (!open) return;
       say(goodbye());

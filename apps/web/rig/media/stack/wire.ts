@@ -15,6 +15,8 @@ export const wireOf = (link: DriverLink, keys: ServerKeys, server: string) => ({
   subscribe: (who: string, tracks: string[]) => link.wire(who, 'subscribe', { tracks }),
   settings: (who: string, tracks: string[], size: { width: number; height: number; quality?: 'LOW' | 'MEDIUM' | 'HIGH' }) =>
     link.wire(who, 'settings', { tracks, ...size }),
+  announce: (who: string, cid: string, kind?: 'audio' | 'video', source?: 'camera' | 'microphone') =>
+    link.wire(who, 'announce', { cid, kind, source }),
   leave: (who: string) => link.wire(who, 'leave', {}),
 });
 

@@ -32,6 +32,8 @@ export interface WireCommands {
   subscribe: { needs: { tracks: string[] }; gives: null };
   /** Sends initial or updated track settings (size and optional layer). */
   settings: { needs: { tracks: string[]; width: number; height: number; quality?: 'LOW' | 'MEDIUM' | 'HIGH' }; gives: null };
+  /** Announces a track without sending media. */
+  announce: { needs: { cid: string; kind?: 'audio' | 'video'; source?: 'camera' | 'microphone' }; gives: null };
   /** Says goodbye and closes. Does nothing for somebody who is out already. */
   leave: { needs: Record<string, never>; gives: null };
 }

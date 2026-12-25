@@ -59,6 +59,7 @@ export function openClients(server: string, emit: (event: RigEvent) => void, con
     else if (!client) throw new Error(`${who} is in no room`);
     else if (call.do === 'answers') client.answers(call.with.on);
     else if (call.do === 'settings') client.settings(call.with.tracks, call.with);
+    else if (call.do === 'announce') client.announce(call.with.cid, call.with.kind, call.with.source);
     else client.subscribe(call.with.tracks);
     return null;
   };

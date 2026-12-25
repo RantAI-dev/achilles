@@ -120,13 +120,14 @@ async function askServer({ id, path, token, body }: Extract<Order, { to: 'server
   }
 }
 
-let clients: ReturnType<OpenClients> | undefined;
+let clients: Promise<ReturnType<OpenClients>> | undefined;
 
 async function askClient({ id, who, call }: Extract<Order, { to: 'wire' }>) {
   waiting.set(id, `${who} without a browser`);
   try {
-    clients ??= ((await import(CLIENTS)) as { openClients: OpenClients }).openClients(process.env.SERVER ?? '', write);
-    answer({ id, ok: true, gives: await clients(who, call) });
+    clients ??= (import(CLIENTS) as Promise<{ openClients: OpenClients }>).then((mod) =>
+      mod.openClients(process.env.SERVER ?? '', write));
+    answer({ id, ok: true, gives: await (await clients)(who, call) });
   } catch (error) {
     answer({ id, ok: false, error: String(error) });
   }
