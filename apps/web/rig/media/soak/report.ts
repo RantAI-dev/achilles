@@ -58,6 +58,12 @@ export function formatReport(report: SoakReport): string {
     `- Disk written per hour: ${report.needs.diskWrittenPerHourMb === null ? 'unknown' : `${report.needs.diskWrittenPerHourMb} MB/h`}`,
     `- Peak CPU cores: ${report.needs.peakCpuCores === null ? 'unknown' : `${report.needs.peakCpuCores}`}`,
   );
+  const memory = report.needs.browserMemory;
+  lines.push(
+    memory
+      ? `- Browser memory: first ${memory.firstMb} MB, highest ${memory.highestMb} MB, last ${memory.lastMb} MB, limit ${memory.limit}`
+      : '- Browser memory: unknown',
+  );
   if (report.gaps.length > 0) {
     lines.push('', '## Sample gaps > 60 s');
     for (const gap of report.gaps) {

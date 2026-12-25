@@ -129,9 +129,11 @@ export function createSampler(given: {
     let totalCpuMs = 0;
     let memCount = 0;
     let cpuCount = 0;
+    let browserMemoryBytes: number | null = null;
     for (const part of parts ?? []) {
       const m = part === 'server' ? serverMeta : await given.docker.readContainerMetrics(part).catch(() => null);
       if (!m) continue;
+      if (part === browserPart) browserMemoryBytes = m.workingSetBytes;
       if (m.workingSetBytes !== null) {
         totalMemBytes += m.workingSetBytes;
         memCount++;
@@ -182,6 +184,7 @@ export function createSampler(given: {
       totalContainerMemoryMb: memCount > 0 ? Math.round(totalMemBytes / (1024 * 1024)) : null,
       totalContainerCpuMs: cpuCount > 0 ? Math.round(totalCpuMs) : null,
       browserThrottledShare: throttledByContainer[browserPart] ?? null,
+      browserMemoryBytes,
       serverThrottledShare: throttledByContainer.server ?? null,
       throttledByContainer,
       server,

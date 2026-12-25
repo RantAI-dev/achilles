@@ -1,4 +1,5 @@
 /** Pure timeline builder for soak runs: rests, overload cycles, calm reloads, office cuts, and churn. */
+import { BROWSER_MEMORY } from './browserMemory.ts';
 import { createRng } from './rng.ts';
 import { placeSignalLoss } from './signalLoss.ts';
 import type { ExitMode, OverloadWindowState, PlannedChurn, PlannedOffice, PlannedReload, SoakConfig, SoakPlan, Span } from './types.ts';
@@ -47,6 +48,7 @@ export function buildConfig(given: {
     reloadWindowMs: MINUTE,
     drainMs: rehearsal ? 2 * MINUTE : 10 * MINUTE,
     keepFreeGb: given.keepFreeGb ?? 12,
+    browserMemory: BROWSER_MEMORY,
     ...(given.cores !== undefined ? { cores: given.cores } : {}),
     sampleEveryMs: 10 * SECOND,
     calmPeople: [...CALM_PEOPLE],

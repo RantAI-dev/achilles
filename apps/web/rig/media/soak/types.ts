@@ -18,6 +18,8 @@ export interface SoakConfig {
   reloadWindowMs: number;
   drainMs: number;
   keepFreeGb: number;
+  /** The limit of the browser container. */
+  browserMemory?: string;
   cores?: string;
   sampleEveryMs: number;
   calmPeople: string[];
@@ -99,6 +101,8 @@ export interface Sample {
   totalContainerMemoryMb: number | null;
   totalContainerCpuMs: number | null;
   browserThrottledShare: number | null;
+  /** Working set of the browser container. */
+  browserMemoryBytes?: number | null;
   serverThrottledShare: number | null;
   throttledByContainer: Record<string, number>;
   server: ServerSample;
@@ -172,6 +176,7 @@ export interface SoakNeeds {
   peakContainerMemoryMb: number | null;
   diskWrittenPerHourMb: number | null;
   peakCpuCores: number | null;
+  browserMemory?: { firstMb: number; highestMb: number; lastMb: number; limit: string } | null;
 }
 
 export interface CalmComparison {
