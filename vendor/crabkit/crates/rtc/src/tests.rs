@@ -21,9 +21,11 @@ use crate::state::{Pid, PublishedTrack, TrackKey};
 
 mod assign;
 mod quiet;
+mod resume;
 mod sections;
 mod shard;
 mod timers;
+mod wire;
 
 fn config(limit: crabkit_config::LimitConfig) -> Rc<EngineConfig> {
     let provider = str0m::crypto::from_feature_flags();
