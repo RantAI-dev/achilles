@@ -1,0 +1,140 @@
+diff --git a/crates/rtc/src/fanout.rs b/crates/rtc/src/fanout.rs
+index d703b1ac3..e2dc65d8b 100644
+--- a/crates/rtc/src/fanout.rs
++++ b/crates/rtc/src/fanout.rs
+@@ -205,7 +205,8 @@ pub struct SubSession {
+     pub downtracks: FxHashMap<TrackRef, DownTrack>,
+     /// single-PC: client recv-only m-lines not yet carrying a downtrack
+     pub free_mids: Vec<(Mid, MediaKind)>,
+-    /// single-PC: m-lines whose downtrack ended. They are never handed to another
++    /// single-PC: m-lines whose downtrack ended. The answers say that nothing is
++    /// sent there any more. They are never handed to another
+     /// track: the m-line keeps receiving, so the browser raises no `track` event
+     /// for the new msid and the client would never attach it. Only m-lines of the
+     /// latest offer are kept.
+diff --git a/crates/rtc/src/pc.rs b/crates/rtc/src/pc.rs
+index 882b63845..8604b29cc 100644
+--- a/crates/rtc/src/pc.rs
++++ b/crates/rtc/src/pc.rs
+@@ -542,6 +542,29 @@ pub fn rewrite_msids(sdp: &str, msids: &[(String, String, String)]) -> String {
+     out
+ }
+ 
++/// An answer that sends nothing in the sections `ended`: their track is gone. As
++/// LiveKit does it: the direction without our half, and no msid. str0m answers
++/// every section that the client receives on as `sendonly`, with an msid of its own.
++pub fn end_sections(sdp: &str, ended: &std::collections::HashSet<Mid>) -> String {
++    let mut out = String::with_capacity(sdp.len());
++    let mut in_ended = false;
++    for line in sdp.split_inclusive('\n') {
++        let l = line.trim_end_matches(['\r', '\n']);
++        if l.starts_with("m=") {
++            in_ended = false;
++        } else if let Some(mid) = l.strip_prefix("a=mid:") {
++            in_ended = ended.contains(&Mid::from(mid));
++        }
++        match l {
++            "a=sendonly" if in_ended => out.push_str("a=inactive\r\n"),
++            "a=sendrecv" if in_ended => out.push_str("a=recvonly\r\n"),
++            _ if in_ended && ["a=msid:", "a=ssrc:", "a=ssrc-group:"].iter().any(|a| l.starts_with(a)) => {}
++            _ => out.push_str(line),
++        }
++    }
++    out
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -560,6 +583,18 @@ mod tests {
+         assert_eq!(offered_mids(sdp), std::collections::HashSet::from(["0", "1", "2"].map(Mid::from)));
+     }
+ 
++    #[test]
++    fn an_ended_section_sends_nothing() {
++        let section = |mid: u8, way: &str| {
++            format!("m=video 9 UDP 96 97\r\na=mid:{mid}\r\na=extmap:1 x\r\na={way}\r\na=msid:x y\r\na=rtcp-mux\r\na=ssrc:5 cname:c\r\na=ssrc-group:FID 5 6\r\n")
++        };
++        let after = |mid: u8, way: &str| format!("m=video 9 UDP 96 97\r\na=mid:{mid}\r\na=extmap:1 x\r\na={way}\r\na=rtcp-mux\r\n");
++        let sdp = format!("v=0\r\n{}{}{}{}", section(0, "sendonly"), section(1, "sendonly"), section(2, "sendrecv"), section(3, "inactive"));
++        let ended = [0, 2, 3].map(|m: u8| Mid::from(&*m.to_string())).into();
++        let expected = format!("v=0\r\n{}{}{}{}", after(0, "inactive"), section(1, "sendonly"), after(2, "recvonly"), after(3, "inactive"));
++        assert_eq!(end_sections(&sdp, &ended), expected);
++    }
++
+     #[test]
+     fn msid_rewrite() {
+         let sdp = "v=0\r\nm=audio 9 UDP 111\r\na=mid:0\r\na=msid:x y\r\na=ssrc:5 msid:x y\r\nm=video 9 UDP 96\r\na=mid:1\r\na=msid:a b\r\n";
+diff --git a/crates/rtc/src/signal.rs b/crates/rtc/src/signal.rs
+index 4c6b968a9..f7175f130 100644
+--- a/crates/rtc/src/signal.rs
++++ b/crates/rtc/src/signal.rs
+@@ -148,6 +148,9 @@ impl Engine {
+         if !msids.is_empty() {
+             sdp = crate::pc::rewrite_msids(&sdp, &msids);
+         }
++        if let Some(s) = self.subs.get(&self.sub_id(pid)).filter(|s| s.single_pc && !s.retired_mids.is_empty()) {
++            sdp = crate::pc::end_sections(&sdp, &s.retired_mids);
++        }
+         let infos: Vec<(Mid, &pb::TrackInfo)> =
+             audio.iter().filter_map(|mid| Some((*mid, self.offered_track_info(p, *mid)?))).collect();
+         let mids_of = |wants: fn(&pb::TrackInfo) -> bool| -> Vec<String> {
+diff --git a/crates/rtc/src/tests/sections.rs b/crates/rtc/src/tests/sections.rs
+index 3ac0268a5..90d5c2f11 100644
+--- a/crates/rtc/src/tests/sections.rs
++++ b/crates/rtc/src/tests/sections.rs
+@@ -30,3 +30,54 @@ fn a_track_whose_requirement_was_lost_gets_a_section_after_the_next_offer() {
+     assert_eq!(asked(&back.signal), [(1, 0)]);
+     assert_eq!(offer_sections(&mut e, sub, &[(Mid::from("5"), true)], now), [("5".to_owned(), "TR_1".to_owned())]);
+ }
++
++/// An offer of a browser that sends nothing, with these sections: (mid, kind, direction).
++fn listening(sections: &[(u8, MediaKind, &str)]) -> String {
++    let transport = &RED_OFFER[RED_OFFER.find("c=IN").expect("transport")..RED_OFFER.find("a=mid").expect("mid")];
++    let mids: String = sections.iter().map(|(mid, ..)| format!(" {mid}")).collect();
++    let mut sdp = RED_OFFER[..RED_OFFER.find("m=audio").expect("section")].replace("BUNDLE 0", &format!("BUNDLE{mids}"));
++    for (mid, kind, way) in sections {
++        let (media, codec) = match kind {
++            MediaKind::Audio => ("audio 9 UDP/TLS/RTP/SAVPF 111", "a=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=1\r\n"),
++            MediaKind::Video => (
++                "video 9 UDP/TLS/RTP/SAVPF 96 97",
++                "a=rtpmap:96 VP8/90000\r\na=rtcp-fb:96 nack\r\na=rtcp-fb:96 nack pli\r\na=rtpmap:97 rtx/90000\r\na=fmtp:97 apt=96\r\n",
++            ),
++        };
++        sdp += &format!("m={media}\r\n{transport}a=mid:{mid}\r\na={way}\r\na=rtcp-mux\r\n{codec}");
++    }
++    sdp
++}
++
++/// What the answer says of section `mid`: the direction, the track in its msid and its SSRCs.
++fn said(answer: &str, mid: u8) -> (String, Option<String>, Vec<String>) {
++    let section = answer.split("\nm=").find(|s| s.contains(&format!("a=mid:{mid}\r\n"))).expect("section");
++    let ways = ["sendonly", "sendrecv", "recvonly", "inactive"];
++    let way = section.lines().filter_map(|l| ways.iter().find(|w| l.strip_prefix("a=") == Some(w))).next();
++    let msid = section.lines().find_map(|l| l.strip_prefix("a=msid:")).and_then(|m| m.split(' ').nth(1));
++    let mut ssrcs: Vec<String> =
++        section.lines().filter_map(|l| l.strip_prefix("a=ssrc:")?.split(' ').next()).map(str::to_owned).collect();
++    ssrcs.dedup();
++    ((*way.expect("direction")).to_owned(), msid.map(str::to_owned), ssrcs)
++}
++
++#[test]
++fn a_section_whose_track_ended_is_answered_as_one_that_sends_nothing() {
++    let mut e = engine();
++    let a = join_with(&mut e, "r", "a", true);
++    let b = join(&mut e, "r", "b");
++    let now = Instant::now();
++    let sub = e.sub_id(a.pid);
++    let offer = listening(&[(0, MediaKind::Audio, "recvonly"), (1, MediaKind::Audio, "recvonly")]);
++    let (first, _) = (add_down(&mut e, sub, &b, 1, now), add_down(&mut e, sub, &b, 2, now));
++    let answer = answer_to(&mut e, &a, None, &offer);
++    assert_eq!([0, 1].map(|mid| said(&answer, mid).1), [Some("TR_1".into()), Some("TR_2".into())]);
++    e.on_relay(Relay::RemoveDown { sub, track: first }, now);
++    // the browser goes on offering to receive there
++    for _ in 0..2 {
++        let answer = answer_to(&mut e, &a, None, &offer);
++        assert_eq!(said(&answer, 0), ("inactive".to_owned(), None, Vec::new()), "{answer}");
++        let (way, track, ssrcs) = said(&answer, 1);
++        assert_eq!((&*way, track.as_deref(), ssrcs.len()), ("sendonly", Some("TR_2"), 1), "the other one goes on");
++    }
++}
