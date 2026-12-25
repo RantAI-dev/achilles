@@ -2,9 +2,11 @@
 # (stg_compose), which passes the project name `achilles-staging`, the root-only env file with the
 # secrets, and state/release.env with ACHILLES_IMAGE_TAG=sha-<commit>.
 #
-# Only Caddy and LiveKit publish ports, on the LAN address only: Caddy the app origin and the S3
-# origin, LiveKit its media ports (TCP 7881, UDP 7882). PostgreSQL, SeaweedFS and the server publish
-# nothing. LiveKit's signal port 7880 stays inside the network; Caddy proxies /rtc to it.
+# Only Caddy and the media server publish ports, on the LAN address only: Caddy the app origin and the
+# S3 origin, the media server its media ports (TCP 7881, UDP 7882). PostgreSQL, SeaweedFS and the
+# server publish nothing. The media server's signal port 7880 stays inside the network; Caddy proxies
+# /rtc to it. The media server is `livekit` or `media`, never both: lib.sh turns on the profile of the
+# one that ACHILLES_MEDIA_SERVER names (docs/staging.md, "Our own media server").
 
 x-logging: &logging
   driver: json-file
@@ -179,6 +181,8 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   livekit:
+    # lib.sh adds this profile unless staging.env sets ACHILLES_MEDIA_SERVER=achilles.
+    profiles: [livekit]
     image: livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
     # Non-root; install.sh renders livekit.yaml mode 600 owned by this uid.
     user: "${ACHILLES_LIVEKIT_UID:-10003}:${ACHILLES_LIVEKIT_UID:-10003}"
@@ -206,6 +210,51 @@ services:
     security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7880/"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  # Our own media server, in LiveKit's place: the same address, name and ports, so Caddy, the server
+  # and firewall.sh reach either one without a change. bin/media-server.sh switches between them.
+  media:
+    profiles: [media]
+    # Compose reads this line for every command, also while LiveKit is the server, so it needs a value
+    # then too. The scripts refuse to start `media` when the image is not on the host.
+    image: ${ACHILLES_MEDIA_IMAGE:-achilles-media:not-set}
+    pull_policy: never
+    user: "10001:10001"
+    environment:
+      ACHILLES_LIVEKIT_API_KEY: ${ACHILLES_LIVEKIT_API_KEY:-}
+      ACHILLES_LIVEKIT_API_SECRET: ${ACHILLES_LIVEKIT_API_SECRET:-}
+      ACHILLES_MEDIA_NODE_IP: ${ACHILLES_STAGING_HOST}
+      # The recorder runs on this network and cannot reach media at the host address.
+      ACHILLES_MEDIA_INTERNAL_IP: 10.203.71.11
+      ACHILLES_MEDIA_WEBHOOK_URL: http://server:8080/internal/webhooks/livekit
+      ACHILLES_TRUSTED_PROXIES: 10.203.71.10
+      LOG_LEVEL: info
+    # The server tells clients its own port numbers, so they are the same inside and outside.
+    ports:
+      - "${ACHILLES_STAGING_HOST}:7881:7881/tcp"
+      - "${ACHILLES_STAGING_HOST}:7882:7882/udp"
+    networks:
+      achilles:
+        ipv4_address: 10.203.71.11
+        aliases: [livekit]
+    cpus: 2.0
+    # Above the recorder and Egress (256): a recording must not take the CPU from a meeting.
+    cpu_shares: 1024
+    mem_limit: 1g
+    memswap_limit: 1g
+    # SIGTERM ends every room within 15 s.
+    stop_grace_period: 20s
+    restart: unless-stopped
+    logging: *logging
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7880/readyz"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -245,8 +294,11 @@ services:
     depends_on:
       valkey:
         condition: service_healthy
+      # required: false because Compose rejects the whole file when a dependency is in a profile that
+      # is off, as with scripts from before the livekit profile (docs/staging.md).
       livekit:
         condition: service_healthy
+        required: false
     environment:
       EGRESS_CONFIG_FILE: /etc/egress/egress.yaml
       # The endpoint, bucket and region Egress writes to; install.sh renders the same
@@ -282,7 +334,7 @@ services:
 
 # Address plan (docs/staging.md, "Address plan"): gateway .1; static block .0/27 (.2 to .31) for the
 # containers the host or a config reaches by IP, today Caddy .10 (ACHILLES_TRUSTED_PROXIES and the
-# firewall) and LiveKit .11 (the firewall); dynamic pool ip_range .64/26 for every other container;
+# firewall) and the media server .11 (the firewall); dynamic pool ip_range .64/26 for every other container;
 # .32 to .63 and .128 to .254 free. Docker hands out dynamic addresses only from ip_range, so it never
 # gives a static address to another container. Compose cannot change the IPAM of a network in use:
 # a change here needs bin/recreate-network.sh and the runbook in docs/staging.md, not a plain deploy.

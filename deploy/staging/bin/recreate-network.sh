@@ -37,6 +37,7 @@ in_cidr() { # ip cidr
   [ $(($(ip_int "$1") & mask)) -eq $(($(ip_int "$net") & mask)) ]
 }
 
+stg_check_media_server || exit 1
 config="$(stg_compose config --format json)" || stg_die "compose config failed"
 net="$(jq -r '.networks.achilles.name' <<<"$config")"
 # An unset or empty field prints as "-", so `read` keeps the three fields in place.

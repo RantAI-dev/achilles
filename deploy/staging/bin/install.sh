@@ -69,6 +69,7 @@ if [ -f "$STG_ENV_FILE" ]; then
   esac
   recording_backend="$(env_get ACHILLES_RECORDING_BACKEND)"
   stg_check_recording_config || exit 1
+  stg_check_media_server || exit 1
   rec_uid_check="$(env_get ACHILLES_RECORDER_UID)"
   if [ -n "$rec_uid_check" ]; then
     [[ "$rec_uid_check" =~ ^[1-9][0-9]*$ ]] \
