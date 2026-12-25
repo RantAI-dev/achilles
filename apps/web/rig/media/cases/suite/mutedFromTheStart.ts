@@ -29,7 +29,7 @@ const qualityOk: Look = ({ events }) => {
 
 export const mutedFromTheStart: Case = {
   name: 'muted-from-the-start',
-  says: 'Tracks published muted show as muted to everyone including late joiners, unmute delivers media in 5 s, quick mute holds, and quality stays healthy.',
+  says: 'Tracks published muted show as muted to everyone including late joiners (no readable strip or melody arrives), unmute delivers media in 5 s, quick mute holds, and quality stays healthy.',
   people: ['ana', ...VIEWERS],
   seconds: 25,
   broken: {
@@ -97,5 +97,6 @@ export const mutedFromTheStart: Case = {
     await stays('no picture leaks after the quick mute', 'ben', 2000, leaks(VIEWERS.flatMap((v) => expected(v, 'ana', ['camera']))));
 
     await until(QUALITY_OK, 'ana', 1000, qualityOk);
+    await stays(QUALITY_OK, 'ana', 3000, qualityOk);
   },
 };

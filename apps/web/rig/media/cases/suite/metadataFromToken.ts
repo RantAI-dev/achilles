@@ -48,12 +48,14 @@ export const metadataFromToken: Case = {
       return { ...e, detail: { ...e.detail, participants } };
     },
   },
-  async run({ step, until, wired }) {
+  async run({ step, until, stays, wired }) {
     await step('ana joins without a browser', () => wired.join('ana').then(() => {}));
     await step('ben joins with name, metadata and attributes and publishes nothing', () =>
       wired.join('ben', {}, {}, 'ben', { name: NAME, metadata: METADATA, attributes: ATTRIBUTES }).then(() => {}));
     await until(ANNOUNCED, 'ana', JOIN_MS, anaHeard);
+    await stays(ANNOUNCED, 'ana', 3000, anaHeard);
     await step('cleo joins later without a browser', () => wired.join('cleo').then(() => {}));
     await until(LATE_JOINER, 'cleo', JOIN_MS, cleoSaw);
+    await stays(LATE_JOINER, 'cleo', 3000, cleoSaw);
   },
 };

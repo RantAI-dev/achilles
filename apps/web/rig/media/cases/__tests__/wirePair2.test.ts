@@ -14,7 +14,7 @@ describe('last-word', () => {
     expect(await play(lastWord, {}, true)).toMatchObject({ result: 'pass', check: lastWord.broken.fails });
   });
 
-  test('fails when leave arrives after close', async () => {
+  test('fails when leave is missing for the replaced client', async () => {
     const out = await play(lastWord, drops((e) => e.who === 'cleo' && e.name === 'signal.leave'));
     expect(out.result).toBe('fail');
     expect(out.check).toBe('the replaced client gets leave with DUPLICATE_IDENTITY and DISCONNECT before close');

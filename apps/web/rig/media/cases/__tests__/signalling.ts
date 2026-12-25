@@ -180,6 +180,7 @@ export function madeUpSignalling(call: {
       member.wired.dropped = true;
       member.wired.pending = new Map();
       state(member.name, 'signal.closed', { code: 1000 });
+      state(member.name, 'signalHeld', {});
     },
     sentAway(name: string, reason: string) {
       state(name, 'signal.leave', { reason, action: 'DISCONNECT' });

@@ -60,10 +60,6 @@ export const sentAway = (who: string, reason: string): Look => (seen) => {
   ];
 };
 
-/** The signalling events of a person since the last step began, in arrival order. */
-export const signalOrder = (seen: Seen, who: string): StateEvent[] =>
-  states(seen.events, who).filter(({ t, name }) => t >= seen.start && name.startsWith(SIGNAL));
-
 /** The signalling events of a person on the newest connection, after the last close. */
 export const onNewConnection = (events: readonly RigEvent[], who: string): StateEvent[] => {
   const all = states(events, who).filter(({ name }) => name.startsWith(SIGNAL));
