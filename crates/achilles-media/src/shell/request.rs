@@ -138,7 +138,7 @@ pub(crate) struct Arrival {
 /// Whether a token is good for at most `longest`, from its first second to the end of the
 /// tolerance after its last one. Its whole life counts and not what is left of it, so the answer
 /// for a token is always the same.
-fn is_short(validity: Validity, longest: Duration) -> bool {
+pub(super) fn is_short(validity: Validity, longest: Duration) -> bool {
     let life = validity.expires_at.saturating_sub(validity.not_before);
     let life = u64::try_from(life.saturating_add(LEEWAY_SECS)).unwrap_or(u64::MAX);
     life <= longest.as_secs()

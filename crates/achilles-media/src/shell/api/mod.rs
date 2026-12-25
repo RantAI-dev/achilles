@@ -27,8 +27,9 @@ mod read;
 use std::collections::HashMap;
 use std::error::Error as _;
 use std::sync::Arc;
+use std::time::Duration;
 
-use achilles_media_token::VideoGrant;
+use achilles_media_token::{LEEWAY_SECS, VideoGrant};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{self, HeaderMap, HeaderValue, header};
@@ -45,12 +46,16 @@ use super::doors::Place;
 use super::json::{Style, ToJson};
 use super::limits::ShellLimits;
 use super::message::{Unacceptable, participant};
-use super::request::{MAX_NAME_IN_ROOM, bearer};
+use super::request::{MAX_NAME_IN_ROOM, bearer, is_short};
 use crate::EngineHandle;
 
 /// Names in one request: rooms to list, or receivers of data. As many as the engine takes from a
 /// client, and as many as there can be people here.
 const MAX_NAMES: usize = 1024;
+
+/// The longest that the token of a call may be good for when it says when the call was made: 60 s,
+/// `TOKEN_TTL_SECS` in `achilles-meetings/src/livekit/jwt.rs`, and the tolerance of 10 s after that.
+const ONE_CALL: Duration = Duration::from_secs(60 + LEEWAY_SECS.unsigned_abs());
 
 const JSON: &str = "application/json";
 const PROTOBUF: &str = "application/protobuf";
@@ -191,11 +196,16 @@ impl Shell {
             "the content type must be application/json or application/protobuf",
         ))?;
         let body = body(request.into_body(), self.config.limits.api_request).await?;
-        let engine = self.engine.called_at(verified.validity.not_before);
+        let engine = if is_short(verified.validity, ONE_CALL) {
+            self.engine.called_at(verified.validity.not_before)
+        } else {
+            self.engine.clone()
+        };
         self.run(&engine, method, &grant.room, form, body).await
     }
 
-    /// `room` is the one the token names, and `engine` knows when the token was signed.
+    /// `room` is the one the token names, and `engine` knows when the call was signed, if its token
+    /// says so.
     async fn run(
         &self,
         engine: &EngineHandle,

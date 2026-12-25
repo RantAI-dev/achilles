@@ -4,7 +4,7 @@
 //! caller that went away simply does not read it.
 //!
 //! A command that decides something about people says when its call was signed (`called_at`), in
-//! seconds since 1970 by the clock of the API server ([`EngineHandle::called_at`]).
+//! seconds since 1970 by the clock that signs ([`EngineHandle::called_at`]).
 //!
 //! [`EngineHandle::called_at`]: crate::EngineHandle::called_at
 //!
