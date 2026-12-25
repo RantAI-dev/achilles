@@ -47,6 +47,13 @@ export function runArgs(run: string, spec: ContainerSpec): string[] {
   return [...args, spec.image, ...spec.command];
 }
 
+export interface DockerOptions {
+  /** Extra arguments inserted right after `docker run -d` (for example log caps). */
+  extraRunArgs?: readonly string[];
+  /** Optional per-command timeout in ms; exceeded calls kill the child group and reject. */
+  timeoutMs?: (args: readonly string[]) => number;
+}
+
 interface Result {
   code: number;
   out: string;
@@ -54,43 +61,66 @@ interface Result {
 }
 
 /**
- * Runs `docker` in a session of its own: Ctrl-C reaches only this process, which then takes the
+ * Runs a command in a session of its own: Ctrl-C reaches only this process, which then takes the
  * stack down in order, instead of killing a `docker run` halfway.
  */
-function docker(args: string[]): Promise<Result> {
+export function spawnWithTimeout(bin: string, args: string[], timeoutMs?: number): Promise<Result> {
   return new Promise((done, fail) => {
-    const child = spawn('docker', args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(bin, args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      fn();
+    };
+    const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
+      if (child.pid !== undefined) {
+        try { process.kill(-child.pid, 'SIGKILL'); } catch {
+          try { child.kill('SIGKILL'); } catch { /* already exited */ }
+        }
+      }
+      finish(() => fail(new Error(`${bin} ${args[0] ?? ''} timed out after ${timeoutMs / 1000} s`)));
+    }, timeoutMs);
     child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
     child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
-    child.on('error', fail);
+    child.on('error', (error) => finish(() => fail(error)));
     child.on('close', (code) =>
-      done({ code: code ?? 1, out: Buffer.concat(out).toString(), err: Buffer.concat(err).toString() }),
+      finish(() => done({ code: code ?? 1, out: Buffer.concat(out).toString(), err: Buffer.concat(err).toString() })),
     );
   });
 }
 
+const docker = (args: string[], timeoutMs?: number) => spawnWithTimeout('docker', args, timeoutMs);
+
 /** Everything one run does with docker. After `close` nothing new starts, and only cleaning is left. */
-export function dockerFor(run: string) {
+export function dockerFor(run: string, opts?: DockerOptions) {
   const open = new Set<Promise<unknown>>();
   let closed = false;
+  const raw = (args: string[]) => docker(args, opts?.timeoutMs?.(args));
 
-  async function call(args: string[]): Promise<string> {
-    if (closed) throw new Error('the stack is going down');
-    const running = docker(args);
+  async function call(args: string[], allowClosed = false): Promise<string> {
+    if (closed && !allowClosed) throw new Error('the stack is going down');
+    const running = raw(args);
     open.add(running);
     const result = await running.finally(() => open.delete(running));
     if (result.code !== 0) throw new Error(`docker ${args[0]} failed: ${result.err.trim()}`);
     return result.out;
   }
-  const lines = async (args: string[]) => (await docker(args)).out.split('\n').filter(Boolean);
+  const lines = async (args: string[]) => (await raw(args)).out.split('\n').filter(Boolean);
   const containers = () => lines(['ps', '-aq', '--filter', `label=${LABEL}=${run}`]);
   const networks = () => lines(['network', 'ls', '-q', '--filter', `label=${LABEL}=${run}`]);
 
   return {
     run,
-    start: async (spec: ContainerSpec) => void (await call(runArgs(run, spec))),
+    call,
+    start: async (spec: ContainerSpec) => {
+      const args = runArgs(run, spec);
+      if (opts?.extraRunArgs?.length) args.splice(2, 0, ...opts.extraRunArgs);
+      await call(args);
+    },
     exec: (part: string, args: string[]) => call(['exec', `${run}-${part}`, ...args]),
     inspect: (part: string, format: string) =>
       call(['inspect', '--format', format, `${run}-${part}`]).then((text) => text.trim()),
@@ -136,8 +166,8 @@ export function dockerFor(run: string) {
     async logs(): Promise<{ part: string; text: string }[]> {
       const found = [];
       for (const id of await containers()) {
-        const name = (await docker(['inspect', '--format', '{{.Name}}', id])).out.trim();
-        const { out, err } = await docker(['logs', '--timestamps', id]);
+        const name = (await raw(['inspect', '--format', '{{.Name}}', id])).out.trim();
+        const { out, err } = await raw(['logs', '--timestamps', id]);
         found.push({ part: name.slice(run.length + 2), text: out + err });
       }
       return found;
@@ -147,9 +177,9 @@ export function dockerFor(run: string) {
     async sweep() {
       for (let round = 0; round < 5; round++) {
         const left = await containers();
-        if (left.length > 0) await docker(['rm', '-fv', ...left]);
+        if (left.length > 0) await raw(['rm', '-fv', ...left]);
         const nets = await networks();
-        if (nets.length > 0) await docker(['network', 'rm', ...nets]);
+        if (nets.length > 0) await raw(['network', 'rm', ...nets]);
         if ((await containers()).length + (await networks()).length === 0) return;
         await new Promise((next) => setTimeout(next, 500));
       }

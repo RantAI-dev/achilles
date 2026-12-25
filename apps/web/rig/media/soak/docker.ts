@@ -1,23 +1,19 @@
-/** Docker and host-proc helpers for soak runs, wrapping the rig's container runner with log caps. */
-import { spawn } from 'node:child_process';
+/** Docker and host-proc helpers for soak runs, extending `dockerFor` with log caps and timeouts. */
 import { readdirSync, readFileSync, statfsSync } from 'node:fs';
-import { LABEL, runArgs, type ContainerSpec, type Docker } from '../stack/docker.ts';
+import { dockerFor, LABEL, runArgs, spawnWithTimeout, type ContainerSpec, type Docker } from '../stack/docker.ts';
 import { parseCpuStat, type CpuUse } from '../stack/stack.ts';
+
+export { spawnWithTimeout };
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
+const LOG_CAP_ARGS = ['--log-opt', 'max-size=10m', '--log-opt', 'max-file=2'] as const;
 
 /** Adds log size caps so an 8-hour run cannot fill the disk with container stdout/stderr. */
 export function soakRunArgs(run: string, spec: ContainerSpec): string[] {
   const args = runArgs(run, spec);
-  args.splice(2, 0, '--log-opt', 'max-size=10m', '--log-opt', 'max-file=2');
+  args.splice(2, 0, ...LOG_CAP_ARGS);
   return args;
-}
-
-interface ExecResult {
-  code: number;
-  out: string;
-  err: string;
 }
 
 /** Time limits per Docker subcommand so teardown and `close()` can never hang. */
@@ -33,44 +29,7 @@ export function dockerTimeoutMs(args: readonly string[]): number {
   return 60_000;
 }
 
-export function spawnWithTimeout(bin: string, args: string[], timeoutMs: number): Promise<ExecResult> {
-  return new Promise((done, fail) => {
-    const child = spawn(bin, args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    const out: Buffer[] = [];
-    const err: Buffer[] = [];
-    let settled = false;
-    const finish = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      fn();
-    };
-    const timer = setTimeout(() => {
-      if (child.pid !== undefined) {
-        try {
-          process.kill(-child.pid, 'SIGKILL');
-        } catch {
-          try {
-            child.kill('SIGKILL');
-          } catch {
-            // already exited
-          }
-        }
-      }
-      finish(() => fail(new Error(`${bin} ${args[0] ?? ''} timed out after ${timeoutMs / 1000} s`)));
-    }, timeoutMs);
-    child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
-    child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
-    child.on('error', (error) => finish(() => fail(error)));
-    child.on('close', (code) =>
-      finish(() => done({ code: code ?? 1, out: Buffer.concat(out).toString(), err: Buffer.concat(err).toString() })),
-    );
-  });
-}
-
-function runDocker(args: string[], timeoutMs = dockerTimeoutMs(args)): Promise<ExecResult> {
-  return spawnWithTimeout('docker', args, timeoutMs);
-}
+const runDocker = (args: string[], timeoutMs = dockerTimeoutMs(args)) => spawnWithTimeout('docker', args, timeoutMs);
 
 export function cgroupDirOf(procCgroup: string): string | null {
   const group = /^0::(\/.+)$/m.exec(procCgroup)?.[1];
@@ -137,51 +96,32 @@ export interface SoakDocker extends Docker {
 }
 
 export function createSoakDocker(run: string): SoakDocker {
-  const open = new Set<Promise<unknown>>();
-  let closed = false;
-
-  async function call(args: string[], allowClosed = false): Promise<string> {
-    if (closed && !allowClosed) throw new Error('the stack is going down');
-    const running = runDocker(args);
-    open.add(running);
-    const result = await running.finally(() => open.delete(running));
-    if (result.code !== 0) throw new Error(`docker ${args[0]} failed: ${result.err.trim()}`);
-    return result.out;
-  }
-  const lines = async (args: string[]) => (await runDocker(args)).out.split('\n').filter(Boolean);
-  const containers = () => lines(['ps', '-aq', '--filter', `label=${LABEL}=${run}`]);
-  const networks = () => lines(['network', 'ls', '-q', '--filter', `label=${LABEL}=${run}`]);
+  const base = dockerFor(run, { extraRunArgs: LOG_CAP_ARGS, timeoutMs: dockerTimeoutMs });
   const nameOf = (part: string) => `${run}-${part}`;
 
-  const base: SoakDocker = {
-    run,
-    start: async (spec) => {
-      await base.startCapped(spec);
-      return undefined;
-    },
+  return {
+    ...base,
     startCapped: async (spec) => {
-      await call(soakRunArgs(run, spec));
+      await base.start(spec);
     },
-    exec: (part, args) => call(['exec', nameOf(part), ...args]),
-    inspect: (part, format) => call(['inspect', '--format', format, nameOf(part)]).then((t) => t.trim()),
     stop: async (part, seconds = 5) => {
-      await call(['stop', '-t', String(seconds), nameOf(part)], true).catch(() => {});
+      await base.call(['stop', '-t', String(seconds), nameOf(part)], true).catch(() => {});
     },
     kill: async (part, signal = 'SIGKILL') => {
-      await call(['kill', '-s', signal, nameOf(part)], true).catch(() => {});
+      await base.call(['kill', '-s', signal, nameOf(part)], true).catch(() => {});
     },
     rm: async (part) => {
-      await call(['rm', '-fv', nameOf(part)], true).catch(() => {});
+      await base.call(['rm', '-fv', nameOf(part)], true).catch(() => {});
     },
     disconnect: async (part) => {
-      await call(['network', 'disconnect', '-f', run, nameOf(part)]);
+      await base.call(['network', 'disconnect', '-f', run, nameOf(part)]);
     },
     connect: async (part, ip) => {
-      await call(['network', 'connect', '--ip', ip, run, nameOf(part)]);
+      await base.call(['network', 'connect', '--ip', ip, run, nameOf(part)]);
     },
     listParts: async () => {
-      const names = await lines(['ps', '--format', '{{.Names}}', '--filter', `label=${LABEL}=${run}`]);
-      return names.filter((n) => n.startsWith(`${run}-`)).map((n) => n.slice(run.length + 1));
+      const res = await runDocker(['ps', '--format', '{{.Names}}', '--filter', `label=${LABEL}=${run}`]);
+      return res.out.split('\n').filter((n) => n.startsWith(`${run}-`)).map((n) => n.slice(run.length + 1));
     },
     dockerRootDir: async () => {
       const res = await runDocker(['info', '--format', '{{.DockerRootDir}}']);
@@ -206,7 +146,7 @@ export function createSoakDocker(run: string): SoakDocker {
     },
     async readContainerMetrics(part) {
       try {
-        const raw = await call(['inspect', '--format', '{{.State.Pid}}|{{.State.Running}}|{{.RestartCount}}', nameOf(part)], true);
+        const raw = await base.call(['inspect', '--format', '{{.State.Pid}}|{{.State.Running}}|{{.RestartCount}}', nameOf(part)], true);
         const [pidStr, runStr, restStr] = raw.trim().split('|');
         const pid = Number(pidStr);
         const running = runStr === 'true';
@@ -248,57 +188,5 @@ export function createSoakDocker(run: string): SoakDocker {
         };
       }
     },
-    async network(first = Math.floor(Math.random() * 256)): Promise<string> {
-      for (let step = 0; step < 256; step++) {
-        const prefix = `10.231.${(first + step) % 256}`;
-        try {
-          await call([
-            'network', 'create', '--internal', '--subnet', `${prefix}.0/24`,
-            '--opt', 'com.docker.network.bridge.gateway_mode_ipv4=isolated',
-            '--label', `${LABEL}=${run}`, run,
-          ]);
-          return prefix;
-        } catch (error) {
-          if (!String(error).includes('overlaps')) throw error;
-        }
-      }
-      throw new Error('no free subnet in 10.231.0.0/16');
-    },
-    watchDeaths(told) {
-      const child = spawn(
-        'docker',
-        ['events', '--filter', `label=${LABEL}=${run}`, '--filter', 'event=die', '--format', '{{.Actor.Attributes.name}}'],
-        { detached: true, stdio: ['ignore', 'pipe', 'ignore'] },
-      );
-      child.stdout.on('data', (chunk: Buffer) => {
-        for (const name of chunk.toString().split('\n').filter(Boolean)) told(name.slice(run.length + 1));
-      });
-      return () => void child.kill();
-    },
-    async close() {
-      closed = true;
-      await Promise.allSettled(open);
-    },
-    async logs() {
-      const found = [];
-      for (const id of await containers()) {
-        const name = (await runDocker(['inspect', '--format', '{{.Name}}', id])).out.trim();
-        const { out, err } = await runDocker(['logs', '--timestamps', id]);
-        found.push({ part: name.slice(run.length + 2), text: out + err });
-      }
-      return found;
-    },
-    async sweep() {
-      for (let round = 0; round < 5; round++) {
-        const left = await containers();
-        if (left.length > 0) await runDocker(['rm', '-fv', ...left]);
-        const nets = await networks();
-        if (nets.length > 0) await runDocker(['network', 'rm', ...nets]);
-        if ((await containers()).length + (await networks()).length === 0) return;
-        await new Promise((next) => setTimeout(next, 500));
-      }
-      throw new Error(`containers or networks are left, see: docker ps -a --filter label=${LABEL}=${run}`);
-    },
   };
-  return base;
 }

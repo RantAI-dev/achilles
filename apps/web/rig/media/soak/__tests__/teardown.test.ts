@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { dockerTimeoutMs, spawnWithTimeout } from '../docker.ts';
+import { dockerTimeoutMs, soakRunArgs, spawnWithTimeout } from '../docker.ts';
 import { teardownSoak } from '../teardown.ts';
 
 describe('teardown and docker timeouts', () => {
@@ -64,5 +64,12 @@ describe('teardown and docker timeouts', () => {
       message = String(err);
     }
     expect(message).toContain('timed out');
+  });
+
+  test('soakRunArgs inserts log caps right after docker run -d', () => {
+    const args = soakRunArgs('mrig-1', {
+      part: 'ana', image: 'img', command: ['go'], net: { ip: '10.231.0.20' }, memory: '1g', cpus: 1, pids: 64,
+    });
+    expect(args.slice(0, 6)).toEqual(['run', '-d', '--log-opt', 'max-size=10m', '--log-opt', 'max-file=2']);
   });
 });
