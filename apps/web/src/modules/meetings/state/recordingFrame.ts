@@ -13,7 +13,7 @@ export interface MeetingRecordingChangedFrame {
   /** Absent when the frame does not say, so the listed row keeps what it has. */
   isDeletable?: boolean;
   /** Absent when the source does not say, so the tracked recording keeps what it has. */
-  consentEnforced?: boolean;
+  isConsentEnforced?: boolean;
   startedBy: string | null;
   startedAt: string;
   endedAt: string | null;
@@ -92,7 +92,7 @@ export function parseMeetingRecordingChangedFrame(
     sessionNumber: data.sessionNumber,
     status: data.status as RecordingStatus,
     ...(typeof data.isDeletable === 'boolean' ? { isDeletable: data.isDeletable } : {}),
-    ...(typeof data.consentEnforced === 'boolean' ? { consentEnforced: data.consentEnforced } : {}),
+    ...(typeof data.isConsentEnforced === 'boolean' ? { isConsentEnforced: data.isConsentEnforced } : {}),
     startedBy,
     startedAt,
     endedAt,

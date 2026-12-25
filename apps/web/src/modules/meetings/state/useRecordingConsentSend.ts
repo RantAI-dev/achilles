@@ -115,7 +115,7 @@ export function useRecordingConsentSend(params: {
     if (target) storeStayAgain(target);
   }, [target]);
 
-  const enforced = effective?.activeRecording?.consentEnforced === true;
+  const enforced = effective?.activeRecording?.isConsentEnforced === true;
   const agreed = target !== null && hasRecordingConsent(target.recordingId);
   const stored = target ? getConnectionConsent(target.recordingId, target.connectionId) : null;
   // The devices are off until an answer, so the way out stays even when the recorder no longer enforces consent.

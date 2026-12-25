@@ -1,4 +1,4 @@
-// What the recording notice does with the devices, by the value of `consentEnforced` of its recording.
+// What the recording notice does with the devices, by the value of `isConsentEnforced` of its recording.
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { RecordingConsentDialog } from '../RecordingConsentDialog';

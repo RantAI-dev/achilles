@@ -108,8 +108,8 @@ async function during<T>(work: () => Promise<T>): Promise<T> {
 
 const minute = (n: number) => `2026-12-14T10:${String(n).padStart(2, '0')}:00.000Z`;
 export type ServerSays = ActiveRecordingResponse | null;
-/** The same recording with `consentEnforced` true. */
-export const enforced = (says: ServerSays): ServerSays => says && { ...says, consentEnforced: true };
+/** The same recording with `isConsentEnforced` true. */
+export const enforced = (says: ServerSays): ServerSays => says && { ...says, isConsentEnforced: true };
 export const REC_1 = makeActiveRec('rec-1');
 export const REC_2: ServerSays = { ...makeActiveRec('rec-2', 'recording', minute(20)), sessionNumber: 2, startedAt: minute(20) };
 
@@ -126,7 +126,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
   FakeRoom.connecting = null;
   // Left out unless a test sets it, as by a server that does not send it.
   let hold = holdAtStart;
-  const holdField = () => ({ holdDevicesAfterReconnect: hold as boolean });
+  const holdField = () => ({ isDeviceHoldRequired: hold as boolean });
   let admission: MeetingDetail['participants'][number]['admissionState'] = 'admitted';
   const meetingWith = (says: ServerSays): Detail => {
     const meeting = makeMeeting({ activeRecording: says });
@@ -228,9 +228,9 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
       return async () => { gate = null; release(); await settle(); };
     },
     poll: () => during(fetchDetail),
-    async event(id: string, status: Parameters<typeof wsRec>[2], at: number, consentEnforced?: boolean | null) {
+    async event(id: string, status: Parameters<typeof wsRec>[2], at: number, isConsentEnforced?: boolean | null) {
       await during(() => h.receiveWs(wsRec(`ev-${id}-${status}-${at}`, id, status, minute(at), {
-        startedAt: id === 'rec-2' ? minute(20) : undefined, consentEnforced,
+        startedAt: id === 'rec-2' ? minute(20) : undefined, isConsentEnforced,
       })));
       await settle();
     },

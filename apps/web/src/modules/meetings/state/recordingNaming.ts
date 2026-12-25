@@ -1,6 +1,6 @@
 // When the server last named a recording. A later join, or a room that stopped and records again, makes that word old.
 const namedSeqs = new Map<string, number>();
-// When a word of the server itself last said `consentEnforced` true. A word without the value says nothing about it.
+// When a word of the server itself last said `isConsentEnforced` true. A word without the value says nothing about it.
 const enforcedSeqs = new Map<string, number>();
 const joins = new Map<string, { seq: number; namesNone: boolean }>();
 
@@ -8,10 +8,10 @@ const meetingKey = (epoch: number, meetingId: string): string => `${epoch}:${mee
 const recordingKey = (epoch: number, meetingId: string, recordingId: string): string => `${meetingKey(epoch, meetingId)}|${recordingId}`;
 
 /** `seq` is on the shared clock: when an event arrived, or when a fetch was asked for. */
-export function noteNamed(epoch: number, meetingId: string, said: { id: string; consentEnforced?: boolean }, seq: number): void {
+export function noteNamed(epoch: number, meetingId: string, said: { id: string; isConsentEnforced?: boolean }, seq: number): void {
   const key = recordingKey(epoch, meetingId, said.id);
   namedSeqs.set(key, Math.max(seq, namedSeqs.get(key) ?? 0));
-  if (said.consentEnforced === true) enforcedSeqs.set(key, Math.max(seq, enforcedSeqs.get(key) ?? 0));
+  if (said.isConsentEnforced === true) enforcedSeqs.set(key, Math.max(seq, enforcedSeqs.get(key) ?? 0));
 }
 
 export function noteJoin(epoch: number, meetingId: string, askedSeq: number, namesNone: boolean): void {

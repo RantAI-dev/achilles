@@ -120,7 +120,7 @@ pub(crate) struct ActiveRecordingResponse {
     pub started_at: String,
     pub updated_at: String,
     /// Whether the recorder supports taking consent back during the recording.
-    pub consent_enforced: bool,
+    pub is_consent_enforced: bool,
 }
 
 impl From<ActiveRecording> for ActiveRecordingResponse {
@@ -132,7 +132,7 @@ impl From<ActiveRecording> for ActiveRecordingResponse {
             started_by: r.started_by.map(|id| id.to_string()),
             started_at: r.started_at,
             updated_at: r.updated_at,
-            consent_enforced: r.consent_enforced,
+            is_consent_enforced: r.is_consent_enforced,
         }
     }
 }

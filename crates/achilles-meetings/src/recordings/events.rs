@@ -69,7 +69,7 @@ pub(crate) async fn emit_recording_changed(
         // A client knows the six statuses of the API: `composing` goes out as `processing`.
         "status": status.visible().as_str(),
         "isDeletable": status.is_deletable(),
-        "consentEnforced": backend.enforces_consent(),
+        "isConsentEnforced": backend.enforces_consent(),
         "startedBy": started_by.map(|id| id.hyphenated().to_string()),
         "startedAt": started_at,
         "endedAt": ended_at,

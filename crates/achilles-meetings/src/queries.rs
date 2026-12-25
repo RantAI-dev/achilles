@@ -359,7 +359,7 @@ fn parse_active_recording_row(row: &PgRow) -> Result<Option<ActiveRecording>, Me
             cause: "active recording missing updated_at".to_owned(),
             retry: achilles_core::error::RetryClass::Refused,
         })?,
-        consent_enforced: backend_raw
+        is_consent_enforced: backend_raw
             .as_deref()
             .and_then(RecorderBackend::parse)
             .ok_or_else(|| MeetingError::Internal {

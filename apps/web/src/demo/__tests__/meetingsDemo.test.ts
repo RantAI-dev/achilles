@@ -295,11 +295,11 @@ describe('MeetingsStore markConnected and onHostAction', () => {
       expect(res.status).toBe(200);
       return (await res.json()) as Record<string, unknown>;
     };
-    expect((await read(`/v1/meetings/${meeting.id}`)).holdDevicesAfterReconnect).toBe(true);
-    expect((await read(`/v1/meetings/${meeting.id}/join`, 'POST')).holdDevicesAfterReconnect).toBe(true);
+    expect((await read(`/v1/meetings/${meeting.id}`)).isDeviceHoldRequired).toBe(true);
+    expect((await read(`/v1/meetings/${meeting.id}/join`, 'POST')).isDeviceHoldRequired).toBe(true);
     const rows = (await read('/v1/meetings')).data as Record<string, unknown>[];
     expect(rows.length).toBeGreaterThan(0);
-    expect(rows.some((row) => 'holdDevicesAfterReconnect' in row)).toBe(false);
+    expect(rows.some((row) => 'isDeviceHoldRequired' in row)).toBe(false);
   });
 
   it('rejects a malformed participant id with 400 before any permission check, as the server does', async () => {
