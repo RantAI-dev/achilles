@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { join } from 'node:path';
 import { judgeSoak } from './judge.ts';
 import { readNdjsonChecked } from './ndjson.ts';
+import { saidInEvents, SESSIONS, type SessionLine } from './sessions.ts';
 import type { Act, CalmMinute, NdjsonIssue, RestReading, Sample, SoakConfig, SoakReport } from './types.ts';
 
 const MB = 1024 * 1024;
@@ -94,16 +95,22 @@ export function reportFolder(out: string): { report: SoakReport; markdown: strin
   const acts = readNdjsonChecked<Act>(join(out, 'acts.ndjson'), 't');
   const samples = readNdjsonChecked<Sample>(join(out, 'samples.ndjson'), 'sample');
   const calmMinutes = readNdjsonChecked<CalmMinute>(join(out, 'calm-minutes.ndjson'), 'span');
+  const recorded = existsSync(join(out, SESSIONS));
+  const sessions = readNdjsonChecked<SessionLine>(join(out, SESSIONS), 't');
+  const events = join(out, 'events.ndjson');
+  if (!recorded && existsSync(events)) sessions.items = saidInEvents(events, config.calmPeople.at(-1)!, acts.items);
   const unreadableFiles: NdjsonIssue[] = [
     ...(acts.unreadable > 0 ? [{ file: 'acts.ndjson', unreadable: acts.unreadable, onlyLast: acts.onlyLast }] : []),
     ...(samples.unreadable > 0 ? [{ file: 'samples.ndjson', unreadable: samples.unreadable, onlyLast: samples.onlyLast }] : []),
     ...(calmMinutes.unreadable > 0 ? [{ file: 'calm-minutes.ndjson', unreadable: calmMinutes.unreadable, onlyLast: calmMinutes.onlyLast }] : []),
+    ...(sessions.unreadable > 0 ? [{ file: SESSIONS, unreadable: sessions.unreadable, onlyLast: sessions.onlyLast }] : []),
   ];
   const report = judgeSoak({
     config,
     acts: acts.items,
     samples: samples.items,
     calmMinutes: calmMinutes.items,
+    sessions: sessions.items,
     unreadableFiles,
     diskWrittenBytes: folderBytes(out),
   });

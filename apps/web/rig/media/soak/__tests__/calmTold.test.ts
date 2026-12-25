@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openCalmWatcher } from '../calm.ts';
@@ -52,6 +52,27 @@ describe('who said it', () => {
       expect(watcher.told('cleo', 'reconnected', T + 4_000)).toBe(true);
       expect(watcher.told('cleo', 'reconnected', T + 6_000)).toBe(false);
       expect(watcher.told('ana', 'reconnected', T)).toBe(false);
+    });
+  });
+
+  test('what the run keeps about the person who stays, from being ready to leaving', () => {
+    watched((watcher, say, dir) => {
+      say(said('cleo', 'session', -100));
+      say(said('cleo', 'signalReconnecting', 1000));
+      say(said('cleo', 'quality', 1100));
+      say(said('ana', 'participantDisconnected', 2000, { person: 'cleo', sid: 'x' }));
+      say(said('ana', 'participantDisconnected', 2100, { person: 'ben', sid: 'x' }));
+      say(said('ben', 'trackUnsubscribed', 3000, { from: 'cleo' }));
+      say(said('ben', 'reconnected', 3100));
+      watcher.markLeft(T + 4000);
+      say(said('cleo', 'disconnected', 5000));
+      watcher.drainCounters();
+      const lines = readFileSync(join(dir, 'sessions.ndjson'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as object);
+      expect(lines).toEqual([
+        { t: T + 1000, k: 'said', who: 'cleo', name: 'signalReconnecting' },
+        { t: T + 2000, k: 'said', who: 'ana', name: 'participantDisconnected' },
+        { t: T + 3000, k: 'said', who: 'ben', name: 'trackUnsubscribed' },
+      ]);
     });
   });
 });

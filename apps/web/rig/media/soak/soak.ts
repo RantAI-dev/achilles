@@ -30,6 +30,7 @@ import { buildConfig, buildPlan, CALM_PEOPLE, minuteContext, resolveCores } from
 import { reportFolder } from './report.ts';
 import { createRoomRunner } from './rooms.ts';
 import { createSampler, type SamplerState } from './sampler.ts';
+import { appendSession, createSessionLooks, LOOK_EVERY_MS, LOOK_FIRST_MS, SESSIONS } from './sessions.ts';
 import { teardownSoak } from './teardown.ts';
 import type { Act, SoakConfig } from './types.ts';
 
@@ -129,6 +130,8 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
         link.close();
         stopWatching();
         await docker.close();
+        // The driver has written its last events by now, and the judge reads what was said from the run's own file.
+        calm.drainCounters();
       },
       saveLogs: async () => {
         for (const { part, text } of await docker.logs()) {
@@ -262,6 +265,20 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     for (const r of plan.reloads) schedule(r.startMs, () => rooms.runReload(r));
     for (const o of plan.offices) schedule(o.joinMs, () => rooms.runOffice(o));
     for (const c of plan.churns) schedule(c.startMs, () => rooms.runChurn(c));
+    const look = createSessionLooks({
+      link,
+      stays: CALM_PEOPLE.at(-1)!,
+      others: CALM_PEOPLE.slice(0, -1),
+      state,
+      now: () => clock.now(),
+      isOver: () => calmLeft,
+      write: (line) => appendSession(join(out, SESSIONS), line),
+    });
+    const lookAround = () => {
+      schedule(LOOK_EVERY_MS, lookAround);
+      return look();
+    };
+    schedule(LOOK_FIRST_MS, lookAround);
 
     const drainAt = config.durationMs - config.drainMs;
     schedule(drainAt, async () => {
@@ -319,8 +336,8 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
       if (!calmLeft) {
         calmLeft = true;
         calm.markLeft(clock.now());
-        for (const who of CALM_PEOPLE) await link.tell(who, 'leave', {}).catch(() => {});
         writeAct({ kind: 'calm-leave', room: 'calm', people: 0 });
+        for (const who of CALM_PEOPLE) await link.tell(who, 'leave', {}).catch(() => {});
       }
       writeAct({ kind: 'drain-end' });
       const finalSample = await safeSample();

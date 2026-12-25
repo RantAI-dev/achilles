@@ -8,6 +8,7 @@ import { soundOf, type Watched } from '../metrics/watch.ts';
 import { settledStep } from '../metrics/clock.ts';
 import type { RigEvent, StepMark } from '../types.ts';
 import { absences, reloadSpans } from './reloads.ts';
+import { appendSession, saidAbout, SESSIONS } from './sessions.ts';
 import type { Act, CalmMinute, CalmWayMetric, OverloadWindowState } from './types.ts';
 
 const MINUTE_MS = 60_000;
@@ -53,6 +54,7 @@ export function openCalmWatcher(
 ): CalmWatcher {
   const eventsPath = join(outDir, 'events.ndjson');
   const minutesPath = join(outDir, 'calm-minutes.ndjson');
+  const stays = people.at(-1)!;
   const watches: Watched[] = people.flatMap((viewer) =>
     people.filter((from) => from !== viewer).map((from) => ({ viewer, from, source: 'camera' as const })),
   );
@@ -112,6 +114,8 @@ export function openCalmWatcher(
       if (ev.k === 'melody-start') melodyAnchors.set(`${ev.who}:${ev.source}`, ev);
       if (ev.k === 'state') lastSaid.set(`${ev.who} ${ev.name}`, ev.t);
       if (ev.k === 'state' && (leftAt === null || ev.t < leftAt) && (readyAt === null || ev.t >= readyAt)) {
+        const line = saidAbout(ev, stays);
+        if (line) appendSession(join(outDir, SESSIONS), line);
         const stray = reloading(ev.who, ev.t) ? 0 : 1;
         if (ev.name === 'disconnected') {
           pendingDisc++;
