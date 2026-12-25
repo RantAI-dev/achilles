@@ -2,7 +2,8 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { judgeSoak } from './judge.ts';
-import type { Act, CalmMinute, RestReading, Sample, SoakConfig, SoakReport } from './types.ts';
+import { readNdjsonChecked } from './ndjson.ts';
+import type { Act, CalmMinute, NdjsonIssue, RestReading, Sample, SoakConfig, SoakReport } from './types.ts';
 
 const MB = 1024 * 1024;
 const KB = 1024;
@@ -12,22 +13,6 @@ const fmtDrain = (label: string, r: RestReading | null): string =>
   r
     ? `- ${label}: ${new Date(r.t).toISOString()} — memory ${fmtMem(r.memoryBytes)}, files ${fmtNum(r.openFiles)}, threads ${fmtNum(r.threads)}`
     : `- ${label}: not recorded`;
-
-function readNdjson<T>(path: string): T[] {
-  if (!existsSync(path)) return [];
-  const raw = readFileSync(path, 'utf8');
-  const out: T[] = [];
-  for (const line of raw.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      out.push(JSON.parse(trimmed) as T);
-    } catch {
-      // Tolerate a partially written trailing line from an interrupted run.
-    }
-  }
-  return out;
-}
 
 function folderBytes(dir: string): number {
   let total = 0;
@@ -84,6 +69,12 @@ export function formatReport(report: SoakReport): string {
       lines.push(`- ${new Date(gap.from).toISOString()} to ${new Date(gap.to).toISOString()} (${Math.round(gap.ms / 1000)} s)`);
     }
   }
+  if (report.unreadableFiles && report.unreadableFiles.length > 0) {
+    lines.push('', '## Unreadable lines');
+    for (const u of report.unreadableFiles) {
+      lines.push(`- ${u.file}: ${u.unreadable} unreadable line(s)${u.onlyLast ? ' (only the last line)' : ''}`);
+    }
+  }
   return `${lines.join('\n')}\n`;
 }
 
@@ -91,10 +82,22 @@ export function reportFolder(out: string): { report: SoakReport; markdown: strin
   const configPath = join(out, 'config.json');
   if (!existsSync(configPath)) throw new Error(`missing ${configPath}`);
   const config = JSON.parse(readFileSync(configPath, 'utf8')) as SoakConfig;
-  const acts = readNdjson<Act>(join(out, 'acts.ndjson'));
-  const samples = readNdjson<Sample>(join(out, 'samples.ndjson'));
-  const calmMinutes = readNdjson<CalmMinute>(join(out, 'calm-minutes.ndjson'));
-  const report = judgeSoak({ config, acts, samples, calmMinutes, diskWrittenBytes: folderBytes(out) });
+  const acts = readNdjsonChecked<Act>(join(out, 'acts.ndjson'), 't');
+  const samples = readNdjsonChecked<Sample>(join(out, 'samples.ndjson'), 't');
+  const calmMinutes = readNdjsonChecked<CalmMinute>(join(out, 'calm-minutes.ndjson'), 'span');
+  const unreadableFiles: NdjsonIssue[] = [
+    ...(acts.unreadable > 0 ? [{ file: 'acts.ndjson', unreadable: acts.unreadable, onlyLast: acts.onlyLast }] : []),
+    ...(samples.unreadable > 0 ? [{ file: 'samples.ndjson', unreadable: samples.unreadable, onlyLast: samples.onlyLast }] : []),
+    ...(calmMinutes.unreadable > 0 ? [{ file: 'calm-minutes.ndjson', unreadable: calmMinutes.unreadable, onlyLast: calmMinutes.onlyLast }] : []),
+  ];
+  const report = judgeSoak({
+    config,
+    acts: acts.items,
+    samples: samples.items,
+    calmMinutes: calmMinutes.items,
+    unreadableFiles,
+    diskWrittenBytes: folderBytes(out),
+  });
   const markdown = formatReport(report);
   writeFileSync(join(out, 'report.md'), markdown);
   return { report, markdown };

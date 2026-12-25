@@ -47,6 +47,7 @@ export function openCalmWatcher(outDir: string, people: readonly string[]): Calm
   let pendingRec = 0;
   let minuteDisc = 0;
   let minuteRec = 0;
+  let minuteUnreadable = 0;
   let readyAt: number | null = null;
   let leftAt: number | null = null;
   let nextMinuteStart: number | null = null;
@@ -74,7 +75,12 @@ export function openCalmWatcher(outDir: string, people: readonly string[]): Calm
       let ev: RigEvent;
       try {
         ev = JSON.parse(line) as RigEvent;
+        if (typeof ev !== 'object' || ev === null || typeof ev.t !== 'number' || !Number.isFinite(ev.t)) {
+          minuteUnreadable++;
+          continue;
+        }
       } catch {
+        minuteUnreadable++;
         continue;
       }
       if (ev.k === 'melody-start') melodyAnchors.set(`${ev.who}:${ev.source}`, ev);
@@ -164,10 +170,12 @@ export function openCalmWatcher(outDir: string, people: readonly string[]): Calm
           throttledShare: { browser: share },
         });
         const loadReasons = check.reasons.filter((r) => r.kind === 'load');
-        const voided = !ctx.reloading && (throttledMissing || share > MAX_THROTTLED || loadReasons.length > 0);
+        const voided = !ctx.reloading && (throttledMissing || minuteUnreadable > 0 || share > MAX_THROTTLED || loadReasons.length > 0);
         const voidReason = throttledMissing
           ? 'browser throttling unreadable'
-          : loadReasons[0]?.text ?? `browser throttled ${(share * 100).toFixed(1)}%`;
+          : minuteUnreadable > 0
+            ? `${minuteUnreadable} unreadable event line(s)`
+            : loadReasons[0]?.text ?? `browser throttled ${(share * 100).toFixed(1)}%`;
         const minute: CalmMinute = {
           start,
           end,
@@ -185,6 +193,7 @@ export function openCalmWatcher(outDir: string, people: readonly string[]): Calm
         };
         minuteDisc = 0;
         minuteRec = 0;
+        minuteUnreadable = 0;
         appendFileSync(minutesPath, `${JSON.stringify(minute)}\n`);
         written.push(minute);
         nextMinuteStart = end;
