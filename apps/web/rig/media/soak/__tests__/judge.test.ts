@@ -8,10 +8,10 @@ import { formatReport, reportFolder } from '../report.ts';
 import { sixGoodWays, MB, MIN, HOUR, T0, baseConfig, makeSample, healthyFixture, rowOf } from './made.ts';
 
 describe('judgeSoak rows: holds, fails, can-not-tell', () => {
-  test('all nine rows hold on a clean 8-hour fixture', () => {
+  test('all ten rows hold on a clean 8-hour fixture', () => {
     const report = judgeSoak(healthyFixture());
     expect(report.pass).toBe(true);
-    expect(report.rows).toHaveLength(9);
+    expect(report.rows).toHaveLength(10);
     for (const row of report.rows) expect(row.outcome).toBe('holds');
     expect(formatReport(report).startsWith('PASS\n')).toBe(true);
   });
@@ -241,6 +241,7 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
       writeFileSync(join(dir, 'acts.ndjson'), f.acts.map((a) => JSON.stringify(a)).join('\n') + '\n');
       writeFileSync(join(dir, 'samples.ndjson'), f.samples.map((s) => JSON.stringify(s)).join('\n') + '\n{"t":broken');
       writeFileSync(join(dir, 'calm-minutes.ndjson'), f.calmMinutes.map((m) => JSON.stringify(m)).join('\n') + '\n');
+      writeFileSync(join(dir, 'sessions.ndjson'), f.sessions.map((l) => JSON.stringify(l)).join('\n') + '\n');
       const { report, markdown } = reportFolder(dir);
       expect(report.pass).toBe(true);
       expect(markdown).toContain('## Unreadable lines');
@@ -273,6 +274,13 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
       expect(rowOf(torn, 'People').outcome).toBe('can-not-tell');
       expect(rowOf(torn, 'The office').outcome).toBe('can-not-tell');
       expect(rowOf(torn, 'Calm room, all the time').outcome).toBe('can-not-tell');
+      expect(rowOf(torn, 'One session, all the time').outcome).toBe('can-not-tell');
+
+      writeFileSync(join(dir, 'acts.ndjson'), f.acts.map((a) => JSON.stringify(a)).join('\n') + '\n');
+      const lines = f.sessions.map((l) => JSON.stringify(l));
+      lines[3] = '{"notATimestamp":1}';
+      writeFileSync(join(dir, 'sessions.ndjson'), lines.join('\n') + '\n');
+      expect(rowOf(reportFolder(dir).report, 'One session, all the time').detail).toContain('sessions.ndjson had 1 unreadable');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

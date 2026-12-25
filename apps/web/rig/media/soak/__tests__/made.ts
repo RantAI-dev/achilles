@@ -1,5 +1,6 @@
 /** A healthy 8-hour run, made up, for the tests of the judges. */
 import { buildConfig, buildPlan, minuteContext } from '../plan.ts';
+import type { SessionLine } from '../sessions.ts';
 import type { Act, CalmMinute, CalmWayMetric, Sample, SoakConfig, SoakReport } from '../types.ts';
 
 export const sixGoodWays = (): CalmWayMetric[] =>
@@ -63,6 +64,26 @@ export function makeSample(offsetMs: number, more: Partial<Sample> = {}): Sample
     calm: { disconnects: 0, reconnects: 0, reloadActive: false },
     ...more,
   };
+}
+
+export const CLEO = {
+  sid: 'PA_cleo',
+  tracks: [
+    { source: 'camera', sid: 'TR_picture' },
+    { source: 'microphone', sid: 'TR_sound' },
+  ],
+};
+
+/** A look of `cleo` and of one other person every minute, and the loss of signalling at `lossMs`. */
+export function sessionLines(untilMs: number, lossMs: number): SessionLine[] {
+  const lines: SessionLine[] = [];
+  for (let at = 10_000; at < untilMs; at += MIN) {
+    lines.push({ t: T0 + at, k: 'self', who: 'cleo', me: structuredClone(CLEO) });
+    lines.push({ t: T0 + at, k: 'seen', who: (at / MIN) % 2 < 1 ? 'ana' : 'ben', seen: structuredClone(CLEO) });
+  }
+  lines.push({ t: T0 + lossMs + 100, k: 'said', who: 'cleo', name: 'signalReconnecting' });
+  lines.push({ t: T0 + lossMs + 1600, k: 'said', who: 'cleo', name: 'reconnected' });
+  return lines.sort((a, b) => a.t - b.t);
 }
 
 /** A realistic 8-hour fixture: every minute, rest, reload, and planned office is present. */
@@ -139,7 +160,13 @@ export function healthyFixture() {
     });
   }
 
-  return { config, acts, samples, calmMinutes };
+  const loss = plan.reloads.find((r) => r.comesBack)!;
+  const comesBack = { detail: { comesBack: true } };
+  acts.push({ t: T0 + loss.startMs, kind: 'calm-reload-start', room: 'calm', who: 'cleo', ...comesBack });
+  acts.push({ t: T0 + loss.startMs + 4000, kind: 'calm-reload-end', room: 'calm', who: 'cleo', ...comesBack });
+  acts.sort((a, b) => a.t - b.t);
+
+  return { config, acts, samples, calmMinutes, sessions: sessionLines(drainStartAt, loss.startMs) };
 }
 
 export const rowOf = (report: SoakReport, name: string) => {
@@ -153,10 +180,9 @@ export function toldFixture() {
   const f = healthyFixture();
   for (const m of f.calmMinutes) Object.assign(m, { strayDisconnects: 0, strayReconnects: 0 });
   for (const s of f.samples) Object.assign(s.calm, { strayDisconnects: 0, strayReconnects: 0 });
-  for (const r of buildPlan(f.config).reloads) {
-    const detail = r.comesBack ? { detail: { comesBack: true } } : {};
-    f.acts.push({ t: T0 + r.startMs, kind: 'calm-reload-start', room: 'calm', who: r.who, ...detail });
-    f.acts.push({ t: T0 + r.startMs + 5000, kind: 'calm-reload-end', room: 'calm', who: r.who, ...detail });
+  for (const r of buildPlan(f.config).reloads.filter((each) => !each.comesBack)) {
+    f.acts.push({ t: T0 + r.startMs, kind: 'calm-reload-start', room: 'calm', who: r.who });
+    f.acts.push({ t: T0 + r.startMs + 5000, kind: 'calm-reload-end', room: 'calm', who: r.who });
   }
   f.acts.sort((a, b) => a.t - b.t);
   return f;
