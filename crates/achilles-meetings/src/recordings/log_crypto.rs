@@ -561,6 +561,7 @@ mod tests {
 
         plaintext.pop();
         let mut stored = seal_log_object(&key, RECORDING, 7, 42, &plaintext).unwrap();
+        assert_eq!(stored.len(), 64 * 1024 * 1024);
         assert!(open_log_object(&key, RECORDING, 7, 42, &stored).unwrap() == plaintext);
         stored.push(0);
         assert_eq!(
