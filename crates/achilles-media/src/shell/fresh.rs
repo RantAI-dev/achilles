@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use achilles_media_token::{Grants, Key, SignError, Validity, VideoGrant};
+use achilles_media_token::{Grants, Key, LEEWAY_SECS, SignError, Validity, VideoGrant};
 use crabkit_auth::ClaimGrants;
 use crabkit_proto as pb;
 use crabkit_proto::Message as _;
@@ -31,13 +31,26 @@ pub(crate) const INTERVAL: Duration = Duration::from_secs(100);
 /// When the engine had no time to say what the token shall hold.
 pub(crate) const RETRY: Duration = Duration::from_secs(5);
 
-/// A token for the person in `current`, valid from `now`.
-pub(crate) fn token(
-    current: Current,
-    key: &Key,
-    now: i64,
-    lifetime: Duration,
-) -> Result<String, SignError> {
+/// From when to when a fresh token is valid. `let_in` is the start of the token the person joined
+/// with, and `longest` is how long a token may be good for at all.
+///
+/// It starts then and not now: a decision that counts for the one has to count for the other, and one
+/// that was made before they were invited again counts for neither. Only a session that is nearly as
+/// long as `longest` moves the start.
+pub(crate) fn validity(let_in: i64, now: i64, lifetime: Duration, longest: Duration) -> Validity {
+    let secs = |time: Duration| i64::try_from(time.as_secs()).unwrap_or(i64::MAX);
+    let expires_at = now.saturating_add(secs(lifetime));
+    let earliest = expires_at
+        .saturating_add(LEEWAY_SECS)
+        .saturating_sub(secs(longest));
+    Validity {
+        not_before: let_in.max(earliest),
+        expires_at,
+    }
+}
+
+/// A token for the person in `current`.
+pub(crate) fn token(current: Current, key: &Key, validity: Validity) -> Result<String, SignError> {
     let mut now_may = ClaimGrants::default();
     decisions::apply(&current.info.permission.unwrap_or_default(), &mut now_may);
     let may = now_may.video.unwrap_or_default();
@@ -63,11 +76,6 @@ pub(crate) fn token(
             ..Default::default()
         }),
         sha256: String::new(),
-    };
-    let lifetime = i64::try_from(lifetime.as_secs()).unwrap_or(i64::MAX);
-    let validity = Validity {
-        not_before: now,
-        expires_at: now.saturating_add(lifetime),
     };
     key.sign(grants, validity)
 }
@@ -195,9 +203,11 @@ mod tests {
                 ..Default::default()
             },
         };
-        let token = token(current, &key(), NOW, LIFETIME).unwrap();
+        let hour = Duration::from_secs(3600);
+        let validity = validity(NOW - 60, NOW, LIFETIME, hour);
+        let token = token(current, &key(), validity).unwrap();
         let verified = Keys::from(key()).verify(&token, NOW + 299).unwrap();
-        assert_eq!(verified.validity.not_before, NOW);
+        assert_eq!(verified.validity.not_before, NOW - 60);
         assert_eq!(verified.validity.expires_at, NOW + 300);
         let expected = Grants {
             identity: "rina".into(),
