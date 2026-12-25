@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import type { Host } from '../cases/host.ts';
 import { redact } from '../driver/redact.ts';
 import type { CalmWatcher } from './calm.ts';
+import { createSoakClock, type SoakClock } from './clock.ts';
 import { freeDiskGb, type SoakDocker } from './docker.ts';
-import type { ListedRoom, Sample, ServerSample } from './types.ts';
+import type { Act, ListedRoom, Sample, ServerSample } from './types.ts';
 
 const PANIC_RE = /\b(panic:|panicked at|fatal error:|runtime error:|SIGSEGV|SIGABRT)\b/i;
 
@@ -26,14 +27,19 @@ export function createSampler(given: {
   docker: SoakDocker;
   host: Host;
   calm: CalmWatcher;
+  clock?: SoakClock;
+  writeAct?: (act: Omit<Act, 't'> & { t?: number }) => void;
   browserPart?: string;
   secrets?: readonly string[];
   getState: () => SamplerState;
 }) {
   const samplesPath = join(given.outDir, 'samples.ndjson');
   const browserPart = given.browserPart ?? 'ana';
+  const clock = given.clock ?? createSoakClock();
   const prevCpu = new Map<string, { periods: number; throttled: number }>();
-  let lastPanicCheckIso = new Date().toISOString();
+  let lastPanicCheck = clock.now();
+  let lastSampleAt = lastPanicCheck;
+  let lastWallOffset = clock.wallOffset();
   let panicLines = 0;
   let firstPanicAt: number | undefined;
   let firstPanicText: string | undefined;
@@ -50,8 +56,9 @@ export function createSampler(given: {
 
   async function scanPanics(now: number) {
     try {
-      const text = await given.docker.tailLogs('server', lastPanicCheckIso);
-      lastPanicCheckIso = new Date(now).toISOString();
+      // `docker logs --since` reads the daemon's wall clock, not our monotonic clock.
+      const text = await given.docker.tailLogs('server', clock.toWallIso(lastPanicCheck));
+      lastPanicCheck = now;
       for (const line of text.split('\n')) {
         if (!PANIC_RE.test(line)) continue;
         panicLines++;
@@ -66,7 +73,17 @@ export function createSampler(given: {
   }
 
   return async function takeSample(): Promise<Sample> {
-    const now = Date.now();
+    const now = clock.now();
+    const offset = clock.wallOffset();
+    if (Math.abs(offset - lastWallOffset) > 200) {
+      given.writeAct?.({
+        t: now,
+        kind: 'clock-step',
+        detail: { deltaMs: Math.round(offset - lastWallOffset), from: lastSampleAt, to: now },
+      });
+    }
+    lastWallOffset = offset;
+    lastSampleAt = now;
     // Snapshot expected state at the sample timestamp before async Docker/API calls.
     const rawState = given.getState();
     const state: SamplerState = { ...rawState, expectedPeopleByRoom: { ...rawState.expectedPeopleByRoom } };
@@ -112,7 +129,7 @@ export function createSampler(given: {
     let apiRooms: ListedRoom[] | null = null;
     let apiError: string | undefined;
     // Re-snapshot expected state immediately around the room-list call so concurrent acts do not race.
-    const apiFrom = Date.now();
+    const apiFrom = clock.now();
     const apiRawState = given.getState();
     const expectedAtApi = { ...apiRawState.expectedPeopleByRoom };
     try {
@@ -121,7 +138,7 @@ export function createSampler(given: {
     } catch (error) {
       apiError = String(error).slice(0, 200);
     }
-    const apiTo = Date.now();
+    const apiTo = clock.now();
 
     const calmCounters = given.calm.drainCounters();
     const sample: Sample = {

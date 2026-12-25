@@ -34,10 +34,20 @@ function deadWayFault(m: CalmMinute): string | null {
   return null;
 }
 
+function hasClockStep(acts: readonly Act[], start: number, end: number): boolean {
+  return acts.some((a) => {
+    if (a.kind !== 'clock-step') return false;
+    const from = typeof a.detail?.from === 'number' ? a.detail.from : a.t;
+    const to = typeof a.detail?.to === 'number' ? a.detail.to : a.t;
+    return from < end && to > start;
+  });
+}
+
 function isMeasuredMinute(m: CalmMinute | undefined, acts: readonly Act[]): boolean {
   if (!m || m.voided) return false;
   if (!m.ways || m.ways.length < EXPECTED_WAYS) return false;
   if (hasRigFault(acts, 'calm', m.start, m.end)) return false;
+  if (hasClockStep(acts, m.start, m.end)) return false;
   return m.ways.every((w) => w.picturesPerSecond > 0 && w.frozenMs !== null && w.soundGoneMs !== null);
 }
 
@@ -203,8 +213,16 @@ export function judgeCalmOverload(
       !touchesBadOverload(m) &&
       (m.overloadState ?? (m.overloadOn ? 'on' : 'off')) !== 'mixed',
   );
-  const voidedCount = nonReload.filter((m) => m.voided).length;
-  const usable = nonReload.filter((m) => !m.voided && m.frozenMs !== null && m.soundGoneMs !== null && Array.isArray(m.ways) && m.ways.length >= EXPECTED_WAYS);
+  const voidedCount = nonReload.filter((m) => m.voided || hasClockStep(acts, m.start, m.end)).length;
+  const usable = nonReload.filter(
+    (m) =>
+      !m.voided &&
+      !hasClockStep(acts, m.start, m.end) &&
+      m.frozenMs !== null &&
+      m.soundGoneMs !== null &&
+      Array.isArray(m.ways) &&
+      m.ways.length >= EXPECTED_WAYS,
+  );
   const on = usable.filter((m) => (m.overloadState ? m.overloadState === 'on' : m.overloadOn));
   const off = usable.filter((m) => (m.overloadState ? m.overloadState === 'off' : !m.overloadOn));
   const summary: CalmComparison = {

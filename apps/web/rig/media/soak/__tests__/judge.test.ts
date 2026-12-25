@@ -551,6 +551,29 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     expect(row.detail).toContain('voided');
   });
 
+  test('clock-step act voids only the calm minutes it touches', () => {
+    const f = healthyFixture();
+    f.acts.push({
+      t: T0 + 2 * HOUR,
+      kind: 'clock-step',
+      detail: { deltaMs: -600_000, from: T0 + 2 * HOUR - 5000, to: T0 + 2 * HOUR + 5000 },
+    });
+    const report = judgeSoak(f);
+    expect(rowOf(report, 'Server').outcome).toBe('holds');
+    expect(rowOf(report, 'The run').outcome).toBe('holds');
+    expect(rowOf(report, 'Calm room, all the time').outcome).toBe('holds');
+    expect(rowOf(report, 'Calm room, all the time').detail).toContain('measured');
+
+    // A 10-minute clock-step span voids > 3 consecutive minutes -> can-not-tell.
+    const wide = healthyFixture();
+    wide.acts.push({
+      t: T0 + 2 * HOUR,
+      kind: 'clock-step',
+      detail: { deltaMs: -600_000, from: T0 + 2 * HOUR, to: T0 + 2 * HOUR + 5 * MIN },
+    });
+    expect(rowOf(judgeSoak(wide), 'Calm room, all the time').outcome).toBe('can-not-tell');
+  });
+
   test('negative and non-finite readings are treated as null (P1, P2, P3)', () => {
     const restsOf = (f: ReturnType<typeof healthyFixture>) =>
       buildPlan(f.config).rests.map((r) => f.samples.find((s) => Math.abs(s.t - (T0 + r.end - 5000)) <= 20_000)!);
