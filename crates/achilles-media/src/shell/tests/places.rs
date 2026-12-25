@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use crabkit_proto as pb;
+use crabkit_rtc::JoinParams;
 use pb::signal_response::Message as Resp;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -12,7 +13,8 @@ use super::socket::{self, Client};
 use super::{Server, ShellStats, admin, creates, ping, v0};
 use crate::fault::Fault;
 use crate::shell::ShellConfig;
-use crate::tests::{ROOM, quiet_config};
+use crate::tests::{ROOM, join_params, quiet_config};
+use crate::{HostError, JoinCheck, JoinError};
 
 /// Longer than anything here takes, so that only a hang runs into it.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -207,6 +209,60 @@ async fn somebody_who_has_left_counts_for_nobody() {
     let (mut bayu, _) = server.join("bayu").await;
     is_served(&mut bayu).await;
     drop((rina, bayu));
+    server.finish().await;
+}
+
+/// A client that does not read its answer keeps the connection, and that is all it keeps. The first
+/// is refused with a status, because the room is full, and the second over the WebSocket.
+#[tokio::test]
+async fn a_refused_join_gives_its_place_back() {
+    let server = Server::start(small).await;
+    let shell = &server.serving.shell;
+    let check = || JoinCheck {
+        issued_at: server.now(),
+        participant_sid: None,
+    };
+    let taken = pb::CreateRoomRequest {
+        name: "standup".into(),
+        max_participants: 1,
+        ..Default::default()
+    };
+    server.engine.create_room(taken).await.unwrap();
+    let guest = join_params("standup", "guest");
+    let _guest = server.engine.join(guest).await.unwrap();
+
+    let place = server.serving.doors.enter([192, 0, 2, 1].into()).unwrap();
+    let resumes = JoinParams {
+        reconnect: true,
+        ..join_params(ROOM, "bayu")
+    };
+    let full_room = join_params("standup", "bayu");
+    for (refused, next) in [(full_room, "rina"), (resumes, "sari")] {
+        let resumes = refused.reconnect;
+        // Each one is a further try on the same connection.
+        place.join().unwrap();
+        let path = v0(&server.token(next));
+        assert_eq!(server.open(&path).await.refused().status, 503);
+        let answer = shell.join(&place, refused, check()).await;
+        match answer {
+            Err(HostError::Join(JoinError::MaxParticipants)) => assert!(!resumes),
+            Err(HostError::Join(JoinError::StateMismatch(_))) => assert!(resumes),
+            other => panic!("{other:?}"),
+        }
+        let (mut client, _) = server.join(next).await;
+        is_served(&mut client).await;
+        drop(client);
+        server
+            .stats_until("there is a place again", |stats| stats.joined == 0)
+            .await;
+    }
+    // Whoever gets in after all counts again.
+    place.join().unwrap();
+    let joined = shell.join(&place, join_params(ROOM, "bayu"), check()).await;
+    assert!(joined.is_ok(), "{joined:?}");
+    let path = v0(&server.token("rina"));
+    assert_eq!(server.open(&path).await.refused().status, 503);
+    drop(place);
     server.finish().await;
 }
 
