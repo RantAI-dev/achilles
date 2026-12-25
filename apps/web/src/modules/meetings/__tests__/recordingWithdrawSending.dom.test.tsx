@@ -5,7 +5,7 @@ import { ApiError } from '../../../api/errors';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
 import { alsoBesideCall } from './recordingConsentHarness';
-import { clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, type Page } from './recordingRoomHarness';
+import { clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, REC_2, type Page } from './recordingRoomHarness';
 
 mock.module('livekit-client', fakeLivekitClient);
 afterAll(() => { mock.module('livekit-client', () => realLivekitClient); });
@@ -151,6 +151,34 @@ describe('a withdrawal whose first try fails when the recording has ended', () =
     expect([page.live(), page.sending()]).toEqual([ALL, 'nothing']);
     await wait.release();
     expect([page.live(), page.sending(), wait.timesOff()]).toEqual([ALL, ALL, 0]);
+    page.stop();
+  });
+});
+
+describe('a recording that ends between the press on Withdraw and the answer', () => {
+  it('lets the devices send again at once, and the answer changes nothing', async () => {
+    const page = await agreed();
+    const wait = await waiting(page);
+    expect([page.live(), page.sending()]).toEqual([ALL, 'nothing']);
+    page.serverSays(null);
+    await page.event('rec-1', 'processing', 30, true);
+    expect([page.live(), page.sending()]).toEqual([ALL, ALL]);
+    await wait.release();
+    expect([page.live(), page.sending(), page.notice()]).toEqual([ALL, ALL, 'none']);
+    page.stop();
+  });
+
+  it('lets a withdrawal from the next recording wait for its own answer', async () => {
+    const page = await agreed();
+    const wait = await waiting(page);
+    page.serverSays(enforced(REC_2));
+    await page.event('rec-2', 'recording', 31, true);
+    expect([page.live(), page.sending(), page.notice()]).toEqual([ALL, ALL, 'rec-2']);
+    await page.stay();
+    await page.withdraw();
+    expect([page.live(), page.sending()]).toEqual([ALL, 'nothing']);
+    await wait.release();
+    expect([page.live(), page.sending(), page.notice()]).toEqual([ALL, ALL, 'rec-2']);
     page.stop();
   });
 });
