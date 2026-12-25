@@ -72,6 +72,12 @@ describe('losing the signalling', () => {
     expect(r.acts[0]!.detail).toEqual({ comesBack: true });
   });
 
+  test('the start act says how far the loss is from a change of load', async () => {
+    const r = run({ backAfter: 2 });
+    await r.runner.runReload({ ...cleo, distanceMs: 90_000 });
+    expect(r.acts[0]!.detail).toEqual({ comesBack: true, distanceMs: 90_000 });
+  });
+
   test('waits, asking every 2 s, until the client is connected and has said that it is back', async () => {
     const r = run({ backAfter: 16 });
     await r.runner.runReload(cleo);
