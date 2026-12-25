@@ -6,24 +6,24 @@
 //!
 //! The list lives in memory, bounded by age and by number.
 //!
-//! **Two clocks.** A token says when it was signed by the clock of the API server, and a decision
-//! falls on this server, whose clock can differ a little. A decision is to count for the tokens that
-//! were signed before it, so its time is the highest of three: our own clock when the call arrived,
-//! the time at which the call was signed, and the highest time in the tokens that the people it is
-//! about have joined with. The second covers tokens that nobody has shown here yet, because the API
-//! server signs a call at the moment it makes it. Rejected: a fixed number of seconds on top of
-//! every decision, which would keep out somebody who is invited again at once.
+//! **The time of a decision.** A token starts at the time at which it was signed. A call of the
+//! server API carries such a time too, because its token is signed for this one call. So the decision
+//! has exactly the time of its call: it counts for every token signed up to then, seen here or not,
+//! and for none signed later, however long the call takes or how often it comes. An earlier decision
+//! of the same kind about the same subject keeps its time when that is the higher one.
 //!
-//! **A late call.** A call can take long, or come a second time. Whoever was invited after it was
-//! signed is not meant by it, so our own clock counts only as far as the clocks may differ.
+//! This holds while all who sign tokens and calls share one clock that does not step back, and as
+//! long as this server runs. Rejected: to count for all tokens that people have joined with, because
+//! a late call cannot be told from a clock that is ahead.
 //!
-//! This holds for tokens and calls that one server signs, or servers whose clocks agree, and as long
-//! as this server runs.
+//! **A call without a time.** Some decisions have no such call, or its token is good for so long that
+//! its start does not say when the call was made. Such a decision falls when it arrives here, and our
+//! clock can be behind the one that signs. So it has the higher of two times: that of our clock, and
+//! the highest one in the tokens that the people it is about have joined with.
 
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
-use achilles_media_token::LEEWAY_SECS;
 use crabkit_auth::ClaimGrants;
 use crabkit_proto as pb;
 
@@ -39,19 +39,9 @@ struct Subject {
 pub(crate) struct Made {
     /// By our own clock.
     pub(crate) now: i64,
-    /// By the clock of the API server: when it signed the call. `None` when no call asked for it.
+    /// By the clock that signs: when the call was signed. `None` when no call asked for it, or one
+    /// whose token does not say when it was made.
     pub(crate) called_at: Option<i64>,
-}
-
-impl Made {
-    /// Up to when it counts for tokens by itself. When it was called for long ago, a token that was
-    /// signed since then is newer than the decision.
-    fn at(self) -> i64 {
-        match self.called_at {
-            Some(called) => called.max(self.now.min(called.saturating_add(LEEWAY_SECS))),
-            None => self.now,
-        }
-    }
 }
 
 /// The time up to which a decision counts for tokens, and its own number.
@@ -104,11 +94,11 @@ impl Untold {
 pub(crate) struct Decisions {
     decided: HashMap<Subject, Decided>,
     /// Every decision in the order it was made, to forget the oldest first. Their times can be
-    /// some seconds out of order, and then one waits here for the one in front of it.
+    /// out of order by as much as a call can be late, and then one waits here for the one in front.
     order: VecDeque<(Stamp, Subject)>,
     /// The highest time in the tokens of a person that lies ahead of our clock. Once our clock has
-    /// passed it, every later decision is higher anyway, or its call was signed before the token. So
-    /// an entry is kept only until then, which is as long as a token may be early.
+    /// passed it, every later decision by our clock is higher anyway. So an entry is kept only until
+    /// then, which is as long as a token may be early.
     ahead: HashMap<Subject, i64>,
     /// The highest of the times that had no place in `ahead`, for everybody. It is forgotten like
     /// them. Rejected: forgetting the oldest entry, because a decision would then miss a token.
@@ -240,11 +230,13 @@ impl Decisions {
             Some(_) => *who == subject,
             None => who.room == room,
         };
-        let ahead = self.ahead.iter().filter(|(who, _)| concerned(who));
-        let ahead = ahead.map(|(_, at)| *at).max();
+        let at = made.called_at.unwrap_or_else(|| {
+            let ahead = self.ahead.iter().filter(|(who, _)| concerned(who));
+            let ahead = ahead.map(|(_, at)| *at).chain(self.ahead_of_others);
+            ahead.fold(made.now, i64::max)
+        });
         let before = self.decided.get(&subject).and_then(before);
-        let others = [ahead, self.ahead_of_others, before.map(|stamp| stamp.at)];
-        let at = others.into_iter().flatten().fold(made.at(), i64::max);
+        let at = before.map_or(at, |stamp| at.max(stamp.at));
         self.last += 1;
         let stamp = Stamp {
             at,
@@ -435,38 +427,65 @@ mod tests {
             assert_eq!(decisions.standing("standup", "sari", at), removed);
             assert_eq!(decisions.standing(ROOM, "bayu", at), changed);
         }
-        // Our own clock is the later one.
-        decisions.person_removed(ROOM, "sari", called(NOW, NOW - 5));
-        assert_eq!(decisions.standing(ROOM, "sari", NOW), Standing::Withdrawn);
-        assert_eq!(
-            decisions.standing(ROOM, "sari", NOW + 1),
-            Standing::AsSigned
-        );
     }
 
-    /// The one of our clock is `NOW` when the call arrives.
+    type Decide = fn(&mut Decisions, Made);
+
+    /// The three kinds of a decision about Rina in `ROOM`, and how she stands after each.
+    fn kinds() -> [(Decide, Standing); 3] {
+        [
+            (
+                |decisions, made| decisions.person_removed(ROOM, "rina", made),
+                Standing::Withdrawn,
+            ),
+            (
+                |decisions, made| decisions.room_deleted(ROOM, made),
+                Standing::Withdrawn,
+            ),
+            (
+                |decisions, made| decisions.rights_changed(ROOM, "rina", silent(), made),
+                Standing::Rights(silent()),
+            ),
+        ]
+    }
+
+    /// The call is signed at `NOW`. A token of the second after that is newer.
     #[test]
-    fn a_late_call_counts_for_no_token_signed_since_then() {
-        for (called_at, highest) in [
-            // It took 100 s, or the clock of the API server is behind or ahead of ours by 9 s.
-            (NOW - 100, NOW - 100 + LEEWAY_SECS),
-            (NOW - 9, NOW),
-            (NOW + 9, NOW + 9),
-        ] {
-            let mut decisions = decisions();
-            // The second time is the same call again.
-            for now in [NOW, NOW + 30] {
-                decisions.person_removed(ROOM, "rina", called(now, called_at));
-                decisions.rights_changed(ROOM, "bayu", silent(), called(now, called_at));
-                decisions.room_deleted("standup", called(now, called_at));
-                let highest = highest.max(now.min(called_at + LEEWAY_SECS));
-                let standing = |room, identity, at| decisions.standing(room, identity, at);
-                assert_eq!(standing(ROOM, "rina", highest), Standing::Withdrawn);
-                assert_eq!(standing("standup", "sari", highest), Standing::Withdrawn);
-                assert_eq!(standing(ROOM, "bayu", highest), Standing::Rights(silent()));
-                for (room, identity) in [(ROOM, "rina"), (ROOM, "bayu"), ("standup", "sari")] {
-                    assert_eq!(standing(room, identity, highest + 1), Standing::AsSigned);
+    fn a_decision_has_exactly_the_time_of_its_call() {
+        for (decide, decided) in kinds() {
+            // Our clock when the call arrives: as the other one, 10 s ahead or behind, or the call
+            // took 5 s or 100 s.
+            for now in [NOW, NOW + 10, NOW - 10, NOW + 5, NOW + 100] {
+                let mut decisions = decisions();
+                // The second time is the same call again.
+                for now in [now, now + 30] {
+                    decide(&mut decisions, called(now, NOW));
+                    let standing = |at| decisions.standing(ROOM, "rina", at);
+                    assert_eq!(standing(NOW), decided, "{now}");
+                    assert_eq!(standing(NOW + 1), Standing::AsSigned, "{now}");
                 }
+            }
+        }
+    }
+
+    /// The clock that signs is 9 s ahead of ours. Neither the tokens of the people concerned nor
+    /// those of others raise the time of a call.
+    #[test]
+    fn a_late_call_does_not_count_for_a_token_signed_after_it() {
+        for (decide, decided) in kinds() {
+            for others in [false, true] {
+                let (called_at, invited) = (NOW + 10, NOW + 34);
+                let mut decisions = Decisions::new(Duration::from_secs(600), 1);
+                if others {
+                    decisions.joins("standup", "maya", invited, NOW + 25);
+                }
+                decisions.joins(ROOM, "rina", invited, NOW + 25);
+                assert_eq!(decisions.ahead_of_others.is_some(), others);
+                decide(&mut decisions, called(NOW + 26, called_at));
+                let standing = |at| decisions.standing(ROOM, "rina", at);
+                assert_eq!(standing(called_at), decided);
+                assert_eq!(standing(called_at + 1), Standing::AsSigned);
+                assert_eq!(standing(invited), Standing::AsSigned);
             }
         }
     }
@@ -509,7 +528,7 @@ mod tests {
         }
     }
 
-    /// The call comes from an API server whose clock is behind that of the one that signed the token.
+    /// Nothing says when these were called for, and our clock is behind the one that signs.
     #[test]
     fn a_decision_counts_for_the_tokens_its_people_have_joined_with() {
         let mut decisions = decisions();
@@ -519,15 +538,15 @@ mod tests {
         decisions.joins("standup", "rina", NOW + 10, NOW);
         let standing = |decisions: &Decisions, identity, at| decisions.standing(ROOM, identity, at);
 
-        decisions.rights_changed(ROOM, "rina", silent(), called(NOW, NOW));
+        decisions.rights_changed(ROOM, "rina", silent(), at(NOW));
         let rights = Standing::Rights(silent());
         assert_eq!(standing(&decisions, "rina", NOW + 7), rights);
         assert_eq!(standing(&decisions, "rina", NOW + 8), Standing::AsSigned);
-        decisions.person_removed(ROOM, "rina", called(NOW, NOW));
+        decisions.person_removed(ROOM, "rina", at(NOW));
         assert_eq!(standing(&decisions, "rina", NOW + 7), Standing::Withdrawn);
         assert_eq!(standing(&decisions, "rina", NOW + 8), Standing::AsSigned);
         // Anybody in the room, and nobody in another one.
-        decisions.room_deleted(ROOM, called(NOW, NOW));
+        decisions.room_deleted(ROOM, at(NOW));
         assert_eq!(standing(&decisions, "sari", NOW + 9), Standing::Withdrawn);
         assert_eq!(standing(&decisions, "sari", NOW + 10), Standing::AsSigned);
     }
@@ -611,9 +630,16 @@ mod tests {
         decisions.rights_changed(ROOM, "rina", silent(), at(NOW + 1));
         decisions.person_removed(ROOM, "bayu", called(NOW, NOW + 8));
         decisions.person_removed(ROOM, "bayu", at(NOW + 1));
-        let standing = |identity| decisions.standing(ROOM, identity, NOW + 8);
-        assert_eq!(standing("rina"), Standing::Rights(silent()));
-        assert_eq!(standing("bayu"), Standing::Withdrawn);
+        let standing =
+            |decisions: &Decisions, identity| decisions.standing(ROOM, identity, NOW + 8);
+        let rights = Standing::Rights(silent());
+        assert_eq!(standing(&decisions, "rina"), rights);
+        assert_eq!(standing(&decisions, "bayu"), Standing::Withdrawn);
+        // Also when the later one is a call with a time of its own.
+        decisions.rights_changed(ROOM, "rina", silent(), called(NOW + 9, NOW + 2));
+        decisions.person_removed(ROOM, "bayu", called(NOW + 9, NOW + 2));
+        assert_eq!(standing(&decisions, "rina"), rights);
+        assert_eq!(standing(&decisions, "bayu"), Standing::Withdrawn);
     }
 
     /// Their times are not in order here, and the list holds two.
