@@ -67,15 +67,17 @@ export function useRecordingConsentSend(params: {
     meeting && meeting.kind !== 'call'
       ? getEffectiveActiveRecording(meeting, epoch, false, null, params.detailFetched(meeting, epoch))
       : null;
-  const open = effective?.status === 'starting' || effective?.status === 'recording';
+  const isStopping = effective?.status === 'stopping';
   // After a cut only the server's own answer says which recording an earlier Stay may be sent for.
   const isKnown = !roomCheck.awaitingAnswer && effective?.recordingId !== roomCheck.replacedRecordingId;
-  const recordingId = open && isKnown ? (effective?.recordingId ?? null) : null;
+  const recordingId = isKnown ? (effective?.recordingId ?? null) : null;
   const connectionId = snapshot?.connectionId ?? null;
-  const target: ConsentTarget | null =
+  const withdrawTarget: ConsentTarget | null =
     meeting && recordingId && connectionId && !prompt && snapshot?.connection === 'connected'
       ? { transport, meetingId: meeting.id, recordingId, connectionId }
       : null;
+  // While it is stopping, the server still takes a withdrawal and no longer a Stay.
+  const target = isStopping ? null : withdrawTarget;
 
   // A call is not recorded, so its session has no part in any of this.
   const visitedId = meeting && meeting.kind !== 'call' ? meeting.id : null;
@@ -83,6 +85,7 @@ export function useRecordingConsentSend(params: {
     if (visitedId === null) return;
     observeConnection(visitedId, connectionId);
     syncConsent(visitedId, target, snapshot?.reconnectEpoch ?? 0);
+    if (isStopping) consent.stoppingRecordingId = effective.recordingId;
   });
   useEffect(() => {
     if (visitedId === null) return undefined;
@@ -93,16 +96,16 @@ export function useRecordingConsentSend(params: {
   }, [visitedId]);
 
   const withdraw = useCallback(() => {
-    if (!target || !session) return;
+    if (!withdrawTarget || !session) return;
     const clickedOn = sessionRef.current;
     if (!clickedOn) return;
     const isSame = () => sessionRef.current === clickedOn;
-    void withdrawConsent(target, async () => {
-      if (isSame()) await turnOffForWithdrawal(clickedOn, consent, target.recordingId);
+    void withdrawConsent(withdrawTarget, async () => {
+      if (isSame()) await turnOffForWithdrawal(clickedOn, consent, withdrawTarget.recordingId);
     }).then((outcome) => {
       if ((outcome === 'done' || outcome === 'unsupported') && isSame()) bringBackAfterWithdrawal(clickedOn, consent, isSame);
     });
-  }, [target, session, sessionRef, consent]);
+  }, [withdrawTarget, session, sessionRef, consent]);
   const stay = useCallback(() => {
     const clickedOn = sessionRef.current;
     if (!target || !clickedOn) return;
@@ -116,12 +119,12 @@ export function useRecordingConsentSend(params: {
   }, [target]);
 
   const enforced = effective?.activeRecording?.isConsentEnforced === true;
-  const agreed = target !== null && hasRecordingConsent(target.recordingId);
-  const stored = target ? getConnectionConsent(target.recordingId, target.connectionId) : null;
+  const agreed = withdrawTarget !== null && hasRecordingConsent(withdrawTarget.recordingId);
+  const stored = withdrawTarget ? getConnectionConsent(withdrawTarget.recordingId, withdrawTarget.connectionId) : null;
   // The devices are off until an answer, so the way out stays even when the recorder no longer enforces consent.
-  const canStay = agreed && (stored?.isStopped ?? false);
+  const canStay = target !== null && agreed && (stored?.isStopped ?? false);
 
-  const isUnstored = agreed && (enforced || canStay) && (stored?.notStored ?? false);
+  const isUnstored = target !== null && agreed && (enforced || canStay) && (stored?.notStored ?? false);
   const isStoring = stored?.isStoring ?? false;
   const stayLine = (): RecordingConsentControlsState['stayLine'] => {
     if (!isUnstored) return null;
@@ -140,7 +143,7 @@ export function useRecordingConsentSend(params: {
     stayLine: stayLine(),
     isStoring,
     afterWithdrawal: Boolean(prompt?.recordingId && hasWithdrawn(prompt.recordingId)),
-    roomCheck: line,
+    roomCheck: line === 'withdrawal_open' && isStopping ? 'withdrawal_open_at_stop' : line,
     devicesBack: !isLineHidden && (line === null || line === 'share_stopped') ? roomCheck.devicesBack : null,
     canStay,
     withdraw,
