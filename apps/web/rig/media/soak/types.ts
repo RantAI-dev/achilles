@@ -18,6 +18,7 @@ export interface SoakConfig {
   reloadWindowMs: number;
   drainMs: number;
   keepFreeGb: number;
+  cores?: string;
   sampleEveryMs: number;
   calmPeople: string[];
   browser: 'chrome' | 'firefox';

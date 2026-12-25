@@ -8,6 +8,12 @@ const SECOND = 1000;
 
 export const CALM_PEOPLE = ['ana', 'ben', 'cleo'];
 
+export function resolveCores(given: string | undefined, cpuCount: number): string {
+  if (given !== undefined && given !== '') return given;
+  if (cpuCount >= 4) return '0-3';
+  throw new Error(`machine has only ${cpuCount} CPU(s); pass --cores explicitly`);
+}
+
 /** Builds default timing parameters for an 8-hour run or a shorter rehearsal. */
 export function buildConfig(given: {
   recipeName: string;
@@ -17,6 +23,7 @@ export function buildConfig(given: {
   seed: number;
   startedAt: number;
   keepFreeGb?: number;
+  cores?: string;
   browser?: 'chrome' | 'firefox';
 }): SoakConfig {
   const durationMs = given.minutes !== undefined ? given.minutes * MINUTE : given.hours * HOUR;
@@ -39,6 +46,7 @@ export function buildConfig(given: {
     reloadWindowMs: MINUTE,
     drainMs: rehearsal ? 2 * MINUTE : 10 * MINUTE,
     keepFreeGb: given.keepFreeGb ?? 12,
+    ...(given.cores !== undefined ? { cores: given.cores } : {}),
     sampleEveryMs: 10 * SECOND,
     calmPeople: [...CALM_PEOPLE],
     browser: given.browser ?? 'chrome',
