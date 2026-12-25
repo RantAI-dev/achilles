@@ -10,6 +10,7 @@ import type {
   WithActiveRecording,
 } from '../../../api/clients/meetingRecordings';
 import { ApiError } from '../../../api/errors';
+import { usePatchMeeting } from '../../../api/queries/useMeetings';
 import type { Transport, TransportRequest } from '../../../api/http';
 import type {
   MediaConnectOptions,
@@ -202,6 +203,8 @@ interface HarnessOptions {
   isHost?: boolean;
   onJoin?: (callNumber: number) => WithActiveRecording<JoinMeetingResponse> | Promise<WithActiveRecording<JoinMeetingResponse>>;
   onGetMeeting?: () => WithActiveRecording<MeetingDetail> | Promise<WithActiveRecording<MeetingDetail>>;
+  /** Answers a change that the host makes to the meeting. */
+  onPatchMeeting?: () => object | Promise<object>;
   onStartRecording?: () => MeetingRecordingResponse | Promise<MeetingRecordingResponse>;
   onConnect?: (opts: MediaConnectOptions) => void | Promise<void>;
   initialMediaRecording?: boolean | (() => boolean);
@@ -279,6 +282,9 @@ export function createHarness(opts: HarnessOptions) {
           updatedAt: T2,
         } as T;
       }
+      if (req.method === 'PATCH' && req.path === `/v1/meetings/${MEETING_ID}` && opts.onPatchMeeting) {
+        return (await opts.onPatchMeeting()) as T;
+      }
       if (req.method === 'GET' && req.path === `/v1/meetings/${MEETING_ID}`) {
         if (opts.onGetMeeting) return (await opts.onGetMeeting()) as T;
         // A server that started a recording names it when asked for the meeting.
@@ -319,6 +325,8 @@ export function createHarness(opts: HarnessOptions) {
     mediaAdapter: () => mediaAdapter,
   };
 
+  let changeAsHost: () => Promise<unknown> = async () => undefined;
+
   function OtherSession({ kind }: { kind: 'call' | 'instant' }) {
     const [meeting] = useState(() => makeMeeting({ id: OTHER_ID, kind }));
     const state = useMeetingSession(meeting, userId);
@@ -344,6 +352,8 @@ export function createHarness(opts: HarnessOptions) {
   }) {
     const sess = useMeetingSession(meeting, userId);
     opts.onState?.(sess);
+    const patch = usePatchMeeting();
+    changeAsHost = () => patch.mutateAsync({ id: MEETING_ID, patch: {} });
     const rec = useMeetingRecording({
       meeting,
       snapshot: sess.snapshot,
@@ -416,6 +426,8 @@ export function createHarness(opts: HarnessOptions) {
     other: () => other?.state ?? null,
     joinOther: () => act(async () => { await other!.state!.join({ micOn: true, cameraOn: false }); }),
     leaveOther: () => act(async () => { await other!.state!.leave(); }),
+    /** A change to the meeting as the page sends it for a host; `onPatchMeeting` answers it. */
+    changeAsHost: () => changeAsHost(),
     getJoinCalls: () => joinCalls,
     getConnectCalls: () => connectCalls,
     getConsentCalls: () => consentCalls,

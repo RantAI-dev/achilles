@@ -266,7 +266,7 @@ describe('when the server cannot be asked as the end of the recording is about t
     await page.pass(1_000);
     expect([page.live(), page.line()]).toEqual(['nothing', COULD_NOT_ASK]);
     // A meeting that the page writes into its own copy is no answer of the server.
-    await page.written(enforced(REC_1));
+    await page.hostChange(enforced(REC_1));
     await page.pass(1_000);
     expect([page.live(), page.line()]).toEqual(['nothing', COULD_NOT_ASK]);
 
