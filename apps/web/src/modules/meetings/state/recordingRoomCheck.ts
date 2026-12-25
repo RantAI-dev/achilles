@@ -60,8 +60,8 @@ export interface RoomCheck {
   replacedRecordingId: string | null;
   /** Out since a device was turned on; one question serves every device. */
   renewal: Promise<boolean> | null;
-  /** When the page last kept a device off for want of an answer. */
-  failedAtMs: number | null;
+  /** The page keeps a device off for want of an answer, until it can tell again what is recorded. */
+  hasFailed: boolean;
   answers: RoomAnswers | null;
   version: number;
   listeners: Set<() => void>;
@@ -73,7 +73,7 @@ export function createRoomCheck(): RoomCheck {
   return {
     awaitingAnswer: false, isAsking: false, isHolding: false, roomWasRecording: false, knewRecording: false, refusedDevice: false,
     isRetrying: false, askNow: null, question: 0, retryTimer: null, lastLocal: null, isChangingDevices: false,
-    shareStoppedTimer: null, devicesBack: null, devicesBackTimer: null, replacedRecordingId: null, renewal: null, failedAtMs: null, answers: null, version: 0, listeners: new Set(),
+    shareStoppedTimer: null, devicesBack: null, devicesBackTimer: null, replacedRecordingId: null, renewal: null, hasFailed: false, answers: null, version: 0, listeners: new Set(),
   };
 }
 
@@ -124,7 +124,7 @@ export function resetRoomCheck(check: RoomCheck): void {
   Object.assign(check, {
     awaitingAnswer: false, isAsking: false, isHolding: false, roomWasRecording: false, knewRecording: false, refusedDevice: false,
     isRetrying: false, askNow: null, retryTimer: null, lastLocal: null, isChangingDevices: false, replacedRecordingId: null,
-    renewal: null, failedAtMs: null,
+    renewal: null, hasFailed: false,
   } satisfies Partial<RoomCheck>);
   notifyRoomCheck(check);
 }
@@ -147,11 +147,11 @@ export function waitsForAnswer(check: RoomCheck): boolean {
   return check.isHolding && check.isAsking;
 }
 
-export function roomCheckLine(check: RoomCheck, answeredAtMs: number | null): RoomCheckLine | null {
+export function roomCheckLine(check: RoomCheck): RoomCheckLine | null {
   if (check.isHolding && (check.isAsking || check.refusedDevice)) return check.isRetrying ? 'retrying' : 'checking';
   if (check.renewal) return 'checking';
   if (check.answers?.isOffForWithdrawal()) return 'withdrawal_open';
-  if (check.failedAtMs !== null && (answeredAtMs ?? 0) <= check.failedAtMs) return 'failed';
+  if (check.hasFailed) return 'failed';
   return check.shareStoppedTimer !== null ? 'share_stopped' : null;
 }
 
