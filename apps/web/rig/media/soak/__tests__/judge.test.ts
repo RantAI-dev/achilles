@@ -142,6 +142,31 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     const h = healthyFixture();
     h.samples = [];
     expect(rowOf(judgeSoak(h), 'Server').outcome).toBe('can-not-tell');
+
+    // P5: nulls mid-run for 1 h -> can-not-tell naming from and length.
+    const p5 = healthyFixture();
+    for (const s of p5.samples) {
+      if (s.t > T0 + 4 * HOUR && s.t < T0 + 5 * HOUR) {
+        s.server.pid = null; s.server.running = null; s.server.restarts = null;
+      }
+    }
+    const r5 = rowOf(judgeSoak(p5), 'Server');
+    expect(r5.outcome).toBe('can-not-tell');
+    expect(r5.detail).toContain('server unmeasured');
+
+    // P6: running null everywhere -> can-not-tell.
+    const p6 = healthyFixture();
+    for (const s of p6.samples) s.server.running = null;
+    expect(rowOf(judgeSoak(p6), 'Server').outcome).toBe('can-not-tell');
+
+    // P15: nulls from hour 7 to end -> can-not-tell.
+    const p15 = healthyFixture();
+    for (const s of p15.samples) {
+      if (s.t >= T0 + 7 * HOUR) {
+        s.server.pid = null; s.server.running = null; s.server.restarts = null;
+      }
+    }
+    expect(rowOf(judgeSoak(p15), 'Server').outcome).toBe('can-not-tell');
   });
 
   test('Memory: fails on rise > 10%/10MB, ignores fall, can-not-tell in rehearsal or missing rest', () => {
