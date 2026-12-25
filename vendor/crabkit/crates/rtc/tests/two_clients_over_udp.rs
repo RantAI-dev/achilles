@@ -69,8 +69,13 @@ struct Client {
     addr: SocketAddr,
     rtc: Rtc,
     pending: Option<SdpPendingOffer>,
-    /// m-lines the engine asked for and this client has not offered yet
-    wanted: pb::MediaSectionsRequirement,
+    /// m-lines the engine asked for and this client has not offered yet. The engine may ask for
+    /// none: then it wants an offer with the m-lines that are there.
+    wanted: Option<pb::MediaSectionsRequirement>,
+    /// every requirement that came: (audio, video)
+    asked: Vec<(u32, u32)>,
+    /// an m-line that no track takes in these tests
+    unused: Option<Mid>,
     next_timeout: Instant,
     /// every update about a participant, the latest last
     others: Vec<pb::ParticipantInfo>,
@@ -116,7 +121,9 @@ impl Client {
             addr,
             rtc,
             pending: None,
-            wanted: Default::default(),
+            wanted: None,
+            asked: Vec::new(),
+            unused: None,
             next_timeout: now,
             others: Vec::new(),
             received: Vec::new(),
@@ -142,6 +149,16 @@ impl Client {
         out
     }
 
+    /// The first offer of a browser that joins to listen: the data channel, and three m-lines of
+    /// each kind that wait for a track.
+    fn listen(&mut self) {
+        let mids = self.offer(|api| {
+            api.add_channel("_reliable".into());
+            add_receivers(api, 3, 3)
+        });
+        self.unused = mids.last().copied();
+    }
+
     fn latest(&self, identity: &str) -> Option<&pb::ParticipantInfo> {
         self.others.iter().rev().find(|p| p.identity == identity)
     }
@@ -164,20 +181,26 @@ impl Client {
                     self.rtc.sdp_api().accept_answer(pending, answer).expect("accept answer");
                 }
                 Some(Resp::MediaSectionsRequirement(r)) => {
-                    self.wanted.num_audios += r.num_audios;
-                    self.wanted.num_videos += r.num_videos;
+                    self.asked.push((r.num_audios, r.num_videos));
+                    let wanted = self.wanted.get_or_insert_default();
+                    wanted.num_audios += r.num_audios;
+                    wanted.num_videos += r.num_videos;
                 }
                 Some(Resp::Update(u)) => self.others.extend(u.participants),
                 _ => {}
             }
         }
-        if self.wanted != Default::default() && self.pending.is_none() {
-            let want = std::mem::take(&mut self.wanted);
+        // livekit-client offers again on every requirement (`RTCEngine.onMediaSectionsRequirement`)
+        if self.pending.is_none()
+            && let Some(want) = self.wanted.take()
+        {
+            let unused = self.unused;
             self.offer(|api| {
-                for (kind, n) in [(MediaKind::Audio, want.num_audios), (MediaKind::Video, want.num_videos)] {
-                    for _ in 0..n {
-                        api.add_media(kind, Direction::RecvOnly, None, None, None);
-                    }
+                add_receivers(api, want.num_audios, want.num_videos);
+                if let (0, 0, Some(mid)) = (want.num_audios, want.num_videos, unused) {
+                    // str0m makes no offer without a change: this one leaves everything as it was
+                    api.set_direction(mid, Direction::Inactive);
+                    api.set_direction(mid, Direction::RecvOnly);
                 }
             });
         }
@@ -267,6 +290,12 @@ impl Client {
     fn received(&self, codec: Codec) -> Vec<&Frame> {
         self.received.iter().filter(|f| f.codec == codec).collect()
     }
+}
+
+fn add_receivers(api: &mut SdpApi, audios: u32, videos: u32) -> Vec<Mid> {
+    let kinds = [(MediaKind::Audio, audios), (MediaKind::Video, videos)];
+    let each = kinds.into_iter().flat_map(|(kind, n)| (0..n).map(move |_| kind));
+    each.map(|kind| api.add_media(kind, Direction::RecvOnly, None, None, None)).collect()
 }
 
 struct Publication {
@@ -381,6 +410,25 @@ fn one_publishes_leaves_and_comes_back_and_the_other_follows() {
             assert_eq!(left.iter().map(|p| p.identity.as_str()).collect::<Vec<_>>(), ["tom"]);
             tom.received.clear();
         }
+    });
+}
+
+/// The listener has m-lines enough for the first track, so the engine asks for none and waits for
+/// an offer all the same.
+#[test]
+fn a_track_takes_a_media_section_that_was_offered_in_advance() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    tokio::task::LocalSet::new().block_on(&rt, async {
+        let shard = shard();
+        let mut tom = Client::join(&shard.engine, "tom").await;
+        tom.listen();
+        let mut maya = Client::join(&shard.engine, "maya").await;
+        until("tom is answered", &mut maya, &mut tom, |_, t| t.pending.is_none()).await;
+        let mut publication = maya.publish();
+        until("both connect", &mut maya, &mut tom, |m, t| m.rtc.is_connected() && t.rtc.is_connected()).await;
+        publication.next = Instant::now();
+        tom_hears_and_sees(&mut maya, &mut tom, &mut publication).await;
+        assert_eq!(tom.asked, [(0, 0)], "nothing was missing");
     });
 }
 
