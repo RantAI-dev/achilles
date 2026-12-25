@@ -139,6 +139,15 @@ its stream allocator for the person on the slow link: the state when the step be
 pairs count. An empty field means that nothing is known, and is not zero. LiveKit writes a line only when
 the state changes, so its log without a line means that the state never changed.
 
+`## Did the server react to the slow line` sits before the tables of numbers and lists, for each
+counted pair, side, received camera and rate step (`rate400`, `rate600`), whether the viewer saw a
+smaller height or a pause while the sender kept painting, with the time from the start of the step.
+It reads only the viewer's inbound camera stats and never the sender's outgoing rows, and names
+missing rows, a picture already at the lowest layer height, or an unreached step instead of calling
+them `no reaction`. If a side shows `no reaction` in every run of a step, one sentence above the
+table notes that its other numbers for that step mean little. The section is information only and
+changes no limit, no exit code, and voids nothing.
+
 ## What the rig can not say
 
 - **Not that two servers are equal.** `not worse` means it is not worse by more than the limit.

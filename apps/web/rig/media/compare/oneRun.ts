@@ -4,6 +4,7 @@ import type { Metric } from '../metrics/verdict.ts';
 import type { BrowserKind, ServerRecipe } from '../types.ts';
 import type { Stranger } from '../run/result.ts';
 import type { AllocatorStep } from './allocatorSteps.ts';
+import type { LineReaction } from './lineReaction.ts';
 import type { HeardSound } from './pausedSound.ts';
 import type { TimelinePart } from './timeline.ts';
 
@@ -65,6 +66,8 @@ export interface RunResult {
   versions: { server: string | null; browser: string | null; client: string | null };
   /** What the server's log says about its allocator in the `jitter` steps; empty when it says nothing. */
   allocator?: AllocatorStep[];
+  /** Whether the server reacted on the rate steps, from the shaped viewer's inbound camera stats. */
+  reaction?: LineReaction[];
   /** What was taken out of the sound of every track, in every part that was reached. */
   sound?: HeardSound[];
   /** Where too few packets came to check the loss, with the `label` of the timeline part. */

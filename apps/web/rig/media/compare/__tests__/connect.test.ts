@@ -206,4 +206,23 @@ describe('a run of the rig as numbers', () => {
     expect((await runs(request)).allocator).toEqual([{ label: 'jitter', began: 'STABLE', deficientMs: 10_000, stayed: true }]);
     rmSync(out, { recursive: true });
   });
+
+  test('reads events.ndjson to record whether the server reacted on rate steps', async () => {
+    const made = rig([clean, shaped, clean]);
+    const start = Date.UTC(2026, 0, 2, 3, 1);
+    made.steps.forEach(({ mark }, i) => Object.assign(mark, { start: start + (i - 1) * 40_000, end: start + i * 40_000 }));
+    const out = mkdtempSync(join(tmpdir(), 'connect-reaction-'));
+    const runs = rigRuns(() => {}, async () => made);
+    const request = { recipe: recipe('livekit'), browser: 'chrome' as const, timeline, cores: '0-3', serverCores: 1, out, ready: async () => {} };
+    expect((await runs(request)).reaction).toEqual([{ label: 'rate400', viewer: 'ana', from: 'ben', kind: 'no-rows' }]);
+    const rows = [
+      { k: 'stats', t: start - 1000, who: 'ana', from: 'ben', source: 'camera', dir: 'in', frameHeight: 360, framesDecoded: 10, packets: 20, packetsLost: 0 },
+      { k: 'stats', t: start + 3500, who: 'ana', from: 'ben', source: 'camera', dir: 'in', frameHeight: 180, framesDecoded: 20, packets: 40, packetsLost: 2 },
+    ];
+    writeFileSync(join(out, 'events.ndjson'), `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`);
+    expect((await runs(request)).reaction).toEqual([
+      { label: 'rate400', viewer: 'ana', from: 'ben', kind: 'smaller', afterMs: 3500, heightBefore: 360, lowestHeight: 180 },
+    ]);
+    rmSync(out, { recursive: true });
+  });
 });
