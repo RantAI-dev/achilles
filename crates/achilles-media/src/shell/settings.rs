@@ -85,11 +85,24 @@ impl Settings {
         let reached = |name, value: &str| {
             ip(value)
                 .filter(|ip| !ip.is_unspecified() && !ip.is_multicast())
+                .filter(|ip| *ip != IpAddr::V4(Ipv4Addr::BROADCAST))
                 .ok_or(error(name, "must be the IP address that clients reach"))
         };
         let node = reached(NODE_IP, &required(NODE_IP)?)?;
         let internal_ip = match read(INTERNAL_IP) {
-            Some(value) => Some(reached(INTERNAL_IP, &value)?).filter(|ip| *ip != node),
+            Some(value) => {
+                let inner = reached(INTERNAL_IP, &value)?;
+                // Clients try an IPv6 address first, and the outer one has to stay the first.
+                if inner.is_ipv4() != node.is_ipv4() {
+                    let message = "must be IPv4 or IPv6 as ACHILLES_MEDIA_NODE_IP is";
+                    return Err(error(INTERNAL_IP, message));
+                }
+                if inner.is_ipv4() != host.is_ipv4() {
+                    let message = "must be IPv4 or IPv6 as ACHILLES_HOST is";
+                    return Err(error(INTERNAL_IP, message));
+                }
+                Some(inner).filter(|ip| *ip != node)
+            }
             None => None,
         };
         let log_level = match read(LOG_LEVEL) {
@@ -152,8 +165,9 @@ const fn error(variable: &'static str, message: &'static str) -> SettingsError {
     SettingsError { variable, message }
 }
 
+/// An IPv4 address written as IPv6 is an IPv4 address.
 fn ip(value: &str) -> Option<IpAddr> {
-    value.parse().ok()
+    value.parse().ok().map(|ip: IpAddr| ip.to_canonical())
 }
 
 fn level(value: &str) -> Option<LevelFilter> {
@@ -175,7 +189,8 @@ fn network(value: &str) -> Option<IpCidr> {
     let Some((addr, prefix_len)) = value.split_once('/') else {
         return ip(value).map(IpCidr::host);
     };
-    let addr = ip(addr)?;
+    // As written: the length counts in that notation.
+    let addr = addr.parse().ok()?;
     let longest = IpCidr::host(addr).prefix_len;
     let prefix_len = prefix_len
         .parse::<u8>()
@@ -256,14 +271,57 @@ mod tests {
         for (value, expected) in [
             ("", None),
             ("10.203.71.11", ip("10.203.71.11")),
-            ("fd00::11", ip("fd00::11")),
+            ("::ffff:10.203.71.11", ip("10.203.71.11")),
             ("192.0.2.10", None),
+            ("::ffff:192.0.2.10", None),
         ] {
             let host = load(&[(INTERNAL_IP, value)]).unwrap().host;
             assert_eq!(host.internal_ip, expected, "{value}");
             assert_eq!((host.udp.len(), host.ice_tcp.listen.len()), (1, 1));
         }
         assert_eq!(load(&[]).unwrap().host.internal_ip, None);
+    }
+
+    #[test]
+    fn both_addresses_are_of_one_family_that_the_host_carries() {
+        let (v4, v6) = (("192.0.2.10", "10.203.71.11"), ("2001:db8::10", "fd00::11"));
+        let given = |host, node, inner| {
+            let changes = [(HOST, host), (NODE_IP, node), (INTERNAL_IP, inner)];
+            load(&changes).map(|settings| settings.host.internal_ip)
+        };
+        for (host, (node, inner)) in [
+            ("", v4),
+            ("127.0.0.1", v4),
+            ("::ffff:0.0.0.0", v4),
+            ("::", v6),
+            ("::1", v6),
+        ] {
+            assert_eq!(given(host, node, inner), Ok(ip(inner)), "{host} {node}");
+        }
+        for (host, node, inner, named) in [
+            ("::", v4.0, v6.1, NODE_IP),
+            ("::", v6.0, v4.1, NODE_IP),
+            ("", v6.0, v6.1, HOST),
+            ("::ffff:0.0.0.0", v6.0, v6.1, HOST),
+            ("::", v4.0, v4.1, HOST),
+        ] {
+            let refusal = given(host, node, inner).unwrap_err();
+            assert_eq!(refusal.variable, INTERNAL_IP);
+            assert!(refusal.message.contains(named), "{refusal}");
+        }
+    }
+
+    #[test]
+    fn a_network_of_ipv4_addresses_may_be_written_as_ipv6() {
+        let settings = load(&[(TRUSTED_PROXIES, "::ffff:10.0.0.0/104, ::ffff:192.0.2.1")]).unwrap();
+        for (address, trusted) in [
+            ("10.9.8.7", true),
+            ("192.0.2.1", true),
+            ("192.0.2.2", false),
+        ] {
+            let mut proxies = settings.shell.trusted_proxies.iter();
+            assert_eq!(proxies.any(|n| n.contains(ip(address).unwrap())), trusted);
+        }
     }
 
     #[test]
@@ -281,6 +339,7 @@ mod tests {
             (INTERNAL_IP, "0.0.0.0"),
             (INTERNAL_IP, "::"),
             (INTERNAL_IP, "224.0.0.1"),
+            (INTERNAL_IP, "255.255.255.255"),
             (SIGNAL_PORT, "0"),
             (TCP_PORT, "70000"),
             (UDP_PORT, "x"),
