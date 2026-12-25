@@ -1,0 +1,611 @@
+diff --git a/crates/rtc/src/fanout.rs b/crates/rtc/src/fanout.rs
+index 044fc3699..88a11cd28 100644
+--- a/crates/rtc/src/fanout.rs
++++ b/crates/rtc/src/fanout.rs
+@@ -252,8 +252,15 @@ impl Engine {
+                 if let Some(pc_id) = self.subs.get(&sub).map(|s| s.pc) {
+                     if let Some(pc) = self.pcs.get_mut(&pc_id) {
+                         pc.ice_restart_needed = true;
++                        if let Some((_, offer)) = &mut pc.pending {
++                            pc.offer_id += 1;
++                            offer.id = pc.offer_id;
++                        }
+                     }
++                    // an offer the client may never have got comes first; its answer
++                    // starts the next one (LiveKit: "ice restart pending")
+                     self.want_negotiation(pc_id);
++                    self.send_offer(sub, pc_id, now);
+                 }
+             }
+             Relay::Data { sub, kind, payload } => self.sub_data(sub, kind, &payload),
+@@ -564,20 +571,28 @@ impl Engine {
+         let Some((offer, pending)) = api.apply() else { return };
+         pc.offer_id += 1;
+         let offer_id = pc.offer_id;
+-        pc.pending = Some((pending, offer_id));
+         pc.negotiation_started = Some(now);
+         let mid_to_track_id =
+             s.downtracks.values().filter_map(|dt| dt.mid.map(|m| (m.to_string(), dt.meta.track_sid.clone()))).collect();
+-        let offer = Resp::Offer(pb::SessionDescription {
++        let offer = pb::SessionDescription {
+             r#type: "offer".into(),
+             sdp: offer.to_sdp_string(),
+             id: offer_id,
+             mid_to_track_id,
+-        });
++        };
++        pc.pending = Some((pending, Box::new(offer)));
+         if let Some(ufrag) = new_ufrag {
+             // keep the previous ufrag routable until the client switches over
+             self.add_ufrag(pc_id, ufrag);
+         }
++        self.send_offer(sub, pc_id, now);
++        self.mark_dirty(pc_id);
++    }
++
++    /// The offer that has no answer yet, if there is one.
++    fn send_offer(&mut self, sub: SubId, pc_id: PcId, now: Instant) {
++        let Some((_, offer)) = self.pcs.get(&pc_id).and_then(|pc| pc.pending.as_ref()) else { return };
++        let offer = Resp::Offer((**offer).clone());
+         self.sub_signal(sub, offer, now);
+         let cands = self.pcs.get(&pc_id).map(|pc| pc.local_candidates_json()).unwrap_or_default();
+         let n = cands.len();
+@@ -589,7 +604,6 @@ impl Engine {
+             });
+             self.sub_signal(sub, t, now);
+         }
+-        self.mark_dirty(pc_id);
+     }
+ 
+     fn sub_answer(&mut self, sub: SubId, sdp: &str, now: Instant) {
+diff --git a/crates/rtc/src/pc.rs b/crates/rtc/src/pc.rs
+index 11072ce32..481e85819 100644
+--- a/crates/rtc/src/pc.rs
++++ b/crates/rtc/src/pc.rs
+@@ -87,8 +87,9 @@ pub struct Pc {
+     pub next_timeout: Option<Instant>,
+     pub connected: bool,
+     pub ever_connected: bool,
+-    /// server-originated offer awaiting the client's answer (subscriber)
+-    pub pending: Option<(SdpPendingOffer, u32)>,
++    /// server-originated offer awaiting the client's answer (subscriber), and
++    /// what the client was sent
++    pub pending: Option<(SdpPendingOffer, Box<crabkit_proto::SessionDescription>)>,
+     pub offer_id: u32,
+     /// something changed that requires a new server offer
+     pub negotiation_needed: bool,
+@@ -236,7 +237,7 @@ impl Pc {
+ 
+     /// Accept the client's answer to our pending offer.
+     pub fn accept_answer(&mut self, sdp: &str) -> Result<(), String> {
+-        let Some((pending, _id)) = self.pending.take() else {
++        let Some((pending, _)) = self.pending.take() else {
+             return Err("no pending offer".into());
+         };
+         let answer = SdpAnswer::from_sdp_string(sdp).map_err(|e| format!("bad answer: {e}"))?;
+diff --git a/crates/rtc/src/tests.rs b/crates/rtc/src/tests.rs
+index b19eb1f1a..79e625d60 100644
+--- a/crates/rtc/src/tests.rs
++++ b/crates/rtc/src/tests.rs
+@@ -21,9 +21,11 @@ use crate::state::{Pid, PublishedTrack, TrackKey};
+ 
+ mod assign;
+ mod quiet;
++mod resume;
+ mod sections;
+ mod shard;
+ mod timers;
++mod wire;
+ 
+ fn config(limit: crabkit_config::LimitConfig) -> Rc<EngineConfig> {
+     let provider = str0m::crypto::from_feature_flags();
+diff --git a/crates/rtc/src/tests/quiet.rs b/crates/rtc/src/tests/quiet.rs
+index e69dac21d..5ddbfc482 100644
+--- a/crates/rtc/src/tests/quiet.rs
++++ b/crates/rtc/src/tests/quiet.rs
+@@ -1,5 +1,6 @@
+ //! People who send no signalling message for a long time.
+ 
++use super::wire::{DEWI, MAYA, hears, nets, s};
+ use super::*;
+ use crate::state::ParticipantState;
+ 
+@@ -56,3 +57,13 @@ fn a_person_without_media_goes_after_a_minute_however_much_they_send() {
+         assert_eq!(leave.expect("a reason").reason, pb::DisconnectReason::JoinFailure as i32);
+     }
+ }
++
++/// The same with real connections, which have to go on by themselves.
++#[test]
++fn a_call_goes_on_without_a_message() {
++    for mut net in nets() {
++        net.talk(s(120.0));
++        let since = net.now - s(0.5);
++        assert_eq!((hears(&net, DEWI, since), hears(&net, MAYA, since)), ([true; 2], [true; 2]));
++    }
++}
+diff --git a/crates/rtc/src/tests/resume.rs b/crates/rtc/src/tests/resume.rs
+new file mode 100644
+index 000000000..b7fc20301
+--- /dev/null
++++ b/crates/rtc/src/tests/resume.rs
+@@ -0,0 +1,25 @@
++//! What a client finds when it comes back with a new signal connection.
++
++use str0m::media::MediaKind::Audio;
++
++use super::wire::{DEWI, MAYA, ROOM, UP, hears, nets, resume, s};
++
++/// Somebody starts to publish while Maya has no signal connection, so the offer for it does not
++/// reach her. Her media goes on all the time.
++#[test]
++fn an_offer_that_was_not_read_comes_again_after_a_resume() {
++    for mut net in nets() {
++        net.clients[MAYA].is_mute = true;
++        let raka = net.join(ROOM, "raka");
++        net.publish(raka, Audio);
++        net.talk(s(2.0));
++        resume(&mut net);
++        net.talk(s(3.0));
++        // only Raka speaks
++        net.cut(DEWI, &[UP], true);
++        net.pass(s(0.5));
++        let since = net.now;
++        net.talk(s(2.0));
++        assert!(hears(&net, MAYA, since)[0], "Raka is not heard");
++    }
++}
+diff --git a/crates/rtc/src/tests/wire.rs b/crates/rtc/src/tests/wire.rs
+new file mode 100644
+index 000000000..76d95e2bf
+--- /dev/null
++++ b/crates/rtc/src/tests/wire.rs
+@@ -0,0 +1,448 @@
++//! Clients with real connections (ICE, DTLS and SRTP over loopback sockets) for
++//! one engine or several, on a clock of their own: a test of seconds takes
++//! milliseconds and does not depend on the load of the machine.
++
++use std::net::{SocketAddr, UdpSocket};
++
++use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
++use str0m::media::Direction;
++use str0m::net::{Protocol, Receive};
++use str0m::rtp::{ExtensionValues, RtpWrite};
++use str0m::{Candidate, Event, Input, Output, Rtc, RtcConfig};
++
++use super::*;
++use crate::engine::MediaSocket;
++use crate::udp::{TxBatch, bind_media_socket};
++
++const STEP: Duration = Duration::from_millis(20);
++/// Between two packets of sound and two pictures.
++const PACE: Duration = Duration::from_millis(40);
++
++/// The payload type str0m gives it.
++const OPUS: u8 = 111;
++
++/// The connection a client sends on, and the one it receives on.
++pub const UP: usize = 0;
++pub const DOWN: usize = 1;
++
++/// A packet a client received.
++#[derive(Debug, Clone)]
++pub struct Got {
++    pub at: Instant,
++    pub kind: MediaKind,
++    pub payload: Vec<u8>,
++}
++
++impl Got {
++    /// Made by the server so that a silent track arrives at all.
++    pub fn is_blank(&self) -> bool {
++        self.payload.len() < 4
++    }
++}
++
++struct Peer {
++    rtc: Rtc,
++    socket: UdpSocket,
++    addr: SocketAddr,
++    timeout: Instant,
++    pending: Option<SdpPendingOffer>,
++    /// every packet is lost, in both directions
++    cut: bool,
++}
++
++impl Peer {
++    fn new(now: Instant) -> Self {
++        let socket = UdpSocket::bind("127.0.0.1:0").expect("socket");
++        socket.set_nonblocking(true).expect("nonblocking");
++        let addr = socket.local_addr().expect("address");
++        let mut config = RtcConfig::new().set_rtp_mode(true).clear_codecs().enable_opus(true, false).enable_vp8(true);
++        // a browser goes on to check a pair that does not answer
++        config.set_max_stun_retransmits(100);
++        config.set_max_stun_rto(Duration::from_millis(2500));
++        let mut rtc = config.build(now);
++        rtc.add_local_candidate(Candidate::host(addr, "udp").expect("candidate"));
++        Self { rtc, socket, addr, timeout: now, pending: None, cut: false }
++    }
++}
++
++pub struct Client {
++    pub engine: usize,
++    pub joined: crate::session::Joined,
++    peers: [Peer; 2],
++    pub got: Vec<Got>,
++    /// its signal connection takes nothing and brings nothing
++    pub is_mute: bool,
++    /// one connection for both directions: sections it still has to offer
++    sections: Vec<MediaKind>,
++    pub mic: Option<Mid>,
++    pub cam: Option<Mid>,
++    /// number of the next packets
++    pub next: u32,
++    keyframe: bool,
++}
++
++type Mesh = Rc<RefCell<Vec<(usize, Vec<Relay>)>>>;
++
++pub struct Net {
++    pub now: Instant,
++    pub engines: Vec<Engine>,
++    addrs: Vec<SocketAddr>,
++    pub clients: Vec<Client>,
++    /// clients use one connection, [`UP`], for both directions
++    pub single_pc: bool,
++    mesh: Mesh,
++    last_tick: Instant,
++}
++
++fn engine_at(shard: u16) -> (Engine, SocketAddr) {
++    let Ok(mut cfg) = Rc::try_unwrap(config(Default::default())) else { unreachable!() };
++    let socket = bind_media_socket("127.0.0.1:0".parse().expect("address"), false).expect("socket");
++    let addr = socket.local_addr().expect("address");
++    cfg.rtc.candidates = vec![addr];
++    cfg.fanout_threshold = if shard == 0 { 0 } else { 1000 };
++    let tx = TxBatch::new(socket);
++    (Engine::new(Rc::new(cfg), vec![MediaSocket { advertised: addr, tx }]).expect("engine"), addr)
++}
++
++pub fn join_params(room: &str, identity: &str, protocol: i32) -> JoinParams {
++    let grants = ClaimGrants {
++        identity: identity.into(),
++        video: Some(VideoGrant { room_join: true, room: room.into(), ..Default::default() }),
++        ..Default::default()
++    };
++    JoinParams {
++        room: room.into(),
++        grants,
++        client: pb::ClientInfo { protocol, ..Default::default() },
++        auto_subscribe: true,
++        auto_subscribe_data_track: false,
++        adaptive_stream: false,
++        reconnect: false,
++        reconnect_reason: 0,
++        disable_ice_lite: false,
++        metadata: None,
++        attributes: None,
++        room_config: None,
++        single_pc: false,
++        add_track_requests: Vec::new(),
++        publisher_offer: None,
++        ice_servers: Vec::new(),
++    }
++}
++
++impl Net {
++    pub fn new() -> Self {
++        Self::with(1)
++    }
++
++    /// Two shards of one server: rooms live on the first, connections that
++    /// receive on the second.
++    pub fn two_shards() -> Self {
++        let mut net = Self::with(2);
++        let load: Arc<[std::sync::atomic::AtomicUsize]> = Arc::from([1000.into(), 0.into()]);
++        for (i, e) in net.engines.iter_mut().enumerate() {
++            let mesh = net.mesh.clone();
++            let send = move |to: u16, batch, _| {
++                mesh.borrow_mut().push((usize::from(to), batch));
++                true
++            };
++            e.set_mesh(i as u16, load.clone(), Box::new(send));
++        }
++        net
++    }
++
++    pub fn single_pc() -> Self {
++        Self { single_pc: true, ..Self::with(1) }
++    }
++
++    fn with(n: u16) -> Self {
++        let (engines, addrs) = (0..n).map(engine_at).unzip();
++        let now = Instant::now();
++        Self { now, engines, addrs, clients: Vec::new(), single_pc: false, mesh: Mesh::default(), last_tick: now }
++    }
++
++    pub fn join(&mut self, room: &str, identity: &str) -> usize {
++        self.join_as(JoinParams { single_pc: self.single_pc, ..join_params(room, identity, 16) })
++    }
++
++    /// Rooms live on the first engine.
++    pub fn join_as(&mut self, params: JoinParams) -> usize {
++        let joined = self.engines[0].join(params, self.now).expect("join");
++        self.clients.push(Client {
++            engine: 0,
++            joined,
++            peers: [Peer::new(self.now), Peer::new(self.now)],
++            got: Vec::new(),
++            is_mute: false,
++            sections: Vec::new(),
++            mic: None,
++            cam: None,
++            next: 1,
++            keyframe: true,
++        });
++        self.clients.len() - 1
++    }
++
++    /// A new signal connection for the same participant. The answer is what the server says.
++    pub fn resume(&mut self, who: usize, room: &str, identity: &str) -> Result<(), crate::session::JoinError> {
++        let params = JoinParams { reconnect: true, single_pc: self.single_pc, ..join_params(room, identity, 16) };
++        let joined = self.engines[0].join(params, self.now)?;
++        let c = &mut self.clients[who];
++        (c.joined, c.is_mute) = (joined, false);
++        self.settle();
++        Ok(())
++    }
++
++    pub fn signal(&mut self, who: usize, message: Req) {
++        let c = &self.clients[who];
++        let message = pb::SignalRequest { message: Some(message) };
++        self.engines[c.engine].on_signal(c.joined.pid, message, self.now);
++        self.engines[c.engine].process(self.now);
++    }
++
++    /// Announce and offer a microphone or a camera.
++    pub fn publish(&mut self, who: usize, kind: MediaKind) {
++        let (cid, typ, source) = if kind == MediaKind::Audio {
++            ("mic", pb::TrackType::Audio, pb::TrackSource::Microphone)
++        } else {
++            ("cam", pb::TrackType::Video, pb::TrackSource::Camera)
++        };
++        let add = pb::AddTrackRequest {
++            cid: cid.into(),
++            name: cid.into(),
++            r#type: typ as i32,
++            source: source as i32,
++            ..Default::default()
++        };
++        self.signal(who, Req::AddTrack(add));
++        let mut mid = None;
++        self.offer(who, |api| mid = Some(api.add_media(kind, Direction::SendOnly, Some("stream".into()), Some(cid.into()), None)));
++        let c = &mut self.clients[who];
++        *(if kind == MediaKind::Audio { &mut c.mic } else { &mut c.cam }) = mid;
++    }
++
++    /// New ICE credentials for the connection it sends on.
++    pub fn restart_ice(&mut self, who: usize) {
++        self.offer(who, |api| {
++            api.ice_restart(true);
++        });
++    }
++
++    fn offer(&mut self, who: usize, change: impl FnOnce(&mut str0m::change::SdpApi<'_>)) {
++        let up = &mut self.clients[who].peers[UP];
++        let mut api = up.rtc.sdp_api();
++        change(&mut api);
++        let (offer, pending) = api.apply().expect("something to offer");
++        up.pending = Some(pending);
++        let sdp = offer.to_sdp_string();
++        self.signal(who, Req::Offer(pb::SessionDescription { r#type: "offer".into(), sdp, id: 1, ..Default::default() }));
++    }
++
++    /// All packets of these connections are lost from now on, or none.
++    pub fn cut(&mut self, who: usize, ways: &[usize], cut: bool) {
++        for way in ways {
++            self.clients[who].peers[*way].cut = cut;
++        }
++    }
++
++    /// For `time`, everybody who publishes sends a packet of sound and a picture
++    /// every 40 ms, whether it arrives or not.
++    pub fn talk(&mut self, time: Duration) {
++        let end = self.now + time;
++        while self.now < end {
++            for who in 0..self.clients.len() {
++                self.speak(who);
++            }
++            self.pass(PACE);
++        }
++    }
++
++    fn speak(&mut self, who: usize) {
++        let (now, c) = (self.now, &mut self.clients[who]);
++        let n = c.next;
++        c.next += 1;
++        let rtc = &mut c.peers[UP].rtc;
++        if let Some(mid) = c.mic {
++            let ext = ExtensionValues { mid: Some(mid), audio_level: Some(-10), voice_activity: Some(true), ..Default::default() };
++            let mut api = rtc.direct_api();
++            let tx = api.stream_tx_by_mid(mid, None).expect("negotiated");
++            tx.write_rtp(RtpWrite::new(OPUS.into(), u64::from(n).into(), n * 1920, now, vec![0xf8; 20]).ext_vals(ext));
++        }
++        if let Some(mid) = c.cam {
++            // VP8: payload descriptor, then the first bytes of the frame
++            let frame: &[u8] = if std::mem::take(&mut c.keyframe) {
++                &[0x10, 0x10, 0, 0, 0x9d, 0x01, 0x2a, 0x80, 2, 0x68, 1]
++            } else {
++                &[0x10, 0x11, 0, 0, 0, 0, 0]
++            };
++            let pt = rtc.media(mid).expect("negotiated").remote_pts()[0];
++            let ext = ExtensionValues { mid: Some(mid), ..Default::default() };
++            let mut api = rtc.direct_api();
++            let tx = api.stream_tx_by_mid(mid, None).expect("negotiated");
++            tx.write_rtp(RtpWrite::new(pt, u64::from(n).into(), n * 3600, now, frame.to_vec()).marker(true).ext_vals(ext));
++        }
++        self.settle();
++    }
++
++    /// Time passes. Nobody sends a ping over signalling: the media is enough.
++    pub fn pass(&mut self, time: Duration) {
++        let end = self.now + time;
++        while self.now < end {
++            self.now += STEP;
++            self.settle();
++        }
++    }
++
++    /// Everything that is due now, until nothing moves any more.
++    pub fn settle(&mut self) {
++        loop {
++            let mut moved = false;
++            for i in 0..self.clients.len() {
++                moved |= self.step(i);
++            }
++            let tick = self.now.duration_since(self.last_tick) >= Duration::from_millis(100);
++            for e in &mut self.engines {
++                if e.next_deadline().is_some_and(|t| t <= self.now) {
++                    e.on_timeout(self.now);
++                }
++                if tick {
++                    e.tick(self.now);
++                }
++            }
++            if tick {
++                self.last_tick = self.now;
++            }
++            let batches = std::mem::take(&mut *self.mesh.borrow_mut());
++            for (to, batch) in batches {
++                moved = true;
++                self.engines[to].on_relay_batch(batch, self.now);
++            }
++            if !moved {
++                return;
++            }
++        }
++    }
++
++    fn step(&mut self, who: usize) -> bool {
++        let now = self.now;
++        let mut moved = false;
++        if !self.clients[who].is_mute {
++            for message in self.clients[who].joined.signal.take_all() {
++                moved = true;
++                self.hear(who, message.into_message().message);
++            }
++        }
++        if self.clients[who].peers[UP].pending.is_none() && !self.clients[who].sections.is_empty() {
++            moved = true;
++            let sections = std::mem::take(&mut self.clients[who].sections);
++            self.offer(who, |api| {
++                for kind in sections {
++                    api.add_media(kind, Direction::RecvOnly, None, None, None);
++                }
++            });
++        }
++        let c = &mut self.clients[who];
++        for peer in &mut c.peers {
++            let mut buffer = [0; 2048];
++            loop {
++                // what one packet brings is taken before the next one comes
++                let arrived = peer.socket.recv_from(&mut buffer).ok();
++                moved |= arrived.is_some();
++                if let Some((n, source)) = arrived.filter(|_| !peer.cut) {
++                    let contents = buffer[..n].try_into().expect("a packet");
++                    let received = Receive { proto: Protocol::Udp, source, destination: peer.addr, contents };
++                    peer.rtc.handle_input(Input::Receive(now, received)).expect("receive");
++                } else if arrived.is_none() {
++                    peer.rtc.handle_input(Input::Timeout(now)).expect("time");
++                }
++                // an error is the end of a handshake that nobody answered
++                while let Ok(output) = peer.rtc.poll_output() {
++                    match output {
++                        Output::Timeout(at) => {
++                            moved |= at != peer.timeout && at <= now;
++                            peer.timeout = at;
++                            break;
++                        }
++                        Output::Transmit(_) if peer.cut => moved = true,
++                        Output::Transmit(t) => {
++                            moved = true;
++                            let to = self.addrs.iter().position(|a| *a == t.destination).unwrap_or(c.engine);
++                            self.engines[to].on_datagram(now, 0, peer.addr, &t.contents);
++                        }
++                        Output::Event(Event::RtpPacket(p)) => {
++                            let mid = peer.rtc.direct_api().stream_rx(&p.header.ssrc).expect("a stream").mid();
++                            let kind = peer.rtc.media(mid).expect("a section").kind();
++                            c.got.push(Got { at: now, kind, payload: p.payload.to_vec() });
++                        }
++                        Output::Event(Event::KeyframeRequest(_)) => c.keyframe = true,
++                        Output::Event(_) => {}
++                    }
++                }
++                if arrived.is_none() {
++                    break;
++                }
++            }
++        }
++        moved
++    }
++
++    fn hear(&mut self, who: usize, message: Option<Resp>) {
++        let c = &mut self.clients[who];
++        match message {
++            Some(Resp::Answer(a)) => {
++                let answer = SdpAnswer::from_sdp_string(&a.sdp).expect("answer");
++                let pending = c.peers[UP].pending.take().expect("an offer to answer");
++                c.peers[UP].rtc.sdp_api().accept_answer(pending, answer).expect("accept the answer");
++            }
++            Some(Resp::Offer(o)) => {
++                let offer = SdpOffer::from_sdp_string(&o.sdp).expect("offer");
++                let answer = c.peers[DOWN].rtc.sdp_api().accept_offer(offer).expect("accept the offer");
++                let sdp = answer.to_sdp_string();
++                self.signal(who, Req::Answer(pb::SessionDescription { r#type: "answer".into(), sdp, id: o.id, ..Default::default() }));
++            }
++            Some(Resp::MediaSectionsRequirement(m)) => {
++                c.sections.extend(std::iter::repeat_n(MediaKind::Audio, m.num_audios as usize));
++                c.sections.extend(std::iter::repeat_n(MediaKind::Video, m.num_videos as usize));
++            }
++            _ => {}
++        }
++    }
++}
++
++pub const ROOM: &str = "standup";
++pub const MAYA: usize = 0;
++pub const DEWI: usize = 1;
++
++pub fn s(seconds: f32) -> Duration {
++    Duration::from_secs_f32(seconds)
++}
++
++/// Maya and Dewi see and hear each other.
++pub fn call(mut net: Net) -> Net {
++    for name in ["maya", "dewi"] {
++        let who = net.join(ROOM, name);
++        net.publish(who, MediaKind::Audio);
++        net.pass(s(0.5));
++        net.publish(who, MediaKind::Video);
++    }
++    net.pass(s(1.0));
++    net.talk(s(6.0));
++    let since = net.now - s(0.5);
++    assert_eq!((hears(&net, DEWI, since), hears(&net, MAYA, since)), ([true; 2], [true; 2]), "the call works");
++    net
++}
++
++pub fn nets() -> [Net; 3] {
++    [call(Net::new()), call(Net::two_shards()), call(Net::single_pc())]
++}
++
++/// Whether sound and pictures arrived since.
++pub fn hears(net: &Net, who: usize, since: Instant) -> [bool; 2] {
++    [MediaKind::Audio, MediaKind::Video].map(|kind| net.clients[who].got.iter().any(|g| g.at > since && g.kind == kind && !g.is_blank()))
++}
++
++/// The client comes back with a new signal connection and restarts ICE.
++pub fn resume(net: &mut Net) {
++    net.resume(MAYA, ROOM, "maya").expect("the person is still there");
++    net.restart_ice(MAYA);
++}

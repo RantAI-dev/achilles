@@ -1,5 +1,6 @@
 //! People who send no signalling message for a long time.
 
+use super::wire::{DEWI, MAYA, hears, nets, s};
 use super::*;
 use crate::state::ParticipantState;
 
@@ -54,5 +55,15 @@ fn a_person_without_media_goes_after_a_minute_however_much_they_send() {
             _ => None,
         });
         assert_eq!(leave.expect("a reason").reason, pb::DisconnectReason::JoinFailure as i32);
+    }
+}
+
+/// The same with real connections, which have to go on by themselves.
+#[test]
+fn a_call_goes_on_without_a_message() {
+    for mut net in nets() {
+        net.talk(s(120.0));
+        let since = net.now - s(0.5);
+        assert_eq!((hears(&net, DEWI, since), hears(&net, MAYA, since)), ([true; 2], [true; 2]));
     }
 }

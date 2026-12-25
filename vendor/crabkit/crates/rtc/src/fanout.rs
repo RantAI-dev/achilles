@@ -252,8 +252,15 @@ impl Engine {
                 if let Some(pc_id) = self.subs.get(&sub).map(|s| s.pc) {
                     if let Some(pc) = self.pcs.get_mut(&pc_id) {
                         pc.ice_restart_needed = true;
+                        if let Some((_, offer)) = &mut pc.pending {
+                            pc.offer_id += 1;
+                            offer.id = pc.offer_id;
+                        }
                     }
+                    // an offer the client may never have got comes first; its answer
+                    // starts the next one (LiveKit: "ice restart pending")
                     self.want_negotiation(pc_id);
+                    self.send_offer(sub, pc_id, now);
                 }
             }
             Relay::Data { sub, kind, payload } => self.sub_data(sub, kind, &payload),
@@ -564,20 +571,28 @@ impl Engine {
         let Some((offer, pending)) = api.apply() else { return };
         pc.offer_id += 1;
         let offer_id = pc.offer_id;
-        pc.pending = Some((pending, offer_id));
         pc.negotiation_started = Some(now);
         let mid_to_track_id =
             s.downtracks.values().filter_map(|dt| dt.mid.map(|m| (m.to_string(), dt.meta.track_sid.clone()))).collect();
-        let offer = Resp::Offer(pb::SessionDescription {
+        let offer = pb::SessionDescription {
             r#type: "offer".into(),
             sdp: offer.to_sdp_string(),
             id: offer_id,
             mid_to_track_id,
-        });
+        };
+        pc.pending = Some((pending, Box::new(offer)));
         if let Some(ufrag) = new_ufrag {
             // keep the previous ufrag routable until the client switches over
             self.add_ufrag(pc_id, ufrag);
         }
+        self.send_offer(sub, pc_id, now);
+        self.mark_dirty(pc_id);
+    }
+
+    /// The offer that has no answer yet, if there is one.
+    fn send_offer(&mut self, sub: SubId, pc_id: PcId, now: Instant) {
+        let Some((_, offer)) = self.pcs.get(&pc_id).and_then(|pc| pc.pending.as_ref()) else { return };
+        let offer = Resp::Offer((**offer).clone());
         self.sub_signal(sub, offer, now);
         let cands = self.pcs.get(&pc_id).map(|pc| pc.local_candidates_json()).unwrap_or_default();
         let n = cands.len();
@@ -589,7 +604,6 @@ impl Engine {
             });
             self.sub_signal(sub, t, now);
         }
-        self.mark_dirty(pc_id);
     }
 
     fn sub_answer(&mut self, sub: SubId, sdp: &str, now: Instant) {

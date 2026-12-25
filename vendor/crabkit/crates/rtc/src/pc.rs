@@ -87,8 +87,9 @@ pub struct Pc {
     pub next_timeout: Option<Instant>,
     pub connected: bool,
     pub ever_connected: bool,
-    /// server-originated offer awaiting the client's answer (subscriber)
-    pub pending: Option<(SdpPendingOffer, u32)>,
+    /// server-originated offer awaiting the client's answer (subscriber), and
+    /// what the client was sent
+    pub pending: Option<(SdpPendingOffer, Box<crabkit_proto::SessionDescription>)>,
     pub offer_id: u32,
     /// something changed that requires a new server offer
     pub negotiation_needed: bool,
@@ -236,7 +237,7 @@ impl Pc {
 
     /// Accept the client's answer to our pending offer.
     pub fn accept_answer(&mut self, sdp: &str) -> Result<(), String> {
-        let Some((pending, _id)) = self.pending.take() else {
+        let Some((pending, _)) = self.pending.take() else {
             return Err("no pending offer".into());
         };
         let answer = SdpAnswer::from_sdp_string(sdp).map_err(|e| format!("bad answer: {e}"))?;
