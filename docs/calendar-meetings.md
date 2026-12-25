@@ -609,8 +609,9 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   connect microphone and camera (directly or from the lobby), and after a reconnect if missed. The
   client reads recording state from the meeting payload, realtime events, and LiveKit's room recording
   flag. When a full reconnect begins, the page turns microphone, camera and screen share off unless its
-  consent check allows them, and brings microphone and camera back after the check. Start,
-  stop, and delete are audited. `PUT .../recordings/{recordingId}/consent` with
+  consent check allows them, and brings microphone and camera back after the check. During a full
+  reconnect the page publishes no track. Devices that the check allows go out right after it, and a running
+  screen share goes on without a new choice of window. Start, stop, and delete are audited. `PUT .../recordings/{recordingId}/consent` with
   `connectionId`, `decision` (`stay` or `withdraw`) and `revision` stores the caller's own answer for one
   of their connections and returns the answer that holds for it. The client counts `revision` per connection
   from 1, and a repeated or older revision changes nothing. The limits on answers and connections refuse

@@ -11,12 +11,14 @@
  * capture is already running by then, so the browser's own questions come without delay.
  *
  * Right before the announcement the page asks once more whether the track may go out. A track that was
- * turned off while it waited is not announced, and its capture stops.
+ * turned off while it waited is not announced, and its capture stops. During a full reconnect no track goes out: it is
+ * kept until the decision after it (keptTracks.ts).
  *
  * This file names no LiveKit types, for the reason given in screenShareConfig.ts.
  */
 
 import { followDeviceSwitches, type SwitchingParticipant } from './deviceSwitches';
+import type { KeptTracks } from './keptTracks';
 
 /** Longest wait, counted from the first track's announcement. After it the second track starts anyway. */
 export const MEDIA_CONFIRM_CAP_MS = 4000;
@@ -36,7 +38,12 @@ type Publish = (track: OutgoingTrack, ...rest: unknown[]) => Promise<Publication
 
 /** The parts of the client's room this needs. `publish` and `participantInfo` are not in the client's public types. */
 interface PublishingRoom {
-  localParticipant: SwitchingParticipant & { publish?: Publish; unpublishTrack?(track: OutgoingTrack): Promise<unknown>; participantInfo?: { tracks?: { sid: string; mid: string }[] } };
+  localParticipant: SwitchingParticipant & {
+    publish?: Publish;
+    unpublishTrack?(track: OutgoingTrack, stop: boolean): Promise<unknown>;
+    on?(event: 'localSenderCreated', listener: (sender: { replaceTrack(track: null): Promise<void> }, track: OutgoingTrack) => void): unknown;
+    participantInfo?: { tracks?: { sid: string; mid: string }[] };
+  };
   engine?: { pcManager?: { publisher?: { getLocalDescription?(): { sdp?: string } | null | undefined } } };
 }
 
@@ -52,15 +59,33 @@ interface Announcement {
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** `mayPublish` is asked for every track, also for one that did not wait. */
-export function publishTracksInOrder(room: object, mayPublish: () => boolean): void {
+export function publishTracksInOrder(room: object, mayPublish: () => boolean, kept?: KeptTracks): void {
   const { localParticipant: participant } = room as PublishingRoom;
   const publish = participant.publish?.bind(participant);
   if (!publish) return;
   const latest = new Map<string, Promise<Announcement>>();
-  const isTurnedOff = followDeviceSwitches(participant);
+  const isTurnedOff = followDeviceSwitches(participant, kept);
+  const emptied = new WeakSet<OutgoingTrack>();
 
   // A muted track sends nothing. It goes out, so that it can be turned on later without a new capture.
-  const mayGoOut = (track: OutgoingTrack): boolean => track.isMuted === true || (!isTurnedOff(track.source) && mayPublish());
+  const isWanted = (track: OutgoingTrack): boolean => track.isMuted === true || (!isTurnedOff(track.source) && mayPublish());
+  const mayGoOut = (track: OutgoingTrack): boolean => !kept?.isWaiting() && isWanted(track);
+  /** Whether a track that does not go out now can still do so later. The decision after a reconnect tells about the page. */
+  const mayStay = (track: OutgoingTrack): boolean =>
+    kept !== undefined && (kept.isWaiting() ? track.isMuted === true || !isTurnedOff(track.source) : isWanted(track));
+
+  // The client can create the sender long after it was asked to publish. An empty sender sends nothing until it is gone.
+  participant.on?.('localSenderCreated', (sender, track) => {
+    if (mayGoOut(track)) return;
+    emptied.add(track);
+    void sender.replaceTrack(null).catch(() => undefined);
+  });
+
+  const takeBack = (track: OutgoingTrack, options: unknown): void => {
+    const stays = mayStay(track);
+    const gone = Promise.resolve(participant.unpublishTrack?.(track, !stays)).catch(() => undefined);
+    if (stays) kept!.keep(track, options, gone);
+  };
 
   // An offer that names the track by its announced id is confirmation enough, so nobody waits then.
   const offerNamesTrack = (id: string): boolean =>
@@ -93,16 +118,18 @@ export function publishTracksInOrder(room: object, mayPublish: () => boolean): v
         // The next one still waits for the track before this one.
         own.failed = true;
         announce(first ?? own);
-        track.stop();
+        if (!ended && mayStay(track)) kept!.keep(track, rest[0]);
+        else track.stop();
         // A call that turns the device off looks for a publish on its way every 20 ms, for ten seconds.
         await pause(MEDIA_CONFIRM_POLL_MS);
         return undefined;
       }
       announce(own);
+      emptied.delete(track);
       const publication = await publish(track, ...rest);
       own.sid = publication?.trackSid;
-      // Sound of a share that the server confirms after the share was turned off is taken back at once.
-      if (track.source === 'screen_share_audio' && !mayGoOut(track)) void participant.unpublishTrack?.(track).catch(() => undefined);
+      // What was turned off, or cut off, while the server had not confirmed it yet is taken back at once.
+      if (emptied.has(track) || !mayGoOut(track)) takeBack(track, rest[0]);
       return publication;
     } catch (error) {
       own.failed = true;
