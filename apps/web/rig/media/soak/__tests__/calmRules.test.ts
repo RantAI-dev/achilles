@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { judgeSoak } from '../judge.ts';
+import { judgeCalmAllTime } from '../calmJudge.ts';
 import { buildPlan } from '../plan.ts';
 import type { CalmMinute } from '../types.ts';
-import { healthyFixture, HOUR, MIN, rowOf, T0, toldFixture } from './made.ts';
+import { healthyFixture, HOUR, MIN, T0, toldFixture } from './made.ts';
 
-const CALM = 'Calm room, all the time';
+/** The calm row alone: the whole judge would take five times as long for each case. */
+const calmOf = (f: ReturnType<typeof healthyFixture>) =>
+  judgeCalmAllTime(f.config, f.acts, f.samples, f.calmMinutes, T0, f.acts.at(-1)!.t, []);
 
 /** Takes the sound of `cleo` as `ana` hears it away for `goneMs` of every minute from `from` on. */
 function silence(from: number, goneMs: number | null, reason: string | null = null) {
@@ -15,26 +17,26 @@ function silence(from: number, goneMs: number | null, reason: string | null = nu
     way.soundGoneMs = goneMs;
     way.soundReason = reason;
   }
-  return judgeSoak(f);
+  return calmOf(f);
 }
 
 describe('sound that is gone altogether', () => {
   test('one direction silent from the seventh hour on fails', () => {
-    const row = rowOf(silence(6 * HOUR, MIN), CALM);
+    const row = silence(6 * HOUR, MIN);
     expect(row.outcome).toBe('fails');
     expect(row.detail).toContain('ana<-cleo carried no sound');
   });
 
   test('silent for the last hour of the calm room fails', () => {
-    expect(rowOf(silence(7 * HOUR, 0.96 * MIN), CALM).outcome).toBe('fails');
+    expect(silence(7 * HOUR, 0.96 * MIN).outcome).toBe('fails');
   });
 
   test('40 s of a minute gone is not this fault', () => {
-    expect(rowOf(silence(6 * HOUR, 40_000), CALM).outcome).toBe('holds');
+    expect(silence(6 * HOUR, 40_000).outcome).toBe('holds');
   });
 
   test('a minute whose sound device was unsteady says nothing', () => {
-    const row = rowOf(silence(6 * HOUR, null, 'unsteady-clock'), CALM);
+    const row = silence(6 * HOUR, null, 'unsteady-clock');
     expect(row.outcome === 'fails').toBe(false);
   });
 
@@ -43,7 +45,7 @@ describe('sound that is gone altogether', () => {
     const way = f.calmMinutes.at(-3)!.ways![0]!;
     way.soundGoneMs = 30_000;
     way.soundJudgedMs = 31_000;
-    expect(rowOf(judgeSoak(f), CALM).outcome).toBe('fails');
+    expect(calmOf(f).outcome).toBe('fails');
   });
 });
 
@@ -57,7 +59,6 @@ const dead = (m: CalmMinute, viewer: string, from: string) => {
   way.picturesPerSecond = 0;
   way.frozenMs = null;
 };
-const calmOf = (f: ReturnType<typeof toldFixture>) => rowOf(judgeSoak(f), CALM);
 
 describe('an excuse belongs to one person', () => {
   test('a run in which only the reloading person was away holds', () => {
@@ -165,7 +166,7 @@ describe('a folder made with another plan', () => {
     f.acts.sort((a, b) => a.t - b.t);
     const at = f.acts.find((a) => a.who === 'cleo')!.t;
     Object.assign(f.calmMinutes.find((m) => m.start <= at && m.end > at)!, { voided: true, voidReason: 'reload' });
-    const [, measured, expected] = /(\d+)\/(\d+) measured/.exec(calmOf(f as ReturnType<typeof toldFixture>).detail)!;
+    const [, measured, expected] = /(\d+)\/(\d+) measured/.exec(calmOf(f).detail)!;
     expect(measured).toBe(expected);
   });
 });
