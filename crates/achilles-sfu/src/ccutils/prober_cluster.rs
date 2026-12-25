@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Rust port of pkg/sfu/ccutils/prober.go:305-309 and :417-579 at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-7, the time is an argument, the listener's calls are returned, no lock. The rest of the file is in prober.rs.
+// Rust port of pkg/sfu/ccutils/prober.go:305-309 and :417-579 at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences: nothing is logged, the time is an argument, the listener's calls are returned, no lock. The rest of the file is in prober.rs.
 
 //! One probe cluster: how many probe bytes it should have sent by when.
 

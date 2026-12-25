@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Rust port of pkg/sfu/pacer/probe_observer.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-7, the time is an argument, the listener's call is a return value, no lock.
+// Rust port of pkg/sfu/pacer/probe_observer.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences: nothing is logged, the time is an argument, the listener's call is a return value, no lock.
 
 //! Counts what was really sent while a probe cluster runs, and says when it is complete.
 //!
