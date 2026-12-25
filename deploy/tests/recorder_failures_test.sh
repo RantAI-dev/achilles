@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Round-3 failure-path tests for the standalone staging recorder scripts: failing docker ps /
+# Failure-path tests for the standalone staging recorder scripts: failing docker ps /
 # inspect / psql calls, second-up RestartCount handling, settle validation, restore.sh rollback
 # and signal trap, install.sh xtrace on filled key, recorder.sh status and locks.
 set -uo pipefail
@@ -410,13 +410,13 @@ rm -f "$FAKE_DIR/rec-svc-ps-fail-after-up"
 printf 'up-boom-detail\n' >"$FAKE_DIR/up-fail-msg"; : >"$FAKE_DIR/log"
 run recorder.sh up; expect_nonzero; has_re '^rec-down$'
 grep -qF "up-boom-detail" "$T/out" || fail "missing up output: $(cat "$T/out")"
-# Failing cleanup down during failed up warns and still runs volume-rm (recorder.sh:100).
+# Failing cleanup down during failed up warns and still runs volume-rm.
 : >"$FAKE_DIR/rec-down-fail"; : >"$FAKE_DIR/log"
 run recorder.sh up; expect_nonzero; has_re '^rec-down$'; has_re '^volume-rm$'
 grep -qF "warning: failed to stop recorder after failure" "$T/out" || fail "missing cleanup down warning: $(cat "$T/out")"
 rm -f "$FAKE_DIR/up-fail-msg" "$FAKE_DIR/rec-down-fail"
 
-# Failing first docker inspect in check_started_services cleans up with message (recorder.sh:137).
+# Failing first docker inspect in check_started_services cleans up with message.
 rm -f "$FAKE_DIR/insp-count" "$FAKE_DIR/cap-insp-count" "$FAKE_DIR/cap-cid" "$FAKE_DIR/rec-exists"
 echo "cap-new" >"$FAKE_DIR/up-creates-new"; echo "cmp-1" >"$FAKE_DIR/cmp-cid"
 : >"$FAKE_DIR/cap-inspect-fail"; : >"$FAKE_DIR/log"
@@ -424,7 +424,7 @@ run recorder.sh up; expect_nonzero; has_re '^rec-down$'
 grep -qF "could not inspect recorder-capture container" "$T/out" || fail "missing first inspect error: $(cat "$T/out")"
 rm -f "$FAKE_DIR/cap-inspect-fail"
 
-# Failing docker inspect after settle in check_started_services cleans up with message (recorder.sh:164).
+# Failing docker inspect after settle in check_started_services cleans up with message.
 rm -f "$FAKE_DIR/insp-count" "$FAKE_DIR/cap-insp-count" "$FAKE_DIR/cap-cid"
 : >"$FAKE_DIR/cap-inspect-fail-after-settle"; : >"$FAKE_DIR/log"
 run recorder.sh up; expect_nonzero; has_re '^rec-down$'
@@ -460,14 +460,14 @@ has_re '^rec-start .* recorder-capture$'
 grep -qF "server failed to start" "$T/out" || fail "missing server start warning: $(cat "$T/out")"
 rm -f "$FAKE_DIR/server-up-fail"
 
-# Recorder fails to start after swap -> server is STILL started back up and failure named (restore.sh:61).
+# Recorder fails to start after swap -> server is STILL started back up and failure named.
 : >"$FAKE_DIR/rec-start-fail"; : >"$FAKE_DIR/log"
 run restore.sh "$T/dump"; expect_nonzero
 has_re '^up server$'
 grep -qF "recorder failed to start" "$T/out" || fail "missing recorder start warning: $(cat "$T/out")"
 rm -f "$FAKE_DIR/rec-start-fail"
 
-# Server stop fails -> restore_failed drops scratch and starts server back up (restore.sh:95).
+# Server stop fails -> restore_failed drops scratch and starts server back up.
 : >"$FAKE_DIR/server-stop-fail"; : >"$FAKE_DIR/log"
 run restore.sh "$T/dump"; expect_nonzero
 has_re '^psql-drop-scratch$'
@@ -578,13 +578,13 @@ run recorder.sh status; expect_rc 0
 grep -qF "configured_image=$REC_IMG_ID" "$T/out" || fail "status missing configured_image=: $(cat "$T/out")"
 grep -qE '^image=' "$T/out" && fail "status printed image= with no containers: $(cat "$T/out")"
 
-# Missing image with no containers -> configured_image=none and exit 0 (recorder.sh:261).
+# Missing image with no containers -> configured_image=none and exit 0.
 : >"$FAKE_DIR/rec-image-missing"
 run recorder.sh status; expect_rc 0
 grep -qF "configured_image=none" "$T/out" || fail "status missing configured_image=none: $(cat "$T/out")"
 rm -f "$FAKE_DIR/rec-image-missing"
 
-# Existing container with failing docker inspect '{{.Image}}' -> image=unknown and exit 1 (recorder.sh:250).
+# Existing container with failing docker inspect '{{.Image}}' -> image=unknown and exit 1.
 : >"$FAKE_DIR/rec-exists"; : >"$FAKE_DIR/rec-image-inspect-fail"
 run recorder.sh status; expect_nonzero
 grep -qF "image=unknown" "$T/out" || fail "status missing image=unknown: $(cat "$T/out")"
@@ -596,13 +596,13 @@ for sub in up down status; do
   grep -qF "timed out waiting for" "$T/out" || fail "recorder.sh $sub did not wait on stg_lock: $(cat "$T/out")"
 done
 
-# status exits 1 when unfinished count is unknown (Round 4 point 6).
+# status exits 1 when unfinished count is unknown.
 : >"$FAKE_DIR/rust-psql-fail"
 run recorder.sh status; expect_nonzero
 grep -qF "unfinished_rust_recordings=unknown" "$T/out" || fail "status missing unknown count: $(cat "$T/out")"
 rm -f "$FAKE_DIR/rust-psql-fail"
 
-# status exits 1 and prints image=unknown when has_rc=2 (Round 4 point 7).
+# status exits 1 and prints image=unknown when has_rc=2.
 : >"$FAKE_DIR/rec-docker-ps-fail"
 run recorder.sh status; expect_nonzero
 grep -qF "image=unknown" "$T/out" || fail "status missing image=unknown on has_rc=2: $(cat "$T/out")"
@@ -610,18 +610,18 @@ rm -f "$FAKE_DIR/rec-docker-ps-fail"
 teardown
 
 setup "recorder.sh up handles signals, earlier-service changed, unknown post-fail ps, logs failure and settle change"
-# service_cid failing before up aborts without touching volume (recorder.sh:189).
+# service_cid failing before up aborts without touching volume.
 : >"$FAKE_DIR/rec-svc-ps-fail-before-up"; : >"$FAKE_DIR/log"
 run recorder.sh up; expect_nonzero; lacks '^volume-rm$'; lacks '^rec-up$'
 rm -f "$FAKE_DIR/rec-svc-ps-fail-before-up"
 
-# recorder.sh up interrupted during up -> prints status/down guidance, no cleanup (Round 4 point 4).
+# recorder.sh up interrupted during up -> prints status/down guidance, no cleanup.
 : >"$FAKE_DIR/signal-during-rec-up"; : >"$FAKE_DIR/log"
 run recorder.sh up; expect_nonzero; lacks '^rec-down$'
 { grep -qF "recorder.sh status" "$T/out" && grep -qF "recorder.sh down" "$T/out"; } \
   || fail "interrupted up missing guidance: $(cat "$T/out")"
 
-# recorder.sh up interrupted during settle wait -> prints status/down guidance, no cleanup (Round 4 point 4).
+# recorder.sh up interrupted during settle wait -> prints status/down guidance, no cleanup.
 echo "cap-new" >"$FAKE_DIR/up-creates-new"; echo "cmp-1" >"$FAKE_DIR/cmp-cid"; : >"$FAKE_DIR/log"
 PATH="$T/fakebin:$PATH" ACHILLES_RECORDER_SETTLE_SECONDS=5 bash "$BIN/recorder.sh" up >"$T/out" 2>&1 &
 rpid=$!
@@ -635,13 +635,13 @@ expect_nonzero; lacks '^rec-down$'
   || fail "interrupted settle missing guidance: $(cat "$T/out")"
 rm -f "$FAKE_DIR/up-creates-new" "$FAKE_DIR/cap-cid" "$FAKE_DIR/cmp-cid"
 
-# capture replaced (changed=1) then compose service_cid fails -> cleans up (recorder.sh:134, Round 4 point 5).
+# capture replaced (changed=1) then compose service_cid fails -> cleans up.
 : >"$FAKE_DIR/rec-exists"; echo "cap-old" >"$FAKE_DIR/cap-cid"; echo "cap-new" >"$FAKE_DIR/up-creates-new"
 : >"$FAKE_DIR/rec-cmp-ps-fail-after-up"; : >"$FAKE_DIR/log"
 run recorder.sh up; expect_nonzero; has_re '^rec-down$'
 rm -f "$FAKE_DIR/rec-cmp-ps-fail-after-up"
 
-# up fails after capture replaced, then service_cid fails -> does not say left running (recorder.sh:206, Round 4 point 5).
+# up fails after capture replaced, then service_cid fails -> does not say left running.
 echo "cap-old" >"$FAKE_DIR/cap-cid"; printf 'up-boom\n' >"$FAKE_DIR/up-fail-msg"
 : >"$FAKE_DIR/rec-svc-ps-fail-after-up"; : >"$FAKE_DIR/log"
 run recorder.sh up; expect_nonzero
@@ -650,14 +650,14 @@ grep -qF "did not stop the existing recorder" "$T/out" && fail "falsely claimed 
   || fail "unknown post-fail ps missing guidance: $(cat "$T/out")"
 rm -f "$FAKE_DIR/rec-svc-ps-fail-after-up" "$FAKE_DIR/up-fail-msg" "$FAKE_DIR/rec-exists" "$FAKE_DIR/up-creates-new" "$FAKE_DIR/cap-cid"
 
-# fail_started tolerates failing logs (|| true) and still cleans up with primary message (Round 4 point 7).
+# fail_started tolerates failing logs (|| true) and still cleans up with primary message.
 echo "cap-new" >"$FAKE_DIR/up-creates-new"; echo "cmp-1" >"$FAKE_DIR/cmp-cid"
 : >"$FAKE_DIR/cap-inspect-fail"; : >"$FAKE_DIR/rec-logs-fail"; : >"$FAKE_DIR/log"
 run recorder.sh up; expect_nonzero; has_re '^rec-logs$'; has_re '^rec-down$'
 grep -qF "could not inspect recorder-capture container" "$T/out" || fail "logs failure hid primary error: $(cat "$T/out")"
 rm -f "$FAKE_DIR/cap-inspect-fail" "$FAKE_DIR/rec-logs-fail"
 
-# Container changed during settle wait -> cleans up with message (recorder.sh:162, Round 4 point 7).
+# Container changed during settle wait -> cleans up with message.
 rm -f "$FAKE_DIR/cap-cid" "$FAKE_DIR/cap-ps-after-up"
 : >"$FAKE_DIR/cap-change-during-settle"; : >"$FAKE_DIR/log"
 run recorder.sh up; expect_nonzero; has_re '^rec-down$'
