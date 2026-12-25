@@ -170,7 +170,7 @@ impl Run {
         vec![self.heard()]
     }
 
-    pub fn dump(&mut self) -> Value {
+    pub fn dump(&self) -> Value {
         let mut value = tracker_value(&self.tracker, self.config, self.report_interval);
         let Counters {
             invalid_temporal_layer,
