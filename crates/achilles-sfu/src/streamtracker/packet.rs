@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Rust port of pkg/sfu/streamtracker/streamtracker_packet.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-7.
+// Rust port of pkg/sfu/streamtracker/streamtracker_packet.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences: nothing is logged.
 
 use std::collections::BTreeMap;
 

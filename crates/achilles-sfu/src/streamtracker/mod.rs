@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Rust port of pkg/sfu/streamtracker/interfaces.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-7, and see the table below.
+// Rust port of pkg/sfu/streamtracker/interfaces.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences: nothing is logged, and see the table below.
 
 //! Says per simulcast layer whether packets really arrive, and at which bitrate.
 //!

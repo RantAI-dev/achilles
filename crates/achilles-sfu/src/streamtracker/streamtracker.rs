@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Rust port of pkg/sfu/streamtracker/streamtracker.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-4, D-5, D-7, the time is an argument, the caller drives the tracker instead of a goroutine, the listener's calls are returned, no lock.
+// Rust port of pkg/sfu/streamtracker/streamtracker.go at LiveKit v1.14.1 (8a74bad9). Changed: translated to Rust; differences: a bitrate report with an interval of 0 or less is skipped, of two ticks at the same instant the status one runs first, nothing is logged, the time is an argument, the caller drives the tracker instead of a goroutine, the listener's calls are returned, no lock.
 
 //! One layer's tracker.
 //!
