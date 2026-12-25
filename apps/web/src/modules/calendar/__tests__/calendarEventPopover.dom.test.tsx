@@ -1,7 +1,7 @@
 // The event popover: the calendar the event is on, guests folded to one line, the description,
 // and Edit and Cancel Event (asked twice) as icons for the organizer only.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { cleanup, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ME } from '../../../auth/__tests__/fakeServer';
 import { expectAbsent } from '../../../test/expectAbsent';
@@ -35,11 +35,11 @@ const withRsvp = (role: string) => ({
 async function open(over: Record<string, unknown>, role = 'owner', teams?: Record<string, unknown>[]) {
   const row = { ...timedEvent('ev-pop', 'Design review', '2026-12-15T10:00:00.000Z', '2026-12-15T11:00:00.000Z'), ...over };
   // The team list names the team calendar, as in the sidebar.
-  await mountView('day', '2026-12-15', { events: [row], handlers: { ...teamBusyHandlers([]), ...withRsvp(role), ...(teams && { 'GET /v1/teams': () => Response.json({ data: teams, nextCursor: null }) }) } });
+  const { calls } = await mountView('day', '2026-12-15', { events: [row], handlers: { ...teamBusyHandlers([]), 'DELETE /v1/calendar/events/ev-pop': () => new Response(null, { status: 204 }), ...withRsvp(role), ...(teams && { 'GET /v1/teams': () => Response.json({ data: teams, nextCursor: null }) }) } });
   const user = userEvent.setup();
   await user.click(await screen.findByText('Design review'));
   await screen.findByRole('button', { name: 'Close event details' });
-  return { user, pop: screen.getByRole('dialog') };
+  return { user, calls, pop: screen.getByRole('dialog') };
 }
 
 describe('event popover', () => {
@@ -87,8 +87,15 @@ describe('event popover', () => {
   });
 
   it('asks once more before Cancel Event cancels', async () => {
-    const { user, pop } = await open({});
+    const { user, calls, pop } = await open({});
+    const cancels = () => calls.filter((c) => c.method === 'DELETE').length;
     await user.click(within(pop).getByRole('button', { name: 'Cancel Event' }));
     expect(document.activeElement?.textContent).toBe('Confirm cancel');
+    expect(cancels()).toBe(0);
+    // A press must not move focus: Safari would, and the pill would be gone before the click.
+    const confirm = within(pop).getByRole('button', { name: 'Confirm cancel' });
+    expect(fireEvent.mouseDown(confirm)).toBe(false);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(cancels()).toBe(1));
   });
 });

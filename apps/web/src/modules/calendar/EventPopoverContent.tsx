@@ -202,7 +202,8 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
               <Pencil className="h-4 w-4" />
             </PopoverIconButton>
             {(confirmCancel || cancelMutation.isPending) && (
-              <button type="button" autoFocus disabled={cancelMutation.isPending} onBlur={() => setConfirmCancel(false)} onClick={() => void handleCancel()} className={`h-7 shrink-0 rounded-full px-2.5 text-xs font-medium ${toneClass('red')} bg-[var(--ce-bg)] text-[var(--ce-text)] cursor-pointer transition-transform duration-150 active:scale-[0.96] disabled:opacity-60`}>
+              // Safari moves focus off a pressed button, and that blur would remove the pill before its click.
+              <button type="button" autoFocus disabled={cancelMutation.isPending} onMouseDown={(e) => e.preventDefault()} onBlur={() => setConfirmCancel(false)} onClick={() => void handleCancel()} className={`h-7 shrink-0 rounded-full px-2.5 text-xs font-medium ${toneClass('red')} bg-[var(--ce-bg)] text-[var(--ce-text)] cursor-pointer transition-transform duration-150 active:scale-[0.96] disabled:opacity-60`}>
                 {cancelMutation.isPending ? 'Cancelling…' : 'Confirm cancel'}
               </button>
             )}
