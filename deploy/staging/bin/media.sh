@@ -174,16 +174,28 @@ PY
 # Reads LiveKit credentials directly from $STG_ENV_FILE inside python3 and sends the JWT via
 # curl -K - stdin so no secret or token ever rides a process argv.
 stg_live_media_sessions() {
-  local cid state running health twirp_url lk_ip rooms_json room_sessions egress_json egress_sessions rust_sessions backend
-  # Count active rust recordings before checking LiveKit health so a broken LiveKit cannot hide
-  # an active rust recording or mask a database outage.
+  local cid state running health twirp_url lk_ip rooms_json room_sessions egress_json egress_sessions rust_sessions backend rec_rc
+  # Count active rust recordings before checking LiveKit presence or health so a missing, stopped
+  # or unhealthy LiveKit cannot hide an active rust recording or mask a database/inspect failure.
   rust_sessions=0
   backend="$(env_get ACHILLES_RECORDING_BACKEND)"
-  if [ "$backend" = "rust" ] || stg_recorder_is_running; then
+  if [ "$backend" = "rust" ]; then
     rust_sessions="$(stg_rust_recordings_count active)" || {
       printf 'unknown\n'
       return 0
     }
+  else
+    rec_rc=0
+    stg_recorder_is_running || rec_rc=$?
+    if [ "$rec_rc" -eq 2 ]; then
+      printf 'unknown\n'
+      return 0
+    elif [ "$rec_rc" -eq 0 ]; then
+      rust_sessions="$(stg_rust_recordings_count active)" || {
+        printf 'unknown\n'
+        return 0
+      }
+    fi
   fi
 
   cid="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \

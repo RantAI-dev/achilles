@@ -80,7 +80,7 @@ validate_up() {
 
 check_unfinished_gate() {
   local count
-  count="$(stg_rust_recordings_count)" || count="unknown"
+  count="$(stg_rust_recordings_count unfinished)" || count="unknown"
   if [ "$count" = "unknown" ] || [ "$count" -gt 0 ]; then
     if [ "$force" -eq 1 ]; then
       stg_log "warning: --force proceeding over $count unfinished rust recording(s)"
@@ -113,7 +113,7 @@ cmd_down() {
 
 cmd_status() {
   local count img_id="" svc_out
-  count="$(stg_rust_recordings_count)" || count="unknown"
+  count="$(stg_rust_recordings_count unfinished)" || count="unknown"
   svc_out="$(stg_recorder_compose ps --all --format '{{.Service}} {{.State}}' 2>/dev/null || true)"
   if [ -z "$svc_out" ]; then
     printf 'services=none\n'

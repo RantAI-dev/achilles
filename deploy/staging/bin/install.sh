@@ -69,6 +69,11 @@ if [ -f "$STG_ENV_FILE" ]; then
   esac
   recording_backend="$(env_get ACHILLES_RECORDING_BACKEND)"
   stg_check_recording_config || exit 1
+  rec_uid_check="$(env_get ACHILLES_RECORDER_UID)"
+  if [ -n "$rec_uid_check" ]; then
+    [[ "$rec_uid_check" =~ ^[1-9][0-9]*$ ]] \
+      || stg_die "invalid ACHILLES_RECORDER_UID in $STG_ENV_FILE: must be a positive non-zero integer"
+  fi
   # Validate egress tuning now, before any file is rendered below: an invalid value must
   # exit without leaving partially rendered config behind (empty means the render default).
   for egress_var in ACHILLES_EGRESS_CPUS ACHILLES_EGRESS_ENCODER_THREADS ACHILLES_EGRESS_MAX_MEMORY; do
@@ -177,6 +182,31 @@ ensure_env_defaults() {
     fi
   done
   stg_xtrace_restore
+  # If ACHILLES_RECORDING_LOG_KEY= is present but empty, fill it in like a missing line without
+  # printing the value or overwriting any existing non-empty key.
+  if [ -r "$STG_ENV_FILE" ] && grep -q '^ACHILLES_RECORDING_LOG_KEY=' "$STG_ENV_FILE" \
+    && [ -z "$(env_get ACHILLES_RECORDING_LOG_KEY)" ]; then
+    if [ "$dry_run" -eq 1 ]; then
+      printf '[dry-run] generate value for empty ACHILLES_RECORDING_LOG_KEY in %s\n' "$STG_ENV_FILE"
+    else
+      stg_xtrace_off
+      new_log_key="$(openssl rand -base64 32 | tr -d '\n')"
+      (
+        umask 077
+        NEW_KEY="$new_log_key" awk '
+          index($0, "ACHILLES_RECORDING_LOG_KEY=") == 1 && !done {
+            print "ACHILLES_RECORDING_LOG_KEY=" ENVIRON["NEW_KEY"]; done = 1; next
+          }
+          { print }
+        ' "$STG_ENV_FILE" >"$STG_ENV_FILE.tmp"
+        chmod 600 "$STG_ENV_FILE.tmp"
+        chown root:root "$STG_ENV_FILE.tmp"
+        mv -f "$STG_ENV_FILE.tmp" "$STG_ENV_FILE"
+      )
+      stg_xtrace_restore
+      stg_log "generated ACHILLES_RECORDING_LOG_KEY in $STG_ENV_FILE"
+    fi
+  fi
   [ "${#missing[@]}" -gt 0 ] || return 0
   if [ "$dry_run" -eq 1 ]; then
     printf '[dry-run] append missing env vars to %s: %s\n' "$STG_ENV_FILE" "${missing[*]}"

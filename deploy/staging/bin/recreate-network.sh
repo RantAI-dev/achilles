@@ -114,7 +114,11 @@ case "$mode" in
     ;;
 esac
 
-if stg_recorder_has_containers; then
+rec_rc=0
+stg_recorder_has_containers || rec_rc=$?
+if [ "$rec_rc" -eq 2 ]; then
+  stg_die "refusing to recreate network $net: could not inspect recorder containers"
+elif [ "$rec_rc" -eq 0 ]; then
   stg_die "refusing to recreate network $net while recorder project $STG_RECORDER_PROJECT has containers; run recorder.sh down first"
 fi
 stg_lock
