@@ -36,6 +36,7 @@ export interface Wrong extends WrongSignals {
 
 interface Page {
   name: string;
+  identity?: string;
   sid: string;
   /** Null for somebody who is not in the call. */
   room: string | null;
@@ -270,15 +271,19 @@ export function madeUpCall(wrong: Wrong = {}) {
         who: string,
         { room, canSubscribe = true, canPublish = true, canPublishData = true }: Grants,
         { address, holdsAnswers = false, reconnect }: WireCommands['join']['needs'],
-        _as?: string,
+        as?: string,
         claims?: { name?: string; metadata?: string; attributes?: Record<string, string> },
       ) {
         if (reconnect) {
           const existing = pages.get(who)!;
           return Promise.resolve(signalling.resumed(existing, existing.wired!));
         }
+        const identity = as ?? who;
+        for (const existing of inside(room)) {
+          if ((existing.identity ?? existing.name) === identity) goes(existing, 'DUPLICATE_IDENTITY');
+        }
         const wired: Wired = { address, holds: holdsAnswers, rights: { canSubscribe, canPublish, canPublishData }, open: null, again: false, wants: new Set() };
-        const page: Page = { ...pageOf(who), displayName: claims?.name, metadata: claims?.metadata, attributes: claims?.attributes, wired };
+        const page: Page = { ...pageOf(who), identity, displayName: claims?.name, metadata: claims?.metadata, attributes: claims?.attributes, wired };
         const there = inside(room);
         pages.set(who, page);
         comes(page, room);
@@ -304,7 +309,10 @@ export function madeUpCall(wrong: Wrong = {}) {
     service(method: string, body: Record<string, unknown>, grant: { roomList?: true }) {
       const room = body.room as string;
       if (method === 'DeleteRoom') for (const page of inside(room)) goes(page, 'ROOM_DELETED');
-      if (method === 'RemoveParticipant') goes(pages.get(body.identity as string)!, 'PARTICIPANT_REMOVED');
+      if (method === 'RemoveParticipant') {
+        const target = inside(room).find((p) => (p.identity ?? p.name) === body.identity) ?? pages.get(body.identity as string)!;
+        goes(target, 'PARTICIPANT_REMOVED');
+      }
       if (method === 'SendData') send(room, Buffer.from(body.data as string, 'base64').toString(), body.topic as string, body.destinationIdentities as string[]);
       return Promise.resolve(signalling.asked(method, body, grant));
     },
