@@ -1,5 +1,5 @@
 //! HTTP tests of `PUT /v1/meetings/{id}/recordings/{recordingId}/consent`, of a start that names
-//! the host's connection, and of `consentEnforced`.
+//! the host's connection, and of `isConsentEnforced`.
 
 use super::*;
 
@@ -186,7 +186,7 @@ impl World {
         .unwrap()
     }
 
-    /// `holdDevicesAfterReconnect` on the detail and on a join, as `app` answers them.
+    /// `isDeviceHoldRequired` on the detail and on a join, as `app` answers them.
     async fn hold_in_answers(&self, app: &Router) -> [Value; 2] {
         let detail_path = format!("/v1/meetings/{}", self.meeting_id);
         let join_path = format!("{detail_path}/join");
@@ -195,10 +195,10 @@ impl World {
         assert_eq!(status, StatusCode::OK);
         let (status, joined) = send(app, "POST", &join_path, &self.member, &json!({})).await;
         assert_eq!(status, StatusCode::OK);
-        [detail, joined].map(|m| m["holdDevicesAfterReconnect"].clone())
+        [detail, joined].map(|m| m["isDeviceHoldRequired"].clone())
     }
 
-    /// `consentEnforced` on the detail, the list and a join.
+    /// `isConsentEnforced` on the detail, the list and a join.
     async fn enforced_in_answers(&self) -> [Value; 3] {
         let detail_path = format!("/v1/meetings/{}", self.meeting_id);
         let join_path = format!("{detail_path}/join");
@@ -218,7 +218,7 @@ impl World {
             .iter()
             .find(|m| m["id"] == self.meeting_id.to_string())
             .unwrap();
-        [&detail, listed, &joined].map(|m| m["activeRecording"]["consentEnforced"].clone())
+        [&detail, listed, &joined].map(|m| m["activeRecording"]["isConsentEnforced"].clone())
     }
 }
 
@@ -661,7 +661,7 @@ async fn a_start_stores_the_hosts_answer_only_when_it_names_a_connection() {
 }
 
 #[tokio::test]
-async fn consent_enforced_is_in_every_answer_with_an_active_recording() {
+async fn is_consent_enforced_is_in_every_answer_with_an_active_recording() {
     let w = World::new().await;
     let egress = w.start(&json!({})).await;
     assert_eq!(
@@ -743,6 +743,6 @@ async fn the_meeting_list_does_not_say_whether_devices_are_held() {
     assert_eq!(status, StatusCode::OK);
     let rows = list["data"].as_array().unwrap();
     assert_eq!(rows.len(), 1);
-    assert!(rows[0].get("holdDevicesAfterReconnect").is_none());
+    assert!(rows[0].get("isDeviceHoldRequired").is_none());
     w.db.finish().await;
 }

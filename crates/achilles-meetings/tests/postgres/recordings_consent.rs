@@ -611,7 +611,7 @@ async fn a_start_stores_the_hosts_stay_only_with_a_connection_id() {
         .unwrap();
     assert_eq!(rows_in(&db.pool, "meeting_recording_consents").await, 0);
     assert_eq!(
-        last_changed_payload(&db.pool, silent.id).await["consentEnforced"],
+        last_changed_payload(&db.pool, silent.id).await["isConsentEnforced"],
         false
     );
     sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
@@ -653,7 +653,7 @@ async fn a_start_stores_the_hosts_stay_only_with_a_connection_id() {
 }
 
 #[tokio::test]
-async fn consent_enforced_follows_the_recorder_in_the_answer_and_in_the_event() {
+async fn is_consent_enforced_follows_the_recorder_in_the_answer_and_in_the_event() {
     let db = TestDb::new().await;
     let fix = setup_live_meeting(&db.pool, false).await;
     let host_c = caller(fix.org_id, fix.host_id, OrgRole::Member);
@@ -661,7 +661,7 @@ async fn consent_enforced_follows_the_recorder_in_the_answer_and_in_the_event() 
     let egress = egress_recording(&db.pool, &fix, RecordingStatus::Recording).await;
     let active = |detail: achilles_meetings::MeetingDetail| {
         let active = detail.meeting.active_recording.unwrap();
-        (active.id, active.consent_enforced)
+        (active.id, active.is_consent_enforced)
     };
     let detail = fix
         .service
@@ -670,7 +670,7 @@ async fn consent_enforced_follows_the_recorder_in_the_answer_and_in_the_event() 
         .unwrap();
     assert_eq!(active(detail), (egress, false));
     assert_eq!(
-        last_changed_payload(&db.pool, egress).await["consentEnforced"],
+        last_changed_payload(&db.pool, egress).await["isConsentEnforced"],
         false
     );
     sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
@@ -691,9 +691,9 @@ async fn consent_enforced_follows_the_recorder_in_the_answer_and_in_the_event() 
         .join_meeting(&host_c, fix.meeting_id)
         .await
         .unwrap();
-    assert!(joined.active_recording.unwrap().consent_enforced);
+    assert!(joined.active_recording.unwrap().is_consent_enforced);
     assert_eq!(
-        last_changed_payload(&db.pool, rust).await["consentEnforced"],
+        last_changed_payload(&db.pool, rust).await["isConsentEnforced"],
         true
     );
     db.finish().await;

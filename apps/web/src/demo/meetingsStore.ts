@@ -333,7 +333,7 @@ export class MeetingsStore {
       status: recording.status as ActiveRecordingResponse['status'],
       startedBy: recording.startedBy,
       startedAt: recording.startedAt,
-      updatedAt: recording.updatedAt, consentEnforced: false,
+      updatedAt: recording.updatedAt, isConsentEnforced: false,
     };
   }
 

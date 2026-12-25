@@ -806,12 +806,12 @@ describe('activeRecording on meeting reads', () => {
     const extra = await t.person();
     const id = await t.liveMeeting(host, [peerA.userId, peerB.userId], { isLobbyEnabled: true });
     const started = await t.startOk(host, id);
-    const activeKeys = ['consentEnforced', 'id', 'sessionNumber', 'startedAt', 'startedBy', 'status', 'updatedAt'];
+    const activeKeys = ['id', 'isConsentEnforced', 'sessionNumber', 'startedAt', 'startedBy', 'status', 'updatedAt'];
     const expectActive = async (res: Response) => {
       expect(res.status).toBe(200);
       const body = (await res.json()) as { activeRecording: Record<string, unknown> | null };
       expect(Object.keys(body.activeRecording ?? {}).sort()).toEqual(activeKeys);
-      expect(body.activeRecording).toMatchObject({ id: started.id, startedBy: host.userId, consentEnforced: false });
+      expect(body.activeRecording).toMatchObject({ id: started.id, startedBy: host.userId, isConsentEnforced: false });
     };
 
     await expectActive(await t.call(host, 'PATCH', `/v1/meetings/${id}`, { isChatEnabled: false }));
@@ -858,7 +858,7 @@ describe('realtime recording frames', () => {
         startedBy: host.userId,
         endedAt: null,
         endReason: null,
-        consentEnforced: false,
+        isConsentEnforced: false,
       });
       expect(changed[0].data.updatedAt).toEqual(expect.any(String));
     }

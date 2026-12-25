@@ -28,14 +28,14 @@ const button = (name: string) => screen.queryByRole('button', { name }) !== null
 const sent = (h: ReturnType<typeof createHarness>) =>
   h.getConsentCalls().map((c) => `${c.connectionId}:${c.decision}:${c.revision}`);
 
-const meetingWith = (consentEnforced: boolean | undefined) =>
-  makeMeeting({ activeRecording: { ...makeActiveRec('rec-1'), consentEnforced: consentEnforced as boolean } });
+const meetingWith = (isConsentEnforced: boolean | undefined) =>
+  makeMeeting({ activeRecording: { ...makeActiveRec('rec-1'), isConsentEnforced: isConsentEnforced as boolean } });
 
 async function connected(
-  consentEnforced: boolean | undefined,
+  isConsentEnforced: boolean | undefined,
   onConsent?: (call: ConsentCall, n: number) => unknown
 ) {
-  const meeting = meetingWith(consentEnforced);
+  const meeting = meetingWith(isConsentEnforced);
   const h = createHarness({
     meeting, connectionId: 'PA_1', onConsent,
     onJoin: () => ({
@@ -45,7 +45,7 @@ async function connected(
   });
   await h.openSocket();
   await click('Join');
-  await waitFor(() => expect(text('prompt-reason')).toBe(consentEnforced ? 'live_start' : 'pre_join'));
+  await waitFor(() => expect(text('prompt-reason')).toBe(isConsentEnforced ? 'live_start' : 'pre_join'));
   await click('Stay');
   await waitFor(() => expect(text('phase')).toBe('connected'));
   await act(async () => { await h.getLastSession()!.setScreenShare(true); });

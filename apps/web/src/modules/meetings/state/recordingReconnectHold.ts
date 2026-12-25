@@ -8,7 +8,7 @@ const keyOf = (epoch: number, meetingId: string): string => `${epoch}:${meetingI
 export function noteReconnectHold(epoch: number, meetingId: string, answer: object | null | undefined): void {
   if (!answer) return;
   // A server that does not send the field asks for the hold.
-  holds.set(keyOf(epoch, meetingId), (answer as { holdDevicesAfterReconnect?: boolean }).holdDevicesAfterReconnect !== false);
+  holds.set(keyOf(epoch, meetingId), (answer as { isDeviceHoldRequired?: boolean }).isDeviceHoldRequired !== false);
 }
 
 export function holdsAfterReconnect(epoch: number, meetingId: string): boolean {

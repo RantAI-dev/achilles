@@ -3212,9 +3212,9 @@ export interface components {
         };
         /** @description Active recording summary embedded on meeting and join responses. */
         ActiveRecordingResponse: {
-            /** @description Whether the recorder supports taking consent back during the recording. */
-            consentEnforced: boolean;
             id: string;
+            /** @description Whether the recorder supports taking consent back during the recording. */
+            isConsentEnforced: boolean;
             /** Format: int32 */
             sessionNumber: number;
             startedAt: string;
@@ -4285,9 +4285,9 @@ export interface components {
         JoinMeetingResponseSchema: {
             activeRecording: null | components["schemas"]["ActiveRecordingResponse"];
             expiresAt: string;
-            /** @description Whether the page keeps its devices off after a reconnect until it has asked again. */
-            holdDevicesAfterReconnect: boolean;
             identity: string;
+            /** @description Whether the page keeps its devices off after a reconnect until it has asked again. */
+            isDeviceHoldRequired: boolean;
             roomName: string;
             serverUrl: string;
             token: string;
@@ -4353,11 +4353,11 @@ export interface components {
             endReason: null | components["schemas"]["EndReasonResponse"];
             endedAt: string | null;
             expiresAt?: string | null;
-            /** @description Whether the page keeps its devices off after a reconnect until it has asked again. */
-            holdDevicesAfterReconnect: boolean;
             hostId: string;
             id: string;
             isChatEnabled: boolean;
+            /** @description Whether the page keeps its devices off after a reconnect until it has asked again. */
+            isDeviceHoldRequired: boolean;
             isLobbyEnabled: boolean;
             isLocked: boolean;
             kind: components["schemas"]["MeetingKindResponse"];
