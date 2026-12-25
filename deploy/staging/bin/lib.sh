@@ -130,6 +130,40 @@ stg_egress_enabled() {
   [ "$v" = "true" ]
 }
 
+# True when optional Rust recorder services are enabled in $STG_ENV_FILE.
+stg_recorder_enabled() {
+  [ -r "$STG_ENV_FILE" ] || return 1
+  local v
+  v="$(env_get ACHILLES_RECORDER_ENABLED)"
+  [ "$v" = "true" ]
+}
+
+# Checks recorder settings before starting containers. compose.yaml omits `:?` on
+# ACHILLES_RECORDER_IMAGE so stacks with the profile off still render cleanly.
+stg_check_recorder_prereqs() {
+  local backend img key
+  if stg_recorder_enabled; then
+    img="$(env_get ACHILLES_RECORDER_IMAGE)"
+    [ -n "$img" ] || stg_die "ACHILLES_RECORDER_ENABLED=true requires ACHILLES_RECORDER_IMAGE in $STG_ENV_FILE"
+  fi
+  backend="$(env_get ACHILLES_RECORDING_BACKEND)"
+  case "$backend" in
+    ""|egress) ;;
+    rust)
+      stg_recorder_enabled \
+        || stg_die "ACHILLES_RECORDING_BACKEND=rust requires ACHILLES_RECORDER_ENABLED=true in $STG_ENV_FILE"
+      stg_xtrace_off
+      key="$(env_get ACHILLES_RECORDING_LOG_KEY)"
+      [ -n "$key" ] \
+        || stg_die "ACHILLES_RECORDING_BACKEND=rust requires ACHILLES_RECORDING_LOG_KEY in $STG_ENV_FILE"
+      stg_xtrace_restore
+      ;;
+    *)
+      stg_die "invalid ACHILLES_RECORDING_BACKEND in $STG_ENV_FILE: expected empty, egress, or rust"
+      ;;
+  esac
+}
+
 # Runs docker compose with the project, file, and caller-supplied profile/env flags.
 stg_compose_raw() {
   [ -f "$STG_RELEASE_FILE" ] || stg_die "no release yet: $STG_RELEASE_FILE is missing"
@@ -144,6 +178,9 @@ stg_compose() {
   if stg_egress_enabled; then
     extra+=(--profile egress)
   fi
+  if stg_recorder_enabled; then
+    extra+=(--profile recorder)
+  fi
   # Local SeaweedFS runs only in local S3 mode; external S3 (R2) leaves the profile off so
   # seaweedfs and seaweedfs-init never start and the server never waits on them.
   if ! stg_external_s3_enabled; then
@@ -155,7 +192,7 @@ stg_compose() {
 # Like stg_compose, but includes optional profiles so down/rm also reaches containers left
 # behind after a feature flag was turned off.
 stg_compose_all_profiles() {
-  stg_compose_raw --profile egress --profile seaweedfs --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
+  stg_compose_raw --profile egress --profile recorder --profile seaweedfs --env-file "$STG_ENV_FILE" --env-file "$STG_RELEASE_FILE" "$@"
 }
 
 # The compose network every service joins (compose.yaml, networks.achilles).
@@ -223,12 +260,16 @@ stg_save_mail_links() {
 # Wave 1's invite and reset links exist (docs/staging.md, "Invite links"). The up's own output stays
 # discarded, as at every caller, while a failed save still warns on stderr.
 stg_up() {
+  stg_check_recorder_prereqs
   stg_save_mail_links
   stg_compose up "$@" >/dev/null 2>&1 || return $?
   # Compose does not treat inactive-profile services as orphans on up --remove-orphans, so
   # remove leftover egress/valkey containers when the flag is turned off.
   if ! stg_egress_enabled && grep -Eq '^  (egress|valkey):' "$STG_COMPOSE_FILE" 2>/dev/null; then
     stg_compose_all_profiles rm -sf egress valkey >/dev/null 2>&1 || true
+  fi
+  if ! stg_recorder_enabled && grep -Eq '^  (recorder-capture|recorder-compose):' "$STG_COMPOSE_FILE" 2>/dev/null; then
+    stg_compose_all_profiles rm -sf recorder-capture recorder-compose >/dev/null 2>&1 || true
   fi
   # Same leftover removal for SeaweedFS after the switch to external S3.
   if stg_external_s3_enabled && grep -Eq '^  (seaweedfs|seaweedfs-init):' "$STG_COMPOSE_FILE" 2>/dev/null; then
