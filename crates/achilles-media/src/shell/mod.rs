@@ -422,6 +422,7 @@ async fn open(
     let protocol = params.client.protocol;
     let offer_with_join = params.publisher_offer.is_some();
     let resumed = params.reconnect;
+    let let_in = check.issued_at;
     // Before the engine is asked. A person without a place changes nothing in the room, and nobody
     // else gets the place while the engine answers.
     let place = peer.place().join().map_err(Refusal::from);
@@ -438,6 +439,7 @@ async fn open(
                 session,
                 hearing,
                 key,
+                let_in,
                 protocol,
                 offer_with_join,
             };

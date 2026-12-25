@@ -125,7 +125,8 @@ events were not read, and without such a report the list is complete. The log ha
 The API server signs a join token that lives for a minute. The media server sends the client a
 fresh one right after the join, every 100 seconds, and whenever the engine reports a change of
 rights or details. A fresh token lives for five minutes and says what the engine says about the
-person at that moment, so it never grants more than they have.
+person at that moment, so it never grants more than they have. It has the start time of the token
+they joined with, so a decision counts for both in the same way.
 
 The server remembers for six hours and one minute who was removed, which rooms were deleted and
 whose rights were changed, and compares each join with it. A removed person needs a new token from

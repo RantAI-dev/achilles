@@ -1,16 +1,16 @@
 //! Which tokens let somebody in, and what the fresh ones are worth.
 
-use std::io::Write;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use achilles_media_token::{Grants, Key, LEEWAY_SECS, Validity, VideoGrant};
 use base64ct::{Base64UrlUnpadded, Encoding};
 use crabkit_proto as pb;
+use pb::signal_response::Message as Resp;
 use serde_json::json;
 
+use super::socket::Client;
 use super::{Server, admin, change_rights, creates, grants, join_request, key, read_token, v0, v1};
-use crate::tests::{ROOM, quiet_config};
+use crate::tests::{ROOM, log, quiet_config};
 
 /// Both forms of the join and of the check, with their answers. The client makes the address of the
 /// check from that of the join and keeps every parameter, `join_request` among them.
@@ -181,7 +181,7 @@ async fn a_fresh_token_works_after_the_first_one_has_expired() {
     is_refused(&server, "the first token", &first).await;
     let mut again = server.open(&v0(&fresh)).await.client();
     let next = again.fresh_token().await;
-    assert!(read_token(&next, server.now()).validity.not_before >= server.now() - 5);
+    assert!(read_token(&next, server.now()).validity.expires_at >= server.now() + 295);
     server.finish().await;
 }
 
@@ -196,8 +196,8 @@ async fn fresh_tokens_keep_coming_and_say_what_the_first_one_said() {
     for _ in 0..4 {
         let token = client.fresh_token().await;
         let fresh = read_token(&token, server.now());
-        let life = fresh.validity.expires_at - fresh.validity.not_before;
-        assert_eq!(life, 120);
+        let left = fresh.validity.expires_at - server.now();
+        assert!((118..=120).contains(&left), "{left}");
         let first = grants("rina");
         assert_eq!(fresh.grants.identity, first.identity);
         assert_eq!(fresh.grants.name, first.name);
@@ -342,6 +342,130 @@ async fn a_decision_counts_for_the_tokens_of_an_api_server_that_is_ahead() {
     }
 }
 
+/// Signs as our API server does, with its clock at `at`.
+fn signed(grants: Grants, at: i64) -> String {
+    let validity = Validity {
+        not_before: at,
+        expires_at: at + 120,
+    };
+    key().sign(grants, validity).unwrap()
+}
+
+/// A call of the server API about Rina that was signed at `at`.
+async fn decides(server: &Server, method: &str, at: i64, more: serde_json::Value) {
+    let api = Grants {
+        video: Some(admin(ROOM)),
+        ..Default::default()
+    };
+    let bearer = format!("Bearer {}", signed(api, at));
+    let mut body = json!({ "room": ROOM, "identity": "rina" });
+    body.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    let call = server.post(method, Some(&bearer), "application/json", body.to_string());
+    assert_eq!(call.await.status, 200, "{method}");
+}
+
+/// Joins or resumes with `token`, and returns the client with the fresh token it gets and its `sid`.
+async fn enters(server: &Server, token: &str, resumes: Option<&str>) -> (Client, String, String) {
+    let path = match resumes {
+        Some(sid) => format!("{}&reconnect=1&sid={sid}", v0(token)),
+        None => v0(token),
+    };
+    let mut client = server.open(&path).await.client();
+    let sid = match client.message().await {
+        Resp::Join(join) => join.participant.unwrap().sid,
+        Resp::Reconnect(_) => resumes.unwrap().to_owned(),
+        other => panic!("{other:?}"),
+    };
+    let fresh = client.fresh_token().await;
+    (client, fresh, sid)
+}
+
+/// The clock of the API server is 9 s ahead. Her connection is cut twice after that.
+#[tokio::test]
+async fn somebody_invited_again_resumes_with_the_tokens_of_this_server() {
+    let server = Server::start(|_| {}).await;
+    let ahead = server.now() + 9;
+    let (_old, _, _) = enters(&server, &signed(grants("rina"), ahead), None).await;
+    decides(&server, "RemoveParticipant", ahead, json!({})).await;
+    let invited = signed(grants("rina"), ahead + 1);
+    let (cut, fresh, sid) = enters(&server, &invited, None).await;
+    let (cut_again, second, _) = enters(&server, &fresh, Some(&sid)).await;
+    let (_client, third, _) = enters(&server, &second, Some(&sid)).await;
+    for token in [&fresh, &second, &third] {
+        let validity = read_token(token, server.now()).validity;
+        assert_eq!(validity.not_before, ahead + 1, "that of the invitation");
+    }
+    drop((cut, cut_again));
+    server.finish().await;
+}
+
+/// The call took 15 s, and she has a token of this server from less than 5 s ago.
+#[tokio::test]
+async fn a_late_removal_counts_for_the_tokens_of_this_server_and_for_no_later_invitation() {
+    let server = Server::start(|_| {}).await;
+    let now = server.now();
+    let (_client, fresh, _) = enters(&server, &signed(grants("rina"), now - 30), None).await;
+    decides(&server, "RemoveParticipant", now - 15, json!({})).await;
+    is_refused(&server, "the fresh token", &fresh).await;
+    enters(&server, &signed(grants("rina"), now - 4), None).await;
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn rights_changed_in_a_session_count_for_every_token_of_this_server() {
+    let server = Server::start(|_| {}).await;
+    let ahead = server.now() + 9;
+    let (mut cut, before, sid) = enters(&server, &signed(grants("rina"), ahead), None).await;
+    let rights = json!({ "permission": { "canSubscribe": true } });
+    decides(&server, "UpdateParticipant", ahead, rights).await;
+    let after = cut.fresh_token().await;
+    let may_publish = |token: &str| {
+        let video = read_token(token, server.now()).grants.video;
+        video.unwrap().can_publish
+    };
+    assert_eq!(may_publish(&before), Some(true));
+    assert_eq!(may_publish(&after), Some(false));
+    let (_first, resumed, _) = enters(&server, &before, Some(&sid)).await;
+    assert_eq!(may_publish(&resumed), Some(false));
+    // Without the session it is the decision that says so.
+    let (_second, joined, _) = enters(&server, &before, None).await;
+    assert_eq!(may_publish(&joined), Some(false));
+    server.finish().await;
+}
+
+/// The start of a token of this server lies as far back as a token may be good for, and no further.
+#[tokio::test]
+async fn a_session_of_many_hours_still_gets_a_token_that_works() {
+    let server = Server::start(|config| {
+        config.fresh_interval = Duration::from_millis(50);
+    })
+    .await;
+    let (mut client, first, _) = enters(&server, &server.token("rina"), None).await;
+    let hours = 7 * 60 * 60;
+    server.put_forward(hours);
+    let fresh = loop {
+        let token = client.fresh_token().await;
+        if server.now() + 200 < ends_at(&token) {
+            break token;
+        }
+    };
+    let validity = read_token(&fresh, server.now()).validity;
+    assert!(validity.not_before > read_token(&first, server.now() - hours).validity.not_before);
+    let path = v0(&fresh).replace("/rtc?", "/rtc/validate?");
+    assert_eq!(server.get(&path).await.status, 200);
+    server.finish().await;
+}
+
+/// When a token ends, whatever the clock says.
+fn ends_at(token: &str) -> i64 {
+    let claims = token.split('.').nth(1).unwrap();
+    let claims = Base64UrlUnpadded::decode_vec(claims).unwrap();
+    let claims: serde_json::Value = serde_json::from_slice(&claims).unwrap();
+    claims["exp"].as_i64().unwrap()
+}
+
 /// This call has no time of its own that would help: another API server signed the token.
 #[tokio::test]
 async fn a_decision_counts_for_a_token_somebody_has_joined_with() {
@@ -366,33 +490,10 @@ async fn a_decision_counts_for_a_token_somebody_has_joined_with() {
     }
 }
 
-#[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Log {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().write(bytes)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// The shell runs on the thread of this test, so everything it logs is seen here.
 #[tokio::test]
 async fn the_log_names_no_person_token_or_address() {
-    let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::DEBUG)
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    // While only one subscriber lives, tracing asks the thread that first reaches a log line whether
-    // anybody wants it, and the thread of another test says no for all. With two it asks both.
-    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let (log, _guards) = log();
 
     let server = Server::start(|_| {}).await;
     let good = server.token("rina");
@@ -403,7 +504,7 @@ async fn the_log_names_no_person_token_or_address() {
     client.closed().await;
     server.finish().await;
 
-    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let log = log.take();
     assert!(log.contains("joined") && log.contains("PA_"), "{log}");
     assert!(log.contains("join refused"), "{log}");
     for private in [
