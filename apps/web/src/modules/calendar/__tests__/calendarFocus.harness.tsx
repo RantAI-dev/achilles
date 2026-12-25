@@ -18,6 +18,7 @@ export interface Call {
   method: string;
   path: string;
   body: unknown;
+  headers?: Headers;
 }
 
 /** One EventResponse row with the fields the views and the popover read. */
@@ -116,7 +117,7 @@ export function mountCalendar(opts: MountOptions = {}) {
     const method = init?.method ?? 'GET';
     const pathOnly = input.split('?')[0];
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-    calls.push({ method, path: input, body });
+    calls.push({ method, path: input, body, headers: new Headers(init?.headers) });
     const handler = merged[`${method} ${pathOnly}`];
     return handler ? handler({ method, path: input, body }) : envelope(404, 'not_found');
   };
