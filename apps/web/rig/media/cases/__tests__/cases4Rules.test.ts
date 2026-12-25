@@ -139,6 +139,23 @@ const ROWS: Row[] = [
     checkOrReason: FITS_SETTINGS,
   },
   {
+    name: 'subscribe-with-settings: ben gets 360 then switches to 180 after 3 s passes',
+    which: subscribeWithSettings,
+    wrong: (() => {
+      let firstAt = 0;
+      return {
+        event(e: RigEvent) {
+          if (e.k !== 'picture' || e.viewer !== 'ben' || e.from !== 'ana') return e;
+          if (!firstAt) firstAt = e.t;
+          if (e.t < firstAt + 3000) return { ...e, width: 640, height: 360 };
+          return e;
+        },
+      };
+    })(),
+    result: 'pass',
+    checkOrReason: '',
+  },
+  {
     name: 'subscribe-with-settings: ben gets 360 instead of 180',
     which: subscribeWithSettings,
     wrong: {
@@ -419,6 +436,70 @@ const ROWS: Row[] = [
           const cam = tracks.find((t) => t.source === 'CAMERA');
           if (!cam || tracks.length < 2) return p;
           return { ...p, tracks: [{ ...cam, sid: 'TR_ghost_cam', simulcast: false }, ...tracks] };
+        })),
+    },
+    result: 'fail',
+    checkOrReason: 'cleo receives both tracks in her join answer',
+  },
+  {
+    name: 'track-facts: ben sees two cameras and no screen in early update',
+    which: trackFacts,
+    wrong: {
+      event: (e) => patchParticipants(e, 'ben', 'signal.update', (list) =>
+        list.map((p) => {
+          if (p.identity !== 'ana') return p;
+          const tracks = (p.tracks ?? []) as Record<string, unknown>[];
+          const cam = tracks.find((t) => t.source === 'CAMERA');
+          if (!cam || tracks.length < 2) return p;
+          return { ...p, tracks: [cam, { ...cam, sid: 'TR_cam_2' }] };
+        })),
+    },
+    result: 'fail',
+    checkOrReason: 'ben receives both tracks of ana in updates',
+  },
+  {
+    name: 'track-facts: ben sees two screens and no camera in early update',
+    which: trackFacts,
+    wrong: {
+      event: (e) => patchParticipants(e, 'ben', 'signal.update', (list) =>
+        list.map((p) => {
+          if (p.identity !== 'ana') return p;
+          const tracks = (p.tracks ?? []) as Record<string, unknown>[];
+          const screen = tracks.find((t) => t.source === 'SCREEN_SHARE');
+          if (!screen || tracks.length < 2) return p;
+          return { ...p, tracks: [screen, { ...screen, sid: 'TR_scr_2' }] };
+        })),
+    },
+    result: 'fail',
+    checkOrReason: 'ben receives both tracks of ana in updates',
+  },
+  {
+    name: 'track-facts: cleo sees two cameras and no screen in late join answer',
+    which: trackFacts,
+    wrong: {
+      event: (e) => patchParticipants(e, 'cleo', 'signal.join', (list) =>
+        list.map((p) => {
+          if (p.identity !== 'ana') return p;
+          const tracks = (p.tracks ?? []) as Record<string, unknown>[];
+          const cam = tracks.find((t) => t.source === 'CAMERA');
+          if (!cam || tracks.length < 2) return p;
+          return { ...p, tracks: [cam, { ...cam, sid: 'TR_cam_2' }] };
+        })),
+    },
+    result: 'fail',
+    checkOrReason: 'cleo receives both tracks in her join answer',
+  },
+  {
+    name: 'track-facts: cleo sees two screens and no camera in late join answer',
+    which: trackFacts,
+    wrong: {
+      event: (e) => patchParticipants(e, 'cleo', 'signal.join', (list) =>
+        list.map((p) => {
+          if (p.identity !== 'ana') return p;
+          const tracks = (p.tracks ?? []) as Record<string, unknown>[];
+          const screen = tracks.find((t) => t.source === 'SCREEN_SHARE');
+          if (!screen || tracks.length < 2) return p;
+          return { ...p, tracks: [screen, { ...screen, sid: 'TR_scr_2' }] };
         })),
     },
     result: 'fail',
