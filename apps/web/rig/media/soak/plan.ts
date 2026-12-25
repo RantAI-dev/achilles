@@ -1,7 +1,7 @@
 /** Pure timeline builder for soak runs: rests, overload cycles, calm reloads, office cuts, and churn. */
 import { BROWSER_MEMORY } from './browserMemory.ts';
 import { createRng } from './rng.ts';
-import { placeSignalLoss } from './signalLoss.ts';
+import { noPlace, placeSignalLoss } from './signalLoss.ts';
 import type { Act, ExitMode, OverloadWindowState, PlannedChurn, PlannedOffice, PlannedReload, SoakConfig, SoakPlan, Span } from './types.ts';
 
 const MINUTE = 60_000;
@@ -121,6 +121,8 @@ function planReloads(
   if (reloads.length > 1) {
     const { startMs, distanceMs } = placeSignalLoss(config, reloads.pop()!.startMs, rests, overloads, offices);
     reloads.push({ who: stays, comesBack: true, startMs, endMs: startMs + config.reloadWindowMs, distanceMs });
+  } else if (!config.rehearsal) {
+    throw noPlace(config);
   }
   return reloads;
 }
