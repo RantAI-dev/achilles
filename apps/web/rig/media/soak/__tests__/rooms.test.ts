@@ -10,6 +10,7 @@ import type { Act } from '../types.ts';
 function fakeDocker(onStart: (part: string) => Promise<void>, logsByPart: Record<string, string> = {}) {
   const removed: string[] = [];
   const started: string[] = [];
+  const restarted: string[] = [];
   const docker = {
     startCapped: async (spec: { part: string }) => {
       started.push(spec.part);
@@ -22,9 +23,12 @@ function fakeDocker(onStart: (part: string) => Promise<void>, logsByPart: Record
     },
     disconnect: async () => {},
     connect: async () => {},
+    restart: async (part: string) => {
+      restarted.push(part);
+    },
     tailLogs: async (part: string) => logsByPart[part] ?? '',
   } as unknown as SoakDocker;
-  return { docker, removed, started };
+  return { docker, removed, started, restarted };
 }
 
 function fakeState(): SamplerState {
@@ -73,7 +77,7 @@ describe('failed container starts', () => {
     const acts: Act[] = [];
     const state = fakeState();
     let fail = true;
-    const { docker, removed } = fakeDocker(async () => {
+    const { docker, removed, restarted } = fakeDocker(async () => {
       if (fail) throw new Error('docker run failed');
     });
     const overload = {
@@ -134,6 +138,10 @@ describe('failed container starts', () => {
     // Exiting a tc-* sidecar records a rig-fault on room 'overload'.
     await runner.onContainerDied('tc-server');
     expect(acts.filter((a) => a.kind === 'rig-fault' && a.room === 'overload').length).toBe(faultsBefore + 2);
+    // It is started again so that one fault does not cost every later overload, but only once.
+    expect(restarted).toEqual(['tc-server']);
+    await runner.onContainerDied('tc-server');
+    expect(restarted).toEqual(['tc-server']);
   });
 
   test('early lk exit records redacted last log line capped at 200 characters', async () => {
