@@ -117,8 +117,11 @@ export const trackFacts: Case = {
       return { ...e, detail: { ...e.detail, otherParticipants: others } };
     },
   },
-  async run({ step, join, tell, until, lasts, waitFor, wired, room }) {
+  async run({ step, join, tell, until, lasts, pageOf, waitFor, wired, room }) {
     await step('ben joins early without a browser, ana joins and publishes camera and screen', async () => {
+      // A page says which browser it is when it loads, and the one from before this case is not in its events.
+      await tell('ana', 'reload', {});
+      await pageOf('ana');
       await wired.join('ben', { address: 'older' });
       await join('ana', { room });
       await Promise.all([
