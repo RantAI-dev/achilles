@@ -25,6 +25,9 @@ const FRAME: Duration = Duration::from_millis(20);
 const AUDIO_LEN: usize = 60;
 /// Long enough for several packets per picture.
 const VIDEO_LEN: usize = 3000;
+/// What the engine sends on a new track until the first sound comes. On a loaded machine that
+/// takes longer than it waits.
+const SILENCE: [u8; 3] = [0xf8, 0xff, 0xfe];
 
 struct Frame {
     codec: Codec,
@@ -288,6 +291,7 @@ impl Client {
                 }
                 // a full socket buffer loses the packet, as a network would
                 Output::Transmit(t) => drop(self.socket.try_send_to(&t.contents, t.destination)),
+                Output::Event(Event::MediaData(d)) if d.data[..] == SILENCE => {}
                 Output::Event(Event::MediaData(d)) => {
                     self.received.push(Frame { codec: d.params.spec().codec, mid: d.mid, data: d.data.to_vec() });
                 }
