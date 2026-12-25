@@ -529,6 +529,37 @@ PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh'; stg_up -d" >"$T/out" 2>&1 && f
 grep -qF "docker load" "$T/out" || fail "stg_up missing docker load hint: $(cat "$T/out")"
 teardown
 
+setup "malformed ACHILLES_RECORDING_LOG_KEY is refused even when backend is not rust and never printed"
+deployed "$B" "$A"; ancestor "$B" "$C"; revision "$C"
+# Invalid: non-canonical trailing bits (9 instead of 8), missing '=', wrong length, url-safe chars, surrounding space.
+for bad_key in \
+  "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdvr9=" \
+  "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdvr8" \
+  "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdvr==" \
+  "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdvr8A=" \
+  "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwd-r8=" \
+  " $SAMPLE_KEY" \
+  "$SAMPLE_KEY "; do
+  sed -i '/^ACHILLES_RECORDING_LOG_KEY=/d' "$T/etc/staging.env"
+  printf 'ACHILLES_RECORDING_LOG_KEY=%s\n' "$bad_key" >>"$T/etc/staging.env"
+  trimmed="${bad_key# }"; trimmed="${trimmed% }"
+  PATH="$T/fakebin:$PATH" bash -x "$BIN/install.sh" >"$T/out" 2>&1; echo $? >"$T/rc"
+  expect_rc_nonzero
+  grep -qF "ACHILLES_RECORDING_LOG_KEY" "$T/out" || fail "install.sh did not name variable for bad key"
+  grep -qF -- "$trimmed" "$T/out" && fail "install.sh leaked bad key value under bash -x"
+  : >"$FAKE_DIR/log"
+  PATH="$T/fakebin:$PATH" bash -x "$BIN/deploy.sh" >"$T/out" 2>&1; echo $? >"$T/rc"
+  expect_rc_nonzero
+  grep -qF "ACHILLES_RECORDING_LOG_KEY" "$T/out" || fail "deploy.sh did not name variable for bad key"
+  grep -qF -- "$trimmed" "$T/out" && fail "deploy.sh leaked bad key value under bash -x"
+  lacks '^pull '; lacks '^dump '; lacks '^migrate '; lacks '^up '
+done
+# Canonical padded key with '+' and '/' passes even with backend unset.
+sed -i '/^ACHILLES_RECORDING_LOG_KEY=/d' "$T/etc/staging.env"
+printf 'ACHILLES_RECORDING_LOG_KEY=%s\n' "$SAMPLE_KEY" >>"$T/etc/staging.env"
+PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh' && stg_check_recording_log_key" || fail "valid SAMPLE_KEY rejected"
+teardown
+
 # --- 5. object-backup.sh: state filtering and recording-logs/ exclusion -----------------------
 
 start_s3_stub() {

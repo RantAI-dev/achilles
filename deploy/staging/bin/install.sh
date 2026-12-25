@@ -102,10 +102,9 @@ if [ -f "$STG_ENV_FILE" ]; then
   if [ "$recording_backend" = "rust" ]; then
     [ "$recorder_enabled" = "true" ] \
       || stg_die "ACHILLES_RECORDING_BACKEND=rust requires ACHILLES_RECORDER_ENABLED=true in $STG_ENV_FILE"
-    stg_xtrace_off
-    [ -n "$(env_get ACHILLES_RECORDING_LOG_KEY)" ] \
-      || stg_die "ACHILLES_RECORDING_BACKEND=rust requires ACHILLES_RECORDING_LOG_KEY in $STG_ENV_FILE"
-    stg_xtrace_restore
+    stg_check_recording_log_key required || exit 1
+  else
+    stg_check_recording_log_key || exit 1
   fi
   # Validate egress tuning now, before any file is rendered below: an invalid value must
   # exit without leaving partially rendered config behind (empty means the render default).

@@ -138,11 +138,31 @@ stg_recorder_enabled() {
   [ "$v" = "true" ]
 }
 
+# Checks ACHILLES_RECORDING_LOG_KEY in $STG_ENV_FILE using a bash pattern only (never an external
+# command line) and with xtrace off. When $1 is "required", an empty or missing key also fails.
+# Valid form: 42 chars of A-Za-z0-9+/, one canonical char of AEIMQUYcgkosw048, then '=' (32 bytes).
+stg_check_recording_log_key() {
+  local required="${1:-}" key LC_ALL=C rc=0
+  stg_xtrace_off
+  key="$(env_get ACHILLES_RECORDING_LOG_KEY)"
+  if [ -z "$key" ]; then
+    if [ "$required" = "required" ]; then
+      stg_log "ACHILLES_RECORDING_BACKEND=rust requires ACHILLES_RECORDING_LOG_KEY in $STG_ENV_FILE"
+      rc=1
+    fi
+  elif ! [[ "$key" =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$ ]]; then
+    stg_log "invalid ACHILLES_RECORDING_LOG_KEY in $STG_ENV_FILE: expected canonical padded base64 of 32 bytes"
+    rc=1
+  fi
+  stg_xtrace_restore
+  return "$rc"
+}
+
 # Checks recorder settings before starting containers. Returns non-zero with a message instead of
 # exiting so callers of stg_up can still run their error or revert handlers. compose.yaml omits `:?`
 # on ACHILLES_RECORDER_IMAGE so stacks with the profile off still render cleanly.
 stg_check_recorder_prereqs() {
-  local backend img key
+  local backend img
   if stg_recorder_enabled; then
     img="$(env_get ACHILLES_RECORDER_IMAGE)"
     if [ -z "$img" ]; then
@@ -156,20 +176,15 @@ stg_check_recorder_prereqs() {
   fi
   backend="$(env_get ACHILLES_RECORDING_BACKEND)"
   case "$backend" in
-    ""|egress) ;;
+    ""|egress)
+      stg_check_recording_log_key || return 1
+      ;;
     rust)
       if ! stg_recorder_enabled; then
         stg_log "ACHILLES_RECORDING_BACKEND=rust requires ACHILLES_RECORDER_ENABLED=true in $STG_ENV_FILE"
         return 1
       fi
-      stg_xtrace_off
-      key="$(env_get ACHILLES_RECORDING_LOG_KEY)"
-      if [ -z "$key" ]; then
-        stg_xtrace_restore
-        stg_log "ACHILLES_RECORDING_BACKEND=rust requires ACHILLES_RECORDING_LOG_KEY in $STG_ENV_FILE"
-        return 1
-      fi
-      stg_xtrace_restore
+      stg_check_recording_log_key required || return 1
       ;;
     *)
       stg_log "invalid ACHILLES_RECORDING_BACKEND in $STG_ENV_FILE: expected empty, egress, or rust"
