@@ -30,6 +30,7 @@ import {
 } from './mediaSession';
 import { createCameraQualityRule } from './cameraQualityRule';
 import { createConnectionQualityTracker } from './connectionQuality';
+import { createDevicesGoingOff } from './devicesGoingOff';
 import { createDisconnectGrace } from './disconnectGrace';
 import { sayLeaveGoodbye } from './leaveGoodbye';
 import { createLocalLinkMonitor } from './localLinkMonitor';
@@ -63,6 +64,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       const qualityTracker = createConnectionQualityTracker(() => emit());
       const cameraQuality = createCameraQualityRule(lk, room, () => qualityTracker.get(room.localParticipant.identity));
       const disconnectGrace = createDisconnectGrace(() => emit());
+      const goingOff = createDevicesGoingOff(() => emit());
       const announcedTimers = new Map<string, ReturnType<typeof setTimeout>>();
       const leftTimers = new Map<string, ReturnType<typeof setTimeout>>();
       let reactions: MediaReactionEvent[] = [];
@@ -82,7 +84,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       function buildSnapshot(): MediaSessionSnapshot {
         const activeSpeakers = new Set((room.activeSpeakers ?? []).map((p) => p.identity));
         const participants: MediaParticipantState[] = [
-          participantState(
+          goingOff.apply(participantState(
             lk,
             room.localParticipant,
             true,
@@ -90,7 +92,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             activeSpeakers,
             handRaisedByIdentity,
             qualityTracker.get(room.localParticipant.identity)
-          ),
+          )),
         ];
         for (const remote of room.remoteParticipants.values()) {
           if (isRecorderParticipant(lk, remote)) continue;
@@ -197,9 +199,9 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       const disableLocalMediaTracks = async (): Promise<void> => {
         // Together: a device whose publication is still under way can take seconds to go off.
         await Promise.all([
-          disableLocalMicrophone(true),
-          room.localParticipant.setCameraEnabled(false).catch(() => undefined),
-          disableLocalScreenShare(lk, room.localParticipant, true),
+          goingOff.follow('microphone', disableLocalMicrophone(true)),
+          goingOff.follow('camera', room.localParticipant.setCameraEnabled(false)),
+          goingOff.follow('screenShare', disableLocalScreenShare(lk, room.localParticipant, true)),
         ]);
       };
 
@@ -246,6 +248,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         };
         // A device the browser still asks about sends nothing, and the client looks for its track for ten seconds.
         // The page asks the server without waiting for that. Turned on again, the device waits (deviceSwitches.ts).
+        // The same holds for a short reconnect without a new connection.
         const cap = () => new Promise<void>((resolve) => { setTimeout(resolve, DEVICES_OFF_CAP_MS); });
         if (mayPublishAfterCut()) report();
         else void Promise.race([disableLocalMediaTracks(), cap()]).then(report);
@@ -270,7 +273,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         // The client publishes the local tracks again before it reports `Reconnected`. A second restart during the same
         // cut changes no state and is not asked about here: `shouldSuppress` is asked before every track goes out.
         const restarts = state === lk.ConnectionState.Reconnecting && !leftByUser;
-        if (restarts && !mayPublishAfterCut()) void disableLocalMediaTracks().then(emit);
+        if (restarts && !mayPublishAfterCut()) void disableLocalMediaTracks();
       });
 
       room.on(lk.RoomEvent.ConnectionQualityChanged, (quality, participant) => {
