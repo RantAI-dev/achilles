@@ -38,6 +38,8 @@ export interface Commands {
       places?: number;
       /** Holds the first ICE candidate of this page back for so many milliseconds, and those behind it. */
       holdCandidate?: number;
+      /** Records every raw signalling message on the WebSocket and allows holding reconnect. */
+      spySignal?: boolean;
     };
     gives: { ms: number; server?: string; identity: string };
   };
@@ -82,6 +84,8 @@ export interface Commands {
   /** The room as the client library has it right now. */
   look: { needs: Record<string, never>; gives: { state: string; recording: boolean; me: PersonView; others: PersonView[] } };
   simulate: { needs: { scenario: Scenario }; gives: null };
+  /** Drops the signal socket while holding reconnect (`on: true`), or lets it reconnect (`on: false`). */
+  holdSignal: { needs: { on: boolean }; gives: null };
   /** `to` empty or absent: everyone in the room. */
   sendData: { needs: { text: string; topic?: string; to?: string[]; reliable?: boolean }; gives: null };
 }

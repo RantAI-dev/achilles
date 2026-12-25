@@ -22,12 +22,19 @@ export interface Wired {
   open: number | null;
   again: boolean;
   wants: Set<string>;
+  /** True while the signal socket is dropped waiting for a resume. */
+  dropped?: boolean;
+  /** Pending participant updates buffered while dropped, newest state per identity. */
+  pending?: Map<string, Record<string, unknown>>;
 }
 
 export interface Member {
   name: string;
   sid: string;
   room: string | null;
+  displayName?: string;
+  metadata?: string;
+  attributes?: Record<string, string>;
   tracks: Map<Source, Track>;
   wired?: Wired;
 }
@@ -44,6 +51,12 @@ export interface WrongSignals {
   offersAgain?: boolean;
   /** An answer that comes late is as good as none. */
   ignoresAnswers?: boolean;
+  /** Delivers a buffered update before ReconnectResponse on resume. */
+  updateBeforeReconnect?: boolean;
+  /** Delivers stale duplicate updates on resume. */
+  duplicateUpdatesOnResume?: boolean;
+  /** Drops a departure update that happened while the peer was away. */
+  losesLeaveWhileAway?: boolean;
 }
 
 export function madeUpSignalling(call: {
@@ -56,8 +69,9 @@ export function madeUpSignalling(call: {
   const rooms = new Map<string, string>();
   let ids = 0;
 
-  const person = ({ name, sid, tracks, wired }: Member, now = 'ACTIVE') => ({
+  const person = ({ name, sid, displayName, metadata, attributes, tracks, wired }: Member, now = 'ACTIVE') => ({
     identity: name, sid, state: now, permission: wired?.rights ?? RIGHTS,
+    name: displayName ?? name, metadata: metadata ?? '', attributes: attributes ?? {},
     tracks: [...tracks].map(([source, track]) => ({
       sid: track.sid, source: source.toUpperCase(), muted: track.muted ?? false,
       ...(isPicture(source) ? { type: 'VIDEO', mimeType: 'video/VP8' } : { type: 'AUDIO', mimeType: 'audio/opus' }),
@@ -86,7 +100,17 @@ export function madeUpSignalling(call: {
 
   /** Everybody without a browser is told, also the one it is about. */
   function news(about: Member, now?: string, room = about.room) {
-    for (const { name, wired } of inside(room)) if (wired) state(name, 'signal.update', { participants: [person(about, now)] });
+    const info = person(about, now);
+    for (const { name, wired } of inside(room)) {
+      if (!wired) continue;
+      if (wired.dropped) {
+        if (now === 'DISCONNECTED' && wrong.losesLeaveWhileAway) continue;
+        wired.pending ??= new Map();
+        wired.pending.set(about.name, info);
+      } else {
+        state(name, 'signal.update', { participants: [info] });
+      }
+    }
   }
 
   return {
@@ -107,7 +131,7 @@ export function madeUpSignalling(call: {
       state(name, 'signal.join', detail);
       state(name, 'signal.trickle', { candidateInit: JSON.stringify({ candidate: `candidate:1 1 udp 1 ${SERVER} 7882 typ host` }) });
       const pong = () => {
-        if (member.room === null) return;
+        if (member.room === null || member.wired?.dropped) return;
         state(name, 'signal.pongResp');
         at(PING_S * 1000, pong);
       };
@@ -115,6 +139,30 @@ export function madeUpSignalling(call: {
       for (const each of others) for (const { sid } of each.tracks.values()) wired.wants.add(sid);
       if (wired.address === 'older') offer(member, wired);
       return detail;
+    },
+    resumed(member: Member, wired: Wired) {
+      wired.dropped = false;
+      const pending = [...(wired.pending?.values() ?? [])];
+      wired.pending = undefined;
+      if (wrong.updateBeforeReconnect && pending.length > 0) state(member.name, 'signal.update', { participants: pending });
+      state(member.name, 'signal.reconnect', { iceServers: [{ urls: ['stun:stun.example.com:3478'] }], lastMessageSeq: 0 });
+      if (pending.length > 0) {
+        for (const info of pending) state(member.name, 'signal.update', { participants: [info] });
+        if (wrong.duplicateUpdatesOnResume) state(member.name, 'signal.update', { participants: [pending[0]!] });
+      }
+      const pong = () => {
+        if (member.room === null || member.wired?.dropped) return;
+        state(member.name, 'signal.pongResp');
+        at(PING_S * 1000, pong);
+      };
+      at(PING_S * 1000, pong);
+      return { iceServers: [{ urls: ['stun:stun.example.com:3478'] }], lastMessageSeq: 0 };
+    },
+    dropped(member: Member) {
+      if (!member.wired) return;
+      member.wired.dropped = true;
+      member.wired.pending = new Map();
+      state(member.name, 'signal.closed', { code: 1000 });
     },
     sentAway(name: string, reason: string) {
       state(name, 'signal.leave', { reason, action: 'DISCONNECT' });
@@ -143,7 +191,16 @@ export function madeUpSignalling(call: {
           return { status: 200, body: { rooms: [...rooms].map(([name, sid]) => ({ name, sid, num_participants: inside(name).length })) } };
         }
         if (method === 'DeleteRoom') rooms.delete(body.room as string);
-        if (method === 'MutePublishedTrack') [...one!.tracks.values()].find(({ sid }) => sid === body.trackSid)!.muted = true;
+        if (method === 'MutePublishedTrack') {
+          [...one!.tracks.values()].find(({ sid }) => sid === body.trackSid)!.muted = true;
+          news(one!);
+        }
+        if (method === 'UpdateParticipant' && one) {
+          if (typeof body.metadata === 'string') one.metadata = body.metadata;
+          if (typeof body.name === 'string') one.displayName = body.name;
+          news(one);
+          return { status: 200, body: person(one) };
+        }
         return { status: 200, body: method === 'GetParticipant' ? person(one!) : { participants: members.map((each) => person(each)) } };
       };
       return wrong.service?.(method, reply(), body) ?? reply();

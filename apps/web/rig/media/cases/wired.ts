@@ -1,5 +1,5 @@
 import type { Stack } from '../stack/stack.ts';
-import type { Grants, TokenKind } from '../stack/token.ts';
+import type { Grants, TokenClaims, TokenKind } from '../stack/token.ts';
 import type { Address, WireCommands } from '../wire/protocol.ts';
 import type { Name } from './cast.ts';
 import type { Setup } from './types.ts';
@@ -9,14 +9,21 @@ export function wiredOf(stack: Stack, room: string) {
   const inside = new Set<Name>();
   return {
     /** Resolves with the answer to the join. By default with the address of our product. */
-    join(who: Name, needs: Partial<Omit<WireCommands['join']['needs'], 'token'>> = {}, grants: Partial<Grants> = {}) {
+    join(
+      who: Name,
+      needs: Partial<Omit<WireCommands['join']['needs'], 'token'>> = {},
+      grants: Partial<Grants> = {},
+      as?: string,
+      claims?: TokenClaims,
+    ) {
       inside.add(who);
-      return stack.wire.join(who, { room, ...grants }, { address: 'ours', ...needs });
+      return stack.wire.join(who, { room, ...grants }, { address: 'ours', ...needs }, as, claims);
     },
     /** Only asks whether a token is taken, which is told as an event. A good one would open the door for a moment. */
     knock: (who: Name, kind: TokenKind, address: Address, at: 'join' | 'check') => stack.wire.knock(who, { room }, kind, address, at),
     answers: (who: Name, on: boolean) => stack.wire.answers(who, on),
     subscribe: (who: Name, tracks: string[]) => stack.wire.subscribe(who, tracks),
+    drop: (who: Name) => stack.wire.drop(who),
     leave: (who: Name) => stack.wire.leave(who),
     /** Address of the server on the closed network. */
     server: () => stack.wire.server,
