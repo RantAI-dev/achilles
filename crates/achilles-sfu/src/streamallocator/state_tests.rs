@@ -205,6 +205,28 @@ fn a_remb_without_a_video_track_is_dropped_at_the_call() {
 }
 
 #[test]
+fn a_remb_is_taken_while_one_video_track_is_left() {
+    let mut bench = Bench::cameras(2, false);
+    bench.alloc.remove_track(key(1));
+    bench.run();
+    bench.forget();
+
+    // the call has no SSRCs, so it does not matter whose the REMB named
+    bench.remb(SECOND, 700 * K);
+    assert_eq!(bench.events(), [Event::Estimate(700 * K)]);
+    assert_eq!(bench.state().bwe.last_received_estimate, 700 * K);
+
+    bench.alloc.remove_track(key(2));
+    bench.run();
+    bench.forget();
+    let before = bench.state();
+    bench.alloc.on_remb(500 * K);
+    assert_eq!(bench.state(), before);
+    bench.run();
+    assert!(bench.events().is_empty());
+}
+
+#[test]
 fn an_estimate_takes_the_nacks_before_the_usage() {
     let mut bench = Bench::cameras(2, false);
     bench.engine.track(key(1)).nacks = (10, 2);
