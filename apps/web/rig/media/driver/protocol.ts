@@ -83,6 +83,8 @@ export interface Commands {
   talk: { needs: { on: boolean }; gives: null };
   /** The room as the client library has it right now. */
   look: { needs: Record<string, never>; gives: { state: string; recording: boolean; me: PersonView; others: PersonView[] } };
+  /** Size of the active remote SDP description. */
+  describe: { needs: Record<string, never>; gives: { connection: 'subscriber' | 'publisher' | 'none'; sections: number; bytes: number } };
   simulate: { needs: { scenario: Scenario }; gives: null };
   /** Drops the signal socket while holding reconnect (`on: true`), or lets it reconnect (`on: false`). */
   holdSignal: { needs: { on: boolean }; gives: null };

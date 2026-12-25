@@ -27,6 +27,7 @@ import { sameName } from './suite/sameName.ts';
 import { screenShare } from './suite/screen.ts';
 import { shortCut } from './suite/shortCut.ts';
 import { speakers } from './suite/speakers.ts';
+import { subscribeRounds } from './suite/subscribeRounds.ts';
 import { tcpOnly, udpDies } from './suite/tcp.ts';
 import { tokenRefused } from './suite/tokenRefused.ts';
 import { twoRooms } from './suite/twoRooms.ts';
@@ -37,5 +38,5 @@ export const CASES: readonly Case[] = [
   join, oneToOne, five, twoRooms, mute, kick, deleteRoom, data, shortCut, resumeAfterCut, resumeAsked,
   fullReconnect, sameName, sameMoment, screenShare, speakers,
   quality, resumePublish, layers, recording, tcpOnly, udpDies, nine, h264,
-  tokenRefused, roomList, deleteTells, joinAnswer, heldNegotiation, resumeFirstWord, leftWhileAway, lastWord, metadataFromToken, roomEnds,
+  tokenRefused, roomList, deleteTells, joinAnswer, heldNegotiation, resumeFirstWord, leftWhileAway, lastWord, metadataFromToken, roomEnds, subscribeRounds,
 ];

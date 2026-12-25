@@ -58,6 +58,8 @@ export interface WrongSignals {
   duplicateUpdatesOnResume?: boolean;
   /** Drops a departure update that happened while the peer was away. */
   losesLeaveWhileAway?: boolean;
+  /** Simulates SDP growth across subscribe rounds. */
+  sdpGrows?: boolean;
 }
 
 export function madeUpSignalling(call: {
@@ -199,6 +201,15 @@ export function madeUpSignalling(call: {
         if (method === 'UpdateParticipant' && one) {
           if (typeof body.metadata === 'string') one.metadata = body.metadata;
           if (typeof body.name === 'string') one.displayName = body.name;
+          if (body.permission && typeof body.permission === 'object') {
+            const p = body.permission as Record<string, boolean>;
+            state(one.name, 'permissionsChanged', {
+              person: one.identity ?? one.name,
+              canPublish: p.canPublish ?? false,
+              canSubscribe: p.canSubscribe ?? false,
+              canPublishData: p.canPublishData ?? false,
+            });
+          }
           news(one);
           return { status: 200, body: person(one) };
         }
