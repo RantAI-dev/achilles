@@ -251,9 +251,17 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
   let state!: State;
   const storeAsSent = (call: ConsentCall): unknown => ({ ...call, decidedAt: minute(0) });
   let answerConsent = storeAsSent;
+  let timesResumed = 0;
+  const adapter = createLiveKitAdapter();
+  const connect: typeof adapter.connect = async (options) => {
+    const session = await adapter.connect(options);
+    const resume = session.resumeSending!;
+    session.resumeSending = (hold) => { timesResumed += 1; return resume(hold); };
+    return session;
+  };
   const h = createHarness({
     meeting: server,
-    adapter: createLiveKitAdapter(),
+    adapter: { ...adapter, connect },
     onState: (s) => { state = s; },
     onConsent: (call) => answerConsent(call),
     onJoin: async () => {
@@ -311,6 +319,8 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
     /** What the server says about this person's place in the meeting; the page hears it with the next poll. */
     admission(next: typeof admission) { admission = next; server = meetingWith(server.activeRecording ?? null); },
     connects: () => FakeRoom.connects,
+    /** How often the page asked its media session to send again. */
+    timesResumed: () => timesResumed,
     /** Holds back the join answer, or the connection to the media room, until the returned function is called. */
     holdJoin(step: 'answer' | 'connection') {
       let release = () => {};
@@ -413,15 +423,12 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
         await leaving;
       });
     },
-    async leaveRoom() {
-      await act(async () => {
-        const leaving = state.leave();
-        await flush();
-        // The media session waits a moment for its goodbye to go out.
-        clock.advance(1000);
-        await flush();
-        await leaving;
-      });
+    async leaveRoom() { await (await page.startLeaving())(); },
+    /** The media session waits a moment for its goodbye to go out. The returned function lets that moment pass. */
+    async startLeaving() {
+      let leaving!: Promise<unknown>;
+      await act(async () => { leaving = state.leave(); await flush(); });
+      return () => act(async () => { clock.advance(1000); await flush(); await leaving; });
     },
     /** The media server ends the session; without a reason the media kit gave up reconnecting. */
     async ended(reason?: 'PARTICIPANT_REMOVED' | 'DUPLICATE_IDENTITY') {

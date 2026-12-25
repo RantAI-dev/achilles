@@ -1,6 +1,6 @@
 // From the press on Withdraw until the server's answer nothing of the person goes out, and no device is turned off for it.
 import { afterAll, afterEach, beforeEach, describe, expect, it as test, jest, mock } from 'bun:test';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ApiError } from '../../../api/errors';
 import { RecordingConsentControls } from '../RecordingConsentControls';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
@@ -120,6 +120,20 @@ describe('what the page says from the press on Withdraw until the answer', () =>
     await press();
     expect([page.sent().length - before, page.sending()]).toEqual([1, 'nothing']);
     await next();
+    page.stop();
+  });
+});
+
+describe('whether the page says that the others still hear and see the person', () => {
+  it('it does not after a withdrawal that failed and turned the devices off, and does after a Stay', async () => {
+    const page = await agreed();
+    const wait = await waiting(page, refused);
+    await wait.release();
+    expect([page.live(), isStillHeard()]).toEqual(['nothing', false]);
+    expect(screen.queryByText(/Your microphone, camera and screen share were turned off\./) !== null).toBe(true);
+    await act(async () => { page.state().consentControls.stay(); });
+    await settle();
+    expect(isStillHeard()).toBe(true);
     page.stop();
   });
 });
@@ -392,18 +406,20 @@ describe('leaving between the press on Withdraw and the answer', () => {
     page.stop();
   });
 
-  it('sends nothing more on the way out', async () => {
-    const page = await agreed();
-    const wait = await waiting(page);
-    const devices = ['microphone', 'camera', 'screen_share'] as const;
-    const given = () => devices.map((device) => page.history(device).at(-1) ?? null);
-    const length = () => devices.map((device) => page.history(device).filter((id) => id !== null).length);
-    const before = length();
-    await page.leaveRoom();
-    expect([given(), length()]).toEqual([[null, null, null], before]);
-    await wait.release();
-    page.stop();
-  });
+  for (const [name, answer] of [['stores it', undefined], ['cannot apply it', unsupported], ['fails', unreachable]] as const) {
+    it(`sends nothing more on the way out, also when the server ${name} meanwhile`, async () => {
+      const page = await agreed();
+      const wait = await waiting(page, answer);
+      const given = () => (['microphone', 'camera', 'screen_share'] as const).flatMap((device) => page.history(device)).filter((id) => id !== null).length;
+      const before = given();
+      const finish = await page.startLeaving();
+      await wait.release();
+      expect([page.live(), page.sending(), given() - before, page.timesResumed()]).toEqual([ALL, 'nothing', 0, 0]);
+      await finish();
+      expect([page.sending(), given() - before, page.timesResumed()]).toEqual(['nothing', 0, 0]);
+      page.stop();
+    });
+  }
 
   it('lets the next visit withdraw while the first withdrawal is still open', async () => {
     const page = await agreed();
