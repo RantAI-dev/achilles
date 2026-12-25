@@ -3,6 +3,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 import { cleanup, screen } from '@testing-library/react';
 import { ApiError } from '../../../api/errors';
+import { meetingKeys } from '../../../api/queries/meetingKeys';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
 import { makeActiveRec, MEETING_ID } from './recordingConsentHarness';
@@ -29,17 +30,23 @@ const meetingStatus = (at: number) =>
 /** The recording that the person agrees to and withdraws from. Its value is true, so the page offers the withdrawal. */
 const FIRST = enforced(REC_1);
 
+/** A recording that ran before it. */
+const EARLIER = enforced({ ...makeActiveRec('rec-0'), startedAt: '2026-12-14T09:00:00.000Z', updatedAt: '2026-12-14T09:00:00.000Z' });
+
 /** How the page came to know the recording that the person withdraws from. */
-type Known = 'the meeting it fetched names it' | 'only the join answer names it';
-const KNOWN: Known[] = ['the meeting it fetched names it', 'only the join answer names it'];
+type Known = 'the meeting it fetched names it' | 'only the join answer names it' | 'only a poll names it';
+const KNOWN: Known[] = ['the meeting it fetched names it', 'only the join answer names it', 'only a poll names it'];
 
 /** Agreed to rec-1 with microphone and camera on, then a withdrawal that the server did not store. */
 async function withdrawalOpen(known: Known): Promise<Page> {
   const fetched = known === 'the meeting it fetched names it';
   // Otherwise the page fetched the meeting before the recording began, and the media room does not say that it records.
   const page = await openPage(fetched ? FIRST : null, fetched);
+  // With a poll alone the person was in the meeting before the recording began, and no event about it came.
+  if (known === 'only a poll names it') await page.join();
   page.serverSays(FIRST);
-  await page.join();
+  if (known === 'only a poll names it') await page.poll();
+  else await page.join();
   await page.stay();
   // A visible page has asked for the meeting again since the join.
   if (fetched) await page.poll();
@@ -79,9 +86,11 @@ const SOURCES: Source[] = [
   // What the page writes into its own copy of the meeting.
   { source: 'an event about the chat setting', tells: 'nothing', act: (page) => page.frame(chatSetting(false)) },
   { source: 'an event about the status of the meeting', tells: 'nothing', act: (page) => page.frame(meetingStatus(40)) },
-  { source: 'a change by the host whose answer names no recording', tells: 'nothing', act: (page) => page.written(null) },
-  { source: 'a change by the host whose answer leaves the recording out', tells: 'nothing', act: (page) => page.written(undefined) },
-  { source: 'a change by the host whose answer names it', tells: 'that it runs', act: (page) => page.written(FIRST) },
+  { source: 'a change by the host whose answer names no recording', tells: 'nothing', act: (page) => page.hostChange(null) },
+  { source: 'a change by the host whose answer leaves the recording out', tells: 'nothing', act: (page) => page.hostChange(undefined) },
+  { source: 'a change by the host whose answer names it', tells: 'nothing', act: (page) => page.hostChange(FIRST) },
+  { source: 'a change by the host whose answer names the recording before it', tells: 'nothing', act: (page) => page.hostChange(EARLIER) },
+  { source: 'a change by the host whose answer names a later recording', tells: 'nothing', act: (page) => page.hostChange(REC_2) },
   // The media room.
   { source: 'the media room no longer saying that it records', tells: 'nothing', act: (page) => page.flag(false) },
   {
@@ -240,6 +249,77 @@ describe('a recording that the server names again after an answer that named non
     await answer();
     await page.pass(1_000);
     expect(page.live()).toBe('mic camera');
+    page.stop();
+  });
+});
+
+describe('a recording that only a poll has named', () => {
+  /** In the meeting with microphone and camera on before rec-1 began. A poll names it, and its notice turns the devices off. */
+  async function noticeOpen(): Promise<Page> {
+    const page = await openPage(null, false);
+    await page.join();
+    expect(page.live()).toBe('mic camera');
+    page.serverSays(REC_1);
+    await page.poll();
+    await page.pass(1_000);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-1']);
+    return page;
+  }
+  const shown = () => screen.getByTestId('effective-id').textContent;
+
+  it('keeps its notice and the devices off when a change by the host has an answer that names none', async () => {
+    const page = await noticeOpen();
+    await page.hostChange(null);
+    await page.pass(1_000);
+    expect([page.live(), page.notice(), shown()]).toEqual(['nothing', 'rec-1', 'rec-1']);
+    expect(await press(page)).toBe('nothing');
+    page.stop();
+  });
+
+  it('keeps a withdrawal open when a change by the host has an answer that names the recording before it', async () => {
+    const page = await openPage(null, false);
+    await page.join();
+    page.serverSays(FIRST);
+    await page.poll();
+    await page.stay();
+    page.serverSays(enforced(REC_2));
+    await page.poll();
+    expect(page.notice()).toBe('rec-2');
+    await page.stay();
+    page.withdrawalAnswer(refused);
+    await page.withdraw();
+    expect([page.live(), page.line()]).toEqual(['nothing', UNTIL_ANSWER]);
+
+    await cut(page, true);
+    await page.hostChange(FIRST);
+    await page.pass(1_000);
+    expect([page.live(), page.notice(), page.line()]).toEqual(['nothing', 'none', UNTIL_ANSWER]);
+    expect([await press(page), shown()]).toEqual(['nothing', 'rec-2']);
+    page.stop();
+  });
+
+  it('stays shown when a meeting that names none is put into the copy by hand, until a poll names none', async () => {
+    const page = await noticeOpen();
+    await page.copyWritten(null);
+    await page.pass(1_000);
+    expect([page.live(), page.notice(), shown()]).toEqual(['nothing', 'rec-1', 'rec-1']);
+
+    page.serverSays(null);
+    await page.poll();
+    await page.pass(1_000);
+    expect([page.live(), page.notice(), screen.getByTestId('effective-active').textContent]).toEqual(['mic camera', 'none', 'false']);
+    page.stop();
+  });
+});
+
+describe('a change by the host, when the page has no copy of the meeting', () => {
+  it('leaves out what its answer tells about a recording', async () => {
+    const page = await openPage(null, false);
+    const key = meetingKeys.detail(0, MEETING_ID);
+    page.h.qc.removeQueries({ queryKey: key });
+    await page.hostChange(REC_2);
+    const copy = page.h.qc.getQueryData<object>(key);
+    expect([copy !== undefined, copy && 'activeRecording' in copy]).toEqual([true, false]);
     page.stop();
   });
 });

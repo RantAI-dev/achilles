@@ -139,6 +139,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
   let gate: Promise<void> | null = null;
   let joinGate: Promise<void> | null = null;
   let asked = 0;
+  let patched: object = {};
   let state!: State;
   const storeAsSent = (call: ConsentCall): unknown => ({ ...call, decidedAt: minute(0) });
   let answerConsent = storeAsSent;
@@ -156,6 +157,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
         activeRecording: server.activeRecording ?? null, ...holdField(),
       };
     },
+    onPatchMeeting: () => patched,
     onGetMeeting: async () => {
       asked += 1;
       const answer = server;
@@ -256,13 +258,18 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
       await during(() => h.receiveWs(frame));
       await settle();
     },
-    /** The page writes a meeting into its own copy, as after a change that the host made. `undefined` leaves the field out. */
-    async written(says: ServerSays | undefined) {
-      await act(async () => {
-        const { activeRecording: _left, ...rest } = meetingWith(null);
-        h.qc.setQueryData(queryKey, says === undefined ? rest : meetingWith(says));
-        await flush();
-      });
+    /**
+     * The host changes the meeting, and the page takes in the server's answer to that change. `says` is what the answer
+     * tells about the recording; `undefined` leaves the field out. The fetch that the page starts after it is not answered.
+     */
+    async hostChange(says: ServerSays | undefined) {
+      const { activeRecording: _left, ...rest } = meetingWith(null);
+      patched = says === undefined ? rest : meetingWith(says);
+      await during(() => h.changeAsHost());
+    },
+    /** Some code puts a whole meeting into the page's copy by hand, with no question to the server. */
+    async copyWritten(says: ServerSays) {
+      await act(async () => { h.qc.setQueryData(queryKey, meetingWith(says)); await flush(); });
     },
     async event(id: string, status: Parameters<typeof wsRec>[2], at: number, isConsentEnforced?: boolean | null) {
       await during(() => h.receiveWs(wsRec(`ev-${id}-${status}-${at}`, id, status, minute(at), {
