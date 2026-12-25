@@ -180,6 +180,18 @@ describe('when a recording ends and the withdrawal from it', () => {
   }
 });
 
+describe('when the page hears of the end before the media room does, and the withdrawal has no answer', () => {
+  it('a cut right after it brings back what was on', async () => {
+    const { page } = await withdrawnFromFirst('has no answer');
+    page.serverSays(null);
+    await page.event('rec-1', 'processing', 30, true);
+    expect([page.live(), page.notice()]).toEqual([ALL, 'none']);
+    await cut(page, false);
+    expect(page.live()).toBe('mic camera');
+    page.stop();
+  });
+});
+
 describe('when the page has said that the devices wait for the end of the recording', () => {
   /** A withdrawal that was not stored, and then the host stops the recording. */
   async function waitsForTheEnd() {
