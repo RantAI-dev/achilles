@@ -8,6 +8,7 @@ mod api_limits;
 mod closing;
 mod joining;
 mod limits;
+mod pings;
 mod places;
 mod product;
 mod reports;
