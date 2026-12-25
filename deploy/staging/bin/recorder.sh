@@ -203,6 +203,13 @@ check_started_services() {
   done
 }
 
+# LiveKit reads this file only when it starts, and install.sh writes the address into it only once
+# recorder containers exist, so on a first up this is a next step and not a failure.
+warn_internal_address() {
+  jq -e '.rtc.advertise_internal_ip == true' "$STG_ETC/livekit.yaml" >/dev/null 2>&1 \
+    || stg_log "warning: $STG_ETC/livekit.yaml does not advertise the internal address, so recordings would have no media; run install.sh again, then restart LiveKit while no meeting runs"
+}
+
 cmd_up() {
   local had_rc=0 had_containers=0 svc cid up_out
   declare -gA PREV_CID=()
@@ -248,6 +255,7 @@ cmd_up() {
   rm -f "$up_out"
   check_started_services "$had_containers"
   trap - INT TERM HUP
+  warn_internal_address
   printf 'recorder up image=%s\n' "$RECORDER_IMAGE_ID"
 }
 

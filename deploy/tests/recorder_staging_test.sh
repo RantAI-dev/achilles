@@ -527,6 +527,24 @@ run install.sh; expect_rc 0
 [ "$(lk_yaml '.redis // "absent"')" = "absent" ] || fail "redis set when egress is off"
 teardown
 
+setup "recorder.sh up warns when livekit.yaml does not advertise the internal address"
+deployed "$B"
+install_docker_wrapper
+printf 'ACHILLES_RECORDING_LOG_KEY=%s\nACHILLES_RECORDER_IMAGE=achilles-recorder:local\n' "$SAMPLE_KEY" >>"$T/etc/staging.env"
+warned() { grep -qF 'does not advertise the internal address' "$T/out"; }
+for rendered in absent '{"rtc":{}}' '{"rtc":{"advertise_internal_ip":false}}' 'not json'; do
+  rm -f "$T/etc/livekit.yaml"
+  [ "$rendered" = absent ] || printf '%s\n' "$rendered" >"$T/etc/livekit.yaml"
+  ACHILLES_RECORDER_SETTLE_SECONDS=0 run recorder.sh up; expect_rc 0
+  warned || fail "no warning with livekit.yaml '$rendered': $(cat "$T/out")"
+  grep -q '^recorder up image=' "$T/out" || fail "did not report the image with livekit.yaml '$rendered'"
+done
+: >"$FAKE_DIR/rec-exists"
+run install.sh; expect_rc 0
+ACHILLES_RECORDER_SETTLE_SECONDS=0 run recorder.sh up; expect_rc 0
+! warned || fail "warned after install.sh rendered the internal address: $(cat "$T/out")"
+teardown
+
 # --- 6. restore.sh and recreate-network.sh ----------------------------------------------------
 
 setup "restore.sh stops running recorder services and restarts only what ran before on success and failure"
