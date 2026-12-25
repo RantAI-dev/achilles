@@ -22,6 +22,7 @@ use crate::caller::Caller;
 use crate::egress::{EgressJob, EgressPlane, EgressStatus};
 use crate::error::MeetingError;
 use crate::media::MediaError;
+use crate::queries::find_active_org_members;
 use crate::service::{require_host, require_participant};
 use crate::types::{MeetingKind, MeetingStatus};
 
@@ -153,6 +154,14 @@ impl RecordingService {
         connection_id: Option<&str>,
     ) -> Result<(Uuid, String, String), MeetingError> {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+
+        // As for an answer: holds back a deactivation of the caller, which locks the membership
+        // before the meeting.
+        let active =
+            find_active_org_members(&mut tx, caller.org_id, &[caller.user_id], true).await?;
+        if active.is_empty() {
+            return Err(MeetingError::NotFound);
+        }
 
         let pre_row = sqlx::query(
             "SELECT org_id, kind \
