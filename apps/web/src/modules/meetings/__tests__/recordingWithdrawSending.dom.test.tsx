@@ -376,4 +376,30 @@ describe('leaving between the press on Withdraw and the answer', () => {
     expect(page.state().session).toBeNull();
     page.stop();
   });
+
+  it('sends nothing more on the way out', async () => {
+    const page = await agreed();
+    const wait = await waiting(page);
+    const devices = ['microphone', 'camera', 'screen_share'] as const;
+    const given = () => devices.map((device) => page.history(device).at(-1) ?? null);
+    const length = () => devices.map((device) => page.history(device).filter((id) => id !== null).length);
+    const before = length();
+    await page.leaveRoom();
+    expect([given(), length()]).toEqual([[null, null, null], before]);
+    await wait.release();
+    page.stop();
+  });
+
+  it('lets the next visit withdraw while the first withdrawal is still open', async () => {
+    const page = await agreed();
+    const first = await waiting(page);
+    await page.leaveRoom();
+    await page.join();
+    await page.stay();
+    const second = await waiting(page);
+    expect(page.sending()).toBe('nothing');
+    await second.release();
+    await first.release();
+    page.stop();
+  });
 });
