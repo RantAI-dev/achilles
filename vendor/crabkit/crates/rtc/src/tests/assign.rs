@@ -320,6 +320,60 @@ fn the_section_of_a_refused_track_gets_no_other_track() {
     }
 }
 
+/// The client keeps the section of a refused track in every offer. A track announced later gets its
+/// own section and not that one, unless the kept section names it or carries another id by then.
+#[test]
+fn a_kept_section_of_a_refused_track_gets_no_later_track() {
+    for picture in [false, true] {
+        let track = |cid: &str| if picture { picture_track(cid, 1) } else { sound_track(cid, true, true) };
+        let section = |mid, cid: &str| if picture { picture_section(mid, cid, 1) } else { sound_section(mid, cid) };
+        let start = || {
+            let mut e = red_engine();
+            let j = join(&mut e, "kept", "pub");
+            refused(&mut e, j.pid, track("no"));
+            for _ in 0..3 {
+                answer_to(&mut e, &j, None, &offer_of(&[section(0, "x")]));
+            }
+            report(&mut e, j.pid, 0);
+            (e, j)
+        };
+        let (mut e, j) = start();
+        e.add_track(j.pid, track("yes"));
+        assert_eq!(names(&e, j.pid, 1), [None]);
+        for _ in 0..2 {
+            answer_to(&mut e, &j, None, &offer_of(&[section(0, "x"), section(1, "y")]));
+        }
+        report(&mut e, j.pid, 1);
+        assert_eq!(names(&e, j.pid, 2), [None, Some("yes".into())]);
+        // an announced id still counts
+        e.add_track(j.pid, track("x"));
+        assert_eq!(names(&e, j.pid, 2), some(&["x", "yes"]));
+        // and so does the section once it sends something else
+        let (mut e, j) = start();
+        e.add_track(j.pid, track("yes"));
+        answer_to(&mut e, &j, None, &offer_of(&[section(0, "z")]));
+        assert_eq!(names(&e, j.pid, 1), some(&["yes"]));
+    }
+}
+
+/// After a resume the offer may come before the announcement, so a new section is not taken for the
+/// one of a track that was refused before: its own track is published after one more offer.
+#[test]
+fn a_section_offered_after_a_resume_is_not_the_refused_one() {
+    let mut e = red_engine();
+    let j = join(&mut e, "resumed", "pub");
+    refused(&mut e, j.pid, sound_track("no", true, true));
+    let again = resume(&mut e, "resumed", "pub");
+    assert_eq!(again.pid, j.pid);
+    let offer = offer_of(&[sound_section(0, "x")]);
+    answer_to(&mut e, &again, None, &offer);
+    report(&mut e, j.pid, 0);
+    e.add_track(j.pid, sound_track("yes", true, true));
+    assert_eq!(names(&e, j.pid, 1), [None]);
+    answer_to(&mut e, &again, None, &offer);
+    assert_eq!(names(&e, j.pid, 1), some(&["yes"]));
+}
+
 /// A refusal holds nothing up for a section that names its track, nor for the other kind.
 #[test]
 fn a_refused_track_leaves_the_clear_ones_alone() {
@@ -443,6 +497,55 @@ fn a_section_whose_track_was_taken_down_holds_no_other_track() {
     assert_eq!((told(&answer, 0).0, told(&answer, 1)), (false, (true, false)));
     report(&mut e, j.pid, 1);
     assert_eq!(published(&e, j.pid, 1), Some(("music".into(), (true, false))));
+}
+
+/// A section is free again once its track is gone, whoever ended it: the client uses it for a new
+/// track under an id that nobody announced, and the section gets that track and its settings.
+#[test]
+fn a_section_that_is_used_again_gets_the_new_track() {
+    for taken_down in [false, true] {
+        let mut e = red_engine();
+        let j = join(&mut e, "again", "pub");
+        let pc = e.parts[&j.pid].publisher;
+        let mid = Mid::from("0");
+        let first = sound_section(0, "x");
+        answer_to(&mut e, &j, Some(sound_track("mic", true, false)), &offer_of(std::slice::from_ref(&first)));
+        report(&mut e, j.pid, 0);
+        assert_eq!(published(&e, j.pid, 0), Some(("mic".into(), (true, false))));
+        if taken_down {
+            let key = e.parts[&j.pid].published[0];
+            e.unpublish_track(key, true);
+        }
+        answer_to(&mut e, &j, None, &offer_of(&[stopped(&first)]));
+        e.on_media_changed(pc, mid, str0m::media::Direction::Inactive, Instant::now());
+        assert!(e.parts[&j.pid].published.is_empty());
+        let answer = answer_to(&mut e, &j, Some(sound_track("music", false, true)), &offer_of(&[sound_section(0, "y")]));
+        assert_eq!(told(&answer, 0), (false, true), "{answer}");
+        e.on_media_changed(pc, mid, str0m::media::Direction::RecvOnly, Instant::now());
+        assert_eq!(published(&e, j.pid, 0), Some(("music".into(), (false, true))));
+    }
+}
+
+/// The same for a section that waited for a backup codec whose track went before it was bound.
+#[test]
+fn a_section_of_a_withdrawn_backup_codec_gets_the_new_track() {
+    let mut e = red_engine();
+    let j = join(&mut e, "withdrawn", "pub");
+    let first = picture_section(0, "a", 1);
+    answer_to(&mut e, &j, Some(picture_track("a", 1)), &offer_of(std::slice::from_ref(&first)));
+    report(&mut e, j.pid, 0);
+    let key = e.parts[&j.pid].published[0];
+    let sid = e.tracks[&key].info.sid.clone();
+    let backup = pb::AddTrackRequest { sid, ..picture_track("a2", 1) };
+    let second = picture_section(1, "x", 1);
+    answer_to(&mut e, &j, Some(backup), &offer_of(&[first.clone(), second.clone()]));
+    assert!(e.parts[&j.pid].unbound[0].takes.is_some());
+    e.unpublish_track(key, true);
+    answer_to(&mut e, &j, None, &offer_of(&[stopped(&first), stopped(&second)]));
+    e.add_track(j.pid, picture_track("b", 1));
+    answer_to(&mut e, &j, None, &offer_of(&[stopped(&first), picture_section(1, "y", 1)]));
+    report(&mut e, j.pid, 1);
+    assert_eq!(names(&e, j.pid, 2), [None, Some("b".into())]);
 }
 
 /// A section with another codec of a published track is told the settings of that track, and leaves

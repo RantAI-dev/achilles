@@ -330,6 +330,7 @@ impl Engine {
             pending_tracks: Vec::new(),
             unbound: Vec::new(),
             refused: [0; 2],
+            marks: [false; 2],
             single_pc,
             pending_backups: Vec::new(),
             published: Vec::new(),
@@ -427,6 +428,8 @@ impl Engine {
         p.signal = signal.clone();
         p.client = params.client.clone();
         p.last_signal = now;
+        // its offers may now come before the announcements (see `crate::assign`)
+        p.marks = [false; 2];
         let sid = p.sid.clone();
         let last_seq = p.last_reliable_seq;
         p.send(Resp::Reconnect(pb::ReconnectResponse {
