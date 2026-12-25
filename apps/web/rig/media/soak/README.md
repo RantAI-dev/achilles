@@ -19,7 +19,7 @@ bun rig/media/soak/soak.ts --report /tmp/soak-rehearsal
 
 ## What runs
 
-- **Calm room:** three people (`ana`, `ben`, `cleo`) in one browser container (640x360 camera + mic). Every hour (rehearsal: every 6 min) one person reloads in turn; that minute is marked and not judged.
+- **Calm room:** three people (`ana`, `ben`, `cleo`) in one browser container (640x360 camera + mic). Every hour (rehearsal: every 6 min) `ana` or `ben` reloads in turn; that minute is marked and not judged. `cleo` never joins again: in the last of these minutes (after 7 h in an 8-hour run) only the signalling is lost, and the same session has to come back.
 - **Overloaded room:** `livekit/livekit-cli:v2.20.1` (`lk load-test`, credentials via environment variables only) through a `rate400` shaping sidecar, alternating on/off (10 min in 8 h run, 2 min in rehearsal).
 - **Churn:** two to three short rooms at a time staying 20–90 s, leaving via SIGTERM, SIGKILL, or `docker network disconnect` (half of cuts return after 5–20 s).
 - **Office cut:** 15 people in one room cut off together once per hour (rehearsal: every 7 min). Odd rounds return after 12 s; even rounds stay gone.

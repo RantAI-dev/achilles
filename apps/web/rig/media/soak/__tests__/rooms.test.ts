@@ -189,6 +189,40 @@ describe('failed container starts', () => {
     expect(lastLog.length).toBeLessThanOrEqual(200);
   });
 
+  test('a person who comes back is not loaded or joined again, and one who does not is told and no longer excused', async () => {
+    const acts: Act[] = [];
+    const told: string[] = [];
+    const state = fakeState();
+    let after = 'connected';
+    const { docker } = fakeDocker(async () => {});
+    const runner = createRoomRunner({
+      t0: 0,
+      prefix: '10.0.0',
+      serverIp: '10.0.0.10',
+      keys: { key: 'rig', secret: 'secret' },
+      docker,
+      link: { tell: async (_who: string, cmd: string) => { told.push(cmd); return { state: after }; } } as unknown as DriverLink,
+      ips: new IpPool('10.0.0'),
+      overload: { people: 7, start: async () => {}, stop: async () => ({ droppedUp: null, droppedDown: null, sentUp: null, sentDown: null }) },
+      state,
+      schedule: () => {},
+      writeAct: (a) => acts.push({ t: 0, ...a }),
+      joinCalm: async () => { told.push('join'); },
+      pause: async () => {},
+      isDraining: () => false,
+    });
+    const cleo = { who: 'cleo', comesBack: true as const, startMs: 0, endMs: 60_000 };
+
+    await runner.runReload(cleo);
+    expect(told).toEqual(['simulate', 'look']);
+    expect(acts.map((a) => a.kind)).toEqual(['calm-reload-start', 'calm-reload-end']);
+
+    after = 'disconnected';
+    await runner.runReload(cleo);
+    expect(acts.slice(2).map((a) => a.kind)).toEqual(['calm-reload-start', 'calm-error', 'calm-reload-end']);
+    expect(state.calmReloading).toBeNull();
+  });
+
   test('reload retries full reload-wait-join cycle up to 3 times and leaves calmReloading open if all fail', async () => {
     const acts: Act[] = [];
     const state = fakeState();

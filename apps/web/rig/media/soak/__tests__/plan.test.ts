@@ -26,9 +26,11 @@ describe('buildPlan', () => {
     }
   });
 
-  test('cycles calm room reloads through all three people', () => {
-    const plan = buildPlan(full);
-    expect(plan.reloads.map((r) => r.who).slice(0, 6)).toEqual(['ana', 'ben', 'cleo', 'ana', 'ben', 'cleo']);
+  test('reloads two of the calm people in turn, and the third stays over six hours and then only comes back', () => {
+    const { reloads } = buildPlan(full);
+    expect(reloads.map((r) => r.who)).toEqual(['ana', 'ben', 'ana', 'ben', 'ana', 'ben', 'cleo']);
+    expect(reloads.map((r) => r.comesBack ?? false)).toEqual([false, false, false, false, false, false, true]);
+    expect(reloads.at(-1)!.startMs).toBeGreaterThan(6 * 3_600_000);
   });
 
   test('has office return on odd hours and stay disconnected on even hours', () => {

@@ -90,6 +90,9 @@ function planOverloads(config: SoakConfig, rests: readonly Span[]): Span[] {
 }
 
 function planReloads(config: SoakConfig, rests: readonly Span[]): PlannedReload[] {
+  // One person never joins again, so an 8-hour run holds a session that outlives every token and timer of 6 hours.
+  const stays = config.calmPeople.at(-1)!;
+  const others = config.calmPeople.slice(0, -1);
   const reloads: PlannedReload[] = [];
   let index = 0;
   for (let at = config.reloadEveryMs; at + config.reloadWindowMs <= config.durationMs; at += config.reloadEveryMs) {
@@ -101,10 +104,12 @@ function planReloads(config: SoakConfig, rests: readonly Span[]): PlannedReload[
       }
     }
     if (startMs + config.reloadWindowMs > config.durationMs) break;
-    const who = config.calmPeople[index % config.calmPeople.length]!;
+    const who = others[index % others.length]!;
     reloads.push({ who, startMs, endMs: startMs + config.reloadWindowMs });
     index++;
   }
+  // With one reload only, everybody would keep the first session and no reload would be tried.
+  if (reloads.length > 1) reloads.push({ ...reloads.pop()!, who: stays, comesBack: true });
   return reloads;
 }
 

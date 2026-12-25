@@ -256,6 +256,8 @@ export interface PlannedOffice {
 
 export interface PlannedReload {
   who: string;
+  /** Loses the signalling and comes back into the same session, without a new page or a new join. */
+  comesBack?: true;
   startMs: number;
   endMs: number;
 }
