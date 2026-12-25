@@ -25,7 +25,7 @@ import { hasOpenWithdrawal, openWithdrawals } from './recordingConsentSend';
 import { namedAt, noteJoin, noteNamed } from './recordingNaming';
 import { holdsAfterReconnect, noteReconnectHold } from './recordingReconnectHold';
 import {
-  getDetailFetchedStamp, getEffectiveActiveRecording, getMonotonicRecording, getTerminalRecordingSeq,
+  getDetailFetchedStamp, getEffectiveActiveRecording, getTerminalRecordingSeq,
   hasRecordingEnded, isHostRecordingStartPending, markDetailFetchSucceeded, nextRecordingClockSeq, recordRecordingChange,
   type DetailFetchStamp,
 } from './recordingState';
@@ -66,8 +66,9 @@ async function askForMeeting(params: QuestionParams): Promise<{ fresh: MeetingDe
   return { fresh: await withAnswerTimeout((signal) => getMeeting(transport, meetingId, signal)), asked };
 }
 
-function recordActive(epoch: number, meetingId: string, active: ActiveRecordingResponse): void {
-  recordRecordingChange(epoch, { ...active, meetingId, recordingId: active.id, endedAt: null, endReason: null });
+/** Keeps a recording that an answer of the server names, as of when that answer was asked for. */
+function recordActive(epoch: number, meetingId: string, active: ActiveRecordingResponse, asked: DetailFetchStamp): void {
+  recordRecordingChange(epoch, { ...active, meetingId, recordingId: active.id, endedAt: null, endReason: null }, asked);
 }
 
 /** Takes in what the join answer says about the recording. Answers with the one that it names. */
@@ -77,7 +78,7 @@ export function noteJoinAnswer(epoch: number, meetingId: string, joined: object,
   // A server that does not send the field has said nothing.
   noteJoin(epoch, meetingId, asked.seq, (joined as { activeRecording?: unknown }).activeRecording === null);
   if (active) {
-    recordActive(epoch, meetingId, active);
+    recordActive(epoch, meetingId, active, asked);
     noteNamed(epoch, meetingId, active, asked.seq);
   }
   return active;
@@ -95,10 +96,7 @@ function storeAnswer(
   if (cached && stamped?.fromFetchStart && stamped.seq > asked.seq) return { meeting: cached, stamp: stamped };
   queryClient.setQueryData(queryKey, fresh);
   noteReconnectHold(epoch, meetingId, fresh);
-  const active = getActiveRecording(fresh);
-  markDetailFetchSucceeded(epoch, meetingId, asked, active);
-  // The answer confirms what the live socket said, so that is as new as the answer.
-  if (active && getMonotonicRecording(epoch, meetingId)?.id === active.id) recordActive(epoch, meetingId, active);
+  markDetailFetchSucceeded(epoch, meetingId, asked, getActiveRecording(fresh));
   return { meeting: fresh, stamp: { ...asked, fromFetchStart: true } };
 }
 
@@ -287,7 +285,7 @@ function settle(params: RoomSnapshotParams, answer: Awaited<ReturnType<typeof as
     isUnconsentedRecording(effective, consent.livekitToken, meeting.id, epoch, runTracker.runId, runTracker.boundByRun);
   if (isUnagreed) {
     // The page may draw before it has read the answer, and must then find this recording and not the one before it.
-    if (!roomIsRecording && effective.activeRecording) recordActive(epoch, meeting.id, effective.activeRecording);
+    if (!roomIsRecording && effective.activeRecording) recordActive(epoch, meeting.id, effective.activeRecording, stamp);
     askThePerson(params, effective.recordingId);
     return;
   }
