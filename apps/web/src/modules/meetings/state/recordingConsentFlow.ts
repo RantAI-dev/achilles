@@ -124,6 +124,7 @@ export function resetLiveSessionConsent(state: SessionConsentState): void {
   state.lastReconnectEpoch = 0;
   state.turningOff = null;
   state.withdrawal = null;
+  state.stoppingRecordingId = null;
   resetRoomCheck(state.roomCheck);
   state.runTracker = createLivekitRunTracker();
 }
