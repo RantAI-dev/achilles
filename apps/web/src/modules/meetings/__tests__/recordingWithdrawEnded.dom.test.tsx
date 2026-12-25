@@ -4,7 +4,7 @@ import { cleanup } from '@testing-library/react';
 import { ApiError } from '../../../api/errors';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
-import { clock, enforced, fakeLivekitClient, openPage, realLivekitClient, REC_1, type Page } from './recordingRoomHarness';
+import { clock, enforced, fakeLivekitClient, openPage, realLivekitClient, REC_1, REC_2, type Page } from './recordingRoomHarness';
 
 mock.module('livekit-client', fakeLivekitClient);
 afterAll(() => { mock.module('livekit-client', () => realLivekitClient); });
@@ -98,6 +98,75 @@ describe('after a withdrawal that could not be sent and a cut', () => {
     expect(page.live()).toBe('mic camera');
     await page.pass(12_000);
     expect(page.live()).toBe('mic camera');
+    page.stop();
+  });
+});
+
+describe('after a withdrawal that could not be sent, when its recording ends with no cut and no line about the end', () => {
+  /** The devices are off and that recording is over. The person has pressed nothing since. */
+  async function endedQuietly(): Promise<Page> {
+    const page = await withdrawn(refused);
+    await endsByFrame(page);
+    await page.flag(false);
+    await page.poll();
+    expect([page.live(), page.notice(), page.line()]).toEqual(['nothing', 'none', '']);
+    return page;
+  }
+  const nextRecording = async (page: Page) => {
+    page.serverSays(enforced(REC_2));
+    await page.event('rec-2', 'recording', 31, true);
+    await page.flag(true);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
+  };
+
+  it('Stay for the next recording turns no device on', async () => {
+    const page = await endedQuietly();
+    await nextRecording(page);
+    await page.stay();
+    await page.pass(1_000);
+    expect([page.live(), page.notice(), page.line()]).toEqual(['nothing', 'none', '']);
+    page.stop();
+  });
+
+  it('Stay turns no device on when the next recording begins as the first one ends', async () => {
+    const page = await withdrawn(refused);
+    page.serverSays(enforced(REC_2));
+    await page.event('rec-2', 'recording', 31, true);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
+    await page.stay();
+    await page.pass(1_000);
+    expect([page.live(), page.notice(), page.line()]).toEqual(['nothing', 'none', '']);
+    page.stop();
+  });
+
+  it('the end of the next recording turns no device on', async () => {
+    const page = await endedQuietly();
+    await nextRecording(page);
+    page.serverSays(null);
+    await page.event('rec-2', 'processing', 40, true);
+    await page.flag(false);
+    await page.pass(1_000);
+    expect([page.live(), page.notice(), page.line()]).toEqual(['nothing', 'none', '']);
+    page.stop();
+  });
+
+  for (const how of HOWS) {
+    it(`a later cut turns no device on (${how})`, async () => {
+      const page = await endedQuietly();
+      await cutAndBack(page, how, false);
+      await page.pass(1_000);
+      expect([page.live(), page.notice(), page.line()]).toEqual(['nothing', 'none', '']);
+      page.stop();
+    });
+  }
+
+  it('the buttons turn on what the person presses, and a later cut brings back only that', async () => {
+    const page = await endedQuietly();
+    await page.turn('camera', true);
+    expect(page.live()).toBe('camera');
+    await cutAndBack(page, 'resume', false);
+    await page.pass(1_000);
+    expect(page.live()).toBe('camera');
     page.stop();
   });
 });
