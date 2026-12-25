@@ -20,6 +20,8 @@ export interface WireCommands {
       offers?: boolean;
       /** Offers of the server are not answered until `answers` says so. */
       holdsAnswers?: boolean;
+      /** Defaults to true; false lets the client subscribe by hand. */
+      autoSubscribe?: boolean;
     };
     /** The answer to the join, without what is secret in it. */
     gives: Record<string, unknown>;
@@ -28,6 +30,8 @@ export interface WireCommands {
   answers: { needs: { on: boolean }; gives: null };
   /** Asks for tracks. A server need not give any by itself to somebody without media. */
   subscribe: { needs: { tracks: string[] }; gives: null };
+  /** Sends initial or updated track settings (size and optional layer). */
+  settings: { needs: { tracks: string[]; width: number; height: number; quality?: 'LOW' | 'MEDIUM' | 'HIGH' }; gives: null };
   /** Says goodbye and closes. Does nothing for somebody who is out already. */
   leave: { needs: Record<string, never>; gives: null };
 }

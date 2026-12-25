@@ -14,10 +14,10 @@ export function openClients(server: string, emit: (event: RigEvent) => void, con
 
   const tell = (who: string, name: string, detail: Record<string, unknown>) => emit({ k: 'state', t: Date.now(), who, name, detail });
 
-  async function join(who: string, { address, token, offers, holdsAnswers }: WireCommands['join']['needs']) {
+  async function join(who: string, { address, token, offers, holdsAnswers, autoSubscribe = true }: WireCommands['join']['needs']) {
     clients.get(who)?.leave();
     const ends = madeUpEnds();
-    const url = addressOf(server, address, 'join', token, offers ? { type: 'offer', sdp: madeUpOffer(ends), id: 1 } : undefined);
+    const url = addressOf(server, address, 'join', token, offers ? { type: 'offer', sdp: madeUpOffer(ends), id: 1 } : undefined, autoSubscribe);
     url.protocol = 'ws:';
     const socket = connect(url);
     socket.binaryType = 'arraybuffer';
@@ -58,6 +58,7 @@ export function openClients(server: string, emit: (event: RigEvent) => void, con
     if (call.do === 'leave') client?.leave();
     else if (!client) throw new Error(`${who} is in no room`);
     else if (call.do === 'answers') client.answers(call.with.on);
+    else if (call.do === 'settings') client.settings(call.with.tracks, call.with);
     else client.subscribe(call.with.tracks);
     return null;
   };

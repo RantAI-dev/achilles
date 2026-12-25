@@ -1,5 +1,5 @@
 import {
-  AudioPresets, DisconnectReason, LocalAudioTrack, LocalVideoTrack, Room, RoomEvent, TrackEvent, VideoPreset,
+  AudioPresets, DisconnectReason, LocalAudioTrack, LocalVideoTrack, Room, RoomEvent, TrackEvent, VideoPreset, VideoQuality,
   type LocalTrackPublication, type RemoteParticipant, type RemoteTrackPublication, type TrackPublishOptions,
 } from 'livekit-client';
 import type { Commands } from '../driver/protocol.ts';
@@ -169,10 +169,15 @@ export async function joinRoom(who: string, given: Needs<'join'>, watching: Watc
       sending.stop(source);
       return null;
     },
-    async subscribe({ from, source, on }: Needs<'subscribe'>) {
+    async subscribe({ from, source, on, settings }: Needs<'subscribe'>) {
       const publication = room.remoteParticipants.get(from)?.getTrackPublication(trackSource(source));
       if (!publication) throw new Error(`${from} does not publish ${source}`);
-      (publication as RemoteTrackPublication).setSubscribed(on);
+      const remote = publication as RemoteTrackPublication;
+      remote.setSubscribed(on);
+      if (on && settings) {
+        if (settings.quality) remote.setVideoQuality(VideoQuality[settings.quality]);
+        else remote.setVideoDimensions({ width: settings.width, height: settings.height });
+      }
       return null;
     },
     async sendData({ text, topic, to, reliable = true }: Needs<'sendData'>) {

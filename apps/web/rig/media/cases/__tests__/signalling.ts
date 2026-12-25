@@ -22,6 +22,7 @@ export interface Wired {
   open: number | null;
   again: boolean;
   wants: Set<string>;
+  autoSubscribe?: boolean;
   /** True while the signal socket is dropped waiting for a resume. */
   dropped?: boolean;
   /** Pending participant updates buffered while dropped, newest state per identity. */
@@ -153,7 +154,9 @@ export function madeUpSignalling(call: {
         at(PING_S * 1000, pong);
       };
       at(PING_S * 1000, pong);
-      for (const each of others) for (const { sid } of each.tracks.values()) wired.wants.add(sid);
+      if (wired.autoSubscribe !== false) {
+        for (const each of others) for (const { sid } of each.tracks.values()) wired.wants.add(sid);
+      }
       if (wired.address === 'older') offer(member, wired);
       return detail;
     },

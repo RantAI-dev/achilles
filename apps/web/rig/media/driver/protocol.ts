@@ -68,7 +68,16 @@ export interface Commands {
   mute: { needs: { source: Source; muted: boolean }; gives: null };
   unpublish: { needs: { source: Source }; gives: null };
   leave: { needs: Record<string, never>; gives: null };
-  subscribe: { needs: { from: string; source: Source; on: boolean }; gives: null };
+  subscribe: {
+    needs: {
+      from: string;
+      source: Source;
+      on: boolean;
+      /** Sent immediately with subscribe when `on` is true (requires adaptiveStream false). */
+      settings?: { width: number; height: number; quality?: 'LOW' | 'MEDIUM' | 'HIGH' };
+    };
+    gives: null;
+  };
   /** Shows a video in the size it has at first, or at half of it. The client then asks for another layer. */
   show: { needs: { from: string; source: Source; half: boolean }; gives: null };
   /** Loads the page again. It answers before it goes, and knows nothing of the room afterwards. */

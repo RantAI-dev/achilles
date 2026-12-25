@@ -13,6 +13,8 @@ export const wireOf = (link: DriverLink, keys: ServerKeys, server: string) => ({
     link.wire(who, 'knock', { address, at, about: kind, token: tokenOf(kind, keys, who, grants) }),
   answers: (who: string, on: boolean) => link.wire(who, 'answers', { on }),
   subscribe: (who: string, tracks: string[]) => link.wire(who, 'subscribe', { tracks }),
+  settings: (who: string, tracks: string[], size: { width: number; height: number; quality?: 'LOW' | 'MEDIUM' | 'HIGH' }) =>
+    link.wire(who, 'settings', { tracks, ...size }),
   leave: (who: string) => link.wire(who, 'leave', {}),
 });
 

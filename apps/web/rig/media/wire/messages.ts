@@ -2,7 +2,7 @@
 // Not in package.json: livekit-client depends on it, and the rig has to speak the version that library speaks.
 import {
   ClientInfo, ClientInfo_SDK, ConnectionSettings, DisconnectReason, JoinRequest, LeaveRequest, LeaveRequest_Action, Ping, protoInt64,
-  SessionDescription, SignalRequest, SignalResponse, UpdateSubscription, WrappedJoinRequest,
+  SessionDescription, SignalRequest, SignalResponse, UpdateSubscription, UpdateTrackSettings, VideoQuality, WrappedJoinRequest,
 } from '@livekit/protocol';
 
 /** For the tests, which play the server. */
@@ -26,10 +26,10 @@ const PROTOCOL = 18;
 const VERSION = '2.25.0';
 
 /** The parameter in which the client library sends everything about a join but the token. */
-export function joinRequest(offer?: Description): string {
+export function joinRequest(offer?: Description, autoSubscribe = true): string {
   const request = new JoinRequest({
     clientInfo: new ClientInfo({ sdk: ClientInfo_SDK.JS, protocol: PROTOCOL, version: VERSION }),
-    connectionSettings: new ConnectionSettings({ autoSubscribe: true, adaptiveStream: true }),
+    connectionSettings: new ConnectionSettings({ autoSubscribe, adaptiveStream: true }),
     publisherOffer: offer && new SessionDescription(offer),
   });
   const bytes = Buffer.from(new WrappedJoinRequest({ joinRequest: request.toBinary() }).toBinary());
@@ -39,6 +39,11 @@ export function joinRequest(offer?: Description): string {
 
 /** The same for the older address, on which the server makes offers of its own. */
 export const joinParameters = { sdk: 'js', protocol: String(PROTOCOL), version: VERSION, auto_subscribe: '1' };
+
+export const joinParametersFor = (autoSubscribe = true) => ({
+  ...joinParameters,
+  auto_subscribe: autoSubscribe ? '1' : '0',
+});
 
 const bytesOf = (message: SignalRequest['message']): Uint8Array => new SignalRequest({ message }).toBinary();
 
@@ -53,6 +58,20 @@ export const pings = (now: number): Uint8Array[] => [
 
 export const subscribeTo = (trackSids: string[]): Uint8Array =>
   bytesOf({ case: 'subscription', value: new UpdateSubscription({ trackSids, subscribe: true }) });
+
+export const trackSettings = (
+  trackSids: string[],
+  settings: { width: number; height: number; quality?: 'LOW' | 'MEDIUM' | 'HIGH' },
+): Uint8Array =>
+  bytesOf({
+    case: 'trackSetting',
+    value: new UpdateTrackSettings({
+      trackSids,
+      width: settings.width,
+      height: settings.height,
+      quality: settings.quality ? VideoQuality[settings.quality] : VideoQuality.HIGH,
+    }),
+  });
 
 export const goodbye = (): Uint8Array =>
   bytesOf({ case: 'leave', value: new LeaveRequest({ reason: DisconnectReason.CLIENT_INITIATED, action: LeaveRequest_Action.DISCONNECT }) });

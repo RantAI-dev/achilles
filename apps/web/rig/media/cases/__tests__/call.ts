@@ -55,6 +55,10 @@ interface Page {
   browser?: boolean;
   /** Tracks this viewer has explicitly unsubscribed from. */
   unsubscribed?: Set<string>;
+  /** Requested video heights per track key (`from:source`). */
+  heights?: Map<string, number>;
+  /** When false, tracks are only subscribed explicitly. */
+  autoSubscribe?: boolean;
 }
 
 const pageOf = (name: string): Page => ({ name, sid: '', room: null, gets: null, cut: false, rests: 0, tracks: new Map() });
@@ -99,8 +103,9 @@ export function madeUpCall(wrong: Wrong = {}) {
         for (const [source, track] of from.tracks) {
           if (track.muted || viewer.unsubscribed?.has(`${from.name}:${source}`)) continue;
           const about = { t: now, viewer: viewer.name, from: from.name, source };
+          const height = viewer.heights?.get(`${from.name}:${source}`) ?? 360;
           if (!isPicture(source)) emit({ k: 'tone', ...about, t: now - TICK, hop: 10, symbols: symbols(track) });
-          else if (now - 50 >= track.since && now >= from.rests) emit({ k: 'picture', ...about, stamp: (now - 50) % 2 ** 24, saw: track.number, width: 640, height: 360 });
+          else if (now - 50 >= track.since && now >= from.rests) emit({ k: 'picture', ...about, stamp: (now - 50) % 2 ** 24, saw: track.number, width: height === 180 ? 320 : 640, height });
           if (now % 1000 === 0) emit({ k: 'stats', t: now, who: viewer.name, from: from.name, source, dir: 'in', codec: isPicture(source) ? 'video/VP8' : 'audio/opus', bytes: 1000 });
         }
       }
@@ -118,8 +123,10 @@ export function madeUpCall(wrong: Wrong = {}) {
     return Promise.resolve();
   }
 
-  const gives = (to: Page, from: Page, source: Source) =>
+  const gives = (to: Page, from: Page, source: Source) => {
+    if (to.autoSubscribe === false) return;
     state(to.name, 'trackSubscribed', { from: from.name, source, sid: from.sid, track: from.tracks.get(source)?.sid });
+  };
   function comes(page: Page, room: string) {
     signalling.opens(room);
     Object.assign(page, { room, gets: room, sid: `PA_${++sids}` });
@@ -215,11 +222,13 @@ export function madeUpCall(wrong: Wrong = {}) {
       return Promise.resolve({ connection: 'subscriber', sections: 4 + extra, bytes });
     }
     if (name === 'subscribe') {
-      const { from, source, on } = needs as Commands['subscribe']['needs'];
+      const { from, source, on, settings } = needs as Commands['subscribe']['needs'];
       page.unsubscribed ??= new Set();
+      page.heights ??= new Map();
       const key = `${from}:${source}`;
       if (on) {
         page.unsubscribed.delete(key);
+        if (settings) page.heights.set(key, settings.height);
         subscribeCount++;
         const sender = pages.get(from);
         if (sender?.tracks.has(source)) state(who, 'trackSubscribed', { from, source, sid: sender.sid, track: sender.tracks.get(source)!.sid });
@@ -292,8 +301,9 @@ export function madeUpCall(wrong: Wrong = {}) {
       await pass(ms);
       return end();
     },
-    join(who: string, { room }: { room: string }, { holdCandidate, spySignal }: Partial<Commands['join']['needs']> = {}) {
+    join(who: string, { room }: { room: string }, { holdCandidate, spySignal, autoSubscribe }: Partial<Commands['join']['needs']> = {}) {
       const page = pageOf(who);
+      page.autoSubscribe = autoSubscribe;
       if (spySignal) {
         page.browser = true;
         page.wired = { address: 'ours', holds: false, rights: { canSubscribe: true, canPublish: true, canPublishData: true }, open: null, again: false, wants: new Set() };
@@ -312,7 +322,7 @@ export function madeUpCall(wrong: Wrong = {}) {
       join(
         who: string,
         { room, canSubscribe = true, canPublish = true, canPublishData = true }: Grants,
-        { address, holdsAnswers = false }: WireCommands['join']['needs'],
+        { address, holdsAnswers = false, autoSubscribe = true }: WireCommands['join']['needs'],
         as?: string,
         claims?: { name?: string; metadata?: string; attributes?: Record<string, string> },
       ) {
@@ -320,7 +330,7 @@ export function madeUpCall(wrong: Wrong = {}) {
         for (const existing of inside(room)) {
           if ((existing.identity ?? existing.name) === identity) goes(existing, 'DUPLICATE_IDENTITY');
         }
-        const wired: Wired = { address, holds: holdsAnswers, rights: { canSubscribe, canPublish, canPublishData }, open: null, again: false, wants: new Set() };
+        const wired: Wired = { address, holds: holdsAnswers, autoSubscribe, rights: { canSubscribe, canPublish, canPublishData }, open: null, again: false, wants: new Set() };
         const page: Page = { ...pageOf(who), identity, displayName: claims?.name, metadata: claims?.metadata, attributes: claims?.attributes, wired };
         const there = inside(room);
         pages.set(who, page);
@@ -330,6 +340,7 @@ export function madeUpCall(wrong: Wrong = {}) {
       knock: (who: string, _: Grants, kind: string, address: Address, door: 'join' | 'check') => Promise.resolve(signalling.knocked(who, kind, address, door)),
       answers: (who: string, on: boolean) => Promise.resolve(signalling.answers(pages.get(who)!, on)),
       subscribe: (who: string, tracks: string[]) => Promise.resolve(signalling.asksFor(pages.get(who)!, tracks)),
+      settings: () => Promise.resolve(null),
       leave(who: string) {
         const page = pages.get(who);
         if (page?.room) {

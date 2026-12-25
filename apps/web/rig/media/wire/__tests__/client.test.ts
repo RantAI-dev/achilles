@@ -131,6 +131,14 @@ test('who asks for tracks names them and wants them', () => {
   expect([trackSids, subscribe]).toEqual([['TR_one', 'TR_two'], true]);
 });
 
+test('who sends track settings names tracks, size and quality', () => {
+  const { client, sent } = madeUpClient();
+  client.settings(['TR_one'], { width: 320, height: 180, quality: 'LOW' });
+  expect(sent.map(({ case: name }) => name)).toEqual(['trackSetting']);
+  const { trackSids, width, height, quality } = sent[0]!.value as { trackSids: string[]; width: number; height: number; quality: number };
+  expect([trackSids, width, height, quality]).toEqual([['TR_one'], 320, 180, 0]);
+});
+
 describe('who is told to go', () => {
   const inside = (action: string) => {
     const made = madeUpClient(true);

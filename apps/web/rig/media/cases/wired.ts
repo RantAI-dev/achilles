@@ -23,6 +23,8 @@ export function wiredOf(stack: Stack, room: string) {
     knock: (who: Name, kind: TokenKind, address: Address, at: 'join' | 'check') => stack.wire.knock(who, { room }, kind, address, at),
     answers: (who: Name, on: boolean) => stack.wire.answers(who, on),
     subscribe: (who: Name, tracks: string[]) => stack.wire.subscribe(who, tracks),
+    settings: (who: Name, tracks: string[], size: { width: number; height: number; quality?: 'LOW' | 'MEDIUM' | 'HIGH' }) =>
+      stack.wire.settings(who, tracks, size),
     leave: (who: Name) => stack.wire.leave(who),
     /** Address of the server on the closed network. */
     server: () => stack.wire.server,
