@@ -26,12 +26,10 @@ const PROTOCOL = 18;
 const VERSION = '2.25.0';
 
 /** The parameter in which the client library sends everything about a join but the token. */
-export function joinRequest(offer?: Description, resume?: { sid: string }): string {
+export function joinRequest(offer?: Description): string {
   const request = new JoinRequest({
     clientInfo: new ClientInfo({ sdk: ClientInfo_SDK.JS, protocol: PROTOCOL, version: VERSION }),
     connectionSettings: new ConnectionSettings({ autoSubscribe: true, adaptiveStream: true }),
-    reconnect: resume !== undefined,
-    participantSid: resume?.sid,
     publisherOffer: offer && new SessionDescription(offer),
   });
   const bytes = Buffer.from(new WrappedJoinRequest({ joinRequest: request.toBinary() }).toBinary());

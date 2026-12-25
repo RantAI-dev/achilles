@@ -6,7 +6,7 @@ const LEAVES = 'ana leaves the room that never had a publisher';
 const ENDED_IN_WINDOW = 'the room disappears between 1 s before and 10 s after its departure time';
 const LIVE_CALLS = 'GetParticipant and ListParticipants succeed for a live room';
 const GONE_CALLS = 'GetParticipant and ListParticipants return LiveKit status and code for ended and unknown rooms';
-/** Brief bounds around departureTimeout from the join answer. */
+/** How far from the departureTimeout of the join answer the end may be. */
 const EARLY_MS = 1000;
 const LATE_MS = 10_000;
 /** Our product asks for 20 s; cap so the test cannot wait indefinitely. */
@@ -61,16 +61,21 @@ export const roomEnds: Case = {
 
     await step(LEAVES, () => wired.leave('ana').then(() => {}));
     const leftAt = now();
+    let endedTooEarly: string | null = null;
     await asks(ENDED_IN_WINDOW, 'ana', staysForMs + LATE_MS, async () => {
       const elapsed = now() - leftAt;
       const present = (await host.rooms()).includes(room);
       if (present) return [`${room} is still listed after ${(elapsed / 1000).toFixed(1)} s`];
       if (elapsed < staysForMs - EARLY_MS) {
-        throw new Error(`${room} ended too early: ${(elapsed / 1000).toFixed(1)} s (departure ${staysForMs / 1000} s)`);
+        endedTooEarly = `${room} ended too early: ${(elapsed / 1000).toFixed(1)} s (departure ${staysForMs / 1000} s)`;
+        return [];
       }
       note(`gone after ${(elapsed / 1000).toFixed(1)} s (departure ${staysForMs / 1000} s)`);
       return [];
     });
+    if (endedTooEarly !== null) {
+      await until(ENDED_IN_WINDOW, 'ana', 0, () => [endedTooEarly!]);
+    }
 
     await asks(LIVE_CALLS, 'ben', 2000, async () => {
       const admin = { roomAdmin: true, room: liveRoom } as const;

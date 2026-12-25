@@ -8,6 +8,12 @@ describe('muted-from-the-start', () => {
     expect(await play(mutedFromTheStart, {}, true)).toMatchObject({ result: 'pass', check: mutedFromTheStart.broken.fails });
   });
 
+  test('fails at quick mute when a mute right after publish is lost', async () => {
+    const out = await play(mutedFromTheStart, { losesQuickMute: true });
+    expect(out.result).toBe('fail');
+    expect(out.check).toBe('a mute sent immediately after publishing is not lost');
+  });
+
   test('fails when publisher quality drops to poor', async () => {
     const out = await play(mutedFromTheStart, {
       adds: {
@@ -18,5 +24,12 @@ describe('muted-from-the-start', () => {
     });
     expect(out.result).toBe('fail');
     expect(out.check).toBe('ana connection quality is never poor or lost');
+  });
+
+  test('fails when no quality event arrives for the publisher', async () => {
+    const out = await play(mutedFromTheStart, { noQuality: true });
+    expect(out.result).toBe('fail');
+    expect(out.check).toBe('ana connection quality is never poor or lost');
+    expect(out.came).toContain('no connection quality event');
   });
 });

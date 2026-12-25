@@ -60,6 +60,16 @@ export interface WrongSignals {
   losesLeaveWhileAway?: boolean;
   /** Simulates SDP growth across subscribe rounds. */
   sdpGrows?: boolean;
+  /** Adds this many bytes per subscribe round without adding sections. */
+  sdpBytesPerRound?: number;
+  /** Drops every trackUnsubscribed event. */
+  dropUnsubscribe?: boolean;
+  /** Ignores the mute sent right after republishing camera. */
+  losesQuickMute?: boolean;
+  /** Omits quality events so missing quality can be tested. */
+  noQuality?: boolean;
+  /** Overrides how long an empty room stays listed (in ms). */
+  roomEndsAfterMs?: number;
 }
 
 export function madeUpSignalling(call: {
@@ -119,7 +129,11 @@ export function madeUpSignalling(call: {
   return {
     news,
     opens: (room: string) => void (rooms.has(room) || rooms.set(room, `RM_${++ids}`)),
-    empties: (room: string) => at(DEPARTURE_S * 1000, () => void (inside(room).length === 0 && rooms.delete(room))),
+    empties: (room: string) => {
+      const delay = wrong.roomEndsAfterMs ?? DEPARTURE_S * 1000;
+      if (delay === Infinity) return;
+      at(delay, () => void (inside(room).length === 0 && rooms.delete(room)));
+    },
     /** Somebody took a track away. New ones are given only to who has media. */
     without({ sid }: Track, room: string | null) {
       for (const member of inside(room)) if (member.wired?.wants.has(sid)) changed(member, member.wired);
