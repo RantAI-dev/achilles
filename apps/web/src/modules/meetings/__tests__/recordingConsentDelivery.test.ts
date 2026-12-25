@@ -155,6 +155,33 @@ describe('delivery of one connection answer', () => {
     expect(f.revisions()).toEqual(['stay:1', 'withdraw:2']);
   });
 
+  it('keeps the failure of a Stay that a withdrawal dropped out of what is known about the row', async () => {
+    let failStay = (_reason: Error): void => {};
+    const sent: Row[] = [];
+    const transport: Transport = {
+      request<T>(req: TransportRequest): Promise<T> {
+        const row = req.body as Row;
+        sent.push(row);
+        if (sent.length === 1) return new Promise<T>((_resolve, reject) => { failStay = reject; });
+        if (row.decision === 'stay') return Promise.reject(refusal(409, 'conflict'));
+        return Promise.resolve({ ...row, decidedAt: '2026-12-14T10:00:00.000Z' } as T);
+      },
+    };
+    syncConsent('m-1', target(transport), 0);
+    await flush();
+    void withdrawConsent(target(transport), async () => {});
+    await flush();
+    expect(sent.map((r) => `${r.decision}:${r.revision}`)).toEqual(['stay:1', 'withdraw:2']);
+    failStay(new Error('offline'));
+    await flush();
+    expect(state().mayBeStored).toBe(false);
+    // A Stay after it that the server turns down is known not to be stored.
+    markRecordingConsented('rec-1', 'm-1');
+    retryStay(target(transport));
+    await flush();
+    expect([state().notStored, state().mayBeStored]).toEqual([true, false]);
+  });
+
   it('drops a waiting retry when the page leaves the connection', async () => {
     const f = fakeTransport(() => new Error('offline'));
     syncConsent('m-1', target(f.transport), 0);
