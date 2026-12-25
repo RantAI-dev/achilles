@@ -3,6 +3,7 @@ import { arrives } from '../checks.ts';
 import { longGaps } from '../../metrics/gaps.ts';
 import { newPictures } from '../../metrics/pictures.ts';
 import { showsAt } from '../media.ts';
+import { CheckFailed, lastEvents } from '../stage.ts';
 import type { RigEvent, StallEvent, StatsEvent } from '../../types.ts';
 import { NotTested, type Case, type Look } from '../types.ts';
 
@@ -64,10 +65,12 @@ const lowSending = (since: () => number): Look => ({ events }) => {
 
 const stallForGap = (events: readonly RigEvent[], gap: { from: number; to: number }): number => {
   const overlapping = events.filter((e): e is StallEvent =>
-    e.k === 'stall' && (e.who === 'ben' || e.who === 'ana') && e.t >= gap.from && e.t - e.ms <= gap.to);
+    e.k === 'stall' && (e.who === 'ben' || e.who === 'ana') && e.t > gap.from && e.t - e.ms < gap.to);
   return Math.max(
     ...(['ben', 'ana'] as const).map((who) =>
-      overlapping.filter((e) => e.who === who).reduce((sum, e) => sum + e.ms, 0)),
+      overlapping
+        .filter((e) => e.who === who)
+        .reduce((sum, e) => sum + Math.max(0, Math.min(e.t, gap.to) - Math.max(e.t - e.ms, gap.from)), 0)),
   );
 };
 
@@ -75,7 +78,7 @@ export const unwatchedAfterOffer: Case = {
   name: 'unwatched-after-offer',
   says: 'After a new offer and answer, unwatched upper camera layers pause again within 10 s while the watched low layer runs without a break over 1 s.',
   people: ['ana', 'ben'],
-  seconds: 50,
+  seconds: 60,
   broken: {
     what: 'ben asks for the high layer during the new offer so upper layers stay active',
     fails: UPPER_PAUSED_AGAIN,
@@ -127,8 +130,12 @@ export const unwatchedAfterOffer: Case = {
     });
 
     let excusedStall = 0;
+    let watchedStart = 0;
+    let lastEventsSeen: readonly RigEvent[] = [];
     let uncoveredGaps: { from: number; to: number }[] = [];
     const noLongBreak: Look = ({ events, start, by }) => {
+      watchedStart = start;
+      lastEventsSeen = events;
       const spans = newPictures(events, camera!)
         .filter(({ saw, t }) => saw === camera!.number && t >= start - BEFORE_MS)
         .map(({ t }) => ({ from: t, to: t }));
@@ -146,23 +153,53 @@ export const unwatchedAfterOffer: Case = {
       return uncovered.map(({ from: gFrom, to: gTo }) =>
         `watched low layer paused for ${((gTo - gFrom) / 1000).toFixed(2)} s`);
     };
-    try {
-      await stays(WATCHED_RUNS, 'ben', REPAUSE_MS + DELIVERY_MS, noLongBreak);
-    } catch (error) {
-      if (uncoveredGaps.length === 0) throw error;
+    const waitForStalls = async (gaps: { from: number; to: number }[]): Promise<number> => {
       let coveredMs = 0;
       const waited = await waitFor(STALL_WAIT_MS, ({ events }) => {
-        const perGap = uncoveredGaps.map((gap) => stallForGap(events, gap));
+        const perGap = gaps.map((gap) => stallForGap(events, gap));
         if (perGap.every((ms) => ms > MAX_BREAK_MS)) {
           coveredMs = Math.max(...perGap);
           return true;
         }
         return false;
       });
-      if (waited) throw new NotTested(`the page stood still for ${coveredMs} ms`);
-      throw error;
+      return waited ? coveredMs : 0;
+    };
+    try {
+      await stays(WATCHED_RUNS, 'ben', REPAUSE_MS + DELIVERY_MS, noLongBreak);
+    } catch (error) {
+      if (uncoveredGaps.length === 0) throw error;
+      const coveredMs = await waitForStalls(uncoveredGaps);
+      if (!coveredMs) throw error;
+      excusedStall = Math.max(excusedStall, coveredMs);
+
+      const windowEnd = watchedStart + REPAUSE_MS + DELIVERY_MS;
+      const left = windowEnd - now();
+      if (left > 0) await waitFor(left, () => false);
+      const recheck = await waitFor(1, (seen) =>
+        noLongBreak({ ...seen, start: watchedStart, by: Math.min(windowEnd, seen.by) }).length === 0);
+      if (!recheck) {
+        const secondCovered = await waitForStalls(uncoveredGaps);
+        if (!secondCovered) {
+          const came = uncoveredGaps.map(({ from: gFrom, to: gTo }) =>
+            `watched low layer paused for ${((gTo - gFrom) / 1000).toFixed(2)} s`);
+          throw new CheckFailed({
+            step: NEW_OFFER,
+            check: WATCHED_RUNS,
+            who: 'ben',
+            withinMs: REPAUSE_MS + DELIVERY_MS,
+            came,
+            afterMs: now() - watchedStart,
+            last: lastEvents(lastEventsSeen, 'ben', watchedStart),
+          });
+        }
+        excusedStall = Math.max(excusedStall, secondCovered);
+      }
     }
-    if (excusedStall > 0) throw new NotTested(`the page stood still for ${excusedStall} ms`);
+    if (excusedStall > 0) {
+      const waitSamples = afterOfferSince + REPAUSE_MS + 2500 - now();
+      if (waitSamples > 0) await waitFor(waitSamples, () => false);
+    }
     const pausedAgain: Look = ({ events }) => (['h', 'f'] as const).flatMap((rid) => {
       const samples = events
         .filter((e): e is StatsEvent =>
@@ -174,5 +211,6 @@ export const unwatchedAfterOffer: Case = {
         : [`layer ${rid} was not quiet from 10 s on`];
     });
     await lasts(UPPER_PAUSED_AGAIN, 'ana', HOLD_MS, pausedAgain);
+    if (excusedStall > 0) throw new NotTested(`the page stood still for ${excusedStall} ms`);
   },
 };
