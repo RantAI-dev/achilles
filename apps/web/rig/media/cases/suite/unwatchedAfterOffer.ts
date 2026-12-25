@@ -66,7 +66,7 @@ export const unwatchedAfterOffer: Case = {
   name: 'unwatched-after-offer',
   says: 'After a new offer and answer, unwatched upper camera layers pause again within 10 s while the watched low layer runs without a break over 1 s.',
   people: ['ana', 'ben'],
-  seconds: 35,
+  seconds: 50,
   broken: {
     what: 'ben asks for the high layer during the new offer so upper layers stay active',
     fails: UPPER_PAUSED_AGAIN,
@@ -81,8 +81,9 @@ export const unwatchedAfterOffer: Case = {
       });
     },
   },
-  async run({ step, join, tell, until, lasts, asks, waitFor, now, room }) {
+  async run({ step, join, tell, until, stays, lasts, asks, waitFor, now, room }) {
     let baselineSince = 0;
+    let offerAt = 0;
     let afterOfferSince = 0;
 
     await step(SETUP, async () => {
@@ -109,6 +110,7 @@ export const unwatchedAfterOffer: Case = {
     }
 
     await step(NEW_OFFER, async () => {
+      offerAt = now();
       await tell('ana', 'publish', { source: 'microphone', person: NUMBERS.ana });
       afterOfferSince = now();
     });
@@ -117,17 +119,16 @@ export const unwatchedAfterOffer: Case = {
       return hasMic ? [] : ['ana does not list microphone track'];
     });
 
-    const pausedAgain = upperPaused(() => afterOfferSince);
-    await until(UPPER_PAUSED_AGAIN, 'ana', REPAUSE_MS, pausedAgain);
-    await lasts(UPPER_PAUSED_AGAIN, 'ana', HOLD_MS, pausedAgain);
-
     const noLongBreak: Look = ({ events, start, by }) => {
+      const from = offerAt || start;
       const spans = newPictures(events, camera!)
-        .filter(({ saw, t }) => saw === camera!.number && t >= start - BEFORE_MS)
+        .filter(({ saw, t }) => saw === camera!.number && t >= from - BEFORE_MS)
         .map(({ t }) => ({ from: t, to: t }));
-      return longGaps(spans, start, by - DELIVERY_MS, (ms) => ms > MAX_BREAK_MS).map(({ from, to }) =>
-        `watched low layer paused for ${((to - from) / 1000).toFixed(2)} s`);
+      return longGaps(spans, from, by - DELIVERY_MS, (ms) => ms > MAX_BREAK_MS).map(({ from: gFrom, to: gTo }) =>
+        `watched low layer paused for ${((gTo - gFrom) / 1000).toFixed(2)} s`);
     };
-    await lasts(WATCHED_RUNS, 'ben', HOLD_MS, noLongBreak);
+    await stays(WATCHED_RUNS, 'ben', REPAUSE_MS + DELIVERY_MS, noLongBreak);
+    const pausedAgain = upperPaused(() => afterOfferSince);
+    await lasts(UPPER_PAUSED_AGAIN, 'ana', HOLD_MS, pausedAgain);
   },
 };

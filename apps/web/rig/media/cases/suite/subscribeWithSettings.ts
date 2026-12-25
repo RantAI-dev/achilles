@@ -18,7 +18,7 @@ export const subscribeWithSettings: Case = {
   name: 'subscribe-with-settings',
   says: 'Subscribing manually with initial size or layer settings delivers the track once at the requested size.',
   people: ['ana', 'ben'],
-  seconds: 18,
+  seconds: 21,
   broken: {
     what: 'ben subscribes without sending low size settings',
     fails: FITS_SETTINGS,
@@ -63,6 +63,7 @@ export const subscribeWithSettings: Case = {
       }).then(() => {}));
     await until('ben sees ana camera', 'ben', ARRIVE_MS, arrives([camera!]));
     await until(FITS_SETTINGS, 'ben', SIZE_MS, showsAt(camera!, LOW_HEIGHT));
+    await lasts(FITS_SETTINGS, 'ben', 3000, showsAt(camera!, LOW_HEIGHT));
     await lasts('ben gets ana camera once', 'ben', 2000, onceEach([camera!]));
   },
 };
