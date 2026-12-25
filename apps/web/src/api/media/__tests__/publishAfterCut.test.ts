@@ -2,7 +2,7 @@
 // participant and the order of its steps are the real client's: the client applies the server's answer, publishes the
 // devices again, and only then reports the connection and the recording. `publish` and the devices are stand-ins.
 import { afterAll, beforeAll, describe, expect, it, mock } from 'bun:test';
-import { installFakeMediaClasses, standInForServer } from './publishingClient';
+import { installFakeMediaClasses, joinedRoom, type standInForServer } from './publishingClient';
 
 const realClient = { ...(await import('livekit-client')) };
 realClient.setLogLevel('silent');
@@ -11,16 +11,7 @@ type Client = ReturnType<typeof standInForServer>;
 let client: Client;
 let room: InstanceType<typeof realClient.Room>;
 
-class JoinedRoom extends realClient.Room {
-  constructor(options?: object) {
-    super(options);
-    const done = async () => undefined;
-    Object.assign(this, { connect: done, disconnect: done, state: realClient.ConnectionState.Connected });
-    Object.assign(this.localParticipant, { publishData: done });
-    client = standInForServer(realClient, this);
-    room = this;
-  }
-}
+const JoinedRoom = joinedRoom(realClient, (joined, standIns) => { room = joined; client = standIns; });
 mock.module('livekit-client', () => ({ ...realClient, Room: JoinedRoom }));
 let removeFakes = (): void => undefined;
 beforeAll(() => { removeFakes = installFakeMediaClasses(); });
