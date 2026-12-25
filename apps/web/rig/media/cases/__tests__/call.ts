@@ -118,7 +118,8 @@ export function madeUpCall(wrong: Wrong = {}) {
     return Promise.resolve();
   }
 
-  const gives = (to: Page, from: Page, source: Source) => state(to.name, 'trackSubscribed', { from: from.name, source });
+  const gives = (to: Page, from: Page, source: Source) =>
+    state(to.name, 'trackSubscribed', { from: from.name, source, sid: from.sid, track: from.tracks.get(source)?.sid });
   function comes(page: Page, room: string) {
     signalling.opens(room);
     Object.assign(page, { room, gets: room, sid: `PA_${++sids}` });
