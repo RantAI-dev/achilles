@@ -38,6 +38,7 @@ import { tcpOnly, udpDies } from './suite/tcp.ts';
 import { tokenRefused } from './suite/tokenRefused.ts';
 import { trackFacts } from './suite/trackFacts.ts';
 import { twoRooms } from './suite/twoRooms.ts';
+import { unwatchedAfterOffer } from './suite/unwatchedAfterOffer.ts';
 import type { Case } from './types.ts';
 
 /** In the order they run. New cases go to the end, so that the groups before them stay as they are. */
@@ -45,5 +46,5 @@ export const CASES: readonly Case[] = [
   join, oneToOne, five, twoRooms, mute, kick, deleteRoom, data, shortCut, resumeAfterCut, resumeAsked,
   fullReconnect, sameName, sameMoment, screenShare, speakers,
   quality, resumePublish, layers, recording, tcpOnly, udpDies, nine, h264,
-  tokenRefused, roomList, deleteTells, joinAnswer, heldNegotiation, resumeFirstWord, leftWhileAway, lastWord, metadataFromToken, roomEnds, subscribeRounds, publishAgain, mutedFromTheStart, subscribeWithSettings, firstMessage, trackFacts, announcedNeverSent, manyTracks,
+  tokenRefused, roomList, deleteTells, joinAnswer, heldNegotiation, resumeFirstWord, leftWhileAway, lastWord, metadataFromToken, roomEnds, subscribeRounds, publishAgain, mutedFromTheStart, subscribeWithSettings, firstMessage, trackFacts, announcedNeverSent, manyTracks, unwatchedAfterOffer,
 ];
