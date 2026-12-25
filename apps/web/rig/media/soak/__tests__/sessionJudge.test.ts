@@ -5,19 +5,19 @@ import { join } from 'node:path';
 import { judgeSoak } from '../judge.ts';
 import { buildPlan } from '../plan.ts';
 import { reportFolder } from '../report.ts';
+import { judgeSession } from '../sessionJudge.ts';
 import { forEachLine } from '../sessions.ts';
 import { CLEO, healthyFixture, HOUR, MIN, rowOf, sessionLines, T0, baseConfig } from './made.ts';
 
 const ROW = 'One session, all the time';
 type Fixture = ReturnType<typeof healthyFixture>;
 
-/** The verdict on the whole run and on the row, after `change` made the server wrong. */
+/** The verdict on the row after `change` made the server wrong. */
 function after(change: (f: Fixture) => void) {
   const f = healthyFixture();
   change(f);
   f.sessions.sort((a, b) => a.t - b.t);
-  const report = judgeSoak(f);
-  return { pass: report.pass, ...rowOf(report, ROW) };
+  return judgeSession(f.config, f.acts, f.sessions, f.acts.at(-1)!.t);
 }
 
 const startOf = (f: Fixture, who: string) => T0 + buildPlan(f.config).reloads.find((r) => r.who === who)!.startMs;
@@ -30,27 +30,34 @@ const viewAt = (f: Fixture, at: number, k: 'self' | 'seen') => {
 
 describe('one session, all the time', () => {
   test('holds with the length of the session and the seconds of the loss', () => {
-    const row = after(() => {});
-    expect(row.pass).toBe(true);
+    const whole = judgeSoak(healthyFixture());
+    expect(whole.pass).toBe(true);
+    const row = rowOf(whole, ROW);
     expect(row.outcome).toBe('holds');
     expect(row.detail).toBe('one session for 7 h 49 min, signalling lost and back after 1.5 s');
+  });
+
+  test('one such look fails the whole run', () => {
+    const f = healthyFixture();
+    viewAt(f, 3 * HOUR, 'self').sid = 'PA_new';
+    expect(judgeSoak(f).pass).toBe(false);
   });
 
   test('another session or another track at any look fails, whoever looks', () => {
     for (const k of ['self', 'seen'] as const) {
       const sid = after((f) => (viewAt(f, 3 * HOUR, k).sid = 'PA_new'));
-      expect([sid.pass, sid.outcome]).toEqual([false, 'fails']);
+      expect(sid.outcome).toBe('fails');
       const track = after((f) => (viewAt(f, 5 * HOUR, k).tracks[1]!.sid = 'TR_new'));
-      expect([track.pass, track.outcome]).toEqual([false, 'fails']);
+      expect(track.outcome).toBe('fails');
     }
     const unseen = after((f) => Object.assign(lookAt(f, 2 * HOUR, 'seen'), { seen: null }));
-    expect([unseen.pass, unseen.outcome]).toEqual([false, 'fails']);
+    expect(unseen.outcome).toBe('fails');
   });
 
   test('a connection that begins anew fails, also inside an excused window', () => {
     for (const name of ['disconnected', 'reconnecting']) {
       const row = after((f) => says(f, startOf(f, 'cleo') + 500, 'cleo', name));
-      expect([row.pass, row.outcome]).toEqual([false, 'fails']);
+      expect(row.outcome).toBe('fails');
       expect(row.detail).toContain(`cleo said ${name}`);
     }
   });
@@ -58,7 +65,7 @@ describe('one session, all the time', () => {
   test('nobody is told that cleo left, came or ended a track, also while somebody reloads', () => {
     for (const name of ['participantConnected', 'participantDisconnected', 'trackUnsubscribed']) {
       const row = after((f) => says(f, startOf(f, 'ana') + 2000, 'ben', name));
-      expect([row.pass, row.outcome]).toEqual([false, 'fails']);
+      expect(row.outcome).toBe('fails');
     }
   });
 
@@ -90,12 +97,12 @@ describe('one session, all the time', () => {
 
   test('signalling that nobody took away fails', () => {
     const row = after((f) => says(f, T0 + 3 * HOUR, 'cleo', 'signalReconnecting'));
-    expect([row.pass, row.outcome]).toEqual([false, 'fails']);
+    expect(row.outcome).toBe('fails');
   });
 
   const notShown = (change: (f: Fixture) => void, why: string) => {
     const row = after(change);
-    expect([row.pass, row.outcome]).toEqual([false, 'can-not-tell']);
+    expect(row.outcome).toBe('can-not-tell');
     expect(row.detail).toContain('not shown');
     expect(row.detail).toContain(why);
   };
