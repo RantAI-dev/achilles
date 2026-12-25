@@ -37,9 +37,10 @@ export const publishAgain: Case = {
     const anaSid = initial.me.sid;
     let currentTrack = initial.me.tracks.find((t) => t.source === 'camera')?.sid ?? '';
 
-    const onlyCurrent = (sid: string) => async () => {
+    const onlyCurrent = (sid: string, before: string) => async () => {
       const views = await Promise.all(VIEWERS.map((viewer) => tell(viewer, 'look', {})));
-      const problems: string[] = [];
+      // With the same id nobody could tell the old track from the new one.
+      const problems = sid === before ? [`the camera that was published again kept the id ${sid}`] : [];
       for (let i = 0; i < VIEWERS.length; i++) {
         const viewer = VIEWERS[i]!;
         const ana = views[i]!.others.find((p) => p.identity === 'ana');
@@ -52,6 +53,7 @@ export const publishAgain: Case = {
     };
 
     for (let round = 1; round <= ROUNDS; round++) {
+      const before = currentTrack;
       await step(`round ${round}: ana unpublishes and immediately publishes camera again`, async () => {
         await tell('ana', 'unpublish', { source: 'camera' });
         const published = await tell('ana', 'publish', { source: 'camera', person: NUMBERS.ana });
@@ -61,7 +63,7 @@ export const publishAgain: Case = {
         VIEWERS.flatMap((viewer) => told(viewer, 'trackSubscribed', { from: 'ana', source: 'camera', track: currentTrack })(seen)));
       await until(`round ${round}: new picture comes to both viewers`, 'ben', ARRIVE_MS, arrives(cameras));
       await asks(`round ${round}: nobody keeps the old track and ana sid is unchanged`, 'ben', ARRIVE_MS, async () => {
-        const problems = await onlyCurrent(currentTrack)();
+        const problems = await onlyCurrent(currentTrack, before)();
         const nowSid = (await tell('ana', 'look', {})).me.sid;
         if (nowSid !== anaSid) problems.push(`ana sid changed from ${anaSid} to ${nowSid}`);
         return problems;

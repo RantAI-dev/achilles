@@ -4,7 +4,7 @@ import { NUMBERS, type Name } from './cast.ts';
 import { hostOf } from './host.ts';
 import { unreadable } from './signals.ts';
 import { upTo, type Log } from './log.ts';
-import type { Broken, Failure, Seen, Stage, StepRecord } from './types.ts';
+import type { Broken, Failure, Look, Seen, Stage, StepRecord } from './types.ts';
 import { wiredOf } from './wired.ts';
 
 /** What happened in time may be told later: sound comes once a second, and everything in batches. */
@@ -79,6 +79,7 @@ export function openStage(given: { room: string; stack: Stack; log: Log; clock: 
       await rest(now);
     }
   }
+
   const stage: Stage = {
     room,
     tell: stack.tell,
