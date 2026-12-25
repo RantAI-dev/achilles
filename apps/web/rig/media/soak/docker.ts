@@ -20,18 +20,56 @@ interface ExecResult {
   err: string;
 }
 
-function runDocker(args: string[]): Promise<ExecResult> {
+/** Time limits per Docker subcommand so teardown and `close()` can never hang. */
+export function dockerTimeoutMs(args: readonly string[]): number {
+  const cmd = args[0] ?? '';
+  if (cmd === 'inspect' || cmd === 'ps' || cmd === 'exec' || cmd === 'info') return 10_000;
+  if (cmd === 'logs' && args.includes('--since')) return 10_000;
+  if (cmd === 'stop') {
+    const tIdx = args.indexOf('-t');
+    const sec = tIdx >= 0 ? Number(args[tIdx + 1]) : 10;
+    return (Number.isFinite(sec) && sec > 0 ? sec + 15 : 25) * 1000;
+  }
+  return 60_000;
+}
+
+export function spawnWithTimeout(bin: string, args: string[], timeoutMs: number): Promise<ExecResult> {
   return new Promise((done, fail) => {
-    const child = spawn('docker', args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(bin, args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+    const timer = setTimeout(() => {
+      if (child.pid !== undefined) {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // already exited
+          }
+        }
+      }
+      finish(() => fail(new Error(`${bin} ${args[0] ?? ''} timed out after ${timeoutMs / 1000} s`)));
+    }, timeoutMs);
     child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
     child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
-    child.on('error', fail);
+    child.on('error', (error) => finish(() => fail(error)));
     child.on('close', (code) =>
-      done({ code: code ?? 1, out: Buffer.concat(out).toString(), err: Buffer.concat(err).toString() }),
+      finish(() => done({ code: code ?? 1, out: Buffer.concat(out).toString(), err: Buffer.concat(err).toString() })),
     );
   });
+}
+
+function runDocker(args: string[], timeoutMs = dockerTimeoutMs(args)): Promise<ExecResult> {
+  return spawnWithTimeout('docker', args, timeoutMs);
 }
 
 export function cgroupDirOf(procCgroup: string): string | null {
