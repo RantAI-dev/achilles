@@ -63,6 +63,8 @@ pub(crate) struct Talk {
     pub(crate) session: Session,
     pub(crate) hearing: Hearing,
     pub(crate) key: Key,
+    /// The start of the token this connection joined with.
+    pub(crate) let_in: i64,
     /// The protocol version of the client.
     pub(crate) protocol: i32,
     pub(crate) offer_with_join: bool,
@@ -206,7 +208,10 @@ impl Talk {
             Err(_) => return Ok(config.fresh_interval),
         };
         let now = (config.clock)();
-        match fresh::token(current, &self.key, now, config.fresh_lifetime) {
+        let longest = self.shell.engine.decisions_kept();
+        // Its start is not now: see there.
+        let validity = fresh::validity(self.let_in, now, config.fresh_lifetime, longest);
+        match fresh::token(current, &self.key, validity) {
             Ok(token) => send(socket, fresh::message(token).into()).await?,
             Err(error) => {
                 let sid = &self.session.participant_sid;
