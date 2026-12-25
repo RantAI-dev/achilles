@@ -1,9 +1,11 @@
 // From the press on Withdraw until the server's answer nothing of the person goes out, and no device is turned off for it.
 import { afterAll, afterEach, beforeEach, describe, expect, it as test, jest, mock } from 'bun:test';
-import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ApiError } from '../../../api/errors';
+import { RecordingConsentControls } from '../RecordingConsentControls';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
+import type { RecordingConsentControlsState } from '../state/useRecordingConsentSend';
 import { alsoBesideCall } from './recordingConsentHarness';
 import { clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, REC_2, settle, type Page } from './recordingRoomHarness';
 
@@ -119,6 +121,19 @@ describe('what the page says from the press on Withdraw until the answer', () =>
     expect([page.sent().length - before, page.sending()]).toEqual([1, 'nothing']);
     await next();
     page.stop();
+  });
+});
+
+describe('the button while a withdrawal waits', () => {
+  test('hands no press on, and does so again after the answer', () => {
+    let presses = 0;
+    const controls = (isWithdrawing: boolean) => ({ canWithdraw: true, isWithdrawing, withdraw: () => { presses += 1; } }) as RecordingConsentControlsState;
+    const view = render(<RecordingConsentControls controls={controls(true)} />);
+    fireEvent.click(button());
+    expect(presses).toBe(0);
+    view.rerender(<RecordingConsentControls controls={controls(false)} />);
+    fireEvent.click(button());
+    expect(presses).toBe(1);
   });
 });
 
