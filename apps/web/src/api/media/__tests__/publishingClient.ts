@@ -7,14 +7,39 @@ class FakeStreamTrack extends EventTarget {
   readyState = 'live';
   enabled = true;
   muted = false;
-  constructor(public id: string, public kind: string) { super(); }
-  getSettings() { return {}; }
+  constructor(public id: string, public kind: string, private deviceId?: string) { super(); }
+  getSettings() { return { deviceId: this.deviceId }; }
   getConstraints() { return {}; }
+  async applyConstraints() {}
   stop() { this.readyState = 'ended'; }
 }
 class FakeStream {
   constructor(private tracks: FakeStreamTrack[] = []) {}
   getTracks() { return this.tracks; }
+  getAudioTracks() { return this.tracks.filter((track) => track.kind === 'audio'); }
+  getVideoTracks() { return this.tracks.filter((track) => track.kind === 'video'); }
+  addTrack(track: FakeStreamTrack) { this.tracks.push(track); }
+}
+
+/** A capture as the browser gives it, for a test that hands one to the client itself. */
+export const rawTrack = (id: string, kind: 'audio' | 'video', deviceId?: string) =>
+  new FakeStreamTrack(id, kind, deviceId) as unknown as MediaStreamTrack;
+
+/** The browser's sender: it changes its track a moment after each call, in the order of the calls. */
+class FakeSender {
+  /** Every track it was given, with `null` for none. */
+  readonly history: (string | null)[];
+  private last: Promise<void> = Promise.resolve();
+  constructor(public track: { id: string } | null) { this.history = [track?.id ?? null]; }
+  getParameters() { return { encodings: [] }; }
+  async setParameters() {}
+  replaceTrack(next: { id: string } | null): Promise<void> {
+    this.last = this.last.then(() => {
+      this.track = next;
+      this.history.push(next?.id ?? null);
+    });
+    return this.last;
+  }
 }
 
 /** Puts the browser's media classes in place, and returns the call that takes them away again. */
@@ -36,7 +61,7 @@ interface RealTrack {
   source: string;
   sender?: unknown;
   isMuted: boolean;
-  mediaStreamTrack: { readyState: string };
+  mediaStreamTrack: { id: string; readyState: string };
   mute(): Promise<unknown>;
   unmute(): Promise<unknown>;
 }
@@ -46,6 +71,8 @@ interface RealParticipant {
   emit(event: string, ...args: unknown[]): boolean;
   engine: { client: object };
   trackPublications: Map<string, unknown>;
+  audioTrackPublications: Map<string, unknown>;
+  videoTrackPublications: Map<string, unknown>;
   unpublishTrack: unknown;
   createTracks: unknown;
   requireVideoPublisher: unknown;
@@ -69,6 +96,19 @@ export async function createPublishingClient(mayPublish: () => boolean = () => t
   return client;
 }
 
+/** A room of the real client that has joined without a server. `onRoom` gets each new one with its stand-ins. */
+export function joinedRoom(lk: typeof import('livekit-client'), onRoom: (room: Room, client: ReturnType<typeof standInForServer>) => void) {
+  return class extends lk.Room {
+    constructor(options?: object) {
+      super(options);
+      const done = async () => undefined;
+      Object.assign(this, { connect: done, disconnect: done, state: lk.ConnectionState.Connected });
+      Object.assign(this.localParticipant, { publishData: done });
+      onRoom(this, standInForServer(lk, this));
+    }
+  };
+}
+
 /** Puts the stand-ins into a room of the real client. The room's own order of tracks comes on top of them. */
 export function standInForServer(lk: typeof import('livekit-client'), room: Room, answerMs: AnswerMs = {}) {
   const participant = room.localParticipant as unknown as RealParticipant;
@@ -76,34 +116,42 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
   const captured: RealTrack[] = [];
   const carried: string[] = [];
   const measuring = new Map<string, Promise<void>>();
+  const confirming = new Map<string, Promise<void>>();
+  const senders = new Map<string, FakeSender>();
+
+  const ofKind = (track: RealTrack) =>
+    track.source === 'camera' || track.source === 'screen_share' ? participant.videoTrackPublications : participant.audioTrackPublications;
 
   if (typeof participant.publish !== 'function') throw new Error('the client has no publish call any more');
   participant.publish = async (track: RealTrack) => {
     await measuring.get(track.source);
     announced.push(track.source);
-    const sender = {
-      track: track.mediaStreamTrack as object | null,
-      getParameters: () => ({ encodings: [] }),
-      setParameters: async () => undefined,
-      replaceTrack: async (next: object | null) => { sender.track = next; },
-    };
+    const sender = new FakeSender(track.mediaStreamTrack);
+    senders.set(track.source, sender);
+    // As in the client's LocalParticipant.ts, 967 to 971: the track has its sender before anyone hears of it.
+    track.sender = sender;
     participant.emit('localSenderCreated', sender, track);
     await new Promise((resolve) => setTimeout(resolve, answerMs[track.source as SourceName] ?? 0));
-    track.sender = sender;
+    await confirming.get(track.source);
     if (sender.track && !track.isMuted) carried.push(track.source);
     const publication = {
-      track, source: track.source, trackSid: track.source, options: {},
+      track, source: track.source, trackSid: track.source, options: {}, audioTrack: track, videoTrack: track,
       get isMuted() { return track.isMuted; },
       mute: () => track.mute(),
       unmute: () => track.unmute(),
     };
     participant.trackPublications.set(track.source, publication);
+    ofKind(track).set(track.source, publication);
+    participant.emit('localTrackPublished', publication);
     return publication;
   };
   participant.unpublishTrack = async (track: RealTrack, stop = true) => {
+    // The browser takes the track off a removed sender by itself.
+    if (track.sender) (track.sender as FakeSender).track = null;
     track.sender = undefined;
     if (stop) track.mediaStreamTrack.readyState = 'ended';
     participant.trackPublications.delete(track.source);
+    ofKind(track).delete(track.source);
   };
 
   const capture = (source: SourceName): RealTrack => {
@@ -126,8 +174,12 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
     carried,
     /** What the client waits for before it announces a source, as it does for the first picture of a share. */
     measuring,
+    /** What the server waits for before it confirms a source. */
+    confirming,
     captured,
     capture,
+    /** The newest sender of a source. */
+    sender: (source: SourceName) => senders.get(source)!,
     publish: (source: SourceName) => participant.publishTrack(capture(source), { source }),
     /** The server's update of this person, through the client's own handling of it. */
     serverLists: (...sids: string[]) => {

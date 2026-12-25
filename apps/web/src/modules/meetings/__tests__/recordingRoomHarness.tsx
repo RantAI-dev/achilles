@@ -20,16 +20,52 @@ let connectionCount = 0;
 const FLAGS = { microphone: 'isMicrophoneEnabled', camera: 'isCameraEnabled', screen_share: 'isScreenShareEnabled' } as const;
 type Source = keyof typeof FLAGS;
 
-/** A local track as the kit keeps it: its sending can be stopped while the device stays on. */
+/** What carries one track to the others. It changes its track a moment after each call, in the order of the calls. */
+class FakeSender {
+  /** Every track it was given, with `null` for none. */
+  readonly history: (string | null)[];
+  private last: Promise<void> = Promise.resolve();
+  constructor(public track: { id: string } | null) { this.history = [track?.id ?? null]; }
+  replaceTrack(next: { id: string } | null): Promise<void> {
+    this.last = this.last.then(() => FakeRoom.senderReady).then(() => {
+      this.track = next;
+      this.history.push(next?.id ?? null);
+    });
+    return this.last;
+  }
+}
+
+/** A local track as the kit keeps it (its LocalTrack.ts, 555 to 601): its sending can be stopped while the device stays on. */
 class FakeTrack {
   isUpstreamPaused = false;
+  isMuted = false;
+  sender: FakeSender | undefined;
+  readonly kind: string;
+  readonly mediaStreamTrack: { id: string; readyState: string };
   private resumed = new Set<() => void>();
-  async pauseUpstream() { this.isUpstreamPaused = true; }
-  async resumeUpstream() {
-    if (!this.isUpstreamPaused) return;
-    this.isUpstreamPaused = false;
-    for (const fn of [...this.resumed]) fn();
+  /** The kit does one stop or start of a track at a time. */
+  private lock: Promise<void> = Promise.resolve();
+  constructor(readonly source: string) {
+    this.kind = source === 'microphone' ? 'audio' : 'video';
+    this.mediaStreamTrack = { id: source, readyState: 'live' };
   }
+  private inTurn(step: () => Promise<void>): Promise<void> { return (this.lock = this.lock.then(step)); }
+  pauseUpstream() {
+    return this.inTurn(async () => {
+      if (this.isUpstreamPaused || !this.sender) return;
+      this.isUpstreamPaused = true;
+      await this.sender.replaceTrack(null);
+    });
+  }
+  resumeUpstream() {
+    return this.inTurn(async () => {
+      if (!this.isUpstreamPaused || !this.sender) return;
+      this.isUpstreamPaused = false;
+      for (const fn of [...this.resumed]) fn();
+      await this.sender.replaceTrack(this.mediaStreamTrack);
+    });
+  }
+  stop() {}
   on(event: string, fn: () => void) { if (event === TrackEvent.UpstreamResumed) this.resumed.add(fn); return this; }
   off(event: string, fn: () => void) { if (event === TrackEvent.UpstreamResumed) this.resumed.delete(fn); return this; }
 }
@@ -45,11 +81,21 @@ class FakeLocalParticipant {
   /** As in the kit: microphone and camera keep their track while they are off, a share gets a new one each time. */
   private tracks: Partial<Record<Source, FakeTrack>> = {};
   trackPublications = { values: () => Object.values(this.tracks).map((track) => ({ track })) };
+  private senderListeners: ((sender: FakeSender, track: FakeTrack) => void)[] = [];
   constructor(private readonly room: FakeRoom) {}
+  on(event: string, fn: (sender: FakeSender, track: FakeTrack) => void) {
+    if (event === 'localSenderCreated') this.senderListeners.push(fn);
+    return this;
+  }
+  /** As in the kit's LocalParticipant.ts, 967 to 971: the track has its sender before anyone hears of it. */
+  private createSender(track: FakeTrack) {
+    track.sender = new FakeSender(track.mediaStreamTrack);
+    for (const fn of this.senderListeners) fn(track.sender, track);
+  }
   private changed(source: Source, on: boolean) {
     if (!on) FakeRoom.timesOff += 1;
-    if (on) this.tracks[source] ??= new FakeTrack();
-    else if (source === 'screen_share') delete this.tracks[source];
+    if (on && !this.tracks[source]?.sender) this.createSender((this.tracks[source] = new FakeTrack(source)));
+    else if (!on && source === 'screen_share') delete this.tracks[source];
     this.room.emit(on ? RoomEvent.LocalTrackPublished : RoomEvent.LocalTrackUnpublished);
   }
   async setMicrophoneEnabled(on: boolean) {
@@ -69,15 +115,20 @@ class FakeLocalParticipant {
   }
   live() { return this.names(() => true); }
   /** The devices that are on and whose track goes out. */
-  sending() { return this.names((source) => this.tracks[source]?.isUpstreamPaused === false); }
+  sending() { return this.names((source) => Boolean(this.tracks[source]?.sender?.track)); }
+  /** Every track that the sender of a device was given on this connection, with `null` for none. */
+  history(source: Source) { return [...(this.tracks[source]?.sender?.history ?? [])]; }
   async publishData() {}
   /** Where every track goes out. The media session puts its own question in front of it. */
-  publish = async (track: { source: string }): Promise<{ trackSid: string } | undefined> => ({ trackSid: track.source });
-  publishTrack = async (track: { source: string }): Promise<void> => {
+  publish = async (track: FakeTrack): Promise<{ trackSid: string } | undefined> => {
+    this.createSender(track);
+    return { trackSid: track.source };
+  };
+  publishTrack = async (track: FakeTrack): Promise<void> => {
     if (!(await this.publish(track))) return;
     const source = track.source as Source;
     this[FLAGS[source]] = true;
-    this.tracks[source] ??= new FakeTrack();
+    this.tracks[source] = track;
     this.room.emit(RoomEvent.LocalTrackPublished);
   };
   /** As in the kit: each device leaves the old connection and is published on the new one; a refused one stays off. */
@@ -85,12 +136,10 @@ class FakeLocalParticipant {
     const on = (Object.keys(FLAGS) as Source[]).filter((source) => this[FLAGS[source]]);
     for (const source of on) {
       this[FLAGS[source]] = false;
+      this.tracks[source]!.sender = undefined;
       this.room.emit(RoomEvent.LocalTrackUnpublished);
     }
-    await Promise.all(on.map(async (source) => {
-      const kind = source === 'microphone' ? 'audio' : 'video';
-      await this.publishTrack({ source, kind, mediaStreamTrack: { id: source, readyState: 'live' }, isMuted: false, stop() {} } as { source: string });
-    }));
+    await Promise.all(on.map((source) => this.publishTrack(this.tracks[source]!)));
   }
 }
 
@@ -102,6 +151,8 @@ export class FakeRoom {
   /** Holds back the camera on its way on, as while the browser asks for permission. */
   static cameraOn: Promise<void> | null = null;
   static micOn: Promise<void> | null = null;
+  /** Holds back every change of what a sender carries. */
+  static senderReady: Promise<void> | null = null;
   /** How often a device was turned off since the page opened. */
   static timesOff = 0;
   /** How often the page connected to the media room since it opened. */
@@ -176,6 +227,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
   FakeRoom.cameraOff = null;
   FakeRoom.cameraOn = null;
   FakeRoom.micOn = null;
+  FakeRoom.senderReady = null;
   FakeRoom.timesOff = 0;
   FakeRoom.connects = 0;
   FakeRoom.connecting = null;
@@ -429,6 +481,8 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
     live: () => room().localParticipant.live(),
     /** What of that goes out to the others. */
     sending: () => room().localParticipant.sending(),
+    /** Every track that the sender of a device was given on this connection, with `null` for none. */
+    history: (source: Source) => room().localParticipant.history(source),
     notice: () => (state.consentPrompt ? (state.consentPrompt.recordingId ?? 'unnamed') : 'none'),
     line: () => screen.queryByTestId('recording-check')?.textContent ?? '',
     /** The same line as a screen reader gets it. */
