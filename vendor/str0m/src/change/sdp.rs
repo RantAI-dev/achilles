@@ -267,10 +267,7 @@ impl<'a> SdpApi<'a> {
         let Some(creds) = answer.ice_creds() else {
             return refuse("missing a=ice-ufrag/pwd".into());
         };
-        let known = self.rtc.ice.remote_credentials();
-        if known.is_some_and(|v| *v != creds) && pending.changes.ice_restart().is_none() {
-            return refuse("Ice restart in answer without one in the preceeding offer".into());
-        }
+        is_ice_restart(&self.rtc, &creds, Some(pending))?;
         if self.rtc.remote_fingerprint.is_none() && answer.fingerprint().is_none() {
             return refuse("missing a=fingerprint".into());
         }
@@ -734,6 +731,33 @@ fn create_offer(rtc: &mut Rtc, changes: &Changes) -> SdpOffer {
     sdp.into()
 }
 
+/// Whether the remote restarts ICE. Its credentials tell.
+///
+/// If we are handling an **offer** from the remote, differing ICE credentials indicate an ICE
+/// restart initiated by the remote.
+///
+/// If we are handling an **answer** from the remote, differing ICE credentials indicate an
+/// acceptance of an ICE restart we requested. They differ if we did, and only then (RFC 8829,
+/// section 5.10).
+fn is_ice_restart(
+    rtc: &Rtc,
+    creds: &IceCreds,
+    pending: Option<&SdpPendingOffer>,
+) -> Result<bool, RtcError> {
+    let Some(known) = rtc.ice.remote_credentials() else {
+        return Ok(false);
+    };
+    let is_restart = known != creds;
+    let refuse = |why: &str| Err(RtcError::RemoteSdp(why.into()));
+    match pending.map(|p| p.changes.ice_restart().is_some()) {
+        Some(false) if is_restart => {
+            refuse("Ice restart in answer without one in the preceeding offer")
+        }
+        Some(true) if !is_restart => refuse("No ice restart in answer to an offer with one"),
+        _ => Ok(is_restart),
+    }
+}
+
 fn add_ice_details(
     rtc: &mut Rtc,
     sdp: &Sdp,
@@ -743,30 +767,12 @@ fn add_ice_details(
         return Err(RtcError::RemoteSdp("missing a=ice-ufrag/pwd".into()));
     };
 
-    // If we are handling an **offer** from the remote, differing ICE credentials indicate an ICE
-    // restart initiated by the remote.
-    //
-    // If we are handling an **answer** from the remote, differing ICE credentials indicate an
-    // acceptance of an ICE restart we requested.
-    let ice_restart = match rtc.ice.remote_credentials() {
-        Some(v) => *v != creds,
-        None => false,
-    };
-    if ice_restart {
-        let (new_local_creds, keep_local_candidates) = if let Some(pending) = pending {
-            // Since we have a pending, this is an answer to our offer.
-            pending.changes.ice_restart().ok_or_else(||
-                // Answer contained changed remote creds, indicating an ice restart
-                // but since we have no pending ice-creds, we didn't initiate it
-                // Ice restart in an ANSWER breaks spec.
-                RtcError::RemoteSdp(
-                    "Ice restart in answer without one in the preceeding offer".into(),
-                ))?
-        } else {
+    if is_ice_restart(rtc, &creds, pending)? {
+        let (new_local_creds, keep_local_candidates) = pending
+            .and_then(|p| p.changes.ice_restart())
             // The remote OFFER had an ice restart, and we need to respond with
             // new credentials in the ANSWER.
-            (IceCreds::new(), true)
-        };
+            .unwrap_or_else(|| (IceCreds::new(), true));
 
         rtc.ice
             .ice_restart(new_local_creds.clone(), keep_local_candidates);
@@ -1973,13 +1979,44 @@ mod test {
             let sdp = parts.join("\r\nm=") + "\r\n";
             sdp.replace(group, &mids.join(" "))
         }
+        /// The group gets every section with a port.
+        fn joined(sections: &[String]) -> String {
+            let sdp = sections.join("\r\nm=") + "\r\n";
+            let has_port = |s: &&String| s.split(' ').nth(1) != Some("0");
+            let mid = |s: &String| s.split("a=mid:").nth(1)?.lines().next().map(str::to_string);
+            let mids = sections[1..].iter().filter(has_port).filter_map(mid);
+            let group = "a=group:BUNDLE ".to_string() + &mids.collect::<Vec<_>>().join(" ");
+            let old = sdp.lines().find(|l| l.starts_with("a=group:BUNDLE"));
+            sdp.replacen(old.expect("a group"), &group, 1)
+        }
+        fn sections(sdp: &str) -> Vec<String> {
+            let parts = sdp.split("\r\nm=").map(|s| s.trim_end().to_string());
+            parts.collect()
+        }
+        /// The new section takes the place of the audio.
+        fn in_a_used_place(sdp: &str) -> String {
+            let mut sections = sections(sdp);
+            let last = sections.pop().expect("a last section");
+            sections[2] = last;
+            joined(&sections)
+        }
+        /// As a browser refuses a section: no port and nothing of the transport.
+        fn first_refused(sdp: &str) -> String {
+            let mut sections = sections(sdp);
+            let transport = ["a=ice-", "a=fingerprint:", "a=setup:", "a=candidate:"];
+            let lines = sections[1].replacen(" 9 ", " 0 ", 1);
+            let lines = lines.split("\r\n");
+            let lines = lines.filter(|l| !transport.iter().any(|t| l.starts_with(t)));
+            sections[1] = lines.collect::<Vec<_>>().join("\r\n");
+            joined(&sections)
+        }
         let last = |sdp: &str| sdp.rfind("m=video").expect("a last section");
         let in_last = |sdp: &str, a: &str, b: &str| {
             let (before, section) = sdp.split_at(last(sdp));
             format!("{before}{}", section.replacen(a, b, 1))
         };
         type Alter<'a> = &'a dyn Fn(&str) -> String;
-        let cases: [(&str, Alter); 12] = [
+        let cases: [(&str, Alter); 14] = [
             ("nothing changed", &|s| s.into()),
             ("no credentials", &|s| without(s, "a=ice-ufrag:")),
             ("new credentials", &|s| {
@@ -1994,16 +2031,19 @@ mod test {
             ("another section", &|s| in_last(s, "a=mid:", "a=mid:x")),
             ("another kind", &|s| in_last(s, "m=video", "m=audio")),
             ("another order", &in_other_order),
+            ("a used place", &in_a_used_place),
+            ("the first refused", &first_refused),
         ];
 
         let mut seen = [0; 2];
-        for round in ["first", "later", "ICE restart"] {
+        for round in ["first", "later", "ICE restart", "a stopped section"] {
             for (what, alter) in &cases {
                 let mut offerer = Rtc::builder().set_ice_lite(true).build(now);
                 let mut answerer = Rtc::new(now);
                 let mut change = offerer.sdp_api();
                 change.add_channel("data".into());
-                change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+                let audio =
+                    change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
                 if round != "first" {
                     let (offer, pending) = change.apply().unwrap();
                     let answer = answerer.sdp_api().accept_offer(offer).unwrap();
@@ -2012,6 +2052,9 @@ mod test {
                 }
                 if round == "ICE restart" {
                     change.ice_restart(true);
+                }
+                if round == "a stopped section" {
+                    change.stop_media(audio);
                 }
                 change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
                 let (offer, pending) = change.apply().unwrap();
@@ -2029,7 +2072,43 @@ mod test {
                 seen[usize::from(checked.is_ok())] += 1;
             }
         }
-        assert!(seen[0] >= 12 && seen[1] >= 6, "refused and taken: {seen:?}");
+        assert!(
+            seen[0] >= 20 && seen[1] >= 12,
+            "refused and taken: {seen:?}"
+        );
+    }
+
+    /// An answer to an earlier offer has the credentials of before.
+    #[test]
+    fn an_ice_restart_takes_new_credentials_in_the_answer() {
+        crate::init_crypto_default();
+        let now = Instant::now();
+        for is_old in [true, false] {
+            let mut offerer = Rtc::builder().set_ice_lite(true).build(now);
+            let mut answerer = Rtc::new(now);
+            let mut change = offerer.sdp_api();
+            change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+            let (offer, pending) = change.apply().unwrap();
+            let old = answerer.sdp_api().accept_offer(offer).unwrap();
+            let old = old.to_sdp_string();
+            let answer = SdpAnswer::from_sdp_string(&old).unwrap();
+            offerer.sdp_api().accept_answer(pending, answer).unwrap();
+
+            let mut change = offerer.sdp_api();
+            change.ice_restart(true);
+            let (offer, pending) = change.apply().unwrap();
+            let new = answerer.sdp_api().accept_offer(offer).unwrap();
+            let new = new.to_sdp_string();
+            let answer = if is_old { &old } else { &new };
+            let answer = SdpAnswer::from_sdp_string(answer).unwrap();
+            let checked = offerer.sdp_api().check_answer(&pending, &answer);
+            let accepted = offerer.sdp_api().accept_answer(pending, answer);
+            assert_eq!(
+                (checked.is_err(), accepted.is_err()),
+                (is_old, is_old),
+                "{checked:?}, {accepted:?}"
+            );
+        }
     }
 
     fn resolve_pt(m_line: &MediaLine, needle: Pt) -> RtpMap {
