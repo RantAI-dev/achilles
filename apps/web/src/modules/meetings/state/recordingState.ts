@@ -525,12 +525,16 @@ export function getEffectiveActiveRecording(
   }
   const detailActive = getActiveRecording(meeting);
   const wsEntry = getMonotonicRecording(epoch, meeting.id);
+  // The page writes into its copy of the meeting too. Only a fetch says when the server was asked, and so whether a
+  // meeting that names no recording is newer than what an event or the join answer named.
+  const answered = detailFetched?.fromFetchStart === true ? detailFetched : null;
   return reconcileActiveRecording({
     detailActive: isOverSinceJoin(epoch, meeting.id, detailActive?.id) ? null : detailActive,
-    detailUpdatedAt: meeting.updatedAt ?? null,
-    detailFetchedAtMs: detailFetched?.atMs ?? null,
-    detailFetchedSeq: detailFetched?.seq ?? null,
-    detailFetchedFromFetchStart: detailFetched?.fromFetchStart ?? null,
+    // An event about the meeting's status raises `updatedAt` in the copy, so it is no time of an answer.
+    detailUpdatedAt: null,
+    detailFetchedAtMs: answered?.atMs ?? null,
+    detailFetchedSeq: answered?.seq ?? null,
+    detailFetchedFromFetchStart: answered ? true : null,
     wsEntry: isOverSinceJoin(epoch, meeting.id, wsEntry?.id) ? null : wsEntry,
     livekitRecording,
     livekitStartedAt,
