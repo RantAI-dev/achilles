@@ -8,8 +8,8 @@ import type { Act, JudgeRow, SoakConfig } from './types.ts';
 export const SESSION_ROW = 'One session, all the time';
 const MINUTE = 60_000;
 const HOLE_MS = 5 * MINUTE;
-/** The clocks of a page and of the runner differ a little. */
-const CLOCK_SLACK_MS = 1000;
+/** The clocks of a page and of the runner differ a little, and steps under 200 ms add up unseen. */
+const CLOCK_SLACK_MS = 5000;
 
 const fmtTime = (t: number, t0: number): string => `+${Math.round((t - t0) / 1000)} s`;
 const fmtLength = (ms: number): string => `${Math.floor(ms / (60 * MINUTE))} h ${Math.floor(ms / MINUTE) % 60} min`;

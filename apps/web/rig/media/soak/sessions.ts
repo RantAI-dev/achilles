@@ -13,6 +13,8 @@ export const LOOK_FIRST_MS = 10_000;
 export const LOOK_EVERY_MS = 60_000;
 const LOOK_LIMIT_MS = 5000;
 const PIECE = 1 << 20;
+/** In an old folder the leaving can seem to start before its act: an older program wrote the act afterwards. */
+const LEAVING_MS = 5000;
 
 /** The ids of a test room, never a token or an address. */
 export interface SessionView {
@@ -102,6 +104,7 @@ export function saidInEvents(path: string, stays: string, acts: readonly Act[]):
   const steps = acts.filter((a) => a.kind === 'clock-step').sort((a, b) => a.t - b.t);
   const onRunClock = (t: number) =>
     steps.reduce((at, step) => (at >= step.t ? at - (Number(step.detail?.deltaMs) || 0) : at), t);
+  const leaveAt = acts.find((a) => a.kind === 'calm-leave')?.t ?? Infinity;
   const lines: SessionLine[] = [];
   forEachLine(path, (text) => {
     if (!text.includes('"k":"state"')) return;
@@ -113,7 +116,9 @@ export function saidInEvents(path: string, stays: string, acts: readonly Act[]):
     }
     if (typeof event?.t !== 'number') return;
     const line = saidAbout(event, stays);
-    if (line) lines.push({ ...line, t: onRunClock(line.t) });
+    if (!line) return;
+    const t = onRunClock(line.t);
+    if (t < leaveAt - LEAVING_MS) lines.push({ ...line, t });
   });
   return lines;
 }
