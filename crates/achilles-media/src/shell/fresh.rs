@@ -21,8 +21,8 @@ use crate::{Current, HostEvent, decisions};
 
 /// How long a fresh token is valid.
 ///
-/// A client that lost its connection tries for about a minute, and the engine forgets it after
-/// half of that. Five minutes cover a laptop that slept for a moment. LiveKit gives ten.
+/// A client that lost its connection tries for about a minute. Five cover a laptop that slept for
+/// a moment. LiveKit gives ten.
 pub(crate) const LIFETIME: Duration = Duration::from_secs(5 * 60);
 
 /// How often one is sent. Two that get lost in a row still leave the last one valid.

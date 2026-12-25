@@ -107,14 +107,13 @@ pub struct Participant {
 
     /// last reliable data sequence received from this participant
     pub last_reliable_seq: u32,
-    pub last_signal: Instant,
     pub created: Instant,
     pub closed: bool,
     pub hidden: bool,
     pub dependent: bool,
     /// egress participant or `recorder` grant (room `active_recording`)
     pub recorder: bool,
-    /// one-shot signalling (WHIP): no signal connection to time out
+    /// one-shot signalling (WHIP): no signal connection
     pub one_shot: bool,
     /// WHIP: the client's offer (patched by ICE restarts)
     pub whip_offer: Option<String>,

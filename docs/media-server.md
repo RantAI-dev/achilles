@@ -183,6 +183,13 @@ itself is refused: with `401` at the join, and later with an answer that says so
 The other close codes are 1003 for a text frame, 1002 for a message that is not in the protocol,
 1013 when the engine is busy, 1001 at a shutdown, and 1000 when the session has ended.
 
+### Quiet connections
+
+The server sends a WebSocket ping every ten seconds, as LiveKit does. A connection that takes nothing
+any more is closed, see above. A client that answers no ping stays, and so does one that sends no
+message for a long time: its media says whether it is there. Somebody whose media has not connected
+within a minute after the join is removed.
+
 ### Places
 
 There are 1,024 places for people who have joined. A person gets one when the token has passed, and

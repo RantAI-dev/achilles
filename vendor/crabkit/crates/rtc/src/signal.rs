@@ -15,20 +15,12 @@ use crate::request_checks::{attributes_fit, is_kept_for_servers};
 use crate::state::{Participant, Pid};
 
 impl Engine {
-    /// A relayed keepalive (the signal node answered the ping itself).
-    pub fn signal_alive(&mut self, pid: Pid, now: Instant) {
-        if let Some(p) = self.parts.get_mut(&pid) {
-            p.last_signal = now;
-        }
-    }
-
     /// Handle one request from a participant's signaling connection.
     pub fn on_signal(&mut self, pid: Pid, req: pb::SignalRequest, now: Instant) {
-        let Some(p) = self.parts.get_mut(&pid) else { return };
+        let Some(p) = self.parts.get(&pid) else { return };
         if p.closed {
             return;
         }
-        p.last_signal = now;
         let Some(msg) = req.message else { return };
         match msg {
             Req::Offer(sd) => self.on_publisher_offer(pid, sd, now),
