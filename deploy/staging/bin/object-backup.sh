@@ -148,6 +148,9 @@ TODAY = datetime.datetime.now(datetime.timezone.utc).date()
 EMPTY_SHA = hashlib.sha256(b"").hexdigest()
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 TRASH_RE = re.compile(r"^trash/(\d{4}-\d{2}-\d{2})/(.+)$")
+# Recording states where no finished object has to exist yet (or after a failed run).
+# Unknown states and missing status columns stay checked.
+RECORDING_NO_OBJECT_STATUSES = frozenset({"starting", "recording", "stopping", "composing", "failed"})
 DUMP_COPY_RE = re.compile(r"^COPY public\.(blobs|meeting_recordings) \((.*)\) FROM stdin;$")
 TMP = os.environ["OB_TMP"]
 # One PUT or CopyObject request holds at most 5 GiB (S3 and R2), so larger objects go through a
@@ -589,16 +592,20 @@ def run_copy(src, dst):
 def keys_in_dump(path):
     """Blob and recording keys named in one dump's data (pg_restore -a -f -, as text)."""
     found = set()
-    in_copy = False
+    table = None
     index = None
+    status_index = None
     with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             line = line.rstrip("\n")
-            if in_copy:
+            if table is not None:
                 if line == "\\.":
-                    in_copy = False
+                    table = None
                 elif index is not None:
                     fields = line.split("\t")
+                    if table == "meeting_recordings" and status_index is not None and status_index < len(fields):
+                        if fields[status_index] in RECORDING_NO_OBJECT_STATUSES:
+                            continue
                     if index < len(fields):
                         value = fields[index]
                         if value.startswith(PREFIXES):
@@ -606,9 +613,10 @@ def keys_in_dump(path):
                 continue
             match = DUMP_COPY_RE.match(line)
             if match:
+                table = match.group(1)
                 names = [c.strip().strip('"') for c in match.group(2).split(",")]
                 index = names.index("storage_key") if "storage_key" in names else None
-                in_copy = True
+                status_index = names.index("status") if table == "meeting_recordings" and "status" in names else None
     return found
 
 
