@@ -1,0 +1,222 @@
+/** Shared records for long-running soak runs (`soak/`). */
+
+export interface SoakConfig {
+  recipeName: string;
+  serverMemory: string;
+  durationMs: number;
+  rehearsal: boolean;
+  seed: number;
+  startedAt: number;
+  restEveryMs: number;
+  restSettleMs: number;
+  overloadOnMs: number;
+  overloadOffMs: number;
+  officeEveryMs: number;
+  officeSize: number;
+  officeReturnWaitMs: number;
+  reloadEveryMs: number;
+  reloadWindowMs: number;
+  drainMs: number;
+  sampleEveryMs: number;
+  calmPeople: string[];
+  browser: 'chrome' | 'firefox';
+}
+
+export type ActKind =
+  | 'start'
+  | 'end'
+  | 'stop-reason'
+  | 'overload-start'
+  | 'overload-stop'
+  | 'churn-start'
+  | 'churn-leave'
+  | 'churn-kill'
+  | 'churn-cut'
+  | 'churn-return'
+  | 'office-start'
+  | 'office-cut'
+  | 'office-return'
+  | 'office-end'
+  | 'rest-start'
+  | 'rest-measure'
+  | 'rest-end'
+  | 'calm-reload-start'
+  | 'calm-reload-end'
+  | 'calm-leave'
+  | 'drain-start'
+  | 'drain-end'
+  | 'calm-error';
+
+export interface Act {
+  t: number;
+  kind: ActKind;
+  room?: string;
+  group?: string;
+  people?: number;
+  who?: string;
+  detail?: Record<string, unknown>;
+}
+
+export interface ListedRoom {
+  name: string;
+  people: number;
+}
+
+export interface ServerSample {
+  memoryBytes: number | null;
+  fileCacheBytes: number | null;
+  workingSetBytes: number | null;
+  cpuMs: number | null;
+  openFiles: number | null;
+  threads: number | null;
+  pid: number | null;
+  restarts: number | null;
+  running: boolean | null;
+  panicLines: number;
+  firstPanicAt?: number;
+  firstPanicText?: string;
+}
+
+export interface Sample {
+  t: number;
+  phase: {
+    overloadOn: boolean;
+    resting: boolean;
+    calmReloading: string | null;
+    officeCut: string | null;
+  };
+  load1: number;
+  freeMemoryMb: number;
+  freeDiskGb: number;
+  totalContainerMemoryMb: number | null;
+  totalContainerCpuMs: number | null;
+  server: ServerSample;
+  apiRooms: ListedRoom[] | null;
+  apiError?: string;
+  expectedRooms: string[];
+  expectedPeopleByRoom: Record<string, number>;
+  joinsSinceStart: number;
+  returnsSinceStart: number;
+  calm: {
+    disconnects: number;
+    reconnects: number;
+    reloadActive: boolean;
+  };
+}
+
+export interface CalmMinute {
+  start: number;
+  end: number;
+  overloadOn: boolean;
+  reloading: boolean;
+  frozenMs: number | null;
+  soundGoneMs: number | null;
+  disconnects: number;
+  reconnects: number;
+}
+
+export type RowOutcome = 'holds' | 'fails' | 'can-not-tell';
+
+export interface JudgeRow {
+  name: string;
+  outcome: RowOutcome;
+  detail: string;
+  firstFailureAt?: number;
+}
+
+export interface SampleGap {
+  from: number;
+  to: number;
+  ms: number;
+}
+
+export interface SoakNeeds {
+  peakContainerMemoryMb: number | null;
+  diskWrittenPerHourMb: number | null;
+  peakCpuCores: number | null;
+}
+
+export interface CalmComparison {
+  onMedianFrozenMs: number | null;
+  offMedianFrozenMs: number | null;
+  onMedianSoundGoneMs: number | null;
+  offMedianSoundGoneMs: number | null;
+  onMinutes: number;
+  offMinutes: number;
+}
+
+export interface RestReading {
+  t: number;
+  memoryBytes: number | null;
+  openFiles: number | null;
+  threads: number | null;
+  joinsSinceStart: number;
+  returnsSinceStart: number;
+}
+
+export interface DrainReading {
+  start: RestReading | null;
+  end: RestReading | null;
+}
+
+export interface SoakReport {
+  pass: boolean;
+  recipeName: string;
+  rehearsal: boolean;
+  seed: number;
+  durationMs: number;
+  actualMs: number;
+  stopReason?: string;
+  rows: JudgeRow[];
+  rests: RestReading[];
+  memoryPerJoinBytes: number | null;
+  drain: DrainReading;
+  gaps: SampleGap[];
+  needs: SoakNeeds;
+  calmSummary: CalmComparison;
+}
+
+export interface Span {
+  start: number;
+  end: number;
+}
+
+export type ExitMode = 'leave' | 'kill' | 'cut';
+
+export interface PlannedChurn {
+  group: string;
+  room: string;
+  startMs: number;
+  endMs: number;
+  mode: ExitMode;
+  returns: boolean;
+  returnAfterMs: number;
+  videoPubs: number;
+  audioPubs: number;
+  subs: number;
+}
+
+export interface PlannedOffice {
+  hour: number;
+  room: string;
+  joinMs: number;
+  cutMs: number;
+  returns: boolean;
+  returnAfterMs: number;
+  endMs: number;
+  size: number;
+}
+
+export interface PlannedReload {
+  who: string;
+  startMs: number;
+  endMs: number;
+}
+
+export interface SoakPlan {
+  rests: Span[];
+  overloads: Span[];
+  reloads: PlannedReload[];
+  offices: PlannedOffice[];
+  churns: PlannedChurn[];
+}
