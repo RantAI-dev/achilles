@@ -49,6 +49,11 @@ class FakeLocalParticipant {
   async publishData() {}
   /** Where every track goes out. The media session puts its own question in front of it. */
   publish = async (track: { source: string }): Promise<{ trackSid: string } | undefined> => ({ trackSid: track.source });
+  publishTrack = async (track: { source: string }): Promise<void> => {
+    if (!(await this.publish(track))) return;
+    this[FLAGS[track.source as Source]] = true;
+    this.room.emit(RoomEvent.LocalTrackPublished);
+  };
   /** As in the kit: each device leaves the old connection and is published on the new one; a refused one stays off. */
   async republish() {
     const on = (Object.keys(FLAGS) as Source[]).filter((source) => this[FLAGS[source]]);
@@ -58,10 +63,7 @@ class FakeLocalParticipant {
     }
     await Promise.all(on.map(async (source) => {
       const kind = source === 'microphone' ? 'audio' : 'video';
-      const track = { source, kind, mediaStreamTrack: { id: source, readyState: 'live' }, isMuted: false, stop() {} };
-      if (!(await this.publish(track))) return;
-      this[FLAGS[source]] = true;
-      this.room.emit(RoomEvent.LocalTrackPublished);
+      await this.publishTrack({ source, kind, mediaStreamTrack: { id: source, readyState: 'live' }, isMuted: false, stop() {} } as { source: string });
     }));
   }
 }

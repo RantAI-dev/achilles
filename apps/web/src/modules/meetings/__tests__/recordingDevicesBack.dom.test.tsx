@@ -124,6 +124,22 @@ describe('devices that come back by themselves', () => {
     page.stop();
   });
 
+  it('say nothing when the next cut has begun before the camera is on', async () => {
+    const page = await openPage(null, false, true);
+    await page.join();
+    page.serverHolds(false);
+    let cameraIsOn = () => {};
+    await page.cut('resume');
+    FakeRoom.cameraOn = new Promise<void>((resolve) => { cameraIsOn = resolve; });
+    await page.back({ recording: false });
+    expect(page.live()).toBe('mic');
+    await page.cut('resume');
+    cameraIsOn();
+    await settle();
+    expect([page.live(), page.line()]).toEqual(['mic camera', '']);
+    page.stop();
+  });
+
   it('say nothing after Stay, which is a press by the person', async () => {
     const page = await joined();
     await page.event('rec-1', 'recording', 2, false);

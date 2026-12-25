@@ -41,17 +41,52 @@ const join = () =>
 const engine = () => (room as unknown as { engine: { emit(event: string, ...args: unknown[]): boolean } }).engine;
 const cut = () => { engine().emit('restarting'); };
 
-/** The new connection, with what the server says about a recording in its answer. */
-async function back(activeRecording: boolean) {
+/** The new connection, with what the server says about a recording in its answer. The client publishes again here. */
+async function signalBack(activeRecording: boolean) {
   for (const track of client.captured) (track as unknown as { restartTrack(): Promise<void> }).restartTrack = async () => undefined;
   const answer = {
     participant: { sid: 'PA_2', identity: 'alex-morgan', attributes: {}, tracks: [], version: 1 },
     otherParticipants: [], enabledPublishCodecs: [], room: { sid: 'RM_1', metadata: '', activeRecording },
   };
   engine().emit('signalRestarted', answer, new AbortController().signal);
-  engine().emit('restarted');
   // A refused track keeps the client for 50 ms.
   await Bun.sleep(120);
+}
+
+/** The client reports `Reconnected`. */
+async function complete() {
+  engine().emit('restarted');
+  await Bun.sleep(120);
+}
+
+async function back(activeRecording: boolean) {
+  await signalBack(activeRecording);
+  await complete();
+}
+
+const sources = (tracks: { source: string }[]) => tracks.map((track) => track.source).toSorted();
+
+/** In the room with a share, which the server has confirmed like the other tracks. */
+async function joinWithShare() {
+  const session = await join();
+  client.serverLists('camera', 'microphone');
+  await session.setScreenShare(true);
+  client.announced.length = 0;
+  client.carried.length = 0;
+  return session;
+}
+
+/** The share is on its way when the connection is cut: the client still waits for its first picture. */
+async function cutWhileMeasuring() {
+  const session = await join();
+  client.serverLists('camera', 'microphone');
+  client.carried.length = 0;
+  const picture = Promise.withResolvers<void>();
+  client.measuring.set('screen_share', picture.promise);
+  const sharing = session.setScreenShare(true);
+  await Bun.sleep(5);
+  cut();
+  return { session, sharing, picture };
 }
 
 /** The browser's question which window to share stays open until `choose` is called. */
@@ -125,4 +160,129 @@ describe('a full reconnect of a joined room', () => {
     expect(live()).toEqual([]);
     await session.leave();
   }, 15_000);
+});
+
+describe('until a full reconnect is decided', () => {
+  const shown = (session: Awaited<ReturnType<typeof join>>) => {
+    const { micOn, cameraOn, screenSharing } = session.getSnapshot().participants.find((p) => p.isLocal)!;
+    return { micOn, cameraOn, screenSharing };
+  };
+  const ALL = ['camera', 'microphone', 'screen_share', 'screen_share_audio'];
+
+  it('keeps every track back, and then publishes the same ones without a new capture', async () => {
+    const session = await joinWithShare();
+    cut();
+    await signalBack(false);
+    expect([client.announced, sources(client.captured), live().toSorted()]).toEqual([[], ALL, ALL]);
+    expect(shown(session)).toEqual({ micOn: true, cameraOn: true, screenSharing: true });
+    await complete();
+    client.serverLists('camera', 'microphone');
+    await Bun.sleep(120);
+    expect([client.carried.toSorted(), sources(client.captured), live().toSorted()]).toEqual([ALL, ALL, ALL]);
+    expect(shown(session)).toEqual({ micOn: true, cameraOn: true, screenSharing: true });
+    await session.leave();
+  });
+
+  it('keeps a track back through a second restart in the same cut', async () => {
+    const session = await joinWithShare();
+    cut();
+    await signalBack(false);
+    cut();
+    await back(false);
+    client.serverLists('camera', 'microphone');
+    await Bun.sleep(120);
+    expect([client.announced.toSorted(), live().toSorted()]).toEqual([ALL, ALL]);
+    await session.leave();
+  });
+
+  it('stops the kept tracks when they may not go out after it', async () => {
+    const session = await joinWithShare();
+    cut();
+    await back(true);
+    expect([client.announced, live(), shown(session)]).toEqual([[], [], { micOn: false, cameraOn: false, screenSharing: false }]);
+    await session.leave();
+  });
+
+  it('does not bring back what the person turned off or ended meanwhile', async () => {
+    const session = await joinWithShare();
+    cut();
+    await signalBack(false);
+    await session.setCamera(false);
+    client.captured.find((track) => track.source === 'screen_share')!.mediaStreamTrack.readyState = 'ended';
+    expect(shown(session)).toEqual({ micOn: true, cameraOn: false, screenSharing: true });
+    await complete();
+    expect(client.announced).not.toContain('camera');
+    expect(client.announced).not.toContain('screen_share');
+    expect(shown(session)).toEqual({ micOn: true, cameraOn: false, screenSharing: false });
+    await session.leave();
+  });
+
+  it('turns a muted device on only after it', async () => {
+    const session = await join();
+    await session.setMicrophone(false);
+    client.carried.length = 0;
+    cut();
+    await signalBack(false);
+    const on = session.setMicrophone(true);
+    await Bun.sleep(20);
+    expect([client.carried, shown(session).micOn]).toEqual([[], false]);
+    await complete();
+    await on;
+    expect(shown(session)).toEqual({ micOn: true, cameraOn: true, screenSharing: false });
+    expect(sources(client.captured)).toEqual(['camera', 'microphone']);
+    await session.leave();
+  });
+
+  for (const how of ['leave', 'disconnect'] as const) {
+    it(`stops the kept tracks when the session ends (${how})`, async () => {
+      const session = await joinWithShare();
+      cut();
+      await signalBack(false);
+      const on = session.setCamera(false).then(() => session.setCamera(true));
+      if (how === 'leave') await session.leave();
+      else room.emit(realClient.RoomEvent.Disconnected);
+      await on;
+      expect([client.announced, live(), client.captured.length]).toEqual([[], [], 4]);
+      await session.leave();
+    });
+  }
+});
+
+describe('a share that is on its way when the connection is cut', () => {
+  it('sends nothing until the reconnect is decided, and then goes on', async () => {
+    const { session, sharing, picture } = await cutWhileMeasuring();
+    await signalBack(false);
+    picture.resolve();
+    await sharing;
+    await Bun.sleep(20);
+    expect(client.carried).toEqual([]);
+    client.measuring.clear();
+    await complete();
+    client.serverLists('camera', 'microphone');
+    await Bun.sleep(120);
+    expect(client.carried.toSorted()).toEqual(['camera', 'microphone', 'screen_share', 'screen_share_audio']);
+    expect(client.captured.filter((track) => track.source === 'screen_share')).toHaveLength(1);
+    expect([...client.participant.trackPublications.keys()].toSorted()).toEqual(['camera', 'microphone', 'screen_share', 'screen_share_audio']);
+    await session.leave();
+  });
+
+  it('sends nothing and stops when it may not go out afterwards', async () => {
+    const { session, sharing, picture } = await cutWhileMeasuring();
+    await signalBack(true);
+    picture.resolve();
+    await sharing;
+    await complete();
+    expect([client.carried, live(), [...client.participant.trackPublications.keys()]]).toEqual([[], [], []]);
+    await session.leave();
+  });
+
+  it('sends nothing when its picture comes only after a reconnect that keeps it off', async () => {
+    const { session, sharing, picture } = await cutWhileMeasuring();
+    await back(true);
+    picture.resolve();
+    await sharing;
+    await Bun.sleep(20);
+    expect([client.carried, live(), [...client.participant.trackPublications.keys()]]).toEqual([[], [], []]);
+    await session.leave();
+  });
 });

@@ -43,6 +43,7 @@ interface RealTrack {
 
 interface RealParticipant {
   publish: unknown;
+  emit(event: string, ...args: unknown[]): boolean;
   engine: { client: object };
   trackPublications: Map<string, unknown>;
   unpublishTrack: unknown;
@@ -73,16 +74,23 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
   const participant = room.localParticipant as unknown as RealParticipant;
   const announced: string[] = [];
   const captured: RealTrack[] = [];
+  const carried: string[] = [];
+  const measuring = new Map<string, Promise<void>>();
 
   if (typeof participant.publish !== 'function') throw new Error('the client has no publish call any more');
   participant.publish = async (track: RealTrack) => {
+    await measuring.get(track.source);
     announced.push(track.source);
-    await new Promise((resolve) => setTimeout(resolve, answerMs[track.source as SourceName] ?? 0));
-    track.sender = {
+    const sender = {
+      track: track.mediaStreamTrack as object | null,
       getParameters: () => ({ encodings: [] }),
       setParameters: async () => undefined,
-      replaceTrack: async () => undefined,
+      replaceTrack: async (next: object | null) => { sender.track = next; },
     };
+    participant.emit('localSenderCreated', sender, track);
+    await new Promise((resolve) => setTimeout(resolve, answerMs[track.source as SourceName] ?? 0));
+    track.sender = sender;
+    if (sender.track && !track.isMuted) carried.push(track.source);
     const publication = {
       track, source: track.source, trackSid: track.source, options: {},
       mute: () => track.mute(),
@@ -113,6 +121,10 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
   return {
     participant,
     announced,
+    /** The sources that sent something once the server had answered. */
+    carried,
+    /** What the client waits for before it announces a source, as it does for the first picture of a share. */
+    measuring,
     captured,
     capture,
     publish: (source: SourceName) => participant.publishTrack(capture(source), { source }),
