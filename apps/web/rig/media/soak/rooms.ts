@@ -75,6 +75,11 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
         }),
       );
     } catch (err) {
+      deps.state.expectedPeopleByRoom[c.room] = 0;
+      deps.state.joinsSinceStart = Math.max(0, deps.state.joinsSinceStart - total);
+      expectedExit.add(c.group);
+      await deps.docker.rm(c.group).catch(() => {});
+      deps.writeAct({ kind: 'churn-failed', room: c.room, group: c.group, people: 0 });
       fault(c.room, err);
       deps.ips.release(myIp);
       activeRoom.delete(c.group);
@@ -157,6 +162,11 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
         }),
       );
     } catch (err) {
+      deps.state.expectedPeopleByRoom[o.room] = 0;
+      deps.state.joinsSinceStart = Math.max(0, deps.state.joinsSinceStart - size);
+      expectedExit.add(part);
+      await deps.docker.rm(part).catch(() => {});
+      deps.writeAct({ kind: 'office-failed', room: o.room, people: 0 });
       fault(o.room, err);
       activeRoom.delete(part);
       return;
@@ -219,6 +229,7 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
   const startOverload = async (durationSec: number) => {
     if (overloadActive) return;
     overloadActive = true;
+    expectedExit.delete('overload');
     deps.state.overloadOn = true;
     deps.state.expectedPeopleByRoom.overload = deps.overload.people;
     deps.state.joinsSinceStart += deps.overload.people;
@@ -228,6 +239,9 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
       await deps.overload.start(durationSec);
     } catch (err) {
       overloadActive = false;
+      deps.state.overloadOn = false;
+      deps.state.expectedPeopleByRoom.overload = 0;
+      deps.state.joinsSinceStart = Math.max(0, deps.state.joinsSinceStart - deps.overload.people);
       fault('overload', err);
       activeRoom.delete('overload');
     }

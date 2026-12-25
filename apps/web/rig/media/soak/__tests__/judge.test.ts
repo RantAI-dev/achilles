@@ -386,6 +386,14 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
     f.samples.find((s) => s.t === T0 + 4 * HOUR + 60_000)!.apiRooms!.push({ name: 'churn-1', people: 1 });
     expect(rowOf(judgeSoak(f), 'People').outcome).toBe('holds');
 
+    const failAct = healthyFixture();
+    failAct.acts.push({ t: T0 + 4 * HOUR, kind: 'churn-failed', room: 'churn-f', people: 0 });
+    failAct.samples.find((s) => s.t === T0 + 4 * HOUR + 60_000)!.apiRooms!.push({ name: 'churn-f', people: 0 });
+    expect(rowOf(judgeSoak(failAct), 'Rooms').outcome).toBe('holds');
+    expect(rowOf(judgeSoak(failAct), 'People').outcome).toBe('holds');
+    failAct.samples.find((s) => s.t === T0 + 4 * HOUR + 120_000)!.apiRooms!.push({ name: 'churn-f', people: 0 });
+    expect(rowOf(judgeSoak(failAct), 'Rooms').outcome).toBe('fails');
+
     const g = healthyFixture();
     const beforeEnd = g.samples.find((s) => s.t === T0 + HOUR + 60_000)!;
     beforeEnd.apiRooms = [{ name: 'calm', people: 3 }, { name: 'office-1', people: 14 }];
