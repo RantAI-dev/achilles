@@ -1,4 +1,5 @@
 /** Pure judge for the row that asks whether one person stayed in one session from the first look to the leaving. */
+import { CLOCK_SLACK_MS, LEAVING_MS } from './clock.ts';
 import { buildPlan } from './plan.ts';
 import { reloadSpans } from './reloads.ts';
 import type { SessionLine, SessionView } from './sessions.ts';
@@ -8,8 +9,6 @@ import type { Act, JudgeRow, SoakConfig } from './types.ts';
 export const SESSION_ROW = 'One session, all the time';
 const MINUTE = 60_000;
 const HOLE_MS = 5 * MINUTE;
-/** The clocks of a page and of the runner differ a little, and steps under 200 ms add up unseen. */
-const CLOCK_SLACK_MS = 5000;
 
 const fmtTime = (t: number, t0: number): string => `+${Math.round((t - t0) / 1000)} s`;
 const fmtLength = (ms: number): string => `${Math.floor(ms / (60 * MINUTE))} h ${Math.floor(ms / MINUTE) % 60} min`;
@@ -21,8 +20,10 @@ export function judgeSession(config: SoakConfig, acts: readonly Act[], lines: re
   const name = SESSION_ROW;
   const t0 = config.startedAt;
   const stays = config.calmPeople.at(-1)!;
-  const leaveAt = acts.find((a) => a.kind === 'calm-leave')?.t ?? lastT;
-  const inRun = lines.filter((l) => l.t >= t0 && l.t < leaveAt).sort((a, b) => a.t - b.t);
+  const leave = acts.find((a) => a.kind === 'calm-leave');
+  const leaveAt = leave?.t ?? lastT;
+  const saidUntil = leave ? leave.t - LEAVING_MS : lastT;
+  const inRun = lines.filter((l) => l.t >= t0 && l.t < (l.k === 'said' ? saidUntil : leaveAt)).sort((a, b) => a.t - b.t);
   const spans = reloadSpans(acts, leaveAt);
   const within = (t: number, who: string, comesBack: boolean) =>
     spans.filter((s) => s.who === who && s.comesBack === comesBack && t >= s.start - CLOCK_SLACK_MS && t <= s.end + CLOCK_SLACK_MS);
@@ -39,6 +40,8 @@ export function judgeSession(config: SoakConfig, acts: readonly Act[], lines: re
         }
         return null;
       }
+      // The last to join at the start is news to the others, who may stamp it after the run began.
+      if (line.name === 'participantConnected' && line.t <= t0 + CLOCK_SLACK_MS) return null;
       // Who loads the page again meets everybody anew.
       if (line.name === 'participantConnected' && within(line.t, line.who, false).length > 0) return null;
       return `${line.who} was told ${line.name} of ${stays}`;

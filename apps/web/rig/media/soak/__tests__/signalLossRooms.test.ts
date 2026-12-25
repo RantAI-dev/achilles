@@ -11,6 +11,10 @@ const cleo = { who: 'cleo', comesBack: true as const, startMs: 0, endMs: 60_000 
 interface Script {
   /** Seconds after the loss at which the client says `reconnected`; never when absent. */
   backAfter?: number;
+  /** How far the clock of the page is ahead of the runner. */
+  pageAheadMs?: number;
+  /** When the client had said `reconnected` before this loss. */
+  saidBeforeAt?: number;
   state?: () => string;
   simulate?: () => void;
   onPause?: (state: SamplerState) => void;
@@ -53,9 +57,11 @@ function run(script: Script) {
     schedule: () => {},
     writeAct: (a) => acts.push({ t: now, ...a }),
     joinCalm: async () => {},
-    told: (who, name, since) =>
-      who === 'cleo' && name === 'reconnected' && script.backAfter !== undefined &&
-      now >= script.backAfter * 1000 && script.backAfter * 1000 >= since,
+    saidAt: (who, name) => {
+      if (who !== 'cleo' || name !== 'reconnected') return -Infinity;
+      const back = script.backAfter !== undefined && now >= script.backAfter * 1000;
+      return back ? script.backAfter! * 1000 + (script.pageAheadMs ?? 0) : script.saidBeforeAt ?? -Infinity;
+    },
     ...(script.linkPause ? {} : { pause }),
     isDraining: () => false,
   });
@@ -93,6 +99,26 @@ describe('losing the signalling', () => {
     expect(kinds(r.acts)).toEqual(['calm-reload-start', 'calm-error', 'calm-reload-end']);
     expect(r.acts[1]!.t).toBe(60_000);
     expect(r.acts.at(-1)!.detail).toEqual({ comesBack: true });
+  });
+
+  test('a page whose clock is 4 s behind or ahead has still said that it is back, at 6 s behind it has not', async () => {
+    for (const pageAheadMs of [-4000, 4000]) {
+      const r = run({ backAfter: 2, pageAheadMs });
+      await r.runner.runReload(cleo);
+      expect(kinds(r.acts)).toEqual(['calm-reload-start', 'calm-reload-end']);
+    }
+    const far = run({ backAfter: 2, pageAheadMs: -8000 });
+    await far.runner.runReload(cleo);
+    expect(kinds(far.acts)).toContain('calm-error');
+  });
+
+  test('what was said before this loss does not count, however close it was', async () => {
+    const r = run({ saidBeforeAt: -3000 });
+    await r.runner.runReload(cleo);
+    expect(kinds(r.acts)).toContain('calm-error');
+    const again = run({ saidBeforeAt: -3000, backAfter: 4 });
+    await again.runner.runReload(cleo);
+    expect(again.acts.at(-1)!.detail).toEqual({ comesBack: true, seconds: 4 });
   });
 
   test('back but not connected is an error', async () => {
@@ -142,7 +168,7 @@ describe('losing the signalling', () => {
       ips: new IpPool('10.0.0'),
       overload: { people: 7, start: async () => {}, stop: async () => ({ droppedUp: null, droppedDown: null, sentUp: null, sentDown: null }) },
       state: r.state, schedule: () => {}, writeAct: (a) => acts.push({ t: 0, ...a }),
-      joinCalm: async () => {}, told: () => false, isDraining: () => false,
+      joinCalm: async () => {}, saidAt: () => -Infinity, isDraining: () => false,
     });
     await failing.runReload({ who: 'ben', startMs: 0, endMs: 60_000 });
     expect(kinds(acts).at(-1)).toBe('calm-reload-failed');

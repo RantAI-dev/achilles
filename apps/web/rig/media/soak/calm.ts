@@ -7,6 +7,7 @@ import { validity } from '../metrics/validity.ts';
 import { soundOf, type Watched } from '../metrics/watch.ts';
 import { settledStep } from '../metrics/clock.ts';
 import type { RigEvent, StepMark } from '../types.ts';
+import { CLOCK_SLACK_MS, LEAVING_MS } from './clock.ts';
 import { absences, reloadSpans } from './reloads.ts';
 import { appendSession, saidAbout, SESSIONS } from './sessions.ts';
 import type { Act, CalmMinute, CalmWayMetric, OverloadWindowState } from './types.ts';
@@ -14,8 +15,6 @@ import type { Act, CalmMinute, CalmWayMetric, OverloadWindowState } from './type
 const MINUTE_MS = 60_000;
 const KEEP_MS = 180_000;
 const MAX_THROTTLED = 0.05;
-/** The clocks of a page and of the runner differ a little. */
-const CLOCK_SLACK_MS = 1000;
 
 const judgedMs = (events: readonly RigEvent[], from: string, mark: StepMark): number | undefined => {
   const part = settledStep(events, from, mark);
@@ -35,8 +34,8 @@ export interface CalmWatcher {
   markLeft(at: number): void;
   /** Takes note of the reload acts, to know whose words about a lost connection are excused. */
   noteAct(act: Act): void;
-  /** Whether the client of this person has said `name` at `since` or later. */
-  told(who: string, name: string, since: number): boolean;
+  /** When the client of this person last said `name`; -Infinity when it never did. */
+  saidAt(who: string, name: string): number;
   /** Polls new lines from `events.ndjson` and returns disconnect/reconnect counts since the last call. */
   drainCounters(): { disconnects: number; reconnects: number; strayDisconnects: number; strayReconnects: number };
   /** Computes and appends completed calm minutes to `calm-minutes.ndjson`. */
@@ -70,7 +69,7 @@ export function openCalmWatcher(
   let minuteStray = { disc: 0, rec: 0 };
   const reloadActs: Act[] = [];
   const reloading = (who: string, t: number) =>
-    reloadSpans(reloadActs, Infinity).some((s) => s.who === who && t >= s.start - CLOCK_SLACK_MS && t < s.end);
+    reloadSpans(reloadActs, Infinity).some((s) => s.who === who && t >= s.start - CLOCK_SLACK_MS && t <= s.end + CLOCK_SLACK_MS);
   let minuteUnreadable = 0;
   let readyAt: number | null = null;
   let leftAt: number | null = null;
@@ -113,7 +112,7 @@ export function openCalmWatcher(
       }
       if (ev.k === 'melody-start') melodyAnchors.set(`${ev.who}:${ev.source}`, ev);
       if (ev.k === 'state') lastSaid.set(`${ev.who} ${ev.name}`, ev.t);
-      if (ev.k === 'state' && (leftAt === null || ev.t < leftAt) && (readyAt === null || ev.t >= readyAt)) {
+      if (ev.k === 'state' && (leftAt === null || ev.t < leftAt - LEAVING_MS) && (readyAt === null || ev.t >= readyAt)) {
         const line = saidAbout(ev, stays);
         if (line) appendSession(join(outDir, SESSIONS), line);
         const stray = reloading(ev.who, ev.t) ? 0 : 1;
@@ -154,9 +153,9 @@ export function openCalmWatcher(
     noteAct(act) {
       if (act.kind.startsWith('calm-reload-')) reloadActs.push(act);
     },
-    told(who, name, since) {
+    saidAt(who, name) {
       readNew();
-      return (lastSaid.get(`${who} ${name}`) ?? -Infinity) >= since;
+      return lastSaid.get(`${who} ${name}`) ?? -Infinity;
     },
     drainCounters() {
       readNew();

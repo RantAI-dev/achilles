@@ -87,12 +87,29 @@ describe('one session, all the time', () => {
     expect(row.outcome).toBe('holds');
   });
 
-  test('a page whose clock is some seconds behind still lost the signalling when asked', () => {
-    const row = after((f) => {
-      const lost = f.sessions.find((l) => l.k === 'said' && l.name === 'signalReconnecting')!;
-      lost.t = startOf(f, 'cleo') - 3000;
-    });
-    expect(row.outcome).toBe('holds');
+  test('a page whose clock is 4 s behind or ahead still lost the signalling when asked, at 6 s it did not', () => {
+    // The fixture ends this loss 4 s after it was asked.
+    const pageAhead = (ms: number) =>
+      after((f) => f.sessions.forEach((l) => (l.t += l.k === 'said' ? ms : 0))).outcome;
+    expect(pageAhead(-4000)).toBe('holds');
+    expect(pageAhead(4000)).toBe('holds');
+    const also = (ms: number) => after((f) => says(f, startOf(f, 'cleo') + ms, 'cleo', 'signalReconnecting')).outcome;
+    expect(also(-6000)).toBe('fails');
+    expect(also(10_000)).toBe('fails');
+  });
+
+  test('what is said in the last seconds before the calm room leaves is the leaving', () => {
+    const before = (ms: number) =>
+      after((f) => says(f, f.acts.find((a) => a.kind === 'calm-leave')!.t - ms, 'cleo', 'disconnected')).outcome;
+    expect(before(4000)).toBe('holds');
+    expect(before(6000)).toBe('fails');
+  });
+
+  test('who joined at the start may be told of it by a page whose clock is ahead, and nothing more', () => {
+    const at = (ms: number, name: string) => after((f) => says(f, T0 + ms, 'ana', name)).outcome;
+    expect(at(4000, 'participantConnected')).toBe('holds');
+    expect(at(6000, 'participantConnected')).toBe('fails');
+    expect(at(4000, 'participantDisconnected')).toBe('fails');
   });
 
   test('signalling that nobody took away fails', () => {
