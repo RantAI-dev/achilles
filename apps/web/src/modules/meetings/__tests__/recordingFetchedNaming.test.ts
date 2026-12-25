@@ -1,6 +1,7 @@
-// What a fetched meeting tells about a recording.
+// What a fetched meeting tells about a recording, and how old the word that nothing runs may be.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { ActiveRecordingResponse } from '../../../api/clients/meetingRecordings';
+import { createLivekitRunTracker, isServerNoneTooOld } from '../state/recordingConsentRunTracker';
 import {
   getDetailFetchedStamp, getEffectiveActiveRecording, getMonotonicRecording, markDetailFetchStarted, markDetailFetchSucceeded,
   markDetailSetData, recordRecordingChange, resetRecordingConsent,
@@ -62,5 +63,20 @@ describe('a fetched meeting that names a recording', () => {
     told('processing', 5);
     markDetailFetchSucceeded(0, MEETING_ID, undefined, REC_1);
     expect([kept()?.status, shown(REC_1)]).toEqual(['processing', null]);
+  });
+});
+
+describe('a fetched meeting that names no recording, while the media room still says that it records', () => {
+  const finishing = { isActive: false, recordingId: null, status: null, startedAt: null, activeRecording: null, finishing: true };
+  const tracker = { ...createLivekitRunTracker(), roseSeq: 1, roseAtMs: 0 };
+  const answeredAt = (atMs: number) => ({ atMs, seq: 2, fromFetchStart: true, namesActive: false });
+
+  it('is the word that nothing runs for ten seconds', () => {
+    expect(isServerNoneTooOld(finishing, answeredAt(Date.now() - 1_000), tracker)).toBe(false);
+    expect(isServerNoneTooOld(finishing, answeredAt(Date.now() - 11_000), tracker)).toBe(true);
+  });
+
+  it('is too old when the clock of the computer has gone back since', () => {
+    expect(isServerNoneTooOld(finishing, answeredAt(Date.now() + 30_000), tracker)).toBe(true);
   });
 });

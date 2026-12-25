@@ -1,5 +1,5 @@
 // The devices when a recording ends around a withdrawal from it: with or without an answer, a cut and a next recording.
-import { afterAll, afterEach, beforeEach, describe, expect, it as test, jest, mock } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it as test, jest, mock, setSystemTime } from 'bun:test';
 import { cleanup } from '@testing-library/react';
 import { ApiError } from '../../../api/errors';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
@@ -13,7 +13,7 @@ afterAll(() => { mock.module('livekit-client', () => realLivekitClient); });
 const it = alsoBesideCall(test);
 const reset = () => { resetRecordingConsent(); resetRecordingConsentSend(); };
 beforeEach(() => { jest.useFakeTimers(); clock.advance = (ms) => { jest.advanceTimersByTime(ms); }; reset(); });
-afterEach(() => { cleanup(); reset(); jest.useRealTimers(); });
+afterEach(() => { cleanup(); reset(); jest.useRealTimers(); setSystemTime(); });
 
 const ALL = 'mic camera share';
 const UNTIL_ANSWER = 'Your microphone, camera and screen share stay off until your withdrawal or your Stay has reached the server.';
@@ -338,6 +338,22 @@ describe('the line that a device stays off because the server could not be asked
     expect([page.live(), page.line()]).toEqual(['mic', SHARE_STOPPED]);
     page.stop();
   });
+
+  it('goes with the next answer of the server, also when the clock of the computer has gone back since', async () => {
+    const { page } = await withdrawnFromFirst('has no answer');
+    await cut(page, true);
+    page.serverFails(true);
+    await page.event('rec-1', 'processing', 30, true);
+    await page.pass(1_000);
+    expect(page.line()).toBe(COULD_NOT_ASK);
+
+    setSystemTime(new Date(Date.now() - 60_000));
+    page.serverFails(false);
+    page.serverSays(null);
+    await page.poll();
+    expect([page.live(), page.line()]).toEqual(['nothing', SHARE_STOPPED]);
+    page.stop();
+  });
 });
 
 describe('Stay on a notice from the moment the page connected, when the server cannot be asked', () => {
@@ -355,6 +371,21 @@ describe('Stay on a notice from the moment the page connected, when the server c
     page.serverFails(false);
     await cut(page, false);
     expect(page.live()).toBe('nothing');
+    page.stop();
+  });
+
+  it('ends that line when an event names a next recording', async () => {
+    const page = await openPage(null, true);
+    await page.join();
+    await page.event('rec-1', 'recording', 5);
+    await page.event('rec-1', 'processing', 30);
+    page.serverFails(true);
+    await page.stay();
+    await page.pass(1_000);
+    expect(page.line()).toBe(COULD_NOT_ASK);
+
+    await page.event('rec-2', 'recording', 31, true);
+    expect([page.live(), page.notice(), page.line()]).toEqual(['nothing', 'rec-2', '']);
     page.stop();
   });
 });
