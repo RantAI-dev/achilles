@@ -149,6 +149,10 @@ stg_check_recorder_prereqs() {
       stg_log "ACHILLES_RECORDER_ENABLED=true requires ACHILLES_RECORDER_IMAGE in $STG_ENV_FILE"
       return 1
     fi
+    if ! docker image inspect "$img" >/dev/null 2>&1; then
+      stg_log "recorder image $img is not loaded locally (pull_policy: never); load it with docker load"
+      return 1
+    fi
   fi
   backend="$(env_get ACHILLES_RECORDING_BACKEND)"
   case "$backend" in
