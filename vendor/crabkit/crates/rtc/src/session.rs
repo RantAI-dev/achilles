@@ -336,6 +336,7 @@ impl Engine {
             sub_host: Some(sub_host),
             sub_connected: false,
             sub_ever_connected: false,
+            away: Default::default(),
             pending_tracks: Vec::new(),
             unbound: Vec::new(),
             refused: [0; 2],
@@ -435,6 +436,7 @@ impl Engine {
         let signal = LocalQueue::signal();
         p.signal = signal.clone();
         p.client = params.client.clone();
+        p.away.resumed();
         // its offers may now come before the announcements (see `crate::assign`)
         p.marks = [false; 2];
         let sid = p.sid.clone();
@@ -461,8 +463,12 @@ impl Engine {
         if let Some(info) = room_info {
             p.send(Resp::RoomUpdate(pb::RoomUpdate { room: Some(info) }));
         }
+        let (publisher, sub_host) = (p.publisher, p.sub_host.filter(|_| !p.single_pc));
+        if let Some(pc) = self.pcs.get_mut(&publisher) {
+            pc.heard.resumed(now);
+        }
         // ICE restart on the subscriber PC
-        if let (Some(host), false) = (p.sub_host, p.single_pc) {
+        if let Some(host) = sub_host {
             let sub = self.sub_id(pid);
             self.relay(host, crate::fanout::Relay::IceRestart { sub }, now);
         }
@@ -915,6 +921,7 @@ impl Engine {
             }
             self.close_participant(pid, pb::DisconnectReason::JoinFailure, true);
         }
+        self.away_tick(now);
         self.update_speakers(now);
         self.update_connection_quality(now);
         self.rpc_tick(now);
