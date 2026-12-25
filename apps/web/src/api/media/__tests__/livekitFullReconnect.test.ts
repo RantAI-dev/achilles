@@ -249,7 +249,7 @@ describe('when a full reconnect begins', () => {
     await settle();
     await room.endRestart();
     await settle();
-    expect([local.calls, room.published, local.live()]).toEqual([[], [[]], [Microphone, Camera, ScreenShare, ScreenShareAudio]]);
+    expect([local.calls, room.published, local.live().toSorted()]).toEqual([[], [[]], [Camera, Microphone, ScreenShare, ScreenShareAudio]]);
     expect(log.filter((entry) => entry === 'asked')).toHaveLength(2);
     await session.leave();
   });

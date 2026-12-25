@@ -93,6 +93,7 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
     if (sender.track && !track.isMuted) carried.push(track.source);
     const publication = {
       track, source: track.source, trackSid: track.source, options: {},
+      get isMuted() { return track.isMuted; },
       mute: () => track.mute(),
       unmute: () => track.unmute(),
     };

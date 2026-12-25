@@ -86,6 +86,7 @@ async function cutWhileMeasuring() {
   const sharing = session.setScreenShare(true);
   await Bun.sleep(5);
   cut();
+  client.carried.length = 0;
   return { session, sharing, picture };
 }
 
@@ -230,6 +231,27 @@ describe('until a full reconnect is decided', () => {
     await on;
     expect(shown(session)).toEqual({ micOn: true, cameraOn: true, screenSharing: false });
     expect(sources(client.captured)).toEqual(['camera', 'microphone']);
+    await session.leave();
+  });
+
+  for (const by of ['the page', 'the person'] as const) it(`leaves a device off that was still on its way on at the cut and that ${by} turns off`, async () => {
+    const session = await join();
+    await session.setMicrophone(false);
+    const microphone = client.captured.find((track) => track.source === 'microphone')!;
+    // The client turns one track on and off in turn, and opening the device can take seconds.
+    const isOpen = await (microphone as unknown as { muteLock: { lock(): Promise<() => void> } }).muteLock.lock();
+    const on = session.setMicrophone(true);
+    await Bun.sleep(5);
+    cut();
+    client.carried.length = 0;
+    await signalBack(by === 'the page');
+    const off = by === 'the person' && session.setMicrophone(false);
+    await complete();
+    isOpen();
+    await Promise.all([on, off]);
+    await Bun.sleep(20);
+    expect([client.carried, shown(session).micOn]).toEqual([by === 'the page' ? [] : ['camera'], false]);
+    expect(live()).not.toContain('microphone');
     await session.leave();
   });
 
