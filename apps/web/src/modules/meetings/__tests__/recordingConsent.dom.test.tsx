@@ -686,7 +686,8 @@ describe('recording consent state machine', () => {
 
     await h.receiveWs({ type: 'event', event: { id: 'er2a', type: 'meeting.recording_changed', occurredAt: '2026-12-14T10:04:30.000Z', tenantId: 'o', data: { meetingId: MEETING_ID, recordingId: 'r2', sessionNumber: 2, status: 'recording', startedBy: HOST_ID, startedAt: T2, endedAt: null, endReason: null, updatedAt: '2026-12-14T10:04:30.000Z' } } });
     await act(async () => { h.getLastSession()!.emitPatch({ isRecording: false }); });
-    h.qc.setQueryData(meetingKeys.detail(0, MEETING_ID), makeMeeting({ activeRecording: null, updatedAt: T1 }));
+    // The fresh detail is a fetched one: a bare write into the cache says nothing about the recording.
+    await act(() => h.qc.fetchQuery({ queryKey: meetingKeys.detail(0, MEETING_ID), queryFn: async () => makeMeeting({ activeRecording: null, updatedAt: T1 }), staleTime: 0 }));
     h.rerenderMeeting(makeMeeting({ activeRecording: null, updatedAt: T1 }));
     await waitFor(() => expect(screen.getByTestId('effective-active').textContent).toBe('false'));
     h.stop();
