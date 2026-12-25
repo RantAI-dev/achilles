@@ -48,6 +48,7 @@ CREATE TABLE meeting_recording_consents (
     decided_at timestamptz NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
+    -- Its index starts with `recording_id`, so the answers of one recording need no index of their own.
     CONSTRAINT uq_meeting_recording_consents_connection_revision
         UNIQUE (recording_id, participant_id, connection_id, revision),
     CONSTRAINT ck_meeting_recording_consents_connection_id
@@ -56,6 +57,3 @@ CREATE TABLE meeting_recording_consents (
     CONSTRAINT ck_meeting_recording_consents_decision CHECK (decision IN ('stay', 'withdraw')),
     CONSTRAINT ck_meeting_recording_consents_source CHECK (source IN ('prompt', 'host_start'))
 );
-
-CREATE INDEX idx_meeting_recording_consents_recording_id
-    ON meeting_recording_consents (recording_id);
