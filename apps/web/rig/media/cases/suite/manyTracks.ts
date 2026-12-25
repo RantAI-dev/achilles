@@ -6,7 +6,9 @@ const TRACK_COUNT = 200;
 const PUBLISH_MS = 45_000;
 /** All requested tracks must appear in offers within 5 s (20 s when busy), stay in later offers, and take at most 10 offers. */
 const OFFER_MS = 5000;
+/** Long enough that a slow machine finishes, so anything still missing then is lost and not late. */
 const BUSY_OFFER_MS = 20_000;
+/** Three waiting programs per core; chosen as a threshold, not measured. */
 const BUSY_LOAD_PER_CORE = 3;
 const MAX_OFFERS = 10;
 const HOLD_MS = 2000;
@@ -14,11 +16,43 @@ const HOLD_MS = 2000;
 const SUBSCRIBE_ALL = 'ana subscribes to all published tracks in one order';
 const ALL_IN_OFFERS = 'all requested tracks appear in offers within 5 s, stay in later offers, and take at most 10 offers';
 
-const sdpMids = (detail: Record<string, unknown> | undefined): Set<string> | null => {
+interface SectionInfo {
+  kind: string;
+  port: number;
+  direction: string;
+}
+
+const DIRECTION_LINE = /^a=(sendrecv|sendonly|recvonly|inactive)$/;
+
+const sdpSections = (detail: Record<string, unknown> | undefined): Map<string, SectionInfo> | null => {
   if (typeof detail?.sdp !== 'string') return null;
-  const mids = new Set<string>();
-  for (const match of detail.sdp.matchAll(/^a=mid:(\S+)/gm)) mids.add(match[1]!);
-  return mids;
+  const lines = detail.sdp.split(/\r?\n/);
+  let sessionDir: string | undefined;
+  const sections = new Map<string, SectionInfo>();
+  let current: { kind: string; port: number; mid?: string; dir?: string } | null = null;
+  const flush = () => {
+    if (current?.mid) {
+      sections.set(current.mid, { kind: current.kind, port: current.port, direction: current.dir ?? sessionDir ?? 'sendrecv' });
+    }
+  };
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (line.startsWith('m=')) {
+      flush();
+      const [kind = '', port = '0'] = line.slice(2).split(/\s+/);
+      current = { kind, port: Number(port) };
+      continue;
+    }
+    const dir = DIRECTION_LINE.exec(line)?.[1];
+    if (!current) {
+      if (dir) sessionDir = dir;
+      continue;
+    }
+    if (dir) current.dir = dir;
+    else if (line.startsWith('a=mid:')) current.mid = line.slice(6).trim();
+  }
+  flush();
+  return sections;
 };
 
 /** Builds the `many-tracks` case with an injectable one-minute load-per-core reader. */
@@ -59,20 +93,17 @@ export function manyTracksWith(loadPerCore: () => number): Case {
       let offerCount = 0;
       let lastTrackAt = 0;
       let stepStart = 0;
-      let incomplete = false;
       const allInOffers: Look = (seen) => {
         stepStart = seen.start;
-        incomplete = false;
         const offers = signals(seen, 'ana', 'offer')
           .map((offer) => ({
             t: offer.t,
             entries: Object.entries((offer.detail?.midToTrackId ?? {}) as Record<string, string>),
-            mids: sdpMids(offer.detail),
+            sections: sdpSections(offer.detail),
           }))
           .filter(({ entries }) => entries.some(([, sid]) => requested.has(sid)));
         offerCount = offers.length;
         if (offers.length === 0) {
-          incomplete = true;
           return ['ana got no offer for any requested track'];
         }
         if (offers.length > MAX_OFFERS) {
@@ -80,15 +111,21 @@ export function manyTracksWith(loadPerCore: () => number): Case {
         }
         const everSeen = new Set<string>();
         for (let i = 0; i < offers.length; i++) {
-          const { t, entries, mids } = offers[i]!;
+          const { t, entries, sections } = offers[i]!;
           const seenInOffer = new Set<string>();
           for (const [mid, sid] of entries) {
             if (seenInOffer.has(sid)) {
               return [`offer ${i + 1} lists ${sid} on multiple mids`];
             }
             seenInOffer.add(sid);
-            if (mids !== null && !mids.has(mid)) {
-              return [`offer ${i + 1} maps mid ${mid} without an a=mid line`];
+            if (sections !== null) {
+              const section = sections.get(mid);
+              if (!section) return [`offer ${i + 1} maps mid ${mid} without an a=mid line`];
+              if (section.kind !== 'audio') return [`offer ${i + 1} mid ${mid} has media ${section.kind}`];
+              if (section.port === 0) return [`offer ${i + 1} mid ${mid} has port 0`];
+              if (section.direction !== 'sendonly' && section.direction !== 'sendrecv') {
+                return [`offer ${i + 1} mid ${mid} is ${section.direction}`];
+              }
             }
           }
           for (const sid of everSeen) {
@@ -102,24 +139,23 @@ export function manyTracksWith(loadPerCore: () => number): Case {
           }
         }
         if (everSeen.size < trackSids.length) {
-          incomplete = true;
           return [`offers carried ${everSeen.size} of ${trackSids.length} requested tracks`];
         }
         return [];
       };
 
       const checkSenders = async () => {
-        const published = (await host.people()).flatMap((p) => (p.tracks ?? []).map((t) => t.sid)).length;
-        if (published < TRACK_COUNT) throw new NotTested('a sender stopped');
+        const there = new Set((await host.people()).flatMap((p) => (p.tracks ?? []).map((t) => t.sid)));
+        if (trackSids.some((sid) => !there.has(sid))) throw new NotTested('a sender stopped');
       };
 
       try {
         await until(ALL_IN_OFFERS, 'ana', OFFER_MS, allInOffers);
       } catch (error) {
         await checkSenders();
-        if (!incomplete) throw error;
         const ratio = loadPerCore();
-        const doneBy = await waitFor(BUSY_OFFER_MS - OFFER_MS, (seen) => allInOffers(seen).length === 0);
+        const left = BUSY_OFFER_MS - (now() - stepStart);
+        const doneBy = left > 0 && (await waitFor(left, (seen) => allInOffers(seen).length === 0));
         if (!doneBy) {
           await checkSenders();
           throw error;
