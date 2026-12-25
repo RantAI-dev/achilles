@@ -192,6 +192,8 @@ export function isRoomRecordingConsented(params: {
   const effective = getRoomRecording(meeting, epoch, Boolean(roomIsRecording), detailFetched, tracker);
   if (!effective.isActive) return !isServerNoneTooOld(effective, detailFetched, tracker);
   if (effective.recordingId) return hasRecordingConsent(effective.recordingId);
+  // The room records again and the page has not counted that run yet: the last run's agreement ended with it.
+  if (roomIsRecording && tracker && !tracker.prevRecording) return false;
   const runId = tracker?.runId ?? 0;
   if (runId > 0 && tracker?.boundByRun.has(runId)) return true;
   return Boolean(

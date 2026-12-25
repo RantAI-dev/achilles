@@ -170,6 +170,8 @@ async function turnWantedOn(
     },
     isStillValid
   );
+  // After the next cut the line would speak of devices that are checked again.
+  if (!isStillValid()) return;
   const after = localFlags(session.getSnapshot());
   if (after && !isPress) noteDevicesBack(check, { mic: !now.micOn && after.micOn, camera: !now.cameraOn && after.cameraOn });
 }
