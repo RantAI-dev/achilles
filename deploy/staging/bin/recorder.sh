@@ -90,31 +90,62 @@ check_unfinished_gate() {
   fi
 }
 
+cleanup_failed_up() {
+  stg_recorder_ctl down --remove-orphans >/dev/null 2>&1 \
+    || stg_log "warning: failed to stop recorder after failure"
+  docker volume rm -f "$SCRATCH_VOLUME" >/dev/null 2>&1 \
+    || stg_log "warning: failed to remove scratch volume $SCRATCH_VOLUME after failure"
+}
+
+check_started_services() {
+  local settle_s="${ACHILLES_RECORDER_SETTLE_SECONDS:-5}" svc cid state running restarts
+  sleep "$settle_s"
+  for svc in recorder-capture recorder-compose; do
+    cid="$(docker ps -aq --filter "label=com.docker.compose.project=$STG_RECORDER_PROJECT" \
+      --filter "label=com.docker.compose.service=$svc" 2>/dev/null | head -n1)"
+    state=""
+    if [ -n "$cid" ]; then
+      state="$(docker inspect --format '{{.State.Running}} {{.RestartCount}}' "$cid" 2>/dev/null || true)"
+    fi
+    running=""; restarts=""
+    [ -n "$state" ] && read -r running restarts <<<"$state"
+    if [ "$running" != "true" ] || [ "$restarts" != "0" ]; then
+      stg_recorder_ctl logs --no-color --tail 20 "$svc" 2>&1 | tail -n 20 \
+        | sed "s/^/achilles-staging: $svc: /" >&2 || true
+      cleanup_failed_up
+      stg_die "$svc did not stay running without restarts (state='${state:-missing}'); recorder was stopped again"
+    fi
+  done
+}
+
 cmd_up() {
   RECORDER_IMAGE_ID=""
   validate_up
   check_unfinished_gate
   if ! stg_recorder_has_containers; then
-    docker volume rm -f "$SCRATCH_VOLUME" >/dev/null 2>&1 || true
+    docker volume rm -f "$SCRATCH_VOLUME" >/dev/null 2>&1 \
+      || stg_log "warning: failed to remove stale scratch volume $SCRATCH_VOLUME"
   fi
   if ! stg_recorder_compose up -d --wait --wait-timeout 60 >/dev/null 2>&1; then
-    stg_recorder_compose down -v --remove-orphans >/dev/null 2>&1 || true
+    cleanup_failed_up
     stg_die "recorder failed to start and was stopped again; check docker compose -p $STG_RECORDER_PROJECT logs"
   fi
+  check_started_services
   printf 'recorder up image=%s\n' "$RECORDER_IMAGE_ID"
 }
 
 cmd_down() {
   check_unfinished_gate
-  stg_recorder_compose down --remove-orphans >/dev/null 2>&1 || stg_die "recorder down failed"
-  docker volume rm -f "$SCRATCH_VOLUME" >/dev/null 2>&1 || true
+  stg_recorder_ctl down --remove-orphans >/dev/null 2>&1 || stg_die "recorder down failed"
+  docker volume rm -f "$SCRATCH_VOLUME" >/dev/null 2>&1 \
+    || stg_die "recorder containers were removed, but failed to remove scratch volume $SCRATCH_VOLUME"
   printf 'recorder down\n'
 }
 
 cmd_status() {
   local count img_id="" svc_out
   count="$(stg_rust_recordings_count unfinished)" || count="unknown"
-  svc_out="$(stg_recorder_compose ps --all --format '{{.Service}} {{.State}}' 2>/dev/null || true)"
+  svc_out="$(stg_recorder_ctl ps --all --format '{{.Service}} {{.State}}' 2>/dev/null || true)"
   if [ -z "$svc_out" ]; then
     printf 'services=none\n'
   else

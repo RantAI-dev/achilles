@@ -111,6 +111,18 @@ if [ -f "$STG_ENV_FILE" ]; then
   fi
 fi
 
+# Check recorder containers before touching any directory or file so an inspect failure stops install.
+recorder_has_containers=0
+if [ "$egress_enabled" != "true" ] && [ "$recording_backend" != "rust" ]; then
+  rec_rc=0
+  stg_recorder_has_containers || rec_rc=$?
+  if [ "$rec_rc" -eq 2 ]; then
+    stg_die "could not inspect recorder containers in $STG_RECORDER_PROJECT"
+  elif [ "$rec_rc" -eq 0 ]; then
+    recorder_has_containers=1
+  fi
+fi
+
 format_https_origin() {
   local host="$1" port="$2"
   if [ "$port" = "443" ]; then
@@ -460,7 +472,7 @@ else
           password: env.VK_PASS
         }
       }' >"$lk_cfg_file.tmp"
-    elif [ "$recording_backend" = "rust" ] || stg_recorder_has_containers; then
+    elif [ "$recording_backend" = "rust" ] || [ "$recorder_has_containers" -eq 1 ]; then
       LK_HOST="$lk_host" LK_KEY="$lk_key" LK_SECRET="$lk_secret" jq -n '{
         port: 7880,
         rtc: {
