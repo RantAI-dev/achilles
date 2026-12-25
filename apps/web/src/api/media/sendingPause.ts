@@ -1,17 +1,17 @@
 /**
  * Stops what this person's devices send, at once and without turning a device off: no mute of the
  * device, no new negotiation, and a share keeps its window. The others get no sound and no new picture
- * until `resumeSending`, and the server shows the tracks as muted for that time.
+ * while anybody holds the pause.
  *
- * The client starts a stopped track again by itself when its device comes back or its capture is
- * replaced, so each such start is answered by stopping the track again. A track whose publication
- * was under way when the pause began is stopped as soon as it is published.
+ * The gate at the senders (senderGate.ts) keeps every track in. The client's own pause of a track comes on top,
+ * because it tells the server, which shows the track as muted for that time. The client ends that pause by itself when
+ * a device comes back or its capture is replaced, so each such end is answered by pausing the track again. A track whose
+ * publication was under way when the pause began is paused as soon as it is published.
  *
- * A new connection publishes every track through a new sender, whatever the client remembers about a
- * pause. The question before each publish (publishOrder.ts) keeps those tracks back, not this file.
  * The client cannot start a track that is on no connection, so such a track is started when it is
  * published again. Otherwise the client would take the next pause of it for done already.
  */
+import { createSenderGate } from './senderGate';
 
 interface PausableTrack {
   isUpstreamPaused?: boolean;
@@ -32,46 +32,51 @@ const isPausable = (track: unknown): track is PausableTrack =>
 /** `events` are the client's names for "a local track was published" and "a track sends again". */
 export function createSendingPause(room: object, events: { published: string; resumed: string }) {
   const { localParticipant } = room as PausingRoom;
+  const gate = createSenderGate(room);
+  const holds = new Set<object>();
+  const isPaused = (): boolean => holds.size > 0;
   /** The tracks the pause holds, each with what takes its listener off again. */
   const held = new Map<PausableTrack, () => void>();
-  let isPaused = false;
 
-  // Never fails: a track that cannot be stopped must not keep the others sending.
+  // Never fails: the gate keeps the track in, whether the client can pause it or not.
   const stop = (track: PausableTrack): Promise<void> => track.pauseUpstream().catch(() => undefined);
   const hold = (track: PausableTrack): Promise<void> => {
     if (!held.has(track)) {
-      const stopAgain = () => { if (isPaused) void stop(track); };
+      const stopAgain = () => { if (isPaused()) void stop(track); };
       track.on(events.resumed, stopAgain);
       held.set(track, () => { track.off(events.resumed, stopAgain); });
     }
     return stop(track);
   };
-  const holdAll = async (): Promise<void> => {
-    const tracks = [...(localParticipant.trackPublications?.values() ?? [])].map((publication) => publication.track);
-    await Promise.all(tracks.filter(isPausable).map(hold));
-  };
-  /** Tracks that were on no connection when the pause ended. */
-  const unstarted = new Set<PausableTrack>();
+  const published = (): PausableTrack[] =>
+    [...(localParticipant.trackPublications?.values() ?? [])].map((publication) => publication.track).filter(isPausable);
+  const holdAll = async (): Promise<void> => { await Promise.all(published().map(hold)); };
+  /** Tracks that were on no connection when the pause ended. One that is never published again is forgotten with its device. */
+  const unstarted = new WeakSet<PausableTrack>();
   const start = async (track: PausableTrack): Promise<void> => {
     await track.resumeUpstream().catch(() => undefined);
     if (track.isUpstreamPaused) unstarted.add(track);
     else unstarted.delete(track);
   };
   (room as PausingRoom).on(events.published, () => {
-    if (isPaused) void holdAll();
-    else for (const track of [...unstarted]) void start(track);
+    if (isPaused()) void holdAll();
+    else for (const track of published()) if (unstarted.has(track)) void start(track);
   });
 
   return {
-    async pauseSending(): Promise<void> {
-      isPaused = true;
+    /** Lasts until `resumeSending` with the same `hold`. */
+    async pauseSending(hold: object): Promise<void> {
+      holds.add(hold);
+      gate.close();
       await holdAll();
     },
-    /** Safe to call twice, and without a pause. The client runs it after a `pauseSending` that is still under way. */
-    async resumeSending(): Promise<void> {
-      isPaused = false;
+    /** Ends this hold only: sending goes on with the end of the last one. Safe to call twice, and without a pause. */
+    async resumeSending(hold: object): Promise<void> {
+      if (!holds.delete(hold) || isPaused()) return;
+      gate.open();
       const tracks = [...held];
       held.clear();
+      // The client runs this after a pause of the same track that is still under way.
       await Promise.all(tracks.map(([track, forget]) => {
         forget();
         return start(track);

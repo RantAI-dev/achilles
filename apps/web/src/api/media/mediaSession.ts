@@ -94,11 +94,11 @@ export interface MediaSession {
   /** Optional: switches the input device of one kind. */
   switchDevice?(kind: MediaDeviceKindIn, deviceId: string): Promise<void>;
   /**
-   * Optional: what the local devices send stops at once, with no device turned off, until `resumeSending`.
-   * `resumeSending` is safe to call twice, and without a pause.
+   * Optional: what the local devices send stops at once, with no device turned off, until `resumeSending` with the
+   * same `hold`. With several holds it goes on after the last one. `resumeSending` is safe to call twice, and without a pause.
    */
-  pauseSending?(): Promise<void>;
-  resumeSending?(): Promise<void>;
+  pauseSending?(hold: object): Promise<void>;
+  resumeSending?(hold: object): Promise<void>;
   /** Disconnects and stops local tracks. Safe to call twice. */
   leave(): Promise<void>;
 }

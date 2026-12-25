@@ -6,7 +6,7 @@ export interface SendingHold {
   /** The connection the withdrawal was made on, and the recording it is from. */
   connectionId: string;
   recordingId: string;
-  /** Lets the devices send again, once. Safe to call twice. */
+  /** Ends this wait and no other one. Safe to call twice. */
   release(): Promise<void>;
 }
 
@@ -17,18 +17,16 @@ export interface SendingHold {
 export function holdSending(
   session: MediaSession, consent: SessionConsentState, { connectionId, recordingId }: Pick<SendingHold, 'connectionId' | 'recordingId'>
 ): SendingHold {
-  const pausing = session.pauseSending?.().catch(() => undefined);
-  let resumed: Promise<void> | null = null;
   const hold: SendingHold = {
     connectionId,
     recordingId,
-    release() {
+    async release() {
       if (consent.sendingHold === hold) consent.sendingHold = null;
-      resumed ??= Promise.resolve(pausing).then(() => session.resumeSending?.().catch(() => undefined));
-      return resumed;
+      await session.resumeSending?.(hold).catch(() => undefined);
     },
   };
   consent.sendingHold = hold;
+  void session.pauseSending?.(hold).catch(() => undefined);
   return hold;
 }
 
