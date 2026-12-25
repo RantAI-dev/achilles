@@ -121,6 +121,10 @@ async fn a_page_of_any_origin_reads_the_answer_of_validate() {
             head.contains("access-control-allow-origin: *\r\n"),
             "{head}"
         );
+        assert!(
+            head.contains("access-control-expose-headers: *\r\n"),
+            "{head}"
+        );
         assert!(!head.contains("access-control-allow-credentials"), "{head}");
 
         let asks = [
@@ -244,6 +248,9 @@ async fn the_attributes_of_the_token_and_of_the_client_have_one_limit_together()
     // What goes away makes room, and what is replaced counts once.
     assert_eq!(status(&[("one", ""), ("two", "b")]).await, 200);
     assert_eq!(status(&[("one", "b")]).await, 200);
+    // Those of the client have to fit alone too, also when nothing is left of them.
+    let long = "l".repeat(ShellLimits::default().attributes + 1);
+    assert_eq!(status(&[(&long, "")]).await, 400);
     server.finish().await;
 }
 
