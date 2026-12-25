@@ -58,17 +58,14 @@ function checkStart(raw: unknown, index: number, blockLabel: string, slotKey: st
   if (!Array.isArray(raw.join.heard) || raw.join.heard.length !== 2) {
     throw new Error(`${where}: join.heard must hold both senders`);
   }
-  const senders = new Set<string>();
   raw.join.heard.forEach((entry, h) => {
-    if (!isRecord(entry) || !isNonEmpty(entry.from)) throw new Error(`${where}: join.heard[${h}] must name a sender`);
-    senders.add(entry.from);
+    // The rows read the senders by their place.
+    const from = [SHARER, THIRD][h];
+    if (!isRecord(entry) || entry.from !== from) throw new Error(`${where}: join.heard[${h}] must be ${from}`);
     if (!Array.isArray(entry.windows) || entry.windows.length !== WINDOWS.length) {
       throw new Error(`${where}: join.heard[${h}].windows must hold ${WINDOWS.length} windows`);
     }
   });
-  if (!senders.has(SHARER) || !senders.has(THIRD)) {
-    throw new Error(`${where}: join.heard must hold both ${SHARER} and ${THIRD}`);
-  }
 }
 
 function checkBlock(
