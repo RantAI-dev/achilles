@@ -84,7 +84,8 @@ async function cutWhileMeasuring() {
   const picture = Promise.withResolvers<void>();
   client.measuring.set('screen_share', picture.promise);
   const sharing = session.setScreenShare(true);
-  await Bun.sleep(5);
+  // Its sound has nothing to wait for, and belongs to the connection before the cut.
+  while (!client.carried.includes('screen_share_audio')) await Bun.sleep(1);
   cut();
   client.carried.length = 0;
   return { session, sharing, picture };
