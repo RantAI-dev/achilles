@@ -193,6 +193,52 @@ fn the_first_connection_to_fail_decides_when_the_person_goes() {
     }
 }
 
+/// The first connection to fail comes back while the other one is silent: the person goes only
+/// when that one has failed too.
+#[test]
+fn a_silent_connection_has_its_own_time_after_the_failed_one_is_back() {
+    for (first, second) in [(UP, DOWN), (DOWN, UP)] {
+        for mut net in with_two_connections() {
+            let before = sids(&net);
+            for comes_back in [true, false] {
+                net.cut(MAYA, &[first], true);
+                net.talk(s(9.0));
+                let start = net.now;
+                net.cut(MAYA, &[second], true);
+                net.talk(s(8.5));
+                let p = &net.engines[0].parts[&net.clients[MAYA].joined.pid];
+                assert!(p.signal.is_closed(), "the first one has failed");
+                net.cut(MAYA, &[first], false);
+                if comes_back {
+                    net.talk(s(7.0));
+                    net.cut(MAYA, &[second], false);
+                    let back = net.now;
+                    resume(&mut net);
+                    assert_back(&mut net, &before, back, &[]);
+                } else {
+                    assert_about(until_gone(&mut net, start), FAILED_AFTER + GONE_AFTER);
+                }
+            }
+        }
+    }
+}
+
+/// The connection that comes back is not the one that failed: no more time.
+#[test]
+fn a_failed_connection_gets_no_time_from_the_other_one() {
+    for (first, second) in [(UP, DOWN), (DOWN, UP)] {
+        for mut net in with_two_connections() {
+            let start = net.now;
+            net.cut(MAYA, &[first], true);
+            net.talk(s(6.0));
+            net.cut(MAYA, &[second], true);
+            net.talk(s(12.0));
+            net.cut(MAYA, &[second], false);
+            assert_about(until_gone(&mut net, start), FAILED_AFTER + GONE_AFTER);
+        }
+    }
+}
+
 /// The new signal connection comes before the server hears that the old one is closed, or after.
 #[test]
 fn the_old_signal_connection_ends_nobody() {
