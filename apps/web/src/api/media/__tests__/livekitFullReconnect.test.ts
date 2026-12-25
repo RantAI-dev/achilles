@@ -333,6 +333,23 @@ describe('until the page has answered', () => {
   });
 });
 
+describe('the question whether a device may go out', () => {
+  it('is asked with what the room says at that moment, also before the event about it has come', async () => {
+    const asked: boolean[] = [];
+    const { session, room, devices } = await join({
+      micOn: false, cameraOn: false,
+      isRecordingConsented: (roomIsRecording) => { asked.push(roomIsRecording); return !roomIsRecording; },
+    });
+    room.isRecording = true;
+    asked.length = 0;
+    await session.setMicrophone(true);
+    await session.setCamera(true);
+    await settle();
+    expect([devices(), asked.length > 0 && asked.every(Boolean)]).toEqual(['nothing', true]);
+    await session.leave();
+  });
+});
+
 describe('the report of a reconnect', () => {
   /** The connection is back, and the camera is still on its way off. */
   async function goingOff() {
