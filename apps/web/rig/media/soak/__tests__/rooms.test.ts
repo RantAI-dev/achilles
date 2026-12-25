@@ -134,4 +134,66 @@ describe('failed container starts', () => {
     runner.onContainerDied('tc-server');
     expect(acts.filter((a) => a.kind === 'rig-fault' && a.room === 'overload').length).toBe(faultsBefore + 2);
   });
+
+  test('reload retries join up to 2 more times and leaves calmReloading open until success', async () => {
+    const acts: Act[] = [];
+    const state = fakeState();
+    let tries = 0;
+    const { docker } = fakeDocker(async () => {});
+    const runner = createRoomRunner({
+      t0: 0,
+      prefix: '10.0.0',
+      serverIp: '10.0.0.10',
+      keys: { key: 'rig', secret: 'secret' },
+      docker,
+      link: { tell: async () => null, waitFor: async () => {} } as unknown as DriverLink,
+      ips: new IpPool('10.0.0'),
+      overload: {
+        people: 7,
+        start: async () => {},
+        stop: async () => ({ droppedUp: null, droppedDown: null, sentUp: null, sentDown: null }),
+      },
+      state,
+      schedule: () => {},
+      writeAct: (a) => acts.push({ t: 0, ...a }),
+      joinCalm: async () => {
+        tries++;
+        if (tries < 3) throw new Error(`join boom ${tries}`);
+      },
+      isDraining: () => false,
+    });
+
+    await runner.runReload({ who: 'ana', startMs: 0, endMs: 60_000 });
+    expect(tries).toBe(3);
+    expect(state.calmReloading).toBeNull();
+    expect(acts.filter((a) => a.kind === 'rig-fault' && a.room === 'calm').length).toBe(2);
+    expect(acts.some((a) => a.kind === 'calm-reload-end' && a.who === 'ana')).toBe(true);
+
+    // When all 3 tries fail, calmReloading stays open and no calm-reload-end is written.
+    const acts2: Act[] = [];
+    const state2 = fakeState();
+    const runner2 = createRoomRunner({
+      t0: 0,
+      prefix: '10.0.0',
+      serverIp: '10.0.0.10',
+      keys: { key: 'rig', secret: 'secret' },
+      docker,
+      link: { tell: async () => null, waitFor: async () => {} } as unknown as DriverLink,
+      ips: new IpPool('10.0.0'),
+      overload: {
+        people: 7,
+        start: async () => {},
+        stop: async () => ({ droppedUp: null, droppedDown: null, sentUp: null, sentDown: null }),
+      },
+      state: state2,
+      schedule: () => {},
+      writeAct: (a) => acts2.push({ t: 0, ...a }),
+      joinCalm: async () => { throw new Error('still failing'); },
+      isDraining: () => false,
+    });
+    await runner2.runReload({ who: 'ben', startMs: 0, endMs: 60_000 });
+    expect(state2.calmReloading).toBe('ben');
+    expect(acts2.filter((a) => a.kind === 'rig-fault' && a.room === 'calm').length).toBe(3);
+    expect(acts2.some((a) => a.kind === 'calm-reload-end')).toBe(false);
+  });
 });

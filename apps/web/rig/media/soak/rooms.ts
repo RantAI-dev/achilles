@@ -216,18 +216,29 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
     const personNo = CALM_PEOPLE.indexOf(r.who) + 1;
     deps.state.calmReloading = r.who;
     deps.writeAct({ kind: 'calm-reload-start', room: 'calm', who: r.who });
+    let pageReady = false;
     try {
       await deps.link.tell(r.who, 'reload', {});
       await deps.link.waitFor(`page of ${r.who}`, 60_000);
-      await deps.joinCalm(r.who, personNo);
+      pageReady = true;
     } catch (err) {
       fault('calm', `reload ${r.who}: ${err}`);
       deps.writeAct({ kind: 'calm-error', room: 'calm', who: r.who, detail: { error: redact(String(err), [deps.keys.secret]) } });
     }
-    deps.schedule(Math.max(0, deps.t0 + r.endMs - clockNow()), () => {
-      if (deps.state.calmReloading === r.who) deps.state.calmReloading = null;
-      deps.writeAct({ kind: 'calm-reload-end', room: 'calm', who: r.who });
-    });
+    if (!pageReady) return;
+
+    // Retry joining up to 2 more times; clear calmReloading only once join+publish succeed.
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await deps.joinCalm(r.who, personNo);
+        if (deps.state.calmReloading === r.who) deps.state.calmReloading = null;
+        deps.writeAct({ kind: 'calm-reload-end', room: 'calm', who: r.who });
+        return;
+      } catch (err) {
+        fault('calm', `reload ${r.who} attempt ${attempt}: ${err}`);
+        deps.writeAct({ kind: 'calm-error', room: 'calm', who: r.who, detail: { attempt, error: redact(String(err), [deps.keys.secret]) } });
+      }
+    }
   };
 
   let overloadActive = false;
