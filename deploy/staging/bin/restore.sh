@@ -4,9 +4,12 @@ set -euo pipefail
 # Keep the caller's original stderr open on fd 3 so traps and recovery always print even when a
 # command's stderr is redirected to /dev/null.
 exec 3>&2
+# Ctrl-C on `restore.sh ... 2>&1 | tee log` ends tee first; the next log line must not end this
+# script between a stop and the start that follows it.
+trap '' PIPE
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
-stg_log() { printf 'achilles-staging: %s\n' "$*" >&3; }
+stg_log() { printf 'achilles-staging: %s\n' "$*" >&3 || true; }
 stg_die() { stg_log "$*"; exit 1; }
 
 SCRATCH_DB="achilles_restore"
@@ -15,8 +18,9 @@ in_critical=0
 swap_phase="before_swap"
 prev_db=""
 
-# During the swap and recovery, run docker in a new session/process group so terminal Ctrl-C
-# (SIGINT/SIGTERM sent to the caller's process group) cannot hit docker compose exec mid-flight.
+# During the stops, the swap and recovery, run docker in a new session/process group so terminal
+# Ctrl-C (SIGINT/SIGTERM sent to the caller's process group) cannot kill the client mid-flight: a
+# killed `compose stop` leaves Docker still stopping, so a start that follows it does nothing.
 docker() {
   if [ "$in_critical" -eq 1 ]; then
     setsid --wait "$REAL_DOCKER" "$@"
@@ -112,7 +116,7 @@ inspect_swap_dbs() {
         printf 'swapped\n'
         return 0
       fi
-      if [ "$has_achilles" -eq 1 ] && [ "$has_prev" -eq 0 ]; then
+      if [ "$has_achilles" -eq 1 ] && [ "$has_prev" -eq 0 ] && [ "$has_scratch" -eq 1 ]; then
         printf 'unswapped\n'
         return 0
       fi
@@ -159,6 +163,8 @@ on_signal() {
 }
 trap on_signal INT TERM HUP
 
+# A signal during a stop is handled once that stop has ended.
+in_critical=1
 if [ -n "$server_ps" ]; then
   stopped_server=1
   stg_log "stopping server before restore"
@@ -169,6 +175,7 @@ if [ "${#running_recorder_svcs[@]}" -gt 0 ]; then
   stg_log "stopping recorder before restore (${stopped_recorder_svcs[*]})"
   stg_recorder_ctl stop "${stopped_recorder_svcs[@]}" >/dev/null 2>&1 || restore_failed "failed to stop recorder"
 fi
+in_critical=0
 
 stg_log "preparing scratch database $SCRATCH_DB"
 psql_db "DROP DATABASE IF EXISTS $SCRATCH_DB WITH (FORCE);" || restore_failed "failed to drop a leftover $SCRATCH_DB"
