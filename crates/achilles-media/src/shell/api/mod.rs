@@ -272,7 +272,7 @@ impl Shell {
                     &request.attributes,
                     limits,
                 )?;
-                self.fits_with_what_is_there(&request).await?;
+                sources(request.permission.as_ref())?;
                 form.write(&engine.update_participant(request).await?)
             }
             Method::SendData => {
@@ -283,29 +283,6 @@ impl Shell {
                 form.write(&pb::SendDataResponse {})
             }
         })
-    }
-
-    /// The attributes of an update are added to those the person has, so it is the sum that has
-    /// to stay within the limit.
-    async fn fits_with_what_is_there(
-        &self,
-        request: &pb::UpdateParticipantRequest,
-    ) -> Result<(), Failure> {
-        if request.attributes.is_empty() {
-            return Ok(());
-        }
-        let (room, identity) = (request.room.clone(), request.identity.clone());
-        let mut all = self
-            .engine
-            .get_participant(room, identity)
-            .await?
-            .attributes;
-        for (key, value) in &request.attributes {
-            // An empty value takes the attribute away.
-            all.insert(key.clone(), value.clone());
-        }
-        all.retain(|_, value| !value.is_empty());
-        Ok(participant("", "", &all, &self.config.limits)?)
     }
 }
 
@@ -346,6 +323,16 @@ fn identity(identity: &str) -> Result<(), Failure> {
         0 => Err(Failure::invalid("identity cannot be empty")),
         _ => Err(Failure::invalid("identity length exceeds limits")),
     }
+}
+
+/// A number that names no source would mean another right in every place that reads the list.
+fn sources(rights: Option<&pb::ParticipantPermission>) -> Result<(), Failure> {
+    let named = rights.map_or(&[][..], |rights| &rights.can_publish_sources);
+    let known = |source: &i32| pb::TrackSource::try_from(*source).is_ok();
+    if !named.iter().all(known) {
+        return Err(Failure::invalid("unknown track source"));
+    }
+    Ok(())
 }
 
 fn few(names: usize) -> Result<(), Failure> {

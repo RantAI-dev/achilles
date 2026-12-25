@@ -30,6 +30,7 @@ use serde_json::Value;
 use tokio::net::TcpListener;
 
 use self::socket::{Answer, Client, Opened};
+use super::limits::ShellLimits;
 use super::{Clock, Serving, ShellConfig, ShellStats, serve};
 use crate::tests::{ROOM, ended, quiet_config, started};
 use crate::{EngineHandle, EngineThread, HostConfig, Started};
@@ -59,9 +60,12 @@ impl Server {
     }
 
     pub(super) async fn with_engine(
-        engine: HostConfig,
+        mut engine: HostConfig,
         change: impl FnOnce(&mut ShellConfig),
     ) -> Self {
+        // As in the settings of the program.
+        engine.limit.max_attributes_size =
+            u32::try_from(ShellLimits::default().attributes).unwrap();
         let Started {
             handle,
             events,
