@@ -155,7 +155,12 @@ if [ "\${1:-}" = "ps" ]; then
       echo "cid-rec-cmp"; exit 0
     fi
     if [[ "\$args" == *"com.docker.compose.service=recorder-capture"* ]]; then
-      echo "cid-rec-cap"; exit 0
+      if { [ -f "$FAKE_DIR/rec-restarted" ] || [ -f "$FAKE_DIR/rec-up-fail" ]; } && grep -q '^rec-up ' "$FAKE_DIR/log"; then
+        echo "cid-rec-cap-new"
+      else
+        echo "cid-rec-cap"
+      fi
+      exit 0
     fi
     if [[ "\$args" == *" -q "* ]]; then
       [ -f "$FAKE_DIR/rec-running" ] && echo "cid-rec-cap"
@@ -169,9 +174,9 @@ if [ "\${1:-}" = "ps" ]; then
     echo "cid-postgres"; exit 0
   fi
 fi
-if [ "\${1:-}" = "inspect" ] && [[ "\$args" == *" cid-rec-cap "* || "\$args" == *" cid-rec-cmp "* ]]; then
+if [ "\${1:-}" = "inspect" ] && [[ "\$args" == *" cid-rec-cap"* || "\$args" == *" cid-rec-cmp "* ]]; then
   if [[ "\$args" == *"RestartCount"* ]]; then
-    if [ -f "$FAKE_DIR/rec-restarted" ] && [[ "\$args" == *" cid-rec-cap "* ]]; then
+    if [ -f "$FAKE_DIR/rec-restarted" ] && [[ "\$args" == *" cid-rec-cap-new "* ]]; then
       echo "true 1"; exit 0
     fi
     echo "true 0"; exit 0
@@ -349,12 +354,13 @@ run recorder.sh down; expect_rc_nonzero; lacks '^rec-down '
 rm -f "$FAKE_DIR/rust-psql-fail"; echo 0 >"$FAKE_DIR/rust-unfinished-count"
 
 # Failed up stops recorder again (without -f/--env-file) and warns if volume removal fails.
-: >"$FAKE_DIR/rec-up-fail"; : >"$FAKE_DIR/volume-rm-fail"; : >"$FAKE_DIR/log"
+# Mark rec-exists so up proceeds past the stale-volume gate (Point 11) and reaches cleanup_failed_up.
+: >"$FAKE_DIR/rec-exists"; : >"$FAKE_DIR/rec-up-fail"; : >"$FAKE_DIR/volume-rm-fail"; : >"$FAKE_DIR/log"
 ACHILLES_RECORDER_SETTLE_SECONDS=0 run recorder.sh up; expect_rc_nonzero
 grep -qE '^rec-down ' "$FAKE_DIR/log" || fail "failed up did not stop recorder: $(cat "$FAKE_DIR/log")"
 grep -qE '^rec-down .* -f ' "$FAKE_DIR/log" && fail "failed up down passed -f: $(cat "$FAKE_DIR/log")"
 grep -qF "warning: failed to remove scratch volume" "$T/out" || fail "failed up missing volume warning: $(cat "$T/out")"
-rm -f "$FAKE_DIR/rec-up-fail" "$FAKE_DIR/volume-rm-fail"
+rm -f "$FAKE_DIR/rec-exists" "$FAKE_DIR/rec-up-fail" "$FAKE_DIR/volume-rm-fail"
 
 # Container that restarts during settle triggers failure path and prints tail logs.
 : >"$FAKE_DIR/rec-restarted"
