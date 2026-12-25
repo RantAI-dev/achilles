@@ -47,7 +47,7 @@ use super::json::{Style, ToJson};
 use super::limits::ShellLimits;
 use super::message::{Unacceptable, participant};
 use super::request::{MAX_NAME_IN_ROOM, bearer, is_short};
-use crate::EngineHandle;
+use crate::{ApiError, EngineHandle, HostError};
 
 /// Names in one request: rooms to list, or receivers of data. As many as the engine takes from a
 /// client, and as many as there can be people here.
@@ -241,7 +241,11 @@ impl Shell {
             Method::ListParticipants => {
                 let request: pb::ListParticipantsRequest = form.read(body)?;
                 same_room(room, &request.room)?;
-                let participants = engine.list_participants(request.room).await?;
+                let participants = match engine.list_participants(request.room).await {
+                    // nobody is in a room that is not there (as LiveKit answers)
+                    Err(HostError::Api(ApiError::NotFound(_))) => Vec::new(),
+                    list => list?,
+                };
                 form.write(&pb::ListParticipantsResponse { participants })
             }
             Method::GetParticipant => {

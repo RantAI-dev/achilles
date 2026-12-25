@@ -76,7 +76,7 @@ An error is `{"code": ..., "msg": ...}`, as Twirp writes it:
 | `400` `malformed` | The request cannot be read, or its content type is another one. |
 | `400` `invalid_argument` | Something in it is missing or over a limit. |
 | `401` `unauthenticated` | The token is missing, wrong or expired, or lacks the right. |
-| `404` `not_found` | The room, the person or the track is not there. Nothing else answers with it, because the API server takes it as done when it wanted them gone. |
+| `404` `not_found` | The room, the person or the track is not there. Nothing else answers with it, because the API server takes it as done when it wanted them gone. `ListParticipants` answers `200` with an empty list for a room that is not there, as LiveKit does. |
 | `412` `failed_precondition` | A muted track would be switched on again from outside. |
 | `501` `unimplemented` | Every other method, all of `livekit.Egress` among them, and a `CreateRoom` that asks for a recording or for agents. Nothing records yet, and a recording that is asked for fails. |
 | `503` `unavailable` | The engine is busy, or the server is going away. `Retry-After` says when to come back. Asking again is safe, but data from `SendData` can then arrive twice. |
