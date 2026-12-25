@@ -1,5 +1,6 @@
 // A room of the real client whose `publish` is a stand-in, for the tests of the order of tracks.
 // `publish` is not in the client's public types: an update that moves it fails these tests.
+import type { Room } from 'livekit-client';
 import { publishTracksInOrder } from '../publishOrder';
 
 class FakeStreamTrack extends EventTarget {
@@ -55,11 +56,20 @@ interface RealParticipant {
   setScreenShareEnabled(on: boolean): Promise<unknown>;
 }
 
+type AnswerMs = Partial<Record<SourceName, number>>;
+
 /** `answerMs` is how long the server takes to answer the announcement of a source. */
-export async function createPublishingClient(mayPublish: () => boolean = () => true, answerMs: Partial<Record<SourceName, number>> = {}) {
+export async function createPublishingClient(mayPublish: () => boolean = () => true, answerMs: AnswerMs = {}) {
   const lk = await import('livekit-client');
   lk.setLogLevel('silent');
   const room = new lk.Room();
+  const client = standInForServer(lk, room, answerMs);
+  publishTracksInOrder(room, mayPublish);
+  return client;
+}
+
+/** Puts the stand-ins into a room of the real client. The room's own order of tracks comes on top of them. */
+export function standInForServer(lk: typeof import('livekit-client'), room: Room, answerMs: AnswerMs = {}) {
   const participant = room.localParticipant as unknown as RealParticipant;
   const announced: string[] = [];
   const captured: RealTrack[] = [];
@@ -98,7 +108,6 @@ export async function createPublishingClient(mayPublish: () => boolean = () => t
   participant.createTracks = async (options: { video?: unknown }) => [capture(options.video ? 'camera' : 'microphone')];
   participant.requireVideoPublisher = () => ({ createScreenTracks: async () => [capture('screen_share'), capture('screen_share_audio')] });
 
-  publishTracksInOrder(room, mayPublish);
   Object.defineProperty(participant.engine.client, 'currentState', { value: 1 }); // connected
 
   return {
