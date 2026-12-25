@@ -133,14 +133,18 @@ the API server. A token that is valid for longer than that lets nobody join. Fro
 there may be six hours and 50 seconds, because the server tolerates ten seconds between the clocks.
 Tokens for the server API have no such limit.
 
-A decision counts for every token issued before it was made, also when the clocks differ a little.
-The start of a token comes from the clock of the API server. So a decision has the highest of three
-times: that of this server, that at which the API server signed the call, and the highest one in the
-tokens those people have joined with. The clocks may differ by ten seconds. A token that starts later
-than that is refused as not yet valid, so keep them in step all the same.
+A decision counts for the tokens issued before it. That holds for tokens and calls that one server
+signed, or servers whose clocks agree, and as long as this server runs. The start of a token comes
+from the clock of the API server. So a decision has the highest of three times: that of this server,
+that at which the API server signed the call, and the highest one in the tokens those people have
+joined with. For a call that took long, the time of this server counts only up to ten seconds after
+the call was signed, so somebody who was invited since then gets in. The start of its token is the
+time of a call, so a server signs one for each call. The clocks may differ by ten seconds. A token
+that starts later than that is refused as not yet valid, so keep them in step all the same.
 
 The rights of somebody who is in a room change through `UpdateParticipant`. When they come back to
-their session with another token, they keep the rights they have.
+their session with another token, they keep the rights they have. A change of the rights of somebody
+who is not there is answered with `not_found` and is not remembered.
 
 ## Limits
 
