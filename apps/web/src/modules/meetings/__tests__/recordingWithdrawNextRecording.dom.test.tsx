@@ -342,6 +342,19 @@ describe('the line that a device stays off because the server could not be asked
     page.stop();
   });
 
+  it('goes when the media room stops saying that it records and says it again before the page draws', async () => {
+    const { page } = await withdrawnFromFirst('has no answer');
+    await cut(page, true);
+    page.serverFails(true);
+    await page.event('rec-1', 'processing', 30, true);
+    await page.pass(1_000);
+    expect([page.live(), page.line()]).toEqual(['nothing', COULD_NOT_ASK]);
+
+    await page.flag(false, true);
+    expect([page.live(), page.line()]).toEqual(['nothing', SHARE_STOPPED]);
+    page.stop();
+  });
+
   it('goes with the next answer of the server, also when the clock of the computer has gone back since', async () => {
     const { page } = await withdrawnFromFirst('has no answer');
     await cut(page, true);
