@@ -354,10 +354,15 @@ impl StreamAllocator {
     }
 
     // streamallocator.go:389-470
-    /// Takes the bitrate of a REMB, once per REMB of the connection. In Go every down track calls it
-    /// for the same REMB, and a lock on one SSRC lets one of the calls through (D-12). With that lock
-    /// Go also drops a REMB with an empty list of SSRCs, and one locked to an SSRC that is not of the
-    /// video tracks. The port has no input for these two.
+    /// Takes the bitrate of a REMB.
+    ///
+    /// The caller calls this once for each REMB of the connection, whatever SSRCs the REMB names:
+    /// never once for each track, and without a filter on its list of SSRCs. With no video track
+    /// left the call does nothing.
+    ///
+    /// Go differs: every down track calls it for the same REMB, and its lock on one SSRC lets one of
+    /// those calls through. With that lock Go also drops a REMB with an empty list of SSRCs, and one
+    /// locked to an SSRC that is not of the video tracks. The port has no input for these two.
     ///
     /// Call [`Self::process`] first when [`Self::next_wake_up`] is not after the time of this call,
     /// and again after it, to handle what this call put in the queue.

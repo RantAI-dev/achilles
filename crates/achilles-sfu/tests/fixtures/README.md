@@ -676,7 +676,7 @@ Entry calls. The outputs are the answer if there is one, then `calls`, what the 
 | `set_allow_pause` | boolean | |
 | `set_channel_capacity` | bits per second | |
 | `on_remb` | bits per second | |
-| `on_remb_all` | bits per second, SSRCs. Every down track that was added calls `OnREMB` with this one report, in the order of adding, as they do in LiveKit. A port that takes a REMB once takes it once here | |
+| `on_remb_all` | bits per second, SSRCs. Every down track that was added calls `OnREMB` with this one report, in the order of adding, as they do in LiveKit. A port that takes a REMB once takes it once here. Where Go then drops a report that the port takes, see D-12 in `docs/port/livekit-differences.md` | |
 | `on_available_layers_changed`, `on_bitrate_availability_changed`, `on_max_published_spatial_changed`, `on_max_published_temporal_changed`, `on_subscription_changed`, `on_resume` | track | |
 | `on_subscribed_layer_changed` | track, layer | |
 | `is_subscribe_mutable` | track | boolean |
