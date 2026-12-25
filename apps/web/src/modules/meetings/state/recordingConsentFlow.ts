@@ -87,12 +87,18 @@ export interface SessionConsentState {
   roomCheck: RoomCheck;
   /** Pending while the page's own turning off has not reached the media session. */
   turningOff: Promise<void> | null;
-  /** The recording whose withdrawal could not be sent, for which the page turned the devices off; its answer or Stay ends that. */
-  offSinceWithdrawal: string | null;
-  /** `lastReconnectEpoch` when that withdrawal turned the devices off, to tell whether the connection was cut since. */
-  withdrawnAtReconnect: number;
+  /** The withdrawal that the person pressed last, until the page has dealt with its answer, a Stay or the end of its recording. */
+  withdrawal: FollowedWithdrawal | null;
   /** The recording that the page last saw stopping. */
   stoppingRecordingId: string | null;
+}
+
+export interface FollowedWithdrawal {
+  recordingId: string;
+  /** `lastReconnectEpoch` at the press, to tell whether the connection was cut since. */
+  atReconnect: number;
+  /** A try could not be sent, so the page turned the devices off. */
+  isOff: boolean;
 }
 
 export function createSessionConsentState(): SessionConsentState {
@@ -107,8 +113,7 @@ export function createSessionConsentState(): SessionConsentState {
     propDetail: { key: '', meeting: undefined, stamp: null },
     roomCheck: createRoomCheck(),
     turningOff: null,
-    offSinceWithdrawal: null,
-    withdrawnAtReconnect: 0,
+    withdrawal: null,
     stoppingRecordingId: null,
   };
 }
@@ -118,7 +123,7 @@ export function resetLiveSessionConsent(state: SessionConsentState): void {
   state.preReconnectMedia = null;
   state.lastReconnectEpoch = 0;
   state.turningOff = null;
-  state.offSinceWithdrawal = null;
+  state.withdrawal = null;
   resetRoomCheck(state.roomCheck);
   state.runTracker = createLivekitRunTracker();
 }

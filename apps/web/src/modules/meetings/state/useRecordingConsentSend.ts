@@ -15,7 +15,7 @@ import {
   type ConnectionConsent,
   type ConsentTarget,
 } from './recordingConsentSend';
-import { bringBackAfterWithdrawal, turnOffForWithdrawal } from './recordingRoomAnswer';
+import { bringBackAfterWithdrawal, followWithdrawal, turnOffForWithdrawal } from './recordingRoomAnswer';
 import { roomCheckLine, subscribeRoomCheck, type DevicesBack, type RoomCheckLine } from './recordingRoomCheck';
 import type { RecordingConsentPrompt, resolveDetailFetchedStamp, SessionConsentState } from './recordingConsentFlow';
 import { getEffectiveActiveRecording, hasRecordingConsent } from './recordingState';
@@ -100,12 +100,13 @@ export function useRecordingConsentSend(params: {
     const clickedOn = sessionRef.current;
     if (!clickedOn) return;
     const isSame = () => sessionRef.current === clickedOn;
-    const cutsAtPress = consent.lastReconnectEpoch;
+    const { recordingId } = withdrawTarget;
+    followWithdrawal(consent, recordingId);
     void withdrawConsent(withdrawTarget, async () => {
-      if (isSame()) await turnOffForWithdrawal(clickedOn, consent, withdrawTarget.recordingId);
+      if (isSame()) await turnOffForWithdrawal(clickedOn, consent, recordingId);
     }).then((outcome) => {
       if ((outcome !== 'done' && outcome !== 'unsupported') || !isSame()) return;
-      bringBackAfterWithdrawal(clickedOn, consent, isSame, false, consent.lastReconnectEpoch > cutsAtPress);
+      bringBackAfterWithdrawal(clickedOn, consent, isSame, recordingId);
     });
   }, [withdrawTarget, session, sessionRef, consent]);
   const stay = useCallback(() => {
@@ -113,7 +114,7 @@ export function useRecordingConsentSend(params: {
     if (!target || !clickedOn) return;
     const isSame = () => sessionRef.current === clickedOn;
     void stayAfterWithdrawal(target).then((isStored) => {
-      if (isStored && isSame()) bringBackAfterWithdrawal(clickedOn, consent, isSame, true);
+      if (isStored && isSame()) bringBackAfterWithdrawal(clickedOn, consent, isSame, target.recordingId, true);
     });
   }, [target, sessionRef, consent]);
   const retryStay = useCallback(() => {

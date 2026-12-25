@@ -12,7 +12,7 @@ import { restoreSessionTracks } from './consentSessionTracks';
 import { leavesOutInRoom, turnDevicesOff } from './recordingNoticeDevices';
 import {
   buildConsentPrompt, evaluateReconnectConsent, resolveReconnectMediaBase,
-  type LocalMediaFlags, type RecordingConsentPrompt, type SessionConsentState,
+  type FollowedWithdrawal, type LocalMediaFlags, type RecordingConsentPrompt, type SessionConsentState,
 } from './recordingConsentFlow';
 import {
   advanceLivekitRun, bindConsentedRecordingToRun, getRoomRecording, isRoomRecordingConsented, isServerNoneTooOld,
@@ -21,7 +21,7 @@ import {
 import {
   clearDevicesBack, endHold, followHeldDevices, noteDevicesBack, noteShareStopped, notifyRoomCheck, startRoomCheck, waitsForAnswer, type RoomAnswers, type RoomCheck,
 } from './recordingRoomCheck';
-import { hasOpenWithdrawal, withdrawalUnderWay } from './recordingConsentSend';
+import { hasOpenWithdrawal, openWithdrawals } from './recordingConsentSend';
 import { noteJoin, noteNamed } from './recordingNaming';
 import { holdsAfterReconnect, noteReconnectHold } from './recordingReconnectHold';
 import {
@@ -115,13 +115,10 @@ export async function bringDevicesBack(
   isPress = false
 ): Promise<void> {
   const check = consent.roomCheck;
-  if (consent.offSinceWithdrawal) {
-    if (!check.answers?.isOver(consent.offSinceWithdrawal)) return;
-    consent.offSinceWithdrawal = null;
-  } else if (check.answers?.isWithdrawalOpen()) {
-    // The answer to the withdrawal brings them back.
-    return;
-  }
+  const followed = followedWithdrawal(consent);
+  // The answer to the withdrawal brings them back, or a Stay does.
+  if ((followed?.isOff && !followed.isOver) || check.answers?.isWithdrawalOpen()) return;
+  consent.withdrawal = null;
   const { question } = check;
   const isStillValid = () =>
     isSessionActive() && check.question === question && (consent.prompt === null || Boolean(consent.prompt.leftOutUntilStay));
@@ -167,15 +164,41 @@ export function keepWanted(consent: SessionConsentState, session: MediaSession):
   consent.pendingReconnectRestore = null;
 }
 
+/** Called at the press, and by a try that could not be sent. The page follows one withdrawal, the one pressed last. */
+export function followWithdrawal(consent: SessionConsentState, recordingId: string): FollowedWithdrawal {
+  if (consent.withdrawal?.recordingId !== recordingId) {
+    consent.withdrawal = { recordingId, atReconnect: consent.lastReconnectEpoch, isOff: false };
+  }
+  return consent.withdrawal;
+}
+
+/**
+ * Where the withdrawal that the page follows stands for the devices, worked out from the press, the cuts since and what
+ * is known of its recording. Every place that asks reads it here.
+ */
+export function followedWithdrawal(consent: SessionConsentState) {
+  const followed = consent.withdrawal;
+  if (!followed) return null;
+  const { recordingId, isOff } = followed;
+  const wasCut = consent.lastReconnectEpoch > followed.atReconnect;
+  return {
+    recordingId,
+    isOff,
+    isOver: consent.roomCheck.answers?.isOver(recordingId) ?? false,
+    /** A try that could not be sent turned the devices off, or a cut before the answer did. */
+    areOff: isOff || wasCut,
+    /** The end of the recording gives them back: as after any cut, or because the page said that they wait for it. */
+    isDueAtEnd: wasCut || (isOff && consent.stoppingRecordingId === recordingId),
+  };
+}
+
 /** The withdrawal could not be sent: the devices go off, and what the person had on is kept for later. */
 export async function turnOffForWithdrawal(session: MediaSession, consent: SessionConsentState, recordingId: string): Promise<void> {
   // A try that fails after the recording has ended keeps nobody out of anything.
   if (consent.roomCheck.answers?.isOver(recordingId)) return;
-  if (!consent.offSinceWithdrawal) {
-    keepWanted(consent, session);
-    consent.withdrawnAtReconnect = consent.lastReconnectEpoch;
-  }
-  consent.offSinceWithdrawal = recordingId;
+  const followed = followWithdrawal(consent, recordingId);
+  if (!followed.isOff) keepWanted(consent, session);
+  followed.isOff = true;
   turnDevicesOff(session, consent);
   notifyRoomCheck(consent.roomCheck);
   await consent.turningOff;
@@ -183,19 +206,21 @@ export async function turnOffForWithdrawal(session: MediaSession, consent: Sessi
 
 /** That recording ended and no line told the person: the devices stay off, and from here the buttons say what is on. */
 export function leaveDevicesOff(consent: SessionConsentState): void {
-  consent.offSinceWithdrawal = null;
+  consent.withdrawal = null;
   consent.preReconnectMedia = { micOn: false, cameraOn: false, screenSharing: false };
   notifyRoomCheck(consent.roomCheck);
 }
 
-/** The withdrawal, or a Stay after it, has its answer: only the recording that runs now can still keep a device off. */
+/** The withdrawal from that recording, or a Stay after it, has its answer: only the recording that runs now can still keep a device off. */
 export function bringBackAfterWithdrawal(
-  session: MediaSession, consent: SessionConsentState, isSessionActive: () => boolean, isPress = false, wasCut = false
+  session: MediaSession, consent: SessionConsentState, isSessionActive: () => boolean, recordingId: string, isPress = false
 ): void {
-  // A cut while the withdrawal had no answer turned the devices off, and nothing has brought them back.
-  if (!consent.offSinceWithdrawal && !wasCut) return;
-  consent.offSinceWithdrawal = null;
+  const followed = followedWithdrawal(consent);
+  // An answer about a recording before it says nothing about the withdrawal that the page follows now.
+  if (followed?.recordingId !== recordingId) return;
+  consent.withdrawal = null;
   notifyRoomCheck(consent.roomCheck);
+  if (!followed.areOff) return;
   if (!consent.roomCheck.isHolding && consent.roomCheck.answers?.mayPublish()) void bringDevicesBack(session, consent, isSessionActive, isPress);
 }
 
@@ -321,12 +346,12 @@ export function createRoomAnswers(params: {
     const running = getRoomRecording(meeting, epoch, consent.runTracker.prevRecording, detailFetched, consent.runTracker);
     return !running.isActive || (running.recordingId !== null && running.recordingId !== recordingId);
   };
-  // From the press on: until the first answer no device is off for it yet.
-  const isWithdrawalOpen = () => {
-    const recordingId = consent.offSinceWithdrawal ?? withdrawalUnderWay(meetingId);
-    return recordingId !== null && hasOpenWithdrawal(recordingId) && !isOver(recordingId);
+  // From the press on, and for any recording that still runs, whatever became of a withdrawal from one before it.
+  const isWithdrawalOpen = () => openWithdrawals(meetingId).some((recordingId) => !isOver(recordingId));
+  const isOffForWithdrawal = () => {
+    const followed = consent.withdrawal;
+    return followed !== null && followed.isOff && hasOpenWithdrawal(followed.recordingId) && !isOver(followed.recordingId);
   };
-  const isOffForWithdrawal = () => consent.offSinceWithdrawal !== null && isWithdrawalOpen();
   const isAllowed = (roomIsRecording: boolean, afterReconnect: boolean): boolean => {
     const now = known();
     if (now.meeting?.kind === 'call') return true;
@@ -392,8 +417,8 @@ export async function resumeAfterStay(params: {
   const { prompt, session, consent, isSessionActive } = params;
   const { reason } = prompt;
   const check = consent.roomCheck;
-  const wasOff = consent.offSinceWithdrawal !== null;
-  consent.offSinceWithdrawal = null;
+  const wasOff = Boolean(consent.withdrawal?.isOff);
+  consent.withdrawal = null;
   if (prompt.leftOutUntilStay) {
     if (wasOff && !check.isHolding) await bringDevicesBack(session, consent, isSessionActive, true);
     return null;
@@ -468,8 +493,8 @@ export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void
   const wasChangingDevices = check.isChangingDevices || check.renewal !== null;
   if (check.isHolding && !cut && !reconnected && !wasChangingDevices) {
     consent.preReconnectMedia = followHeldDevices(check, consent.preReconnectMedia, localFlags(snapshot));
-  } else if (!check.isHolding && !wasChangingDevices && !consent.offSinceWithdrawal && !withdrawalUnderWay(meeting.id)) {
-    // While a withdrawal waits, what was on at the press stays what the person wants on.
+  } else if (!check.isHolding && !wasChangingDevices && !consent.withdrawal) {
+    // While the page follows a withdrawal, what was on at the press stays what the person wants on.
     consent.preReconnectMedia = decision.nextPreReconnect;
   }
   if (reconnected) check.isChangingDevices = false;

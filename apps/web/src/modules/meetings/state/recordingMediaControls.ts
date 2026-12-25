@@ -39,7 +39,7 @@ export function wrapSessionMediaControls(
       return;
     }
     // That recording is over, so from here the person's own presses say what they want on.
-    if (on && isSessionActive() && consent.prompt === null) consent.offSinceWithdrawal = null;
+    if (on && isSessionActive() && consent.prompt === null) consent.withdrawal = null;
     const answers = on && isSessionActive() ? check.answers : null;
     if (answers?.isTooOld()) {
       if (track !== 'screenShare') recordIntent(track, true);

@@ -115,9 +115,9 @@ export const hasWithdrawn = (recordingId: string): boolean => withdrawn.has(reco
 export const hasOpenWithdrawal = (recordingId: string): boolean =>
   [...blocked.values()].some((block) => block.recordingId === recordingId && !block.isLeft);
 
-/** The recording of a withdrawal on the connection of now that the server has not answered for good. */
-export const withdrawalUnderWay = (meetingId: string): string | null =>
-  [...blocked.values()].find((block) => block.meetingId === meetingId && !block.isLeft && !block.failed)?.recordingId ?? null;
+/** Every recording of the meeting with such a withdrawal: one that ended can have left its own behind. */
+export const openWithdrawals = (meetingId: string): string[] =>
+  [...blocked.values()].filter((block) => block.meetingId === meetingId && !block.isLeft).map((block) => block.recordingId);
 
 function cancel(entry: Entry): void {
   entry.job += 1;
