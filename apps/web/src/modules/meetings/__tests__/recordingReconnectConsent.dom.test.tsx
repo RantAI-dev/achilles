@@ -39,7 +39,7 @@ function makeMeeting(activeRecording: ActiveRecordingResponse | null, updatedAt 
 }
 
 function makeRec(id: string, updatedAt = T2): ActiveRecordingResponse {
-  return { id, sessionNumber: 1, status: 'recording', startedBy: HOST_ID, startedAt: updatedAt, updatedAt, consentEnforced: false };
+  return { id, sessionNumber: 1, status: 'recording', startedBy: HOST_ID, startedAt: updatedAt, updatedAt, isConsentEnforced: false };
 }
 
 class ReconnectFakeSession implements MediaSession {

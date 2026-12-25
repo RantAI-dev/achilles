@@ -245,7 +245,7 @@ describe('recordingState monotonicity, consent, and reconciliation', () => {
     resetRecordingConsent();
   });
 
-  it('keeps consentEnforced of a recording when a later update does not say', () => {
+  it('keeps isConsentEnforced of a recording when a later update does not say', () => {
     const frame = (updatedAt: string, more: Record<string, unknown> = {}) =>
       parseMeetingRecordingChangedFrame({
         type: 'event',
@@ -265,29 +265,29 @@ describe('recordingState monotonicity, consent, and reconciliation', () => {
           },
         },
       })!;
-    const enforced = () => toActiveRecordingResponse(getMonotonicRecording(0, 'm-1')!)?.consentEnforced;
+    const enforced = () => toActiveRecordingResponse(getMonotonicRecording(0, 'm-1')!)?.isConsentEnforced;
 
     recordRecordingChange(0, frame('2026-12-14T10:00:01.000Z'));
     expect(enforced()).toBe(false);
-    recordRecordingChange(0, frame('2026-12-14T10:00:02.000Z', { consentEnforced: true }));
+    recordRecordingChange(0, frame('2026-12-14T10:00:02.000Z', { isConsentEnforced: true }));
     expect(enforced()).toBe(true);
     recordRecordingChange(0, frame('2026-12-14T10:00:03.000Z'));
     expect(enforced()).toBe(true);
-    recordRecordingChange(0, frame('2026-12-14T10:00:04.000Z', { consentEnforced: false }));
+    recordRecordingChange(0, frame('2026-12-14T10:00:04.000Z', { isConsentEnforced: false }));
     expect(enforced()).toBe(false);
   });
 
-  it('takes a missing consentEnforced from the detail only for the same recording', () => {
+  it('takes a missing isConsentEnforced from the detail only for the same recording', () => {
     const active = (id: string, startedAt: string) => ({
       id, sessionNumber: 1, status: 'recording' as const, startedBy: 'u-1', startedAt, updatedAt: startedAt,
     });
     const merged = (eventId: string) =>
       reconcileActiveRecording({
-        detailActive: { ...active('rec-1', '2026-12-14T10:00:00.000Z'), consentEnforced: true },
+        detailActive: { ...active('rec-1', '2026-12-14T10:00:00.000Z'), isConsentEnforced: true },
         wsEntry: { ...active(eventId, '2026-12-14T10:05:00.000Z'), endedAt: null, endReason: null },
       });
-    expect(merged('rec-1').activeRecording).toMatchObject({ id: 'rec-1', consentEnforced: true });
-    expect(merged('rec-2').activeRecording).toMatchObject({ id: 'rec-2', consentEnforced: false });
+    expect(merged('rec-1').activeRecording).toMatchObject({ id: 'rec-1', isConsentEnforced: true });
+    expect(merged('rec-2').activeRecording).toMatchObject({ id: 'rec-2', isConsentEnforced: false });
   });
 
   it('orders updates monotonically and never lets an older or terminal event hide a newer active recording', () => {

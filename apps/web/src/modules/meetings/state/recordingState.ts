@@ -18,7 +18,7 @@ export interface MonotonicRecordingEntry {
   endedAt: string | null;
   endReason: RecordingEndReason | null;
   updatedAt: string;
-  consentEnforced?: boolean;
+  isConsentEnforced?: boolean;
   receivedAtMs?: number;
   receivedSeq?: number;
 }
@@ -271,14 +271,14 @@ export function frameToMonotonicEntry(
     endedAt: frame.endedAt,
     endReason: frame.endReason,
     updatedAt: frame.updatedAt,
-    ...(frame.consentEnforced === undefined ? {} : { consentEnforced: frame.consentEnforced }),
+    ...(frame.isConsentEnforced === undefined ? {} : { isConsentEnforced: frame.isConsentEnforced }),
   };
 }
 
 export function toActiveRecordingResponse(
   entry: Pick<
     MonotonicRecordingEntry,
-    'id' | 'sessionNumber' | 'status' | 'startedBy' | 'startedAt' | 'updatedAt' | 'consentEnforced'
+    'id' | 'sessionNumber' | 'status' | 'startedBy' | 'startedAt' | 'updatedAt' | 'isConsentEnforced'
   >
 ): ActiveRecordingResponse | null {
   if (!isActiveRecordingStatus(entry.status)) return null;
@@ -289,7 +289,7 @@ export function toActiveRecordingResponse(
     startedBy: entry.startedBy,
     startedAt: entry.startedAt,
     updatedAt: entry.updatedAt,
-    consentEnforced: entry.consentEnforced ?? false,
+    isConsentEnforced: entry.isConsentEnforced ?? false,
   };
 }
 
@@ -304,7 +304,7 @@ export function recordRecordingChange(
     receivedSeq: nextRecordingClockSeq(),
   };
   const existing = monotonicRecordings.get(key);
-  if (existing?.id === candidate.id) candidate.consentEnforced ??= existing.consentEnforced;
+  if (existing?.id === candidate.id) candidate.isConsentEnforced ??= existing.isConsentEnforced;
   let unexpectedRecorded = false;
   let endedRecorded = false;
 
@@ -331,7 +331,7 @@ export function recordRecordingChange(
     return false;
   }
   monotonicRecordings.set(key, candidate);
-  noteNamed(epoch, frame.meetingId, { id: candidate.id, consentEnforced: frame.consentEnforced }, candidate.receivedSeq!);
+  noteNamed(epoch, frame.meetingId, { id: candidate.id, isConsentEnforced: frame.isConsentEnforced }, candidate.receivedSeq!);
   notify();
   return true;
 }
@@ -375,7 +375,7 @@ export function markDetailFetchSucceeded(
   epoch: number,
   meetingId: string,
   asked?: DetailFetchStamp,
-  active: Pick<ActiveRecordingResponse, 'id' | 'consentEnforced'> | null = null
+  active: Pick<ActiveRecordingResponse, 'id' | 'isConsentEnforced'> | null = null
 ): void {
   const key = trackerKey(epoch, meetingId);
   const started = asked ?? inFlightDetailFetches.get(key);
@@ -428,9 +428,9 @@ export function reconcileActiveRecording({
   if (detailActive && wsEntry) {
     if (isRecordingUpdateAtLeastAsNew(wsEntry, detailActive)) {
       // An event can leave the value out that a fetch has for the same recording.
-      const consentEnforced =
-        wsEntry.consentEnforced ?? (wsEntry.id === detailActive.id ? detailActive.consentEnforced : undefined);
-      mergedActive = toActiveRecordingResponse({ ...wsEntry, consentEnforced });
+      const isConsentEnforced =
+        wsEntry.isConsentEnforced ?? (wsEntry.id === detailActive.id ? detailActive.isConsentEnforced : undefined);
+      mergedActive = toActiveRecordingResponse({ ...wsEntry, isConsentEnforced });
     } else {
       mergedActive = detailActive;
     }

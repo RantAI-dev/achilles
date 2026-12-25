@@ -232,7 +232,7 @@ export function useMeetingSession(
       if (isStale()) return;
 
       const joinedActive = isCall ? null : noteJoinAnswer(requestEpoch, targetMeetingId, joined, askedSeq);
-      if (joinedActive && !joinedActive.consentEnforced && !hasRecordingConsent(joinedActive.id)) {
+      if (joinedActive && !joinedActive.isConsentEnforced && !hasRecordingConsent(joinedActive.id)) {
         setPrompt(
           buildConsentPrompt(joinedActive.id, 'post_join', {
             openedAtTerminalSeq: getTerminalRecordingSeq(requestEpoch, targetMeetingId),

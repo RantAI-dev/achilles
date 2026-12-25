@@ -23,7 +23,7 @@ const T2 = '2026-12-14T10:01:00.000Z';
 const T3 = '2026-12-14T10:02:00.000Z';
 
 function makeRec(id: string, updatedAt = T2): ActiveRecordingResponse {
-  return { id, sessionNumber: 1, status: 'recording', startedBy: HOST_ID, startedAt: updatedAt, updatedAt, consentEnforced: false };
+  return { id, sessionNumber: 1, status: 'recording', startedBy: HOST_ID, startedAt: updatedAt, updatedAt, isConsentEnforced: false };
 }
 
 function makeMeeting(
