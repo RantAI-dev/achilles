@@ -11,6 +11,11 @@ const AWAY_REHEARSAL_MS = 30 * SECOND;
 const gap = (a: Span, b: Span): number => Math.max(b.start - a.end, a.start - b.end, 0);
 const touches = (a: Span, b: Span): boolean => a.start < b.end && a.end > b.start;
 
+export const noPlace = (config: SoakConfig): Error => {
+  const away = (config.rehearsal ? AWAY_REHEARSAL_MS : AWAY_MS) / SECOND;
+  return new Error(`the plan has no place where the signalling can be lost, ${away} s away from every change of load`);
+};
+
 /**
  * The first minute from `from` on that is far enough from every change of load, so that a slow return
  * is the server's own. A rehearsal is too short for that at times and takes the farthest minute.
@@ -41,5 +46,5 @@ export function placeSignalLoss(
     }
   }
   if (config.rehearsal && farthest) return farthest;
-  throw new Error(`the plan has no place where the signalling can be lost, ${wanted / SECOND} s away from every change of load`);
+  throw noPlace(config);
 }

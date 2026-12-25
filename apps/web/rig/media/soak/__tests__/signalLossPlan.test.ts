@@ -41,6 +41,8 @@ describe('where the signalling is lost', () => {
     // Pieces of 4 minutes without overload can not hold a minute that is 2 minutes away from both ends.
     expect(() => buildPlan({ ...full, overloadOffMs: 4 * MIN })).toThrow('no place');
     expect(() => buildPlan(buildConfig({ ...given, hours: 5 }))).toThrow('no place');
+    // Two hours hold one reload only, which loads the page again.
+    expect(() => buildPlan(buildConfig({ ...given, hours: 2 }))).toThrow('no place where the signalling can be lost, 120 s');
   });
 
   test('a rehearsal takes the place with the most distance and says how much that is', () => {
