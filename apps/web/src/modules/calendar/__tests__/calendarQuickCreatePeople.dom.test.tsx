@@ -1,10 +1,11 @@
 // Guests and rooms in quick create: free rooms only, a booked room holds Save, true free/busy lines,
 // and the guest field's keys.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toaster } from 'sonner';
 import { ME } from '../../../auth/__tests__/fakeServer';
+import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { expectAbsent } from '../../../test/expectAbsent';
 import { eventRow } from './calendarFocus.harness';
 import {
@@ -76,8 +77,50 @@ describe('quick create rooms', () => {
     await user.click(within(form).getByRole('button', { name: 'Add room' }));
     await user.click(await within(form).findByRole('button', { name: /Focus Pod/ }));
     await user.click(within(form).getByRole('button', { name: 'More options' }));
-    expect((await screen.findByRole('dialog', { name: /New Event/ })).textContent).toContain('Focus Pod');
+    await screen.findByRole('dialog', { name: /New Event/ });
+    // The full form lists every room by name, so only the prefill shows which one was chosen.
+    expect(useCalendarUiStore.getState().createEventPrefill?.roomId).toBe(ROOM_TWO_ID);
   });
+
+  it('keeps the retry open when its own booking shows the room as taken after an unclear failure', async () => {
+    let tries = 0;
+    const own = bookingEntry({ roomId: ROOM_TWO_ID, startAt: '2026-12-15T11:00:00.000Z', endAt: '2026-12-15T12:00:00.000Z', bookedById: ME.user.id });
+    const flaky = {
+      ...booked,
+      'GET /v1/calendar/rooms/timeline': () => Response.json({ data: tries > 0 ? [own] : [], nextCursor: null }),
+      'POST /v1/calendar/events': (req: { body: unknown }) => (++tries === 1 ? new Response(null, { status: 503 }) : saved(req)),
+    };
+    const { user, form, calls, queryClient } = await draftAt('11:00', flaky);
+    await user.click(within(form).getByRole('button', { name: 'Add room' }));
+    await user.click(await within(form).findByRole('button', { name: /Focus Pod/ }));
+    await user.type(within(form).getByRole('textbox', { name: 'Title' }), 'Retro{Enter}');
+    await waitFor(() => expect(tries).toBe(1));
+    const timelineReads = () => calls.filter((c) => c.path.startsWith('/v1/calendar/rooms/timeline')).length;
+    const before = timelineReads();
+    await act(() => queryClient.invalidateQueries({ queryKey: ['cal'] }));
+    await waitFor(() => expect(timelineReads()).toBeGreaterThan(before));
+    expectAbsent(within(form).queryByText('Booked at this time'));
+
+    await user.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(tries).toBe(2));
+    const keys = calls.filter((c) => c.method === 'POST' && c.path === '/v1/calendar/events').map((c) => c.headers?.get('Idempotency-Key'));
+    expect(keys[1]).toBe(keys[0]);
+    expect(await screen.findByText('Created “Retro”')).toBeTruthy();
+  }, 15_000);
+
+  it('drops a chosen room that is archived while the draft is open', async () => {
+    let list = rooms;
+    const changing = { ...booked, 'GET /v1/calendar/rooms': () => Response.json({ data: list, nextCursor: null }) };
+    const { user, form, calls, queryClient } = await draftAt('11:00', changing);
+    await user.click(within(form).getByRole('button', { name: 'Add room' }));
+    await user.click(await within(form).findByRole('button', { name: /Focus Pod/ }));
+    await user.type(within(form).getByRole('textbox', { name: 'Title' }), 'Retro');
+    list = [rooms[0]];
+    await act(() => queryClient.invalidateQueries({ queryKey: ['cal'] }));
+    await waitFor(() => expectAbsent(within(form).queryByRole('button', { name: /Remove room/ })));
+    await user.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST' && c.path === '/v1/calendar/events')?.body).toMatchObject({ roomId: null }));
+  }, 15_000);
 });
 
 describe('quick create guests', () => {
@@ -107,7 +150,7 @@ describe('quick create guests', () => {
     expect(screen.getByRole('dialog', { name: 'New event' })).toBeTruthy();
   });
 
-  it('says a hidden calendar is hidden, not free, and dates a long busy block', async () => {
+  it('says a hidden calendar is hidden, not free, and dates a long busy block from the day it began', async () => {
     const hidden = { 'POST /v1/calendar/free-busy': () => Response.json({ data: [{ userId: GRACE_ID, visibility: 'hidden', busy: [] }], nextCursor: null }) };
     const { user, form } = await draftAt('09:00', hidden);
     await user.type(within(form).getByRole('combobox', { name: 'Add guests' }), 'gra{Enter}');
@@ -118,6 +161,6 @@ describe('quick create guests', () => {
     const long = teamBusyHandlers([busyRow('2026-12-14T23:00:00.000Z', '2026-12-15T23:00:00.000Z')]);
     const again = await draftAt('09:00', long);
     await again.user.type(within(again.form).getByRole('combobox', { name: 'Add guests' }), 'gra{Enter}');
-    expect(await within(again.form).findByText(/Grace is busy 23:00 – Tue 23:00/)).toBeTruthy();
+    expect(await within(again.form).findByText(/Grace is busy Mon, Dec 14 23:00 – Tue 23:00/)).toBeTruthy();
   });
 });

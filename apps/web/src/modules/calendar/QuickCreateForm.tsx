@@ -3,7 +3,7 @@ import { Popover } from '@base-ui/react/popover';
 import { Check, ChevronDown, Clock, Maximize2, X } from 'lucide-react';
 import type { RoomResponse } from '../../api/clients/calendar';
 import type { TeamResponse } from '../../api/clients/teams';
-import { formatMutationError } from '../../api/errors';
+import { formatMutationError, isApiError } from '../../api/errors';
 import { useCreateEvent, useFreeBusy } from '../../api/queries/useCalendar';
 import { Button } from '../../components/ui/button';
 import { MenuContent, MenuRadioGroup, MenuRadioItem, MenuRoot, MenuTrigger } from '../../components/ui/menu';
@@ -56,8 +56,13 @@ export const QuickCreateForm: React.FC<QuickCreateFormProps> = (props) => {
   const { title, layer } = draft;
   const patch = (next: Partial<QuickDraft>) => setQuickDraft({ ...draft, ...next });
   const [guestIds, setGuestIds] = useState<string[]>([]);
-  const [roomId, setRoomIdState] = useState('');
+  const [pickedRoomId, setRoomIdState] = useState('');
+  // A room archived while the draft is open drops out of the list, so it must not stay chosen.
+  const roomId = rooms.some((r) => r.id === pickedRoomId) ? pickedRoomId : '';
   const [error, setError] = useState<string | null>(null);
+  // After a network error or a 5xx the event may exist, and its own booking then shows the room as
+  // taken. As in the full form, the retry with the same key stays possible while room and time hold.
+  const [ambiguousSlot, setAmbiguousSlot] = useState<string | null>(null);
   const submitting = useRef(false);
   // One key per draft, as the full form keeps one per opening: a retry after a lost reply, even at a
   // new time, is the same request, and the server answers it instead of creating a second event.
@@ -77,7 +82,8 @@ export const QuickCreateForm: React.FC<QuickCreateFormProps> = (props) => {
   const nextFree =
     freeBusy.data && clashes.length > 0 ? nextFreeStart(freeBusy.data, fromMs, durationMs, Date.parse(dayWindow.toAt)) : null;
   const open = freeRooms(rooms, roomBookings, fromMs, fromMs + durationMs);
-  const roomBooked = Boolean(roomId) && roomsState === 'ready' && !open.some((r) => r.id === roomId);
+  const slotKey = JSON.stringify([roomId, draft.date, draft.startHour, draft.endHour]);
+  const roomBooked = Boolean(roomId) && roomsState === 'ready' && !open.some((r) => r.id === roomId) && ambiguousSlot !== slotKey;
   const hidden = freeBusy.data?.filter((e) => e.visibility === 'hidden') ?? [];
   const holiday = holidayByDate.get(draft.date);
   const notice = holiday
@@ -156,6 +162,7 @@ export const QuickCreateForm: React.FC<QuickCreateFormProps> = (props) => {
         showToast(`Could not create “${trimmed}”`, formatMutationError(err), 'info');
         return;
       }
+      setAmbiguousSlot(!isApiError(err) || err.status >= 500 ? slotKey : null);
       await handleEventMutationError(err, {
         resolvedRoomId: roomId || null,
         isAllDay: false,
@@ -175,8 +182,13 @@ export const QuickCreateForm: React.FC<QuickCreateFormProps> = (props) => {
 
   const layerItem = layerItems.find((l) => l.id === layer) ?? layerItems[0];
   const firstName = (id: string) => users.find((u) => u.id === id)?.name.split(' ')[0] ?? 'A guest';
+  const clashStartDate = clashes[0] ? instantToWallClock(clashes[0].startAt, timeZone).slice(0, 10) : '';
+  // A block that began on an earlier day names that day too, or its start reads as the draft's day.
+  const clashSpan = clashes[0]
+    ? `${clashStartDate !== draft.date ? `${formatShortDate(clashStartDate)} ` : ''}${spanAfterDay(clashes[0].startAt, clashes[0].endAt, clashStartDate, timeZone)}`
+    : '';
   const clashText = clashes[0]
-    ? `${firstName(clashes[0].userId)}${clashes.length > 1 ? ` and ${clashes.length - 1} more are` : ' is'} busy ${spanAfterDay(clashes[0].startAt, clashes[0].endAt, instantToWallClock(clashes[0].startAt, timeZone).slice(0, 10), timeZone)}`
+    ? `${firstName(clashes[0].userId)}${clashes.length > 1 ? ` and ${clashes.length - 1} more are` : ' is'} busy ${clashSpan}`
     : '';
 
   return (
@@ -290,7 +302,7 @@ export const QuickCreateForm: React.FC<QuickCreateFormProps> = (props) => {
       ) : null}
 
       {!isGuest && rooms.length > 0 && (
-        <QuickCreateRoom rooms={rooms} free={open} state={roomsState} roomId={roomId} onChange={setRoomId} />
+        <QuickCreateRoom rooms={rooms} free={open} state={roomsState} roomId={roomId} booked={roomBooked} onChange={setRoomId} />
       )}
 
       {error && <p role="alert" className={`mt-1 text-xs ${toneClass('red')} text-[var(--ce-text)]`}>{error}</p>}
