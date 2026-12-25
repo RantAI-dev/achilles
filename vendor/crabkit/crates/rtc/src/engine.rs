@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crabkit_proto as pb;
+use crabkit_sfu::Codec;
 use crabkit_sfu::audio_level::AudioLevelConfig;
 use std::collections::{HashMap as FxHashMap, HashSet as FxHashSet};
 use str0m::net::{Protocol, Receive};
@@ -125,6 +126,8 @@ pub struct Engine {
     pub(crate) info_changed: Vec<Pid>,
     /// participants with coalesced UpdateTrackSettings waiting for the tick
     pub(crate) settings_dirty: Vec<Pid>,
+    /// requests for a key frame that came too soon after the last one
+    pub(crate) kept_keyframes: FxHashSet<(TrackKey, u8, Codec)>,
     pub(crate) started: Instant,
     /// simulated speaker updates to turn off: (room, sid) → when (one per participant)
     pub(crate) simulated_speaker_off: FxHashMap<(String, String), Instant>,
@@ -197,6 +200,7 @@ impl Engine {
             armed_deadline: None,
             info_changed: Vec::new(),
             settings_dirty: Vec::new(),
+            kept_keyframes: Default::default(),
             started: Instant::now(),
             simulated_speaker_off: FxHashMap::default(),
             tls_fallback: FxHashMap::default(),
