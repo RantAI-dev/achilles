@@ -1,5 +1,6 @@
-/** Table of broken-server rules and proofs for the eight cases in this PR. */
+/** Table of broken-server rules and proofs for eight of the cases. */
 import { expect, test } from 'bun:test';
+import type { Commands } from '../../driver/protocol.ts';
 import type { RigEvent } from '../../types.ts';
 import type { Case, Stage } from '../types.ts';
 import { lastWord } from '../suite/lastWord.ts';
@@ -16,6 +17,23 @@ const through = (which: Case, wrap: (stage: Stage) => Partial<Stage>): Case => (
   ...which,
   run: (stage) => which.run({ ...stage, ...wrap(stage) }),
 });
+
+type AnyTell = (who: string, name: string, needs: Record<string, unknown>) => Promise<unknown>;
+
+/** The case with somebody between it and the pages. */
+const tells = (which: Case, instead: (tell: AnyTell, ...asked: Parameters<AnyTell>) => Promise<unknown>): Case =>
+  through(which, (stage) => ({ tell: ((...asked) => instead(stage.tell as AnyTell, ...asked)) as AnyTell as Stage['tell'] }));
+
+type View = Commands['look']['gives'];
+
+/** What this person sees is changed. `nth` counts the looks from 1. */
+const looks = (which: Case, person: string, change: (view: View, nth: number) => View): Case => {
+  let nth = 0;
+  return tells(which, async (tell, who, name, needs) => {
+    const out = await tell(who, name, needs);
+    return who === person && name === 'look' ? change(out as View, ++nth) : out;
+  });
+};
 
 const patchParticipants = (
   e: RigEvent,
@@ -113,27 +131,17 @@ const ROWS: Row[] = [
   },
   {
     name: 'left-while-away: cleo remains in ben look()',
-    which: through(leftWhileAway, (stage) => ({
-      tell: (async (who: any, name: any, needs: any) => {
-        const out = await stage.tell(who, name, needs);
-        if (who === 'ben' && name === 'look') {
-          return { ...(out as any), others: [{ identity: 'cleo', sid: 'PA_stale', tracks: [] }] };
-        }
-        return out;
-      }) as Stage['tell'],
-    })),
+    which: looks(leftWhileAway, 'ben', (view) => ({ ...view, others: [{ identity: 'cleo', sid: 'PA_stale', tracks: [] }] })),
     result: 'fail',
     checkOrReason: 'ben room view no longer lists cleo',
   },
   {
     name: 'left-while-away (C): ben resumes before cleo leaves',
-    which: through(leftWhileAway, (stage) => ({
-      tell: (async (who: any, name: any, needs: any) => {
-        const out = await stage.tell(who, name, needs);
-        if (name === 'holdSignal' && needs.on) await stage.tell(who, name, { on: false });
-        return out;
-      }) as Stage['tell'],
-    })),
+    which: tells(leftWhileAway, async (tell, who, name, needs) => {
+      const out = await tell(who, name, needs);
+      if (name === 'holdSignal' && needs.on) await tell(who, name, { on: false });
+      return out;
+    }),
     result: 'not-tested',
     checkOrReason: 'ben reconnected before cleo left',
   },
@@ -295,15 +303,11 @@ const ROWS: Row[] = [
   },
   {
     name: 'subscribe-rounds (A2): last rapid subscribe lost',
-    which: through(subscribeRounds, (stage) => {
+    which: tells(subscribeRounds, (() => {
       let n = 0;
-      return {
-        tell: ((who: any, name: any, needs: any) => {
-          if (name === 'subscribe' && needs.on && ++n === 70) return Promise.resolve(null);
-          return stage.tell(who, name, needs);
-        }) as Stage['tell'],
-      };
-    }),
+      return (tell, who, name, needs) =>
+        name === 'subscribe' && needs.on && ++n === 70 ? Promise.resolve(null) : tell(who, name, needs);
+    })()),
     result: 'fail',
     checkOrReason: 'ben still receives ana camera after rapid rounds',
   },
@@ -330,64 +334,31 @@ const ROWS: Row[] = [
   // publish-again rules + Proof D
   {
     name: 'publish-again: old track kept by viewer',
-    which: through(publishAgain, (stage) => ({
-      tell: (async (who: any, name: any, needs: any) => {
-        const out = await stage.tell(who, name, needs);
-        if (who === 'ben' && name === 'look') {
-          const view = out as any;
-          return {
-            ...view,
-            others: view.others.map((p: any) =>
-              p.identity === 'ana' ? { ...p, tracks: [...p.tracks, { source: 'camera', sid: 'TR_old', muted: false }] } : p),
-          };
-        }
-        return out;
-      }) as Stage['tell'],
+    which: looks(publishAgain, 'ben', (view) => ({
+      ...view,
+      others: view.others.map((p) =>
+        (p.identity === 'ana' ? { ...p, tracks: [...p.tracks, { source: 'camera', sid: 'TR_old', muted: false }] } : p)),
     })),
     result: 'fail',
     checkOrReason: 'round 1: nobody keeps the old track and ana sid is unchanged',
   },
   {
     name: 'publish-again: ana sid changes on republish',
-    which: through(publishAgain, (stage) => {
-      let looks = 0;
-      return {
-        tell: (async (who: any, name: any, needs: any) => {
-          const out = await stage.tell(who, name, needs);
-          if (who === 'ana' && name === 'look' && ++looks >= 2) {
-            const view = out as any;
-            return { ...view, me: { ...view.me, sid: 'PA_changed' } };
-          }
-          return out;
-        }) as Stage['tell'],
-      };
-    }),
+    which: looks(publishAgain, 'ana', (view, nth) => (nth < 2 ? view : { ...view, me: { ...view.me, sid: 'PA_changed' } })),
     result: 'fail',
     checkOrReason: 'round 1: nobody keeps the old track and ana sid is unchanged',
   },
   {
     name: 'publish-again (D): racing subscribe lost to unpublish',
-    which: through(publishAgain, (stage) => ({
-      tell: ((who: any, name: any, needs: any) => {
-        if (who === 'ben' && name === 'subscribe' && needs.on) {
-          return Promise.reject(new Error('ana does not publish camera'));
-        }
-        return stage.tell(who, name, needs);
-      }) as Stage['tell'],
-    })),
+    which: tells(publishAgain, (tell, who, name, needs) =>
+      (who === 'ben' && name === 'subscribe' && needs.on ? Promise.reject(new Error('ana does not publish camera')) : tell(who, name, needs))),
     result: 'not-tested',
     checkOrReason: 'ben subscribe reached the page after ana unpublished camera',
   },
   {
     name: 'publish-again: unexpected subscribe error fails case',
-    which: through(publishAgain, (stage) => ({
-      tell: ((who: any, name: any, needs: any) => {
-        if (who === 'ben' && name === 'subscribe' && needs.on) {
-          return Promise.reject(new Error('boom'));
-        }
-        return stage.tell(who, name, needs);
-      }) as Stage['tell'],
-    })),
+    which: tells(publishAgain, (tell, who, name, needs) =>
+      (who === 'ben' && name === 'subscribe' && needs.on ? Promise.reject(new Error('boom')) : tell(who, name, needs))),
     result: 'fail',
     checkOrReason: 'the step can be made',
   },
@@ -399,7 +370,7 @@ const ROWS: Row[] = [
       adds: {
         after: (e) => e.who === 'ana' && e.name === 'participantConnected' && e.detail?.person === 'cleo',
         ms: 500,
-        what: { k: 'picture', viewer: 'ben', from: 'ana', source: 'camera', stamp: 50_000, saw: 1, width: 640, height: 360 } as any,
+        what: { k: 'picture', viewer: 'ben', from: 'ana', source: 'camera', stamp: 50_000, saw: 1, width: 640, height: 360 },
       },
     },
     result: 'fail',
@@ -407,21 +378,10 @@ const ROWS: Row[] = [
   },
   {
     name: 'muted-from-the-start: late joiner sees unmuted',
-    which: through(mutedFromTheStart, (stage) => ({
-      tell: (async (who: any, name: any, needs: any) => {
-        const out = await stage.tell(who, name, needs);
-        if (who === 'cleo' && name === 'look') {
-          const view = out as any;
-          return {
-            ...view,
-            others: view.others.map((p: any) =>
-              p.identity === 'ana'
-                ? { ...p, tracks: p.tracks.map((t: any) => (t.source === 'camera' ? { ...t, muted: false } : t)) }
-                : p),
-          };
-        }
-        return out;
-      }) as Stage['tell'],
+    which: looks(mutedFromTheStart, 'cleo', (view) => ({
+      ...view,
+      others: view.others.map((p) =>
+        (p.identity === 'ana' ? { ...p, tracks: p.tracks.map((t) => (t.source === 'camera' ? { ...t, muted: false } : t)) } : p)),
     })),
     result: 'fail',
     checkOrReason: MUTED_ALL,
