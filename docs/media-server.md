@@ -155,7 +155,7 @@ number.
 | Names in one `ListRooms` or `SendData` | 1,024 | `400` |
 | From the TCP connection to the join, or to a whole API request | 10 seconds | closed |
 | A write without any progress | 10 seconds | closed |
-| Connections in total | 1,024 | `503` |
+| People who have joined | 1,024 | `503` |
 | Connections from one address (IPv6: one /64) | 256 | `429`, or closed when no proxy is in between |
 
 The other close codes are 1003 for a text frame, 1002 for a message that is not in the protocol,
@@ -163,12 +163,16 @@ The other close codes are 1003 for a text frame, 1002 for a message that is not 
 
 ### Places
 
-The server accepts 32 connections more than there are places for clients. They are for short
-answers: that the server is full, health checks and calls of the server API. When those are taken as
-well, a new connection gets the place of the oldest one that has not joined and carries no call of
-the server API with a good token, and that one is closed. Somebody who has joined, and a call
-under way, never lose their place. When there is nobody else, the new connection is closed. A join is
-refused with `503` in any case until one of the 1,024 places is free.
+There are 1,024 places for people who have joined. A person gets one when the token has passed, and
+connections that have not joined do not count. When every place is taken, a join is refused with
+`503`, and so is the question on `/rtc/validate`.
+
+The server accepts 32 connections more than there are places. They are for short answers: that the
+server is full, health checks and calls of the server API. When every connection is taken, a new one
+gets the place of the oldest one that has not joined and carries no call of the server API with a
+good token, and that one is closed. A connection that has ended, and is only open for the client to
+read why, makes way as well and counts for nobody. Somebody who has joined, and a call under way,
+never lose their place. When there is nobody else, the new connection is closed.
 
 ## Shutdown
 
