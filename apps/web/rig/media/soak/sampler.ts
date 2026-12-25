@@ -9,7 +9,14 @@ import { createSoakClock, type SoakClock } from './clock.ts';
 import { freeDiskGb, type SoakDocker } from './docker.ts';
 import type { Act, ListedRoom, Sample, ServerSample } from './types.ts';
 
-const PANIC_RE = /\b(panic:|panicked at|fatal error:|runtime error:|SIGSEGV|SIGABRT)\b/i;
+const PANIC_RE = /(?:\b(?:panic|fatal error|runtime error):|\b(?:panicked at|SIGSEGV|SIGABRT)\b)/i;
+const DOCKER_TS_RE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\s+(.*)$/;
+const PANIC_OVERLAP_MS = 60_000;
+
+function splitDockerTimestamp(line: string): { stamp: string; body: string } {
+  const m = DOCKER_TS_RE.exec(line);
+  return m ? { stamp: m[1]!, body: m[2]! } : { stamp: '', body: line };
+}
 
 export interface SamplerState {
   overloadOn: boolean;
@@ -40,6 +47,8 @@ export function createSampler(given: {
   let lastPanicCheck = clock.now();
   let lastSampleAt = lastPanicCheck;
   let lastWallOffset = clock.wallOffset();
+  let minOffsetSinceRead = lastWallOffset;
+  const countedPanics = new Set<string>();
   let panicLines = 0;
   let firstPanicAt: number | undefined;
   let firstPanicText: string | undefined;
@@ -54,21 +63,30 @@ export function createSampler(given: {
     return Number((Math.max(0, dThrottled) / dPeriods).toFixed(4));
   };
 
-  async function scanPanics(now: number) {
+  async function scanPanics(now: number, offset: number) {
+    minOffsetSinceRead = Math.min(minOffsetSinceRead, offset);
+    const sinceIso = new Date(lastPanicCheck + minOffsetSinceRead - PANIC_OVERLAP_MS).toISOString();
     try {
-      // `docker logs --since` reads the daemon's wall clock, not our monotonic clock.
-      const text = await given.docker.tailLogs('server', clock.toWallIso(lastPanicCheck));
+      // `docker logs -t --since` reads the daemon's wall clock; use the lowest offset since the last working read minus 60 s overlap.
+      const text = await given.docker.tailLogs('server', sinceIso, true);
       lastPanicCheck = now;
-      for (const line of text.split('\n')) {
-        if (!PANIC_RE.test(line)) continue;
+      minOffsetSinceRead = Math.min(offset, clock.wallOffset());
+      for (const raw of text.split('\n')) {
+        const line = raw.trim();
+        if (!line) continue;
+        const { stamp, body } = splitDockerTimestamp(line);
+        if (!PANIC_RE.test(body)) continue;
+        const key = `${stamp}\0${body}`;
+        if (countedPanics.has(key)) continue;
+        countedPanics.add(key);
         panicLines++;
         if (firstPanicAt === undefined) {
           firstPanicAt = now;
-          firstPanicText = redact(line.trim().slice(0, 160), given.secrets);
+          firstPanicText = redact(body.slice(0, 160), given.secrets);
         }
       }
     } catch {
-      // Server may have exited; inspect will report running=false.
+      // Keep lastPanicCheck and minOffsetSinceRead so the next working read covers this window.
     }
   }
 
@@ -87,7 +105,7 @@ export function createSampler(given: {
     // Snapshot expected state at the sample timestamp before async Docker/API calls.
     const rawState = given.getState();
     const state: SamplerState = { ...rawState, expectedPeopleByRoom: { ...rawState.expectedPeopleByRoom } };
-    await scanPanics(now);
+    await scanPanics(now, offset);
 
     const emptyMetrics = {
       pid: null, running: null, restarts: null,

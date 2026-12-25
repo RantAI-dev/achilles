@@ -81,7 +81,7 @@ export interface SoakDocker extends Docker {
   connect(part: string, ip: string): Promise<void>;
   listParts(): Promise<string[]>;
   dockerRootDir(): Promise<string | null>;
-  tailLogs(part: string, sinceIso: string): Promise<string>;
+  tailLogs(part: string, sinceIso: string, timestamps?: boolean): Promise<string>;
   readOpenFiles(part: string, pid: number): Promise<number | null>;
   readContainerMetrics(part: string): Promise<{
     pid: number | null;
@@ -134,8 +134,11 @@ export function createSoakDocker(run: string): SoakDocker {
       const dir = res.out.trim();
       return dir || null;
     },
-    tailLogs: async (part, sinceIso) => {
-      const result = await runDocker(['logs', '--since', sinceIso, nameOf(part)]);
+    tailLogs: async (part, sinceIso, timestamps = false) => {
+      const args = timestamps
+        ? ['logs', '-t', '--since', sinceIso, nameOf(part)]
+        : ['logs', '--since', sinceIso, nameOf(part)];
+      const result = await runDocker(args);
       return result.out + result.err;
     },
     async readOpenFiles(part, pid) {
