@@ -181,6 +181,13 @@ export async function turnOffForWithdrawal(session: MediaSession, consent: Sessi
   await consent.turningOff;
 }
 
+/** That recording ended and no line told the person: the devices stay off, and from here the buttons say what is on. */
+export function leaveDevicesOff(consent: SessionConsentState): void {
+  consent.offSinceWithdrawal = null;
+  consent.preReconnectMedia = { micOn: false, cameraOn: false, screenSharing: false };
+  notifyRoomCheck(consent.roomCheck);
+}
+
 /** The withdrawal, or a Stay after it, has its answer: only the recording that runs now can still keep a device off. */
 export function bringBackAfterWithdrawal(
   session: MediaSession, consent: SessionConsentState, isSessionActive: () => boolean, isPress = false, wasCut = false
