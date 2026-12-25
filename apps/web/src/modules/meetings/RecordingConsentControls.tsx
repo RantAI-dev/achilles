@@ -14,6 +14,7 @@ const ROOM_CHECK_TEXT: Record<RoomCheckLine, string> = {
     'Your microphone, camera and screen share stay off until your withdrawal or your Stay has reached the server.',
   withdrawal_open_at_stop:
     'Your microphone, camera and screen share stay off until your withdrawal has reached the server or the recording has ended.',
+  sending_waits: 'Your withdrawal is being stored. Nothing is sent until then.',
   share_stopped: 'Your screen share was stopped and will need to be started again.',
 };
 
@@ -64,7 +65,15 @@ const ConsentButtons: React.FC<{ controls: RecordingConsentControlsState }> = ({
         </Button>
       )}
       {canWithdraw && (
-        <Button ref={withdrawRef} type="button" variant="outline" size="sm" disabled={isWithdrawing} onClick={withdraw}>
+        <Button
+          ref={withdrawRef}
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-disabled={isWithdrawing || undefined}
+          className="aria-disabled:cursor-default aria-disabled:opacity-50"
+          onClick={isWithdrawing ? undefined : withdraw}
+        >
           Withdraw consent
         </Button>
       )}
@@ -75,7 +84,7 @@ const ConsentButtons: React.FC<{ controls: RecordingConsentControlsState }> = ({
 /** Under the stage: why a device is off or on again, and the consent controls while the recorder enforces consent. */
 export const RecordingConsentControls: React.FC<{ controls?: RecordingConsentControlsState }> = ({ controls }) => {
   if (!controls) return null;
-  const { canWithdraw, canStay, withdrawFailure, stayLine, isStoring, roomCheck, devicesBack, retryStay } = controls;
+  const { canWithdraw, canStay, isWithdrawing, withdrawFailure, stayLine, isStoring, roomCheck, devicesBack, retryStay } = controls;
   const line = [devicesBack && devicesBackText(devicesBack), roomCheck && ROOM_CHECK_TEXT[roomCheck]].filter(Boolean).join(' ');
   const isEmpty = !canWithdraw && !canStay && !stayLine && !withdrawFailure && !line;
 
@@ -110,8 +119,8 @@ export const RecordingConsentControls: React.FC<{ controls?: RecordingConsentCon
         <div className="flex flex-wrap items-center justify-between gap-2">
           {canWithdraw && (
             <p className="text-muted-foreground">
-              What was recorded before you withdraw stays in the recording. The others in the meeting can still hear
-              and see you.
+              What was recorded before you withdraw stays in the recording.
+              {!isWithdrawing && ' The others in the meeting can still hear and see you.'}
             </p>
           )}
           <ConsentButtons controls={controls} />

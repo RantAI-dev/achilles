@@ -1,11 +1,17 @@
 import type { MediaSession } from '../../../api/media/mediaSession';
 import type { SessionConsentState } from './recordingConsentFlow';
+import { notifyRoomCheck } from './recordingRoomCheck';
+
+/** A shorter wait is not named, so that no line flashes up. */
+const NAMED_AFTER_MS = 1000;
 
 /** What keeps this person's devices from sending between a press on Withdraw and the server's answer. */
 export interface SendingHold {
   /** The connection the withdrawal was made on, and the recording it is from. */
   connectionId: string;
   recordingId: string;
+  /** It has lasted long enough for the page to name it. */
+  isLong?: boolean;
   /** Ends this wait and no other one. Safe to call twice. */
   release(): Promise<void>;
 }
@@ -21,12 +27,20 @@ export function holdSending(
     connectionId,
     recordingId,
     async release() {
-      if (consent.sendingHold === hold) consent.sendingHold = null;
+      if (consent.sendingHold === hold) {
+        consent.sendingHold = null;
+        if (hold.isLong) notifyRoomCheck(consent.roomCheck);
+      }
       await session.resumeSending?.(hold).catch(() => undefined);
     },
   };
   consent.sendingHold = hold;
   void session.pauseSending?.(hold).catch(() => undefined);
+  setTimeout(() => {
+    if (consent.sendingHold !== hold) return;
+    hold.isLong = true;
+    notifyRoomCheck(consent.roomCheck);
+  }, NAMED_AFTER_MS);
   return hold;
 }
 

@@ -8,7 +8,7 @@ export interface DevicesBack {
 }
 
 export type RoomCheckLine =
-  | 'checking' | 'retrying' | 'failed' | 'withdrawal_open' | 'withdrawal_open_at_stop' | 'share_stopped';
+  | 'checking' | 'retrying' | 'failed' | 'withdrawal_open' | 'withdrawal_open_at_stop' | 'sending_waits' | 'share_stopped';
 
 /** What the page asks before it publishes; see createRoomAnswers. */
 export interface RoomAnswers {
@@ -147,10 +147,12 @@ export function waitsForAnswer(check: RoomCheck): boolean {
   return check.isHolding && check.isAsking;
 }
 
-export function roomCheckLine(check: RoomCheck): RoomCheckLine | null {
+/** `isSendingHeld`: the devices are on and send nothing until a withdrawal is stored, for long enough to say so. */
+export function roomCheckLine(check: RoomCheck, isSendingHeld: boolean): RoomCheckLine | null {
   if (check.isHolding && (check.isAsking || check.refusedDevice)) return check.isRetrying ? 'retrying' : 'checking';
   if (check.renewal) return 'checking';
   if (check.answers?.isOffForWithdrawal()) return 'withdrawal_open';
+  if (isSendingHeld) return 'sending_waits';
   if (check.hasFailed) return 'failed';
   return check.shareStoppedTimer !== null ? 'share_stopped' : null;
 }
