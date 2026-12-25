@@ -1,0 +1,24 @@
+diff --git a/crates/rtc/src/tests/sections.rs b/crates/rtc/src/tests/sections.rs
+index 90d5c2f11..4249a38f4 100644
+--- a/crates/rtc/src/tests/sections.rs
++++ b/crates/rtc/src/tests/sections.rs
+@@ -81,3 +81,19 @@ fn a_section_whose_track_ended_is_answered_as_one_that_sends_nothing() {
+         assert_eq!((&*way, track.as_deref(), ssrcs.len()), ("sendonly", Some("TR_2"), 1), "the other one goes on");
+     }
+ }
++
++/// The client offered to send there, announced no track and turned the section round.
++#[test]
++fn a_section_that_no_longer_sends_waits_for_no_track() {
++    let mut e = engine();
++    let a = join_with(&mut e, "r", "a", true);
++    let b = join(&mut e, "r", "b");
++    let now = Instant::now();
++    answer_to(&mut e, &a, None, &listening(&[(0, MediaKind::Audio, "sendonly")]));
++    assert_eq!(e.parts[&a.pid].unbound.len(), 1);
++    let sub = e.sub_id(a.pid);
++    add_down(&mut e, sub, &b, 1, now);
++    let answer = answer_to(&mut e, &a, None, &listening(&[(0, MediaKind::Audio, "recvonly")]));
++    assert!(e.parts[&a.pid].unbound.is_empty());
++    assert_eq!(said(&answer, 0).1.as_deref(), Some("TR_1"));
++}
