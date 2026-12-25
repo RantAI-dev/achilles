@@ -306,6 +306,37 @@ async fn a_resume_that_is_not_possible_asks_for_a_new_join() {
     server.finish().await;
 }
 
+/// The older form subscribes when nothing is said. The newer one takes a missing setting for `false`,
+/// as LiveKit does (`pkg/service/rtcservice.go`, `GetConnectionSettings().GetAutoSubscribe()`).
+#[test]
+fn a_join_without_connection_settings_subscribes_to_nothing_as_in_livekit() {
+    let now = 1_766_570_400;
+    let validity = Validity {
+        not_before: now,
+        expires_at: now + 60,
+    };
+    let token = key().sign(grants("rina"), validity).unwrap();
+    let silent = pb::JoinRequest {
+        connection_settings: None,
+        ..join_request()
+    };
+    for (version, path, subscribes) in [
+        (Version::RtcV1, v1(&token, &silent), false),
+        (Version::RtcV1, v1(&token, &join_request()), true),
+        (Version::Rtc, format!("/rtc?access_token={token}"), true),
+    ] {
+        let (_, query) = path.split_once('?').unwrap();
+        let request = Request {
+            version,
+            headers: &HeaderMap::new(),
+            query,
+        };
+        let minutes = Duration::from_secs(300);
+        let arrival = request.read(&Keys::from(key()), &ShellLimits::default(), minutes, now);
+        assert_eq!(arrival.unwrap().params.auto_subscribe, subscribes);
+    }
+}
+
 /// The engine reports what it knows of a client to the room and to webhooks.
 #[test]
 fn the_address_of_a_client_is_not_passed_on() {
