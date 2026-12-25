@@ -7,12 +7,6 @@ export const nonNeg = (value: unknown): number | null =>
 export const posInt = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) && value >= 1 ? value : null;
 
-/** A count that is there and can not be read is no count of zero. */
-const stray = (given: { strayDisconnects?: number; strayReconnects?: number }) => ({
-  ...(given.strayDisconnects === undefined ? {} : { strayDisconnects: nonNeg(given.strayDisconnects) ?? Infinity }),
-  ...(given.strayReconnects === undefined ? {} : { strayReconnects: nonNeg(given.strayReconnects) ?? Infinity }),
-});
-
 export function sanitizeSample(s: Sample): Sample {
   const cleanThrottle: Record<string, number> = {};
   for (const [k, v] of Object.entries(s.throttledByContainer ?? {})) {
@@ -49,7 +43,6 @@ export function sanitizeSample(s: Sample): Sample {
       ...s.calm,
       disconnects: nonNeg(s.calm.disconnects),
       reconnects: nonNeg(s.calm.reconnects),
-      ...stray(s.calm),
     },
   };
 }
@@ -62,7 +55,6 @@ export function sanitizeCalmMinute(m: CalmMinute): CalmMinute {
     soundGoneMs: nonNeg(m.soundGoneMs),
     disconnects: nonNeg(m.disconnects),
     reconnects: nonNeg(m.reconnects),
-    ...stray(m),
     ways: m.ways?.map((w) => ({
       ...w,
       frozenMs: nonNeg(w.frozenMs),

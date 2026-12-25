@@ -1,6 +1,6 @@
 /** Pure judges for the two calm-room rows. */
 import { median } from '../metrics/median.ts';
-import { buildPlan, minuteContext } from './plan.ts';
+import { buildPlan, minuteContext, planAsRun } from './plan.ts';
 import { absences, lostReloads, reloadSpans } from './reloads.ts';
 import type { Act, CalmComparison, CalmMinute, JudgeRow, Sample, SampleGap, SoakConfig } from './types.ts';
 
@@ -107,7 +107,7 @@ export function judgeCalmAllTime(
     if (!tells && (m.reloading || inSpans(spans, m.start, m.end))) continue;
     const disconnects = tells ? m.strayDisconnects! : m.disconnects;
     const reconnects = tells ? m.strayReconnects! : m.reconnects;
-    if ((disconnects !== null && disconnects > 0) || (reconnects !== null && reconnects! > 0)) {
+    if ((disconnects !== null && disconnects > 0) || (reconnects !== null && reconnects > 0)) {
       return {
         name,
         outcome: 'fails',
@@ -126,7 +126,7 @@ export function judgeCalmAllTime(
     if (s.t >= leaveAt || (!tells && (s.calm.reloadActive || inSpans(spans, s.t, s.t + 1)))) continue;
     const disconnects = tells ? s.calm.strayDisconnects! : s.calm.disconnects;
     const reconnects = tells ? s.calm.strayReconnects! : s.calm.reconnects;
-    if ((disconnects !== null && disconnects > 0) || (reconnects !== null && reconnects! > 0)) {
+    if ((disconnects !== null && disconnects > 0) || (reconnects !== null && reconnects > 0)) {
       return {
         name,
         outcome: 'fails',
@@ -141,7 +141,7 @@ export function judgeCalmAllTime(
     return { name, outcome: 'can-not-tell', detail: `calm-error of ${lost.who} at ${fmtTime(lost.t, t0)}: ${text}` };
   }
 
-  const plan = buildPlan(config);
+  const plan = planAsRun(config, acts);
   const reloadUsed = new Array<number>(plan.reloads.length).fill(0);
   const slotCount = Math.max(0, Math.floor((leaveAt - t0) / MINUTE_MS));
   let expected = 0;
@@ -224,7 +224,7 @@ export function judgeCalmOverload(
   const t0 = config.startedAt;
   const leaveAt = acts.find((a) => a.kind === 'calm-leave')?.t ?? lastT;
   const spans = reloadSpans(acts, leaveAt);
-  const plan = buildPlan(config);
+  const plan = planAsRun(config, acts);
   const badOverloads = failedOverloadSpans(config, acts);
   const touchesBadOverload = (m: { start: number; end: number }) => badOverloads.some((s) => m.start < s.end && m.end > s.start);
   const isReloading = (m: CalmMinute) => m.reloading || inSpans(spans, m.start, m.end);
