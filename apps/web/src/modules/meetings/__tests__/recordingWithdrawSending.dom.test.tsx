@@ -141,14 +141,14 @@ describe('a withdrawal whose first try fails after a wait', () => {
 });
 
 describe('a withdrawal whose first try fails when the recording has ended', () => {
-  it('lets the devices send again at once, without waiting for the next try', async () => {
+  it('turns no device off, and the devices go on sending as they have since the end', async () => {
     const page = await agreed();
     const wait = await waiting(page, unreachable);
     page.serverSays(null);
     await page.event('rec-1', 'processing', 9, true);
     await page.flag(false);
     await page.poll();
-    expect([page.live(), page.sending()]).toEqual([ALL, 'nothing']);
+    expect([page.live(), page.sending()]).toEqual([ALL, ALL]);
     await wait.release();
     expect([page.live(), page.sending(), wait.timesOff()]).toEqual([ALL, ALL, 0]);
     page.stop();
