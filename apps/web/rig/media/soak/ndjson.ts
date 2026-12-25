@@ -7,10 +7,14 @@ export interface NdjsonReadResult<T> {
   onlyLast: boolean;
 }
 
-export function isValidRecord(value: unknown, shape: 't' | 'span'): boolean {
+export function isValidRecord(value: unknown, shape: 't' | 'span' | 'sample'): boolean {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const obj = value as Record<string, unknown>;
   if (shape === 't') return typeof obj.t === 'number' && Number.isFinite(obj.t);
+  if (shape === 'sample') {
+    const isObj = (v: unknown) => typeof v === 'object' && v !== null && !Array.isArray(v);
+    return typeof obj.t === 'number' && Number.isFinite(obj.t) && isObj(obj.server) && isObj(obj.calm);
+  }
   return (
     typeof obj.start === 'number' &&
     Number.isFinite(obj.start) &&
@@ -19,7 +23,7 @@ export function isValidRecord(value: unknown, shape: 't' | 'span'): boolean {
   );
 }
 
-export function readNdjsonChecked<T>(path: string, shape: 't' | 'span'): NdjsonReadResult<T> {
+export function readNdjsonChecked<T>(path: string, shape: 't' | 'span' | 'sample'): NdjsonReadResult<T> {
   if (!existsSync(path)) return { items: [], unreadable: 0, onlyLast: false };
   const raw = readFileSync(path, 'utf8');
   const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);

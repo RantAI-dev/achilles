@@ -115,7 +115,7 @@ export function judgeCalmAllTime(
         detail: `outside reload at ${fmtTime(m.start, t0)}: disconnects=${m.disconnects}, reconnects=${m.reconnects}`,
       };
     }
-    if (!m.voided) {
+    if (!m.voided && !hasClockStep(acts, m.start, m.end) && !hasRigFault(acts, 'calm', m.start, m.end)) {
       const dead = deadWayFault(m);
       if (dead) return { name, outcome: 'fails', firstFailureAt: m.start, detail: `at ${fmtTime(m.start, t0)}: ${dead}` };
     }
@@ -193,7 +193,7 @@ function failedOverloadSpans(acts: readonly Act[]): { start: number; end: number
     const down = stop?.detail?.droppedDown;
     const dropsKnown = typeof up === 'number' || typeof down === 'number';
     const dropsTotal = (typeof up === 'number' ? up : 0) + (typeof down === 'number' ? down : 0);
-    const badStop = stop !== undefined && (!dropsKnown || dropsTotal === 0);
+    const badStop = stop === undefined || !dropsKnown || dropsTotal === 0;
     if (hasFault || badStop) {
       spans.push({ start, end: nextStart });
     }
@@ -225,7 +225,7 @@ export function judgeCalmOverload(
     const relEnd = relStart + MINUTE_MS;
     const ctx = minuteContext(plan, relStart, relEnd);
     if (ctx.reloading || ctx.resting || ctx.overloadState === 'mixed') continue;
-    if (touchesBadOverload({ start: t0 + relStart, end: t0 + relEnd })) continue;
+    // Expected counts come from the plan, including bad overload periods.
     if (ctx.overloadState === 'on') expectedOn++;
     else expectedOff++;
   }
@@ -240,13 +240,7 @@ export function judgeCalmOverload(
   );
   const voidedCount = nonReload.filter((m) => m.voided || hasClockStep(acts, m.start, m.end)).length;
   const usable = nonReload.filter(
-    (m) =>
-      !m.voided &&
-      !hasClockStep(acts, m.start, m.end) &&
-      m.frozenMs !== null &&
-      m.soundGoneMs !== null &&
-      Array.isArray(m.ways) &&
-      m.ways.length >= EXPECTED_WAYS,
+    (m) => isMeasuredMinute(m, acts) && m.frozenMs !== null && m.soundGoneMs !== null,
   );
   const on = usable.filter((m) => (m.overloadState ? m.overloadState === 'on' : m.overloadOn));
   const off = usable.filter((m) => (m.overloadState ? m.overloadState === 'off' : !m.overloadOn));

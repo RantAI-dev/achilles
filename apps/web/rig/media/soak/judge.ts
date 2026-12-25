@@ -323,8 +323,8 @@ export function judgeSoak(given: {
   ];
 
   const actsCorrupt = unreadableFiles.find((u) => u.file === 'acts.ndjson' && !u.onlyLast);
-  const samplesCorrupt = unreadableFiles.find((u) => u.file === 'samples.ndjson');
-  const calmCorrupt = unreadableFiles.find((u) => u.file === 'calm-minutes.ndjson');
+  const samplesCorrupt = unreadableFiles.find((u) => u.file === 'samples.ndjson' && !u.onlyLast);
+  const calmCorrupt = unreadableFiles.find((u) => u.file === 'calm-minutes.ndjson' && !u.onlyLast);
   const actsAffected = new Set(['Rooms', 'People', 'The office', 'Calm room, all the time', 'Calm room beside the overloaded one']);
   const samplesAffected = new Set(['Server', 'Memory', 'Open files, threads', 'Rooms', 'People', 'The office', 'Calm room, all the time', 'The run']);
   const calmAffected = new Set(['Calm room, all the time', 'Calm room beside the overloaded one']);
