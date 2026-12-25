@@ -16,11 +16,12 @@ export const QuickCreateRoom: React.FC<{
   free: readonly RoomResponse[];
   state: RoomsState;
   roomId: string;
+  /** Decided by the form, which also knows when a retry may book over its own lost save. */
+  booked: boolean;
   onChange: (roomId: string) => void;
-}> = ({ rooms, free, state, roomId, onChange }) => {
+}> = ({ rooms, free, state, roomId, booked, onChange }) => {
   const [picking, setPicking] = useState(false);
   const room = rooms.find((r) => r.id === roomId);
-  const booked = room && state === 'ready' && !free.some((r) => r.id === room.id);
 
   return (
     <PopoverRow icon={<Building2 />}>
