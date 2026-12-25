@@ -8,7 +8,7 @@ import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/medi
 import { meetingKeys } from '../../../api/queries/meetingKeys';
 import { buildConsentPrompt, createSessionConsentState, resetLiveSessionConsent } from '../state/recordingConsentFlow';
 import { resetRecordingConsentSend, withdrawConsent } from '../state/recordingConsentSend';
-import { createRoomAnswers, handleConnectedSnapshotConsent, resumeAfterStay } from '../state/recordingRoomAnswer';
+import { createRoomAnswers, followedWithdrawal, handleConnectedSnapshotConsent, resumeAfterStay } from '../state/recordingRoomAnswer';
 import { resetRecordingConsent } from '../state/recordingState';
 
 const MEETING_ID = 'meeting-1';
@@ -87,6 +87,19 @@ describe('a withdrawal that has no answer, from a recording that nobody asks abo
     page.media.records(true);
     page.roomReports();
     expect(page.answers.isWithdrawalOpen()).toBe(true);
+  });
+});
+
+describe('the withdrawal that the page follows, when its connection has ended and nobody asks about its recording', () => {
+  it('is over once the media room records again before the server has named that recording', () => {
+    const page = inMeeting(REC_1);
+    page.consent.withdrawal = { recordingId: 'rec-1', atReconnect: 0, isOff: true };
+    expect(followedWithdrawal(page.consent)?.isOver).toBe(false);
+
+    page.serverSays(null);
+    page.media.records(true);
+    page.roomReports();
+    expect(followedWithdrawal(page.consent)?.isOver).toBe(true);
   });
 });
 
