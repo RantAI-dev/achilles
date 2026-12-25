@@ -132,16 +132,22 @@ The server remembers for six hours and one minute who was removed, which rooms w
 whose rights were changed, and compares each join with it. A removed person needs a new token from
 the API server. A token that is valid for longer than that lets nobody join. From `nbf` to `exp`
 there may be six hours and 50 seconds, because the server tolerates ten seconds between the clocks.
-Tokens for the server API have no such limit.
+Tokens for the server API have no such limit, but see below for those that live for more than a
+minute.
 
-A decision counts for the tokens issued before it. That holds for tokens and calls that one server
-signed, or servers whose clocks agree, and as long as this server runs. The start of a token comes
-from the clock of the API server. So a decision has the highest of three times: that of this server,
-that at which the API server signed the call, and the highest one in the tokens those people have
-joined with. For a call that took long, the time of this server counts only up to ten seconds after
-the call was signed, so somebody who was invited since then gets in. The start of its token is the
-time of a call, so a server signs one for each call. The clocks may differ by ten seconds. A token
-that starts later than that is refused as not yet valid, so keep them in step all the same.
+A token starts at the time at which it was signed, and a call of the server API has the time at which
+its token starts. A decision counts for the tokens that start no later than its call, in whole seconds,
+and for none that start later, however long the call takes. This holds while all who sign tokens and
+calls share one clock that does not step back, and as long as this server runs. An operator therefore
+keeps the clocks of the machines that sign in step.
+
+The start of its token is the time of a call only when each call gets a token of its own. A token for
+the server API that lives for more than a minute may be used again and again, so what it decides counts
+from the moment the call arrives, by the clock of this server, and for the tokens the people concerned
+have already joined with.
+
+The clock of this server may differ from the one that signs by ten seconds. A token that starts later
+than that is refused as not yet valid.
 
 The rights of somebody who is in a room change through `UpdateParticipant`. When they come back to
 their session with another token, they keep the rights they have. A change of the rights of somebody

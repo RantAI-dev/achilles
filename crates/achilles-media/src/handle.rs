@@ -70,8 +70,9 @@ impl EngineHandle {
     }
 
     /// A handle for one call of the server API, whose token was signed at `issued_at` (its `nbf`).
-    /// What the call decides about people counts for every token signed up to then, also when the
-    /// clock of the API server is ahead of ours.
+    /// What the call decides about people counts for every token signed up to then, and for none
+    /// signed later. Only for a token that was signed for this one call: the start of another says
+    /// nothing about when the call was made.
     pub fn called_at(&self, issued_at: i64) -> Self {
         Self {
             called_at: Some(issued_at),

@@ -346,18 +346,30 @@ async fn a_decision_counts_for_the_tokens_of_an_api_server_that_is_ahead() {
 fn signed(grants: Grants, at: i64) -> String {
     let validity = Validity {
         not_before: at,
-        expires_at: at + 120,
+        expires_at: at + 60,
     };
     key().sign(grants, validity).unwrap()
 }
 
 /// A call of the server API about Rina that was signed at `at`.
 async fn decides(server: &Server, method: &str, at: i64, more: serde_json::Value) {
+    decides_for(server, method, at, 60, more).await;
+}
+
+/// The same with a token that is good for `life` seconds.
+async fn decides_for(server: &Server, method: &str, at: i64, life: i64, more: serde_json::Value) {
     let api = Grants {
-        video: Some(admin(ROOM)),
+        video: Some(VideoGrant {
+            room_create: true,
+            ..admin(ROOM)
+        }),
         ..Default::default()
     };
-    let bearer = format!("Bearer {}", signed(api, at));
+    let validity = Validity {
+        not_before: at,
+        expires_at: at + life,
+    };
+    let bearer = format!("Bearer {}", key().sign(api, validity).unwrap());
     let mut body = json!({ "room": ROOM, "identity": "rina" });
     body.as_object_mut()
         .unwrap()
@@ -413,6 +425,44 @@ async fn a_late_removal_counts_for_the_tokens_of_this_server_and_for_no_later_in
     server.finish().await;
 }
 
+/// The clock that signs is 9 s ahead of ours, and the call takes 29 s. Tokens signed after it are
+/// good, and it still ends the session it finds.
+#[tokio::test]
+async fn a_late_call_leaves_tokens_signed_after_it_good() {
+    for method in ["RemoveParticipant", "DeleteRoom"] {
+        let server = Server::start(|_| {}).await;
+        let now = server.now();
+        let (called_at, invited) = (now - 20, signed(grants("rina"), now + 9));
+        let (_client, fresh, _) = enters(&server, &invited, None).await;
+        decides(&server, method, called_at, json!({})).await;
+        let of_the_call = signed(grants("rina"), called_at);
+        is_refused(&server, "a token of the second of the call", &of_the_call).await;
+        for token in [&fresh, &invited] {
+            let _client = enters(&server, token, None).await;
+        }
+        server.finish().await;
+    }
+}
+
+/// Such a token may have been signed long before the call, so our clock says when that was.
+#[tokio::test]
+async fn a_call_with_a_token_for_more_than_a_minute_counts_when_it_comes() {
+    for (life, is_out) in [(60, false), (61, true), (3600, true)] {
+        let server = Server::start(|_| {}).await;
+        let now = server.now();
+        let between = signed(grants("rina"), now - 10);
+        let _client = enters(&server, &between, None).await;
+        decides_for(&server, "RemoveParticipant", now - 30, life, json!({})).await;
+        if is_out {
+            is_refused(&server, "a token from before the call", &between).await;
+        } else {
+            let _client = enters(&server, &between, None).await;
+        }
+        let _client = enters(&server, &signed(grants("rina"), now + 9), None).await;
+        server.finish().await;
+    }
+}
+
 #[tokio::test]
 async fn rights_changed_in_a_session_count_for_every_token_of_this_server() {
     let server = Server::start(|_| {}).await;
@@ -466,7 +516,7 @@ fn ends_at(token: &str) -> i64 {
     claims["exp"].as_i64().unwrap()
 }
 
-/// This call has no time of its own that would help: another API server signed the token.
+/// No call asked for this, so nothing says when. The clock that signed her token is ahead of ours.
 #[tokio::test]
 async fn a_decision_counts_for_a_token_somebody_has_joined_with() {
     for deletes in [false, true] {
