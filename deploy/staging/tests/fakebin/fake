@@ -304,7 +304,13 @@ fake_docker() {
         elif [[ "$args" == *"CREATE DATABASE"* ]]; then
           if [[ "$args" =~ CREATE\ DATABASE\ (\"?[A-Za-z0-9_]+\"?) ]]; then pg_create "${BASH_REMATCH[1]}"; else log "create-database"; fi
         elif [[ "$args" == *"RENAME TO"* ]]; then
-          if [[ "$args" =~ ALTER\ DATABASE\ (\"?[A-Za-z0-9_]+\"?)\ RENAME\ TO\ (\"?[A-Za-z0-9_]+\"?) ]]; then pg_rename "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; else log "rename-database"; fi
+          # One -c string may hold several renames; PostgreSQL runs them in order.
+          local rest="$args" renamed=0
+          while [[ "$rest" =~ ALTER\ DATABASE\ (\"?[A-Za-z0-9_]+\"?)\ RENAME\ TO\ (\"?[A-Za-z0-9_]+\"?)(.*) ]]; do
+            rest="${BASH_REMATCH[3]}"; renamed=1
+            pg_rename "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+          done
+          [ "$renamed" -eq 1 ] || log "rename-database"
         elif [[ "$args" == *" -v hash="* ]]; then
           # invite-links.sh: the query is on stdin, so the -v values pick the row this fake answers
           # from $FAKE_DIR/tokens, one `hash|kind|created_at|email|state` line per token (state is
