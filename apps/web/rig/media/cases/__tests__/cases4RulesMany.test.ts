@@ -116,6 +116,96 @@ const ROWS: Row[] = [
     checkOrReason: 'a sender stopped',
   },
   {
+    name: 'many-tracks: a sender stops before the busy wait expires',
+    which: through(manyTracksWith(() => 4), (stage) => {
+      let calls = 0;
+      return {
+        host: {
+          ...stage.host,
+          people: async () => {
+            const list = await stage.host.people();
+            calls++;
+            // Call 1 is setup, call 2 is checkSenders after until; drop on call 3 (after waitFor expires).
+            return calls >= 3 ? list.slice(0, 150) : list;
+          },
+        },
+      };
+    }),
+    wrong: {
+      event: (e) => {
+        if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer') return e;
+        const map = { ...((e.detail?.midToTrackId ?? {}) as Record<string, string>) };
+        delete map['200'];
+        return { ...e, detail: { ...e.detail, midToTrackId: map } };
+      },
+    },
+    result: 'not-tested',
+    checkOrReason: 'a sender stopped',
+  },
+  {
+    name: 'many-tracks: a sender stops during hold after all tracks offered',
+    which: through(manyTracks, (stage) => {
+      let calls = 0;
+      return {
+        host: {
+          ...stage.host,
+          people: async () => {
+            const list = await stage.host.people();
+            calls++;
+            return calls >= 2 ? list.slice(0, 150) : list;
+          },
+        },
+      };
+    }),
+    wrong: {
+      adds: {
+        after: (e) => e.who === 'ana' && e.name === 'signal.offer' && Object.keys((e.detail?.midToTrackId ?? {}) as object).length === 200,
+        ms: 500,
+        what: {
+          name: 'signal.offer',
+          detail: { id: 99, midToTrackId: { '1': 'TR_load_1' }, sdp: sdpWith({ '1': 'TR_load_1' }) },
+        },
+      },
+    },
+    result: 'not-tested',
+    checkOrReason: 'a sender stopped',
+  },
+  {
+    name: 'many-tracks: offer timestamped inside 5 s but delivered late on a busy machine fails',
+    which: manyTracksWith(() => 4),
+    wrong: (() => {
+      let full: Record<string, string> | null = null;
+      let firstOfferT = 0;
+      return {
+        event(e: RigEvent) {
+          if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer') return e;
+          if (e.detail?.id === 99 && firstOfferT) return { ...e, t: firstOfferT };
+          if (full !== null) return e;
+          const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
+          if (Object.keys(map).length !== 200) return e;
+          full = { ...map };
+          firstOfferT = e.t;
+          const partial: Record<string, string> = {};
+          for (let i = 1; i <= 190; i++) partial[String(i)] = map[String(i)]!;
+          return { ...e, detail: { ...e.detail, midToTrackId: partial, sdp: sdpWith(partial) } };
+        },
+        adds: {
+          after: (e) => e.who === 'ana' && e.name === 'signal.offer' && full !== null,
+          ms: 8000,
+          what: {
+            name: 'signal.offer',
+            get detail() {
+              const map = full ?? {};
+              return { id: 99, midToTrackId: map, sdp: sdpWith(map) };
+            },
+          },
+        },
+      };
+    })(),
+    result: 'fail',
+    checkOrReason: ALL_IN_OFFERS,
+  },
+  {
     name: 'many-tracks: a sender returns with a new sid before offer completes',
     which: through(manyTracks, (stage) => {
       let called = false;

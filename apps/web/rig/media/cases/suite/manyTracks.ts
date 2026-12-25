@@ -161,7 +161,7 @@ export function manyTracksWith(loadPerCore: () => number): Case {
         }
         const elapsedS = ((lastTrackAt - stepStart) / 1000).toFixed(2);
         note(`load/core ${ratio.toFixed(2)}, ${offerCount} offer(s), last track at ${elapsedS} s`);
-        if (ratio > BUSY_LOAD_PER_CORE) {
+        if (ratio > BUSY_LOAD_PER_CORE && lastTrackAt - stepStart > OFFER_MS) {
           throw new NotTested(`complete after ${elapsedS} s on a busy machine`);
         }
         throw error;
