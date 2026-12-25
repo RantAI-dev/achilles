@@ -533,12 +533,13 @@ piping core dumps to a handler), `restart: unless-stopped`, and `stop_grace_peri
 
 - **Image build and loading:** build the image from the repository root (WebM is the default):
   `docker build -f recorder/Dockerfile -t achilles-recorder:local .`
-  Passing `--build-arg RECORDER_FORM=mp4` builds the MP4 form instead; keep that image only on the
-  machine that runs it and never push it to a public registry. Load the built image on the VM (for
-  example `sudo docker load -i achilles-recorder.tar`). Both services set `pull_policy: never`, so
-  routine deploys never pull or recreate them. `compose.yaml` omits `:?` on
-  `ACHILLES_RECORDER_IMAGE` so stacks with the profile off still render; `install.sh` and `stg_up`
-  refuse to start when `ACHILLES_RECORDER_ENABLED=true` and the image name is missing.
+  `--build-arg RECORDER_FORM=mp4` builds the MP4 form, on the machine that runs it. Load the built
+  image on the VM (for example `sudo docker load -i achilles-recorder.tar`). Both services set
+  `pull_policy: never`, so routine deploys never pull or recreate them. `compose.yaml` omits `:?` on
+  `ACHILLES_RECORDER_IMAGE` so stacks with the profile off still render; `install.sh` refuses a
+  missing image name, and `stg_check_recorder_prereqs` (called before deploys, reconciles, rollbacks,
+  restores, and `stg_up`) verifies the image is loaded locally and `ACHILLES_RECORDING_LOG_KEY` is
+  canonical padded base64 of 32 bytes whenever non-empty.
 - **Differences from local `docker-compose.yml`:** staging uses `pull_policy: never` without a
   `build:` block (images are built elsewhere and loaded), sets `ACHILLES_ENV: staging`, exposes the
   resource limits and `ACHILLES_RECORDER_UID` as `staging.env` variables, marks `seaweedfs-init`
@@ -575,13 +576,13 @@ piping core dumps to a handler), `restart: unless-stopped`, and `stop_grace_peri
      `sudo /opt/achilles-staging/bin/deploy.sh --reconcile`.
   2. Keep the recorder services running until no `rust` recording remains unfinished:
      `SELECT count(*) FROM meeting_recordings WHERE recorder_backend = 'rust' AND status NOT IN ('ready', 'failed');`
-     must return `0`.
+     must return `0` (unlike `stg_active_rust_recordings`, this also covers `composing` and
+     `processing` so compose stays up until every unfinished recording has its finished file).
   3. Set `ACHILLES_RECORDER_ENABLED=false` in `/etc/achilles-staging/staging.env`, run
      `sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh` (which removes
      `rtc.advertise_internal_ip` from `livekit.yaml` when Egress is also off), confirm
-     `sessions=0`, restart `achilles-staging-livekit-1` if Egress is also off, and remove the
-     stopped recorder containers with `stg_compose_all_profiles rm -sf recorder-capture recorder-compose`
-     (or let the next `stg_up` remove them).
+     `sessions=0`, restart `achilles-staging-livekit-1` if Egress is also off, and run
+     `sudo /opt/achilles-staging/bin/deploy.sh --reconcile`, which removes the recorder containers.
 - **Lost or changed key:** each recording's log key is derived from `ACHILLES_RECORDING_LOG_KEY`
   and the row's salt in `meeting_recording_log_keys`, tagged with the master key's id. If the
   master key is lost or changed while recordings are not finished, their raw logs cannot be
