@@ -337,26 +337,67 @@ that succeeds runs both renames in a single `psql -c` (one implicit transaction)
 again.
 
 If a step before the swap fails or is interrupted, `achilles_restore` is dropped, the stopped
-services start again, and the live `achilles` is untouched. If the swap command exits non-zero,
-`restore.sh` does not trust the exit code: it queries `pg_database` for `achilles`,
-`achilles_prev_<time>` and `achilles_restore`. If `achilles` and `achilles_prev_<time>` exist and
-`achilles_restore` does not, the swap committed and `restore.sh` proceeds and reports that the
-restored data is live. If `achilles` exists and `achilles_prev_<time>` does not, the swap did not
-happen, `achilles_restore` is dropped, services start again, and `achilles` is untouched. If
-`pg_database` cannot be read after retries (or after a machine crash mid-restore), `restore.sh`
-drops nothing, does not start services, and names `achilles`, `achilles_prev_<time>` and
-`achilles_restore` to inspect:
+services start again, and the live `achilles` is untouched. A Ctrl-C while a service is stopping is
+answered once the stop has ended. If the swap command exits non-zero, `restore.sh` does not trust
+the exit code: it queries `pg_database` for `achilles`, `achilles_prev_<time>` and
+`achilles_restore`. If `achilles` and `achilles_prev_<time>` exist and `achilles_restore` does not,
+the swap committed and `restore.sh` proceeds and reports that the restored data is live. If
+`achilles` and `achilles_restore` exist and `achilles_prev_<time>` does not, the swap did not
+happen, `achilles_restore` is dropped, services start again, and `achilles` is untouched. In every
+other case, and when `pg_database` cannot be read after retries, `restore.sh` drops nothing, starts
+no service, and its last line names `achilles`, `achilles_prev_<time>` and `achilles_restore`.
+After a crash of the machine the script prints nothing any more, so no line names the databases and
+the services it stopped stay stopped: list the databases with the first block below.
 
-```sql
-SELECT datname FROM pg_database WHERE datname LIKE 'achilles%';
--- If achilles is missing or you need the previous data back:
-ALTER DATABASE achilles RENAME TO achilles_bad;
-ALTER DATABASE achilles_prev_<time> RENAME TO achilles;
+The newest `achilles_prev_<time>` is kept, and pre-restore databases from earlier runs are dropped.
+Restoring a pre-deploy dump after a rollback puts the schema back to what the older server expects.
+
+To undo a restore, or to bring `achilles` back after an interrupted one, first stop the deploy timer
+and everything that uses the database, then list the databases. Leave out the recorder lines, here
+and at the end, when the recorder is not turned on.
+
+```bash
+sudo systemctl stop achilles-staging-deploy.timer
+sudo docker stop achilles-staging-server-1
+sudo docker stop achilles-staging-recorder-recorder-capture-1 achilles-staging-recorder-recorder-compose-1
+sudo docker exec achilles-staging-postgres-1 psql -U achilles -d postgres -Atc \
+  "SELECT datname FROM pg_database WHERE datname LIKE 'achilles%';"
 ```
 
-The newest `achilles_prev_<time>` is kept — rename it back to `achilles` to undo a restore — and
-pre-restore databases from earlier runs are dropped. Restoring a pre-deploy dump after a rollback
-puts the schema back to what the older server expects.
+Then run one of the next two blocks, with `<time>` taken from the list.
+
+`achilles` is missing:
+
+```bash
+sudo docker exec achilles-staging-postgres-1 psql -v ON_ERROR_STOP=1 -U achilles -d postgres \
+  -c "ALTER DATABASE achilles_prev_<time> RENAME TO achilles;"
+```
+
+Undo a restore (`achilles` is there). The first statement closes connections to `achilles` that
+outlived the stop, as `restore.sh` does; it also ends a backup that is running, so run that backup
+again later. Both renames run in one transaction, so either both happen or neither does:
+
+```bash
+sudo docker exec achilles-staging-postgres-1 psql -v ON_ERROR_STOP=1 -U achilles -d postgres \
+  -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'achilles' AND pid <> pg_backend_pid();" \
+  -c "ALTER DATABASE achilles RENAME TO achilles_bad; ALTER DATABASE achilles_prev_<time> RENAME TO achilles;"
+```
+
+That fails with `database "achilles_bad" already exists`, and changes nothing, when `achilles_bad`
+is left from an earlier undo. If you no longer need that copy, drop it and run the block above
+again. If you do, use another name instead of `achilles_bad`.
+
+```bash
+sudo docker exec achilles-staging-postgres-1 psql -U achilles -d postgres -c "DROP DATABASE achilles_bad;"
+```
+
+When the database is in place, start what you stopped:
+
+```bash
+sudo docker start achilles-staging-server-1
+sudo docker start achilles-staging-recorder-recorder-capture-1 achilles-staging-recorder-recorder-compose-1
+sudo systemctl start achilles-staging-deploy.timer
+```
 
 ## Network
 
