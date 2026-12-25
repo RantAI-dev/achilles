@@ -128,6 +128,8 @@ pub struct Engine {
     pub(crate) settings_dirty: Vec<Pid>,
     /// requests for a key frame that came too soon after the last one
     pub(crate) kept_keyframes: FxHashSet<(TrackKey, u8, Codec)>,
+    /// connections that came back and may not have a key frame of each picture yet
+    pub(crate) returns: Vec<crate::away::Return>,
     pub(crate) started: Instant,
     /// simulated speaker updates to turn off: (room, sid) → when (one per participant)
     pub(crate) simulated_speaker_off: FxHashMap<(String, String), Instant>,
@@ -201,6 +203,7 @@ impl Engine {
             info_changed: Vec::new(),
             settings_dirty: Vec::new(),
             kept_keyframes: Default::default(),
+            returns: Vec::new(),
             started: Instant::now(),
             simulated_speaker_off: FxHashMap::default(),
             tls_fallback: FxHashMap::default(),

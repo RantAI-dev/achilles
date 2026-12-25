@@ -130,6 +130,11 @@ impl Rtcp {
             };
 
             match (&buf[..unpadded_length]).try_into() {
+                Ok(Rtcp::Nack(first)) => {
+                    let rest = first.rest(&buf[..unpadded_length]);
+                    feedback.push_back(Rtcp::Nack(first));
+                    feedback.extend(rest.into_iter().map(Rtcp::Nack));
+                }
                 Ok(v) => feedback.push_back(v),
                 Err(e) => debug!("{}", e),
             }

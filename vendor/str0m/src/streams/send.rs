@@ -16,6 +16,7 @@ use crate::pacer::QueueSnapshot;
 use crate::pacer::QueueState;
 use crate::packet::Vp8Patch;
 use crate::rtp_::MidRid;
+use crate::rtp_::extend_u16;
 use crate::rtp_::{Bitrate, Descriptions, Extension, ExtensionMap, ExtensionValues, Frequency};
 use crate::rtp_::{MAX_BLANK_PADDING_PAYLOAD_SIZE, Sdes, SdesType};
 use crate::rtp_::{MediaTime, Mid, NackEntry, ReportList, Rtcp, RtpHeader};
@@ -35,6 +36,16 @@ use super::send_stats::StreamTxStats;
 /// The smallest size of padding for which we attempt to use a spurious resend. For padding
 /// requests smaller than this we use blank packets instead.
 const MIN_SPURIOUS_PADDING_SIZE: usize = 50;
+
+/// A packet is sent again for NACKs at most this often, as in LiveKit (`maxAck`,
+/// pkg/sfu/sequencer.go).
+const MAX_RESENDS: u8 = 3;
+
+/// The least time between two resends of a packet, also when the round trip is shorter. A browser
+/// looks for missing packets every 20 ms, so on a local network with a round trip of 1 ms its
+/// second request comes about 20 ms after the first. Half of that lets it through when the
+/// network shifts the two, and an earlier one only repeats the first.
+const MIN_RESEND_WAIT: Duration = Duration::from_millis(10);
 
 pub const DEFAULT_RTX_CACHE_DURATION: Duration = Duration::from_secs(3);
 
@@ -132,6 +143,9 @@ pub struct StreamTx {
     ///
     /// Audio defaults to not being paced.
     unpaced: Option<bool>,
+
+    /// Highest packet the receiver is known to have.
+    received: Option<SeqNo>,
 
     /// Scheduled resends due to NACK or spurious padding.
     resends: VecDeque<Resend>,
@@ -377,6 +391,7 @@ impl StreamTx {
             send_queue: SendQueue::new(),
             queue_info: None,
             unpaced: None,
+            received: None,
             resends: VecDeque::new(),
             padding: 0,
             blank_packet: RtpPacket::blank(),
@@ -445,6 +460,25 @@ impl StreamTx {
         self.queue_info
             .as_ref()
             .map(|info| info as &dyn StreamTxQueueInfo)
+    }
+
+    /// The last packet that was sent, not counting resends and padding.
+    pub fn last_sent(&self) -> SeqNo {
+        self.last_sent_seq_no
+    }
+
+    /// The highest packet the receiver is known to have: it reported it, or it asked for the
+    /// one right before it.
+    pub fn received(&self) -> Option<SeqNo> {
+        self.received
+    }
+
+    fn note_received(&mut self, seq_no: u16) {
+        let near = extend_u16(Some(*self.last_sent_seq_no), seq_no).into();
+        // a receiver has nothing that was not sent
+        if near <= self.last_sent_seq_no && self.received.is_none_or(|received| received < near) {
+            self.received = Some(near);
+        }
     }
 
     /// Configure the RTX (resend) cache.
@@ -867,7 +901,11 @@ impl StreamTx {
 
             // If we hit the cap, stop doing resends by clearing those we have queued.
             if ratio > ratio_cap {
-                self.resends.clear();
+                for resend in self.resends.drain(..) {
+                    if let Some(pkt) = self.rtx_cache.get_cached_packet_by_seq_no(resend.seq_no) {
+                        pkt.is_queued = false;
+                    }
+                }
                 return None;
             }
         }
@@ -893,6 +931,9 @@ impl StreamTx {
         // Borrow checker gymnastics. Record the time only when the queued resend is polled.
         let cached = self.rtx_cache.get_cached_packet_by_seq_no(seq_no).unwrap();
         cached.last_resend = Some(now);
+        // counted here, so that one the cap took out of the queue does not count
+        cached.resends += 1;
+        cached.is_queued = false;
         let pkt = &mut cached.packet;
 
         let len = pkt.payload.len() as u64;
@@ -1032,10 +1073,21 @@ impl StreamTx {
                     self.remote_acked_ssrc = true;
                 }
 
+                if r.ssrc == self.ssrc {
+                    self.note_received(r.max_seq as u16);
+                }
+
                 self.stats.update_with_rr(now, self.last_sent_seq_no, r)
             }
             Nack(_, list) => {
                 self.stats.increase_nacks();
+                // a full list goes on in the next one
+                if let Some(last) = list.iter().last().filter(|_| !list.is_full()) {
+                    let missing = last
+                        .pid
+                        .wrapping_add((16 - last.blp.leading_zeros()) as u16);
+                    self.note_received(missing.wrapping_add(1));
+                }
                 let entries = list.into_iter();
                 self.handle_nack(entries, now);
             }
@@ -1065,18 +1117,19 @@ impl StreamTx {
         let seq_no = self.rtx_cache.last_cached_seq_no()?;
         let iter = entries.flat_map(|n| n.into_iter(seq_no));
 
-        let window = self.stats.rtt().unwrap_or(DEFAULT_RTT);
+        let window = self.stats.rtt().unwrap_or(DEFAULT_RTT).max(MIN_RESEND_WAIT);
 
         // Schedule all resends. They will be handled on next poll_packet
         for seq_no in iter {
-            // Keep a single queued resend even if pacing delays it beyond one RTT.
-            if self.resends.iter().any(|r| r.seq_no == seq_no) {
-                continue;
-            }
             let Some(cached) = self.rtx_cache.get_cached_packet_by_seq_no(seq_no) else {
                 // Packet was not available in RTX cache, it has probably expired.
                 continue;
             };
+            // Keep a single queued resend even if pacing delays it beyond one RTT. The mark spares
+            // a search: one packet can ask for thousands of numbers.
+            if cached.is_queued || cached.resends >= MAX_RESENDS {
+                continue;
+            }
             let resent_within_rtt = |at| now.saturating_duration_since(at) < window;
             if cached.last_resend.is_some_and(resent_within_rtt) {
                 continue;
@@ -1087,6 +1140,7 @@ impl StreamTx {
                 queued_at: now,
                 payload_size: cached.packet.payload.len(),
             };
+            cached.is_queued = true;
             self.resends.push_back(resend);
         }
 
@@ -1350,6 +1404,7 @@ impl StreamTx {
         self.rtx = new_rtx;
 
         // Reset sequence numbers
+        self.received = None;
         self.seq_no = SeqNo::default();
         self.seq_no_rtx = SeqNo::default();
 
@@ -1540,6 +1595,180 @@ mod test {
             assert_eq!(stream.resends.len(), 1);
             assert_eq!(stream.resends[0].seq_no, 4.into());
         }
+    }
+
+    /// A stream that sends again what is lost, and how to send packet `i` on it.
+    fn resending(
+        streams: &mut crate::streams::Streams,
+        cap: Option<f32>,
+    ) -> (&mut StreamTx, impl Fn(&mut StreamTx, u64, Instant)) {
+        let codecs = CodecConfig::new_with_defaults();
+        let resendable = |p: &&crate::format::PayloadParams| p.resend().is_some();
+        let pt = codecs.params().iter().find(resendable).unwrap().pt();
+        let stream =
+            streams.declare_stream_tx(42.into(), Some(44.into()), MidRid("vid".into(), None));
+        stream.set_rtx_cache(2000, DEFAULT_RTX_CACHE_DURATION, cap);
+        let send = move |stream: &mut StreamTx, i: u64, now| {
+            stream.write_rtp(RtpWrite::new(pt, i.into(), 0, now, vec![0; 1000]).nackable(true));
+            stream.send_queue.handle_timeout(now);
+            let exts = ExtensionMap::standard();
+            let sent = stream.poll_packet(now, &exts, None, codecs.params(), &mut vec![]);
+            sent.expect("a queued packet to send");
+        };
+        (stream, send)
+    }
+
+    /// A report that makes the round trip `rtt`.
+    fn report_rtt(stream: &mut StreamTx, now: Instant, rtt: Duration) {
+        let sent = (now - rtt - Duration::from_secs(1)).to_system_time();
+        let report = crate::rtp_::ReceptionReport {
+            ssrc: 42.into(),
+            fraction_lost: 0,
+            packets_lost: 0,
+            max_seq: 0,
+            jitter: 0,
+            last_sr_time: (sent.as_ntp_64() >> 16) as u32,
+            last_sr_delay: 65_536,
+        };
+        stream.handle_rtcp(now, RtcpFb::ReceptionReport(report));
+        assert!(stream.stats.rtt().unwrap() <= rtt + Duration::from_millis(1));
+    }
+
+    #[test]
+    fn a_packet_is_sent_again_three_times_at_most() {
+        // before the first report, with a round trip of 0, and on a local network
+        for rtt in [None, Some(Duration::ZERO), Some(Duration::from_millis(1))] {
+            let start = Instant::now();
+            let mut streams =
+                crate::streams::Streams::new(false, 1200, Duration::from_millis(1500));
+            let (stream, send) = resending(&mut streams, None);
+            (0..20).for_each(|i| send(stream, i, start));
+            if let Some(rtt) = rtt {
+                report_rtt(stream, start, rtt);
+            }
+
+            let step = Duration::from_millis(if rtt.is_some() { 1 } else { 10 });
+            let mut resent = vec![vec![]; 20];
+            for i in 0..100 {
+                let now = start + step * i;
+                let nack = [
+                    NackEntry {
+                        pid: 0,
+                        blp: 0xffff,
+                    },
+                    NackEntry { pid: 17, blp: 0b11 },
+                ];
+                stream.handle_nack(nack.into_iter(), now);
+                while let Some(next) = stream.poll_packet_resend(now) {
+                    resent[*next.pkt.seq_no as usize].push(now);
+                }
+            }
+            for times in resent {
+                assert_eq!(times.len(), 3, "round trip {rtt:?}");
+                let wait = rtt.map_or(DEFAULT_RTT, |_| MIN_RESEND_WAIT);
+                assert!(times.windows(2).all(|w| w[1] - w[0] == wait));
+            }
+        }
+    }
+
+    /// A receiver was away for 17 s and then asks for all it missed, oldest first and in one
+    /// packet, as a browser does. Whatever is still in the cache must come.
+    #[test]
+    fn a_long_nack_is_answered_to_its_end() {
+        const PER_SECOND: u64 = 44;
+        let start = Instant::now();
+        let at = |i: u64| start + Duration::from_secs(1) * i as u32 / PER_SECOND as u32;
+        let mut streams = crate::streams::Streams::new(false, 1200, Duration::from_millis(1500));
+        let (stream, send) = resending(&mut streams, DEFAULT_RTX_RATIO_CAP);
+        let missed = 100..100 + 17 * PER_SECOND;
+        let last = missed.end + 9;
+        (0..=last).for_each(|i| send(stream, i, at(i)));
+
+        let pids: Vec<u16> = missed.clone().step_by(17).map(|i| i as u16).collect();
+        // RFC 4585: words of the header, two SSRC and one word for each entry
+        let mut packet = vec![0x81, 205, 0, 2 + pids.len() as u8, 0, 0, 0, 1, 0, 0, 0, 42];
+        for pid in &pids {
+            packet.extend(pid.to_be_bytes());
+            packet.extend([0xff; 2]);
+        }
+        let mut read = VecDeque::new();
+        Rtcp::read_packet(&packet, &mut read);
+        for feedback in RtcpFb::from_rtcp(read) {
+            stream.handle_rtcp(at(last), feedback);
+        }
+
+        let cached = |i: &u64| at(last) - at(*i) <= DEFAULT_RTX_CACHE_DURATION;
+        let wanted = missed.filter(cached).count();
+        let mut resent = 0;
+        while stream.poll_packet_resend(at(last)).is_some() {
+            resent += 1;
+        }
+        assert_eq!((pids.len(), resent), (44, wanted));
+    }
+
+    #[test]
+    fn a_resend_that_the_cap_took_out_can_be_asked_for_again() {
+        let start = Instant::now();
+        let mut streams = crate::streams::Streams::new(false, 1200, Duration::from_millis(1500));
+        let (stream, send) = resending(&mut streams, Some(0.1));
+        (0..4).for_each(|i| send(stream, i, start));
+        let nack = NackEntry { pid: 1, blp: 0b11 };
+        stream.handle_nack([nack].into_iter(), start);
+        assert_eq!(stream.resends.len(), 3);
+        assert!(stream.poll_packet_resend(start).is_some());
+
+        // one in five is above the cap, and what was not sent does not count as a try
+        for ms in [600, 700, 800, 900] {
+            let now = start + Duration::from_millis(ms);
+            stream.handle_nack([nack].into_iter(), now);
+            assert_eq!(stream.resends.len(), 3);
+            assert!(stream.poll_packet_resend(now).is_none());
+            assert!(stream.resends.is_empty());
+        }
+    }
+
+    #[test]
+    fn what_a_receiver_has_is_known_from_its_reports_and_nacks() {
+        let now = Instant::now();
+        let mut streams = crate::streams::Streams::new(false, 1200, Duration::from_millis(1500));
+        let stream = streams.declare_stream_tx(42.into(), None, MidRid("vid".into(), None));
+        stream.last_sent_seq_no = 70_000.into();
+        assert_eq!(stream.received(), None);
+
+        let mut has = |fb| {
+            stream.handle_rtcp(now, fb);
+            stream.received().map(|seq| *seq)
+        };
+        let report = |max_seq: u64| {
+            RtcpFb::ReceptionReport(crate::rtp_::ReceptionReport {
+                ssrc: 42.into(),
+                fraction_lost: 0,
+                packets_lost: 0,
+                max_seq: max_seq as u16 as u32,
+                jitter: 0,
+                last_sr_time: 0,
+                last_sr_delay: 0,
+            })
+        };
+        let nack = |entries: Vec<(u64, u16)>| {
+            let entries = entries.into_iter().map(|(pid, blp)| NackEntry {
+                pid: pid as u16,
+                blp,
+            });
+            RtcpFb::Nack(42.into(), ReportList::lists_from_iter(entries).remove(0))
+        };
+        assert_eq!(has(report(65_000)), Some(65_000));
+        // it has the one after the last that it misses
+        assert_eq!(has(nack(vec![(65_600, 0)])), Some(65_601));
+        assert_eq!(has(nack(vec![(65_610, 0), (65_700, 0b101)])), Some(65_704));
+        // the next list may ask for that one
+        assert_eq!(
+            has(nack((0..31).map(|i| (66_000 + i * 17, 0xffff)).collect())),
+            Some(65_704)
+        );
+        // neither an old report nor one of a packet that was never sent
+        assert_eq!(has(report(65_650)), Some(65_704));
+        assert_eq!(has(report(70_001)), Some(65_704));
     }
 
     #[test]
