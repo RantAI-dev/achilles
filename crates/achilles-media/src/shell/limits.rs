@@ -64,7 +64,8 @@ pub struct ShellLimits {
     /// People who have joined, each with one connection. Past it a client is told to come back
     /// later. Connections that have not joined do not count. When there are as many in total as
     /// this and the spare ones together, a new one gets the place of the oldest one that has not
-    /// joined and carries no call of the server API.
+    /// joined and carries no call of the server API. This counts open sockets: somebody who lost
+    /// the network keeps the place in the room.
     ///
     /// The memory a connection can hold is one message being read, one being
     /// written and the messages that wait for it (4 MiB): a few GiB if all 1,024 try hard.
