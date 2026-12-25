@@ -190,7 +190,7 @@ describe('a server that changes what it asks for during the cut', () => {
   for (const [name, says, left] of [
     ['true', enforced(REC_1), 'mic camera'], ['false', REC_1, 'nothing'],
   ] as const) {
-    it(`publishes nothing when a recording started during the cut (consentEnforced ${name})`, async () => {
+    it(`publishes nothing when a recording started during the cut (isConsentEnforced ${name})`, async () => {
       const page = await joined(false);
       const answer = page.holdAnswers();
       await page.cut();
