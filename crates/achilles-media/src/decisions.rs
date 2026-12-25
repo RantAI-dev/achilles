@@ -79,6 +79,28 @@ pub(crate) enum Standing {
     Withdrawn,
 }
 
+/// How often the log may say that a list is full.
+const TELL_EVERY_SECS: i64 = 60;
+
+/// What a full list did not keep and the log does not say yet.
+#[derive(Default)]
+struct Untold {
+    count: u64,
+    told_at: Option<i64>,
+}
+
+impl Untold {
+    /// The number to log now: at the first one, and then for all of a minute at once.
+    fn due(&mut self, now: i64) -> Option<u64> {
+        let told_now = |at: i64| (at..at.saturating_add(TELL_EVERY_SECS)).contains(&now);
+        if self.count == 0 || self.told_at.is_some_and(told_now) {
+            return None;
+        }
+        self.told_at = Some(now);
+        Some(std::mem::take(&mut self.count))
+    }
+}
+
 pub(crate) struct Decisions {
     decided: HashMap<Subject, Decided>,
     /// Every decision in the order it was made, to forget the oldest first. Their times can be
@@ -91,6 +113,9 @@ pub(crate) struct Decisions {
     /// The highest of the times that had no place in `ahead`, for everybody. It is forgotten like
     /// them. Rejected: forgetting the oldest entry, because a decision would then miss a token.
     ahead_of_others: Option<i64>,
+    /// Decisions that went because there were too many, and times that had no place in `ahead`.
+    forgotten: Untold,
+    shared: Untold,
     last: u64,
     keep_secs: i64,
     max: usize,
@@ -103,6 +128,8 @@ impl Decisions {
             order: VecDeque::new(),
             ahead: HashMap::new(),
             ahead_of_others: None,
+            forgotten: Untold::default(),
+            shared: Untold::default(),
             last: 0,
             keep_secs: i64::try_from(keep.as_secs()).unwrap_or(i64::MAX),
             max: max.max(1),
@@ -124,6 +151,24 @@ impl Decisions {
             *highest = issued_at.max(*highest);
         } else {
             self.ahead_of_others = self.ahead_of_others.max(Some(issued_at));
+            self.shared.count += 1;
+        }
+        self.tell(now);
+    }
+
+    /// Says in the log that a list was full, without names and not once for each entry.
+    fn tell(&mut self, now: i64) {
+        if let Some(count) = self.forgotten.due(now) {
+            tracing::warn!(
+                count,
+                "too many decisions about people, the oldest were forgotten"
+            );
+        }
+        if let Some(count) = self.shared.due(now) {
+            tracing::warn!(
+                count,
+                "too many tokens ahead of our clock, they share one time"
+            );
         }
     }
 
@@ -212,6 +257,7 @@ impl Decisions {
         };
         self.order.push_back((stamp, subject.clone()));
         self.forget(made.now);
+        self.tell(made.now);
         (stamp, self.decided.entry(subject).or_default())
     }
 
@@ -235,8 +281,12 @@ impl Decisions {
             };
             // A later decision about the same subject has its own place in the order.
             let later = |stamp: &Stamp| stamp.number > oldest.number;
+            let had = (decided.removed.is_some(), decided.rights.is_some());
             decided.removed = decided.removed.filter(later);
             decided.rights = decided.rights.take().filter(|(stamp, _)| later(stamp));
+            if !old && had != (decided.removed.is_some(), decided.rights.is_some()) {
+                self.forgotten.count += 1;
+            }
             if decided.removed.is_none() && decided.rights.is_none() {
                 self.decided.remove(&subject);
             }
@@ -271,6 +321,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 
     use super::*;
+    use crate::tests::log;
 
     const ROOM: &str = "design-review";
     const NOW: i64 = 1_766_570_400;
@@ -430,6 +481,30 @@ mod tests {
         assert_eq!(standing("bayu", NOW - 60), Standing::Withdrawn);
         decisions.person_removed(ROOM, "sari", at(NOW + 602));
         assert_eq!(decisions.len(), (1, 1));
+    }
+
+    #[test]
+    fn a_full_list_is_logged_once_a_minute_without_names() {
+        let (log, _guards) = log();
+        let mut decisions = Decisions::new(Duration::from_secs(600), 2);
+        let mut lines = |now: i64, people: std::ops::Range<i64>| {
+            for number in people {
+                decisions.person_removed(ROOM, &format!("guest-{number}"), at(now));
+                decisions.joins("standup", &format!("guest-{number}"), now + 9, now);
+            }
+            log.take()
+        };
+        assert_eq!(lines(NOW, 0..2), "", "both fit");
+        let first = lines(NOW, 2..10);
+        assert_eq!(first.lines().count(), 2, "{first}");
+        assert_eq!(first.matches("WARN").count(), 2, "{first}");
+        assert_eq!(first.matches("count=1").count(), 2, "{first}");
+        assert_eq!(lines(NOW + 59, 10..12), "");
+        let later = lines(NOW + 60, 12..13);
+        assert!(later.contains("count=10"), "7, 2 and this one: {later}");
+        for private in ["guest", ROOM, "standup"] {
+            assert!(!first.contains(private) && !later.contains(private));
+        }
     }
 
     /// The call comes from an API server whose clock is behind that of the one that signed the token.
