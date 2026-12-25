@@ -72,6 +72,12 @@ describe('sound that is mostly gone', () => {
     expect(row.detail).toContain('at most 90%');
   });
 
+  test('the limits are 10 % of a minute and 3 minutes', () => {
+    expect(calmOf(mostlySilent(4, 0.09).f).outcome).toBe('holds');
+    expect(calmOf(mostlySilent(3, 0.11).f).outcome).toBe('holds');
+    expect(calmOf(mostlySilent(4, 0.11).f).outcome).toBe('fails');
+  });
+
   test('as many bad minutes as allowed hold, and so does a share that is not above the limit', () => {
     expect(calmOf(mostlySilent(MAX_BAD_MINUTES).f).outcome).toBe('holds');
     expect(calmOf(mostlySilent(MAX_BAD_MINUTES + 5, BAD_SOUND_SHARE).f).outcome).toBe('holds');
