@@ -1,13 +1,11 @@
 /** Pure judge for the nine soak rows. A row that could not be measured is never `holds`. */
 import { hasRigFault, judgeCalmAllTime, judgeCalmOverload } from './calmJudge.ts';
-import { buildPlan } from './plan.ts';
+import { drainReading, judgeFilesAndThreads, judgeMemory, restSamples, toRestReading } from './restJudge.ts';
 import { sanitizeAct, sanitizeCalmMinute, sanitizeSample } from './validate.ts';
 import type {
   Act,
   CalmMinute,
-  DrainReading,
   JudgeRow,
-  RestReading,
   Sample,
   SampleGap,
   SoakConfig,
@@ -24,12 +22,9 @@ const PEOPLE_SETTLE_MS = 40_000;
 const PEOPLE_DROP_SETTLE_MS = 90_000;
 const OFFICE_RETURN_MS = 30_000;
 const OFFICE_GONE_MS = 90_000;
-const HANDLE_THREAD_DRIFT = 5;
 const MAX_SKIPPED_FAULT_SHARE = 0.05;
 
 const apiBounds = (s: Sample) => ({ from: s.apiFrom ?? s.t, to: s.apiTo ?? s.t });
-
-const fmtMb = (bytes: number): string => `${(bytes / MB).toFixed(1)} MB`;
 const fmtTime = (t: number, t0: number): string => `+${Math.round((t - t0) / 1000)} s`;
 
 export function findGaps(samples: readonly { t: number }[], t0?: number, endAt?: number): SampleGap[] {
@@ -49,59 +44,6 @@ export function findGaps(samples: readonly { t: number }[], t0?: number, endAt?:
 
 const gapTouches = (gaps: readonly SampleGap[], start: number, end: number): SampleGap | undefined =>
   gaps.find((g) => g.from < end && g.to > start);
-
-function linearSlopeRise(points: readonly { t: number; v: number }[]): number {
-  if (points.length < 2) return 0;
-  const meanT = points.reduce((s, p) => s + p.t, 0) / points.length;
-  const meanV = points.reduce((s, p) => s + p.v, 0) / points.length;
-  let num = 0;
-  let den = 0;
-  for (const p of points) {
-    num += (p.t - meanT) * (p.v - meanV);
-    den += (p.t - meanT) ** 2;
-  }
-  if (den === 0) return 0;
-  const slope = num / den;
-  return slope * (points[points.length - 1]!.t - points[0]!.t);
-}
-
-function nearestSample(samples: readonly Sample[], at: number, toleranceMs = 20_000): Sample | undefined {
-  let best: Sample | undefined;
-  for (const s of samples) {
-    if (Math.abs(s.t - at) <= toleranceMs && (!best || Math.abs(s.t - at) < Math.abs(best.t - at))) {
-      best = s;
-    }
-  }
-  return best;
-}
-
-function toRestReading(s: Sample): RestReading {
-  return {
-    t: s.t,
-    memoryBytes: s.server.workingSetBytes,
-    openFiles: s.server.openFiles,
-    threads: s.server.threads,
-    joinsSinceStart: s.joinsSinceStart,
-    returnsSinceStart: s.returnsSinceStart,
-  };
-}
-
-function restSamples(acts: readonly Act[], samples: readonly Sample[]): Sample[] {
-  return acts
-    .filter((a) => a.kind === 'rest-measure')
-    .flatMap((mark) => {
-      const found = nearestSample(samples, mark.t);
-      return found ? [found] : [];
-    });
-}
-
-function drainReading(acts: readonly Act[], samples: readonly Sample[]): DrainReading {
-  const startAct = acts.find((a) => a.kind === 'drain-start');
-  const endAct = acts.find((a) => a.kind === 'drain-end');
-  const start = startAct ? nearestSample(samples, startAct.t) : undefined;
-  const end = endAct ? nearestSample(samples, endAct.t) : undefined;
-  return { start: start ? toRestReading(start) : null, end: end ? toRestReading(end) : null };
-}
 
 function judgeServer(samples: readonly Sample[], t0: number, lastT: number, gaps: readonly SampleGap[]): JudgeRow {
   const name = 'Server';
@@ -133,75 +75,6 @@ function judgeServer(samples: readonly Sample[], t0: number, lastT: number, gaps
   }
   if (gaps.length > 0) return { name, outcome: 'can-not-tell', detail: `sample gap of ${Math.round(gaps[0]!.ms / 1000)} s` };
   return { name, outcome: 'holds', detail: `same pid ${firstPid}, 0 restarts, 0 panic lines` };
-}
-
-function judgeMemory(
-  config: SoakConfig,
-  acts: readonly Act[],
-  samples: readonly Sample[],
-  gaps: readonly SampleGap[],
-): JudgeRow {
-  const name = 'Memory';
-  const rests = restSamples(acts, samples).filter((s) => s.server.workingSetBytes !== null);
-  if (config.rehearsal) {
-    const shown = rests.map((s) => fmtMb(s.server.workingSetBytes!)).join(', ');
-    return { name, outcome: 'can-not-tell', detail: `too short to tell (rehearsal; rests: ${shown || 'none'})` };
-  }
-  const planned = buildPlan(config).rests.filter((r) => config.startedAt + r.end - 5000 >= config.startedAt + HOUR);
-  const afterHour = rests.filter((s) => s.t >= config.startedAt + HOUR);
-  if (afterHour.length < 2) {
-    return { name, outcome: 'can-not-tell', detail: `need at least 2 rests after the first hour, got ${afterHour.length}` };
-  }
-  if (planned.length > 0 && afterHour.length < planned.length) {
-    const lastPlannedAt = config.startedAt + planned.at(-1)!.end - 5000;
-    const hasLast = afterHour.some((s) => Math.abs(s.t - lastPlannedAt) <= 20_000);
-    return {
-      name,
-      outcome: 'can-not-tell',
-      detail: hasLast
-        ? `missing rest reading (${afterHour.length}/${planned.length} recorded)`
-        : `last planned rest reading missing (${afterHour.length}/${planned.length} recorded)`,
-    };
-  }
-  if (gaps.length > 0) return { name, outcome: 'can-not-tell', detail: `sample gap of ${Math.round(gaps[0]!.ms / 1000)} s` };
-  const m0 = afterHour[0]!.server.workingSetBytes!;
-  const mN = afterHour[afterHour.length - 1]!.server.workingSetBytes!;
-  const limit = Math.max(m0 * 0.1, 10 * MB);
-  const diff = mN - m0;
-  const rise = linearSlopeRise(afterHour.map((s) => ({ t: s.t, v: s.server.workingSetBytes! })));
-  const detail = `first ${fmtMb(m0)}, last ${fmtMb(mN)}, diff ${fmtMb(diff)}, trend ${fmtMb(rise)}, limit ${fmtMb(limit)}`;
-  // Only a rise fails; a fall does not.
-  if (diff > limit || rise > limit) {
-    return { name, outcome: 'fails', firstFailureAt: afterHour[afterHour.length - 1]!.t, detail };
-  }
-  return { name, outcome: 'holds', detail };
-}
-
-function judgeFilesAndThreads(
-  config: SoakConfig,
-  acts: readonly Act[],
-  samples: readonly Sample[],
-  gaps: readonly SampleGap[],
-): JudgeRow {
-  const name = 'Open files, threads';
-  const rests = restSamples(acts, samples);
-  const pool = config.rehearsal ? rests : rests.filter((s) => s.t >= config.startedAt + HOUR);
-  if (pool.length < 2) {
-    return { name, outcome: 'can-not-tell', detail: `need at least 2 rest samples, got ${pool.length}` };
-  }
-  const first = pool[0]!;
-  const last = pool[pool.length - 1]!;
-  if (first.server.openFiles === null || last.server.openFiles === null || first.server.threads === null || last.server.threads === null) {
-    return { name, outcome: 'can-not-tell', detail: 'open files or threads could not be read' };
-  }
-  const fdDiff = last.server.openFiles - first.server.openFiles;
-  const thDiff = last.server.threads - first.server.threads;
-  const detail = `files ${first.server.openFiles}->${last.server.openFiles} (${fdDiff >= 0 ? '+' : ''}${fdDiff}), threads ${first.server.threads}->${last.server.threads} (${thDiff >= 0 ? '+' : ''}${thDiff})`;
-  if (fdDiff > HANDLE_THREAD_DRIFT || thDiff > HANDLE_THREAD_DRIFT) {
-    return { name, outcome: 'fails', firstFailureAt: last.t, detail };
-  }
-  if (gaps.length > 0) return { name, outcome: 'can-not-tell', detail: `sample gap of ${Math.round(gaps[0]!.ms / 1000)} s (${detail})` };
-  return { name, outcome: 'holds', detail };
 }
 
 function judgeRooms(acts: readonly Act[], samples: readonly Sample[], t0: number, apiGaps: readonly SampleGap[]): JudgeRow {
