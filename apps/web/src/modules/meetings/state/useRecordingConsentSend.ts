@@ -107,6 +107,8 @@ export function useRecordingConsentSend(params: {
     const { recordingId } = withdrawTarget;
     const sending = holdSending(clickedOn, consent, withdrawTarget);
     followWithdrawal(consent, recordingId);
+    // A session that the person has left sends nothing more, so the answer ends no wait there.
+    const release = () => (isSame() ? sending.release() : undefined);
     void withdrawConsent(withdrawTarget, async () => {
       if (isSame()) await turnOffForWithdrawal(clickedOn, consent, recordingId);
     }).then((outcome) => {
@@ -114,8 +116,8 @@ export function useRecordingConsentSend(params: {
       if ((outcome === 'done' || outcome === 'unsupported') && isSame()) {
         bringBackAfterWithdrawal(clickedOn, consent, isSame, recordingId);
       }
-      return sending.release();
-    }, () => sending.release());
+      return release();
+    }, release);
   }, [withdrawTarget, session, sessionRef, consent]);
   const stay = useCallback(() => {
     const clickedOn = sessionRef.current;

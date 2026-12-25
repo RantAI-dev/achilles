@@ -130,6 +130,7 @@ export function resetLiveSessionConsent(state: SessionConsentState): void {
   state.withdrawal = null;
   state.stoppingRecordingId = null;
   // Not released: the session is on its way out, and sends nothing more until it is gone.
+  clearTimeout(state.sendingHold?.namedTimer);
   state.sendingHold = null;
   resetRoomCheck(state.roomCheck);
   state.runTracker = createLivekitRunTracker();

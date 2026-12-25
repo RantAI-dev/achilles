@@ -120,7 +120,7 @@ export const RecordingConsentControls: React.FC<{ controls?: RecordingConsentCon
           {canWithdraw && (
             <p className="text-muted-foreground">
               What was recorded before you withdraw stays in the recording.
-              {!isWithdrawing && ' The others in the meeting can still hear and see you.'}
+              {!isWithdrawing && withdrawFailure !== 'failed' && ' The others in the meeting can still hear and see you.'}
             </p>
           )}
           <ConsentButtons controls={controls} />

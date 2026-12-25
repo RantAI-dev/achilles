@@ -12,6 +12,8 @@ export interface SendingHold {
   recordingId: string;
   /** It has lasted long enough for the page to name it. */
   isLong?: boolean;
+  /** Runs until then. */
+  namedTimer?: ReturnType<typeof setTimeout>;
   /** Ends this wait and no other one. Safe to call twice. */
   release(): Promise<void>;
 }
@@ -27,6 +29,7 @@ export function holdSending(
     connectionId,
     recordingId,
     async release() {
+      clearTimeout(hold.namedTimer);
       if (consent.sendingHold === hold) {
         consent.sendingHold = null;
         if (hold.isLong) notifyRoomCheck(consent.roomCheck);
@@ -36,7 +39,7 @@ export function holdSending(
   };
   consent.sendingHold = hold;
   void session.pauseSending?.(hold).catch(() => undefined);
-  setTimeout(() => {
+  hold.namedTimer = setTimeout(() => {
     hold.isLong = true;
     notifyRoomCheck(consent.roomCheck);
   }, NAMED_AFTER_MS);
