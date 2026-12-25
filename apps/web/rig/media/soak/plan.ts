@@ -238,6 +238,7 @@ export function buildPlan(config: SoakConfig): SoakPlan {
 /**
  * The plan of a finished run. A folder can be from a program that placed the reload of the person who stays
  * elsewhere, so its own act says where it was.
+ * With a second reload of this person only the last is taken. This concerns old folders only.
  */
 export function planAsRun(config: SoakConfig, acts: readonly Act[]): SoakPlan {
   const plan = buildPlan(config);

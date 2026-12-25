@@ -99,6 +99,7 @@ export function forEachLine(path: string, each: (line: string) => void, piece = 
 /** For a folder from before the run kept these lines: reads them out of the raw events. */
 export function saidInEvents(path: string, stays: string, acts: readonly Act[]): SessionLine[] {
   // A page stamps its own wall time. Every step of that clock is in the acts.
+  // Near a backward step a few events can be set back wrongly. This concerns old folders only.
   const steps = acts.filter((a) => a.kind === 'clock-step').sort((a, b) => a.t - b.t);
   const onRunClock = (t: number) =>
     steps.reduce((at, step) => (at >= step.t ? at - (Number(step.detail?.deltaMs) || 0) : at), t);
