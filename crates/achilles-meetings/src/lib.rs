@@ -74,7 +74,8 @@ pub use recordings::{
 };
 pub use recordings::{
     KeyMissing, LogKey, LogKeyConfigError, LogKeyring, MAX_LOG_OBJECT_BYTES,
-    MAX_LOG_OBJECTS_PER_RECORDING, OpenError, SealError, open_log_object, seal_log_object,
+    MAX_LOG_OBJECTS_PER_RECORDING, MAX_SEALED_LOG_OBJECT_BYTES, OpenError, SealError,
+    open_log_object, seal_log_object,
 };
 pub use recordings::{
     MAX_STORED_LOG_BYTES, MAX_WAITING_COMPOSE_SECONDS, OpenUpload, OpenUploadsPage,

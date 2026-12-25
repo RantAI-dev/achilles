@@ -33,7 +33,8 @@ pub use hash_worker::{
 };
 pub use log_crypto::{
     KeyMissing, LogKey, LogKeyConfigError, LogKeyring, MAX_LOG_OBJECT_BYTES,
-    MAX_LOG_OBJECTS_PER_RECORDING, OpenError, SealError, open_log_object, seal_log_object,
+    MAX_LOG_OBJECTS_PER_RECORDING, MAX_SEALED_LOG_OBJECT_BYTES, OpenError, SealError,
+    open_log_object, seal_log_object,
 };
 pub use ownership::recording_owned_keys;
 pub use purge::{
