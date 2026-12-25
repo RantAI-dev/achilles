@@ -197,7 +197,8 @@ const ROWS: Row[] = [
         if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer') return e;
         const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
         if (Object.keys(map).length !== 200) return e;
-        return { ...e, detail: { ...e.detail, midToTrackId: { ...map, dup: map['1']! } } };
+        const next = { ...map, dup: map['1']! };
+        return { ...e, detail: { ...e.detail, midToTrackId: next, sdp: sdpWith(next) } };
       },
     },
     result: 'fail',

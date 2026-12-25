@@ -272,6 +272,30 @@ const ROWS: Row[] = [
     checkOrReason: 'cleo connects after held offer is released',
   },
   {
+    name: 'first-message: ben receives wrong text for first message',
+    which: firstMessage,
+    wrong: {
+      event: (e) => (e.k === 'state' && e.who === 'ben' && e.name === 'data' && e.detail?.topic === 'first'
+        ? { ...e, detail: { ...e.detail, text: 'wrong-text' } }
+        : e),
+    },
+    result: 'fail',
+    checkOrReason: FIRST_ARRIVES,
+  },
+  {
+    name: 'first-message: cleo receives an extra sixth held message',
+    which: firstMessage,
+    wrong: {
+      adds: {
+        after: (e) => e.who === 'cleo' && e.name === 'data' && e.detail?.topic === 'during-hold' && e.detail?.text === 'm-5',
+        ms: 100,
+        what: { who: 'cleo', name: 'data', detail: { topic: 'during-hold', text: 'm-6' } },
+      },
+    },
+    result: 'fail',
+    checkOrReason: HELD_ARRIVES,
+  },
+  {
     name: 'first-message: cleo receives duplicate over 1 s after five messages',
     which: firstMessage,
     wrong: {
