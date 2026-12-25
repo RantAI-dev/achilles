@@ -5,12 +5,17 @@ export const STARTS_PER_BLOCK_DEFAULT = 5;
 
 export const MIN_COUNTED_STARTS = 12;
 export const MIN_ACTIVE_BLOCKS = 3;
-/** Candidate void-for-load surplus that removes `not worse` (leaving `worse` intact). */
-export const MORE_VOID_FOR_LOAD = 3;
-/** Share of candidate block medians that must lie inside the limit when reference noise exceeds it. */
-export const CANDIDATE_BLOCKS_INSIDE = 3 / 4;
+export const MIN_USABLE_PAIRS = 3;
+/** Candidate starts that must lie inside the limit against the reference median (or match reference's own share). */
+export const SINGLE_STARTS_INSIDE = 0.8;
+/** Share of neighbouring block pairs that must agree for `not worse` (inside) or `worse` (outside). */
+export const NEIGHBOUR_PAIRS_SHARE = 3 / 4;
+/** For count rows, `worse` needs at least this many more failed starts than the reference rate implies. */
+export const COUNT_WORSE_EXCESS = 2;
+/** Load-void share difference (candidate minus reference) removing `not worse` (+15 pts) or `worse` (-15 pts). */
+export const LOAD_SHARE_GAP = 0.15;
 
-/** How much more the candidate's median may be than the reference's on a narrow link. */
+/** How much more the candidate's median (or rate per 10 starts) may be than the reference's on a narrow link. */
 export const JOIN_LIMITS = {
   connectedMs: 500,
   soundMs: 500,
@@ -21,9 +26,12 @@ export const JOIN_LIMITS = {
   gap0To5Ms: 500,
   gap5To10Ms: 500,
   gap10To20Ms: 500,
+  neverConnectedPer10: 0,
+  neverHeardPer10: 0,
+  neverSeenPer10: 1,
 } as const;
 
-/** How much more the candidate's median may be than the reference's on a jittery link. */
+/** How much more the candidate's median (or rate per 10 starts) may be than the reference's on a jittery link. */
 export const SHARE_LIMITS = {
   firstPictureMs: 1000,
   sharpMs: 3000,

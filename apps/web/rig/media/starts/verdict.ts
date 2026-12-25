@@ -4,33 +4,27 @@ import type { BrowserKind, StepName } from '../types.ts';
 import { WINDOWS, type Heard, type HeardWindow } from './joinNumbers.ts';
 import type { JudgedStart } from './judged.ts';
 import {
-  CANDIDATE_BLOCKS_INSIDE,
+  COUNT_WORSE_EXCESS,
   JOIN_LIMITS,
+  LOAD_SHARE_GAP,
   MIN_ACTIVE_BLOCKS,
   MIN_COUNTED_STARTS,
-  MORE_VOID_FOR_LOAD,
+  MIN_USABLE_PAIRS,
+  NEIGHBOUR_PAIRS_SHARE,
   SHARE_LIMITS,
+  SINGLE_STARTS_INSIDE,
 } from './limits.ts';
 import type { What } from './records.ts';
 import { SHARER, THIRD } from './stage.ts';
 import { tooManyVoidForLoad, type Session } from './table.ts';
+import { isBroken } from './validate.ts';
 
 export type Role = 'reference' | 'candidate';
 export type Outcome = 'not-worse' | 'worse' | 'can-not-tell';
 export type Unit = 'ms' | 'percent' | 'per10';
 
-export interface Slot {
-  role: Role;
-  no: number;
-}
-
-export interface BlockRecord {
-  role: Role;
-  no: number;
-  attempt: number;
-  serverStarted: boolean;
-  session: Session;
-}
+export interface Slot { role: Role; no: number }
+export interface BlockRecord { role: Role; no: number; attempt: number; serverStarted: boolean; session: Session }
 
 export interface VersusMeta {
   what: What;
@@ -48,6 +42,7 @@ export interface RoleStats {
   counted: number;
   voided: number;
   voidForLoad: number;
+  loadShare: number;
   activeBlocks: number;
   tooManyForLoad: boolean;
 }
@@ -55,25 +50,26 @@ export interface RoleStats {
 export interface RowVerdict {
   name: string;
   unit: Unit;
-  /** undefined means not judged (shown only). */
   limit?: number;
   /** null means "never"; undefined means not measured. */
   reference: number | null | undefined;
   candidate: number | null | undefined;
-  /** Candidate minus reference; Infinity/(-Infinity) when one side is never; null when both never; undefined when missing. */
+  /** Candidate minus reference; Infinity/(-Infinity) when one side is never; null when both never. */
   diff: number | null | undefined;
-  /** Largest spread between two reference block medians; Infinity when some block is never and another finite; null when < 2 blocks. */
+  /** Spread across reference block values; Infinity when mixed finite and never; null when < 2 blocks. */
   noise: number | null;
   outcome: Outcome | 'shown';
-  /** Raw never-sharp counts for `per10` display. */
+  broken: boolean;
+  /** Raw failure counts `[failed, usable]` for `per10` rows. */
   counts?: { reference: [number, number]; candidate: [number, number] };
 }
 
 export interface VersusResult {
   stats: Record<Role, RoleStats>;
-  /** True when the candidate lost 3+ more starts to load than the reference (strips `not worse`, keeps `worse`). */
-  loadSurplus: boolean;
-  /** True when fewer than 12 counted starts, fewer than 3 active blocks, or > 2 of 7 void for load on either side. */
+  /** Candidate minus reference load-void share. */
+  loadShareDiff: number;
+  candLostMoreLoad: boolean;
+  refLostMoreLoad: boolean;
   sessionInDoubt: string[];
   rows: RowVerdict[];
 }
@@ -89,6 +85,18 @@ export function blockSchedule(blocks: number): Slot[] {
   return slots;
 }
 
+/** One block per slot: the last attempt whose server started. */
+export function selectedBlocks(blocks: readonly BlockRecord[]): BlockRecord[] {
+  const picked = new Map<string, BlockRecord>();
+  for (const block of blocks) {
+    if (!block.serverStarted) continue;
+    const key = `${block.role}:${block.no}`;
+    const prev = picked.get(key);
+    if (!prev || block.attempt > prev.attempt) picked.set(key, block);
+  }
+  return [...picked.values()];
+}
+
 const countedOf = (starts: readonly JudgedStart[]) => starts.filter((s) => s.void.length === 0);
 
 function roleStats(blocks: readonly BlockRecord[]): RoleStats {
@@ -96,10 +104,11 @@ function roleStats(blocks: readonly BlockRecord[]): RoleStats {
   const counted = countedOf(starts).length;
   const activeBlocks = blocks.filter((b) => countedOf(b.session.starts).length > 0).length;
   const voidForLoad = starts.filter((s) => s.voidForLoad).length;
-  return { driven: starts.length, counted, voided: starts.length - counted, voidForLoad, activeBlocks, tooManyForLoad: tooManyVoidForLoad(starts) };
+  const loadShare = starts.length === 0 ? 0 : voidForLoad / starts.length;
+  return { driven: starts.length, counted, voided: starts.length - counted, voidForLoad, loadShare, activeBlocks, tooManyForLoad: tooManyVoidForLoad(starts) };
 }
 
-// IEEE 754 yields 4/10*10 - 3/10*10 slightly above 1.
+// IEEE 754 yields 4/12 vs 13/30 slightly above 1 per 10.
 const tolOf = (unit: Unit) => (unit === 'per10' ? 1e-9 : 0);
 
 function diffOf(cand: number | null | undefined, ref: number | null | undefined): number | null | undefined {
@@ -117,7 +126,7 @@ function insideLimit(cand: number | null, ref: number | null, limit: number, uni
 }
 
 function noiseOf(blockValues: readonly (number | null | undefined)[]): number | null {
-  const usable = blockValues.filter((v): v is number | null => v !== undefined && !Number.isNaN(v));
+  const usable = blockValues.filter((v): v is number | null => v !== undefined);
   if (usable.length < 2) return null;
   const nums = usable.filter((v): v is number => v !== null);
   if (nums.length === 0) return 0;
@@ -125,95 +134,158 @@ function noiseOf(blockValues: readonly (number | null | undefined)[]): number | 
   return Math.max(...nums) - Math.min(...nums);
 }
 
-interface MetricSpec {
-  name: string;
-  unit: Unit;
-  limit?: number;
-  valueOf: (starts: readonly JudgedStart[]) => number | null | undefined;
-  countsOf?: (starts: readonly JudgedStart[]) => [number, number];
-}
-
-const medianOf = (pick: (s: JudgedStart) => number | null | undefined) => (starts: readonly JudgedStart[]) =>
-  starts.length === 0 ? undefined : median(starts.map(pick));
-
 /** Without any sound its share and its gap are as bad as can be. With sound, a missing value is one the instrument did not get. */
 const ofSound = ({ soundMs, windows }: Heard, w: number, value: keyof HeardWindow) =>
-  soundMs === null ? null : (windows[w]![value] ?? undefined);
+  isBroken(soundMs) ? 'broken' : soundMs === null ? null : (windows[w]![value] ?? undefined);
+
+const cleanValue = (raw: unknown): { value: number | null | undefined; broken: boolean } =>
+  isBroken(raw) ? { value: undefined, broken: true } : { value: raw as number | null | undefined, broken: false };
+
+interface ValueSpec {
+  kind: 'value';
+  name: string;
+  unit: 'ms' | 'percent';
+  limit?: number;
+  pick: (s: JudgedStart) => unknown;
+}
+interface CountSpec {
+  kind: 'count';
+  name: string;
+  unit: 'per10';
+  limit: number;
+  /** Returns true when failed, false when succeeded, `'broken'` when any checked field is broken. */
+  failed: (s: JudgedStart) => boolean | 'broken';
+}
+type MetricSpec = ValueSpec | CountSpec;
 
 const JOIN_FILLED_LIMITS = [JOIN_LIMITS.filled0To5, JOIN_LIMITS.filled5To10, JOIN_LIMITS.filled10To20] as const;
 const JOIN_GAP_LIMITS = [JOIN_LIMITS.gap0To5Ms, JOIN_LIMITS.gap5To10Ms, JOIN_LIMITS.gap10To20Ms] as const;
 
+const checkNull = (raw: unknown): boolean | 'broken' => (isBroken(raw) ? 'broken' : raw === null);
+const connOrField = (s: JudgedStart, field: unknown): boolean | 'broken' => {
+  const c = checkNull(s.join!.connectedMs);
+  return c === true ? true : c === 'broken' ? 'broken' : checkNull(field);
+};
+
 function specsFor(what: What): MetricSpec[] {
   if (what === 'share') {
-    const neverCount = (starts: readonly JudgedStart[]) => starts.filter((s) => s.share!.sharpMs === null).length;
     return [
-      { name: 'first picture, ms', unit: 'ms', limit: SHARE_LIMITS.firstPictureMs, valueOf: medianOf((s) => s.share!.firstPictureMs) },
-      { name: 'first sharp picture, ms', unit: 'ms', limit: SHARE_LIMITS.sharpMs, valueOf: medianOf((s) => s.share!.sharpMs) },
-      { name: 'frozen in the 20 s, ms', unit: 'ms', limit: SHARE_LIMITS.frozenMs, valueOf: medianOf((s) => s.share!.frozenMs) },
-      {
-        name: 'never sharp, per 10',
-        unit: 'per10',
-        limit: SHARE_LIMITS.neverSharpPer10,
-        valueOf: (starts) => (starts.length === 0 ? undefined : (neverCount(starts) / starts.length) * 10),
-        countsOf: (starts) => [neverCount(starts), starts.length],
-      },
-      { name: 'not sharp, ms', unit: 'ms', valueOf: medianOf((s) => s.share!.notSharpMs) },
+      { kind: 'value', name: 'first picture, ms', unit: 'ms', limit: SHARE_LIMITS.firstPictureMs, pick: (s) => s.share!.firstPictureMs },
+      { kind: 'value', name: 'first sharp picture, ms', unit: 'ms', limit: SHARE_LIMITS.sharpMs, pick: (s) => s.share!.sharpMs },
+      { kind: 'value', name: 'frozen in the 20 s, ms', unit: 'ms', limit: SHARE_LIMITS.frozenMs, pick: (s) => s.share!.frozenMs },
+      { kind: 'count', name: 'never sharp, per 10', unit: 'per10', limit: SHARE_LIMITS.neverSharpPer10, failed: (s) => checkNull(s.share!.sharpMs) },
+      { kind: 'value', name: 'not sharp, ms', unit: 'ms', pick: (s) => s.share!.notSharpMs },
     ];
   }
   return [
-    { name: 'connected, ms', unit: 'ms', limit: JOIN_LIMITS.connectedMs, valueOf: medianOf((s) => s.join!.connectedMs) },
+    { kind: 'value', name: 'connected, ms', unit: 'ms', limit: JOIN_LIMITS.connectedMs, pick: (s) => s.join!.connectedMs },
+    { kind: 'count', name: 'never connected, per 10', unit: 'per10', limit: JOIN_LIMITS.neverConnectedPer10, failed: (s) => checkNull(s.join!.connectedMs) },
     ...[SHARER, THIRD].flatMap((from, i): MetricSpec[] => [
-      { name: `${from}: first sound, ms`, unit: 'ms', limit: JOIN_LIMITS.soundMs, valueOf: medianOf((s) => s.join!.heard[i]!.soundMs) },
-      { name: `${from}: first picture, ms`, unit: 'ms', limit: JOIN_LIMITS.pictureMs, valueOf: medianOf((s) => s.join!.heard[i]!.pictureMs) },
+      { kind: 'value', name: `${from}: first sound, ms`, unit: 'ms', limit: JOIN_LIMITS.soundMs, pick: (s) => s.join!.heard[i]!.soundMs },
+      { kind: 'count', name: `${from}: never heard, per 10`, unit: 'per10', limit: JOIN_LIMITS.neverHeardPer10, failed: (s) => connOrField(s, s.join!.heard[i]!.soundMs) },
+      { kind: 'value', name: `${from}: first picture, ms`, unit: 'ms', limit: JOIN_LIMITS.pictureMs, pick: (s) => s.join!.heard[i]!.pictureMs },
+      { kind: 'count', name: `${from}: never seen, per 10`, unit: 'per10', limit: JOIN_LIMITS.neverSeenPer10, failed: (s) => connOrField(s, s.join!.heard[i]!.pictureMs) },
       ...WINDOWS.map(([a, b], w): MetricSpec => ({
-        name: `${from}: filled-in sound ${a / 1000} to ${b / 1000} s, %`,
-        unit: 'percent',
-        limit: JOIN_FILLED_LIMITS[w],
-        valueOf: medianOf((s) => ofSound(s.join!.heard[i]!, w, 'filledPercent')),
+        kind: 'value', name: `${from}: filled-in sound ${a / 1000} to ${b / 1000} s, %`, unit: 'percent', limit: JOIN_FILLED_LIMITS[w],
+        pick: (s) => ofSound(s.join!.heard[i]!, w, 'filledPercent'),
       })),
       ...WINDOWS.map(([a, b], w): MetricSpec => ({
-        name: `${from}: longest gap ${a / 1000} to ${b / 1000} s, ms`,
-        unit: 'ms',
-        limit: JOIN_GAP_LIMITS[w],
-        valueOf: medianOf((s) => ofSound(s.join!.heard[i]!, w, 'longestGapMs')),
+        kind: 'value', name: `${from}: longest gap ${a / 1000} to ${b / 1000} s, ms`, unit: 'ms', limit: JOIN_GAP_LIMITS[w],
+        pick: (s) => ofSound(s.join!.heard[i]!, w, 'longestGapMs'),
       })),
     ]),
   ];
 }
 
-function judgeRow(
-  spec: MetricSpec,
-  refBlocks: readonly BlockRecord[],
-  candBlocks: readonly BlockRecord[],
-  inDoubt: boolean,
-  loadSurplus: boolean,
-): RowVerdict {
-  const refAll = refBlocks.flatMap((b) => countedOf(b.session.starts));
-  const candAll = candBlocks.flatMap((b) => countedOf(b.session.starts));
-  const reference = spec.valueOf(refAll);
-  const candidate = spec.valueOf(candAll);
-  const refPerBlock = refBlocks.map((b) => countedOf(b.session.starts)).filter((s) => s.length > 0).map(spec.valueOf);
-  const candPerBlock = candBlocks.map((b) => countedOf(b.session.starts)).filter((s) => s.length > 0).map(spec.valueOf);
-  const diff = diffOf(candidate, reference);
-  const noise = noiseOf(refPerBlock);
-  const counts = spec.countsOf ? { reference: spec.countsOf(refAll), candidate: spec.countsOf(candAll) } : undefined;
-  const base: RowVerdict = { name: spec.name, unit: spec.unit, limit: spec.limit, reference, candidate, diff, noise, outcome: 'shown', counts };
+function judgeCountRow(spec: CountSpec, refBlocks: readonly BlockRecord[], candBlocks: readonly BlockRecord[], ctx: JudgeCtx): RowVerdict {
+  const tally = (blocks: readonly BlockRecord[]) => {
+    let broken = false;
+    let activeBlocks = 0;
+    const perBlock: (number | undefined)[] = [];
+    let [k, n] = [0, 0];
+    for (const block of blocks) {
+      let [bk, bn] = [0, 0];
+      for (const s of countedOf(block.session.starts)) {
+        const res = spec.failed(s);
+        if (res === 'broken') { broken = true; continue; }
+        bn++;
+        if (res) bk++;
+      }
+      if (bn > 0) { activeBlocks++; perBlock.push((bk / bn) * 10); }
+      k += bk;
+      n += bn;
+    }
+    return { k, n, activeBlocks, broken, perBlock, rate: n === 0 ? undefined : (k / n) * 10 };
+  };
+  const [ref, cand] = [tally(refBlocks), tally(candBlocks)];
+  const broken = ref.broken || cand.broken;
+  const diff = diffOf(cand.rate, ref.rate);
+  const noise = noiseOf(ref.perBlock);
+  const base: RowVerdict = {
+    name: spec.name, unit: spec.unit, limit: spec.limit, reference: ref.rate, candidate: cand.rate,
+    diff, noise, outcome: 'can-not-tell', broken, counts: { reference: [ref.k, ref.n], candidate: [cand.k, cand.n] },
+  };
+  const enough = ref.n >= MIN_COUNTED_STARTS && cand.n >= MIN_COUNTED_STARTS && ref.activeBlocks >= MIN_ACTIVE_BLOCKS && cand.activeBlocks >= MIN_ACTIVE_BLOCKS;
+  if (ctx.inDoubt || !enough || ref.rate === undefined || cand.rate === undefined) return base;
+  if (insideLimit(cand.rate, ref.rate, spec.limit, spec.unit)) {
+    return { ...base, outcome: !ctx.candLostMoreLoad && !broken ? 'not-worse' : 'can-not-tell' };
+  }
+  const excessOk = cand.k * ref.n - ref.k * cand.n >= COUNT_WORSE_EXCESS * ref.n;
+  const worse = !ctx.refLostMoreLoad && excessOk && noise !== null && typeof diff === 'number' && diff > noise + tolOf(spec.unit);
+  return { ...base, outcome: worse ? 'worse' : 'can-not-tell' };
+}
+
+function judgeValueRow(spec: ValueSpec, refBlocks: readonly BlockRecord[], candBlocks: readonly BlockRecord[], ctx: JudgeCtx): RowVerdict {
+  const collect = (blocks: readonly BlockRecord[]) => {
+    let broken = false;
+    const all: (number | null)[] = [];
+    const byNo = new Map<number, number | null>();
+    for (const block of blocks) {
+      const vals: (number | null)[] = [];
+      for (const s of countedOf(block.session.starts)) {
+        const cleaned = cleanValue(spec.pick(s));
+        if (cleaned.broken) broken = true;
+        else if (cleaned.value !== undefined) vals.push(cleaned.value);
+      }
+      if (vals.length > 0) byNo.set(block.no, median(vals) ?? null);
+      all.push(...vals);
+    }
+    return { all, byNo, broken, med: all.length === 0 ? undefined : median(all) };
+  };
+  const [ref, cand] = [collect(refBlocks), collect(candBlocks)];
+  const broken = ref.broken || cand.broken;
+  const diff = diffOf(cand.med, ref.med);
+  const noise = noiseOf([...ref.byNo.values()]);
+  const base: RowVerdict = { name: spec.name, unit: spec.unit, limit: spec.limit, reference: ref.med, candidate: cand.med, diff, noise, outcome: 'shown', broken };
   if (spec.limit === undefined) return base;
-  if (inDoubt || reference === undefined || candidate === undefined || (reference === null && candidate === null)) {
+  const pairs = [...ref.byNo.entries()].flatMap(([no, r]) => {
+    const c = cand.byNo.get(no);
+    return c === undefined || (r === null && c === null) ? [] : [{ r, c }];
+  });
+  const enough =
+    ref.all.length >= MIN_COUNTED_STARTS && cand.all.length >= MIN_COUNTED_STARTS &&
+    ref.byNo.size >= MIN_ACTIVE_BLOCKS && cand.byNo.size >= MIN_ACTIVE_BLOCKS &&
+    pairs.length >= MIN_USABLE_PAIRS;
+  if (ctx.inDoubt || !enough || ref.med === undefined || cand.med === undefined || (ref.med === null && cand.med === null)) {
     return { ...base, outcome: 'can-not-tell' };
   }
   const tol = tolOf(spec.unit);
-  if (insideLimit(candidate, reference, spec.limit, spec.unit)) {
-    const usableCand = candPerBlock.filter((v): v is number | null => v !== undefined);
-    const noiseOk = noise !== null && noise <= spec.limit + tol;
-    const insideCount = usableCand.filter((v) => insideLimit(v, reference, spec.limit!, spec.unit)).length;
-    const blocksOk = usableCand.length > 0 && insideCount >= Math.ceil(usableCand.length * CANDIDATE_BLOCKS_INSIDE);
-    if (!loadSurplus && (noiseOk || blocksOk)) return { ...base, outcome: 'not-worse' };
-    return { ...base, outcome: 'can-not-tell' };
+  const needed = Math.ceil(pairs.length * NEIGHBOUR_PAIRS_SHARE);
+  const pairsInside = pairs.filter(({ c, r }) => insideLimit(c, r, spec.limit!, spec.unit)).length;
+  const pairsOutside = pairs.length - pairsInside;
+  if (insideLimit(cand.med, ref.med, spec.limit, spec.unit)) {
+    const refMed = ref.med;
+    const startInside = (v: number | null) => v !== null && (refMed === null || v - refMed <= spec.limit! + tol);
+    const candShare = cand.all.filter(startInside).length / cand.all.length;
+    const refShare = ref.all.filter(startInside).length / ref.all.length;
+    const startsOk = candShare >= SINGLE_STARTS_INSIDE - 1e-9 || candShare >= refShare - 1e-9;
+    return { ...base, outcome: !ctx.candLostMoreLoad && !broken && startsOk && pairsInside >= needed ? 'not-worse' : 'can-not-tell' };
   }
-  const worse = diff !== null && diff !== undefined && noise !== null && diff > noise + tol;
+  const worse = !ctx.refLostMoreLoad && noise !== null && typeof diff === 'number' && diff > noise + tol && pairsOutside >= needed;
   return { ...base, outcome: worse ? 'worse' : 'can-not-tell' };
 }
+
+interface JudgeCtx { inDoubt: boolean; candLostMoreLoad: boolean; refLostMoreLoad: boolean }
 
 function doubtReasons(stats: Record<Role, RoleStats>): string[] {
   const reasons: string[] = [];
@@ -227,18 +299,31 @@ function doubtReasons(stats: Record<Role, RoleStats>): string[] {
 }
 
 export function judgeStarts(meta: VersusMeta, blocks: readonly BlockRecord[]): VersusResult {
-  const byRole = (role: Role) => blocks.filter((b) => b.role === role);
+  const active = selectedBlocks(blocks);
+  const byRole = (role: Role) => active.filter((b) => b.role === role);
   const [refBlocks, candBlocks] = [byRole('reference'), byRole('candidate')];
   const stats = { reference: roleStats(refBlocks), candidate: roleStats(candBlocks) };
   const sessionInDoubt = doubtReasons(stats);
-  const loadSurplus = stats.candidate.voidForLoad - stats.reference.voidForLoad >= MORE_VOID_FOR_LOAD;
-  const rows = specsFor(meta.what).map((spec) => judgeRow(spec, refBlocks, candBlocks, sessionInDoubt.length > 0, loadSurplus));
-  return { stats, loadSurplus, sessionInDoubt, rows };
+  const loadShareDiff = stats.candidate.loadShare - stats.reference.loadShare;
+  const ctx: JudgeCtx = {
+    inDoubt: sessionInDoubt.length > 0,
+    candLostMoreLoad: loadShareDiff >= LOAD_SHARE_GAP - 1e-9,
+    refLostMoreLoad: loadShareDiff <= -LOAD_SHARE_GAP + 1e-9,
+  };
+  const rows = specsFor(meta.what).map((spec) =>
+    spec.kind === 'count' ? judgeCountRow(spec, refBlocks, candBlocks, ctx) : judgeValueRow(spec, refBlocks, candBlocks, ctx),
+  );
+  return { stats, loadShareDiff, candLostMoreLoad: ctx.candLostMoreLoad, refLostMoreLoad: ctx.refLostMoreLoad, sessionInDoubt, rows };
 }
 
-/** 130 when interrupted, 1 when stopped by server start failure or nothing counted, else 0. */
-export function versusExitCode(meta: VersusMeta, result: VersusResult, stopped: boolean): number {
-  if (stopped || meta.state === 'interrupted') return 130;
-  if (meta.stopReason !== null || meta.state === 'failed') return 1;
-  return result.stats.reference.counted === 0 && result.stats.candidate.counted === 0 ? 1 : 0;
+export function isPass(meta: VersusMeta, result: VersusResult): boolean {
+  const judged = result.rows.filter((r) => r.outcome !== 'shown');
+  return meta.state === 'finished' && meta.stopReason === null && judged.length > 0 && judged.every((r) => r.outcome === 'not-worse');
+}
+
+/** 0 only when the session finished cleanly with counted starts on both sides; signal code on stop; else 1. */
+export function versusExitCode(meta: VersusMeta, result: VersusResult, stopped: boolean, signalCode = 130): number {
+  if (stopped) return signalCode;
+  if (meta.state !== 'finished' || meta.stopReason !== null) return 1;
+  return result.stats.reference.counted > 0 && result.stats.candidate.counted > 0 ? 0 : 1;
 }

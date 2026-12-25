@@ -97,40 +97,84 @@ limits in `limits.ts`. Files (`blocks.json`, `values.json`, `report.md`) are wri
 a stopped session can be judged again without a run.
 
 ```sh
-bun rig/media/starts/versus.ts --reference rig/media/recipes/livekit.json --candidate <recipe> \
-  --browser chrome --what join|share --shape <step> [--blocks 4] [--starts 5] --out <folder>
+flock -o ~/.cache/achilles-heavy.lock timeout -k 30 35m \
+  bun rig/media/starts/versus.ts --reference rig/media/recipes/livekit.json --candidate <recipe> \
+    --browser chrome --what join|share --shape <step> [--blocks 4] [--starts 5] --out <folder>
 bun rig/media/starts/versus.ts --report <folder>
 ```
 
 `--blocks` counts per server (4 by default, 5 starts each; 8 blocks total fits in 35 minutes). A block
 whose server failed to start is run again once; if it fails again the session stops as no pass with the
-reason.
+reason. A block whose server started is never retried, even if the stack breaks mid-block.
 
 | Join on a narrow link | Limit | Share on a jittery link | Limit |
 |---|---|---|---|
 | connected | 500 ms | first picture | 1 s |
-| first sound (ben, cleo) | 500 ms | first sharp picture | 3 s |
-| first picture (ben, cleo) | 1 s | frozen in the 20 s | 2 s |
-| filled-in sound 0 to 5 s | 5 points | shares never sharp | 1 more in 10 (scaled to count) |
-| filled-in sound 5 to 10 s | 10 points | not sharp | shown, not judged |
+| never connected | 0 more in 10 | first sharp picture | 3 s |
+| first sound (ben, cleo) | 500 ms | frozen in the 20 s | 2 s |
+| never heard (ben, cleo) | 0 more in 10 | shares never sharp | 1 more in 10 (scaled to count) |
+| first picture (ben, cleo) | 1 s | not sharp | shown, not judged |
+| never seen (ben, cleo) | 1 more in 10 | | |
+| filled-in sound 0 to 5 s | 5 points | | |
+| filled-in sound 5 to 10 s | 10 points | | |
 | filled-in sound 10 to 20 s | 2 points | | |
 | longest gap 0 to 5, 5 to 10, 10 to 20 s | 500 ms each | | |
 
-Each server's value is the median over all its counted starts (`never` is the worst value, and a sender never heard is `never` in its sound rows too). Noise is the
-largest difference between two reference block medians in the same session. A row is `not worse` when the
-difference is inside the limit and either noise is not above the limit or three of four candidate block
-medians are inside the limit too. It is `worse` when outside both the limit and the noise. Everything else
-is `can not be told`, and every row is `can not be told` when either server has fewer than 12 counted
-starts, fewer than 3 blocks with a counted start, or more than 2 of 7 driven starts void for load. When
-the candidate has 3 or more starts void for load more than the reference, `not worse` is removed while
-`worse` stays. An open row makes the session no pass.
+A start that never connected also counts as never heard and never seen.
 
-Exit codes match `compare/`: `0` when the session ran and judged, `1` when stopped by a second server
-start failure or nothing counted, `130` when interrupted.
+Rules per row:
+- Each server's value is the median over its counted starts (`never` is the worst value, and a sender
+  never heard is `never` in its sound rows too), or the failure rate per 10 counted starts for count rows.
+- Noise is the largest difference between two reference block values in the same session.
+- **Value rows (`ms`, `%`)** compare each candidate block with its neighbouring reference block (same
+  block number). `not worse` needs the pooled median inside the limit, at least 80% of candidate single
+  starts inside the limit against the reference median (or at least the reference's own share; `never` is
+  outside), and at least `ceil(3/4 * usable)` neighbouring pairs inside the limit (so 3 of 3 when 3 pairs
+  exist, 3 of 4 when 4 exist). `worse` needs the pooled median outside the limit, above the noise, and at
+  least `ceil(3/4 * usable)` neighbouring pairs outside the limit.
+- **Count rows (`per 10`)** judge pooled counts only (5 starts per block is too small): `not worse` when
+  candidate minus reference is inside the limit; `worse` when above the limit, above the noise, and the
+  candidate has at least 2 more failures than its share of the reference's rate. One failed start above
+  the limit is neither `not worse` nor `worse` (`can not be told`).
+- **Enough to judge**: a judged row with fewer than 12 values on either side, fewer than 3 blocks with a
+  value on either side, or (for value rows) fewer than 3 usable neighbouring pairs is `can not be told`.
+- **Broken values**: `NaN` or non-finite numbers are saved as `"broken"` in `blocks.json` (while `Infinity`
+  in `values.json` is written as `"never"`, `-Infinity` as `"-never"`, and `null` stays "never"). Any
+  broken value removes `not worse` on that row.
+- **Load voids**: more than 2 of 7 driven starts void for load on either side turns every judged row to
+  `can not be told`. Otherwise, a load-void share difference of +15 points (candidate minus reference)
+  removes `not worse`, and -15 points removes `worse`.
+- Everything else is `can not be told`. On `share`, `not sharp` always stays `shown` (not judged).
+
+The second line of `report.md` and the last line printed on screen begin with `RESULT: all rows not worse`
+or `RESULT: not a pass`, and `values.json` records `"pass": true|false`.
+
+Exit codes: `0` when the session finished cleanly and both sides have counted starts (`0` is not a pass);
+`1` for everything else, including `--report` on an unfinished, failed, or interrupted folder or a
+`blocks.json` that fails validation (`what`, `shape`, `browser`, `recipe`, `wanted`, `starts`, slot,
+duplicate attempt). On a signal during a live run, `stack/lifetime.ts` exits `130` (Ctrl-C / `SIGINT`),
+`143` (`SIGTERM`), or `129` (`SIGHUP`).
+
+When judging `--report`, each block is checked against `meta` and the schedule, and only the last attempt
+whose server started counts for each slot.
+
+### What the simulation says
+
+In a 2000-trial lognormal simulation of `connected, ms` (2000 ms baseline, 500 ms limit; `σ=0.3, drift=0`
+to `σ=0.5, drift=0.2`):
+- A candidate only a little beyond the limit (+600 ms at a 500 ms limit) is still called `not worse` in
+  1.7–14.0% of sessions (5.3–14.0% at 12 starts, 1.7–11.9% at 20, 0.3–8.6% at 40) and `worse` in only
+  13.8–28.9% at 12–20 starts (17.3–42.8% at 40).
+- Twelve starts tell little: at 1 in 10 failed joins, `never connected` is called `worse` in ~34% of
+  sessions at 12 starts (still `not worse` in ~28%), versus ~62% at 20 and ~92% at 40.
+- Even equal servers leave ~38–53% `can not be told` per value row; assuming 17 independent value rows,
+  all passing together happens in under 0.03% of sessions (real rows are correlated, so the true rate sits
+  between that and the single-row rate of ~45–62%).
 
 ### What `versus.ts` can not tell
 
 - Blocks run one after another, not side by side, so a sudden spike on the machine hits one block at a time.
-- Fewer than 12 counted starts or 3 active blocks on either server gives no verdict on any row.
+- Fewer than 12 values or 3 active blocks on either side (or 3 usable pairs for value rows) gives no
+  verdict on that row.
 - Allocator state shown next to reference starts (`began`, `DEFICIENT s`) is informational only and changes no outcome.
 - Passing means "not worse than the reference within these limits", not equality.
