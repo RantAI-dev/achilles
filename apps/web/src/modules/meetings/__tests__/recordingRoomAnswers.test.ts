@@ -112,6 +112,7 @@ describe('a withdrawal that has no answer, from a recording that nobody asks abo
     expect(page.answers.isWithdrawalOpen()).toBe(false);
     page.serverSays(REC_1);
     expect(page.answers.isWithdrawalOpen()).toBe(true);
+    expect([page.answers.namedAgain(), page.answers.namedAgain()]).toEqual([['rec-1'], []]);
   });
 
   it('counts for as long as the server names that recording', () => {

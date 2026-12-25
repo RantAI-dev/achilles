@@ -14,6 +14,11 @@ export function noteNamed(epoch: number, meetingId: string, said: { id: string; 
   if (said.isConsentEnforced === true) enforcedSeqs.set(key, Math.max(seq, enforcedSeqs.get(key) ?? 0));
 }
 
+/** When the server last named this recording, or 0. */
+export function namedAt(epoch: number, meetingId: string, recordingId: string): number {
+  return namedSeqs.get(recordingKey(epoch, meetingId, recordingId)) ?? 0;
+}
+
 export function noteJoin(epoch: number, meetingId: string, askedSeq: number, namesNone: boolean): void {
   joins.set(meetingKey(epoch, meetingId), { seq: askedSeq, namesNone });
 }
