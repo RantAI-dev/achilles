@@ -56,6 +56,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       const publishDefaults = { videoCodec: 'vp8' } as const;
       const room = new lk.Room({ adaptiveStream: true, dynacast: true, disconnectOnPageLeave: false, publishDefaults });
       const kept = createKeptTracks(room, () => emit());
+      const sending = createSendingPause(room, { published: lk.RoomEvent.LocalTrackPublished, resumed: lk.TrackEvent.UpstreamResumed });
       publishTracksInOrder(room, () => !shouldSuppress(), kept);
       let stopPageLeave = () => {};
 
@@ -550,7 +551,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         async switchDevice(kind, deviceId) {
           requireDeviceSwitched(await room.switchActiveDevice(kind, deviceId));
         },
-        ...createSendingPause(room, { published: lk.RoomEvent.LocalTrackPublished, resumed: lk.TrackEvent.UpstreamResumed }),
+        ...sending,
         async leave() {
           if (leftByUser) return;
           leftByUser = true;
