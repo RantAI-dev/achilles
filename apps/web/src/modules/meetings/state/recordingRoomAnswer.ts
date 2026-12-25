@@ -142,7 +142,13 @@ async function turnWantedOn(
     noteShareStopped(check);
   }
   if (!(wanted.micOn && !now.micOn) && !(wanted.cameraOn && !now.cameraOn)) return;
-  if (!(await isAnswerRecent(check))) return;
+  if (!(await isAnswerRecent(check))) {
+    // The line asks the person to try again, so nothing turns these on later without a press.
+    if (isStillValid() && check.failedAtMs !== null && consent.preReconnectMedia) {
+      consent.preReconnectMedia = { ...consent.preReconnectMedia, micOn: false, cameraOn: false };
+    }
+    return;
+  }
   await restoreSessionTracks(
     session,
     // Read when each device is due, because the person can turn one off meanwhile.
