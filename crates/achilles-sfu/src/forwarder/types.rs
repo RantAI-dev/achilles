@@ -13,7 +13,8 @@
 // limitations under the License.
 
 // Rust port of pkg/sfu/forwarder.go:73-193, 231-244 at LiveKit v1.14.1 (8a74bad9). Changed:
-// translated to Rust; differences D-6 (ForwardError), D-7, D-8, D-9 (Mime, Kind).
+// translated to Rust; differences: an error where Go panics (ForwardError), nothing is logged, the
+// time is an argument, VP8 and Opus only (Mime, Kind).
 
 use crate::bitrates::Bitrates;
 use crate::buffer::{INVALID_LAYER, INVALID_LAYER_SPATIAL, VideoLayer};

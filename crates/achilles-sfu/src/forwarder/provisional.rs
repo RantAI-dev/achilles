@@ -13,7 +13,7 @@
 // limitations under the License.
 
 // Rust port of pkg/sfu/forwarder.go:1123-1507 at LiveKit v1.14.1 (8a74bad9). Changed: translated
-// to Rust; differences D-6, also for a call before the first prepare, where Go panics.
+// to Rust; differences: an error where Go panics, also for a call before the first prepare.
 
 use super::distance::{
     bitrate_at, get_bandwidth_needed, get_distance_to_desired, get_optimal_bandwidth_needed,
