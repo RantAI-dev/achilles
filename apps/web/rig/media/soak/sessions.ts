@@ -28,7 +28,7 @@ export type SessionLine =
   /** `who` said `name`, about itself when it is `cleo` and about `cleo` otherwise. */
   | { t: number; k: 'said'; who: string; name: string };
 
-const ABOUT_ITSELF = ['signalReconnecting', 'reconnecting', 'reconnected', 'disconnected', 'session'];
+const ABOUT_ITSELF = ['signalReconnecting', 'reconnecting', 'reconnected', 'disconnected'];
 const ABOUT_ANOTHER = ['participantConnected', 'participantDisconnected', 'trackUnsubscribed'];
 
 /** The line to keep for this event, or null when it says nothing about the person who stays. */

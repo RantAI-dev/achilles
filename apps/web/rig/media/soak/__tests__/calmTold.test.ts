@@ -113,6 +113,8 @@ describe('who said it', () => {
   test('what the run keeps about the person who stays, from being ready to leaving', () => {
     watched((watcher, say, dir) => {
       say(said('cleo', 'session', -100));
+      // Nothing reads which connection a session is on.
+      say(said('cleo', 'session', 500));
       say(said('cleo', 'signalReconnecting', 1000));
       say(said('cleo', 'quality', 1100));
       say(said('ana', 'participantDisconnected', 2000, { person: 'cleo', sid: 'x' }));
