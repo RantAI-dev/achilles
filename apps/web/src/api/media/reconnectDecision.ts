@@ -31,7 +31,10 @@ export function createReconnectDecision(params: {
     },
     /** A full restart can end with the state `Connected` and without the event `Reconnected`. */
     expectBack(): void {
-      if (isCut) queueMicrotask(() => { if (isCut) onBack(); });
+      if (!isCut) return;
+      const own = number;
+      // A cut that begins before this runs has its own way back.
+      queueMicrotask(() => { if (isCut && own === number) onBack(); });
     },
     decide(): void {
       isCut = false;
