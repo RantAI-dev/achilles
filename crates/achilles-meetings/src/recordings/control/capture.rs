@@ -10,7 +10,7 @@ use super::{
     LogObjectMeta, RUNNING, RecorderControl, check_owner, extend_lease, lock_job, log_prefix,
     read_consent_view, read_log_objects, settle,
 };
-use crate::recordings::log_crypto::{MAX_LOG_OBJECT_BYTES, MAX_LOG_OBJECTS_PER_RECORDING};
+use crate::recordings::log_crypto::{MAX_LOG_OBJECTS_PER_RECORDING, MAX_SEALED_LOG_OBJECT_BYTES};
 use crate::recordings::transitions::{
     ReasonRule, lock_recording, raise_missing_marks, to_composing, to_failed, to_recording,
 };
@@ -301,7 +301,7 @@ async fn record_in(
     }
     let bytes = i64::try_from(meta.bytes)
         .ok()
-        .filter(|_| meta.bytes <= MAX_LOG_OBJECT_BYTES as u64)
+        .filter(|_| meta.bytes <= MAX_SEALED_LOG_OBJECT_BYTES as u64)
         .ok_or(ControlError::Limit(LimitKind::ObjectTooLarge))?;
     if bytes == 0 || meta.first_us < 0 || meta.last_us < meta.first_us {
         return Err(ControlError::Unavailable(
@@ -396,7 +396,7 @@ async fn log_is_full(conn: &mut PgConnection, recording_id: Uuid) -> Result<bool
     .bind(recording_id)
     .fetch_one(&mut *conn)
     .await?;
-    let object_bytes = i64::try_from(MAX_LOG_OBJECT_BYTES).unwrap_or(i64::MAX);
+    let object_bytes = i64::try_from(MAX_SEALED_LOG_OBJECT_BYTES).unwrap_or(i64::MAX);
     Ok(count >= i64::from(MAX_LOG_OBJECTS_PER_RECORDING)
         || stored_bytes.saturating_add(object_bytes) > MAX_RAW_LOG_BYTES)
 }

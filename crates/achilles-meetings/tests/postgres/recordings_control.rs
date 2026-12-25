@@ -3,8 +3,8 @@
 //! and what a worker hears once the job is no longer its own.
 
 use achilles_meetings::{
-    CaptureEnd, ControlError, LimitKind, LogObjectMeta, MAX_LOG_OBJECT_BYTES,
-    MAX_LOG_OBJECTS_PER_RECORDING, Missing, RecordingEndReason, RecordingStatus, StoredLogObject,
+    CaptureEnd, ControlError, LimitKind, LogObjectMeta, MAX_LOG_OBJECTS_PER_RECORDING,
+    MAX_SEALED_LOG_OBJECT_BYTES, Missing, RecordingEndReason, RecordingStatus, StoredLogObject,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -342,7 +342,7 @@ async fn a_log_object_above_a_limit_is_refused() {
     let db = TestDb::new().await;
     let fix = setup_live_meeting(&db.pool, false).await;
     let ctl = control(&db.pool);
-    let object_limit = u64::try_from(MAX_LOG_OBJECT_BYTES).unwrap();
+    let object_limit = u64::try_from(MAX_SEALED_LOG_OBJECT_BYTES).unwrap();
 
     // One object: 64 MiB is taken, one byte more is not.
     let id = waiting_recording(&db.pool, &fix).await;

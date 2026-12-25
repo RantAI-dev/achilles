@@ -8,8 +8,11 @@ use ring::rand::{SecureRandom, SystemRandom};
 use ring::{aead, digest, hkdf};
 use uuid::Uuid;
 
-/// The largest plaintext [`seal_log_object`] takes.
-pub const MAX_LOG_OBJECT_BYTES: usize = 64 * 1024 * 1024;
+/// The largest sealed object. Whoever records an object refuses a larger one, and so does the table.
+pub const MAX_SEALED_LOG_OBJECT_BYTES: usize = 64 * 1024 * 1024;
+
+/// The largest plaintext [`seal_log_object`] takes. Sealed, it is the largest object.
+pub const MAX_LOG_OBJECT_BYTES: usize = MAX_SEALED_LOG_OBJECT_BYTES - HEADER_BYTES - TAG_BYTES;
 
 /// How many objects one recording may have. Every object is sealed with a random 96-bit nonce under
 /// the one key of its recording, and random nonces are safe for up to 2^32 seals under one key. This
@@ -561,7 +564,7 @@ mod tests {
 
         plaintext.pop();
         let mut stored = seal_log_object(&key, RECORDING, 7, 42, &plaintext).unwrap();
-        assert_eq!(stored.len(), 64 * 1024 * 1024);
+        assert_eq!(stored.len(), MAX_SEALED_LOG_OBJECT_BYTES);
         assert!(open_log_object(&key, RECORDING, 7, 42, &stored).unwrap() == plaintext);
         stored.push(0);
         assert_eq!(
