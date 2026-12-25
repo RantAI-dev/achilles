@@ -13,13 +13,13 @@
 // limitations under the License.
 
 // Rust port of pkg/sfu/forwarder.go:2524-2641 at LiveKit v1.14.1 (8a74bad9). Changed: translated
-// to Rust; differences D-6.
+// to Rust; differences: an error where Go panics.
 
 use super::ForwardError;
 use crate::bitrates::Bitrates;
 use crate::buffer::{INVALID_LAYER_SPATIAL, INVALID_LAYER_TEMPORAL, VideoLayer};
 
-/// Go's `brs[spatial][temporal]`, with an error where Go panics (D-6).
+/// Go's `brs[spatial][temporal]`, with an error where Go panics.
 pub(super) fn bitrate_at(brs: &Bitrates, spatial: i32, temporal: i32) -> Result<i64, ForwardError> {
     usize::try_from(spatial)
         .ok()

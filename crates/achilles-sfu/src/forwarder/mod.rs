@@ -13,7 +13,8 @@
 // limitations under the License.
 
 // Rust port of pkg/sfu/forwarder.go:45-60, 248-509, 603-798, 889-905 and 1776-1828 at LiveKit
-// v1.14.1 (8a74bad9). Changed: translated to Rust; differences D-6, D-7, D-8, D-9.
+// v1.14.1 (8a74bad9). Changed: translated to Rust; differences: an error where Go panics, nothing
+// is logged, the time is an argument, VP8 and Opus only.
 
 //! Port of the allocation half of `pkg/sfu/forwarder.go`: which layer of a published track a
 //! subscriber gets for the bandwidth there is. The half that rewrites packets is not here yet.
@@ -196,7 +197,7 @@ impl Forwarder {
     // forwarder.go:368-381
     /// Whether the layer lock state can change without an event, so the key frame requester has to
     /// keep polling it: an initial-acquisition grace deadline is armed. Go also says yes for the
-    /// dependency descriptor selector, which is not ported (D-9).
+    /// dependency descriptor selector, which is not ported.
     #[must_use]
     pub fn needs_periodic_sync_check(&self) -> bool {
         self.acquire_deadline != 0
@@ -464,7 +465,7 @@ impl Forwarder {
         self.resync_locked();
     }
 
-    // forwarder.go:1792-1801. The descriptor forwarder it also resyncs is not ported (D-9).
+    // forwarder.go:1792-1801. The descriptor forwarder it also resyncs is not ported.
     fn resync_locked(&mut self) {
         self.vls.set_current(INVALID_LAYER);
         self.last_ssrc = 0;
