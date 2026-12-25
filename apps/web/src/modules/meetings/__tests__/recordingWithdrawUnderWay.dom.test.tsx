@@ -33,6 +33,8 @@ async function agreed(): Promise<Page> {
   return page;
 }
 
+const WAITING = 'Your withdrawal is being stored. Nothing is sent until then.';
+
 /** Pressed Withdraw; the server has not answered. The returned function lets it answer. */
 async function waiting(page: Page, answer?: () => unknown) {
   const release = page.holdWithdrawal(answer);
@@ -42,7 +44,7 @@ async function waiting(page: Page, answer?: () => unknown) {
 }
 
 describe('the device buttons from the press on Withdraw until the answer', () => {
-  it('turn nothing on, turn no device off, and say nothing', async () => {
+  it('turn nothing on and turn no device off, and the page names only the wait', async () => {
     const page = await agreed();
     for (const device of DEVICES) await page.turn(device, false);
     const wait = await waiting(page);
@@ -50,7 +52,7 @@ describe('the device buttons from the press on Withdraw until the answer', () =>
     expect([page.live(), wait.timesOff(), page.line()]).toEqual(['nothing', 0, '']);
     await page.pass(3_000);
     for (const device of DEVICES) await page.turn(device, true);
-    expect([page.live(), page.line()]).toEqual(['nothing', '']);
+    expect([page.live(), page.line()]).toEqual(['nothing', WAITING]);
     page.stop();
   });
 
@@ -156,7 +158,7 @@ describe('a cut that keeps the connection, between the press on Withdraw and the
     await page.cut('resume');
     await page.back({ recording: true });
     await page.pass(1_000);
-    expect([page.live(), page.line()]).toEqual(['nothing', '']);
+    expect([page.live(), page.line()]).toEqual(['nothing', WAITING]);
     await wait.release();
     await page.pass(1_000);
     expect([page.live(), page.line()]).toEqual(['mic camera', BACK]);
