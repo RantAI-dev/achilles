@@ -8,8 +8,10 @@ import { heldNegotiation } from './suite/heldNegotiation.ts';
 import { join } from './suite/join.ts';
 import { joinAnswer } from './suite/joinAnswer.ts';
 import { kick } from './suite/kick.ts';
+import { lastWord } from './suite/lastWord.ts';
 import { layers } from './suite/layers.ts';
 import { leftWhileAway } from './suite/leftWhileAway.ts';
+import { metadataFromToken } from './suite/metadataFromToken.ts';
 import { mute } from './suite/mute.ts';
 import { nine } from './suite/nine.ts';
 import { oneToOne } from './suite/oneToOne.ts';
@@ -34,5 +36,5 @@ export const CASES: readonly Case[] = [
   join, oneToOne, five, twoRooms, mute, kick, deleteRoom, data, shortCut, resumeAfterCut, resumeAsked,
   fullReconnect, sameName, sameMoment, screenShare, speakers,
   quality, resumePublish, layers, recording, tcpOnly, udpDies, nine, h264,
-  tokenRefused, roomList, deleteTells, joinAnswer, heldNegotiation, resumeFirstWord, leftWhileAway,
+  tokenRefused, roomList, deleteTells, joinAnswer, heldNegotiation, resumeFirstWord, leftWhileAway, lastWord, metadataFromToken,
 ];

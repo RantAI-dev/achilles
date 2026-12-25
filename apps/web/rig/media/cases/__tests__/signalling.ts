@@ -30,6 +30,7 @@ export interface Wired {
 
 export interface Member {
   name: string;
+  identity?: string;
   sid: string;
   room: string | null;
   displayName?: string;
@@ -69,9 +70,9 @@ export function madeUpSignalling(call: {
   const rooms = new Map<string, string>();
   let ids = 0;
 
-  const person = ({ name, sid, displayName, metadata, attributes, tracks, wired }: Member, now = 'ACTIVE') => ({
-    identity: name, sid, state: now, permission: wired?.rights ?? RIGHTS,
-    name: displayName ?? name, metadata: metadata ?? '', attributes: attributes ?? {},
+  const person = ({ name, identity, sid, displayName, metadata, attributes, tracks, wired }: Member, now = 'ACTIVE') => ({
+    identity: identity ?? name, sid, state: now, permission: wired?.rights ?? RIGHTS,
+    name: displayName ?? identity ?? name, metadata: metadata ?? '', attributes: attributes ?? {},
     tracks: [...tracks].map(([source, track]) => ({
       sid: track.sid, source: source.toUpperCase(), muted: track.muted ?? false,
       ...(isPicture(source) ? { type: 'VIDEO', mimeType: 'video/VP8' } : { type: 'AUDIO', mimeType: 'audio/opus' }),
@@ -184,7 +185,7 @@ export function madeUpSignalling(call: {
     /** What the host asks and what does not change who is inside. */
     asked(method: string, body: Record<string, unknown>, grant: { roomList?: true }): Reply {
       const members = inside(body.room as string);
-      const one = members.find(({ name }) => name === body.identity);
+      const one = members.find((each) => (each.identity ?? each.name) === body.identity);
       const reply = (): Reply => {
         if (method === 'ListRooms') {
           if (!grant.roomList) return { status: 401, body: { code: 'unauthenticated' } };
