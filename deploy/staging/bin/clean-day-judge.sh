@@ -159,10 +159,12 @@ def row(name, status, reason):
     return {"name": name, "status": status, "reason": reason}
 
 def digest_key_of(containers):
+    # Part of the list is not another program: without all of them there is nothing to compare.
+    if not all(c.get("present") for c in containers):
+        return ""
     return ";".join(
         f"{c.get('name')}={c.get('imageDigest', '')}"
         for c in sorted(containers, key=lambda x: x.get("name", ""))
-        if c.get("present")
     )
 
 day = load_json(os.path.join(day_dir, "day.json"))
