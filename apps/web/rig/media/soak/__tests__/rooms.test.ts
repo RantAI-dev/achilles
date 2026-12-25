@@ -210,7 +210,7 @@ describe('failed container starts', () => {
       schedule: () => {},
       writeAct: (a) => acts.push({ t: 0, ...a }),
       joinCalm: async () => { told.push('join'); },
-      told: () => true,
+      saidAt: () => now,
       pause: async (ms) => { now += ms; },
       isDraining: () => false,
     });

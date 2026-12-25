@@ -42,10 +42,40 @@ describe('who said it', () => {
     watched((watcher, say) => {
       watcher.noteAct(act('calm-reload-start', 'ben', 10_000));
       watcher.noteAct(act('calm-reload-failed', 'ben', 40_000));
-      say(said('ben', 'disconnected', 41_000));
+      say(said('ben', 'disconnected', 46_000));
       expect(watcher.drainCounters().strayDisconnects).toBe(1);
       const [minute] = watcher.flushMinutes(T + 63_000, context, 0);
       expect(minute!.strayDisconnects).toBe(1);
+    });
+  });
+
+  test('a page whose clock is 4 s off is still the person who is reloading, at 6 s it is not', () => {
+    const stray = (who: string, at: number) => {
+      let count = -1;
+      watched((watcher, say) => {
+        watcher.noteAct(act('calm-reload-start', 'ana', 100_000));
+        watcher.noteAct(act('calm-reload-end', 'ana', 110_000));
+        say(said(who, 'disconnected', at));
+        count = watcher.drainCounters().strayDisconnects;
+      });
+      return count;
+    };
+    expect([stray('ana', 96_000), stray('ana', 114_000)]).toEqual([0, 0]);
+    expect([stray('ana', 94_000), stray('ana', 116_000)]).toEqual([1, 1]);
+    expect([stray('ben', 96_000), stray('ben', 114_000)]).toEqual([1, 1]);
+  });
+
+  test('what is said in the last seconds before the leaving is the leaving', () => {
+    watched((watcher, say, dir) => {
+      watcher.markLeft(T + 100_000);
+      // A page 4 s behind stamps its own leaving before the calm room began to leave.
+      say(said('cleo', 'disconnected', 96_000));
+      say(said('cleo', 'disconnected', 104_000));
+      expect(watcher.drainCounters().disconnects).toBe(0);
+      say(said('cleo', 'disconnected', 94_000));
+      expect(watcher.drainCounters().disconnects).toBe(1);
+      const lines = readFileSync(join(dir, 'sessions.ndjson'), 'utf8').trim().split('\n').map((l) => (JSON.parse(l) as { t: number }).t);
+      expect(lines).toEqual([T + 94_000]);
     });
   });
 
@@ -70,12 +100,13 @@ describe('who said it', () => {
     });
   });
 
-  test('tells whether a client has said something since a time', () => {
+  test('tells when a client last said something', () => {
     watched((watcher, say) => {
       say(said('cleo', 'reconnected', 5_000));
-      expect(watcher.told('cleo', 'reconnected', T + 4_000)).toBe(true);
-      expect(watcher.told('cleo', 'reconnected', T + 6_000)).toBe(false);
-      expect(watcher.told('ana', 'reconnected', T)).toBe(false);
+      expect(watcher.saidAt('cleo', 'reconnected')).toBe(T + 5_000);
+      say(said('cleo', 'reconnected', 8_000));
+      expect(watcher.saidAt('cleo', 'reconnected')).toBe(T + 8_000);
+      expect(watcher.saidAt('ana', 'reconnected')).toBe(-Infinity);
     });
   });
 
@@ -88,7 +119,7 @@ describe('who said it', () => {
       say(said('ana', 'participantDisconnected', 2100, { person: 'ben', sid: 'x' }));
       say(said('ben', 'trackUnsubscribed', 3000, { from: 'cleo' }));
       say(said('ben', 'reconnected', 3100));
-      watcher.markLeft(T + 4000);
+      watcher.markLeft(T + 9000);
       say(said('cleo', 'disconnected', 5000));
       watcher.drainCounters();
       const lines = readFileSync(join(dir, 'sessions.ndjson'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as object);

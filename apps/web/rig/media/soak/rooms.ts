@@ -5,6 +5,7 @@ import type { ServerKeys } from '../stack/recipe.ts';
 import type { SoakDocker } from './docker.ts';
 import { CHURN_SPEC, churnDurationSec, IpPool, lkPeopleCount, lkSpec, OFFICE_SPEC, type OverloadController } from './drivers.ts';
 import { CALM_PEOPLE } from './plan.ts';
+import { CLOCK_SLACK_MS } from './clock.ts';
 import type { SamplerState } from './sampler.ts';
 import type { Act, PlannedChurn, PlannedOffice, PlannedReload } from './types.ts';
 
@@ -27,8 +28,8 @@ export interface RoomRunnerDeps {
   schedule: (ms: number, fn: () => Promise<void> | void) => void;
   writeAct: (act: Omit<Act, 't'> & { t?: number }) => void;
   joinCalm: (who: string, person: number) => Promise<void>;
-  /** Whether the client of this person has said `name` since then. */
-  told: (who: string, name: string, since: number) => boolean;
+  /** When the client of this person last said `name`; -Infinity when it never did. */
+  saidAt: (who: string, name: string) => number;
   pause?: (ms: number) => Promise<void>;
   isDraining: () => boolean;
 }
@@ -248,6 +249,8 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
     if (r.comesBack) {
       const lostAt = clockNow();
       let seconds: number | undefined;
+      // A `reconnected` from before this loss says nothing about it, however close it was.
+      const before = deps.saidAt(r.who, 'reconnected');
       try {
         await deps.link.tell(r.who, 'simulate', { scenario: 'signal-reconnect' });
         let state = 'not asked';
@@ -257,8 +260,9 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
           }
           await (deps.pause ?? deps.link.pause)(ASK_MS);
           ({ state } = await deps.link.tell(r.who, 'look', {}));
-          // The client still says `connected` right after the loss. A second is left for the clocks of page and runner.
-          if (state === 'connected' && deps.told(r.who, 'reconnected', lostAt - 1000)) {
+          // The client still says `connected` right after the loss, so it also has to have said that it is back.
+          const back = deps.saidAt(r.who, 'reconnected');
+          if (state === 'connected' && back > before && back >= lostAt - CLOCK_SLACK_MS) {
             seconds = Math.round((clockNow() - lostAt) / 1000);
           }
         }

@@ -1,4 +1,10 @@
 /** Monotonic soak clock anchored once to wall time so NTP steps cannot break intervals or gaps. */
+
+/** How far the clock of a page and that of the runner may be apart, before and after anything they compare. */
+export const CLOCK_SLACK_MS = 5000;
+/** What is said this long before the calm room leaves counts as the leaving. */
+export const LEAVING_MS = CLOCK_SLACK_MS;
+
 export interface SoakClock {
   now(): number;
   wallNow(): number;
