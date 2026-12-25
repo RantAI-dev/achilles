@@ -66,7 +66,7 @@ case "$1" in
     case "$a" in
       *State.Running*)
         interrupt "wait-$svc"
-        ! flag inspect-fail || exit 1
+        ! flag inspect-fail || [[ "$svc" != *"$(cat "$FAKE_DIR/inspect-fail")" ]] || exit 1
         cat "$FAKE_DIR/state-$svc"
         # A server that needs a moment: healthy from the second look on.
         ! flag "slow-$svc" || echo 'true healthy false' >"$FAKE_DIR/state-$svc" ;;
@@ -281,6 +281,9 @@ run media-server.sh use achilles; expect_rc 1
 last "livekit did not get healthy again; livekit runs but is not healthy yet"
 runs livekit; flag inspect-fail
 run media-server.sh use achilles; expect_rc 1; nothing_touched; last "it is not known which media server runs, look with"
+# Only the state of a stopped container of the new server cannot be read.
+echo 'false none false' >"$FAKE_DIR/state-media"; flag inspect-fail media
+run media-server.sh use achilles; expect_rc 1; nothing_touched; last "Docker did not say what runs; nothing was changed"
 unflag inspect-fail; flag ps-fail
 run media-server.sh use achilles; expect_rc 1; nothing_touched; last "it is not known which media server runs, look with"
 teardown
@@ -323,6 +326,19 @@ done
 # A second one, during the way back.
 rm -f "$FAKE_DIR"/state-*; runs livekit; echo INT >"$FAKE_DIR/signal-up-media"; echo INT >"$FAKE_DIR/signal-up-livekit"
 run media-server.sh use achilles; expect_rc 1; only_runs livekit; last "went back to livekit; livekit runs and is healthy"
+teardown
+
+setup "a signal while the setting is written comes too late to turn the switch back"
+runs livekit
+cat >"$T/bin/mv" <<'FAKE'
+#!/usr/bin/env bash
+kill -s INT -- "-$(cat "$FAKE_DIR/pgid")"
+/bin/mv "$@"
+sleep 0.3
+FAKE
+chmod +x "$T/bin/mv"
+run media-server.sh use achilles; expect_rc 0; only_runs media
+last "switched to achilles; achilles runs and is healthy; staging.env chooses achilles"
 teardown
 
 setup "a log that cannot be written does not end the way back"
