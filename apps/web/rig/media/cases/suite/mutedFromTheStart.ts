@@ -1,6 +1,6 @@
 import { expected, NUMBERS, type Name } from '../cast.ts';
 import { arrives, leaks, states } from '../checks.ts';
-import type { Case, Look } from '../types.ts';
+import { NotTested, type Case, type Look } from '../types.ts';
 
 const PUBLISH_MUTED = 'ana publishes camera and microphone muted while ben watches';
 const MUTED_TO_ALL = 'ben and late joiner cleo both see ana camera and microphone as muted';
@@ -8,17 +8,24 @@ const UNMUTED_MEDIA = 'after unmuting, picture and sound arrive for ben and cleo
 const QUICK_MUTE = 'a mute sent immediately after publishing is not lost';
 const QUALITY_OK = 'ana connection quality is never poor or lost';
 
-/** Brief limit: picture and sound arrive within 5 s after unmuting. */
+/** Picture and sound arrive within 5 s after unmuting. */
 const ARRIVE_MS = 5000;
 const CHECK_MS = 3000;
+/** A mute that is done more than 100 ms after the publish does not test the race. */
+const QUICK_MUTE_MAX_MS = 100;
 const VIEWERS: readonly Name[] = ['ben', 'cleo'];
 const allMedia = VIEWERS.flatMap((viewer) => expected(viewer, 'ana'));
 
-const qualityOk: Look = ({ events }) =>
-  states(events, 'ana', 'quality')
-    .concat(VIEWERS.flatMap((viewer) => states(events, viewer, 'quality')))
-    .filter((e) => e.detail?.person === 'ana' && (e.detail?.quality === 'poor' || e.detail?.quality === 'lost'))
+const qualityOk: Look = ({ events }) => {
+  const reports = [
+    ...states(events, 'ana', 'quality'),
+    ...VIEWERS.flatMap((viewer) => states(events, viewer, 'quality')),
+  ].filter((e) => e.detail?.person === 'ana');
+  if (reports.length === 0) return ['no connection quality event arrived for ana'];
+  return reports
+    .filter((e) => e.detail?.quality === 'poor' || e.detail?.quality === 'lost')
     .map((e) => `${e.who} saw ana quality ${String(e.detail?.quality)}`);
+};
 
 export const mutedFromTheStart: Case = {
   name: 'muted-from-the-start',
@@ -35,7 +42,7 @@ export const mutedFromTheStart: Case = {
       await tell('ana', 'publish', { source: 'microphone', person: NUMBERS.ana, muted: true });
     },
   },
-  async run({ step, enter, tell, until, stays, asks }) {
+  async run({ step, enter, tell, until, stays, asks, now, note }) {
     const showsMuted = (who: Name, sources: readonly ('camera' | 'microphone')[]) => async () => {
       const view = await tell(who, 'look', {});
       const person = who === 'ana' ? view.me : view.others.find((p) => p.identity === 'ana');
@@ -74,7 +81,13 @@ export const mutedFromTheStart: Case = {
     await step('ana republishes camera and mutes it within 100 ms', async () => {
       await tell('ana', 'unpublish', { source: 'camera' });
       await tell('ana', 'publish', { source: 'camera', person: NUMBERS.ana });
+      const publishedAt = now();
       await tell('ana', 'mute', { source: 'camera', muted: true });
+      const delayMs = now() - publishedAt;
+      note(`quick mute completed ${delayMs} ms after publish`);
+      if (delayMs > QUICK_MUTE_MAX_MS) {
+        throw new NotTested(`quick mute took ${delayMs} ms after publish (limit ${QUICK_MUTE_MAX_MS} ms)`);
+      }
     });
     await asks(QUICK_MUTE, 'ben', CHECK_MS, async () => [
       ...(await showsMuted('ana', ['camera'])()),

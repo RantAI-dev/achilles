@@ -3,7 +3,7 @@ import { arrives, states } from '../checks.ts';
 import type { Case, Look } from '../types.ts';
 
 const ROUNDS = 5;
-/** Brief limit: each republished picture must arrive within 5 s. */
+/** Each republished picture must arrive within 5 s. */
 const ARRIVE_MS = 5000;
 const VIEWERS: readonly Name[] = ['ben', 'cleo'];
 const cameras = VIEWERS.flatMap((viewer) => expected(viewer, 'ana', ['camera']));
@@ -76,6 +76,12 @@ export const publishAgain: Case = {
     }
 
     const beforeRace = currentTrack;
+    await step('ben stops watching ana camera before the race', () =>
+      tell('ben', 'subscribe', { from: 'ana', source: 'camera', on: false }).then(() => {}));
+    await until('ben is unsubscribed from ana camera', 'ben', ARRIVE_MS, ({ events, start }) =>
+      states(events, 'ben', 'trackUnsubscribed').some((e) => e.t >= start && e.detail?.from === 'ana' && e.detail?.source === 'camera')
+        ? []
+        : ['ben got no trackUnsubscribed for ana camera']);
     await step(RACE, async () => {
       await Promise.all([
         tell('ana', 'unpublish', { source: 'camera' }),

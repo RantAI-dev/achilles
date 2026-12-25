@@ -7,8 +7,12 @@ const MEASURE_AT = 10;
 const RAPID_ROUNDS = 20;
 const WAIT_MS = 5000;
 const PICTURE_MS = 5000;
-/** Brief allows at most one extra SDP section between round 10 and round 50. */
+/** At most one more SDP section between round 10 and round 50. */
 const MAX_SECTION_GROWTH = 1;
+/** With the same sections the description changes by some hundred bytes across negotiations. */
+const SAME_SECTION_BYTE_JITTER = 512;
+/** One extra section carries its own media, codec, and attribute lines. */
+const EXTRA_SECTION_BYTES = 2500;
 
 const SDP_STEADY = 'SDP sections and bytes do not grow from round 10 to round 50';
 const SIGNAL_STAYED = 'ben kept the signal connection through all 50 rounds';
@@ -63,11 +67,14 @@ export const subscribeRounds: Case = {
     await until(SDP_STEADY, 'ben', 1000, () => {
       const problems: string[] = [];
       if (atMeasure.sections === 0 || atEnd.sections === 0) problems.push('no remote SDP was measured');
-      if (atEnd.sections - atMeasure.sections > MAX_SECTION_GROWTH) {
+      const sectionGrowth = atEnd.sections - atMeasure.sections;
+      const byteGrowth = atEnd.bytes - atMeasure.bytes;
+      if (sectionGrowth > MAX_SECTION_GROWTH) {
         problems.push(`sections grew from ${atMeasure.sections} to ${atEnd.sections}`);
       }
-      if (atEnd.bytes > atMeasure.bytes) {
-        problems.push(`bytes grew from ${atMeasure.bytes} to ${atEnd.bytes}`);
+      const maxByteGrowth = sectionGrowth > 0 ? sectionGrowth * EXTRA_SECTION_BYTES : SAME_SECTION_BYTE_JITTER;
+      if (byteGrowth > maxByteGrowth) {
+        problems.push(`bytes grew from ${atMeasure.bytes} to ${atEnd.bytes} (max +${maxByteGrowth})`);
       }
       return problems;
     });

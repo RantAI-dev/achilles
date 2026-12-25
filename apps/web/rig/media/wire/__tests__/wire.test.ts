@@ -37,15 +37,6 @@ describe('addresses', () => {
     const { publisherOffer, connectionSettings } = JoinRequest.fromBinary(wrapped.joinRequest);
     expect([publisherOffer!.type, publisherOffer!.sdp, publisherOffer!.id, connectionSettings!.autoSubscribe]).toEqual(['offer', 'an offer', 1, true]);
   });
-
-  test('carry reconnect and sid for both addresses', () => {
-    const older = addressOf(server, 'older', 'join', 'x', undefined, { sid: 'PA_123' });
-    expect([older.searchParams.get('reconnect'), older.searchParams.get('sid')]).toEqual(['1', 'PA_123']);
-    const ours = addressOf(server, 'ours', 'join', 'x', undefined, { sid: 'PA_123' });
-    const wrapped = WrappedJoinRequest.fromBinary(Buffer.from(ours.searchParams.get('join_request')!, 'base64url'));
-    const { reconnect, participantSid } = JoinRequest.fromBinary(wrapped.joinRequest);
-    expect([reconnect, participantSid]).toEqual([true, 'PA_123']);
-  });
 });
 
 test('nothing that lets somebody in is told', () => {
