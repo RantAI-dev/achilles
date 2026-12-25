@@ -195,9 +195,16 @@ ensure_env_defaults() {
   done
   stg_xtrace_restore
   # If ACHILLES_RECORDING_LOG_KEY= is present but empty, fill it in like a missing line without
-  # printing the value or overwriting any existing non-empty key.
+  # printing the value or overwriting any existing non-empty key. Check under xtrace off so bash -x
+  # never prints an existing filled key.
+  local key_is_empty=0
+  stg_xtrace_off
   if [ -r "$STG_ENV_FILE" ] && grep -q '^ACHILLES_RECORDING_LOG_KEY=' "$STG_ENV_FILE" \
     && [ -z "$(env_get ACHILLES_RECORDING_LOG_KEY)" ]; then
+    key_is_empty=1
+  fi
+  stg_xtrace_restore
+  if [ "$key_is_empty" -eq 1 ]; then
     if [ "$dry_run" -eq 1 ]; then
       printf '[dry-run] generate value for empty ACHILLES_RECORDING_LOG_KEY in %s\n' "$STG_ENV_FILE"
     else

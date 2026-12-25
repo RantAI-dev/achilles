@@ -35,8 +35,12 @@ done
 [ -r "$STG_ENV_FILE" ] || stg_die "missing env file: $STG_ENV_FILE"
 
 validate_up() {
-  local img rec_uid mem_var mem_val cpu_var cpu_val cores pg_cid has_consents
+  local img rec_uid mem_var mem_val cpu_var cpu_val cores pg_out pg_cid has_consents settle_s
   stg_check_recording_log_key required || exit 1
+
+  settle_s="${ACHILLES_RECORDER_SETTLE_SECONDS:-5}"
+  [[ "$settle_s" =~ ^(0|[1-9][0-9]?)$ ]] && [ "$((10#$settle_s))" -le 60 ] \
+    || stg_die "invalid ACHILLES_RECORDER_SETTLE_SECONDS: expected a whole number from 0 to 60"
 
   img="$(env_get ACHILLES_RECORDER_IMAGE)"
   [ -n "$img" ] || stg_die "ACHILLES_RECORDER_IMAGE is not set in $STG_ENV_FILE"
@@ -66,8 +70,10 @@ validate_up() {
   docker network inspect "$STG_NETWORK" >/dev/null 2>&1 \
     || stg_die "app network $STG_NETWORK does not exist; start the app stack first"
 
-  pg_cid="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
-    --filter="label=com.docker.compose.service=postgres" 2>/dev/null | head -n1)"
+  pg_out="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
+    --filter="label=com.docker.compose.service=postgres" 2>/dev/null)" \
+    || stg_die "could not list postgres container for $STG_PROJECT"
+  pg_cid="$(head -n1 <<<"$pg_out")"
   [ -n "$pg_cid" ] || stg_die "postgres container for $STG_PROJECT is not running"
 
   has_consents="$(stg_compose exec -T postgres psql -X -A -t -v ON_ERROR_STOP=1 -U achilles -d achilles \
@@ -97,40 +103,120 @@ cleanup_failed_up() {
     || stg_log "warning: failed to remove scratch volume $SCRATCH_VOLUME after failure"
 }
 
+# Echoes the first container id for service $1, empty if none, or returns 1 if docker ps failed.
+service_cid() {
+  local out
+  out="$(docker ps -aq --filter "label=com.docker.compose.project=$STG_RECORDER_PROJECT" \
+    --filter "label=com.docker.compose.service=$1" 2>/dev/null)" || return 1
+  head -n1 <<<"$out"
+}
+
+fail_started() {
+  local svc="$1" msg="$2" may_cleanup="$3"
+  if [ -n "$svc" ]; then
+    stg_recorder_ctl logs --no-color --tail 20 "$svc" 2>&1 | tail -n 20 \
+      | sed "s/^/achilles-staging: $svc: /" >&2 || true
+  fi
+  if [ "$may_cleanup" -eq 1 ]; then
+    cleanup_failed_up
+    stg_die "$msg; recorder was stopped again"
+  fi
+  stg_die "$msg; existing recorder was left running"
+}
+
 check_started_services() {
-  local settle_s="${ACHILLES_RECORDER_SETTLE_SECONDS:-5}" svc cid state running restarts
-  sleep "$settle_s"
+  local had_containers="$1" settle_s="${ACHILLES_RECORDER_SETTLE_SECONDS:-5}"
+  local svc cid state running restarts changed=0 first_cleanup=0
+  [ "$had_containers" -eq 0 ] && first_cleanup=1
+  declare -A note_cid=() note_restarts=()
+
   for svc in recorder-capture recorder-compose; do
-    cid="$(docker ps -aq --filter "label=com.docker.compose.project=$STG_RECORDER_PROJECT" \
-      --filter "label=com.docker.compose.service=$svc" 2>/dev/null | head -n1)"
-    state=""
-    if [ -n "$cid" ]; then
-      state="$(docker inspect --format '{{.State.Running}} {{.RestartCount}}' "$cid" 2>/dev/null || true)"
-    fi
+    cid="$(service_cid "$svc")" || fail_started "$svc" "could not list $svc container" "$first_cleanup"
+    [ -n "$cid" ] || fail_started "$svc" "$svc container is missing after up" "$first_cleanup"
+    [ "$cid" != "${PREV_CID[$svc]:-}" ] && changed=1
+    state="$(docker inspect --format '{{.State.Running}} {{.RestartCount}}' "$cid" 2>/dev/null)" \
+      || fail_started "$svc" "could not inspect $svc container" "$changed"
     running=""; restarts=""
-    [ -n "$state" ] && read -r running restarts <<<"$state"
-    if [ "$running" != "true" ] || [ "$restarts" != "0" ]; then
-      stg_recorder_ctl logs --no-color --tail 20 "$svc" 2>&1 | tail -n 20 \
-        | sed "s/^/achilles-staging: $svc: /" >&2 || true
-      cleanup_failed_up
-      stg_die "$svc did not stay running without restarts (state='${state:-missing}'); recorder was stopped again"
+    read -r running restarts <<<"$state"
+    [[ "$restarts" =~ ^[0-9]+$ ]] \
+      || fail_started "$svc" "$svc reported invalid restart count" "$changed"
+    if [ "$running" != "true" ]; then
+      fail_started "$svc" "$svc is not running after up (state='$state')" "$changed"
+    fi
+    if [ "$cid" != "${PREV_CID[$svc]:-}" ] && [ "$restarts" -gt 0 ]; then
+      fail_started "$svc" "new $svc container already restarted (state='$state')" 1
+    fi
+    note_cid[$svc]="$cid"
+    note_restarts[$svc]="$restarts"
+  done
+
+  sleep "$settle_s"
+
+  local may_cleanup=0
+  if [ "$had_containers" -eq 0 ] || [ "$changed" -eq 1 ]; then
+    may_cleanup=1
+  fi
+  for svc in recorder-capture recorder-compose; do
+    cid="$(service_cid "$svc")" || fail_started "$svc" "could not list $svc container after settle" "$may_cleanup"
+    [ -n "$cid" ] || fail_started "$svc" "$svc container disappeared after settle" "$may_cleanup"
+    [ "$cid" = "${note_cid[$svc]}" ] \
+      || fail_started "$svc" "$svc container changed during settle" "$may_cleanup"
+    state="$(docker inspect --format '{{.State.Running}} {{.RestartCount}}' "$cid" 2>/dev/null)" \
+      || fail_started "$svc" "could not inspect $svc container after settle" "$may_cleanup"
+    running=""; restarts=""
+    read -r running restarts <<<"$state"
+    [[ "$restarts" =~ ^[0-9]+$ ]] \
+      || fail_started "$svc" "$svc reported invalid restart count after settle" "$may_cleanup"
+    if [ "$running" != "true" ] || [ "$restarts" -gt "${note_restarts[$svc]}" ]; then
+      fail_started "$svc" "$svc did not stay up cleanly (state='$state', started with restarts=${note_restarts[$svc]})" "$may_cleanup"
     fi
   done
 }
 
 cmd_up() {
+  local had_rc=0 had_containers=0 svc cid up_out
+  declare -gA PREV_CID=()
   RECORDER_IMAGE_ID=""
   validate_up
   check_unfinished_gate
-  if ! stg_recorder_has_containers; then
+  stg_recorder_has_containers || had_rc=$?
+  if [ "$had_rc" -eq 2 ]; then
+    stg_die "could not inspect recorder containers; refusing to touch scratch volume or start recorder"
+  elif [ "$had_rc" -eq 0 ]; then
+    had_containers=1
+  fi
+  for svc in recorder-capture recorder-compose; do
+    cid="$(service_cid "$svc")" || stg_die "could not list existing $svc container"
+    PREV_CID[$svc]="$cid"
+  done
+  if [ "$had_containers" -eq 0 ]; then
     docker volume rm -f "$SCRATCH_VOLUME" >/dev/null 2>&1 \
-      || stg_log "warning: failed to remove stale scratch volume $SCRATCH_VOLUME"
+      || stg_die "could not remove stale scratch volume $SCRATCH_VOLUME; aborting up"
   fi
-  if ! stg_recorder_compose up -d --wait --wait-timeout 60 >/dev/null 2>&1; then
-    cleanup_failed_up
-    stg_die "recorder failed to start and was stopped again; check docker compose -p $STG_RECORDER_PROJECT logs"
+  up_out="$(mktemp)"
+  if ! stg_recorder_compose up -d --wait --wait-timeout 60 >"$up_out" 2>&1; then
+    tail -n 20 "$up_out" | sed 's/^/achilles-staging: up: /' >&2 || true
+    rm -f "$up_out"
+    if [ "$had_containers" -eq 0 ]; then
+      cleanup_failed_up
+      stg_die "recorder failed to start and was stopped again"
+    fi
+    local any_changed=0 ps_ok=1
+    for svc in recorder-capture recorder-compose; do
+      if ! cid="$(service_cid "$svc")"; then
+        ps_ok=0
+        break
+      fi
+      [ "$cid" != "${PREV_CID[$svc]:-}" ] && any_changed=1
+    done
+    if [ "$ps_ok" -eq 1 ] && [ "$any_changed" -eq 1 ]; then
+      cleanup_failed_up
+      stg_die "recorder failed to start and was stopped again"
+    fi
+    stg_die "recorder up failed; existing recorder was left running"
   fi
-  check_started_services
+  rm -f "$up_out"
+  check_started_services "$had_containers"
   printf 'recorder up image=%s\n' "$RECORDER_IMAGE_ID"
 }
 
@@ -143,26 +229,40 @@ cmd_down() {
 }
 
 cmd_status() {
-  local count img_id="" svc_out
+  local count img_id="" cfg_img_id="" svc_out has_rc=0 status_rc=0
   count="$(stg_rust_recordings_count unfinished)" || count="unknown"
-  svc_out="$(stg_recorder_ctl ps --all --format '{{.Service}} {{.State}}' 2>/dev/null || true)"
-  if [ -z "$svc_out" ]; then
+  if ! svc_out="$(stg_recorder_ctl ps --all --format '{{.Service}} {{.State}}' 2>/dev/null)"; then
+    printf 'services=unknown\n'
+    status_rc=1
+  elif [ -z "$svc_out" ]; then
     printf 'services=none\n'
   else
     printf '%s\n' "$svc_out"
   fi
-  if stg_recorder_has_containers; then
-    local cid
-    cid="$(docker ps -aq --filter "label=com.docker.compose.project=$STG_RECORDER_PROJECT" 2>/dev/null | head -n1)"
-    [ -n "$cid" ] && img_id="$(docker inspect --format '{{.Image}}' "$cid" 2>/dev/null || true)"
-  fi
-  if [ -z "$img_id" ]; then
+  stg_recorder_has_containers || has_rc=$?
+  if [ "$has_rc" -eq 2 ]; then
+    printf 'image=unknown\n'
+    status_rc=1
+  elif [ "$has_rc" -eq 0 ]; then
+    local out cid
+    if out="$(docker ps -aq --filter "label=com.docker.compose.project=$STG_RECORDER_PROJECT" 2>/dev/null)"; then
+      cid="$(head -n1 <<<"$out")"
+      [ -n "$cid" ] && img_id="$(docker inspect --format '{{.Image}}' "$cid" 2>/dev/null || true)"
+    fi
+    if [ -n "$img_id" ]; then
+      printf 'image=%s\n' "$img_id"
+    else
+      printf 'image=unknown\n'
+      status_rc=1
+    fi
+  else
     local img
     img="$(env_get ACHILLES_RECORDER_IMAGE)"
-    [ -n "$img" ] && img_id="$(docker image inspect --format '{{.Id}}' "$img" 2>/dev/null || true)"
+    [ -n "$img" ] && cfg_img_id="$(docker image inspect --format '{{.Id}}' "$img" 2>/dev/null || true)"
+    printf 'configured_image=%s\n' "${cfg_img_id:-none}"
   fi
-  printf 'image=%s\n' "${img_id:-none}"
   printf 'unfinished_rust_recordings=%s\n' "$count"
+  return "$status_rc"
 }
 
 stg_lock

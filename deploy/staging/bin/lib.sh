@@ -186,10 +186,11 @@ stg_recorder_ctl() {
 
 # True when the standalone recorder project has a container matching the ps flags ($1: -q or -aq).
 # Returns 0 when found, 1 when absent (or a test stub returned a different project's container),
-# and 2 when docker inspect itself failed so callers fail closed instead of assuming absent.
+# and 2 when docker ps or docker inspect failed so callers fail closed instead of assuming absent.
 stg_recorder_project_has() {
-  local flag="$1" cid proj
-  cid="$(docker ps "$flag" --filter "label=com.docker.compose.project=$STG_RECORDER_PROJECT" 2>/dev/null | head -n1)"
+  local flag="$1" out cid proj
+  out="$(docker ps "$flag" --filter "label=com.docker.compose.project=$STG_RECORDER_PROJECT" 2>/dev/null)" || return 2
+  cid="$(head -n1 <<<"$out")"
   [ -n "$cid" ] || return 1
   if ! proj="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$cid" 2>/dev/null)"; then
     return 2
@@ -210,9 +211,10 @@ stg_rust_recordings_count() {
     unfinished) where="status NOT IN ('ready', 'failed')" ;;
     *) stg_log "unknown stg_rust_recordings_count mode: ${1:-}"; return 1 ;;
   esac
-  local pg_cid out
-  pg_cid="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
-    --filter="label=com.docker.compose.service=postgres" 2>/dev/null | head -n1)"
+  local pg_out pg_cid out
+  pg_out="$(docker ps -q --filter "label=com.docker.compose.project=$STG_PROJECT" \
+    --filter="label=com.docker.compose.service=postgres" 2>/dev/null)" || return 1
+  pg_cid="$(head -n1 <<<"$pg_out")"
   [ -n "$pg_cid" ] || return 1
   out="$(stg_compose exec -T postgres psql -X -A -t -v ON_ERROR_STOP=1 -U achilles -d achilles \
     -c "SELECT count(*) FROM meeting_recordings WHERE recorder_backend = 'rust' AND ${where};" \
