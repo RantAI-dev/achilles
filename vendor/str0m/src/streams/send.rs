@@ -1620,7 +1620,10 @@ mod test {
 
     /// A report that makes the round trip `rtt`.
     fn report_rtt(stream: &mut StreamTx, now: Instant, rtt: Duration) {
-        let sent = (now - rtt - Duration::from_secs(1)).to_system_time();
+        // A microsecond more, because rounding may put the report after `now`. That makes the
+        // round trip negative, so there is none.
+        let ago = rtt + Duration::from_secs(1) + Duration::from_micros(1);
+        let sent = (now - ago).to_system_time();
         let report = crate::rtp_::ReceptionReport {
             ssrc: 42.into(),
             fraction_lost: 0,
