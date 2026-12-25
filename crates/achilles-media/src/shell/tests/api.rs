@@ -4,13 +4,15 @@
 
 use std::time::{Duration, Instant};
 
+use achilles_media_token::Validity;
 use crabkit_proto as pb;
 use crabkit_proto::Message as _;
+use pb::signal_request::Message as Req;
 use pb::signal_response::Message as Resp;
 use serde_json::{Value, json};
 
 use super::socket::Answer;
-use super::{Server, admin, creates, read_token, v0};
+use super::{Server, admin, creates, grants, key, read_token, v0};
 use crate::tests::client::{Client as Caller, Wire};
 use crate::tests::{ROOM, listening_config};
 
@@ -202,6 +204,52 @@ async fn a_change_of_somebody_reaches_them_and_the_sum_of_attributes_has_a_limit
     failed(&both, 400, "invalid_argument");
     let instead = done(&update(json!({ "one": "", "two": half })).await);
     assert_eq!(instead["attributes"], json!({ "two": half }));
+    server.finish().await;
+}
+
+/// Whatever its name is, and whoever adds it. Each of the two fits alone.
+#[tokio::test]
+async fn an_attribute_counts_under_every_name() {
+    let server = Server::start(|_| {}).await;
+    let mut grants = grants("rina");
+    grants.video.as_mut().unwrap().can_update_own_metadata = Some(true);
+    let validity = Validity {
+        not_before: server.now(),
+        expires_at: server.now() + 60,
+    };
+    let token = key().sign(grants, validity).unwrap();
+    let mut rina = server.open(&v0(&token)).await.client();
+    let half = "a".repeat(server.serving.shell.config.limits.attributes * 2 / 3);
+    for (there, more) in [("lk.one", "two"), ("one", "lk.two"), ("lk.one", "lk.two")] {
+        let update = async |attributes: Value| {
+            let request = json!({ "room": ROOM, "identity": "rina", "attributes": attributes });
+            let call = server.call("UpdateParticipant", admin(ROOM), &request);
+            call.await
+        };
+        done(&update(json!({ there: half })).await);
+        failed(
+            &update(json!({ more: half })).await,
+            400,
+            "invalid_argument",
+        );
+        // The same from the client itself.
+        let own = pb::UpdateParticipantMetadata {
+            attributes: [(more.to_owned(), half.clone())].into(),
+            ..Default::default()
+        };
+        rina.send(Req::UpdateMetadata(own)).await;
+        let answer = loop {
+            if let Resp::RequestResponse(answer) = rina.message().await {
+                break answer;
+            }
+        };
+        assert_eq!(
+            answer.reason(),
+            pb::request_response::Reason::LimitExceeded,
+            "{there} and {more}"
+        );
+        done(&update(json!({ there: "" })).await);
+    }
     server.finish().await;
 }
 
