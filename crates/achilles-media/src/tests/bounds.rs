@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use crabkit_proto as pb;
@@ -13,11 +14,13 @@ use tokio::net::TcpStream;
 
 use super::{
     ROOM, binding_request, decoded, ended, framed, join_params, listener, listening_config,
-    quiet_config, started, stats_until, tcp_address, ufrag_of,
+    quiet_config, started, stats_until, tcp_address, two_addresses, ufrag_of,
 };
 use crate::config::HostLimits;
 use crate::fault::Fault;
-use crate::{EngineHandle, HostError, HostEvent, HostStats, Session, SignalEnd, Started};
+use crate::{
+    EngineHandle, HostConfig, HostError, HostEvent, HostStats, Listen, Session, SignalEnd, Started,
+};
 
 fn request(message: Req) -> pb::SignalRequest {
     pb::SignalRequest {
@@ -176,45 +179,65 @@ async fn answer_to_an_offer(handle: &EngineHandle, session: &mut Session) -> Str
     .await
 }
 
-/// A client that can use UDP does: the engine names its TCP address as a passive candidate
-/// (RFC 6544) with a lower priority than every UDP one.
-#[tokio::test]
-async fn tcp_is_offered_as_a_passive_candidate_after_udp() {
+/// The candidates in an answer of an engine with `config`: transport, address and priority.
+async fn offered(config: HostConfig) -> Vec<(String, SocketAddr, u64)> {
     let Started {
         handle,
         events,
         thread,
-    } = started(listening_config());
+    } = started(config);
     drop(events);
     let mut nadia = handle.join(join_params(ROOM, "nadia")).await.unwrap();
     let answer = answer_to_an_offer(&handle, &mut nadia).await;
-
-    // a=candidate:<foundation> <component> <transport> <priority> <address> <port> typ host ...
-    let candidates: Vec<Vec<&str>> = answer
-        .lines()
-        .filter(|line| line.starts_with("a=candidate:"))
-        .map(|line| line.split_whitespace().collect())
-        .collect();
-    let priorities = |transport: &str| -> Vec<u64> {
-        let of_transport = candidates
-            .iter()
-            .filter(|fields| fields[2].eq_ignore_ascii_case(transport));
-        of_transport
-            .map(|fields| fields[3].parse().unwrap())
-            .collect()
-    };
-    let (udp, tcp) = (priorities("udp"), priorities("tcp"));
-    assert_eq!((udp.len(), tcp.len()), (1, 1), "{candidates:?}");
-    assert!(tcp[0] < udp[0], "{candidates:?}");
-    let is_tcp = |fields: &&Vec<&str>| fields[2].eq_ignore_ascii_case("tcp");
-    let passive = candidates
-        .iter()
-        .filter(is_tcp)
-        .all(|fields| fields.windows(2).any(|pair| pair == ["tcptype", "passive"]));
-    assert!(passive, "{candidates:?}");
-
     handle.shutdown().await;
     ended(thread);
+
+    // a=candidate:<foundation> <component> <transport> <priority> <address> <port> typ host ...
+    let lines = answer
+        .lines()
+        .filter(|line| line.starts_with("a=candidate:"));
+    lines
+        .map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let transport = fields[2].to_ascii_lowercase();
+            let passive = fields.windows(2).any(|pair| pair == ["tcptype", "passive"]);
+            assert_eq!(passive, transport == "tcp", "{line}");
+            let address = SocketAddr::new(fields[4].parse().unwrap(), fields[5].parse().unwrap());
+            (transport, address, fields[3].parse().unwrap())
+        })
+        .collect()
+}
+
+/// A client that can use UDP does: the engine names its TCP address as a passive candidate
+/// (RFC 6544) with a lower priority than every UDP one. A second address comes after the first.
+#[tokio::test]
+async fn tcp_is_offered_after_udp_and_a_second_address_after_the_first() {
+    let one = listening_config();
+    let two = two_addresses();
+    let of = |config: &HostConfig, ip: [u8; 4]| {
+        let at = |listen: &[Listen]| SocketAddr::from((ip, listen[0].advertised.port()));
+        (at(&config.udp), at(&config.ice_tcp.listen))
+    };
+    let (outer, inner) = (of(&two, [192, 0, 2, 10]), of(&two, [127, 0, 0, 1]));
+    let only = of(&one, [127, 0, 0, 1]);
+    for (config, udp, tcp) in [
+        (one, vec![only.0], vec![only.1]),
+        (two, vec![outer.0, inner.0], vec![outer.1, inner.1]),
+    ] {
+        let mut candidates = offered(config).await;
+        candidates.sort_by_key(|(.., priority)| std::cmp::Reverse(*priority));
+        let expected = udp.into_iter().map(|at| ("udp", at));
+        let expected: Vec<_> = expected
+            .chain(tcp.into_iter().map(|at| ("tcp", at)))
+            .collect();
+        let found: Vec<_> = candidates
+            .iter()
+            .map(|(transport, at, _)| (transport.as_str(), *at))
+            .collect();
+        assert_eq!(found, expected, "{candidates:?}");
+        let falls = candidates.windows(2).all(|pair| pair[0].2 > pair[1].2);
+        assert!(falls, "{candidates:?}");
+    }
 }
 
 /// Nobody sends a command here. A room that stays empty closes by the engine's own clock, and

@@ -14,6 +14,7 @@ use crate::{HostConfig, IceTcpConfig, Listen};
 const API_KEY: &str = "ACHILLES_LIVEKIT_API_KEY";
 const API_SECRET: &str = "ACHILLES_LIVEKIT_API_SECRET";
 const HOST: &str = "ACHILLES_HOST";
+const INTERNAL_IP: &str = "ACHILLES_MEDIA_INTERNAL_IP";
 const LOG_LEVEL: &str = "LOG_LEVEL";
 const NODE_IP: &str = "ACHILLES_MEDIA_NODE_IP";
 const SIGNAL_PORT: &str = "ACHILLES_MEDIA_SIGNAL_PORT";
@@ -81,9 +82,16 @@ impl Settings {
             Some(value) => ip(&value).ok_or(error(HOST, "must be a valid IP address"))?,
             None => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
         };
-        let node = ip(&required(NODE_IP)?)
-            .filter(|ip| !ip.is_unspecified() && !ip.is_multicast())
-            .ok_or(error(NODE_IP, "must be the IP address that clients reach"))?;
+        let reached = |name, value: &str| {
+            ip(value)
+                .filter(|ip| !ip.is_unspecified() && !ip.is_multicast())
+                .ok_or(error(name, "must be the IP address that clients reach"))
+        };
+        let node = reached(NODE_IP, &required(NODE_IP)?)?;
+        let internal_ip = match read(INTERNAL_IP) {
+            Some(value) => Some(reached(INTERNAL_IP, &value)?).filter(|ip| *ip != node),
+            None => None,
+        };
         let log_level = match read(LOG_LEVEL) {
             Some(value) => level(&value).ok_or(error(
                 LOG_LEVEL,
@@ -122,6 +130,7 @@ impl Settings {
                 listen: vec![listen(port(TCP_PORT, 7881)?)],
                 ..Default::default()
             },
+            internal_ip,
             ..Default::default()
         };
         // They count on the engine thread too, when a client or the server API changes a participant.
@@ -241,6 +250,22 @@ mod tests {
         );
     }
 
+    /// The address for clients of the same network is one more, and never the same one twice.
+    #[test]
+    fn a_second_address_is_optional() {
+        for (value, expected) in [
+            ("", None),
+            ("10.203.71.11", ip("10.203.71.11")),
+            ("fd00::11", ip("fd00::11")),
+            ("192.0.2.10", None),
+        ] {
+            let host = load(&[(INTERNAL_IP, value)]).unwrap().host;
+            assert_eq!(host.internal_ip, expected, "{value}");
+            assert_eq!((host.udp.len(), host.ice_tcp.listen.len()), (1, 1));
+        }
+        assert_eq!(load(&[]).unwrap().host.internal_ip, None);
+    }
+
     #[test]
     fn a_missing_or_wrong_value_names_its_variable() {
         for variable in [API_KEY, API_SECRET, NODE_IP] {
@@ -252,6 +277,10 @@ mod tests {
             (HOST, "localhost"),
             (NODE_IP, "meet.example.com"),
             (NODE_IP, "0.0.0.0"),
+            (INTERNAL_IP, "media"),
+            (INTERNAL_IP, "0.0.0.0"),
+            (INTERNAL_IP, "::"),
+            (INTERNAL_IP, "224.0.0.1"),
             (SIGNAL_PORT, "0"),
             (TCP_PORT, "70000"),
             (UDP_PORT, "x"),
