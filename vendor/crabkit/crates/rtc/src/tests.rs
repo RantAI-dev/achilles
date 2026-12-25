@@ -21,6 +21,7 @@ use crate::state::{Pid, PublishedTrack, TrackKey};
 
 mod assign;
 mod away;
+mod keyframes;
 mod quiet;
 mod resume;
 mod sections;

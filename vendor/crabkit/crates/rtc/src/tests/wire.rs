@@ -2,10 +2,11 @@
 //! one engine or several, on a clock of their own: a test of seconds takes
 //! milliseconds and does not depend on the load of the machine.
 
+use std::collections::VecDeque;
 use std::net::{SocketAddr, UdpSocket};
 
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
-use str0m::media::Direction;
+use str0m::media::{Direction, Rid, Simulcast, SimulcastLayer};
 use str0m::net::{Protocol, Receive};
 use str0m::rtp::{ExtensionValues, RtpWrite};
 use str0m::{Candidate, Event, Input, Output, Rtc, RtcConfig};
@@ -32,6 +33,7 @@ pub struct Got {
     pub at: Instant,
     pub kind: MediaKind,
     pub payload: Vec<u8>,
+    pub mid: Mid,
 }
 
 impl Got {
@@ -45,35 +47,98 @@ impl Got {
     }
 }
 
-struct Peer {
-    rtc: Rtc,
+/// A camera or a shared screen of a client, in several sizes or in one.
+pub struct Cam {
+    pub cid: String,
+    pub mid: Mid,
+    pub sid: String,
+    pub sizes: Vec<Size>,
+}
+
+/// One size of a camera.
+pub struct Size {
+    pub rid: Option<Rid>,
+    /// the server asked for a key frame: the next picture is one
+    keyframe: bool,
+    /// the server says nobody needs it
+    pub is_off: bool,
+    seq: u64,
+    /// when a key frame was sent
+    pub keys: Vec<Instant>,
+}
+
+/// Packets of a key frame, and of another picture: at 25 pictures a second about as many
+/// packets as a camera of 640 x 360 has.
+const KEY_PACKETS: usize = 6;
+const PACKETS: usize = 2;
+
+pub struct Peer {
+    pub rtc: Rtc,
     socket: UdpSocket,
     addr: SocketAddr,
     timeout: Instant,
     pending: Option<SdpPendingOffer>,
-    /// every packet is lost, in both directions
-    cut: bool,
+    /// packets to the server are lost
+    cut_out: bool,
+    /// packets from the server are lost
+    pub cut_in: bool,
+    /// how long a packet from the server takes
+    pub late: Duration,
+    /// of the media from the server every so many-th packet is lost, 0 for none
+    pub thin: usize,
+    media: usize,
+    inbox: VecDeque<(Instant, SocketAddr, Vec<u8>)>,
+}
+
+fn client_socket() -> (UdpSocket, SocketAddr) {
+    let socket = UdpSocket::bind("127.0.0.1:0").expect("socket");
+    socket.set_nonblocking(true).expect("nonblocking");
+    let addr = socket.local_addr().expect("address");
+    (socket, addr)
+}
+
+/// RTP or RTCP, not STUN or DTLS (RFC 7983).
+fn is_media(packet: &[u8]) -> bool {
+    (128..192).contains(&packet[0])
 }
 
 impl Peer {
-    fn new(now: Instant) -> Self {
-        let socket = UdpSocket::bind("127.0.0.1:0").expect("socket");
-        socket.set_nonblocking(true).expect("nonblocking");
-        let addr = socket.local_addr().expect("address");
+    fn new(now: Instant, nacks: bool) -> Self {
+        let (socket, addr) = client_socket();
         let mut config = RtcConfig::new().set_rtp_mode(true).clear_codecs().enable_opus(true, false).enable_vp8(true);
+        // what a browser offers, with its numbers: each with RTX
+        config = config.enable_vp9(true).enable_h264(true).enable_av1(true);
+        if !nacks {
+            config.codec_config().clear();
+            config = config.enable_opus(true, false);
+            let vp8 = str0m::format::Codec::Vp8;
+            config.codec_config().add_config(96.into(), None, vp8, str0m::media::Frequency::NINETY_KHZ, None, Default::default());
+        }
         // a browser goes on to check a pair that does not answer
         config.set_max_stun_retransmits(100);
         config.set_max_stun_rto(Duration::from_millis(2500));
         let mut rtc = config.build(now);
         rtc.add_local_candidate(Candidate::host(addr, "udp").expect("candidate"));
-        Self { rtc, socket, addr, timeout: now, pending: None, cut: false }
+        Self {
+            rtc,
+            socket,
+            addr,
+            timeout: now,
+            pending: None,
+            cut_out: false,
+            cut_in: false,
+            late: Duration::ZERO,
+            thin: 0,
+            media: 0,
+            inbox: VecDeque::new(),
+        }
     }
 }
 
 pub struct Client {
     pub engine: usize,
     pub joined: crate::session::Joined,
-    peers: [Peer; 2],
+    pub peers: [Peer; 2],
     pub got: Vec<Got>,
     /// what the server says of the quality: (when, participant sid, quality)
     pub quality: Vec<(Instant, String, pb::ConnectionQuality)>,
@@ -87,8 +152,11 @@ pub struct Client {
     pub is_mute: bool,
     /// one connection for both directions: sections it still has to offer
     sections: Vec<MediaKind>,
+    /// the last description the server gave of what it sends
+    pub sdp: String,
     pub mic: Option<Mid>,
     pub cam: Option<Mid>,
+    pub cams: Vec<Cam>,
     /// number of the next packets
     pub next: u32,
     keyframe: bool,
@@ -103,6 +171,8 @@ pub struct Net {
     pub clients: Vec<Client>,
     /// clients use one connection, [`UP`], for both directions
     pub single_pc: bool,
+    /// clients who join ask again for packets that are lost
+    pub nacks: bool,
     mesh: Mesh,
     last_tick: Instant,
 }
@@ -171,7 +241,7 @@ impl Net {
     fn with(n: u16) -> Self {
         let (engines, addrs) = (0..n).map(engine_at).unzip();
         let now = Instant::now();
-        Self { now, engines, addrs, clients: Vec::new(), single_pc: false, mesh: Mesh::default(), last_tick: now }
+        Self { now, engines, addrs, clients: Vec::new(), single_pc: false, nacks: true, mesh: Mesh::default(), last_tick: now }
     }
 
     pub fn join(&mut self, room: &str, identity: &str) -> usize {
@@ -184,7 +254,7 @@ impl Net {
         self.clients.push(Client {
             engine: 0,
             joined,
-            peers: [Peer::new(self.now), Peer::new(self.now)],
+            peers: [Peer::new(self.now, self.nacks), Peer::new(self.now, self.nacks)],
             got: Vec::new(),
             quality: Vec::new(),
             leaves: Vec::new(),
@@ -192,8 +262,10 @@ impl Net {
             closed: None,
             is_mute: false,
             sections: Vec::new(),
+            sdp: String::new(),
             mic: None,
             cam: None,
+            cams: Vec::new(),
             next: 1,
             keyframe: true,
         });
@@ -238,6 +310,37 @@ impl Net {
         *(if kind == MediaKind::Audio { &mut c.mic } else { &mut c.cam }) = mid;
     }
 
+    /// Announce and offer a picture `cid`, in sizes named by `rids` or in one.
+    pub fn show(&mut self, who: usize, cid: &str, rids: &[&str]) {
+        let layer = |(quality, rid): (usize, &&str)| pb::VideoLayer {
+            quality: quality as i32,
+            width: 320 << quality,
+            height: 180 << quality,
+            rid: (*rid).into(),
+            ..Default::default()
+        };
+        let add = pb::AddTrackRequest {
+            cid: cid.into(),
+            name: cid.into(),
+            r#type: pb::TrackType::Video as i32,
+            layers: rids.iter().enumerate().map(layer).collect(),
+            ..Default::default()
+        };
+        self.signal(who, Req::AddTrack(add));
+        let simulcast = (!rids.is_empty()).then(|| {
+            let mut simulcast = Simulcast::new();
+            rids.iter().for_each(|rid| simulcast.add_send_layer(SimulcastLayer::new(rid)));
+            simulcast
+        });
+        let mut mid = None;
+        self.offer(who, |api| {
+            mid = Some(api.add_media(MediaKind::Video, Direction::SendOnly, Some("stream".into()), Some(cid.into()), simulcast));
+        });
+        let size = |rid: Option<Rid>| Size { rid, keyframe: true, is_off: false, seq: 1, keys: Vec::new() };
+        let sizes = if rids.is_empty() { vec![size(None)] } else { rids.iter().map(|r| size(Some(Rid::from(*r)))).collect() };
+        self.clients[who].cams.push(Cam { cid: cid.into(), mid: mid.expect("added"), sid: String::new(), sizes });
+    }
+
     /// New ICE credentials for the connection it sends on.
     pub fn restart_ice(&mut self, who: usize) {
         self.offer(who, |api| {
@@ -258,7 +361,8 @@ impl Net {
     /// All packets of these connections are lost from now on, or none.
     pub fn cut(&mut self, who: usize, ways: &[usize], cut: bool) {
         for way in ways {
-            self.clients[who].peers[*way].cut = cut;
+            let peer = &mut self.clients[who].peers[*way];
+            (peer.cut_out, peer.cut_in) = (cut, cut);
         }
     }
 
@@ -329,6 +433,30 @@ impl Net {
             let tx = api.stream_tx_by_mid(mid, None).expect("negotiated");
             tx.write_rtp(RtpWrite::new(pt, u64::from(n).into(), n * 3600, now, frame.to_vec()).marker(true).ext_vals(ext));
         }
+        for cam in &mut c.cams {
+            let pt = rtc.media(cam.mid).expect("a section").remote_pts().first().copied();
+            let Some(pt) = pt else { continue }; // no answer yet
+            for size in cam.sizes.iter_mut().filter(|size| !size.is_off) {
+                let is_key = std::mem::take(&mut size.keyframe);
+                if is_key {
+                    size.keys.push(now);
+                }
+                let packets = if is_key { KEY_PACKETS } else { PACKETS };
+                for i in 0..packets {
+                    let payload: &[u8] = match (i, is_key) {
+                        (0, true) => &[0x10, 0x10, 0, 0, 0x9d, 0x01, 0x2a, 0x80, 2, 0x68, 1],
+                        (0, false) => &[0x10, 0x11, 0, 0, 0, 0, 0],
+                        _ => &[0, 7, 7, 7, 7, 7, 7],
+                    };
+                    let ext = ExtensionValues { mid: Some(cam.mid), rid: size.rid, ..Default::default() };
+                    let mut api = rtc.direct_api();
+                    let tx = api.stream_tx_by_mid(cam.mid, size.rid).expect("negotiated");
+                    let packet = RtpWrite::new(pt, size.seq.into(), n * 3600, now, payload.to_vec());
+                    tx.write_rtp(packet.marker(i + 1 == packets).ext_vals(ext));
+                    size.seq += 1;
+                }
+            }
+        }
         self.settle();
     }
 
@@ -378,8 +506,11 @@ impl Net {
             }
             let tick = self.now.duration_since(self.last_tick) >= Duration::from_millis(100);
             for e in &mut self.engines {
-                if e.next_deadline().is_some_and(|t| t <= self.now) {
-                    e.on_timeout(self.now);
+                // with an estimator each packet leaves a microsecond after the last one
+                let soon = self.now + Duration::from_millis(1);
+                if let Some(at) = e.next_deadline().filter(|at| *at <= soon) {
+                    moved = true;
+                    e.on_timeout(at.max(self.now));
                 }
                 if tick {
                     e.tick(self.now);
@@ -425,14 +556,23 @@ impl Net {
         for peer in &mut c.peers {
             let mut buffer = [0; 2048];
             loop {
+                while let Ok((n, source)) = peer.socket.recv_from(&mut buffer) {
+                    moved = true;
+                    peer.media += usize::from(is_media(&buffer));
+                    let is_thinned = is_media(&buffer) && peer.thin > 0 && peer.media.is_multiple_of(peer.thin);
+                    if !peer.cut_in && !is_thinned {
+                        peer.inbox.push_back((now + peer.late, source, buffer[..n].to_vec()));
+                    }
+                }
                 // what one packet brings is taken before the next one comes
-                let arrived = peer.socket.recv_from(&mut buffer).ok();
+                let arrived = peer.inbox.pop_front_if(|(at, ..)| *at <= now);
                 moved |= arrived.is_some();
-                if let Some((n, source)) = arrived.filter(|_| !peer.cut) {
-                    let contents = buffer[..n].try_into().expect("a packet");
+                if let Some((_, source, packet)) = &arrived {
+                    let source = *source;
+                    let contents = packet[..].try_into().expect("a packet");
                     let received = Receive { proto: Protocol::Udp, source, destination: peer.addr, contents };
                     peer.rtc.handle_input(Input::Receive(now, received)).expect("receive");
-                } else if arrived.is_none() {
+                } else {
                     peer.rtc.handle_input(Input::Timeout(now)).expect("time");
                 }
                 // an error is the end of a handshake that nobody answered
@@ -443,7 +583,7 @@ impl Net {
                             peer.timeout = at;
                             break;
                         }
-                        Output::Transmit(_) if peer.cut => moved = true,
+                        Output::Transmit(_) if peer.cut_out => moved = true,
                         Output::Transmit(t) => {
                             moved = true;
                             let to = self.addrs.iter().position(|a| *a == t.destination).unwrap_or(c.engine);
@@ -452,9 +592,18 @@ impl Net {
                         Output::Event(Event::RtpPacket(p)) => {
                             let mid = peer.rtc.direct_api().stream_rx(&p.header.ssrc).expect("a stream").mid();
                             let kind = peer.rtc.media(mid).expect("a section").kind();
-                            c.got.push(Got { at: now, kind, payload: p.payload.to_vec() });
+                            c.got.push(Got {
+                                at: now,
+                                kind,
+                                payload: p.payload.to_vec(),
+                                mid,
+                            });
                         }
-                        Output::Event(Event::KeyframeRequest(_)) => c.keyframe = true,
+                        Output::Event(Event::KeyframeRequest(r)) => {
+                            c.keyframe |= c.cam == Some(r.mid);
+                            let sizes = c.cams.iter_mut().filter(|cam| cam.mid == r.mid).flat_map(|cam| &mut cam.sizes);
+                            sizes.filter(|size| size.rid == r.rid).for_each(|size| size.keyframe = true);
+                        }
                         Output::Event(_) => {}
                     }
                 }
@@ -471,11 +620,18 @@ impl Net {
         let c = &mut self.clients[who];
         match message {
             Some(Resp::Answer(a)) => {
+                if self.single_pc {
+                    c.sdp.clone_from(&a.sdp);
+                }
                 let answer = SdpAnswer::from_sdp_string(&a.sdp).expect("answer");
                 let pending = c.peers[UP].pending.take().expect("an offer to answer");
                 c.peers[UP].rtc.sdp_api().accept_answer(pending, answer).expect("accept the answer");
+                // after a restart it has none left
+                let candidate = Candidate::host(c.peers[UP].addr, "udp").expect("candidate");
+                c.peers[UP].rtc.add_local_candidate(candidate);
             }
             Some(Resp::Offer(o)) => {
+                c.sdp.clone_from(&o.sdp);
                 let offer = SdpOffer::from_sdp_string(&o.sdp).expect("offer");
                 let answer = c.peers[DOWN].rtc.sdp_api().accept_offer(offer).expect("accept the offer");
                 let sdp = answer.to_sdp_string();
@@ -488,6 +644,21 @@ impl Net {
             Some(Resp::MediaSectionsRequirement(m)) => {
                 c.sections.extend(std::iter::repeat_n(MediaKind::Audio, m.num_audios as usize));
                 c.sections.extend(std::iter::repeat_n(MediaKind::Video, m.num_videos as usize));
+            }
+            Some(Resp::TrackPublished(t)) => {
+                let sid = t.track.expect("a track").sid;
+                c.cams.iter_mut().filter(|cam| cam.cid == t.cid).for_each(|cam| cam.sid = sid.clone());
+            }
+            // what nobody needs is not sent (dynacast)
+            Some(Resp::SubscribedQualityUpdate(u)) => {
+                for cam in c.cams.iter_mut().filter(|cam| cam.sid == u.track_sid && cam.sizes.len() > 1) {
+                    for q in u.subscribed_codecs.iter().flat_map(|codec| &codec.qualities) {
+                        if let Some(size) = cam.sizes.get_mut(q.quality as usize) {
+                            size.keyframe |= size.is_off && q.enabled;
+                            size.is_off = !q.enabled;
+                        }
+                    }
+                }
             }
             Some(Resp::Leave(l)) => c.leaves.push((now, l)),
             _ => {}

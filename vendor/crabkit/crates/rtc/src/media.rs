@@ -985,6 +985,9 @@ impl Engine {
     /// Hand a packet (once) to every shard hosting subscribers of the track,
     /// and to its forward links.
     fn fan_packet(&mut self, key: TrackKey, relay: Arc<RelayPacket>, now: Instant) {
+        if relay.keyframe {
+            self.kept_keyframes.remove(&(key, relay.layer, relay.codec));
+        }
         let track_ref = self.track_ref(key);
         let Some(track) = self.tracks.get(&key) else { return };
         if !track.link_subs.is_empty() {
@@ -1006,33 +1009,42 @@ impl Engine {
         }
     }
 
-    /// Ask the publisher for a keyframe on `layer` of `codec` (throttled).
+    /// Ask the publisher for a keyframe on `layer` of `codec`, at most once in
+    /// [`KEYFRAME_THROTTLE`]. A request that comes earlier is kept: what the
+    /// sender made for the last one may have been lost on the way to this client.
     pub(crate) fn request_codec_keyframe(&mut self, key: TrackKey, layer: u8, codec: Option<Codec>, now: Instant) {
-        if self.proxy_keyframe(key, layer, codec, now) {
-            return;
-        }
         let Some(track) = self.tracks.get_mut(&key) else { return };
-        let pub_pc = match self.parts.get(&track.publisher) {
-            Some(p) => p.publisher,
-            None => return,
+        let publisher = track.publisher;
+        let enc = track.encodings.iter_mut().find(|e| e.layer == layer && codec.is_none_or(|c| c == e.codec));
+        let ssrc = match enc {
+            Some(enc) if enc.last_keyframe_request.is_some_and(|at| now.saturating_duration_since(at) < KEYFRAME_THROTTLE) => {
+                self.kept_keyframes.insert((key, layer, enc.codec));
+                return;
+            }
+            Some(enc) => {
+                enc.last_keyframe_request = Some(now);
+                Some(enc.ssrc)
+            }
+            None => None,
         };
-        let Some(enc) = track
-            .encodings
-            .iter_mut()
-            .find(|e| e.layer == layer && codec.is_none_or(|c| c == e.codec))
-        else {
-            return;
-        };
-        if enc.last_keyframe_request.is_some_and(|t| now.duration_since(t) < KEYFRAME_THROTTLE) {
+        if self.proxy_keyframe(key, layer, codec) {
             return;
         }
-        enc.last_keyframe_request = Some(now);
-        let ssrc = enc.ssrc;
+        let Some(ssrc) = ssrc else { return };
+        let Some(pub_pc) = self.parts.get(&publisher).map(|p| p.publisher) else { return };
         if let Some(pc) = self.pcs.get_mut(&pub_pc) {
             if let Some(rx) = pc.rtc.direct_api().stream_rx(&ssrc) {
                 rx.request_keyframe(KeyframeRequestKind::Pli);
             }
             self.mark_dirty(pub_pc);
+        }
+    }
+
+    /// Tick: make the requests that came too early, unless a key frame came since.
+    pub(crate) fn ask_for_kept_keyframes(&mut self, now: Instant) {
+        // one that is still too early is kept again
+        for (key, layer, codec) in std::mem::take(&mut self.kept_keyframes) {
+            self.request_codec_keyframe(key, layer, Some(codec), now);
         }
     }
 
