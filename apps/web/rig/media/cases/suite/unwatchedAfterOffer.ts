@@ -3,7 +3,6 @@ import { arrives } from '../checks.ts';
 import { longGaps } from '../../metrics/gaps.ts';
 import { newPictures } from '../../metrics/pictures.ts';
 import { showsAt } from '../media.ts';
-import { CheckFailed, lastEvents } from '../stage.ts';
 import type { RigEvent, StallEvent, StatsEvent } from '../../types.ts';
 import { NotTested, type Case, type Look } from '../types.ts';
 
@@ -63,14 +62,18 @@ const lowSending = (since: () => number): Look => ({ events }) => {
   return delta !== undefined && delta > 0 ? [] : ['layer q sent no bytes'];
 };
 
-const stallForGap = (events: readonly RigEvent[], gap: { from: number; to: number }): number => {
+const stallOverlap = (
+  events: readonly RigEvent[],
+  window: { from: number; to: number },
+  whoList: readonly string[] = ['ben', 'ana'],
+): number => {
   const overlapping = events.filter((e): e is StallEvent =>
-    e.k === 'stall' && (e.who === 'ben' || e.who === 'ana') && e.t > gap.from && e.t - e.ms < gap.to);
+    e.k === 'stall' && whoList.includes(e.who) && e.t > window.from && e.t - e.ms < window.to);
   return Math.max(
-    ...(['ben', 'ana'] as const).map((who) =>
+    ...whoList.map((who) =>
       overlapping
         .filter((e) => e.who === who)
-        .reduce((sum, e) => sum + Math.max(0, Math.min(e.t, gap.to) - Math.max(e.t - e.ms, gap.from)), 0)),
+        .reduce((sum, e) => sum + Math.max(0, Math.min(e.t, window.to) - Math.max(e.t - e.ms, window.from)), 0)),
   );
 };
 
@@ -78,7 +81,7 @@ export const unwatchedAfterOffer: Case = {
   name: 'unwatched-after-offer',
   says: 'After a new offer and answer, unwatched upper camera layers pause again within 10 s while the watched low layer runs without a break over 1 s.',
   people: ['ana', 'ben'],
-  seconds: 60,
+  seconds: 65,
   broken: {
     what: 'ben asks for the high layer during the new offer so upper layers stay active',
     fails: UPPER_PAUSED_AGAIN,
@@ -131,18 +134,16 @@ export const unwatchedAfterOffer: Case = {
 
     let excusedStall = 0;
     let watchedStart = 0;
-    let lastEventsSeen: readonly RigEvent[] = [];
     let uncoveredGaps: { from: number; to: number }[] = [];
     const noLongBreak: Look = ({ events, start, by }) => {
       watchedStart = start;
-      lastEventsSeen = events;
       const spans = newPictures(events, camera!)
         .filter(({ saw, t }) => saw === camera!.number && t >= start - BEFORE_MS)
         .map(({ t }) => ({ from: t, to: t }));
       const gaps = longGaps(spans, start, by - DELIVERY_MS, (ms) => ms > MAX_BREAK_MS);
       const uncovered: { from: number; to: number }[] = [];
       for (const gap of gaps) {
-        const stalled = stallForGap(events, gap);
+        const stalled = stallOverlap(events, gap);
         if (stalled > MAX_BREAK_MS) {
           excusedStall = Math.max(excusedStall, stalled);
         } else {
@@ -153,64 +154,64 @@ export const unwatchedAfterOffer: Case = {
       return uncovered.map(({ from: gFrom, to: gTo }) =>
         `watched low layer paused for ${((gTo - gFrom) / 1000).toFixed(2)} s`);
     };
-    const waitForStalls = async (gaps: { from: number; to: number }[]): Promise<number> => {
-      let coveredMs = 0;
-      const waited = await waitFor(STALL_WAIT_MS, ({ events }) => {
-        const perGap = gaps.map((gap) => stallForGap(events, gap));
-        if (perGap.every((ms) => ms > MAX_BREAK_MS)) {
-          coveredMs = Math.max(...perGap);
-          return true;
-        }
-        return false;
-      });
-      return waited ? coveredMs : 0;
-    };
     try {
       await stays(WATCHED_RUNS, 'ben', REPAUSE_MS + DELIVERY_MS, noLongBreak);
     } catch (error) {
       if (uncoveredGaps.length === 0) throw error;
-      const coveredMs = await waitForStalls(uncoveredGaps);
-      if (!coveredMs) throw error;
-      excusedStall = Math.max(excusedStall, coveredMs);
-
       const windowEnd = watchedStart + REPAUSE_MS + DELIVERY_MS;
       const left = windowEnd - now();
       if (left > 0) await waitFor(left, () => false);
-      const recheck = await waitFor(1, (seen) =>
+      const covered = await waitFor(STALL_WAIT_MS, (seen) =>
         noLongBreak({ ...seen, start: watchedStart, by: Math.min(windowEnd, seen.by) }).length === 0);
-      if (!recheck) {
-        const secondCovered = await waitForStalls(uncoveredGaps);
-        if (!secondCovered) {
-          const came = uncoveredGaps.map(({ from: gFrom, to: gTo }) =>
-            `watched low layer paused for ${((gTo - gFrom) / 1000).toFixed(2)} s`);
-          throw new CheckFailed({
-            step: NEW_OFFER,
-            check: WATCHED_RUNS,
-            who: 'ben',
-            withinMs: REPAUSE_MS + DELIVERY_MS,
-            came,
-            afterMs: now() - watchedStart,
-            last: lastEvents(lastEventsSeen, 'ben', watchedStart),
-          });
-        }
-        excusedStall = Math.max(excusedStall, secondCovered);
-      }
+      if (!covered) throw error;
     }
     if (excusedStall > 0) {
       const waitSamples = afterOfferSince + REPAUSE_MS + 2500 - now();
       if (waitSamples > 0) await waitFor(waitSamples, () => false);
     }
-    const pausedAgain: Look = ({ events }) => (['h', 'f'] as const).flatMap((rid) => {
-      const samples = events
-        .filter((e): e is StatsEvent =>
-          e.k === 'stats' && e.who === 'ana' && e.from === 'ana' && e.dir === 'out'
-          && e.source === 'camera' && e.rid === rid && typeof e.bytes === 'number' && e.t >= afterOfferSince + REPAUSE_MS)
-        .sort((a, b) => a.t - b.t);
-      return samples.length >= 2 && samples.at(-1)!.bytes === samples[0]!.bytes
-        ? []
-        : [`layer ${rid} was not quiet from 10 s on`];
-    });
-    await lasts(UPPER_PAUSED_AGAIN, 'ana', HOLD_MS, pausedAgain);
+    let onlyTooFewSamples = false;
+    let grewBytes = false;
+    const pausedAgain: Look = ({ events }) => {
+      const problems: string[] = [];
+      let tooFew = 0;
+      let grew = 0;
+      for (const rid of ['h', 'f'] as const) {
+        const samples = events
+          .filter((e): e is StatsEvent =>
+            e.k === 'stats' && e.who === 'ana' && e.from === 'ana' && e.dir === 'out'
+            && e.source === 'camera' && e.rid === rid && typeof e.bytes === 'number' && e.t >= afterOfferSince + REPAUSE_MS)
+          .sort((a, b) => a.t - b.t);
+        if (samples.length < 2) {
+          tooFew++;
+          problems.push(`layer ${rid} has fewer than two stats samples from 10 s on`);
+        } else if (samples.at(-1)!.bytes !== samples[0]!.bytes) {
+          grew++;
+          problems.push(`layer ${rid} was not quiet from 10 s on`);
+        }
+      }
+      onlyTooFewSamples = tooFew > 0 && grew === 0;
+      grewBytes = grew > 0;
+      return problems;
+    };
+    try {
+      await lasts(UPPER_PAUSED_AGAIN, 'ana', HOLD_MS, pausedAgain);
+    } catch (error) {
+      if (!onlyTooFewSamples) throw error;
+      const since = afterOfferSince + REPAUSE_MS;
+      let overlapMs = 0;
+      const waited = await waitFor(STALL_WAIT_MS, ({ events, by }) => {
+        overlapMs = stallOverlap(events, { from: since, to: by }, ['ana']);
+        return overlapMs > MAX_BREAK_MS;
+      });
+      if (!waited) throw error;
+      await waitFor(2500, () => false);
+      const recheck = await waitFor(1, (seen) => {
+        pausedAgain(seen);
+        return !grewBytes;
+      });
+      if (!recheck) throw error;
+      throw new NotTested(`ana stood still for ${overlapMs} ms`);
+    }
     if (excusedStall > 0) throw new NotTested(`the page stood still for ${excusedStall} ms`);
   },
 };

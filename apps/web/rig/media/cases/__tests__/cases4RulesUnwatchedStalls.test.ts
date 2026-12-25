@@ -18,9 +18,12 @@ const freezeWithStalls = (options: {
   stalls: { who: 'ben' | 'ana'; atOffsetMs: number; ms: number; emitAtOffsetMs?: number }[];
   freezes?: [number, number][];
   upperActive?: boolean;
+  dropUpperAfterOffsetMs?: number;
+  dropOnlyRid?: 'h' | 'f';
+  upperGrowsRid?: 'h' | 'f';
   looksEvery?: number;
 }): Wrong => {
-  const { stalls, freezes = [[2000, 3500]], upperActive = false, looksEvery } = options;
+  const { stalls, freezes = [[2000, 3500]], upperActive = false, dropUpperAfterOffsetMs, dropOnlyRid, upperGrowsRid, looksEvery } = options;
   let micAt = 0;
   let hBytes = 0;
   let fBytes = 0;
@@ -30,12 +33,15 @@ const freezeWithStalls = (options: {
     event(e: RigEvent) {
       if (e.k === 'melody-start' && e.who === 'ana' && !micAt) micAt = e.t;
       if (!micAt) return e;
-      if (upperActive && e.k === 'stats' && e.who === 'ana' && e.dir === 'out') {
-        if (e.rid === 'h') {
-          hBytes += 20_000;
-          return { ...e, bytes: hBytes };
+      if (e.k === 'stats' && e.who === 'ana' && e.dir === 'out') {
+        if (dropUpperAfterOffsetMs !== undefined && e.t >= micAt + dropUpperAfterOffsetMs) {
+          if (dropOnlyRid ? e.rid === dropOnlyRid : (e.rid === 'h' || e.rid === 'f')) return null;
         }
-        if (e.rid === 'f') {
+        if ((upperActive && (e.rid === 'h' || e.rid === 'f')) || e.rid === upperGrowsRid) {
+          if (e.rid === 'h') {
+            hBytes += 20_000;
+            return { ...e, bytes: hBytes };
+          }
           fBytes += 40_000;
           return { ...e, bytes: fBytes };
         }
@@ -73,7 +79,7 @@ const ROWS: Row[] = [
     name: 'unwatched-after-offer: first freeze excused by late stall, second freeze without stall fails',
     wrong: freezeWithStalls({
       freezes: [[2000, 5000], [6000, 7800]],
-      stalls: [{ who: 'ben', atOffsetMs: 4900, ms: 3000, emitAtOffsetMs: 5100 }],
+      stalls: [{ who: 'ben', atOffsetMs: 5000, ms: 3000, emitAtOffsetMs: 5200 }],
     }),
     result: 'fail',
     checkOrReason: WATCHED_RUNS,
@@ -130,6 +136,65 @@ const ROWS: Row[] = [
     }),
     result: 'fail',
     checkOrReason: WATCHED_RUNS,
+  },
+  {
+    name: 'unwatched-after-offer: freeze of 3 s with stall from +100 ms to its end returns not-tested',
+    wrong: freezeWithStalls({
+      freezes: [[2000, 5000]],
+      stalls: [{ who: 'ben', atOffsetMs: 5000, ms: 3000 }],
+    }),
+    result: 'not-tested',
+    checkOrReason: 'the page stood still for 3000 ms',
+  },
+  {
+    name: 'unwatched-after-offer: freeze of 5 s with stall from +0 to its end returns not-tested',
+    wrong: freezeWithStalls({
+      freezes: [[2000, 7000]],
+      stalls: [{ who: 'ben', atOffsetMs: 7000, ms: 5000 }],
+    }),
+    result: 'not-tested',
+    checkOrReason: 'the page stood still for 5000 ms',
+  },
+  {
+    name: 'unwatched-after-offer: freeze of 3 s with stall covering only 0.9 s fails',
+    wrong: freezeWithStalls({
+      freezes: [[2000, 5000]],
+      stalls: [{ who: 'ben', atOffsetMs: 2900, ms: 900 }],
+    }),
+    result: 'fail',
+    checkOrReason: WATCHED_RUNS,
+  },
+  {
+    name: 'unwatched-after-offer: too few upper samples with 3 s stall of ana returns not-tested',
+    wrong: freezeWithStalls({
+      freezes: [],
+      dropUpperAfterOffsetMs: 10_000,
+      stalls: [{ who: 'ana', atOffsetMs: 13_000, ms: 3000 }],
+    }),
+    result: 'not-tested',
+    checkOrReason: 'ana stood still for 3000 ms',
+  },
+  {
+    name: 'unwatched-after-offer: too few upper samples without stall fails',
+    wrong: freezeWithStalls({
+      freezes: [],
+      dropUpperAfterOffsetMs: 10_000,
+      stalls: [],
+    }),
+    result: 'fail',
+    checkOrReason: UPPER_PAUSED_AGAIN,
+  },
+  {
+    name: 'unwatched-after-offer: too few samples of h with stall and f still sending fails',
+    wrong: freezeWithStalls({
+      freezes: [],
+      dropUpperAfterOffsetMs: 10_000,
+      dropOnlyRid: 'h',
+      upperGrowsRid: 'f',
+      stalls: [{ who: 'ana', atOffsetMs: 13_000, ms: 3000 }],
+    }),
+    result: 'fail',
+    checkOrReason: UPPER_PAUSED_AGAIN,
   },
 ];
 
