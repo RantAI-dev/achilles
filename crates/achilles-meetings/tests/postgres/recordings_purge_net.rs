@@ -7,7 +7,7 @@ use achilles_meetings::recordings_for_test::{
     PurgeTimings, purge_second_net_once_with, recording_output_key,
     run_recording_purge_with_timings,
 };
-use achilles_meetings::{RecordingStatus, purge_second_net_once};
+use achilles_meetings::{RecordingStatus, SecondNetReport, purge_once, purge_second_net_once};
 use sqlx::PgPool;
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -547,6 +547,55 @@ async fn a_time_limit_that_passes_during_a_transaction_counts_from_the_next_reco
     );
     assert!(purge_of(&db.pool, first).await.is_some());
     assert_eq!(purge_of(&db.pool, second).await, None);
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn writing_the_rows_has_a_time_limit_of_its_own_and_the_next_run_does_the_rest() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let store = FakePurgeStore::new();
+    let deps = purge_deps(&db.pool, &store);
+    for _ in 0..3 {
+        let ended = ended_without_row(&db.pool, &fix).await;
+        store.put(&log_key(fix.org_id, ended, 1, 0));
+    }
+
+    // The transaction of the first recording waits for this lock until the limit has passed.
+    let mut blocker = db.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE meeting_recording_purges IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let limit = Duration::from_secs(2);
+    let timings = PurgeTimings {
+        second_net_limit: limit,
+        ..PurgeTimings::DEFAULT
+    };
+    let cut_deps = deps.clone();
+    let running = tokio::spawn(async move {
+        purge_second_net_once_with(&cut_deps, timings)
+            .await
+            .unwrap()
+    });
+    tokio::time::sleep(limit + Duration::from_millis(500)).await;
+    // The run is over the limit of its listing and still has the lock: nothing runs beside it.
+    assert!(purge_second_net_once(&deps).await.unwrap().skipped_locked);
+    assert!(purge_once(&deps).await.unwrap().skipped_locked);
+    blocker.commit().await.unwrap();
+
+    let counts = |report: SecondNetReport| {
+        (
+            report.found,
+            report.armed,
+            report.held_back,
+            report.out_of_time,
+        )
+    };
+    assert_eq!(counts(running.await.unwrap()), (3, 1, 2, true));
+    let report = purge_second_net_once(&deps).await.unwrap();
+    assert_eq!(counts(report), (3, 2, 0, false));
 
     db.finish().await;
 }

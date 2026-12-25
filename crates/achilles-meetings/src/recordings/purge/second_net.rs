@@ -31,8 +31,8 @@ pub struct SecondNetReport {
     pub found: usize,
     /// Purge rows written.
     pub armed: usize,
-    /// Recordings the database does not know that got no row yet: something of theirs is young or
-    /// has no time, or the run did not list everything.
+    /// Recordings that got no row yet. The database does not know them and something of theirs is
+    /// young or has no time, or the run did not list everything, or it ended before their turn.
     pub held_back: usize,
     /// Listings that failed before their last page.
     pub failed_calls: usize,
@@ -166,14 +166,18 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Writes the missing rows. A run that is out of time still goes through what it found,
-    /// because a recording the database knows needs no complete listing. It calls the store no
-    /// more.
+    /// Writes the missing rows. A run whose listing took all its time still goes through what it
+    /// found, because a recording the database knows needs no complete listing. That has the same
+    /// limit again, and the next run goes on from there. It calls the store no more.
     async fn arm(&mut self, pool: &PgPool) -> Result<(), MeetingError> {
         let found = std::mem::take(&mut self.found);
         self.report.found = found.len();
-        for (org_id, recording_id) in found {
-            self.is_out_of_time();
+        let started = Instant::now();
+        for (index, (org_id, recording_id)) in found.into_iter().enumerate() {
+            if self.is_out_of_time() && started.elapsed() > self.timings.second_net_limit {
+                self.report.held_back += self.report.found - index;
+                break;
+            }
             // Without every listing, a young object of this recording may have been missed.
             let may_arm_unknown =
                 self.report.listed_everything() && !self.recent.contains(&recording_id);

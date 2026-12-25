@@ -65,8 +65,9 @@ pub struct PurgeTimings {
     pub second_net_interval: Duration,
     /// How long after a second net that failed or ran out of time the next one runs.
     pub second_net_retry: Duration,
-    /// How long one run of the second net may take. A call or a transaction that has begun ends
-    /// first.
+    /// The limit of the listing of one run of the second net, and once more of writing its rows: at
+    /// most 15 minutes for the listing and 15 for the rows. A call or a transaction that has begun
+    /// ends first. The run holds the purge lock through both, so no pass or other run overlaps it.
     pub second_net_limit: Duration,
     /// The age that everything of a recording the database does not know must have passed before
     /// the second net writes its row.
