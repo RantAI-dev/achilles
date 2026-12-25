@@ -179,6 +179,11 @@ if [ "\${1:-}" = "inspect" ]; then
     cnt_file="$FAKE_DIR/insp-count"; n=0; [ -f "\$cnt_file" ] && n="\$(cat "\$cnt_file")"
     echo "\$((n + 1))" >"\$cnt_file"
     if [ -f "$FAKE_DIR/cap-inspect-fail" ] && [[ "\$args" == *" cap-"* ]]; then exit 1; fi
+    if [[ "\$args" == *" cap-"* ]]; then
+      cap_cnt_file="$FAKE_DIR/cap-insp-count"; cn=0; [ -f "\$cap_cnt_file" ] && cn="\$(cat "\$cap_cnt_file")"
+      cn=\$((cn + 1)); echo "\$cn" >"\$cap_cnt_file"
+      if [ -f "$FAKE_DIR/cap-inspect-fail-after-settle" ] && [ "\$cn" -ge 2 ]; then exit 1; fi
+    fi
     if [[ "\$args" == *" cap-"* ]] && [ -f "$FAKE_DIR/cap-state-seq" ]; then
       sed -n "\$((n + 1))p" "$FAKE_DIR/cap-state-seq"
       [ -s "$FAKE_DIR/cap-state-seq" ] && exit 0
@@ -195,6 +200,25 @@ if [ "\${1:-}" = "inspect" ]; then
   fi
 fi
 if [[ "\$args" == *" psql "* ]]; then
+  if [[ "\$args" == *"DROP DATABASE IF EXISTS "* ]]; then
+    printf 'psql-drop-scratch\n' >>"$FAKE_DIR/log"
+    exit 0
+  fi
+  if [[ "\$args" == *"ALTER DATABASE achilles RENAME TO "* ]]; then
+    printf 'psql-rename-achilles-away\n' >>"$FAKE_DIR/log"
+    rm -f "$FAKE_DIR/db-achilles-exists"
+    if [ -f "$FAKE_DIR/signal-during-rename1" ]; then
+      rm -f "$FAKE_DIR/signal-during-rename1"
+      kill -TERM "\$PPID" 2>/dev/null || true
+      sleep 1
+    fi
+    exit 0
+  fi
+  if [[ "\$args" == *"ALTER DATABASE "*" RENAME TO achilles"* ]]; then
+    printf 'psql-rename-to-achilles\n' >>"$FAKE_DIR/log"
+    : >"$FAKE_DIR/db-achilles-exists"
+    exit 0
+  fi
   if [[ "\$args" == *"meeting_recording_consents"* ]]; then
     [ -f "$FAKE_DIR/consents-psql-fail" ] && exit 1
     echo 1; exit 0
@@ -255,6 +279,14 @@ rm -f "$FAKE_DIR/server-ps-fail"
 # recorder.sh up: failing postgres docker ps / consents psql / network inspect refuse
 : >"$FAKE_DIR/pg-ps-fail"; run recorder.sh up; expect_nonzero; lacks '^rec-up$'; rm -f "$FAKE_DIR/pg-ps-fail"
 : >"$FAKE_DIR/consents-psql-fail"; run recorder.sh up; expect_nonzero; lacks '^rec-up$'; rm -f "$FAKE_DIR/consents-psql-fail"
+
+# lib.sh: stg_rust_recordings_count failing postgres docker ps -> unknown / refused
+: >"$FAKE_DIR/rec-running"; : >"$FAKE_DIR/pg-ps-fail"; : >"$FAKE_DIR/log"
+got="$(PATH="$T/fakebin:$PATH" bash -c ". '$BIN/lib.sh'; . '$BIN/media.sh'; stg_live_media_sessions")"
+[ "$got" = "unknown" ] || fail "media.sh returned '$got' on failing postgres docker ps in stg_rust_recordings_count"
+run recorder.sh down; expect_nonzero; lacks '^rec-down$'
+grep -qF "unknown unfinished rust recording" "$T/out" || fail "recorder.sh down missing unknown message: $(cat "$T/out")"
+rm -f "$FAKE_DIR/rec-running" "$FAKE_DIR/pg-ps-fail"
 teardown
 
 # --- Points 3, 4, 10, 11: second up RestartCount, settle validation, up output, volume rm -----
@@ -301,7 +333,26 @@ rm -f "$FAKE_DIR/rec-svc-ps-fail-after-up"
 printf 'up-boom-detail\n' >"$FAKE_DIR/up-fail-msg"; : >"$FAKE_DIR/log"
 run recorder.sh up; expect_nonzero; has_re '^rec-down$'
 grep -qF "up-boom-detail" "$T/out" || fail "missing up output: $(cat "$T/out")"
-rm -f "$FAKE_DIR/up-fail-msg"
+# Failing cleanup down during failed up warns and still runs volume-rm (recorder.sh:100).
+: >"$FAKE_DIR/rec-down-fail"; : >"$FAKE_DIR/log"
+run recorder.sh up; expect_nonzero; has_re '^rec-down$'; has_re '^volume-rm$'
+grep -qF "warning: failed to stop recorder after failure" "$T/out" || fail "missing cleanup down warning: $(cat "$T/out")"
+rm -f "$FAKE_DIR/up-fail-msg" "$FAKE_DIR/rec-down-fail"
+
+# Failing first docker inspect in check_started_services cleans up with message (recorder.sh:137).
+rm -f "$FAKE_DIR/insp-count" "$FAKE_DIR/cap-insp-count" "$FAKE_DIR/cap-cid" "$FAKE_DIR/rec-exists"
+echo "cap-new" >"$FAKE_DIR/up-creates-new"; echo "cmp-1" >"$FAKE_DIR/cmp-cid"
+: >"$FAKE_DIR/cap-inspect-fail"; : >"$FAKE_DIR/log"
+run recorder.sh up; expect_nonzero; has_re '^rec-down$'
+grep -qF "could not inspect recorder-capture container" "$T/out" || fail "missing first inspect error: $(cat "$T/out")"
+rm -f "$FAKE_DIR/cap-inspect-fail"
+
+# Failing docker inspect after settle in check_started_services cleans up with message (recorder.sh:164).
+rm -f "$FAKE_DIR/insp-count" "$FAKE_DIR/cap-insp-count" "$FAKE_DIR/cap-cid"
+: >"$FAKE_DIR/cap-inspect-fail-after-settle"; : >"$FAKE_DIR/log"
+run recorder.sh up; expect_nonzero; has_re '^rec-down$'
+grep -qF "could not inspect recorder-capture container after settle" "$T/out" || fail "missing settle inspect error: $(cat "$T/out")"
+rm -f "$FAKE_DIR/cap-inspect-fail-after-settle" "$FAKE_DIR/up-creates-new" "$FAKE_DIR/cap-cid" "$FAKE_DIR/cmp-cid"
 
 # Unremovable old scratch volume stops up when no containers exist (Point 11).
 : >"$FAKE_DIR/volume-rm-fail"; : >"$FAKE_DIR/log"
@@ -332,9 +383,34 @@ has_re '^rec-start .* recorder-capture$'
 grep -qF "server failed to start" "$T/out" || fail "missing server start warning: $(cat "$T/out")"
 rm -f "$FAKE_DIR/server-up-fail"
 
-# Signal mid-restore -> both server and recorder are started back up.
+# Recorder fails to start after swap -> server is STILL started back up and failure named (restore.sh:61).
+: >"$FAKE_DIR/rec-start-fail"; : >"$FAKE_DIR/log"
+run restore.sh "$T/dump"; expect_nonzero
+has_re '^up server$'
+grep -qF "recorder failed to start" "$T/out" || fail "missing recorder start warning: $(cat "$T/out")"
+rm -f "$FAKE_DIR/rec-start-fail"
+
+# Server stop fails -> restore_failed drops scratch and starts server back up (restore.sh:95).
+: >"$FAKE_DIR/server-stop-fail"; : >"$FAKE_DIR/log"
+run restore.sh "$T/dump"; expect_nonzero
+has_re '^psql-drop-scratch$'
+has_re '^up server$'
+grep -qF "failed to stop server" "$T/out" || fail "missing server stop error: $(cat "$T/out")"
+rm -f "$FAKE_DIR/server-stop-fail"
+
+# Signal mid-restore -> scratch DB is dropped and both server and recorder are started back up.
 : >"$FAKE_DIR/signal-during-restore"; : >"$FAKE_DIR/log"
 run restore.sh "$T/dump"; expect_nonzero
+grep -q '^psql-drop-scratch$' < <(sed -n '/^restore /,$p' "$FAKE_DIR/log") \
+  || fail "on_signal did not drop scratch DB after restore: $(tr '\n' '|' <"$FAKE_DIR/log")"
+has_re '^up server$'
+has_re '^rec-start .* recorder-capture$'
+
+# Signal during the first rename of the swap -> ignored until swap finishes; achilles exists and services run.
+: >"$FAKE_DIR/db-achilles-exists"; : >"$FAKE_DIR/signal-during-rename1"; : >"$FAKE_DIR/log"
+run restore.sh "$T/dump"; expect_rc 0
+[ -f "$FAKE_DIR/db-achilles-exists" ] || fail "achilles database missing after SIGTERM during first rename"
+has_re '^psql-rename-to-achilles$'
 has_re '^up server$'
 has_re '^rec-start .* recorder-capture$'
 teardown
@@ -364,6 +440,18 @@ rm -f "$FAKE_DIR/rec-ps-fail"
 run recorder.sh status; expect_rc 0
 grep -qF "configured_image=$REC_IMG_ID" "$T/out" || fail "status missing configured_image=: $(cat "$T/out")"
 grep -qE '^image=' "$T/out" && fail "status printed image= with no containers: $(cat "$T/out")"
+
+# Missing image with no containers -> configured_image=none and exit 0 (recorder.sh:261).
+: >"$FAKE_DIR/rec-image-missing"
+run recorder.sh status; expect_rc 0
+grep -qF "configured_image=none" "$T/out" || fail "status missing configured_image=none: $(cat "$T/out")"
+rm -f "$FAKE_DIR/rec-image-missing"
+
+# Existing container with failing docker inspect '{{.Image}}' -> image=unknown and exit 1 (recorder.sh:250).
+: >"$FAKE_DIR/rec-exists"; : >"$FAKE_DIR/rec-image-inspect-fail"
+run recorder.sh status; expect_nonzero
+grep -qF "image=unknown" "$T/out" || fail "status missing image=unknown: $(cat "$T/out")"
+rm -f "$FAKE_DIR/rec-exists" "$FAKE_DIR/rec-image-inspect-fail"
 
 # stg_lock blocks recorder.sh up, down and status (Point 12).
 for sub in up down status; do
