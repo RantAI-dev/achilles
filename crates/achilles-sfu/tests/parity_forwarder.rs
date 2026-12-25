@@ -88,13 +88,18 @@ struct Undumped {
 impl Undumped {
     // forwarder.go:303-319, NewForwarder, and DetermineCodec for the mime, the clock rate and the
     // temporal layer selector
-    fn at_start(kind: Kind, mime: Option<Mime>, clock_rate: u32) -> Self {
+    fn at_start(
+        kind: Kind,
+        mime: Option<Mime>,
+        clock_rate: u32,
+        disable_opportunistic_allocation: bool,
+    ) -> Self {
         Self {
             mime,
             clock_rate,
             kind,
             skip_reference_ts: false,
-            disable_opportunistic_allocation: false,
+            disable_opportunistic_allocation,
             last_ssrc: 0,
             last_reference_payload_type: -1,
             last_switch_ext_incoming_ts: 0,
@@ -187,11 +192,15 @@ struct Replay {
 }
 
 fn build(init: &Value) -> Replay {
-    assert_eq!(
-        keys(init),
-        ["codec", "enable_start_at_desired_quality", "kind", "now"],
-        "init has other keys"
-    );
+    // Only a case that has it on names it. LiveKit's down track never turns it on.
+    let disable_opportunistic_allocation = init
+        .get("disable_opportunistic_allocation")
+        .is_some_and(flag);
+    let mut names = vec!["codec", "enable_start_at_desired_quality", "kind", "now"];
+    if disable_opportunistic_allocation {
+        names.insert(1, "disable_opportunistic_allocation");
+    }
+    assert_eq!(keys(init), names, "init has other keys");
     let kind = match init["kind"].as_str() {
         Some("video") => Kind::Video,
         Some("audio") => Kind::Audio,
@@ -208,6 +217,7 @@ fn build(init: &Value) -> Replay {
         kind,
         ForwarderConfig {
             enable_start_at_desired_quality: flag(&init["enable_start_at_desired_quality"]),
+            disable_opportunistic_allocation,
             ..ForwarderConfig::default()
         },
     );
@@ -221,6 +231,7 @@ fn build(init: &Value) -> Replay {
             kind,
             codec.map(|(mime, _)| mime),
             codec.map_or(0, |(_, clock_rate)| clock_rate),
+            disable_opportunistic_allocation,
         ),
     }
 }
@@ -263,6 +274,7 @@ fn the_forwarder_allocates_as_livekit_does() {
             ("mute", 2),
             ("next_higher", 1),
             ("no_codec", 1),
+            ("not_opportunistic", 1),
             ("optimal", 2),
             ("optimal_current", 1),
             ("opus", 1),
@@ -272,6 +284,7 @@ fn the_forwarder_allocates_as_livekit_does() {
             ("setters", 1),
             ("single_layer", 1),
             ("transitions", 2),
+            ("wished_gone", 2),
         ],
         build,
         step,

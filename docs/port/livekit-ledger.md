@@ -24,29 +24,29 @@ difference in a signature only has no number and is written out.
 | `mediatransportutil` `pkg/codec/vp8.go`, `helpers.go`, `keyframe.go` | `codec/vp8.rs` | none | `vp8desc/` (`parity_vp8.rs`) | 81 | parity green | D-6; no `NilPacket`, as a slice is never nil |
 | `buffer/buffer_base.go:81` (fields of `ExtPacket`), `:1324-1339`, `:1389-1408` | `packet.rs` | `codec` | through `vp8munger/`, `rtpmunger/` and `videolayerselector/` (`parity_vp8.rs`, `parity_rtp.rs`, `parity_selector.rs`) | 0 | parity green | none |
 | `utils/rangemap.go` | `utils/rangemap.rs` | none | `rangemap/` (`parity_rtp.rs`) | 22 | parity green | One type parameter is both key and value |
-| `rtpmunger.go` | `rtpmunger/mod.rs` | `packet`, `utils::rangemap` | `rtpmunger/` (`parity_rtp.rs`) | 47 | parity green | D-6, D-7, D-11 |
+| `rtpmunger.go` | `rtpmunger/mod.rs` | `packet`, `utils::rangemap` | `rtpmunger/` (`parity_rtp.rs`) | 48 | parity green | D-6, D-7, D-11 |
 | `codecmunger/codecmunger.go`, `null.go`, `vp8.go` | `codecmunger/mod.rs`, `null.rs`, `vp8.rs` | `codec`, `packet` | `vp8munger/` (`parity_vp8.rs`) | 55 | parity green | `seed_state` takes only the VP8 state |
 | `videolayerselector/temporallayerselector/temporallayerselector.go`, `vp8.go` | `videolayerselector/temporallayerselector/mod.rs`, `vp8.rs` | `packet` | `vp8temporal/` (`parity_vp8.rs`) | 31 | parity green | none |
 | `videolayerselector/videolayerselector.go`, `base.go`, `simulcast.go`, `null.go` | `videolayerselector/mod.rs`, `base.rs`, `simulcast.rs`, `null.rs` | `buffer`, `packet`, `videolayerselector::temporallayerselector` | `videolayerselector/` (`parity_selector.rs`) | 57 | parity green | D-7, D-9 |
 | `ccutils/probe_signal.go` | `ccutils/probe_signal.rs` | none | through `proberegulator/` (`parity_probe.rs`) | 0 | parity green | D-7 |
 | `ccutils/trenddetector.go` | `ccutils/trenddetector.rs` | `packet` | `trenddetector/` (`parity_bwe.rs`) | 34 | parity green | D-7 |
 | `ccutils/probe_regulator.go` | `ccutils/probe_regulator.rs` | `ccutils::go_convert`, `ccutils::probe_signal`, `packet` | `proberegulator/` (`parity_probe.rs`) | 14 | parity green | D-7 |
-| `ccutils/prober.go` | `ccutils/prober.rs`, `prober_cluster.rs` | `ccutils::go_convert`, `packet` | `prober/` (`parity_probe.rs`) | 40 | parity green | D-7 |
+| `ccutils/prober.go` | `ccutils/prober.rs`, `prober_cluster.rs` | `ccutils::go_convert`, `packet` | `prober/` (`parity_probe.rs`) | 42 | parity green | D-7 |
 | `pacer/probe_observer.go` | `pacer/probe_observer.rs` | `ccutils::prober`, `packet` | `probeobserver/` (`parity_probe.rs`) | 11 | parity green | D-7 |
 | `bwe/bwe.go` | `bwe/mod.rs` | none | through `remotebwe/` (`parity_bwe.rs`) | 0 | parity green | D-7 |
 | `bwe/remotebwe/nack_tracker.go` | `bwe/remotebwe/nack_tracker.rs` | `packet` | `nacktracker/` (`parity_bwe.rs`) | 15 | parity green | D-7 |
-| `bwe/remotebwe/channel_observer.go` | `bwe/remotebwe/channel_observer.rs` | `bwe::remotebwe::nack_tracker`, `ccutils::trenddetector`, `packet` | `channelobserver/` (`parity_bwe.rs`) | 10 | parity green | D-7 |
-| `bwe/remotebwe/probe_controller.go` | `bwe/remotebwe/probe_controller.rs` | `bwe`, `ccutils`, `packet` | `probecontroller/` (`parity_bwe.rs`) | 11 | parity green | D-7 |
+| `bwe/remotebwe/channel_observer.go` | `bwe/remotebwe/channel_observer.rs` | `bwe::remotebwe::nack_tracker`, `ccutils::trenddetector`, `packet` | `channelobserver/` (`parity_bwe.rs`) | 11 | parity green | D-7 |
+| `bwe/remotebwe/probe_controller.go` | `bwe/remotebwe/probe_controller.rs` | `bwe`, `ccutils`, `packet` | `probecontroller/` (`parity_bwe.rs`) | 12 | parity green | D-7 |
 | `bwe/remotebwe/remote_bwe.go` | `bwe/remotebwe/mod.rs` | `bwe`, `ccutils`, `packet` | `remotebwe/` (`parity_bwe.rs`) | 68 | parity green | D-7 |
 | `streamtracker/interfaces.go`, `streamtracker.go`, `streamtracker_packet.go` | `streamtracker/mod.rs`, `streamtracker.rs`, `packet.rs` | `buffer`, `ccutils::go_convert`, `packet` | `streamtracker/` (`parity_tracker.rs`) | 16 | parity green | D-4, D-5, D-7 |
-| `streamtrackermanager.go` | `streamtrackermanager.rs` | `bitrates`, `buffer`, `packet`, `streamtracker` | `trackermanager/` (`parity_tracker.rs`) | 6 | parity green | D-5, D-6, D-7 |
+| `streamtrackermanager.go` | `streamtrackermanager.rs` | `bitrates`, `buffer`, `packet`, `streamtracker` | `trackermanager/` (`parity_tracker.rs`) | 8 | parity green | D-5, D-6, D-7 |
 | `downtrack.go:67-68`, `:969-1032`, `:1612-1615`; `receiver_base.go:54-66`, `:756-769`; `buffer/buffer_base.go:276`, `:508-509`, `:709-747`; `rtpstats/rtpstats_base_lite.go:252-261` | `keyframe_request.rs` | `buffer`, `packet` | `keyframelimit/` (`parity_tracker.rs`) | 11 | parity green | D-7 |
-| `forwarder.go:45-60`, `:73-193`, `:231-244`, `:248-509`, `:603-798`, `:889-905`, `:907-1121`, `:1123-1507`, `:1509-1774`, `:1776-1828`, `:2524-2641` | `forwarder/mod.rs`, `types.rs`, `allocate.rs`, `provisional.rs`, `distance.rs` | `bitrates`, `buffer`, `packet`, `videolayerselector` | `forwarderalloc/` (`parity_forwarder.rs`) | 24 | parity green | D-6, D-7, D-8, D-9 |
-| `streamallocator/streamallocator.go:40-68`, `:83-99`, `:136-149`, `:181-301`, `:321-470`, `:503-577`, `:600-929`, `:931-1318`, `:1320-1382`, `:1384-1472`; `streamallocator/streamstateupdate.go`; `streamallocator/track.go` | `streamallocator/` | `bitrates`, `buffer`, `bwe`, `ccutils`, `forwarder`, `packet`, `streamtrackermanager` | `streamallocator/` (`parity_allocator.rs`) | 28 | parity green | D-2, D-6, D-7, D-12, D-14 |
+| `forwarder.go:45-60`, `:73-193`, `:231-244`, `:248-509`, `:603-798`, `:889-905`, `:907-1121`, `:1123-1507`, `:1509-1774`, `:1776-1828`, `:2524-2641` | `forwarder/mod.rs`, `types.rs`, `allocate.rs`, `provisional.rs`, `distance.rs` | `bitrates`, `buffer`, `packet`, `videolayerselector` | `forwarderalloc/` (`parity_forwarder.rs`) | 27 | parity green | D-6, D-7, D-8, D-9 |
+| `streamallocator/streamallocator.go:40-68`, `:83-99`, `:136-149`, `:181-301`, `:321-470`, `:503-577`, `:600-929`, `:931-1318`, `:1320-1382`, `:1384-1472`; `streamallocator/streamstateupdate.go`; `streamallocator/track.go` | `streamallocator/` | `bitrates`, `buffer`, `bwe`, `ccutils`, `forwarder`, `packet`, `streamtrackermanager` | `streamallocator/` (`parity_allocator.rs`) | 35 | parity green | D-2, D-6, D-7, D-12, D-14 |
 | `forwarder.go:1829-2523` (packet rewriting), `rtpstats/rtpstats_sender.go:851-863`, the wrap-around helper of `mediatransportutil` | none yet | `forwarder`, `rtpmunger`, `codecmunger` | none | 0 | todo | none |
 
 Cases are the lines of the `.jsonl` files in the folder, one case per line, without the header line that opens
-each file: 581 cases in 19 folders.
+each file: 598 cases in 19 folders.
 
 ## Our own code, not a port
 

@@ -269,6 +269,7 @@ fn rtpmunger() {
     run_part(
         "rtpmunger",
         &[
+            ("copy_after_drop", 1),
             ("dropped", 2),
             ("dropped_after_gap", 1),
             ("duplicate", 1),

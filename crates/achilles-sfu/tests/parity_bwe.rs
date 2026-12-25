@@ -184,7 +184,13 @@ fn nacktracker() {
 fn channelobserver() {
     run_part(
         "channelobserver",
-        &[("both", 2), ("estimate", 2), ("loss", 2), ("random", 4)],
+        &[
+            ("both", 2),
+            ("estimate", 2),
+            ("loss", 2),
+            ("random", 4),
+            ("seed", 1),
+        ],
         |init| {
             keys(init, &["now", "config"]);
             let config = &init["config"];
@@ -198,6 +204,10 @@ fn channelobserver() {
         |observer, step| match (step.name, step.inputs) {
             ("add_estimate", [now, estimate]) => {
                 observer.add_estimate(int(estimate), int(now));
+                vec![]
+            }
+            ("seed_estimate", [now, estimate]) => {
+                observer.seed_estimate(int(estimate), int(now));
                 vec![]
             }
             ("add_nack", [now, packets, repeated_nacks]) => {
@@ -227,6 +237,7 @@ fn probecontroller() {
             ("other_cluster", 2),
             ("random", 4),
             ("rtt", 1),
+            ("rtt_zero", 1),
             ("settle_limit", 1),
         ],
         |init| {

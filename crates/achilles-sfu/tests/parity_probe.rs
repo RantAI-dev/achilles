@@ -198,9 +198,11 @@ fn prober() {
         "prober",
         &[
             ("all_sent", 2),
+            ("below_zero", 1),
             ("chirp", 3),
             ("goals", 24),
             ("half_sent", 1),
+            ("no_cluster", 1),
             ("nothing_sent", 1),
             ("queued", 2),
             ("random", 4),

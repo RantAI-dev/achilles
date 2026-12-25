@@ -108,6 +108,8 @@ impl Run {
                     bitrates: bitrates(rates),
                 };
             }
+            // D-12: the port knows a track by its key, never by its SSRC
+            ("set_ssrcs", [_track, _ssrc, _rtx]) => {}
             ("set_nack_stats", [track, packets, repeated_nacks]) => {
                 engine.track_mut(key(track)).nack_stats = (uint(packets), uint(repeated_nacks));
             }
@@ -157,6 +159,8 @@ impl Run {
             ("set_allow_pause", [allow_pause]) => alloc.set_allow_pause(flag(allow_pause)),
             ("set_channel_capacity", [capacity]) => alloc.set_channel_capacity(int(capacity)),
             ("on_remb", [bitrate]) => alloc.on_remb(int(bitrate)),
+            // D-12: each down track of Go hands on the same report, the port gets it once
+            ("on_remb_all", [bitrate, _ssrcs]) => alloc.on_remb(int(bitrate)),
             ("on_available_layers_changed", [track]) => {
                 alloc.on_available_layers_changed(key(track));
             }

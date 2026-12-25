@@ -51,6 +51,8 @@ fn trackermanager() {
         "trackermanager",
         &[
             ("gaps", 1),
+            ("no_source", 1),
+            ("one_stream", 1),
             ("random", 1),
             ("remove", 1),
             ("screen_share", 1),
