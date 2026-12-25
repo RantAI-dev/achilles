@@ -13,7 +13,7 @@
 // limitations under the License.
 
 // Rust port of pkg/sfu/videolayerselector/base.go at LiveKit v1.14.1 (8a74bad9). Changed:
-// translated to Rust; differences D-7.
+// translated to Rust; differences: nothing is logged.
 
 use super::VideoLayerSelectorResult;
 use super::temporallayerselector::TemporalLayerSelector;

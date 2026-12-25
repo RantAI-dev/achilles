@@ -13,8 +13,8 @@
 // limitations under the License.
 
 // Rust port of pkg/sfu/videolayerselector/videolayerselector.go at LiveKit v1.14.1 (8a74bad9).
-// Changed: translated to Rust; differences D-9 (no dependency descriptor bytes in the result).
-// Go's interface is an enum here, and Go's logger is not ported (D-7).
+// Changed: translated to Rust; differences: VP8 only, so no dependency descriptor bytes in the result.
+// Go's interface is an enum here, and nothing is logged.
 
 //! Port of `pkg/sfu/videolayerselector`: which packets of which layer are forwarded. Left out:
 //! `ddforwarder.go`, `dependencydescriptor.go`, `decodetarget.go`, `framechain.go`,

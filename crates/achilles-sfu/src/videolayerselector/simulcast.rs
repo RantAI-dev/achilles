@@ -13,8 +13,8 @@
 // limitations under the License.
 
 // Rust port of pkg/sfu/videolayerselector/simulcast.go at LiveKit v1.14.1 (8a74bad9). Changed:
-// translated to Rust; differences D-7, D-9 (no conversion from the VP9 and dependency descriptor
-// selectors).
+// translated to Rust; differences: nothing is logged, and VP8 only, so no conversion from the VP9
+// and dependency descriptor selectors.
 
 use std::ops::{Deref, DerefMut};
 
