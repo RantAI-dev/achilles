@@ -15,7 +15,8 @@
 // Rust port of pkg/sfu/rtpstats/rtpstats_sender.go:367, 496-643, 839-863 and
 // rtpstats_base.go:33-34, 283-293, 450-492 at LiveKit v1.14.1 (8a74bad9), and of
 // utils/rtputil/rtpconverter.go of github.com/livekit/protocol
-// v1.56.1-0.20261215180639-74479d5d92ba. Changed: translated to Rust; differences D-7, D-8.
+// v1.56.1-0.20261215180639-74479d5d92ba. Changed: translated to Rust; differences D-7, D-8,
+// D-19.
 
 //! Which RTP timestamp an outgoing stream should have by now, from the time and the timestamp of
 //! its first packet. One per subscribed track.

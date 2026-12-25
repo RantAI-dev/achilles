@@ -846,3 +846,6 @@ Go panics. When Go panics on one, the generator plays the case again with other 
 | `temporal0` | the lowest of three temporal layers with packets lost, then more layers and the lowest again |
 | `sound` | an Opus track: start, silence, mute, a new SSRC, `restart`. In every eighth case the first source sends padding only and another one takes its place |
 | `mixed` | video, drawn from all of it, and with `enable_start_at_desired_quality` in every fifth case |
+| `subscribed` | a stream that starts with a high layer and is then limited to a lower one, with a mute, a pause by the publisher or `resync` between, while the reports of the high layer are missing at first. The questions about mute and layers are asked after each change |
+| `padding_gap` | padding of the publisher behind a packet that was lost, in order and late |
+| `late_start` | the values the expected RTP time is computed from: a first packet that is not the oldest one, older packets and padding after it, and sender reports from before the start and two minutes after it |
