@@ -9,8 +9,8 @@ pub struct ShellLimits {
     /// Bytes of one session description (SDP).
     ///
     /// A browser keeps the media sections of everybody who left, so its offer grows by an audio
-    /// and a video section, about 10 KiB together, for each person who joins. 1 MiB is about 105
-    /// pairs: a meeting of 25 in which people come back 80 times, over four hours.
+    /// and a video section, about 5.4 KB together in Chrome, for each person who joins. 1 MiB is
+    /// about 190 pairs: a meeting of 25 in which people come back 165 times.
     pub description: usize,
     /// Bytes of one signal message without its session descriptions.
     ///
