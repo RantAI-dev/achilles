@@ -86,6 +86,10 @@ pub struct PendingOffer {
     pub offer: Box<crabkit_proto::SessionDescription>,
     /// it was sent under every id from this one to the one in `offer`
     pub first_id: u32,
+    /// how long the client had for a good answer, since the offer was made or it resumed
+    pub waited: Duration,
+    /// why its last answer since then was refused
+    pub refused: Option<&'static str>,
 }
 
 pub struct Pc {
@@ -110,7 +114,6 @@ pub struct Pc {
     pub ufrags: Vec<String>,
     /// publisher ssrcs learned on this connection (`ssrc_map` keys)
     pub ssrcs: Vec<u32>,
-    pub negotiation_started: Option<Instant>,
     pub local_candidates: Vec<Candidate>,
     /// m-lines to stop in the next server offer
     pub pending_stops: Vec<Mid>,
@@ -183,7 +186,6 @@ impl Pc {
             remote_addrs: Vec::new(),
             ufrags: Vec::new(),
             ssrcs: Vec::new(),
-            negotiation_started: None,
             local_candidates: local,
             pending_stops: Vec::new(),
             want_server_channels: false,
@@ -245,27 +247,24 @@ impl Pc {
         self.rtc.media(mid).is_some_and(|m| m.direction().is_receiving())
     }
 
-    /// Accept the client's answer to our pending offer. `id` is the id of the offer it
-    /// answers, 0 from a client that does not say.
-    ///
-    /// An answer to another offer changes nothing (LiveKit logs it and goes on,
-    /// pkg/rtc/transport.go:3160). Nor does one that can not be read or applied: the offer
-    /// stays and goes out again when the client resumes. A new offer would not do, because
-    /// the client may have the sections of this one already.
-    pub fn accept_answer(&mut self, id: u32, sdp: &str) -> Result<(), String> {
-        let Some(pending) = &self.pending else { return Err("no pending offer".into()) };
-        let ids = pending.first_id..=pending.offer.id;
-        if id != 0 && !ids.contains(&id) {
-            return Err(format!("the answer is for offer {id}, not for {ids:?}"));
-        }
-        let answer = SdpAnswer::from_sdp_string(sdp).map_err(|e| format!("bad answer: {e}"))?;
+    /// Whether an answer to the offer `id` is one to our pending offer. The id is 0 from a
+    /// client that does not say. An answer to another offer changes nothing (LiveKit logs it
+    /// and goes on, pkg/rtc/transport.go:3160).
+    pub fn awaits(&self, id: u32) -> bool {
+        self.pending.as_ref().is_some_and(|p| id == 0 || (p.first_id..=p.offer.id).contains(&id))
+    }
+
+    /// Accept the client's answer to our pending offer. One that can not be read or applied
+    /// changes nothing: the offer stays, to go out again. A new offer would not do, because
+    /// the client may have the sections of this one already. The error is only the kind of
+    /// what is wrong: all else that str0m says may quote the client.
+    pub fn accept_answer(&mut self, sdp: &str) -> Result<(), &'static str> {
+        let Some(pending) = &self.pending else { return Err("no offer waits") };
+        let answer = SdpAnswer::from_sdp_string(sdp).map_err(|_| "it can not be read")?;
         let api = self.rtc.sdp_api();
-        api.check_answer(&pending.change, &answer).map_err(|e| format!("wrong answer: {e}"))?;
-        let Some(pending) = self.pending.take() else { return Err("no pending offer".into()) };
-        api.accept_answer(pending.change, answer)
-            .map_err(|e| format!("accept answer: {e}"))?;
-        self.negotiation_started = None;
-        Ok(())
+        api.check_answer(&pending.change, &answer).map_err(|_| "it does not fit the offer")?;
+        let Some(pending) = self.pending.take() else { return Err("no offer waits") };
+        api.accept_answer(pending.change, answer).map_err(|_| "it can not be applied")
     }
 
     pub fn local_candidates_json(&self) -> Vec<String> {

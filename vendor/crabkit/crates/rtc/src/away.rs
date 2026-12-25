@@ -93,6 +93,10 @@ impl Heard {
         self.resumed = now;
     }
 
+    pub fn is_up(&self) -> bool {
+        self.link == Link::Up
+    }
+
     /// The state of the connection, if it is another one than at the last look.
     pub fn look(&mut self, now: Instant) -> Option<Link> {
         let last = self.packet.min(self.check + CHECKED_FOR);

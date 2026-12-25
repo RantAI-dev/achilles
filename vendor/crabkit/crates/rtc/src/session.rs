@@ -892,7 +892,7 @@ impl Engine {
     /// Periodic housekeeping (call ~every 100 ms): idle rooms, speakers,
     /// room updates, signal ping timeouts.
     pub fn tick(&mut self, now: Instant) {
-        self.last_tick = now;
+        let passed = now.saturating_duration_since(std::mem::replace(&mut self.last_tick, now));
         // idle rooms
         let to_close: Vec<String> = self
             .rooms
@@ -929,6 +929,7 @@ impl Engine {
             self.close_participant(pid, pb::DisconnectReason::JoinFailure, true);
         }
         self.away_tick(now);
+        self.offers_tick(passed, now);
         self.ask_for_kept_keyframes(now);
         self.update_speakers(now);
         self.update_connection_quality(now);
