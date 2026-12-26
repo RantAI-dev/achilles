@@ -56,8 +56,8 @@ interface OpenWithdrawal {
   isOut: boolean;
   /** Its last try had no answer, or one that says nothing about the next try. */
   isUnanswered: boolean;
-  /** It goes on beyond the usual tries. */
-  isLate: boolean;
+  /** The page is on a later connection, where the notice asks again. */
+  isElsewhere: boolean;
   /** Whether the page takes the recording to be over. */
   isOver(): boolean;
   /** Starts the tries again after they have ended without an answer. */
@@ -315,7 +315,6 @@ async function deliverWithdraw(
       failures += 1;
       const isLast = failures > RETRY_WAITS_MS.length;
       if (isLast && !goesOn(block)) return 'failed';
-      block.isLate ||= isLast;
       do {
         await wait(entry, RETRY_WAITS_MS[failures - 1] ?? Math.min(1000 * 2 ** failures, LONGEST_WAIT_MS));
         if (entry.job !== job) return null;
@@ -335,8 +334,9 @@ async function carryOut(
   // A reset drops the entry: the answer then belongs to nobody.
   if (outcome === null || entries.get(key) !== entry) return null;
   entry.isWithdrawing = false;
-  // The notice that is open by then is not read out again for a late answer.
-  if (outcome === 'done' && !block.isLate) withdrawn.add(target.recordingId);
+  // The text of a notice that is open by then stays as it is.
+  const isAsked = block.isElsewhere && !hasRecordingConsent(target.recordingId);
+  if (outcome === 'done' && !isAsked) withdrawn.add(target.recordingId);
   if (!block.isLeft) return outcome;
   // The person has been asked again since, and that answer stands.
   blocked.delete(key);
@@ -363,11 +363,11 @@ export async function withdrawConsent(
   // What became of a Stay before it no longer matters.
   if (entry.isStopped) entry.notStored = false;
   const block: OpenWithdrawal = {
-    meetingId, recordingId, connectionId, failed: false, isLeft: false, isOut: false, isUnanswered: false, isLate: false,
+    meetingId, recordingId, connectionId, failed: false, isLeft: false, isOut: false, isUnanswered: false, isElsewhere: false,
     isOver: isOver ?? (() => false),
     goOn: () => {
       cancel(entry);
-      Object.assign(block, { failed: false, isLate: true });
+      block.failed = false;
       entry.isWithdrawing = true;
       void carryOut(target, entry, block, async () => {});
     },
@@ -406,6 +406,7 @@ export function observeConnection(meetingId: string, connectionId: string | null
   for (const [key, block] of [...blocked]) {
     if (block.meetingId !== meetingId) continue;
     block.isOut ||= connectionId === null;
+    block.isElsewhere = connectionId !== null && connectionId !== block.connectionId;
     if (block.isLeft || block.connectionId === connectionId) continue;
     block.isLeft = true;
     // A Stay that is under way was pressed later.
