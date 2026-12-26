@@ -2,7 +2,7 @@
 # Columns (tab-separated):
 #   id	category	field	match	pattern	kind	reason	sample
 #
-# category: panic | lost_work | refusal
+# category: panic | lost_work | refusal | known_error
 # field:    msg | reason | error | line
 # match:    exact | regex
 # kind:     expected | fault | -  ("the server is going away" is expected only in a deploy window)
@@ -16,7 +16,7 @@
 #   - shell/api/mod.rs, shell/api/error.rs
 media_engine_panic	panic	msg	exact	media engine panicked, the process stops	-	media engine panicked	{"ts":"2026-12-25T10:00:00.000Z","level":"error","msg":"media engine panicked, the process stops","file":"src/host.rs","line":42,"column":5}
 go_runtime_panic	panic	line	regex	(panic:|fatal error:)	-	runtime panic	2026-12-25T10:00:00.000000000Z panic: runtime error: invalid memory address
-rust_thread_panic	panic	line	regex	thread '.*' panicked at	-	rust thread panic	2026-12-25T10:00:00.000000000Z thread 'tokio-runtime-worker' panicked at src/foo.rs:12:5: boom
+rust_thread_panic	panic	line	regex	thread '.*'( \([0-9]+\))? panicked at	-	rust thread panic	2026-12-25T10:00:00.000000000Z thread 'tokio-rt-worker' (3730909) panicked at p.rs:2:81:
 room_end_not_told	lost_work	msg	exact	the end of a room was not told	-	the end of a room was not told	{"ts":"2026-12-25T10:00:00.000Z","level":"error","msg":"the end of a room was not told","event":"room_finished","why":"too many events wait for the API server","lost":1}
 engine_events_lost	lost_work	msg	exact	events of the media engine were lost	-	events of the media engine were lost	{"ts":"2026-12-25T10:00:00.000Z","level":"warn","msg":"events of the media engine were lost","count":3}
 event_not_told	lost_work	msg	exact	an event was not told	-	an event was not told	{"ts":"2026-12-25T10:00:00.000Z","level":"warn","msg":"an event was not told","event":"participant_left","why":"the API server refused it","lost":1}

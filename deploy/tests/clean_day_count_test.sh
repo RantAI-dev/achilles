@@ -1,150 +1,146 @@
 #!/usr/bin/env bash
-# Tests for clean-day streak counting and wrapper gap lookup.
+# Tests for the count of clean days, most of them from end to end through clean-day.sh.
 set -uo pipefail
 # shellcheck source=clean_day_test_lib.sh
 . "$(cd "$(dirname "$0")" && pwd)/clean_day_test_lib.sh"
 
-setup "one of two containers missing keeps the count"
-write_day "$T/days/2026-12-24" 2026-12-24
-printf '%s\n' '{"date":"2026-12-24","verdict":"CLEAN","streakDigestKey":"m-1=sha256:11;m-2=sha256:22","streakDays":5,"totalMeetings":12,"totalRecordings":10}' >"$T/days/2026-12-24/verdict.json"
-write_day "$T/days/2026-12-25" 2026-12-25 '{"mediaContainers":[{"name":"m-1","present":true,"running":true,"imageDigest":"sha256:11"},{"name":"m-2","present":false}]}'
-judge_case --prev "$T/days/2026-12-24"
-grep -q 'streak=5 missed=0 meetings=12 recordings=10' "$T/line" || fail "count was not kept: $(cat "$T/line")"
+# A machine whose days can be clean. Nothing reads the rows "consent" and "made meeting" yet, so with
+# the judge as it is no day is. The copy that runs here leaves these two rows out.
+machine_with_clean_days() {
+  machine
+  cp -r "$BIN" "$T/bin"
+  sed -i 's/for name in ("consent", "made meeting")/for name in ()/' "$T/bin/clean_day_judge.py"
+  ! grep -q '"consent"' "$T/bin/clean_day_judge.py" || fail "the two rows nobody reads are still in the copy"
+  CLEAN_DAY="$T/bin/clean-day.sh"
+}
+
+# day_is <date> <verdict> <the count that is printed> [the time it runs at]
+day_is() {
+  run_day "$1" "${4:-}" || fail "$1: $(cat "$T/err")"
+  grep -q "^$1 $2 (" "$T/line" || fail "$1 is not $2: $(cat "$T/line")"
+  grep -qF "count: $3" "$T/line" || fail "after $1 the count is not '$3': $(cat "$T/line")"
+}
+
+setup "each day adds to the count and the result shows its dates and sums"
+machine_with_clean_days
+day_is 2026-12-08 "CAN NOT BE TOLD" "0 clean day(s) [], 0 day(s) from the first to the last, 0 can not be told, 0 not collected, 0 meeting(s), 0 recording(s)"
+day_is 2026-12-09 CLEAN "1 clean day(s) [2026-12-09], 1 day(s) from the first to the last, 0 can not be told, 0 not collected, 2 meeting(s), 1 recording(s)"
+printf 'broken: not a line of the log\n' >"$M/media.log"
+day_is 2026-12-10 "CAN NOT BE TOLD" "1 clean day(s) [2026-12-09], 1 day(s)"
+: >"$M/media.log"
+day_is 2026-12-12 CLEAN "2 clean day(s) [2026-12-09, 2026-12-12], 4 day(s) from the first to the last, 1 can not be told, 1 not collected, 4 meeting(s), 2 recording(s)"
 teardown
+
+setup "a day found not clean after later days were judged starts the count again on its date"
+machine_with_clean_days
+for day in 08 09 10 11; do run_day "2026-12-$day" || fail "$(cat "$T/err")"; done
+grep -qF "count: 3 clean day(s) [2026-12-09, 2026-12-10, 2026-12-11]" "$T/line" || fail "$(cat "$T/line")"
+database_is 1
+day_is 2026-12-10 "NOT CLEAN" "1 clean day(s) [2026-12-11]" 2026-12-12T09:00:00Z
+database_is
+day_is 2026-12-12 CLEAN "2 clean day(s) [2026-12-11, 2026-12-12]"
+# A third collection that finds nothing does not make the day better.
+day_is 2026-12-10 "NOT CLEAN" "2 clean day(s) [2026-12-11, 2026-12-12]" 2026-12-13T09:00:00Z
+teardown
+
+setup "a missed day that is collected later and is not clean starts the count again on its date"
+machine_with_clean_days
+for day in 08 09 11; do run_day "2026-12-$day" || fail "$(cat "$T/err")"; done
+grep -qF "count: 2 clean day(s) [2026-12-09, 2026-12-11], 3 day(s) from the first to the last, 0 can not be told, 1 not collected" "$T/line" || fail "$(cat "$T/line")"
+printf '%s\n' "2026-12-10T09:00:00.000000000Z thread 'main' (7) panicked at src/main.rs:4:5:" >"$M/media.log"
+day_is 2026-12-10 "NOT CLEAN" "1 clean day(s) [2026-12-11]" 2026-12-12T09:00:00Z
+: >"$M/media.log"
+day_is 2026-12-12 CLEAN "2 clean day(s) [2026-12-11, 2026-12-12]"
+teardown
+
+setup "collecting the day before again after a crash does not hide the crash"
+machine_with_clean_days
+for day in 08 09 10; do run_day "2026-12-$day" || fail "$(cat "$T/err")"; done
+container_is 1 2026-12-11T15:00:00Z
+day_is 2026-12-10 CLEAN "2 clean day(s) [2026-12-09, 2026-12-10]" 2026-12-11T20:00:00Z
+day_is 2026-12-11 "NOT CLEAN" "0 clean day(s)"
+assert_row "restarts" "not clean" "crash restart (count 0->1)" "$M/out/2026-12-11"
+teardown
+
+setup "a missed day first collected after a crash is not what the day of the crash is compared with"
+machine_with_clean_days
+for day in 08 09; do run_day "2026-12-$day" || fail "$(cat "$T/err")"; done
+container_is 1 2026-12-11T15:00:00Z
+day_is 2026-12-10 "CAN NOT BE TOLD" "1 clean day(s) [2026-12-09]" 2026-12-11T20:00:00Z
+assert_row "restarts" "can not be told" "first collected at 2026-12-11T20:00:00Z" "$M/out/2026-12-10"
+day_is 2026-12-11 "NOT CLEAN" "0 clean day(s)"
+teardown
+
+setup "a second collection keeps the first one and its verdict"
+machine
+run_day 2026-12-09 || fail "$(cat "$T/err")"
+cp -r "$M/out/2026-12-09" "$T/kept"
+run_day 2026-12-09 || fail "$(cat "$T/err")"
+for name in day-1.json verdict-1.json; do
+  cmp -s "$T/kept/$name" "$M/out/2026-12-09/$name" || fail "$name was written over"
+done
+[ -f "$M/out/2026-12-09/day-2.json" ] && [ -f "$M/out/2026-12-09/verdict-2.json" ] || fail "no second collection"
+teardown
+
+# count_is <clean/can not be told/not collected/meetings/recordings after each day>...; stdin: <date> <verdict> <digest> <meetings> <recordings>
+count_is() {
+  python3 -IB - "$BIN" "$T/days" "$(cat)" "$@" <<'PY' || fail "wrong count"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+from clean_day_count import count_days
+out, days, wanted = sys.argv[2], sys.argv[3], sys.argv[4:]
+got = []
+for line in days.splitlines():
+    date, verdict, digest, meetings, recordings = line.split()
+    os.makedirs(os.path.join(out, date))
+    with open(os.path.join(out, date, "verdict-1.json"), "w") as fh:
+        json.dump({"verdict": verdict.replace("_", " "), "digestKey": digest.strip("-"),
+                   "meetingsHeld": int(meetings), "recordingsReady": int(recordings)}, fh)
+    c = count_days(out)
+    got.append("/".join(str(n) for n in (len(c["cleanDays"]), c["canNotBeTold"], c["notCollected"], c["meetings"], c["recordings"])))
+if got != wanted:
+    print(f"got    {got}\nwanted {wanted}", file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
 
 setup "counter over ten made days handles clean, unknown, not clean, and other bytes"
-python3 -I - "$T/seq" <<'PY'
-import json, os, sys
-os.makedirs(sys.argv[1], exist_ok=True)
-days = [
-    ("2026-12-10", "CLEAN",           "d1", 3, 2),
-    ("2026-12-11", "CLEAN",           "d1", 4, 3),
-    ("2026-12-12", "CAN NOT BE TOLD", "d1", 1, 1),
-    ("2026-12-13", "CLEAN",           "d1", 2, 2),
-    ("2026-12-14", "NOT CLEAN",       "d1", 5, 4),
-    ("2026-12-15", "CLEAN",           "d1", 3, 3),
-    ("2026-12-16", "CLEAN",           "d1", 2, 1),
-    ("2026-12-17", "CLEAN",           "d2", 6, 5),
-    ("2026-12-18", "CAN NOT BE TOLD", "d2", 9, 9),
-    ("2026-12-19", "CLEAN",           "d2", 4, 4),
-]
-for d, v, dig, m, r in days:
-    json.dump({"date": d, "verdict": v, "digestKey": dig, "meetingsHeld": m, "recordingsReady": r}, open(os.path.join(sys.argv[1], f"{d}.json"), "w"))
-PY
-bash "$JUDGE" --count "$T"/seq/*.json >"$T/count.json" 2>"$T/err" || fail "counter exited non-zero: $(cat "$T/err")"
-python3 -I - "$T/count.json" <<'PY' || fail "counter history mismatch"
-import json, sys
-c = json.load(open(sys.argv[1]))
-want = [
-    (1, 3, 2, "d1"), (2, 7, 5, "d1"), (2, 7, 5, "d1"), (3, 9, 7, "d1"), (0, 0, 0, "d1"),
-    (1, 3, 3, "d1"), (2, 5, 4, "d1"), (1, 6, 5, "d2"), (1, 6, 5, "d2"), (2, 10, 9, "d2"),
-]
-got = [(d["streakDays"], d["totalMeetings"], d["totalRecordings"], d["digestKey"]) for d in c["days"]]
-if got != want or (c["streakDays"], c["totalMeetings"], c["totalRecordings"]) != (2, 10, 9):
-    print(f"got={got}\nwant={want}", file=sys.stderr)
-    raise SystemExit(1)
-PY
+count_is 1/0/0/3/2 2/0/0/7/5 2/0/0/7/5 3/1/0/9/7 0/0/0/0/0 1/0/0/3/3 2/0/0/5/4 1/0/0/6/5 1/0/0/6/5 2/1/0/10/9 <<'DAYS'
+2026-12-10 CLEAN d1 3 2
+2026-12-11 CLEAN d1 4 3
+2026-12-12 CAN_NOT_BE_TOLD - 1 1
+2026-12-13 CLEAN d1 2 2
+2026-12-14 NOT_CLEAN d1 5 4
+2026-12-15 CLEAN d1 3 3
+2026-12-16 CLEAN d1 2 1
+2026-12-17 CLEAN d2 6 5
+2026-12-18 CAN_NOT_BE_TOLD d2 9 9
+2026-12-19 CLEAN d2 4 4
+DAYS
 teardown
 
-setup "wrapper keeps count and restart comparison across a missing day"
-mkdir -p "$T/wrap/2026-12-22" "$T/wrap/fakebin" "$T/wrap/state" "$T/wrap/backups" "$T/wrap/etc"
-printf 'ACHILLES_MEDIA_SERVER=achilles\n' >"$T/wrap/etc/staging.env"
-write_day "$T/wrap/2026-12-22" 2026-12-22
-cat >"$T/wrap/2026-12-22/verdict.json" <<'JSON'
-{"date":"2026-12-22","verdict":"CLEAN","digestKey":"achilles-staging-media-1=sha256:1111111111111111111111111111111111111111111111111111111111111111","streakDigestKey":"achilles-staging-media-1=sha256:1111111111111111111111111111111111111111111111111111111111111111","streakDays":5,"totalMeetings":12,"totalRecordings":10}
-JSON
-cat >"$T/wrap/fakebin/docker" <<'EOF'
-#!/usr/bin/env bash
-case "${1:-}" in
-  inspect) printf '[{"Image":"sha256:9999","Created":"2026-12-20T00:00:00Z","RestartCount":0,"State":{"Status":"running","Running":true,"ExitCode":0,"OOMKilled":false,"StartedAt":"2026-12-20T00:00:00Z","FinishedAt":"0001-01-01T00:00:00Z"}}]\n' ;;
-  image) printf '["ghcr.io/example/media@sha256:1111111111111111111111111111111111111111111111111111111111111111"]\n' ;;
-  logs) printf '2026-12-20T00:00:05.000000000Z {"ts":"2026-12-20T00:00:05.000Z","level":"info","msg":"up"}\n' ;;
-  exec) printf '{"collected":true,"meetingsHeld":2,"openMeetingStartEpochs":[],"sessionJoinEpochs":[],"recordingsStarted":1,"recordingsReady":1,"recordingsFailed":0,"recordingsOpen":0,"recordingsOpenStale":0,"recordingsWithoutFile":0,"longestDurationSeconds":120,"byBackend":[]}\n' ;;
-  *) exit 99 ;;
-esac
-EOF
-chmod +x "$T/wrap/fakebin/docker"
-wrap_day() {
-  PATH="$T/wrap/fakebin:$PATH" \
-    ACHILLES_CLEAN_DAY_DIR="$T/wrap" \
-    ACHILLES_CLEAN_DAY_API_CONTAINER="achilles-staging-server-1" \
-    ACHILLES_CLEAN_DAY_PG_CONTAINER="achilles-staging-postgres-1" \
-    ACHILLES_STAGING_ETC="$T/wrap/etc" \
-    ACHILLES_STAGING_HOME="$T/wrap" \
-    bash "$WRAPPER" "$1" >"$T/wline" 2>"$T/werr" || fail "wrapper failed on $1: $(cat "$T/werr")"
-}
-wrap_day 2026-12-25
-python3 -I - "$T/wrap/2026-12-25/verdict.json" <<'PY' || fail "wrapper gap verdict mismatch"
-import json, os, sys
-v = json.load(open(sys.argv[1]))
-assert v["comparedWithDate"] == "2026-12-22", v
-assert v["countFromDate"] == "2026-12-24", v
-assert v["streakDays"] == 0, v  # two missed days (2026-12-23, 2026-12-24) within 7 days reset count
-assert v["totalMeetings"] == 0, v
-assert v["totalRecordings"] == 0, v
-assert v["missedDaysInCount"] == 1, v
-base = os.path.dirname(os.path.dirname(sys.argv[1]))
-for md in ("2026-12-23", "2026-12-24"):
-    mv = json.load(open(os.path.join(base, md, "verdict.json")))
-    assert mv["verdict"] == "CAN NOT BE TOLD" and mv["missedDay"] is True, mv
-rs = [r for r in v["rows"] if r["name"] == "restarts"][0]
-assert rs["status"] == "clean" and "2026-12-22" in rs["reason"], rs
-PY
-# A missed day that is collected later keeps its first verdict and gets the next number.
-wrap_day 2026-12-24
-[ -f "$T/wrap/2026-12-24/verdict-2.json" ] || fail "a missed day can not be collected later"
-grep -q '"missedDay": true' "$T/wrap/2026-12-24/verdict-1.json" || fail "the verdict of the missed day was written over"
+setup "other bytes on a day that can not be told start the count again"
+count_is 1/0/0/1/1 0/0/0/0/0 1/0/0/1/1 <<'DAYS'
+2026-12-10 CLEAN d1 1 1
+2026-12-11 CAN_NOT_BE_TOLD d2 1 1
+2026-12-12 CLEAN d2 1 1
+DAYS
 teardown
 
-setup "missed days: one in 7 holds count, two in 7 resets, two 8 days apart hold"
-python3 -I - "$T/missed" <<'PY'
-import json, os, sys
-os.makedirs(sys.argv[1], exist_ok=True)
-days = [
-    ("2026-12-01", "CLEAN",           "d1", 2, 1, False),
-    ("2026-12-02", "CAN NOT BE TOLD", "",   0, 0, True),   # 1st missed -> holds (streak=1, missed=1)
-    ("2026-12-03", "CLEAN",           "d1", 3, 2, False),  # streak=2, missed=1
-    ("2026-12-10", "CAN NOT BE TOLD", "",   0, 0, True),   # 8 days after 12-02 -> holds (streak=2, missed=2)
-    ("2026-12-11", "CLEAN",           "d1", 1, 1, False),  # streak=3, missed=2
-    ("2026-12-14", "CAN NOT BE TOLD", "",   0, 0, True),   # 4 days after 12-10 -> resets! (streak=0, missed=1)
-    ("2026-12-15", "CLEAN",           "d1", 4, 3, False),  # streak=1, missed=1
-]
-for d, v, dig, m, r, missed in days:
-    json.dump({"date": d, "verdict": v, "digestKey": dig, "meetingsHeld": m, "recordingsReady": r, "missedDay": missed}, open(os.path.join(sys.argv[1], f"{d}.json"), "w"))
-PY
-bash "$JUDGE" --count "$T"/missed/*.json >"$T/mcount.json" 2>"$T/merr" || fail "missed counter failed: $(cat "$T/merr")"
-python3 -I - "$T/mcount.json" <<'PY' || fail "missed counter mismatch"
-import json, sys
-c = json.load(open(sys.argv[1]))
-got = [(d["streakDays"], d["missedDaysInCount"]) for d in c["days"]]
-want = [(1, 0), (1, 1), (2, 1), (2, 2), (3, 2), (0, 1), (1, 1)]
-if got != want:
-    print(f"got={got}\nwant={want}", file=sys.stderr)
-    raise SystemExit(1)
-PY
-teardown
-
-setup "re-evaluating a day keeps numbered files and preserves worst NOT CLEAN verdict"
-write_day "$T/days/2026-12-24" 2026-12-24
-printf '%s\n' '{"date":"2026-12-24","verdict":"CLEAN","streakDigestKey":"achilles-staging-media-1=sha256:1111111111111111111111111111111111111111111111111111111111111111","streakDays":6,"totalMeetings":18,"totalRecordings":15}' >"$T/days/2026-12-24/verdict.json"
-write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"running":false,"status":"exited","exitCode":70}')"
-judge_case --prev "$T/days/2026-12-24"
-assert_verdict "NOT CLEAN"
-[ -f "$T/days/2026-12-25/verdict-1.json" ] || fail "missing verdict-1.json"
-# Write a second collection with missing logs (CAN NOT BE TOLD).
-cp "$T/days/2026-12-25/day-1.json" "$T/days/2026-12-25/day-2.json"
-python3 -I - "$T/days/2026-12-25/day-2.json" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1]))
-d["mediaContainers"][0]["running"] = True
-d["mediaContainers"][0]["exitCode"] = 0
-d["mediaContainers"][0]["logs"]["readable"] = False
-json.dump(d, open(sys.argv[1], "w"), indent=2)
-PY
-judge_case --prev "$T/days/2026-12-24"
-[ -f "$T/days/2026-12-25/verdict-2.json" ] || fail "missing verdict-2.json"
-assert_verdict "NOT CLEAN"
-grep -q 'streak=0 missed=0 meetings=0 recordings=0' "$T/line" || fail "worst verdict lost streak=0: $(cat "$T/line")"
+setup "missed days: one in 7 holds the count, two 7 days apart hold it, two in 7 start it again"
+count_is 1/0/0/2/1 2/0/1/5/3 2/0/1/5/3 2/0/1/5/3 2/0/1/5/3 2/0/1/5/3 2/0/1/5/3 3/5/2/6/4 3/5/2/6/4 1/0/0/4/3 2/0/0/8/6 <<'DAYS'
+2026-12-01 CLEAN d1 2 1
+2026-12-03 CLEAN d1 3 2
+2026-12-04 CAN_NOT_BE_TOLD - 0 0
+2026-12-05 CAN_NOT_BE_TOLD - 0 0
+2026-12-06 CAN_NOT_BE_TOLD - 0 0
+2026-12-07 CAN_NOT_BE_TOLD - 0 0
+2026-12-08 CAN_NOT_BE_TOLD - 0 0
+2026-12-10 CLEAN d1 1 1
+2026-12-11 CAN_NOT_BE_TOLD - 0 0
+2026-12-13 CLEAN d1 4 3
+2026-12-14 CLEAN d1 4 3
+DAYS
 teardown
 
 finish_suite "clean_day_count_test"

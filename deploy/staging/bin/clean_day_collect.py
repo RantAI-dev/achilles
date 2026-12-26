@@ -1,39 +1,27 @@
 """Helper functions for clean-day-collect.sh (log reduction, container JSON, day assembly)."""
 
 import hashlib
+import io
 import json
 import os
 import re
 import sys
 from datetime import datetime, timezone
 
-PREFIX_RE = re.compile(
-    r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\s+(.*)$"
-)
-SHA_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clean_day_common import fmt_ts, load_json, parse_ts
+
+PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})) (.*)$")
+DEPLOYED_RE = re.compile(r"^(\d+)\.\d+ \S+ \S+ achilles-staging: deployed ([0-9a-fA-F]{7,64})$")
 DUMP_RE = re.compile(r"^pre-deploy-(\d{8}T\d{6}Z)-([0-9a-fA-F]{7,64})\.dump$")
 
 
-def parse_ts(s):
-    if not s or not isinstance(s, str):
-        return None
-    s = s.strip()
-    if s.startswith("0001-01-01"):
-        return None
-    if s.endswith("Z"):
-        s = s[:-1] + "+00:00"
-    m = re.match(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?([+-]\d{2}:\d{2})$", s)
-    if m:
-        s = m.group(1) + (m.group(2) or "")[:7] + m.group(3)
-    try:
-        dt = datetime.fromisoformat(s)
-    except ValueError:
-        return None
-    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
-
-
-def fmt_ts(dt):
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+def log_lines():
+    """The lines of `docker logs --timestamps` as (time, text). A line without Docker's time is not from the
+    log, it is Docker saying that it can not go on: (None, text)."""
+    for line in io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace", newline="\n"):
+        m = PREFIX_RE.match(line.rstrip("\n"))
+        yield (parse_ts(m.group(1)), m.group(2)) if m else (None, line)
 
 
 def short_hash(text):
@@ -57,21 +45,7 @@ def load_patterns(path):
 
 
 def cmd_first_ts():
-    first = None
-    for raw in sys.stdin:
-        line = raw.rstrip("\r\n")
-        if not line:
-            continue
-        pm = PREFIX_RE.match(line)
-        first = parse_ts(pm.group(1)) if pm else None
-        if first is None:
-            stripped = line.lstrip()
-            if stripped.startswith("{") and stripped.endswith("}"):
-                try:
-                    first = parse_ts(json.loads(stripped).get("ts"))
-                except ValueError:
-                    first = None
-        break
+    first, _ = next(log_lines(), (None, ""))
     print(fmt_ts(first) if first else "")
 
 
@@ -89,36 +63,26 @@ def cmd_reduce(patterns_path, is_api_s):
         if cat == "known_error" and field == "msg" and match_kind == "exact"
     }
 
-    events, gaps = [], []
+    events, gaps, readable = [], [], True
     prev_ts = None
+    sent_again = {}
     http_refusals = {"401": 0, "403": 0}
 
-    for raw in sys.stdin:
-        line = raw.rstrip("\r\n")
-        if not line:
+    for ts, body in log_lines():
+        if ts is None:
+            readable = False
             continue
-        docker_ts, body = None, line
-        pm = PREFIX_RE.match(line)
-        if pm:
-            docker_ts, body = parse_ts(pm.group(1)), pm.group(2)
-
         obj = None
-        stripped = body.lstrip()
+        stripped = body.strip()
         if stripped.startswith("{") and stripped.endswith("}"):
             try:
-                parsed = json.loads(stripped)
-                obj = parsed if isinstance(parsed, dict) else None
+                obj = json.loads(stripped)
             except ValueError:
                 obj = None
 
-        ts = (parse_ts(obj.get("ts")) if obj else None) or docker_ts
-        if ts is not None:
-            if prev_ts is not None:
-                gap_sec = int((ts - prev_ts).total_seconds())
-                if gap_sec > 300:
-                    gaps.append({"fromTs": fmt_ts(prev_ts), "toTs": fmt_ts(ts), "seconds": gap_sec})
-            if prev_ts is None or ts > prev_ts:
-                prev_ts = ts
+        if prev_ts is not None and (ts - prev_ts).total_seconds() > 300:
+            gaps.append({"fromTs": fmt_ts(prev_ts), "toTs": fmt_ts(ts), "seconds": int((ts - prev_ts).total_seconds())})
+        prev_ts = ts
 
         msg = str(obj.get("msg", "")) if obj else ""
         reason_val = obj.get("reason") if obj else None
@@ -130,7 +94,13 @@ def cmd_reduce(patterns_path, is_api_s):
                 http_refusals[str(st)] += 1
             continue
 
-        ts_out = fmt_ts(ts) if ts is not None else None
+        ts_out = fmt_ts(ts)
+        # A room has one event under way at a time, so its next "took" is about the last one sent again.
+        # Of an event that is given up the server logs only every 1st, 2nd, 4th, 8th.
+        if msg == "an event has to be sent again":
+            sent_again.setdefault(obj.get("room"), []).append(ts_out)
+        elif msg == "the API server took an event" and sent_again.get(obj.get("room")):
+            sent_again[obj.get("room")].pop()
         if obj and msg in ("join refused", "API call refused"):
             raw_reason = reason_val if isinstance(reason_val, str) else ""
             if raw_reason in table_refusals:
@@ -167,107 +137,64 @@ def cmd_reduce(patterns_path, is_api_s):
             else:
                 events.append({"ts": ts_out, "category": "unknown_error", "unknownSha256": short_hash(msg)})
 
-    print(json.dumps({"readable": True, "gaps": gaps, "events": events, "httpRefusals": http_refusals}, sort_keys=True))
+    events += [{"ts": ts, "category": "unanswered"} for times in sent_again.values() for ts in times]
+    print(json.dumps({"readable": readable, "gaps": gaps, "events": events, "httpRefusals": http_refusals}, sort_keys=True))
 
 
-def cmd_container(name, insp_path, digest_path, logs_path, log_rc, oldest_ts):
-    data = json.load(open(insp_path, "r", encoding="utf-8"))
-    item = data[0] if isinstance(data, list) and data else data
-    state = item.get("State") or {}
-    health = ((state.get("Health") or {}).get("Status")) or "none"
-
+def cmd_container(name, state_path, digest_path, logs_path, log_rc, oldest_ts):
+    state = load_json(state_path)
+    image = state.pop("image")
+    digests = [d.split("@", 1)[1] for d in load_json(digest_path) or [] if "@sha256:" in d]
     try:
-        repo_digests = json.load(open(digest_path, "r", encoding="utf-8"))
-        if not isinstance(repo_digests, list):
-            repo_digests = []
-    except Exception:
-        repo_digests = []
-
-    digest = ""
-    for d in repo_digests:
-        if isinstance(d, str) and "@sha256:" in d:
-            digest = d.split("@", 1)[1]
-            break
-    if not digest:
-        digest = item.get("Image") or ""
-
-    if log_rc == "0":
-        logs = json.load(open(logs_path, "r", encoding="utf-8"))
-        logs["oldestTs"] = oldest_ts or None
-    else:
-        logs = {"readable": False, "oldestTs": None, "gaps": [], "events": [], "httpRefusals": {"401": 0, "403": 0}}
-
-    print(json.dumps({
-        "name": name,
-        "present": True,
-        "imageDigest": digest,
-        "status": state.get("Status") or "unknown",
-        "health": health,
-        "running": bool(state.get("Running", False)),
-        "restartCount": int(item.get("RestartCount") or 0),
-        "exitCode": int(state.get("ExitCode") or 0),
-        "oomKilled": bool(state.get("OOMKilled", False)),
-        "createdAt": item.get("Created") or "",
-        "startedAt": state.get("StartedAt") or "",
-        "logs": logs,
-    }, sort_keys=True))
+        logs = load_json(logs_path)
+    except ValueError:
+        logs = {"readable": False, "gaps": [], "events": []}
+    logs["readable"] = logs["readable"] and log_rc == "0"
+    logs["oldestTs"] = oldest_ts or None
+    found = {"name": name, "present": True, "imageDigest": digests[0] if digests else image, "logs": logs}
+    print(json.dumps(found | state, sort_keys=True))
 
 
-def read_line(path):
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            return fh.readline().strip()
-    except OSError:
-        return ""
+def read_deploys(state_dir, backups_dir, journal):
+    """Every deploy that is known to have worked, from its dump to its end. One without a known end, such as
+    one that failed, is left out, so it explains no restart."""
+    ends = []
+    for line in journal:
+        m = DEPLOYED_RE.match(line.rstrip("\n"))
+        if m:
+            ends.append((datetime.fromtimestamp(int(m.group(1)), timezone.utc), m.group(2), False))
+    # A deploy by hand is not in the journal. It comes last because only it tells of a wait that ran out.
+    parts = []
+    if os.path.isfile(os.path.join(state_dir, "last-deploy")):
+        with open(os.path.join(state_dir, "last-deploy"), "r", encoding="utf-8") as fh:
+            parts = fh.readline().split()
+    if len(parts) >= 3 and parts[2] == "ok":
+        ends.append((parse_ts(parts[0]), parts[1], "media-wait-timeout" in parts))
+
+    dumps = []
+    for name in os.listdir(backups_dir) if os.path.isdir(backups_dir) else []:
+        m = DUMP_RE.match(name)
+        if m:
+            at = datetime.strptime(m.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+            dumps.append((at, m.group(2)))
+
+    by_start = {}
+    for end, sha, waited_too_long in ends:
+        start = max((at for at, dumped in dumps if dumped == sha and at <= end), default=None)
+        if start:
+            by_start[start] = {
+                "from": fmt_ts(start), "to": fmt_ts(end), "sha": sha, "mediaWaitTimeout": waited_too_long,
+            }
+    return [by_start[start] for start in sorted(by_start)]
 
 
-def cmd_assemble(day, day_start, day_end, collected_at, media_server, media_dir, api_path, db_path, state_dir, backups_dir):
-    media = [
-        json.load(open(os.path.join(media_dir, fn), "r", encoding="utf-8"))
-        for fn in sorted(os.listdir(media_dir))
-        if fn.endswith(".json")
-    ]
-    api_obj = json.load(open(api_path, "r", encoding="utf-8"))
-    db_obj = json.load(open(db_path, "r", encoding="utf-8"))
-
-    events = []
-    last_deploy_by_sha = {}
-    last_deploy_raw = read_line(os.path.join(state_dir, "last-deploy"))
-    if last_deploy_raw:
-        parts = last_deploy_raw.split()
-        if len(parts) >= 3 and SHA_RE.match(parts[1]) and parts[0].startswith(day):
-            sha, status = parts[1], parts[2]
-            timeout = len(parts) >= 4 and parts[3] == "media-wait-timeout"
-            last_deploy_by_sha[sha] = (status, timeout)
-            events.append({
-                "source": "last-deploy",
-                "ts": parts[0],
-                "sha": sha,
-                "status": status,
-                "mediaWaitTimeout": timeout,
-            })
-
-    if os.path.isdir(backups_dir):
-        for fn in sorted(os.listdir(backups_dir)):
-            m = DUMP_RE.match(fn)
-            if not m:
-                continue
-            try:
-                dt = datetime.strptime(m.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
-            except ValueError:
-                continue
-            ts_s = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-            sha = m.group(2)
-            if not ts_s.startswith(day):
-                continue
-            # Do not treat a pre-deploy dump as a successful deploy when last-deploy failed for that sha.
-            if sha in last_deploy_by_sha:
-                ld_status, ld_timeout = last_deploy_by_sha[sha]
-                if ld_status != "ok":
-                    continue
-                events.append({"source": "pre-deploy-dump", "ts": ts_s, "sha": sha, "status": "ok", "mediaWaitTimeout": ld_timeout})
-            else:
-                events.append({"source": "pre-deploy-dump", "ts": ts_s, "sha": sha, "status": "ok", "mediaWaitTimeout": False})
+def cmd_assemble(day, day_start, day_end, collected_at, media_server, logs_whole, tmp, state_dir, backups_dir):
+    media_dir = os.path.join(tmp, "media")
+    media = [load_json(os.path.join(media_dir, name)) for name in sorted(os.listdir(media_dir))]
+    api = load_json(os.path.join(tmp, "api.json"))
+    for container in [*media, api or {}]:
+        if logs_whole != "1" and "logs" in container:
+            container["logs"]["readable"] = False
 
     print(json.dumps({
         "schemaVersion": 2,
@@ -277,9 +204,9 @@ def cmd_assemble(day, day_start, day_end, collected_at, media_server, media_dir,
         "windowEnd": day_end,
         "mediaServer": media_server,
         "mediaContainers": media,
-        "apiContainer": api_obj,
-        "database": db_obj,
-        "deploys": {"events": events},
+        "apiContainer": api,
+        "database": load_json(os.path.join(tmp, "db.json")),
+        "deploys": read_deploys(state_dir, backups_dir, sys.stdin),
     }, indent=2, sort_keys=True))
 
 
@@ -292,7 +219,7 @@ def main():
     elif cmd == "container":
         cmd_container(*sys.argv[2:8])
     elif cmd == "assemble":
-        cmd_assemble(*sys.argv[2:12])
+        cmd_assemble(*sys.argv[2:11])
     else:
         raise SystemExit(f"unknown subcommand: {cmd}")
 
