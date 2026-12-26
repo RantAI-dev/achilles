@@ -28,7 +28,7 @@ import { calmToken } from './calmToken.ts';
 import { createSoakClock } from './clock.ts';
 import { createSoakDocker } from './docker.ts';
 import { createOverloadController, IpPool, overloadHostSpec } from './drivers.ts';
-import { endsContainerSpec, waitForEndsListening } from './endedByServer.ts';
+import { endsContainerSpec, RIG_ITSELF, waitForEndsListening } from './endedByServer.ts';
 import { buildConfig, buildPlan, CALM_PEOPLE, minuteContext, resolveCores } from './plan.ts';
 import { reportFolder } from './report.ts';
 import { createRoomRunner } from './rooms.ts';
@@ -235,7 +235,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     config.startedAt = t0;
     calm.markReady(t0);
     writeFileSync(join(out, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
-    writeAct({ t: t0, kind: 'start', room: 'calm', people: CALM_PEOPLE.length, detail: { seed: config.seed, rehearsal: config.rehearsal, keepFreeGb: config.keepFreeGb, outDir: out, dockerRoot, ips: { calm: ip.browser, overload: ip.overload } } });
+    writeAct({ t: t0, kind: 'start', room: 'calm', people: CALM_PEOPLE.length, detail: { seed: config.seed, rehearsal: config.rehearsal, keepFreeGb: config.keepFreeGb, outDir: out, dockerRoot, ips: { calm: ip.browser, overload: ip.overload, [RIG_ITSELF]: ip.driver } } });
     console.log(`soak started: ${config.recipeName}, seed=${config.seed}, duration=${Math.round(config.durationMs / 60_000)}m, drain=${Math.round(config.drainMs / 60_000)}m, cores=${config.cores ?? cores ?? 'unset'}, keepFreeGb=${config.keepFreeGb}, out=${out}, dockerRoot=${dockerRoot ?? 'unknown'}`);
 
     const plan = buildPlan(config);

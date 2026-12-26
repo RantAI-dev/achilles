@@ -7,6 +7,8 @@ import type { Act, EndedRoomCounts, EndedRoomKind, EndedSummary, EndsCost, Judge
 
 export const ENDED_BY_SERVER_ROW = 'Ended by the server';
 export const ENDS_LOG = 'ends.log';
+/** The rig asks the API on the same port. Those connections belong to no room. */
+export const RIG_ITSELF = 'rig';
 const MB = 1024 * 1024;
 const SILENCE_LIMIT_MS = 15_000;
 const ROOM_KINDS: readonly EndedRoomKind[] = ['calm', 'office', 'overload', 'churn'];
@@ -194,7 +196,7 @@ export function judgeEndedByServer(
   const takeRoom = (ip: string, at: number): string | null => {
     const room = resolveRoom(ip, at);
     if (!room) unknownIp ??= ip;
-    return room;
+    return room === RIG_ITSELF ? null : room;
   };
 
   for (const s of read.notSeen) {
