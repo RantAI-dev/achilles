@@ -1,7 +1,7 @@
 import type { StepMark, StepName } from '../types.ts';
 import { CHROME_IMAGE } from './browser.ts';
 import type { ContainerSpec, Docker } from './docker.ts';
-import { CLEAR, isClear, parseCleared, parseTime, PRINT_TIME, READ_AND_CLEAR, shapeCommands, SINGLE_SEGMENTS, type Peer } from './shape.ts';
+import { CLEAR, isClear, parseCleared, parseTime, PRINT_TIME, READ_AND_CLEAR, shapeCommands, SINGLE_SEGMENTS, upCommands, type Peer, type UpMark } from './shape.ts';
 
 const chain = (commands: string[][]) => ['sh', '-c', commands.map((words) => words.join(' ')).join(' && ')];
 
@@ -27,6 +27,8 @@ export interface Shaper {
    * takes up to a second and a half on a busy machine.
    */
   hold(step: Exclude<StepName, 'clean'>, ms: number): Promise<StepMark>;
+  /** Slows only what the person sends to the server, and returns the function that ends that. */
+  slowUp(kbit: number): Promise<() => Promise<UpMark>>;
 }
 
 /** Shapes the packets between one person and the server, each direction where it is sent. */
@@ -44,10 +46,11 @@ export async function startShaper(
   const inside = (part: string, commands: string[][]) => docker.exec(`tc-${part}`, chain(commands));
   await Promise.all([inside(person.part, [SINGLE_SEGMENTS]), inside(server.part, [SINGLE_SEGMENTS])]);
   const [personPeer, serverPeer] = await Promise.all([peer(person), peer(server)]);
-  let busy: StepName | null = null;
+  type Busy = StepName | 'slow-up';
+  let busy: Busy | null = null;
   let cleanSince: number | null = null;
   /** The step whose rules may still be there, because taking them away failed too. */
-  let left: StepName | null = null;
+  let left: Busy | null = null;
 
   /**
    * The same on both sides, and the first error of the two. The other side is waited for all the same:
@@ -64,7 +67,7 @@ export async function startShaper(
   const clear = () =>
     both((part) => inside(part, CLEAR)).then((sides) => sides.every(isClear), () => false);
 
-  async function take(step: StepName) {
+  async function take(step: Busy) {
     if (busy) throw new Error(`the step ${busy} has not ended`);
     busy = step;
     if (left === null) return;
@@ -77,7 +80,7 @@ export async function startShaper(
     throw new Error(`the rules of the step ${left} are still on the network`);
   }
   /** Part of a step. When it fails the step is over, and nothing of it may stay. */
-  async function part<T>(step: StepName, work: () => Promise<T>): Promise<T> {
+  async function part<T>(step: Busy, work: () => Promise<T>): Promise<T> {
     try {
       return await work();
     } catch (error) {
@@ -94,6 +97,18 @@ export async function startShaper(
   };
 
   return {
+    async slowUp(kbit) {
+      await take('slow-up');
+      const start = await part('slow-up', async () =>
+        parseTime(await inside(person.part, [...upCommands(kbit, serverPeer), PRINT_TIME])));
+      return async () => {
+        const { counters, at } = await part('slow-up', async () => parseCleared(await inside(person.part, READ_AND_CLEAR)));
+        busy = null;
+        cleanSince = at;
+        return { kbit, start, end: at, up: counters };
+      };
+    },
+
     async hold(step, ms) {
       await take(step);
       const sides = await part(step, () =>
