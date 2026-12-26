@@ -4,7 +4,7 @@
 set -euo pipefail
 
 usage() {
-  printf 'achilles-staging: usage: clean-day-judge.sh --day <dir> [--prev <dir>] [--prev-verdict <file>] [--patterns <tsv>] [--expected-digests <json>] [--json-out <file>]\n' >&2
+  printf 'achilles-staging: usage: clean-day-judge.sh --day <dir> [--prev <dir>] [--prev-verdict <file>] [--patterns <tsv>]\n' >&2
   printf '   or: clean-day-judge.sh --count <verdict.json>...\n' >&2
   exit 1
 }
@@ -13,8 +13,6 @@ day_dir=""
 prev_dir=""
 prev_verdict_file=""
 patterns_file="$(dirname "$0")/clean-day-patterns.tsv"
-expected_file=""
-json_out=""
 mode="judge"
 count_files=()
 
@@ -24,8 +22,6 @@ while [ $# -gt 0 ]; do
     --prev) [ $# -ge 2 ] || usage; prev_dir="$2"; shift 2 ;;
     --prev-verdict) [ $# -ge 2 ] || usage; prev_verdict_file="$2"; shift 2 ;;
     --patterns) [ $# -ge 2 ] || usage; patterns_file="$2"; shift 2 ;;
-    --expected-digests) [ $# -ge 2 ] || usage; expected_file="$2"; shift 2 ;;
-    --json-out) [ $# -ge 2 ] || usage; json_out="$2"; shift 2 ;;
     --count)
       mode="count"
       shift
@@ -48,16 +44,16 @@ else
     printf 'achilles-staging: day file not readable: %s\n' "$day_dir/day.json" >&2
     exit 1
   }
-  [ -n "$json_out" ] || json_out="$day_dir/verdict.json"
 fi
 
-python3 -I - "$mode" "$day_dir" "$prev_dir" "$prev_verdict_file" "$patterns_file" "$expected_file" "$json_out" "${count_files[@]}" <<'PY'
+python3 -I - "$mode" "$day_dir" "$prev_dir" "$prev_verdict_file" "$patterns_file" "${count_files[@]}" <<'PY'
 import json, os, re, sys
 from collections import Counter
 from datetime import datetime, timezone
 
-mode, day_dir, prev_dir, prev_verdict_file, patterns_path, expected_path, json_out = sys.argv[1:8]
-count_files = sys.argv[8:]
+mode, day_dir, prev_dir, prev_verdict_file, patterns_path = sys.argv[1:6]
+count_files = sys.argv[6:]
+json_out = os.path.join(day_dir, "verdict.json") if day_dir else ""
 
 PANIC_EXIT_CODE = 70
 CUT_OFF_EXIT_CODE = 3
@@ -185,7 +181,6 @@ if pv_path and os.path.isfile(pv_path):
     except (OSError, ValueError):
         prev_verdict = None
 
-expected_digests = load_json(expected_path) if expected_path and os.path.isfile(expected_path) else None
 refusal_kinds = load_refusal_kinds(patterns_path)
 
 date_s = day.get("date", "unknown")
@@ -236,22 +231,8 @@ if not media:
     rows.append(row("same program", "can not be told", "no media containers collected"))
 elif missing:
     rows.append(row("same program", "can not be told", f"container missing: {', '.join(missing)}"))
-elif expected_digests is not None:
-    for c in media:
-        cname = c.get("name")
-        want = expected_digests.get(cname)
-        if not want:
-            uncompared.append(cname)
-        elif c.get("imageDigest") != want:
-            changed_bytes.append(cname)
-    if changed_bytes:
-        rows.append(row("same program", "not clean", f"other bytes ({', '.join(changed_bytes)}): count starts again"))
-    elif uncompared:
-        rows.append(row("same program", "can not be told", f"no expected digest to compare: {', '.join(uncompared)}"))
-    else:
-        rows.append(row("same program", "clean", "same image digests (expected)"))
 elif prev is None:
-    rows.append(row("same program", "can not be told", "no day before or expected digests to compare"))
+    rows.append(row("same program", "can not be told", "no day before to compare"))
 else:
     for c in media:
         cname = c.get("name")

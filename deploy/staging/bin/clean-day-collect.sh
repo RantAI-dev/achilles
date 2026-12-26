@@ -7,15 +7,13 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
 usage() {
-  stg_die "usage: clean-day-collect.sh --out <dir> [--date YYYY-MM-DD] [--api-container <name>] [--pg-container <name>] [--pg-user <user>] [--pg-db <db>] [--deploy-state-dir <dir>] [--backups-dir <dir>] [--patterns <tsv>] <media-container>..."
+  stg_die "usage: clean-day-collect.sh --out <dir> [--date YYYY-MM-DD] [--api-container <name>] [--pg-container <name>] [--deploy-state-dir <dir>] [--backups-dir <dir>] [--patterns <tsv>] <media-container>..."
 }
 
 out_dir=""
 day=""
 api_container=""
 pg_container=""
-pg_user="achilles"
-pg_db="achilles"
 deploy_state_dir="$STG_STATE"
 backups_dir="$STG_BACKUPS"
 patterns_file="$(dirname "$0")/clean-day-patterns.tsv"
@@ -27,8 +25,6 @@ while [ $# -gt 0 ]; do
     --date) [ $# -ge 2 ] || usage; day="$2"; shift 2 ;;
     --api-container) [ $# -ge 2 ] || usage; api_container="$2"; shift 2 ;;
     --pg-container) [ $# -ge 2 ] || usage; pg_container="$2"; shift 2 ;;
-    --pg-user) [ $# -ge 2 ] || usage; pg_user="$2"; shift 2 ;;
-    --pg-db) [ $# -ge 2 ] || usage; pg_db="$2"; shift 2 ;;
     --deploy-state-dir) [ $# -ge 2 ] || usage; deploy_state_dir="$2"; shift 2 ;;
     --backups-dir) [ $# -ge 2 ] || usage; backups_dir="$2"; shift 2 ;;
     --patterns) [ $# -ge 2 ] || usage; patterns_file="$2"; shift 2 ;;
@@ -54,8 +50,6 @@ valid_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; }
 for c in "${containers[@]}"; do valid_name "$c" || stg_die "invalid container name: $c"; done
 [ -z "$api_container" ] || valid_name "$api_container" || stg_die "invalid api container name: $api_container"
 [ -z "$pg_container" ] || valid_name "$pg_container" || stg_die "invalid pg container name: $pg_container"
-valid_name "$pg_user" || stg_die "invalid pg user: $pg_user"
-valid_name "$pg_db" || stg_die "invalid pg db: $pg_db"
 
 out_abs="$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$out_dir")"
 repo_root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null || true)"
@@ -160,7 +154,7 @@ SELECT json_build_object(
 SQL
 )"
   if ! docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on" "$pg_container" \
-    psql -X -A -t -v ON_ERROR_STOP=1 -U "$pg_user" -d "$pg_db" <<<"$sql" >"$day_tmp/db.raw" 2>/dev/null; then
+    psql -X -A -t -v ON_ERROR_STOP=1 -U achilles -d achilles <<<"$sql" >"$day_tmp/db.raw" 2>/dev/null; then
     printf '{"collected":false,"reason":"database read failed"}\n' >"$out_file"
     return 0
   fi
@@ -256,15 +250,13 @@ table_refusals = {
 }
 
 events, gaps = [], []
-first_ts = last_ts = prev_ts = None
-line_count = 0
+prev_ts = None
 http_refusals = {"401": 0, "403": 0}
 
 for raw in sys.stdin:
     line = raw.rstrip("\r\n")
     if not line:
         continue
-    line_count += 1
     docker_ts, body = None, line
     pm = PREFIX_RE.match(line)
     if pm:
@@ -281,10 +273,6 @@ for raw in sys.stdin:
 
     ts = (parse_ts(obj.get("ts")) if obj else None) or docker_ts
     if ts is not None:
-        if first_ts is None or ts < first_ts:
-            first_ts = ts
-        if last_ts is None or ts > last_ts:
-            last_ts = ts
         if prev_ts is not None:
             gap_sec = int((ts - prev_ts).total_seconds())
             if gap_sec > 300:
@@ -325,9 +313,6 @@ for raw in sys.stdin:
 
 print(json.dumps({
     "readable": True,
-    "lineCount": line_count,
-    "firstTs": fmt_ts(first_ts) if first_ts else None,
-    "lastTs": fmt_ts(last_ts) if last_ts else None,
     "gaps": gaps,
     "events": events,
     "httpRefusals": http_refusals,
@@ -408,7 +393,7 @@ if log_rc == "0":
     logs["oldestTs"] = oldest_ts or None
 else:
     logs = {
-        "readable": False, "lineCount": 0, "oldestTs": None, "firstTs": None, "lastTs": None,
+        "readable": False, "oldestTs": None,
         "gaps": [], "events": [], "httpRefusals": {"401": 0, "403": 0},
     }
 
@@ -423,7 +408,6 @@ print(json.dumps({
     "oomKilled": bool(state.get("OOMKilled", False)),
     "createdAt": item.get("Created") or "",
     "startedAt": state.get("StartedAt") or "",
-    "finishedAt": state.get("FinishedAt") or "",
     "logs": logs,
 }, sort_keys=True))
 PY
@@ -483,24 +467,6 @@ if os.path.isdir(backups_dir):
         if ts_s.startswith(day):
             events.append({"source": "pre-deploy-dump", "ts": ts_s, "sha": m.group(2), "status": "ok", "mediaWaitTimeout": False})
 
-release_sha, release_mtime = "", None
-release_path = os.path.join(state_dir, "release.env")
-if os.path.isfile(release_path):
-    try:
-        for line in open(release_path, "r", encoding="utf-8"):
-            line = line.strip()
-            if line.startswith("ACHILLES_IMAGE_TAG=sha-"):
-                cand = line[len("ACHILLES_IMAGE_TAG=sha-"):]
-                release_sha = cand if SHA_RE.match(cand) else ""
-                break
-        release_mtime = datetime.fromtimestamp(os.stat(release_path).st_mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    except OSError:
-        pass
-
-cur_sha = read_line(os.path.join(state_dir, "current-sha"))
-prev_sha = read_line(os.path.join(state_dir, "previous-sha"))
-pinned_sha = read_line(os.path.join(state_dir, "pinned"))
-
 print(json.dumps({
     "schemaVersion": 1,
     "date": day,
@@ -510,14 +476,7 @@ print(json.dumps({
     "mediaContainers": media,
     "apiContainer": api_obj,
     "database": db_obj,
-    "deploys": {
-        "releaseSha": release_sha,
-        "releaseUpdatedAt": release_mtime,
-        "currentSha": cur_sha if SHA_RE.match(cur_sha) else "",
-        "previousSha": prev_sha if SHA_RE.match(prev_sha) else "",
-        "pinnedSha": pinned_sha if SHA_RE.match(pinned_sha) else "",
-        "events": events,
-    },
+    "deploys": {"events": events},
 }, indent=2, sort_keys=True))
 PY
 
