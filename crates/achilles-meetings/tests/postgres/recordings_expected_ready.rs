@@ -76,3 +76,39 @@ async fn a_composing_recording_says_when_its_file_is_expected() {
     .await;
     assert_eq!(listed(&db.pool, &fix, id).await.expected_ready_at, None);
 }
+
+#[tokio::test]
+async fn a_job_past_its_deadline_is_not_waited_for() {
+    let db = TestDb::new().await;
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let fix = setup_live_meeting(&db.pool, false).await;
+        let id = composing_recording(&db.pool, &fix).await;
+        run(
+            &db.pool,
+            "UPDATE meeting_recordings SET duration_seconds = 1500 WHERE id = $1",
+            id,
+        )
+        .await;
+        ids.push((fix, id));
+    }
+    let (_, first) = &ids[0];
+    let (fix, second) = &ids[1];
+    let wait = async || {
+        let at = listed(&db.pool, fix, *second).await.expected_ready_at;
+        seconds_to(&db.pool, &at.unwrap()).await
+    };
+    let seconds = wait().await;
+    assert!((2_990.0..=3_000.0).contains(&seconds), "{seconds}");
+
+    // No worker takes the first one any more.
+    run(
+        &db.pool,
+        "UPDATE meeting_recording_jobs SET deadline_at = now() - interval '1 second' \
+         WHERE recording_id = $1 AND kind = 'compose'",
+        *first,
+    )
+    .await;
+    let seconds = wait().await;
+    assert!((1_490.0..=1_500.0).contains(&seconds), "{seconds}");
+}
