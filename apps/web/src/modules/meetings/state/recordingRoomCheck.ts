@@ -137,6 +137,17 @@ export function noteDevicesNotBack(check: RoomCheck, notBack: DevicesNotBack): v
   notifyRoomCheck(check);
 }
 
+/** A device that is on again is no longer named, and the others are for the rest of the time. */
+export function forgetDevicesThatAreOn(check: RoomCheck, now: LocalMediaFlags): void {
+  const { devicesNotBack: named } = check;
+  if (!named) return;
+  const left = { mic: named.mic && !now.micOn, camera: named.camera && !now.cameraOn, screenShare: named.screenShare && !now.screenSharing };
+  if (!left.mic && !left.camera && !left.screenShare) return clearDevicesNotBack(check);
+  if (left.mic === named.mic && left.camera === named.camera && left.screenShare === named.screenShare) return;
+  check.devicesNotBack = left;
+  notifyRoomCheck(check);
+}
+
 export function resetRoomCheck(check: RoomCheck): void {
   check.question += 1;
   if (check.retryTimer !== null) clearTimeout(check.retryTimer);

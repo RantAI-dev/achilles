@@ -36,11 +36,10 @@ import { createKeptTracks } from './keptTracks';
 import { sayLeaveGoodbye } from './leaveGoodbye';
 import { createLocalLinkMonitor } from './localLinkMonitor';
 import { disconnectOnPageHide } from './pageLeave';
-import { publishTracksInOrder } from './publishOrder';
 import { createReconnectDecision } from './reconnectDecision';
 import { setScreenShareWithAudio } from './screenShareConfig';
 import { askForRaisedHands, sendRaisedHand } from './raisedHand';
-import { createSendingPause } from './sendingPause';
+import { createSending } from './sending';
 import { createPresenceHints } from './roomPresence';
 
 const REACTION_TTL_MS = 4000;
@@ -56,11 +55,8 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       const publishDefaults = { videoCodec: 'vp8', backupCodec: false } as const;
       const room = new lk.Room({ adaptiveStream: true, dynacast: true, disconnectOnPageLeave: false, publishDefaults });
       const kept = createKeptTracks(room, () => emit());
-      const { endSending, ...sending } = createSendingPause(
-        room, { published: lk.RoomEvent.LocalTrackPublished, resumed: lk.TrackEvent.UpstreamResumed },
-        { beforeResume: () => askAgain(), isReplaced: kept.isWaiting }
-      );
-      const askAgain = publishTracksInOrder(room, () => !shouldSuppress(), kept);
+      const events = { published: lk.RoomEvent.LocalTrackPublished, resumed: lk.TrackEvent.UpstreamResumed };
+      const { endSending, ...sending } = createSending(room, events, () => !shouldSuppress(), kept);
       let stopPageLeave = () => {};
 
       const listeners = new Set<() => void>();
