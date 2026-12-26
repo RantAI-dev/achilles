@@ -95,6 +95,8 @@ export interface ServerSample {
 
 export interface Sample {
   t: number;
+  /** Wall time minus the run's clock at `t`. A small drift shows in this and in no `clock-step`. */
+  wallOffsetMs?: number;
   phase: {
     overloadOn: boolean;
     resting: boolean;

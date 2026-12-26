@@ -177,6 +177,7 @@ export function createSampler(given: {
     const calmCounters = given.calm.drainCounters();
     const sample: Sample = {
       t: now,
+      wallOffsetMs: offset,
       phase: {
         overloadOn: state.overloadOn,
         resting: state.resting,

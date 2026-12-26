@@ -186,6 +186,12 @@ describe('segments out of order', () => {
     expect(got.endOf(20_012).map((e) => [e.websocket, e.by, e.code, e.saidItLeaves])).toEqual([[true, 'server', 1000, true]]);
   });
 
+  test('a request that was never seen puts what the client sends after it too early', () => {
+    const k = conn(20_014);
+    const got = record([...k.open, k.down(0, ANSWER), k.up(k.c, leave), k.down(k.s, close(1000))]);
+    expect(got.endOf(20_014).map((e) => e.saidItLeaves)).toEqual([null]);
+  });
+
   test('a first frame that never came leaves the leaving unknown', () => {
     const k = conn(20_013);
     const got = record([...k.upgraded, k.up(k.c + 10, leave), k.down(k.s, close(1000))]);

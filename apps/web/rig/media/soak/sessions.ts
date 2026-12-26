@@ -5,6 +5,7 @@ import type { PersonView } from '../driver/protocol.ts';
 import type { DriverLink } from '../stack/driverLink.ts';
 import type { RigEvent } from '../types.ts';
 import type { SamplerState } from './sampler.ts';
+import { bySteps } from './runClock.ts';
 import type { Act } from './types.ts';
 
 export const SESSIONS = 'sessions.ndjson';
@@ -21,7 +22,7 @@ export interface SessionView {
 }
 
 export type SessionLine =
-  /** `cleo` looks at itself. Without `me` the look failed. */
+  /** `who` looks at itself. Without `me` the look failed, which is kept for `cleo` only. */
   | { t: number; k: 'self'; who: string; me?: SessionView }
   /** Another looks at `cleo`: null when not there. Without `seen` the look failed. */
   | { t: number; k: 'seen'; who: string; seen?: SessionView | null }
@@ -72,6 +73,8 @@ export function createSessionLooks(given: {
     const seen = other === null ? null : ask(other).then((gives) => {
       const found = gives?.others?.find((person) => person.identity === given.stays);
       write({ t: given.now(), k: 'seen', who: other, ...(gives?.others ? { seen: found ? viewOf(found) : null } : {}) });
+      // The same answer names the id of who looked, by which the judge tells whose connection ended.
+      if (gives?.me) write({ t: given.now(), k: 'self', who: other, me: viewOf(gives.me) });
     });
     await Promise.all([self, seen]).finally(() => (busy = false));
   };
@@ -98,11 +101,8 @@ export function forEachLine(path: string, each: (line: string) => void, piece = 
 
 /** For a folder from before the run kept these lines: reads them out of the raw events. */
 export function saidInEvents(path: string, stays: string, acts: readonly Act[]): SessionLine[] {
-  // A page stamps its own wall time. Every step of that clock is in the acts.
-  // Near a backward step a few events can be set back wrongly. This concerns old folders only.
-  const steps = acts.filter((a) => a.kind === 'clock-step').sort((a, b) => a.t - b.t);
-  const onRunClock = (t: number) =>
-    steps.reduce((at, step) => (at >= step.t ? at - (Number(step.detail?.deltaMs) || 0) : at), t);
+  // A page stamps its own wall time.
+  const onRunClock = bySteps(acts);
   const lines: SessionLine[] = [];
   forEachLine(path, (text) => {
     if (!text.includes('"k":"state"')) return;
