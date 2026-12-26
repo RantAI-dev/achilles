@@ -243,10 +243,11 @@ describe('judgeSoak rows: holds, fails, can-not-tell', () => {
       writeFileSync(join(dir, 'calm-minutes.ndjson'), f.calmMinutes.map((m) => JSON.stringify(m)).join('\n') + '\n');
       writeFileSync(join(dir, 'sessions.ndjson'), f.sessions.map((l) => JSON.stringify(l)).join('\n') + '\n');
       const { report, markdown } = reportFolder(dir);
-      expect(report.pass).toBe(true);
       expect(markdown).toContain('## Unreadable lines');
       expect(markdown).toContain('samples.ndjson: 1 unreadable line(s) (only the last line)');
-      expect(rowOf(report, 'Server').outcome).toBe('holds');
+      // This run came to its end, so the lost sample is the one that read the server's log last. No other row needs it.
+      expect(report.rows.filter((row) => row.outcome !== 'holds').map((row) => row.name)).toEqual(['Server']);
+      expect(rowOf(report, 'Server').outcome).toBe('can-not-tell');
 
       // One truncated trailing line in calm-minutes.ndjson also leaves rows holding.
       writeFileSync(join(dir, 'samples.ndjson'), f.samples.map((s) => JSON.stringify(s)).join('\n') + '\n');
