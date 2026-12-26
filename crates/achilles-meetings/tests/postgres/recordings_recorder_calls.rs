@@ -58,7 +58,8 @@ async fn a_recording_goes_from_its_start_to_its_deletion_through_the_recorder_ca
 
     let logs = FakePurgeStore::new();
     let mut stored = Vec::new();
-    for (seq, said) in (0_u32..).zip(SAID) {
+    // A number is given to one upload only, so an object can count behind a gap. The gap stays.
+    for (seq, said) in [0, 65].into_iter().zip(SAID) {
         let sealed = seal_log_object(&grant.log_key, id, 1, seq, said).unwrap();
         // 8 bytes of name and version, 12 of the nonce, 16 of the tag.
         assert_eq!(sealed.len(), said.len() + 36);

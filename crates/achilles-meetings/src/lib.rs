@@ -70,8 +70,8 @@ pub use recordings::{
 };
 pub use recordings::{
     CaptureEnd, CaptureGrant, ComposeFailure, ComposeGrant, ComposeResult, ConsentInterval,
-    ConsentView, ControlError, Lease, LimitKind, LogObjectMeta, Missing, RecorderControl,
-    StoredLogObject,
+    ConsentView, ConsentWithdrawal, ControlError, Lease, LimitKind, LogObjectMeta, Missing,
+    RecorderControl, StoredLogObject,
 };
 pub use recordings::{ConsentDecision, ConsentInput, RecordingConsent};
 pub use recordings::{

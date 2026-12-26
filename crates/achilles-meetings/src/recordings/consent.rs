@@ -104,12 +104,24 @@ pub struct StayInterval {
     pub to_us: Option<i64>,
 }
 
+/// A withdrawal with the time of its own row. The interval it ended can have an earlier end, or be
+/// missing because it would have ended before it began.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Withdrawal {
+    pub identity: String,
+    pub connection_id: String,
+    pub at_us: i64,
+    /// A Stay with a lower revision has a later time: the clock was set back between the two.
+    pub is_before_stay: bool,
+}
+
 /// Every Stay interval of a recording, with the counter of withdrawals they were read at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StayIntervals {
     pub server_now_us: i64,
     pub consent_seq: i64,
     pub intervals: Vec<StayInterval>,
+    pub withdrawals: Vec<Withdrawal>,
 }
 
 /// The key of the rows of one connection.
@@ -534,7 +546,8 @@ pub(super) async fn insert_host_stay(
 /// earliest answer with a higher revision, so one that was stored after a later withdrawal holds
 /// at no time and is left out. It begins after every withdrawal with a lower revision, also when
 /// the clock was set back in between, so two intervals touch only when nobody withdrew between
-/// them. One statement reads everything, so the counter, the clock and the rows belong together.
+/// them. Every withdrawal is listed too, whatever is left of the Stay before it. One statement reads
+/// everything, so the counter, the clock and the rows belong together.
 pub(crate) async fn consent_view(
     conn: &mut PgConnection,
     recording_id: Uuid,
@@ -554,6 +567,10 @@ pub(crate) async fn consent_view(
                AND org_id = (SELECT org_id FROM meeting_recordings WHERE id = $1) \
          ), bounds AS ( \
              SELECT participant_id::text AS identity, connection_id, revision, decision, \
+                    decided_us, \
+                    COALESCE(decided_us < max(decided_us) FILTER (WHERE decision = 'stay') \
+                        OVER (of_connection ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), \
+                    false) AS is_before_stay, \
                     GREATEST(decided_us, 1 + max(decided_us) FILTER (WHERE decision = 'withdraw') \
                         OVER (of_connection ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) \
                     ) AS from_us, \
@@ -564,15 +581,15 @@ pub(crate) async fn consent_view(
              WINDOW of_connection AS ( \
                  PARTITION BY participant_id, connection_id ORDER BY revision \
              ) \
-         ), stays AS ( \
-             SELECT identity, connection_id, revision, from_us, to_us \
-             FROM bounds \
-             WHERE decision = 'stay' AND (to_us IS NULL OR to_us > from_us) \
+         ), kept AS ( \
+             SELECT * FROM bounds \
+             WHERE decision = 'withdraw' OR to_us IS NULL OR to_us > from_us \
          ) \
-         SELECT h.server_now_us, h.consent_seq, s.identity, s.connection_id, s.from_us, s.to_us \
+         SELECT h.server_now_us, h.consent_seq, k.identity, k.connection_id, k.decision, \
+                k.from_us, k.to_us, k.decided_us, k.is_before_stay \
          FROM head h \
-         LEFT JOIN stays s ON true \
-         ORDER BY s.identity, s.connection_id, s.revision",
+         LEFT JOIN kept k ON true \
+         ORDER BY k.identity, k.connection_id, k.revision",
     )
     .bind(recording_id)
     .fetch_all(&mut *conn)
@@ -585,18 +602,29 @@ pub(crate) async fn consent_view(
         server_now_us: head.try_get("server_now_us")?,
         consent_seq: head.try_get("consent_seq")?,
         intervals: Vec::with_capacity(rows.len()),
+        withdrawals: Vec::new(),
     };
     for row in &rows {
-        // A recording without a Stay answers one row that holds only the clock and the counter.
+        // A recording without an answer gives one row that holds only the clock and the counter.
         let Some(identity) = row.try_get::<Option<String>, _>("identity")? else {
             continue;
         };
-        view.intervals.push(StayInterval {
-            identity,
-            connection_id: row.try_get("connection_id")?,
-            from_us: row.try_get("from_us")?,
-            to_us: row.try_get("to_us")?,
-        });
+        let connection_id = row.try_get("connection_id")?;
+        if row.try_get::<&str, _>("decision")? == ConsentDecision::Withdraw.as_str() {
+            view.withdrawals.push(Withdrawal {
+                identity,
+                connection_id,
+                at_us: row.try_get("decided_us")?,
+                is_before_stay: row.try_get("is_before_stay")?,
+            });
+        } else {
+            view.intervals.push(StayInterval {
+                identity,
+                connection_id,
+                from_us: row.try_get("from_us")?,
+                to_us: row.try_get("to_us")?,
+            });
+        }
     }
     Ok(view)
 }

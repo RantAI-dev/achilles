@@ -109,6 +109,16 @@ pub struct ConsentInterval {
     pub to_us: Option<i64>,
 }
 
+/// A withdrawal with the time of its own row, on the PostgreSQL clock.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConsentWithdrawal {
+    pub identity: String,
+    pub connection_id: String,
+    pub at_us: i64,
+    /// The time lies before the one of an earlier Stay, so the clock was set back in between.
+    pub is_before_stay: bool,
+}
+
 /// Who may be recorded, and when. A person without an interval appears nowhere in the log.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConsentView {
@@ -117,6 +127,8 @@ pub struct ConsentView {
     /// with this view.
     pub consent_seq: i64,
     pub intervals: Vec<ConsentInterval>,
+    /// Every withdrawal, also one whose Stay is no longer among the intervals.
+    pub withdrawals: Vec<ConsentWithdrawal>,
 }
 
 /// A claimed capture job: what a worker needs to record one meeting into the raw log.

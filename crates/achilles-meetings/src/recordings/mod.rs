@@ -27,8 +27,8 @@ pub(crate) mod webhook;
 pub use consent::{ConsentDecision, ConsentInput, RecordingConsent};
 pub use control::{
     CaptureEnd, CaptureGrant, ComposeFailure, ComposeGrant, ComposeResult, ConsentInterval,
-    ConsentView, ControlError, Lease, LimitKind, LogObjectMeta, Missing, RecorderControl,
-    StoredLogObject,
+    ConsentView, ConsentWithdrawal, ControlError, Lease, LimitKind, LogObjectMeta, Missing,
+    RecorderControl, StoredLogObject,
 };
 pub use hash_worker::{
     HashOutcome, RecordingHashDeps, drain_orphan_recording_keys, hash_once,
@@ -69,7 +69,7 @@ pub mod for_test {
     use crate::error::MeetingError;
 
     pub use super::access::ReadableRecording;
-    pub use super::consent::{StayInterval, StayIntervals};
+    pub use super::consent::{StayInterval, StayIntervals, Withdrawal};
     pub use super::hash_worker::{
         HashWorkerTimings, drain_orphan_recording_keys_with, hash_once_with_timings,
         run_recording_hash_worker_with_timings,
