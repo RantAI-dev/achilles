@@ -11,7 +11,8 @@ import { alsoBesideCall, createHarness, makeActiveRec, makeMeeting, type Consent
 
 const WITHDRAW = 'Withdraw consent';
 const FAILED = /Could not withdraw your consent\. Please try again\./;
-const CANNOT_WITHDRAW = 'Could not withdraw your consent. Leave the meeting if you no longer want to be recorded.';
+const CANNOT_WITHDRAW =
+  'Could not withdraw your consent. Your microphone, camera and screen share were turned off. Leave the meeting if you no longer want to be recorded.';
 const TURNED_OFF = /Your microphone, camera and screen share were turned off\./;
 const NOT_STORED = 'Your answer could not be stored, so you are not being recorded.';
 
@@ -98,7 +99,7 @@ describe('taking consent back', () => {
     expect(shown(line)).toBe(true);
   });
 
-  it('shows the failure and changes nothing when the recorder cannot apply a withdrawal', async () => {
+  it('turns the devices off and offers to stay when the recorder cannot apply a withdrawal', async () => {
     const h = await connected(true, (call) =>
       call.decision === 'withdraw' ? refuse(409, 'recording_withdrawal_not_supported')() : answer(call)
     );
@@ -106,10 +107,12 @@ describe('taking consent back', () => {
     await waitFor(() => expect(shown(CANNOT_WITHDRAW)).toBe(true));
     expect([shown(FAILED), button(WITHDRAW)]).toEqual([false, false]);
     await settle();
-    expect(shown(TURNED_OFF)).toBe(false);
-    expect(devices()).toEqual(['true', 'true', 'true']);
+    expect(shown(TURNED_OFF)).toBe(true);
+    expect(devices()).toEqual(['false', 'false', 'false']);
     expect(text('prompt-reason')).toBe('none');
     expect(sent(h)).toEqual(['PA_1:stay:1', 'PA_1:withdraw:2']);
+    // The button that was pressed has gone, and the focus goes on to the one that is left.
+    expect(document.activeElement === screen.getByRole('button', { name: 'Stay in the recording' })).toBe(true);
     h.stop();
   });
 

@@ -93,6 +93,7 @@ function holdPicker() {
   return { choose };
 }
 
+const shareSoundOn = (session: Awaited<ReturnType<typeof join>>) => session.getSnapshot().participants.find((p) => p.isLocal)!.screenShareAudioOn;
 const live = () => client.captured.filter((track) => track.mediaStreamTrack.readyState === 'live' && !track.isMuted).map((track) => track.source);
 
 describe('a full reconnect of a joined room', () => {
@@ -225,6 +226,25 @@ describe('until a full reconnect is decided', () => {
     expect(client.announced).not.toContain('camera');
     expect(client.announced).not.toContain('screen_share');
     expect(shown(session)).toEqual({ micOn: true, cameraOn: false, screenSharing: false });
+    // The sound of a share goes with its picture.
+    expect([client.announced, live(), shareSoundOn(session)]).toEqual([['microphone'], ['microphone'], false]);
+    await session.leave();
+  });
+
+  it('stops the sound of a share whose picture does not get out on the new connection', async () => {
+    const session = await joinWithShare();
+    cut();
+    await signalBack(false);
+    const announcing = Promise.withResolvers<void>();
+    client.measuring.set('screen_share', announcing.promise);
+    await complete();
+    client.serverLists('camera', 'microphone');
+    await Bun.sleep(120);
+    expect([client.carried.includes('screen_share_audio'), shareSoundOn(session)]).toEqual([true, true]);
+    announcing.reject(new Error('the server refused the track'));
+    await Bun.sleep(20);
+    expect([live().toSorted(), shareSoundOn(session)]).toEqual([['camera', 'microphone'], false]);
+    expect([...client.participant.trackPublications.keys()].toSorted()).toEqual(['camera', 'microphone']);
     await session.leave();
   });
 
@@ -278,6 +298,32 @@ describe('until a full reconnect is decided', () => {
       await session.leave();
     });
   }
+});
+
+describe('a share whose picture ends in the browser', () => {
+  /** The browser ends one capture, and the client takes that track back by itself. */
+  const ends = async (source: string) => {
+    const track = client.captured.find((each) => each.source === source)!;
+    track.mediaStreamTrack.readyState = 'ended';
+    await (client.participant.unpublishTrack as (ended: object) => Promise<void>)(track);
+    await Bun.sleep(5);
+  };
+
+  it('stops its sound too, and the next share has its own', async () => {
+    const session = await joinWithShare();
+    await ends('screen_share');
+    expect([live().toSorted(), shareSoundOn(session)]).toEqual([['camera', 'microphone'], false]);
+    await session.setScreenShare(true);
+    expect([live().toSorted(), shareSoundOn(session)]).toEqual([['camera', 'microphone', 'screen_share', 'screen_share_audio'], true]);
+    await session.leave();
+  });
+
+  it('goes on without sound when only that has ended', async () => {
+    const session = await joinWithShare();
+    await ends('screen_share_audio');
+    expect(live().toSorted()).toEqual(['camera', 'microphone', 'screen_share']);
+    await session.leave();
+  });
 });
 
 describe('a share that is on its way when the connection is cut', () => {

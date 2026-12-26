@@ -24,10 +24,16 @@ type Source = keyof typeof FLAGS;
 class FakeSender {
   /** Every track it was given, with `null` for none. */
   readonly history: (string | null)[];
+  /** How many more times the browser refuses to put a track on it. */
+  refusals = 0;
   private last: Promise<void> = Promise.resolve();
   constructor(public track: { id: string } | null) { this.history = [track?.id ?? null]; }
   replaceTrack(next: { id: string } | null): Promise<void> {
-    this.last = this.last.then(() => FakeRoom.senderReady).then(() => {
+    this.last = this.last.catch(() => undefined).then(() => FakeRoom.senderReady).then(() => {
+      if (next && this.refusals > 0) {
+        this.refusals -= 1;
+        throw new Error('InvalidModificationError');
+      }
       this.track = next;
       this.history.push(next?.id ?? null);
     });
@@ -49,7 +55,7 @@ class FakeTrack {
     this.kind = source === 'microphone' ? 'audio' : 'video';
     this.mediaStreamTrack = { id: source, readyState: 'live' };
   }
-  private inTurn(step: () => Promise<void>): Promise<void> { return (this.lock = this.lock.then(step)); }
+  private inTurn(step: () => Promise<void>): Promise<void> { return (this.lock = this.lock.catch(() => undefined).then(step)); }
   pauseUpstream() {
     return this.inTurn(async () => {
       if (this.isUpstreamPaused || !this.sender) return;
@@ -110,6 +116,15 @@ class FakeLocalParticipant {
   }
   async setScreenShareEnabled(on: boolean) { this.isScreenShareEnabled = on; this.changed('screen_share', on); }
   getTrackPublication() { return undefined; }
+  async unpublishTrack(track: FakeTrack) {
+    const source = track.source as Source;
+    if (this.tracks[source] !== track) return;
+    track.sender = undefined;
+    delete this.tracks[source];
+    this[FLAGS[source]] = false;
+    this.room.emit(RoomEvent.LocalTrackUnpublished);
+  }
+  refuseTracks(source: Source, times: number) { this.tracks[source]!.sender!.refusals = times; }
   private names(isIn: (source: Source) => boolean) {
     return (Object.keys(FLAGS) as Source[]).filter((source) => this[FLAGS[source]] && isIn(source)).map((source) => NAMES[source]).join(' ') || 'nothing';
   }
@@ -490,6 +505,8 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
     sending: () => room().localParticipant.sending(),
     /** Every track that the sender of a device was given on this connection, with `null` for none. */
     history: (source: Source) => room().localParticipant.history(source),
+    /** The browser refuses to put a track on the sender that a device has now, that many times. */
+    refuseTracks: (source: Source, times = Infinity) => { room().localParticipant.refuseTracks(source, times); },
     notice: () => (state.consentPrompt ? (state.consentPrompt.recordingId ?? 'unnamed') : 'none'),
     line: () => screen.queryByTestId('recording-check')?.textContent ?? '',
     /** The same line as a screen reader gets it. */
