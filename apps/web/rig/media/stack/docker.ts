@@ -25,6 +25,8 @@ export interface ContainerSpec {
   ulimits?: string[];
   /** Only for the containers that shape the network. */
   netAdmin?: boolean;
+  /** Only for the container that watches signalling connection ends. */
+  netRaw?: boolean;
 }
 
 /** The arguments of `docker` that start one container, without any right it does not need. */
@@ -32,6 +34,7 @@ export function runArgs(run: string, spec: ContainerSpec): string[] {
   const args = ['run', '-d', '--name', `${run}-${spec.part}`, '--label', `${LABEL}=${run}`];
   args.push('--cap-drop', 'ALL', '--security-opt', 'no-new-privileges');
   if (spec.netAdmin) args.push('--cap-add', 'NET_ADMIN');
+  if (spec.netRaw) args.push('--cap-add', 'NET_RAW');
   if (spec.seccomp) args.push('--security-opt', `seccomp=${spec.seccomp}`);
   if ('ip' in spec.net) args.push('--network', run, '--ip', spec.net.ip);
   else args.push('--network', `container:${run}-${spec.net.shareWith}`);
