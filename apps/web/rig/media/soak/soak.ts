@@ -57,6 +57,8 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
   const out = resolve(outDir);
   if (existsSync(join(out, 'config.json'))) throw new Error(`${out} already holds a soak run`);
   mkdirSync(join(out, 'logs', 'clients'), { recursive: true });
+  // The judges ask more of a folder with a run id: that its logs are of this run and hold what the plan expects.
+  config.runId = run;
   writeFileSync(join(out, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
 
   const actsPath = join(out, 'acts.ndjson');
@@ -197,7 +199,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
       ],
     });
     await link.waitFor('server', 30_000);
-    await docker.startCapped(endsContainerSpec(join(RIG, 'soak', 'ends.pl'), SIGNAL_PORT, split.others));
+    await docker.startCapped(endsContainerSpec(join(RIG, 'soak', 'ends.pl'), SIGNAL_PORT, split.others, run));
     endsStarted = true;
     await waitForEndsListening(
       () => docker.tailLogs('ends', '1970-01-01T00:00:00Z'),
