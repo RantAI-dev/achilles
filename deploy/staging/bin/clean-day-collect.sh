@@ -80,6 +80,8 @@ day_tmp="$(mktemp -d "$day_dir/.tmp.XXXXXX")"
 trap 'rm -rf "$day_tmp"' EXIT
 
 # Read-only SQL over numeric counts and anonymous epoch timestamps only.
+# A recording counts as ready on the day it became ready: nothing writes to the row after that, and
+# with its end as well one that ends before midnight would count on two days.
 read_db_json() {
   local sql out_file="$day_tmp/db.json"
   if [ -z "$pg_container" ]; then
@@ -115,9 +117,8 @@ SELECT json_build_object(
   ), 0),
   'recordingsReady', COALESCE((
     SELECT COUNT(*) FROM meeting_recordings
-    WHERE status = 'ready' AND started_at < '${day_end}'::timestamptz
-      AND ((ended_at >= '${day_start}'::timestamptz AND ended_at < '${day_end}'::timestamptz)
-        OR (updated_at >= '${day_start}'::timestamptz AND updated_at < '${day_end}'::timestamptz))
+    WHERE status = 'ready'
+      AND updated_at >= '${day_start}'::timestamptz AND updated_at < '${day_end}'::timestamptz
   ), 0),
   'recordingsFailed', COALESCE((
     SELECT COUNT(*) FROM meeting_recordings
@@ -154,7 +155,7 @@ SELECT json_build_object(
       SELECT
         r.recorder_backend AS backend,
         COUNT(*) FILTER (WHERE r.started_at >= '${day_start}'::timestamptz AND r.started_at < '${day_end}'::timestamptz) AS started,
-        COUNT(*) FILTER (WHERE r.status = 'ready' AND ((r.ended_at >= '${day_start}'::timestamptz AND r.ended_at < '${day_end}'::timestamptz) OR (r.updated_at >= '${day_start}'::timestamptz AND r.updated_at < '${day_end}'::timestamptz))) AS ready,
+        COUNT(*) FILTER (WHERE r.status = 'ready' AND r.updated_at >= '${day_start}'::timestamptz AND r.updated_at < '${day_end}'::timestamptz) AS ready,
         COUNT(*) FILTER (WHERE r.status = 'failed' AND ((r.ended_at >= '${day_start}'::timestamptz AND r.ended_at < '${day_end}'::timestamptz) OR (r.updated_at >= '${day_start}'::timestamptz AND r.updated_at < '${day_end}'::timestamptz))) AS failed,
         COUNT(*) FILTER (WHERE r.status NOT IN ('ready', 'failed')) AS open,
         COUNT(*) FILTER (WHERE r.status NOT IN ('ready', 'failed') AND r.started_at < ('${collected_at}'::timestamptz - interval '6 hours')) AS "openStale",
@@ -234,16 +235,17 @@ python3 -I "$collector_py" assemble "$day" "$day_start" "$day_end" "$collected_a
 chmod 600 "$day_tmp/day.json"
 
 # Numbered immutable files: never overwrite an earlier collection of the same day.
+# A day that was missed has a verdict without a collection, and its number is taken too.
 next_n=1
 while IFS= read -r existing; do
   [ -n "$existing" ] || continue
   base="$(basename "$existing")"
-  num="${base#day-}"; num="${num%.json}"
+  num="${base##*-}"; num="${num%.json}"
   [[ "$num" =~ ^[0-9]+$ ]] || continue
   if [ "$num" -ge "$next_n" ]; then
     next_n=$((num + 1))
   fi
-done < <(find "$day_dir" -mindepth 1 -maxdepth 1 -type f -name 'day-*.json' | LC_ALL=C sort)
+done < <(find "$day_dir" -mindepth 1 -maxdepth 1 -type f \( -name 'day-*.json' -o -name 'verdict-*.json' \) | LC_ALL=C sort)
 
 dest="$day_dir/day-${next_n}.json"
 mv -f "$day_tmp/day.json" "$dest"

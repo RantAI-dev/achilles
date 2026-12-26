@@ -64,13 +64,16 @@ case "${1:-}" in
 esac
 EOF
 chmod +x "$T/wrap/fakebin/docker"
-PATH="$T/wrap/fakebin:$PATH" \
-  ACHILLES_CLEAN_DAY_DIR="$T/wrap" \
-  ACHILLES_CLEAN_DAY_API_CONTAINER="achilles-staging-server-1" \
-  ACHILLES_CLEAN_DAY_PG_CONTAINER="achilles-staging-postgres-1" \
-  ACHILLES_STAGING_ETC="$T/wrap/etc" \
-  ACHILLES_STAGING_HOME="$T/wrap" \
-  bash "$WRAPPER" 2026-12-25 >"$T/wline" 2>"$T/werr" || fail "wrapper failed: $(cat "$T/werr")"
+wrap_day() {
+  PATH="$T/wrap/fakebin:$PATH" \
+    ACHILLES_CLEAN_DAY_DIR="$T/wrap" \
+    ACHILLES_CLEAN_DAY_API_CONTAINER="achilles-staging-server-1" \
+    ACHILLES_CLEAN_DAY_PG_CONTAINER="achilles-staging-postgres-1" \
+    ACHILLES_STAGING_ETC="$T/wrap/etc" \
+    ACHILLES_STAGING_HOME="$T/wrap" \
+    bash "$WRAPPER" "$1" >"$T/wline" 2>"$T/werr" || fail "wrapper failed on $1: $(cat "$T/werr")"
+}
+wrap_day 2026-12-25
 python3 -I - "$T/wrap/2026-12-25/verdict.json" <<'PY' || fail "wrapper gap verdict mismatch"
 import json, os, sys
 v = json.load(open(sys.argv[1]))
@@ -87,6 +90,10 @@ for md in ("2026-12-23", "2026-12-24"):
 rs = [r for r in v["rows"] if r["name"] == "restarts"][0]
 assert rs["status"] == "clean" and "2026-12-22" in rs["reason"], rs
 PY
+# A missed day that is collected later keeps its first verdict and gets the next number.
+wrap_day 2026-12-24
+[ -f "$T/wrap/2026-12-24/verdict-2.json" ] || fail "a missed day can not be collected later"
+grep -q '"missedDay": true' "$T/wrap/2026-12-24/verdict-1.json" || fail "the verdict of the missed day was written over"
 teardown
 
 setup "M1 missed days: one in 7 holds count, two in 7 resets, two 8 days apart hold"
