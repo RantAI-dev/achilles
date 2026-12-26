@@ -94,19 +94,20 @@ machine() {
 #!/bin/bash
 printf '%s\n' "\$*" >>"$M/calls"
 case "\$1 \$*" in
-  "inspect "*'{{.Image}}'*) echo sha256:9999 ;;
-  "inspect "*'--format {"image"'*) exec cat "$M/container.json" ;;
+  "inspect "*'{{.Image}} {"createdAt"'*) exec paste -d " " "$M/run" "$M/container" ;;
+  "inspect "*'--format {{.Id}} {{.State.StartedAt}} '*) exec cat "$M/run" ;;
   # What an inspect without a choice of fields would say.
   "inspect "*) printf '[{"Image":"sha256:9999","Config":{"Env":["KEY=planted-environment"]}}]\n' ;;
   "image "*) printf '["ghcr.io/example/media@sha256:1111"]\n' ;;
-  "logs "*--since*server-1) cat "$M/api.log" ;;
-  "logs "*--since*)
+  "logs "*server-1) cat "$M/oldest.log" "$M/api.log" ;;
+  "logs "*)
     # Like docker: with a limit it stops at the first line after it.
     all="\$*"
     case "\$all" in *--until*) until="\${all#*--until }" ;; *) until=9 ;; esac
-    awk -v until="\${until%% *}" '/^20/ && \$1 >= until { exit } 1' "$M/media.log"
+    cat "$M/oldest.log" "$M/media.log" | awk -v until="\${until%% *}" '/^20/ && \$1 >= until { exit } 1'
+    # What happens to the container right after a read of its log.
+    [ ! -e "$M/after-logs" ] || . "$M/after-logs"
     exit "\$(cat "$M/logs.rc")" ;;
-  "logs "*) cat "$M/oldest.log" ;;
   "exec "*) cat >"$M/query.sql"; cat "$M/db.json" ;;
   *) exit 99 ;;
 esac
@@ -129,8 +130,9 @@ EOF
 
 # container_is <restart count> <start time>
 container_is() {
-  printf '{"image":"sha256:9999","createdAt":"2026-12-01T00:00:00Z","restartCount":%s,"status":"running","running":true,"exitCode":0,"oomKilled":false,"startedAt":"%s","health":"healthy"}\n' \
-    "$1" "$2" >"$M/container.json"
+  printf '0123abcd %s\n' "$2" >"$M/run"
+  printf 'sha256:9999 {"createdAt":"2026-12-01T00:00:00Z","restartCount":%s,"status":"running","running":true,"exitCode":0,"oomKilled":false,"startedAt":"%s","health":"healthy"}\n' \
+    "$1" "$2" >"$M/container"
 }
 
 # database_is [failed recordings]

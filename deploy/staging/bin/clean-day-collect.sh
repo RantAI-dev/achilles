@@ -83,7 +83,7 @@ fi
 
 day_dir="$out_abs/$day"
 mkdir -p "$day_dir"
-chmod 700 "$out_abs" "$day_dir" 2>/dev/null || true
+chmod 700 "$out_abs" "$day_dir"
 
 day_tmp="$(mktemp -d "$day_dir/.tmp.XXXXXX")"
 trap 'rm -rf "$day_tmp"' EXIT
@@ -113,39 +113,33 @@ logs_were_whole() {
 }
 
 # Only these fields: the environment of a container holds secrets and is never read.
-state_format='{"image":{{json .Image}},"createdAt":{{json .Created}},"restartCount":{{.RestartCount}},"status":{{json .State.Status}},"running":{{.State.Running}},"exitCode":{{.State.ExitCode}},"oomKilled":{{.State.OOMKilled}},"startedAt":{{json .State.StartedAt}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}"none"{{end}}}'
+run_format='{{.Id}} {{.State.StartedAt}}'
+state_format='{"createdAt":{{json .Created}},"restartCount":{{.RestartCount}},"status":{{json .State.Status}},"running":{{.State.Running}},"exitCode":{{.State.ExitCode}},"oomKilled":{{.State.OOMKilled}},"startedAt":{{json .State.StartedAt}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}"none"{{end}}}'
 
 collect_one() {
   local name="$1" out_file="$2" is_api="${3:-0}"
   local state_file="$day_tmp/${name}.state.json"
   local digest_file="$day_tmp/${name}.digests.json"
-  local log_rc=0 oldest_ts=""
+  local log_rc=0 found id started_at image state
 
-  if ! docker inspect --format "$state_format" "$name" >"$state_file" 2>/dev/null; then
+  if ! found="$(docker inspect --format "$run_format {{.Image}} $state_format" "$name" 2>/dev/null)"; then
     printf '{"name":"%s","present":false}\n' "$name" >"$out_file"
     return 0
   fi
-  docker image inspect --format '{{json .RepoDigests}}' \
-    "$(docker inspect --format '{{.Image}}' "$name")" >"$digest_file" 2>/dev/null || printf '[]\n' >"$digest_file"
+  read -r id started_at image state <<<"$found"
+  printf '%s\n' "$state" >"$state_file"
+  docker image inspect --format '{{json .RepoDigests}}' "$image" >"$digest_file" 2>/dev/null || printf '[]\n' >"$digest_file"
 
-  set +e
+  # One read from the oldest line on, because docker can drop old lines between two reads: the oldest line
+  # has to be from the read that gives the events. No --until: docker stops at the first line after it,
+  # also when lines of the day follow. Reduce drops what is not from the day.
   docker logs --timestamps "$name" 2>&1 \
-    | python3 -ISB "$collector_py" first-ts >"$day_tmp/oldest.ts"
-  local oldest_rcs=("${PIPESTATUS[@]}")
-  if { [ "${oldest_rcs[0]:-1}" -eq 0 ] || [ "${oldest_rcs[0]:-1}" -eq 141 ]; } && [ "${oldest_rcs[1]:-1}" -eq 0 ]; then
-    oldest_ts="$(tr -d '\r\n' <"$day_tmp/oldest.ts")"
-  fi
-  # No --until: docker stops at the first line after it, also when lines of the day follow. Reduce drops
-  # what is not from the day.
-  docker logs --timestamps --since "$day_start" "$name" 2>&1 \
-    | python3 -ISB "$collector_py" reduce "$patterns_file" "$is_api" "$day_start" "$day_end" >"$day_tmp/${name}.logs.json"
-  local pipe_rcs=("${PIPESTATUS[@]}")
-  set -e
-  if [ "${pipe_rcs[0]:-1}" -ne 0 ] || [ "${pipe_rcs[1]:-1}" -ne 0 ]; then
-    log_rc=1
-  fi
+    | python3 -ISB "$collector_py" reduce "$patterns_file" "$is_api" "$day_start" "$day_end" >"$day_tmp/${name}.logs.json" \
+    || log_rc=1
+  # The log has to be that of the container whose state was read, up to the end of the read.
+  [ "$(docker inspect --format "$run_format" "$name" 2>/dev/null)" = "$id $started_at" ] || log_rc=1
 
-  python3 -ISB "$collector_py" container "$name" "$state_file" "$digest_file" "$day_tmp/${name}.logs.json" "$log_rc" "$oldest_ts" >"$out_file"
+  python3 -ISB "$collector_py" container "$name" "$image" "$state_file" "$digest_file" "$day_tmp/${name}.logs.json" "$log_rc" >"$out_file"
 }
 
 mkdir -p "$day_tmp/media"
