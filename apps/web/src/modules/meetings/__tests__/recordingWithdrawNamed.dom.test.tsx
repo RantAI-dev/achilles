@@ -162,18 +162,48 @@ for (const [name, isRefused] of answers) {
   });
 }
 
-describe('a share that the server has not confirmed when a recording begins', () => {
-  it('does not go out while the notice asks, with no withdrawal before', async () => {
-    const page = await openPage(null, false);
+describe('a share that the server has not confirmed when a notice opens, with no other device on', () => {
+  const RUNS = REC_1 && { ...REC_1, isConsentEnforced: false };
+
+  /** The snapshot names no device that is on, so nothing but the notice itself takes the share back. */
+  async function onlySharing() {
+    // The server asks for no hold after a cut, so a share can begin before the answer.
+    const page = await openPage(null, false, false);
     await page.join();
+    for (const device of ['mic', 'camera'] as const) await page.turn(device, false);
+    return page;
+  }
+
+  /** Each device that goes off brings a new snapshot, and a snapshot must not turn them all off again. */
+  async function staysBack(page: Page, confirmShare: () => Promise<void>, askedBefore: number) {
+    expect([page.live(), page.shareOnItsWay(), page.notice()]).toEqual(['nothing', null, 'rec-1']);
+    await confirmShare();
+    await page.pass(3_000);
+    expect([page.live(), page.sending(), page.notice(), FakeRoom.micAskedOff - askedBefore]).toEqual(['nothing', 'nothing', 'rec-1', 1]);
+    page.stop();
+  }
+
+  it('does not go out when a recording starts', async () => {
+    const page = await onlySharing();
     const confirmShare = await page.shareStarts();
     expect(page.shareOnItsWay()).toBe('screen_share');
-    page.serverSays(REC_1 && { ...REC_1, isConsentEnforced: false });
+    const asked = FakeRoom.micAskedOff;
+    page.serverSays(RUNS);
     await page.event('rec-1', 'recording', 5, false);
-    expect([page.shareOnItsWay(), page.notice()]).toEqual([null, 'rec-1']);
-    await confirmShare();
-    expect([page.live(), page.sending()]).toEqual(['nothing', 'nothing']);
-    page.stop();
+    await staysBack(page, confirmShare, asked);
+  });
+
+  it('does not go out when the answer after a short cut names a recording', async () => {
+    const page = await onlySharing();
+    await page.cut('resume');
+    page.serverSays(RUNS);
+    const answer = page.holdAnswers();
+    await page.back({ recording: false });
+    const confirmShare = await page.shareStarts();
+    expect([page.shareOnItsWay(), page.notice()]).toEqual(['screen_share', 'none']);
+    const asked = FakeRoom.micAskedOff;
+    await answer();
+    await staysBack(page, confirmShare, asked);
   });
 });
 
