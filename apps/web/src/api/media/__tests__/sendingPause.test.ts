@@ -226,7 +226,8 @@ afterAll(() => {
   mock.module('livekit-client', () => realClient);
 });
 
-type Source = 'camera' | 'microphone' | 'screen_share';
+type Source = 'camera' | 'microphone' | 'screen_share' | 'screen_share_audio';
+const SHARE = ['screen_share', 'screen_share_audio'] as const;
 
 /** The parts of the client's own track that the tests use as the client does. */
 interface ClientTrack {
@@ -241,6 +242,8 @@ const settle = () => Bun.sleep(5);
 
 /** What the page answers to the question before a track goes out. */
 let mayPublish = true;
+/** What `pause` and `resume` of the session joined last hold. */
+let hold: object = {};
 
 /** In the room with microphone and camera on. */
 async function join() {
@@ -252,7 +255,7 @@ async function join() {
   client.serverLists('camera', 'microphone');
   const pause: (hold: object) => Promise<void> = session.pauseSending!;
   const resume: (hold: object) => Promise<void> = session.resumeSending!;
-  const hold = {};
+  hold = {};
   return { session, pause: () => pause(hold), resume: async () => { await resume(hold); await settle(); } };
 }
 
@@ -357,10 +360,10 @@ describe('a track that is on its way when sending begins to wait', () => {
   async function shareOnItsWay() {
     const joined = await join();
     const confirmed = Promise.withResolvers<void>();
-    client.confirming.set('screen_share', confirmed.promise);
+    for (const source of SHARE) client.confirming.set(source, confirmed.promise);
     const sharing = joined.session.setScreenShare(true);
-    while (!client.announced.includes('screen_share')) await Bun.sleep(1);
-    expect(carries('screen_share')).toBe(track('screen_share').mediaStreamTrack.id);
+    while (!SHARE.every((source) => client.announced.includes(source))) await Bun.sleep(1);
+    expect(SHARE.map(carries)).toEqual(SHARE.map((source) => track(source).mediaStreamTrack.id));
     return { ...joined, given: sincePause('screen_share'), confirm: async () => { confirmed.resolve(); await sharing; await settle(); } };
   }
 
@@ -384,6 +387,96 @@ describe('a track that is on its way when sending begins to wait', () => {
     await session.setScreenShare(false);
     await resume();
     expect(left.track === null).toBe(true);
+    await session.leave();
+  });
+});
+
+describe('a share that may not go out by the time the server confirms it', () => {
+  for (const order of ['before', 'after'] as const) it(`never gets its senders back when sending goes on ${order} that`, async () => {
+    const { session, pause, resume } = await join();
+    const confirmed = Promise.withResolvers<void>();
+    for (const source of SHARE) client.confirming.set(source, confirmed.promise);
+    const sharing = session.setScreenShare(true);
+    while (!SHARE.every((source) => client.announced.includes(source))) await Bun.sleep(1);
+    const given = SHARE.map(sincePause);
+    const captures = SHARE.map(track);
+    await pause();
+    mayPublish = false;
+    if (order === 'before') await resume();
+    confirmed.resolve();
+    await sharing;
+    await settle();
+    if (order === 'after') await resume();
+    expect(given.flatMap((since) => since()).filter((id) => id !== null)).toEqual([]);
+    expect(captures.map(({ mediaStreamTrack }) => mediaStreamTrack.readyState)).toEqual(['ended', 'ended']);
+    expect([...client.participant.trackPublications.keys()].toSorted()).toEqual(['camera', 'microphone']);
+    await session.leave();
+  });
+});
+
+describe('a track that the browser does not put back on its sender', () => {
+  const local = (session: Awaited<ReturnType<typeof join>>['session']) => {
+    const { micOn, cameraOn, screenSharing, screenShareAudioOn } = session.getSnapshot().participants.find((p) => p.isLocal)!;
+    return [micOn, cameraOn, screenSharing, screenShareAudioOn];
+  };
+
+  it('is asked for once more, and then goes on', async () => {
+    const { session, pause } = await join();
+    await pause();
+    client.sender('microphone').refusals = 1;
+    expect(await session.resumeSending!(hold)).toBeUndefined();
+    expect([carries('microphone'), local(session)]).toEqual([track('microphone').mediaStreamTrack.id, [true, true, false, false]]);
+    await session.leave();
+  });
+
+  for (const source of ['microphone', 'camera'] as const) it(`turns the ${source} off, and the next press uses a sender of its own`, async () => {
+    const { session, pause } = await join();
+    await pause();
+    const [sender, capture] = [client.sender(source), track(source)];
+    sender.refusals = Infinity;
+    const isMic = source === 'microphone';
+    expect(await session.resumeSending!(hold)).toEqual({ mic: isMic, camera: !isMic, screenShare: false });
+    expect([capture.mediaStreamTrack.readyState, local(session)]).toEqual(['ended', [!isMic, isMic, false, false]]);
+    await (isMic ? session.setMicrophone(true) : session.setCamera(true));
+    await settle();
+    expect([client.sender(source) === sender, carries(source)]).toEqual([false, track(source).mediaStreamTrack.id]);
+    expect(local(session)).toEqual([true, true, false, false]);
+    await session.leave();
+  });
+
+  for (const source of SHARE) it(`stops the whole share for its ${source}`, async () => {
+    const { session, pause } = await join();
+    await session.setScreenShare(true);
+    await pause();
+    client.sender(source).refusals = Infinity;
+    expect(await session.resumeSending!(hold)).toEqual({ mic: false, camera: false, screenShare: true });
+    expect([SHARE.map((each) => track(each).mediaStreamTrack.readyState), local(session)]).toEqual([['ended', 'ended'], [true, true, false, false]]);
+    await session.leave();
+  });
+
+  it('is not named when its device was off', async () => {
+    const { session, pause } = await join();
+    await session.setMicrophone(false);
+    await pause();
+    client.sender('microphone').refusals = Infinity;
+    expect(await session.resumeSending!(hold)).toBeUndefined();
+    await session.setMicrophone(true);
+    await settle();
+    expect([carries('microphone'), local(session)]).toEqual([track('microphone').mediaStreamTrack.id, [true, true, false, false]]);
+    await session.leave();
+  });
+
+  it('is left to the next pause when that has begun meanwhile', async () => {
+    const { session, pause } = await join();
+    await pause();
+    client.sender('microphone').refusals = Infinity;
+    const resuming = session.resumeSending!(hold);
+    const next = {};
+    await session.pauseSending!(next);
+    expect([await resuming, local(session)]).toEqual([undefined, [true, true, false, false]]);
+    client.sender('microphone').refusals = 0;
+    await session.resumeSending!(next);
+    expect(carries('microphone')).toBe(track('microphone').mediaStreamTrack.id);
     await session.leave();
   });
 });
