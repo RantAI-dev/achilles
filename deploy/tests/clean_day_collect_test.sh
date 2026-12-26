@@ -159,6 +159,51 @@ teardown
 journal() { printf '%s.250000 vm deploy.sh[%s]: achilles-staging: %s\n' "$(date -u -d "$1" +%s)" "$2" "$3" >>"$M/deploy.journal"; }
 deployed() { journal "2026-12-25T$1Z" 7 "deployed $2"; }
 
+setup "old lines that docker drops during the collection hide no event"
+machine
+echo "2026-12-25T00:10:00.000000000Z thread 'main' (7) panicked at src/main.rs:4:5:" >"$M/media.log"
+echo ": >'$M/oldest.log'; echo '2026-12-25T11:00:00.000000000Z {}' >'$M/media.log'" >"$M/after-logs"
+run_day 2026-12-25 || fail "$(cat "$T/err")"
+assert_row "panics" "not clean" "rust thread panic" "$M/out/2026-12-25"
+[ "$(grep -c "^logs .*$MEDIA" "$M/calls")" = 1 ] || fail "the log was not read once: $(cat "$M/calls")"
+# From the next read on, the oldest line is from the day.
+run_day 2026-12-25 || fail "$(cat "$T/err")"
+assert_row "panics" "can not be told" "the oldest line is from 2026-12-25T11:00:00.000Z" "$M/out/2026-12-25"
+teardown
+
+setup "a container that is replaced or starts again during the collection leaves the log open"
+machine
+for run in '4567cdef 2026-12-01T00:00:00Z' '0123abcd 2026-12-26T00:15:01Z'; do
+  container_is 0 2026-12-01T00:00:00Z
+  echo "echo '$run' >'$M/run'" >"$M/after-logs"
+  run_day 2026-12-25 || fail "$(cat "$T/err")"
+  assert_row "panics" "can not be told" "$MEDIA: logs unreadable" "$M/out/2026-12-25"
+done
+teardown
+
+setup "a line that was cut leaves the log open"
+machine
+echo '2026-12-25T09:00:00.000000000Z {"level":"error","msg":"the shutdown was cut off"' >"$M/media.log"
+run_day 2026-12-25 || fail "$(cat "$T/err")"
+for row in "panics" "lost work" "unknown errors"; do
+  assert_row "$row" "can not be told" "$MEDIA: logs unreadable" "$M/out/2026-12-25"
+done
+teardown
+
+setup "a folder that can not be closed to others stops the collection"
+machine
+# Only for a folder: the program also closes the file it writes.
+cat >"$M/fakebin/chmod" <<'SH'
+#!/bin/sh
+[ "$1" = 700 ] || exit 0
+echo "chmod: not permitted" >&2
+exit 1
+SH
+chmod +x "$M/fakebin/chmod"
+if run_day 2026-12-25; then fail "the collection went on"; fi
+grep -qF "not permitted" "$T/err" || fail "nothing says why: $(cat "$T/err")"
+teardown
+
 setup "every deploy of the day that is known to have worked counts, and no other"
 machine
 for dump in 030000Z-aaaaaaa 033000Z-aaaaaaa 040000Z-bbbbbbb 050000Z-ccccccc 053000Z-ccccccc 060000Z-ddddddd 060200Z-bbbbbbb; do

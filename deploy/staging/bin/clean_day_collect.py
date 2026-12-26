@@ -55,11 +55,6 @@ def cmd_compared_start(out_dir, day):
     print(before.doc["windowStart"] if before else f"{day}T00:00:00Z")
 
 
-def cmd_first_ts():
-    first, _ = next(log_lines(), (None, ""))
-    print(fmt_ts(first) if first else "")
-
-
 def cmd_reduce(patterns_path, is_api_s, day_start, day_end):
     start, end = parse_ts(day_start), parse_ts(day_end)
     is_api = is_api_s == "1"
@@ -75,7 +70,7 @@ def cmd_reduce(patterns_path, is_api_s, day_start, day_end):
         if cat == "known_error" and field == "msg" and match_kind == "exact"
     }
 
-    events, gaps, readable = [], [], True
+    events, gaps, readable, oldest = [], [], True, None
     prev_ts = None
     sent_again = {}
     http_refusals = {"401": 0, "403": 0}
@@ -84,15 +79,17 @@ def cmd_reduce(patterns_path, is_api_s, day_start, day_end):
         if ts is None:
             readable = False
             continue
+        oldest = oldest or fmt_ts(ts)
         if not start <= ts < end:
             continue
         obj = None
         stripped = body.strip()
-        if stripped.startswith("{") and stripped.endswith("}"):
+        if stripped.startswith("{"):
             try:
                 obj = json.loads(stripped)
             except ValueError:
-                obj = None
+                # A line that was cut: nobody knows what it said.
+                readable = False
 
         if prev_ts is not None and (ts - prev_ts).total_seconds() > 300:
             gaps.append({"fromTs": fmt_ts(prev_ts), "toTs": fmt_ts(ts), "seconds": int((ts - prev_ts).total_seconds())})
@@ -152,19 +149,18 @@ def cmd_reduce(patterns_path, is_api_s, day_start, day_end):
                 events.append({"ts": ts_out, "category": "unknown_error", "unknownSha256": short_hash(msg)})
 
     events += [{"ts": ts, "category": "unanswered"} for times in sent_again.values() for ts in times]
-    print(json.dumps({"readable": readable, "gaps": gaps, "events": events, "httpRefusals": http_refusals}, sort_keys=True))
+    logs = {"readable": readable, "oldestTs": oldest, "gaps": gaps, "events": events, "httpRefusals": http_refusals}
+    print(json.dumps(logs, sort_keys=True))
 
 
-def cmd_container(name, state_path, digest_path, logs_path, log_rc, oldest_ts):
+def cmd_container(name, image, state_path, digest_path, logs_path, log_rc):
     state = load_json(state_path)
-    image = state.pop("image")
     digests = [d.split("@", 1)[1] for d in load_json(digest_path) or [] if "@sha256:" in d]
     try:
         logs = load_json(logs_path)
     except ValueError:
-        logs = {"readable": False, "gaps": [], "events": []}
+        logs = {"readable": False, "oldestTs": None, "gaps": [], "events": []}
     logs["readable"] = logs["readable"] and log_rc == "0"
-    logs["oldestTs"] = oldest_ts or None
     found = {"name": name, "present": True, "imageDigest": digests[0] if digests else image, "logs": logs}
     print(json.dumps(found | state, sort_keys=True))
 
@@ -230,9 +226,7 @@ def cmd_assemble(day, day_start, day_end, collected_at, media_server, logs_whole
 
 def main():
     cmd = sys.argv[1]
-    if cmd == "first-ts":
-        cmd_first_ts()
-    elif cmd == "reduce":
+    if cmd == "reduce":
         cmd_reduce(*sys.argv[2:6])
     elif cmd == "compared-start":
         cmd_compared_start(*sys.argv[2:4])
