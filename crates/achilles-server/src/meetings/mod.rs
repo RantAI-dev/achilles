@@ -224,12 +224,8 @@ impl MeetingsState {
         self.media.is_some()
     }
 
-    pub(crate) fn recording_egress_enabled(&self) -> bool {
-        self.recording.config.egress_enabled
-    }
-
     pub(crate) fn detail_response(&self, detail: MeetingDetail) -> MeetingDetailResponse {
-        MeetingDetailResponse::new(detail, self.recording_egress_enabled())
+        MeetingDetailResponse::new(detail, self.can_start_recordings())
     }
 
     /// Whether a new recording can start: the `rust` recorder is chosen, or Go Egress is switched

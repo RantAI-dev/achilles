@@ -55,13 +55,28 @@ fn post(path: &str, cookie: &str) -> String {
     )
 }
 
-async fn capabilities(port: u16, cookie: &str) -> Value {
-    let me = format!(
-        "GET /v1/auth/me HTTP/1.1\r\nHost: localhost\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
+async fn answer(port: u16, request: String) -> Value {
+    let response = http_exchange(port, request).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    serde_json::from_str(&response.body).unwrap()
+}
+
+async fn get(port: u16, path: &str, cookie: &str) -> Value {
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: localhost\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
     );
-    let response = http_exchange(port, me).await;
-    assert_eq!(response.status, 200);
-    serde_json::from_str::<Value>(&response.body).unwrap()["capabilities"].clone()
+    answer(port, request).await
+}
+
+async fn capabilities(port: u16, cookie: &str) -> Value {
+    get(port, "/v1/auth/me", cookie).await["capabilities"].clone()
+}
+
+/// `isDeviceHoldRequired` on the meeting and on a join.
+async fn hold_in_answers(port: u16, meeting: &str, cookie: &str) -> [Value; 2] {
+    let detail = get(port, meeting, cookie).await;
+    let joined = answer(port, post(&format!("{meeting}/join"), cookie)).await;
+    [detail, joined].map(|m| m["isDeviceHoldRequired"].clone())
 }
 
 #[tokio::test]
@@ -71,7 +86,8 @@ async fn binary_starts_with_the_rust_recorder_and_stops_it_after_the_setting_goe
     let (_, _, meeting_id, _, _, cookie) = setup_org_host_and_meeting(&db.pool, &auth_svc).await;
     let (s3_port, s3_stop, _requests) = spawn_empty_s3_server().await;
     let db_url = db.url();
-    let recordings = format!("/v1/meetings/{meeting_id}/recordings");
+    let meeting = format!("/v1/meetings/{meeting_id}");
+    let recordings = format!("{meeting}/recordings");
     let offers_recording = json!("meetings.recording");
 
     let (mut guard, port) = ready_server(&db_url, s3_port, "rust").await;
@@ -80,6 +96,9 @@ async fn binary_starts_with_the_rust_recorder_and_stops_it_after_the_setting_goe
         caps.as_array().unwrap().contains(&offers_recording),
         "{caps}"
     );
+    // Nothing is recorded yet, but it can begin while somebody is cut off.
+    let held = [json!(true), json!(true)];
+    assert_eq!(hold_in_answers(port, &meeting, &cookie).await, held);
 
     let started = http_exchange(port, post(&recordings, &cookie)).await;
     assert_eq!(started.status, 201, "{}", started.body);
@@ -107,6 +126,7 @@ async fn binary_starts_with_the_rust_recorder_and_stops_it_after_the_setting_goe
         !caps.as_array().unwrap().contains(&offers_recording),
         "{caps}"
     );
+    assert_eq!(hold_in_answers(port, &meeting, &cookie).await, held);
     let refused = http_exchange(port, post(&recordings, &cookie)).await;
     assert_eq!(refused.status, 503, "{}", refused.body);
     let stopped = http_exchange(port, post(&stop, &cookie)).await;
