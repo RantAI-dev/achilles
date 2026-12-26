@@ -248,9 +248,9 @@ function askThePerson(params: RoomSnapshotParams, recordingId: string | null): v
   const check = consent.roomCheck;
   const { participants, mutedByHost, isRecording } = session.getSnapshot();
   const base = resolveReconnectMediaBase(consent.preReconnectMedia, consent.pendingConnectRestore, participants.find((p) => p.isLocal));
-  // The media session has turned them off already, unless it failed to.
+  // The media session has turned them off already, unless it failed to. A share can have begun since.
   check.isChangingDevices = true;
-  turnDevicesOff(session, consent);
+  turnDevicesOff(session, consent, true);
   const willEnableMic = base.micOn && !mutedByHost;
   const willEnableCamera = base.cameraOn;
   // Without the room's flag it is a notice like any other in the meeting, which closes when the recording ends.
