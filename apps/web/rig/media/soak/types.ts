@@ -89,6 +89,8 @@ export interface ServerSample {
   restarts: number | null;
   running: boolean | null;
   panicLines: number | null;
+  /** Up to when, on the run's clock, the log was read for panic lines. A failed read leaves it where it was. */
+  panicsReadTo?: number;
   firstPanicAt?: number;
   firstPanicText?: string;
 }

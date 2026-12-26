@@ -6,8 +6,10 @@ import type { Host } from '../../cases/host.ts';
 import type { CalmWatcher } from '../calm.ts';
 import { createSoakClock } from '../clock.ts';
 import type { SoakDocker } from '../docker.ts';
+import { judgeSoak } from '../judge.ts';
 import { createSampler } from '../sampler.ts';
 import type { Sample } from '../types.ts';
+import { baseConfig, rowOf, T0 } from './made.ts';
 
 function fakeLogDocker(lines: { atWallMs: number; text: string }[], shouldFail: () => boolean = () => false) {
   let requestedTimestamps: boolean | undefined;
@@ -264,5 +266,56 @@ describe('what a sample keeps', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('how far the log was read for panic lines', () => {
+  /** Four samples, 10 s apart. The reads of the named ones fail. */
+  async function taken(failing: number[], lines: { atWallMs: number; text: string }[] = []) {
+    const dir = mkdtempSync(join(tmpdir(), 'soak-panic-read-'));
+    try {
+      let mono = 0;
+      let nth = 0;
+      const { docker } = fakeLogDocker(lines, () => failing.includes(nth));
+      const take = createSampler({
+        outDir: dir,
+        docker,
+        host: { roomSizes: async () => [] } as unknown as Host,
+        calm: { drainCounters: () => ({ disconnects: 0, reconnects: 0 }) } as unknown as CalmWatcher,
+        clock: createSoakClock({ nowMono: () => mono, nowWall: () => T0 + mono }),
+        getState: minimalState,
+      });
+      const samples: Sample[] = [];
+      for (nth = 1; nth <= 4; nth++) {
+        mono = nth * 10_000;
+        samples.push(await take());
+      }
+      return samples;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const serverRow = (samples: Sample[]) => rowOf(judgeSoak({ config: baseConfig(false), acts: [], samples, calmMinutes: [] }), 'Server');
+
+  test('the row can not tell when the last read failed', async () => {
+    const samples = await taken([4]);
+    expect(samples.map((s) => s.server.panicsReadTo)).toEqual([T0 + 10_000, T0 + 20_000, T0 + 30_000, T0 + 30_000]);
+    const row = serverRow(samples);
+    expect(row.outcome).toBe('can-not-tell');
+    expect(row.detail).toBe("the server's log was not read after +30 s");
+  });
+
+  test('a failed read that a later one covers changes nothing', async () => {
+    expect(serverRow(await taken([2])).outcome).toBe('holds');
+  });
+
+  test('a panic line that was seen fails also when the last read failed', async () => {
+    expect(serverRow(await taken([4], [{ atWallMs: T0 + 5000, text: 'panic: seen early' }])).outcome).toBe('fails');
+  });
+
+  test('a token across the 160th character of a panic line is cut out', async () => {
+    const token = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiJhbmEifQ', 'x'.repeat(43)].join('.');
+    const samples = await taken([], [{ atWallMs: T0 + 5000, text: `panic: ${'y'.repeat(130)} ${token}` }]);
+    expect(samples[0]!.server.firstPanicText).toBe(`panic: ${'y'.repeat(130)} <token>`);
   });
 });

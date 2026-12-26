@@ -84,7 +84,8 @@ export function createSampler(given: {
         panicLines++;
         if (firstPanicAt === undefined) {
           firstPanicAt = now;
-          firstPanicText = redact(body.slice(0, 160), given.secrets);
+          // Cut after, or a token that lies across the cut is no longer known as one.
+          firstPanicText = redact(body, given.secrets).slice(0, 160);
         }
       }
     } catch {
@@ -120,6 +121,7 @@ export function createSampler(given: {
       ...serverMeta,
       openFiles,
       panicLines,
+      panicsReadTo: lastPanicCheck,
       ...(firstPanicAt !== undefined ? { firstPanicAt, firstPanicText } : {}),
     };
 
