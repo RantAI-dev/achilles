@@ -142,6 +142,10 @@ name = "team_delete_meetings_pg"
 required-features = ["pg-tests"]
 
 [[test]]
+name = "recording_file_types_pg"
+required-features = ["pg-tests"]
+
+[[test]]
 name = "recordings_wiring_pg"
 required-features = ["pg-tests"]
 
