@@ -48,12 +48,12 @@ command -v python3 >/dev/null 2>&1 || {
 
 if [ "$mode" = "count" ]; then
   [ "${#count_files[@]}" -gt 0 ] || usage
-  exec python3 -I "$judge_py" count "${count_files[@]}"
+  exec python3 -IB "$judge_py" count "${count_files[@]}"
 fi
 if [ "$mode" = "missed" ]; then
   [ -n "$day_dir" ] && [ -n "$missed_date" ] || usage
-  exec python3 -I "$judge_py" missed "$day_dir" "$missed_date" "$prev_verdict_file"
+  exec python3 -IB "$judge_py" missed "$day_dir" "$missed_date" "$prev_verdict_file"
 fi
 
 [ -n "$day_dir" ] || usage
-exec python3 -I "$judge_py" judge "$day_dir" "$prev_dir" "$prev_verdict_file" "$patterns_file"
+exec python3 -IB "$judge_py" judge "$day_dir" "$prev_dir" "$prev_verdict_file" "$patterns_file"
