@@ -83,3 +83,101 @@ for (const [way, connectAgain] of ways) {
     }
   });
 }
+
+describe('a withdrawal that no try of the usual ones could store, on a connection that a full reconnect has replaced', () => {
+  const restart = ways[1]![1];
+  const LONG = 70_000;
+
+  /** The devices, the notice, the line and what the new connection sent are the same afterwards. */
+  async function changesNothing(page: Page, second: string, rowsOf: (id: string) => unknown, work: () => Promise<void>) {
+    const seen = () => [page.live(), page.notice(), page.line(), rowsOf(second), FakeRoom.timesOff, page.state().consentControls.afterWithdrawal, shown(NOT_WITHDRAWN)];
+    const before = seen();
+    await work();
+    expect(seen()).toEqual(before);
+  }
+
+  for (const stays of [false, true]) {
+    it(`is stored once the server answers again, ${stays ? 'after a Stay on the new one' : 'with the notice open'}`, async () => {
+      const { page, first, second, rowsOf } = await onNextConnection(restart);
+      if (stays) await page.stay();
+      await changesNothing(page, second, rowsOf, async () => {
+        await page.pass(LONG);
+        page.withdrawalAnswer();
+        const tries = rowsOf(first).length;
+        await page.pass(31_000);
+        expect(rowsOf(first).slice(tries)).toEqual(['withdraw']);
+        await page.pass(LONG);
+        expect(rowsOf(first).length - tries).toBe(1);
+      });
+      page.stop();
+    });
+  }
+
+  it('waits longer from one try to the next, and at most 30 s', async () => {
+    const { page, first, rowsOf } = await onNextConnection(restart);
+    const at: number[] = [];
+    for (let second = 0; second < 130; second += 1) {
+      const before = rowsOf(first).length;
+      await page.pass(1_000);
+      if (rowsOf(first).length > before) at.push(second);
+    }
+    const waits = at.slice(1).map((time, index) => time - at[index]!);
+    expect(waits).toEqual(waits.toSorted((a, b) => a - b));
+    expect([waits.at(-1), waits.at(-2)]).toEqual([30, 30]);
+    page.stop();
+  });
+
+  it('starts again when its tries had ended before the reconnect', async () => {
+    const page = await openPage(enforced(REC_1), true);
+    await page.join();
+    await page.stay();
+    page.withdrawalAnswer(unreachable);
+    await page.withdraw();
+    await page.pass(20_000);
+    const first = page.connectionId();
+    const rows = () => page.rows().filter((row) => row === `rec-1 ${first} withdraw`).length;
+    const tries = rows();
+    expect(shown(NOT_WITHDRAWN)).toBe(true);
+    await restart(page);
+    await page.pass(LONG);
+    expect(rows()).toBeGreaterThan(tries + 3);
+    page.withdrawalAnswer();
+    const before = rows();
+    await page.pass(2 * LONG);
+    expect([rows() - before, page.notice(), page.state().consentControls.afterWithdrawal]).toEqual([1, 'rec-1', false]);
+    page.stop();
+  });
+
+  const lasts: [string, (page: Page) => Promise<void>][] = [
+    ['the recording has ended', async (page) => { page.serverSays(null); await page.event('rec-1', 'processing', 30, true); }],
+    ['a poll names no recording', async (page) => { page.serverSays(null); await page.flag(false); await page.poll(); }],
+    ['the person has left the meeting', (page) => page.leaveRoom()],
+    ['the person has left and joined again', async (page) => { await page.leaveRoom(); await page.join(); }],
+    ['the server has turned it down', async (page) => { page.withdrawalAnswer(fail('conflict')); await page.pass(31_000); }],
+  ];
+  for (const [name, happens] of lasts) {
+    it(`is not sent again once ${name}`, async () => {
+      const { page, first, rowsOf } = await onNextConnection(restart);
+      await page.pass(LONG);
+      await happens(page);
+      const tries = rowsOf(first).length;
+      await page.pass(2 * LONG);
+      expect(rowsOf(first).length).toBe(tries);
+      page.stop();
+    });
+  }
+
+  it('goes on when the server names that recording again', async () => {
+    const { page, first, rowsOf } = await onNextConnection(restart);
+    await page.pass(LONG);
+    page.serverSays(null);
+    await page.flag(false);
+    await page.poll();
+    page.serverSays(enforced(REC_1));
+    await page.poll();
+    const tries = rowsOf(first).length;
+    await page.pass(LONG);
+    expect(rowsOf(first).length).toBeGreaterThan(tries);
+    page.stop();
+  });
+});

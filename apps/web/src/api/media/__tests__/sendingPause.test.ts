@@ -594,6 +594,29 @@ describe('a track that the browser does not put back on its sender', () => {
   });
 });
 
+describe('a share that the server confirms after a wait', () => {
+  for (const source of SHARE) it(`stops as a whole when the browser does not put its ${source} back, and its press says so`, async () => {
+    const { session, pause, resume } = await join();
+    const confirmed = Promise.withResolvers<void>();
+    for (const each of SHARE) client.confirming.set(each, confirmed.promise);
+    const sharing = session.setScreenShare(true).then(() => 'shared', () => 'not shared');
+    while (!SHARE.every((each) => client.announced.includes(each))) await Bun.sleep(1);
+    const captures = SHARE.map(track);
+    await pause();
+    client.sender(source).refusals = Infinity;
+    await resume();
+    confirmed.resolve();
+    expect(await sharing).toBe('not shared');
+    expect([captures.map(({ mediaStreamTrack }) => mediaStreamTrack.readyState), local(session)]).toEqual([['ended', 'ended'], [true, true, false, false]]);
+    // The browser's window opens only with the next press.
+    expect(client.captured.filter((each) => each.source === source).length).toBe(1);
+    client.confirming.clear();
+    await session.setScreenShare(true);
+    expect([SHARE.map(carries), local(session)]).toEqual([SHARE.map((each) => track(each).mediaStreamTrack.id), [true, true, true, true]]);
+    await session.leave();
+  });
+});
+
 describe('a sender that is made while sending waits', () => {
   it('stays empty when sending goes on, if its track may not go out', async () => {
     const { session, pause, resume } = await join();

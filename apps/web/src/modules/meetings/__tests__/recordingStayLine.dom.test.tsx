@@ -19,7 +19,7 @@ afterEach(() => { cleanup(); reset(); jest.useRealTimers(); });
 const NOT_STORED = 'Your answer could not be stored, so you are not being recorded.';
 const NOT_CONFIRMED = 'We could not confirm that your answer was stored. You may be in the recording.';
 const CANNOT_WITHDRAW =
-  'Could not withdraw your consent. Your microphone, camera and screen share were turned off. Leave the meeting if you no longer want to be recorded.';
+  'Could not withdraw your consent. Your microphone, camera and screen share are not being sent. Leave the meeting if you no longer want to be recorded.';
 const STAY = 'Stay in the recording';
 const WITHDRAW = 'Withdraw consent';
 const REFUSED_LINE = 'You can turn on your microphone, camera and screen share again once you stay in the recording or it has ended.';

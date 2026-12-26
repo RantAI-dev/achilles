@@ -144,7 +144,7 @@ describe('whether the page says that the others still hear and see the person', 
     const wait = await waiting(page, refused);
     await wait.release();
     expect([page.live(), isStillHeard()]).toEqual(['nothing', false]);
-    expect(screen.queryByText(/Your microphone, camera and screen share were turned off\./) !== null).toBe(true);
+    expect(screen.queryByText(/Your microphone, camera and screen share are not being sent\./) !== null).toBe(true);
     await act(async () => { page.state().consentControls.stay(); });
     await settle();
     expect(isStillHeard()).toBe(true);
