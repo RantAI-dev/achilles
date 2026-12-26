@@ -10,8 +10,12 @@
  *
  * The client cannot start a track that is on no connection, so such a track is started when it is
  * published again. Otherwise the client would take the next pause of it for done already.
+ *
+ * A track that the browser does not put back on its sender is turned off (silentTracks.ts).
  */
+import type { DevicesNotBack } from './mediaSession';
 import { createSenderGate } from './senderGate';
+import { turnOffSilent } from './silentTracks';
 
 interface PausableTrack {
   isUpstreamPaused?: boolean;
@@ -22,15 +26,22 @@ interface PausableTrack {
 }
 
 interface PausingRoom {
-  localParticipant: { trackPublications?: { values(): Iterable<{ track?: unknown }> } };
+  localParticipant: Parameters<typeof turnOffSilent>[0] & { trackPublications?: { values(): Iterable<{ track?: unknown }> } };
   on(event: string, listener: () => void): unknown;
 }
 
 const isPausable = (track: unknown): track is PausableTrack =>
   typeof (track as PausableTrack | undefined)?.pauseUpstream === 'function';
 
+interface Surroundings {
+  /** Runs right before the tracks go back on their senders. */
+  beforeResume(): void;
+  /** The connection is being replaced: its senders say nothing about the tracks, which go out on the next one. */
+  isReplaced(): boolean;
+}
+
 /** `events` are the client's names for "a local track was published" and "a track sends again". */
-export function createSendingPause(room: object, events: { published: string; resumed: string }) {
+export function createSendingPause(room: object, events: { published: string; resumed: string }, around?: Surroundings) {
   const { localParticipant } = room as PausingRoom;
   const gate = createSenderGate(room);
   const holds = new Set<object>();
@@ -71,8 +82,9 @@ export function createSendingPause(room: object, events: { published: string; re
       await holdAll();
     },
     /** Ends this hold only: sending goes on with the end of the last one. Safe to call twice, and without a pause. */
-    async resumeSending(hold: object): Promise<void> {
-      if (!holds.delete(hold) || isPaused()) return;
+    async resumeSending(hold: object): Promise<DevicesNotBack | undefined> {
+      if (!holds.delete(hold) || isPaused()) return undefined;
+      around?.beforeResume();
       gate.open();
       const tracks = [...held];
       held.clear();
@@ -81,6 +93,9 @@ export function createSendingPause(room: object, events: { published: string; re
         forget();
         return start(track);
       }));
+      const missing = await gate.missing();
+      if (missing.length === 0 || isPaused() || around?.isReplaced()) return undefined;
+      return turnOffSilent(localParticipant, missing);
     },
     /** The session is leaving: nothing goes out from here on, whoever ends a pause after this. */
     endSending(): void {

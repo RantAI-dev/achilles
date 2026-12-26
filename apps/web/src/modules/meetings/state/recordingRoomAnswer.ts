@@ -19,7 +19,7 @@ import {
   isUnconsentedRecording,
 } from './recordingConsentRunTracker';
 import {
-  clearDevicesBack, endHold, followHeldDevices, noteDevicesBack, noteShareStopped, notifyRoomCheck, startRoomCheck, waitsForAnswer, type RoomAnswers, type RoomCheck,
+  clearDevicesBack, clearDevicesNotBack, endHold, followHeldDevices, noteDevicesBack, noteShareStopped, notifyRoomCheck, startRoomCheck, waitsForAnswer, type RoomAnswers, type RoomCheck,
 } from './recordingRoomCheck';
 import { hasOpenWithdrawal, openWithdrawals } from './recordingConsentSend';
 import { namedAt, noteJoin, noteNamed } from './recordingNaming';
@@ -543,6 +543,8 @@ export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void
   const back = check.devicesBack;
   const now = localFlags(snapshot);
   if (back && ((back.mic && !now?.micOn) || (back.camera && !now?.cameraOn))) clearDevicesBack(check);
+  const notBack = check.devicesNotBack;
+  if (notBack && now && ((notBack.mic && now.micOn) || (notBack.camera && now.cameraOn) || (notBack.screenShare && now.screenSharing))) clearDevicesNotBack(check);
   const turnOff = decision.shouldDisableLocal;
   check.lastLocal = check.isHolding && !turnOff && (reconnected || check.lastLocal) ? localFlags(snapshot) : null;
   if (turnOff) turnDevicesOff(session, consent, turnOff);

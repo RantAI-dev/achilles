@@ -43,8 +43,6 @@ interface Entry extends ConnectionConsent {
   job: number;
   /** Set while the delivery waits for its next try: ends that wait. */
   endWait: (() => void) | null;
-  /** The Stay as it was when the person withdrew; it stands when the recorder cannot apply the withdrawal. */
-  beforeWithdrawal: Pick<Entry, 'status' | 'notStored' | 'mayBeStored'> | null;
 }
 
 interface OpenWithdrawal {
@@ -88,7 +86,7 @@ function entryOf(recordingId: string, connectionId: string): Entry {
   let entry = entries.get(key);
   if (!entry) {
     entry = {
-      revision: 0, status: 'idle', failedEpoch: 0, job: 0, endWait: null, beforeWithdrawal: null,
+      revision: 0, status: 'idle', failedEpoch: 0, job: 0, endWait: null,
       notStored: false, mayBeStored: false, isStoring: false, isWithdrawing: false, withdrawFailure: null, isStopped: false,
     };
     entries.set(key, entry);
@@ -304,17 +302,13 @@ async function deliverWithdraw(
 
 /**
  * Done only when the server answers `withdraw`: the recorder leaves the person out and the notice asks
- * again. A recorder that cannot apply it leaves the Stay before it standing. Any other failure turns the devices off.
+ * again. Any refusal and any failure turns the devices off, until a withdrawal or a new Stay is stored.
  */
 export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () => Promise<void>): Promise<'done' | WithdrawFailure | null> {
   const { meetingId, recordingId, connectionId } = target;
   const key = keyOf(recordingId, connectionId);
   const entry = entryOf(recordingId, connectionId);
   if (entry.isWithdrawing) return null;
-  if (!entry.isStopped) {
-    const { notStored, mayBeStored } = entry;
-    entry.beforeWithdrawal = { status: entry.status === 'sending' ? 'idle' : entry.status, notStored, mayBeStored };
-  }
   cancel(entry);
   entry.status = 'idle';
   entry.isWithdrawing = true;
@@ -329,7 +323,7 @@ export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () =
   const outcome = await deliverWithdraw(target, entry, turnOffOwnTracks);
   // A reset drops the entry: the answer then belongs to nobody.
   if (outcome === null || entries.get(key) !== entry) return null;
-  if (outcome === 'failed') await turnOffOwnTracks();
+  if (outcome !== 'done') await turnOffOwnTracks();
   entry.isWithdrawing = false;
   if (outcome === 'done') withdrawn.add(recordingId);
   if (block.isLeft) {
@@ -345,14 +339,8 @@ export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () =
     forgetRecordingConsent(recordingId);
   } else {
     entry.withdrawFailure = outcome;
-    if (outcome === 'unsupported') {
-      Object.assign(entry, entry.beforeWithdrawal);
-      entry.isStopped = false;
-      blocked.delete(key);
-    } else {
-      entry.isStopped = true;
-      block.failed = true;
-    }
+    entry.isStopped = true;
+    block.failed = true;
   }
   notify();
   return outcome;

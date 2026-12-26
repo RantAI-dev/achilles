@@ -30,16 +30,18 @@ export function createKeptTracks(room: object, onChange: () => void) {
   const { localParticipant } = room as { localParticipant: { publishTrack?(track: KeptTrack, options: unknown): Promise<unknown> } };
   let decision: { made: Promise<void>; make: () => void } | null = null;
   let hasEnded = false;
+  let tellGone = (_track: KeptTrack): void => undefined;
   const waiting = new Map<string, Kept>();
   const comingBack = new Map<string, { kept: Kept; done: Promise<void> }>();
 
   const publishAgain = async (kept: Kept): Promise<void> => {
     try {
       await kept.isFree?.catch(() => undefined);
-      if (!kept.isOff) await localParticipant.publishTrack?.(kept.track, kept.options);
+      if (goesOut(kept)) return void (await localParticipant.publishTrack?.(kept.track, kept.options));
     } catch {
       kept.track.stop();
     }
+    tellGone(kept.track);
   };
   const bringBack = (kept: Kept): void => {
     const { source } = kept.track;
@@ -50,6 +52,8 @@ export function createKeptTracks(room: object, onChange: () => void) {
     comingBack.set(source, { kept, done });
   };
   const isLive = ({ track, isOff }: Kept): boolean => !isOff && !track.isMuted && track.mediaStreamTrack.readyState !== 'ended';
+  /** A muted track goes out muted, so that it can be turned on later without a new capture. */
+  const goesOut = (kept: Kept): boolean => !kept.isOff && (kept.track.isMuted === true || isLive(kept));
   const stop = (source: string): void => {
     for (const kept of [waiting.get(source), comingBack.get(source)?.kept]) {
       if (!kept) continue;
@@ -85,10 +89,17 @@ export function createKeptTracks(room: object, onChange: () => void) {
       else bringBack({ track, options, isFree });
       onChange();
     },
-    /** The decision after the reconnect. A track that may not go out stops, and a muted one goes out muted. */
+    /** `listener` gets each kept track that does not come back. */
+    onGone(listener: (track: KeptTrack) => void): void { tellGone = listener; },
+    /** This track does not come back, whatever is kept for its device by now. */
+    forget(track: object): void {
+      for (const kept of [...waiting.values(), ...[...comingBack.values()].map((back) => back.kept)]) if (kept.track === track) kept.isOff = true;
+    },
+    /** The decision after the reconnect. A track that may not go out stops. */
     end(mayPublish: boolean): void {
       if (!mayPublish) [...waiting.keys()].forEach(stop);
-      const kept = [...waiting.values()].filter((each) => each.track.isMuted || isLive(each));
+      for (const each of waiting.values()) if (!goesOut(each)) tellGone(each.track);
+      const kept = [...waiting.values()].filter(goesOut);
       waiting.clear();
       decide();
       kept.forEach(bringBack);

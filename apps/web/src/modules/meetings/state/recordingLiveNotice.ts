@@ -4,6 +4,7 @@ import { resolveReconnectMediaBase, type RecordingConsentPrompt, type SessionCon
 import { turnDevicesOff } from './recordingNoticeDevices';
 import { bringDevicesBack, endFailedCheck, followedWithdrawal, keepWanted, leaveDevicesOff, turnOffForWithdrawal } from './recordingRoomAnswer';
 import { notifyRoomCheck } from './recordingRoomCheck';
+import { holdSendingAgain } from './recordingSendingWait';
 
 /**
  * Moves the page to `next`. The devices go off as a notice opens that keeps them off. They come back when it closes
@@ -23,7 +24,10 @@ export function followLiveNotice(params: {
   if (session) {
     // The server named a recording again after the page saw its end. A withdrawal from it has no answer, so the
     // devices go off as after a try that failed, until that answer or a Stay.
-    for (const recordingId of consent.roomCheck.answers?.namedAgain() ?? []) void turnOffForWithdrawal(session, consent, recordingId);
+    for (const recordingId of consent.roomCheck.answers?.namedAgain() ?? []) {
+      holdSendingAgain(session, consent, recordingId);
+      void turnOffForWithdrawal(session, consent, recordingId);
+    }
   }
   const followed = followedWithdrawal(consent);
   // No press by the person is needed for the devices that a withdrawal keeps off, once that recording is over, after a
