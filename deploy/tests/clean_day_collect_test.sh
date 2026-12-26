@@ -181,6 +181,13 @@ for run in '4567cdef 2026-12-01T00:00:00Z' '0123abcd 2026-12-26T00:15:01Z'; do
 done
 teardown
 
+setup "a container without a health check is read like any other"
+machine
+container_is 0 2026-12-01T00:00:00Z none
+run_day 2026-12-25 || fail "$(cat "$T/err")"
+collected 'assert m["present"] and m["health"] == "none" and m["logs"]["readable"], m'
+teardown
+
 setup "a line that was cut leaves the log open"
 machine
 echo '2026-12-25T09:00:00.000000000Z {"level":"error","msg":"the shutdown was cut off"' >"$M/media.log"
