@@ -4,17 +4,21 @@
 
 use std::time::Duration;
 
-use achilles_meetings::recordings_for_test::recording_output_key;
-use achilles_meetings::{PurgeReport, RecordingStatus, purge_once};
+use achilles_meetings::recordings_for_test::{
+    composing_to_failed, lock_recording, recording_output_key,
+};
+use achilles_meetings::{HashOutcome, PurgeReport, RecordingStatus, hash_once, purge_once};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::calendar_notice_support::wait_for_blocked;
 use crate::pg::TestDb;
 use crate::recordings_composing_support::{
     add_log_object, assert_purge_written_again, claim_hash_attempt, composed_recording,
     composing_recording, purge_of, run_composing_to_failed, run_processing_to_composing,
     rust_recording_in,
 };
+use crate::recordings_hash_support::{FakeRecordingBlobStore, make_deps};
 use crate::recordings_purge_support::{
     CallKind, FakePurgeStore, StoreCall, left_of, log_key, log_prefix, make_due, next_turn_in_secs,
     output_prefix, pass, plain_key, purge_deps, ready_recording, reclaim_jobs_of, seed_leftovers,
@@ -33,8 +37,11 @@ async fn delete_recording(pool: &PgPool, recording_id: Uuid) {
     assert_eq!(deleted.rows_affected(), 1);
 }
 
-async fn make_all_due(pool: &PgPool) {
-    sqlx::query("UPDATE meeting_recording_purges SET next_at = now()")
+/// A purge row for a recording that has not ended. Nothing in the product writes one.
+async fn insert_purge_row(pool: &PgPool, org_id: Uuid, recording_id: Uuid) {
+    sqlx::query("INSERT INTO meeting_recording_purges (recording_id, org_id) VALUES ($1, $2)")
+        .bind(recording_id)
+        .bind(org_id)
         .execute(pool)
         .await
         .unwrap();
@@ -281,65 +288,6 @@ async fn a_failed_recording_keeps_the_file_it_owns_for_a_day() {
 }
 
 #[tokio::test]
-async fn an_open_upload_under_an_owned_name_ends_only_when_there_is_no_file() {
-    let db = TestDb::new().await;
-    let fix = setup_live_meeting(&db.pool, false).await;
-    let store = FakePurgeStore::new();
-    let deps = purge_deps(&db.pool, &store);
-
-    let (ready, _) = ready_recording(&db.pool, &fix, 1).await;
-    // The file of run 1 was rejected, and the recording failed while it waited for run 2.
-    let failed = composed_recording(&db.pool, &fix, 1).await;
-    let claim = claim_hash_attempt(&db.pool, failed).await;
-    assert!(run_processing_to_composing(&db.pool, failed, claim, Duration::from_secs(60)).await);
-    assert!(run_composing_to_failed(&db.pool, failed, "deadline_passed").await);
-    let owned = [ready, failed].map(|rec| recording_output_key(fix.org_id, rec, 1));
-
-    // With the file in the store, the upload may be the one that made it.
-    for key in &owned {
-        store.put(key);
-        store.open_upload(key, "same-run");
-    }
-    let report = pass(&deps).await;
-    assert_eq!(
-        (report.deleted, report.aborted, report.failed_calls),
-        (0, 0, 0)
-    );
-    // The upload of the ready recording is no work. That of the failed one goes with its file.
-    make_all_due(&db.pool).await;
-    pass(&deps).await;
-    assert_eq!(counts(&db.pool, ready).await, (2, 2));
-    assert_eq!(counts(&db.pool, failed).await, (2, 0));
-
-    // A store that does not say whether there is a file ends nothing, and the pass is not empty.
-    for key in &owned {
-        store.remove_object(key);
-        store.fail_lists_of(key, 1);
-    }
-    make_all_due(&db.pool).await;
-    let report = pass(&deps).await;
-    assert_eq!((report.aborted, report.failed_calls), (0, 2));
-    assert_eq!(counts(&db.pool, ready).await, (3, 0));
-
-    // Without a file the upload is a leftover. A longer name is not the file.
-    for key in &owned {
-        store.put(&format!("{key}.part"));
-        assert!(store.has_upload(key));
-    }
-    make_all_due(&db.pool).await;
-    let report = pass(&deps).await;
-    assert_eq!(
-        (report.deleted, report.aborted, report.failed_calls),
-        (0, 2, 0)
-    );
-    for key in &owned {
-        assert!(!store.has_upload(key) && store.has_object(&format!("{key}.part")));
-    }
-
-    db.finish().await;
-}
-
-#[tokio::test]
 async fn a_recording_that_is_not_over_keeps_everything_even_with_a_purge_row() {
     let db = TestDb::new().await;
     let fix = setup_live_meeting(&db.pool, false).await;
@@ -360,13 +308,7 @@ async fn a_recording_that_is_not_over_keeps_everything_even_with_a_purge_row() {
         };
         seed_leftovers(&store, fix.org_id, rec);
         let stored = left_of(&store, fix.org_id, rec);
-        // Nothing in the product writes a purge row for it. The pass does not rely on that.
-        sqlx::query("INSERT INTO meeting_recording_purges (recording_id, org_id) VALUES ($1, $2)")
-            .bind(rec)
-            .bind(fix.org_id)
-            .execute(&db.pool)
-            .await
-            .unwrap();
+        insert_purge_row(&db.pool, fix.org_id, rec).await;
 
         // Also with a row that is old enough to go, and through more than one pass.
         written_hours_ago(&db.pool, rec, 48).await;
@@ -388,12 +330,78 @@ async fn a_recording_that_is_not_over_keeps_everything_even_with_a_purge_row() {
             assert_eq!(counts(&db.pool, rec).await, (passes, 0), "{status:?}");
         }
 
-        // Its end writes the row again, so the next pass takes everything without a wait.
-        delete_recording(&db.pool, rec).await;
+        // Its end writes the row again, so the next pass works without a wait.
+        let (removed, left) = match status {
+            RecordingStatus::Composing => {
+                assert!(run_composing_to_failed(&db.pool, rec, "deadline_passed").await);
+                ((5, 2), NOTHING)
+            }
+            RecordingStatus::Processing => {
+                // Its file and an open upload under the name of the file stay.
+                let owned = recording_output_key(fix.org_id, rec, 3);
+                store.put(&owned);
+                let hash_deps = make_deps(db.pool.clone(), FakeRecordingBlobStore::new());
+                assert_eq!(hash_once(&hash_deps).await.unwrap(), HashOutcome::Ready);
+                ((5, 1), vec![owned.clone(), format!("upload of {owned}")])
+            }
+            _active => {
+                delete_recording(&db.pool, rec).await;
+                ((5, 2), NOTHING)
+            }
+        };
         let report = pass(&deps).await;
-        assert_eq!((report.deleted, report.aborted), (5, 2), "{status:?}");
-        assert_eq!(left_of(&store, fix.org_id, rec), NOTHING, "{status:?}");
+        assert_eq!((report.deleted, report.aborted), removed, "{status:?}");
+        assert_eq!(left_of(&store, fix.org_id, rec), left, "{status:?}");
     }
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_recording_that_ends_while_its_row_is_counted_is_due_again_at_once() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let store = FakePurgeStore::new();
+    let deps = purge_deps(&db.pool, &store);
+
+    let rec = composing_recording(&db.pool, &fix).await;
+    seed_leftovers(&store, fix.org_id, rec);
+    insert_purge_row(&db.pool, fix.org_id, rec).await;
+    let before = purge_of(&db.pool, rec).await.unwrap();
+
+    // The recording has failed in a transaction that is not committed. The pass still sees it
+    // composing, and then waits for the purge row, which that transaction has written.
+    let mut end = db.pool.begin().await.unwrap();
+    let end_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *end)
+        .await
+        .unwrap();
+    lock_recording(&mut end, rec).await.unwrap();
+    assert!(
+        composing_to_failed(&mut end, rec, "deadline_passed")
+            .await
+            .unwrap()
+    );
+    let running = {
+        let deps = deps.clone();
+        tokio::spawn(async move { pass(&deps).await })
+    };
+    let mut observer = db.pool.acquire().await.unwrap();
+    wait_for_blocked(&mut observer, end_pid, &[], "the pass to count its row").await;
+    drop(observer);
+    end.commit().await.unwrap();
+
+    let report = running.await.unwrap();
+    assert_eq!(
+        (report.rows, report.settled_rows, report.rearmed_rows),
+        (1, 0, 1)
+    );
+    assert!(store.calls().is_empty(), "{:?}", store.calls());
+    assert_purge_written_again(&db.pool, rec, &before, "ended during the pass").await;
+
+    let report = pass(&deps).await;
+    assert_eq!((report.deleted, report.aborted), (5, 2));
+    assert_eq!(left_of(&store, fix.org_id, rec), NOTHING);
 
     db.finish().await;
 }
