@@ -1,7 +1,7 @@
 /** One server: ana, ben and cleo meet once, and the cases run one after the other. */
 import { writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { redact } from '../driver/redact.ts';
 import { PEOPLE } from '../run/cast.ts';
 import { readEvents } from '../run/events.ts';
@@ -9,7 +9,7 @@ import { meet, SCRIPTS } from '../run/room.ts';
 import { withStack, type Stack } from '../stack/stack.ts';
 import { browsersOf, numberFor, throttledDuring, VIEWER as ANA } from '../starts/stage.ts';
 import type { BrowserKind, ServerRecipe, Source } from '../types.ts';
-import { caseEvents, ON_MS, RECOVERY_MS, SLOW_MS, TAIL_MS, voidReasons, type CaseId, type CaseRun } from './values.ts';
+import { caseEvents, ON_MS, RECOVERY_MS, SLOW_KBIT, SLOW_MS, TAIL_MS, voidReasons, type CaseId, type CaseRun } from './values.ts';
 
 /** Half of the time without shaping between two cases: before ana publishes anew, and after. */
 const HALF_GAP_MS = 5000;
@@ -18,6 +18,8 @@ export interface SideRun {
   runs: CaseRun[];
   /** What ended the side early. */
   failed: string | null;
+  /** True only once the stack is down again. Absent in a folder from before it was written. */
+  finished?: boolean;
 }
 
 export async function driveCase(stack: Stack, id: CaseId, attempt: number): Promise<CaseRun> {
@@ -53,16 +55,16 @@ export async function driveCase(stack: Stack, id: CaseId, attempt: number): Prom
       return end();
     };
     let slow;
-    if (id === 'a') slow = await slowed(100, SLOW_MS.a);
+    if (id === 'a') slow = await slowed(SLOW_KBIT.a, SLOW_MS.a);
     else if (id === 'b') {
       let sharing = Promise.resolve();
-      slow = await slowed(400, SLOW_MS.b, async () => {
+      slow = await slowed(SLOW_KBIT.b, SLOW_MS.b, async () => {
         commands.push(Date.now());
         sharing = publish('screen_share');
       });
       await sharing;
     } else if (id === 'c') {
-      slow = await slowed(400, SLOW_MS.c, async () => {
+      slow = await slowed(SLOW_KBIT.c, SLOW_MS.c, async () => {
         for (let no = 0; no < 3; no++) {
           mutes.push(Date.now());
           await mute(true);
@@ -75,14 +77,14 @@ export async function driveCase(stack: Stack, id: CaseId, attempt: number): Prom
       });
     } else {
       await stack.pause(published + 20_000 - Date.now());
-      slow = await slowed(200, SLOW_MS.d);
+      slow = await slowed(SLOW_KBIT.d, SLOW_MS.d);
       await stack.pause(RECOVERY_MS);
     }
     return { start, end: Date.now(), slow };
   });
   await stack.pause(TAIL_MS);
   const run: CaseRun = { id, attempt, load, published, commands, mutes, failed, void: [], ...done };
-  run.void = voidReasons(caseEvents(readEvents(stack.out), run), run);
+  run.void = voidReasons(caseEvents(readEvents(stack.out), run), run, basename(stack.out));
   return run;
 }
 
@@ -93,8 +95,10 @@ export async function driveCase(stack: Stack, id: CaseId, attempt: number): Prom
 export async function driveSide(
   recipe: ServerRecipe, browser: BrowserKind, cases: readonly CaseId[], out: string, say: (line: string) => void,
 ): Promise<string | null> {
-  const side: SideRun = { runs: [], failed: null };
+  const side: SideRun = { runs: [], failed: null, finished: false };
   const save = () => writeFileSync(join(out, 'cases.json'), `${JSON.stringify(side, null, 2)}\n`);
+  // From here on a folder that is cut off says so.
+  save();
   try {
     await withStack({ recipe, out, shaped: ANA, scripts: SCRIPTS, browsers: browsersOf(browser) }, async (stack) => {
       // Ben and cleo get the top layer whatever the size of their video, as a sharp share needs.
@@ -116,6 +120,7 @@ export async function driveSide(
     side.failed = redact((error as Error).message);
     say(`the side ended early: ${side.failed}`);
   }
+  side.finished = true;
   save();
   return side.failed;
 }

@@ -1,5 +1,5 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Stack } from '../../stack/stack.ts';
@@ -55,6 +55,20 @@ test('a side says what ended it', async () => {
     // A folder that holds a run is refused before any container starts.
     writeFileSync(join(out, 'run.json'), '{}');
     expect(await driveSide({} as ServerRecipe, 'chrome', ['a'], out, () => {})).toContain('already holds a run');
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('a side says it has finished only once its stack is down', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'mrig-slowup-test-'));
+  const written = () => JSON.parse(readFileSync(join(out, 'cases.json'), 'utf8')) as { finished?: boolean };
+  try {
+    writeFileSync(join(out, 'run.json'), '{}');
+    const before: unknown[] = [];
+    // It speaks of the failure before the last save.
+    await driveSide({} as ServerRecipe, 'chrome', ['a'], out, () => before.push(written().finished));
+    expect([before, written().finished]).toEqual([[false], true]);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

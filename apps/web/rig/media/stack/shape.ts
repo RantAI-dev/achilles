@@ -164,8 +164,13 @@ export interface UpMark {
   up: TcCounters;
 }
 
-export function upFaults({ kbit, start, end, up }: UpMark): string[] {
+export function upFaults({ kbit, start, end, up }: UpMark, planned?: number): string[] {
   const reasons = up.bypassedPackets > 0 ? ['slow up: traffic went around the filter'] : [];
+  // Of a stored run: a count that is missing would pass every check below.
+  if (![up.sentPackets, up.sentBytes, up.droppedPackets, up.bypassedPackets].every(Number.isFinite)) {
+    reasons.push('slow up: a count of the limiter is missing');
+  }
+  if (planned !== undefined && kbit !== planned) reasons.push(`slow up: set to ${kbit} kbit/s instead of ${planned}`);
   // A line that nothing went through was not tried.
   if (up.sentPackets === 0 || up.sentBytes === 0) reasons.push('slow up: nothing went through the limiter');
   // The same room above the rate as a rate step has: a tenth, and one full queue.
