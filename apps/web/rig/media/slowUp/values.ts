@@ -24,12 +24,14 @@ export interface CaseRun {
   load: number;
   /** ana's tracks of this case are published from here on. */
   published: number;
-  /** Ben and cleo are judged between these. */
+  /** Ben and cleo are judged from `start` for WATCHED_MS, and the case is void when `end` comes earlier. */
   start: number;
   end: number;
   slow: UpMark | null;
   /** b: when the share was asked for. c: when each unmute was. */
   commands: number[];
+  /** c: when the mute before each unmute was asked. Older runs do not say it. */
+  mutes?: number[];
   throttled: Record<string, number>;
   /** Commands to ana's page that did not work. */
   failed: string[];
@@ -45,6 +47,17 @@ export interface CaseValues {
 
 /** How long the tracks are on after an unmute in c. */
 export const ON_MS = 20_000;
+// Each server is read for the same lengths, however long its own run took.
+/** How long the line is slow. What is measured while it is slow is read for this long. */
+export const SLOW_MS: Record<CaseId, number> = { a: 60_000, b: 60_000, c: 6 * ON_MS, d: 40_000 };
+/** How long ben and cleo are judged, from the start of the case. */
+export const WATCHED_MS: Record<CaseId, number> = { a: 60_000, b: 60_000, c: 120_000, d: 105_000 };
+/** How long the way back is watched in d, from when the line was free again. */
+export const RECOVERY_MS = 45_000;
+// Up to this much may be missing at the end of d: the events kept after it hold the rest, so nothing is cut.
+const RECOVERY_SHORT_MS = 1000;
+/** After a mute, what was already on the way may still arrive for this long. */
+const MUTE_SETTLES_MS = 2000;
 const AFTER_SOUND_MS = 10_000;
 const FULL_FOR_MS = 3000;
 /** What was heard comes in pieces of one second. */
@@ -103,12 +116,13 @@ const since = (t: number | undefined, asked: number): Value => (t === undefined 
 function seenBy(viewer: string, events: readonly RigEvent[], run: CaseRun, slow: UpMark): Record<string, Value>[] {
   const mic = of(viewer, ANA, 'microphone');
   const camera = of(viewer, ANA, 'camera');
-  const whileSlow = sound(events, mic, slow.start, slow.end);
+  const slowUntil = slow.start + SLOW_MS[run.id];
+  const whileSlow = sound(events, mic, slow.start, slowUntil);
   if (run.id === 'a') return [whileSlow];
   if (run.id === 'b') {
     const share = of(viewer, ANA, 'screen_share');
     const asked = run.commands[0]!;
-    const pictures = after(events, share, asked, slow.end);
+    const pictures = after(events, share, asked, slowUntil);
     const first = pictures[0]?.t;
     return [{
       gone: whileSlow.gone,
@@ -116,12 +130,12 @@ function seenBy(viewer: string, events: readonly RigEvent[], run: CaseRun, slow:
       firstPicture: since(first, asked),
       sharp: since(pictures.find(isSharp)?.t, asked),
       // As long as `starts/` watches a share, which is what its limit was set on.
-      frozen: first === undefined ? null : pictureMetrics(events, share, step(first, Math.min(first + WATCH_MS, slow.end))).frozenMs,
+      frozen: first === undefined ? null : pictureMetrics(events, share, step(first, Math.min(first + WATCH_MS, slowUntil))).frozenMs,
     }];
   }
   if (run.id === 'c') {
     return run.commands.map((asked) => {
-      const until = asked + ON_MS;
+      const until = Math.min(asked + ON_MS, slowUntil);
       const found = firstSoundAt(tonesOf(events, mic), asked);
       const first = found !== null && found < until ? found : null;
       const pictures = after(events, camera, asked, until);
@@ -133,11 +147,11 @@ function seenBy(viewer: string, events: readonly RigEvent[], run: CaseRun, slow:
       };
     });
   }
-  const full = backToTop(events, camera, step(slow.end, run.end), SIZES.small.height, FULL_FOR_MS);
+  const full = backToTop(events, camera, step(slow.end, slow.end + RECOVERY_MS), SIZES.small.height, FULL_FOR_MS);
   return [{
     gone: whileSlow.gone,
     filled: whileSlow.filled,
-    frozen: pictureMetrics(events, camera, step(slow.start, slow.end)).frozenMs,
+    frozen: pictureMetrics(events, camera, step(slow.start, slowUntil)).frozenMs,
     fullHeight: full.never ? null : full.ms,
   }];
 }
@@ -145,9 +159,10 @@ function seenBy(viewer: string, events: readonly RigEvent[], run: CaseRun, slow:
 /** `events` are those of the case. */
 export function valuesOf(events: readonly RigEvent[], run: CaseRun): CaseValues {
   const lost = events.flatMap((e) => (e.k === 'state' && LOST.includes(e.name) ? [`${e.who} ${e.name}`] : []));
+  const watchedUntil = run.start + WATCHED_MS[run.id];
   const between = BETWEEN.map(({ viewer, from }) => ({
-    frozen: pictureMetrics(events, of(viewer, from, 'camera'), step(run.start, run.end)).frozenMs,
-    gone: sound(events, of(viewer, from, 'microphone'), run.start, run.end).gone,
+    frozen: pictureMetrics(events, of(viewer, from, 'camera'), step(run.start, watchedUntil)).frozenMs,
+    gone: sound(events, of(viewer, from, 'microphone'), run.start, watchedUntil).gone,
   }));
   const others = { frozen: worst(between.map((b) => b.frozen)), gone: worst(between.map((b) => b.gone)) };
   const own: CaseValues['own'] = {};
@@ -161,7 +176,35 @@ export function valuesOf(events: readonly RigEvent[], run: CaseRun): CaseValues 
   return { own, others, lost: [...new Set(lost)] };
 }
 
-/** Why a case does not count: the instrument's load, a clock, or a line that was not as set. */
+/** An unmute says nothing when ana was still heard or seen before it. Heard is what it is after the unmute. */
+function mutedFaults(events: readonly RigEvent[], { commands, mutes }: CaseRun): string[] {
+  const number = numberOf(numberFor(ANA), 'camera');
+  return commands.flatMap((asked, i) => {
+    const from = (mutes?.[i] ?? asked - ON_MS) + MUTE_SETTLES_MS;
+    const quiet = (t: number) => t >= from && t < asked;
+    const heard = VIEWERS.some((viewer) => {
+      const found = firstSoundAt(tonesOf(events, of(viewer, ANA, 'microphone')), from);
+      return found !== null && found < asked;
+    });
+    const seen = VIEWERS.some((viewer) =>
+      picturesOf(events, of(viewer, ANA, 'camera')).some(
+        (p) => p.saw === number && p.stamp !== null && quiet(unwrapStamp(p.stamp, p.t)),
+      ));
+    const still = (what: string) => `ana was still ${what} while muted (unmute ${i + 1})`;
+    return [...(heard ? [still('heard')] : []), ...(seen ? [still('seen')] : [])];
+  });
+}
+
+/** Whether the line was as set, and slow and watched for as long as on every server. */
+function lineFaults({ id, end, slow }: CaseRun): string[] {
+  if (!slow) return ['the line was not slowed'];
+  const reasons = upFaults(slow);
+  if (slow.end < slow.start + SLOW_MS[id]) reasons.push('the line was slow for less than planned');
+  if (id === 'd' && end < slow.end + RECOVERY_MS - RECOVERY_SHORT_MS) reasons.push('the way back was watched for less than planned');
+  return reasons;
+}
+
+/** Why a case does not count: the instrument's load, a clock, a command, or a line that was not as set. */
 export function voidReasons(events: readonly RigEvent[], run: CaseRun): string[] {
   const { id, start, end, throttled: throttledShare, commands } = run;
   const cameras = id === 'c' || id === 'd' ? [BEN, CLEO, ANA] : [BEN, CLEO];
@@ -176,5 +219,9 @@ export function voidReasons(events: readonly RigEvent[], run: CaseRun): string[]
     const unsteady = soundGone(events, of(viewer, from, 'microphone'), step(start, end))?.unsteady;
     if (unsteady) reasons.push(`${viewer}: the sound device paused too often`);
   }
-  return [...new Set([...reasons, ...(run.slow ? upFaults(run.slow) : ['the line was not slowed'])])];
+  // With a command that did not work, the case was not the planned one.
+  reasons.push(...run.failed);
+  if (id === 'c') reasons.push(...mutedFaults(events, run));
+  if (end < start + WATCHED_MS[id]) reasons.push('ben and cleo were watched for less than planned');
+  return [...new Set([...reasons, ...lineFaults(run)])];
 }

@@ -136,13 +136,17 @@ export function parseCounters(json: string): TcCounters {
     if (!found) throw new Error(`the queue ${handle} is gone, so the shaping was not in place`);
     return found;
   };
-  const shaped = row(SHAPED_QUEUE);
-  const bypass = row(BYPASS_QUEUE);
+  // A count that is missing or no number would pass every limit it is held against.
+  const count = (handle: string, name: 'packets' | 'bytes' | 'drops'): number => {
+    const value = row(handle)[name];
+    if (!Number.isFinite(value) || value < 0) throw new Error(`the queue ${handle} has no count of ${name}: ${String(value)}`);
+    return value;
+  };
   return {
-    sentPackets: shaped.packets,
-    sentBytes: shaped.bytes,
-    droppedPackets: shaped.drops,
-    bypassedPackets: bypass.packets + bypass.drops,
+    sentPackets: count(SHAPED_QUEUE, 'packets'),
+    sentBytes: count(SHAPED_QUEUE, 'bytes'),
+    droppedPackets: count(SHAPED_QUEUE, 'drops'),
+    bypassedPackets: count(BYPASS_QUEUE, 'packets') + count(BYPASS_QUEUE, 'drops'),
   };
 }
 
@@ -162,6 +166,8 @@ export interface UpMark {
 
 export function upFaults({ kbit, start, end, up }: UpMark): string[] {
   const reasons = up.bypassedPackets > 0 ? ['slow up: traffic went around the filter'] : [];
+  // A line that nothing went through was not tried.
+  if (up.sentPackets === 0 || up.sentBytes === 0) reasons.push('slow up: nothing went through the limiter');
   // The same room above the rate as a rate step has: a tenth, and one full queue.
   if (up.sentBytes > ((kbit * 1000) / 8) * ((end - start) / 1000) * 1.1 + BURST_BYTES) {
     reasons.push(`slow up: more than ${kbit} kbit/s came through`);

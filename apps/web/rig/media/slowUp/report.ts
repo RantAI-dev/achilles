@@ -6,7 +6,7 @@ import { readEvents } from '../run/events.ts';
 import type { BrowserKind } from '../types.ts';
 import type { SideRun } from './drive.ts';
 import { exitCode, rowsOf, words, type Pair, type Role, type Row } from './judge.ts';
-import { caseEvents, valuesOf, type CaseId, type CaseRun, type Value } from './values.ts';
+import { caseEvents, valuesOf, voidReasons, type CaseId, type Value } from './values.ts';
 
 export interface Meta {
   browser: BrowserKind;
@@ -17,16 +17,24 @@ export interface Meta {
 
 export const sideFolder = (out: string, pair: number, role: Role) => join(out, `pair${pair}-${role}`);
 
-/** The last try of a case counts, and gives no value when that one is void too. */
-export function sideValues(side: SideRun, events: Parameters<typeof caseEvents>[0]): Pair[Role] {
-  const last = new Map<CaseId, CaseRun>(side.runs.map((run) => [run.id, run]));
-  return Object.fromEntries([...last].map(([id, run]) => {
-    const values = valuesOf(caseEvents(events, run), run);
-    if (run.void.length === 0) return [id, values];
-    const none = { missing: `void twice: ${run.void.join('; ')}` };
-    const own = Object.fromEntries(Object.keys(values.own).map((name) => [name, none]));
-    return [id, { own, others: { frozen: none, gone: none }, lost: values.lost }];
+/**
+ * What a side gave, and the side with the void reasons of each run: those stored with it and those worked
+ * out now, each once. The last try of a case counts, and gives no value when that one is void.
+ */
+export function sideValues(side: SideRun, events: Parameters<typeof caseEvents>[0]): { side: SideRun; values: Pair[Role] } {
+  const judged = side.runs.map((run) => {
+    const own = caseEvents(events, run);
+    return { own, run: { ...run, void: [...new Set([...run.void, ...voidReasons(own, run)])] } };
+  });
+  const last = new Map<CaseId, (typeof judged)[number]>(judged.map((each) => [each.run.id, each]));
+  const values = Object.fromEntries([...last].map(([id, { run, own: heard }]) => {
+    const found = valuesOf(heard, run);
+    if (run.void.length === 0) return [id, found];
+    const none = { missing: `${run.attempt > 1 ? 'void twice' : 'void'}: ${run.void.join('; ')}` };
+    const own = Object.fromEntries(Object.keys(found.own).map((name) => [name, none]));
+    return [id, { own, others: { frozen: none, gone: none }, lost: found.lost }];
   }));
+  return { side: { ...side, runs: judged.map(({ run }) => run) }, values };
 }
 
 export function shown(value: Value | string): string {
@@ -67,7 +75,7 @@ export function markdown(meta: Meta, rows: readonly Row[], sides: { name: string
     ...sides.flatMap(({ name, side }) => [
       ...(side.failed ? [`- ${name}: ended early: ${side.failed}`] : []),
       ...side.runs.map((run) => {
-        const notes = [...run.void.map((r) => `VOID ${r}`), ...run.failed];
+        const notes = run.void.map((r) => `VOID ${r}`);
         return `- ${name}, case ${run.id} try ${run.attempt}, load ${run.load.toFixed(1)}: ${notes.join('; ') || 'counts'}`;
       }),
     ]),
@@ -84,14 +92,14 @@ export function writeReport(out: string): 0 | 1 | 2 {
       const folder = sideFolder(out, i + 1, role);
       const path = join(folder, 'cases.json');
       if (!existsSync(path)) return {};
-      const side = JSON.parse(readFileSync(path, 'utf8')) as SideRun;
+      const { side, values } = sideValues(JSON.parse(readFileSync(path, 'utf8')) as SideRun, readEvents(folder));
       sides.push({ name: `pair ${i + 1} ${role}`, side });
-      return sideValues(side, readEvents(folder));
+      return values;
     };
     return { reference: read('reference'), candidate: read('candidate') };
   });
   const rows = rowsOf(pairs, meta.cases);
-  const code = exitCode(rows);
+  const code = exitCode(rows, sides.some(({ side }) => side.failed !== null));
   // JSON has no infinity: a difference to "never" is written as words.
   const finite = (_: string, v: unknown) => (typeof v === 'number' && !Number.isFinite(v) ? String(v) : v);
   writeFileSync(join(out, 'values.json'), `${JSON.stringify({ meta, pairs, rows, exit: code }, finite, 2)}\n`);

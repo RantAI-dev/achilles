@@ -66,6 +66,17 @@ describe('the counters', () => {
     expect(() => parseCounters(table(row('30:')))).toThrow('the queue 40: is gone');
   });
 
+  test('are an error that names the count when one is not a finite number of 0 or more', () => {
+    const good = table(row('40:', 90, 10, 4500), row('30:', 2, 1));
+    for (const [from, to, named] of [
+      ['"packets":90', '"packets":"90"', '40: has no count of packets'],
+      ['"bytes":4500', '"bytes":1e999', '40: has no count of bytes'],
+      ['"drops":10', '"drops":-1', '40: has no count of drops'],
+      ['"packets":2', '"packets":null', '30: has no count of packets'],
+      ['"drops":1,', '', '30: has no count of drops'],
+    ]) expect(() => parseCounters(good.replace(from!, to!))).toThrow(named!);
+  });
+
   test('give the share that was lost, and none without traffic', () => {
     const none = { sentPackets: 0, sentBytes: 0, droppedPackets: 0, bypassedPackets: 0 };
     expect(lossShare({ ...none, sentPackets: 90, droppedPackets: 10 })).toBe(EXPECTED_LOSS.loss10);

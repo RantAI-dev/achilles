@@ -9,7 +9,7 @@ import { meet, SCRIPTS } from '../run/room.ts';
 import { withStack, type Stack } from '../stack/stack.ts';
 import { browsersOf, numberFor, throttledDuring, VIEWER as ANA } from '../starts/stage.ts';
 import type { BrowserKind, ServerRecipe, Source } from '../types.ts';
-import { caseEvents, ON_MS, TAIL_MS, voidReasons, type CaseId, type CaseRun } from './values.ts';
+import { caseEvents, ON_MS, RECOVERY_MS, SLOW_MS, TAIL_MS, voidReasons, type CaseId, type CaseRun } from './values.ts';
 
 /** Half of the time without shaping between two cases: before ana publishes anew, and after. */
 const HALF_GAP_MS = 5000;
@@ -20,7 +20,7 @@ export interface SideRun {
   failed: string | null;
 }
 
-async function driveCase(stack: Stack, id: CaseId, attempt: number): Promise<CaseRun> {
+export async function driveCase(stack: Stack, id: CaseId, attempt: number): Promise<CaseRun> {
   const failed: string[] = [];
   const noted = (what: string) => (work: Promise<unknown>) =>
     work.then(() => {}, (error: Error) => void failed.push(`${what}: ${redact(error.message)}`));
@@ -42,6 +42,7 @@ async function driveCase(stack: Stack, id: CaseId, attempt: number): Promise<Cas
   if (id !== 'd') await stack.pause(HALF_GAP_MS);
 
   const commands: number[] = [];
+  const mutes: number[] = [];
   const done = await throttledDuring(stack, async () => {
     const start = id === 'd' ? published : Date.now();
     const slowed = async (kbit: number, ms: number, during: () => Promise<void> = async () => {}) => {
@@ -52,17 +53,18 @@ async function driveCase(stack: Stack, id: CaseId, attempt: number): Promise<Cas
       return end();
     };
     let slow;
-    if (id === 'a') slow = await slowed(100, 60_000);
+    if (id === 'a') slow = await slowed(100, SLOW_MS.a);
     else if (id === 'b') {
       let sharing = Promise.resolve();
-      slow = await slowed(400, 60_000, async () => {
+      slow = await slowed(400, SLOW_MS.b, async () => {
         commands.push(Date.now());
         sharing = publish('screen_share');
       });
       await sharing;
     } else if (id === 'c') {
-      slow = await slowed(400, 6 * ON_MS, async () => {
+      slow = await slowed(400, SLOW_MS.c, async () => {
         for (let no = 0; no < 3; no++) {
+          mutes.push(Date.now());
           await mute(true);
           await stack.pause(ON_MS);
           const asked = Date.now();
@@ -73,21 +75,24 @@ async function driveCase(stack: Stack, id: CaseId, attempt: number): Promise<Cas
       });
     } else {
       await stack.pause(published + 20_000 - Date.now());
-      slow = await slowed(200, 40_000);
-      await stack.pause(45_000);
+      slow = await slowed(200, SLOW_MS.d);
+      await stack.pause(RECOVERY_MS);
     }
     return { start, end: Date.now(), slow };
   });
   await stack.pause(TAIL_MS);
-  const run: CaseRun = { id, attempt, load, published, commands, failed, void: [], ...done };
+  const run: CaseRun = { id, attempt, load, published, commands, mutes, failed, void: [], ...done };
   run.void = voidReasons(caseEvents(readEvents(stack.out), run), run);
   return run;
 }
 
-/** Writes `cases.json` after every case. A case that does not count is run once more. */
+/**
+ * Writes `cases.json` after every case. A case that does not count is run once more. Returns what ended
+ * the side early, a failed teardown included, or null.
+ */
 export async function driveSide(
   recipe: ServerRecipe, browser: BrowserKind, cases: readonly CaseId[], out: string, say: (line: string) => void,
-): Promise<void> {
+): Promise<string | null> {
   const side: SideRun = { runs: [], failed: null };
   const save = () => writeFileSync(join(out, 'cases.json'), `${JSON.stringify(side, null, 2)}\n`);
   try {
@@ -112,4 +117,5 @@ export async function driveSide(
     say(`the side ended early: ${side.failed}`);
   }
   save();
+  return side.failed;
 }
