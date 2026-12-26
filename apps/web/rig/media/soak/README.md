@@ -54,7 +54,9 @@ bun rig/media/soak/soak.ts --report /tmp/soak-rehearsal
 - `acts.ndjson`: every join, leave, kill, cut, return, rest, reload, drain, and stop reason
 - `samples.ndjson`: one snapshot after each 10 s pause plus the time one sample takes (load, free memory, free disk, server memory/CPU/files/threads/pid/restarts/panics, API rooms vs expected, joins/returns so far)
 - `calm-minutes.ndjson`: per-minute calm-room frozen time, sound gone, disconnects, reconnects
-- `report.md`: `PASS`/`FAIL`, all ten judged rows, rest table with memory per join, empty drain reading, resource needs, the memory of the browser container (first, highest, last, limit; it decides nothing), and the silent share of each way of the calm room
+- `report.md`: `PASS`/`FAIL`, all judged rows (eleven for our server, ten for others), rest table with memory per join, empty drain reading, resource needs, the memory of the browser container (first, highest, last, limit; it decides nothing), and the silent share of each way of the calm room
+- **Connections** (our server only, from `logs/server.log`): fails on any signalling end in the calm or office rooms outside a rig window; churn and overload rooms are only counted, and other servers note under Needs that ends were not read.
+- **Memory** (in addition to first-to-last and overall trend): in runs planned for 5 hours or more (not rehearsals), the trend of rest readings in the last 4 hours may be at most 4 MB (with at least 6 readings), and the detail names the highest reading across all samples with its minute.
 
 ## What it can not tell
 

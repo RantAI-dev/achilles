@@ -1,8 +1,9 @@
-/** Pure judge for the ten soak rows. A row that could not be measured is never `holds`. */
+/** Pure judge for the soak rows. A row that could not be measured is never `holds`. */
 import { browserMemoryOf } from './browserMemory.ts';
 import { calmSound, hasRigFault, judgeCalmAllTime, judgeCalmOverload } from './calmJudge.ts';
 import { LATE_PAGE_MS } from './plan.ts';
 import { drainReading, judgeFilesAndThreads, judgeMemory, restSamples, toRestReading } from './restJudge.ts';
+import { CONNECTIONS_ROW, isOwnServer, judgeServerEnds, type ServerEndsRead } from './serverEnds.ts';
 import { judgeSession, SESSION_ROW } from './sessionJudge.ts';
 import type { SessionLine } from './sessions.ts';
 import { sanitizeAct, sanitizeCalmMinute, sanitizeSample } from './validate.ts';
@@ -309,13 +310,14 @@ function collectLkExits(acts: readonly Act[]): LkExit[] {
   return exits;
 }
 
-/** Evaluates all ten soak rows from recorded files. */
+/** Evaluates the soak rows (eleven for our server, ten for others) from recorded files. */
 export function judgeSoak(given: {
   config: SoakConfig;
   acts: readonly Act[];
   samples: readonly Sample[];
   calmMinutes: readonly CalmMinute[];
   sessions?: readonly SessionLine[];
+  serverEnds?: ServerEndsRead;
   unreadableFiles?: readonly NdjsonIssue[];
   diskWrittenBytes?: number | null;
 }): SoakReport {
@@ -341,13 +343,14 @@ export function judgeSoak(given: {
     judgeSession(config, acts, given.sessions ?? [], lastT),
     calmOverload.row,
     judgeOffice(acts, samples, t0, apiGaps),
+    ...(isOwnServer(config.recipeName) ? [judgeServerEnds(config, acts, given.serverEnds)] : []),
     judgeRun(config, acts, actualMs, stopReason, gaps),
   ];
 
   const actsCorrupt = unreadableFiles.find((u) => u.file === 'acts.ndjson' && !u.onlyLast);
   const samplesCorrupt = unreadableFiles.find((u) => u.file === 'samples.ndjson' && !u.onlyLast);
   const calmCorrupt = unreadableFiles.find((u) => u.file === 'calm-minutes.ndjson' && !u.onlyLast);
-  const actsAffected = new Set(['Rooms', 'People', 'The office', 'Calm room, all the time', 'Calm room beside the overloaded one', SESSION_ROW]);
+  const actsAffected = new Set(['Rooms', 'People', 'The office', 'Calm room, all the time', 'Calm room beside the overloaded one', SESSION_ROW, CONNECTIONS_ROW]);
   const samplesAffected = new Set(['Server', 'Memory', 'Open files, threads', 'Rooms', 'People', 'The office', 'Calm room, all the time', 'The run']);
   const calmAffected = new Set(['Calm room, all the time', 'Calm room beside the overloaded one']);
   const sessionsCorrupt = unreadableFiles.find((u) => u.file === 'sessions.ndjson' && !u.onlyLast);

@@ -245,6 +245,11 @@ function planChurn(config: SoakConfig, rests: readonly Span[], seed: number): Pl
   return churns.sort((a, b) => a.startMs - b.startMs);
 }
 
+/** Builds the rest windows for the active part of a soak run without invoking reload placement. */
+export function plannedRests(config: SoakConfig): Span[] {
+  return planRests({ ...config, durationMs: Math.max(0, config.durationMs - config.drainMs) });
+}
+
 /** Builds the complete deterministic soak plan from config and seed, leaving `drainMs` empty at the end. */
 export function buildPlan(config: SoakConfig): SoakPlan {
   const activeMs = Math.max(0, config.durationMs - config.drainMs);

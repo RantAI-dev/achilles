@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { join } from 'node:path';
 import { judgeSoak } from './judge.ts';
 import { readNdjsonChecked } from './ndjson.ts';
+import { isOwnServer, readServerEndsFile } from './serverEnds.ts';
 import { saidInEvents, SESSIONS, type SessionLine } from './sessions.ts';
 import type { Act, CalmMinute, NdjsonIssue, RestReading, Sample, SoakConfig, SoakReport } from './types.ts';
 
@@ -67,6 +68,9 @@ export function formatReport(report: SoakReport): string {
       ? `- Browser memory: first ${memory.firstMb} MB, highest ${memory.highestMb} MB, last ${memory.lastMb} MB, limit ${memory.limit}`
       : '- Browser memory: unknown',
   );
+  if (!isOwnServer(report.recipeName)) {
+    lines.push('- Connection ends: not read (server recipe writes no such log)');
+  }
   if (report.soundByWay?.length) {
     lines.push('', '## Sound by way');
     for (const w of report.soundByWay) {
@@ -121,12 +125,14 @@ export function reportFolder(out: string): { report: SoakReport; markdown: strin
     ...(calmMinutes.unreadable > 0 ? [{ file: 'calm-minutes.ndjson', unreadable: calmMinutes.unreadable, onlyLast: calmMinutes.onlyLast }] : []),
     ...(sessions.unreadable > 0 ? [{ file: SESSIONS, unreadable: sessions.unreadable, onlyLast: sessions.onlyLast }] : []),
   ];
+  const serverEnds = isOwnServer(config.recipeName) ? readServerEndsFile(join(out, 'logs', 'server.log')) : undefined;
   const report = judgeSoak({
     config,
     acts: acts.items,
     samples: samples.items,
     calmMinutes: calmMinutes.items,
     sessions: sessions.items,
+    serverEnds,
     unreadableFiles,
     diskWrittenBytes: folderBytes(out),
   });
