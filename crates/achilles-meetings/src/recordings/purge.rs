@@ -1,6 +1,6 @@
 //! Removes what a `rust` recording leaves in object storage once it ended or was deleted: its raw
 //! log, the files of compose runs that no row and no blob owns, and uploads that were started
-//! and never finished. `meeting_recording_purges` holds one row for each recording to clean. The
+//! and never finished, unless a file that stays has the same name. `meeting_recording_purges` holds one row for each recording to clean. The
 //! transitions to `ready` and `failed` and the delete trigger write it, so it outlives the
 //! recording, its meeting and its organization.
 //!
@@ -22,7 +22,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use self::lock::run_locked;
-use self::sweep::{RowWork, Scope, Sweep};
+use self::sweep::{RowWork, Scope, Sweep, is_going_on};
 use super::types::is_recording_output_key;
 use crate::error::MeetingError;
 
@@ -223,6 +223,17 @@ async fn purge_row(
     timings: PurgeTimings,
     row: DueRow,
 ) -> Result<(RowWork, Settled, usize), MeetingError> {
+    // Nothing writes a purge row before the end of a recording. If there is one all the same, it
+    // waits: the end writes it again, and then it is due at once.
+    if is_going_on(&deps.pool, row.recording_id).await? {
+        let work = RowWork {
+            waiting: 1,
+            ..RowWork::default()
+        };
+        let (settled, reclaims) = settle(&deps.pool, row, work).await?;
+        return Ok((work, settled, reclaims));
+    }
+
     let mut sweep = Sweep {
         store: deps.store.as_ref(),
         pool: &deps.pool,

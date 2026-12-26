@@ -18,7 +18,8 @@ pub(super) struct RowWork {
     pub(super) deleted: usize,
     pub(super) aborted: usize,
     pub(super) failed_calls: usize,
-    /// Keys that a `failed` recording owns until it is 24 hours old. They go in a later pass.
+    /// What only a later pass may remove: a key that a `failed` recording owns until it is 24
+    /// hours old, or everything of a recording that is not over.
     pub(super) waiting: usize,
 }
 
@@ -41,13 +42,37 @@ pub(super) enum Scope {
 /// What happens to a listed key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Verdict {
+    /// Nobody owns the key.
     Remove,
-    Keep,
+    /// The name is not one of a compose run.
+    NotOurs,
+    /// A recording or a blob owns the key for good.
+    InUse,
+    /// A `failed` recording owns the key until it is 24 hours old.
     Wait,
 }
 
-/// The store work of one row. Each prefix is built from the row's own ids, and nothing is deleted
-/// or aborted that the listing of that prefix did not return under it.
+/// Whether the recording is still captured, put together or checked. Its worker may hold any
+/// upload open, so nothing of it is removed. `ready` and `failed` are final for a `rust`
+/// recording, and an id that is gone never comes back, so a `false` stays true.
+pub(super) async fn is_going_on(pool: &PgPool, recording_id: Uuid) -> Result<bool, MeetingError> {
+    let mut tx = achilles_db::begin_request(pool).await?;
+    let going_on = sqlx::query_scalar(
+        "SELECT EXISTS ( \
+             SELECT 1 FROM meeting_recordings \
+             WHERE id = $1 AND status NOT IN ('ready', 'failed') \
+         )",
+    )
+    .bind(recording_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(going_on)
+}
+
+/// The store work of one row, for a recording that is over or gone. Each prefix is built from the
+/// row's own ids, and nothing is deleted or aborted that the listing of that prefix did not
+/// return under it.
 pub(super) struct Sweep<'a> {
     pub(super) store: &'a dyn RecordingPurgeStore,
     pub(super) pool: &'a PgPool,
@@ -81,7 +106,7 @@ impl Sweep<'_> {
         // Only the file of a compose run has this name. Every other name with this prefix is the
         // other recorder's.
         if !is_recording_output_key(key, org_id, recording_id) {
-            return Ok(Verdict::Keep);
+            return Ok(Verdict::NotOurs);
         }
         // Decided in a transaction of its own, without touching object storage. A free key stays
         // free: the recording of a purge row has ended or is gone, so no compose run can hand its
@@ -91,9 +116,20 @@ impl Sweep<'_> {
         tx.commit().await?;
         Ok(match claim {
             KeyClaim::Free => Verdict::Remove,
-            KeyClaim::InUse => Verdict::Keep,
+            KeyClaim::InUse => Verdict::InUse,
             KeyClaim::YoungFailed => Verdict::Wait,
         })
+    }
+
+    /// Whether the store has an object of exactly this name, or `None` when it did not say.
+    async fn has_object(&self, key: &str) -> Option<bool> {
+        let mut pager = ObjectPager::new(self.store, key, self.timeout);
+        while let Some(objects) = pager.next_page().await.ok()? {
+            if objects.iter().any(|(listed, _modified)| listed == key) {
+                return Some(true);
+            }
+        }
+        Some(false)
     }
 
     pub(super) async fn objects(&mut self, prefix: &str, scope: Scope) -> Result<(), MeetingError> {
@@ -112,7 +148,7 @@ impl Sweep<'_> {
                     continue;
                 }
                 match self.verdict(scope, &key).await? {
-                    Verdict::Keep => continue,
+                    Verdict::NotOurs | Verdict::InUse => continue,
                     Verdict::Wait => {
                         self.work.waiting += 1;
                         continue;
@@ -149,13 +185,24 @@ impl Sweep<'_> {
                 if !self.is_under(prefix, &upload.key) {
                     continue;
                 }
-                match self.verdict(scope, &upload.key).await? {
-                    Verdict::Keep => continue,
-                    Verdict::Wait => {
-                        self.work.waiting += 1;
-                        continue;
-                    }
+                let verdict = self.verdict(scope, &upload.key).await?;
+                match verdict {
+                    Verdict::NotOurs => continue,
                     Verdict::Remove => {}
+                    // The key has an owner, so its file stays. A store can still list the upload
+                    // that made the file, and SeaweedFS then deletes the data of the file with
+                    // the upload. So the upload goes only when there is no file.
+                    Verdict::InUse | Verdict::Wait => match self.has_object(&upload.key).await {
+                        Some(false) => {}
+                        Some(true) => {
+                            self.work.waiting += usize::from(verdict == Verdict::Wait);
+                            continue;
+                        }
+                        None => {
+                            self.work.failed_calls += 1;
+                            continue;
+                        }
+                    },
                 }
                 let abort = self.store.abort_multipart(&upload.key, &upload.upload_id);
                 match tokio::time::timeout(self.timeout, abort).await {
