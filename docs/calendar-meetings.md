@@ -634,8 +634,9 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   older server binary needs more care, see "Going back to an older server" in `docs/cutover.md`.
 - **File type.** A finished recording is an MP4 or a WebM video, told by the file's first bytes. Its
   file name, `contentType` and the type in the signed link follow what was found. The storage key ends
-  in `.mp4` in both cases. A file of any other kind, a sound-only one included, is refused and made
-  again, with a longer wait after each refusal. A recording of Egress is an MP4 only.
+  in `.mp4` in both cases. The first 16 KiB of the file decide: a file of another kind, and one that
+  shows only sound there, is refused and made again, with a longer wait after each refusal. A
+  recording of Egress is an MP4 only.
 - **While a file is prepared.** A `rust` recording is `processing` after its stop while the file is
   put together, and the host may delete it then (`isDeletable`). The list gives `expectedReadyAt`, the
   time the file is expected in steps of 5 minutes, from the work ahead in the queue. It is `null` for

@@ -81,7 +81,7 @@ impl BlobService {
     }
 
     /// [`Self::verify_server_object`] for an object that may be one of several types: the answer
-    /// names the one its first bytes announce. A sound-only file is not taken for a video one.
+    /// names the one its first 16 KiB announce. A file that shows only sound there is refused.
     pub async fn verify_server_object_of(
         &self,
         storage_key: &str,

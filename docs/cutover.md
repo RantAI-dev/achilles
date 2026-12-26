@@ -119,7 +119,8 @@ SELECT count(*) FROM meeting_recording_purges;
 ```
 
 An older server also calls every finished recording an MP4 file, in its answers and in the name of a
-download. A WebM file made by a `rust` recorder still plays in the browser, with the wrong name.
+download. For a WebM file made by a `rust` recorder that is wrong, while the stored file keeps its own
+type. Right after going back, play one such recording and download it.
 
 ## Changing the recorder or the key of the recording logs
 
