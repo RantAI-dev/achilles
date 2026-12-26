@@ -40,12 +40,7 @@ teardown
 
 # collected <python assertions about d, the newest collection of 2026-12-25, and m, its media container>
 collected() {
-  python3 -I - "$M/out/2026-12-25" "$1" <<'PY' || fail "the collection is not as expected"
-import glob, json, sys
-d = json.load(open(sorted(glob.glob(sys.argv[1] + "/day-*.json"))[-1]))
-m = d["mediaContainers"][0]
-exec(sys.argv[2])
-PY
+  py collected "$M/out/2026-12-25" "$1" || fail "the collection is not as expected"
 }
 
 setup "collect only reads and drops planted token, name, address and environment"
@@ -107,6 +102,24 @@ run_day 2026-12-25 || fail "$(cat "$T/err")"
 collected 'assert [e["category"] for e in m["logs"]["events"]] == ["panic"] * 4, m["logs"]["events"]'
 teardown
 
+setup "only the lines of the day count, and all of them, also after a line of the next day"
+machine
+cat >"$M/media.log" <<'LOG'
+2026-12-24T23:59:59.000000000Z thread 'main' (6) panicked at src/before.rs:4:5:
+2026-12-25T09:00:00.000000000Z {"level":"info","msg":"x"}
+2026-12-25T12:00:00.000000000Z {"level":"info","msg":"x"}
+2026-12-25T09:01:00.000000000Z {"level":"info","msg":"out of order"}
+2026-12-25T12:01:00.000000000Z {"level":"info","msg":"x"}
+2026-12-26T00:00:00.000000000Z thread 'main' (7) panicked at src/after.rs:4:5:
+2026-12-25T12:02:00.000000000Z thread 'main' (8) panicked at src/main.rs:4:5:
+LOG
+run_day 2026-12-25 || fail "$(cat "$T/err")"
+collected '
+assert [(e["category"], e["ts"]) for e in m["logs"]["events"]] == [("panic", "2026-12-25T12:02:00.000Z")], m["logs"]["events"]
+assert [g["seconds"] for g in m["logs"]["gaps"]] == [10800], m["logs"]["gaps"]
+'
+teardown
+
 setup "an event sent again is unanswered until the same room has one taken"
 machine
 line() { printf '2026-12-25T%s.000000000Z {"level":"info","msg":"%s","room":"%s"}\n' "$1" "$2" "$3" >>"$M/media.log"; }
@@ -141,9 +154,12 @@ run_day 2026-12-25 || fail "$(cat "$T/err")"
 collected 'assert not m["logs"]["readable"], "nobody knows whether docker read all of it"'
 teardown
 
+# journal <time> <process> <text>, deployed <time on 2026-12-25> <commit>: lines of the journal of deploy.sh
+journal() { printf '%s.250000 vm deploy.sh[%s]: achilles-staging: %s\n' "$(date -u -d "$1" +%s)" "$2" "$3" >>"$M/deploy.journal"; }
+deployed() { journal "2026-12-25T$1Z" 7 "deployed $2"; }
+
 setup "every deploy of the day that is known to have worked counts, and no other"
 machine
-deployed() { printf '%s.250000 vm deploy.sh[7]: achilles-staging: deployed %s\n' "$(date -u -d "2026-12-25T$1Z" +%s)" "$2" >>"$M/deploy.journal"; }
 for dump in 030000Z-aaaaaaa 033000Z-aaaaaaa 040000Z-bbbbbbb 050000Z-ccccccc 053000Z-ccccccc 060000Z-ddddddd 060200Z-bbbbbbb; do
   : >"$M/backups/pre-deploy-20261225T$dump.dump"
 done
@@ -162,6 +178,57 @@ printf '2026-12-25T06:05:00Z ddddddd fail-probe\n' >"$M/state/last-deploy"
 : >"$M/deploy.journal"
 run_day 2026-12-25 || fail "$(cat "$T/err")"
 collected 'assert d["deploys"] == [], d["deploys"]'
+teardown
+
+setup "a deploy that did not wait for the meetings to end is known from the journal"
+machine
+for text in "stg_log \"warning: deploying \$target_sha over " "stg_log \"deployed \$target_sha\""; do
+  grep -qF "$text" "$BIN/deploy.sh" || fail "deploy.sh no longer writes: $text"
+done
+for dump in 030000Z-aaaaaaa 040000Z-aaaaaaa 050000Z-bbbbbbb; do : >"$M/backups/pre-deploy-20261225T$dump.dump"; done
+# The first try of aaaaaaa failed. The second one began when no meeting was running.
+journal 2026-12-25T02:59:58Z 11 "warning: deploying aaaaaaa over 2 live media sessions after 30 min"
+journal 2026-12-25T04:05:00Z 12 "deployed aaaaaaa"
+journal 2026-12-25T04:59:58Z 13 "warning: deploying bbbbbbb over unknown live media sessions after 30 min"
+journal 2026-12-25T05:05:00Z 13 "deployed bbbbbbb"
+printf '2026-12-25T09:00:00Z ccccccc deferred-media\n' >"$M/state/last-deploy"
+run_day 2026-12-25 || fail "$(cat "$T/err")"
+collected '
+got = [(e["sha"], e["from"][11:19], e["mediaWaitTimeout"]) for e in d["deploys"]]
+assert got == [("aaaaaaa", "04:00:00", False), ("bbbbbbb", "05:00:00", True)], got
+'
+teardown
+
+setup "a deploy on a missed day explains the restart that the next day sees"
+machine
+run_day 2026-12-23 || fail "$(cat "$T/err")"
+: >"$M/backups/pre-deploy-20261224T050000Z-aaaaaaa.dump"
+journal 2026-12-24T05:05:00Z 7 "deployed aaaaaaa"
+printf '2026-12-25T09:00:00Z bbbbbbb deferred-media\n' >"$M/state/last-deploy"
+container_is 0 2026-12-24T05:03:00Z
+run_day 2026-12-25 || fail "$(cat "$T/err")"
+assert_row "restarts" "clean" "deploy restart with same bytes, nobody joined in the 24h before it (compared with 2026-12-23)" "$M/out/2026-12-25"
+grep -qF -- '-v compared_start=2026-12-23T00:00:00Z' "$M/calls" || fail "the joins before that deploy were not asked for"
+teardown
+
+# The query compares with fixed words. If the product renames one, the query finds nothing, and a count
+# of 0 reads like a day without a fault. Then change clean-day.sql as well.
+setup "the words the query asks for are those the product writes"
+python3 -I - "$BIN/clean-day.sql" "$here/../../crates/achilles-meetings/src" <<'PY' || fail "a word of the query is not written any more"
+import pathlib, re, sys
+query = pathlib.Path(sys.argv[1]).read_text()
+sources = [re.sub(r"[\s\\]+", " ", p.read_text()) for p in sorted(pathlib.Path(sys.argv[2]).rglob("*.rs"))]
+for word, written in {
+    "meeting.recording_deleted": r'AuditEvent \{[^}]*? action: "WORD"',
+    "failed": r"UPDATE meeting_recordings SET status = 'WORD'",
+    "ready": r"UPDATE meeting_recordings SET status = 'WORD'",
+    "live": r"UPDATE meetings SET status = 'WORD'",
+    "call": r"INSERT INTO meetings \([^)]*\bkind, [^)]*\) VALUES \([^)]*'WORD'",
+}.items():
+    pattern = written.replace("WORD", re.escape(word))
+    assert f"'{word}'" in query, f"the query does not ask for {word}"
+    assert any(re.search(pattern, text) for text in sources), f"nothing writes {word}"
+PY
 teardown
 
 setup "installed layout from install.sh loop runs clean-day.sh"

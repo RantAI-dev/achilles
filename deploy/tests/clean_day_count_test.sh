@@ -21,19 +21,34 @@ day_is() {
   grep -qF "count: $3" "$T/line" || fail "after $1 the count is not '$3': $(cat "$T/line")"
 }
 
+# The days 08 to 10 with nothing wrong, collected once through clean-day.sh for all tests that begin so.
 setup "each day adds to the count and the result shows its dates and sums"
 machine_with_clean_days
-day_is 2026-12-08 "CAN NOT BE TOLD" "0 clean day(s) [], 0 day(s) from the first to the last, 0 can not be told, 0 not collected, 0 meeting(s), 0 recording(s)"
-day_is 2026-12-09 CLEAN "1 clean day(s) [2026-12-09], 1 day(s) from the first to the last, 0 can not be told, 0 not collected, 2 meeting(s), 1 recording(s)"
+day_is 2026-12-08 "CAN NOT BE TOLD" "0 clean day(s) [], 0 day(s) from the first to the last, 1 can not be told [2026-12-08], 0 not collected in time [], 0 meeting(s), 0 recording(s)"
+day_is 2026-12-09 CLEAN "1 clean day(s) [2026-12-09], 1 day(s) from the first to the last, 1 can not be told [2026-12-08], 0 not collected in time [], 2 meeting(s), 1 recording(s)"
+day_is 2026-12-10 CLEAN "2 clean day(s) [2026-12-09, 2026-12-10], 2 day(s) from the first to the last"
+BEGIN="$(mktemp -d)"
+cp -r "$M"/out/2026-12-* "$BEGIN"
+teardown
+
+# machine_after <day of December>...: a machine on which these of the three days are collected.
+machine_after() {
+  machine_with_clean_days
+  local day
+  for day in "$@"; do cp -r "$BEGIN/2026-12-$day" "$M/out"; done
+}
+
+setup "the result shows the dates that can not be told or were missed"
+machine_after 08 09
 printf 'broken: not a line of the log\n' >"$M/media.log"
-day_is 2026-12-10 "CAN NOT BE TOLD" "1 clean day(s) [2026-12-09], 1 day(s)"
+day_is 2026-12-10 "CAN NOT BE TOLD" "1 clean day(s) [2026-12-09], 1 day(s) from the first to the last, 2 can not be told [2026-12-08, 2026-12-10], 0 not"
 : >"$M/media.log"
-day_is 2026-12-12 CLEAN "2 clean day(s) [2026-12-09, 2026-12-12], 4 day(s) from the first to the last, 1 can not be told, 1 not collected, 4 meeting(s), 2 recording(s)"
+day_is 2026-12-12 CLEAN "2 clean day(s) [2026-12-09, 2026-12-12], 4 day(s) from the first to the last, 2 can not be told [2026-12-08, 2026-12-10], 1 not collected in time [2026-12-11], 4 meeting(s), 2 recording(s)"
 teardown
 
 setup "a day found not clean after later days were judged starts the count again on its date"
-machine_with_clean_days
-for day in 08 09 10 11; do run_day "2026-12-$day" || fail "$(cat "$T/err")"; done
+machine_after 08 09 10
+run_day 2026-12-11 || fail "$(cat "$T/err")"
 grep -qF "count: 3 clean day(s) [2026-12-09, 2026-12-10, 2026-12-11]" "$T/line" || fail "$(cat "$T/line")"
 database_is 1
 day_is 2026-12-10 "NOT CLEAN" "1 clean day(s) [2026-12-11]" 2026-12-12T09:00:00Z
@@ -44,9 +59,9 @@ day_is 2026-12-10 "NOT CLEAN" "2 clean day(s) [2026-12-11, 2026-12-12]" 2026-12-
 teardown
 
 setup "a missed day that is collected later and is not clean starts the count again on its date"
-machine_with_clean_days
-for day in 08 09 11; do run_day "2026-12-$day" || fail "$(cat "$T/err")"; done
-grep -qF "count: 2 clean day(s) [2026-12-09, 2026-12-11], 3 day(s) from the first to the last, 0 can not be told, 1 not collected" "$T/line" || fail "$(cat "$T/line")"
+machine_after 08 09
+run_day 2026-12-11 || fail "$(cat "$T/err")"
+grep -qF "count: 2 clean day(s) [2026-12-09, 2026-12-11], 3 day(s) from the first to the last, 1 can not be told [2026-12-08], 1 not collected in time [2026-12-10]" "$T/line" || fail "$(cat "$T/line")"
 printf '%s\n' "2026-12-10T09:00:00.000000000Z thread 'main' (7) panicked at src/main.rs:4:5:" >"$M/media.log"
 day_is 2026-12-10 "NOT CLEAN" "1 clean day(s) [2026-12-11]" 2026-12-12T09:00:00Z
 : >"$M/media.log"
@@ -54,8 +69,7 @@ day_is 2026-12-12 CLEAN "2 clean day(s) [2026-12-11, 2026-12-12]"
 teardown
 
 setup "collecting the day before again after a crash does not hide the crash"
-machine_with_clean_days
-for day in 08 09 10; do run_day "2026-12-$day" || fail "$(cat "$T/err")"; done
+machine_after 08 09 10
 container_is 1 2026-12-11T15:00:00Z
 day_is 2026-12-10 CLEAN "2 clean day(s) [2026-12-09, 2026-12-10]" 2026-12-11T20:00:00Z
 day_is 2026-12-11 "NOT CLEAN" "0 clean day(s)"
@@ -63,8 +77,7 @@ assert_row "restarts" "not clean" "crash restart (count 0->1)" "$M/out/2026-12-1
 teardown
 
 setup "a crash on a day that was first collected late shows on the next day"
-machine_with_clean_days
-for day in 08 09; do run_day "2026-12-$day" || fail "$(cat "$T/err")"; done
+machine_after 08 09
 container_is 1 2026-12-10T15:00:00Z
 day_is 2026-12-10 "CAN NOT BE TOLD" "1 clean day(s) [2026-12-09]" 2026-12-11T20:00:00Z
 assert_row "restarts" "can not be told" "first collected at 2026-12-11T20:00:00Z" "$M/out/2026-12-10"
@@ -73,8 +86,7 @@ assert_row "restarts" "not clean" "crash restart (count 0->1)" "$M/out/2026-12-1
 teardown
 
 setup "a second collection keeps the first one and its verdict"
-machine
-run_day 2026-12-09 || fail "$(cat "$T/err")"
+machine_after 09
 cp -r "$M/out/2026-12-09" "$T/kept"
 run_day 2026-12-09 || fail "$(cat "$T/err")"
 for name in day-1.json verdict-1.json; do
@@ -83,30 +95,27 @@ done
 [ -f "$M/out/2026-12-09/day-2.json" ] && [ -f "$M/out/2026-12-09/verdict-2.json" ] || fail "no second collection"
 teardown
 
-# count_is <clean/can not be told/not collected/meetings/recordings after each day>...; stdin: <date> <verdict> <digest> <meetings> <recordings>
+setup "a missed day that is collected later does not bring back the days before it"
+machine_after 09 10
+run_day 2026-12-11 || fail "$(cat "$T/err")"
+grep -qF "count: 3 clean day(s) [2026-12-09, 2026-12-10, 2026-12-11]" "$T/line" || fail "$(cat "$T/line")"
+day_is 2026-12-14 CLEAN "1 clean day(s) [2026-12-14]"
+rm "$M/docker.journal"
+: >"$M/db.json"
+day_is 2026-12-12 "CAN NOT BE TOLD" "1 clean day(s) [2026-12-14], 1 day(s) from the first to the last, 0 can not be told [], 1 not collected in time [2026-12-13]" 2026-12-15T09:00:00Z
+: >"$M/docker.journal"
+printf '%s\n' "2026-12-12T09:00:00.000000000Z thread 'main' (7) panicked at src/main.rs:4:5:" >"$M/media.log"
+day_is 2026-12-12 "NOT CLEAN" "1 clean day(s) [2026-12-14]" 2026-12-15T10:00:00Z
+teardown
+rm -r "$BEGIN"
+
+# count_is <clean/can not be told/missed/meetings/recordings after each day>...; stdin: <date> <verdict> <digest> <meetings> <recordings>
 count_is() {
-  python3 -IB - "$BIN" "$T/days" "$(cat)" "$@" <<'PY' || fail "wrong count"
-import json, os, sys
-sys.path.insert(0, sys.argv[1])
-from clean_day_count import count_days
-out, days, wanted = sys.argv[2], sys.argv[3], sys.argv[4:]
-got = []
-for line in days.splitlines():
-    date, verdict, digest, meetings, recordings = line.split()
-    os.makedirs(os.path.join(out, date))
-    with open(os.path.join(out, date, "verdict-1.json"), "w") as fh:
-        json.dump({"verdict": verdict.replace("_", " "), "digestKey": digest.strip("-"),
-                   "meetingsHeld": int(meetings), "recordingsReady": int(recordings)}, fh)
-    c = count_days(out)
-    got.append("/".join(str(n) for n in (len(c["cleanDays"]), c["canNotBeTold"], c["notCollected"], c["meetings"], c["recordings"])))
-if got != wanted:
-    print(f"got    {got}\nwanted {wanted}", file=sys.stderr)
-    raise SystemExit(1)
-PY
+  py counts "$T/days" "$(cat)" "$@" || fail "wrong count"
 }
 
 setup "counter over ten made days handles clean, unknown, not clean, and other bytes"
-count_is 1/0/0/3/2 2/0/0/7/5 2/0/0/7/5 3/1/0/9/7 0/0/0/0/0 1/0/0/3/3 2/0/0/5/4 1/0/0/6/5 1/0/0/6/5 2/1/0/10/9 <<'DAYS'
+count_is 1/0/0/3/2 2/0/0/7/5 2/1/0/7/5 3/1/0/9/7 0/0/0/0/0 1/0/0/3/3 2/0/0/5/4 1/0/0/6/5 1/1/0/6/5 2/1/0/10/9 <<'DAYS'
 2026-12-10 CLEAN d1 3 2
 2026-12-11 CLEAN d1 4 3
 2026-12-12 CAN_NOT_BE_TOLD - 1 1
@@ -121,7 +130,7 @@ DAYS
 teardown
 
 setup "other bytes on a day that can not be told start the count again"
-count_is 1/0/0/1/1 0/0/0/0/0 1/0/0/1/1 <<'DAYS'
+count_is 1/0/0/1/1 0/1/0/0/0 1/1/0/1/1 <<'DAYS'
 2026-12-10 CLEAN d1 1 1
 2026-12-11 CAN_NOT_BE_TOLD d2 1 1
 2026-12-12 CLEAN d2 1 1
@@ -129,7 +138,7 @@ DAYS
 teardown
 
 setup "missed days: one in 7 holds the count, two 7 days apart hold it, two in 7 start it again"
-count_is 1/0/0/2/1 2/0/1/5/3 2/0/1/5/3 2/0/1/5/3 2/0/1/5/3 2/0/1/5/3 2/0/1/5/3 3/5/2/6/4 3/5/2/6/4 1/0/0/4/3 2/0/0/8/6 <<'DAYS'
+count_is 1/0/0/2/1 2/0/1/5/3 2/1/1/5/3 2/2/1/5/3 2/3/1/5/3 2/4/1/5/3 2/5/1/5/3 3/5/2/6/4 3/6/2/6/4 1/0/1/4/3 2/0/1/8/6 <<'DAYS'
 2026-12-01 CLEAN d1 2 1
 2026-12-03 CLEAN d1 3 2
 2026-12-04 CAN_NOT_BE_TOLD - 0 0

@@ -59,7 +59,7 @@ for c in "${containers[@]}"; do valid_name "$c" || stg_die "invalid container na
 [ -z "$api_container" ] || valid_name "$api_container" || stg_die "invalid api container name: $api_container"
 [ -z "$pg_container" ] || valid_name "$pg_container" || stg_die "invalid pg container name: $pg_container"
 
-out_abs="$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$out_dir")"
+out_abs="$(realpath -m -- "$out_dir")"
 repo_root="$(git -C "$bin_dir" rev-parse --show-toplevel 2>/dev/null || true)"
 if [ -n "$repo_root" ]; then
   repo_abs="$(cd "$repo_root" && pwd -P)"
@@ -75,6 +75,9 @@ day_end="${next_day}T00:00:00Z"
 collected_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 started="$(date +%s)"
 
+# A restart since the earlier day needs the deploys and the joins since then.
+compared_start="$(python3 -IB "$collector_py" compared-start "$out_abs" "$day")"
+
 day_dir="$out_abs/$day"
 mkdir -p "$day_dir"
 chmod 700 "$out_abs" "$day_dir" 2>/dev/null || true
@@ -88,6 +91,7 @@ read_db_json() {
     reason="no database container given"
   elif ! docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=30s -c lock_timeout=2s" "$pg_container" \
     psql -X -A -t -v ON_ERROR_STOP=1 -v day_start="$day_start" -v day_end="$day_end" -v collected_at="$collected_at" \
+    -v compared_start="$compared_start" \
     -U achilles -d achilles <"$sql_file" >"$out_file" 2>/dev/null; then
     reason="database read failed"
   elif [ ! -s "$out_file" ]; then
@@ -128,8 +132,10 @@ collect_one() {
   if { [ "${oldest_rcs[0]:-1}" -eq 0 ] || [ "${oldest_rcs[0]:-1}" -eq 141 ]; } && [ "${oldest_rcs[1]:-1}" -eq 0 ]; then
     oldest_ts="$(tr -d '\r\n' <"$day_tmp/oldest.ts")"
   fi
-  docker logs --timestamps --since "$day_start" --until "$day_end" "$name" 2>&1 \
-    | python3 -IB "$collector_py" reduce "$patterns_file" "$is_api" >"$day_tmp/${name}.logs.json"
+  # No --until: docker stops at the first line after it, also when lines of the day follow. Reduce drops
+  # what is not from the day.
+  docker logs --timestamps --since "$day_start" "$name" 2>&1 \
+    | python3 -IB "$collector_py" reduce "$patterns_file" "$is_api" "$day_start" "$day_end" >"$day_tmp/${name}.logs.json"
   local pipe_rcs=("${PIPESTATUS[@]}")
   set -e
   if [ "${pipe_rcs[0]:-1}" -ne 0 ] || [ "${pipe_rcs[1]:-1}" -ne 0 ]; then
@@ -150,7 +156,7 @@ read_db_json
 
 logs_whole=0
 if logs_were_whole; then logs_whole=1; fi
-{ journalctl -u achilles-staging-deploy.service --since "@$(date -u -d "$day_start" +%s)" -o short-unix 2>/dev/null || true; } \
+{ journalctl -u achilles-staging-deploy.service --since "@$(date -u -d "$compared_start" +%s)" -o short-unix 2>/dev/null || true; } \
   | python3 -IB "$collector_py" assemble "$day" "$day_start" "$day_end" "$collected_at" "$media_server" "$logs_whole" \
     "$day_tmp" "$deploy_state_dir" "$backups_dir" >"$day_tmp/day.json"
 chmod 600 "$day_tmp/day.json"

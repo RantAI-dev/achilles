@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import tempfile
 from collections import Counter
 from datetime import timedelta
 
@@ -267,13 +268,15 @@ def judge(out_dir, date):
     verdict = {
         "date": date,
         "verdict": next((s.upper() for s in ("not clean", "can not be told") if s in statuses), "CLEAN"),
+        "seenInTime": first.tells_state(),
         "digestKey": digest_key(first),
         "meetingsHeld": day.db.get("meetingsHeld", 0),
         "recordingsReady": day.db.get("recordingsReady", 0),
         "rows": rows,
     }
-    tmp = os.path.join(day_dir, ".verdict.tmp")
-    with open(tmp, "w", encoding="utf-8") as fh:
+    # A name of its own: one that a stopped run left behind can still be the same file as a verdict.
+    fd, tmp = tempfile.mkstemp(prefix=".verdict.", dir=day_dir)
+    with open(fd, "w", encoding="utf-8") as fh:
         json.dump(verdict, fh, indent=2)
     # Unlike a rename, a link never writes over a verdict that is there.
     os.link(tmp, os.path.join(day_dir, f"verdict-{number}.json"))
@@ -289,7 +292,8 @@ def main():
     print(
         f"count: {len(count['cleanDays'])} clean day(s) [{', '.join(count['cleanDays'])}], "
         f"{count['daysFromFirstToLast']} day(s) from the first to the last, "
-        f"{count['canNotBeTold']} can not be told, {count['notCollected']} not collected, "
+        f"{len(count['canNotBeTold'])} can not be told [{', '.join(count['canNotBeTold'])}], "
+        f"{len(count['missed'])} not collected in time [{', '.join(count['missed'])}], "
         f"{count['meetings']} meeting(s), {count['recordings']} recording(s)"
     )
 
