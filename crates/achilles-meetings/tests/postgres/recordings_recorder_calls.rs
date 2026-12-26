@@ -117,7 +117,7 @@ async fn a_recording_goes_from_its_start_to_its_deletion_through_the_recorder_ca
     // The server takes the file, here a WebM one, and the log goes.
     let blobs = FakeRecordingBlobStore::new();
     let found = VerifiedRecording {
-        size_bytes: FILE_BYTES,
+        size_bytes: i64::try_from(FILE_BYTES).unwrap(),
         file_type: RecordingFileType::Webm,
         ..FakeRecordingBlobStore::default_verified()
     };
