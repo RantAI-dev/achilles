@@ -28,11 +28,12 @@ use uuid::Uuid;
 
 pub use types::{
     CaptureEnd, CaptureGrant, ComposeFailure, ComposeGrant, ComposeResult, ConsentInterval,
-    ConsentView, ControlError, Lease, LimitKind, LogObjectMeta, Missing, StoredLogObject,
+    ConsentView, ConsentWithdrawal, ControlError, Lease, LimitKind, LogObjectMeta, Missing,
+    StoredLogObject,
 };
 
 use crate::error::MeetingError;
-use crate::recordings::consent::{StayInterval, consent_view};
+use crate::recordings::consent::{StayInterval, Withdrawal, consent_view};
 use crate::recordings::log_crypto::{LogKey, LogKeyring};
 // The one function that says where a raw log lives: workers write there, the purge deletes there.
 use crate::recordings::purge::log_prefix;
@@ -333,9 +334,16 @@ async fn read_consent_view(
         from_us: stay.from_us,
         to_us: stay.to_us,
     };
+    let withdrawal = |taken_back: Withdrawal| ConsentWithdrawal {
+        identity: taken_back.identity,
+        connection_id: taken_back.connection_id,
+        at_us: taken_back.at_us,
+        is_before_stay: taken_back.is_before_stay,
+    };
     Ok(ConsentView {
         server_now_us: view.server_now_us,
         consent_seq: view.consent_seq,
         intervals: view.intervals.into_iter().map(interval).collect(),
+        withdrawals: view.withdrawals.into_iter().map(withdrawal).collect(),
     })
 }

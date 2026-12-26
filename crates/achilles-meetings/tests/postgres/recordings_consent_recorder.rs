@@ -459,6 +459,17 @@ async fn the_worker_of_a_recording_reads_the_stays_of_that_recording_only() {
     ];
     want.sort();
     assert_eq!(read, want);
+    let view = control(&db.pool).consents(rec, 1).await.unwrap();
+    let [taken_back] = view.withdrawals.as_slice() else {
+        panic!("{:?}", view.withdrawals);
+    };
+    let bens = view.intervals.iter().find(|i| i.to_us.is_some()).unwrap();
+    assert_eq!(
+        (&taken_back.identity, taken_back.connection_id.as_str()),
+        (&bens.identity, "PA_ben")
+    );
+    assert_eq!(Some(taken_back.at_us), bens.to_us);
+    assert!(!taken_back.is_before_stay);
     db.finish().await;
 }
 
@@ -679,11 +690,15 @@ async fn the_highest_revision_wins_whatever_the_order_of_arrival() {
         (stay("both", 1), 10),
         (withdraw("both", 2), 40),
         (stay("both", 3), 40),
+        // The clock was set back before the withdrawal, so the Stay it ends holds at no time.
+        (stay("gone", 1), 50),
+        (withdraw("gone", 2), 20),
+        (stay("gone", 3), 30),
     ] {
         store_at(&db.pool, rec, &ben, input, base + at).await;
     }
-    let bens: Vec<(String, i64, Option<i64>)> = view_of(&db.pool, rec)
-        .await
+    let view = view_of(&db.pool, rec).await;
+    let bens: Vec<(String, i64, Option<i64>)> = view
         .intervals
         .into_iter()
         .map(|i| {
@@ -700,9 +715,32 @@ async fn the_highest_revision_wins_whatever_the_order_of_arrival() {
             ("back".to_owned(), 70, None),
             ("both".to_owned(), 10, Some(40)),
             ("both".to_owned(), 41, None),
+            ("gone".to_owned(), 30, None),
             ("skip".to_owned(), 10, Some(30)),
             ("twice".to_owned(), 10, Some(25)),
             ("twice".to_owned(), 25, None),
+        ]
+    );
+    // Every withdrawal has the time of its own row, and says when a Stay before it has a later one.
+    let ben = ben.participant_id.hyphenated().to_string();
+    let withdrawals: Vec<(&str, i64, bool)> = view
+        .withdrawals
+        .iter()
+        .filter(|w| w.identity == ben)
+        .map(|w| (w.connection_id.as_str(), w.at_us - base, w.is_before_stay))
+        .collect();
+    assert_eq!(
+        withdrawals,
+        [
+            ("again", 60, false),
+            ("again", 50, false),
+            ("back", 60, false),
+            ("both", 40, false),
+            ("gone", 20, true),
+            ("late", 10, true),
+            ("same", 10, false),
+            ("skip", 40, false),
+            ("skip", 30, false),
         ]
     );
     db.finish().await;
