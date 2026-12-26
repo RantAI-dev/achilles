@@ -56,7 +56,8 @@ impl Queue {
                     j.created_at > now() - interval '5 minutes' AS just_queued \
              FROM meeting_recording_jobs j \
              JOIN meeting_recordings r ON r.id = j.recording_id AND r.status = 'composing' \
-             WHERE j.kind = 'compose' AND j.status IN ('queued', 'running')",
+             WHERE j.kind = 'compose' AND j.status IN ('queued', 'running') \
+               AND (j.deadline_at IS NULL OR j.deadline_at > now())",
         )
         .fetch_all(&mut *conn)
         .await?;
