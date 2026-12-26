@@ -78,6 +78,35 @@ describe('a row of each server by itself', () => {
   });
 });
 
+describe('a candidate that is never there', () => {
+  const rows: [string, (reference: number | null, candidate: number | null) => Pair][] = [
+    ['gone', gone],
+    ['ben and cleo gone', (reference, candidate) => pair('a',
+      side({}, { others: { frozen: 0, gone: reference } }), side({}, { others: { frozen: 0, gone: candidate } }))],
+  ];
+
+  test('is outside when the reference is there in the middle, whatever the pairs say one by one', () => {
+    for (const [name, of] of rows) {
+      // The differences are never, 0 and 0.
+      expect(row([of(900, null), of(null, null), of(900, 900)], 'a', name).verdict).toBe('outside');
+    }
+  });
+
+  test('is not measured when the middle of an even count is no number', () => {
+    for (const [name, of] of rows) {
+      const found = row([of(900, null), of(null, 900)], 'a', name);
+      expect([found.verdict, found.diff]).toEqual(['not measured', undefined]);
+    }
+  });
+});
+
+test('the exit code is 0 only when there are rows and every one is inside', () => {
+  expect(exitCode([])).toBe(2);
+  expect(exitCode(rowsOf([gone(null, null)], ['a']).filter((r) => r.name === 'gone'))).toBe(2);
+  const inside = rowsOf([gone(0, 0)], ['a']).filter((r) => r.name === 'gone');
+  expect([exitCode(inside), exitCode(inside, true)]).toEqual([0, 2]);
+});
+
 test('the exit code puts outside before not measured', () => {
   const rows = (...pairs: Pair[]) => rowsOf(pairs, ['a']).filter((r) => r.name === 'gone' || r.name === 'filled');
   const full = (gone: number | { missing: string }, filled: number) =>

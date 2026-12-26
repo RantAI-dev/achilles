@@ -60,6 +60,11 @@ function middleOf(differences: number[]): number {
 const apart = (reference: readonly Value[], candidate: readonly Value[]) =>
   middleOf(reference.map((r, i) => difference(r as number | null, candidate[i] as number | null)));
 
+/** A candidate that is never there in the middle, where the reference is, is worse whatever the pairs say. */
+const onlyCandidateNever = (row: Pick<Row, 'reference' | 'candidate'>) => row.candidate === null && row.reference !== null;
+/** Two endless differences of opposite sign in the middle of an even count give no number to write. */
+const written = (diff: number) => (Number.isNaN(diff) ? {} : { diff });
+
 export function rowsOf(pairs: readonly Pair[], cases: readonly CaseId[]): Row[] {
   return cases.flatMap((id) => {
     const read = (role: Role, pick: (values: CaseValues) => Value | undefined): Value[] =>
@@ -73,6 +78,8 @@ export function rowsOf(pairs: readonly Pair[], cases: readonly CaseId[]): Row[] 
       const row = { case: id, name, limit, reference: over(reference!), candidate: over(candidate!) };
       if (missingIn([...reference!, ...candidate!])) return { ...row, verdict: 'not measured' };
       const diff = apart(reference!, candidate!);
+      if (onlyCandidateNever(row)) return { ...row, ...written(diff), verdict: 'outside' };
+      if (Number.isNaN(diff)) return { ...row, verdict: 'not measured' };
       // Never on both sides says nothing good about the candidate, and may be the instrument.
       if (row.reference === null && row.candidate === null) return { ...row, diff, verdict: 'both' };
       return { ...row, diff, verdict: diff <= limit ? 'inside' : 'outside' };
@@ -85,6 +92,8 @@ export function rowsOf(pairs: readonly Pair[], cases: readonly CaseId[]): Row[] 
       if (!broken(row.candidate)) return { ...row, verdict: 'inside' };
       if (!broken(row.reference)) return { ...row, verdict: 'outside' };
       const diff = apart(reference!, candidate!);
+      if (onlyCandidateNever(row)) return { ...row, ...written(diff), verdict: 'outside' };
+      if (Number.isNaN(diff)) return { ...row, verdict: 'not measured' };
       return { ...row, diff, verdict: diff > limit ? 'outside' : 'both' };
     });
     const lost = (role: Role) => [...new Set(pairs.flatMap((pair) => pair[role][id]?.lost ?? []))];
@@ -110,7 +119,8 @@ export function words(row: Row, pairs: number): string {
   return row.verdict === 'inside' ? 'not worse' : 'worse';
 }
 
-export function exitCode(rows: readonly Row[]): 0 | 1 | 2 {
+/** 0 only when there are rows, every one is inside and no side failed. */
+export function exitCode(rows: readonly Row[], sideFailed = false): 0 | 1 | 2 {
   if (rows.some((row) => row.verdict === 'outside')) return 1;
-  return rows.some((row) => row.verdict === 'not measured') ? 2 : 0;
+  return !sideFailed && rows.length > 0 && rows.every((row) => row.verdict === 'inside') ? 0 : 2;
 }
