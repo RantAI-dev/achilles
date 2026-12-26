@@ -47,7 +47,8 @@ PY
 teardown
 
 setup "wrapper keeps count and restart comparison across a missing day"
-mkdir -p "$T/wrap/2026-12-22" "$T/wrap/fakebin" "$T/wrap/state" "$T/wrap/backups"
+mkdir -p "$T/wrap/2026-12-22" "$T/wrap/fakebin" "$T/wrap/state" "$T/wrap/backups" "$T/wrap/etc"
+printf 'ACHILLES_MEDIA_SERVER=achilles\n' >"$T/wrap/etc/staging.env"
 write_day "$T/wrap/2026-12-22" 2026-12-22
 cat >"$T/wrap/2026-12-22/verdict.json" <<'JSON'
 {"date":"2026-12-22","verdict":"CLEAN","digestKey":"achilles-staging-media-1=sha256:1111111111111111111111111111111111111111111111111111111111111111","streakDigestKey":"achilles-staging-media-1=sha256:1111111111111111111111111111111111111111111111111111111111111111","streakDays":5,"totalMeetings":12,"totalRecordings":10}
@@ -58,16 +59,16 @@ case "${1:-}" in
   inspect) printf '[{"Image":"sha256:9999","Created":"2026-12-20T00:00:00Z","RestartCount":0,"State":{"Status":"running","Running":true,"ExitCode":0,"OOMKilled":false,"StartedAt":"2026-12-20T00:00:00Z","FinishedAt":"0001-01-01T00:00:00Z"}}]\n' ;;
   image) printf '["ghcr.io/example/media@sha256:1111111111111111111111111111111111111111111111111111111111111111"]\n' ;;
   logs) printf '2026-12-20T00:00:05.000000000Z {"ts":"2026-12-20T00:00:05.000Z","level":"info","msg":"up"}\n' ;;
-  exec) printf '{"collected":true,"meetingsHeld":2,"meetingWindows":[],"recordingsStarted":1,"recordingsReady":1,"recordingsFailed":0,"recordingsOpen":0,"recordingsOpenStale":0,"recordingsWithoutFile":0,"longestDurationSeconds":120,"byBackend":[]}\n' ;;
+  exec) printf '{"collected":true,"meetingsHeld":2,"openMeetingStartEpochs":[],"sessionJoinEpochs":[],"recordingsStarted":1,"recordingsReady":1,"recordingsFailed":0,"recordingsOpen":0,"recordingsOpenStale":0,"recordingsWithoutFile":0,"longestDurationSeconds":120,"byBackend":[]}\n' ;;
   *) exit 99 ;;
 esac
 EOF
 chmod +x "$T/wrap/fakebin/docker"
 PATH="$T/wrap/fakebin:$PATH" \
   ACHILLES_CLEAN_DAY_DIR="$T/wrap" \
-  ACHILLES_CLEAN_DAY_MEDIA_CONTAINERS="achilles-staging-media-1" \
   ACHILLES_CLEAN_DAY_API_CONTAINER="achilles-staging-server-1" \
   ACHILLES_CLEAN_DAY_PG_CONTAINER="achilles-staging-postgres-1" \
+  ACHILLES_STAGING_ETC="$T/wrap/etc" \
   ACHILLES_STAGING_HOME="$T/wrap" \
   bash "$WRAPPER" 2026-12-25 >"$T/wline" 2>"$T/werr" || fail "wrapper failed: $(cat "$T/werr")"
 python3 -I - "$T/wrap/2026-12-25/verdict.json" <<'PY' || fail "wrapper gap verdict mismatch"
@@ -81,6 +82,29 @@ assert v["totalRecordings"] == 10, v
 rs = [r for r in v["rows"] if r["name"] == "restarts"][0]
 assert rs["status"] == "clean" and "2026-12-22" in rs["reason"], rs
 PY
+teardown
+
+setup "re-evaluating a day keeps numbered files and preserves worst NOT CLEAN verdict"
+write_day "$T/days/2026-12-24" 2026-12-24
+printf '%s\n' '{"date":"2026-12-24","verdict":"CLEAN","streakDigestKey":"achilles-staging-media-1=sha256:1111111111111111111111111111111111111111111111111111111111111111","streakDays":6,"totalMeetings":18,"totalRecordings":15}' >"$T/days/2026-12-24/verdict.json"
+write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"running":false,"status":"exited","exitCode":70}')"
+judge_case --prev "$T/days/2026-12-24"
+assert_verdict "NOT CLEAN"
+[ -f "$T/days/2026-12-25/verdict-1.json" ] || fail "missing verdict-1.json"
+# Write a second collection with missing logs (CAN NOT BE TOLD).
+cp "$T/days/2026-12-25/day-1.json" "$T/days/2026-12-25/day-2.json"
+python3 -I - "$T/days/2026-12-25/day-2.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["mediaContainers"][0]["running"] = True
+d["mediaContainers"][0]["exitCode"] = 0
+d["mediaContainers"][0]["logs"]["readable"] = False
+json.dump(d, open(sys.argv[1], "w"), indent=2)
+PY
+judge_case --prev "$T/days/2026-12-24"
+[ -f "$T/days/2026-12-25/verdict-2.json" ] || fail "missing verdict-2.json"
+assert_verdict "NOT CLEAN"
+grep -q 'streak=0 meetings=0 recordings=0' "$T/line" || fail "worst verdict lost streak=0: $(cat "$T/line")"
 teardown
 
 finish_suite "clean_day_count_test"

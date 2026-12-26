@@ -677,6 +677,12 @@ for script in "$SRC_DIR"/bin/*.sh; do
   run_action "install script $STG_HOME/bin/$base (755)" \
     install -m 755 -o root -g root "$script" "$STG_HOME/bin/$base"
 done
+for data in "$SRC_DIR"/bin/*.tsv "$SRC_DIR"/bin/*.py; do
+  [ -f "$data" ] || continue
+  base="$(basename "$data")"
+  run_action "install data file $STG_HOME/bin/$base (644)" \
+    install -m 644 -o root -g root "$data" "$STG_HOME/bin/$base"
+done
 
 # 7. Install systemd units
 run_action "ensure systemd directory $SYSTEMD_DIR" install -d -m 755 -o root -g root "$SYSTEMD_DIR"

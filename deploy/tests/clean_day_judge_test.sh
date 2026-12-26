@@ -9,10 +9,11 @@ write_day "$T/days/2026-12-24" 2026-12-24
 write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"logs":{"gaps":[{"fromTs":"2026-12-25T02:00:00.000Z","toTs":"2026-12-25T06:00:00.000Z","seconds":14400}]}}')"
 judge_case --prev "$T/days/2026-12-24"
 [ "$(cat "$T/rc")" = 0 ] || fail "exit $(cat "$T/rc"): $(cat "$T/err")"
+assert_row "media server" "clean" "achilles media server"
 assert_row "same program" "clean" "compared with 2026-12-24"
 assert_row "restarts" "clean" "compared with 2026-12-24"
 assert_row "panics" "clean"
-assert_row "lost work" "clean"
+assert_row "lost work" "clean" "1st, 2nd, 4th, 8th"
 assert_row "refused access" "clean" "API 401=2 403=1"
 assert_row "meetings and recordings" "clean"
 assert_row "consent" "can not be told" "not read yet"
@@ -23,7 +24,7 @@ teardown
 setup "crash restart count rise next to a deploy is not clean"
 write_day "$T/days/2026-12-24" 2026-12-24
 write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"restartCount":1,"startedAt":"2026-12-25T03:02:00Z"}')"
-python3 -I - "$T/days/2026-12-25/day.json" <<'PY'
+python3 -I - "$T/days/2026-12-25/day-1.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 d["deploys"]["events"] = [{"source":"last-deploy","ts":"2026-12-25T03:00:00Z","sha":"0123456789abcdef0123456789abcdef01234567","status":"ok","mediaWaitTimeout":False}]
@@ -37,7 +38,7 @@ teardown
 setup "recreated container with nonzero restart count next to a deploy is not clean"
 write_day "$T/days/2026-12-24" 2026-12-24 "$(media_json '{"restartCount":3}')"
 write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"restartCount":1,"createdAt":"2026-12-25T03:01:00Z","startedAt":"2026-12-25T03:02:00Z","logs":{"oldestTs":"2026-12-25T03:02:05.000Z"}}')"
-python3 -I - "$T/days/2026-12-25/day.json" <<'PY'
+python3 -I - "$T/days/2026-12-25/day-1.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 d["deploys"]["events"] = [{"source":"last-deploy","ts":"2026-12-25T03:00:00Z","sha":"0123456789abcdef0123456789abcdef01234567","status":"ok","mediaWaitTimeout":False}]
@@ -51,14 +52,14 @@ teardown
 setup "recreated container marks panics and lost work can not be told"
 write_day "$T/days/2026-12-24" 2026-12-24
 write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"createdAt":"2026-12-25T03:01:00Z","startedAt":"2026-12-25T03:02:00Z","logs":{"oldestTs":"2026-12-25T03:02:05.000Z"}}')"
-python3 -I - "$T/days/2026-12-25/day.json" <<'PY'
+python3 -I - "$T/days/2026-12-25/day-1.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 d["deploys"]["events"] = [{"source":"last-deploy","ts":"2026-12-25T03:00:00Z","sha":"0123456789abcdef0123456789abcdef01234567","status":"ok","mediaWaitTimeout":False}]
 json.dump(d, open(sys.argv[1], "w"), indent=2)
 PY
 judge_case --prev "$T/days/2026-12-24"
-assert_row "restarts" "clean" "no meeting running"
+assert_row "restarts" "clean" "nobody joined in 24h before"
 assert_row "panics" "can not be told" "went with the old container"
 assert_row "lost work" "can not be told" "went with the old container"
 teardown
@@ -89,26 +90,26 @@ teardown
 setup "deploy restart with same bytes and no meeting running stays clean"
 write_day "$T/days/2026-12-24" 2026-12-24
 write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"startedAt":"2026-12-25T03:02:00Z"}')"
-python3 -I - "$T/days/2026-12-25/day.json" <<'PY'
+python3 -I - "$T/days/2026-12-25/day-1.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 d["deploys"]["events"] = [{"source":"last-deploy","ts":"2026-12-25T03:00:00Z","sha":"0123456789abcdef0123456789abcdef01234567","status":"ok","mediaWaitTimeout":False}]
-d["database"]["meetingWindows"] = [{"startEpoch":1798174800,"endEpoch":1798178400}]
+d["database"]["sessionJoinEpochs"] = [1798174800]
 json.dump(d, open(sys.argv[1], "w"), indent=2)
 PY
 judge_case --prev "$T/days/2026-12-24"
 assert_row "same program" "clean"
-assert_row "restarts" "clean" "no meeting running"
+assert_row "restarts" "clean" "nobody joined in 24h before"
 teardown
 
 setup "deploy restart with a running meeting turns restarts not clean"
 write_day "$T/days/2026-12-24" 2026-12-24
 write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"startedAt":"2026-12-25T03:02:00Z"}')"
-python3 -I - "$T/days/2026-12-25/day.json" <<'PY'
+python3 -I - "$T/days/2026-12-25/day-1.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 d["deploys"]["events"] = [{"source":"last-deploy","ts":"2026-12-25T03:00:00Z","sha":"0123456789abcdef0123456789abcdef01234567","status":"ok","mediaWaitTimeout":False}]
-d["database"]["meetingWindows"] = [{"startEpoch":1798167000,"endEpoch":1798169000}]
+d["database"]["openMeetingStartEpochs"] = [1798167000]
 json.dump(d, open(sys.argv[1], "w"), indent=2)
 PY
 judge_case --prev "$T/days/2026-12-24"
@@ -186,7 +187,7 @@ teardown
 setup "server going away inside a deploy window stays clean"
 write_day "$T/days/2026-12-24" 2026-12-24
 write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"logs":{"events":[{"ts":"2026-12-25T03:01:00.000Z","category":"refusal","reason":"the server is going away"}]}}')"
-python3 -I - "$T/days/2026-12-25/day.json" <<'PY'
+python3 -I - "$T/days/2026-12-25/day-1.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 d["deploys"]["events"] = [{"source":"last-deploy","ts":"2026-12-25T03:00:00Z","sha":"0123456789abcdef0123456789abcdef01234567","status":"ok","mediaWaitTimeout":False}]
@@ -270,6 +271,41 @@ write_day "$T/days/2026-12-24" 2026-12-24
 write_day "$T/days/2026-12-25" 2026-12-25 '{"mediaContainers":[{"name":"achilles-staging-media-1","present":false}]}'
 judge_case --prev "$T/days/2026-12-24"
 assert_row "same program" "can not be told" "container missing"
+teardown
+
+setup "deploy restart with a recent join in prior 24h turns restarts can not be told"
+write_day "$T/days/2026-12-24" 2026-12-24
+write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"startedAt":"2026-12-25T03:02:00Z"}')"
+python3 -I - "$T/days/2026-12-25/day-1.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["deploys"]["events"] = [{"source":"last-deploy","ts":"2026-12-25T03:00:00Z","sha":"0123456789abcdef0123456789abcdef01234567","status":"ok","mediaWaitTimeout":False}]
+d["database"]["sessionJoinEpochs"] = [1798167000]
+json.dump(d, open(sys.argv[1], "w"), indent=2)
+PY
+judge_case --prev "$T/days/2026-12-24"
+assert_row "restarts" "can not be told" "someone joined in the 24h before"
+teardown
+
+setup "livekit media server turns media server row can not be told"
+write_day "$T/days/2026-12-24" 2026-12-24 '{"mediaServer":"livekit"}'
+write_day "$T/days/2026-12-25" 2026-12-25 '{"mediaServer":"livekit"}'
+judge_case --prev "$T/days/2026-12-24"
+assert_row "media server" "can not be told" "not achilles"
+teardown
+
+setup "media server switch from livekit to achilles turns media server row can not be told"
+write_day "$T/days/2026-12-24" 2026-12-24 '{"mediaServer":"livekit"}'
+write_day "$T/days/2026-12-25" 2026-12-25 '{"mediaServer":"achilles"}'
+judge_case --prev "$T/days/2026-12-24"
+assert_row "media server" "can not be told" "changed from livekit to achilles"
+teardown
+
+setup "new media container without a deploy turns media server row can not be told"
+write_day "$T/days/2026-12-24" 2026-12-24
+write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"createdAt":"2026-12-25T05:00:00Z","startedAt":"2026-12-25T05:00:05Z","logs":{"oldestTs":"2026-12-25T05:00:10.000Z"}}')"
+judge_case --prev "$T/days/2026-12-24"
+assert_row "media server" "can not be told" "without a deploy"
 teardown
 
 finish_suite "clean_day_judge_test"
