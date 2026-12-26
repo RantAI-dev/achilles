@@ -18,10 +18,11 @@ afterEach(() => { cleanup(); reset(); jest.useRealTimers(); });
 
 const NOT_STORED = 'Your answer could not be stored, so you are not being recorded.';
 const NOT_CONFIRMED = 'We could not confirm that your answer was stored. You may be in the recording.';
-const CANNOT_WITHDRAW = 'Could not withdraw your consent. Leave the meeting if you no longer want to be recorded.';
+const CANNOT_WITHDRAW =
+  'Could not withdraw your consent. Your microphone, camera and screen share were turned off. Leave the meeting if you no longer want to be recorded.';
 const STAY = 'Stay in the recording';
 const WITHDRAW = 'Withdraw consent';
-const BOTH_BACK = 'Your microphone and camera are on again.';
+const REFUSED_LINE = 'You can turn on your microphone, camera and screen share again once you stay in the recording or it has ended.';
 
 const fail = (status: number, code: 'conflict' | 'not_found' | 'recording_withdrawal_not_supported') => () => {
   throw new ApiError({ status, code, message: 'refused' });
@@ -123,11 +124,11 @@ describe('a Stay without a stored row', () => {
     page.stop();
   });
 
-  it('may be stored after a withdrawal that the recorder cannot apply', async () => {
+  it('leaves the person out after a withdrawal that the recorder cannot apply', async () => {
     const page = await stayed(unreachable);
     page.withdrawalAnswer(unsupported);
     await press(WITHDRAW);
-    expect([page.live(), stayLine()]).toEqual(['mic camera', [NOT_CONFIRMED]]);
+    expect([page.live(), stayLine()]).toEqual(['nothing', [NOT_STORED]]);
     page.stop();
   });
 
@@ -160,17 +161,17 @@ it('a Stay that fails says so in the held state also when the value of the recor
 });
 
 describe('a withdrawal that the recorder cannot apply', () => {
-  it('leaves the devices as they are and is not offered again', async () => {
+  it('turns the devices off and is not offered again', async () => {
     const page = await stayed(row);
     page.withdrawalAnswer(unsupported);
     await press(WITHDRAW);
-    expect([page.live(), page.line(), page.notice()]).toEqual(['mic camera', '', 'none']);
-    expect([screen.queryByText(CANNOT_WITHDRAW) === null, button(WITHDRAW) === null, button(STAY) === null]).toEqual([false, true, true]);
+    expect([page.live(), page.line(), page.notice()]).toEqual(['nothing', REFUSED_LINE, 'none']);
+    expect([screen.queryByText(CANNOT_WITHDRAW) === null, button(WITHDRAW) === null, button(STAY) === null]).toEqual([false, true, false]);
     page.stop();
   });
 
   for (const [name, first] of [['no answer', unreachable], ['a refusal', refused]] as const) {
-    it(`brings microphone and camera back after ${name}, because the Stay still stands`, async () => {
+    it(`leaves the devices off after ${name}, until a new Stay is stored`, async () => {
       const page = await stayed(row);
       let tries = 0;
       page.withdrawalAnswer(() => { tries += 1; return tries === 1 ? first() : unsupported(); });
@@ -178,23 +179,25 @@ describe('a withdrawal that the recorder cannot apply', () => {
       expect(page.live()).toBe('nothing');
       if (first === refused) await press(WITHDRAW);
       else await page.pass(1_000);
-      expect([page.live(), page.line(), page.announced()]).toEqual(['mic camera', BOTH_BACK, BOTH_BACK]);
-      expect([page.notice(), hasRecordingConsent('rec-1'), button(WITHDRAW) === null, button(STAY) === null]).toEqual(['none', true, true, true]);
+      expect([page.live(), page.line(), page.announced()]).toEqual(['nothing', REFUSED_LINE, REFUSED_LINE]);
+      expect([page.notice(), hasRecordingConsent('rec-1'), button(WITHDRAW) === null, button(STAY) === null]).toEqual(['none', true, true, false]);
       expect(screen.queryByText(CANNOT_WITHDRAW) === null).toBe(false);
       expect(page.sent().filter((sent) => sent.startsWith('stay'))).toEqual(['stay:1']);
+      await press(STAY);
+      expect([page.live(), button(STAY) === null, button(WITHDRAW) === null]).toEqual(['mic camera', true, false]);
       await page.turn('share', true);
       expect(page.live()).toBe('mic camera share');
       page.stop();
     });
   }
 
-  it('says again what is known about the Stay before it', async () => {
+  it('says that a Stay before it was not stored', async () => {
     const page = await stayed(unreachable);
     let tries = 0;
     page.withdrawalAnswer(() => { tries += 1; return tries === 1 ? unreachable() : unsupported(); });
     await press(WITHDRAW);
     await page.pass(1_000);
-    expect([page.live(), stayLine()]).toEqual(['mic camera', [NOT_CONFIRMED]]);
+    expect([page.live(), stayLine()]).toEqual(['nothing', [NOT_STORED]]);
     page.stop();
   });
 });

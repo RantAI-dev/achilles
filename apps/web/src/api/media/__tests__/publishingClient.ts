@@ -29,12 +29,18 @@ export const rawTrack = (id: string, kind: 'audio' | 'video', deviceId?: string)
 class FakeSender {
   /** Every track it was given, with `null` for none. */
   readonly history: (string | null)[];
+  /** How many more times the browser refuses to put a track on it. */
+  refusals = 0;
   private last: Promise<void> = Promise.resolve();
   constructor(public track: { id: string } | null) { this.history = [track?.id ?? null]; }
   getParameters() { return { encodings: [] }; }
   async setParameters() {}
   replaceTrack(next: { id: string } | null): Promise<void> {
-    this.last = this.last.then(() => {
+    this.last = this.last.catch(() => undefined).then(() => {
+      if (next && this.refusals > 0) {
+        this.refusals -= 1;
+        throw new Error('InvalidModificationError');
+      }
       this.track = next;
       this.history.push(next?.id ?? null);
     });
@@ -104,6 +110,9 @@ export function joinedRoom(lk: typeof import('livekit-client'), onRoom: (room: R
       const done = async () => undefined;
       Object.assign(this, { connect: done, disconnect: done, state: lk.ConnectionState.Connected });
       Object.assign(this.localParticipant, { publishData: done });
+      // As in the client's CoreRoom.ts, 1526 and 2809, which it sets up while it connects.
+      const unpublished = lk.RoomEvent.LocalTrackUnpublished;
+      this.localParticipant.on(unpublished, (publication) => { this.emit(unpublished, publication, this.localParticipant); });
       onRoom(this, standInForServer(lk, this));
     }
   };
@@ -150,8 +159,11 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
     if (track.sender) (track.sender as FakeSender).track = null;
     track.sender = undefined;
     if (stop) track.mediaStreamTrack.readyState = 'ended';
+    const publication = participant.trackPublications.get(track.source) as { track: RealTrack } | undefined;
+    if (publication?.track !== track) return;
     participant.trackPublications.delete(track.source);
     ofKind(track).delete(track.source);
+    participant.emit('localTrackUnpublished', publication);
   };
 
   const capture = (source: SourceName): RealTrack => {

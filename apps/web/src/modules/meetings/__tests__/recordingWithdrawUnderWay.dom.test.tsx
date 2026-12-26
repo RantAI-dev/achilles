@@ -5,7 +5,7 @@ import { ApiError } from '../../../api/errors';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
 import { alsoBesideCall } from './recordingConsentHarness';
-import { clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, type Page } from './recordingRoomHarness';
+import { clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, settle, type Page } from './recordingRoomHarness';
 
 mock.module('livekit-client', fakeLivekitClient);
 afterAll(() => { mock.module('livekit-client', () => realLivekitClient); });
@@ -103,15 +103,20 @@ describe('the device buttons from the press on Withdraw until the answer', () =>
     page.stop();
   });
 
-  it('work again when the recorder cannot apply a withdrawal', async () => {
+  it('work again after a Stay when the recorder cannot apply a withdrawal', async () => {
     const page = await agreed();
     await page.turn('camera', false);
     const wait = await waiting(page, unsupported);
     await page.turn('camera', true);
     expect(page.live()).toBe('mic share');
     await wait.release();
-    expect([page.live(), page.notice()]).toEqual(['mic share', 'none']);
     await page.turn('camera', true);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'none']);
+    await act(async () => { page.state().consentControls.stay(); });
+    await settle();
+    expect(page.live()).toBe('mic');
+    await page.turn('camera', true);
+    await page.turn('share', true);
     expect(page.live()).toBe(ALL);
     page.stop();
   });

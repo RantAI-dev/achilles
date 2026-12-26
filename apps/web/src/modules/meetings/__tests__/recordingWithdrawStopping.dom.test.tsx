@@ -25,6 +25,11 @@ const UNTIL_ANSWER = 'Your microphone, camera and screen share stay off until yo
 const UNTIL_END =
   'Your microphone, camera and screen share stay off until your withdrawal has reached the server or the recording has ended.';
 
+const REFUSED_LINE = {
+  recording: 'You can turn on your microphone, camera and screen share again once you stay in the recording or it has ended.',
+  stopping: 'Your microphone, camera and screen share stay off until the recording has ended.',
+};
+
 const fail = (code: 'conflict' | 'recording_withdrawal_not_supported') => () => {
   throw new ApiError({ status: 409, code, message: 'refused' });
 };
@@ -100,7 +105,8 @@ for (const status of ['recording', 'stopping'] as const) {
       await becomes(page, status);
       page.withdrawalAnswer(fail('recording_withdrawal_not_supported'));
       await press(WITHDRAW);
-      expect([page.live(), offered(), shown(NOT_WITHDRAWN)]).toEqual(['mic camera share', [], true]);
+      expect([page.live(), offered(), shown(NOT_WITHDRAWN)]).toEqual(['nothing', status === 'stopping' ? [] : [STAY], true]);
+      expect(page.line()).toBe(REFUSED_LINE[status]);
       page.stop();
     });
   });

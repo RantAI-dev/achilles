@@ -146,13 +146,13 @@ describe('staying after a withdrawal that could not be sent', () => {
     page.stop();
   });
 
-  it('is not offered when the recorder cannot apply a withdrawal', async () => {
+  it('is offered also when the recorder cannot apply a withdrawal', async () => {
     const page = await agreed();
     page.withdrawalAnswer(() => {
       throw new ApiError({ status: 409, code: 'recording_withdrawal_not_supported', message: 'refused' });
     });
     await press(WITHDRAW);
-    expect([page.live(), shown(NOT_WITHDRAWN), button(STAY) === null]).toEqual(['mic camera share', true, true]);
+    expect([page.live(), shown(NOT_WITHDRAWN), canPress(STAY), button(WITHDRAW) === null]).toEqual(['nothing', true, true, true]);
     page.stop();
   });
 

@@ -33,6 +33,20 @@ async function agreed(): Promise<Page> {
   return page;
 }
 
+const REFUSALS = [['turned down', refused], ['not supported', unsupported]] as const;
+
+const pressStay = async (page: Page) => {
+  await act(async () => { page.state().consentControls.stay(); });
+  await settle();
+};
+
+/** Every track that a sender was given from here on. */
+function sincePress(page: Page): () => (string | null)[] {
+  const all = () => (['microphone', 'camera', 'screen_share'] as const).map((device) => page.history(device));
+  const before = all().map((given) => given.length);
+  return () => all().flatMap((given, index) => given.slice(before[index])).filter((id) => id !== null);
+}
+
 /** Pressed Withdraw; the server has not answered. The returned function lets it answer. */
 async function waiting(page: Page, answer?: () => unknown) {
   const release = page.holdWithdrawal(answer);
@@ -223,13 +237,109 @@ describe('from the press on Withdraw until the answer', () => {
     page.stop();
   });
 
-  it('everything goes on as before when the recorder cannot apply a withdrawal', async () => {
+  for (const [name, refusal] of REFUSALS) {
+    describe(`and the server refuses it (${name})`, () => {
+      it('sending stays off, whatever is pressed, until a new Stay is stored', async () => {
+        const page = await agreed();
+        const given = sincePress(page);
+        const wait = await waiting(page, refusal);
+        await wait.release();
+        for (const device of ['mic', 'camera', 'share'] as const) await page.turn(device, true);
+        await page.pass(20_000);
+        await page.poll();
+        expect([page.live(), page.sending(), page.timesResumed(), given()]).toEqual(['nothing', 'nothing', 0, []]);
+        await pressStay(page);
+        expect([page.live(), page.sending(), page.notice(), page.timesResumed()]).toEqual(['mic camera', 'mic camera', 'none', 1]);
+        await page.turn('share', true);
+        expect(page.sending()).toBe(ALL);
+        page.stop();
+      });
+
+      it('sending stays off when that Stay is not stored', async () => {
+        const page = await agreed();
+        const wait = await waiting(page, refusal);
+        await wait.release();
+        page.stayAnswer(refused);
+        await pressStay(page);
+        expect([page.live(), page.sending(), page.timesResumed()]).toEqual(['nothing', 'nothing', 0]);
+        page.stop();
+      });
+
+      it('the devices can be turned on once that recording has ended', async () => {
+        const page = await agreed();
+        const wait = await waiting(page, refusal);
+        await wait.release();
+        page.serverSays(null);
+        await page.event('rec-1', 'processing', 30, true);
+        await page.flag(false);
+        await page.poll();
+        await page.turn('mic', true);
+        expect([page.live(), page.sending(), page.line()]).toEqual(['mic', 'mic', '']);
+        page.stop();
+      });
+    });
+  }
+
+  it('a second withdrawal after a refusal lets nothing out before its own answer', async () => {
     const page = await agreed();
-    const wait = await waiting(page, unsupported);
-    expect([page.live(), page.sending()]).toEqual([ALL, 'nothing']);
-    await wait.release();
-    expect([page.live(), page.sending(), page.notice(), wait.timesOff()]).toEqual([ALL, ALL, 'none', 0]);
+    const given = sincePress(page);
+    const first = await waiting(page, refused);
+    await first.release();
+    const second = await waiting(page);
+    await page.pass(3_000);
+    expect([page.sending(), given()]).toEqual(['nothing', []]);
+    await second.release();
+    expect([page.live(), page.sending(), page.notice()]).toEqual(['mic camera', 'mic camera', 'rec-1']);
     page.stop();
+  });
+});
+
+describe('a device that the browser does not let send again', () => {
+  const NOT_BACK = 'Your microphone could not send again and was turned off. Turn it on to try again.';
+
+  it('is off after the answer, the page says so, and the next press sends again', async () => {
+    const page = await agreed();
+    const wait = await waiting(page);
+    page.refuseTracks('microphone');
+    await wait.release();
+    expect([page.live(), page.sending(), page.line(), page.announced()]).toEqual(['camera share', 'camera share', NOT_BACK, NOT_BACK]);
+    await page.turn('mic', true);
+    expect([page.live(), page.sending(), page.line()]).toEqual([ALL, ALL, '']);
+    page.stop();
+  });
+
+  it('is named for ten seconds', async () => {
+    const page = await agreed();
+    const wait = await waiting(page);
+    page.refuseTracks('microphone');
+    await wait.release();
+    await page.pass(9_000);
+    expect(page.line()).toBe(NOT_BACK);
+    await page.pass(1_000);
+    expect([page.line(), page.live()]).toEqual(['', 'camera share']);
+    page.stop();
+  });
+
+  it('goes on without a word when the second try succeeds', async () => {
+    const page = await agreed();
+    const wait = await waiting(page);
+    page.refuseTracks('microphone', 1);
+    await wait.release();
+    expect([page.live(), page.sending(), page.line()]).toEqual([ALL, ALL, '']);
+    page.stop();
+  });
+
+  it('is named together with the others', () => {
+    const line = (devicesNotBack: RecordingConsentControlsState['devicesNotBack']) => {
+      const view = render(<RecordingConsentControls controls={{ devicesNotBack } as RecordingConsentControlsState} />);
+      const text = screen.getByTestId('recording-check').textContent;
+      view.unmount();
+      return text;
+    };
+    expect(line({ mic: true, camera: false, screenShare: true })).toBe(
+      'Your microphone and screen share could not send again and were turned off. Turn them on to try again.'
+    );
+    expect(line({ mic: true, camera: true, screenShare: true })).toStartWith('Your microphone, camera and screen share could not');
   });
 });
 
@@ -295,6 +405,44 @@ describe('a recording that ends between the press on Withdraw and the answer', (
   });
 });
 
+describe('a recording that the server names again before the withdrawal from it is stored', () => {
+  /** A poll names no recording, and a later one names the first again. */
+  async function namedAgain(page: Page) {
+    page.serverSays(null);
+    await page.flag(false);
+    await page.poll();
+    const given = sincePress(page);
+    page.serverSays(enforced(REC_1));
+    await page.poll();
+    return given;
+  }
+  const carried = (page: Page) => (['microphone', 'camera'] as const).map((device) => page.history(device).at(-1));
+
+  it('empties every sender until the withdrawal has its answer', async () => {
+    const page = await agreed();
+    const wait = await waiting(page);
+    const given = await namedAgain(page);
+    await page.pass(2_000);
+    expect([page.live(), page.sending(), carried(page), given()]).toEqual(['nothing', 'nothing', [null, null], []]);
+    await wait.release();
+    expect([page.live(), page.sending(), page.notice()]).toEqual(['mic camera', 'mic camera', 'rec-1']);
+    page.stop();
+  });
+
+  it('empties every sender after a refusal too, until a new Stay is stored', async () => {
+    const page = await agreed();
+    const wait = await waiting(page, refused);
+    await wait.release();
+    const given = await namedAgain(page);
+    for (const device of ['mic', 'camera'] as const) await page.turn(device, true);
+    expect([page.live(), page.sending(), carried(page), given()]).toEqual(['nothing', 'nothing', [null, null], []]);
+    await pressStay(page);
+    await page.turn('mic', true);
+    expect([page.live(), page.sending()]).toEqual(['mic', 'mic']);
+    page.stop();
+  });
+});
+
 describe('a withdrawal from the next recording while the one before is still open', () => {
   /** The first withdrawal waits, its recording ends, and the person agrees to the next one. */
   async function nextRecording(page: Page) {
@@ -310,6 +458,26 @@ describe('a withdrawal from the next recording while the one before is still ope
     const second = await waiting(page);
     await first.release();
     expect([page.live(), page.sending()]).toEqual([ALL, 'nothing']);
+    await second.release();
+    expect([page.live(), page.sending()]).toEqual([ALL, ALL]);
+    page.stop();
+  });
+
+  it('is not ended by a late word about the recording before it, in an event or in an older poll', async () => {
+    const page = await agreed();
+    const first = await waiting(page);
+    const olderPoll = await page.pollLeaves();
+    await nextRecording(page);
+    const second = await waiting(page);
+    const given = sincePress(page);
+    await page.event('rec-1', 'recording', 9, true);
+    await page.event('rec-1', 'stopping', 10, true);
+    await olderPoll();
+    await page.pass(1_000);
+    expect([page.sending(), page.timesResumed(), given()]).toEqual(['nothing', 1, []]);
+    await page.event('rec-1', 'processing', 30, true);
+    await first.release();
+    expect([page.live(), page.sending(), given()]).toEqual([ALL, 'nothing', []]);
     await second.release();
     expect([page.live(), page.sending()]).toEqual([ALL, ALL]);
     page.stop();
