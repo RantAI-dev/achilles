@@ -677,7 +677,7 @@ for script in "$SRC_DIR"/bin/*.sh; do
   run_action "install script $STG_HOME/bin/$base (755)" \
     install -m 755 -o root -g root "$script" "$STG_HOME/bin/$base"
 done
-for data in "$SRC_DIR"/bin/*.tsv "$SRC_DIR"/bin/*.py; do
+for data in "$SRC_DIR"/bin/*.tsv "$SRC_DIR"/bin/*.py "$SRC_DIR"/bin/*.sql; do
   [ -f "$data" ] || continue
   base="$(basename "$data")"
   run_action "install data file $STG_HOME/bin/$base (644)" \

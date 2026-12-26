@@ -1,447 +1,297 @@
-"""Offline judge for staging clean-day reports."""
+"""Judges the newest collection of a day, offline, and then counts the clean days."""
 
+import json
 import os
 import sys
 from collections import Counter
+from datetime import timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from clean_day_count import (
-    DAY_FILE_RE,
-    digest_key_of,
-    group_unknown,
-    latest_numbered_file,
-    load_json,
-    load_refusal_kinds,
-    parse_ts,
-    row,
-    run_count,
-    run_missed,
-    step_count,
-    worst_verdict_of,
-    write_atomic,
-)
+from clean_day_common import day_names, fmt_ts, load_json, numbered_files, parse_ts
+from clean_day_count import count_days, verdict_of
 
 PANIC_EXIT_CODE = 70
 CUT_OFF_EXIT_CODE = 3
-HOLE_LIMIT_SECONDS = 300
-DEPLOY_BEFORE_SEC = 60
-DEPLOY_AFTER_SEC = 600
+FIRST_LINE_WITHIN = timedelta(minutes=5)
 RECENT_JOIN_SECONDS = 86400
+# The timer collects 15 minutes after the end of the day. An hour leaves room for a second try by hand.
+# A machine that was off at midnight starts its containers anew, and they say nothing about that day.
+STATE_WITHIN = timedelta(hours=1)
 GOING_AWAY_REASON = "the server is going away"
 
 
-def run_judge(day_dir, prev_dir, prev_verdict_file, patterns_path):
-    run_n, day_path = latest_numbered_file(day_dir, DAY_FILE_RE)
-    if run_n < 0:
-        raise SystemExit(f"achilles-staging: no day-<n>.json in {day_dir}")
-    verdict_n_path = os.path.join(day_dir, f"verdict-{run_n}.json")
-    if os.path.exists(verdict_n_path):
-        raise SystemExit(f"achilles-staging: refusing to overwrite existing {verdict_n_path}")
+def decide(name, bad, unsure, good):
+    status = "not clean" if bad else "can not be told" if unsure else "clean"
+    return {"name": name, "status": status, "reason": "; ".join(bad + unsure) or good}
 
-    day = load_json(day_path)
-    prev = None
-    if prev_dir:
-        _, prev_path = latest_numbered_file(prev_dir, DAY_FILE_RE)
-        if prev_path:
-            try:
-                prev = load_json(prev_path)
-            except (OSError, ValueError):
-                prev = None
 
-    prev_verdict = None
-    pv_path = prev_verdict_file or (os.path.join(prev_dir, "verdict.json") if prev_dir else "")
-    if pv_path and os.path.isfile(pv_path):
-        try:
-            prev_verdict = load_json(pv_path)
-        except (OSError, ValueError):
-            prev_verdict = None
+def load_refusal_kinds():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clean-day-patterns.tsv")
+    with open(path, "r", encoding="utf-8") as fh:
+        lines = [line.rstrip("\r\n").split("\t") for line in fh if not line.startswith("#")]
+    return {parts[4]: parts[5] for parts in lines if len(parts) >= 8 and parts[1] == "refusal"}
 
-    refusal_kinds = load_refusal_kinds(patterns_path)
-    date_s = day.get("date", "unknown")
-    prev_date = prev.get("date", "unknown") if prev else ""
-    win_start = parse_ts(day.get("windowStart"))
-    win_end = parse_ts(day.get("windowEnd"))
-    media = day.get("mediaContainers") or []
-    api = day.get("apiContainer")
-    db = day.get("database") or {}
-    deploys = (day.get("deploys") or {}).get("events") or []
-    prev_media = {c.get("name"): c for c in (prev.get("mediaContainers") or [])} if prev else {}
 
-    cur_digest_key = digest_key_of(media)
-    rows = []
-    missing = [c.get("name", "unknown") for c in media if not c.get("present")]
+def group(items):
+    """Events by what is known of them: a fixed text of the server, or a hash. Count and first time."""
+    counts, first = Counter(), {}
+    for event in items:
+        key = event.get("msg") or f"sha256:{event.get('unknownSha256', 'unknown')}"
+        counts[key] += 1
+        first[key] = min(first.get(key, event["ts"]), event["ts"])
+    return ", ".join(f"{key} (count={n}, first={first[key]})" for key, n in sorted(counts.items()))
 
-    def created_in_day(c):
-        ct = parse_ts(c.get("createdAt"))
-        return ct is not None and win_start is not None and win_end is not None and win_start <= ct < win_end
 
-    deploy_times = [
-        (parse_ts(ev.get("ts")), bool(ev.get("mediaWaitTimeout", False)))
-        for ev in deploys
-        if parse_ts(ev.get("ts")) is not None and ev.get("status") == "ok"
-    ]
+class Day:
+    """One collection, with its times read."""
 
-    def deploy_explains(ts):
-        if ts is None:
-            return None
-        for dt, media_timeout in deploy_times:
-            if -DEPLOY_BEFORE_SEC <= (ts - dt).total_seconds() <= DEPLOY_AFTER_SEC:
-                return (dt, media_timeout)
-        return None
+    def __init__(self, path):
+        self.doc = load_json(path)
+        self.date = self.doc["date"]
+        self.start = parse_ts(self.doc["windowStart"])
+        self.end = parse_ts(self.doc["windowEnd"])
+        self.media = self.doc["mediaContainers"]
+        self.present = [c for c in self.media if c.get("present")]
+        self.missing = [f"container missing: {c['name']}" for c in self.media if not c.get("present")]
+        self.db = self.doc["database"]
+        self.deploys = [
+            (parse_ts(d["from"]), parse_ts(d["to"]), d["mediaWaitTimeout"]) for d in self.doc["deploys"]
+        ]
 
-    def deploy_meeting_state(ts):
-        if not db.get("collected"):
-            return "unknown_db"
-        epoch = ts.timestamp()
-        for start in db.get("openMeetingStartEpochs") or []:
-            if start is not None and start <= epoch:
-                return "open"
-        for joined in db.get("sessionJoinEpochs") or []:
-            if joined is not None and (epoch - RECENT_JOIN_SECONDS) <= joined <= epoch:
-                return "recent_join"
-        return "none"
+    def tells_state(self):
+        return parse_ts(self.doc["collectedAt"]) - self.end <= STATE_WITHIN
 
-    # Row: media server.
-    cur_server = day.get("mediaServer") or ""
-    prev_server = (prev.get("mediaServer") or "") if prev else ""
-    unexplained_new = [
-        c.get("name", "unknown")
-        for c in media
-        if c.get("present")
-        and created_in_day(c)
-        and deploy_explains(parse_ts(c.get("createdAt"))) is None
-        and deploy_explains(parse_ts(c.get("startedAt"))) is None
-    ]
-    if cur_server != "achilles":
-        rows.append(row("media server", "can not be told", f"media server is {cur_server or 'unknown'}, not achilles"))
-    elif prev is not None and prev_server and prev_server != "achilles":
-        rows.append(row("media server", "can not be told", f"media server changed from {prev_server} to achilles"))
-    elif unexplained_new:
-        rows.append(row("media server", "can not be told", f"new media container without a deploy ({', '.join(unexplained_new)})"))
-    else:
-        rows.append(row("media server", "clean", "achilles media server"))
+    def container(self, name):
+        return next((c for c in self.present if c["name"] == name), None)
 
-    # Row: same program (check present containers even when another container is missing).
-    changed_bytes, uncompared = [], []
-    if prev is not None:
-        for c in media:
-            if not c.get("present"):
-                continue
-            cname = c.get("name")
-            pc = prev_media.get(cname)
-            if not pc or not pc.get("present"):
-                uncompared.append(cname)
-            elif pc.get("imageDigest") != c.get("imageDigest"):
-                changed_bytes.append(cname)
+    def deploy_at(self, ts):
+        return next((d for d in self.deploys if ts and d[0] <= ts <= d[1]), None)
 
-    if changed_bytes:
-        rows.append(row("same program", "not clean", f"other bytes ({', '.join(changed_bytes)}): count starts again"))
-    elif not media:
-        rows.append(row("same program", "can not be told", "no media containers collected"))
-    elif missing:
-        rows.append(row("same program", "can not be told", f"container missing: {', '.join(missing)}"))
-    elif prev is None:
-        rows.append(row("same program", "can not be told", "no day before to compare"))
-    elif uncompared:
-        rows.append(row("same program", "can not be told", f"no earlier digest to compare ({prev_date}): {', '.join(uncompared)}"))
-    else:
-        rows.append(row("same program", "clean", f"same image digests (compared with {prev_date})"))
+    def is_new(self, c):
+        # Also one made after midnight: whatever ran on the day before it is gone.
+        return parse_ts(c["createdAt"]) >= self.start
 
-    # Row: restarts (always inspect present containers even when another is missing).
-    r_status, r_reasons = "clean", []
-    for c in media:
-        if not c.get("present"):
+
+def day_before(out_dir, date):
+    """The first collection of the newest earlier day that tells the state of that day. Restart counts
+    and start times also cover the days between."""
+    for name in reversed([n for n in day_names(out_dir) if n < date]):
+        for _, path in numbered_files(os.path.join(out_dir, name), "day")[:1]:
+            day = Day(path)
+            if day.tells_state():
+                return day
+    return None
+
+
+def digest_key(day):
+    if day.missing or not day.tells_state():
+        return ""
+    return ";".join(f"{c['name']}={c['imageDigest']}" for c in sorted(day.media, key=lambda c: c["name"]))
+
+
+def restart_by_deploy(day, started, cut_short):
+    """What a restart that a deploy explains did to meetings, as (bad, unsure)."""
+    epoch = started.timestamp()
+    if cut_short or any(e <= epoch for e in day.db.get("openMeetingStartEpochs") or []):
+        return "deploy restart cut a running meeting", None
+    if not day.db.get("collected"):
+        return None, "deploy restart, database not read"
+    if any(epoch - RECENT_JOIN_SECONDS <= e <= epoch for e in day.db["sessionJoinEpochs"]):
+        return None, "deploy restart, someone joined in the 24h before it"
+    return None, None
+
+
+def restarts(day, before, compared):
+    bad, unsure, good = [], list(day.missing), "no restarts"
+    for c in day.present:
+        name, started = c["name"], parse_ts(c["startedAt"])
+        if not c["running"]:
+            bad.append(f"{name}: container not running (status={c['status']})")
             continue
-        cname = c.get("name")
-        if not c.get("running", False):
-            r_status = "not clean"
-            r_reasons.append(f"{cname}: container not running (status={c.get('status', 'unknown')})")
-        elif c.get("health") == "unhealthy":
-            r_status = "not clean"
-            r_reasons.append(f"{cname}: container unhealthy at collection time")
-
-    if prev is None:
-        if r_status == "clean":
-            r_status = "can not be told"
-        r_reasons.append("day before was not read")
-    else:
-        for c in media:
-            if not c.get("present") or not c.get("running", False):
-                continue
-            cname = c.get("name")
-            pc = prev_media.get(cname)
-            cur_rc = int(c.get("restartCount") or 0)
-            cur_start = parse_ts(c.get("startedAt"))
-            cur_created = parse_ts(c.get("createdAt"))
-            recreated = created_in_day(c)
-
-            if c.get("oomKilled"):
-                r_status = "not clean"
-                r_reasons.append(f"{cname}: OOM killed")
-                continue
-            if not pc or not pc.get("present"):
-                if recreated and cur_rc > 0:
-                    r_status = "not clean"
-                    r_reasons.append(f"{cname}: container restarted after crash (count {cur_rc})")
-                elif r_status == "clean":
-                    r_status = "can not be told"
-                    r_reasons.append(f"{cname}: not present on {prev_date}")
-                continue
-
-            prev_rc = int(pc.get("restartCount") or 0)
-            prev_start = parse_ts(pc.get("startedAt"))
-            if (cur_rc > prev_rc) or (recreated and cur_rc > 0):
-                r_status = "not clean"
-                r_reasons.append(f"{cname}: crash restart (count {prev_rc}->{cur_rc}, compared with {prev_date})")
-                continue
-
-            start_changed = cur_start is not None and prev_start is not None and cur_start != prev_start
-            if not start_changed and not recreated:
-                continue
-            if cname in changed_bytes:
-                r_status = "not clean"
-                r_reasons.append(f"{cname}: deploy changed bytes, count starts again")
-                continue
-            expl = deploy_explains(cur_start) or (deploy_explains(cur_created) if recreated else None)
-            if expl is None:
-                r_status = "not clean"
-                r_reasons.append(f"{cname}: unexplained restart (compared with {prev_date})")
-                continue
-            _, media_timeout = expl
-            mstate = deploy_meeting_state(cur_start or cur_created)
-            if media_timeout or mstate == "open":
-                r_status = "not clean"
-                r_reasons.append(f"{cname}: deploy restart cut a running meeting")
-            elif mstate == "unknown_db":
-                if r_status == "clean":
-                    r_status = "can not be told"
-                r_reasons.append(f"{cname}: deploy restart, database not read")
-            elif mstate == "recent_join":
-                if r_status == "clean":
-                    r_status = "can not be told"
-                r_reasons.append(f"{cname}: deploy restart, someone joined in the 24h before it")
-            else:
-                r_reasons.append(f"{cname}: deploy restart with same bytes, nobody joined in 24h before (compared with {prev_date})")
-        if missing:
-            if r_status == "clean":
-                r_status = "can not be told"
-            r_reasons.append(f"container missing: {', '.join(missing)}")
-
-    if not r_reasons:
-        r_reasons.append(f"no restarts (compared with {prev_date})" if prev_date else "no restarts")
-    rows.append(row("restarts", r_status, "; ".join(r_reasons)))
-
-    # Log wholeness (oldest line Docker keeps; gaps between lines are informational only).
-    replaced_logs, log_holes = [], []
-    for c in media:
-        if not c.get("present"):
+        if c["health"] == "unhealthy":
+            bad.append(f"{name}: container unhealthy at collection time")
+        if c["oomKilled"]:
+            bad.append(f"{name}: OOM killed")
+        earlier = before.container(name) if before else None
+        count, count_before = c["restartCount"], earlier["restartCount"] if earlier else 0
+        # Docker counts only what its own restart policy starts again, so a crash and never a deploy.
+        if (earlier or day.is_new(c)) and (count > count_before or (day.is_new(c) and count > 0)):
+            bad.append(f"{name}: crash restart (count {count_before}->{count})")
+        elif not earlier:
+            unsure.append(f"{name}: no earlier state to compare")
+        elif started < day.start and started == parse_ts(earlier["startedAt"]):
             continue
-        cname = c.get("name")
-        logs = c.get("logs") or {}
-        recreated = created_in_day(c)
-        created_ts = parse_ts(c.get("createdAt"))
-        pc = prev_media.get(cname)
-        if recreated and pc and pc.get("present"):
-            replaced_logs.append(f"the log before {c.get('createdAt')} went with the old container ({cname})")
-        if not logs.get("readable", False):
-            log_holes.append(f"{cname}: logs unreadable")
-            continue
-        oldest_ts = parse_ts(logs.get("oldestTs"))
-        if oldest_ts is None:
-            log_holes.append(f"{cname}: no log line kept by docker")
-        elif recreated and created_ts is not None:
-            lead = int((oldest_ts - created_ts).total_seconds())
-            if lead > HOLE_LIMIT_SECONDS:
-                log_holes.append(f"{cname}: oldest log line {lead}s after container creation")
-        elif win_start is not None and oldest_ts > win_start:
-            log_holes.append(f"{cname}: oldest log line is after day start ({logs.get('oldestTs')})")
+        elif c["imageDigest"] != earlier["imageDigest"]:
+            bad.append(f"{name}: deploy changed bytes, count starts again")
+        elif not (deploy := day.deploy_at(started)):
+            bad.append(f"{name}: unexplained restart")
+        else:
+            cut, open_question = restart_by_deploy(day, started, deploy[2])
+            bad += [f"{name}: {cut}"] if cut else []
+            unsure += [f"{name}: {open_question}"] if open_question else []
+            good = "deploy restart with same bytes, nobody joined in the 24h before it"
+    return decide("restarts", bad, unsure, f"{good} {compared}")
 
+
+def state_rows(day, before):
+    if not day.tells_state():
+        why = f"first collected at {day.doc['collectedAt']}, which does not tell the state on that day"
+        return [decide(name, [], [why], "") for name in ("media server", "same program", "restarts")]
+
+    unsure = []
+    if day.doc["mediaServer"] != "achilles":
+        unsure.append(f"media server is {day.doc['mediaServer'] or 'unknown'}, not achilles")
+    if before and before.doc["mediaServer"] != "achilles":
+        unsure.append(f"media server changed from {before.doc['mediaServer'] or 'unknown'}")
+    for c in day.present:
+        if day.is_new(c) and not day.deploy_at(parse_ts(c["startedAt"])):
+            unsure.append(f"new media container without a deploy ({c['name']})")
+    rows = [decide("media server", [], unsure, "achilles media server")]
+
+    compared = f"(compared with {before.date})" if before else ""
+    bad, unsure = [], list(day.missing)
+    for c in day.present:
+        earlier = before.container(c["name"]) if before else None
+        if not earlier:
+            unsure.append(f"no earlier digest to compare: {c['name']}")
+        elif earlier["imageDigest"] != c["imageDigest"]:
+            bad.append(f"other bytes ({c['name']}): count starts again")
+    rows.append(decide("same program", bad, unsure, f"same image digests {compared}"))
+    return rows + [restarts(day, before, compared)]
+
+
+def log_holes(day, before):
+    """Why the log does not cover the whole day. Holes between two lines are for people to look at: a
+    server writes nothing while nobody meets."""
+    holes = list(day.missing)
+    for c in day.present:
+        name, created, oldest = c["name"], parse_ts(c["createdAt"]), parse_ts(c["logs"]["oldestTs"])
+        replaced = day.is_new(c) and (created >= day.end or (before and before.container(name)))
+        if replaced:
+            holes.append(f"the log before {c['createdAt']} went with the old container ({name})")
+        if not c["logs"]["readable"]:
+            holes.append(f"{name}: logs unreadable")
+        elif oldest is None:
+            holes.append(f"{name}: no log line kept by docker")
+        elif oldest > (created + FIRST_LINE_WITHIN if day.is_new(c) else day.start):
+            holes.append(f"{name}: incomplete log, the oldest line is from {c['logs']['oldestTs']}")
+    return holes
+
+
+def log_rows(day, first, before):
+    holes = log_holes(day, before)
+    panics, lost, unanswered, unknown = [], [], [], []
     # State.ExitCode is 0 again once the container runs; it is seen only while stopped.
-    panic_hits, lost_hits, unknown_errors = [], [], []
-    for c in media:
-        if not c.get("present"):
-            continue
-        cname = c.get("name")
-        exit_code = int(c.get("exitCode") or 0)
-        if exit_code == PANIC_EXIT_CODE:
-            panic_hits.append(f"{cname}: panic exit code {PANIC_EXIT_CODE}")
-        if exit_code == CUT_OFF_EXIT_CODE:
-            lost_hits.append(f"{cname}: shutdown cut-off exit code {CUT_OFF_EXIT_CODE}")
-        for ev in (c.get("logs") or {}).get("events") or []:
-            cat = ev.get("category")
-            if cat == "panic":
-                panic_hits.append(f"{cname}: {ev.get('reason', 'panic')}")
-            elif cat == "lost_work":
-                lost_hits.append(f"{cname}: {ev.get('reason', 'lost work')}")
-            elif cat == "unknown_error":
-                key = ev.get("msg") or f"sha256:{ev.get('unknownSha256', 'unknown')}"
-                unknown_errors.append((key, ev.get("ts")))
+    for c in first.present if first.tells_state() else []:
+        if c["exitCode"] == PANIC_EXIT_CODE:
+            panics.append(f"{c['name']}: panic exit code {PANIC_EXIT_CODE}")
+        if c["exitCode"] == CUT_OFF_EXIT_CODE:
+            lost.append(f"{c['name']}: shutdown cut-off exit code {CUT_OFF_EXIT_CODE}")
 
-    if panic_hits:
-        rows.append(row("panics", "not clean", "; ".join(panic_hits)))
-    elif replaced_logs:
-        rows.append(row("panics", "can not be told", "; ".join(replaced_logs)))
-    elif log_holes:
-        rows.append(row("panics", "can not be told", f"incomplete log: {'; '.join(log_holes)}"))
-    elif missing:
-        rows.append(row("panics", "can not be told", f"container missing: {', '.join(missing)}"))
-    else:
-        rows.append(row("panics", "clean", "no panics"))
-
-    if lost_hits:
-        rows.append(row("lost work", "not clean", "; ".join(lost_hits)))
-    elif unknown_errors:
-        rows.append(row("lost work", "can not be told", f"unknown error line(s): {group_unknown(unknown_errors)}"))
-    elif replaced_logs:
-        rows.append(row("lost work", "can not be told", "; ".join(replaced_logs)))
-    elif log_holes:
-        rows.append(row("lost work", "can not be told", f"incomplete log: {'; '.join(log_holes)}"))
-    elif missing:
-        rows.append(row("lost work", "can not be told", f"container missing: {', '.join(missing)}"))
-    else:
-        rows.append(row("lost work", "clean", "no lost work (the server logs the 1st, 2nd, 4th, 8th loss only)"))
-
-    # Row: refused access (can not be told when logs unreadable/incomplete/missing; an unknown reason is hashed).
-    expected_count = 0
-    fault_counts = Counter()
-    unknown_refusals = []
-    for c in media:
-        if not c.get("present"):
-            continue
-        for ev in (c.get("logs") or {}).get("events") or []:
-            if ev.get("category") != "refusal":
-                continue
-            if ev.get("unknownSha256"):
-                unknown_refusals.append((f"sha256:{ev['unknownSha256']}", ev.get("ts")))
-                continue
-            reason = ev.get("reason") or "empty"
-            kind = refusal_kinds.get(reason)
-            if kind is None:
-                unknown_refusals.append(("sha256:unknown", ev.get("ts")))
-            elif reason == GOING_AWAY_REASON:
-                if deploy_explains(parse_ts(ev.get("ts"))) is not None:
-                    expected_count += 1
-                else:
-                    fault_counts[reason] += 1
-            elif kind == "fault":
-                fault_counts[reason] += 1
+    kinds = load_refusal_kinds()
+    expected, faults, strange = 0, Counter(), []
+    for c in day.present:
+        name, errors = c["name"], []
+        for event in c["logs"]["events"]:
+            category, reason, at = event["category"], event.get("reason"), parse_ts(event["ts"])
+            if category == "panic":
+                panics.append(f"{name}: {reason}")
+            elif category == "lost_work":
+                lost.append(f"{name}: {reason}")
+            elif category == "unanswered":
+                unanswered.append(f"{name}: an event was sent again at {event['ts']} and never seen taken")
+            elif category == "unknown_error":
+                errors.append(event)
+            elif reason not in kinds:
+                strange.append(event)
+            elif kinds[reason] == "fault" and not (reason == GOING_AWAY_REASON and first.deploy_at(at)):
+                faults[reason] += 1
             else:
-                expected_count += 1
+                expected += 1
+        if errors:
+            times = sorted(event["ts"] for event in errors)
+            until = fmt_ts(parse_ts(times[-1]) + timedelta(seconds=1))
+            unknown.append(
+                f"{len(errors)} error line(s) nobody has named, first at {times[0]}: {group(errors)}, "
+                f"see them with: docker logs --since {times[0]} --until {until} {name}"
+            )
 
-    api_unreadable = (
-        not isinstance(api, dict)
-        or not api.get("present")
-        or not (api.get("logs") or {}).get("readable", False)
-    )
-    http_401 = http_403 = 0
-    if not api_unreadable:
-        hr = ((api.get("logs") or {}).get("httpRefusals")) or {}
-        http_401, http_403 = int(hr.get("401") or 0), int(hr.get("403") or 0)
+    api = day.doc["apiContainer"] or {}
+    api_logs = api.get("logs") or {}
+    refused = [f"unknown refusal reason: {group(strange)}"] if strange else []
+    refused += holes + ([] if api_logs.get("readable") else ["API container logs unreadable"])
+    fault_list = ", ".join(f"{reason} ({n})" for reason, n in sorted(faults.items()))
+    http = api_logs.get("httpRefusals") or {}
+    return [
+        decide("panics", panics, holes, "no panics"),
+        decide("lost work", lost, unanswered + holes,
+               "no lost work (the server logs the 1st, 2nd, 4th, 8th loss only)"),
+        decide("unknown errors", [], unknown + holes, "no unknown errors"),
+        decide("refused access", [f"fault refusal(s): {fault_list}"] if faults else [], refused,
+               f"{expected} expected refusal(s), API 401={http.get('401')} 403={http.get('403')}"),
+    ]
 
-    if fault_counts:
-        detail = ", ".join(f"{r} ({n})" for r, n in sorted(fault_counts.items()))
-        rows.append(row("refused access", "not clean", f"fault refusal(s): {detail}"))
-    elif unknown_refusals:
-        rows.append(row("refused access", "can not be told", f"unknown refusal reason: {group_unknown(unknown_refusals)}"))
-    elif replaced_logs:
-        rows.append(row("refused access", "can not be told", "; ".join(replaced_logs)))
-    elif log_holes:
-        rows.append(row("refused access", "can not be told", f"incomplete log: {'; '.join(log_holes)}"))
-    elif missing:
-        rows.append(row("refused access", "can not be told", f"container missing: {', '.join(missing)}"))
-    elif api_unreadable:
-        rows.append(row("refused access", "can not be told", "API container logs unreadable"))
-    else:
-        rows.append(row("refused access", "clean", f"{expected_count} expected refusal(s), API 401={http_401} 403={http_403}"))
 
-    # Row: meetings and recordings.
-    meetings_held = int(db.get("meetingsHeld") or 0)
-    rec_started = int(db.get("recordingsStarted") or 0)
-    rec_ready = int(db.get("recordingsReady") or 0)
-    rec_failed = int(db.get("recordingsFailed") or 0)
-    rec_open = int(db.get("recordingsOpen") or 0)
-    rec_open_stale = int(db.get("recordingsOpenStale") or 0)
-    rec_no_file = int(db.get("recordingsWithoutFile") or 0)
-    longest_sec = int(db.get("longestDurationSeconds") or 0)
-
+def meetings_row(db):
+    name = "meetings and recordings"
     if not db.get("collected"):
-        rows.append(row("meetings and recordings", "can not be told", db.get("reason") or "database not read"))
-    elif rec_failed > 0:
-        rows.append(row("meetings and recordings", "not clean", f"{rec_failed} recording(s) failed"))
-    elif rec_no_file > 0:
-        rows.append(row("meetings and recordings", "not clean", f"{rec_no_file} ready recording(s) have no file"))
-    elif rec_open_stale > 0:
-        rows.append(row("meetings and recordings", "not clean", f"{rec_open_stale} recording(s) still open over 6 hours"))
-    elif rec_open > 0:
-        rows.append(row("meetings and recordings", "can not be told", f"{rec_open} recording(s) still open"))
-    elif meetings_held == 0:
-        rows.append(row("meetings and recordings", "can not be told", "no meeting on that day"))
-    else:
-        rows.append(row("meetings and recordings", "clean", f"{meetings_held} meeting(s), {rec_ready} recording(s) ready, longest {longest_sec}s"))
+        return decide(name, [], [db.get("reason") or "database not read"], "")
+    bad, unsure = [], []
+    if db["recordingsFailed"]:
+        bad.append(f"{db['recordingsFailed']} recording(s) failed")
+    if db["recordingsWithoutFile"]:
+        bad.append(f"{db['recordingsWithoutFile']} ready recording(s) have no file")
+    if db["recordingsOpenStale"]:
+        bad.append(f"{db['recordingsOpenStale']} recording(s) still open over 6 hours")
+    if db["recordingsOpen"] > db["recordingsOpenStale"]:
+        unsure.append(f"{db['recordingsOpen'] - db['recordingsOpenStale']} recording(s) still open")
+    if db["recordingsDeleted"]:
+        unsure.append(f"{db['recordingsDeleted']} recording(s) deleted since the day began, one may have failed")
+    if not db["meetingsHeld"]:
+        unsure.append("no meeting on that day")
+    return decide(name, bad, unsure, f"{db['meetingsHeld']} meeting(s), {db['recordingsReady']} recording(s) "
+                  f"ready, longest {db['longestDurationSeconds']}s")
 
-    rows.append(row("consent", "can not be told", "not read yet"))
-    rows.append(row("made meeting", "can not be told", "not read yet"))
 
-    statuses = [r["status"] for r in rows]
-    verdict = "NOT CLEAN" if "not clean" in statuses else ("CAN NOT BE TOLD" if "can not be told" in statuses else "CLEAN")
-
-    base_state = {
-        "streakDays": (prev_verdict or {}).get("streakDays") or 0,
-        "digestKey": (prev_verdict or {}).get("streakDigestKey") or (prev_verdict or {}).get("digestKey") or "",
-        "totalMeetings": (prev_verdict or {}).get("totalMeetings") or 0,
-        "totalRecordings": (prev_verdict or {}).get("totalRecordings") or 0,
-        "missedDates": (prev_verdict or {}).get("missedDates") or [],
-    }
-    counted = step_count(base_state, date_s, verdict, cur_digest_key, meetings_held, rec_ready)
-
-    out = {
-        "schemaVersion": 2,
-        "date": date_s,
-        "runNumber": run_n,
-        "dayFile": os.path.basename(day_path),
-        "comparedWithDate": prev_date,
-        "countFromDate": (prev_verdict or {}).get("date") or "",
-        "verdict": verdict,
-        "digestKey": cur_digest_key,
-        "streakDigestKey": counted["digestKey"],
-        "streakDays": counted["streakDays"],
-        "missedDates": counted["missedDates"],
-        "missedDaysInCount": counted["missedDaysInCount"],
-        "meetingsHeld": meetings_held,
-        "recordingsStarted": rec_started,
-        "recordingsReady": rec_ready,
-        "recordingsFailed": rec_failed,
-        "recordingsOpen": rec_open,
-        "recordingsOpenStale": rec_open_stale,
-        "recordingsWithoutFile": rec_no_file,
-        "longestDurationSeconds": longest_sec,
-        "totalMeetings": counted["totalMeetings"],
-        "totalRecordings": counted["totalRecordings"],
+def judge(out_dir, date):
+    day_dir = os.path.join(out_dir, date)
+    collections = numbered_files(day_dir, "day")
+    if not collections:
+        raise SystemExit(f"achilles-staging: no day-<n>.json in {day_dir}")
+    number, newest = collections[-1]
+    # The state of a container is that of the first collection: a later one shows what happened since.
+    day, first, before = Day(newest), Day(collections[0][1]), day_before(out_dir, date)
+    rows = state_rows(first, before) + log_rows(day, first, before) + [meetings_row(day.db)]
+    rows += [decide(name, [], ["not read yet"], "") for name in ("consent", "made meeting")]
+    statuses = {r["status"] for r in rows}
+    verdict = {
+        "date": date,
+        "verdict": next((s.upper() for s in ("not clean", "can not be told") if s in statuses), "CLEAN"),
+        "digestKey": digest_key(first),
+        "meetingsHeld": day.db.get("meetingsHeld", 0),
+        "recordingsReady": day.db.get("recordingsReady", 0),
         "rows": rows,
     }
-    write_atomic(verdict_n_path, out)
-    worst = worst_verdict_of(day_dir)
-    write_atomic(os.path.join(day_dir, "verdict.json"), worst)
-
-    bad = [f"{r['name']}: {r['reason']}" for r in worst["rows"] if r["status"] != "clean"]
-    summary_tail = "; ".join(bad) if bad else "all rows clean"
-    print(
-        f"{worst['date']} {worst['verdict']} streak={worst['streakDays']} "
-        f"missed={worst.get('missedDaysInCount', 0)} "
-        f"meetings={worst['totalMeetings']} recordings={worst['totalRecordings']} ({summary_tail})"
-    )
+    tmp = os.path.join(day_dir, ".verdict.tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(verdict, fh, indent=2)
+    # Unlike a rename, a link never writes over a verdict that is there.
+    os.link(tmp, os.path.join(day_dir, f"verdict-{number}.json"))
+    os.remove(tmp)
 
 
 def main():
-    mode = sys.argv[1]
-    if mode == "count":
-        run_count(sys.argv[2:])
-    elif mode == "missed":
-        run_missed(sys.argv[2], sys.argv[3], sys.argv[4])
-    elif mode == "judge":
-        run_judge(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5])
-    else:
-        raise SystemExit(f"unknown mode: {mode}")
+    out_dir, date = sys.argv[1:]
+    judge(out_dir, date)
+    worst, count = verdict_of(os.path.join(out_dir, date)), count_days(out_dir)
+    open_rows = [f"{r['name']}: {r['reason']}" for r in worst["rows"] if r["status"] != "clean"]
+    print(f"{date} {worst['verdict']} ({'; '.join(open_rows) or 'all rows clean'})")
+    print(
+        f"count: {len(count['cleanDays'])} clean day(s) [{', '.join(count['cleanDays'])}], "
+        f"{count['daysFromFirstToLast']} day(s) from the first to the last, "
+        f"{count['canNotBeTold']} can not be told, {count['notCollected']} not collected, "
+        f"{count['meetings']} meeting(s), {count['recordings']} recording(s)"
+    )
 
 
 if __name__ == "__main__":

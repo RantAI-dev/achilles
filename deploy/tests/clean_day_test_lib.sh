@@ -4,10 +4,8 @@
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="$here/../staging/bin"
-COLLECT="$BIN/clean-day-collect.sh"
-JUDGE="$BIN/clean-day-judge.sh"
-WRAPPER="$BIN/clean-day.sh"
 PATTERNS="$BIN/clean-day-patterns.tsv"
+MEDIA=achilles-staging-media-1
 
 failures=0
 passed=0
@@ -25,7 +23,7 @@ setup() {
   case_name="$1"
   case_ok=1
   T="$(mktemp -d)"
-  mkdir -p "$T/days/2026-12-24" "$T/days/2026-12-25"
+  mkdir -p "$T/days"
 }
 
 teardown() {
@@ -33,165 +31,140 @@ teardown() {
   rm -rf "$T"
 }
 
+finish_suite() {
+  echo "$1: $passed passed, $failures failed"
+  [ "$failures" -eq 0 ]
+}
+
+# --- made folders, for the judge alone ------------------------------------------------------------
+
+# One deploy that worked, for the second JSON of write_day.
+DEPLOY='"deploys":[{"from":"2026-12-25T03:00:00.000Z","to":"2026-12-25T03:05:00.000Z","sha":"0123456","mediaWaitTimeout":false}]'
+
+# write_day <date> [changes to the media container] [changes to the document]: the first collection of
+# a day on which nothing is wrong, with these changes.
 write_day() {
-  local dir="$1" date="$2"
-  shift 2
-  mkdir -p "$dir"
-  python3 -I - "$dir/day-1.json" "$date" "$@" <<'PY'
+  mkdir -p "$T/days/$1"
+  python3 -I - "$T/days/$1/day-1.json" "$1" "${2:-"{}"}" "${3:-"{}"}" <<'PY'
 import json, sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, timedelta
 
-out_path, date = sys.argv[1], sys.argv[2]
-overrides = json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}
-next_date = (datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%d")
+path, day, container, changes = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), json.loads(sys.argv[4])
+after = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
 
+def merged(base, change):
+    both = {**base, **change}
+    return {k: merged(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v for k, v in both.items()}
+
+base = {
+    "name": "achilles-staging-media-1", "present": True, "imageDigest": "sha256:1111", "status": "running",
+    "health": "healthy", "running": True, "restartCount": 0, "exitCode": 0, "oomKilled": False,
+    "createdAt": "2026-12-20T00:00:00Z", "startedAt": "2026-12-20T00:00:00Z",
+    "logs": {"readable": True, "oldestTs": "2026-12-20T00:00:05.000Z", "gaps": [], "events": [], "httpRefusals": {}},
+}
+changes["mediaContainers"] = [merged(base, c) for c in changes.get("mediaContainers", [container])]
 doc = {
-    "schemaVersion": 2,
-    "date": date,
-    "collectedAt": f"{next_date}T00:15:00Z",
-    "windowStart": f"{date}T00:00:00Z",
-    "windowEnd": f"{next_date}T00:00:00Z",
-    "mediaServer": "achilles",
-    "mediaContainers": [
-        {
-            "name": "achilles-staging-media-1",
-            "present": True,
-            "imageDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-            "status": "running",
-            "running": True,
-            "restartCount": 0,
-            "exitCode": 0,
-            "oomKilled": False,
-            "createdAt": "2026-12-20T00:00:00Z",
-            "startedAt": "2026-12-20T00:00:00Z",
-            "logs": {
-                "readable": True,
-                "oldestTs": "2026-12-20T00:00:05.000Z",
-                "gaps": [],
-                "events": [],
-                "httpRefusals": {"401": 0, "403": 0},
-            },
-        }
-    ],
-    "apiContainer": {
-        "name": "achilles-staging-server-1",
-        "present": True,
-        "imageDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "status": "running",
-        "running": True,
-        "restartCount": 0,
-        "exitCode": 0,
-        "oomKilled": False,
-        "createdAt": "2026-12-20T00:00:00Z",
-        "startedAt": "2026-12-20T00:00:00Z",
-        "logs": {
-            "readable": True,
-            "oldestTs": "2026-12-20T00:00:05.000Z",
-            "gaps": [],
-            "events": [],
-            "httpRefusals": {"401": 2, "403": 1},
-        },
-    },
+    "date": day, "collectedAt": f"{after}T00:15:00Z", "windowStart": f"{day}T00:00:00Z", "windowEnd": f"{after}T00:00:00Z",
+    "mediaServer": "achilles", "mediaContainers": [], "deploys": [],
+    "apiContainer": merged(base, {"name": "achilles-staging-server-1", "logs": {"httpRefusals": {"401": 2, "403": 1}}}),
     "database": {
-        "collected": True,
-        "meetingsHeld": 4,
-        "openMeetingStartEpochs": [],
-        "sessionJoinEpochs": [],
-        "recordingsStarted": 3,
-        "recordingsReady": 3,
-        "recordingsFailed": 0,
-        "recordingsOpen": 0,
-        "recordingsOpenStale": 0,
-        "recordingsWithoutFile": 0,
-        "longestDurationSeconds": 1800,
-        "byBackend": [],
+        "collected": True, "meetingsHeld": 4, "openMeetingStartEpochs": [], "sessionJoinEpochs": [],
+        "recordingsStarted": 3, "recordingsReady": 3, "recordingsFailed": 0, "recordingsOpen": 0,
+        "recordingsOpenStale": 0, "recordingsWithoutFile": 0, "recordingsDeleted": 0, "longestDurationSeconds": 1800,
     },
-    "deploys": {"events": []},
 }
-
-def merge(dst, src):
-    for k, v in src.items():
-        if isinstance(v, dict) and isinstance(dst.get(k), dict):
-            merge(dst[k], v)
-        else:
-            dst[k] = v
-
-merge(doc, overrides)
-with open(out_path, "w", encoding="utf-8") as fh:
-    json.dump(doc, fh, indent=2)
+json.dump(merged(doc, changes), open(path, "w", encoding="utf-8"), indent=2)
 PY
 }
 
-media_json() {
-  python3 -I - "$@" <<'PY'
-import json, sys
-patch = json.loads(sys.argv[1])
-c = {
-    "name": "achilles-staging-media-1",
-    "present": True,
-    "imageDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-    "status": "running",
-    "running": True,
-    "restartCount": 0,
-    "exitCode": 0,
-    "oomKilled": False,
-    "createdAt": "2026-12-20T00:00:00Z",
-    "startedAt": "2026-12-20T00:00:00Z",
-    "logs": {
-        "readable": True,
-        "oldestTs": "2026-12-20T00:00:05.000Z",
-        "gaps": [],
-        "events": [],
-        "httpRefusals": {"401": 0, "403": 0},
-    },
-}
-for k, v in patch.items():
-    if k == "logs":
-        c["logs"].update(v)
-    else:
-        c[k] = v
-print(json.dumps({"mediaContainers": [c]}))
-PY
-}
-
+# Judges 2026-12-25 anew.
 judge_case() {
-  bash "$JUDGE" --day "$T/days/2026-12-25" "$@" --patterns "$PATTERNS" >"$T/line" 2>"$T/err"
-  echo $? >"$T/rc"
+  rm -f "$T"/days/2026-12-25/verdict-*.json
+  python3 -IB "$BIN/clean_day_judge.py" "$T/days" 2026-12-25 >"$T/line" 2>"$T/err" || fail "judge failed: $(cat "$T/err")"
 }
 
+# assert_row <row> <status> [part of the reason] [day folder]
 assert_row() {
-  local row_name="$1" want_status="$2" want_substr="${3:-}"
-  python3 -I - "$T/days/2026-12-25/verdict.json" "$row_name" "$want_status" "$want_substr" <<'PY' || fail "row '$row_name' did not match status='$want_status' substr='$want_substr'"
-import json, sys
-path, rname, want_st, want_sub = sys.argv[1:5]
-v = json.load(open(path, "r", encoding="utf-8"))
-for r in v["rows"]:
-    if r["name"] == rname:
-        if r["status"] != want_st:
-            print(f"got status={r['status']!r} reason={r['reason']!r}", file=sys.stderr)
-            raise SystemExit(1)
-        if want_sub and want_sub not in r["reason"]:
-            print(f"reason={r['reason']!r} missing {want_sub!r}", file=sys.stderr)
-            raise SystemExit(1)
-        raise SystemExit(0)
-print(f"row {rname!r} not found", file=sys.stderr)
-raise SystemExit(1)
-PY
-}
-
-assert_verdict() {
-  local want="$1"
-  python3 -I - "$T/days/2026-12-25/verdict.json" "$want" <<'PY' || fail "verdict mismatch (want '$want')"
-import json, sys
-v = json.load(open(sys.argv[1], "r", encoding="utf-8"))
-if v["verdict"] != sys.argv[2]:
-    print(f"got verdict={v['verdict']!r}, want {sys.argv[2]!r}", file=sys.stderr)
+  python3 -I - "${4:-$T/days/2026-12-25}" "$1" "$2" "${3:-}" <<'PY' || fail "row '$1' is not '$2' with '${3:-}'"
+import glob, json, os, sys
+day, name, status, part = sys.argv[1:]
+newest = max(glob.glob(os.path.join(day, "verdict-*.json")), key=lambda p: int(p.rsplit("-", 1)[1][:-5]))
+row = next(r for r in json.load(open(newest, encoding="utf-8"))["rows"] if r["name"] == name)
+if row["status"] != status or part not in row["reason"]:
+    print(f"got {row}", file=sys.stderr)
     raise SystemExit(1)
 PY
 }
 
-finish_suite() {
-  local label="$1"
-  echo "$label: $passed passed, $failures failed"
-  [ "$failures" -eq 0 ]
+assert_verdict() {
+  grep -q "^2026-12-25 $1 (" "$T/line" || fail "verdict is not $1: $(cat "$T/line")"
+}
+
+# --- a stand-in machine, for clean-day.sh from end to end ------------------------------------------
+
+# Its docker, its journal and its clock read files under $M, which a test changes from day to day.
+machine() {
+  M="$T/machine"
+  CLEAN_DAY="$BIN/clean-day.sh"
+  mkdir -p "$M/fakebin" "$M/etc" "$M/state" "$M/backups" "$M/out"
+  printf 'ACHILLES_MEDIA_SERVER=achilles\n' >"$M/etc/staging.env"
+  : >"$M/calls"
+  : >"$M/api.log"
+  : >"$M/docker.journal"
+  : >"$M/deploy.journal"
+  printf '2026-12-01T00:00:05.000000000Z {"level":"info","msg":"the media server is running"}\n' >"$M/oldest.log"
+  : >"$M/media.log"
+  printf '0\n' >"$M/logs.rc"
+  container_is 0 2026-12-01T00:00:00Z
+  database_is
+  cat >"$M/fakebin/docker" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$M/calls"
+case "\$1 \$*" in
+  "inspect "*'{{.Image}}'*) echo sha256:9999 ;;
+  "inspect "*'--format {"image"'*) cat "$M/container.json" ;;
+  # What an inspect without a choice of fields would say.
+  "inspect "*) printf '[{"Image":"sha256:9999","Config":{"Env":["KEY=planted-environment"]}}]\n' ;;
+  "image "*) printf '["ghcr.io/example/media@sha256:1111"]\n' ;;
+  "logs "*--since*server-1) cat "$M/api.log" ;;
+  "logs "*--since*) cat "$M/media.log"; exit "\$(cat "$M/logs.rc")" ;;
+  "logs "*) cat "$M/oldest.log" ;;
+  "exec "*) cat >"$M/query.sql"; cat "$M/db.json" ;;
+  *) exit 99 ;;
+esac
+EOF
+  cat >"$M/fakebin/journalctl" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  "-u docker.service "*) cat "$M/docker.journal" ;;
+  "-u achilles-staging-deploy.service "*) cat "$M/deploy.journal" ;;
+  *) exit 99 ;;
+esac
+EOF
+  cat >"$M/fakebin/date" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" -d "*) exec "$(command -v date)" "\$@" ;; esac
+exec "$(command -v date)" -d "\$(cat "$M/now")" "\$@"
+EOF
+  chmod +x "$M"/fakebin/*
+}
+
+# container_is <restart count> <start time>
+container_is() {
+  printf '{"image":"sha256:9999","createdAt":"2026-12-01T00:00:00Z","restartCount":%s,"status":"running","running":true,"exitCode":0,"oomKilled":false,"startedAt":"%s","health":"healthy"}\n' \
+    "$1" "$2" >"$M/container.json"
+}
+
+# database_is [failed recordings]
+database_is() {
+  printf '{"collected":true,"meetingsHeld":2,"openMeetingStartEpochs":[],"sessionJoinEpochs":[],"recordingsStarted":1,"recordingsReady":1,"recordingsFailed":%s,"recordingsOpen":0,"recordingsOpenStale":0,"recordingsWithoutFile":0,"recordingsDeleted":0,"longestDurationSeconds":60}\n' \
+    "${1:-0}" >"$M/db.json"
+}
+
+# run_day <date> [the time it runs at, by default when the timer does]
+run_day() {
+  date -u -d "${2:-$1T00:15:00Z +1 day}" +%Y-%m-%dT%H:%M:%SZ >"$M/now"
+  PATH="$M/fakebin:$PATH" ACHILLES_CLEAN_DAY_DIR="$M/out" ACHILLES_STAGING_ETC="$M/etc" \
+    ACHILLES_STAGING_HOME="$M" ACHILLES_STAGING_BACKUPS="$M/backups" \
+    bash "$CLEAN_DAY" "$1" >"$T/line" 2>"$T/err"
 }

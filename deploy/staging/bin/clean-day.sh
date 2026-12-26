@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Daily wrapper for the staging clean-day report: collects yesterday (UTC) and judges it against
-# the newest earlier day folder and verdict. Keeps all output outside the repository.
+# Daily wrapper for the staging clean-day report: collects yesterday (UTC), judges it and counts the
+# clean days. Keeps all output outside the repository.
 # Note: recorder containers and restarts/panics of the API server are not read.
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -50,39 +50,4 @@ read -r -a media_containers <<<"$media_list"
   --backups-dir "$STG_BACKUPS" \
   "${media_containers[@]}" >/dev/null
 
-# Find the newest earlier date folder with day-*.json and the newest earlier verdict.json.
-prev_day_dir=""
-prev_verdict_file=""
-prev_verdict_date=""
-if [ -d "$out_dir" ]; then
-  while IFS= read -r d; do
-    [ -n "$d" ] || continue
-    name="${d##*/}"
-    [[ "$name" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
-    [[ "$name" < "$day" ]] || continue
-    if compgen -G "$d/day-*.json" >/dev/null; then
-      prev_day_dir="$d"
-    fi
-    if [ -f "$d/verdict.json" ]; then
-      prev_verdict_file="$d/verdict.json"
-      prev_verdict_date="$name"
-    fi
-  done < <(find "$out_dir" -mindepth 1 -maxdepth 1 -type d | LC_ALL=C sort)
-fi
-
-# Fill any missed calendar days between the newest earlier verdict and this day.
-if [ -n "$prev_verdict_date" ]; then
-  gap_day="$(date -u -d "${prev_verdict_date}T00:00:00Z +1 day" +%Y-%m-%d)"
-  while [[ "$gap_day" < "$day" ]]; do
-    missed_args=(--missed "$out_dir/$gap_day" --date "$gap_day")
-    [ -n "$prev_verdict_file" ] && missed_args+=(--prev-verdict "$prev_verdict_file")
-    "$bin_dir/clean-day-judge.sh" "${missed_args[@]}"
-    prev_verdict_file="$out_dir/$gap_day/verdict.json"
-    gap_day="$(date -u -d "${gap_day}T00:00:00Z +1 day" +%Y-%m-%d)"
-  done
-fi
-
-judge_args=(--day "$out_dir/$day")
-[ -n "$prev_day_dir" ] && judge_args+=(--prev "$prev_day_dir")
-[ -n "$prev_verdict_file" ] && judge_args+=(--prev-verdict "$prev_verdict_file")
-"$bin_dir/clean-day-judge.sh" "${judge_args[@]}"
+python3 -IB "$bin_dir/clean_day_judge.py" "$out_abs" "$day"
