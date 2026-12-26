@@ -84,6 +84,11 @@ function judgeServer(samples: readonly Sample[], t0: number, lastT: number, gaps
     return { name, outcome: 'can-not-tell', detail: `server unmeasured from ${fmtTime(g.from, t0)} for ${Math.round(g.ms / 1000)} s` };
   }
   if (gaps.length > 0) return { name, outcome: 'can-not-tell', detail: `sample gap of ${Math.round(gaps[0]!.ms / 1000)} s` };
+  // A later read covers what a failed one missed, so only the last sample tells how far the log was read.
+  const last = samples.at(-1)!;
+  if (last.server.panicsReadTo !== undefined && last.server.panicsReadTo < last.t) {
+    return { name, outcome: 'can-not-tell', detail: `the server's log was not read after ${fmtTime(last.server.panicsReadTo, t0)}` };
+  }
   return { name, outcome: 'holds', detail: `same pid ${firstPid}, 0 restarts, 0 panic lines` };
 }
 

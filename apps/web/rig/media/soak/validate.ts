@@ -33,6 +33,8 @@ export function sanitizeSample(s: Sample): Sample {
       restarts: nonNeg(s.server.restarts),
       running: typeof s.server.running === 'boolean' ? s.server.running : null,
       panicLines: nonNeg(s.server.panicLines),
+      // A folder from before has no such time. A bad one counts as a log that was never read.
+      ...(s.server.panicsReadTo !== undefined ? { panicsReadTo: nonNeg(s.server.panicsReadTo) ?? 0 } : {}),
     },
     apiRooms:
       !Array.isArray(s.apiRooms) ||
