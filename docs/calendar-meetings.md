@@ -622,7 +622,10 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   `activeRecording` and in `meeting.recording_changed` says whether the recorder of this recording takes
   a `withdraw`. Where it is `false`, `withdraw` gets `409 recording_withdrawal_not_supported`. After a press on
   "Withdraw consent", sending waits until the server has stored a withdrawal: microphone, camera and screen share
-  stay on and send nothing, and go on by themselves with the answer, or when that recording ends.
+  stay on and send nothing, and go on by themselves with the answer, or when that recording ends. When the server
+  refuses the withdrawal, for whatever reason, the page turns the three off. Sending stays off until the server has
+  stored a withdrawal or a new Stay, that recording has ended, or the person has left, and the page says so. A device
+  whose track the browser does not send again after such a wait is turned off, and the page names it.
 - **API.** Start, stop, list, `GET .../{id}/download?disposition=inline|attachment`, delete, and
   `activeRecording` on meeting and join responses. The meeting detail and the join response also carry
   the boolean `isDeviceHoldRequired`: when true, the page keeps microphone, camera and screen share

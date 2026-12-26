@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore, type RefObject } from 'react';
 import type { MeetingDetail } from '../../../api/clients/meetings';
 import type { Transport } from '../../../api/http';
-import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
+import type { DevicesNotBack, MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import {
   getConnectionConsent,
   getConsentSendVersion,
@@ -17,7 +17,7 @@ import {
 } from './recordingConsentSend';
 import { bringBackAfterWithdrawal, followWithdrawal, turnOffForWithdrawal } from './recordingRoomAnswer';
 import { roomCheckLine, subscribeRoomCheck, type DevicesBack, type RoomCheckLine } from './recordingRoomCheck';
-import { endSendingHoldOf, holdSending } from './recordingSendingWait';
+import { endSendingHoldOf, holdSending, keepAfterRefusal, sendingHoldOf } from './recordingSendingWait';
 import type { RecordingConsentPrompt, resolveDetailFetchedStamp, SessionConsentState } from './recordingConsentFlow';
 import { getEffectiveActiveRecording, hasRecordingConsent } from './recordingState';
 
@@ -37,6 +37,8 @@ export interface RecordingConsentControlsState {
   roomCheck: RoomCheckLine | null;
   /** The devices that the page has just turned on again by itself. */
   devicesBack: DevicesBack | null;
+  /** The devices that could not send again after a wait and are off now. */
+  devicesNotBack: DevicesNotBack | null;
   /** A withdrawal was not stored and the devices are off: the person can stay in the recording after all. */
   canStay: boolean;
   withdraw: () => void;
@@ -102,29 +104,34 @@ export function useRecordingConsentSend(params: {
     const clickedOn = sessionRef.current;
     if (!clickedOn) return;
     const isSame = () => sessionRef.current === clickedOn;
-    // A withdrawal is under way, and its answer lets the devices send again.
-    if (consent.sendingHold) return;
+    const before = consent.sendingHold;
+    // A withdrawal is under way.
+    if (before && !before.isRefused) return;
     const { recordingId } = withdrawTarget;
-    const sending = holdSending(clickedOn, consent, withdrawTarget);
+    holdSending(clickedOn, consent, withdrawTarget);
+    // Only now, so that nothing goes out between the two.
+    void before?.release();
     followWithdrawal(consent, recordingId);
-    // A session that the person has left sends nothing more, so the answer ends no wait there.
-    const release = () => (isSame() ? sending.release() : undefined);
     void withdrawConsent(withdrawTarget, async () => {
       if (isSame()) await turnOffForWithdrawal(clickedOn, consent, recordingId);
     }).then((outcome) => {
+      // A session that the person has left sends nothing more, so the answer ends no wait there.
+      if (outcome === null || !isSame()) return undefined;
+      const hold = sendingHoldOf(consent, withdrawTarget);
+      if (outcome !== 'done') return hold ? keepAfterRefusal(hold) : undefined;
       // In the same step as the answer, so that what the person wants on is still what it was at the press.
-      if ((outcome === 'done' || outcome === 'unsupported') && isSame()) {
-        bringBackAfterWithdrawal(clickedOn, consent, isSame, recordingId);
-      }
-      return release();
-    }, release);
+      bringBackAfterWithdrawal(clickedOn, consent, isSame, recordingId);
+      return hold?.release();
+    });
   }, [withdrawTarget, session, sessionRef, consent]);
   const stay = useCallback(() => {
     const clickedOn = sessionRef.current;
     if (!target || !clickedOn) return;
     const isSame = () => sessionRef.current === clickedOn;
     void stayAfterWithdrawal(target).then((isStored) => {
-      if (isStored && isSame()) bringBackAfterWithdrawal(clickedOn, consent, isSame, target.recordingId, true);
+      if (!isStored || !isSame()) return undefined;
+      bringBackAfterWithdrawal(clickedOn, consent, isSame, target.recordingId, true);
+      return sendingHoldOf(consent, target)?.release();
     });
   }, [target, sessionRef, consent]);
   const retryStay = useCallback(() => {
@@ -148,6 +155,7 @@ export function useRecordingConsentSend(params: {
 
   const isLineHidden = (prompt && !prompt.leftOutUntilStay) || !snapshot;
   const line = isLineHidden ? null : roomCheckLine(roomCheck, consent.sendingHold?.isLong === true);
+  const openLine = stored?.withdrawFailure === 'unsupported' ? 'withdrawal_refused' : 'withdrawal_open';
 
   return {
     canWithdraw: enforced && agreed && stored?.withdrawFailure !== 'unsupported',
@@ -156,8 +164,9 @@ export function useRecordingConsentSend(params: {
     stayLine: stayLine(),
     isStoring,
     afterWithdrawal: Boolean(prompt?.recordingId && hasWithdrawn(prompt.recordingId)),
-    roomCheck: line === 'withdrawal_open' && isStopping ? 'withdrawal_open_at_stop' : line,
+    roomCheck: line !== 'withdrawal_open' ? line : isStopping ? `${openLine}_at_stop` : openLine,
     devicesBack: !isLineHidden && (line === null || line === 'share_stopped') ? roomCheck.devicesBack : null,
+    devicesNotBack: isLineHidden ? null : roomCheck.devicesNotBack,
     canStay,
     withdraw,
     stay,
