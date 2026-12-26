@@ -47,26 +47,27 @@ export function backToPicture(events: readonly RigEvent[], watch: Watched, after
     : { ms: after.end - after.start, never: true };
 }
 
-/** The first of 2 s in a row with new pictures at the top height and no freeze among them. */
+/** The first of 2 s (`forMs`) in a row with new pictures at the top height and no freeze among them. */
 export function backToTop(
   events: readonly RigEvent[],
   watch: Watched,
   after: StepMark,
   topHeight: number,
+  forMs = TOP_FOR_MS,
 ): Recovery {
   const fresh = newPictures(events, watch).filter((p) => during(p.t, after));
   let from: number | null = null;
   let last = 0;
   for (const picture of fresh) {
     if (from !== null && picture.t - last > FREEZE_MS) from = null;
-    // Reached 2 s without a break: a lower picture after that does not undo it.
-    if (from !== null && picture.t - from >= TOP_FOR_MS) return { ms: from - after.start, never: false };
+    // Reached that long without a break: a lower picture after that does not undo it.
+    if (from !== null && picture.t - from >= forMs) return { ms: from - after.start, never: false };
     if (picture.height < topHeight) from = null;
     else from ??= picture.t;
     last = picture.t;
   }
-  // The window may end right after the 2 s, before a further picture proves it.
-  if (from !== null && after.end - from >= TOP_FOR_MS && after.end - last <= FREEZE_MS) {
+  // The window may end right after that, before a further picture proves it.
+  if (from !== null && after.end - from >= forMs && after.end - last <= FREEZE_MS) {
     return { ms: from - after.start, never: false };
   }
   return { ms: after.end - after.start, never: true };
