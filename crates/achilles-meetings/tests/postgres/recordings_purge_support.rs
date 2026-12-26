@@ -58,6 +58,8 @@ struct State {
     uploads: BTreeMap<OpenUpload, Option<i64>>,
     calls: Vec<StoreCall>,
     failures: HashMap<CallKind, usize>,
+    /// Listings of exactly this prefix that fail.
+    list_failures: HashMap<String, usize>,
     /// Keys a listing of the named prefix returns although they lie outside it.
     stray_objects: Vec<(String, String)>,
     stray_uploads: Vec<(String, OpenUpload)>,
@@ -146,6 +148,16 @@ impl FakePurgeStore {
         self.state.lock().unwrap().failures.insert(kind, times);
     }
 
+    /// The next `times` object listings of exactly `prefix` fail.
+    pub fn fail_lists_of(&self, prefix: &str, times: usize) {
+        let mut st = self.state.lock().unwrap();
+        st.list_failures.insert(prefix.to_owned(), times);
+    }
+
+    pub fn remove_object(&self, key: &str) {
+        self.state.lock().unwrap().objects.remove(key);
+    }
+
     /// The next call of this kind waits at the gate.
     pub fn gate_next(&self, kind: CallKind) -> Gate {
         let entered = Arc::new(Notify::new());
@@ -232,7 +244,11 @@ impl RecordingPurgeStore for FakePurgeStore {
                 prefix: prefix.to_owned(),
             };
             self.enter(CallKind::List, call).await?;
-            let st = self.state.lock().unwrap();
+            let mut st = self.state.lock().unwrap();
+            if let Some(left) = st.list_failures.get_mut(prefix).filter(|left| **left > 0) {
+                *left -= 1;
+                return Err(RecordingStoreError::Unavailable("scripted".to_owned()));
+            }
             let mut rest = st
                 .objects
                 .iter()
