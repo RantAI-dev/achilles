@@ -5,7 +5,7 @@
 //! know gets its row only when all of it is old by the store's own times and every listing was
 //! complete.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use sqlx::PgPool;
@@ -91,8 +91,9 @@ struct Run<'a> {
     /// Everything of an unknown recording must be from before this time, in milliseconds since
     /// 1970.
     cutoff_ms: i64,
-    /// Organization and recording, as the object names give them.
-    found: BTreeSet<(Uuid, Uuid)>,
+    /// Organization and recording, as the object names give them. With a name: only open uploads
+    /// under that one name of a compose run were found. `None`: something else was found too.
+    found: BTreeMap<(Uuid, Uuid), Option<String>>,
     /// Recordings with an object or an open upload that is young or has no time.
     recent: HashSet<Uuid>,
     report: SecondNetReport,
@@ -110,7 +111,7 @@ impl<'a> Run<'a> {
             timings,
             started: Instant::now(),
             cutoff_ms: now_ms.saturating_sub(min_age_ms),
-            found: BTreeSet::new(),
+            found: BTreeMap::new(),
             recent: HashSet::new(),
             report: SecondNetReport::default(),
         }
@@ -124,11 +125,19 @@ impl<'a> Run<'a> {
         self.report.out_of_time
     }
 
-    fn note(&mut self, ids: Option<(Uuid, Uuid)>, time_ms: Option<i64>) {
+    /// `run_key` is the name of a compose run when the thing found is an open upload under it.
+    fn note(&mut self, ids: Option<(Uuid, Uuid)>, run_key: Option<String>, time_ms: Option<i64>) {
         let Some((org_id, recording_id)) = ids else {
             return;
         };
-        self.found.insert((org_id, recording_id));
+        self.found
+            .entry((org_id, recording_id))
+            .and_modify(|only| {
+                if *only != run_key {
+                    *only = None;
+                }
+            })
+            .or_insert(run_key);
         if time_ms.is_none_or(|time_ms| time_ms >= self.cutoff_ms) {
             self.recent.insert(recording_id);
         }
@@ -145,7 +154,7 @@ impl<'a> Run<'a> {
                 return;
             };
             for (key, modified_ms) in page.into_iter().flatten() {
-                self.note(parse(&key), modified_ms);
+                self.note(parse(&key), None, modified_ms);
             }
         }
     }
@@ -161,7 +170,9 @@ impl<'a> Run<'a> {
                 return;
             };
             for (upload, started_ms) in page.into_iter().flatten() {
-                self.note(parse(&upload.key), started_ms);
+                let ids = parse(&upload.key);
+                let run_key = (root == OUTPUT_ROOT).then_some(upload.key);
+                self.note(ids, run_key, started_ms);
             }
         }
     }
@@ -175,7 +186,7 @@ impl<'a> Run<'a> {
         // The listings are over: the time it takes to write the rows makes none of them incomplete.
         let listed_everything = self.report.listed_everything();
         let started = Instant::now();
-        for (index, (org_id, recording_id)) in found.into_iter().enumerate() {
+        for (index, ((org_id, recording_id), only_upload)) in found.into_iter().enumerate() {
             if started.elapsed() > self.timings.second_net_limit {
                 self.report.out_of_time = true;
                 self.report.held_back += self.report.found - index;
@@ -183,7 +194,9 @@ impl<'a> Run<'a> {
             }
             // Without every listing, a young object of this recording may have been missed.
             let may_arm_unknown = listed_everything && !self.recent.contains(&recording_id);
-            match arm_if_unwatched(pool, org_id, recording_id, may_arm_unknown).await? {
+            let only_upload = only_upload.as_deref();
+            match arm_if_unwatched(pool, org_id, recording_id, only_upload, may_arm_unknown).await?
+            {
                 Armed::Written => self.report.armed += 1,
                 Armed::HeldBack => self.report.held_back += 1,
                 Armed::NotNeeded => {}
@@ -207,11 +220,13 @@ enum Armed {
 /// Writes the purge row of a recording that is missing, `ready` or `failed` and has none. One
 /// that is missing gets it only with `may_arm_unknown`. A recording that is still being captured
 /// or put together keeps its objects, and one that is stored under another organization than its
-/// own is left alone.
+/// own is left alone. So is a `ready` one of which only uploads under the name of its own file
+/// were found (`only_upload`): the purge keeps those, so a row would do nothing again and again.
 async fn arm_if_unwatched(
     pool: &PgPool,
     org_id: Uuid,
     recording_id: Uuid,
+    only_upload: Option<&str>,
     may_arm_unknown: bool,
 ) -> Result<Armed, MeetingError> {
     let mut tx = achilles_db::begin_request(pool).await?;
@@ -225,16 +240,19 @@ async fn arm_if_unwatched(
         return Ok(Armed::NotNeeded);
     }
     let recording: Option<(bool, bool)> = sqlx::query_as(
-        "SELECT status IN ('ready', 'failed'), org_id = $2 \
+        "SELECT status = 'failed' \
+                OR (status = 'ready' AND storage_key IS DISTINCT FROM $3), \
+                org_id = $2 \
          FROM meeting_recordings WHERE id = $1",
     )
     .bind(recording_id)
     .bind(org_id)
+    .bind(only_upload)
     .fetch_optional(&mut *tx)
     .await?;
     match recording {
         None if !may_arm_unknown => return Ok(Armed::HeldBack),
-        Some((has_ended, is_same_org)) if !(has_ended && is_same_org) => {
+        Some((has_leftovers, is_same_org)) if !(has_leftovers && is_same_org) => {
             return Ok(Armed::NotNeeded);
         }
         None | Some(_) => {}

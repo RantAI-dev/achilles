@@ -42,19 +42,16 @@ pub(super) enum Scope {
 /// What happens to a listed key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Verdict {
-    /// Nobody owns the key.
     Remove,
-    /// The name is not one of a compose run.
-    NotOurs,
-    /// A recording or a blob owns the key for good.
-    InUse,
-    /// A `failed` recording owns the key until it is 24 hours old.
+    Keep,
     Wait,
 }
 
 /// Whether the recording is still captured, put together or checked. Its worker may hold any
 /// upload open, so nothing of it is removed. `ready` and `failed` are final for a `rust`
-/// recording, and an id that is gone never comes back, so a `false` stays true.
+/// recording, and an id that is gone never comes back, so a `false` stays true. The other
+/// recorder can bring a `failed` recording back, but its one file never has the name of a compose
+/// run, and the purge leaves every other name alone.
 pub(super) async fn is_going_on(pool: &PgPool, recording_id: Uuid) -> Result<bool, MeetingError> {
     let mut tx = achilles_db::begin_request(pool).await?;
     let going_on = sqlx::query_scalar(
@@ -106,7 +103,7 @@ impl Sweep<'_> {
         // Only the file of a compose run has this name. Every other name with this prefix is the
         // other recorder's.
         if !is_recording_output_key(key, org_id, recording_id) {
-            return Ok(Verdict::NotOurs);
+            return Ok(Verdict::Keep);
         }
         // Decided in a transaction of its own, without touching object storage. A free key stays
         // free: the recording of a purge row has ended or is gone, so no compose run can hand its
@@ -116,20 +113,9 @@ impl Sweep<'_> {
         tx.commit().await?;
         Ok(match claim {
             KeyClaim::Free => Verdict::Remove,
-            KeyClaim::InUse => Verdict::InUse,
+            KeyClaim::InUse => Verdict::Keep,
             KeyClaim::YoungFailed => Verdict::Wait,
         })
-    }
-
-    /// Whether the store has an object of exactly this name, or `None` when it did not say.
-    async fn has_object(&self, key: &str) -> Option<bool> {
-        let mut pager = ObjectPager::new(self.store, key, self.timeout);
-        while let Some(objects) = pager.next_page().await.ok()? {
-            if objects.iter().any(|(listed, _modified)| listed == key) {
-                return Some(true);
-            }
-        }
-        Some(false)
     }
 
     pub(super) async fn objects(&mut self, prefix: &str, scope: Scope) -> Result<(), MeetingError> {
@@ -148,7 +134,7 @@ impl Sweep<'_> {
                     continue;
                 }
                 match self.verdict(scope, &key).await? {
-                    Verdict::NotOurs | Verdict::InUse => continue,
+                    Verdict::Keep => continue,
                     Verdict::Wait => {
                         self.work.waiting += 1;
                         continue;
@@ -185,24 +171,15 @@ impl Sweep<'_> {
                 if !self.is_under(prefix, &upload.key) {
                     continue;
                 }
-                let verdict = self.verdict(scope, &upload.key).await?;
-                match verdict {
-                    Verdict::NotOurs => continue,
+                // An upload under a name in use stays with the file. The store may still list the
+                // upload that made the file, and SeaweedFS deletes the data of the file with it.
+                match self.verdict(scope, &upload.key).await? {
+                    Verdict::Keep => continue,
+                    Verdict::Wait => {
+                        self.work.waiting += 1;
+                        continue;
+                    }
                     Verdict::Remove => {}
-                    // The key has an owner, so its file stays. A store can still list the upload
-                    // that made the file, and SeaweedFS then deletes the data of the file with
-                    // the upload. So the upload goes only when there is no file.
-                    Verdict::InUse | Verdict::Wait => match self.has_object(&upload.key).await {
-                        Some(false) => {}
-                        Some(true) => {
-                            self.work.waiting += usize::from(verdict == Verdict::Wait);
-                            continue;
-                        }
-                        None => {
-                            self.work.failed_calls += 1;
-                            continue;
-                        }
-                    },
                 }
                 let abort = self.store.abort_multipart(&upload.key, &upload.upload_id);
                 match tokio::time::timeout(self.timeout, abort).await {

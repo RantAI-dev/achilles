@@ -1,8 +1,8 @@
 //! Removes what a `rust` recording leaves in object storage once it ended or was deleted: its raw
 //! log, the files of compose runs that no row and no blob owns, and uploads that were started
-//! and never finished, unless a file that stays has the same name. `meeting_recording_purges` holds one row for each recording to clean. The
-//! transitions to `ready` and `failed` and the delete trigger write it, so it outlives the
-//! recording, its meeting and its organization.
+//! and never finished, unless their name is in use. `meeting_recording_purges` holds one row for
+//! each recording to clean. The transitions to `ready` and `failed` and the delete trigger write
+//! it, so it outlives the recording, its meeting and its organization.
 //!
 //! A pass works on the rows that are due, under one advisory lock over all servers. Object
 //! storage is called outside any transaction. A row is counted afterwards, and only when nobody
