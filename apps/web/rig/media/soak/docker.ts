@@ -97,7 +97,7 @@ export interface SoakDocker extends Docker {
   }>;
 }
 
-export function createSoakDocker(run: string): SoakDocker {
+export function createSoakDocker(run: string, exec: typeof runDocker = runDocker): SoakDocker {
   const base = dockerFor(run, { extraRunArgs: LOG_CAP_ARGS, timeoutMs: dockerTimeoutMs });
   const nameOf = (part: string) => `${run}-${part}`;
 
@@ -138,7 +138,9 @@ export function createSoakDocker(run: string): SoakDocker {
       const args = timestamps
         ? ['logs', '-t', '--since', sinceIso, nameOf(part)]
         : ['logs', '--since', sinceIso, nameOf(part)];
-      const result = await runDocker(args);
+      const result = await exec(args);
+      // What docker says about its own failure is no log of the container, and reads like a log without a panic.
+      if (result.code !== 0) throw new Error(`docker logs of ${part} ended with code ${result.code}`);
       return result.out + result.err;
     },
     async readOpenFiles(part, pid) {
