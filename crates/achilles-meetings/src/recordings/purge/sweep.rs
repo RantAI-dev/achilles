@@ -54,6 +54,7 @@ enum Verdict {
 /// run, and the purge leaves every other name alone.
 pub(super) async fn is_going_on(pool: &PgPool, recording_id: Uuid) -> Result<bool, MeetingError> {
     let mut tx = achilles_db::begin_request(pool).await?;
+    // By the id alone: a row filed under another organization must not make a recording look gone.
     let going_on = sqlx::query_scalar(
         "SELECT EXISTS ( \
              SELECT 1 FROM meeting_recordings \
