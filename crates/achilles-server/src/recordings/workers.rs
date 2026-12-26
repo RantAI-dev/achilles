@@ -172,15 +172,15 @@ impl RecordingWorkers {
     }
 
     /// The `rust` recorder needs no Egress plane, so without one the comparing pass still runs,
-    /// over its recordings only.
+    /// over its recordings only. It does not ask for the setting: a recording can be left from
+    /// before the setting was changed back, and without one the pass reads a table and rests.
     pub(crate) fn cover_rust_recordings(
         mut self,
         pool: &PgPool,
-        rust_recorder: bool,
         wakes: &RecordingWakes,
         shutdown_tx: &watch::Sender<bool>,
     ) -> Self {
-        if rust_recorder && self.reconcile.is_none() {
+        if self.reconcile.is_none() {
             self.reconcile = Some(tokio::spawn(run_rust_recording_reconcile(
                 pool.clone(),
                 wakes.clone(),
@@ -286,20 +286,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn without_a_plane_the_comparing_pass_runs_only_for_the_rust_recorder() {
+    async fn the_comparing_pass_also_runs_without_a_plane() {
         let pool = PgPool::connect_lazy("postgres://u:p@127.0.0.1:1/db").unwrap();
-        for rust_recorder in [false, true] {
-            let (shutdown_tx, _) = watch::channel(false);
-            let wakes = achilles_meetings::RecordingWakes::new(None);
-            let workers =
-                RecordingWorkers::spawn(&pool, None, None, None, false, &wakes, &shutdown_tx)
-                    .cover_rust_recordings(&pool, rust_recorder, &wakes, &shutdown_tx);
-            assert_eq!(workers.reconcile.is_some(), rust_recorder);
-            shutdown_tx.send(true).unwrap();
-            tokio::time::timeout(Duration::from_secs(30), workers.join())
-                .await
-                .expect("every worker stops on shutdown");
-        }
+        let (shutdown_tx, _) = watch::channel(false);
+        let wakes = achilles_meetings::RecordingWakes::new(None);
+        let workers = RecordingWorkers::spawn(&pool, None, None, None, false, &wakes, &shutdown_tx)
+            .cover_rust_recordings(&pool, &wakes, &shutdown_tx);
+        assert!(workers.reconcile.is_some());
+        shutdown_tx.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(30), workers.join())
+            .await
+            .expect("every worker stops on shutdown");
     }
 
     #[derive(Clone, Default)]

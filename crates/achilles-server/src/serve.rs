@@ -545,12 +545,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         &recording_wakes,
         &shutdown_tx,
     )
-    .cover_rust_recordings(
-        db.pool(),
-        rust_keyring.is_some(),
-        &recording_wakes,
-        &shutdown_tx,
-    );
+    .cover_rust_recordings(db.pool(), &recording_wakes, &shutdown_tx);
 
     let mut server = std::pin::pin!(
         axum::serve(
