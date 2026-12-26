@@ -76,6 +76,8 @@ export function holdSendingAgain(session: MediaSession, consent: SessionConsentS
 /**
  * On another connection, or none, the rules after a cut say what goes out, and a recording that is over records
  * nothing. Nothing stays stopped behind either, and a withdrawal from the next recording starts its own wait.
+ * A consent belongs to its connection, and the person withdrew from the recording, not from the meeting. The next
+ * connection has no Stay, so the recorder leaves it out until the person answers the notice there.
  */
 export function endSendingHoldOf(consent: SessionConsentState, connectionId: string | null): void {
   const hold = consent.sendingHold;

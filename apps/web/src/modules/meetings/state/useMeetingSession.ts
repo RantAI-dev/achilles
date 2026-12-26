@@ -474,8 +474,8 @@ export function useMeetingSession(
     }
     if (sessionRef.current) {
       // The devices may still be on their way off since a live notice opened, whatever the snapshot says.
-      const all = prompt.reason === 'live_start' ? { mic: true, camera: true, screenShare: true } : undefined;
-      await disableLocalSessionTracks(sessionRef.current, all);
+      const isLive = prompt.reason === 'live_start';
+      await disableLocalSessionTracks(sessionRef.current, { every: isLive, isWaitingForAll: isLive });
     }
     await leave();
   }, [leave, setPrompt, finishVisit]);

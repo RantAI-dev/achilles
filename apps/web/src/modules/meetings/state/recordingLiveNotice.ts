@@ -63,7 +63,7 @@ export function followLiveNotice(params: {
     consent.preReconnectMedia, consent.pendingConnectRestore, participants.find((p) => p.isLocal)
   );
   consent.preReconnectMedia = base;
-  turnDevicesOff(session, consent);
+  turnDevicesOff(session, consent, true);
   setPrompt({
     ...next,
     willEnableMic: base.micOn && !mutedByHost,

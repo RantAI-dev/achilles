@@ -14,7 +14,7 @@
  * A track that the browser does not put back on its sender is turned off (silentTracks.ts).
  */
 import type { DevicesNotBack } from './mediaSession';
-import { createSenderGate } from './senderGate';
+import { createSenderGate, type SenderGate } from './senderGate';
 import { turnOffSilent } from './silentTracks';
 
 interface PausableTrack {
@@ -34,16 +34,19 @@ const isPausable = (track: unknown): track is PausableTrack =>
   typeof (track as PausableTrack | undefined)?.pauseUpstream === 'function';
 
 interface Surroundings {
+  gate: SenderGate;
   /** Runs right before the tracks go back on their senders. */
   beforeResume(): void;
   /** The connection is being replaced: its senders say nothing about the tracks, which go out on the next one. */
   isReplaced(): boolean;
+  /** The device of this source is off or being turned on, which looks after its sender by itself (deviceSwitches.ts). */
+  isSwitching(source: string | undefined): boolean;
 }
 
 /** `events` are the client's names for "a local track was published" and "a track sends again". */
 export function createSendingPause(room: object, events: { published: string; resumed: string }, around?: Surroundings) {
   const { localParticipant } = room as PausingRoom;
-  const gate = createSenderGate(room);
+  const gate = around?.gate ?? createSenderGate(room);
   const holds = new Set<object>();
   const isPaused = (): boolean => holds.size > 0;
   /** The tracks the pause holds, each with what takes its listener off again. */
@@ -93,7 +96,7 @@ export function createSendingPause(room: object, events: { published: string; re
         forget();
         return start(track);
       }));
-      const missing = await gate.missing();
+      const missing = (await gate.missing()).map(({ track }) => track).filter(({ source }) => !around?.isSwitching(source));
       if (missing.length === 0 || isPaused() || around?.isReplaced()) return undefined;
       return turnOffSilent(localParticipant, missing);
     },

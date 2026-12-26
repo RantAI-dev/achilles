@@ -19,7 +19,7 @@ import {
   isUnconsentedRecording,
 } from './recordingConsentRunTracker';
 import {
-  clearDevicesBack, clearDevicesNotBack, endHold, followHeldDevices, noteDevicesBack, noteShareStopped, notifyRoomCheck, startRoomCheck, waitsForAnswer, type RoomAnswers, type RoomCheck,
+  clearDevicesBack, endHold, followHeldDevices, forgetDevicesThatAreOn, noteDevicesBack, noteShareStopped, notifyRoomCheck, startRoomCheck, waitsForAnswer, type RoomAnswers, type RoomCheck,
 } from './recordingRoomCheck';
 import { hasOpenWithdrawal, openWithdrawals } from './recordingConsentSend';
 import { namedAt, noteJoin, noteNamed } from './recordingNaming';
@@ -217,7 +217,7 @@ export async function turnOffForWithdrawal(session: MediaSession, consent: Sessi
   if (consent.roomCheck.answers?.isOver(recordingId)) return;
   keepWanted(consent, session);
   followWithdrawal(consent, recordingId).isOff = true;
-  turnDevicesOff(session, consent);
+  turnDevicesOff(session, consent, true);
   notifyRoomCheck(consent.roomCheck);
   await consent.turningOff;
 }
@@ -543,11 +543,10 @@ export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void
   const back = check.devicesBack;
   const now = localFlags(snapshot);
   if (back && ((back.mic && !now?.micOn) || (back.camera && !now?.cameraOn))) clearDevicesBack(check);
-  const notBack = check.devicesNotBack;
-  if (notBack && now && ((notBack.mic && now.micOn) || (notBack.camera && now.cameraOn) || (notBack.screenShare && now.screenSharing))) clearDevicesNotBack(check);
+  if (now) forgetDevicesThatAreOn(check, now);
   const turnOff = decision.shouldDisableLocal;
   check.lastLocal = check.isHolding && !turnOff && (reconnected || check.lastLocal) ? localFlags(snapshot) : null;
-  if (turnOff) turnDevicesOff(session, consent, turnOff);
+  if (turnOff) turnDevicesOff(session, consent);
   // A flag that was up before the cut can be left over from a recording that ended: the answer tells.
   const isLeftToAnswer = check.isHolding && reconnected && check.roomWasRecording && !decision.prompt?.recordingId && consent.prompt === null;
   if (decision.prompt && !isLeftToAnswer) {

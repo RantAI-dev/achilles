@@ -12,6 +12,8 @@
  * and a track only when no change is under way: a track that waits in the browser would still go out after the gate has
  * closed again.
  *
+ * A device that is turned off gets no track back on its sender, whether the gate is open or not, until it is turned on.
+ *
  * The browser can refuse to put a track on a sender, and the client counts the track as sending all the same. So after
  * the gate has opened the senders themselves say which track is missing.
  *
@@ -51,7 +53,16 @@ interface GatedSender {
   waiting: Promise<void> | null;
 }
 
-export function createSenderGate(room: object) {
+/** A track that its sender does not carry, and what the client had put there last. */
+interface MissingTrack {
+  track: SendingTrack;
+  wanted: { stop?(): void };
+}
+
+export type SenderGate = ReturnType<typeof createSenderGate>;
+
+/** `isOff` tells whether the device of a source is turned off. */
+export function createSenderGate(room: object, isOff: (source: string | undefined) => boolean = () => false) {
   const known = new WeakMap<Sender, GatedSender>();
   const inUse = new Set<GatedSender>();
   let isClosed = false;
@@ -65,7 +76,7 @@ export function createSenderGate(room: object) {
     return asked;
   };
   const pass = (gated: GatedSender): Promise<void> => {
-    if (isClosed || gated.wanted === null) return ask(gated, null);
+    if (isClosed || gated.wanted === null || isOff(gated.owner.source)) return ask(gated, null);
     if (!gated.underWay) return ask(gated, gated.wanted);
     gated.waiting ??= gated.underWay.then(() => {
       gated.waiting = null;
@@ -80,11 +91,11 @@ export function createSenderGate(room: object) {
   };
   /** Whether the sender of a connection that is there carries nothing although the client gave it a track. */
   const isEmpty = ({ sender, owner, wanted }: GatedSender): boolean =>
-    !isClosed && wanted !== null && !sender.track && owner.sender === sender && sender.transport?.state !== 'closed';
+    !isClosed && wanted !== null && !isOff(owner.source) && !sender.track && owner.sender === sender && sender.transport?.state !== 'closed';
   /** Asks the browser once more for a track that is missing. */
-  const staysEmpty = async (gated: GatedSender): Promise<boolean> => {
+  const staysEmpty = async (gated: GatedSender, isAskedAgain: boolean): Promise<boolean> => {
     await untilStill(gated);
-    if (!isEmpty(gated)) return false;
+    if (!isEmpty(gated) || !isAskedAgain) return isEmpty(gated);
     apply(gated);
     await untilStill(gated);
     return isEmpty(gated);
@@ -124,11 +135,18 @@ export function createSenderGate(room: object) {
       isClosed = false;
       applyAll();
     },
-    /** The tracks that the browser has not put back on their senders, also at a second try. */
-    async missing(): Promise<SendingTrack[]> {
-      const senders = [...inUse];
-      const isMissing = await Promise.all(senders.map(staysEmpty));
-      return senders.filter((_, index) => isMissing[index]).map(({ owner }) => owner);
+    /** These devices are on again: their senders get what they were kept from meanwhile. */
+    turnedOn(sources: string[]): void {
+      for (const gated of inUse) {
+        const isKept = !gated.sender.track || gated.underWay !== null;
+        if (!isClosed && isKept && gated.wanted !== null && gated.owner.sender === gated.sender && sources.includes(gated.owner.source ?? '')) apply(gated);
+      }
+    },
+    /** The tracks that the browser has not put on their senders, by default also at a second try and of every source. */
+    async missing({ sources, isAskedAgain = true }: { sources?: string[]; isAskedAgain?: boolean } = {}): Promise<MissingTrack[]> {
+      const senders = [...inUse].filter(({ owner }) => !sources || sources.includes(owner.source ?? ''));
+      const isMissing = await Promise.all(senders.map((gated) => staysEmpty(gated, isAskedAgain)));
+      return senders.filter((_, index) => isMissing[index]).map(({ owner, wanted }) => ({ track: owner, wanted: wanted as MissingTrack['wanted'] }));
     },
   };
 }
