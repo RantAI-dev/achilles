@@ -489,6 +489,12 @@ if docker compose version >/dev/null 2>&1; then
     and .environment.ACHILLES_MEDIA_INTERNAL_IP == .networks.achilles.ipv4_address
     and .environment.ACHILLES_MEDIA_WEBHOOK_URL == "http://server:8080/internal/webhooks/livekit"
     and .environment.ACHILLES_TRUSTED_PROXIES == "10.203.71.10"' "$T/own.json" >/dev/null || fail "the media service differs"
+  # The root file system is read-only: what has to outlive the container needs the volume, at the path the program is given.
+  jq -e '(.services.media | .environment.ACHILLES_MEDIA_STATE_DIR as $dir
+    | [.volumes[] | select(.target == $dir) | [.type, .source, (.read_only // false)]]) == [["volume", "media-state", false]]
+    and (.volumes | has("media-state"))' "$T/own.json" >/dev/null || fail "the decisions of the media server are not on a volume"
+  jq -e '.services.media | (.environment.ACHILLES_MEDIA_METRICS_ADDR | startswith("127.0.0.1:"))' "$T/own.json" >/dev/null \
+    || fail "the metrics of the media server are reachable from outside its container"
 else
   [ "${CI:-}" != true ] || fail "docker compose is missing in CI"
 fi

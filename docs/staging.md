@@ -737,7 +737,8 @@ LiveKit in `compose.yaml`, and it does not start LiveKit where no container exis
 1. Egress must be off, because it records only on LiveKit: `ACHILLES_LIVEKIT_EGRESS_ENABLED` is empty
    or `false` (see "Optional Egress & Valkey"). The Rust recorder works with both servers.
 2. Load the image with `sudo docker load -i achilles-media.tar` and set `ACHILLES_MEDIA_IMAGE` in
-   `/etc/achilles-staging/staging.env`.
+   `/etc/achilles-staging/staging.env`. The image needs the directory `/var/lib/achilles-media`, owned
+   by `10001:10001` with mode 700 (see "What our server keeps").
 3. Choose a time without meetings and run:
 
    ```bash
@@ -782,6 +783,22 @@ LiveKit is back is added to that.
 A restart of our server ends every room, because rooms are only in memory. The clients connect again
 by themselves, after a break whose length was not measured. So a deploy that would restart our server
 waits for running meetings, as it does for LiveKit (see "Live-media deploys and edge reloads").
+
+### What our server keeps
+
+The volume `media-state` is mounted at `/var/lib/achilles-media`, the directory named by
+`ACHILLES_MEDIA_STATE_DIR`. A server that knows this variable writes there, in `decisions.json`, who was
+removed, which rooms were deleted and whose rights changed, and reads it when it starts. An image whose
+server does not know the variable leaves the directory empty and keeps these decisions in memory.
+
+Docker gives a new volume the owner and mode of the directory in the image. A volume made with an image
+that has no such directory belongs to root, and the server cannot write there. Switch back to LiveKit,
+run `sudo docker rm achilles-staging-media-1` and `sudo docker volume rm achilles-staging_media-state`,
+and switch again with an image that has the directory. Do this only for a volume that the server could
+not write to: removing any other one makes the server forget these decisions.
+
+The server's metrics are reachable only inside its container, if the image has them:
+`sudo docker exec achilles-staging-media-1 curl -fsS http://127.0.0.1:9464/metrics`.
 
 ### What does not work on our server
 

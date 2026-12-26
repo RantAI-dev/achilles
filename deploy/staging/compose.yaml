@@ -232,7 +232,14 @@ services:
       ACHILLES_MEDIA_INTERNAL_IP: 10.203.71.11
       ACHILLES_MEDIA_WEBHOOK_URL: http://server:8080/internal/webhooks/livekit
       ACHILLES_TRUSTED_PROXIES: 10.203.71.10
+      # Who was removed and which rooms were deleted, so that a restart does not forget it.
+      ACHILLES_MEDIA_STATE_DIR: /var/lib/achilles-media
+      # Only inside the container: read it with docker exec.
+      ACHILLES_MEDIA_METRICS_ADDR: 127.0.0.1:9464
       LOG_LEVEL: info
+    # A new volume takes its owner (10001, mode 700) from this directory in the image.
+    volumes:
+      - media-state:/var/lib/achilles-media
     # The server tells clients its own port numbers, so they are the same inside and outside.
     ports:
       - "${ACHILLES_STAGING_HOST}:7881:7881/tcp"
@@ -351,3 +358,4 @@ volumes:
   seaweedfs-data:
   caddy-data:
   caddy-config:
+  media-state:
