@@ -21,7 +21,7 @@ export const BETWEEN_LIMITS = { frozen: 500, gone: 200 } as const;
 
 /**
  * `both`: the reference breaks a limit of its own too, and the candidate is not worse than it by more than
- * that limit, so the break is not counted against the candidate.
+ * that limit, so the break is not counted against the candidate. "Never" on both sides is one too.
  */
 export type Verdict = 'inside' | 'outside' | 'both' | 'not measured';
 
@@ -73,6 +73,8 @@ export function rowsOf(pairs: readonly Pair[], cases: readonly CaseId[]): Row[] 
       const row = { case: id, name, limit, reference: over(reference!), candidate: over(candidate!) };
       if (missingIn([...reference!, ...candidate!])) return { ...row, verdict: 'not measured' };
       const diff = apart(reference!, candidate!);
+      // Never on both sides says nothing good about the candidate, and may be the instrument.
+      if (row.reference === null && row.candidate === null) return { ...row, diff, verdict: 'both' };
       return { ...row, diff, verdict: diff <= limit ? 'inside' : 'outside' };
     });
     const byItself = (Object.entries(BETWEEN_LIMITS) as ['frozen' | 'gone', number][]).map(([name, limit]): Row => {

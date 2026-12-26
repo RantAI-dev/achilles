@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { STAMP_PERIOD } from '../../signal/strip.ts';
 import type { PictureEvent, RigEvent, Source } from '../../types.ts';
-import { caseEvents, valuesOf, voidReasons, worst, type CaseRun } from '../values.ts';
+import { caseEvents, middle, valuesOf, voidReasons, worst, type CaseRun } from '../values.ts';
 
 const T = 1_700_000_000_000;
 const up = { sentPackets: 1, sentBytes: 0, droppedPackets: 0, bypassedPackets: 0 };
@@ -9,12 +10,15 @@ const run = (id: CaseRun['id'], more: Partial<CaseRun> = {}): CaseRun => ({
   slow: { kbit: 200, start: T, end: T + 40_000, up }, commands: [], throttled: {}, failed: [], void: [], ...more,
 });
 
+/** A picture carries only the low bits of its time. */
+const drawn = (t: number) => Math.floor(t) % STAMP_PERIOD;
+
 /** New pictures of ana, ten a second, from `from` to `to` after T. */
 function pictures(viewer: string, source: Source, from: number, to: number, more: Partial<PictureEvent> = {}): PictureEvent[] {
   const saw = source === 'camera' ? 1 : 17;
   return Array.from({ length: (to - from) / 100 }, (_, i) => {
     const t = T + from + i * 100;
-    return { k: 'picture', t, viewer, from: 'ana', source, stamp: t, saw, width: 640, height: 360, ...more };
+    return { k: 'picture', t, viewer, from: 'ana', source, stamp: drawn(t), saw, width: 640, height: 360, ...more };
   });
 }
 
@@ -22,6 +26,14 @@ test('the worse viewer counts: never before no number, and that before the large
   expect(worst([3, 7])).toBe(7);
   expect(worst([3, { missing: 'why' }])).toEqual({ missing: 'why' });
   expect(worst([null, { missing: 'why' }])).toBe(null);
+});
+
+test('one of three unmutes may have no number, two may not, and never counts as one', () => {
+  const missing = { missing: 'why' };
+  expect(middle([100, missing, 300])).toBe(200);
+  expect(middle([100, missing, missing])).toEqual(missing);
+  expect(middle([missing])).toEqual(missing);
+  expect(middle([null, null, missing])).toBe(null);
 });
 
 describe('case d', () => {
@@ -51,7 +63,7 @@ describe('case d', () => {
 describe('case b', () => {
   const shared = (viewer: string) => [
     // Painted before the command: not of this share.
-    ...pictures(viewer, 'screen_share', 500, 600, { stamp: T - 1 }),
+    ...pictures(viewer, 'screen_share', 500, 600, { stamp: drawn(T - 1) }),
     ...pictures(viewer, 'screen_share', 2000, 5000, { width: 960, contrast: 0 }),
     ...pictures(viewer, 'screen_share', 5000, 22_000, { width: 1920, contrast: 1 }),
   ];
