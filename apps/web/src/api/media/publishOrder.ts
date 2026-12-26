@@ -17,8 +17,9 @@
  * This file names no LiveKit types, for the reason given in screenShareConfig.ts.
  */
 
-import { followDeviceSwitches, type SwitchingParticipant } from './deviceSwitches';
+import { followDeviceSwitches, type DeviceSwitches, type SwitchingParticipant } from './deviceSwitches';
 import type { KeptTracks } from './keptTracks';
+import type { SenderGate } from './senderGate';
 import { createSharePair } from './sharePair';
 
 /** Longest wait, counted from the first track's announcement. After it the second track starts anyway. */
@@ -64,16 +65,25 @@ interface Announcement {
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/**
- * `mayPublish` is asked for every track, also for one that did not wait. The returned call asks again for the tracks on
- * their way: one that may not go out by now leaves its sender, and is taken back once the server has confirmed it.
- */
-export function publishTracksInOrder(room: object, mayPublish: () => boolean, kept?: KeptTracks): () => void {
+interface OrderedTracks extends DeviceSwitches {
+  /**
+   * Asks again for the tracks on their way: one that may not go out by now leaves its sender, and is taken back once the
+   * server has confirmed it.
+   */
+  askAgain(): void;
+}
+
+/** `mayPublish` is asked for every track, also for one that did not wait. */
+export function publishTracksInOrder(room: object, mayPublish: () => boolean, kept?: KeptTracks, gate?: SenderGate): OrderedTracks {
   const { localParticipant: participant } = room as PublishingRoom;
   const publish = participant.publish?.bind(participant);
-  if (!publish) return () => undefined;
+  if (!publish) return { askAgain: () => undefined, isOff: () => false, isSwitching: () => false };
   const latest = new Map<string, Promise<Announcement>>();
-  const isTurnedOff = followDeviceSwitches(participant, kept);
+  const askAgain = (): void => { for (const [track, sender] of onTheirWay) emptyUnwanted(sender, track); };
+  const devices = followDeviceSwitches(participant, kept, {
+    gate, onOff: askAgain, unpublish: (track) => participant.unpublishTrack?.(track as OutgoingTrack, true),
+  });
+  const isTurnedOff = devices.isOff;
   const emptied = new WeakSet<OutgoingTrack>();
   const onTheirWay = new Map<OutgoingTrack, OutgoingSender>();
   const withoutPicture = new WeakSet<OutgoingTrack>();
@@ -175,5 +185,5 @@ export function publishTracksInOrder(room: object, mayPublish: () => boolean, ke
     }
   };
 
-  return () => { for (const [track, sender] of onTheirWay) emptyUnwanted(sender, track); };
+  return { ...devices, askAgain };
 }

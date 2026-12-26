@@ -323,7 +323,6 @@ export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () =
   const outcome = await deliverWithdraw(target, entry, turnOffOwnTracks);
   // A reset drops the entry: the answer then belongs to nobody.
   if (outcome === null || entries.get(key) !== entry) return null;
-  if (outcome !== 'done') await turnOffOwnTracks();
   entry.isWithdrawing = false;
   if (outcome === 'done') withdrawn.add(recordingId);
   if (block.isLeft) {
@@ -337,13 +336,17 @@ export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () =
     entry.isStopped = false;
     blocked.delete(key);
     forgetRecordingConsent(recordingId);
-  } else {
-    entry.withdrawFailure = outcome;
-    entry.isStopped = true;
-    block.failed = true;
+    notify();
+    return outcome;
   }
+  // Before the devices go off, so that the page gives the right reason from the start.
+  entry.withdrawFailure = outcome;
+  entry.isStopped = true;
+  block.failed = true;
+  const goingOff = turnOffOwnTracks();
   notify();
-  return outcome;
+  await goingOff;
+  return block.isLeft ? null : outcome;
 }
 
 /**

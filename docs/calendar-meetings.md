@@ -623,9 +623,10 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   a `withdraw`. Where it is `false`, `withdraw` gets `409 recording_withdrawal_not_supported`. After a press on
   "Withdraw consent", sending waits until the server has stored a withdrawal: microphone, camera and screen share
   stay on and send nothing, and go on by themselves with the answer, or when that recording ends. When the server
-  refuses the withdrawal, for whatever reason, the page turns the three off. Sending stays off until the server has
-  stored a withdrawal or a new Stay, that recording has ended, or the person has left, and the page says so. A device
-  whose track the browser does not send again after such a wait is turned off, and the page names it.
+  refuses the withdrawal, for whatever reason, or a try does not reach it, the page turns the three off. Sending stays
+  off until the server has stored a withdrawal or a new Stay, that recording has ended, the person is on another
+  connection, or has left, and the page says so. Turning the devices off also takes back a device that is still on its
+  way on. A device whose track the browser does not send again after such a wait is turned off, and the page names it.
 - **Recorder setting.** `ACHILLES_RECORDING_BACKEND` chooses who makes a new recording: `egress`
   (default) is the method above, `rust` is Achilles' own recorder, a program outside the server that
   finds its work in the database. A `rust` start answers `starting` without a call to Egress. It has

@@ -37,13 +37,12 @@ export function fitNoticeToRecorder(
   };
 }
 
-/** Turns the devices off and remembers that they are on their way off. */
-export function turnDevicesOff(
-  session: MediaSession,
-  consent: SessionConsentState,
-  flags?: Parameters<typeof disableLocalSessionTracks>[1]
-): void {
-  const off = disableLocalSessionTracks(session, flags);
+/**
+ * Turns the devices off and remembers that they are on their way off. `every` is for the moment from which nothing may go
+ * out. A snapshot must not ask for it: each call brings a new snapshot, so it would never end.
+ */
+export function turnDevicesOff(session: MediaSession, consent: SessionConsentState, every = false): void {
+  const off = disableLocalSessionTracks(session, { every });
   const all = Promise.all([consent.turningOff, off]).then(() => {
     if (consent.turningOff === all) consent.turningOff = null;
   });
