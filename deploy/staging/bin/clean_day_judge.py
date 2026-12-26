@@ -261,7 +261,12 @@ def judge(out_dir, date):
         raise SystemExit(f"achilles-staging: no day-<n>.json in {day_dir}")
     number, newest = collections[-1]
     # The state of a container is that of the first collection: a later one shows what happened since.
-    day, first, before = Day(newest), Day(collections[0][1]), day_before(out_dir, date)
+    day, first = Day(newest), Day(collections[0][1])
+    try:
+        before = day_before(out_dir, date)
+    except Exception:
+        # Not an older day instead: the collector has read the deploys and joins of this day only.
+        before = None
     rows = state_rows(first, before) + log_rows(day, first, before) + [meetings_row(day.db)]
     rows += [decide(name, [], ["not read yet"], "") for name in ("consent", "made meeting")]
     statuses = {r["status"] for r in rows}
