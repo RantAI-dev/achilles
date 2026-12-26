@@ -62,11 +62,17 @@ export function missingJoins(
   const joinedIn = (room: Expected) =>
     new Set(joins.filter((j) => j.room === room.room && isWithin(onRunClock(j.t), room)).map((j) => j.participant));
   const first = joinedIn(calm);
-  const absent = config.calmPeople.filter(
-    (who) => !sessions.some((l) => l.k === 'self' && l.who === who && l.me !== undefined && first.has(l.me.sid)),
-  );
+  const own = config.calmPeople.map((who) => ({
+    who,
+    sids: sessions.flatMap((l) => (l.k === 'self' && l.who === who && l.me && first.has(l.me.sid) ? [l.me.sid] : [])),
+  }));
+  const names = (people: typeof own) => people.map(({ who }) => who).join(', ');
+  const absent = own.filter(({ sids }) => sids.length === 0);
+  // One participant can not stand for two people.
+  const shared = own.filter((one) => own.some((other) => other !== one && other.sids.some((sid) => one.sids.includes(sid))));
   const short = [
-    ...(absent.length > 0 ? [`calm without ${absent.join(', ')}`] : []),
+    ...(absent.length > 0 ? [`calm without ${names(absent)}`] : []),
+    ...(shared.length > 0 ? [`calm with one participant for ${names(shared)}`] : []),
     shortfall(offices, (room) => joinedIn(room).size),
   ].filter(Boolean);
   return short.length > 0 ? short.join(', ') : null;

@@ -362,6 +362,8 @@ export function judgeSoak(given: {
 
   const actsCorrupt = unreadableFiles.find((u) => u.file === 'acts.ndjson' && !u.onlyLast);
   const samplesCorrupt = unreadableFiles.find((u) => u.file === 'samples.ndjson' && !u.onlyLast);
+  // The last sample of a run that came to its end is the one that read the server's log last.
+  const lastSampleLost = acts.some((a) => a.kind === 'end') && unreadableFiles.some((u) => u.file === 'samples.ndjson' && u.onlyLast);
   const calmCorrupt = unreadableFiles.find((u) => u.file === 'calm-minutes.ndjson' && !u.onlyLast);
   const actsAffected = new Set(['Rooms', 'People', 'The office', 'Calm room, all the time', 'Calm room beside the overloaded one', SESSION_ROW, CONNECTIONS_ROW, ENDED_BY_SERVER_ROW]);
   const samplesAffected = new Set(['Server', 'Memory', 'Open files, threads', 'Rooms', 'People', 'The office', 'Calm room, all the time', 'The run']);
@@ -373,6 +375,9 @@ export function judgeSoak(given: {
     }
     if (samplesCorrupt && row.outcome === 'holds' && samplesAffected.has(row.name)) {
       return { name: row.name, outcome: 'can-not-tell', detail: `samples.ndjson had ${samplesCorrupt.unreadable} unreadable line(s) (${row.detail})` };
+    }
+    if (lastSampleLost && row.outcome === 'holds' && row.name === 'Server') {
+      return { name: row.name, outcome: 'can-not-tell', detail: `the last sample is unreadable (${row.detail})` };
     }
     if (calmCorrupt && row.outcome === 'holds' && calmAffected.has(row.name)) {
       return { name: row.name, outcome: 'can-not-tell', detail: `calm-minutes.ndjson had ${calmCorrupt.unreadable} unreadable line(s) (${row.detail})` };

@@ -8,7 +8,7 @@ import { createSoakClock } from '../clock.ts';
 import type { SoakDocker } from '../docker.ts';
 import { judgeSoak } from '../judge.ts';
 import { createSampler } from '../sampler.ts';
-import type { Sample } from '../types.ts';
+import type { Act, Sample } from '../types.ts';
 import { baseConfig, rowOf, T0 } from './made.ts';
 
 function fakeLogDocker(lines: { atWallMs: number; text: string }[], shouldFail: () => boolean = () => false) {
@@ -313,6 +313,19 @@ describe('how far the log was read for panic lines', () => {
 
   test('a failed read that a later one covers changes nothing', async () => {
     expect(serverRow(await taken([2])).outcome).toBe('holds');
+  });
+
+  test('the row can not tell when the last sample of a whole run is unreadable', async () => {
+    const samples = await taken([]);
+    const of = (acts: Act[], seen = samples) => rowOf(judgeSoak({
+      config: baseConfig(false), acts, samples: seen, calmMinutes: [],
+      unreadableFiles: [{ file: 'samples.ndjson', unreadable: 1, onlyLast: true }],
+    }), 'Server').outcome;
+    const end: Act = { t: T0 + 50_000, kind: 'end' };
+    expect(of([end])).toBe('can-not-tell');
+    // A run that was cut off has a half line as a rule, and no end.
+    expect(of([])).toBe('holds');
+    expect(of([end], await taken([], [{ atWallMs: T0 + 5000, text: 'panic: seen early' }]))).toBe('fails');
   });
 
   test('a panic line that was seen fails also when the last read failed', async () => {
