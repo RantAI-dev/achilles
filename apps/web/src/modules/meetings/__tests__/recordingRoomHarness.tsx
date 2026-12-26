@@ -548,8 +548,8 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
     refuseTracks: (source: Source, times = Infinity) => { room().localParticipant.refuseTracks(source, times); },
     notice: () => (state.consentPrompt ? (state.consentPrompt.recordingId ?? 'unnamed') : 'none'),
     line: () => screen.queryByTestId('recording-check')?.textContent ?? '',
-    /** The same line as a screen reader gets it. */
-    announced: () => screen.queryByTestId('recording-check')?.closest('[aria-live="polite"]')?.textContent ?? '',
+    /** The same line, if it is where a screen reader announces it. A refusal has a sentence of its own there. */
+    announced: () => document.querySelector('[aria-live="polite"] [data-testid="recording-check"]')?.textContent ?? '',
     rows: () => h.getConsentCalls().map((c) => `${c.path.split('/')[5]} ${c.connectionId} ${c.decision}`),
     connectionId: () => room().localParticipant.sid,
     stop() { unsubscribe(); h.stop(); },
