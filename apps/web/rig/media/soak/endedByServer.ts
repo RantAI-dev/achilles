@@ -265,8 +265,13 @@ export function judgeEndedByServer(
       rooms[i] === 'calm'
         ? [{ end: e, openedAt: onRunClock(e.openedAt)[k], t: times[i]!, byServer: e.by === 'server', saidItLeaves: e.saidItLeaves }]
         : []);
+    const stillOpen = read.open.flatMap((o) => {
+      if (o.websocket !== true || o.openedAt === null) return [];
+      const openedAt = onRunClock(o.openedAt)[k];
+      return resolveRoom(o.ip, openedAt) === 'calm' ? [openedAt] : [];
+    });
     // An older folder keeps the rule it was run under: a reload asks for every end of the room.
-    const parts = config.runId ? reloadParts(calm, windows) : new Map<EndedLine, ReloadPart>();
+    const parts = config.runId ? reloadParts(calm, windows, stillOpen) : new Map<EndedLine, ReloadPart>();
     return sockets.map((e, i) => verdictOf(e, rooms[i]!, times[i]!, parts.get(e)));
   };
 
@@ -306,9 +311,12 @@ export function judgeEndedByServer(
     let verdict = first[i]!;
     const other = second[i]!;
     if (!verdict.room || !other.room) unknownIp ??= e.ip;
-    if (verdict.bucket !== other.bucket || verdict.room !== other.room || verdict.reason !== other.reason) {
-      const judged = [verdict.room, other.room].some((room) => room && room !== RIG_ITSELF && isJudged(kindOf(room)));
-      verdict = { room: verdict.room, bucket: 'unknown', ...(judged ? { reason: `the two clock readings disagree about an end in ${verdict.room}` } : {}) };
+    // The readings are a few ms apart in every run, so only what the row makes of an end counts here: not the
+    // words of a reason, and nothing about a room that is not judged.
+    const judged = [verdict.room, other.room].some((room) => room && room !== RIG_ITSELF && isJudged(kindOf(room)));
+    const unclear = (v: Verdict) => v.reason !== undefined;
+    if (judged && (verdict.bucket !== other.bucket || verdict.room !== other.room || unclear(verdict) !== unclear(other))) {
+      verdict = { room: verdict.room, bucket: 'unknown', reason: `the two clock readings disagree about an end in ${verdict.room}` };
     }
     const { room, bucket, reason } = verdict;
     if (!room || bucket === 'rig') return;
@@ -326,8 +334,10 @@ export function judgeEndedByServer(
   if (unknownIp) return cantTell(`unknown client address ${unknownIp} in ends.log`);
   if (config.runId) {
     const seen = [...sockets, ...read.open.filter((o) => o.websocket === true)];
-    const short = shortfall(expectedConnections(config, acts, samples), (room) =>
-      seen.filter((c) => c.ip === room.address && c.openedAt !== null && isWithin(onRunClock(c.openedAt), room)).length);
+    // A port per connection: a record that was written twice is one.
+    const short = shortfall(expectedConnections(config, acts), (room) => new Set(
+      seen.filter((c) => c.ip === room.address && c.openedAt !== null && isWithin(onRunClock(c.openedAt), room)).map((c) => c.port),
+    ).size);
     if (short) reasons.unshift(`too few WebSockets of the plan: ${short}`);
   }
   const summaryNote = `calm stayed=${summary.byKind.calm.stayed}, office stayed=${summary.byKind.office.stayed}, overload stayed=${summary.byKind.overload.stayed}, churn stayed=${summary.byKind.churn.stayed}`;

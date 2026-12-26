@@ -27,8 +27,8 @@ const looks = [look('ana', 'PA_ana'), look('ben', 'PA_ben'), look('cleo', 'PA_cl
 const join = (participant: string, at: number) => ({ room: 'calm', participant, t: T0 + at });
 const joins = [join('PA_ana', -3000), join('PA_ben', -3000), join('PA_cleo', -3000), join('PA_ana2', START + 3000)];
 
-const server = (ends: ServerEnd[], sessions = looks, config = cfg) =>
-  judgeServerEnds(config, acts, { ends, joinedRooms: ['calm'], joins, badLines: 0 }, { sessions });
+const server = (ends: ServerEnd[], sessions = looks, config = cfg, joined = joins) =>
+  judgeServerEnds(config, acts, { ends, joinedRooms: ['calm'], joins: joined, badLines: 0 }, { sessions });
 const end = (participant: string, at = START + 1000) => makeEnd(T0 + at, 'calm', participant);
 
 describe('Connections: a reload in the calm room', () => {
@@ -40,6 +40,18 @@ describe('Connections: a reload in the calm room', () => {
     ['a participant nobody can name', [end('PA_who')], 'can-not-tell'],
   ])('%s', (_label, ends, want) => {
     expect(server(ends).outcome).toBe(want);
+  });
+
+  test('two that joined during the reload and that no look names are nobody\'s', () => {
+    const two = [...joins, join('PA_new', START + 4000)];
+    expect(server([end('PA_new', END)], looks, cfg, two).outcome).toBe('can-not-tell');
+    expect(server([end('PA_ana2', END)], looks, cfg, two).outcome).toBe('can-not-tell');
+  });
+
+  test('one that no look names is not who reloads when another joined in the reload as well', () => {
+    const both = [...joins, join('PA_ben2', START + 4000)];
+    expect(server([end('PA_ana2', END)], [...looks, look('ben', 'PA_ben2')], cfg, both).outcome).toBe('can-not-tell');
+    expect(server([end('PA_ana2', END)], [...looks, look('ana', 'PA_ana2')], cfg, both).outcome).toBe('holds');
   });
 
   test('without the looks of who reloads, the old session can not be placed', () => {
@@ -64,11 +76,13 @@ const logOf = (ends: EndedLine[], more: Partial<EndedLogRead> = {}): EndedLogRea
   ends, missed: [], notSeen: [], open, sawListening: true, listenings: [{ t: T0 - 60_000, run: RUN }],
   endedWithOver: true, overAt: T0 + 960_000, badLines: 0, ...more,
 });
-const ended = (ends: EndedLine[], config = cfg) => judgeEndedByServer(config, acts, logOf(ends));
+const ended = (ends: EndedLine[], config = cfg, stillOpen: SeenLine[] = []) =>
+  judgeEndedByServer(config, acts, logOf(ends, { open: [...open, ...stillOpen] }));
 
 describe('Ended by the server: a reload in the calm room', () => {
-  const own = (port: number) => line(port, { by: 'client' });
-  const worded = (port: number) => line(port, { saidItLeaves: true });
+  const own = (port: number, more: Partial<EndedLine> = {}) => line(port, { by: 'client', ...more });
+  const worded = (port: number, more: Partial<EndedLine> = {}) => line(port, { saidItLeaves: true, ...more });
+  const during = { openedAt: T0 + START };
 
   test.each<[string, EndedLine[], RowOutcome]>([
     ['one older connection the server ends', [line(1)], 'holds'],
@@ -76,9 +90,29 @@ describe('Ended by the server: a reload in the calm room', () => {
     ['two older ones, one ended by the server alone', [own(1), line(2)], 'can-not-tell'],
     ['two older ones, one server end with the word unknown', [own(1), line(2, { saidItLeaves: null })], 'can-not-tell'],
     ['two older ones the server ends alone', [line(1), line(2)], 'fails'],
-    ['one older and any opened during the reload', [line(1), line(2, { openedAt: T0 + START }), line(3, { openedAt: T0 + START + 500 })], 'holds'],
+    ['one older and the only one opened during the reload', [line(1), line(2, during)], 'holds'],
+    ['one older and two opened during the reload', [line(1), line(2, during), line(3, { openedAt: T0 + START + 500 })], 'can-not-tell'],
+    ['two opened during the reload, ended by the client or with its word', [own(2, during), worded(3, during)], 'holds'],
+    ['one older the server ends, two opened that leave with their word', [line(1), own(2, during), worded(3, during)], 'holds'],
+    ['one opened during the reload, and another that ends after it', [line(2, during), own(3, { ...during, t: T0 + END + 60_000 })], 'can-not-tell'],
   ])('%s', (_label, ends, want) => {
     expect(ended(ends).row.outcome).toBe(want);
+  });
+
+  test('one opened during the reload is not the only one while another opened then is still open', () => {
+    const later: SeenLine = { kind: 'open', t: T0 + 950_000, ip: IP, port: 9, openedAt: T0 + START + 500, websocket: true };
+    expect(ended([line(2, during)]).row.outcome).toBe('holds');
+    expect(ended([line(2, during)], cfg, [later]).row.outcome).toBe('can-not-tell');
+    // Only WebSockets of the calm address count.
+    expect(ended([line(2, during)], cfg, [{ ...later, websocket: false }]).row.outcome).toBe('holds');
+    const office = '10.231.0.31';
+    const elsewhere: Act[] = [
+      ...acts,
+      { t: T0 + 100_000, kind: 'office-start', room: 'office-1', detail: { ip: office } },
+      { t: T0 + 100_001, kind: 'office-failed', room: 'office-1' },
+    ];
+    const read = logOf([line(2, during)], { open: [...open, { ...later, ip: office }] });
+    expect(judgeEndedByServer(cfg, elsewhere, read).row.outcome).toBe('holds');
   });
 
   test('a folder without a run id excuses the room, as it did', () => {
