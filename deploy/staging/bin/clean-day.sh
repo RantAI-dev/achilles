@@ -9,7 +9,7 @@ set -euo pipefail
 out_dir="${ACHILLES_CLEAN_DAY_DIR:-/var/lib/achilles-staging/clean-day}"
 day="${1:-$(date -u -d yesterday +%Y-%m-%d)}"
 bin_dir="$(dirname "$0")"
-out_abs="$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$out_dir")"
+out_abs="$(realpath -m -- "$out_dir")"
 repo_root="$(git -C "$bin_dir" rev-parse --show-toplevel 2>/dev/null || true)"
 if [ -n "$repo_root" ]; then
   repo_abs="$(cd "$repo_root" && pwd -P)"

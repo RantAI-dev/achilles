@@ -12,7 +12,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from clean_day_common import fmt_ts, load_json, parse_ts
 
 PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})) (.*)$")
-DEPLOYED_RE = re.compile(r"^(\d+)\.\d+ \S+ \S+ achilles-staging: deployed ([0-9a-fA-F]{7,64})$")
+# The two lines of deploy.sh that count: it goes ahead although the wait for the meetings ran out, and it is done.
+DEPLOY_RE = re.compile(
+    r"^(\d+)\.\d+ \S+ (\S+) achilles-staging: (deployed|warning: deploying) ([0-9a-fA-F]{7,64})(?:$| over )"
+)
 DUMP_RE = re.compile(r"^pre-deploy-(\d{8}T\d{6}Z)-([0-9a-fA-F]{7,64})\.dump$")
 
 
@@ -44,12 +47,21 @@ def load_patterns(path):
     return patterns
 
 
+def cmd_compared_start(out_dir, day):
+    """The start of the earlier day that the containers of this day are compared with."""
+    from clean_day_judge import day_before
+
+    before = day_before(out_dir, day)
+    print(before.doc["windowStart"] if before else f"{day}T00:00:00Z")
+
+
 def cmd_first_ts():
     first, _ = next(log_lines(), (None, ""))
     print(fmt_ts(first) if first else "")
 
 
-def cmd_reduce(patterns_path, is_api_s):
+def cmd_reduce(patterns_path, is_api_s, day_start, day_end):
+    start, end = parse_ts(day_start), parse_ts(day_end)
     is_api = is_api_s == "1"
     patterns = load_patterns(patterns_path)
     table_refusals = {
@@ -72,6 +84,8 @@ def cmd_reduce(patterns_path, is_api_s):
         if ts is None:
             readable = False
             continue
+        if not start <= ts < end:
+            continue
         obj = None
         stripped = body.strip()
         if stripped.startswith("{") and stripped.endswith("}"):
@@ -82,7 +96,7 @@ def cmd_reduce(patterns_path, is_api_s):
 
         if prev_ts is not None and (ts - prev_ts).total_seconds() > 300:
             gaps.append({"fromTs": fmt_ts(prev_ts), "toTs": fmt_ts(ts), "seconds": int((ts - prev_ts).total_seconds())})
-        prev_ts = ts
+        prev_ts = max(prev_ts or ts, ts)
 
         msg = str(obj.get("msg", "")) if obj else ""
         reason_val = obj.get("reason") if obj else None
@@ -158,12 +172,16 @@ def cmd_container(name, state_path, digest_path, logs_path, log_rc, oldest_ts):
 def read_deploys(state_dir, backups_dir, journal):
     """Every deploy that is known to have worked, from its dump to its end. One without a known end, such as
     one that failed, is left out, so it explains no restart."""
-    ends = []
+    ends, waited_in_vain = [], set()
     for line in journal:
-        m = DEPLOYED_RE.match(line.rstrip("\n"))
+        m = DEPLOY_RE.match(line.rstrip("\n"))
         if m:
-            ends.append((datetime.fromtimestamp(int(m.group(1)), timezone.utc), m.group(2), False))
-    # A deploy by hand is not in the journal. It comes last because only it tells of a wait that ran out.
+            at, process, what, sha = m.groups()
+            if what == "deployed":
+                ends.append((datetime.fromtimestamp(int(at), timezone.utc), sha, process in waited_in_vain))
+            else:
+                waited_in_vain.add(process)
+    # A deploy by hand is not in the journal.
     parts = []
     if os.path.isfile(os.path.join(state_dir, "last-deploy")):
         with open(os.path.join(state_dir, "last-deploy"), "r", encoding="utf-8") as fh:
@@ -215,7 +233,9 @@ def main():
     if cmd == "first-ts":
         cmd_first_ts()
     elif cmd == "reduce":
-        cmd_reduce(sys.argv[2], sys.argv[3])
+        cmd_reduce(*sys.argv[2:6])
+    elif cmd == "compared-start":
+        cmd_compared_start(*sys.argv[2:4])
     elif cmd == "container":
         cmd_container(*sys.argv[2:8])
     elif cmd == "assemble":

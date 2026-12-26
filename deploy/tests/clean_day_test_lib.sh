@@ -7,6 +7,16 @@ BIN="$here/../staging/bin"
 PATTERNS="$BIN/clean-day-patterns.tsv"
 MEDIA=achilles-staging-media-1
 
+coproc PY { exec python3 -IB "$here/clean_day_test_lib.py" "$BIN"; }
+
+# py <call> <argument>...: a call to the one Python process of this file.
+py() {
+  local rc=1
+  printf '%s\0' "$#" "$@" >&"${PY[1]}"
+  read -r rc <&"${PY[0]}"
+  return "$rc"
+}
+
 failures=0
 passed=0
 case_name=""
@@ -45,55 +55,18 @@ DEPLOY='"deploys":[{"from":"2026-12-25T03:00:00.000Z","to":"2026-12-25T03:05:00.
 # a day on which nothing is wrong, with these changes.
 write_day() {
   mkdir -p "$T/days/$1"
-  python3 -I - "$T/days/$1/day-1.json" "$1" "${2:-"{}"}" "${3:-"{}"}" <<'PY'
-import json, sys
-from datetime import date, timedelta
-
-path, day, container, changes = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), json.loads(sys.argv[4])
-after = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
-
-def merged(base, change):
-    both = {**base, **change}
-    return {k: merged(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v for k, v in both.items()}
-
-base = {
-    "name": "achilles-staging-media-1", "present": True, "imageDigest": "sha256:1111", "status": "running",
-    "health": "healthy", "running": True, "restartCount": 0, "exitCode": 0, "oomKilled": False,
-    "createdAt": "2026-12-20T00:00:00Z", "startedAt": "2026-12-20T00:00:00Z",
-    "logs": {"readable": True, "oldestTs": "2026-12-20T00:00:05.000Z", "gaps": [], "events": [], "httpRefusals": {}},
-}
-changes["mediaContainers"] = [merged(base, c) for c in changes.get("mediaContainers", [container])]
-doc = {
-    "date": day, "collectedAt": f"{after}T00:15:00Z", "windowStart": f"{day}T00:00:00Z", "windowEnd": f"{after}T00:00:00Z",
-    "mediaServer": "achilles", "mediaContainers": [], "deploys": [],
-    "apiContainer": merged(base, {"name": "achilles-staging-server-1", "logs": {"httpRefusals": {"401": 2, "403": 1}}}),
-    "database": {
-        "collected": True, "meetingsHeld": 4, "openMeetingStartEpochs": [], "sessionJoinEpochs": [],
-        "recordingsStarted": 3, "recordingsReady": 3, "recordingsFailed": 0, "recordingsOpen": 0,
-        "recordingsOpenStale": 0, "recordingsWithoutFile": 0, "recordingsDeleted": 0, "longestDurationSeconds": 1800,
-    },
-}
-json.dump(merged(doc, changes), open(path, "w", encoding="utf-8"), indent=2)
-PY
+  py write_day "$T/days/$1/day-1.json" "$1" "${2:-"{}"}" "${3:-"{}"}" || fail "could not write $1"
 }
 
 # Judges 2026-12-25 anew.
 judge_case() {
   rm -f "$T"/days/2026-12-25/verdict-*.json
-  python3 -IB "$BIN/clean_day_judge.py" "$T/days" 2026-12-25 >"$T/line" 2>"$T/err" || fail "judge failed: $(cat "$T/err")"
+  py judge "$T/days" 2026-12-25 "$T/line" "$T/err" || fail "judge failed: $(cat "$T/err")"
 }
 
 # assert_row <row> <status> [part of the reason] [day folder]
 assert_row() {
-  python3 -I - "${4:-$T/days/2026-12-25}" "$1" "$2" "${3:-}" <<'PY' || fail "row '$1' is not '$2' with '${3:-}'"
-import glob, json, os, sys
-day, name, status, part = sys.argv[1:]
-newest = max(glob.glob(os.path.join(day, "verdict-*.json")), key=lambda p: int(p.rsplit("-", 1)[1][:-5]))
-row = next(r for r in json.load(open(newest, encoding="utf-8"))["rows"] if r["name"] == name)
-if row["status"] != status or part not in row["reason"]:
-    print(f"got {row}", file=sys.stderr)
-    raise SystemExit(1)
-PY
+  py row "${4:-$T/days/2026-12-25}" "$1" "$2" "${3:-}" || fail "row '$1' is not '$2' with '${3:-}'"
 }
 
 assert_verdict() {
@@ -127,6 +100,8 @@ case "\$1 \$*" in
   "inspect "*) printf '[{"Image":"sha256:9999","Config":{"Env":["KEY=planted-environment"]}}]\n' ;;
   "image "*) printf '["ghcr.io/example/media@sha256:1111"]\n' ;;
   "logs "*--since*server-1) cat "$M/api.log" ;;
+  # Like docker: it stops at the first line after the limit.
+  "logs "*--until*) awk '/^20/ && \$1 >= "\$(date -u +%Y-%m-%d)" { exit } 1' "$M/media.log" ;;
   "logs "*--since*) cat "$M/media.log"; exit "\$(cat "$M/logs.rc")" ;;
   "logs "*) cat "$M/oldest.log" ;;
   "exec "*) cat >"$M/query.sql"; cat "$M/db.json" ;;
@@ -137,7 +112,7 @@ EOF
 #!/usr/bin/env bash
 case "\$*" in
   "-u docker.service "*) cat "$M/docker.journal" ;;
-  "-u achilles-staging-deploy.service "*) cat "$M/deploy.journal" ;;
+  "-u achilles-staging-deploy.service --since @"*) awk -v since="\${4#@}" '\$1 >= since' "$M/deploy.journal" ;;
   *) exit 99 ;;
 esac
 EOF

@@ -17,34 +17,35 @@ def verdict_of(day_dir):
 
 
 def count_days(out_dir):
-    """The clean days since the last thing that starts the count again: a day that is not clean, other
-    bytes, or a second day without a collection inside seven days."""
+    """The days since the last thing that starts the count again: a day that is not clean, other bytes, or
+    a second missed day inside seven days. A day is missed when nobody collected it in time. Collecting it
+    later can not mend that, it can only show that the day was not clean."""
     verdicts = {Date.fromisoformat(name): verdict_of(os.path.join(out_dir, name)) for name in day_names(out_dir)}
     verdicts = {day: verdict for day, verdict in verdicts.items() if verdict}
-    clean, digest, last_missed = [], "", None
+    clean, not_told, missed, digest = [], [], [], ""
     day = min(verdicts)
     while day <= max(verdicts):
         verdict = verdicts.get(day)
-        if verdict is None:
-            if last_missed and (day - last_missed).days < MISSED_WITHIN_DAYS:
-                clean = []
-            last_missed = day
+        if verdict is None or not (verdict["seenInTime"] or verdict["verdict"] == "NOT CLEAN"):
+            if missed and (day - missed[-1]).days < MISSED_WITHIN_DAYS:
+                clean, not_told, missed = [], [], []
+            missed.append(day)
         else:
             other_bytes = digest and verdict["digestKey"] and verdict["digestKey"] != digest
             if verdict["verdict"] == "NOT CLEAN" or other_bytes:
-                clean, last_missed = [], None
+                clean, not_told, missed = [], [], []
             digest = verdict["digestKey"] or digest
             if verdict["verdict"] == "CLEAN":
                 clean.append(day)
+            elif verdict["verdict"] == "CAN NOT BE TOLD":
+                not_told.append(day)
         day += timedelta(days=1)
 
-    span = (clean[-1] - clean[0]).days + 1 if clean else 0
-    judged = sum(clean[0] <= day <= clean[-1] for day in verdicts) if clean else 0
     return {
         "cleanDays": [day.isoformat() for day in clean],
-        "daysFromFirstToLast": span,
-        "canNotBeTold": judged - len(clean),
-        "notCollected": span - judged,
+        "daysFromFirstToLast": (clean[-1] - clean[0]).days + 1 if clean else 0,
+        "canNotBeTold": [day.isoformat() for day in not_told],
+        "missed": [day.isoformat() for day in missed],
         "meetings": sum(verdicts[day]["meetingsHeld"] for day in clean),
         "recordings": sum(verdicts[day]["recordingsReady"] for day in clean),
     }
