@@ -104,14 +104,15 @@ pub struct StayInterval {
     pub to_us: Option<i64>,
 }
 
-/// A withdrawal with the time of its own row. The interval it ended can have an earlier end, or be
-/// missing because it would have ended before it began.
+/// A withdrawal of one connection of one person, with the time of its own row. The interval it ended
+/// can have an earlier end, or be missing because it would have ended before it began.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Withdrawal {
     pub identity: String,
     pub connection_id: String,
     pub at_us: i64,
-    /// A Stay with a lower revision has a later time: the clock was set back between the two.
+    /// A Stay of this connection with a lower revision holds only from a later time: the clock was
+    /// set back in between.
     pub is_before_stay: bool,
 }
 
@@ -568,9 +569,6 @@ pub(crate) async fn consent_view(
          ), bounds AS ( \
              SELECT participant_id::text AS identity, connection_id, revision, decision, \
                     decided_us, \
-                    COALESCE(decided_us < max(decided_us) FILTER (WHERE decision = 'stay') \
-                        OVER (of_connection ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), \
-                    false) AS is_before_stay, \
                     GREATEST(decided_us, 1 + max(decided_us) FILTER (WHERE decision = 'withdraw') \
                         OVER (of_connection ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) \
                     ) AS from_us, \
@@ -581,8 +579,14 @@ pub(crate) async fn consent_view(
              WINDOW of_connection AS ( \
                  PARTITION BY participant_id, connection_id ORDER BY revision \
              ) \
+         ), marked AS ( \
+             SELECT *, COALESCE(decided_us < max(from_us) FILTER (WHERE decision = 'stay') OVER ( \
+                 PARTITION BY identity, connection_id ORDER BY revision \
+                 ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING \
+             ), false) AS is_before_stay \
+             FROM bounds \
          ), kept AS ( \
-             SELECT * FROM bounds \
+             SELECT * FROM marked \
              WHERE decision = 'withdraw' OR to_us IS NULL OR to_us > from_us \
          ) \
          SELECT h.server_now_us, h.consent_seq, k.identity, k.connection_id, k.decision, \

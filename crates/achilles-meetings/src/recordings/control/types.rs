@@ -109,17 +109,20 @@ pub struct ConsentInterval {
     pub to_us: Option<i64>,
 }
 
-/// A withdrawal with the time of its own row, on the PostgreSQL clock.
+/// A withdrawal of one connection of one person, with the time of its own row on the PostgreSQL
+/// clock.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConsentWithdrawal {
     pub identity: String,
     pub connection_id: String,
     pub at_us: i64,
-    /// The time lies before the one of an earlier Stay, so the clock was set back in between.
+    /// An earlier Stay of this connection holds only from a later time, so the clock was set back in
+    /// between. It says nothing about another connection of the same person.
     pub is_before_stay: bool,
 }
 
-/// Who may be recorded, and when. A person without an interval appears nowhere in the log.
+/// Who may be recorded, and when. A person without an interval appears nowhere in the log. Each
+/// entry of both lists is for one connection of one person.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConsentView {
     pub server_now_us: i64,
