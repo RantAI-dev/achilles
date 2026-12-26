@@ -3,7 +3,11 @@
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+# The timer collects 15 minutes after the end of the day. An hour leaves room for a second try by hand.
+# A machine that was off at midnight starts its containers anew, and they say nothing about that day.
+STATE_WITHIN = timedelta(hours=1)
 
 
 def parse_ts(s):

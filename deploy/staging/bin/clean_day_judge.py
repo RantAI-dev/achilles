@@ -1,4 +1,4 @@
-"""Judges the newest collection of a day, offline, and then counts the clean days."""
+"""Judges every collection that has no verdict yet, offline, and then counts the clean days."""
 
 import json
 import os
@@ -8,16 +8,13 @@ from collections import Counter
 from datetime import timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from clean_day_common import day_names, fmt_ts, load_json, numbered_files, parse_ts
+from clean_day_common import STATE_WITHIN, day_names, fmt_ts, load_json, numbered_files, parse_ts
 from clean_day_count import count_days, verdict_of
 
 PANIC_EXIT_CODE = 70
 CUT_OFF_EXIT_CODE = 3
 FIRST_LINE_WITHIN = timedelta(minutes=5)
 RECENT_JOIN_SECONDS = 86400
-# The timer collects 15 minutes after the end of the day. An hour leaves room for a second try by hand.
-# A machine that was off at midnight starts its containers anew, and they say nothing about that day.
-STATE_WITHIN = timedelta(hours=1)
 GOING_AWAY_REASON = "the server is going away"
 
 
@@ -161,11 +158,11 @@ def state_rows(day, before):
     return rows + [restarts(day, before, compared)]
 
 
-def log_holes(day, before):
-    """Why the log does not cover the whole day. Holes between two lines are for people to look at: a
-    server writes nothing while nobody meets."""
-    holes = list(day.missing)
-    for c in day.present:
+def log_holes(day, before, containers):
+    """Why the log of these containers does not cover the whole day. Holes between two lines are for people
+    to look at: a server writes nothing while nobody meets."""
+    holes = []
+    for c in containers:
         name, created, oldest = c["name"], parse_ts(c["createdAt"]), parse_ts(c["logs"]["oldestTs"])
         replaced = day.is_new(c) and (created >= day.end or (before and before.container(name)))
         if replaced:
@@ -174,13 +171,14 @@ def log_holes(day, before):
             holes.append(f"{name}: logs unreadable")
         elif oldest is None:
             holes.append(f"{name}: no log line kept by docker")
-        elif oldest > (created + FIRST_LINE_WITHIN if day.is_new(c) else day.start):
+        # A line from the first moment of the day does not show that none before it is lost.
+        elif oldest >= (created + FIRST_LINE_WITHIN if day.is_new(c) else day.start):
             holes.append(f"{name}: incomplete log, the oldest line is from {c['logs']['oldestTs']}")
     return holes
 
 
 def log_rows(day, first, before):
-    holes = log_holes(day, before)
+    holes = day.missing + log_holes(day, before, day.present)
     panics, lost, unanswered, unknown = [], [], [], []
     # State.ExitCode is 0 again once the container runs; it is seen only while stopped.
     for c in first.present if first.tells_state() else []:
@@ -220,7 +218,7 @@ def log_rows(day, first, before):
     api = day.doc["apiContainer"] or {}
     api_logs = api.get("logs") or {}
     refused = [f"unknown refusal reason: {group(strange)}"] if strange else []
-    refused += holes + ([] if api_logs.get("readable") else ["API container logs unreadable"])
+    refused += holes + (log_holes(day, before, [api]) if api.get("present") else ["API container missing"])
     fault_list = ", ".join(f"{reason} ({n})" for reason, n in sorted(faults.items()))
     http = api_logs.get("httpRefusals") or {}
     return [
@@ -254,14 +252,12 @@ def meetings_row(db):
                   f"ready, longest {db['longestDurationSeconds']}s")
 
 
-def judge(out_dir, date):
+def judge(out_dir, date, number):
+    """Writes the verdict of one collection."""
     day_dir = os.path.join(out_dir, date)
     collections = numbered_files(day_dir, "day")
-    if not collections:
-        raise SystemExit(f"achilles-staging: no day-<n>.json in {day_dir}")
-    number, newest = collections[-1]
     # The state of a container is that of the first collection: a later one shows what happened since.
-    day, first = Day(newest), Day(collections[0][1])
+    day, first = Day(dict(collections)[number]), Day(collections[0][1])
     try:
         before = day_before(out_dir, date)
     except Exception:
@@ -288,9 +284,22 @@ def judge(out_dir, date):
     os.remove(tmp)
 
 
+def judge_all(out_dir):
+    """Also a collection of an earlier run that was stopped before its verdict: only it may show a fault."""
+    for date in day_names(out_dir):
+        day_dir = os.path.join(out_dir, date)
+        judged = dict(numbered_files(day_dir, "verdict"))
+        for number, path in numbered_files(day_dir, "day"):
+            if number not in judged:
+                try:
+                    judge(out_dir, date, number)
+                except Exception as e:
+                    print(f"achilles-staging: {path} can not be judged: {type(e).__name__}", file=sys.stderr)
+
+
 def main():
     out_dir, date = sys.argv[1:]
-    judge(out_dir, date)
+    judge_all(out_dir)
     worst, count = verdict_of(os.path.join(out_dir, date)), count_days(out_dir)
     open_rows = [f"{r['name']}: {r['reason']}" for r in worst["rows"] if r["status"] != "clean"]
     print(f"{date} {worst['verdict']} ({'; '.join(open_rows) or 'all rows clean'})")
