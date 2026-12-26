@@ -1,12 +1,18 @@
 /** Reader, container spec, cost summary, and pure judge for signalling connection ends. */
 import { existsSync, readFileSync } from 'node:fs';
+import { isIPv4 } from 'node:net';
 import { CHROME_IMAGE } from '../stack/browser.ts';
 import type { ContainerSpec } from '../stack/docker.ts';
+import { reloadParts, type ReloadPart } from './reloadExcuses.ts';
+import { runClockOf, type ToRunClock } from './runClock.ts';
+import { expectedConnections, isWithin, shortfall } from './runEvidence.ts';
 import { buildAskWindows, isAskedFor, officeRoomsOf } from './serverEnds.ts';
 import type { Act, EndedRoomCounts, EndedRoomKind, EndedSummary, EndsCost, JudgeRow, Sample, SoakConfig } from './types.ts';
 
 export const ENDED_BY_SERVER_ROW = 'Ended by the server';
 export const ENDS_LOG = 'ends.log';
+/** A run that started a recorder has its log. Without it, the row says so and is not left out. */
+export const MISSING_ENDS_ROW: JudgeRow = { name: ENDED_BY_SERVER_ROW, outcome: 'can-not-tell', detail: `logs/${ENDS_LOG} is missing` };
 /** The rig asks the API on the same port. Those connections belong to no room. */
 export const RIG_ITSELF = 'rig';
 const MB = 1024 * 1024;
@@ -44,7 +50,9 @@ export interface EndedLogRead {
   notSeen: SeenLine[];
   open: SeenLine[];
   sawListening: boolean;
+  listenings?: { t: number; run?: string }[];
   endedWithOver: boolean;
+  overAt?: number;
   badLines: number;
   unreadable?: boolean;
 }
@@ -110,14 +118,19 @@ export function parseEndedLog(text: string): EndedLogRead {
     const allowed = typeof kind === 'string' ? ALLOWED_KEYS[kind] : undefined;
     if (!allowed || !onlyAllowed(rec, allowed) || !isNum(rec.t)) { out.badLines++; continue; }
     lastKind = kind as string;
-    if (kind === 'listening') { out.sawListening = true; continue; }
-    if (kind === 'over') continue;
+    if (kind === 'listening') {
+      out.sawListening = true;
+      (out.listenings ??= []).push({ t: rec.t, ...(typeof rec.run === 'string' ? { run: rec.run } : {}) });
+      continue;
+    }
+    if (kind === 'over') { out.overAt = rec.t; continue; }
     if (kind === 'missed') {
       if (!isNum(rec.from) || !isNum(rec.packets)) { out.badLines++; continue; }
       out.missed.push({ kind, from: rec.from, t: rec.t, packets: rec.packets });
       continue;
     }
-    if (typeof rec.ip !== 'string' || !isNum(rec.port) || !isOptNum(rec.openedAt)) { out.badLines++; continue; }
+    // Anything else in the place of an address could be a request line, which must reach no report.
+    if (typeof rec.ip !== 'string' || !isIPv4(rec.ip) || !isNum(rec.port) || !isOptNum(rec.openedAt)) { out.badLines++; continue; }
     if (kind === 'open') {
       if (rec.websocket !== undefined && typeof rec.websocket !== 'boolean') { out.badLines++; continue; }
       const websocket = rec.websocket === undefined ? {} : { websocket: rec.websocket };
@@ -178,10 +191,31 @@ function roomResolver(acts: readonly Act[]) {
   };
 }
 
+/** Why this log can not speak for this run, or null. */
+function notOfThisRun(config: SoakConfig, acts: readonly Act[], read: EndedLogRead, onRunClock: ToRunClock): string | null {
+  const listenings = read.listenings ?? [];
+  if (listenings.length === 0 || listenings.some((l) => l.run !== config.runId)) return 'ends.log is not of this run';
+  if (onRunClock(listenings[0]!.t).some((t) => t > config.startedAt)) return 'ends.log began listening after the run had started';
+  const needed = acts.filter((a) => a.kind === 'drain-start' || a.kind === 'drain-end' || a.kind === 'end').map((a) => a.t);
+  const over = read.overAt === undefined ? null : onRunClock(read.overAt);
+  return !over || over.some((t) => t < Math.max(...needed)) ? 'ends.log was over before the run had ended' : null;
+}
+
+type Bucket = 'byClient' | 'afterLeave' | 'stayed' | 'afterSilence' | 'unknown' | 'rig';
+
+interface Verdict {
+  room: string | null;
+  bucket: Bucket;
+  reason?: string;
+}
+
+const isJudged = (kind: EndedRoomKind): boolean => kind === 'calm' || kind === 'office';
+
 export function judgeEndedByServer(
-  _config: SoakConfig,
+  config: SoakConfig,
   acts: readonly Act[],
   read: EndedLogRead,
+  samples: readonly Sample[] = [],
 ): { row: JudgeRow; summary: EndedSummary } {
   const name = ENDED_BY_SERVER_ROW;
   const summary = emptySummary(read.missed);
@@ -196,18 +230,51 @@ export function judgeEndedByServer(
   const bigStep = acts.find((a) => a.kind === 'clock-step' && typeof a.detail?.deltaMs === 'number' && Math.abs(a.detail.deltaMs) > 1000);
   if (bigStep) return cantTell(`clock stepped by ${Math.round(bigStep.detail!.deltaMs as number)} ms (> 1000 ms)`);
   if (read.badLines > 0) return cantTell(`${read.badLines} unreadable or disallowed line(s) in ends.log`);
+  const onRunClock = runClockOf(acts, samples);
+  const foreign = config.runId ? notOfThisRun(config, acts, read, onRunClock) : null;
+  if (foreign) return cantTell(foreign);
 
   const resolveRoom = roomResolver(acts);
   const officeRooms = officeRoomsOf(acts);
   const windows = buildAskWindows(acts);
   const kindOf = (room: string): EndedRoomKind =>
     room === 'calm' ? 'calm' : officeRooms.has(room) ? 'office' : room === 'overload' ? 'overload' : 'churn';
+  const touched = (e: EndedLine) => touchesMissed(read.missed, e.openedAt, e.t);
+  const ended = [...read.ends].sort((a, b) => a.t - b.t);
+  const sockets = ended.filter((e) => e.websocket);
+
+  const verdictOf = (e: EndedLine, room: string | null, t: number, part: ReloadPart | undefined): Verdict => {
+    if (!room) return { room, bucket: 'unknown' };
+    if (room === RIG_ITSELF) return { room, bucket: 'rig' };
+    const judged = isJudged(kindOf(room));
+    const because = (what: string) => (judged ? { reason: `${what} in ${room}` } : {});
+    const askedFor = part === undefined ? isAskedFor(windows, room, t) : part === 'reload';
+    if (touched(e)) return { room, bucket: 'unknown', ...because('missed packets during connection') };
+    if (e.by === 'client') return { room, bucket: 'byClient' };
+    if (part === 'unclear' && e.saidItLeaves !== true) {
+      return { room, bucket: 'unknown', ...because('more ends during a reload than it explains') };
+    }
+    if (e.saidItLeaves === null) return { room, bucket: 'unknown', ...(askedFor ? {} : because('missing packet before server end')) };
+    if (e.saidItLeaves || askedFor) return { room, bucket: 'afterLeave' };
+    return { room, bucket: e.clientSilentMs > SILENCE_LIMIT_MS ? 'afterSilence' : 'stayed' };
+  };
+  const readingAt = (k: 0 | 1): Verdict[] => {
+    const times = sockets.map((e) => onRunClock(e.t)[k]);
+    const rooms = sockets.map((e, i) => resolveRoom(e.ip, times[i]!));
+    const calm = sockets.flatMap((e, i) =>
+      rooms[i] === 'calm'
+        ? [{ end: e, openedAt: onRunClock(e.openedAt)[k], t: times[i]!, byServer: e.by === 'server', saidItLeaves: e.saidItLeaves }]
+        : []);
+    // An older folder keeps the rule it was run under: a reload asks for every end of the room.
+    const parts = config.runId ? reloadParts(calm, windows) : new Map<EndedLine, ReloadPart>();
+    return sockets.map((e, i) => verdictOf(e, rooms[i]!, times[i]!, parts.get(e)));
+  };
 
   const failures: { t: number; room: string; code: number | null }[] = [];
   const reasons: string[] = [];
   let unknownIp: string | null = null;
   const takeRoom = (ip: string, at: number): string | null => {
-    const room = resolveRoom(ip, at);
+    const room = resolveRoom(ip, onRunClock(at)[0]);
     if (!room) unknownIp ??= ip;
     return room === RIG_ITSELF ? null : room;
   };
@@ -217,47 +284,52 @@ export function judgeEndedByServer(
     if (!room) continue;
     const kind = kindOf(room);
     summary.byKind[kind].notSeen++;
-    if (kind === 'calm' || kind === 'office') reasons.push(`${s.kind} in ${room}`);
+    if (isJudged(kind)) reasons.push(`${s.kind} in ${room}`);
   }
   for (const o of read.open) {
     const room = takeRoom(o.ip, o.openedAt ?? o.t);
     if (!room) continue;
     const kind = kindOf(room);
     summary.byKind[kind].open++;
-    if ((kind === 'calm' || kind === 'office') && touchesMissed(read.missed, o.openedAt ?? o.t, o.t)) {
+    if (isJudged(kind) && touchesMissed(read.missed, o.openedAt ?? o.t, o.t)) {
       reasons.push(`missed packets during open connection in ${room}`);
     }
   }
-  for (const e of [...read.ends].sort((a, b) => a.t - b.t)) {
-    if (!e.websocket) continue;
-    const room = takeRoom(e.ip, e.t);
-    if (!room) continue;
-    const kind = kindOf(room);
-    const counts = summary.byKind[kind];
-    const askedFor = isAskedFor(windows, room, e.t);
-    const missed = touchesMissed(read.missed, e.openedAt, e.t);
-    if (missed) {
-      counts.unknown++;
-      if (kind === 'calm' || kind === 'office') reasons.push(`missed packets during connection in ${room}`);
-    } else if (e.by === 'client') {
-      counts.byClient++;
-    } else if (e.saidItLeaves === null) {
-      counts.unknown++;
-      if ((kind === 'calm' || kind === 'office') && !askedFor) reasons.push(`missing packet before server end in ${room}`);
-    } else if (e.saidItLeaves || askedFor) {
-      counts.afterLeave++;
-    } else if (e.clientSilentMs > SILENCE_LIMIT_MS) {
-      counts.afterSilence++;
-      if (kind === 'calm' || kind === 'office') failures.push({ t: e.t, room, code: e.code });
-    } else {
-      counts.stayed++;
-      const key = String(e.code ?? 'none');
-      counts.stayedByCode[key] = (counts.stayedByCode[key] ?? 0) + 1;
-      if (kind === 'calm' || kind === 'office') failures.push({ t: e.t, room, code: e.code });
-    }
+  // A missed packet can be the upgrade itself, so such a connection may have been a WebSocket.
+  for (const e of ended.filter((each) => !each.websocket && touched(each))) {
+    const room = resolveRoom(e.ip, onRunClock(e.t)[0]);
+    if (room && room !== RIG_ITSELF && isJudged(kindOf(room))) reasons.push(`missed packets during a connection without upgrade in ${room}`);
   }
 
+  const [first, second] = [readingAt(0), readingAt(1)];
+  sockets.forEach((e, i) => {
+    let verdict = first[i]!;
+    const other = second[i]!;
+    if (!verdict.room || !other.room) unknownIp ??= e.ip;
+    if (verdict.bucket !== other.bucket || verdict.room !== other.room || verdict.reason !== other.reason) {
+      const judged = [verdict.room, other.room].some((room) => room && room !== RIG_ITSELF && isJudged(kindOf(room)));
+      verdict = { room: verdict.room, bucket: 'unknown', ...(judged ? { reason: `the two clock readings disagree about an end in ${verdict.room}` } : {}) };
+    }
+    const { room, bucket, reason } = verdict;
+    if (!room || bucket === 'rig') return;
+    const kind = kindOf(room);
+    const counts = summary.byKind[kind];
+    counts[bucket]++;
+    if (bucket === 'stayed') {
+      const key = String(e.code ?? 'none');
+      counts.stayedByCode[key] = (counts.stayedByCode[key] ?? 0) + 1;
+    }
+    if (reason) reasons.push(reason);
+    if (isJudged(kind) && (bucket === 'stayed' || bucket === 'afterSilence')) failures.push({ t: e.t, room, code: e.code });
+  });
+
   if (unknownIp) return cantTell(`unknown client address ${unknownIp} in ends.log`);
+  if (config.runId) {
+    const seen = [...sockets, ...read.open.filter((o) => o.websocket === true)];
+    const short = shortfall(expectedConnections(config, acts, samples), (room) =>
+      seen.filter((c) => c.ip === room.address && c.openedAt !== null && isWithin(onRunClock(c.openedAt), room)).length);
+    if (short) reasons.unshift(`too few WebSockets of the plan: ${short}`);
+  }
   const summaryNote = `calm stayed=${summary.byKind.calm.stayed}, office stayed=${summary.byKind.office.stayed}, overload stayed=${summary.byKind.overload.stayed}, churn stayed=${summary.byKind.churn.stayed}`;
   if (failures.length > 0) {
     const first = failures[0]!;

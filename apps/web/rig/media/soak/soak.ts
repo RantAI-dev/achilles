@@ -206,7 +206,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
       (ms) => link.pause(ms),
     );
 
-    // Total container memory limits stay at 3056 MB (< 3 GB); --cores 0-3 enforces 4 cores overall.
+    // The container limits add up to 3,120 MB with the recorder (64 MB); --cores 0-3 enforces 4 cores overall.
     const browserSpec = browserContainer(config.browser, {
       people: CALM_PEOPLE,
       ip: ip.browser,

@@ -3,7 +3,7 @@ import { browserMemoryOf } from './browserMemory.ts';
 import { calmSound, hasRigFault, judgeCalmAllTime, judgeCalmOverload } from './calmJudge.ts';
 import { LATE_PAGE_MS } from './plan.ts';
 import { drainReading, judgeFilesAndThreads, judgeMemory, restSamples, toRestReading } from './restJudge.ts';
-import { ENDED_BY_SERVER_ROW, endsCostOf, judgeEndedByServer, type EndedLogRead } from './endedByServer.ts';
+import { ENDED_BY_SERVER_ROW, endsCostOf, judgeEndedByServer, MISSING_ENDS_ROW, type EndedLogRead } from './endedByServer.ts';
 import { CONNECTIONS_ROW, isOwnServer, judgeServerEnds, type ServerEndsRead } from './serverEnds.ts';
 import { judgeSession, SESSION_ROW } from './sessionJudge.ts';
 import type { SessionLine } from './sessions.ts';
@@ -334,7 +334,11 @@ export function judgeSoak(given: {
   const gaps = findGaps(samples, t0, lastT);
   const apiGaps = findGaps(samples.filter((s) => s.apiRooms !== null), t0, lastT);
   const calmOverload = judgeCalmOverload(config, acts, samples, calmMinutes, lastT, gaps);
-  const ended = given.endedLog ? judgeEndedByServer(config, acts, given.endedLog) : undefined;
+  const ended = given.endedLog ? judgeEndedByServer(config, acts, given.endedLog, samples) : undefined;
+  const endedRow = ended?.row ?? (config.runId ? MISSING_ENDS_ROW : undefined);
+  const connections = isOwnServer(config.recipeName)
+    ? [judgeServerEnds(config, acts, given.serverEnds, { samples, sessions: given.sessions })]
+    : [];
 
   const rawRows: JudgeRow[] = [
     judgeServer(samples, t0, lastT, gaps),
@@ -346,8 +350,8 @@ export function judgeSoak(given: {
     judgeSession(config, acts, given.sessions ?? [], lastT),
     calmOverload.row,
     judgeOffice(acts, samples, t0, apiGaps),
-    ...(isOwnServer(config.recipeName) ? [judgeServerEnds(config, acts, given.serverEnds)] : []),
-    ...(ended ? [ended.row] : []),
+    ...connections,
+    ...(endedRow ? [endedRow] : []),
     judgeRun(config, acts, actualMs, stopReason, gaps),
   ];
 

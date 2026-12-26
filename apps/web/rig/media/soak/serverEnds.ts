@@ -1,6 +1,10 @@
 /** Reader and pure judge for server-logged signalling connection ends. */
 import { existsSync, readFileSync } from 'node:fs';
-import type { Act, JudgeRow, SoakConfig } from './types.ts';
+import { participantPeople } from './reloadExcuses.ts';
+import { runClockOf } from './runClock.ts';
+import { expectedConnections, isWithin, shortfall } from './runEvidence.ts';
+import type { SessionLine } from './sessions.ts';
+import type { Act, JudgeRow, Sample, SoakConfig } from './types.ts';
 
 export const CONNECTIONS_ROW = 'Connections';
 export const isOwnServer = (recipeName: string): boolean => recipeName.startsWith('achilles-media');
@@ -23,6 +27,8 @@ export interface ServerEnd {
 export interface ServerEndsRead {
   ends: ServerEnd[];
   joinedRooms: string[];
+  /** The `joined` lines that name a room and a time. */
+  joins?: { t: number; room: string; participant: string }[];
   badLines: number;
   missing?: boolean;
   unreadable?: boolean;
@@ -35,6 +41,7 @@ const unquote = (room: string): string =>
 export function parseServerEnds(text: string): ServerEndsRead {
   const roomByParticipant = new Map<string, string>();
   const joinedRooms = new Set<string>();
+  const joins: NonNullable<ServerEndsRead['joins']> = [];
   const rawEnds: Omit<ServerEnd, 'room'>[] = [];
   let badLines = 0;
 
@@ -60,6 +67,8 @@ export function parseServerEnds(text: string): ServerEndsRead {
         const room = unquote(rec.room);
         roomByParticipant.set(rec.participant, room);
         joinedRooms.add(room);
+        const t = typeof rec.ts === 'string' ? Date.parse(rec.ts) : Number.NaN;
+        if (Number.isFinite(t)) joins.push({ t, room, participant: rec.participant });
       }
     } else if (typeof msg === 'string' && END_MSGS.has(msg)) {
       const t = typeof rec.ts === 'string' ? Date.parse(rec.ts) : Number.NaN;
@@ -78,7 +87,7 @@ export function parseServerEnds(text: string): ServerEndsRead {
   }
 
   const ends: ServerEnd[] = rawEnds.map((e) => ({ ...e, room: roomByParticipant.get(e.participant) ?? null }));
-  return { ends, joinedRooms: [...joinedRooms], badLines };
+  return { ends, joinedRooms: [...joinedRooms], joins, badLines };
 }
 
 export function readServerEndsFile(path: string): ServerEndsRead {
@@ -96,6 +105,8 @@ export interface AskWindow {
   room: string;
   from: number;
   to: number;
+  /** Who reloads. Without it the window is for everybody in the room. */
+  who?: string;
 }
 
 export function officeRoomsOf(acts: readonly Act[]): Set<string> {
@@ -123,7 +134,8 @@ export function buildAskWindows(acts: readonly Act[]): AskWindow[] {
       const fin = sorted
         .slice(i + 1)
         .find((x) => (x.kind === 'calm-reload-end' || x.kind === 'calm-reload-failed') && (!a.who || !x.who || x.who === a.who));
-      windows.push({ room: 'calm', from: a.t - 1000, to: fin ? fin.t + 5000 : Number.POSITIVE_INFINITY });
+      const to = fin ? fin.t + 5000 : Number.POSITIVE_INFINITY;
+      windows.push({ room: 'calm', from: a.t - 1000, to, ...(a.who ? { who: a.who } : {}) });
     } else if (a.kind === 'calm-leave' || a.kind === 'drain-start') {
       windows.push({ room: 'calm', from: a.t - 1000, to: Number.POSITIVE_INFINITY });
     }
@@ -131,8 +143,28 @@ export function buildAskWindows(acts: readonly Act[]): AskWindow[] {
   return windows;
 }
 
+type Asked = 'asked' | 'unasked' | 'unplaced';
+
+/**
+ * Whether somebody asked for this end at `t`. With `people`, a reload of the calm room asks only for the ends of
+ * who reloads.
+ */
+function askedOf(windows: readonly AskWindow[], end: ServerEnd, t: number, people: Map<string, string> | null): Asked {
+  const open = windows.filter((w) => w.room === end.room && t >= w.from && t <= w.to);
+  if (open.length === 0) return 'unasked';
+  if (!people || end.room !== 'calm' || open.some((w) => w.who === undefined)) return 'asked';
+  const person = people.get(end.participant);
+  if (person === undefined) return 'unplaced';
+  return open.some((w) => w.who === person) ? 'asked' : 'unasked';
+}
+
 /** Judges signalling ends in calm and office rooms against the rig's asked-for windows. */
-export function judgeServerEnds(_config: SoakConfig, acts: readonly Act[], read: ServerEndsRead | undefined): JudgeRow {
+export function judgeServerEnds(
+  config: SoakConfig,
+  acts: readonly Act[],
+  read: ServerEndsRead | undefined,
+  recorded: { samples?: readonly Sample[]; sessions?: readonly SessionLine[] } = {},
+): JudgeRow {
   const name = CONNECTIONS_ROW;
   if (!read || read.missing) return { name, outcome: 'can-not-tell', detail: 'server.log missing' };
   if (read.unreadable) return { name, outcome: 'can-not-tell', detail: 'server.log could not be read' };
@@ -164,7 +196,20 @@ export function judgeServerEnds(_config: SoakConfig, acts: readonly Act[], read:
     else otherCount++;
   }
   judged.sort((a, b) => a.t - b.t);
-  const unexpected = judged.filter((e) => !isAskedFor(windows, e.room!, e.t));
+  const samples = recorded.samples ?? [];
+  const onRunClock = runClockOf(acts, samples);
+  const joins = read.joins ?? [];
+  const readings = ([0, 1] as const).map((k) => {
+    const calmJoins = joins.filter((j) => j.room === 'calm').map((j) => ({ participant: j.participant, t: onRunClock(j.t)[k] }));
+    const people = config.runId ? participantPeople(recorded.sessions ?? [], windows, calmJoins) : null;
+    return judged.map((e) => askedOf(windows, e, onRunClock(e.t)[k], people));
+  });
+  const [first, second] = [readings[0]!, readings[1]!];
+  const unexpected = judged.filter((_, i) => first[i] === 'unasked' && second[i] === 'unasked');
+  const unsure = judged.flatMap((e, i) => {
+    if (first[i] !== second[i]) return [`the two clock readings disagree about an end in "${e.room}"`];
+    return first[i] === 'unplaced' ? [`an end in "${e.room}" during a reload is of a participant nobody can name`] : [];
+  });
   if (unexpected.length > 0) {
     const first = unexpected[0]!;
     return {
@@ -174,6 +219,12 @@ export function judgeServerEnds(_config: SoakConfig, acts: readonly Act[], read:
       detail: `${unexpected.length} of ${judged.length} end(s) nobody asked for (first at ${new Date(first.t).toISOString()}, room "${first.room}", code ${first.code ?? 'none'}); ${otherCount} in churn/overload`,
     };
   }
+  const short = config.runId
+    ? shortfall(expectedConnections(config, acts, samples), (room) =>
+        new Set(joins.filter((j) => j.room === room.room && isWithin(onRunClock(j.t), room)).map((j) => j.participant)).size)
+    : null;
+  if (short) return { name, outcome: 'can-not-tell', detail: `too few joined lines of the plan: ${short}` };
+  if (unsure.length > 0) return { name, outcome: 'can-not-tell', detail: `${unsure.length} unclear end(s): ${unsure[0]}` };
   return {
     name,
     outcome: 'holds',

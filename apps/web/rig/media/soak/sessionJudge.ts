@@ -24,7 +24,10 @@ export function judgeSession(config: SoakConfig, acts: readonly Act[], lines: re
   const leave = acts.find((a) => a.kind === 'calm-leave');
   const leaveAt = leave?.t ?? lastT;
   const saidUntil = leave ? leave.t - LEAVING_MS : lastT;
-  const inRun = lines.filter((l) => l.t >= t0 && l.t < (l.k === 'said' ? saidUntil : leaveAt)).sort((a, b) => a.t - b.t);
+  const inRun = lines
+    // The others look at themselves too, for the judge of the connections. This row asks about one person.
+    .filter((l) => (l.k !== 'self' || l.who === stays) && l.t >= t0 && l.t < (l.k === 'said' ? saidUntil : leaveAt))
+    .sort((a, b) => a.t - b.t);
   const spans = reloadSpans(acts, leaveAt);
   const within = (t: number, who: string, comesBack: boolean) =>
     spans.filter((s) => s.who === who && s.comesBack === comesBack && t >= s.start - CLOCK_SLACK_MS && t <= s.end + CLOCK_SLACK_MS);
