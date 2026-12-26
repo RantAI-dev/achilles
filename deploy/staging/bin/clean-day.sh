@@ -45,4 +45,4 @@ read -r -a media_containers <<<"$media_list"
   --backups-dir "$STG_BACKUPS" \
   "${media_containers[@]}" >/dev/null
 
-python3 -IB "$bin_dir/clean_day_judge.py" "$out_abs" "$day"
+python3 -ISB "$bin_dir/clean_day_judge.py" "$out_abs" "$day"
