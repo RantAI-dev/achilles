@@ -261,7 +261,7 @@ pub(crate) async fn join_meeting(
             StatusCode::OK,
             Json(JoinMeetingResponseSchema::new(
                 res,
-                state.recording_egress_enabled(),
+                state.can_start_recordings(),
             )),
         )
             .into_response(),
