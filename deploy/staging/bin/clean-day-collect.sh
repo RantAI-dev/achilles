@@ -157,12 +157,4 @@ logs_whole=0
 if logs_were_whole; then logs_whole=1; fi
 { journalctl -u achilles-staging-deploy.service --since "@$(date -u -d "$compared_start" +%s)" -o short-unix 2>/dev/null || true; } \
   | python3 -ISB "$collector_py" assemble "$day" "$day_start" "$day_end" "$collected_at" "$media_server" "$logs_whole" \
-    "$day_tmp" "$deploy_state_dir" "$backups_dir" >"$day_tmp/day.json"
-chmod 600 "$day_tmp/day.json"
-
-# Numbered files: a collection never writes over an earlier one of the same day.
-next_n=1
-while [ -e "$day_dir/day-${next_n}.json" ]; do next_n=$((next_n + 1)); done
-dest="$day_dir/day-${next_n}.json"
-mv -f "$day_tmp/day.json" "$dest"
-printf 'clean-day-collect: wrote %s\n' "$dest"
+    "$day_dir" "$day_tmp" "$deploy_state_dir" "$backups_dir"
