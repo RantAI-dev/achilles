@@ -1,9 +1,13 @@
 /** Pure judges and readers for rest measurements and empty drain readings. */
-import { buildPlan } from './plan.ts';
+import { plannedRests } from './plan.ts';
 import type { Act, DrainReading, JudgeRow, RestReading, Sample, SampleGap, SoakConfig } from './types.ts';
 
 const MB = 1024 * 1024;
 const HOUR = 3_600_000;
+const LATE_WINDOW_MS = 4 * HOUR;
+const LATE_MIN_DURATION_MS = 5 * HOUR;
+const LATE_TREND_LIMIT = 4 * MB;
+const LATE_MIN_READINGS = 6;
 const HANDLE_THREAD_DRIFT = 5;
 const REST_LOOKBACK_MS = 25_000;
 const REST_TAIL_MS = 5000;
@@ -82,7 +86,7 @@ export function drainReading(acts: readonly Act[], samples: readonly Sample[]): 
 }
 
 function plannedAfterHourCount(config: SoakConfig): number {
-  return buildPlan(config).rests.filter((r) => config.startedAt + r.end - REST_TAIL_MS >= config.startedAt + HOUR).length;
+  return plannedRests(config).filter((r) => config.startedAt + r.end - REST_TAIL_MS >= config.startedAt + HOUR).length;
 }
 
 export function judgeMemory(
@@ -97,7 +101,7 @@ export function judgeMemory(
     const shown = rests.map((s) => fmtMb(s.server.workingSetBytes!)).join(', ');
     return { name, outcome: 'can-not-tell', detail: `too short to tell (rehearsal; rests: ${shown || 'none'})` };
   }
-  const planned = buildPlan(config).rests.filter((r) => config.startedAt + r.end - REST_TAIL_MS >= config.startedAt + HOUR);
+  const planned = plannedRests(config).filter((r) => config.startedAt + r.end - REST_TAIL_MS >= config.startedAt + HOUR);
   const afterHour = rests.filter((s) => s.t >= config.startedAt + HOUR);
   if (afterHour.length < 2) {
     return { name, outcome: 'can-not-tell', detail: `need at least 2 rests after the first hour, got ${afterHour.length}` };
@@ -124,10 +128,38 @@ export function judgeMemory(
     if (s.server.workingSetBytes! > peak.server.workingSetBytes!) peak = s;
   }
   const peakMin = Math.round((peak.t - config.startedAt) / 60_000);
-  const detail = `first ${fmtMb(m0)}, last ${fmtMb(mN)}, diff ${fmtMb(diff)}, trend ${fmtMb(rise)}, limit ${fmtMb(limit)}, highest ${fmtMb(peak.server.workingSetBytes!)} at +${peakMin}m`;
-  // Only a rise fails; a fall does not.
+  let highestSample: Sample | undefined;
+  for (const s of samples) {
+    if (s.server.workingSetBytes === null) continue;
+    if (!highestSample || s.server.workingSetBytes > highestSample.server.workingSetBytes!) highestSample = s;
+  }
+  const highNote = highestSample
+    ? `, highest reading ${fmtMb(highestSample.server.workingSetBytes!)} at +${Math.round((highestSample.t - config.startedAt) / 60_000)}m`
+    : '';
+  const baseDetail = `first ${fmtMb(m0)}, last ${fmtMb(mN)}, diff ${fmtMb(diff)}, trend ${fmtMb(rise)}, limit ${fmtMb(limit)}`;
+  const restHigh = `highest ${fmtMb(peak.server.workingSetBytes!)} at +${peakMin}m${highNote}`;
+  if (config.durationMs < LATE_MIN_DURATION_MS) {
+    const detail = `${baseDetail}, last 4 h skipped (plan < 5 h), ${restHigh}`;
+    // Only a rise fails; a fall does not.
+    if (diff > limit || rise > limit) {
+      return { name, outcome: 'fails', firstFailureAt: afterHour[afterHour.length - 1]!.t, detail };
+    }
+    return { name, outcome: 'holds', detail };
+  }
+  const lateRests = rests.filter((s) => s.t >= config.startedAt + config.durationMs - LATE_WINDOW_MS);
   if (diff > limit || rise > limit) {
+    const detail = `${baseDetail}, ${restHigh}`;
     return { name, outcome: 'fails', firstFailureAt: afterHour[afterHour.length - 1]!.t, detail };
+  }
+  if (lateRests.length < LATE_MIN_READINGS) {
+    const detail = `${baseDetail}, last 4 h need at least ${LATE_MIN_READINGS} rests (got ${lateRests.length}), ${restHigh}`;
+    return { name, outcome: 'can-not-tell', detail };
+  }
+  // 4 MB in 4 hours is 24 MB a day, so a server that runs for a month stays under 1 GB.
+  const lateRise = linearSlopeRise(lateRests.map((s) => ({ t: s.t, v: s.server.workingSetBytes! })));
+  const detail = `${baseDetail}, last 4 h trend ${fmtMb(lateRise)}, limit ${fmtMb(LATE_TREND_LIMIT)}, ${restHigh}`;
+  if (lateRise > LATE_TREND_LIMIT) {
+    return { name, outcome: 'fails', firstFailureAt: lateRests[lateRests.length - 1]!.t, detail };
   }
   return { name, outcome: 'holds', detail };
 }

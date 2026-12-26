@@ -1,5 +1,6 @@
 /** A healthy 8-hour run, made up, for the tests of the judges. */
 import { buildConfig, buildPlan, minuteContext } from '../plan.ts';
+import type { ServerEnd, ServerEndsRead } from '../serverEnds.ts';
 import type { SessionLine } from '../sessions.ts';
 import type { Act, CalmMinute, CalmWayMetric, Sample, SoakConfig, SoakReport } from '../types.ts';
 
@@ -186,4 +187,33 @@ export function toldFixture() {
   }
   f.acts.sort((a, b) => a.t - b.t);
   return f;
+}
+
+export function serverEndsOf(ends: ServerEnd[], joinedRooms = ['calm'], more: Partial<ServerEndsRead> = {}): ServerEndsRead {
+  return { ends, joinedRooms, badLines: 0, ...more };
+}
+
+export function makeEnd(t: number, room: string | null, participant = 'PA_1', code: number | null = 1000, msg = 'signalling connection closed'): ServerEnd {
+  return { t, room, participant, msg, code, reason: null };
+}
+
+/** Healthy 8-hour fixture as our own server, with asked-for connection ends matching `acts`. */
+export function ownFixture() {
+  const f = healthyFixture();
+  f.config = { ...f.config, recipeName: 'achilles-media test' };
+  const ends: ServerEnd[] = [];
+  const rooms = new Set<string>(['calm']);
+  for (const a of f.acts) {
+    if (a.kind === 'office-cut' && a.room) {
+      rooms.add(a.room);
+      ends.push(makeEnd(a.t + 500, a.room, `PA_${a.room}`));
+    } else if (a.kind === 'calm-reload-start') {
+      ends.push(makeEnd(a.t + 500, 'calm', 'PA_cleo'));
+    } else if (a.kind === 'calm-leave') {
+      ends.push(makeEnd(a.t + 500, 'calm', 'PA_ana'));
+    }
+  }
+  ends.push(makeEnd(T0 + 60_000, 'churn-1', 'PA_churn'));
+  ends.push(makeEnd(T0 + 90_000, 'overload', 'PA_over'));
+  return { ...f, serverEnds: serverEndsOf(ends, [...rooms]) };
 }
