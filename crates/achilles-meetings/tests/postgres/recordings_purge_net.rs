@@ -170,6 +170,54 @@ async fn the_second_net_writes_a_row_for_leftovers_of_ended_and_missing_recordin
 }
 
 #[tokio::test]
+async fn an_upload_under_the_name_of_its_own_file_alone_gives_a_ready_recording_no_row() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let org = fix.org_id;
+    let store = FakePurgeStore::new();
+    let deps = purge_deps(&db.pool, &store);
+
+    let mut recordings = Vec::new();
+    for _ in 0..4 {
+        let (rec, _) = ready_recording(&db.pool, &fix, 2).await;
+        forget_purge_row(&db.pool, rec).await;
+        let owned = recording_output_key(org, rec, 2);
+        store.put(&owned);
+        store.open_upload(&owned, "same-run");
+        recordings.push(rec);
+    }
+    let [alone, with_log, with_log_upload, with_other_run] = recordings[..] else {
+        panic!("four recordings");
+    };
+    store.open_upload(&recording_output_key(org, alone, 2), "same-run-again");
+    store.put(&log_key(org, with_log, 1, 0));
+    store.open_upload(&log_key(org, with_log_upload, 1, 0), "log-upload");
+    // Listed before the upload under the name of the file.
+    store.open_upload(&recording_output_key(org, with_other_run, 1), "earlier-run");
+    // The purge ends an upload of a failed recording once its day is over.
+    let failed = ended_without_row(&db.pool, &fix).await;
+    store.open_upload(&recording_output_key(org, failed, 1), "run");
+
+    let report = purge_second_net_once(&deps).await.unwrap();
+    assert_eq!((report.found, report.armed, report.held_back), (5, 4, 0));
+    assert_eq!(purge_of(&db.pool, alone).await, None);
+    for rec in [with_log, with_log_upload, with_other_run, failed] {
+        assert!(purge_of(&db.pool, rec).await.is_some(), "{rec}");
+    }
+
+    // The pass takes what is left over and keeps each file with its uploads.
+    let report = pass(&deps).await;
+    assert_eq!((report.rows, report.deleted, report.aborted), (4, 1, 3));
+    for rec in recordings {
+        let owned = recording_output_key(org, rec, 2);
+        assert!(store.has_object(&owned) && store.has_upload(&owned));
+        assert!(!store.was_removed(&owned));
+    }
+
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn a_second_net_with_a_failed_listing_says_so_and_keeps_what_the_others_found() {
     let db = TestDb::new().await;
     let store = FakePurgeStore::new();
