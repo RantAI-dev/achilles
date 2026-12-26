@@ -14,7 +14,6 @@ import type { TimelinePart } from './timeline.ts';
 export const LOWEST_LAYER_HEIGHT = 180;
 /** Largest allowed gap in positive-height rows before a step is treated as missing rows. */
 const MAX_GAP_MS = 3000;
-const BEFORE_FPS_WINDOW_MS = 10_000;
 
 export type ReactionKind =
   | 'smaller'
@@ -34,13 +33,10 @@ export interface LineReaction {
   kind: ReactionKind;
   /** Milliseconds from the start of the step to the first observed reaction. */
   afterMs?: number;
-  /** Greatest positive frame height seen before the drop (or before and in the step). */
+  /** Last positive frame height before the step, or a higher one seen in it before the drop. */
   heightBefore?: number;
   /** Lowest positive frame height observed during the step. */
   lowestHeight?: number;
-  /** Decoded pictures per second just before and during the step, when counters allow it. */
-  beforeFps?: number;
-  duringFps?: number;
   /** True when rows existed during the step but none had a positive height before it. */
   beforeMissing?: boolean;
 }
@@ -66,19 +62,6 @@ function hasResubscribed(rows: readonly StatsEvent[], start: number, end: number
     if (seq[i]!.framesDecoded! < seq[i - 1]!.framesDecoded!) return true;
   }
   return false;
-}
-
-function fpsOf(rows: readonly StatsEvent[]): number | null {
-  let frames = 0;
-  let ms = 0;
-  for (let i = 1; i < rows.length; i++) {
-    const [prev, curr] = [rows[i - 1]!, rows[i]!];
-    if (prev.framesDecoded === undefined || curr.framesDecoded === undefined) continue;
-    if (curr.framesDecoded < prev.framesDecoded || curr.t <= prev.t) continue;
-    frames += curr.framesDecoded - prev.framesDecoded;
-    ms += curr.t - prev.t;
-  }
-  return ms > 0 ? (frames * 1000) / ms : null;
 }
 
 function isQuiet(prev: StatsEvent, curr: StatsEvent): boolean {
@@ -111,12 +94,11 @@ function observeOne(
 ): LineReaction {
   if (!mark) return { label, viewer, from, kind: 'step-not-reached' };
   const rows = inboundOf(events, { viewer, from, source: 'camera' });
-  const beforeRows = rows.filter((r) => r.t < mark.start);
-  const beforeHeights = beforeRows.flatMap((r) => {
+  const beforeHeights = rows.filter((r) => r.t < mark.start).flatMap((r) => {
     const h = positiveHeight(r.frameHeight);
     return h === null ? [] : [h];
   });
-  const maxBefore = beforeHeights.length ? Math.max(...beforeHeights) : null;
+  const lastBefore = beforeHeights.at(-1) ?? null;
   const during = rows.filter((r) => r.t >= mark.start && r.t < mark.end);
   if (during.length === 0) return { label, viewer, from, kind: 'no-rows' };
   if (hasResubscribed(rows, mark.start, mark.end)) return { label, viewer, from, kind: 'resubscribed' };
@@ -125,7 +107,7 @@ function observeOne(
   const lowestHeight = positiveRows.length
     ? Math.min(...positiveRows.map((r) => positiveHeight(r.frameHeight)!))
     : undefined;
-  let peak = maxBefore;
+  let peak = lastBefore;
   let smallerAt: number | undefined;
   let smallerFrom: number | undefined;
   for (const row of positiveRows) {
@@ -148,24 +130,20 @@ function observeOne(
   if (pausedAt !== undefined) {
     return {
       label, viewer, from, kind: 'paused', afterMs: pausedAt,
-      ...(maxBefore !== null ? { heightBefore: maxBefore } : {}),
+      ...(lastBefore !== null ? { heightBefore: lastBefore } : {}),
       ...(lowestHeight !== undefined ? { lowestHeight } : {}),
     };
   }
-  if (maxBefore === null) return { label, viewer, from, kind: 'no-rows', beforeMissing: true };
+  if (lastBefore === null) return { label, viewer, from, kind: 'no-rows', beforeMissing: true };
   if (!coversStep(positiveRows, mark.start, mark.end)) {
     return { label, viewer, from, kind: 'rows-missing', heightBefore: peak!, ...(lowestHeight !== undefined ? { lowestHeight } : {}) };
   }
   if (peak! <= lowestLayerHeight) {
     return { label, viewer, from, kind: 'already-lowest', heightBefore: peak!, ...(lowestHeight !== undefined ? { lowestHeight } : {}) };
   }
-  const recentBefore = beforeRows.filter((r) => r.t >= mark.start - BEFORE_FPS_WINDOW_MS);
-  const beforeFps = fpsOf(recentBefore) ?? fpsOf(beforeRows);
-  const duringFps = fpsOf(during);
   return {
     label, viewer, from, kind: 'no-reaction', heightBefore: peak!,
     ...(lowestHeight !== undefined ? { lowestHeight } : {}),
-    ...(beforeFps !== null && duringFps !== null ? { beforeFps, duringFps } : {}),
   };
 }
 
@@ -191,12 +169,8 @@ export function formatReaction(entry: LineReaction): string {
       return `smaller after ${seconds(entry.afterMs!)} s (${entry.heightBefore} to ${entry.lowestHeight})`;
     case 'paused':
       return `paused after ${seconds(entry.afterMs!)} s`;
-    case 'no-reaction': {
-      const rate = entry.beforeFps !== undefined && entry.duringFps !== undefined
-        ? ` (${entry.beforeFps.toFixed(1)} to ${entry.duringFps.toFixed(1)} fps)`
-        : '';
-      return `no smaller picture, no pause${rate}`;
-    }
+    case 'no-reaction':
+      return 'no smaller picture, no pause';
     case 'already-lowest':
       return `already at lowest height (${entry.heightBefore})`;
     case 'no-rows':
