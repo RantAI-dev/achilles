@@ -305,6 +305,12 @@ describe('how far the log was read for panic lines', () => {
     expect(row.detail).toBe("the server's log was not read after +30 s");
   });
 
+  test('a time of reading that is no number counts as never read', async () => {
+    const samples = await taken([]);
+    samples.at(-1)!.server.panicsReadTo = 'never' as unknown as number;
+    expect(serverRow(samples).outcome).toBe('can-not-tell');
+  });
+
   test('a failed read that a later one covers changes nothing', async () => {
     expect(serverRow(await taken([2])).outcome).toBe('holds');
   });

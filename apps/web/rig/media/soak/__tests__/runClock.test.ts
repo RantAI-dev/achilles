@@ -46,17 +46,46 @@ describe('a time of a log on the run clock', () => {
     ['an end that only one of two offsets excuses', 199_300, (at) => (at >= 200_000 ? 600 : 0), 'can-not-tell'],
     ['an end that both offsets excuse', 205_000, (at) => (at >= 210_000 ? 600 : 0), 'holds'],
     ['an end that neither offset excuses', 150_000, (at) => (at >= 160_000 ? 600 : 0), 'fails'],
+    // 199.1 s by the sample before, asked for, and 198.95 s by the sample after, not asked for.
+    ['an end that two close offsets judge differently', 199_100, (at) => (at >= 200_000 ? 150 : 0), 'can-not-tell'],
   ])('%s, in both rows', (_label, wall, offset, want) => {
     expect(serverRow(wall, samples(offset))).toBe(want);
     expect(endedRow(wall, samples(offset))).toBe(want);
   });
 
-  test('gives one reading for offsets up to 200 ms apart and two beyond', () => {
-    const near = runClockOf([], samples((at) => (at >= 20_000 ? 200 : 0)));
-    expect(near(T0 + 15_000)).toEqual([T0 + 15_000, T0 + 15_000]);
-    const far = runClockOf([], samples((at) => (at >= 20_000 ? 201 : 0)));
-    expect(far(T0 + 15_000)).toEqual([T0 + 15_000, T0 + 14_799]);
-    expect(far(T0 + 35_000)).toEqual([T0 + 34_799, T0 + 34_799]);
+  test('an end that one reading finds unclear and the other excuses is unclear', () => {
+    // The word of the client is not known. At 199.1 s it was asked for, at 198.95 s it was not.
+    const read: EndedLogRead = {
+      ends: [{
+        kind: 'end', t: T0 + 199_100, ip: IP, port: 1, openedAt: T0 + 110_000, websocket: true, by: 'server', how: 'close', code: 1000,
+        saidItLeaves: null, clientSilentMs: 0, bytesFromClient: 1,
+      }],
+      missed: [], notSeen: [], open: [], sawListening: true, endedWithOver: true, badLines: 0,
+    };
+    const judged = (offset: number) => judgeEndedByServer(cfg, acts, read, samples((at) => (at >= 200_000 ? offset : 0))).row.outcome;
+    expect([judged(0), judged(150)]).toEqual(['holds', 'can-not-tell']);
+  });
+
+  test('gives the reading by the offset before and by the one after', () => {
+    const read = runClockOf([], samples((at) => (at >= 20_000 ? 150 : 0)));
+    expect(read(T0 + 15_000)).toEqual([T0 + 15_000, T0 + 14_850]);
+    expect(read(T0 + 35_000)).toEqual([T0 + 34_850, T0 + 34_850]);
+  });
+
+  test('a few ms between the readings leave a room that is not judged alone', () => {
+    // The two readings of the end fall on both sides of the second start at one address.
+    const churn = (at: number, room: string): Act => ({ t: T0 + at, kind: 'churn-start', room, detail: { ip: IP } });
+    const read: EndedLogRead = {
+      ends: [{
+        kind: 'end', t: T0 + 150_002, ip: IP, port: 1, openedAt: T0 + 140_000, websocket: true, by: 'server', how: 'close', code: 1000,
+        saidItLeaves: false, clientSilentMs: 0, bytesFromClient: 1,
+      }],
+      missed: [], notSeen: [], open: [], sawListening: true, endedWithOver: true, badLines: 0,
+    };
+    const drift = samples((at) => (at >= 160_000 ? 5 : 0));
+    const { row, summary } = judgeEndedByServer(cfg, [churn(100_000, 'churn-1'), churn(150_000, 'churn-2')], read, drift);
+    expect(row.outcome).toBe('holds');
+    expect([summary.byKind.churn.stayed, summary.byKind.churn.unknown]).toEqual([1, 0]);
   });
 
   test('follows the clock-step acts in a folder whose samples have no offset', () => {

@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { participantPeople } from './reloadExcuses.ts';
 import { runClockOf } from './runClock.ts';
-import { expectedConnections, isWithin, shortfall } from './runEvidence.ts';
+import { missingJoins } from './runEvidence.ts';
 import type { SessionLine } from './sessions.ts';
 import type { Act, JudgeRow, Sample, SoakConfig } from './types.ts';
 
@@ -219,10 +219,7 @@ export function judgeServerEnds(
       detail: `${unexpected.length} of ${judged.length} end(s) nobody asked for (first at ${new Date(first.t).toISOString()}, room "${first.room}", code ${first.code ?? 'none'}); ${otherCount} in churn/overload`,
     };
   }
-  const short = config.runId
-    ? shortfall(expectedConnections(config, acts, samples), (room) =>
-        new Set(joins.filter((j) => j.room === room.room && isWithin(onRunClock(j.t), room)).map((j) => j.participant)).size)
-    : null;
+  const short = config.runId ? missingJoins(config, acts, joins, recorded.sessions ?? [], onRunClock) : null;
   if (short) return { name, outcome: 'can-not-tell', detail: `too few joined lines of the plan: ${short}` };
   if (unsure.length > 0) return { name, outcome: 'can-not-tell', detail: `${unsure.length} unclear end(s): ${unsure[0]}` };
   return {

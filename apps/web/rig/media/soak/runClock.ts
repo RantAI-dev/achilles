@@ -1,10 +1,10 @@
 /** Acts are on the run's own clock and both logs on wall time. This brings a time of a log onto the run's clock. */
 import type { Act, Sample } from './types.ts';
 
-/** Two offsets further apart than this can not both be right for a time between them. */
-export const UNSURE_OFFSET_MS = 200;
-
-/** A time on the run's clock: twice the same when it is sure, and else both readings. */
+/**
+ * A time on the run's clock, by the offset of the sample before it and by that of the sample after it. The offset
+ * changed somewhere between the two, so either can be the right one.
+ */
 export type RunTimes = readonly [number, number];
 export type ToRunClock = (wallMs: number) => RunTimes;
 
@@ -34,8 +34,6 @@ export function runClockOf(acts: readonly Act[], samples: readonly Sample[]): To
       if (marks[mid]!.wall <= wallMs) low = mid + 1;
       else high = mid;
     }
-    const before = wallMs - marks[Math.max(0, low - 1)]!.offset;
-    const after = wallMs - marks[Math.min(low, marks.length - 1)]!.offset;
-    return Math.abs(before - after) > UNSURE_OFFSET_MS ? [before, after] : [before, before];
+    return [wallMs - marks[Math.max(0, low - 1)]!.offset, wallMs - marks[Math.min(low, marks.length - 1)]!.offset];
   };
 }

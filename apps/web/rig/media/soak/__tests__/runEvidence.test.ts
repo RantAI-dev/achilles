@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { ENDED_BY_SERVER_ROW, ENDS_LOG, endsContainerSpec, judgeEndedByServer, parseEndedLog, type EndedLine, type EndedLogRead, type SeenLine } from '../endedByServer.ts';
 import { reportFolder } from '../report.ts';
 import { judgeServerEnds, parseServerEnds, type ServerEndsRead } from '../serverEnds.ts';
+import type { SessionLine } from '../sessions.ts';
 import type { Act } from '../types.ts';
 import { baseConfig, healthyFixture, rowOf, T0 } from './made.ts';
 
@@ -75,6 +76,18 @@ describe('ends.log of a run with an id', () => {
     expect(few([]).outcome).toBe('can-not-tell');
   });
 
+  test('counts only the first connections of the calm room, and each port once', () => {
+    const office = sockets(IP.office, 15, T0 + 110_000, 200);
+    const few = (open: SeenLine[]) => ended(logOf({ open }));
+    const reloaded = [...sockets(IP.calm, 2, T0 - 30_000, 100), ...sockets(IP.calm, 1, T0 + 500_000, 102), ...office];
+    expect(few(reloaded).outcome).toBe('can-not-tell');
+    expect(few(reloaded).detail).toContain('calm 2 of 3');
+    const one = sockets(IP.calm, 1, T0 - 30_000, 100)[0]!;
+    expect(few([one, one, one, ...office]).detail).toContain('calm 1 of 3');
+    const calm = sockets(IP.calm, 3, T0 - 30_000, 100);
+    expect(few([...calm, office[1]!, ...office.slice(1)]).detail).toContain('office-1 14 of 15');
+  });
+
   test('counts ended connections as well, and asks nothing for an office that failed to start', () => {
     const end: EndedLine = {
       kind: 'end', t: T0 + 800_500, ip: IP.calm, port: 100, openedAt: T0 - 30_000, websocket: true,
@@ -102,7 +115,10 @@ describe('ends.log of a run with an id', () => {
 const joined = (room: string, count: number, at: number, name = room) =>
   Array.from({ length: count }, (_, i) => ({ room, participant: `PA_${name}_${i}`, t: at + i }));
 const serverLog = (joins: NonNullable<ServerEndsRead['joins']>): ServerEndsRead => ({ ends: [], joinedRooms: ['calm', 'office-1'], joins, badLines: 0 });
-const connections = (joins: NonNullable<ServerEndsRead['joins']>) => judgeServerEnds(cfg, acts, serverLog(joins));
+/** Each person of the calm room names the participant of their number. */
+const looks: SessionLine[] = ['ana', 'ben', 'cleo'].map((who, i) => ({ t: T0 + 10_000, k: 'self', who, me: { sid: `PA_calm_${i}`, tracks: [] } }));
+const connections = (joins: NonNullable<ServerEndsRead['joins']>, sessions = looks) =>
+  judgeServerEnds(cfg, acts, serverLog(joins), { sessions });
 
 describe('server.log of a run with an id', () => {
   const calm = joined('calm', 3, T0 - 4000);
@@ -113,16 +129,25 @@ describe('server.log of a run with an id', () => {
   });
 
   test.each<[string, NonNullable<ServerEndsRead['joins']>, string]>([
-    ['one too few in the calm room', [...calm.slice(1), ...office], 'calm 2 of 3'],
-    ['one participant twice', [calm[0]!, calm[0]!, calm[1]!, ...office], 'calm 2 of 3'],
-    ['one from before the warm-up', [{ ...calm[0]!, t: T0 - 300_001 }, ...calm.slice(1), ...office], 'calm 2 of 3'],
-    ['one from after the run', [{ ...calm[0]!, t: T0 + 900_001 }, ...calm.slice(1), ...office], 'calm 2 of 3'],
+    ['one too few in the calm room', [...calm.slice(1), ...office], 'calm without ana'],
+    ['one participant twice', [calm[0]!, calm[0]!, calm[1]!, ...office], 'calm without cleo'],
+    ['three copies of one record', [calm[0]!, calm[0]!, calm[0]!, ...office], 'calm without ben, cleo'],
+    ['one from before the warm-up', [{ ...calm[0]!, t: T0 - 300_001 }, ...calm.slice(1), ...office], 'calm without ana'],
+    ['one who joined only after the start', [{ ...calm[0]!, t: T0 + 1 }, ...calm.slice(1), ...office], 'calm without ana'],
+    ['two first ones and one from a reload', [calm[0]!, calm[1]!, { ...calm[2]!, t: T0 + 500_000 }, ...office], 'calm without cleo'],
     ['one too few in an office', [...calm, ...office.slice(1)], 'office-1 14 of 15'],
+    ['a participant of an office twice', [...calm, office[1]!, ...office.slice(1)], 'office-1 14 of 15'],
     ['one later than the first minute of an office', [...calm, { ...office[0]!, t: T0 + 160_001 }, ...office.slice(1)], 'office-1 14 of 15'],
   ])('can not tell with %s', (_label, joins, needle) => {
     const row = connections(joins);
     expect(row.outcome).toBe('can-not-tell');
     expect(row.detail).toContain(needle);
+  });
+
+  test('can not tell when no look of a calm person names a participant of the start', () => {
+    const row = connections([...calm, ...office], looks.filter((line) => line.who !== 'ben'));
+    expect(row.outcome).toBe('can-not-tell');
+    expect(row.detail).toContain('calm without ben');
   });
 
   test('keeps the time of a joined line', () => {
