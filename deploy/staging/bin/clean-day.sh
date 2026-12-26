@@ -38,6 +38,7 @@ bin_dir="$(dirname "$0")"
 # Find the newest earlier date folder with day-*.json and the newest earlier verdict.json.
 prev_day_dir=""
 prev_verdict_file=""
+prev_verdict_date=""
 if [ -d "$out_dir" ]; then
   while IFS= read -r d; do
     [ -n "$d" ] || continue
@@ -49,8 +50,21 @@ if [ -d "$out_dir" ]; then
     fi
     if [ -f "$d/verdict.json" ]; then
       prev_verdict_file="$d/verdict.json"
+      prev_verdict_date="$name"
     fi
   done < <(find "$out_dir" -mindepth 1 -maxdepth 1 -type d | LC_ALL=C sort)
+fi
+
+# Fill any missed calendar days between the newest earlier verdict and this day.
+if [ -n "$prev_verdict_date" ]; then
+  gap_day="$(date -u -d "${prev_verdict_date}T00:00:00Z +1 day" +%Y-%m-%d)"
+  while [[ "$gap_day" < "$day" ]]; do
+    missed_args=(--missed "$out_dir/$gap_day" --date "$gap_day")
+    [ -n "$prev_verdict_file" ] && missed_args+=(--prev-verdict "$prev_verdict_file")
+    "$bin_dir/clean-day-judge.sh" "${missed_args[@]}"
+    prev_verdict_file="$out_dir/$gap_day/verdict.json"
+    gap_day="$(date -u -d "${gap_day}T00:00:00Z +1 day" +%Y-%m-%d)"
+  done
 fi
 
 judge_args=(--day "$out_dir/$day")

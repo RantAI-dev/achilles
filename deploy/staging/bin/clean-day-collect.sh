@@ -170,7 +170,7 @@ SELECT json_build_object(
 );
 SQL
 )"
-  if ! docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on" "$pg_container" \
+  if ! docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=30s -c lock_timeout=2s" "$pg_container" \
     psql -X -A -t -v ON_ERROR_STOP=1 -U achilles -d achilles <<<"$sql" >"$day_tmp/db.raw" 2>/dev/null; then
     printf '{"collected":false,"reason":"database read failed"}\n' >"$out_file"
     return 0

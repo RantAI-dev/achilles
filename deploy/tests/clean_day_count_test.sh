@@ -9,7 +9,7 @@ write_day "$T/days/2026-12-24" 2026-12-24
 printf '%s\n' '{"date":"2026-12-24","verdict":"CLEAN","streakDigestKey":"m-1=sha256:11;m-2=sha256:22","streakDays":5,"totalMeetings":12,"totalRecordings":10}' >"$T/days/2026-12-24/verdict.json"
 write_day "$T/days/2026-12-25" 2026-12-25 '{"mediaContainers":[{"name":"m-1","present":true,"running":true,"imageDigest":"sha256:11"},{"name":"m-2","present":false}]}'
 judge_case --prev "$T/days/2026-12-24"
-grep -q 'streak=5 meetings=12 recordings=10' "$T/line" || fail "count was not kept: $(cat "$T/line")"
+grep -q 'streak=5 missed=0 meetings=12 recordings=10' "$T/line" || fail "count was not kept: $(cat "$T/line")"
 teardown
 
 setup "counter over ten made days handles clean, unknown, not clean, and other bytes"
@@ -72,15 +72,48 @@ PATH="$T/wrap/fakebin:$PATH" \
   ACHILLES_STAGING_HOME="$T/wrap" \
   bash "$WRAPPER" 2026-12-25 >"$T/wline" 2>"$T/werr" || fail "wrapper failed: $(cat "$T/werr")"
 python3 -I - "$T/wrap/2026-12-25/verdict.json" <<'PY' || fail "wrapper gap verdict mismatch"
-import json, sys
+import json, os, sys
 v = json.load(open(sys.argv[1]))
 assert v["comparedWithDate"] == "2026-12-22", v
-assert v["countFromDate"] == "2026-12-22", v
-assert v["streakDays"] == 5, v
-assert v["totalMeetings"] == 12, v
-assert v["totalRecordings"] == 10, v
+assert v["countFromDate"] == "2026-12-24", v
+assert v["streakDays"] == 0, v  # two missed days (2026-12-23, 2026-12-24) within 7 days reset count
+assert v["totalMeetings"] == 0, v
+assert v["totalRecordings"] == 0, v
+assert v["missedDaysInCount"] == 1, v
+base = os.path.dirname(os.path.dirname(sys.argv[1]))
+for md in ("2026-12-23", "2026-12-24"):
+    mv = json.load(open(os.path.join(base, md, "verdict.json")))
+    assert mv["verdict"] == "CAN NOT BE TOLD" and mv["missedDay"] is True, mv
 rs = [r for r in v["rows"] if r["name"] == "restarts"][0]
 assert rs["status"] == "clean" and "2026-12-22" in rs["reason"], rs
+PY
+teardown
+
+setup "M1 missed days: one in 7 holds count, two in 7 resets, two 8 days apart hold"
+python3 -I - "$T/missed" <<'PY'
+import json, os, sys
+os.makedirs(sys.argv[1], exist_ok=True)
+days = [
+    ("2026-12-01", "CLEAN",           "d1", 2, 1, False),
+    ("2026-12-02", "CAN NOT BE TOLD", "",   0, 0, True),   # 1st missed -> holds (streak=1, missed=1)
+    ("2026-12-03", "CLEAN",           "d1", 3, 2, False),  # streak=2, missed=1
+    ("2026-12-10", "CAN NOT BE TOLD", "",   0, 0, True),   # 8 days after 12-02 -> holds (streak=2, missed=2)
+    ("2026-12-11", "CLEAN",           "d1", 1, 1, False),  # streak=3, missed=2
+    ("2026-12-14", "CAN NOT BE TOLD", "",   0, 0, True),   # 4 days after 12-10 -> resets! (streak=0, missed=1)
+    ("2026-12-15", "CLEAN",           "d1", 4, 3, False),  # streak=1, missed=1
+]
+for d, v, dig, m, r, missed in days:
+    json.dump({"date": d, "verdict": v, "digestKey": dig, "meetingsHeld": m, "recordingsReady": r, "missedDay": missed}, open(os.path.join(sys.argv[1], f"{d}.json"), "w"))
+PY
+bash "$JUDGE" --count "$T"/missed/*.json >"$T/mcount.json" 2>"$T/merr" || fail "missed counter failed: $(cat "$T/merr")"
+python3 -I - "$T/mcount.json" <<'PY' || fail "missed counter mismatch"
+import json, sys
+c = json.load(open(sys.argv[1]))
+got = [(d["streakDays"], d["missedDaysInCount"]) for d in c["days"]]
+want = [(1, 0), (1, 1), (2, 1), (2, 2), (3, 2), (0, 1), (1, 1)]
+if got != want:
+    print(f"got={got}\nwant={want}", file=sys.stderr)
+    raise SystemExit(1)
 PY
 teardown
 
@@ -104,7 +137,7 @@ PY
 judge_case --prev "$T/days/2026-12-24"
 [ -f "$T/days/2026-12-25/verdict-2.json" ] || fail "missing verdict-2.json"
 assert_verdict "NOT CLEAN"
-grep -q 'streak=0 meetings=0 recordings=0' "$T/line" || fail "worst verdict lost streak=0: $(cat "$T/line")"
+grep -q 'streak=0 missed=0 meetings=0 recordings=0' "$T/line" || fail "worst verdict lost streak=0: $(cat "$T/line")"
 teardown
 
 finish_suite "clean_day_count_test"

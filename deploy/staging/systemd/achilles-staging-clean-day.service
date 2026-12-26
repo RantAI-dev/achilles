@@ -6,5 +6,8 @@ Wants=docker.service
 [Service]
 Type=oneshot
 ExecStart=/opt/achilles-staging/bin/clean-day.sh
+TimeoutStartSec=10min
+Nice=19
+IOSchedulingClass=idle
 StandardOutput=journal
 StandardError=journal
