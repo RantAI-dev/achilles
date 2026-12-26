@@ -94,11 +94,22 @@ machine() {
 #!/bin/bash
 printf '%s\n' "\$*" >>"$M/calls"
 case "\$1 \$*" in
+  # Like docker, which refuses a field it does not know. Id is only in the plain JSON that it reads then,
+  # and there a container without a health check has no Health.
+  "inspect "*)
+    for field in \$(grep -oE '[.][A-Z][A-Za-z.]*' <<<"\$*"); do
+      case "\$field" in
+        .ID | .Id | .Image | .Created | .RestartCount) ;;
+        .State.Status | .State.Running | .State.ExitCode | .State.OOMKilled | .State.StartedAt | .State.Health | .State.Health.Status) ;;
+        *) exit 1 ;;
+      esac
+    done ;;&
+  "inspect "*'{{.Id}}'*.State.Health*) ! grep -q '"health":"none"' "$M/container" || exit 1 ;;&
   "inspect "*'{{.Image}} {"createdAt"'*) exec paste -d " " "$M/run" "$M/container" ;;
-  "inspect "*'--format {{.Id}} {{.State.StartedAt}} '*) exec cat "$M/run" ;;
+  "inspect "*'--format {{.I'[Dd]'}} {{.State.StartedAt}} '*) exec cat "$M/run" ;;
   # What an inspect without a choice of fields would say.
   "inspect "*) printf '[{"Image":"sha256:9999","Config":{"Env":["KEY=planted-environment"]}}]\n' ;;
-  "image "*) printf '["ghcr.io/example/media@sha256:1111"]\n' ;;
+  "image "*' {{json .RepoDigests}} '*) printf '["ghcr.io/example/media@sha256:1111"]\n' ;;
   "logs "*server-1) cat "$M/oldest.log" "$M/api.log" ;;
   "logs "*)
     # Like docker: with a limit it stops at the first line after it.
@@ -128,11 +139,11 @@ EOF
   chmod +x "$M"/fakebin/*
 }
 
-# container_is <restart count> <start time>
+# container_is <restart count> <start time> [health]
 container_is() {
   printf '0123abcd %s\n' "$2" >"$M/run"
-  printf 'sha256:9999 {"createdAt":"2026-12-01T00:00:00Z","restartCount":%s,"status":"running","running":true,"exitCode":0,"oomKilled":false,"startedAt":"%s","health":"healthy"}\n' \
-    "$1" "$2" >"$M/container"
+  printf 'sha256:9999 {"createdAt":"2026-12-01T00:00:00Z","restartCount":%s,"status":"running","running":true,"exitCode":0,"oomKilled":false,"startedAt":"%s","health":"%s"}\n' \
+    "$1" "$2" "${3:-healthy}" >"$M/container"
 }
 
 # database_is [failed recordings]

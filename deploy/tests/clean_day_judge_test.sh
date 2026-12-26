@@ -522,7 +522,6 @@ write_day 2026-12-25
 nothing_said "the same container"
 teardown
 
-# 03:02:00 is 1798167720.
 setup "a day without a collection is named"
 write_day 2026-12-24
 for folder in none empty; do
@@ -532,6 +531,7 @@ for folder in none empty; do
 done
 teardown
 
+# 03:02:00 is 1798167720.
 setup "someone who joined, or a meeting that began, a tenth of a second before a restart counts"
 write_day 2026-12-24
 write_day 2026-12-25 '{"startedAt":"2026-12-25T03:02:00.900000000Z"}' "{$DEPLOY,\"database\":{\"sessionJoinEpochs\":[1798167720.800000]}}"

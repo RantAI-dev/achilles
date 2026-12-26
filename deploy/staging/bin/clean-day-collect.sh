@@ -113,7 +113,9 @@ logs_were_whole() {
 }
 
 # Only these fields: the environment of a container holds secrets and is never read.
-run_format='{{.Id}} {{.State.StartedAt}}'
+# ID, as docker calls the field: with Id it reads plain JSON instead, where a container without a health
+# check has no Health, and fails.
+run_format='{{.ID}} {{.State.StartedAt}}'
 state_format='{"createdAt":{{json .Created}},"restartCount":{{.RestartCount}},"status":{{json .State.Status}},"running":{{.State.Running}},"exitCode":{{.State.ExitCode}},"oomKilled":{{.State.OOMKilled}},"startedAt":{{json .State.StartedAt}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}"none"{{end}}}'
 
 collect_one() {
