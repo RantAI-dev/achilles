@@ -28,7 +28,15 @@ export interface EndedLine {
   bytesFromClient: number;
 }
 export interface MissedLine { kind: 'missed'; from: number; t: number; packets: number }
-export interface SeenLine { kind: 'start-not-seen' | 'end-not-seen' | 'open'; t: number; ip: string; port: number; openedAt: number | null }
+export interface SeenLine {
+  kind: 'start-not-seen' | 'end-not-seen' | 'open';
+  t: number;
+  ip: string;
+  port: number;
+  openedAt: number | null;
+  /** Of an `open` line. Older files lack it. */
+  websocket?: boolean;
+}
 
 export interface EndedLogRead {
   ends: EndedLine[];
@@ -42,12 +50,12 @@ export interface EndedLogRead {
 }
 
 const ALLOWED_KEYS: Record<string, ReadonlySet<string>> = {
-  listening: new Set(['kind', 't']),
+  listening: new Set(['kind', 't', 'run']),
   over: new Set(['kind', 't']),
   missed: new Set(['kind', 'from', 't', 'packets']),
   'start-not-seen': new Set(['kind', 't', 'ip', 'port', 'openedAt']),
   'end-not-seen': new Set(['kind', 't', 'ip', 'port', 'openedAt']),
-  open: new Set(['kind', 't', 'ip', 'port', 'openedAt']),
+  open: new Set(['kind', 't', 'ip', 'port', 'openedAt', 'websocket']),
   end: new Set(['kind', 't', 'ip', 'port', 'openedAt', 'websocket', 'by', 'how', 'code', 'saidItLeaves', 'clientSilentMs', 'bytesFromClient']),
 };
 
@@ -57,12 +65,12 @@ const isOptBool = (v: unknown): v is boolean | null => v === null || typeof v ==
 const onlyAllowed = (rec: Record<string, unknown>, allowed: ReadonlySet<string>) =>
   Object.keys(rec).every((k) => allowed.has(k));
 
-export function endsContainerSpec(scriptPath: string, port: number, cores?: string): ContainerSpec {
+export function endsContainerSpec(scriptPath: string, port: number, cores?: string, run?: string): ContainerSpec {
   return {
     part: 'ends',
     image: CHROME_IMAGE,
     entrypoint: 'perl',
-    command: ['/ends.pl', String(port)],
+    command: ['/ends.pl', String(port), ...(run ? [run] : [])],
     net: { shareWith: 'server' },
     user: '0:0',
     memory: '64m',
@@ -110,7 +118,12 @@ export function parseEndedLog(text: string): EndedLogRead {
       continue;
     }
     if (typeof rec.ip !== 'string' || !isNum(rec.port) || !isOptNum(rec.openedAt)) { out.badLines++; continue; }
-    if (kind === 'open') { out.open.push({ kind, t: rec.t, ip: rec.ip, port: rec.port, openedAt: rec.openedAt }); continue; }
+    if (kind === 'open') {
+      if (rec.websocket !== undefined && typeof rec.websocket !== 'boolean') { out.badLines++; continue; }
+      const websocket = rec.websocket === undefined ? {} : { websocket: rec.websocket };
+      out.open.push({ kind, t: rec.t, ip: rec.ip, port: rec.port, openedAt: rec.openedAt, ...websocket });
+      continue;
+    }
     if (kind === 'start-not-seen' || kind === 'end-not-seen') {
       out.notSeen.push({ kind, t: rec.t, ip: rec.ip, port: rec.port, openedAt: rec.openedAt });
       continue;

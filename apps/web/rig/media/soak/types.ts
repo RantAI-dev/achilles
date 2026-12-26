@@ -7,6 +7,8 @@ export interface SoakConfig {
   rehearsal: boolean;
   seed: number;
   startedAt: number;
+  /** The `mrig-…` name of the run. A folder without it is an older one and is judged as it was then. */
+  runId?: string;
   restEveryMs: number;
   restSettleMs: number;
   overloadOnMs: number;
