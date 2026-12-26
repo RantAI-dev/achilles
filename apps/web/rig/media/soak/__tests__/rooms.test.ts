@@ -3,7 +3,7 @@ import type { DriverLink } from '../../stack/driverLink.ts';
 import type { Shaper } from '../../stack/shaper.ts';
 import type { SoakDocker } from '../docker.ts';
 import { createOverloadController, IpPool } from '../drivers.ts';
-import { createRoomRunner } from '../rooms.ts';
+import { CLIENT_LOG_CHARS, createRoomRunner } from '../rooms.ts';
 import type { SamplerState } from '../sampler.ts';
 import type { Act } from '../types.ts';
 
@@ -187,6 +187,55 @@ describe('failed container starts', () => {
     expect(lastLog).toContain('fatal');
     expect(lastLog).not.toContain('topsecret-value');
     expect(lastLog.length).toBeLessThanOrEqual(200);
+  });
+
+  test('the log of a load client is kept without secrets before its container goes, and a failed save does not keep the container', async () => {
+    const acts: Act[] = [];
+    const order: string[] = [];
+    const saved: Record<string, string> = {};
+    const later: (() => Promise<void> | void)[] = [];
+    const token = `${'eyJhbGciOiJIUzI1NiJ9'}.${'eyJzdWIiOiJwdWJfMCJ9'}.${'c2lnbmF0dXJlLW9mLXRoZS1yaWc'}`;
+    // The token lies across the cut: cutting first would leave a half that no longer looks like one.
+    const text = `timed out topsecret-value ${'x'.repeat(CLIENT_LOG_CHARS - 60)} ${token} ${'y'.repeat(500)}`;
+    const { docker, removed } = fakeDocker(async () => {}, { 'churn-1': text, 'office-1': 'left after 5 s', 'churn-2': 'full disk' });
+    const rm = docker.rm;
+    docker.rm = async (part) => { order.push(`rm ${part}`); await rm(part); };
+    const runner = createRoomRunner({
+      t0: 0,
+      now: () => 0,
+      prefix: '10.0.0',
+      serverIp: '10.0.0.10',
+      keys: { key: 'rig', secret: 'topsecret-value' },
+      docker,
+      link: {} as DriverLink,
+      ips: new IpPool('10.0.0'),
+      overload: { people: 7, start: async () => {}, stop: async () => ({ droppedUp: null, droppedDown: null, sentUp: null, sentDown: null }) },
+      state: fakeState(),
+      schedule: (_ms, run) => { later.push(run); },
+      writeAct: (a) => acts.push({ t: 0, ...a }),
+      joinCalm: async () => {},
+      saidAt: () => 0,
+      isDraining: () => false,
+      saveClientLog: (part, kept) => {
+        if (part === 'churn-2') throw new Error('no space left');
+        order.push(`save ${part}`);
+        saved[part] = kept;
+      },
+    });
+    for (const [group, mode] of [['churn-1', 'kill'], ['churn-2', 'leave']] as const) {
+      await runner.runChurn({ group, room: group, startMs: 0, endMs: 30_000, mode, returns: false, returnAfterMs: 0, videoPubs: 1, audioPubs: 1, subs: 1 });
+    }
+    await runner.runOffice({ hour: 1, room: 'office-1', joinMs: 0, cutMs: 15_000, returns: false, returnAfterMs: 0, endMs: 72_000, size: 15 });
+    while (later.length > 0) await later.shift()?.();
+
+    expect(order.slice(0, 2)).toEqual(['save churn-1', 'rm churn-1']);
+    expect(saved['churn-1']).toStartWith('timed out');
+    expect(saved['churn-1']?.length).toBe(CLIENT_LOG_CHARS);
+    expect(saved['churn-1']).not.toContain('topsecret-value');
+    expect(saved['churn-1']).not.toContain('eyJ');
+    expect(saved['office-1']).toBe('left after 5 s');
+    expect(removed.toSorted()).toEqual(['churn-1', 'churn-2', 'office-1']);
+    expect(acts.filter((a) => a.kind === 'client-log-lost').map((a) => a.detail?.part)).toEqual(['churn-2']);
   });
 
   test('a person who comes back is not loaded or joined again, and one who does not is told and no longer excused', async () => {

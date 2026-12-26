@@ -13,6 +13,8 @@ import type { Act, PlannedChurn, PlannedOffice, PlannedReload } from './types.ts
 /** How long a person has to be back after the signalling was lost, and how often the client is asked. */
 const COME_BACK_MS = 60_000;
 const ASK_MS = 2000;
+/** Enough for every join of an office. A client that talks on fills no disk. */
+export const CLIENT_LOG_CHARS = 200_000;
 
 export interface RoomRunnerDeps {
   t0: number;
@@ -33,6 +35,8 @@ export interface RoomRunnerDeps {
   saidAt: (who: string, name: string) => number;
   pause?: (ms: number) => Promise<void>;
   isDraining: () => boolean;
+  /** Keeps what the client of a churn or office room printed, before its container goes. */
+  saveClientLog?: (part: string, text: string) => void;
 }
 
 export function createRoomRunner(deps: RoomRunnerDeps) {
@@ -80,10 +84,23 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
     } else if (part === 'server' || part === 'driver' || part === 'ana') fault(undefined, `container ${part} stopped`);
   };
 
+  /** Only the client knows why it gave up. A log that can not be kept is no reason to leave its container behind. */
+  const keepLog = async (part: string) => {
+    if (!deps.saveClientLog) return;
+    try {
+      const text = await deps.docker.tailLogs(part, '1970-01-01T00:00:00Z', true);
+      // Cut only after the redaction: a token cut in half would no longer be seen as one.
+      deps.saveClientLog(part, redact(text, [deps.keys.secret]).slice(0, CLIENT_LOG_CHARS));
+    } catch (e) {
+      deps.writeAct({ kind: 'client-log-lost', room: activeRoom.get(part), detail: { part, error: redact(String(e), [deps.keys.secret]).slice(0, 200) } });
+    }
+  };
+
   const stopAndRm = async (part: string, mode: 'stop' | 'kill' = 'stop') => {
     expectedExit.add(part);
     if (mode === 'kill') await deps.docker.kill(part, 'SIGKILL').catch((e) => fault(activeRoom.get(part), e));
     else await deps.docker.stop(part, 5).catch((e) => fault(activeRoom.get(part), e));
+    await keepLog(part);
     await deps.docker.rm(part).catch((e) => fault(activeRoom.get(part), e));
     activeRoom.delete(part);
   };

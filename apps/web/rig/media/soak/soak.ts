@@ -56,7 +56,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
   const keys: ServerKeys = { key: 'rig', secret: randomBytes(24).toString('hex') };
   const out = resolve(outDir);
   if (existsSync(join(out, 'config.json'))) throw new Error(`${out} already holds a soak run`);
-  mkdirSync(join(out, 'logs'), { recursive: true });
+  mkdirSync(join(out, 'logs', 'clients'), { recursive: true });
   writeFileSync(join(out, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
 
   const actsPath = join(out, 'acts.ndjson');
@@ -261,6 +261,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
       joinCalm,
       saidAt: calm.saidAt,
       isDraining: () => calmLeft,
+      saveClientLog: (part, text) => writeFileSync(join(out, 'logs', 'clients', `${part}.log`), text),
     });
     dieHandler = rooms.onContainerDied;
     expectEndsExit = () => rooms.expectExit('ends');

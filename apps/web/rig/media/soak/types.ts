@@ -58,6 +58,7 @@ export type ActKind =
   | 'drain-end'
   | 'calm-error'
   | 'clock-step'
+  | 'client-log-lost'
   | 'rig-fault';
 
 export interface Act {
