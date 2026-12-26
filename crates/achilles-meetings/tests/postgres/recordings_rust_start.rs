@@ -220,7 +220,9 @@ async fn a_full_queue_refuses_a_rust_start_and_no_egress_start() {
     let fake = FakeEgressPlane::new();
     let tables = [
         "meeting_recording_jobs",
+        "meeting_recording_log_keys",
         "meeting_recording_consents",
+        "audit_logs",
         "outbox_events",
     ];
     let mut before = Vec::new();
@@ -229,7 +231,7 @@ async fn a_full_queue_refuses_a_rust_start_and_no_egress_start() {
     }
 
     let refused = rust_service(&db.pool, Some(&fake), &wakes)
-        .start(&host_of(&fix), fix.meeting_id)
+        .start_from_connection(&host_of(&fix), fix.meeting_id, Some("PA_host"))
         .await;
     assert!(
         matches!(refused, Err(MeetingError::RecordingQueueFull)),

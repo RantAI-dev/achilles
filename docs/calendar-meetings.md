@@ -639,7 +639,8 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
 - **While a file is prepared.** A `rust` recording is `processing` after its stop while the file is
   put together, and the host may delete it then (`isDeletable`). The list gives `expectedReadyAt`, the
   time the file is expected in steps of 5 minutes, from the work ahead in the queue. It is `null` for
-  other recordings and while no compose worker has been heard from for 5 minutes. `isDelayed` says
+  other recordings and while no compose worker has been heard from for 5 minutes. In the first 5
+  minutes after a stop it is given in any case, also when no worker runs. `isDelayed` says
   that making the file failed once and is tried again. `hasMissingPeople` and `hasMissingPictures`
   say that the recorder had to leave people, or pictures, out of the file.
 - **API.** Start, stop, list, `GET .../{id}/download?disposition=inline|attachment`, delete, and
