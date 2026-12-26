@@ -791,11 +791,29 @@ The volume `media-state` is mounted at `/var/lib/achilles-media`, the directory 
 removed, which rooms were deleted and whose rights changed, and reads it when it starts. An image whose
 server does not know the variable leaves the directory empty and keeps these decisions in memory.
 
-Docker gives a new volume the owner and mode of the directory in the image. A volume made with an image
-that has no such directory belongs to root, and the server cannot write there. Switch back to LiveKit,
-run `sudo docker rm achilles-staging-media-1` and `sudo docker volume rm achilles-staging_media-state`,
-and switch again with an image that has the directory. Do this only for a volume that the server could
-not write to: removing any other one makes the server forget these decisions.
+Docker gives a new, empty volume the owner and mode of the directory in the image. A volume made with
+an image that has no such directory belongs to root, and it can keep that owner with a later image.
+Nothing in the scripts looks at it, so check after the first switch and after a new image:
+
+```bash
+sudo docker exec achilles-staging-media-1 sh -c 'test -w "$ACHILLES_MEDIA_STATE_DIR" && echo writable'
+```
+
+If it prints nothing, give the volume to the user of the container. That keeps what is in it:
+
+```bash
+sudo docker run --rm --user 0 --network none --entrypoint sh -v achilles-staging_media-state:/state \
+  "$(sudo docker inspect -f '{{.Config.Image}}' achilles-staging-media-1)" \
+  -c 'ls -lan /state && chown -R 10001:10001 /state && chmod 700 /state'
+```
+
+Then restart the server while no meeting runs: `sudo docker restart achilles-staging-media-1`. Do not
+remove the volume: the server would let people back in who were removed.
+
+The volume is not part of a backup, and restoring the database does not change it, so decisions made
+after that backup stay. A rollback to a release whose `compose.yaml` does not mount it leaves the volume
+alone. The server then keeps new decisions in memory, and the next release that mounts the volume finds
+the older ones again. The volume exists only on this host.
 
 The server's metrics are reachable only inside its container, if the image has them:
 `sudo docker exec achilles-staging-media-1 curl -fsS http://127.0.0.1:9464/metrics`.
