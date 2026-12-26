@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { profileHoursIn } from '../useOwnHours';
-import { hourOptions, nextHours } from '../WorkingHoursRow';
+import { hourOptions, nextHours } from '../workingHoursPick';
 
 const NOW = new Date('2026-12-15T12:00:00Z');
 const day = (start: string, end: string) => ({ days: [1, 2, 3, 4, 5], start, end });

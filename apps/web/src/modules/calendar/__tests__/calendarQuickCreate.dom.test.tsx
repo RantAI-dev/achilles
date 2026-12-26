@@ -4,7 +4,7 @@ import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expectAbsent } from '../../../test/expectAbsent';
 import { eventRow } from './calendarFocus.harness';
-import { installLayoutStubs, mountView, restoreLayoutStubs, teamBusyHandlers } from './calendarFullDay.harness';
+import { busyRow, installLayoutStubs, mountView, restoreLayoutStubs, teamBusyHandlers } from './calendarFullDay.harness';
 import { openAllHours } from './openAllHours';
 
 beforeEach(() => {
@@ -42,13 +42,27 @@ describe('quick create', () => {
     expect(post?.body).toMatchObject({ title: 'Design sync', startLocal: '2026-12-15T14:00:00', durationMinutes: 60, layer: 'personal' });
   });
 
+  it('flags a busy guest and moves the draft to the next free time', async () => {
+    const busy = busyRow('2026-12-15T09:00:00.000Z', '2026-12-15T09:30:00.000Z');
+    const { user, form } = await draftAt('09:00', teamBusyHandlers([busy]));
+    await user.type(within(form).getByRole('combobox', { name: 'Add guests' }), 'gra{Enter}');
+    const status = await within(form).findByText(/Grace is busy 09:00–09:30/);
+    expect(status).toBeTruthy();
+    await user.click(within(form).getByRole('button', { name: 'Move to 09:30' }));
+    expect(within(form).getByRole('combobox', { name: 'Start time' }).textContent).toContain('09:30');
+    expect(within(form).getByRole('combobox', { name: 'End time' }).textContent).toContain('10:30');
+    expect(await within(form).findByText('Everyone is free')).toBeTruthy();
+  });
+
   it('carries what was typed into the full form', async () => {
     const { user, form } = await draftAt('16:00');
     await user.type(within(form).getByRole('textbox', { name: 'Title' }), 'Retro');
+    await user.type(within(form).getByRole('combobox', { name: 'Add guests' }), 'gra{Enter}');
     await user.click(within(form).getByRole('button', { name: 'More options' }));
     const full = await screen.findByRole('dialog', { name: /New Event/ });
     expect((within(full).getByLabelText(/^Title/) as HTMLInputElement).value).toBe('Retro');
     expect(within(full).getByRole('combobox', { name: 'Start time' }).textContent).toContain('16:00');
+    expect(full.textContent).toContain('Attendees (2)');
   });
 
   it('drops the draft on Escape', async () => {
