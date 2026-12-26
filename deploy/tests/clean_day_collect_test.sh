@@ -201,4 +201,35 @@ PATH="$T/fakebin:$PATH" \
   || fail "installed run did not write numbered day/verdict files"
 teardown
 
+setup "refuses today or future date in collect and wrapper"
+today="$(date -u +%Y-%m-%d)"
+tomorrow="$(date -u -d tomorrow +%Y-%m-%d)"
+mkdir -p "$T/out" "$T/etc" "$T/fakebin"
+printf 'ACHILLES_MEDIA_SERVER=achilles\n' >"$T/etc/staging.env"
+if bash "$COLLECT" --out "$T/out" --date "$today" fake-media >/dev/null 2>&1; then
+  fail "collect accepted today ($today)"
+fi
+if bash "$COLLECT" --out "$T/out" --date "$tomorrow" fake-media >/dev/null 2>&1; then
+  fail "collect accepted tomorrow ($tomorrow)"
+fi
+if ACHILLES_CLEAN_DAY_DIR="$T/out" ACHILLES_STAGING_ETC="$T/etc" bash "$WRAPPER" "$today" >/dev/null 2>&1; then
+  fail "wrapper accepted today ($today)"
+fi
+if ACHILLES_CLEAN_DAY_DIR="$T/out" ACHILLES_STAGING_ETC="$T/etc" bash "$WRAPPER" "$tomorrow" >/dev/null 2>&1; then
+  fail "wrapper accepted tomorrow ($tomorrow)"
+fi
+teardown
+
+setup "wrapper refuses concurrent run while lock is held"
+mkdir -p "$T/out" "$T/etc"
+printf 'ACHILLES_MEDIA_SERVER=achilles\n' >"$T/etc/staging.env"
+exec 8>"$T/out/.clean-day.lock"
+flock -n 8 || fail "could not lock test file"
+if ACHILLES_CLEAN_DAY_DIR="$T/out" ACHILLES_STAGING_ETC="$T/etc" bash "$WRAPPER" 2026-12-25 >"$T/lkout" 2>"$T/lkerr"; then
+  fail "wrapper ran while lock was held"
+fi
+grep -q 'already holding' "$T/lkerr" || fail "expected lock message, got: $(cat "$T/lkerr")"
+exec 8>&-
+teardown
+
 finish_suite "clean_day_collect_test"

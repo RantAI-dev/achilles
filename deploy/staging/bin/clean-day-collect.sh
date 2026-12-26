@@ -49,6 +49,8 @@ if [ -z "$day" ]; then
 fi
 [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || stg_die "invalid date (want YYYY-MM-DD): $day"
 date -u -d "${day}T00:00:00Z" +%Y-%m-%d >/dev/null 2>&1 || stg_die "invalid calendar date: $day"
+today_utc="$(date -u +%Y-%m-%d)"
+[[ "$day" < "$today_utc" ]] || stg_die "date must be before today UTC ($today_utc): $day"
 
 valid_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; }
 for c in "${containers[@]}"; do valid_name "$c" || stg_die "invalid container name: $c"; done

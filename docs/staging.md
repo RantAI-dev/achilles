@@ -217,6 +217,7 @@ sudo cat /opt/achilles-staging/state/last-deploy     # time, commit, result
 sudo journalctl -u achilles-staging-deploy.service -n 50
 sudo systemctl start achilles-staging-deploy.service # deploy now instead of waiting
 sudo /opt/achilles-staging/bin/deploy.sh --retry     # allow a commit in failed-sha again
+sudo /opt/achilles-staging/bin/clean-day.sh          # collect and judge yesterday (UTC) into /var/lib/achilles-staging/clean-day
 ```
 
 Invite and reset links are written to the server log in Wave 1; `invite-links.sh` lists the unused

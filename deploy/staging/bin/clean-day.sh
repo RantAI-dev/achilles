@@ -9,6 +9,22 @@ set -euo pipefail
 out_dir="${ACHILLES_CLEAN_DAY_DIR:-/var/lib/achilles-staging/clean-day}"
 day="${1:-$(date -u -d yesterday +%Y-%m-%d)}"
 [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || stg_die "invalid date (want YYYY-MM-DD): $day"
+date -u -d "${day}T00:00:00Z" +%Y-%m-%d >/dev/null 2>&1 || stg_die "invalid calendar date: $day"
+today_utc="$(date -u +%Y-%m-%d)"
+[[ "$day" < "$today_utc" ]] || stg_die "date must be before today UTC ($today_utc): $day"
+
+bin_dir="$(dirname "$0")"
+out_abs="$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$out_dir")"
+repo_root="$(git -C "$bin_dir" rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -n "$repo_root" ]; then
+  repo_abs="$(cd "$repo_root" && pwd -P)"
+  case "$out_abs/" in
+    "$repo_abs/"*) stg_die "output directory must be outside the repository: $out_abs" ;;
+  esac
+fi
+mkdir -p "$out_abs"
+exec 9>"$out_abs/.clean-day.lock"
+flock -n 9 || stg_die "another clean-day run is already holding $out_abs/.clean-day.lock"
 
 api_container="${ACHILLES_CLEAN_DAY_API_CONTAINER:-${STG_PROJECT}-server-1}"
 pg_container="${ACHILLES_CLEAN_DAY_PG_CONTAINER:-${STG_PROJECT}-postgres-1}"
@@ -24,9 +40,8 @@ media_list="${ACHILLES_CLEAN_DAY_MEDIA_CONTAINERS:-${STG_PROJECT}-${media_servic
 read -r -a media_containers <<<"$media_list"
 [ "${#media_containers[@]}" -gt 0 ] || stg_die "ACHILLES_CLEAN_DAY_MEDIA_CONTAINERS is empty"
 
-bin_dir="$(dirname "$0")"
 "$bin_dir/clean-day-collect.sh" \
-  --out "$out_dir" \
+  --out "$out_abs" \
   --date "$day" \
   --media-server "$media_server" \
   --api-container "$api_container" \
