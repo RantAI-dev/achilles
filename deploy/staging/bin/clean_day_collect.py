@@ -1,5 +1,6 @@
 """Helper functions for clean-day-collect.sh (log reduction, container JSON, day assembly)."""
 
+import hashlib
 import json
 import os
 import re
@@ -11,15 +12,6 @@ PREFIX_RE = re.compile(
 )
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 DUMP_RE = re.compile(r"^pre-deploy-(\d{8}T\d{6}Z)-([0-9a-fA-F]{7,64})\.dump$")
-SECRET_RE = re.compile(
-    r"(?i)(?:bearer\s+[A-Za-z0-9._~+/=-]+|"
-    r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*|"
-    r"https?://\S+|"
-    r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|"
-    r"\b\d{1,3}(?:\.\d{1,3}){3}\b|"
-    r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|"
-    r"\b[A-Za-z0-9+/=_-]{24,}\b)"
-)
 
 
 def parse_ts(s):
@@ -44,12 +36,8 @@ def fmt_ts(dt):
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
-def sanitize_reason(text):
-    if not isinstance(text, str):
-        return ""
-    cleaned = SECRET_RE.sub("[redacted]", text)
-    cleaned = re.sub(r"[^A-Za-z0-9 :.,_/\-\[\]()]", " ", cleaned)
-    return re.sub(r"\s+", " ", cleaned).strip()[:80]
+def short_hash(text):
+    return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12]
 
 
 def load_patterns(path):
@@ -93,7 +81,12 @@ def cmd_reduce(patterns_path, is_api_s):
     table_refusals = {
         pat
         for (_, cat, field, match_kind, pat, _, _) in patterns
-        if cat == "refusal" and field == "reason" and match_kind == "exact"
+        if cat == "refusal" and field in ("reason", "error") and match_kind == "exact"
+    }
+    fixed_error_msgs = {
+        pat
+        for (_, cat, field, match_kind, pat, _, _) in patterns
+        if cat == "known_error" and field == "msg" and match_kind == "exact"
     }
 
     events, gaps = [], []
@@ -140,17 +133,22 @@ def cmd_reduce(patterns_path, is_api_s):
         ts_out = fmt_ts(ts) if ts is not None else None
         if obj and msg in ("join refused", "API call refused"):
             raw_reason = reason_val if isinstance(reason_val, str) else ""
-            out_reason = raw_reason if raw_reason in table_refusals else (sanitize_reason(raw_reason) or "empty")
-            events.append({"ts": ts_out, "category": "refusal", "reason": out_reason})
+            if raw_reason in table_refusals:
+                events.append({"ts": ts_out, "category": "refusal", "reason": raw_reason})
+            else:
+                events.append({"ts": ts_out, "category": "refusal", "unknownSha256": short_hash(raw_reason)})
             continue
         if obj and msg == "join refused by the engine":
             raw_err = error_val if isinstance(error_val, str) else ""
-            out_reason = raw_err if raw_err in table_refusals else (sanitize_reason(raw_err) or "engine error")
-            events.append({"ts": ts_out, "category": "refusal", "reason": out_reason})
+            if raw_err in table_refusals:
+                events.append({"ts": ts_out, "category": "refusal", "reason": raw_err})
+            else:
+                events.append({"ts": ts_out, "category": "refusal", "unknownSha256": short_hash(raw_err)})
             continue
 
+        matched = False
         for pid, cat, field, match_kind, pat, reason, compiled in patterns:
-            if cat == "refusal":
+            if cat in ("refusal", "known_error"):
                 continue
             hay = (
                 msg
@@ -159,7 +157,15 @@ def cmd_reduce(patterns_path, is_api_s):
             )
             if (hay == pat) if match_kind == "exact" else bool(compiled.search(hay)):
                 events.append({"ts": ts_out, "category": cat, "patternId": pid, "reason": reason})
+                matched = True
                 break
+
+        if not matched and obj and str(obj.get("level", "")).lower() == "error":
+            # Only copy fixed server error msgs listed in the table; hash anything else.
+            if msg in fixed_error_msgs:
+                events.append({"ts": ts_out, "category": "unknown_error", "msg": msg})
+            else:
+                events.append({"ts": ts_out, "category": "unknown_error", "unknownSha256": short_hash(msg)})
 
     print(json.dumps({"readable": True, "gaps": gaps, "events": events, "httpRefusals": http_refusals}, sort_keys=True))
 
@@ -168,6 +174,7 @@ def cmd_container(name, insp_path, digest_path, logs_path, log_rc, oldest_ts):
     data = json.load(open(insp_path, "r", encoding="utf-8"))
     item = data[0] if isinstance(data, list) and data else data
     state = item.get("State") or {}
+    health = ((state.get("Health") or {}).get("Status")) or "none"
 
     try:
         repo_digests = json.load(open(digest_path, "r", encoding="utf-8"))
@@ -195,6 +202,7 @@ def cmd_container(name, insp_path, digest_path, logs_path, log_rc, oldest_ts):
         "present": True,
         "imageDigest": digest,
         "status": state.get("Status") or "unknown",
+        "health": health,
         "running": bool(state.get("Running", False)),
         "restartCount": int(item.get("RestartCount") or 0),
         "exitCode": int(state.get("ExitCode") or 0),
@@ -223,16 +231,20 @@ def cmd_assemble(day, day_start, day_end, collected_at, media_server, media_dir,
     db_obj = json.load(open(db_path, "r", encoding="utf-8"))
 
     events = []
+    last_deploy_by_sha = {}
     last_deploy_raw = read_line(os.path.join(state_dir, "last-deploy"))
     if last_deploy_raw:
         parts = last_deploy_raw.split()
         if len(parts) >= 3 and SHA_RE.match(parts[1]) and parts[0].startswith(day):
+            sha, status = parts[1], parts[2]
+            timeout = len(parts) >= 4 and parts[3] == "media-wait-timeout"
+            last_deploy_by_sha[sha] = (status, timeout)
             events.append({
                 "source": "last-deploy",
                 "ts": parts[0],
-                "sha": parts[1],
-                "status": parts[2],
-                "mediaWaitTimeout": len(parts) >= 4 and parts[3] == "media-wait-timeout",
+                "sha": sha,
+                "status": status,
+                "mediaWaitTimeout": timeout,
             })
 
     if os.path.isdir(backups_dir):
@@ -245,8 +257,17 @@ def cmd_assemble(day, day_start, day_end, collected_at, media_server, media_dir,
             except ValueError:
                 continue
             ts_s = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-            if ts_s.startswith(day):
-                events.append({"source": "pre-deploy-dump", "ts": ts_s, "sha": m.group(2), "status": "ok", "mediaWaitTimeout": False})
+            sha = m.group(2)
+            if not ts_s.startswith(day):
+                continue
+            # Do not treat a pre-deploy dump as a successful deploy when last-deploy failed for that sha.
+            if sha in last_deploy_by_sha:
+                ld_status, ld_timeout = last_deploy_by_sha[sha]
+                if ld_status != "ok":
+                    continue
+                events.append({"source": "pre-deploy-dump", "ts": ts_s, "sha": sha, "status": "ok", "mediaWaitTimeout": ld_timeout})
+            else:
+                events.append({"source": "pre-deploy-dump", "ts": ts_s, "sha": sha, "status": "ok", "mediaWaitTimeout": False})
 
     print(json.dumps({
         "schemaVersion": 2,

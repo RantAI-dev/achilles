@@ -1,11 +1,25 @@
-"""Offline judge and single streak counter for staging clean-day reports."""
+"""Offline judge for staging clean-day reports."""
 
-import json
 import os
-import re
 import sys
 from collections import Counter
-from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from clean_day_count import (  # noqa: E402
+    DAY_FILE_RE,
+    digest_key_of,
+    group_unknown,
+    latest_numbered_file,
+    load_json,
+    load_refusal_kinds,
+    parse_ts,
+    row,
+    run_count,
+    run_missed,
+    step_count,
+    worst_verdict_of,
+    write_atomic,
+)
 
 PANIC_EXIT_CODE = 70
 CUT_OFF_EXIT_CODE = 3
@@ -14,152 +28,6 @@ DEPLOY_BEFORE_SEC = 60
 DEPLOY_AFTER_SEC = 600
 RECENT_JOIN_SECONDS = 86400
 GOING_AWAY_REASON = "the server is going away"
-WORST_RANK = {"CLEAN": 0, "CAN NOT BE TOLD": 1, "NOT CLEAN": 2}
-DAY_FILE_RE = re.compile(r"^day-(\d+)\.json$")
-VERDICT_FILE_RE = re.compile(r"^verdict-(\d+)\.json$")
-
-
-def step_count(state, date, verdict, digest, meetings, recordings):
-    """Single streak counter shared by daily judging and --count."""
-    streak = int(state.get("streakDays") or 0)
-    total_m = int(state.get("totalMeetings") or 0)
-    total_r = int(state.get("totalRecordings") or 0)
-    active = state.get("digestKey") or ""
-
-    if active and digest and digest != active:
-        streak, total_m, total_r, active = 0, 0, 0, digest
-
-    if verdict == "NOT CLEAN":
-        streak, total_m, total_r = 0, 0, 0
-        if digest:
-            active = digest
-    elif verdict == "CLEAN":
-        if not active and digest:
-            active = digest
-        streak += 1
-        total_m += int(meetings or 0)
-        total_r += int(recordings or 0)
-
-    return {
-        "date": date,
-        "verdict": verdict,
-        "digestKey": active,
-        "streakDays": streak,
-        "totalMeetings": total_m,
-        "totalRecordings": total_r,
-    }
-
-
-def load_json(path):
-    with open(path, "r", encoding="utf-8") as fh:
-        return json.load(fh)
-
-
-def write_atomic(path, data):
-    directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
-    tmp = os.path.join(directory, f".{os.path.basename(path)}.{os.getpid()}.tmp")
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write(json.dumps(data, indent=2, sort_keys=True) + "\n")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
-
-
-def parse_ts(s):
-    if not s or not isinstance(s, str):
-        return None
-    s = s.strip()
-    if s.startswith("0001-01-01"):
-        return None
-    if s.endswith("Z"):
-        s = s[:-1] + "+00:00"
-    m = re.match(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?([+-]\d{2}:\d{2})$", s)
-    if m:
-        s = m.group(1) + (m.group(2) or "")[:7] + m.group(3)
-    try:
-        dt = datetime.fromisoformat(s)
-    except ValueError:
-        return None
-    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
-
-
-def load_refusal_kinds(path):
-    kinds = {}
-    if not path or not os.path.isfile(path):
-        return kinds
-    with open(path, "r", encoding="utf-8") as fh:
-        for raw in fh:
-            raw = raw.rstrip("\r\n")
-            if not raw or raw.startswith("#"):
-                continue
-            parts = raw.split("\t")
-            if len(parts) >= 8 and parts[1] == "refusal" and parts[3] == "exact":
-                kinds[parts[4]] = parts[5]
-    return kinds
-
-
-def row(name, status, reason):
-    return {"name": name, "status": status, "reason": reason}
-
-
-def digest_key_of(containers):
-    if not all(c.get("present") for c in containers):
-        return ""
-    return ";".join(
-        f"{c.get('name')}={c.get('imageDigest', '')}"
-        for c in sorted(containers, key=lambda x: x.get("name", ""))
-    )
-
-
-def latest_numbered_file(directory, pattern):
-    best_n, best_path = -1, ""
-    if not directory or not os.path.isdir(directory):
-        return best_n, best_path
-    for fn in os.listdir(directory):
-        m = pattern.match(fn)
-        if m:
-            n = int(m.group(1))
-            if n > best_n:
-                best_n, best_path = n, os.path.join(directory, fn)
-    return best_n, best_path
-
-
-def run_count(count_files):
-    state = {}
-    history = []
-    for path in count_files:
-        v = load_json(path)
-        state = step_count(
-            state,
-            v.get("date", "unknown"),
-            v.get("verdict", "CAN NOT BE TOLD"),
-            v.get("streakDigestKey") or v.get("digestKey") or "",
-            v.get("meetingsHeld") or 0,
-            v.get("recordingsReady") or 0,
-        )
-        history.append(state)
-    print(json.dumps({
-        "streakDays": state.get("streakDays", 0),
-        "digestKey": state.get("digestKey", ""),
-        "totalMeetings": state.get("totalMeetings", 0),
-        "totalRecordings": state.get("totalRecordings", 0),
-        "days": history,
-    }, indent=2, sort_keys=True))
-
-
-def worst_verdict_of(day_dir):
-    found = []
-    for fn in os.listdir(day_dir):
-        m = VERDICT_FILE_RE.match(fn)
-        if m:
-            found.append((int(m.group(1)), os.path.join(day_dir, fn)))
-    found.sort()
-    worst = None
-    for _, path in found:
-        data = load_json(path)
-        if worst is None or WORST_RANK.get(data.get("verdict"), 1) > WORST_RANK.get(worst.get("verdict"), 1):
-            worst = data
-    return worst
 
 
 def run_judge(day_dir, prev_dir, prev_verdict_file, patterns_path):
@@ -253,44 +121,49 @@ def run_judge(day_dir, prev_dir, prev_verdict_file, patterns_path):
     else:
         rows.append(row("media server", "clean", "achilles media server"))
 
-    # Row: same program.
+    # Row: same program (M7: check present containers even when another container is missing).
     changed_bytes, uncompared = [], []
-    if not media:
-        rows.append(row("same program", "can not be told", "no media containers collected"))
-    elif missing:
-        rows.append(row("same program", "can not be told", f"container missing: {', '.join(missing)}"))
-    elif prev is None:
-        rows.append(row("same program", "can not be told", "no day before to compare"))
-    else:
+    if prev is not None:
         for c in media:
+            if not c.get("present"):
+                continue
             cname = c.get("name")
             pc = prev_media.get(cname)
             if not pc or not pc.get("present"):
                 uncompared.append(cname)
             elif pc.get("imageDigest") != c.get("imageDigest"):
                 changed_bytes.append(cname)
-        if changed_bytes:
-            rows.append(row("same program", "not clean", f"other bytes ({', '.join(changed_bytes)}): count starts again"))
-        elif uncompared:
-            rows.append(row("same program", "can not be told", f"no earlier digest to compare ({prev_date}): {', '.join(uncompared)}"))
-        else:
-            rows.append(row("same program", "clean", f"same image digests (compared with {prev_date})"))
 
-    # Row: restarts.
+    if changed_bytes:
+        rows.append(row("same program", "not clean", f"other bytes ({', '.join(changed_bytes)}): count starts again"))
+    elif not media:
+        rows.append(row("same program", "can not be told", "no media containers collected"))
+    elif missing:
+        rows.append(row("same program", "can not be told", f"container missing: {', '.join(missing)}"))
+    elif prev is None:
+        rows.append(row("same program", "can not be told", "no day before to compare"))
+    elif uncompared:
+        rows.append(row("same program", "can not be told", f"no earlier digest to compare ({prev_date}): {', '.join(uncompared)}"))
+    else:
+        rows.append(row("same program", "clean", f"same image digests (compared with {prev_date})"))
+
+    # Row: restarts (M2 health, M7 always inspect present containers even when another is missing).
     r_status, r_reasons = "clean", []
     for c in media:
-        if c.get("present") and not c.get("running", False):
+        if not c.get("present"):
+            continue
+        cname = c.get("name")
+        if not c.get("running", False):
             r_status = "not clean"
-            r_reasons.append(f"{c.get('name')}: container not running (status={c.get('status', 'unknown')})")
+            r_reasons.append(f"{cname}: container not running (status={c.get('status', 'unknown')})")
+        elif c.get("health") == "unhealthy":
+            r_status = "not clean"
+            r_reasons.append(f"{cname}: container unhealthy at collection time")
 
     if prev is None:
         if r_status == "clean":
             r_status = "can not be told"
         r_reasons.append("day before was not read")
-    elif missing:
-        if r_status == "clean":
-            r_status = "can not be told"
-        r_reasons.append(f"container missing: {', '.join(missing)}")
     else:
         for c in media:
             if not c.get("present") or not c.get("running", False):
@@ -349,6 +222,10 @@ def run_judge(day_dir, prev_dir, prev_verdict_file, patterns_path):
                 r_reasons.append(f"{cname}: deploy restart, someone joined in the 24h before it")
             else:
                 r_reasons.append(f"{cname}: deploy restart with same bytes, nobody joined in 24h before (compared with {prev_date})")
+        if missing:
+            if r_status == "clean":
+                r_status = "can not be told"
+            r_reasons.append(f"container missing: {', '.join(missing)}")
 
     if not r_reasons:
         r_reasons.append(f"no restarts (compared with {prev_date})" if prev_date else "no restarts")
@@ -379,8 +256,8 @@ def run_judge(day_dir, prev_dir, prev_verdict_file, patterns_path):
         elif win_start is not None and oldest_ts > win_start:
             log_holes.append(f"{cname}: oldest log line is after day start ({logs.get('oldestTs')})")
 
-    # State.ExitCode is 0 again once the container runs; it is seen only while stopped (logs and RestartCount carry the rest).
-    panic_hits, lost_hits = [], []
+    # State.ExitCode is 0 again once the container runs; it is seen only while stopped.
+    panic_hits, lost_hits, unknown_errors = [], [], []
     for c in media:
         if not c.get("present"):
             continue
@@ -391,41 +268,56 @@ def run_judge(day_dir, prev_dir, prev_verdict_file, patterns_path):
         if exit_code == CUT_OFF_EXIT_CODE:
             lost_hits.append(f"{cname}: shutdown cut-off exit code {CUT_OFF_EXIT_CODE}")
         for ev in (c.get("logs") or {}).get("events") or []:
-            if ev.get("category") == "panic":
+            cat = ev.get("category")
+            if cat == "panic":
                 panic_hits.append(f"{cname}: {ev.get('reason', 'panic')}")
-            elif ev.get("category") == "lost_work":
+            elif cat == "lost_work":
                 lost_hits.append(f"{cname}: {ev.get('reason', 'lost work')}")
+            elif cat == "unknown_error":
+                key = ev.get("msg") or f"sha256:{ev.get('unknownSha256', 'unknown')}"
+                unknown_errors.append((key, ev.get("ts")))
 
-    for rname, hits, clean_msg in (
-        ("panics", panic_hits, "no panics"),
-        ("lost work", lost_hits, "no lost work (the server logs the 1st, 2nd, 4th, 8th loss only)"),
-    ):
-        if hits:
-            rows.append(row(rname, "not clean", "; ".join(hits)))
-        elif replaced_logs:
-            rows.append(row(rname, "can not be told", "; ".join(replaced_logs)))
-        elif log_holes:
-            rows.append(row(rname, "can not be told", f"incomplete log: {'; '.join(log_holes)}"))
-        elif missing:
-            rows.append(row(rname, "can not be told", f"container missing: {', '.join(missing)}"))
-        else:
-            rows.append(row(rname, "clean", clean_msg))
+    if panic_hits:
+        rows.append(row("panics", "not clean", "; ".join(panic_hits)))
+    elif replaced_logs:
+        rows.append(row("panics", "can not be told", "; ".join(replaced_logs)))
+    elif log_holes:
+        rows.append(row("panics", "can not be told", f"incomplete log: {'; '.join(log_holes)}"))
+    elif missing:
+        rows.append(row("panics", "can not be told", f"container missing: {', '.join(missing)}"))
+    else:
+        rows.append(row("panics", "clean", "no panics"))
 
-    # Row: refused access.
+    if lost_hits:
+        rows.append(row("lost work", "not clean", "; ".join(lost_hits)))
+    elif unknown_errors:
+        rows.append(row("lost work", "can not be told", f"unknown error line(s): {group_unknown(unknown_errors)}"))
+    elif replaced_logs:
+        rows.append(row("lost work", "can not be told", "; ".join(replaced_logs)))
+    elif log_holes:
+        rows.append(row("lost work", "can not be told", f"incomplete log: {'; '.join(log_holes)}"))
+    elif missing:
+        rows.append(row("lost work", "can not be told", f"container missing: {', '.join(missing)}"))
+    else:
+        rows.append(row("lost work", "clean", "no lost work (the server logs the 1st, 2nd, 4th, 8th loss only)"))
+
+    # Row: refused access (M4: can not be told when logs unreadable/incomplete/missing; Decision 8: hash unknown).
     expected_count = 0
     fault_counts = Counter()
-    unknown_reasons = []
+    unknown_refusals = []
     for c in media:
         if not c.get("present"):
             continue
         for ev in (c.get("logs") or {}).get("events") or []:
             if ev.get("category") != "refusal":
                 continue
+            if ev.get("unknownSha256"):
+                unknown_refusals.append((f"sha256:{ev['unknownSha256']}", ev.get("ts")))
+                continue
             reason = ev.get("reason") or "empty"
             kind = refusal_kinds.get(reason)
             if kind is None:
-                if reason not in unknown_reasons:
-                    unknown_reasons.append(reason)
+                unknown_refusals.append(("sha256:unknown", ev.get("ts")))
             elif reason == GOING_AWAY_REASON:
                 if deploy_explains(parse_ts(ev.get("ts"))) is not None:
                     expected_count += 1
@@ -436,16 +328,29 @@ def run_judge(day_dir, prev_dir, prev_verdict_file, patterns_path):
             else:
                 expected_count += 1
 
+    api_unreadable = (
+        not isinstance(api, dict)
+        or not api.get("present")
+        or not (api.get("logs") or {}).get("readable", False)
+    )
     http_401 = http_403 = 0
-    if isinstance(api, dict) and api.get("present"):
+    if not api_unreadable:
         hr = ((api.get("logs") or {}).get("httpRefusals")) or {}
         http_401, http_403 = int(hr.get("401") or 0), int(hr.get("403") or 0)
 
     if fault_counts:
         detail = ", ".join(f"{r} ({n})" for r, n in sorted(fault_counts.items()))
         rows.append(row("refused access", "not clean", f"fault refusal(s): {detail}"))
-    elif unknown_reasons:
-        rows.append(row("refused access", "can not be told", f"unknown refusal reason: {', '.join(unknown_reasons)}"))
+    elif unknown_refusals:
+        rows.append(row("refused access", "can not be told", f"unknown refusal reason: {group_unknown(unknown_refusals)}"))
+    elif replaced_logs:
+        rows.append(row("refused access", "can not be told", "; ".join(replaced_logs)))
+    elif log_holes:
+        rows.append(row("refused access", "can not be told", f"incomplete log: {'; '.join(log_holes)}"))
+    elif missing:
+        rows.append(row("refused access", "can not be told", f"container missing: {', '.join(missing)}"))
+    elif api_unreadable:
+        rows.append(row("refused access", "can not be told", "API container logs unreadable"))
     else:
         rows.append(row("refused access", "clean", f"{expected_count} expected refusal(s), API 401={http_401} 403={http_403}"))
 
@@ -485,6 +390,7 @@ def run_judge(day_dir, prev_dir, prev_verdict_file, patterns_path):
         "digestKey": (prev_verdict or {}).get("streakDigestKey") or (prev_verdict or {}).get("digestKey") or "",
         "totalMeetings": (prev_verdict or {}).get("totalMeetings") or 0,
         "totalRecordings": (prev_verdict or {}).get("totalRecordings") or 0,
+        "missedDates": (prev_verdict or {}).get("missedDates") or [],
     }
     counted = step_count(base_state, date_s, verdict, cur_digest_key, meetings_held, rec_ready)
 
@@ -499,6 +405,8 @@ def run_judge(day_dir, prev_dir, prev_verdict_file, patterns_path):
         "digestKey": cur_digest_key,
         "streakDigestKey": counted["digestKey"],
         "streakDays": counted["streakDays"],
+        "missedDates": counted["missedDates"],
+        "missedDaysInCount": counted["missedDaysInCount"],
         "meetingsHeld": meetings_held,
         "recordingsStarted": rec_started,
         "recordingsReady": rec_ready,
@@ -512,19 +420,24 @@ def run_judge(day_dir, prev_dir, prev_verdict_file, patterns_path):
         "rows": rows,
     }
     write_atomic(verdict_n_path, out)
-
     worst = worst_verdict_of(day_dir)
     write_atomic(os.path.join(day_dir, "verdict.json"), worst)
 
     bad = [f"{r['name']}: {r['reason']}" for r in worst["rows"] if r["status"] != "clean"]
     summary_tail = "; ".join(bad) if bad else "all rows clean"
-    print(f"{worst['date']} {worst['verdict']} streak={worst['streakDays']} meetings={worst['totalMeetings']} recordings={worst['totalRecordings']} ({summary_tail})")
+    print(
+        f"{worst['date']} {worst['verdict']} streak={worst['streakDays']} "
+        f"missed={worst.get('missedDaysInCount', 0)} "
+        f"meetings={worst['totalMeetings']} recordings={worst['totalRecordings']} ({summary_tail})"
+    )
 
 
 def main():
     mode = sys.argv[1]
     if mode == "count":
         run_count(sys.argv[2:])
+    elif mode == "missed":
+        run_missed(sys.argv[2], sys.argv[3], sys.argv[4])
     elif mode == "judge":
         run_judge(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5])
     else:
