@@ -91,25 +91,28 @@ machine() {
   container_is 0 2026-12-01T00:00:00Z
   database_is
   cat >"$M/fakebin/docker" <<EOF
-#!/usr/bin/env bash
+#!/bin/bash
 printf '%s\n' "\$*" >>"$M/calls"
 case "\$1 \$*" in
   "inspect "*'{{.Image}}'*) echo sha256:9999 ;;
-  "inspect "*'--format {"image"'*) cat "$M/container.json" ;;
+  "inspect "*'--format {"image"'*) exec cat "$M/container.json" ;;
   # What an inspect without a choice of fields would say.
   "inspect "*) printf '[{"Image":"sha256:9999","Config":{"Env":["KEY=planted-environment"]}}]\n' ;;
   "image "*) printf '["ghcr.io/example/media@sha256:1111"]\n' ;;
   "logs "*--since*server-1) cat "$M/api.log" ;;
-  # Like docker: it stops at the first line after the limit.
-  "logs "*--until*) awk '/^20/ && \$1 >= "\$(date -u +%Y-%m-%d)" { exit } 1' "$M/media.log" ;;
-  "logs "*--since*) cat "$M/media.log"; exit "\$(cat "$M/logs.rc")" ;;
+  "logs "*--since*)
+    # Like docker: with a limit it stops at the first line after it.
+    all="\$*"
+    case "\$all" in *--until*) until="\${all#*--until }" ;; *) until=9 ;; esac
+    awk -v until="\${until%% *}" '/^20/ && \$1 >= until { exit } 1' "$M/media.log"
+    exit "\$(cat "$M/logs.rc")" ;;
   "logs "*) cat "$M/oldest.log" ;;
   "exec "*) cat >"$M/query.sql"; cat "$M/db.json" ;;
   *) exit 99 ;;
 esac
 EOF
   cat >"$M/fakebin/journalctl" <<EOF
-#!/usr/bin/env bash
+#!/bin/bash
 case "\$*" in
   "-u docker.service "*) cat "$M/docker.journal" ;;
   "-u achilles-staging-deploy.service --since @"*) awk -v since="\${4#@}" '\$1 >= since' "$M/deploy.journal" ;;
@@ -117,7 +120,7 @@ case "\$*" in
 esac
 EOF
   cat >"$M/fakebin/date" <<EOF
-#!/usr/bin/env bash
+#!/bin/bash
 case " \$* " in *" -d "*) exec "$(command -v date)" "\$@" ;; esac
 exec "$(command -v date)" -d "\$(cat "$M/now")" "\$@"
 EOF
