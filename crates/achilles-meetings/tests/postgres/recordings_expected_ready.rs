@@ -7,6 +7,7 @@ use uuid::Uuid;
 use crate::pg::TestDb;
 use crate::recordings_composing_support::composing_recording;
 use crate::recordings_consent_support::{host, recording_service};
+use crate::recordings_control_support::{control, expire_lease, waiting_compose};
 use crate::recordings_support::{RecordingFixture, setup_live_meeting};
 
 async fn listed(pool: &PgPool, fix: &RecordingFixture, id: Uuid) -> MeetingRecording {
@@ -75,6 +76,36 @@ async fn a_composing_recording_says_when_its_file_is_expected() {
     )
     .await;
     assert_eq!(listed(&db.pool, &fix, id).await.expected_ready_at, None);
+}
+
+/// A run begins at the start of the recording, however far the one before it came.
+#[tokio::test]
+async fn a_run_that_was_only_claimed_has_the_whole_recording_left() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let ctl = control(&db.pool);
+    let id = waiting_compose(&db.pool, &fix, 1).await;
+    run(
+        &db.pool,
+        "UPDATE meeting_recordings SET duration_seconds = 1500 WHERE id = $1",
+        id,
+    )
+    .await;
+    let wait = async || {
+        let at = listed(&db.pool, &fix, id).await.expected_ready_at;
+        seconds_to(&db.pool, &at.unwrap()).await
+    };
+
+    ctl.claim_compose("composer-a").await.unwrap().unwrap();
+    ctl.renew_compose(id, 1, 600_000).await.unwrap();
+    let seconds = wait().await;
+    assert!((890.0..=900.0).contains(&seconds), "{seconds}");
+
+    expire_lease(&db.pool, id, "compose").await;
+    let grant = ctl.claim_compose("composer-b").await.unwrap().unwrap();
+    assert_eq!((grant.recording_id, grant.lease.fence), (id, 2));
+    let seconds = wait().await;
+    assert!((1_490.0..=1_500.0).contains(&seconds), "{seconds}");
 }
 
 #[tokio::test]

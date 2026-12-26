@@ -41,6 +41,7 @@ const CLAIM_SQL: &str = "\
         status = 'running', \
         owner = $1, \
         lease_until = clock_timestamp() + ($2 * interval '1 second'), \
+        progress_ms = NULL, \
         updated_at = now() \
     WHERE j.kind = 'compose' \
       AND j.recording_id = ( \
