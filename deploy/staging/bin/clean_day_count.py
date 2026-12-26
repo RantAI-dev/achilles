@@ -2,17 +2,30 @@
 of their dates, so a fault that is found late counts on its own day. The result is never read back."""
 
 import os
-from datetime import date as Date, timedelta
+from datetime import date as Date, datetime, timedelta
 
-from clean_day_common import day_names, load_json, numbered_files
+from clean_day_common import STATE_WITHIN, day_names, load_json, numbered_files, parse_ts
 
 WORST_FIRST = ("NOT CLEAN", "CAN NOT BE TOLD", "CLEAN")
 MISSED_WITHIN_DAYS = 7
 
 
 def verdict_of(day_dir):
-    """The worst verdict of a day, or None when nobody judged it."""
-    verdicts = [load_json(path) for _, path in numbered_files(day_dir, "verdict")]
+    """The worst verdict of a day, or None when nobody collected it. A collection that could not be judged
+    counts as one that can not be told, and the time of its file says when it was made."""
+    judged = dict(numbered_files(day_dir, "verdict"))
+    verdicts = [load_json(path) for path in judged.values()]
+    collections = numbered_files(day_dir, "day")
+    unjudged = [os.path.basename(path) for number, path in collections if number not in judged]
+    if unjudged:
+        end = parse_ts(f"{os.path.basename(day_dir)}T00:00:00Z") + timedelta(days=1)
+        made = datetime.fromtimestamp(os.path.getmtime(collections[0][1]), end.tzinfo)
+        known = verdicts[0] if verdicts else {
+            "seenInTime": made - end <= STATE_WITHIN, "digestKey": "", "meetingsHeld": 0, "recordingsReady": 0,
+        }
+        reason = f"{', '.join(unjudged)} can not be judged"
+        rows = [{"name": "judge", "status": "can not be told", "reason": reason}]
+        verdicts.append(known | {"verdict": "CAN NOT BE TOLD", "rows": rows})
     return min(verdicts, key=lambda v: WORST_FIRST.index(v["verdict"]), default=None)
 
 

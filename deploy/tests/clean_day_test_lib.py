@@ -57,12 +57,12 @@ def judge(out_dir, day, line, err):
                 raise
 
 
-def judge_cut(out_dir, day):
-    """A run that is stopped after the verdict has its name and before the other name of the file is gone."""
-    with mock.patch("os.remove", side_effect=InterruptedError):
+def judge_cut(out_dir, step):
+    """A run that is stopped at this step: os.link gives the verdict its name, os.remove takes the other one away."""
+    with mock.patch(step, side_effect=KeyboardInterrupt):
         try:
-            clean_day_judge.judge(out_dir, day)
-        except InterruptedError:
+            clean_day_judge.judge_all(out_dir)
+        except KeyboardInterrupt:
             return
     raise AssertionError("the run was not stopped")
 

@@ -213,7 +213,7 @@ setup "unreadable API or media logs turn refused access can not be told"
 write_day 2026-12-24
 write_day 2026-12-25 '{}' '{"apiContainer":{"name":"achilles-staging-server-1","present":true,"logs":{"readable":false,"httpRefusals":{"401":0,"403":0}}}}'
 judge_case
-assert_row "refused access" "can not be told" "API container logs unreadable"
+assert_row "refused access" "can not be told" "achilles-staging-server-1: logs unreadable"
 write_day 2026-12-25 '{"logs":{"readable":false}}'
 judge_case
 assert_row "panics" "can not be told" "logs unreadable"
@@ -316,6 +316,9 @@ write_day 2026-12-25 '{"logs":{"oldestTs":"2026-12-25T02:00:00.000Z"}}'
 judge_case
 assert_row "panics" "can not be told" "the oldest line is from 2026-12-25T02:00:00.000Z"
 assert_row "lost work" "can not be told" "the oldest line is from 2026-12-25T02:00:00.000Z"
+write_day 2026-12-25 '{"logs":{"oldestTs":"2026-12-25T00:00:00.000Z"}}'
+judge_case
+assert_row "panics" "can not be told" "the oldest line is from 2026-12-25T00:00:00.000Z"
 teardown
 
 setup "new container with oldest line over 5 minutes after creation flags incomplete log"
@@ -414,7 +417,9 @@ teardown
 setup "a run that was stopped while it wrote its verdict does not change it on the next run"
 write_day 2026-12-24
 write_day 2026-12-25 '{"oomKilled":true}'
-py judge_cut "$T/days" 2026-12-25 || fail "the run was not stopped"
+py judge "$T/days" 2026-12-24 "$T/line" "$T/err" || fail "judge failed: $(cat "$T/err")"
+rm "$T/days/2026-12-25/verdict-1.json"
+py judge_cut "$T/days" os.remove || fail "the run was not stopped"
 cp "$T/days/2026-12-25/verdict-1.json" "$T/kept"
 write_day 2026-12-25 '{}' '{"database":{"recordingsFailed":1}}'
 mv "$T/days/2026-12-25/day-1.json" "$T/days/2026-12-25/day-2.json"
@@ -424,4 +429,75 @@ py judge "$T/days" 2026-12-25 "$T/line" "$T/err" || fail "judge failed: $(cat "$
 cmp -s "$T/kept" "$T/days/2026-12-25/verdict-1.json" || fail "the first verdict was written over"
 teardown
 
+setup "a fault that only the collection of a stopped run saw still counts"
+write_day 2026-12-24
+py judge "$T/days" 2026-12-24 "$T/line" "$T/err" || fail "judge failed: $(cat "$T/err")"
+write_day 2026-12-25 '{}' '{"database":{"recordingsFailed":1}}'
+py judge_cut "$T/days" os.link || fail "the run was not stopped"
+[ ! -e "$T/days/2026-12-25/verdict-1.json" ] || fail "the run was stopped after its verdict"
+mv "$T/days/2026-12-25/day-1.json" "$T/kept"
+write_day 2026-12-25 '{}' '{"database":{"recordingsDeleted":1}}'
+mv "$T/days/2026-12-25/day-1.json" "$T/days/2026-12-25/day-2.json"
+mv "$T/kept" "$T/days/2026-12-25/day-1.json"
+py judge "$T/days" 2026-12-25 "$T/line" "$T/err" || fail "judge failed: $(cat "$T/err")"
+assert_verdict "NOT CLEAN"
+grep -qF "1 recording(s) failed" "$T/line" || fail "the fault is not named: $(cat "$T/line")"
+teardown
+
+setup "a day that was collected and not judged is judged on the next run, whatever its date"
+write_day 2026-12-24
+write_day 2026-12-25
+write_day 2026-12-26
+py judge "$T/days" 2026-12-25 "$T/line" "$T/err" || fail "judge failed: $(cat "$T/err")"
+[ -f "$T/days/2026-12-26/verdict-1.json" ] || fail "2026-12-26 has no verdict"
+grep -qF "3 can not be told [2026-12-24, 2026-12-25, 2026-12-26], 0 not collected in time []" "$T/line" || fail "$(cat "$T/line")"
+teardown
+
+setup "a collection that can not be judged is listed by date, as missed only when it was made late"
+write_day 2026-12-24
+write_day 2026-12-25
+printf '{"date": "2026-12-25", "windowSt' >"$T/days/2026-12-25/day-1.json"
+touch -d 2026-12-26T00:15:00Z "$T/days/2026-12-25/day-1.json"
+judge_case
+assert_verdict "CAN NOT BE TOLD"
+grep -qF "(judge: day-1.json can not be judged)" "$T/line" || fail "$(cat "$T/line")"
+grep -qF "2 can not be told [2026-12-24, 2026-12-25], 0 not collected in time []" "$T/line" || fail "$(cat "$T/line")"
+grep -qF "2026-12-25/day-1.json can not be judged: JSONDecodeError" "$T/err" || fail "nothing says so: $(cat "$T/err")"
+touch -d 2026-12-26T01:00:01Z "$T/days/2026-12-25/day-1.json"
+judge_case
+grep -qF "1 can not be told [2026-12-24], 1 not collected in time [2026-12-25]" "$T/line" || fail "$(cat "$T/line")"
+# Beside it, a verdict that is worse stays the verdict of the day, and one that is better does not.
+write_day 2026-12-25 '{"oomKilled":true}'
+printf '{' >"$T/days/2026-12-25/day-2.json"
+judge_case
+assert_verdict "NOT CLEAN"
+write_day 2026-12-25
+judge_case
+sed -i 's/"verdict": "CAN NOT BE TOLD"/"verdict": "CLEAN"/' "$T/days/2026-12-25/verdict-1.json"
+py judge "$T/days" 2026-12-25 "$T/line" "$T/err" || fail "judge failed: $(cat "$T/err")"
+assert_verdict "CAN NOT BE TOLD"
+grep -qF "(judge: day-2.json can not be judged)" "$T/line" || fail "$(cat "$T/line")"
+# The first collection was judged, and its verdict says that it was made in time.
+grep -qF "2 can not be told [2026-12-24, 2026-12-25], 0 not collected in time []" "$T/line" || fail "$(cat "$T/line")"
+teardown
+
+setup "the log of the API container has to cover the day as well"
+write_day 2026-12-24
+api_logs() { write_day 2026-12-25 '{}' "{\"apiContainer\":$1}"; judge_case; }
+api_logs '{"logs":{"oldestTs":null}}'
+assert_row "refused access" "can not be told" "achilles-staging-server-1: no log line kept by docker"
+api_logs '{"logs":{"oldestTs":"2026-12-25T12:00:00.000Z"}}'
+assert_row "refused access" "can not be told" "achilles-staging-server-1: incomplete log, the oldest line is from 2026-12-25T12:00:00.000Z"
+assert_row "panics" "clean"
+api_logs '{"createdAt":"2026-12-25T03:00:00Z","logs":{"oldestTs":"2026-12-25T03:05:01.000Z"}}'
+assert_row "refused access" "can not be told" "achilles-staging-server-1: incomplete log"
+api_logs '{"createdAt":"2026-12-26T00:05:00Z","logs":{"oldestTs":"2026-12-26T00:05:02.000Z"}}'
+assert_row "refused access" "can not be told" "went with the old container (achilles-staging-server-1)"
+api_logs '{"present":false}'
+assert_row "refused access" "can not be told" "API container missing"
+api_logs '{"createdAt":"2026-12-25T03:00:00Z","logs":{"oldestTs":"2026-12-25T03:00:02.000Z"}}'
+assert_row "refused access" "clean"
+teardown
+
+# 03:02:00 is 1798167720.
 finish_suite "clean_day_judge_test"
