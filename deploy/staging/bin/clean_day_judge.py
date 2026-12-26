@@ -220,14 +220,18 @@ def log_rows(day, first, before):
     refused = [f"unknown refusal reason: {group(strange)}"] if strange else []
     refused += holes + (log_holes(day, before, [api]) if api.get("present") else ["API container missing"])
     fault_list = ", ".join(f"{reason} ({n})" for reason, n in sorted(faults.items()))
-    http = api_logs.get("httpRefusals") or {}
+    http, since = api_logs.get("httpRefusals") or {}, ""
+    # Every deploy replaces this container, and these numbers are shown, not judged: the row only says from
+    # when they are.
+    if before and (before.doc["apiContainer"] or {}).get("present") and api.get("present") and day.is_new(api):
+        since = f" since {api['createdAt']}, the log before went with the old container"
     return [
         decide("panics", panics, holes, "no panics"),
         decide("lost work", lost, unanswered + holes,
                "no lost work (the server logs the 1st, 2nd, 4th, 8th loss only)"),
         decide("unknown errors", [], unknown + holes, "no unknown errors"),
         decide("refused access", [f"fault refusal(s): {fault_list}"] if faults else [], refused,
-               f"{expected} expected refusal(s), API 401={http.get('401')} 403={http.get('403')}"),
+               f"{expected} expected refusal(s), API 401={http.get('401')} 403={http.get('403')}{since}"),
     ]
 
 
@@ -300,7 +304,10 @@ def judge_all(out_dir):
 def main():
     out_dir, date = sys.argv[1:]
     judge_all(out_dir)
-    worst, count = verdict_of(os.path.join(out_dir, date)), count_days(out_dir)
+    day_dir = os.path.join(out_dir, date)
+    worst, count = verdict_of(day_dir) if os.path.isdir(day_dir) else None, count_days(out_dir)
+    if not worst:
+        raise SystemExit(f"achilles-staging: no day-<n>.json in {day_dir}")
     open_rows = [f"{r['name']}: {r['reason']}" for r in worst["rows"] if r["status"] != "clean"]
     print(f"{date} {worst['verdict']} ({'; '.join(open_rows) or 'all rows clean'})")
     print(
