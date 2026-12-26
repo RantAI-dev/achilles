@@ -3,9 +3,11 @@ each of them took most of the time of the tests. Reads calls from stdin, each as
 arguments and the arguments, all ended by NUL, and answers each with a line: 0 when it went well."""
 
 import contextlib
+import fcntl
 import glob
 import json
 import os
+import shutil
 import sys
 import traceback
 from datetime import date, timedelta
@@ -14,6 +16,9 @@ from unittest import mock
 sys.path.insert(0, sys.argv[1])
 import clean_day_judge
 from clean_day_count import count_days
+
+# The disk takes most of the time, and the tests only look at when this is called.
+os.fsync = lambda fd: None
 
 
 def merged(base, change):
@@ -67,6 +72,32 @@ def judge_cut(out_dir, step):
     raise AssertionError("the run was not stopped")
 
 
+def judge_publishing(out_dir, day, line, err, other):
+    """A run that looks at how each verdict gets its name: all of it is on the disk by then, and no other judge
+    can run. With <other>, another program has put a copy of that file there just before."""
+    link, fsync, on_disk, wrong = os.link, os.fsync, [], []
+
+    def fsync_seen(fd):
+        fsync(fd)
+        on_disk.append(os.fstat(fd).st_size)
+
+    def link_seen(source, name):
+        if on_disk[-1:] != [os.stat(source).st_size]:
+            wrong.append(f"{name} was not on the disk")
+        fd = os.open(out_dir, os.O_RDONLY)
+        with contextlib.suppress(BlockingIOError):
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            wrong.append(f"another judge could run beside {name}")
+        os.close(fd)
+        if other:
+            shutil.copy(other, name)
+        link(source, name)
+
+    with mock.patch("os.link", link_seen), mock.patch("os.fsync", fsync_seen):
+        judge(out_dir, day, line, err)
+    assert not wrong, wrong
+
+
 def newest(day_dir, kind):
     path = max(glob.glob(os.path.join(day_dir, f"{kind}-*.json")), key=lambda p: int(p.rsplit("-", 1)[1][:-5]))
     with open(path, encoding="utf-8") as fh:
@@ -90,7 +121,7 @@ def counts(out_dir, days, *wanted):
         os.makedirs(os.path.join(out_dir, day))
         with open(os.path.join(out_dir, day, "verdict-1.json"), "w") as fh:
             json.dump({"verdict": verdict.replace("_", " "), "seenInTime": True, "digestKey": digest.strip("-"),
-                       "meetingsHeld": int(meetings), "recordingsReady": int(recordings)}, fh)
+                       "meetingsHeld": int(meetings), "recordingsReady": int(recordings), "rows": []}, fh)
         c = count_days(out_dir)
         lengths = [len(c[key]) for key in ("cleanDays", "canNotBeTold", "missed")]
         got.append("/".join(str(n) for n in (*lengths, c["meetings"], c["recordings"])))
@@ -107,7 +138,7 @@ def argument():
     return read[:-1].decode()
 
 
-CALLS = {f.__name__: f for f in (write_day, judge, judge_cut, row, collected, counts)}
+CALLS = {f.__name__: f for f in (write_day, judge, judge_cut, judge_publishing, row, collected, counts)}
 while True:
     name, *args = [argument() for _ in range(int(argument()))]
     result = 0

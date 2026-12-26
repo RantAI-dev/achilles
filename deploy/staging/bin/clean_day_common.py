@@ -39,6 +39,11 @@ def numbered_files(day_dir, kind):
     return sorted(found)
 
 
+def made_in_time(path, end):
+    """For a collection that can not be read: the time of its file says when it was made."""
+    return datetime.fromtimestamp(os.path.getmtime(path), timezone.utc) - end <= STATE_WITHIN
+
+
 def publish(doc, kind, numbers, day_dir, tmp_dir):
     """Writes <kind>-<n>.json, whole or not at all, with the first of these numbers that is free. Unlike a
     rename, a link never writes over a file that is there."""
