@@ -1,4 +1,5 @@
 import React, { useCallback, useLayoutEffect, useRef } from 'react';
+import type { DevicesNotBack } from '../../api/media/mediaSession';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/cn';
 import type { DevicesBack, RoomCheckLine } from './state/recordingRoomCheck';
@@ -14,6 +15,9 @@ const ROOM_CHECK_TEXT: Record<RoomCheckLine, string> = {
     'Your microphone, camera and screen share stay off until your withdrawal or your Stay has reached the server.',
   withdrawal_open_at_stop:
     'Your microphone, camera and screen share stay off until your withdrawal has reached the server or the recording has ended.',
+  withdrawal_refused:
+    'You can turn on your microphone, camera and screen share again once you stay in the recording or it has ended.',
+  withdrawal_refused_at_stop: 'Your microphone, camera and screen share stay off until the recording has ended.',
   sending_waits: 'Your withdrawal is being stored. Nothing is sent until then.',
   share_stopped: 'Your screen share was stopped and will need to be started again.',
 };
@@ -26,7 +30,8 @@ const STAY_TEXT: Record<NonNullable<RecordingConsentControlsState['stayLine']>, 
 const WITHDRAW_FAILURE_TEXT: Record<NonNullable<RecordingConsentControlsState['withdrawFailure']>, string> = {
   failed:
     'Could not withdraw your consent. Please try again. Your microphone, camera and screen share were turned off.',
-  unsupported: 'Could not withdraw your consent. Leave the meeting if you no longer want to be recorded.',
+  unsupported:
+    'Could not withdraw your consent. Your microphone, camera and screen share were turned off. Leave the meeting if you no longer want to be recorded.',
 };
 
 function devicesBackText({ mic, camera }: DevicesBack): string {
@@ -34,24 +39,32 @@ function devicesBackText({ mic, camera }: DevicesBack): string {
   return mic ? 'Your microphone is on again.' : 'Your camera is on again.';
 }
 
+function devicesNotBackText({ mic, camera, screenShare }: DevicesNotBack): string {
+  const names = [mic && 'microphone', camera && 'camera', screenShare && 'screen share'].filter(Boolean);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join('');
+  return names.length > 1
+    ? `Your ${list} could not send again and were turned off. Turn them on to try again.`
+    : `Your ${list} could not send again and was turned off. Turn it on to try again.`;
+}
+
 const ConsentButtons: React.FC<{ controls: RecordingConsentControlsState }> = ({ controls }) => {
   const { canWithdraw, canStay, isWithdrawing, isStoring, withdraw, stay } = controls;
-  const withdrawRef = useRef<HTMLButtonElement | null>(null);
+  const row = useRef<HTMLDivElement | null>(null);
   const leftWithFocus = useRef(false);
-  const stayRef = useCallback((button: HTMLButtonElement | null) => () => {
-    leftWithFocus.current = button !== null && button.ownerDocument.activeElement === button;
+  const buttonRef = useCallback((button: HTMLButtonElement | null) => () => {
+    leftWithFocus.current ||= button !== null && button.ownerDocument.activeElement === button;
   }, []);
-  // The Stay button goes away once its answer is stored. A person who still has the focus there keeps a place to go on.
+  // Each button can go away with the answer to its press. A person who still has the focus there keeps a place to go on.
   useLayoutEffect(() => {
-    if (leftWithFocus.current) withdrawRef.current?.focus();
+    if (leftWithFocus.current) row.current?.querySelector('button')?.focus();
     leftWithFocus.current = false;
-  }, [canStay]);
+  }, [canStay, canWithdraw]);
 
   return (
-    <div className="flex flex-wrap gap-2">
+    <div ref={row} className="flex flex-wrap gap-2">
       {canStay && (
         <Button
-          ref={stayRef}
+          ref={buttonRef}
           type="button"
           variant="outline"
           size="sm"
@@ -66,7 +79,7 @@ const ConsentButtons: React.FC<{ controls: RecordingConsentControlsState }> = ({
       )}
       {canWithdraw && (
         <Button
-          ref={withdrawRef}
+          ref={buttonRef}
           type="button"
           variant="outline"
           size="sm"
@@ -84,8 +97,8 @@ const ConsentButtons: React.FC<{ controls: RecordingConsentControlsState }> = ({
 /** Under the stage: why a device is off or on again, and the consent controls while the recorder enforces consent. */
 export const RecordingConsentControls: React.FC<{ controls?: RecordingConsentControlsState }> = ({ controls }) => {
   if (!controls) return null;
-  const { canWithdraw, canStay, isWithdrawing, withdrawFailure, stayLine, isStoring, roomCheck, devicesBack, retryStay } = controls;
-  const line = [devicesBack && devicesBackText(devicesBack), roomCheck && ROOM_CHECK_TEXT[roomCheck]].filter(Boolean).join(' ');
+  const { canWithdraw, canStay, isWithdrawing, withdrawFailure, stayLine, isStoring, roomCheck, devicesBack, devicesNotBack, retryStay } = controls;
+  const line = [devicesNotBack && devicesNotBackText(devicesNotBack), devicesBack && devicesBackText(devicesBack), roomCheck && ROOM_CHECK_TEXT[roomCheck]].filter(Boolean).join(' ');
   const isEmpty = !canWithdraw && !canStay && !stayLine && !withdrawFailure && !line;
 
   return (

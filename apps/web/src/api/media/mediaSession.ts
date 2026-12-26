@@ -72,6 +72,13 @@ export interface MediaDeviceOption {
   label: string;
 }
 
+/** The devices that were on and could not send again, so the session turned them off. */
+export interface DevicesNotBack {
+  mic: boolean;
+  camera: boolean;
+  screenShare: boolean;
+}
+
 export interface MediaSession {
   getSnapshot(): MediaSessionSnapshot;
   /** Calls `listener` after every snapshot change. Returns the unsubscribe function. */
@@ -96,9 +103,10 @@ export interface MediaSession {
   /**
    * Optional: what the local devices send stops at once, with no device turned off, until `resumeSending` with the
    * same `hold`. With several holds it goes on after the last one. `resumeSending` is safe to call twice, and without a pause.
+   * It answers with the devices that did not send again and are off now, if any.
    */
   pauseSending?(hold: object): Promise<void>;
-  resumeSending?(hold: object): Promise<void>;
+  resumeSending?(hold: object): Promise<DevicesNotBack | undefined>;
   /** Disconnects and stops local tracks. Safe to call twice. */
   leave(): Promise<void>;
 }

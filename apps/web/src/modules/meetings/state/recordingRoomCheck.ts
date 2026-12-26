@@ -1,5 +1,6 @@
 // What the page still has to find out about the meeting's recording. From a cut in the connection until
 // the server has answered a question asked after the reconnect, what the page knew before proves nothing.
+import type { DevicesNotBack } from '../../../api/media/mediaSession';
 import type { LocalMediaFlags } from './recordingConsentFlow';
 
 export interface DevicesBack {
@@ -8,7 +9,8 @@ export interface DevicesBack {
 }
 
 export type RoomCheckLine =
-  | 'checking' | 'retrying' | 'failed' | 'withdrawal_open' | 'withdrawal_open_at_stop' | 'sending_waits' | 'share_stopped';
+  | 'checking' | 'retrying' | 'failed' | 'withdrawal_open' | 'withdrawal_open_at_stop'
+  | 'withdrawal_refused' | 'withdrawal_refused_at_stop' | 'sending_waits' | 'share_stopped';
 
 /** What the page asks before it publishes; see createRoomAnswers. */
 export interface RoomAnswers {
@@ -56,6 +58,9 @@ export interface RoomCheck {
   /** What the page has just turned on again without a press by the person. */
   devicesBack: DevicesBack | null;
   devicesBackTimer: ReturnType<typeof setTimeout> | null;
+  /** What could not send again after a wait and was turned off for it. */
+  devicesNotBack: DevicesNotBack | null;
+  devicesNotBackTimer: ReturnType<typeof setTimeout> | null;
   /** Active before the cut and not named by the answer. */
   replacedRecordingId: string | null;
   /** Out since a device was turned on; one question serves every device. */
@@ -73,7 +78,8 @@ export function createRoomCheck(): RoomCheck {
   return {
     awaitingAnswer: false, isAsking: false, isHolding: false, roomWasRecording: false, knewRecording: false, refusedDevice: false,
     isRetrying: false, askNow: null, question: 0, retryTimer: null, lastLocal: null, isChangingDevices: false,
-    shareStoppedTimer: null, devicesBack: null, devicesBackTimer: null, replacedRecordingId: null, renewal: null, hasFailed: false, answers: null, version: 0, listeners: new Set(),
+    shareStoppedTimer: null, devicesBack: null, devicesBackTimer: null, devicesNotBack: null, devicesNotBackTimer: null,
+    replacedRecordingId: null, renewal: null, hasFailed: false, answers: null, version: 0, listeners: new Set(),
   };
 }
 
@@ -116,11 +122,27 @@ export function noteDevicesBack(check: RoomCheck, back: DevicesBack): void {
   notifyRoomCheck(check);
 }
 
+export function clearDevicesNotBack(check: RoomCheck): void {
+  if (check.devicesNotBackTimer === null) return;
+  clearTimeout(check.devicesNotBackTimer);
+  check.devicesNotBackTimer = null;
+  check.devicesNotBack = null;
+  notifyRoomCheck(check);
+}
+
+export function noteDevicesNotBack(check: RoomCheck, notBack: DevicesNotBack): void {
+  clearDevicesNotBack(check);
+  check.devicesNotBack = notBack;
+  check.devicesNotBackTimer = setTimeout(() => clearDevicesNotBack(check), LINE_MS);
+  notifyRoomCheck(check);
+}
+
 export function resetRoomCheck(check: RoomCheck): void {
   check.question += 1;
   if (check.retryTimer !== null) clearTimeout(check.retryTimer);
   clearShareStopped(check);
   clearDevicesBack(check);
+  clearDevicesNotBack(check);
   Object.assign(check, {
     awaitingAnswer: false, isAsking: false, isHolding: false, roomWasRecording: false, knewRecording: false, refusedDevice: false,
     isRetrying: false, askNow: null, retryTimer: null, lastLocal: null, isChangingDevices: false, replacedRecordingId: null,

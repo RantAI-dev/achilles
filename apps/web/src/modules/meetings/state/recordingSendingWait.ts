@@ -1,11 +1,15 @@
 import type { MediaSession } from '../../../api/media/mediaSession';
 import type { SessionConsentState } from './recordingConsentFlow';
-import { notifyRoomCheck } from './recordingRoomCheck';
+import { getConnectionConsent } from './recordingConsentSend';
+import { noteDevicesNotBack, notifyRoomCheck } from './recordingRoomCheck';
 
 /** A shorter wait is not named, so that no line flashes up. */
 const NAMED_AFTER_MS = 1000;
 
-/** What keeps this person's devices from sending between a press on Withdraw and the server's answer. */
+/**
+ * What keeps this person's devices from sending from a press on Withdraw on. It ends once the server has stored that
+ * withdrawal or a new Stay, when the recording is over, or on another connection. A refusal does not end it.
+ */
 export interface SendingHold {
   /** The connection the withdrawal was made on, and the recording it is from. */
   connectionId: string;
@@ -14,6 +18,8 @@ export interface SendingHold {
   isLong?: boolean;
   /** Runs until then. */
   namedTimer?: ReturnType<typeof setTimeout>;
+  /** The withdrawal was not stored. The next press on Withdraw takes over from this hold. */
+  isRefused?: boolean;
   /** Ends this wait and no other one. Safe to call twice. */
   release(): Promise<void>;
 }
@@ -34,7 +40,8 @@ export function holdSending(
         consent.sendingHold = null;
         if (hold.isLong) notifyRoomCheck(consent.roomCheck);
       }
-      await session.resumeSending?.(hold).catch(() => undefined);
+      const notBack = await session.resumeSending?.(hold).catch(() => undefined);
+      if (notBack) noteDevicesNotBack(consent.roomCheck, notBack);
     },
   };
   consent.sendingHold = hold;
@@ -46,6 +53,26 @@ export function holdSending(
   return hold;
 }
 
+/** The devices are off now and the page says so, so the wait itself is no longer named. It goes on. */
+export function keepAfterRefusal(hold: SendingHold): void {
+  clearTimeout(hold.namedTimer);
+  hold.isLong = false;
+  hold.isRefused = true;
+}
+
+/**
+ * The server names a recording again that the page saw end, and a withdrawal from it is not stored: nothing goes out.
+ * Only for the same recording. The server lets one run at a time, so naming another one proves that this one is over.
+ */
+export function holdSendingAgain(session: MediaSession, consent: SessionConsentState, recordingId: string): void {
+  const { connectionId } = session.getSnapshot();
+  if (!connectionId || sendingHoldOf(consent, { connectionId, recordingId })) return;
+  const before = consent.sendingHold;
+  const hold = holdSending(session, consent, { connectionId, recordingId });
+  if (getConnectionConsent(recordingId, connectionId).isStopped) keepAfterRefusal(hold);
+  void before?.release();
+}
+
 /**
  * On another connection, or none, the rules after a cut say what goes out, and a recording that is over records
  * nothing. Nothing stays stopped behind either, and a withdrawal from the next recording starts its own wait.
@@ -54,4 +81,12 @@ export function endSendingHoldOf(consent: SessionConsentState, connectionId: str
   const hold = consent.sendingHold;
   if (!hold) return;
   if (hold.connectionId !== connectionId || consent.roomCheck.answers?.isOver(hold.recordingId)) void hold.release();
+}
+
+/** The hold of a withdrawal from this recording on this connection. */
+export function sendingHoldOf(
+  consent: SessionConsentState, { connectionId, recordingId }: Pick<SendingHold, 'connectionId' | 'recordingId'>
+): SendingHold | null {
+  const hold = consent.sendingHold;
+  return hold?.connectionId === connectionId && hold.recordingId === recordingId ? hold : null;
 }

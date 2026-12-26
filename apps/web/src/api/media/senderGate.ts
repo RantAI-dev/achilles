@@ -12,15 +12,21 @@
  * and a track only when no change is under way: a track that waits in the browser would still go out after the gate has
  * closed again.
  *
+ * The browser can refuse to put a track on a sender, and the client counts the track as sending all the same. So after
+ * the gate has opened the senders themselves say which track is missing.
+ *
  * This file names no LiveKit types, for the reason given in screenShareConfig.ts.
  */
 
 interface Sender {
   track: unknown;
+  transport?: { state?: string } | null;
   replaceTrack(track: unknown): Promise<void>;
 }
 
 interface SendingTrack {
+  source?: string;
+  isMuted?: boolean;
   sender?: unknown;
   mediaStreamTrack?: unknown;
 }
@@ -69,6 +75,20 @@ export function createSenderGate(room: object) {
     return gated.waiting;
   };
   const apply = (gated: GatedSender): void => { void pass(gated).catch(() => undefined); };
+  const untilStill = async (gated: GatedSender): Promise<void> => {
+    for (let change = gated.waiting ?? gated.underWay; change; change = gated.waiting ?? gated.underWay) await change.catch(() => undefined);
+  };
+  /** Whether the sender of a connection that is there carries nothing although the client gave it a track. */
+  const isEmpty = ({ sender, owner, wanted }: GatedSender): boolean =>
+    !isClosed && wanted !== null && !sender.track && owner.sender === sender && sender.transport?.state !== 'closed';
+  /** Asks the browser once more for a track that is missing. */
+  const staysEmpty = async (gated: GatedSender): Promise<boolean> => {
+    await untilStill(gated);
+    if (!isEmpty(gated)) return false;
+    apply(gated);
+    await untilStill(gated);
+    return isEmpty(gated);
+  };
   const applyAll = (): void => {
     for (const gated of inUse) {
       if (gated.owner.sender === gated.sender) apply(gated);
@@ -103,6 +123,12 @@ export function createSenderGate(room: object) {
     open(): void {
       isClosed = false;
       applyAll();
+    },
+    /** The tracks that the browser has not put back on their senders, also at a second try. */
+    async missing(): Promise<SendingTrack[]> {
+      const senders = [...inUse];
+      const isMissing = await Promise.all(senders.map(staysEmpty));
+      return senders.filter((_, index) => isMissing[index]).map(({ owner }) => owner);
     },
   };
 }

@@ -92,7 +92,7 @@ export interface SessionConsentState {
   withdrawal: FollowedWithdrawal | null;
   /** The recording that the page last saw stopping. */
   stoppingRecordingId: string | null;
-  /** Set from a press on Withdraw until the server's answer: nothing of the person goes out meanwhile. */
+  /** Set from a press on Withdraw on, also after a refusal: nothing of the person goes out meanwhile. */
   sendingHold: SendingHold | null;
 }
 
