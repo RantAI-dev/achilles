@@ -61,6 +61,10 @@ pub enum ServerError {
     // The decoding happens in achilles-meetings: achilles-core has no base64.
     #[error("configuration error: {0}")]
     RecordingLogKey(#[from] LogKeyConfigError),
+    #[error(
+        "configuration error: ACHILLES_RECORDING_LOG_KEY is required with ACHILLES_RECORDING_BACKEND=rust"
+    )]
+    RecordingLogKeyMissing,
     #[error("database error: {0}")]
     Db(#[from] DbError),
     #[error("blob storage initialization failed: {0}")]
@@ -108,9 +112,11 @@ fn recording_log_keyring(config: &Config) -> Result<Option<LogKeyring>, LogKeyCo
 pub async fn run(config: Config) -> Result<(), ServerError> {
     // A bad key stops the start, also with Go Egress, not the first recording.
     let keyring = recording_log_keyring(&config)?;
-    let rust_keyring = match config.recording_backend {
-        RecordingBackend::Rust => keyring.map(Arc::new),
-        RecordingBackend::Egress => None,
+    let rust_keyring = match (config.recording_backend, keyring) {
+        (RecordingBackend::Rust, Some(keyring)) => Some(Arc::new(keyring)),
+        // The parser refuses this too. Without the check here new recordings would go to Egress.
+        (RecordingBackend::Rust, None) => return Err(ServerError::RecordingLogKeyMissing),
+        (RecordingBackend::Egress, _) => None,
     };
     // Taken before `config` is partially moved below.
     let gateway_share = gateway_wait(&config);
@@ -144,7 +150,8 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
             "LiveKit media plane configuration is incomplete; meetings disabled"
         );
     }
-    if config.recording.egress_enabled
+    if config.recording_backend == RecordingBackend::Egress
+        && config.recording.egress_enabled
         && config.recording_template_url.is_none()
         && config
             .media
@@ -923,6 +930,20 @@ mod tests {
             assert!(message.contains("ACHILLES_RECORDING_LOG_KEY"), "{message}");
             assert!(!message.contains(bad), "{message}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_rust_recorder_without_a_key_stops_the_start() {
+        let mut config = config_with_log_key(None);
+        config.recording_backend = RecordingBackend::Rust;
+        let error = tokio::time::timeout(Duration::from_secs(30), run(config))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            matches!(error, ServerError::RecordingLogKeyMissing),
+            "{error}"
+        );
     }
 
     #[test]
