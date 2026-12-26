@@ -107,12 +107,26 @@ and takes every running recording for one of Egress. So:
 - After that, set the variable back to `egress` first, let the `rust` recordings end and be prepared,
   and only then change the binary. Or fix forward.
 
-They have ended when this query answers 0. On the page, none of them says "Preparing" any more.
+They have ended when the first query answers 0. On the page, none of them says "Preparing" any more.
+The second counts the recordings whose temporary objects are still being deleted, and has to answer 0
+too, because an older server does not delete them. That can take a day after the last recording.
 
 ```sql
 SELECT count(*) FROM meeting_recordings
 WHERE recorder_backend = 'rust' AND status NOT IN ('ready', 'failed');
+
+SELECT count(*) FROM meeting_recording_purges;
 ```
+
+An older server also calls every finished recording an MP4 file, in its answers and in the name of a
+download. A WebM file made by a `rust` recorder still plays in the browser, with the wrong name.
+
+## Changing the recorder or the key of the recording logs
+
+- Change `ACHILLES_RECORDING_BACKEND` while no meeting runs, and on every server at once. Two servers
+  with different values start recordings with different recorders.
+- Change `ACHILLES_RECORDING_LOG_KEY` only when the table `meeting_recording_log_keys` is empty. There
+  is one master key, and a log written with the one before can not be read with the new one.
 
 ## Local trial
 
