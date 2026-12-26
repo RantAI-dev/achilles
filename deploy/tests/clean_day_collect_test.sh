@@ -208,7 +208,7 @@ printf '2026-12-25T09:00:00Z bbbbbbb deferred-media\n' >"$M/state/last-deploy"
 container_is 0 2026-12-24T05:03:00Z
 run_day 2026-12-25 || fail "$(cat "$T/err")"
 assert_row "restarts" "clean" "deploy restart with same bytes, nobody joined in the 24h before it (compared with 2026-12-23)" "$M/out/2026-12-25"
-grep -qF -- '-v compared_start=2026-12-23T00:00:00Z' "$M/calls" || fail "the joins before that deploy were not asked for"
+[[ "$(grep -F compared_start "$M/calls" | tail -n 1)" == *"-v compared_start=2026-12-23T00:00:00Z "* ]] || fail "the joins before that deploy were not asked for"
 teardown
 
 # The query compares with fixed words. If the product renames one, the query finds nothing, and a count

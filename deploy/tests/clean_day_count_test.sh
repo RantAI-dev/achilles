@@ -88,7 +88,9 @@ teardown
 setup "a second collection keeps the first one and its verdict"
 machine_after 09
 cp -r "$M/out/2026-12-09" "$T/kept"
-run_day 2026-12-09 || fail "$(cat "$T/err")"
+rm "$M/docker.journal"
+# It was collected in time once, so it is not a missed day.
+day_is 2026-12-09 "CAN NOT BE TOLD" "0 clean day(s) [], 0 day(s) from the first to the last, 1 can not be told [2026-12-09], 0 not collected in time []" 2026-12-12T09:00:00Z
 for name in day-1.json verdict-1.json; do
   cmp -s "$T/kept/$name" "$M/out/2026-12-09/$name" || fail "$name was written over"
 done
