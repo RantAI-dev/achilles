@@ -20,6 +20,7 @@ import {
   waitForEndsListening,
   type EndedLine,
   type EndedLogRead,
+  RIG_ITSELF,
 } from '../endedByServer.ts';
 import { judgeSoak } from '../judge.ts';
 import { formatReport, reportFolder } from '../report.ts';
@@ -275,6 +276,19 @@ describe('Ended by the server row and table', () => {
     const res = judgeEndedByServer(cfg, acts, read);
     expect(res.row.outcome).toBe('can-not-tell');
     expect(res.row.detail).toContain(needle);
+  });
+
+  test('leaves out the connections of the rig itself, and of nobody else', () => {
+    const rig = '10.231.0.11';
+    const read = logOf({
+      open: [{ kind: 'open', t: T0 + 700_000, ip: rig, port: 1, openedAt: T0 }],
+      notSeen: [{ kind: 'start-not-seen', t: T0 + 1000, ip: rig, port: 2, openedAt: null }],
+    });
+    expect(judgeEndedByServer(cfg, baseActs, read).row.detail).toContain(`unknown client address ${rig}`);
+    const ips = { calm: IP.calm, overload: IP.overload, [RIG_ITSELF]: rig };
+    const { row, summary } = judgeEndedByServer(cfg, [{ ...baseActs[0]!, detail: { ips } }, ...baseActs.slice(1)], read);
+    expect(row.outcome).toBe('holds');
+    expect(Object.values(summary.byKind).every((c) => c.open === 0 && c.notSeen === 0)).toBe(true);
   });
 
   test('works for any server, prints cost line, and omits row when logs/ends.log is missing', () => {
