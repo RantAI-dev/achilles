@@ -495,11 +495,43 @@ api_logs '{"createdAt":"2026-12-26T00:05:00Z","logs":{"oldestTs":"2026-12-26T00:
 assert_row "refused access" "can not be told" "went with the old container (achilles-staging-server-1)"
 api_logs '{"present":false}'
 assert_row "refused access" "can not be told" "API container missing"
-api_logs '{"createdAt":"2026-12-25T03:00:00Z","logs":{"oldestTs":"2026-12-25T03:00:02.000Z"}}'
-assert_row "refused access" "clean"
+teardown
+
+setup "the row says from when the numbers of a replaced API container are"
+new_api='{"apiContainer":{"createdAt":"2026-12-25T03:00:00Z","logs":{"oldestTs":"2026-12-25T03:00:02.000Z"}}}'
+write_day 2026-12-24
+write_day 2026-12-25 '{}' "$new_api"
+judge_case
+assert_row "refused access" "clean" "API 401=2 403=1 since 2026-12-25T03:00:00Z, the log before went with the old container"
+teardown
+
+setup "the row says nothing of a log before when no earlier API container is known"
+nothing_said() {
+  judge_case
+  assert_row "refused access" "clean"
+  grep -qF 'API 401=2 403=1"' "$T/days/2026-12-25/verdict-1.json" || fail "$1: $(grep "API 401" "$T/days/2026-12-25/verdict-1.json")"
+}
+write_day 2026-12-25 '{}' "$new_api"
+nothing_said "no earlier day"
+for api in '{"present":false}' null; do
+  write_day 2026-12-24 '{}' "{\"apiContainer\":$api}"
+  nothing_said "$api on the earlier day"
+done
+write_day 2026-12-24
+write_day 2026-12-25
+nothing_said "the same container"
 teardown
 
 # 03:02:00 is 1798167720.
+setup "a day without a collection is named"
+write_day 2026-12-24
+for folder in none empty; do
+  [ "$folder" = none ] || mkdir "$T/days/2026-12-25"
+  if py judge "$T/days" 2026-12-25 "$T/line" "$T/err"; then fail "judged a day that nobody collected"; fi
+  grep -qF "achilles-staging: no day-<n>.json in $T/days/2026-12-25" "$T/err" || fail "$folder: $(tail -n 1 "$T/err")"
+done
+teardown
+
 setup "someone who joined, or a meeting that began, a tenth of a second before a restart counts"
 write_day 2026-12-24
 write_day 2026-12-25 '{"startedAt":"2026-12-25T03:02:00.900000000Z"}' "{$DEPLOY,\"database\":{\"sessionJoinEpochs\":[1798167720.800000]}}"
