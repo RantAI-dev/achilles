@@ -627,6 +627,9 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   off until the server has stored a withdrawal or a new Stay, that recording has ended, the person is on another
   connection, or has left, and the page says so. Turning the devices off also takes back a device that is still on its
   way on. A device whose track the browser does not send again after such a wait is turned off, and the page names it.
+  A withdrawal without an answer goes on after the person is on another connection. The page waits longer from one try
+  to the next, 30 seconds at most, until the server has stored it or turned it down, that recording has ended or the
+  person has left. It changes nothing on the new connection.
 - **Recorder setting.** `ACHILLES_RECORDING_BACKEND` chooses who makes a new recording: `egress`
   (default) is the method above, `rust` is Achilles' own recorder, a program outside the server that
   finds its work in the database. A `rust` start answers `starting` without a call to Egress. It has

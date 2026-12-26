@@ -114,11 +114,16 @@ export function useRecordingConsentSend(params: {
     followWithdrawal(consent, recordingId);
     void withdrawConsent(withdrawTarget, async () => {
       if (isSame()) await turnOffForWithdrawal(clickedOn, consent, recordingId);
+    }, {
+      onRefused: () => {
+        const hold = isSame() ? sendingHoldOf(consent, withdrawTarget) : null;
+        if (hold) keepAfterRefusal(hold);
+      },
+      isOver: () => consent.roomCheck.answers?.isOver(recordingId) ?? false,
     }).then((outcome) => {
       // A session that the person has left sends nothing more, so the answer ends no wait there.
-      if (outcome === null || !isSame()) return undefined;
+      if (outcome !== 'done' || !isSame()) return undefined;
       const hold = sendingHoldOf(consent, withdrawTarget);
-      if (outcome !== 'done') return hold ? keepAfterRefusal(hold) : undefined;
       // In the same step as the answer, so that what the person wants on is still what it was at the press.
       bringBackAfterWithdrawal(clickedOn, consent, isSame, recordingId);
       return hold?.release();
