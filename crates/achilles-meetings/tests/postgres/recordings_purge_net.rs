@@ -4,17 +4,19 @@
 use std::time::Duration;
 
 use achilles_meetings::recordings_for_test::{
-    PurgeTimings, purge_second_net_once_with, recording_output_key,
-    run_recording_purge_with_timings,
+    PurgeTimings, ReasonRule, purge_second_net_once_with, recording_output_key,
+    run_recording_purge_with_timings, to_failed,
 };
-use achilles_meetings::{RecordingStatus, SecondNetReport, purge_once, purge_second_net_once};
+use achilles_meetings::{
+    RecordingEndReason, RecordingStatus, SecondNetReport, purge_once, purge_second_net_once,
+};
 use sqlx::PgPool;
 use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::pg::TestDb;
 use crate::recordings_composing_support::{
-    composing_recording, purge_of, run_composing_to_failed, rust_recording_in,
+    composed_recording, composing_recording, purge_of, run_composing_to_failed, rust_recording_in,
 };
 use crate::recordings_purge_support::{
     CallKind, FakePurgeStore, LogLines, StoreCall, ago, left_of, log_key, long_ago, pass,
@@ -36,6 +38,33 @@ async fn ended_without_row(pool: &PgPool, fix: &RecordingFixture) -> Uuid {
     let rec = composing_recording(pool, fix).await;
     assert!(run_composing_to_failed(pool, rec, "deadline_passed").await);
     forget_purge_row(pool, rec).await;
+    rec
+}
+
+/// The same, but its file was being checked when it failed, so it owns the name of compose run
+/// `fence`.
+async fn ended_with_file_without_row(pool: &PgPool, fix: &RecordingFixture, fence: i64) -> Uuid {
+    let rec = composed_recording(pool, fix, fence).await;
+    let mut tx = achilles_db::begin_request(pool).await.unwrap();
+    assert!(
+        to_failed(
+            &mut tx,
+            rec,
+            RecordingEndReason::ProcessingFailed,
+            ReasonRule::Override,
+        )
+        .await
+        .unwrap()
+    );
+    tx.commit().await.unwrap();
+    forget_purge_row(pool, rec).await;
+    let owned: Option<String> =
+        sqlx::query_scalar("SELECT storage_key FROM meeting_recordings WHERE id = $1")
+            .bind(rec)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(owned, Some(recording_output_key(fix.org_id, rec, fence)));
     rec
 }
 
@@ -194,8 +223,8 @@ async fn an_upload_under_the_name_of_its_own_file_alone_gives_a_ready_recording_
     store.open_upload(&log_key(org, with_log_upload, 1, 0), "log-upload");
     // Listed before the upload under the name of the file.
     store.open_upload(&recording_output_key(org, with_other_run, 1), "earlier-run");
-    // The purge ends an upload of a failed recording once its day is over.
-    let failed = ended_without_row(&db.pool, &fix).await;
+    // The purge ends such an upload of a failed recording once its day is over.
+    let failed = ended_with_file_without_row(&db.pool, &fix, 1).await;
     store.open_upload(&recording_output_key(org, failed, 1), "run");
 
     let report = purge_second_net_once(&deps).await.unwrap();
@@ -205,9 +234,11 @@ async fn an_upload_under_the_name_of_its_own_file_alone_gives_a_ready_recording_
         assert!(purge_of(&db.pool, rec).await.is_some(), "{rec}");
     }
 
-    // The pass takes what is left over and keeps each file with its uploads.
+    // The pass takes what is left over and keeps each file with its uploads. The upload of the
+    // failed recording waits.
     let report = pass(&deps).await;
-    assert_eq!((report.rows, report.deleted, report.aborted), (4, 1, 3));
+    assert_eq!((report.rows, report.deleted, report.aborted), (4, 1, 2));
+    assert!(store.has_upload(&recording_output_key(org, failed, 1)));
     for rec in recordings {
         let owned = recording_output_key(org, rec, 2);
         assert!(store.has_object(&owned) && store.has_upload(&owned));
