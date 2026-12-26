@@ -213,7 +213,7 @@ assert_row "refused access" "can not be told" "sha256:a1b2c3d4e5f6 (count=1"
 assert_verdict "CAN NOT BE TOLD"
 teardown
 
-setup "M6 not found and metadata refusals are expected and engine busy is a fault"
+setup "not found and metadata refusals are expected and engine busy is a fault"
 write_day "$T/days/2026-12-24" 2026-12-24
 write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"logs":{"events":[{"ts":"2026-12-25T12:00:00.000Z","category":"refusal","reason":"room not found"},{"ts":"2026-12-25T12:01:00.000Z","category":"refusal","reason":"participant not found"},{"ts":"2026-12-25T12:02:00.000Z","category":"refusal","reason":"track not found"},{"ts":"2026-12-25T12:03:00.000Z","category":"refusal","reason":"permissions denied: cannot update metadata"}]}}')"
 judge_case --prev "$T/days/2026-12-24"
@@ -224,13 +224,13 @@ judge_case --prev "$T/days/2026-12-24"
 assert_row "refused access" "not clean" "the media engine is busy (1)"
 teardown
 
-setup "M2 unhealthy container turns restarts not clean"
+setup "unhealthy container turns restarts not clean"
 write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"health":"unhealthy"}')"
 judge_case
 assert_row "restarts" "not clean" "unhealthy at collection time"
 teardown
 
-setup "M3 unknown error lines mark lost work can not be told"
+setup "unknown error lines mark lost work can not be told"
 write_day "$T/days/2026-12-24" 2026-12-24
 write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"logs":{"events":[{"ts":"2026-12-25T08:00:00.000Z","category":"unknown_error","msg":"cannot accept a signalling connection"},{"ts":"2026-12-25T08:05:00.000Z","category":"unknown_error","unknownSha256":"deadbeef0123"}]}}')"
 judge_case --prev "$T/days/2026-12-24"
@@ -238,7 +238,7 @@ assert_row "lost work" "can not be told" "cannot accept a signalling connection 
 assert_row "lost work" "can not be told" "sha256:deadbeef0123 (count=1"
 teardown
 
-setup "M4 unreadable API or media logs turn refused access can not be told"
+setup "unreadable API or media logs turn refused access can not be told"
 write_day "$T/days/2026-12-24" 2026-12-24
 write_day "$T/days/2026-12-25" 2026-12-25 '{"apiContainer":{"name":"achilles-staging-server-1","present":true,"logs":{"readable":false,"httpRefusals":{"401":0,"403":0}}}}'
 judge_case --prev "$T/days/2026-12-24"
@@ -251,7 +251,7 @@ assert_row "lost work" "can not be told" "logs unreadable"
 assert_row "refused access" "can not be told" "logs unreadable"
 teardown
 
-setup "M9 no log line kept turns panics, lost work and refused access can not be told"
+setup "no log line kept turns panics, lost work and refused access can not be told"
 write_day "$T/days/2026-12-24" 2026-12-24
 write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"logs":{"oldestTs":null}}')"
 judge_case --prev "$T/days/2026-12-24"
@@ -260,14 +260,14 @@ assert_row "lost work" "can not be told" "no log line kept"
 assert_row "refused access" "can not be told" "no log line kept"
 teardown
 
-setup "M9 OOM killed container turns restarts not clean"
+setup "OOM killed container turns restarts not clean"
 write_day "$T/days/2026-12-24" 2026-12-24
 write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"oomKilled":true}')"
 judge_case --prev "$T/days/2026-12-24"
 assert_row "restarts" "not clean" "OOM killed"
 teardown
 
-setup "M9 media-wait-timeout and database not read on deploy restart and missing db row"
+setup "media-wait-timeout and database not read on deploy restart and missing db row"
 write_day "$T/days/2026-12-24" 2026-12-24
 write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"startedAt":"2026-12-25T03:02:00Z"}')"
 python3 -I - "$T/days/2026-12-25/day-1.json" <<'PY'
@@ -292,7 +292,7 @@ assert_row "restarts" "can not be told" "database not read"
 assert_row "meetings and recordings" "can not be told" "database read failed"
 teardown
 
-setup "M9 deploy status filter and deploy window bounds"
+setup "deploy status filter and deploy window bounds"
 write_day "$T/days/2026-12-24" 2026-12-24
 write_day "$T/days/2026-12-25" 2026-12-25 "$(media_json '{"startedAt":"2026-12-25T03:02:00Z"}')"
 python3 -I - "$T/days/2026-12-25/day-1.json" <<'PY'
@@ -315,7 +315,7 @@ judge_case --prev "$T/days/2026-12-24"
 assert_row "restarts" "not clean" "unexplained restart"
 teardown
 
-setup "M7 one missing container does not hide a crash on another container"
+setup "one missing container does not hide a crash on another container"
 write_day "$T/days/2026-12-24" 2026-12-24 '{"mediaContainers":[{"name":"m-1","present":true,"running":true,"restartCount":0,"imageDigest":"sha256:11","createdAt":"2026-12-20T00:00:00Z","startedAt":"2026-12-20T00:00:00Z","logs":{"readable":true,"oldestTs":"2026-12-20T00:00:05.000Z","gaps":[],"events":[]}},{"name":"m-2","present":true,"running":true,"restartCount":0,"imageDigest":"sha256:22","createdAt":"2026-12-20T00:00:00Z","startedAt":"2026-12-20T00:00:00Z","logs":{"readable":true,"oldestTs":"2026-12-20T00:00:05.000Z","gaps":[],"events":[]}}]}'
 write_day "$T/days/2026-12-25" 2026-12-25 '{"mediaContainers":[{"name":"m-1","present":true,"running":true,"restartCount":3,"imageDigest":"sha256:11","createdAt":"2026-12-20T00:00:00Z","startedAt":"2026-12-25T05:00:00Z","logs":{"readable":true,"oldestTs":"2026-12-20T00:00:05.000Z","gaps":[],"events":[]}},{"name":"m-2","present":false}]}'
 judge_case --prev "$T/days/2026-12-24"
