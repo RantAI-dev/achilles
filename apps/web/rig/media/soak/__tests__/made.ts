@@ -2,7 +2,7 @@
 import { buildConfig, buildPlan, minuteContext } from '../plan.ts';
 import type { ServerEnd, ServerEndsRead } from '../serverEnds.ts';
 import type { SessionLine } from '../sessions.ts';
-import type { Act, CalmMinute, CalmWayMetric, Sample, SoakConfig, SoakReport } from '../types.ts';
+import type { Act, CalmMinute, CalmWayMetric, Sample, SoakConfig, SoakReport, Span } from '../types.ts';
 
 export const sixGoodWays = (): CalmWayMetric[] =>
   [
@@ -87,6 +87,13 @@ export function sessionLines(untilMs: number, lossMs: number): SessionLine[] {
   return lines.sort((a, b) => a.t - b.t);
 }
 
+/** The three acts a run writes for one rest. A mark counts only inside its own rest. */
+export const restActs = (r: Span): Act[] => [
+  { t: T0 + r.start, kind: 'rest-start' },
+  { t: T0 + r.end - 5000, kind: 'rest-measure' },
+  { t: T0 + r.end, kind: 'rest-end' },
+];
+
 /** A realistic 8-hour fixture: every minute, rest, reload, and planned office is present. */
 export function healthyFixture() {
   const config = baseConfig(false);
@@ -129,7 +136,7 @@ export function healthyFixture() {
       acts.push({ t: T0 + o.endMs, kind: 'office-end', room: o.room, people: 0 });
     }
   }
-  for (const r of plan.rests) acts.push({ t: T0 + r.end - 5000, kind: 'rest-measure' });
+  for (const r of plan.rests) acts.push(...restActs(r));
   acts.push(
     { t: T0 + drainStartAt, kind: 'calm-leave', room: 'calm', people: 0 },
     { t: T0 + drainStartAt, kind: 'drain-start' },
