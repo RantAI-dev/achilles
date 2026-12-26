@@ -6,6 +6,7 @@ import { validity } from '../metrics/validity.ts';
 import { picturesOf, tonesOf, type Watched } from '../metrics/watch.ts';
 import { SIZES } from '../page/sizes.ts';
 import { numberOf } from '../signal/people.ts';
+import { unwrapStamp } from '../signal/strip.ts';
 import { upFaults, type UpMark } from '../stack/shape.ts';
 import { WATCH_MS } from '../starts/driveShare.ts';
 import { firstSoundAt } from '../starts/joinNumbers.ts';
@@ -68,11 +69,13 @@ export function worst(values: readonly Value[]): Value {
   return values.find((v) => typeof v === 'object') ?? Math.max(...(values as number[]));
 }
 
-function middle(values: readonly Value[]): Value {
+export function middle(values: readonly Value[]): Value {
   const missing = values.find((v) => v !== null && typeof v === 'object');
-  if (missing) return missing;
+  const told = values.filter((v): v is number | null => v === null || typeof v === 'number');
+  // Of three unmutes one may be lost to the instrument.
+  if (missing && told.length < 2) return missing;
   // `??` would take the median "never", which is null, for no value.
-  const found = median(values as (number | null)[]);
+  const found = median(told);
   return found === undefined ? { missing: 'no unmute was reached' } : found;
 }
 
@@ -91,7 +94,7 @@ function sound(events: readonly RigEvent[], watch: Watched, start: number, end: 
 function after(events: readonly RigEvent[], watch: Watched, asked: number, until: number) {
   const number = numberOf(numberFor(ANA), watch.source);
   return picturesOf(events, watch).filter(
-    (p) => p.saw === number && p.stamp !== null && p.stamp >= asked && p.t >= asked && p.t <= until,
+    (p) => p.saw === number && p.stamp !== null && unwrapStamp(p.stamp, p.t) >= asked && p.t >= asked && p.t <= until,
   );
 }
 

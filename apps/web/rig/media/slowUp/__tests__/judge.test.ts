@@ -30,10 +30,10 @@ describe('a row beside the reference', () => {
     }
   });
 
-  test('counts never of the candidate as worse, and never of both as no difference', () => {
+  test('counts never of the candidate as worse, and never of both as nothing good', () => {
     expect(row([gone(10, null)], 'a', 'gone').verdict).toBe('outside');
     expect(row([gone(null, 10)], 'a', 'gone').verdict).toBe('inside');
-    expect(row([gone(null, null)], 'a', 'gone').verdict).toBe('inside');
+    expect(row([gone(null, null)], 'a', 'gone').verdict).toBe('both');
   });
 
   test('takes the median of the differences of the pairs, and only three of them give a verdict', () => {
