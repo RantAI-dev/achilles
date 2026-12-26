@@ -8,11 +8,6 @@ set -euo pipefail
 
 out_dir="${ACHILLES_CLEAN_DAY_DIR:-/var/lib/achilles-staging/clean-day}"
 day="${1:-$(date -u -d yesterday +%Y-%m-%d)}"
-[[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || stg_die "invalid date (want YYYY-MM-DD): $day"
-date -u -d "${day}T00:00:00Z" +%Y-%m-%d >/dev/null 2>&1 || stg_die "invalid calendar date: $day"
-today_utc="$(date -u +%Y-%m-%d)"
-[[ "$day" < "$today_utc" ]] || stg_die "date must be before today UTC ($today_utc): $day"
-
 bin_dir="$(dirname "$0")"
 out_abs="$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$out_dir")"
 repo_root="$(git -C "$bin_dir" rev-parse --show-toplevel 2>/dev/null || true)"
