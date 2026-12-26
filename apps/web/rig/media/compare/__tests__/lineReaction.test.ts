@@ -83,7 +83,7 @@ describe('observing whether the server reacted on a rate step', () => {
     expect(formatReaction(entry!)).toBe('smaller after 4.2 s (720 to 180)');
   });
 
-  test('reports no smaller picture and no pause with frame rates when positive rows cover the step', () => {
+  test('reports no smaller picture and no pause when positive rows cover the step', () => {
     const events: RigEvent[] = [
       ...cover(-5, -1, 360, 15, 25),
       ...cover(0, 39, 360, 4, 100),
@@ -91,7 +91,7 @@ describe('observing whether the server reacted on a rate step', () => {
     ];
     const [entry] = read(events);
     expect(entry?.kind).toBe('no-reaction');
-    expect(formatReaction(entry!)).toBe('no smaller picture, no pause (15.0 to 4.0 fps)');
+    expect(formatReaction(entry!)).toBe('no smaller picture, no pause');
   });
 
   test('treats gaps over 3 s or missing heights as rows missing, unless a reaction was seen', () => {
@@ -152,7 +152,7 @@ describe('observing whether the server reacted on a rate step', () => {
     expect(formatReaction(read(atStart)[0]!)).toBe('resubscribed');
   });
 
-  test('compares with the greatest height seen before the step and in it so far', () => {
+  test('compares with the last height before the step and any higher one seen in it', () => {
     // Before 180, during 360 then back to 180.
     const roseThenFell: RigEvent[] = [
       stat(-1, { frameHeight: 180, framesDecoded: 100, packets: 200, packetsLost: 0 }),
@@ -171,14 +171,14 @@ describe('observing whether the server reacted on a rate step', () => {
     ];
     expect(formatReaction(read(peakedInStep)[0]!)).toBe('smaller after 6.0 s (720 to 360)');
 
-    // Earlier higher row before the step beats a lower last row.
+    // Earlier higher row before the step does not override a lower last row.
     const lowLast: RigEvent[] = [
       stat(-5, { frameHeight: 360, framesDecoded: 50, packets: 100, packetsLost: 0 }),
       stat(-1, { frameHeight: 180, framesDecoded: 90, packets: 180, packetsLost: 0 }),
       ...cover(0, 39, 180),
       ...painted(-5, 40),
     ];
-    expect(formatReaction(read(lowLast)[0]!)).toBe('smaller after 0.0 s (360 to 180)');
+    expect(formatReaction(read(lowLast)[0]!)).toBe('already at lowest height (180)');
 
     // Earlier lower row before the step does not mask a higher last row.
     const lowFirst: RigEvent[] = [
@@ -196,6 +196,28 @@ describe('observing whether the server reacted on a rate step', () => {
       ...painted(-5, 40),
     ];
     expect(formatReaction(read(lowFirstThenLow)[0]!)).toBe('smaller after 0.0 s (360 to 180)');
+
+    // A picture that fell in rate400 and stayed at 180 in rate600 is already at lowest height in rate600.
+    const twoSteps = timelineOf(['rate400', 'rate600']);
+    const twoMarks: StepMark[] = [
+      { step: 'clean', start: START - 50_000, end: START },
+      { step: 'rate400', start: START, end: END },
+      { step: 'clean', start: END, end: END + 70_000 },
+      { step: 'rate600', start: END + 70_000, end: END + 110_000 },
+      { step: 'clean', start: END + 110_000, end: END + 180_000 },
+    ];
+    const stayLow: RigEvent[] = [
+      stat(-1, { frameHeight: 360, framesDecoded: 50, packets: 100, packetsLost: 0 }),
+      ...cover(0, 39, 180, 15, 100),
+      ...cover(40, 109, 180, 15, 700),
+      ...cover(110, 149, 180, 15, 1800),
+      ...painted(-1, 150),
+    ];
+    const both = read(stayLow, twoMarks, twoSteps);
+    expect(both.map((e) => formatReaction(e))).toEqual([
+      'smaller after 0.0 s (360 to 180)',
+      'already at lowest height (180)',
+    ]);
   });
 
   test('ignores zero frame heights, outgoing rows (even for same viewer), and non-camera sources', () => {
