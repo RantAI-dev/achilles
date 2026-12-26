@@ -532,8 +532,9 @@ pub(super) async fn insert_host_stay(
 
 /// The intervals in which a Stay holds, for each connection of each person. A Stay ends at the
 /// earliest answer with a higher revision, so one that was stored after a later withdrawal holds
-/// at no time and is left out. One statement reads everything, so the counter, the clock and the
-/// rows belong together.
+/// at no time and is left out. It begins after every withdrawal with a lower revision, also when
+/// the clock was set back in between, so two intervals touch only when nobody withdrew between
+/// them. One statement reads everything, so the counter, the clock and the rows belong together.
 pub(crate) async fn consent_view(
     conn: &mut PgConnection,
     recording_id: Uuid,
@@ -546,21 +547,27 @@ pub(crate) async fn consent_view(
                         WHERE recording_id = $1 AND kind = 'capture' \
                     ), 0) AS consent_seq \
          ), answers AS ( \
-             SELECT participant_id, connection_id, revision, decision, decided_at, \
-                    min(decided_at) OVER ( \
-                        PARTITION BY participant_id, connection_id \
-                        ORDER BY revision \
-                        ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING \
-                    ) AS ended_at \
+             SELECT participant_id, connection_id, revision, decision, \
+                    (extract(epoch FROM decided_at) * 1000000)::bigint AS decided_us \
              FROM meeting_recording_consents \
              WHERE recording_id = $1 \
                AND org_id = (SELECT org_id FROM meeting_recordings WHERE id = $1) \
-         ), stays AS ( \
-             SELECT participant_id::text AS identity, connection_id, revision, \
-                    (extract(epoch FROM decided_at) * 1000000)::bigint AS from_us, \
-                    (extract(epoch FROM ended_at) * 1000000)::bigint AS to_us \
+         ), bounds AS ( \
+             SELECT participant_id::text AS identity, connection_id, revision, decision, \
+                    GREATEST(decided_us, 1 + max(decided_us) FILTER (WHERE decision = 'withdraw') \
+                        OVER (of_connection ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) \
+                    ) AS from_us, \
+                    min(decided_us) OVER ( \
+                        of_connection ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING \
+                    ) AS to_us \
              FROM answers \
-             WHERE decision = 'stay' AND (ended_at IS NULL OR ended_at > decided_at) \
+             WINDOW of_connection AS ( \
+                 PARTITION BY participant_id, connection_id ORDER BY revision \
+             ) \
+         ), stays AS ( \
+             SELECT identity, connection_id, revision, from_us, to_us \
+             FROM bounds \
+             WHERE decision = 'stay' AND (to_us IS NULL OR to_us > from_us) \
          ) \
          SELECT h.server_now_us, h.consent_seq, s.identity, s.connection_id, s.from_us, s.to_us \
          FROM head h \

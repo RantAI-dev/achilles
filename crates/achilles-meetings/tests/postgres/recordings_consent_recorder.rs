@@ -665,6 +665,20 @@ async fn the_highest_revision_wins_whatever_the_order_of_arrival() {
         // A Stay after a Stay: two intervals that touch.
         (stay("twice", 1), 10),
         (stay("twice", 2), 25),
+        // The clock was set back after a withdrawal, so the Stay behind it has an earlier time.
+        (stay("back", 1), 10),
+        (withdraw("back", 2), 60),
+        (stay("back", 3), 40),
+        (stay("back", 4), 70),
+        // The same, and taken back again before the clock had come that far.
+        (stay("again", 1), 10),
+        (withdraw("again", 2), 60),
+        (stay("again", 3), 40),
+        (withdraw("again", 4), 50),
+        // A withdrawal and a Stay in the same microsecond do not touch either.
+        (stay("both", 1), 10),
+        (withdraw("both", 2), 40),
+        (stay("both", 3), 40),
     ] {
         store_at(&db.pool, rec, &ben, input, base + at).await;
     }
@@ -680,6 +694,12 @@ async fn the_highest_revision_wins_whatever_the_order_of_arrival() {
     assert_eq!(
         bens,
         vec![
+            ("again".to_owned(), 10, Some(40)),
+            ("back".to_owned(), 10, Some(40)),
+            ("back".to_owned(), 61, Some(70)),
+            ("back".to_owned(), 70, None),
+            ("both".to_owned(), 10, Some(40)),
+            ("both".to_owned(), 41, None),
             ("skip".to_owned(), 10, Some(30)),
             ("twice".to_owned(), 10, Some(25)),
             ("twice".to_owned(), 25, None),
