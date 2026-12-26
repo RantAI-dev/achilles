@@ -111,7 +111,7 @@ class FakeLocalParticipant {
   private off(source: Source) { if (this[FLAGS[source]]) FakeRoom.timesOff += 1; }
   async setMicrophoneEnabled(on: boolean) {
     if (on) await FakeRoom.micOn;
-    else this.off('microphone');
+    else { this.off('microphone'); FakeRoom.micAskedOff += 1; }
     this.isMicrophoneEnabled = on;
     this.changed('microphone', on);
   }
@@ -197,6 +197,8 @@ export class FakeRoom {
   static shareConfirmed: Promise<void> | null = null;
   /** How often a device was turned off since the page opened. */
   static timesOff = 0;
+  /** How often the page asked for the microphone to go off, also when it was off. */
+  static micAskedOff = 0;
   /** How often the page connected to the media room since it opened. */
   static connects = 0;
   /** What connecting to the media room waits for; a rejection refuses it. */
@@ -272,6 +274,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
   FakeRoom.senderReady = null;
   FakeRoom.shareConfirmed = null;
   FakeRoom.timesOff = 0;
+  FakeRoom.micAskedOff = 0;
   FakeRoom.connects = 0;
   FakeRoom.connecting = null;
   FakeRoom.published = [];
