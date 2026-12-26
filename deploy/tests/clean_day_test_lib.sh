@@ -37,7 +37,7 @@ write_day() {
   local dir="$1" date="$2"
   shift 2
   mkdir -p "$dir"
-  python3 -I - "$dir/day.json" "$date" "$@" <<'PY'
+  python3 -I - "$dir/day-1.json" "$date" "$@" <<'PY'
 import json, sys
 from datetime import datetime, timedelta, timezone
 
@@ -46,11 +46,12 @@ overrides = json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}
 next_date = (datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%d")
 
 doc = {
-    "schemaVersion": 1,
+    "schemaVersion": 2,
     "date": date,
     "collectedAt": f"{next_date}T00:15:00Z",
     "windowStart": f"{date}T00:00:00Z",
     "windowEnd": f"{next_date}T00:00:00Z",
+    "mediaServer": "achilles",
     "mediaContainers": [
         {
             "name": "achilles-staging-media-1",
@@ -94,7 +95,8 @@ doc = {
     "database": {
         "collected": True,
         "meetingsHeld": 4,
-        "meetingWindows": [],
+        "openMeetingStartEpochs": [],
+        "sessionJoinEpochs": [],
         "recordingsStarted": 3,
         "recordingsReady": 3,
         "recordingsFailed": 0,

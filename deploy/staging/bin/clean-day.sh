@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Daily wrapper for the staging clean-day report: collects yesterday (UTC) and judges it against
 # the newest earlier day folder and verdict. Keeps all output outside the repository.
+# Note: recorder containers and restarts/panics of the API server are not read.
 set -euo pipefail
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -11,7 +12,14 @@ day="${1:-$(date -u -d yesterday +%Y-%m-%d)}"
 
 api_container="${ACHILLES_CLEAN_DAY_API_CONTAINER:-${STG_PROJECT}-server-1}"
 pg_container="${ACHILLES_CLEAN_DAY_PG_CONTAINER:-${STG_PROJECT}-postgres-1}"
-media_list="${ACHILLES_CLEAN_DAY_MEDIA_CONTAINERS:-${STG_PROJECT}-livekit-1}"
+
+media_server="$(stg_media_server 2>/dev/null || printf 'invalid')"
+if [ "$media_server" = invalid ]; then
+  media_service="media"
+else
+  media_service="$(stg_media_service "$media_server")"
+fi
+media_list="${ACHILLES_CLEAN_DAY_MEDIA_CONTAINERS:-${STG_PROJECT}-${media_service}-1}"
 
 read -r -a media_containers <<<"$media_list"
 [ "${#media_containers[@]}" -gt 0 ] || stg_die "ACHILLES_CLEAN_DAY_MEDIA_CONTAINERS is empty"
@@ -20,14 +28,14 @@ bin_dir="$(dirname "$0")"
 "$bin_dir/clean-day-collect.sh" \
   --out "$out_dir" \
   --date "$day" \
+  --media-server "$media_server" \
   --api-container "$api_container" \
   --pg-container "$pg_container" \
   --deploy-state-dir "$STG_STATE" \
   --backups-dir "$STG_BACKUPS" \
   "${media_containers[@]}" >/dev/null
 
-# Find the newest earlier date folder with day.json and the newest earlier verdict.json, so a
-# missed timer run does not reset the count or drop restart comparisons.
+# Find the newest earlier date folder with day-*.json and the newest earlier verdict.json.
 prev_day_dir=""
 prev_verdict_file=""
 if [ -d "$out_dir" ]; then
@@ -36,7 +44,7 @@ if [ -d "$out_dir" ]; then
     name="${d##*/}"
     [[ "$name" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
     [[ "$name" < "$day" ]] || continue
-    if [ -f "$d/day.json" ]; then
+    if compgen -G "$d/day-*.json" >/dev/null; then
       prev_day_dir="$d"
     fi
     if [ -f "$d/verdict.json" ]; then

@@ -59,6 +59,8 @@ case "\$cmd" in
 2026-12-25T00:00:10.000000000Z {"ts":"2026-12-25T00:00:10.000Z","level":"info","msg":"joined","name":"Alice Example","token":"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhIn0.sig_secret_value","addr":"203.0.113.42","room":"room-secret-title"}
 2026-12-25T00:02:00.000000000Z {"ts":"2026-12-25T00:02:00.000Z","level":"info","msg":"join refused","status":401,"reason":"invalid token: expired","name":"Alice Example","token":"tok_planted_secret_9876543210","addr":"203.0.113.42"}
 2026-12-25T00:10:00.000000000Z {"ts":"2026-12-25T00:10:00.000Z","level":"info","msg":"join refused","status":400,"reason":"weird bearer tok_reason_secret_123456 from alice@example.com at 203.0.113.42"}
+2026-12-25T00:10:30.000000000Z {"ts":"2026-12-25T00:10:30.000Z","level":"warn","msg":"the API server refused an event","event":"participant_left","lost":1}
+2026-12-25T00:10:40.000000000Z thread 'tokio-runtime-worker' panicked at src/foo.rs:12:5: boom
 2026-12-25T00:11:00.000000000Z {"ts":"2026-12-25T00:11:00.000Z","level":"info","msg":"request completed","status":403,"route":"/api/v1/meetings","request_id":"req-123"}
 LOGS
     else
@@ -76,13 +78,14 @@ chmod +x "$T/fakebin/docker"
 PATH="$T/fakebin:$PATH" bash "$COLLECT" \
   --out "$T/out" \
   --date 2026-12-25 \
+  --media-server achilles \
   --api-container fake-api \
   --pg-container fake-pg \
   --deploy-state-dir "$T/state" \
   --backups-dir "$T/backups" \
   fake-media >"$T/out.log" 2>"$T/err.log" || fail "collect failed: $(cat "$T/err.log")"
 
-day_json="$T/out/2026-12-25/day.json"
+day_json="$T/out/2026-12-25/day-1.json"
 [ -f "$day_json" ] || fail "missing $day_json"
 python3 -I - "$day_json" <<'PY' || fail "collected day.json shape mismatch"
 import json, sys
@@ -92,6 +95,9 @@ assert mc["logs"]["oldestTs"] == "2026-12-20T00:00:05.000Z", mc["logs"]
 assert len(mc["logs"]["gaps"]) == 1, mc["logs"]
 for ev in mc["logs"]["events"]:
     assert "known" not in ev, f"known must only be computed in judge: {ev}"
+cats = {(ev["category"], ev.get("patternId")) for ev in mc["logs"]["events"]}
+assert ("panic", "rust_thread_panic") in cats, cats
+assert ("lost_work", "api_refused_event") in cats, cats
 PY
 
 if grep -qvE '^(inspect |image inspect |logs --timestamps |exec -i -e PGOPTIONS=-c default_transaction_read_only=on )' "$T/docker.calls"; then
@@ -113,6 +119,38 @@ fi
 
 bash "$JUDGE" --day "$T/out/2026-12-25" --patterns "$PATTERNS" >"$T/jline" 2>"$T/jerr" || fail "judge failed on collected folder: $(cat "$T/jerr")"
 grep -q 'unknown refusal reason:' "$T/jline" || fail "expected unknown refusal reason in: $(cat "$T/jline")"
+teardown
+
+setup "installed layout from install.sh loop runs clean-day.sh"
+mkdir -p "$T/inst/bin" "$T/out" "$T/etc" "$T/state" "$T/backups" "$T/fakebin"
+printf 'ACHILLES_MEDIA_SERVER=achilles\n' >"$T/etc/staging.env"
+cat >"$T/fakebin/docker" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  inspect) printf '[{"Image":"sha256:9999","Created":"2026-12-20T00:00:00Z","RestartCount":0,"State":{"Status":"running","Running":true,"ExitCode":0,"OOMKilled":false,"StartedAt":"2026-12-20T00:00:00Z"}}]\n' ;;
+  image) printf '["ghcr.io/example/media@sha256:1111"]\n' ;;
+  logs) printf '2026-12-20T00:00:05.000000000Z {"ts":"2026-12-20T00:00:05.000Z","level":"info","msg":"up"}\n' ;;
+  exec) printf '{"collected":true,"meetingsHeld":1,"openMeetingStartEpochs":[],"sessionJoinEpochs":[],"recordingsStarted":1,"recordingsReady":1,"recordingsFailed":0,"recordingsOpen":0,"recordingsOpenStale":0,"recordingsWithoutFile":0,"longestDurationSeconds":60,"byBackend":[]}\n' ;;
+  *) exit 99 ;;
+esac
+EOF
+chmod +x "$T/fakebin/docker"
+# Extract install.sh's own bin copy loop (never a second list) and run it into $T/inst/bin.
+loop_code="$(awk '/^for script in "\$SRC_DIR"\/bin\/\*\.sh; do/{flag=1} /^# 7\. Install systemd units/{flag=0} flag' "$BIN/install.sh")"
+[ -n "$loop_code" ] || fail "could not extract install.sh copy loop"
+run_action() { shift; local args=(); while [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; *) args+=("$1"); shift ;; esac; done; "${args[@]}"; }
+SRC_DIR="$here/../staging" STG_HOME="$T/inst" eval "$loop_code"
+[ -f "$T/inst/bin/clean-day-patterns.tsv" ] || fail "patterns tsv was not installed by install.sh loop"
+[ -f "$T/inst/bin/clean_day_collect.py" ] || fail "collector py was not installed by install.sh loop"
+[ -f "$T/inst/bin/clean_day_judge.py" ] || fail "judge py was not installed by install.sh loop"
+PATH="$T/fakebin:$PATH" \
+  ACHILLES_CLEAN_DAY_DIR="$T/out" \
+  ACHILLES_STAGING_ETC="$T/etc" \
+  ACHILLES_STAGING_HOME="$T/inst" \
+  ACHILLES_STAGING_BACKUPS="$T/backups" \
+  bash "$T/inst/bin/clean-day.sh" 2026-12-25 >"$T/iline" 2>"$T/ierr" || fail "installed clean-day.sh failed: $(cat "$T/ierr")"
+[ -f "$T/out/2026-12-25/day-1.json" ] && [ -f "$T/out/2026-12-25/verdict-1.json" ] && [ -f "$T/out/2026-12-25/verdict.json" ] \
+  || fail "installed run did not write numbered day/verdict files"
 teardown
 
 finish_suite "clean_day_collect_test"

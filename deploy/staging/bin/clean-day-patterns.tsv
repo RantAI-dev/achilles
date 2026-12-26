@@ -16,9 +16,11 @@
 #   - shell/api/mod.rs, shell/api/error.rs
 media_engine_panic	panic	msg	exact	media engine panicked, the process stops	-	media engine panicked	{"ts":"2026-12-25T10:00:00.000Z","level":"error","msg":"media engine panicked, the process stops","file":"src/host.rs","line":42,"column":5}
 go_runtime_panic	panic	line	regex	(panic:|fatal error:)	-	runtime panic	2026-12-25T10:00:00.000000000Z panic: runtime error: invalid memory address
+rust_thread_panic	panic	line	regex	thread '.*' panicked at	-	rust thread panic	2026-12-25T10:00:00.000000000Z thread 'tokio-runtime-worker' panicked at src/foo.rs:12:5: boom
 room_end_not_told	lost_work	msg	exact	the end of a room was not told	-	the end of a room was not told	{"ts":"2026-12-25T10:00:00.000Z","level":"error","msg":"the end of a room was not told","event":"room_finished","why":"too many events wait for the API server","lost":1}
 engine_events_lost	lost_work	msg	exact	events of the media engine were lost	-	events of the media engine were lost	{"ts":"2026-12-25T10:00:00.000Z","level":"warn","msg":"events of the media engine were lost","count":3}
 event_not_told	lost_work	msg	exact	an event was not told	-	an event was not told	{"ts":"2026-12-25T10:00:00.000Z","level":"warn","msg":"an event was not told","event":"participant_left","why":"the API server refused it","lost":1}
+api_refused_event	lost_work	msg	exact	the API server refused an event	-	the API server refused an event	{"ts":"2026-12-25T10:00:00.000Z","level":"warn","msg":"the API server refused an event","event":"participant_left","lost":1}
 shutdown_events_left	lost_work	msg	exact	the process ends with events the API server has not taken	-	process ended with undelivered events	{"ts":"2026-12-25T10:00:00.000Z","level":"error","msg":"the process ends with events the API server has not taken","events":2,"ends_of_rooms":1}
 shutdown_cut_off	lost_work	msg	exact	the shutdown was cut off	-	the shutdown was cut off	{"ts":"2026-12-25T10:00:00.000Z","level":"error","msg":"the shutdown was cut off","why":"TimeUp"}
 refuse_server_full	refusal	reason	exact	the server has no room for another connection	fault	the server has no room for another connection	{"ts":"2026-12-25T10:00:00.000Z","level":"info","msg":"join refused","status":503,"reason":"the server has no room for another connection"}
