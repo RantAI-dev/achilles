@@ -268,6 +268,19 @@ assert f"FROM meetings WHERE kind = 'call' AND started_at {since}" in joins, "th
 PY
 teardown
 
+setup "the times the query gives keep the fraction of a second"
+python3 -I - "$BIN/clean-day.sql" <<'PY' || fail "a time is rounded"
+import re, sys
+query = " ".join(re.sub(r"--.*", "", open(sys.argv[1]).read()).split())
+for time in (
+    "json_agg(EXTRACT(EPOCH FROM started_at) ORDER BY started_at)",
+    "SELECT EXTRACT(EPOCH FROM joined_at) AS e FROM meeting_participant_sessions",
+    "UNION SELECT EXTRACT(EPOCH FROM started_at) FROM meetings",
+):
+    assert time in query, time
+PY
+teardown
+
 # The query compares with fixed words. If the product renames one, the query finds nothing, and a count
 # of 0 reads like a day without a fault. Then change clean-day.sql as well.
 setup "the words the query asks for are those the product writes"

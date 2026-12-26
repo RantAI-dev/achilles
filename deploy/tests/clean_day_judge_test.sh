@@ -500,4 +500,14 @@ assert_row "refused access" "clean"
 teardown
 
 # 03:02:00 is 1798167720.
+setup "someone who joined, or a meeting that began, a tenth of a second before a restart counts"
+write_day 2026-12-24
+write_day 2026-12-25 '{"startedAt":"2026-12-25T03:02:00.900000000Z"}' "{$DEPLOY,\"database\":{\"sessionJoinEpochs\":[1798167720.800000]}}"
+judge_case
+assert_row "restarts" "can not be told" "someone joined in the 24h before"
+write_day 2026-12-25 '{"startedAt":"2026-12-25T03:02:00.900000000Z"}' "{$DEPLOY,\"database\":{\"openMeetingStartEpochs\":[1798167720.800000]}}"
+judge_case
+assert_row "restarts" "not clean" "cut a running meeting"
+teardown
+
 finish_suite "clean_day_judge_test"
