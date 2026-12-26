@@ -111,6 +111,7 @@ cat >"$M/media.log" <<'LOG'
 2026-12-25T09:01:00.000000000Z {"level":"info","msg":"out of order"}
 2026-12-25T12:01:00.000000000Z {"level":"info","msg":"x"}
 2026-12-26T00:00:00.000000000Z thread 'main' (7) panicked at src/after.rs:4:5:
+2026-12-26T00:00:05.000000000Z {"level":"info","msg":"x"}
 2026-12-25T12:02:00.000000000Z thread 'main' (8) panicked at src/main.rs:4:5:
 LOG
 run_day 2026-12-25 || fail "$(cat "$T/err")"
