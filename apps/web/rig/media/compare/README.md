@@ -142,11 +142,14 @@ the state changes, so its log without a line means that the state never changed.
 `## Did the server react to the slow line` sits before the tables of numbers and lists, for each
 counted pair, side, received camera and rate step (`rate400`, `rate600`), whether the viewer saw a
 smaller height or a pause while the sender kept painting, with the time from the start of the step.
-It reads only the viewer's inbound camera stats and never the sender's outgoing rows, and names
-missing rows, a picture already at the lowest layer height, or an unreached step instead of calling
-them `no reaction`. If a side shows `no reaction` in every run of a step, one sentence above the
-table notes that its other numbers for that step mean little. The section is information only and
-changes no limit, no exit code, and voids nothing.
+It reads the viewer's inbound camera stats and what the sender painted (never the sender's outgoing
+stats rows), and names missing rows, a step with gaps over 3 s in positive-height rows, a
+resubscribed receiver, a picture already at the lowest layer height, or an unreached step instead of
+calling them `no smaller picture, no pause`. If a side shows `no smaller picture, no pause` in every
+run of a step, one sentence above the table notes that its other numbers for that step mean little.
+With one packet per second a pause is not seen, and a sender that makes its own picture smaller
+reads as `smaller`. The section is information only and changes no limit, no exit code, and voids
+nothing.
 
 ## What the rig can not say
 
