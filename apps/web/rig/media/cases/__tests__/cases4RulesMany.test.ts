@@ -42,10 +42,10 @@ const lateOfferWrong = (delayMs: number): Wrong => {
     event(e: RigEvent) {
       if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer' || full !== null) return e;
       const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
-      if (Object.keys(map).length !== 200) return e;
+      if (Object.keys(map).length !== 60) return e;
       full = { ...map };
       const partial: Record<string, string> = {};
-      for (let i = 1; i <= 190; i++) partial[String(i)] = map[String(i)]!;
+      for (let i = 1; i <= 50; i++) partial[String(i)] = map[String(i)]!;
       return { ...e, detail: { ...e.detail, midToTrackId: partial, sdp: sdpWith(partial) } };
     },
     adds: {
@@ -66,7 +66,7 @@ const sdpOfferWrong = (options: Parameters<typeof sdpWith>[1]): Wrong => ({
   event: (e) => {
     if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer') return e;
     const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
-    if (Object.keys(map).length !== 200) return e;
+    if (Object.keys(map).length !== 60) return e;
     return { ...e, detail: { ...e.detail, sdp: sdpWith(map, options) } };
   },
 });
@@ -79,12 +79,20 @@ const ROWS: Row[] = [
     checkOrReason: '',
   },
   {
-    name: 'many-tracks: fewer than 200 tracks published in setup',
+    name: 'many-tracks: passes with a server that takes 60 tracks in one order and no more',
+    which: through(manyTracks, (stage) => ({
+      wired: { ...stage.wired, subscribe: async (who, sids) => void (sids.length <= 60 && (await stage.wired.subscribe(who, sids))) },
+    })),
+    result: 'pass',
+    checkOrReason: '',
+  },
+  {
+    name: 'many-tracks: fewer than 60 tracks published in setup',
     which: through(manyTracks, (stage) => ({
       wired: { ...stage.wired, senders: () => Promise.resolve() },
     })),
     result: 'not-tested',
-    checkOrReason: 'only 0 of 200 tracks were published within 45 s',
+    checkOrReason: 'only 0 of 60 tracks were published within 45 s',
   },
   {
     name: 'many-tracks: a sender stopped before all tracks offered',
@@ -95,11 +103,11 @@ const ROWS: Row[] = [
           ...stage.host,
           people: async () => {
             const list = await stage.host.people();
-            if (!called && list.length >= 200) {
+            if (!called && list.length >= 60) {
               called = true;
               return list;
             }
-            return list.slice(0, 150);
+            return list.slice(0, 40);
           },
         },
       };
@@ -108,7 +116,7 @@ const ROWS: Row[] = [
       event: (e) => {
         if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer') return e;
         const map = { ...((e.detail?.midToTrackId ?? {}) as Record<string, string>) };
-        delete map['200'];
+        delete map['60'];
         return { ...e, detail: { ...e.detail, midToTrackId: map } };
       },
     },
@@ -126,7 +134,7 @@ const ROWS: Row[] = [
             const list = await stage.host.people();
             calls++;
             // Call 1 is setup, call 2 is checkSenders after until; drop on call 3 (after waitFor expires).
-            return calls >= 3 ? list.slice(0, 150) : list;
+            return calls >= 3 ? list.slice(0, 40) : list;
           },
         },
       };
@@ -135,7 +143,7 @@ const ROWS: Row[] = [
       event: (e) => {
         if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer') return e;
         const map = { ...((e.detail?.midToTrackId ?? {}) as Record<string, string>) };
-        delete map['200'];
+        delete map['60'];
         return { ...e, detail: { ...e.detail, midToTrackId: map } };
       },
     },
@@ -152,7 +160,7 @@ const ROWS: Row[] = [
           people: async () => {
             const list = await stage.host.people();
             calls++;
-            return calls >= 2 ? list.slice(0, 150) : list;
+            return calls >= 2 ? list.slice(0, 40) : list;
           },
         },
       };
@@ -177,14 +185,14 @@ const ROWS: Row[] = [
           people: async () => {
             const list = await stage.host.people();
             calls++;
-            return calls >= 2 ? list.slice(0, 150) : list;
+            return calls >= 2 ? list.slice(0, 40) : list;
           },
         },
       };
     }),
     wrong: {
       adds: {
-        after: (e) => e.who === 'ana' && e.name === 'signal.offer' && Object.keys((e.detail?.midToTrackId ?? {}) as object).length === 200,
+        after: (e) => e.who === 'ana' && e.name === 'signal.offer' && Object.keys((e.detail?.midToTrackId ?? {}) as object).length === 60,
         ms: 500,
         what: {
           name: 'signal.offer',
@@ -207,11 +215,11 @@ const ROWS: Row[] = [
           if (e.detail?.id === 99 && firstOfferT) return { ...e, t: firstOfferT };
           if (full !== null) return e;
           const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
-          if (Object.keys(map).length !== 200) return e;
+          if (Object.keys(map).length !== 60) return e;
           full = { ...map };
           firstOfferT = e.t;
           const partial: Record<string, string> = {};
-          for (let i = 1; i <= 190; i++) partial[String(i)] = map[String(i)]!;
+          for (let i = 1; i <= 50; i++) partial[String(i)] = map[String(i)]!;
           return { ...e, detail: { ...e.detail, midToTrackId: partial, sdp: sdpWith(partial) } };
         },
         adds: {
@@ -259,13 +267,13 @@ const ROWS: Row[] = [
           ...stage.host,
           people: async () => {
             const list = await stage.host.people();
-            if (!called && list.length >= 200) {
+            if (!called && list.length >= 60) {
               called = true;
               return list;
             }
             return list.map((p) => ({
               ...p,
-              tracks: (p.tracks ?? []).map((t) => (t.sid === 'TR_load_200' ? { ...t, sid: 'TR_load_new_200' } : t)),
+              tracks: (p.tracks ?? []).map((t) => (t.sid === 'TR_load_60' ? { ...t, sid: 'TR_load_new_60' } : t)),
             }));
           },
         },
@@ -275,7 +283,7 @@ const ROWS: Row[] = [
       event: (e) => {
         if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer') return e;
         const map = { ...((e.detail?.midToTrackId ?? {}) as Record<string, string>) };
-        delete map['200'];
+        delete map['60'];
         return { ...e, detail: { ...e.detail, midToTrackId: map } };
       },
     },
@@ -283,7 +291,7 @@ const ROWS: Row[] = [
     checkOrReason: 'a sender stopped',
   },
   {
-    name: 'many-tracks: server sends 190 then 200 passes',
+    name: 'many-tracks: server sends 50 then 60 passes',
     which: manyTracks,
     wrong: lateOfferWrong(200),
     result: 'pass',
@@ -317,7 +325,7 @@ const ROWS: Row[] = [
       event: (e) => {
         if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer') return e;
         const map = { ...((e.detail?.midToTrackId ?? {}) as Record<string, string>) };
-        delete map['200'];
+        delete map['60'];
         return { ...e, detail: { ...e.detail, midToTrackId: map } };
       },
     },
@@ -331,7 +339,7 @@ const ROWS: Row[] = [
       event: (e) => {
         if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer') return e;
         const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
-        if (Object.keys(map).length !== 200) return e;
+        if (Object.keys(map).length !== 60) return e;
         const next = { ...map, dup: map['1']! };
         return { ...e, detail: { ...e.detail, midToTrackId: next, sdp: sdpWith(next) } };
       },
@@ -346,7 +354,7 @@ const ROWS: Row[] = [
       event: (e) => {
         if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer') return e;
         const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
-        if (Object.keys(map).length !== 200) return e;
+        if (Object.keys(map).length !== 60) return e;
         return { ...e, detail: { ...e.detail, sdp: 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:1\r\n' } };
       },
     },
@@ -361,7 +369,7 @@ const ROWS: Row[] = [
       event: (e) => {
         if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer') return e;
         const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
-        if (Object.keys(map).length !== 200) return e;
+        if (Object.keys(map).length !== 60) return e;
         const { sdp: _sdp, ...rest } = e.detail ?? {};
         return { ...e, detail: rest };
       },
@@ -425,7 +433,7 @@ const ROWS: Row[] = [
     checkOrReason: '',
   },
   {
-    name: 'many-tracks: first offer at 8 s with all 200, busy returns not-tested',
+    name: 'many-tracks: first offer at 8 s with all 60, busy returns not-tested',
     which: manyTracksWith(() => 4),
     wrong: (() => {
       let full: Record<string, string> | null = null;
@@ -433,7 +441,7 @@ const ROWS: Row[] = [
         event(e: RigEvent) {
           if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer' || full !== null) return e;
           const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
-          if (Object.keys(map).length !== 200) return e;
+          if (Object.keys(map).length !== 60) return e;
           full = { ...map };
           return null;
         },
@@ -455,7 +463,7 @@ const ROWS: Row[] = [
     checkOrReason: 'complete after 8.00 s on a busy machine',
   },
   {
-    name: 'many-tracks: first offer at 8 s with all 200, calm fails',
+    name: 'many-tracks: first offer at 8 s with all 60, calm fails',
     which: manyTracksWith(() => 1),
     wrong: (() => {
       let full: Record<string, string> | null = null;
@@ -463,7 +471,7 @@ const ROWS: Row[] = [
         event(e: RigEvent) {
           if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer' || full !== null) return e;
           const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
-          if (Object.keys(map).length !== 200) return e;
+          if (Object.keys(map).length !== 60) return e;
           full = { ...map };
           return null;
         },
@@ -491,7 +499,7 @@ const ROWS: Row[] = [
       event: (e) => {
         if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer') return e;
         const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
-        if (Object.keys(map).length === 200) return null;
+        if (Object.keys(map).length === 60) return null;
         return e;
       },
     },
@@ -505,7 +513,7 @@ const ROWS: Row[] = [
       event: (e) => {
         if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer') return e;
         const map = { ...((e.detail?.midToTrackId ?? {}) as Record<string, string>) };
-        delete map['200'];
+        delete map['60'];
         return { ...e, detail: { ...e.detail, midToTrackId: map } };
       },
     },
@@ -524,7 +532,7 @@ const ROWS: Row[] = [
     which: manyTracks,
     wrong: {
       adds: {
-        after: (e) => e.who === 'ana' && e.name === 'signal.offer' && Object.keys((e.detail?.midToTrackId ?? {}) as object).length === 200,
+        after: (e) => e.who === 'ana' && e.name === 'signal.offer' && Object.keys((e.detail?.midToTrackId ?? {}) as object).length === 60,
         ms: 500,
         what: {
           name: 'signal.offer',
@@ -545,10 +553,10 @@ const ROWS: Row[] = [
         event(e: RigEvent) {
           if (e.k !== 'state' || e.who !== 'ana' || e.name !== 'signal.offer' || full !== null) return e;
           const map = (e.detail?.midToTrackId ?? {}) as Record<string, string>;
-          if (Object.keys(map).length !== 200) return e;
+          if (Object.keys(map).length !== 60) return e;
           full = { ...map };
           const partial: Record<string, string> = {};
-          for (let i = 1; i <= 190; i++) partial[String(i)] = map[String(i)]!;
+          for (let i = 1; i <= 50; i++) partial[String(i)] = map[String(i)]!;
           return { ...e, detail: { ...e.detail, midToTrackId: partial } };
         },
         adds: {
@@ -562,7 +570,7 @@ const ROWS: Row[] = [
             name: 'signal.offer',
             get detail() {
               const dropped: Record<string, string> = {};
-              for (let i = 1; i <= 189; i++) dropped[String(i)] = full![String(i)]!;
+              for (let i = 1; i <= 49; i++) dropped[String(i)] = full![String(i)]!;
               return { id: 98, midToTrackId: dropped, sdp: sdpWith(dropped) };
             },
           },
