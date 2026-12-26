@@ -2,7 +2,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it as test, jest, mock } from 'bun:test';
 import { cleanup, screen } from '@testing-library/react';
 import { ApiError } from '../../../api/errors';
-import { resetRecordingConsentSend } from '../state/recordingConsentSend';
+import { getConnectionConsent, resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { hasRecordingConsent, resetRecordingConsent } from '../state/recordingState';
 import { alsoBesideCall } from './recordingConsentHarness';
 import { clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, type Page } from './recordingRoomHarness';
@@ -19,6 +19,7 @@ const unreachable = () => { throw new Error('offline'); };
 const fail = (code: 'conflict' | 'recording_withdrawal_not_supported') => () => {
   throw new ApiError({ status: 409, code, message: 'refused' });
 };
+const isUnderWay = (connectionId: string) => getConnectionConsent('rec-1', connectionId).isWithdrawing;
 const NOT_WITHDRAWN = /Could not withdraw your consent\./;
 const shown = (query: RegExp) => screen.queryByText(query) !== null;
 
@@ -56,6 +57,30 @@ for (const [way, connectAgain] of ways) {
       page.stop();
     });
 
+    for (const [name, isFirstTry] of [['the first try', true], ['a try after it', false]] as const) {
+      it(`the text of the open notice stays as it is when ${name} is stored`, async () => {
+        const page = await openPage(enforced(REC_1), true);
+        await page.join();
+        await page.stay();
+        const release = isFirstTry ? page.holdWithdrawal() : () => page.withdrawalAnswer();
+        if (!isFirstTry) page.withdrawalAnswer(unreachable);
+        await page.withdraw();
+        const first = page.connectionId();
+        await connectAgain(page);
+        const rowsOf = () => page.rows().filter((row) => row === `rec-1 ${first} withdraw`);
+        const seen = () => [page.notice(), page.state().consentControls.afterWithdrawal, page.live(), page.line()];
+        const [before, tries] = [seen(), rowsOf().length];
+        expect(before.slice(0, 2)).toEqual(['rec-1', false]);
+        expect(isUnderWay(first)).toBe(true);
+        await release();
+        await page.pass(isFirstTry ? 0 : 4_000);
+        expect(isUnderWay(first)).toBe(false);
+        expect(rowsOf().length - tries).toBe(isFirstTry ? 0 : 1);
+        expect(seen()).toEqual(before);
+        page.stop();
+      });
+    }
+
     for (const [end, answer] of ends) {
       it(`a Stay is sent and stands when that withdrawal is ${end}`, async () => {
         const { page, first, second, rowsOf } = await onNextConnection(connectAgain);
@@ -83,6 +108,20 @@ for (const [way, connectAgain] of ways) {
     }
   });
 }
+
+it('a withdrawal that is stored while the person is away is named by the notice they get when they join again', async () => {
+  const page = await openPage(enforced(REC_1), true);
+  await page.join();
+  await page.stay();
+  const release = page.holdWithdrawal();
+  await page.withdraw();
+  await page.leaveRoom();
+  await release();
+  await page.pass(0);
+  await page.join();
+  expect([page.notice(), page.state().consentControls.afterWithdrawal]).toEqual(['rec-1', true]);
+  page.stop();
+});
 
 describe('a withdrawal that no try of the usual ones could store, on a connection that a full reconnect has replaced', () => {
   const restart = ways[1]![1];
