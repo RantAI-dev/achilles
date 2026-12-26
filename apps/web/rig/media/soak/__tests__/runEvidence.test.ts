@@ -150,6 +150,13 @@ describe('server.log of a run with an id', () => {
     expect(row.detail).toContain('calm without ben');
   });
 
+  test('can not tell when two calm people name the same participant', () => {
+    const same = looks.map((line) => (line.who === 'ben' ? { ...looks[0]!, who: 'ben' } : line));
+    const row = connections([...calm, ...office], same);
+    expect(row.outcome).toBe('can-not-tell');
+    expect(row.detail).toContain('calm with one participant for ana, ben');
+  });
+
   test('keeps the time of a joined line', () => {
     const read = parseServerEnds(`{"ts":"${new Date(T0).toISOString()}","msg":"joined","participant":"PA_a","room":"calm"}`);
     expect(read.joins).toEqual([{ t: T0, room: 'calm', participant: 'PA_a' }]);
