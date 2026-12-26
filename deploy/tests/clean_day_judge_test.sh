@@ -416,7 +416,7 @@ write_day 2026-12-24
 write_day 2026-12-25 '{"oomKilled":true}'
 py judge_cut "$T/days" 2026-12-25 || fail "the run was not stopped"
 cp "$T/days/2026-12-25/verdict-1.json" "$T/kept"
-write_day 2026-12-25
+write_day 2026-12-25 '{}' '{"database":{"recordingsFailed":1}}'
 mv "$T/days/2026-12-25/day-1.json" "$T/days/2026-12-25/day-2.json"
 write_day 2026-12-25 '{"oomKilled":true}'
 py judge "$T/days" 2026-12-25 "$T/line" "$T/err" || fail "judge failed: $(cat "$T/err")"
