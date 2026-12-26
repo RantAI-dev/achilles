@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import itertools
 import json
 import os
 import re
@@ -9,7 +10,7 @@ import sys
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from clean_day_common import fmt_ts, load_json, parse_ts
+from clean_day_common import fmt_ts, load_json, parse_ts, publish
 
 PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})) (.*)$")
 # The two lines of deploy.sh that count: it goes ahead although the wait for the meetings ran out, and it is done.
@@ -202,7 +203,7 @@ def read_deploys(state_dir, backups_dir, journal):
     return [by_start[start] for start in sorted(by_start)]
 
 
-def cmd_assemble(day, day_start, day_end, collected_at, media_server, logs_whole, tmp, state_dir, backups_dir):
+def cmd_assemble(day, day_start, day_end, collected_at, media_server, logs_whole, day_dir, tmp, state_dir, backups_dir):
     media_dir = os.path.join(tmp, "media")
     media = [load_json(os.path.join(media_dir, name)) for name in sorted(os.listdir(media_dir))]
     api = load_json(os.path.join(tmp, "api.json"))
@@ -210,7 +211,7 @@ def cmd_assemble(day, day_start, day_end, collected_at, media_server, logs_whole
         if logs_whole != "1" and "logs" in container:
             container["logs"]["readable"] = False
 
-    print(json.dumps({
+    collection = {
         "schemaVersion": 2,
         "date": day,
         "collectedAt": collected_at,
@@ -221,7 +222,9 @@ def cmd_assemble(day, day_start, day_end, collected_at, media_server, logs_whole
         "apiContainer": api,
         "database": load_json(os.path.join(tmp, "db.json")),
         "deploys": read_deploys(state_dir, backups_dir, sys.stdin),
-    }, indent=2, sort_keys=True))
+    }
+    # Another run may take the same number at the same time: then this one takes the next.
+    print("clean-day-collect: wrote", publish(collection, "day", itertools.count(1), day_dir, tmp))
 
 
 def main():
@@ -233,7 +236,7 @@ def main():
     elif cmd == "container":
         cmd_container(*sys.argv[2:8])
     elif cmd == "assemble":
-        cmd_assemble(*sys.argv[2:11])
+        cmd_assemble(*sys.argv[2:12])
     else:
         raise SystemExit(f"unknown subcommand: {cmd}")
 

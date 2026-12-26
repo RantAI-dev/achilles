@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 # The timer collects 15 minutes after the end of the day. An hour leaves room for a second try by hand.
@@ -36,6 +37,28 @@ def numbered_files(day_dir, kind):
         if m:
             found.append((int(m.group(1)), os.path.join(day_dir, name)))
     return sorted(found)
+
+
+def publish(doc, kind, numbers, day_dir, tmp_dir):
+    """Writes <kind>-<n>.json, whole or not at all, with the first of these numbers that is free. Unlike a
+    rename, a link never writes over a file that is there."""
+    # A name of its own: one that a stopped run left behind can still be the same file as a published one.
+    fd, tmp = tempfile.mkstemp(prefix=f".{kind}.", dir=tmp_dir)
+    try:
+        with open(fd, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, indent=2, sort_keys=True)
+            fh.flush()
+            os.fsync(fh.fileno())
+        for number in numbers:
+            path = os.path.join(day_dir, f"{kind}-{number}.json")
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                continue
+            return path
+        raise FileExistsError(path)
+    finally:
+        os.remove(tmp)
 
 
 def day_names(out_dir):

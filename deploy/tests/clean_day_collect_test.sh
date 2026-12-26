@@ -199,16 +199,48 @@ teardown
 
 setup "a folder that can not be closed to others stops the collection"
 machine
-# Only for a folder: the program also closes the file it writes.
-cat >"$M/fakebin/chmod" <<'SH'
-#!/bin/sh
-[ "$1" = 700 ] || exit 0
-echo "chmod: not permitted" >&2
-exit 1
-SH
+printf '#!/bin/sh\necho "chmod: not permitted" >&2; exit 1\n' >"$M/fakebin/chmod"
 chmod +x "$M/fakebin/chmod"
 if run_day 2026-12-25; then fail "the collection went on"; fi
 grep -qF "not permitted" "$T/err" || fail "nothing says why: $(cat "$T/err")"
+teardown
+
+# Each of the two waits, just before its file gets a name, until the other one is there as well.
+setup "two collections that publish at the same moment both keep their file"
+machine
+mkdir "$M/met"
+cat >"$M/meet.py" <<'PY'
+import os, runpy, sys, time
+met, _, program = sys.argv[1:4]
+sys.argv, link = sys.argv[3:], os.link
+def link_together(*names):
+    os.link = link
+    open(os.path.join(met, str(os.getpid())), "w").close()
+    until = time.monotonic() + 20
+    while len(os.listdir(met)) < 2 and time.monotonic() < until:
+        time.sleep(0.01)
+    link(*names)
+os.link = link_together
+runpy.run_path(program, run_name="__main__")
+PY
+cat >"$M/fakebin/python3" <<EOF
+#!/bin/bash
+case " \$* " in *" assemble "*) exec "$(command -v python3)" -ISB -c "\$(cat "$M/meet.py")" "$M/met" "\$@" ;; esac
+exec "$(command -v python3)" "\$@"
+EOF
+chmod +x "$M/fakebin/python3"
+echo 2026-12-26T00:15:00Z >"$M/now"
+runs=()
+for server in achilles livekit; do
+  PATH="$M/fakebin:$PATH" ACHILLES_STAGING_ETC="$M/etc" ACHILLES_STAGING_HOME="$M" bash "$BIN/clean-day-collect.sh" \
+    --out "$M/out" --date 2026-12-25 --media-server "$server" --pg-container db --deploy-state-dir "$M/state" --backups-dir "$M/backups" "$MEDIA" >"$T/$server" 2>&1 &
+  runs+=("$!")
+done
+for run in "${runs[@]}"; do wait "$run" || fail "a collection failed: $(cat "$T/achilles" "$T/livekit")"; done
+[ "$(find "$M/met" -type f | wc -l)" = 2 ] || fail "the two did not meet"
+[ "$(ls -A "$M/out/2026-12-25")" = $'day-1.json\nday-2.json' ] || fail "not two files: $(ls -A "$M/out/2026-12-25")"
+[ "$(python3 -I -c 'import json, sys; print(*sorted(json.load(open(p))["mediaServer"] for p in sys.argv[1:]))' "$M"/out/2026-12-25/day-*.json)" = "achilles livekit" ] \
+  || fail "a collection is lost"
 teardown
 
 setup "every deploy of the day that is known to have worked counts, and no other"
