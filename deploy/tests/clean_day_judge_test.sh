@@ -326,11 +326,12 @@ assert_row "panics" "can not be told" "the oldest line is from 2026-12-25T03:06:
 assert_row "lost work" "can not be told" "the oldest line is from 2026-12-25T03:06:00.000Z"
 teardown
 
-setup "missing container turns same program, panics, lost work and refused access can not be told"
+setup "missing container turns same program, restarts, panics, lost work and refused access can not be told"
 write_day 2026-12-24
 write_day 2026-12-25 '{}' '{"mediaContainers":[{"name":"achilles-staging-media-1","present":false}]}'
 judge_case
 assert_row "same program" "can not be told" "container missing"
+assert_row "restarts" "can not be told" "container missing"
 assert_row "panics" "can not be told" "container missing"
 assert_row "lost work" "can not be told" "container missing"
 assert_row "refused access" "can not be told" "container missing"
@@ -399,6 +400,15 @@ judge_case
 assert_row "restarts" "clean"
 assert_row "panics" "not clean" "rust thread panic"
 assert_row "meetings and recordings" "not clean" "1 recording(s) failed"
+teardown
+
+setup "other bytes that came just after midnight are not hidden by a second collection of the day before"
+write_day 2026-12-24 '{"imageDigest":"sha256:2222"}' '{"collectedAt":"2026-12-25T00:50:00Z"}'
+mv "$T/days/2026-12-24/day-1.json" "$T/days/2026-12-24/day-2.json"
+write_day 2026-12-24
+write_day 2026-12-25 '{"imageDigest":"sha256:2222"}'
+judge_case
+assert_row "same program" "not clean" "other bytes"
 teardown
 
 finish_suite "clean_day_judge_test"

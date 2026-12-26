@@ -144,12 +144,14 @@ teardown
 setup "every deploy of the day that is known to have worked counts, and no other"
 machine
 deployed() { printf '%s.250000 vm deploy.sh[7]: achilles-staging: deployed %s\n' "$(date -u -d "2026-12-25T$1Z" +%s)" "$2" >>"$M/deploy.journal"; }
-for dump in 030000Z-aaaaaaa 033000Z-aaaaaaa 040000Z-bbbbbbb 050000Z-ccccccc 060000Z-ddddddd; do
+for dump in 030000Z-aaaaaaa 033000Z-aaaaaaa 040000Z-bbbbbbb 050000Z-ccccccc 053000Z-ccccccc 060000Z-ddddddd 060200Z-bbbbbbb; do
   : >"$M/backups/pre-deploy-20261225T$dump.dump"
 done
-# The first try of aaaaaaa failed and bbbbbbb has no known end.
+# The first try of aaaaaaa failed, bbbbbbb and the second try of ccccccc have no known end, and eeeeeee
+# left no dump that says when it began.
 deployed 03:35:00 aaaaaaa
 deployed 05:05:00 ccccccc
+deployed 07:05:00 eeeeeee
 printf '2026-12-25T06:05:00Z ddddddd ok media-wait-timeout\n' >"$M/state/last-deploy"
 run_day 2026-12-25 || fail "$(cat "$T/err")"
 collected '

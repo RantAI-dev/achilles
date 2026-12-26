@@ -62,13 +62,14 @@ day_is 2026-12-11 "NOT CLEAN" "0 clean day(s)"
 assert_row "restarts" "not clean" "crash restart (count 0->1)" "$M/out/2026-12-11"
 teardown
 
-setup "a missed day first collected after a crash is not what the day of the crash is compared with"
+setup "a crash on a day that was first collected late shows on the next day"
 machine_with_clean_days
 for day in 08 09; do run_day "2026-12-$day" || fail "$(cat "$T/err")"; done
-container_is 1 2026-12-11T15:00:00Z
+container_is 1 2026-12-10T15:00:00Z
 day_is 2026-12-10 "CAN NOT BE TOLD" "1 clean day(s) [2026-12-09]" 2026-12-11T20:00:00Z
 assert_row "restarts" "can not be told" "first collected at 2026-12-11T20:00:00Z" "$M/out/2026-12-10"
 day_is 2026-12-11 "NOT CLEAN" "0 clean day(s)"
+assert_row "restarts" "not clean" "crash restart (count 0->1)" "$M/out/2026-12-11"
 teardown
 
 setup "a second collection keeps the first one and its verdict"
