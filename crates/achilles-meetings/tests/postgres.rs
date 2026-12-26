@@ -118,6 +118,8 @@ mod recordings_races;
 mod recordings_reconcile;
 #[path = "postgres/recordings_reconcile_ops.rs"]
 mod recordings_reconcile_ops;
+#[path = "postgres/recordings_recorder_calls.rs"]
+mod recordings_recorder_calls;
 #[path = "postgres/recordings_rust_hash.rs"]
 mod recordings_rust_hash;
 #[path = "postgres/recordings_rust_reconcile.rs"]
