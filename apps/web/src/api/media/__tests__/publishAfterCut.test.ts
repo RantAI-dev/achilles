@@ -55,6 +55,7 @@ async function back(activeRecording: boolean) {
   await complete();
 }
 
+const ALL = ['camera', 'microphone', 'screen_share', 'screen_share_audio'];
 const sources = (tracks: { source: string }[]) => tracks.map((track) => track.source).toSorted();
 
 /** In the room with a share, which the server has confirmed like the other tracks. */
@@ -161,7 +162,6 @@ describe('until a full reconnect is decided', () => {
     const { micOn, cameraOn, screenSharing } = session.getSnapshot().participants.find((p) => p.isLocal)!;
     return { micOn, cameraOn, screenSharing };
   };
-  const ALL = ['camera', 'microphone', 'screen_share', 'screen_share_audio'];
 
   it('keeps every track back, and then publishes the same ones without a new capture', async () => {
     const session = await joinWithShare();
@@ -170,7 +170,7 @@ describe('until a full reconnect is decided', () => {
     expect([client.announced, sources(client.captured), live().toSorted()]).toEqual([[], ALL, ALL]);
     expect(shown(session)).toEqual({ micOn: true, cameraOn: true, screenSharing: true });
     await complete();
-    client.serverLists('camera', 'microphone');
+    client.serverLists(...ALL);
     await Bun.sleep(120);
     expect([client.carried.toSorted(), sources(client.captured), live().toSorted()]).toEqual([ALL, ALL, ALL]);
     expect(shown(session)).toEqual({ micOn: true, cameraOn: true, screenSharing: true });
@@ -183,7 +183,7 @@ describe('until a full reconnect is decided', () => {
     await signalBack(false);
     cut();
     await back(false);
-    client.serverLists('camera', 'microphone');
+    client.serverLists(...ALL);
     await Bun.sleep(120);
     expect([client.announced.toSorted(), live().toSorted()]).toEqual([ALL, ALL]);
     await session.leave();
@@ -197,11 +197,15 @@ describe('until a full reconnect is decided', () => {
     const announcing = Promise.withResolvers<void>();
     client.measuring.set('microphone', announcing.promise);
     await complete();
+    client.serverLists(...ALL);
+    await Bun.sleep(120);
     cut();
     announcing.reject(new Error('Cancelled publication by calling unpublish'));
     client.measuring.clear();
     client.carried.length = 0;
     await back(false);
+    client.serverLists(...ALL);
+    await Bun.sleep(120);
     expect(client.carried).toContain('microphone');
     expect([shown(session).micOn, live().toSorted()]).toEqual([true, ALL]);
     await session.leave();
@@ -238,11 +242,11 @@ describe('until a full reconnect is decided', () => {
     const announcing = Promise.withResolvers<void>();
     client.measuring.set('screen_share', announcing.promise);
     await complete();
-    client.serverLists('camera', 'microphone');
+    client.serverLists(...ALL);
     await Bun.sleep(120);
     expect([client.carried.includes('screen_share_audio'), shareSoundOn(session)]).toEqual([true, true]);
     announcing.reject(new Error('the server refused the track'));
-    await Bun.sleep(20);
+    await Bun.sleep(120);
     expect([live().toSorted(), shareSoundOn(session)]).toEqual([['camera', 'microphone'], false]);
     expect([...client.participant.trackPublications.keys()].toSorted()).toEqual(['camera', 'microphone']);
     await session.leave();
@@ -336,7 +340,7 @@ describe('a share that is on its way when the connection is cut', () => {
     expect(client.carried).toEqual([]);
     client.measuring.clear();
     await complete();
-    client.serverLists('camera', 'microphone');
+    client.serverLists(...ALL);
     await Bun.sleep(120);
     expect(client.carried.toSorted()).toEqual(['camera', 'microphone', 'screen_share', 'screen_share_audio']);
     expect(client.captured.filter((track) => track.source === 'screen_share')).toHaveLength(1);

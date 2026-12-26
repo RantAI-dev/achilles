@@ -1,7 +1,7 @@
 // What the local tracks send can be stopped and started again without turning a device off.
 import { afterAll, beforeAll, describe, expect, it, mock } from 'bun:test';
 import { createSendingPause } from '../sendingPause';
-import { installFakeMediaClasses, joinedRoom, rawTrack, type standInForServer } from './publishingClient';
+import { installFakeMediaClasses, joinedRoom, rawTrack, type standInForServer, opening } from './publishingClient';
 
 const EVENTS = { published: 'localTrackPublished', resumed: 'upstreamResumed' };
 
@@ -204,25 +204,13 @@ const JoinedRoom = joinedRoom(realClient, (joined, standIns) => { clientRoom = j
 mock.module('livekit-client', () => ({ ...realClient, Room: JoinedRoom }));
 
 const { createLiveKitAdapter } = await import('../livekitSession');
+const { disableLocalSessionTracks, restoreSessionTracks } = await import('../../../modules/meetings/state/consentSessionTracks');
 
 const globals = globalThis as unknown as Record<string, unknown>;
-const ownMediaDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
 let removeFakes = (): void => undefined;
-beforeAll(() => {
-  removeFakes = installFakeMediaClasses();
-  let captures = 0;
-  const getUserMedia = async ({ audio, video }: { audio?: { deviceId?: { exact: string } }; video?: { deviceId?: { exact: string } } }) => {
-    captures += 1;
-    const deviceId = (audio || video)?.deviceId?.exact;
-    const track = rawTrack(`capture-${captures}`, audio ? 'audio' : 'video', deviceId);
-    return { getTracks: () => [track] };
-  };
-  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
-});
+beforeAll(() => { removeFakes = installFakeMediaClasses(); });
 afterAll(() => {
   removeFakes();
-  if (ownMediaDevices) Object.defineProperty(navigator, 'mediaDevices', ownMediaDevices);
-  else delete (navigator as unknown as Record<string, unknown>).mediaDevices;
   mock.module('livekit-client', () => realClient);
 });
 
@@ -414,11 +402,136 @@ describe('a share that may not go out by the time the server confirms it', () =>
   });
 });
 
+type Joined = Awaited<ReturnType<typeof join>>['session'];
+const local = (session: Joined) => {
+  const { micOn, cameraOn, screenSharing, screenShareAudioOn } = session.getSnapshot().participants.find((p) => p.isLocal)!;
+  return [micOn, cameraOn, screenSharing, screenShareAudioOn];
+};
+const live = (sources: readonly Source[]) => sources.map(track).filter(({ mediaStreamTrack }) => mediaStreamTrack.readyState === 'live').length;
+
+describe('devices that are turned off for a notice', () => {
+  const ALL = ['microphone', 'camera', ...SHARE] as const;
+
+  it('get no track back on their senders when a wait ends in the same step', async () => {
+    const { session, pause, resume } = await join();
+    await session.setScreenShare(true);
+    await pause();
+    const given = ALL.map(sincePause);
+    const senders = ALL.map((source) => client.sender(source));
+    const isGone = Promise.withResolvers<void>();
+    for (const source of SHARE) client.unpublishing.set(source, isGone.promise);
+    mayPublish = false;
+    const off = disableLocalSessionTracks(session, { every: true });
+    await resume();
+    expect([given.flatMap((since) => since()).filter((id) => id !== null), senders.map((sender) => sender.track)]).toEqual([[], [null, null, null, null]]);
+    isGone.resolve();
+    await off;
+    expect(local(session)).toEqual([false, false, false, false]);
+    // Turned on again, both go out.
+    mayPublish = true;
+    await restoreSessionTracks(session, { micOn: true, cameraOn: true }, () => true);
+    await settle();
+    expect([carries('microphone'), carries('camera')]).toEqual([track('microphone').mediaStreamTrack.id, track('camera').mediaStreamTrack.id]);
+    await session.leave();
+  });
+
+  /** The server has not confirmed the share yet, so the snapshot does not name it. */
+  async function sharing() {
+    const joined = await join();
+    const confirmed = Promise.withResolvers<void>();
+    for (const source of SHARE) client.confirming.set(source, confirmed.promise);
+    const done = joined.session.setScreenShare(true);
+    while (!SHARE.every((source) => client.announced.includes(source))) await Bun.sleep(1);
+    expect(local(joined.session)).toEqual([true, true, false, false]);
+    return { ...joined, confirm: async () => { confirmed.resolve(); await done; await settle(); } };
+  }
+
+  it('take a share on its way off its senders at once, without a wait', async () => {
+    const { session, confirm } = await sharing();
+    mayPublish = false;
+    await disableLocalSessionTracks(session, { every: true });
+    await settle();
+    expect(SHARE.map(carries)).toEqual([null, null]);
+    await confirm();
+    expect([live(SHARE), local(session)]).toEqual([0, [false, false, false, false]]);
+    await session.leave();
+  });
+
+  it('do not let a share on its way out with a later Stay', async () => {
+    const { session, pause, resume, confirm } = await sharing();
+    await pause();
+    const given = SHARE.map(sincePause);
+    mayPublish = false;
+    await disableLocalSessionTracks(session, { every: true });
+    mayPublish = true;
+    await resume();
+    await confirm();
+    expect([given.flatMap((since) => since()).filter((id) => id !== null), live(SHARE), local(session)]).toEqual([[], 0, [false, false, false, false]]);
+    await session.leave();
+  });
+
+  for (const source of ['microphone', 'camera'] as const) it(`take a ${source} on its way off its sender at once`, async () => {
+    const { session } = await join();
+    const isMic = source === 'microphone';
+    await (client.participant.unpublishTrack as (gone: object) => Promise<void>)(track(source));
+    const confirmed = Promise.withResolvers<void>();
+    client.confirming.set(source, confirmed.promise);
+    client.announced.length = 0;
+    const on = isMic ? session.setMicrophone(true) : session.setCamera(true);
+    while (!client.announced.includes(source)) await Bun.sleep(1);
+    expect(carries(source)).toBe(track(source).mediaStreamTrack.id);
+    mayPublish = false;
+    const off = disableLocalSessionTracks(session, { every: true });
+    await settle();
+    expect(carries(source)).toBe(null);
+    confirmed.resolve();
+    await Promise.all([on, off]);
+    await settle();
+    expect([carries(source), local(session)]).toEqual([null, [false, false, false, false]]);
+    await session.leave();
+  });
+
+  it('give a camera no sender that was being turned on again', async () => {
+    const { session } = await join();
+    await session.setCamera(false);
+    const opened = Promise.withResolvers<void>();
+    opening.until = opened.promise;
+    const given = sincePause('camera');
+    const on = session.setCamera(true);
+    await settle();
+    mayPublish = false;
+    const off = disableLocalSessionTracks(session, { every: true });
+    opened.resolve();
+    opening.until = null;
+    await Promise.all([on, off]);
+    await settle();
+    expect([given().filter((id) => id !== null && id.startsWith('capture-')), carries('camera'), local(session)]).toEqual([[], null, [false, false, false, false]]);
+    await session.leave();
+  });
+
+  for (const source of ['microphone', 'camera'] as const) it(`come back on a new sender when the old one takes no ${source}`, async () => {
+    const { session, pause, resume } = await join();
+    await pause();
+    await disableLocalSessionTracks(session, { every: true });
+    const old = client.sender(source);
+    old.refusals = Infinity;
+    const opened = Promise.withResolvers<void>();
+    opening.until = opened.promise;
+    // As with a stored Stay: both begin in the same step.
+    const back = restoreSessionTracks(session, { micOn: true, cameraOn: true }, () => true);
+    const resumed = resume();
+    await settle();
+    opened.resolve();
+    opening.until = null;
+    await Promise.all([back, resumed]);
+    await settle();
+    expect([local(session), client.sender(source) === old, old.track]).toEqual([[true, true, false, false], false, null]);
+    expect([carries('microphone'), carries('camera')]).toEqual([track('microphone').mediaStreamTrack.id, track('camera').mediaStreamTrack.id]);
+    await session.leave();
+  });
+});
+
 describe('a track that the browser does not put back on its sender', () => {
-  const local = (session: Awaited<ReturnType<typeof join>>['session']) => {
-    const { micOn, cameraOn, screenSharing, screenShareAudioOn } = session.getSnapshot().participants.find((p) => p.isLocal)!;
-    return [micOn, cameraOn, screenSharing, screenShareAudioOn];
-  };
 
   it('is asked for once more, and then goes on', async () => {
     const { session, pause } = await join();

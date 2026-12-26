@@ -48,12 +48,28 @@ class FakeSender {
   }
 }
 
-/** Puts the browser's media classes in place, and returns the call that takes them away again. */
+/** What the browser waits for before it opens a device again. */
+export const opening: { until: Promise<void> | null } = { until: null };
+
+type Asked = { deviceId?: { exact: string } };
+let openings = 0;
+const getUserMedia = async ({ audio, video }: { audio?: Asked; video?: Asked }) => {
+  const id = `capture-${(openings += 1)}`;
+  await opening.until;
+  const track = new FakeStreamTrack(id, audio ? 'audio' : 'video', (audio || video)?.deviceId?.exact);
+  return { getTracks: () => [track] };
+};
+
+/** Puts the browser's media classes and its call for a device in place, and returns the call that takes them away again. */
 export function installFakeMediaClasses(): () => void {
   const globals = globalThis as unknown as Record<string, unknown>;
   const before = { MediaStream: globals.MediaStream, MediaStreamTrack: globals.MediaStreamTrack };
+  const ownDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
   Object.assign(globals, { MediaStream: FakeStream, MediaStreamTrack: FakeStreamTrack });
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
   return () => {
+    if (ownDevices) Object.defineProperty(navigator, 'mediaDevices', ownDevices);
+    else delete (navigator as unknown as Record<string, unknown>).mediaDevices;
     for (const [name, value] of Object.entries(before)) {
       if (value === undefined) delete globals[name];
       else globals[name] = value;
@@ -126,6 +142,7 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
   const carried: string[] = [];
   const measuring = new Map<string, Promise<void>>();
   const confirming = new Map<string, Promise<void>>();
+  const unpublishing = new Map<string, Promise<void>>();
   const senders = new Map<string, FakeSender>();
 
   const ofKind = (track: RealTrack) =>
@@ -155,6 +172,7 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
     return publication;
   };
   participant.unpublishTrack = async (track: RealTrack, stop = true) => {
+    await unpublishing.get(track.source);
     // The browser takes the track off a removed sender by itself.
     if (track.sender) (track.sender as FakeSender).track = null;
     track.sender = undefined;
@@ -166,15 +184,16 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
     participant.emit('localTrackUnpublished', publication);
   };
 
-  const capture = (source: SourceName): RealTrack => {
+  /** `isOwn` as for a device that the client opened itself: a camera stops while it is off, and is captured anew. */
+  const capture = (source: SourceName, isOwn = false): RealTrack => {
     const video = source === 'camera' || source === 'screen_share';
     const raw = new FakeStreamTrack(`${source}-${captured.length}`, video ? 'video' : 'audio') as unknown as MediaStreamTrack;
-    const track = (video ? new lk.LocalVideoTrack(raw) : new lk.LocalAudioTrack(raw)) as unknown as RealTrack;
+    const track = (video ? new lk.LocalVideoTrack(raw, {}, !isOwn) : new lk.LocalAudioTrack(raw, {}, !isOwn)) as unknown as RealTrack;
     track.source = source;
     captured.push(track);
     return track;
   };
-  participant.createTracks = async (options: { video?: unknown }) => [capture(options.video ? 'camera' : 'microphone')];
+  participant.createTracks = async (options: { video?: unknown }) => [capture(options.video ? 'camera' : 'microphone', true)];
   participant.requireVideoPublisher = () => ({ createScreenTracks: async () => [capture('screen_share'), capture('screen_share_audio')] });
 
   Object.defineProperty(participant.engine.client, 'currentState', { value: 1 }); // connected
@@ -188,6 +207,8 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
     measuring,
     /** What the server waits for before it confirms a source. */
     confirming,
+    /** What taking a source back waits for. */
+    unpublishing,
     captured,
     capture,
     /** The newest sender of a source. */

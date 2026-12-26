@@ -47,7 +47,7 @@ class FakeTrack {
   isMuted = false;
   sender: FakeSender | undefined;
   readonly kind: string;
-  readonly mediaStreamTrack: { id: string; readyState: string };
+  mediaStreamTrack: { id: string; readyState: string };
   private resumed = new Set<() => void>();
   /** The kit does one stop or start of a track at a time. */
   private lock: Promise<void> = Promise.resolve();
@@ -71,7 +71,13 @@ class FakeTrack {
       await this.sender.replaceTrack(this.mediaStreamTrack);
     });
   }
-  stop() {}
+  stop() { this.mediaStreamTrack.readyState = 'ended'; }
+  /** As in the kit: a camera stops while it is off, and is captured anew on the sender that it had. */
+  async captureAgain() {
+    const next = { id: this.source, readyState: 'live' };
+    await this.sender?.replaceTrack(next);
+    this.mediaStreamTrack = next;
+  }
   on(event: string, fn: () => void) { if (event === TrackEvent.UpstreamResumed) this.resumed.add(fn); return this; }
   off(event: string, fn: () => void) { if (event === TrackEvent.UpstreamResumed) this.resumed.delete(fn); return this; }
 }
@@ -99,22 +105,35 @@ class FakeLocalParticipant {
     for (const fn of this.senderListeners) fn(track.sender, track);
   }
   private changed(source: Source, on: boolean) {
-    if (!on) FakeRoom.timesOff += 1;
     if (on && !this.tracks[source]?.sender) this.createSender((this.tracks[source] = new FakeTrack(source)));
-    else if (!on && source === 'screen_share') delete this.tracks[source];
     this.room.emit(on ? RoomEvent.LocalTrackPublished : RoomEvent.LocalTrackUnpublished);
   }
+  private off(source: Source) { if (this[FLAGS[source]]) FakeRoom.timesOff += 1; }
   async setMicrophoneEnabled(on: boolean) {
     if (on) await FakeRoom.micOn;
+    else this.off('microphone');
     this.isMicrophoneEnabled = on;
     this.changed('microphone', on);
   }
   async setCameraEnabled(on: boolean) {
     await (on ? FakeRoom.cameraOn : FakeRoom.cameraOff);
+    const camera = this.tracks.camera;
+    if (!on) {
+      this.off('camera');
+      if (this.isCameraEnabled) camera?.stop();
+    } else if (camera?.sender && !this.isCameraEnabled) await camera.captureAgain();
     this.isCameraEnabled = on;
     this.changed('camera', on);
   }
-  async setScreenShareEnabled(on: boolean) { this.isScreenShareEnabled = on; this.changed('screen_share', on); }
+  /** The share that the server has not confirmed yet. Turned off, the kit waits for it. */
+  private sharing: Promise<unknown> | null = null;
+  async setScreenShareEnabled(on: boolean) {
+    if (on) return void (await (this.sharing = this.publishTrack(new FakeTrack('screen_share'))));
+    this.off('screen_share');
+    await this.sharing;
+    const share = this.tracks.screen_share;
+    if (share) await this.unpublishTrack(share);
+  }
   getTrackPublication() { return undefined; }
   async unpublishTrack(track: FakeTrack) {
     const source = track.source as Source;
@@ -136,16 +155,22 @@ class FakeLocalParticipant {
   async publishData() {}
   /** Where every track goes out. The media session puts its own question in front of it. */
   publish = async (track: FakeTrack): Promise<{ trackSid: string } | undefined> => {
-    this.createSender(track);
-    return { trackSid: track.source };
-  };
-  publishTrack = async (track: FakeTrack): Promise<void> => {
-    if (!(await this.publish(track))) return;
     const source = track.source as Source;
+    this.createSender(track);
+    if (source === 'screen_share') {
+      this.onItsWay = track;
+      await FakeRoom.shareConfirmed;
+      this.onItsWay = null;
+    }
     this[FLAGS[source]] = true;
     this.tracks[source] = track;
     this.room.emit(RoomEvent.LocalTrackPublished);
+    return { trackSid: source };
   };
+  publishTrack = async (track: FakeTrack): Promise<void> => { await this.publish(track); };
+  private onItsWay: FakeTrack | null = null;
+  /** What the sender of a share carries that the server has not confirmed yet. */
+  shareOnItsWay() { return this.onItsWay?.sender?.track?.id ?? null; }
   /** As in the kit: each device leaves the old connection and is published on the new one; a refused one stays off. */
   async republish() {
     const on = (Object.keys(FLAGS) as Source[]).filter((source) => this[FLAGS[source]]);
@@ -168,6 +193,8 @@ export class FakeRoom {
   static micOn: Promise<void> | null = null;
   /** Holds back every change of what a sender carries. */
   static senderReady: Promise<void> | null = null;
+  /** Holds back the server's word that it has the track of a share. */
+  static shareConfirmed: Promise<void> | null = null;
   /** How often a device was turned off since the page opened. */
   static timesOff = 0;
   /** How often the page connected to the media room since it opened. */
@@ -243,6 +270,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
   FakeRoom.cameraOn = null;
   FakeRoom.micOn = null;
   FakeRoom.senderReady = null;
+  FakeRoom.shareConfirmed = null;
   FakeRoom.timesOff = 0;
   FakeRoom.connects = 0;
   FakeRoom.connecting = null;
@@ -503,6 +531,14 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
     live: () => room().localParticipant.live(),
     /** What of that goes out to the others. */
     sending: () => room().localParticipant.sending(),
+    /** Presses the share button. The server confirms the share when the returned function is called. */
+    async shareStarts() {
+      let confirm = () => {};
+      FakeRoom.shareConfirmed = new Promise((resolve) => { confirm = resolve; });
+      await act(async () => { void state.session!.setScreenShare(true); await flush(); });
+      return async () => { FakeRoom.shareConfirmed = null; confirm(); await settle(); };
+    },
+    shareOnItsWay: () => room().localParticipant.shareOnItsWay(),
     /** Every track that the sender of a device was given on this connection, with `null` for none. */
     history: (source: Source) => room().localParticipant.history(source),
     /** The browser refuses to put a track on the sender that a device has now, that many times. */
