@@ -101,7 +101,7 @@ def run_judge(day_dir, prev_dir, prev_verdict_file, patterns_path):
                 return "recent_join"
         return "none"
 
-    # Row: media server (B2).
+    # Row: media server.
     cur_server = day.get("mediaServer") or ""
     prev_server = (prev.get("mediaServer") or "") if prev else ""
     unexplained_new = [
@@ -121,7 +121,7 @@ def run_judge(day_dir, prev_dir, prev_verdict_file, patterns_path):
     else:
         rows.append(row("media server", "clean", "achilles media server"))
 
-    # Row: same program (M7: check present containers even when another container is missing).
+    # Row: same program (check present containers even when another container is missing).
     changed_bytes, uncompared = [], []
     if prev is not None:
         for c in media:
@@ -147,7 +147,7 @@ def run_judge(day_dir, prev_dir, prev_verdict_file, patterns_path):
     else:
         rows.append(row("same program", "clean", f"same image digests (compared with {prev_date})"))
 
-    # Row: restarts (M2 health, M7 always inspect present containers even when another is missing).
+    # Row: restarts (always inspect present containers even when another is missing).
     r_status, r_reasons = "clean", []
     for c in media:
         if not c.get("present"):
@@ -301,7 +301,7 @@ def run_judge(day_dir, prev_dir, prev_verdict_file, patterns_path):
     else:
         rows.append(row("lost work", "clean", "no lost work (the server logs the 1st, 2nd, 4th, 8th loss only)"))
 
-    # Row: refused access (M4: can not be told when logs unreadable/incomplete/missing; Decision 8: hash unknown).
+    # Row: refused access (can not be told when logs unreadable/incomplete/missing; an unknown reason is hashed).
     expected_count = 0
     fault_counts = Counter()
     unknown_refusals = []

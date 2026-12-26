@@ -96,7 +96,7 @@ wrap_day 2026-12-24
 grep -q '"missedDay": true' "$T/wrap/2026-12-24/verdict-1.json" || fail "the verdict of the missed day was written over"
 teardown
 
-setup "M1 missed days: one in 7 holds count, two in 7 resets, two 8 days apart hold"
+setup "missed days: one in 7 holds count, two in 7 resets, two 8 days apart hold"
 python3 -I - "$T/missed" <<'PY'
 import json, os, sys
 os.makedirs(sys.argv[1], exist_ok=True)
