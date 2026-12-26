@@ -159,7 +159,7 @@ describe('Connections row', () => {
     expect(other.rows.some((r) => r.name === CONNECTIONS_ROW)).toBe(false);
     expect(other.pass).toBe(true);
     const md = formatReport(other);
-    expect(md.slice(md.indexOf('## Needs'))).toContain('not read');
+    expect(md.slice(md.indexOf('## Needs'))).toContain('Connection ends: not read');
   });
 
   test('reportFolder reads logs/server.log for own server and flags missing log', () => {

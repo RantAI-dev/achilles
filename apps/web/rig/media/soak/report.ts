@@ -1,6 +1,7 @@
 /** Reads a soak folder (even from a stopped run) and writes `report.md`. */
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ENDS_LOG, formatEndedSection, readEndedLogFile } from './endedByServer.ts';
 import { judgeSoak } from './judge.ts';
 import { readNdjsonChecked } from './ndjson.ts';
 import { isOwnServer, readServerEndsFile } from './serverEnds.ts';
@@ -71,6 +72,13 @@ export function formatReport(report: SoakReport): string {
   if (!isOwnServer(report.recipeName)) {
     lines.push('- Connection ends: not read (server recipe writes no such log)');
   }
+  const endsCost = report.needs.endsCost;
+  if (endsCost) {
+    lines.push(`- Connection recorder: highest memory ${endsCost.highestMb} MB, mean CPU ${endsCost.meanCpuCores === null ? 'unknown' : `${endsCost.meanCpuCores} cores`}`);
+  } else if (!report.endedSummary) {
+    lines.push(`- Connection recorder: not read (logs/${ENDS_LOG} missing)`);
+  }
+  if (report.endedSummary) lines.push(...formatEndedSection(report.endedSummary));
   if (report.soundByWay?.length) {
     lines.push('', '## Sound by way');
     for (const w of report.soundByWay) {
@@ -126,6 +134,7 @@ export function reportFolder(out: string): { report: SoakReport; markdown: strin
     ...(sessions.unreadable > 0 ? [{ file: SESSIONS, unreadable: sessions.unreadable, onlyLast: sessions.onlyLast }] : []),
   ];
   const serverEnds = isOwnServer(config.recipeName) ? readServerEndsFile(join(out, 'logs', 'server.log')) : undefined;
+  const endedLog = readEndedLogFile(join(out, 'logs', ENDS_LOG));
   const report = judgeSoak({
     config,
     acts: acts.items,
@@ -133,6 +142,7 @@ export function reportFolder(out: string): { report: SoakReport; markdown: strin
     calmMinutes: calmMinutes.items,
     sessions: sessions.items,
     serverEnds,
+    endedLog,
     unreadableFiles,
     diskWrittenBytes: folderBytes(out),
   });

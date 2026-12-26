@@ -28,6 +28,7 @@ import { calmToken } from './calmToken.ts';
 import { createSoakClock } from './clock.ts';
 import { createSoakDocker } from './docker.ts';
 import { createOverloadController, IpPool, overloadHostSpec } from './drivers.ts';
+import { endsContainerSpec, waitForEndsListening } from './endedByServer.ts';
 import { buildConfig, buildPlan, CALM_PEOPLE, minuteContext, resolveCores } from './plan.ts';
 import { reportFolder } from './report.ts';
 import { createRoomRunner } from './rooms.ts';
@@ -88,6 +89,8 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
   };
   let stoppedEarly: string | undefined;
   let calmLeft = false;
+  let endsStarted = false;
+  let expectEndsExit: (() => void) | null = null;
   let exitCode = 1;
   const timers: ReturnType<typeof setTimeout>[] = [];
   const schedule = (ms: number, fn: () => Promise<void> | void) => {
@@ -131,6 +134,10 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
       finish: async () => {
         await link.finish().catch(() => {});
         link.close();
+        if (endsStarted) {
+          expectEndsExit?.();
+          await docker.stop('ends', 5).catch(() => {});
+        }
         stopWatching();
         await docker.close();
         // The driver has written its last events by now, and the judge reads what was said from the run's own file.
@@ -190,6 +197,12 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
       ],
     });
     await link.waitFor('server', 30_000);
+    await docker.startCapped(endsContainerSpec(join(RIG, 'soak', 'ends.pl'), SIGNAL_PORT, split.others));
+    endsStarted = true;
+    await waitForEndsListening(
+      () => docker.tailLogs('ends', '1970-01-01T00:00:00Z'),
+      (ms) => link.pause(ms),
+    );
 
     // Total container memory limits stay at 3056 MB (< 3 GB); --cores 0-3 enforces 4 cores overall.
     const browserSpec = browserContainer(config.browser, {
@@ -222,7 +235,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
     config.startedAt = t0;
     calm.markReady(t0);
     writeFileSync(join(out, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
-    writeAct({ t: t0, kind: 'start', room: 'calm', people: CALM_PEOPLE.length, detail: { seed: config.seed, rehearsal: config.rehearsal, keepFreeGb: config.keepFreeGb, outDir: out, dockerRoot } });
+    writeAct({ t: t0, kind: 'start', room: 'calm', people: CALM_PEOPLE.length, detail: { seed: config.seed, rehearsal: config.rehearsal, keepFreeGb: config.keepFreeGb, outDir: out, dockerRoot, ips: { calm: ip.browser, overload: ip.overload } } });
     console.log(`soak started: ${config.recipeName}, seed=${config.seed}, duration=${Math.round(config.durationMs / 60_000)}m, drain=${Math.round(config.drainMs / 60_000)}m, cores=${config.cores ?? cores ?? 'unset'}, keepFreeGb=${config.keepFreeGb}, out=${out}, dockerRoot=${dockerRoot ?? 'unknown'}`);
 
     const plan = buildPlan(config);
@@ -250,6 +263,7 @@ async function runSoak(config: SoakConfig, recipePath: string, outDir: string, c
       isDraining: () => calmLeft,
     });
     dieHandler = rooms.onContainerDied;
+    expectEndsExit = () => rooms.expectExit('ends');
 
     for (const s of plan.overloads) {
       schedule(s.start, () => rooms.startOverload(Math.ceil((s.end - s.start) / 1000)));
