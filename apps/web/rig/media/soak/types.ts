@@ -107,6 +107,9 @@ export interface Sample {
   browserThrottledShare: number | null;
   /** Working set of the browser container. */
   browserMemoryBytes?: number | null;
+  /** Working set and cumulative CPU time of the connection recorder container. */
+  endsMemoryBytes?: number | null;
+  endsCpuMs?: number | null;
   serverThrottledShare: number | null;
   throttledByContainer: Record<string, number>;
   server: ServerSample;
@@ -176,11 +179,36 @@ export interface SampleGap {
   ms: number;
 }
 
+export interface EndsCost {
+  highestMb: number;
+  meanCpuCores: number | null;
+}
+
+export type EndedRoomKind = 'calm' | 'office' | 'overload' | 'churn';
+
+export interface EndedRoomCounts {
+  byClient: number;
+  afterLeave: number;
+  stayed: number;
+  stayedByCode: Record<string, number>;
+  afterSilence: number;
+  unknown: number;
+  notSeen: number;
+  open: number;
+}
+
+export interface EndedSummary {
+  byKind: Record<EndedRoomKind, EndedRoomCounts>;
+  missedCount: number;
+  missedPackets: number;
+}
+
 export interface SoakNeeds {
   peakContainerMemoryMb: number | null;
   diskWrittenPerHourMb: number | null;
   peakCpuCores: number | null;
   browserMemory?: { firstMb: number; highestMb: number; lastMb: number; limit: string } | null;
+  endsCost?: EndsCost | null;
 }
 
 export interface CalmComparison {
@@ -249,6 +277,7 @@ export interface SoakReport {
   needs: SoakNeeds;
   calmSummary: CalmComparison;
   soundByWay?: WaySound[];
+  endedSummary?: EndedSummary;
   /** A page was loaded again after `LATE_PAGE_MS`, as the acts tell it. */
   latePageTried?: boolean;
 }

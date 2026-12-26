@@ -75,6 +75,8 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
           ...(lastLine ? { lastLog: lastLine } : {}),
         },
       });
+    } else if (part === 'ends') {
+      deps.writeAct({ kind: 'rig-fault', detail: { reason: 'container ends exited unexpectedly', endsDied: true, part } });
     } else if (part === 'server' || part === 'driver' || part === 'ana') fault(undefined, `container ${part} stopped`);
   };
 
@@ -91,7 +93,7 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
     const myIp = deps.ips.take();
     const total = lkPeopleCount(CHURN_SPEC.videoPubs, CHURN_SPEC.audioPubs, CHURN_SPEC.subs);
     activeRoom.set(c.group, c.room);
-    deps.writeAct({ kind: 'churn-start', room: c.room, group: c.group, people: total, detail: { mode: c.mode, returns: c.returns } });
+    deps.writeAct({ kind: 'churn-start', room: c.room, group: c.group, people: total, detail: { mode: c.mode, returns: c.returns, ip: myIp } });
     deps.state.expectedPeopleByRoom[c.room] = total;
     deps.state.joinsSinceStart += total;
     try {
@@ -178,7 +180,7 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
     const part = `office-${o.hour}`;
     const size = lkPeopleCount(OFFICE_SPEC.videoPubs, OFFICE_SPEC.audioPubs, OFFICE_SPEC.subs);
     activeRoom.set(part, o.room);
-    deps.writeAct({ kind: 'office-start', room: o.room, people: size, detail: { returns: o.returns } });
+    deps.writeAct({ kind: 'office-start', room: o.room, people: size, detail: { returns: o.returns, ip: myIp } });
     deps.state.expectedPeopleByRoom[o.room] = size;
     deps.state.joinsSinceStart += size;
     try {
@@ -339,5 +341,5 @@ export function createRoomRunner(deps: RoomRunnerDeps) {
     deps.writeAct({ kind: 'overload-stop', room: 'overload', people: 0, detail: { ...drops } });
   };
 
-  return { runChurn, runOffice, runReload, startOverload, stopOverload, onContainerDied, fault };
+  return { runChurn, runOffice, runReload, startOverload, stopOverload, onContainerDied, fault, expectExit: (part: string) => void expectedExit.add(part) };
 }

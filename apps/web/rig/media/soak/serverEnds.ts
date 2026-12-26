@@ -92,13 +92,23 @@ export function readServerEndsFile(path: string): ServerEndsRead {
   return parseServerEnds(raw);
 }
 
-interface AskWindow {
+export interface AskWindow {
   room: string;
   from: number;
   to: number;
 }
 
-function buildAskWindows(acts: readonly Act[]): AskWindow[] {
+export function officeRoomsOf(acts: readonly Act[]): Set<string> {
+  const rooms = new Set<string>();
+  for (const a of acts) if (a.room && a.kind.startsWith('office-')) rooms.add(a.room);
+  return rooms;
+}
+
+export function isAskedFor(windows: readonly AskWindow[], room: string, t: number): boolean {
+  return windows.some((w) => w.room === room && t >= w.from && t <= w.to);
+}
+
+export function buildAskWindows(acts: readonly Act[]): AskWindow[] {
   const sorted = [...acts].sort((a, b) => a.t - b.t);
   const windows: AskWindow[] = [];
   for (let i = 0; i < sorted.length; i++) {
@@ -145,10 +155,7 @@ export function judgeServerEnds(_config: SoakConfig, acts: readonly Act[], read:
     return { name, outcome: 'can-not-tell', detail: `${orphans.length} end(s) of participant(s) that never joined` };
   }
 
-  const officeRooms = new Set<string>();
-  for (const a of acts) {
-    if (a.room && a.kind.startsWith('office-')) officeRooms.add(a.room);
-  }
+  const officeRooms = officeRoomsOf(acts);
   const windows = buildAskWindows(acts);
   const judged: ServerEnd[] = [];
   let otherCount = 0;
@@ -157,7 +164,7 @@ export function judgeServerEnds(_config: SoakConfig, acts: readonly Act[], read:
     else otherCount++;
   }
   judged.sort((a, b) => a.t - b.t);
-  const unexpected = judged.filter((e) => !windows.some((w) => w.room === e.room && e.t >= w.from && e.t <= w.to));
+  const unexpected = judged.filter((e) => !isAskedFor(windows, e.room!, e.t));
   if (unexpected.length > 0) {
     const first = unexpected[0]!;
     return {

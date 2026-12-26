@@ -3,6 +3,7 @@ import { browserMemoryOf } from './browserMemory.ts';
 import { calmSound, hasRigFault, judgeCalmAllTime, judgeCalmOverload } from './calmJudge.ts';
 import { LATE_PAGE_MS } from './plan.ts';
 import { drainReading, judgeFilesAndThreads, judgeMemory, restSamples, toRestReading } from './restJudge.ts';
+import { ENDED_BY_SERVER_ROW, endsCostOf, judgeEndedByServer, type EndedLogRead } from './endedByServer.ts';
 import { CONNECTIONS_ROW, isOwnServer, judgeServerEnds, type ServerEndsRead } from './serverEnds.ts';
 import { judgeSession, SESSION_ROW } from './sessionJudge.ts';
 import type { SessionLine } from './sessions.ts';
@@ -318,6 +319,7 @@ export function judgeSoak(given: {
   calmMinutes: readonly CalmMinute[];
   sessions?: readonly SessionLine[];
   serverEnds?: ServerEndsRead;
+  endedLog?: EndedLogRead;
   unreadableFiles?: readonly NdjsonIssue[];
   diskWrittenBytes?: number | null;
 }): SoakReport {
@@ -332,6 +334,7 @@ export function judgeSoak(given: {
   const gaps = findGaps(samples, t0, lastT);
   const apiGaps = findGaps(samples.filter((s) => s.apiRooms !== null), t0, lastT);
   const calmOverload = judgeCalmOverload(config, acts, samples, calmMinutes, lastT, gaps);
+  const ended = given.endedLog ? judgeEndedByServer(config, acts, given.endedLog) : undefined;
 
   const rawRows: JudgeRow[] = [
     judgeServer(samples, t0, lastT, gaps),
@@ -344,13 +347,14 @@ export function judgeSoak(given: {
     calmOverload.row,
     judgeOffice(acts, samples, t0, apiGaps),
     ...(isOwnServer(config.recipeName) ? [judgeServerEnds(config, acts, given.serverEnds)] : []),
+    ...(ended ? [ended.row] : []),
     judgeRun(config, acts, actualMs, stopReason, gaps),
   ];
 
   const actsCorrupt = unreadableFiles.find((u) => u.file === 'acts.ndjson' && !u.onlyLast);
   const samplesCorrupt = unreadableFiles.find((u) => u.file === 'samples.ndjson' && !u.onlyLast);
   const calmCorrupt = unreadableFiles.find((u) => u.file === 'calm-minutes.ndjson' && !u.onlyLast);
-  const actsAffected = new Set(['Rooms', 'People', 'The office', 'Calm room, all the time', 'Calm room beside the overloaded one', SESSION_ROW, CONNECTIONS_ROW]);
+  const actsAffected = new Set(['Rooms', 'People', 'The office', 'Calm room, all the time', 'Calm room beside the overloaded one', SESSION_ROW, CONNECTIONS_ROW, ENDED_BY_SERVER_ROW]);
   const samplesAffected = new Set(['Server', 'Memory', 'Open files, threads', 'Rooms', 'People', 'The office', 'Calm room, all the time', 'The run']);
   const calmAffected = new Set(['Calm room, all the time', 'Calm room beside the overloaded one']);
   const sessionsCorrupt = unreadableFiles.find((u) => u.file === 'sessions.ndjson' && !u.onlyLast);
@@ -403,9 +407,10 @@ export function judgeSoak(given: {
     apiGaps,
     ...(unreadableFiles.length > 0 ? { unreadableFiles: [...unreadableFiles] } : {}),
     ...(lkExits.length > 0 ? { lkExits } : {}),
-    needs: { ...computeNeeds(samples, diskWrittenBytes), browserMemory: withLimit(browserMemoryOf(samples), config.browserMemory) },
+    needs: { ...computeNeeds(samples, diskWrittenBytes), browserMemory: withLimit(browserMemoryOf(samples), config.browserMemory), endsCost: endsCostOf(samples) },
     calmSummary: calmOverload.summary,
     soundByWay: calmSound(acts, calmMinutes, lastT),
+    ...(ended ? { endedSummary: ended.summary } : {}),
     latePageTried: acts.some((a) => a.kind === 'calm-reload-start' && a.detail?.comesBack !== true && a.t - config.startedAt >= LATE_PAGE_MS),
   };
 }
