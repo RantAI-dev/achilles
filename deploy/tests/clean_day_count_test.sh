@@ -85,6 +85,21 @@ day_is 2026-12-11 "NOT CLEAN" "0 clean day(s)"
 assert_row "restarts" "not clean" "crash restart (count 0->1)" "$M/out/2026-12-11"
 teardown
 
+setup "an earlier day that can not be read costs neither the collection of the day nor makes it clean"
+machine_after 08 09 10
+printf '2026-12-11T%s.000000000Z {"level":"info","msg":"x"}\n' 09:00:00 09:10:00 >"$M/media.log"
+for broken in '' '{"date": "2026-12-10", "windowStart'; do
+  printf '%s' "$broken" >"$M/out/2026-12-10/day-1.json"
+  rm -rf "$M/out/2026-12-11"
+  day_is 2026-12-11 "CAN NOT BE TOLD" "2 clean day(s) [2026-12-09, 2026-12-10]"
+  grep -qF "the earlier day can not be read, so deploys and joins are read since 2026-12-11T00:00:00Z only" "$T/err" || fail "nothing says so: $(cat "$T/err")"
+  py collected "$M/out/2026-12-11" 'assert m["logs"]["readable"] and len(m["logs"]["gaps"]) == 1 and d["database"]["collected"] and d["apiContainer"]["present"], d' \
+    || fail "the collection is not whole"
+  assert_row "same program" "can not be told" "no earlier digest to compare" "$M/out/2026-12-11"
+  assert_row "restarts" "can not be told" "no earlier state to compare" "$M/out/2026-12-11"
+done
+teardown
+
 setup "a second collection keeps the first one and its verdict"
 machine_after 09
 cp -r "$M/out/2026-12-09" "$T/kept"

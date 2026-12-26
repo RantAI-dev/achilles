@@ -76,7 +76,10 @@ collected_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 started="$(date +%s)"
 
 # A restart since the earlier day needs the deploys and the joins since then.
-compared_start="$(python3 -ISB "$collector_py" compared-start "$out_abs" "$day")"
+if ! compared_start="$(python3 -ISB "$collector_py" compared-start "$out_abs" "$day" 2>/dev/null)"; then
+  stg_log "the earlier day can not be read, so deploys and joins are read since $day_start only"
+  compared_start="$day_start"
+fi
 
 day_dir="$out_abs/$day"
 mkdir -p "$day_dir"

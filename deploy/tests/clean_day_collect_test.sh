@@ -212,6 +212,17 @@ assert_row "restarts" "clean" "deploy restart with same bytes, nobody joined in 
 [[ "$(grep -F compared_start "$M/calls" | tail -n 1)" == *"-v compared_start=2026-12-23T00:00:00Z "* ]] || fail "the joins before that deploy were not asked for"
 teardown
 
+setup "the query asks for the joins and the calls since the day that is compared with"
+python3 -I - "$BIN/clean-day.sql" <<'PY' || fail "a restart since that day is judged without the people who were there"
+import re, sys
+query = " ".join(re.sub(r"--.*", "", open(sys.argv[1]).read()).split())
+joins = query[query.index("'sessionJoinEpochs'"):query.index("'recordingsDeleted'")]
+since = ">= (:'compared_start'::timestamptz - interval '24 hours')"
+assert f"FROM meeting_participant_sessions WHERE joined_at {since}" in joins, "the joins of meetings"
+assert f"FROM meetings WHERE kind = 'call' AND started_at {since}" in joins, "the starts of calls"
+PY
+teardown
+
 # The query compares with fixed words. If the product renames one, the query finds nothing, and a count
 # of 0 reads like a day without a fault. Then change clean-day.sql as well.
 setup "the words the query asks for are those the product writes"
