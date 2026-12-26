@@ -11,8 +11,8 @@ const COUNTERS = JSON.stringify([
   { handle: '40:', packets: 7, drops: 2, bytes: 900 },
 ]);
 
-/** Keeps every command of every sidecar. */
-function network() {
+/** Keeps every command of every sidecar. `fails` says which of them docker does not do. */
+function network(fails: (line: string) => boolean = () => false) {
   const ran: { part: string; line: string }[] = [];
   const docker = {
     start: async () => {},
@@ -20,6 +20,8 @@ function network() {
     exec: async (part: string, command: string[]) => {
       const line = command.at(-1)!;
       ran.push({ part, line });
+      if (fails(line)) throw new Error('broke');
+      if (line.includes('|| true')) return '[]';
       if (line.startsWith('tc -s')) return `${COUNTERS}\n${T + 60_000}\n`;
       return line.includes('date') ? `${T}\n` : '';
     },
@@ -48,6 +50,40 @@ describe('a slow way up', () => {
     expect(await made.begin('cut').then(() => 'began', (error: Error) => error.message)).toBe('the step slow-up has not ended');
   });
 
+  const saying = (work: Promise<unknown>) => work.then(() => 'nothing', (error: Error) => error.message);
+
+  test('clears only the side of the person when setting or taking away the slow way up fails', async () => {
+    for (const broken of ['netem', 'tc -s']) {
+      const { ran, shaper } = network((line) => line.includes(broken));
+      const made = await shaper;
+      const before = ran.length;
+      expect(await saying(made.slowUp(100).then((end) => end()))).toBe('broke');
+      const since = ran.slice(before);
+      expect(since.at(-1)!.line).toContain('|| true');
+      expect(since.filter(({ part }) => part !== 'tc-ana')).toEqual([]);
+    }
+  });
+
+  test('clears only the side of the person later too, when that failed as well', async () => {
+    let stuck = true;
+    const { ran, shaper } = network((line) => stuck && (line.includes('netem') || line.includes('|| true')));
+    const made = await shaper;
+    const before = ran.length;
+    expect(await saying(made.slowUp(100))).toBe('broke');
+    expect(await saying(made.begin('clean'))).toBe('the rules of the step slow-up are still on the network');
+    stuck = false;
+    expect(await saying(made.begin('clean'))).toBe('nothing');
+    expect(ran.slice(before).map(({ part }) => part)).toEqual(['tc-ana', 'tc-ana', 'tc-ana', 'tc-ana']);
+  });
+
+  test('is void when nothing went through the limiter', () => {
+    const up = { sentPackets: 5, sentBytes: 900, droppedPackets: 0, bypassedPackets: 0 };
+    for (const none of [{ sentPackets: 0 }, { sentBytes: 0 }]) {
+      const mark = { kbit: 100, start: T, end: T + 10_000, up: { ...up, ...none } };
+      expect(upFaults(mark)).toEqual(['slow up: nothing went through the limiter']);
+    }
+  });
+
   test('uses the queue of the rate steps, with no delay and no loss', () => {
     const peer = { ip: server.ip, mac: '02:42:0a:e7:07:0a' };
     expect(upCommands(400, peer)).toEqual(shapeCommands('rate400', peer));
@@ -55,7 +91,7 @@ describe('a slow way up', () => {
   });
 
   test('is void when packets went around the filter or more than the rate came through', () => {
-    const up = { sentPackets: 1, sentBytes: 0, droppedPackets: 0, bypassedPackets: 0 };
+    const up = { sentPackets: 1, sentBytes: 900, droppedPackets: 0, bypassedPackets: 0 };
     // 10 s at 100 kbit/s are 125 000 bytes, plus a tenth, plus one full queue of 60 packets.
     const allowed = 137_500 + 60 * 1514;
     const mark = (more: Partial<typeof up>) => ({ kbit: 100, start: T, end: T + 10_000, up: { ...up, ...more } });

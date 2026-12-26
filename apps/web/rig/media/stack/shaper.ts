@@ -64,14 +64,17 @@ export async function startShaper(
     await Promise.allSettled(sides);
     return all;
   }
-  const clear = () =>
-    both((part) => inside(part, CLEAR)).then((sides) => sides.every(isClear), () => false);
+  // The slow way up sets a queue on the person's side only. The server's side has none of ours.
+  const sidesOf = (step: Busy) => (step === 'slow-up' ? [person.part] : [person.part, server.part]);
+  const clear = (step: Busy) =>
+    Promise.all(sidesOf(step).map((part) => inside(part, CLEAR).then(isClear).catch(() => false)))
+      .then((sides) => sides.every(Boolean));
 
   async function take(step: Busy) {
     if (busy) throw new Error(`the step ${busy} has not ended`);
     busy = step;
     if (left === null) return;
-    if (await clear()) {
+    if (await clear(left)) {
       left = null;
       cleanSince = Date.now();
       return;
@@ -84,7 +87,7 @@ export async function startShaper(
     try {
       return await work();
     } catch (error) {
-      if (await clear()) cleanSince = Date.now();
+      if (await clear(step)) cleanSince = Date.now();
       else left = step;
       busy = null;
       throw error;
