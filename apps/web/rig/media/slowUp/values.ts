@@ -1,9 +1,11 @@
 /** What one side of a pair gave, read from its events and from what was done when. */
+import { melodyStartOf } from '../metrics/clock.ts';
 import { median } from '../metrics/median.ts';
+import { heardSpans, toneGrid } from '../metrics/melodyTrack.ts';
 import { backToTop, pictureMetrics } from '../metrics/pictures.ts';
 import { filledIn, soundGone } from '../metrics/sound.ts';
 import { validity } from '../metrics/validity.ts';
-import { picturesOf, tonesOf, type Watched } from '../metrics/watch.ts';
+import { personOf, picturesOf, tonesOf, type Watched } from '../metrics/watch.ts';
 import { SIZES } from '../page/sizes.ts';
 import { numberOf } from '../signal/people.ts';
 import { unwrapStamp } from '../signal/strip.ts';
@@ -50,6 +52,10 @@ export const ON_MS = 20_000;
 // Each server is read for the same lengths, however long its own run took.
 /** How long the line is slow. What is measured while it is slow is read for this long. */
 export const SLOW_MS: Record<CaseId, number> = { a: 60_000, b: 60_000, c: 6 * ON_MS, d: 40_000 };
+/** How long each unmute of c is watched: short enough to fit the slow time after mutes that took a while. */
+export const UNMUTED_MS = 17_000;
+/** What the line lets through while it is slow. */
+export const SLOW_KBIT: Record<CaseId, number> = { a: 100, b: 400, c: 400, d: 200 };
 /** How long ben and cleo are judged, from the start of the case. */
 export const WATCHED_MS: Record<CaseId, number> = { a: 60_000, b: 60_000, c: 120_000, d: 105_000 };
 /** How long the way back is watched in d, from when the line was free again. */
@@ -135,7 +141,7 @@ function seenBy(viewer: string, events: readonly RigEvent[], run: CaseRun, slow:
   }
   if (run.id === 'c') {
     return run.commands.map((asked) => {
-      const until = Math.min(asked + ON_MS, slowUntil);
+      const until = Math.min(asked + UNMUTED_MS, slowUntil);
       const found = firstSoundAt(tonesOf(events, mic), asked);
       const first = found !== null && found < until ? found : null;
       const pictures = after(events, camera, asked, until);
@@ -182,30 +188,54 @@ function mutedFaults(events: readonly RigEvent[], { commands, mutes }: CaseRun):
   return commands.flatMap((asked, i) => {
     const from = (mutes?.[i] ?? asked - ON_MS) + MUTE_SETTLES_MS;
     const quiet = (t: number) => t >= from && t < asked;
-    const heard = VIEWERS.some((viewer) => {
-      const found = firstSoundAt(tonesOf(events, of(viewer, ANA, 'microphone')), from);
-      return found !== null && found < asked;
+    // Where her sound began for each viewer, and whether its three hops were over before the unmute.
+    const sounds = VIEWERS.flatMap((viewer) => {
+      const tones = tonesOf(events, of(viewer, ANA, 'microphone'));
+      const found = firstSoundAt(tones, from);
+      return found !== null && found < asked ? [found + 3 * tones[0]!.hop <= asked] : [];
     });
     const seen = VIEWERS.some((viewer) =>
       picturesOf(events, of(viewer, ANA, 'camera')).some(
         (p) => p.saw === number && p.stamp !== null && quiet(unwrapStamp(p.stamp, p.t)),
       ));
     const still = (what: string) => `ana was still ${what} while muted (unmute ${i + 1})`;
-    return [...(heard ? [still('heard')] : []), ...(seen ? [still('seen')] : [])];
+    // A sound that reaches past the unmute has words of its own, so that such cases can be counted.
+    const heard = sounds.includes(true) ? [still('heard')] : sounds.length ? [`ana was heard as she was unmuted (unmute ${i + 1})`] : [];
+    return [...heard, ...(seen ? [still('seen')] : [])];
+  });
+}
+
+/** A viewer who never had ana's melody says nothing by not having it while the line is slow. */
+function unheardFaults(events: readonly RigEvent[], { published, slow }: CaseRun, side: string): string[] {
+  if (!slow) return [];
+  const startOf = melodyStartOf(events);
+  return VIEWERS.flatMap((viewer) => {
+    const mic = of(viewer, ANA, 'microphone');
+    const person = personOf(events, mic);
+    const grid = toneGrid(tonesOf(events, mic));
+    if (person !== undefined && grid) {
+      const [first, last] = [published, slow.start].map((t) => Math.max(0, Math.floor((t - grid.base) / grid.hop)));
+      const before = { base: grid.base + first! * grid.hop, hop: grid.hop, symbols: grid.symbols.subarray(first, last) };
+      if (heardSpans(before, person, startOf).length > 0) return [];
+    }
+    return [`${viewer} did not hear ana on ${side} before the line was slowed`];
   });
 }
 
 /** Whether the line was as set, and slow and watched for as long as on every server. */
-function lineFaults({ id, end, slow }: CaseRun): string[] {
+function lineFaults({ id, end, slow, commands }: CaseRun): string[] {
   if (!slow) return ['the line was not slowed'];
-  const reasons = upFaults(slow);
+  const reasons = upFaults(slow, SLOW_KBIT[id]);
+  if (id === 'c' && commands.some((asked) => asked + UNMUTED_MS > slow.start + SLOW_MS.c)) {
+    reasons.push('an unmute came too late for its whole window');
+  }
   if (slow.end < slow.start + SLOW_MS[id]) reasons.push('the line was slow for less than planned');
   if (id === 'd' && end < slow.end + RECOVERY_MS - RECOVERY_SHORT_MS) reasons.push('the way back was watched for less than planned');
   return reasons;
 }
 
 /** Why a case does not count: the instrument's load, a clock, a command, or a line that was not as set. */
-export function voidReasons(events: readonly RigEvent[], run: CaseRun): string[] {
+export function voidReasons(events: readonly RigEvent[], run: CaseRun, side = 'this side'): string[] {
   const { id, start, end, throttled: throttledShare, commands } = run;
   const cameras = id === 'c' || id === 'd' ? [BEN, CLEO, ANA] : [BEN, CLEO];
   const judged = (from: number, senders: { who: string; source: Source; fps: number }[]) =>
@@ -220,7 +250,7 @@ export function voidReasons(events: readonly RigEvent[], run: CaseRun): string[]
     if (unsteady) reasons.push(`${viewer}: the sound device paused too often`);
   }
   // With a command that did not work, the case was not the planned one.
-  reasons.push(...run.failed);
+  reasons.push(...run.failed, ...unheardFaults(events, run, side));
   if (id === 'c') reasons.push(...mutedFaults(events, run));
   if (end < start + WATCHED_MS[id]) reasons.push('ben and cleo were watched for less than planned');
   return [...new Set([...reasons, ...lineFaults(run)])];

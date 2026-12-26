@@ -1,6 +1,6 @@
 /** Reads the folder of a session into `values.json` and `report.md`. */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { Identity } from '../compare/identity.ts';
 import { readEvents } from '../run/events.ts';
 import type { BrowserKind } from '../types.ts';
@@ -21,10 +21,10 @@ export const sideFolder = (out: string, pair: number, role: Role) => join(out, `
  * What a side gave, and the side with the void reasons of each run: those stored with it and those worked
  * out now, each once. The last try of a case counts, and gives no value when that one is void.
  */
-export function sideValues(side: SideRun, events: Parameters<typeof caseEvents>[0]): { side: SideRun; values: Pair[Role] } {
+export function sideValues(side: SideRun, events: Parameters<typeof caseEvents>[0], name?: string): { side: SideRun; values: Pair[Role] } {
   const judged = side.runs.map((run) => {
     const own = caseEvents(events, run);
-    return { own, run: { ...run, void: [...new Set([...run.void, ...voidReasons(own, run)])] } };
+    return { own, run: { ...run, void: [...new Set([...run.void, ...voidReasons(own, run, name)])] } };
   });
   const last = new Map<CaseId, (typeof judged)[number]>(judged.map((each) => [each.run.id, each]));
   const values = Object.fromEntries([...last].map(([id, { run, own: heard }]) => {
@@ -74,6 +74,8 @@ export function markdown(meta: Meta, rows: readonly Row[], sides: { name: string
     '',
     ...sides.flatMap(({ name, side }) => [
       ...(side.failed ? [`- ${name}: ended early: ${side.failed}`] : []),
+      ...(side.finished === false ? [`- ${name}: did not finish`] : []),
+      ...(side.finished === undefined ? [`- ${name}: can not be told whether it finished`] : []),
       ...side.runs.map((run) => {
         const notes = run.void.map((r) => `VOID ${r}`);
         return `- ${name}, case ${run.id} try ${run.attempt}, load ${run.load.toFixed(1)}: ${notes.join('; ') || 'counts'}`;
@@ -92,14 +94,16 @@ export function writeReport(out: string): 0 | 1 | 2 {
       const folder = sideFolder(out, i + 1, role);
       const path = join(folder, 'cases.json');
       if (!existsSync(path)) return {};
-      const { side, values } = sideValues(JSON.parse(readFileSync(path, 'utf8')) as SideRun, readEvents(folder));
+      const { side, values } = sideValues(JSON.parse(readFileSync(path, 'utf8')) as SideRun, readEvents(folder), basename(folder));
       sides.push({ name: `pair ${i + 1} ${role}`, side });
       return values;
     };
     return { reference: read('reference'), candidate: read('candidate') };
   });
   const rows = rowsOf(pairs, meta.cases);
-  const code = exitCode(rows, sides.some(({ side }) => side.failed !== null));
+  // Without `finished` a cut-off side looks like a whole one, so nothing is said of the rows.
+  const untold = sides.some(({ side }) => side.failed === null && side.finished === undefined);
+  const code = untold ? 2 : exitCode(rows, sides.some(({ side }) => side.failed !== null || side.finished === false));
   // JSON has no infinity: a difference to "never" is written as words.
   const finite = (_: string, v: unknown) => (typeof v === 'number' && !Number.isFinite(v) ? String(v) : v);
   writeFileSync(join(out, 'values.json'), `${JSON.stringify({ meta, pairs, rows, exit: code }, finite, 2)}\n`);

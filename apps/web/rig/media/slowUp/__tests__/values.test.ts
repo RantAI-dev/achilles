@@ -2,14 +2,16 @@ import { describe, expect, test } from 'bun:test';
 import { STAMP_PERIOD } from '../../signal/strip.ts';
 import type { PictureEvent, RigEvent, Source } from '../../types.ts';
 import { caseEvents, middle, valuesOf, voidReasons, worst, type CaseRun } from '../values.ts';
+import { anaHeard } from './heard.ts';
 
 const T = 1_700_000_000_000;
 const up = { sentPackets: 500, sentBytes: 500_000, droppedPackets: 0, bypassedPackets: 0 };
 /** How long each case plans the slow line, written out so that a changed length is seen here. */
 const PLANNED = { a: 60_000, b: 60_000, c: 120_000, d: 40_000 };
+const KBIT = { a: 100, b: 400, c: 400, d: 200 };
 const run = (id: CaseRun['id'], more: Partial<CaseRun> = {}): CaseRun => ({
   id, attempt: 1, load: 1, published: T - 5000, start: T, end: T + 85_000,
-  slow: { kbit: 200, start: T, end: T + PLANNED[id], up }, commands: [], throttled: {}, failed: [], void: [], ...more,
+  slow: { kbit: KBIT[id], start: T, end: T + PLANNED[id], up }, commands: [], throttled: {}, failed: [], void: [], ...more,
 });
 
 /** A picture carries only the low bits of its time. */
@@ -109,7 +111,8 @@ test('a case reads only what ana sent for it', () => {
 });
 
 test('a case is void when the line was not slowed, or not as set', () => {
-  const reasons = (more: Partial<CaseRun>) => voidReasons([], run('a', more)).filter((r) => !r.includes('painted'));
+  const events = anaHeard(T, -2000, 0);
+  const reasons = (more: Partial<CaseRun>) => voidReasons(events, run('a', more)).filter((r) => !r.includes('painted'));
   expect(reasons({})).toEqual([]);
   expect(reasons({ slow: null })).toEqual(['the line was not slowed']);
   expect(reasons({ slow: { kbit: 100, start: T, end: T + 60_000, up: { ...up, bypassedPackets: 1 } } })).toEqual(['slow up: traffic went around the filter']);
@@ -209,7 +212,9 @@ describe('case c before an unmute', () => {
     expect(muted([sound(41_500, 500)])).toEqual(heard);
     // One of the three hops is before the 2 s are over.
     expect(muted([sound(41_500, 490)])).toEqual([]);
-    expect(muted([sound(59_500, 490)])).toEqual(heard);
+    // All three hops before the unmute, then two and one of them.
+    expect(muted([sound(59_500, 470)])).toEqual(heard);
+    for (const ms of [480, 490]) expect(muted([sound(59_500, ms)])).toEqual(['ana was heard as she was unmuted (unmute 2)']);
     expect(muted([sound(59_500, 500)])).toEqual([]);
   });
 
@@ -233,4 +238,32 @@ describe('case c before an unmute', () => {
     expect(muted(late, { mutes: undefined })).toEqual([]);
     expect(muted([sound(42_000, 0)], { mutes: undefined })).toEqual(heard);
   });
+});
+
+test('a case is void when a viewer did not hear her before the line was slowed', () => {
+  const unheard = (events: RigEvent[]) => voidReasons(events, run('a'), 'pair1-candidate').filter((r) => r.includes('did not hear'));
+  const of = (viewer: string) => `${viewer} did not hear ana on pair1-candidate before the line was slowed`;
+  expect(unheard(anaHeard(T, -2000, 0))).toEqual([]);
+  expect(unheard(anaHeard(T, -2000, 0, ['ben']))).toEqual([of('cleo')]);
+  // Heard only once the line was slow, or before this case published her.
+  expect(unheard(anaHeard(T, 0, 2000))).toEqual([of('ben'), of('cleo')]);
+  expect(unheard(anaHeard(T, -8000, -5000))).toEqual([of('ben'), of('cleo')]);
+});
+
+test('a case is void when the line was set to another rate than the case has', () => {
+  for (const id of ['a', 'b', 'c', 'd'] as const) {
+    const slow = { kbit: KBIT[id] + 1, start: T, end: T + PLANNED[id], up };
+    expect(voidReasons([], run(id, { commands: [T + 100], slow }))).toContain(`slow up: set to ${KBIT[id] + 1} kbit/s instead of ${KBIT[id]}`);
+  }
+});
+
+test('each unmute of c is watched for 17 s, and one that comes too late for that voids the case', () => {
+  const heardAfter = (ms: number) => {
+    const events = ['ben', 'cleo'].map((viewer): RigEvent => ({ k: 'tone', t: T + 20_000 + ms, viewer, from: 'ana', source: 'microphone', hop: 10, symbols: [3, 3, 3] }));
+    return valuesOf(events, run('c', { commands: [T + 20_000], end: T + 120_000 })).own.firstSound;
+  };
+  expect([heardAfter(16_990), heardAfter(17_010)]).toEqual([16_990, null]);
+  const late = (third: number) => voidReasons([], run('c', { commands: [T + 20_000, T + 60_000, T + third] })).filter((r) => r.includes('too late'));
+  expect(late(103_000)).toEqual([]);
+  expect(late(103_001)).toEqual(['an unmute came too late for its whole window']);
 });

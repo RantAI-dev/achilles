@@ -8,6 +8,7 @@ import type { RigEvent, ServerRecipe } from '../../types.ts';
 import { sideFolder, sideValues, writeReport, type Meta } from '../report.ts';
 import { casesFrom, driveSides } from '../run.ts';
 import type { CaseRun } from '../values.ts';
+import { anaHeard } from './heard.ts';
 
 const T = 1_700_000_000_000;
 const server = (name: string) => ({ name, image: name, recipeSha256: name });
@@ -22,11 +23,11 @@ const stored = (more: Partial<CaseRun> = {}): CaseRun => ({
 
 /**
  * The events of a case a in which every row is inside: ben and cleo see and hear each other all along.
- * `concealed` of ana's 48 000 samples were filled in.
+ * `concealed` of ana's 48 000 samples were filled in, and her sound is there from `from` to `to`.
  */
-function clean(concealed = 0): RigEvent[] {
+function clean(concealed = 0, from = -2000, to = 61_000): RigEvent[] {
   const melodyAt = T - 4000;
-  const events: RigEvent[] = [{ k: 'melody-start', t: melodyAt, who: 'ana', source: 'microphone', person: 1, ctx: 0 }];
+  const events: RigEvent[] = anaHeard(T, from, to);
   for (const [who, number, other] of [['ben', 2, 'cleo'], ['cleo', 3, 'ben']] as const) {
     events.push({ k: 'melody-start', t: melodyAt, who, source: 'microphone', person: number, ctx: 0 });
     for (let t = melodyAt; t <= T + 62_000; t += 1000) events.push({ k: 'clock', t, who, ctx: (t - melodyAt) / 1000 });
@@ -59,10 +60,10 @@ function session(work: (out: string) => void | Promise<void>, of: Meta = meta) {
   };
 }
 
-function side(out: string, role: 'reference' | 'candidate', run = stored(), events = clean(), failed: string | null = null) {
+function side(out: string, role: 'reference' | 'candidate', run = stored(), events = clean(), failed: string | null = null, finished: boolean | 'absent' = true) {
   const folder = sideFolder(out, 1, role);
   mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, 'cases.json'), JSON.stringify({ runs: [run], failed }));
+  writeFileSync(join(folder, 'cases.json'), JSON.stringify({ runs: [run], failed, ...(finished === 'absent' ? {} : { finished }) }));
   writeFileSync(join(folder, 'events.ndjson'), events.map((event) => `${JSON.stringify(event)}\n`).join(''));
 }
 
@@ -135,3 +136,31 @@ test('a stored run that does not say when she was muted is judged from 20 s befo
   expect(reasons(10_000)).toContain(muted);
   expect(reasons(1000)).not.toContain(muted);
 });
+
+test('a case in which nobody ever heard her is void, and losing her once the line is slow is not', session((out) => {
+  const silent = clean(0, -2000, 61_000).filter((e) => !(e.k === 'tone' && e.from === 'ana'));
+  for (const role of ['reference', 'candidate'] as const) side(out, role, stored(), silent);
+  expect(writeReport(out)).toBe(2);
+  expect(runsOf(out)).toContain('VOID ben did not hear ana on pair1-reference before the line was slowed');
+  expect(runsOf(out)).toContain('VOID cleo did not hear ana on pair1-candidate before the line was slowed');
+  // Heard until the line is slow, and never again.
+  side(out, 'reference');
+  side(out, 'candidate', stored(), clean(0, -2000, 0));
+  expect(writeReport(out)).toBe(1);
+  expect(runsOf(out)).not.toContain('VOID');
+  expect(valuesIn(out).pairs[0].candidate.a.own.gone).toBe(60_000);
+}), LONG);
+
+test('a side that did not finish has failed, and of one that does not say nothing can be told', session((out) => {
+  side(out, 'reference');
+  side(out, 'candidate', stored(), clean(), null, false);
+  expect(writeReport(out)).toBe(2);
+  expect(runsOf(out)).toContain('pair 1 candidate: did not finish');
+  side(out, 'candidate', stored(), clean(), null, 'absent');
+  expect(writeReport(out)).toBe(2);
+  expect(runsOf(out)).toContain('pair 1 candidate: can not be told whether it finished');
+  // Its rows are printed, and even one outside is no verdict.
+  side(out, 'candidate', stored(), clean(24_000), null, 'absent');
+  expect(writeReport(out)).toBe(2);
+  expect(valuesIn(out).rows.find((row: { name: string }) => row.name === 'filled').verdict).toBe('outside');
+}), LONG);

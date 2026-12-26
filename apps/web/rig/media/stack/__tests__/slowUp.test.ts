@@ -84,6 +84,16 @@ describe('a slow way up', () => {
     }
   });
 
+  test('is void when a count of the limiter is missing or no number', () => {
+    const up = { sentPackets: 5, sentBytes: 900, droppedPackets: 0, bypassedPackets: 0 };
+    for (const name of Object.keys(up)) {
+      for (const value of [undefined, null, Number.NaN]) {
+        const mark = { kbit: 100, start: T, end: T + 10_000, up: { ...up, [name]: value as number } };
+        expect([name, value, upFaults(mark)]).toEqual([name, value, ['slow up: a count of the limiter is missing']]);
+      }
+    }
+  });
+
   test('uses the queue of the rate steps, with no delay and no loss', () => {
     const peer = { ip: server.ip, mac: '02:42:0a:e7:07:0a' };
     expect(upCommands(400, peer)).toEqual(shapeCommands('rate400', peer));
