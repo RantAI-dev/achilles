@@ -1,15 +1,15 @@
 """Judges every collection that has no verdict yet, offline, and then counts the clean days."""
 
-import json
+import contextlib
+import fcntl
 import os
 import sys
-import tempfile
 from collections import Counter
 from datetime import timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from clean_day_common import STATE_WITHIN, day_names, fmt_ts, load_json, numbered_files, parse_ts
-from clean_day_count import count_days, verdict_of
+from clean_day_common import STATE_WITHIN, day_names, fmt_ts, load_json, made_in_time, numbered_files, parse_ts, publish
+from clean_day_count import count_days, verdict_of, whole_verdict, whole_verdicts
 
 PANIC_EXIT_CODE = 70
 CUT_OFF_EXIT_CODE = 3
@@ -131,10 +131,13 @@ def restarts(day, before, compared):
     return decide("restarts", bad, unsure, f"{good} {compared}")
 
 
+def state_unknown(why):
+    return [decide(name, [], [why], "") for name in ("media server", "same program", "restarts")]
+
+
 def state_rows(day, before):
     if not day.tells_state():
-        why = f"first collected at {day.doc['collectedAt']}, which does not tell the state on that day"
-        return [decide(name, [], [why], "") for name in ("media server", "same program", "restarts")]
+        return state_unknown(f"first collected at {day.doc['collectedAt']}, which does not tell the state on that day")
 
     unsure = []
     if day.doc["mediaServer"] != "achilles":
@@ -181,7 +184,7 @@ def log_rows(day, first, before):
     holes = day.missing + log_holes(day, before, day.present)
     panics, lost, unanswered, unknown = [], [], [], []
     # State.ExitCode is 0 again once the container runs; it is seen only while stopped.
-    for c in first.present if first.tells_state() else []:
+    for c in first.present if first and first.tells_state() else []:
         if c["exitCode"] == PANIC_EXIT_CODE:
             panics.append(f"{c['name']}: panic exit code {PANIC_EXIT_CODE}")
         if c["exitCode"] == CUT_OFF_EXIT_CODE:
@@ -203,7 +206,7 @@ def log_rows(day, first, before):
                 errors.append(event)
             elif reason not in kinds:
                 strange.append(event)
-            elif kinds[reason] == "fault" and not (reason == GOING_AWAY_REASON and first.deploy_at(at)):
+            elif kinds[reason] == "fault" and not (reason == GOING_AWAY_REASON and (first or day).deploy_at(at)):
                 faults[reason] += 1
             else:
                 expected += 1
@@ -260,39 +263,57 @@ def judge(out_dir, date, number):
     """Writes the verdict of one collection."""
     day_dir = os.path.join(out_dir, date)
     collections = numbered_files(day_dir, "day")
-    # The state of a container is that of the first collection: a later one shows what happened since.
-    day, first = Day(dict(collections)[number]), Day(collections[0][1])
+    day = Day(dict(collections)[number])
     try:
         before = day_before(out_dir, date)
     except Exception:
         # Not an older day instead: the collector has read the deploys and joins of this day only.
         before = None
-    rows = state_rows(first, before) + log_rows(day, first, before) + [meetings_row(day.db)]
+    # The state of a container is that of the first collection: a later one shows what happened since. So
+    # nothing stands in for a damaged first one, and a later one is judged by its log and database alone.
+    first_path = collections[0][1]
+    try:
+        first = Day(first_path)
+        states, digest, in_time = state_rows(first, before), digest_key(first), first.tells_state()
+    except Exception as e:
+        name = os.path.basename(first_path)
+        why = f"{name} can not be read ({type(e).__name__}), and only the first collection tells the state"
+        first, states, digest, in_time = None, state_unknown(why), "", made_in_time(first_path, day.end)
+    rows = states + log_rows(day, first, before) + [meetings_row(day.db)]
     rows += [decide(name, [], ["not read yet"], "") for name in ("consent", "made meeting")]
     statuses = {r["status"] for r in rows}
     verdict = {
         "date": date,
         "verdict": next((s.upper() for s in ("not clean", "can not be told") if s in statuses), "CLEAN"),
-        "seenInTime": first.tells_state(),
-        "digestKey": digest_key(first),
+        "seenInTime": in_time,
+        "digestKey": digest,
         "meetingsHeld": day.db.get("meetingsHeld", 0),
         "recordingsReady": day.db.get("recordingsReady", 0),
         "rows": rows,
     }
-    # A name of its own: one that a stopped run left behind can still be the same file as a verdict.
-    fd, tmp = tempfile.mkstemp(prefix=".verdict.", dir=day_dir)
-    with open(fd, "w", encoding="utf-8") as fh:
-        json.dump(verdict, fh, indent=2)
-    # Unlike a rename, a link never writes over a verdict that is there.
-    os.link(tmp, os.path.join(day_dir, f"verdict-{number}.json"))
-    os.remove(tmp)
+    there = dict(numbered_files(day_dir, "verdict")).get(number)
+    if there and not whole_verdict(there):
+        os.remove(there)
+    publish(verdict, "verdict", [number], day_dir, day_dir)
+
+
+@contextlib.contextmanager
+def one_judge_at_a_time(out_dir):
+    """Between the look at a damaged verdict and its removal nobody else may put a whole one there."""
+    fd = os.open(out_dir, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 
 def judge_all(out_dir):
-    """Also a collection of an earlier run that was stopped before its verdict: only it may show a fault."""
+    """Also a collection of an earlier run that was stopped before its verdict, or whose verdict is damaged:
+    only it may show a fault."""
     for date in day_names(out_dir):
         day_dir = os.path.join(out_dir, date)
-        judged = dict(numbered_files(day_dir, "verdict"))
+        judged = whole_verdicts(day_dir)
         for number, path in numbered_files(day_dir, "day"):
             if number not in judged:
                 try:
@@ -303,7 +324,8 @@ def judge_all(out_dir):
 
 def main():
     out_dir, date = sys.argv[1:]
-    judge_all(out_dir)
+    with one_judge_at_a_time(out_dir):
+        judge_all(out_dir)
     day_dir = os.path.join(out_dir, date)
     worst, count = verdict_of(day_dir) if os.path.isdir(day_dir) else None, count_days(out_dir)
     if not worst:

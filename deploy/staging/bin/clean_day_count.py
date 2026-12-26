@@ -2,31 +2,55 @@
 of their dates, so a fault that is found late counts on its own day. The result is never read back."""
 
 import os
-from datetime import date as Date, datetime, timedelta
+from datetime import date as Date, timedelta
 
-from clean_day_common import STATE_WITHIN, day_names, load_json, numbered_files, parse_ts
+from clean_day_common import day_names, load_json, made_in_time, numbered_files, parse_ts
 
 WORST_FIRST = ("NOT CLEAN", "CAN NOT BE TOLD", "CLEAN")
 MISSED_WITHIN_DAYS = 7
 
 
+def whole_verdict(path):
+    """What a verdict file says, or None when it is damaged: cut, empty, or JSON that is no verdict."""
+    try:
+        found = load_json(path)
+        whole = (
+            found["verdict"] in WORST_FIRST
+            and isinstance(found["seenInTime"], bool)
+            and isinstance(found["digestKey"], str)
+            and all(isinstance(found[key], int) for key in ("meetingsHeld", "recordingsReady"))
+            and all(isinstance(row[key], str) for row in found["rows"] for key in ("name", "status", "reason"))
+        )
+    except (ValueError, KeyError, TypeError):
+        return None
+    return found if whole else None
+
+
+def whole_verdicts(day_dir):
+    """The verdicts of a day by number. A collection whose verdict is damaged counts as not judged."""
+    found = {number: whole_verdict(path) for number, path in numbered_files(day_dir, "verdict")}
+    return {number: verdict for number, verdict in found.items() if verdict}
+
+
 def verdict_of(day_dir):
     """The worst verdict of a day, or None when nobody collected it. A collection that could not be judged
-    counts as one that can not be told, and the time of its file says when it was made."""
-    judged = dict(numbered_files(day_dir, "verdict"))
-    verdicts = [load_json(path) for path in judged.values()]
-    collections = numbered_files(day_dir, "day")
-    unjudged = [os.path.basename(path) for number, path in collections if number not in judged]
+    counts as one that can not be told."""
+    judged = whole_verdicts(day_dir)
+    verdicts = list(judged.values())
+    # A damaged verdict whose collection is gone still says that there was one.
+    files = dict(numbered_files(day_dir, "verdict")) | dict(numbered_files(day_dir, "day"))
+    unjudged = [os.path.basename(files[number]) for number in sorted(files) if number not in judged]
     if unjudged:
         end = parse_ts(f"{os.path.basename(day_dir)}T00:00:00Z") + timedelta(days=1)
-        made = datetime.fromtimestamp(os.path.getmtime(collections[0][1]), end.tzinfo)
-        known = verdicts[0] if verdicts else {
-            "seenInTime": made - end <= STATE_WITHIN, "digestKey": "", "meetingsHeld": 0, "recordingsReady": 0,
-        }
         reason = f"{', '.join(unjudged)} can not be judged"
         rows = [{"name": "judge", "status": "can not be told", "reason": reason}]
-        verdicts.append(known | {"verdict": "CAN NOT BE TOLD", "rows": rows})
-    return min(verdicts, key=lambda v: WORST_FIRST.index(v["verdict"]), default=None)
+        verdicts.append({"verdict": "CAN NOT BE TOLD", "rows": rows, "digestKey": "", "meetingsHeld": 0, "recordingsReady": 0,
+                         "seenInTime": made_in_time(files[min(files)], end)})
+    if not verdicts:
+        return None
+    # The first one knows best what only the first collection tells: that can be damaged by now.
+    first = {key: verdicts[0][key] for key in ("seenInTime", "digestKey")}
+    return min(verdicts, key=lambda v: WORST_FIRST.index(v["verdict"])) | first
 
 
 def count_days(out_dir):

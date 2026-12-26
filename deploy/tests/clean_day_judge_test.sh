@@ -481,6 +481,28 @@ grep -qF "(judge: day-2.json can not be judged)" "$T/line" || fail "$(cat "$T/li
 grep -qF "2 can not be told [2026-12-24, 2026-12-25], 0 not collected in time []" "$T/line" || fail "$(cat "$T/line")"
 teardown
 
+setup "a damaged first collection hides no fault that a later one shows, and nothing stands in for its state"
+write_day 2026-12-24
+for damaged in '' '{"date": "2026-12-25", "windowSt' '{}'; do
+  write_day 2026-12-25 '{"imageDigest":"sha256:2222","oomKilled":true,"logs":{"events":[{"ts":"2026-12-25T09:00:00.000Z","category":"panic","reason":"media engine panicked"}]}}' '{"database":{"recordingsFailed":1}}'
+  mv "$T/days/2026-12-25/day-1.json" "$T/days/2026-12-25/day-2.json"
+  printf '%s' "$damaged" >"$T/days/2026-12-25/day-1.json"
+  judge_case
+  assert_verdict "NOT CLEAN"
+  assert_row "panics" "not clean" "media engine panicked"
+  assert_row "meetings and recordings" "not clean" "1 recording(s) failed"
+  for row in "media server" "same program" "restarts"; do
+    assert_row "$row" "can not be told" "day-1.json can not be read"
+  done
+done
+# The later one knows the deploys of the day as well.
+write_day 2026-12-25 '{"logs":{"events":[{"ts":"2026-12-25T03:01:00.000Z","category":"refusal","reason":"the server is going away"}]}}' "{$DEPLOY}"
+mv "$T/days/2026-12-25/day-1.json" "$T/days/2026-12-25/day-2.json"
+printf '{' >"$T/days/2026-12-25/day-1.json"
+judge_case
+assert_row "refused access" "clean" "1 expected refusal(s)"
+teardown
+
 setup "the log of the API container has to cover the day as well"
 write_day 2026-12-24
 api_logs() { write_day 2026-12-25 '{}' "{\"apiContainer\":$1}"; judge_case; }
