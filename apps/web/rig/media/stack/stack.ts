@@ -12,6 +12,7 @@ import { openDriverLink } from './driverLink.ts';
 import { keepUntilDown } from './lifetime.ts';
 import { fillConfig, type ServerKeys } from './recipe.ts';
 import { sendersContainer } from './senders.ts';
+import type { UpMark } from './shape.ts';
 import { startShaper } from './shaper.ts';
 import { joinToken, serviceToken, type Grants, type ServiceGrant } from './token.ts';
 import { wireOf, type Wire } from './wire.ts';
@@ -60,6 +61,8 @@ export interface Stack {
   begin(step: StepName): Promise<() => Promise<StepMark>>;
   /** One step of a length that is kept to the millisecond, which `begin` and its end can not promise. */
   hold(step: Exclude<StepName, 'clean'>, ms: number): Promise<StepMark>;
+  /** Slows only what the shaped person sends to the server. The returned function ends it. */
+  slowUp(kbit: number): Promise<() => Promise<UpMark>>;
   /** Waits, and rejects at once when a page falls silent or a container stops. */
   pause(ms: number): Promise<void>;
   /** CPU use of each browser container, by the first person in it. */
@@ -274,6 +277,7 @@ export async function withStack<T>(options: StackOptions, work: (stack: Stack) =
         pageOf,
         begin: (step) => guarded(someShaper().begin(step)),
         hold: (step, ms) => guarded(someShaper().hold(step, ms)),
+        slowUp: (kbit) => guarded(someShaper().slowUp(kbit)),
         pause: link.pause,
         cpu,
         serverCpu,

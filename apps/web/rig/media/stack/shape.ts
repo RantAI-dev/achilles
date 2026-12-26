@@ -9,10 +9,12 @@ const PACKET_BYTES = 1514;
 /** `netem` saves up no credit, so the most that can leave at once is a full queue. */
 export const BURST_BYTES = QUEUE_PACKETS * PACKET_BYTES;
 
+const slowLink = (kbit: number): string => `rate ${kbit}kbit limit ${QUEUE_PACKETS}`;
+
 /** The network settings of the plan as `netem` arguments, the same in both directions. */
 const NETEM: Record<Exclude<StepName, 'clean'>, string> = {
-  rate400: `rate ${LINK_RATE.rate400! / 1000}kbit limit ${QUEUE_PACKETS}`,
-  rate600: `rate ${LINK_RATE.rate600! / 1000}kbit limit ${QUEUE_PACKETS}`,
+  rate400: slowLink(LINK_RATE.rate400! / 1000),
+  rate600: slowLink(LINK_RATE.rate600! / 1000),
   loss10: 'loss 10% limit 2000',
   jitter: 'delay 80ms 30ms distribution normal loss 3% limit 2000',
   // Packets wait for the next slot and leave together, in order. For a stream of packets the wait in
@@ -54,13 +56,20 @@ export const SINGLE_SEGMENTS: string[] = ['ip', 'link', 'set', 'dev', 'eth0', 'g
  * address filter did not catch land in a band of their own and are counted there.
  */
 export function shapeCommands(step: Exclude<StepName, 'clean'>, peer: Peer): string[][] {
+  return commands(NETEM[step], step === 'tcponly', peer);
+}
+
+/** A link of any rate, to be set on one side only. */
+export const upCommands = (kbit: number, peer: Peer): string[][] => commands(slowLink(kbit), false, peer);
+
+function commands(netem: string, onlyUdp: boolean, peer: Peer): string[][] {
   if (!/^\d+(\.\d+){3}$/.test(peer.ip)) throw new Error(`not an address: ${peer.ip}`);
   if (!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(peer.mac)) throw new Error(`not a hardware address: ${peer.mac}`);
   const queue = (parent: string, handle: string, kind: string) =>
     `tc qdisc add dev eth0 parent ${parent} handle ${handle} ${kind}`;
   const filter = (rest: string) => `tc filter add dev eth0 parent 1: ${rest}`;
   const toPeer =
-    step === 'tcponly'
+    onlyUdp
       ? [
           filter(`protocol ip prio 1 u32 match ip dst ${peer.ip}/32 match ip protocol 17 0xff flowid ${SHAPED}`),
           filter(`protocol ip prio 2 u32 match ip dst ${peer.ip}/32 flowid ${OTHER}`),
@@ -70,7 +79,7 @@ export function shapeCommands(step: Exclude<StepName, 'clean'>, peer: Peer): str
     `tc qdisc add dev eth0 root handle 1: prio bands 4 priomap${' 0'.repeat(16)}`,
     queue(OTHER, '10:', 'pfifo limit 1000'),
     queue(BYPASS, BYPASS_QUEUE, 'pfifo limit 1000'),
-    queue(SHAPED, SHAPED_QUEUE, `netem ${NETEM[step]}`),
+    queue(SHAPED, SHAPED_QUEUE, `netem ${netem}`),
     ...toPeer,
     filter(`protocol arp prio 3 u32 match u32 0 0 flowid ${OTHER}`),
     filter(`protocol all prio 4 u32 match ether dst ${peer.mac} flowid ${BYPASS}`),
@@ -141,4 +150,21 @@ export function parseCounters(json: string): TcCounters {
 export function lossShare(counters: TcCounters): number | null {
   const all = counters.sentPackets + counters.droppedPackets;
   return all === 0 ? null : counters.droppedPackets / all;
+}
+
+/** What shaping the way up alone left behind: only that direction has counters. */
+export interface UpMark {
+  kbit: number;
+  start: number;
+  end: number;
+  up: TcCounters;
+}
+
+export function upFaults({ kbit, start, end, up }: UpMark): string[] {
+  const reasons = up.bypassedPackets > 0 ? ['slow up: traffic went around the filter'] : [];
+  // The same room above the rate as a rate step has: a tenth, and one full queue.
+  if (up.sentBytes > ((kbit * 1000) / 8) * ((end - start) / 1000) * 1.1 + BURST_BYTES) {
+    reasons.push(`slow up: more than ${kbit} kbit/s came through`);
+  }
+  return reasons;
 }
