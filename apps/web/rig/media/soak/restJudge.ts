@@ -54,23 +54,32 @@ export function toRestReading(s: Sample): RestReading {
   };
 }
 
-/** Picks the nearest readable sample inside each rest window (`[measure - 25s, restEnd]`). */
+/**
+ * One reading for each rest: the readable sample nearest to a mark, inside its own `rest-start` to `rest-end`.
+ * A second mark of a rest adds nothing, and no sample counts twice.
+ */
 export function restSamples(
   acts: readonly Act[],
   samples: readonly Sample[],
   accept: (s: Sample) => boolean = () => true,
 ): Sample[] {
-  const sortedEnds = acts.filter((a) => a.kind === 'rest-end').sort((a, b) => a.t - b.t);
-  return acts
-    .filter((a) => a.kind === 'rest-measure')
-    .sort((a, b) => a.t - b.t)
-    .flatMap((mark) => {
-      const endAct = sortedEnds.find((e) => e.t >= mark.t && e.t <= mark.t + 15_000);
-      const from = mark.t - REST_LOOKBACK_MS;
-      const to = endAct?.t ?? mark.t + REST_TAIL_MS;
-      const found = nearestInWindow(samples, mark.t, from, to, accept);
-      return found ? [found] : [];
-    });
+  const sorted = [...acts].sort((a, b) => a.t - b.t);
+  const starts = sorted.filter((a) => a.kind === 'rest-start');
+  const used = new Set<Sample>();
+  return starts.flatMap((start, i) => {
+    const before = starts[i + 1]?.t ?? Infinity;
+    const own = sorted.filter((a) => a.t >= start.t && a.t < before);
+    const end = own.find((a) => a.kind === 'rest-end');
+    for (const mark of own.filter((a) => a.kind === 'rest-measure' && a.t <= (end?.t ?? before))) {
+      const from = Math.max(start.t, mark.t - REST_LOOKBACK_MS);
+      const to = end?.t ?? mark.t + REST_TAIL_MS;
+      const found = nearestInWindow(samples, mark.t, from, to, (s) => !used.has(s) && accept(s));
+      if (!found) continue;
+      used.add(found);
+      return [found];
+    }
+    return [];
+  });
 }
 
 export function drainReading(acts: readonly Act[], samples: readonly Sample[]): DrainReading {

@@ -8,7 +8,7 @@ import { formatReport, reportFolder } from '../report.ts';
 import { judgeMemory } from '../restJudge.ts';
 import { CONNECTIONS_ROW, judgeServerEnds, parseServerEnds, readServerEndsFile } from '../serverEnds.ts';
 import type { Act, RowOutcome } from '../types.ts';
-import { baseConfig, healthyFixture, HOUR, makeEnd, MB, MIN, ownFixture, rowOf, serverEndsOf, T0 } from './made.ts';
+import { baseConfig, healthyFixture, HOUR, makeEnd, MB, MIN, ownFixture, restActs, rowOf, serverEndsOf, T0 } from './made.ts';
 
 describe('serverEnds reader', () => {
   test('reads prefixed JSON, unquotes rooms, handles resumes and all end messages, counts bad lines', () => {
@@ -218,8 +218,8 @@ describe('Memory last-4-hours trend and highest reading', () => {
       const f = healthyFixture();
       f.config = { ...f.config, restEveryMs };
       const plan = buildPlan(f.config);
-      f.acts = f.acts.filter((a) => a.kind !== 'rest-measure');
-      for (const r of plan.rests) f.acts.push({ t: T0 + r.end - 5000, kind: 'rest-measure' });
+      f.acts = f.acts.filter((a) => !a.kind.startsWith('rest-'));
+      for (const r of plan.rests) f.acts.push(...restActs(r));
       f.acts.sort((a, b) => a.t - b.t);
       return f;
     };
